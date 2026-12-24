@@ -451,6 +451,7 @@ const STATUS_BY_CODE: Record<AppErrorCode, HandlerErrorStatus> = {
   no_public_address: 409,
   app_not_running: 409,
   sandbox_failed: 409,
+  stays_private: 409,
   made_private: 409,
   supervisor_failed: 500,
   apps_not_supported: 501,

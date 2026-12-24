@@ -1136,7 +1136,6 @@ describe("relay: a stranger", () => {
     up = startUpstream();
     const app = appRecord(up.port);
     const answers = [
-      await relay(get("/plain"), { app, stranger: true, state: "stopped" }),
       await relay(get("/plain"), { app, stranger: true, maxPerApp: 0 }),
       await relay(get("/plain"), {
         app,
@@ -1150,7 +1149,7 @@ describe("relay: a stranger", () => {
         stranger: true,
       }),
     ];
-    expect(answers.map((r) => r.status)).toEqual([503, 429, 502, 502]);
+    expect(answers.map((r) => r.status)).toEqual([429, 502, 502]);
     expect(strangers()).toEqual(NO_STRANGERS);
     expect(_testRelayInFlight()).toEqual(NO_PERMITS);
   });
@@ -1232,13 +1231,23 @@ describe("relay: a stranger", () => {
 
   // The system journal drops an office's lines past about 300 a second, so a
   // stranger who fails on purpose must not write one per request.
+  // The lines of the relay only: the whole gate is one process, and a server of
+  // an earlier file can still write a late line.
+  const relayLines = () => {
+    const lines: unknown[][] = [];
+    const log = spyOn(console, "error").mockImplementation(
+      (...args: unknown[]) => {
+        if (typeof args[0] !== "string" || args[0].startsWith("[app"))
+          lines.push(args);
+      },
+    );
+    return { lines, restore: () => log.mockRestore() };
+  };
+
   it("writes no log line when they hang up, send too much or lose the app, and one for an app that does not answer", async () => {
     up = startUpstream();
     const app = appRecord(up.port);
-    const lines: unknown[][] = [];
-    const log = spyOn(console, "error").mockImplementation(
-      (...args: unknown[]) => void lines.push(args),
-    );
+    const { lines, restore } = relayLines();
     try {
       const statuses: number[] = [];
       for (let i = 0; i < 3; i++) {
@@ -1282,18 +1291,17 @@ describe("relay: a stranger", () => {
       expect(await ask(false)).toBe(502);
       expect(lines).toHaveLength(2);
     } finally {
-      log.mockRestore();
+      restore();
     }
   });
 
   it("writes one log line for an app whatever the office finds wrong with it", async () => {
     const app = appRecord(exclusiveTestPort());
-    const log = spyOn(console, "error").mockImplementation(() => {});
+    const { lines, restore } = relayLines();
     try {
       const fails = async (stranger: boolean) => {
         const base = { app, stranger };
         const answers = [
-          await relay(get("/plain"), { ...base, supervisorThrows: true }),
           await relay(get("/plain"), {
             ...base,
             proxySecret: () => {
@@ -1304,13 +1312,13 @@ describe("relay: a stranger", () => {
         ];
         return answers.map((r) => r.status);
       };
-      expect(await fails(true)).toEqual([503, 502, 502]);
-      expect(log.mock.calls).toHaveLength(1);
-      // Each of the three writes its line for a member.
-      expect(await fails(false)).toEqual([503, 502, 502]);
-      expect(log.mock.calls).toHaveLength(4);
+      expect(await fails(true)).toEqual([502, 502]);
+      expect(lines).toHaveLength(1);
+      // Each of the two writes its line for a member.
+      expect(await fails(false)).toEqual([502, 502]);
+      expect(lines).toHaveLength(3);
     } finally {
-      log.mockRestore();
+      restore();
     }
   });
 });

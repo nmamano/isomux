@@ -8,6 +8,7 @@ import {
   type AppViewerFacts,
   type AppVisibilityFacts,
 } from "../app-visibility.ts";
+import { forOfficeOwner } from "../app-public.ts";
 import { appListForm, type VisibilityMemo } from "../policy/visibility.ts";
 
 export type AppDelta =
@@ -64,8 +65,12 @@ function formFor(
 function wireOf(
   change: Extract<AppChange, { ownerApp: AppListWire }>,
   form: "owner" | "viewer",
+  viewer: AppViewer,
 ): AppListWire | null {
-  return form === "owner" ? change.ownerApp : change.viewerApp;
+  if (form === "viewer") return change.viewerApp;
+  return viewer.isOfficeOwner
+    ? forOfficeOwner(change.ownerApp)
+    : change.ownerApp;
 }
 
 // memo: the answers of one fanout (server/policy/visibility.ts).
@@ -86,7 +91,7 @@ export function appDeltaFor(
   if (change.kind === "upserted") {
     const form = formFor(change.visibility, viewer, memo);
     if (form === null) return null;
-    const app = wireOf(change, form);
+    const app = wireOf(change, form, viewer);
     return app === null ? null : { type: "app_upserted", app };
   }
   const wasVisible = appVisibleTo(
@@ -99,7 +104,7 @@ export function appDeltaFor(
     return { type: "app_deleted", name: change.name };
   }
   if (!wasVisible && form !== null) {
-    const app = wireOf(change, form);
+    const app = wireOf(change, form, viewer);
     return app === null ? null : { type: "app_upserted", app };
   }
   return null;

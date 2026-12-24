@@ -24,10 +24,15 @@ import {
 } from "./app-supervisor.ts";
 import {
   createMemberAppHost,
+  memberLauncherDir,
   type MemberAppHost,
   type SyncCall,
 } from "./member-app-host.ts";
 import { appSecretsPath, type AppSecretsFile } from "./app-secrets.ts";
+import { readyFilePath, type SandboxProgram } from "./app-sandbox/spec.ts";
+import { proveMemberApp } from "./member-app-proof.ts";
+import { memberSandboxRunner } from "./member-runtime.ts";
+import type { AgentHost } from "./agent-host.ts";
 import type { AppRecord } from "../shared/types.ts";
 
 // Where the app of an owner runs, now.
@@ -59,9 +64,16 @@ export interface AppSupervisorRouterDeps {
   anyIsolated: () => boolean;
   target: (userId: string) => AppOwnerTarget;
   memberName: (userId: string) => string;
-  // The app as the registry has it: a member's supervisor refuses to start an
-  // isolated one (app-isolation.ts).
-  record?: (appName: string) => AppRecord | null;
+  // The member's host, for calls that do not block (hostFor).
+  agentHost?: (userId: string) => AgentHost;
+  // The sandbox of a member's app (app-isolation-host.ts officeIsolation): the
+  // app as the registry has it, why it may not run in one now, and the system
+  // programs. Absent: every sandboxed app of a member is refused.
+  isolation?: {
+    record(appName: string): AppRecord | null;
+    refusal(app: AppRecord): string | null;
+    program(name: SandboxProgram): string | null;
+  };
   // Tests: build the member's host and supervisor.
   memberSupervisor?: (
     userId: string,
@@ -80,6 +92,13 @@ export interface AppSupervisorRouter extends AppSupervisor {
   // The uid whose listening socket the relay accepts for the app, or null
   // when there is none to accept (the relay refuses).
   appUid(appName: string): number | null;
+  // isolationActive with no call that blocks, for an app that runs as its
+  // owner's own OS user (member-app-proof.ts). null: an office app.
+  proveIsolation(appName: string): Promise<boolean> | null;
+  // The OS user that runs the apps of `userId`, for the folder check of a
+  // sandboxed app; null for the office's. Throws member_os_user when it is not
+  // ready.
+  ownerPlace(userId: string | null): OwnerPlace | null;
   // Drop the member's supervisor (enable, disable, a host change).
   forget(userId: string): void;
   // False when the apps of `userId` cannot be reached now: their own OS
@@ -108,6 +127,14 @@ export interface AppSupervisorRouter extends AppSupervisor {
   retireDataDir(userId: string, root: string, name: string, at: number): void;
 }
 
+export interface OwnerPlace {
+  uid: number;
+  home: string;
+  agentRoot: string;
+  // MemberAppHost.realPaths.
+  realPaths(paths: readonly string[]): (string | null)[];
+}
+
 const RETIRE_TRIES = 100;
 
 type Route =
@@ -123,7 +150,7 @@ function defaultMemberSupervisor(
   userId: string,
   target: Extract<AppOwnerTarget, { kind: "member" }>,
   memberName: string,
-  isolatedRecord: (appName: string) => AppRecord | null,
+  isolation: AppSupervisorRouterDeps["isolation"],
   call: SyncCall | undefined,
 ): { host: MemberAppHost; supervisor: AppSupervisor } {
   const host = createMemberAppHost({
@@ -135,6 +162,18 @@ function defaultMemberSupervisor(
     agentRoot: target.agentRoot,
     ...(call ? { call } : {}),
   });
+  // Asked once, at the first sandboxed unit: a supervisor lives as long as the
+  // connection to the member's runner.
+  let folders: { home: string; stateRoot: string } | null = null;
+  const real = () => {
+    if (folders) return folders;
+    const asked = [target.home, target.agentRoot];
+    const [home, stateRoot] = host.realPaths(asked);
+    return (folders = {
+      home: home ?? target.home,
+      stateRoot: stateRoot ?? target.agentRoot,
+    });
+  };
   const supervisor = createAppSupervisor({
     host,
     secretsDir: host.secretsDir,
@@ -142,9 +181,20 @@ function defaultMemberSupervisor(
     noBlock: true,
     ownsSecretsFile: true,
     isolation: {
-      record: isolatedRecord,
-      refusal: () => `${memberName} has their own OS user on this server`,
-      program: () => null,
+      record: (name) => isolation?.record(name) ?? null,
+      refusal: (app) =>
+        isolation ? isolation.refusal(app) : "this server has no sandbox",
+      program: (name) => isolation?.program(name) ?? null,
+      place: {
+        runner: memberSandboxRunner(target.runtimeBinDir),
+        get home() {
+          return real().home;
+        },
+        get stateRoot() {
+          return real().stateRoot;
+        },
+        realPath: (path) => host.realPaths([path])[0],
+      },
     },
   });
   return { host, supervisor };
@@ -189,7 +239,7 @@ export function createAppSupervisorRouter(
             userId,
             target,
             deps.memberName(userId),
-            deps.record ?? (() => null),
+            deps.isolation,
             deps.memberHostCall?.(userId, target),
           );
       entry = { key: target.key, ...made };
@@ -406,6 +456,40 @@ export function createAppSupervisorRouter(
       } catch {
         return null;
       }
+    },
+    proveIsolation: (appName) => {
+      if (!deps.anyIsolated()) return null;
+      const owner = deps.owners([appName]).get(appName);
+      if (!owner) return null;
+      const target = deps.target(owner);
+      if (target.kind === "office") return null;
+      if (target.kind === "not_ready" || !deps.agentHost)
+        return Promise.resolve(false);
+      const launcher = join(
+        memberLauncherDir(target.agentRoot),
+        `${appName}.sh`,
+      );
+      return proveMemberApp({
+        host: deps.agentHost(owner),
+        uid: target.uid,
+        unit: deps.office.unitName(appName),
+        readyFile: readyFilePath(launcher),
+      });
+    },
+    ownerPlace: (userId) => {
+      if (!userId || !deps.anyIsolated()) return null;
+      const target = deps.target(userId);
+      if (target.kind === "office") return null;
+      const route = routeOwner(userId);
+      if (target.kind === "not_ready" || route.kind === "office")
+        throw notReady(userId);
+      const { host } = route;
+      return {
+        uid: target.uid,
+        home: target.home,
+        agentRoot: target.agentRoot,
+        realPaths: (paths) => host.realPaths(paths),
+      };
     },
     forget: (userId) => {
       members.delete(userId);

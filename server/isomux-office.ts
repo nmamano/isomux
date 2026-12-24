@@ -734,6 +734,7 @@ import {
   startSwapFailedOfficeFromBoot,
   startMoveLockedOfficeFromBoot,
 } from "./office-move-wiring.ts";
+import { isolationStopping } from "./app-isolation.ts";
 import {
   appProcessStarted,
   refuseAppThatMayNotRun,
@@ -968,6 +969,8 @@ const appSecrets = createAppSecrets({
     reloadUnits: (names) => appSupervisor.reloadUnits(names),
     states: (names) => appSupervisor.states(names),
     restart: (name) => {
+      // The switch starts it, and it then reads its new file.
+      if (isolationStopping(name)) return;
       appSupervisor.restart(name);
       appProcessStarted(name);
     },
@@ -1529,6 +1532,7 @@ const {
   accessChangeRefusal,
   accessibleRoomIdsForIdentity,
   agentMayOpenApp,
+  announceApp,
   announceAppAudienceChanges,
   announceCronjobHookAudience,
   announceWebhookAudienceChanges,
@@ -1549,6 +1553,7 @@ const {
   moveShareRefusal,
   scheduleMakerLimits,
   ownScheduleLimitsFor,
+  projectAppForList,
   projectCronjobFor,
   roomCwdChangeRefusal,
   roomFolderOnlyFor,
@@ -4222,19 +4227,7 @@ function buildExecutorDeps(
           return { ok: false, error: errMessage(err, "Invalid directory") };
         }
       },
-      // app.see (server/policy/visibility.ts): "see", then "owner" for the
-      // owner's form with canManage.
-      projectForList: (identity, record, ownerWire, memo) => {
-        const visibility = appVisibilityFacts(record);
-        const form = appListForm(
-          visibility,
-          appViewerFacts(identity, visibility),
-          memo,
-        );
-        if (form === null) return null;
-        if (form === "owner") return { ...ownerWire, canManage: true };
-        return viewerAppWire(ownerWire);
-      },
+      projectForList: projectAppForList,
       announce: (wire, before) => {
         if (before && before.createdByAgentId !== wire.createdByAgentId) {
           announceAppAudienceChanges(
@@ -5252,6 +5245,7 @@ function buildExecutorDeps(
         if (!enterpriseSeats) throw new Error("enterprise seats not started");
         return enterpriseSeats;
       },
+      announceApp,
       announceAppAudienceChanges,
       announceWebhookAudienceChanges,
       // A hook edit with the same owner and target: its audience is the same.

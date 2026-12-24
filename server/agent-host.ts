@@ -278,6 +278,9 @@ export interface AgentHost {
   // Run argv to its end and collect its output.
   run(argv: string[], options?: RunOptions): Promise<RunResult>;
   readonly fs: AgentFs;
+  // As fs, with this limit for each call: at the limit the call rejects and its
+  // connection is closed. Only a runner host has it.
+  fsWithin?(limitMs: number): AgentFs;
   // Sessions of this host that its process guard stopped (process-guard.ts),
   // until the returned function is called. A runner that predates the guard
   // reports none.

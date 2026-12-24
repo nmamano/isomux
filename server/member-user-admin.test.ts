@@ -40,6 +40,7 @@ import {
 import { STATE_ROOT } from "./config.ts";
 import { resetStateRoot } from "./test-support/temp-state.ts";
 import {
+  forgetMemberOsUser,
   MEMBER_OS_UID_TIES_FILE,
   memberOsUidTies,
   memberOsUsersPath,
@@ -890,6 +891,32 @@ describe("go-on moves the member's files", () => {
     }
   });
 
+  // Task b7fb422c. MUTANTS: the line only in the server log; only on success.
+  it("names the public apps that the move made private, also when it failed", async () => {
+    const appsLeave = async () => [
+      { name: "gallery", running: true, madePrivate: true as const },
+      { name: "notes", running: true },
+    ];
+    for (const fail of [undefined, "connect", "stage", "pins"]) {
+      const alice = member("Alice");
+      moveDeps(
+        alice,
+        fail === "connect" ? undefined : fail,
+        [fail !== "connect"],
+        { appsLeave, appsArrive: () => {} },
+      );
+      const { body } = await goOnHeld(alice);
+      expect([fail, body.ok]).toEqual([fail, fail === undefined]);
+      const told = fail === undefined ? body.warnings : [body.reason];
+      expect([fail, told]).toEqual([
+        fail,
+        [expect.stringContaining("gallery")],
+      ]);
+      expect(String(told)).not.toContain("notes");
+      forgetMemberOsUser(alice);
+    }
+  });
+
   for (const fail of ["plan", "connect", "noHost", "stage", "pins"]) {
     it(`undoes everything after a failure at ${fail}, and keeps the office copy`, async () => {
       const alice = member("Alice");
@@ -1545,6 +1572,28 @@ describe("go-on of a member who came with an office move", () => {
       "a.service: Job for a.service failed. See systemctl status for details.",
       "b.service: no such unit here",
     ]);
+  });
+
+  // Task b7fb422c.
+  it("names the public apps that the job made private, also when it failed", async () => {
+    for (const error of [undefined, new Error("the disk is full")]) {
+      const alice = member("Alice");
+      movedInRecord(alice);
+      movedDeps(alice, {}, undefined, {
+        appsLeave: async () => [
+          { name: "gallery", running: true, madePrivate: true },
+        ],
+      });
+      await goOn(alice);
+      await until("the place started", () => places.length === 1);
+      finishPlace(error);
+      await until("the job ended", () => !memberPlaceRunning(alice));
+      const { body } = await goOn(alice);
+      expect(body.ok).toBe(error === undefined);
+      expect(
+        String(error === undefined ? body.warnings : body.reason),
+      ).toContain("gallery");
+    }
   });
 
   // Task 0410d3d9. MUTANT: the job drops what its stage left.

@@ -18,7 +18,7 @@ When strangers abuse an app, stop it. What they stored is still there: check or 
 - Use programs from the home folder (nvm's node, a bun in `~`), or packages from a folder above its own. System programs work.
 - Read `.git` or an agent's settings folder, open a terminal or run a browser.
 
-It stops when the server's disk is nearly full. The app cannot be public when its owner has their own OS user (`ownerHasOsUser: true` on the app), in a container, or with a folder that holds another app or an agent's folder. A missing program is named in the refusal with the command that installs it.
+It stops when the server's disk is nearly full. The app cannot be public when its owner has their own OS user and is not an office owner (`staysPrivate: true` on the app), in a container, or with a folder that holds another app or an agent's folder. When an office owner has their own OS user, the app's folder must be in that user's home: move it there and `PATCH` the app's `cwd`. An app becomes private when its owner gets, loses or changes their own OS user. A missing program is named in the refusal with the command that installs it.
 
 ## The "Powered by Isomux" link
 
@@ -43,4 +43,4 @@ For each app: 32 requests at once, 16 WebSockets, 200 new requests per second (4
 | `POST /api/apps/:name/publish`   | `{createdAt}` | `AppWire` |
 | `POST /api/apps/:name/unpublish` | Empty body    | `AppWire` |
 
-Publish takes about 15 seconds, and the app restarts. It needs an office owner's browser session (else 403). It refuses 409 `app_changed` when `createdAt` is not this app's (the name was registered again), `app_changing` while a move runs (also start, stop and the other app routes: try again in a minute), `no_public_address` for an office without an https address on a domain name, `app_not_running`, `sandbox_failed` with the reason, and `made_private` when a member made it private meanwhile. After each refusal the app is private. Unpublish is for the app's owner and office owners, with their agents.
+Publish takes about 15 seconds, and the app restarts. It needs an office owner's browser session (else 403). It refuses 409 `app_changed` when `createdAt` is not this app's (the name was registered again), `app_changing` while a move runs (also start, stop and the other app routes: try again in a minute), `no_public_address` for an office without an https address on a domain name, `app_not_running`, `stays_private` (see above), `sandbox_failed` with the reason, and `made_private` when a member made it private meanwhile. After each refusal the app is private. Unpublish is for the app's owner and office owners, with their agents.

@@ -53,7 +53,7 @@ import {
   discordSupervisor,
   telegramSupervisor,
 } from "./office-managers.ts";
-import { publicAppsOf } from "./office-apps.ts";
+import { publicAppsOf, unpublishAppsOfFormerOwner } from "./office-apps.ts";
 import type { createSessionProjection } from "./office-session-projection.ts";
 import type { ProviderAccountManager } from "./provider-account-manager.ts";
 import { refreshPresenceForUser } from "./presence.ts";
@@ -108,6 +108,7 @@ export interface UsersRoutesDeps
   extends
     Pick<
       ReturnType<typeof createAccessPolicy>,
+      | "announceApp"
       | "announceAppAudienceChanges"
       | "announceWebhookAudienceChanges"
       | "attributionFor"
@@ -295,6 +296,7 @@ export function createUsersRoutes(
     accessibleRoomIdsFor,
     applyPinnedAgents,
     stepsChanged,
+    announceApp,
     announceAppAudienceChanges,
     announceWebhookAudienceChanges,
     attributionFor,
@@ -872,6 +874,10 @@ export function createUsersRoutes(
         user.name !== pre.name ||
         user.avatarColor !== pre.avatarColor ||
         user.avatarVariant !== pre.avatarVariant;
+      // An owner who is a member now: the rule closed their door already
+      // (publicOwnerRefused); this cuts strangers off and moves the apps out.
+      if (roleChanged && user.role === "member")
+        unpublishAppsOfFormerOwner(user.id, announceApp);
       // The name snapshots on the member's agents, schedules and hooks follow
       // the rename. The rename is written: a failure here must not answer an
       // error.

@@ -69,7 +69,7 @@ import { AppPublicWarning } from "../components/AppPublicWarning.tsx";
 import { LoadingDots } from "../components/LoadingDots.tsx";
 import { MaskedInput } from "../components/MaskedInput.tsx";
 import { dialogInput } from "../components/dialog-styles.ts";
-import type { InviteWire, SessionWire } from "../../shared/types.ts";
+import type { AppWire, InviteWire, SessionWire } from "../../shared/types.ts";
 import { formatDateTime } from "../../shared/i18n/time.ts";
 import { GhostGraphic } from "../office/ghostVariants.tsx";
 import { formatNumber } from "../../shared/i18n/number.ts";
@@ -322,9 +322,11 @@ export function AskActionBlock({
                   ? "/api/office/update"
                   : step.kind === "storage-retention"
                     ? "/api/storage/retention"
-                    : browserMember
-                      ? "/api/me/browser"
-                      : null;
+                    : step.kind === "app-public"
+                      ? "/api/apps"
+                      : browserMember
+                        ? "/api/me/browser"
+                        : null;
   const [fetched, setFetched] = useState<unknown>(undefined);
   // Counts up to read again: after a refused Apply of a browser-access step,
   // and while its browser has not told its setting.
@@ -332,6 +334,8 @@ export function AskActionBlock({
   // A refused Apply of a browser-access step: the value shown may be old, so
   // Apply waits for the next read.
   const [stale, setStale] = useState(false);
+  // The first read has not ended.
+  const [fetching, setFetching] = useState(read !== null);
   const route = useRouteAsk({ step, askId, memberUserId, isMobile });
   useEffect(() => {
     if (!read) return;
@@ -342,7 +346,9 @@ export function AskActionBlock({
       })
       .catch(() => {})
       .finally(() => {
-        if (live) setStale(false);
+        if (!live) return;
+        setStale(false);
+        setFetching(false);
       });
     return () => {
       live = false;
@@ -2000,11 +2006,18 @@ export function AskActionBlock({
   }
 
   function appPublicView(s: Step<"app-public">): ActionView {
+    // Only an office owner's list has osUser.
+    const app = Array.isArray(fetched)
+      ? (fetched as AppWire[]).find(
+          (one) => one.name === s.name && one.createdAt === s.appCreatedAt,
+        )
+      : undefined;
+    const reach = fetching ? "loading" : app?.osUser;
     return {
       name: s.name,
       requested: { value: "public", label: t("apps.public.mark") },
       lines: [
-        <AppPublicWarning key="warning" />,
+        <AppPublicWarning key="warning" reach={reach} />,
         phase === "running" && (
           <div key="moving" role="status" style={muted}>
             {t("apps.public.moving")}
@@ -2013,6 +2026,8 @@ export function AskActionBlock({
       ],
       marks: {},
       gone: null,
+      // Not before the line on a break-out can be there.
+      waiting: fetching,
     };
   }
 

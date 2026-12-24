@@ -915,6 +915,64 @@ describe("app-ws relay: a stranger", () => {
       expect(browser.closes).toEqual(closedByOffice);
     });
 
+  // Task b7fb422c: for an app with a runner of its own, the door has no answer
+  // before the proof.
+  for (const [what, proved, closes] of [
+    ["stays when the proof holds", true, []],
+    ["is closed when it does not", false, closedByOffice],
+  ] as const)
+    it(`waits for a new proof at the recheck, and ${what}`, async () => {
+      const { srv } = await office();
+      let fresh = true;
+      let settle = () => {};
+      const result = await open(srv, "hello", "", {
+        stranger: {
+          door: () => (fresh ? "open" : "down"),
+          prove: () =>
+            fresh
+              ? null
+              : new Promise<void>((done) => {
+                  settle = () => {
+                    fresh = proved;
+                    done();
+                  };
+                }),
+        },
+        recheckMs: 60_000,
+      });
+      if (!result.ok) throw new Error("the socket was refused");
+      const { relay, browser } = result.opened;
+      fresh = false;
+      recheckOpenAppSockets();
+      await Bun.sleep(5);
+      expect(browser.closes).toEqual([]);
+      settle();
+      await Bun.sleep(5);
+      expect(browser.closes).toEqual([...closes]);
+      if (!proved) return;
+      relay.onUpstreamMessage({ kind: "text", text: "still here" });
+      expect(browser.sent).toEqual(["still here"]);
+    });
+
+  it("is closed in the same turn by a closed door, with no proof asked", async () => {
+    const { srv } = await office();
+    let answer: PublicDoor = "open";
+    let asked = 0;
+    const result = await open(srv, "hello", "", {
+      stranger: {
+        door: () => answer,
+        prove: () => (asked++, answer === "open" ? null : Promise.resolve()),
+      },
+      recheckMs: 60_000,
+    });
+    if (!result.ok) throw new Error("the socket was refused");
+    answer = "closed";
+    asked = 0;
+    recheckOpenAppSockets();
+    expect(result.opened.browser.closes).toEqual(closedByOffice);
+    expect(asked).toBe(0);
+  });
+
   it("is closed at once when the app is made private, and a member is not", async () => {
     const { srv, cookie } = await office();
     const stranger = await open(srv, "hello", "", {

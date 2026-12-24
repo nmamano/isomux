@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { STATE_ROOT } from "./config.ts";
 import { APP_STILL_STOPPING, AppSupervisorError } from "./app-supervisor.ts";
 import type { AppSupervisorRouter } from "./app-supervisor-router.ts";
+import { isIsolated } from "./app-isolation.ts";
 import type { AppRecord } from "../shared/types.ts";
 
 // The data folder of the office's apps (the production registry's,
@@ -27,6 +28,28 @@ export interface LeftApp {
   name: string;
   // Ran (or was starting) before its teardown.
   running: boolean;
+  // Was public. It is private now, also when the move failed.
+  madePrivate?: true;
+}
+
+// The apps that a move made private, for its result; null: none.
+export function madePrivateLine(
+  left: readonly Pick<LeftApp, "name" | "madePrivate">[],
+): string | null {
+  const names = left.filter((app) => app.madePrivate).map((app) => app.name);
+  if (names.length === 0) return null;
+  return names.length === 1
+    ? `the app ${names[0]} was public and is private now`
+    : `the apps ${names.join(", ")} were public and are private now`;
+}
+
+// A failure's reason, with the apps that are private now.
+export function reasonWithPrivateApps(
+  reason: string,
+  left: readonly Pick<LeftApp, "name" | "madePrivate">[],
+): string {
+  const line = madePrivateLine(left);
+  return line ? `${reason}; ${line}` : reason;
 }
 
 export interface MemberAppMoveDeps {
@@ -45,6 +68,16 @@ export interface MemberAppMoveDeps {
   provisionToken: (record: AppRecord) => boolean;
   revokeToken: (appName: string) => void;
   syncSecrets: () => void;
+  // A move leaves no app public or in a sandbox. Every app that moves is
+  // closed before the first teardown.
+  sandbox: {
+    // The app moves into or out of its sandbox: the move is refused.
+    busy: (name: string) => boolean;
+    // AppPublic.close.
+    close: (name: string) => AppRecord | null;
+    // After the proved teardown: the record says isolated: false.
+    left: (name: string) => void;
+  };
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   log?: (line: string) => void;
@@ -93,6 +126,10 @@ export function memberAppDataSources(
 // cannot be torn down, the apps already down go back up and this throws:
 // the move does not start while an app may still run.
 // `names`: only those apps of `userId` (an agent's host move).
+// No app stays public or in a sandbox: the new host has not proved one, and its
+// owner may not be allowed a public app. All are private before the first
+// teardown, so no stranger uses one app while another stops; each leaves its
+// sandbox after its own teardown is proved.
 export async function appsLeave(
   userId: string | null,
   names?: readonly string[],
@@ -112,12 +149,40 @@ export async function appsLeave(
   } catch {
     states = new Map();
   }
+  const refuseBusy = (name: string) => {
+    if (deps.sandbox.busy(name))
+      throw new Error("it moves into or out of its sandbox; try again");
+  };
+  const closed: { name: string; madePrivate: true }[] = [];
+  const stopped = (name: string, error: unknown) =>
+    new Error(
+      reasonWithPrivateApps(
+        `cannot stop the app ${name}: ${(error as Error).message}`,
+        closed,
+      ),
+      { cause: error },
+    );
+  for (const step of [
+    refuseBusy,
+    (name: string) => {
+      if (deps.sandbox.close(name) !== null)
+        closed.push({ name, madePrivate: true });
+    },
+  ])
+    for (const { name } of apps)
+      try {
+        step(name);
+      } catch (error) {
+        throw stopped(name, error);
+      }
   const left: LeftApp[] = [];
   for (const app of apps) {
     const state = states.get(app.name)?.state;
     const end = now() + LEAVE_WAIT_MS;
     try {
       for (;;) {
+        // Again: a publish can start while another app stops slowly.
+        refuseBusy(app.name);
         try {
           deps.supervisor.teardown(app.name);
           break;
@@ -129,17 +194,18 @@ export async function appsLeave(
           await sleep(LEAVE_PAUSE_MS);
         }
       }
+      left.push({
+        name: app.name,
+        running: state === "running" || state === "starting",
+        ...(closed.some((one) => one.name === app.name)
+          ? { madePrivate: true as const }
+          : {}),
+      });
+      if (isIsolated(app)) deps.sandbox.left(app.name);
     } catch (error) {
       appsArrive(userId, left);
-      throw new Error(
-        `cannot stop the app ${app.name}: ${(error as Error).message}`,
-        { cause: error },
-      );
+      throw stopped(app.name, error);
     }
-    left.push({
-      name: app.name,
-      running: state === "running" || state === "starting",
-    });
   }
   return left;
 }

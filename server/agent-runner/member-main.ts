@@ -8,6 +8,9 @@
 //   runner.js pty              the terminal sidecar (server/pty-sidecar.ts)
 //   runner.js opencode-helper  the OpenCode server helper
 //                              (server/backends/opencode/start-server.ts)
+//   runner.js app-sandbox [--probe] <spec>
+//                              the sandbox of a public app
+//                              (server/app-sandbox/run.ts)
 //
 // Each part is a dynamic import, so a process loads only its own part.
 
@@ -72,11 +75,15 @@ if (verb === "runner") {
   await ENTRIES[rest[0]]();
 } else if (verb === "pty" && rest.length === 0) {
   await import("../pty-sidecar.ts");
+} else if (verb === "app-sandbox" && rest.length > 0) {
+  // run.ts reads its own arguments from argv.
+  process.argv.splice(2, 1);
+  await import("../app-sandbox/run.ts");
 } else if (verb === "opencode-helper" && rest.length === 0) {
   await import("../backends/opencode/start-server.ts");
 } else {
   console.error(
-    "usage: runner.js runner --socket <path> --server-uid <uid> | entry <name> | pty | opencode-helper",
+    "usage: runner.js runner --socket <path> --server-uid <uid> | entry <name> | pty | opencode-helper | app-sandbox [--probe] <spec>",
   );
   process.exit(2);
 }

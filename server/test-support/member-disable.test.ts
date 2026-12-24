@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   handleMemberUserAdmin,
   setMemberUserAdminDeps,
+  type MemberUserAdminDeps,
 } from "../member-user-admin.ts";
 import {
   forgetMemberHost,
@@ -64,7 +65,12 @@ const PLAN = { userId: "", sources: [], personal: [] } as MemberMoveOutPlan;
 
 // Every step recorded with the record state it saw; `fail` throws there.
 // `waitHold` keeps the hold pending until releaseHolds().
-function moveDeps(fail?: string, waitHold = false, left: MoveLeft[] = []) {
+function moveDeps(
+  fail?: string,
+  waitHold = false,
+  left: MoveLeft[] = [],
+  extra: Partial<MemberUserAdminDeps> = {},
+) {
   const step = (name: string) => {
     steps.push(name);
     seen[name] = memberOsUserState(alice).kind;
@@ -92,6 +98,7 @@ function moveDeps(fail?: string, waitHold = false, left: MoveLeft[] = []) {
       };
     },
     applyPins: () => step("pins"),
+    ...extra,
   });
 }
 
@@ -127,6 +134,23 @@ describe("disable", () => {
       expect([name, seen[name]]).toEqual([name, "isolated"]);
     expect(memberOsUserState(alice).kind).toBe("none");
     expect(hostFor(alice) === officeAgentHost()).toBe(true);
+  });
+
+  // Task b7fb422c.
+  it("names the public apps that the move made private, also when it failed", async () => {
+    for (const fail of ["transfer", undefined]) {
+      moveDeps(fail, false, [], {
+        appsLeave: async () => [
+          { name: "gallery", running: true, madePrivate: true },
+        ],
+        appsArrive: () => {},
+      });
+      const { body } = await disable();
+      expect([fail, body.ok]).toEqual([fail, fail === undefined]);
+      expect(
+        String(fail === undefined ? body.warnings : body.reason),
+      ).toContain("gallery");
+    }
   });
 
   // Task 0410d3d9: conversationsStay makes the root command keep the OS user

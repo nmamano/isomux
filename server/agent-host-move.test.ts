@@ -80,6 +80,8 @@ interface Options {
   // A folder that a member's host cannot enter: `${userId}:${path}`.
   problems?: () => string[];
   apps?: () => AppRecord[];
+  // The apps of those that were public when they left.
+  public?: string[];
   fail?: Partial<
     Record<"stageIn" | "transferOut" | "setAccess" | "pins" | "vanish", boolean>
   >;
@@ -267,7 +269,11 @@ function world(o: Options) {
     },
     appsLeave: async (userId, names) => {
       events.push(`appsLeave ${userId} ${[...names].sort().join(",")}`);
-      return names.map((name) => ({ name, running: true }));
+      return names.map((name) => ({
+        name,
+        running: true,
+        ...(o.public?.includes(name) ? { madePrivate: true as const } : {}),
+      }));
     },
     appsArrive: (userId, left) => {
       events.push(
@@ -933,6 +939,25 @@ describe("the folder", () => {
     expect(w.planOutNames).toEqual([["app-ok"]]);
     expect(w.kept).toEqual([["app-hers"]]);
     expect(w.changes[0].appsStayed).toEqual(["app-hers"]);
+  });
+
+  // Task b7fb422c: nobody else says it; the request may be long over.
+  it("the agent's chat names a public app that the move made private, also when it failed", async () => {
+    for (const fail of [false, true]) {
+      const w = world({
+        from: () => zoe,
+        to: () => alice,
+        apps: () => [
+          app("gallery", zoe, "/srv/a"),
+          app("notes", zoe, "/srv/b"),
+        ],
+        public: ["gallery"],
+        ...(fail ? { fail: { stageIn: true } } : {}),
+      });
+      expect((await w.move()).ok).toBe(!fail);
+      expect(w.lines.join("\n")).toContain("gallery");
+      expect(w.lines.join("\n")).not.toContain("notes");
+    }
   });
 
   it("keeps with the old manager an app whose folder the new member cannot enter", async () => {

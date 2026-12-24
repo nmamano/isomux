@@ -53,7 +53,13 @@ import {
   runtimeSource,
 } from "./member-runtime.ts";
 import { checkMemberShare } from "./member-share-check.ts";
-import { appsArrive, appsLeave, type LeftApp } from "./member-app-move.ts";
+import {
+  appsArrive,
+  appsLeave,
+  madePrivateLine,
+  reasonWithPrivateApps,
+  type LeftApp,
+} from "./member-app-move.ts";
 import { placeMemberHome } from "./member-home-place.ts";
 import { STATE_ROOT } from "./config.ts";
 import { restoreMemberUnits } from "./office-move-members.ts";
@@ -749,6 +755,11 @@ function memberNamesOnOsUser(name: string, except: string): string[] {
   return membersOnOsUser(name, except).map((id) => getUserById(id)?.name ?? id);
 }
 
+const privateAppWarnings = (left: readonly LeftApp[]): string[] => {
+  const line = madePrivateLine(left);
+  return line ? [line] : [];
+};
+
 // disable (design 2.3): hold the member's agents, tear their apps down on
 // their host, mark moving, read their files back through their runner and
 // write them into the office, write the pins, remove the member's copies,
@@ -782,7 +793,11 @@ async function disableMove(userId: string): Promise<Response> {
     // Back on the member's host.
     deps.appsArrive(userId, left);
     deps.releaseMember(userId);
-    return json(200, { ok: false, ready: false, reason });
+    return json(200, {
+      ok: false,
+      ready: false,
+      reason: reasonWithPrivateApps(reason, left),
+    });
   };
   markMemberMoving(userId);
   const host = deps.moveHost(userId);
@@ -813,11 +828,13 @@ async function disableMove(userId: string): Promise<Response> {
   deps.releaseMember(userId);
   moved.done();
   const behind = moved.left ?? [];
+  const warnings = [
+    ...moveLeftWarnings(behind, "member"),
+    ...privateAppWarnings(left),
+  ];
   return json(200, {
     ok: true,
-    ...(behind.length > 0
-      ? { warnings: moveLeftWarnings(behind, "member") }
-      : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
     // The root command then keeps the OS user, whose home has them.
     ...(conversationsLeft(behind) ? { conversationsStay: true } : {}),
   });
@@ -943,7 +960,7 @@ async function runPlace(
       );
     }
     for (const line of end()) console.error(`[member-move] ${userId}: ${line}`);
-    return { failed: reason, kept: true };
+    return { failed: reasonWithPrivateApps(reason, left), kept: true };
   };
   try {
     recordMemberOsUser(userId, osUser, {
@@ -953,7 +970,10 @@ async function runPlace(
   } catch (error) {
     for (const line of end()) console.error(`[member-move] ${userId}: ${line}`);
     return {
-      failed: `cannot record the OS user: ${(error as Error).message}`,
+      failed: reasonWithPrivateApps(
+        `cannot record the OS user: ${(error as Error).message}`,
+        left,
+      ),
       kept: false,
     };
   }
@@ -1027,7 +1047,7 @@ async function runPlace(
         `cannot move the office's files of their agents: ${(error as Error).message}`,
       );
     }
-    warnings.push(...end());
+    warnings.push(...end(), ...privateAppWarnings(left));
     return { ready: true, warnings };
   } catch (error) {
     // Her home is placed and her record says so: what is left are warnings.
@@ -1035,6 +1055,7 @@ async function runPlace(
       const lines = [
         `the job ended early: ${(error as Error).message}`,
         ...end(),
+        ...privateAppWarnings(left),
       ];
       return { ready: true, warnings: lines };
     }
@@ -1125,7 +1146,7 @@ async function goOn(
     // Back on the host they left.
     deps.appsArrive(userId, left);
     deps.releaseMember(userId);
-    return notTaken(userId, reason);
+    return notTaken(userId, reasonWithPrivateApps(reason, left));
   };
   const end = Date.now() + deps.connectWaitMs;
   let connected = false;
@@ -1183,10 +1204,16 @@ async function goOn(
   if (marked)
     return notTaken(
       userId,
-      "the files moved, but the record still says they move; run enable again",
+      reasonWithPrivateApps(
+        "the files moved, but the record still says they move; run enable again",
+        left,
+      ),
     );
   staged?.deleteOfficeCopies();
-  const warnings = moveLeftWarnings(staged?.left ?? [], "office");
+  const warnings = [
+    ...moveLeftWarnings(staged?.left ?? [], "office"),
+    ...privateAppWarnings(left),
+  ];
   return json(200, {
     ok: true,
     ready: true,

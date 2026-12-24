@@ -17,10 +17,12 @@ import {
 import {
   createAppSupervisor,
   type RunResult,
+  type SandboxPlace,
   type SupervisorHost,
 } from "./app-supervisor.ts";
 import { reconcileAppTokens } from "./app-token-reconcile.ts";
 import { STATE_ROOT } from "./config.ts";
+import { memberSandboxRunner } from "./member-runtime.ts";
 import type { AppRecord } from "../shared/types.ts";
 
 const UNIT = "isomux-app-hello.service";
@@ -71,6 +73,7 @@ function rig(
     refusal?: string | null;
     without?: string;
     isolation?: false;
+    place?: SandboxPlace;
   } = {},
 ): Rig {
   const files = new Map<string, string>();
@@ -112,6 +115,7 @@ function rig(
             refusal: () => options.refusal ?? null,
             program: (name) =>
               name === options.without ? null : `/usr/bin/${name}`,
+            ...(options.place ? { place: options.place } : {}),
           },
         }),
   });
@@ -231,6 +235,67 @@ describe("app-supervisor: the unit of an isolated app", () => {
   it("limits the CPU also when nobody stated a limit", () => {
     expect(value(isolatedUnit(), "CPUQuota")).toMatch(/^[1-9]\d*%$/);
     expect(value(isolatedUnit(record({ cpus: 1.5 })), "CPUQuota")).toBe("150%");
+  });
+});
+
+// An owner with their own OS user (task b7fb422c): the runner is the one file
+// of their runtime, and every path of the spec is on their host.
+describe("app-supervisor: the unit of an isolated app in its owner's own OS user", () => {
+  const place: SandboxPlace = {
+    runner: memberSandboxRunner("/rt/bin"),
+    home: "/home/ann",
+    stateRoot: "/home/ann/.space",
+    // Only their host can say it: neither path is on this one.
+    realPath: (path) => (path === "/home/ann/link" ? "/home/ann/site" : null),
+  };
+  const app = record({ cwd: "/home/ann/link", userId: "u-ann" });
+
+  it("starts their runner with a spec of their own places", () => {
+    const r = rig(app, { place });
+    r.supervisor.regenerate(app);
+    const args = execArgs(value(r.files.get(UNIT_PATH)!, "ExecStart") ?? "");
+    expect(args.slice(1, -1)).toEqual(["/rt/bin/runner.js", "app-sandbox"]);
+    const spec = parseSpec(args.at(-1)!);
+    expect({
+      cwd: spec.cwd,
+      home: spec.home,
+      stateRoot: spec.stateRoot,
+      bun: [spec.bun, args[0]],
+    }).toEqual({
+      cwd: "/home/ann/site",
+      home: "/home/ann",
+      stateRoot: "/home/ann/.space",
+      bun: ["/rt/bin/bun", "/rt/bin/bun"],
+    });
+    // The probe of the switch tests the same command.
+    expect(r.supervisor.sandboxCommand!(app)).toEqual(args);
+  });
+
+  // MUTANT: isSandboxUnit knows the office's runner only.
+  it("knows its unit as a sandboxed one: starts it, restores it, and finds it current", () => {
+    const r = rig(app, { place });
+    r.supervisor.regenerate(app);
+    const unit = r.files.get(UNIT_PATH)!;
+    expect(r.supervisor.unitIsolationCurrent(app)).toBe(true);
+    expect(
+      r.supervisor.unitIsolationCurrent({ ...app, isolated: undefined }),
+    ).toBe(false);
+    r.supervisor.start("hello");
+    r.supervisor.restoreUnitFile("hello", unit);
+    expect(r.runs.map((argv) => argv[2])).toContain("start");
+  });
+
+  it("takes no other unit for a sandboxed one, whatever it names", () => {
+    for (const exec of [
+      "/bin/sh /home/ann/.space/apps/units/hello.sh",
+      `/rt/bin/bun /rt/bin/runner.js entry app-sandbox`,
+      `"/bin/sh" "/home/ann/runner.js app-sandbox.sh"`,
+    ]) {
+      const r = rig(app, { place });
+      r.files.set(UNIT_PATH, `[Service]\nExecStart=${exec}\n`);
+      expect(() => r.supervisor.start("hello")).toThrow(/sandbox/);
+      expect(r.runs.map((argv) => argv[2])).not.toContain("start");
+    }
   });
 });
 

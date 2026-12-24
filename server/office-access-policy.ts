@@ -52,7 +52,7 @@ import {
 import { appHostDomain, appPublicUrl } from "./app-domain.ts";
 import { appRegistry } from "./app-registry.ts";
 import { appShortUrl } from "./app-short-url.ts";
-import { shownRecord } from "./app-public.ts";
+import { forOfficeOwner, shownRecord } from "./app-public.ts";
 import { type AppRuntime, UNKNOWN_RUNTIME } from "./app-supervisor.ts";
 import {
   type AppViewerFacts,
@@ -96,7 +96,7 @@ import { webhookToWire } from "./routes/handlers/webhooks.ts";
 import { SPAWN_EXCEEDS_AGENT } from "./spawn-agent-limits.ts";
 import { spawnLimitRefusal, type SpawnLimitAgent } from "./policy/spawns.ts";
 import type { PolicyFailure } from "./policy/core.ts";
-import type { VisibilityMemo } from "./policy/visibility.ts";
+import { appListForm, type VisibilityMemo } from "./policy/visibility.ts";
 import type { TaskViewer } from "./task-visibility.ts";
 import { getUserById, listUsers } from "./users.ts";
 import {
@@ -950,6 +950,41 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     };
   }
 
+  // app.see (server/policy/visibility.ts): "see", then "owner" for the owner's
+  // form with canManage.
+  function projectAppForList(
+    identity: Identity,
+    record: AppRecord,
+    ownerWire: AppWire,
+    memo?: VisibilityMemo,
+  ): AppListWire | null {
+    const visibility = appVisibilityFacts(record);
+    const viewer = appViewerFacts(identity, visibility);
+    const form = appListForm(visibility, viewer, memo);
+    if (form === null) return null;
+    if (form === "viewer") return viewerAppWire(ownerWire);
+    const wire = { ...ownerWire, canManage: true as const };
+    return viewer.isOfficeOwner ? forOfficeOwner(wire) : wire;
+  }
+
+  // Tells who sees the app how it stands now, for a change outside its routes.
+  function announceApp(app: AppRecord): void {
+    try {
+      const wire = appWireForDependency(
+        app,
+        appSupervisor.states([app.name]).get(app.name),
+      );
+      pushAppDeltaToEachWs({
+        kind: "upserted",
+        ownerApp: { ...wire, canManage: true },
+        viewerApp: viewerAppWire(wire),
+        visibility: appVisibilityFacts(app),
+      });
+    } catch (err) {
+      console.error("[apps] could not announce a change:", err);
+    }
+  }
+
   function snapshotAppVisibility(
     include: (app: AppRecord) => boolean,
   ): Map<string, AppVisibilityFacts> {
@@ -997,6 +1032,7 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     accessChangeRefusal,
     accessibleRoomIdsForIdentity,
     agentMayOpenApp,
+    announceApp,
     announceAppAudienceChanges,
     announceCronjobHookAudience,
     announceWebhookAudienceChanges,
@@ -1019,6 +1055,7 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     scheduleMakerLimits,
     ownScheduleLimitsFor,
     projectCronjobFor,
+    projectAppForList,
     roomCwdChangeRefusal,
     roomFolderOnlyFor,
     sessionFolderRefusal,

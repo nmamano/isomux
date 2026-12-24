@@ -226,6 +226,7 @@ What stays open:
 - A hard link or an open file that they got while they could still reach an office file is not checked.
 - An owner can give them an account that can become root. Then none of this section holds.
 - Members who share one OS user can read each other's sign-ins, variables, secrets and agent tokens, so they can act as each other's agents. A member on an owner's OS user can act as that owner.
+- A public app of an office owner with their own OS user runs as that user, in the sandbox of section 4.6. Members who share the user can change the process that builds the sandbox.
 - An owner with their own OS user still sets office variables, which reach every agent of the office's user, so the OS user keeps their files apart and does not keep them from the office's files.
 
 ---
@@ -291,8 +292,9 @@ Each app has its own host name, a different origin from the office. The relay re
 
 - The relay refuses a POST, PUT, PATCH or DELETE from another origin, also from another host under the same parent domain. A GET is not checked.
 - An app session lasts at most 30 days, never longer than the office session.
-- **Public apps.** An office owner can make one app public. Then anyone opens its address without signing in, and the app runs in a sandbox (below). Only a browser session of an office owner does this, not an agent or a token; an agent can ask an owner. The app of a person with their own OS user cannot be public. The office and the other apps keep the sign-in.
-  - The relay lets a stranger in only while the record says public and the running process is proved to be in its sandbox. The proof is at most 1.5 seconds old. With any doubt, strangers get a 503.
+- **Public apps.** An office owner can make one app public. Then anyone opens its address without signing in, and the app runs in a sandbox (below). Only a browser session of an office owner does this, not an agent or a token; an agent can ask an owner. The app of a member with their own OS user stays private, unless the member is an office owner. The office and the other apps keep the sign-in.
+  - The relay lets a stranger in only while the record says public and the running process is proved to be in its sandbox. The proof is at most 3 seconds old. With any doubt, strangers get a 503.
+  - The app becomes private when its owner gets, loses or changes their own OS user, or has one and becomes a member.
   - A stranger's request carries no member headers. The proxy secret then proves only that the office passed the request on.
   - Making the app private cuts every stranger off at once. Then the app leaves its sandbox and can read what strangers stored, so check that data first. If the server cannot save the change, the app is private only until the next restart.
   - Limits for strangers, for each app: 32 requests at once, 16 WebSockets, 200 new requests per second and 25 MB per body. For all public apps: 128 requests and 32 WebSockets. There is no limit per visitor, so one person can fill one app's places. Members keep places of their own.
@@ -303,7 +305,8 @@ Each app has its own host name, a different origin from the office. The relay re
 - **The sandbox of public apps.** A public app runs in bubblewrap, in its own namespaces and with a system call filter. It sees its own folder read-only, its data folder, its own secrets and the system programs, and nothing else of the office, the agents or their sign-ins. It has no app token, so it cannot call the office.
   - Network: it reaches the internet and the server's DNS resolver. A packet filter refuses private ranges and each address of the server. A new address of the server is refused within about a second. A private network on public addresses stays reachable, and DNS can show private names.
   - If a part of the sandbox cannot be set up, the app does not start.
-  - What it does not stop: a bug in the kernel, or in the network helper, which runs as the office's OS user. An app can send traffic to the internet. A socket that a program puts in the app's folder or data folder while the app runs is reachable. What a stranger stores in the data folder is untrusted for an agent that reads or runs it.
+  - The sandbox runs as the OS user of the app's owner: the office's, or the owner's own. A stranger who breaks out reaches what that user can. For an owner's own OS user, that is their files and sign-ins, those of the other members who share the user, and through their agents the rest of the office. For an account that can become root, it is the whole server.
+  - What it does not stop: a bug in the kernel, or in the network helper, which runs as the same OS user. An app can send traffic to the internet. A socket that a program puts in the app's folder or data folder while the app runs is reachable. What a stranger stores in the data folder is untrusted for an agent that reads or runs it.
 
 ### 4.7 Webhooks
 

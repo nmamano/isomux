@@ -1208,6 +1208,10 @@ export class RunnerAgentHost implements AgentHost {
     return this.runtimePath;
   }
 
+  fsWithin(limitMs: number): AgentFs {
+    return runnerAgentFs(this.socketPath, limitMs);
+  }
+
   spawnPipe(argv: string[]): AgentProcess {
     return new RunnerProcess(this.socketPath, argv);
   }

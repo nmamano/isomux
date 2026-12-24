@@ -393,6 +393,10 @@ export function proveAppRunning(ctx: {
   apps: readonly AppRecord[];
   supervisor: AppSupervisor;
 }): { ok: true } | { ok: false; response: Response } {
+  // A stranger is here because the door proved that this app runs, in its
+  // sandbox (app-public.ts). The question below asks the runner of every member
+  // with an app, on the office's thread, and a member's runner can hang.
+  if (ctx.stranger) return { ok: true };
   let runtime: AppRuntime | undefined;
   try {
     runtime = ctx.supervisor
@@ -400,7 +404,7 @@ export function proveAppRunning(ctx: {
       .get(ctx.app.name);
   } catch (err) {
     logRelayFailure(
-      { key: permitKey(ctx.app), stranger: !!ctx.stranger },
+      { key: permitKey(ctx.app), stranger: false },
       "[app-proxy] supervisor unreadable; refusing app:",
       err,
     );

@@ -6,6 +6,8 @@
 //   at register and at a cwd change; a folder that is not there is refused;
 // - her app's data folder is made in her agent space, through her host, and
 //   a delete sets it aside there;
+// - the folder check of a sandboxed app asks her runner once, for her own
+//   paths, and for another person's app never;
 // - a start whose host holds no token that matches gets a new one first;
 // - at her runner's connect, her app the lock stopped starts, and her app
 //   her pack does not allow stops.
@@ -13,7 +15,10 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { resetStateRoot } from "./temp-state.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createMember, updateUserById } from "../users.ts";
+import { homedir } from "node:os";
+import { isolationPrecheck } from "../app-isolation.ts";
+import { officeIsolationHost } from "../app-isolation-host.ts";
+import { createMember, getUserByName, updateUserById } from "../users.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
 import { appRegistry } from "../app-registry.ts";
 import { appTokens } from "../app-tokens.ts";
@@ -32,7 +37,7 @@ import {
   createFakeAppSupervisor,
   type FakeAppSupervisor,
 } from "./fake-app-supervisor.ts";
-import type { AgentInfo } from "../../shared/types.ts";
+import type { AgentInfo, AppRecord } from "../../shared/types.ts";
 
 let server: TestServer | null = null;
 let iso: IsolatedMember | null = null;
@@ -192,6 +197,97 @@ describe("an isolated member's app", () => {
       now !== "" && now !== first,
       appTokens.matches("alice-tok", now),
     ]).toEqual([true, true]);
+  });
+});
+
+// Task b7fb422c: the folder of a sandboxed app is judged by real paths, and
+// each host resolves its own.
+describe("the folder check of a sandboxed app", () => {
+  // The office's own check, on a server that has every program.
+  const refusal = (app: AppRecord) =>
+    isolationPrecheck(app, {
+      ...officeIsolationHost()!,
+      platform: "linux",
+      inContainer: false,
+      program: (name) => `/usr/bin/${name}`,
+      bwrapVersion: () => "0.9.0",
+    });
+  const of = (userId: string, cwd: string, dataDir: string): AppRecord =>
+    ({
+      ...{ name: "shop", hostLabel: "shop", hostGen: 1, port: 21000 },
+      ...{ command: "x", username: null, createdBy: "x", createdAt: 1 },
+      ...{ userId, cwd, dataDir },
+    }) as AppRecord;
+  // Reaches her host once, so that her fake runner is there.
+  async function withRunner() {
+    const o = await office();
+    const reg = await o.call("POST", "/api/apps", {
+      name: "alice-app",
+      command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
+      cwd: "~/app-sub",
+    });
+    expect(reg.status).toBe(201);
+    const runner = o.hers.runner!;
+    const asked = () =>
+      runner.requests.flatMap((r) =>
+        r.op === "fs" && r.call === "realpaths" ? [r.paths] : [],
+      );
+    return { ...o, runner, asked };
+  }
+
+  it("asks her runner once for her app, for her own paths only, and finds a folder behind her link", async () => {
+    const o = await withRunner();
+    const site = join(o.home, "site");
+    const app = of(o.alice, site, join(o.agentRoot, "apps", "data", "shop"));
+    // Not there on her host.
+    expect(refusal(app)).toBeString();
+    o.runner.fs.set(site, { kind: "dir" });
+    const before = o.asked().length;
+    expect(refusal(app)).toBeNull();
+    const calls = o.asked().slice(before);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain(site);
+    expect(calls[0]).toContain(join(o.home, "app-sub"));
+    expect(calls[0]!.filter((path) => !path.startsWith(o.home))).toEqual([]);
+    // Her other app's folder leads into this one.
+    o.runner.links.set(join(o.home, "app-sub"), join(site, "admin"));
+    expect(refusal(app)).toContain("alice-app");
+  });
+
+  // An enable moves no code folder, so this is what an owner meets first.
+  it("a folder in the office's home is refused with the home that it must be in", async () => {
+    const o = await withRunner();
+    o.runner.fs.set(o.srv.workDir, { kind: "dir" });
+    const app = of(
+      o.alice,
+      o.srv.workDir,
+      join(o.agentRoot, "apps", "data", "shop"),
+    );
+    expect(refusal(app)).toContain(o.home);
+  });
+
+  it("a runner that does not answer refuses her app", async () => {
+    const o = await withRunner();
+    const site = join(o.home, "site");
+    o.runner.fs.set(site, { kind: "dir" });
+    const app = of(o.alice, site, join(o.agentRoot, "apps", "data", "shop"));
+    expect(refusal(app)).toBeNull();
+    o.runner.hung = true;
+    expect(refusal(app)).toBeString();
+  });
+
+  // MUTANT: every host is asked for its own paths. Her runner that hangs would
+  // hold the office at each start of another person's app.
+  it("asks her runner nothing for an app of the office's OS user", async () => {
+    const o = await withRunner();
+    const site = join(homedir(), "isomux-folder-check");
+    const before = o.runner.requests.length;
+    // The enabling condition: her agent and her app are in the office.
+    expect(appRegistry.list().map((a) => a.userId)).toContain(o.alice);
+    refusal(of(getUserByName("AppsMorgan")!.id, site, "/data/shop"));
+    expect(o.runner.requests.length).toBe(before);
   });
 });
 

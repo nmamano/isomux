@@ -82,7 +82,11 @@ import { trackUiBuild, type UiBuildTracker } from "./ui-build.ts";
 import { createTurnEndWatch } from "./turn-end-watch.ts";
 import { ProviderAccountManager } from "./provider-account-manager.ts";
 import { appHostingUnsupportedReason } from "./app-hosting.ts";
-import { createIsolationHost, setIsolationHost } from "./app-isolation-host.ts";
+import {
+  createIsolationHost,
+  officeIsolation,
+  setIsolationHost,
+} from "./app-isolation-host.ts";
 import {
   defaultAppSupervisor,
   defaultOfficeAppUid,
@@ -483,14 +487,19 @@ export function createManagers(
       };
     },
     memberName: (userId) => getUserById(userId)?.name ?? userId,
-    record: (name) => appRegistry.get(name),
+    isolation: officeIsolation,
+    agentHost: hostFor,
     memberSupervisor: startOpts.memberAppSupervisor,
   });
   setIsolationHost(
     createIsolationHost({
       platform: hostPlatform,
-      ownerHasOsUser: hasMemberOsUser,
-      agentCwds: () => agentManager.getAllAgents().map((agent) => agent.cwd),
+      agents: () =>
+        agentManager
+          .getAllAgents()
+          .map((agent) => ({ cwd: agent.cwd, userId: agent.userId ?? null })),
+      ownerPlace: (userId) => appSupervisor.ownerPlace(userId),
+      agentHost: hostFor,
       sandboxCommand: (app) => appSupervisor.sandboxCommand!(app),
     }),
   );

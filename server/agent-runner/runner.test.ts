@@ -22,6 +22,7 @@ import {
   setOfficeAgentHost,
   type SpawnChildOptions,
 } from "../agent-host.ts";
+import { SANDBOX_REFUSED_EXIT } from "../app-sandbox/spec.ts";
 import { claudeProjectDir } from "../cwd-utils.ts";
 import {
   copySessionFilesInAgentSpace,
@@ -1268,6 +1269,18 @@ describe("member-main", () => {
       expect([args.join(" "), run(args).status]).toEqual([args.join(" "), 2]);
   });
 
+  // Task b7fb422c. The walls themselves: app-sandbox/sandbox.live.test.ts.
+  // MUTANT: the verb stays in the arguments, so --probe is not the first one
+  // (dies on the reason, which the probe's caller reads from stdout).
+  it("app-sandbox runs the sandbox runner, with --probe too", () => {
+    const plain = run(["app-sandbox", "{}"]);
+    expect([plain.status, plain.stdout]).toEqual([SANDBOX_REFUSED_EXIT, ""]);
+    expect(plain.stderr).toContain("spec");
+    const probe = run(["app-sandbox", "--probe", "{}"]);
+    expect(probe.status).toBe(SANDBOX_REFUSED_EXIT);
+    expect(probe.stdout).toContain("spec");
+  });
+
   // The built file, run through runtime/current as its unit runs it: the
   // dynamic imports are in the one file, the entries run, and the runner
   // listens with the member mode. The hash it reports needs a real foreign
@@ -1296,6 +1309,11 @@ describe("member-main", () => {
       spawnSync(process.execPath, [viaCurrent, "nope"], { timeout: 15_000 })
         .status,
     ).toBe(2);
+    expect(
+      spawnSync(process.execPath, [viaCurrent, "app-sandbox", "{}"], {
+        timeout: 15_000,
+      }).status,
+    ).toBe(SANDBOX_REFUSED_EXIT);
     const child = Bun.spawn(
       [
         process.execPath,

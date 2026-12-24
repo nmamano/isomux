@@ -130,6 +130,7 @@ export type AppErrorCode =
   | "no_public_address"
   | "app_not_running"
   | "sandbox_failed"
+  | "stays_private"
   | "made_private"
   // This host cannot run apps at all (no systemd: macOS). HTTP 501, and every
   // route that would change or run an app answers it before any side effect.

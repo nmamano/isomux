@@ -771,8 +771,8 @@ function StatusRow({
   );
 }
 
-// The member's public apps that turning this on would stop: an app of a member
-// with their own OS user has no sandbox. On the page and on the ask card.
+// The member's public apps that turning this on would make private: an app that
+// moves to another OS user does not stay public. On the page and on the ask card.
 export function OsUserPublicApps({ apps }: { apps: string[] }) {
   const { rich, language } = useI18n();
   return (

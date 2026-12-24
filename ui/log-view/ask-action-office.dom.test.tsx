@@ -269,8 +269,15 @@ it("an Apply that destroys something asks again: the first click runs nothing, t
 
 // Nil's demand (task 505d8d4f): the owner reads the same warning on the card
 // as in the dialog of the Apps page (AppsView.public.dom.test.tsx).
+// So also what a break-out reaches for an owner with their own OS user (task
+// b7fb422c).
 it("an app-public card names the app and shows the whole warning before the first click", async () => {
-  const { view, block } = await mountSteps([
+  let answerApps = (_apps: unknown) => {};
+  read = (path) =>
+    path === "/api/apps"
+      ? new Promise((resolve) => (answerApps = resolve))
+      : undefined;
+  const { view, block, apply } = await mountSteps([
     ["pub00001", { kind: "app-public", name: "habits", appCreatedAt: 1 }],
   ]);
   const warning = block("pub00001")!.querySelector<HTMLElement>(
@@ -278,6 +285,18 @@ it("an app-public card names the app and shows the whole warning before the firs
   )!;
   expect(block("pub00001")!.textContent).toContain("habits");
   expect(missingWarningLines(warning)).toEqual([]);
+  // Nobody agrees before the last line of the warning is there.
+  expect(apply("pub00001")!.disabled).toBe(true);
+  await act(async () =>
+    answerApps([{ name: "habits", createdAt: 1, osUser: "shared" }]),
+  );
+  await waitFor(() =>
+    expect(
+      block("pub00001")!.querySelector<HTMLElement>("[data-app-public-reach]")
+        ?.dataset.appPublicReach,
+    ).toBe("shared"),
+  );
+  expect(apply("pub00001")!.disabled).toBe(false);
   view.unmount();
 });
 

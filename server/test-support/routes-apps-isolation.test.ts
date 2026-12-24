@@ -159,7 +159,6 @@ it("an isolated app cannot move to a folder that holds an agent's", async () => 
   setIsolationHost({
     platform: "linux",
     inContainer: false,
-    ownerHasOsUser: () => false,
     program: (name) => `/usr/bin/${name}`,
     bwrapVersion: () => "0.9.0",
     office: () => ({
@@ -167,8 +166,8 @@ it("an isolated app cannot move to a folder that holds an agent's", async () => 
       stateRoot: "/office-state",
       agentFolders: [join(shared, "agent")],
       apps: [],
+      realPath: (path) => path,
     }),
-    realPath: (path) => path,
     probe: () => Promise.resolve(null),
   });
   expect(

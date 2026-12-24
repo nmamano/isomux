@@ -13,6 +13,9 @@ import {
   expect,
   it,
 } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import {
   NAVIGATION_HEADERS,
   NOT_FOUND,
@@ -20,6 +23,7 @@ import {
   anAgentToken,
   anySandbox,
   appHost,
+  deleteApp,
   expectAuthRequired,
   expectBounce,
   expectPlaceholder,
@@ -35,13 +39,27 @@ import {
   TEST_APP_RESPONSE_HEADERS,
   type RawResponse,
 } from "./app-host-test-kit.ts";
+import {
+  createFakeAppSupervisor,
+  type FakeAppSupervisor,
+} from "./fake-app-supervisor.ts";
+import {
+  createFakeMemberRunner,
+  type FakeMemberRunner,
+} from "./fake-member-runner.ts";
 import { startTestServer, type TestServer } from "./harness.ts";
+import { isolateMember, type IsolatedMember } from "./member-host-fixture.ts";
 import { api, body, errCode } from "./routes-apps-fixture.ts";
 import {
   APP_BAD_ORIGIN_BODY,
   APP_BUSY_BODY,
   APP_STOPPED_BODY,
 } from "../app-host-responses.ts";
+import { localAgentHost } from "../agent-host.ts";
+import { isolationChanging, isolationStopping } from "../app-isolation.ts";
+import { DOOR_PROOF_MS } from "../app-public.ts";
+import { createMemberAppHost } from "../member-app-host.ts";
+import { connectMemberHost, forgetMemberHost } from "../member-hosts.ts";
 import { mintApiToken } from "../api-tokens.ts";
 import { evictSessionsForUserId } from "../auth.ts";
 import {
@@ -50,6 +68,7 @@ import {
 } from "../app-isolation-host.ts";
 import { appRegistrationKey } from "../app-lifecycle.ts";
 import { appRegistry } from "../app-registry.ts";
+import { recheckOpenAppSockets } from "../app-ws-relay.ts";
 import { forgetMemberOsUser, recordMemberOsUser } from "../member-os-users.ts";
 import {
   STRANGER_REQUESTS_PER_SECOND,
@@ -136,6 +155,7 @@ const FORGED = {
 describe("the door of an app host", () => {
   it("lets a stranger into a public app over HTTP and WebSocket, with no member and no forged one", async () => {
     const o = await office(PUBLIC);
+    const before = o.srv.appSupervisor.calls.length;
     const page = await o.get("/page?x=1", { ...NAVIGATION_HEADERS, ...FORGED });
     expect([page.status, page.body]).toEqual([200, "the app"]);
     // A cookie that opens nothing does not send them away.
@@ -153,6 +173,11 @@ describe("the door of an app host", () => {
     ws.client.drop();
     const nobody = { "x-isomux-proxy-secret": proxySecretOf(APP) };
     expect(o.seen.map(isomuxHeaders)).toEqual([nobody, nobody, nobody]);
+    // The proof of the door says that it runs. The other question goes to the
+    // runner of every member, which can hang.
+    expect(
+      o.srv.appSupervisor.calls.slice(before).filter((c) => /^states:/.test(c)),
+    ).toEqual([]);
     // The office's own paths on the host stay the office's.
     expectPlaceholder(await o.get("/__isomux/x"), NOT_FOUND, "reserved");
   });
@@ -457,10 +482,12 @@ describe("the routes", () => {
     expect(missing.status).toBe(404);
   });
 
-  // Task 33527ee8: the Apps page reads it before it shows the warning.
-  it("an office owner sees which apps have an owner with their own OS user, and a viewer does not", async () => {
+  // The Apps page reads both before it shows the warning (tasks 33527ee8,
+  // b7fb422c).
+  it("an office owner sees which apps stay private and what a break-out reaches; nobody else sees the second", async () => {
     const o = await office();
     const morgan = getUserByName("Morgan")!.id;
+    const casey = getUserByName(o.member.username)!.id;
     const add = (name: string, userId: string | null) =>
       appRegistry.register({
         name,
@@ -470,7 +497,7 @@ describe("the routes", () => {
         username: null,
         createdBy: "x",
       });
-    add("theirs", getUserByName(o.member.username)!.id);
+    add("theirs", casey);
     add("nobodys", null);
     const owner = (await secondOwner()).rawSessionId;
     const rows = async (rawSessionId: string) =>
@@ -480,17 +507,41 @@ describe("the routes", () => {
             .body as AppListWire[]
         ).map((row) => [
           row.name,
-          "ownerHasOsUser" in row ? row.ownerHasOsUser : "absent",
+          [
+            "staysPrivate" in row ? row.staysPrivate : "-",
+            "osUser" in row ? row.osUser : "-",
+          ],
         ]),
       );
-    const none = { [APP]: "absent", theirs: "absent", nobodys: "absent" };
+    const none = { [APP]: ["-", "-"], theirs: ["-", "-"], nobodys: ["-", "-"] };
     expect(await rows(owner)).toEqual(none);
-    recordMemberOsUser(morgan, { name: "morgan-os", uid: 4242 });
+    const mine = { name: "morgan-os", uid: 4242 };
     try {
-      expect(await rows(owner)).toEqual({ ...none, [APP]: true });
-      expect((await rows(o.member.rawSessionId))[APP]).toBe("absent");
+      // Morgan is an office owner, so the app may be public.
+      recordMemberOsUser(morgan, mine);
+      expect(await rows(owner)).toEqual({ ...none, [APP]: ["-", "own"] });
+      recordMemberOsUser(casey, { name: "casey-os", uid: 4243 });
+      expect(await rows(owner)).toEqual({
+        ...none,
+        [APP]: ["-", "own"],
+        theirs: [true, "own"],
+      });
+      const viewer = await rows(o.member.rawSessionId);
+      expect(viewer[APP]).toEqual(["-", "-"]);
+      expect(viewer.theirs![1]).toBe("-");
+      // Two members on one OS user.
+      recordMemberOsUser(casey, mine);
+      expect(await rows(owner)).toEqual({
+        ...none,
+        [APP]: ["-", "shared"],
+        theirs: [true, "shared"],
+      });
+      // An account that can become root: more than the other members' files.
+      recordMemberOsUser(morgan, mine, { adopted: true, rootCapable: true });
+      expect((await rows(owner))[APP]).toEqual(["-", "root"]);
     } finally {
       forgetMemberOsUser(morgan);
+      forgetMemberOsUser(casey);
     }
     expect(await rows(owner)).toEqual(none);
   });
@@ -544,5 +595,401 @@ describe("the routes", () => {
       headers: NAVIGATION_HEADERS,
     });
     expectBounce(page, { label, path: "/" }, "off");
+  });
+});
+
+// An office owner with their own OS user (task b7fb422c). Their runner proves
+// the sandbox; here a stand-in for it answers systemctl. The proof itself is in
+// member-app-proof.test.ts, and the wait for it in app-public.test.ts.
+describe("the app of an owner with their own OS user", () => {
+  let iso: IsolatedMember | null = null;
+  let gate = "";
+  afterEach(() => {
+    iso?.dispose();
+    iso = null;
+    if (gate) rmSync(dirname(gate), { recursive: true, force: true });
+    gate = "";
+  });
+
+  const RUN_ID = "0123456789abcdef0123456789abcdef";
+  // yes, no: the answer. held: yes, after letGo(). hangs: none.
+  type Answer = "yes" | "no" | "held" | "hangs";
+
+  async function ownOffice(flags: { public?: true; isolated?: true } = PUBLIC) {
+    const hers: { runner?: FakeMemberRunner; supervisor?: FakeAppSupervisor } =
+      {};
+    let blockingProofs = 0;
+    const srv = await startFlatOffice((s) => (server = s), {
+      startServer: {
+        memberAppSupervisor: (userId, target) => {
+          const runner = (hers.runner ??= createFakeMemberRunner(target));
+          if (!hers.supervisor) {
+            hers.supervisor = createFakeAppSupervisor();
+            hers.supervisor.isolationActive = () => {
+              blockingProofs++;
+              return true;
+            };
+          }
+          const host = createMemberAppHost({
+            ...target,
+            userId,
+            memberName: "Morgan",
+            call: runner.call,
+          });
+          return { host, supervisor: hers.supervisor };
+        },
+      },
+    });
+    const token = await anAgentToken(srv);
+    const label = await registerApp(srv, token, APP);
+    const morgan = getUserByName("Morgan")!.id;
+    const owner = await secondOwner();
+    anySandbox(srv);
+    appRegistry.update(APP, flags);
+    // As a real enable, which moves the app to its owner's host.
+    srv.appSupervisor.teardown(APP);
+    iso = await isolateMember(morgan);
+    const proof = { answer: "yes" as Answer, asks: 0 };
+    gate = join(mkdtempSync(join(tmpdir(), "own-os-user-")), "go");
+    const { host } = iso.member;
+    const units = join(host.agentRoot(), "apps", "units");
+    mkdirSync(units, { recursive: true });
+    writeFileSync(join(units, `${APP}.ready`), RUN_ID);
+    host.spawnChild = (argv) => {
+      proof.asks++;
+      const unit = argv.find((arg) => arg.endsWith(".service"));
+      const said = `Id=${unit}\\nActiveState=${proof.answer === "no" ? "inactive" : "active"}\\nInvocationID=${RUN_ID}\\n`;
+      const wait =
+        proof.answer === "hangs"
+          ? "exec sleep 20;"
+          : proof.answer === "held"
+            ? `while [ ! -e '${gate}' ]; do sleep 0.02; done;`
+            : "";
+      return localAgentHost.spawnChild([
+        "sh",
+        "-c",
+        `${wait} printf '${said}'`,
+      ]);
+    };
+    const seen: Seen = [];
+    startApp(seen);
+    return {
+      ...{ srv, token, label, morgan, owner, seen, proof, hers },
+      agentRoot: host.agentRoot(),
+      get: () =>
+        raw(srv.port, { host: appHost(label), headers: NAVIGATION_HEADERS }),
+      letGo: () => writeFileSync(gate, ""),
+      // Every call that holds the office thread until a runner or systemd
+      // answers.
+      blocking: () =>
+        blockingProofs +
+        hers.runner!.requests.length +
+        [...hers.supervisor!.calls, ...srv.appSupervisor.calls].filter((c) =>
+          c.startsWith("states:"),
+        ).length,
+      asked: async (times: number) => {
+        for (let i = 0; i < 400 && proof.asks < times; i++) await Bun.sleep(5);
+        expect(proof.asks).toBe(times);
+      },
+    };
+  }
+
+  // MUTANT: a stranger still goes through proveAppRunning, which asks every
+  // member's runner on the office thread.
+  it("lets the first stranger in over HTTP and WebSocket, with no call that blocks the office", async () => {
+    const o = await ownOffice();
+    const before = o.blocking();
+    const page = await o.get();
+    expect([page.status, page.body]).toEqual([200, "the app"]);
+    const ws = await wsConnect(o.srv.port, { host: appHost(o.label) });
+    if (!ws.ok) throw new Error(`upgrade: ${ws.response.status}`);
+    ws.client.send("hi");
+    expect(await ws.client.next()).toEqual({ kind: "text", text: "hi" });
+    ws.client.drop();
+    expect(o.blocking()).toBe(before);
+    expect(o.proof.asks).toBeGreaterThan(0);
+    expect(o.seen).toHaveLength(2);
+  });
+
+  it("a runner that hangs costs each stranger one wait and a 503, and nobody else anything", async () => {
+    const o = await ownOffice();
+    o.proof.answer = "hangs";
+    const before = o.blocking();
+    const begin = performance.now();
+    const waiting = Promise.all([o.get(), o.get(), o.get()]);
+    await o.asked(1);
+    // The office answers meanwhile, and still knows the owner's apps.
+    const list = await api(o.srv, "/api/apps", {
+      rawSessionId: o.owner.rawSessionId,
+    });
+    expect((list.body as AppListWire[]).map((a) => [a.name, a.state])).toEqual([
+      [APP, "running"],
+    ]);
+    expect(performance.now() - begin).toBeLessThan(1_000);
+    for (const page of await waiting)
+      expect([page.status, page.body]).toEqual([503, APP_STOPPED_BODY]);
+    expect(performance.now() - begin).toBeLessThan(3_000);
+    expect(o.proof.asks).toBe(1);
+    expect(o.seen).toEqual([]);
+    // Only the list of the owner asked in the old way.
+    const listed = o.blocking() - before;
+    expect((await o.get()).status).toBe(503);
+    expect(o.blocking() - before).toBe(listed);
+  });
+
+  it("counts a stranger before the wait, and once", async () => {
+    const o = await ownOffice();
+    const key = appRegistrationKey(appRegistry.get(APP)!);
+    const fill = (count: number) => {
+      _testResetStrangerLimits();
+      const now = Date.now();
+      for (let n = 0; n < count; n++) countStrangerRequest(key, now);
+    };
+    fill(STRANGER_REQUESTS_PER_SECOND - 1);
+    expect((await o.get()).status).toBe(200);
+    await Bun.sleep(DOOR_PROOF_MS + 50);
+    o.proof.answer = "hangs";
+    let quick: number | null = null;
+    // A second may end between the fill and the request: fill again.
+    for (let i = 0; i < 3 && quick !== 429; i++) {
+      fill(STRANGER_REQUESTS_PER_SECOND);
+      quick = await Promise.race([
+        o.get().then((page) => page.status),
+        Bun.sleep(500).then(() => null),
+      ]);
+    }
+    expect(quick).toBe(429);
+  });
+
+  // MUTANT: the relay and the door get the record from before the wait.
+  it("a change while a stranger waits counts: private, an owner who is a member now, another app of that name", async () => {
+    const o = await ownOffice();
+    const during = async (change: () => unknown) => {
+      await Bun.sleep(DOOR_PROOF_MS + 50);
+      rmSync(gate, { force: true });
+      o.proof.answer = "held";
+      o.proof.asks = 0;
+      const page = o.get();
+      await o.asked(1);
+      await change();
+      o.letGo();
+      return await page;
+    };
+    // The enabling condition: with no change, the held stranger gets in.
+    expect((await during(() => {})).body).toBe("the app");
+    o.seen.length = 0;
+    expectBounce(
+      await during(() => appRegistry.update(APP, { public: false })),
+      { label: o.label, path: "/" },
+      "private",
+    );
+    appRegistry.update(APP, PUBLIC);
+    expectBounce(
+      await during(() => updateUserById(o.morgan, { role: "member" })),
+      { label: o.label, path: "/" },
+      "a member now",
+    );
+    updateUserById(o.morgan, { role: "owner" });
+    const again = await during(async () => {
+      await deleteApp(o.srv, o.token, APP);
+      await registerApp(o.srv, o.token, APP);
+      appRegistry.update(APP, PUBLIC);
+    });
+    expectPlaceholder(again, NOT_FOUND, "registered again");
+    expect(o.seen).toEqual([]);
+  }, 15_000);
+
+  it("another office owner makes it public, and it is refused once its owner is a member", async () => {
+    const o = await ownOffice({ isolated: true });
+    const publish = () =>
+      api(o.srv, `/api/apps/${APP}/publish`, {
+        method: "POST",
+        rawSessionId: o.owner.rawSessionId,
+        body: { createdAt: appRegistry.get(APP)!.createdAt },
+      });
+    expect((await publish()).status).toBe(200);
+    expect((await o.get()).body).toBe("the app");
+    updateUserById(o.morgan, { role: "member" });
+    const refused = await publish();
+    expect([refused.status, errCode(refused)]).toEqual([409, "stays_private"]);
+  });
+
+  // MUTANT: a proof that is only old ends the socket.
+  it("an open socket of a stranger goes on after a new proof, and ends without one", async () => {
+    const o = await ownOffice();
+    const ws = await wsConnect(o.srv.port, { host: appHost(o.label) });
+    if (!ws.ok) throw new Error(`upgrade: ${ws.response.status}`);
+    const recheck = async () => {
+      await Bun.sleep(DOOR_PROOF_MS + 50);
+      const { asks } = o.proof;
+      recheckOpenAppSockets();
+      await o.asked(asks + 1);
+    };
+    await recheck();
+    // The next request needs the answer of that proof.
+    expect((await o.get()).status).toBe(200);
+    ws.client.send("still here");
+    expect(await ws.client.next()).toEqual({
+      kind: "text",
+      text: "still here",
+    });
+    o.proof.answer = "no";
+    await recheck();
+    expect(await ws.client.next()).toMatchObject({ kind: "close", code: 1008 });
+  }, 15_000);
+
+  const demote = (o: Awaited<ReturnType<typeof ownOffice>>) =>
+    api(o.srv, "/api/users/Morgan", {
+      method: "PATCH",
+      rawSessionId: o.owner.rawSessionId,
+      body: { role: "member" },
+    });
+  const flagsNow = () => {
+    const app = appRegistry.get(APP)!;
+    return { public: app.public === true, isolated: app.isolated === true };
+  };
+
+  it("becomes private when its owner is made a member, and strangers are cut off", async () => {
+    const o = await ownOffice();
+    const ws = await wsConnect(o.srv.port, { host: appHost(o.label) });
+    if (!ws.ok) throw new Error(`upgrade: ${ws.response.status}`);
+    expect((await demote(o)).status).toBe(200);
+    expect(await ws.client.next()).toMatchObject({ kind: "close", code: 1008 });
+    for (let i = 0; i < 200 && flagsNow().isolated; i++) await Bun.sleep(5);
+    expect(flagsNow()).toEqual({ public: false, isolated: false });
+    expectBounce(await o.get(), { label: o.label, path: "/" }, "after");
+  });
+
+  // MUTANTS: the role change waits for the move out, or fails with it; nothing
+  // moves the app out at the next connect.
+  it("a runner that is not ready holds up neither the role change nor the closed door, and the app leaves its sandbox when it connects", async () => {
+    const o = await ownOffice();
+    forgetMemberHost(o.morgan);
+    expect((await demote(o)).status).toBe(200);
+    expect(getUserByName("Morgan")!.role).toBe("member");
+    expect(flagsNow()).toEqual({ public: false, isolated: true });
+    expectBounce(await o.get(), { label: o.label, path: "/" }, "not ready");
+    expect(await connectMemberHost(o.morgan)).toBe(true);
+    expect(flagsNow()).toEqual({ public: false, isolated: false });
+    expect(o.hers.supervisor!.tokenFiles.has(APP)).toBe(true);
+  });
+
+  // The host of an owner who is a member now, with their app still in its
+  // sandbox. Each stop is only queued, and as in systemd a start or a restart
+  // takes its place.
+  async function slowToStop() {
+    const o = await ownOffice({ isolated: true });
+    updateUserById(o.morgan, { role: "member" });
+    forgetMemberHost(o.morgan);
+    const hers = (o.hers.supervisor ??= createFakeAppSupervisor());
+    hers.install(appRegistry.get(APP)!);
+    const { restart, start, stop } = hers;
+    let queued: Timer | undefined;
+    hers.stop = (name) => {
+      hers.calls.push(`stop:${name}`);
+      queued ??= setTimeout(() => stop(name), 200);
+    };
+    hers.start = (name) => {
+      clearTimeout(queued);
+      start(name);
+    };
+    hers.restart = (name) => {
+      clearTimeout(queued);
+      restart(name);
+    };
+    const connect = async (during = () => {}) => {
+      hers.calls.length = 0;
+      expect(await connectMemberHost(o.morgan)).toBe(true);
+      // The enabling condition: the switch waits for the stop.
+      expect(isolationStopping(APP)).toBe(true);
+      during();
+      for (let i = 0; i < 300 && isolationChanging(APP); i++)
+        await Bun.sleep(10);
+      return {
+        ...flagsNow(),
+        state: hers.states([APP]).get(APP)!.state,
+        token: hers.tokenFiles.has(APP),
+      };
+    };
+    return { o, hers, connect };
+  }
+
+  // Each of these makes a pass at the connect restart the app.
+  // MUTANT: that pass also works on an app whose stop is queued.
+  for (const [what, change] of [
+    [
+      "its unit is old",
+      ({ hers }) => {
+        let old = true;
+        hers.unitIsolationCurrent = () => !old;
+        const { regenerate } = hers;
+        hers.regenerate = (app) => {
+          old = false;
+          regenerate(app);
+        };
+      },
+    ],
+    [
+      "its unit has another address",
+      ({ hers }) =>
+        void hers.unitFiles.set(
+          APP,
+          hers.unitFiles.get(APP)!.replaceAll(APP, "elsewhere"),
+        ),
+    ],
+    [
+      "its secrets changed",
+      ({ o }) =>
+        void o.hers.runner?.fs.delete(
+          join(o.agentRoot, "apps", "secrets", `${APP}.env`),
+        ),
+    ],
+  ] satisfies [string, (s: Awaited<ReturnType<typeof slowToStop>>) => void][])
+    it(`leaves its sandbox at the connect also when its stop is only queued and ${what}`, async () => {
+      const slow = await slowToStop();
+      change(slow);
+      expect(await slow.connect()).toEqual({
+        public: false,
+        isolated: false,
+        state: "running",
+        token: true,
+      });
+      expect(slow.hers.calls.filter((c) => c.startsWith("restart:"))).toEqual(
+        [],
+      );
+    });
+
+  // A start that is refused undoes the move (app-isolation.test.ts), so the app
+  // leaves its sandbox at the next connect.
+  // MUTANT: the switch starts what ran before it.
+  it("is not started again when its owner loses the right to run apps while it stops", async () => {
+    const { o, hers, connect } = await slowToStop();
+    const first = await connect(() => {
+      const pack = {
+        areas: { files: "write", apps: "read" },
+        agentCeiling: "web",
+      } as const;
+      expect(updateUserById(o.morgan, { pack }).ok).toBe(true);
+    });
+    const stopped = { public: false, state: "stopped" } as const;
+    expect(first).toEqual({ ...stopped, isolated: true, token: false });
+    forgetMemberHost(o.morgan);
+    expect(await connectMemberHost(o.morgan)).toBe(true);
+    for (let i = 0; i < 300 && isolationChanging(APP); i++) await Bun.sleep(10);
+    expect(flagsNow()).toEqual({ public: false, isolated: false });
+    expect(hers.states([APP]).get(APP)!.state).toBe("stopped");
+  });
+
+  it("the public app of an owner with no OS user of their own stays public when they are made a member", async () => {
+    const o = await office(PUBLIC);
+    const owner = await secondOwner();
+    const done = await api(o.srv, "/api/users/Morgan", {
+      method: "PATCH",
+      rawSessionId: owner.rawSessionId,
+      body: { role: "member" },
+    });
+    expect(done.status).toBe(200);
+    expect(flagsNow()).toEqual({ public: true, isolated: true });
+    expect((await o.get()).body).toBe("the app");
   });
 });

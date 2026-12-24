@@ -155,6 +155,9 @@ export type FsRequest =
   // The path with every link resolved, as the agent user sees it, as stdout
   // bytes (at most RUNNER_PATH_MAX).
   | { call: "realpath"; path: string }
+  // As realpath, for many paths in one call: stdout is a JSON array with a path
+  // or null for each. `path` is "/" and not read.
+  | { call: "realpaths"; path: "/"; paths: string[] }
   | { call: "chmod"; path: string; mode: number }
   // Move path to `to`, never onto an existing entry (EEXIST).
   | { call: "rename"; path: string; to: string };

@@ -15,7 +15,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type Server } from "node:net";
@@ -31,6 +33,7 @@ import {
   encodeData,
   encodeJson,
   FRAME_STDOUT,
+  RUNNER_PATH_MAX,
   type RunnerRequest,
 } from "../agent-runner/frames.ts";
 import { terminateSyncWorkerForTests } from "../agent-runner/sync-transport.ts";
@@ -128,6 +131,49 @@ describe("the breaker of a member's host", () => {
     expect(h.readFile("/home/isomux-alice/x")).toBeNull();
     expect(h.readFile("/home/isomux-alice/y")).toBeNull();
     expect(calls).toBe(2);
+  });
+});
+
+// The member controls their runner: its answer decides which folder an app of
+// the office's server may show to strangers.
+describe("the real paths a member's runner answers", () => {
+  const answered = (text: string) => () => ({
+    control: { type: "fs" as const },
+    stdout: Buffer.from(text),
+    stderr: Buffer.alloc(0),
+  });
+  const ask = (text: string) => () =>
+    host(answered(text)).realPaths(["/a", "/b"]);
+
+  it("are taken only as one absolute path or null for each", () => {
+    expect(ask('["/x",null]')()).toStrictEqual(["/x", null]);
+    const taken = [
+      "",
+      "{",
+      "null",
+      '"/x"',
+      '{"0":"/x","1":"/y","length":2}',
+      '["/x"]',
+      '["/x","/y","/z"]',
+      '["/x","relative"]',
+      '["/x",""]',
+      '["/x",7]',
+      `["/x","/${"a".repeat(RUNNER_PATH_MAX)}"]`,
+    ].filter((text) => {
+      try {
+        ask(text)();
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    expect(taken).toEqual([]);
+  });
+
+  it("throw member_os_user when the runner does not answer", () => {
+    expect(codeOf(() => host(() => null).realPaths(["/a"]))).toBe(
+      "member_os_user",
+    );
   });
 });
 
@@ -286,6 +332,39 @@ describe("the sync transport", () => {
       { type: "exit", code: 0, signal: null },
       "ONLY=this",
     ]);
+  });
+
+  // Task b7fb422c: the folder check of a sandboxed app asks for many at once.
+  it("resolves many paths in one call, as the runner's user, with null for one that is not there", () => {
+    let calls = 0;
+    const real = runnerSyncCall(socket(), me());
+    const h = host((...args) => {
+      calls++;
+      return real(...args);
+    });
+    const folder = realpathSync(mkdtempSync(join(dir, "paths-")));
+    mkdirSync(join(folder, "site"));
+    symlinkSync(join(folder, "site"), join(folder, "link"));
+    symlinkSync(join(folder, "loop"), join(folder, "loop"));
+    // A name that a line-based answer would split.
+    const odd = join(folder, 'a\n"b"');
+    mkdirSync(odd);
+    expect(
+      h.realPaths([
+        join(folder, "link"),
+        join(folder, "gone"),
+        join(folder, "loop"),
+        odd,
+        join(folder, "site"),
+      ]),
+    ).toStrictEqual([
+      join(folder, "site"),
+      null,
+      null,
+      odd,
+      join(folder, "site"),
+    ]);
+    expect(calls).toBe(1);
   });
 
   // MUTANT: no SO_PEERCRED check in the transport (dies on a reply).

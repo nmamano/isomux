@@ -491,7 +491,7 @@ interface UnitRenderOpts {
   timeZone?: string | null;
   // Set for an isolated app: the unit starts the sandbox runner with this spec
   // (app-sandbox/spec.ts), in "/", with no EnvironmentFile and tighter limits.
-  sandbox?: { bun: string; runner: string; spec: SandboxSpec };
+  sandbox?: { bun: string; runner: readonly string[]; spec: SandboxSpec };
 }
 
 const memoryLimitMb = (app: AppRecord): number =>
@@ -531,10 +531,14 @@ const SANDBOX_DIRECTIVES = [
 ];
 
 const SANDBOX_RUNNER = join(import.meta.dir, "app-sandbox", "run.ts");
+// The two commands of a sandboxed unit: the office's runner, and the bundle of a
+// member's runtime with its verb (memberSandboxRunner).
+const SANDBOX_EXEC =
+  /^ExecStart="[^"]*" "(?:[^"]*\/app-sandbox\/run\.ts"|[^"]*\/runner\.js" "app-sandbox") "/;
 const execStartOf = (unit: string): string | undefined =>
   unit.split("\n").findLast((line) => line.trim().startsWith("ExecStart="));
 const isSandboxUnit = (unit: string): boolean =>
-  execStartOf(unit)?.includes('/app-sandbox/run.ts" ') ?? false;
+  SANDBOX_EXEC.test(execStartOf(unit) ?? "");
 
 const isLimitLine = (line: string): boolean =>
   /^(MemoryMax|CPUQuota)=/.test(line);
@@ -620,10 +624,14 @@ WantedBy=default.target
 `;
 }
 
+const sandboxArgs = (
+  sandbox: NonNullable<UnitRenderOpts["sandbox"]>,
+): string[] => [sandbox.bun, ...sandbox.runner, renderSpec(sandbox.spec)];
+
 // An isolated app: the sandbox runner. No EnvironmentFile: systemd would put
 // the app's secrets into the runner, outside the sandbox.
 function sandboxExec(sandbox: NonNullable<UnitRenderOpts["sandbox"]>): string {
-  const args = [sandbox.bun, sandbox.runner, renderSpec(sandbox.spec)];
+  const args = sandboxArgs(sandbox);
   return `# This app runs in a sandbox (server/app-sandbox/run.ts) and has no token.
 ExecStart=${args.map((arg) => unitExecArg(arg, "the app's sandbox")).join(" ")}`;
 }
@@ -893,7 +901,8 @@ export interface AppSupervisor {
   // file. Never read from the unit text, which can be newer than the process.
   // Any doubt is false.
   isolationActive(appName: string): boolean;
-  // The command line of an isolated app's runner: Bun, the runner, the spec.
+  // The command line of an isolated app's runner: Bun, the runner, the spec
+  // last.
   // Throws the reason when the app cannot be isolated now.
   sandboxCommand?(app: AppRecord): readonly string[];
   logs(appName: string, lines: number): string[];
@@ -911,6 +920,17 @@ export interface AppSupervisor {
   disable?(appName: string): void;
 }
 
+// Where a sandbox runs: the OS user of its app.
+export interface SandboxPlace {
+  // What stands between Bun and the spec (memberSandboxRunner).
+  runner: readonly string[];
+  home: string;
+  // The owner's agent space: the app's folder must be apart from it.
+  stateRoot: string;
+  // As that OS user; null: not there.
+  realPath(path: string): string | null;
+}
+
 interface AppSupervisorOptions {
   // Sandboxed apps (app-isolation.ts). `record`: the app as the registry has
   // it. `refusal`: why it cannot be sandboxed now, or null. For an isolated
@@ -921,6 +941,8 @@ interface AppSupervisorOptions {
     refusal(app: AppRecord): string | null;
     // The absolute path of a system program, for the spec; null refuses too.
     program(name: SandboxProgram): string | null;
+    // Where the sandbox runs. Absent: as the office's OS user.
+    place?: SandboxPlace;
   };
   host?: SupervisorHost;
   unitPrefix?: string;
@@ -960,6 +982,38 @@ const TEARDOWN_STOP_POLL_MS = 200;
 const sleepSync = (ms: number): void => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 };
+
+const realOrNull = (path: string): string | null => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return null;
+  }
+};
+// The office's own OS user.
+const OFFICE_PLACE: SandboxPlace = {
+  runner: [SANDBOX_RUNNER],
+  get home() {
+    return realOrNull(homedir()) ?? homedir();
+  },
+  get stateRoot() {
+    return realOrNull(STATE_ROOT) ?? STATE_ROOT;
+  },
+  realPath: realOrNull,
+};
+
+// What `systemctl show` is asked for the proof of a sandbox (isolationActive,
+// member-app-proof.ts), and the run it names: the unit's invocation while it is
+// active, else null. The proof holds when the ready file has the same one.
+export const ISOLATION_PROOF_PROPERTIES =
+  "--property=Id,ActiveState,InvocationID";
+export function activeInvocation(shown: string, unit: string): string | null {
+  const props = parseShowBlocks(shown).get(unit);
+  const id = props?.get("InvocationID") ?? "";
+  return props?.get("ActiveState") === "active" && /^[0-9a-f]{32}$/.test(id)
+    ? id
+    : null;
+}
 
 export function createAppSupervisor(
   options: AppSupervisorOptions = {},
@@ -1147,19 +1201,14 @@ export function createAppSupervisor(
     app: AppRecord,
   ): NonNullable<UnitRenderOpts["sandbox"]> => {
     refuseUnlessSandboxed(app);
-    const real = (path: string): string => {
-      try {
-        return realpathSync(path);
-      } catch {
-        // The runner refuses a folder that is not there.
-        return path;
-      }
-    };
+    const place = options.isolation?.place ?? OFFICE_PLACE;
+    // The runner refuses a folder that is not there.
+    const real = (path: string): string => place.realPath(path) ?? path;
     const bun = join(runtimeBinDir, "bun");
     const launcher = launcherPath(app.name);
     return {
       bun,
-      runner: SANDBOX_RUNNER,
+      runner: place.runner,
       spec: {
         name: app.name,
         port: app.port,
@@ -1168,8 +1217,8 @@ export function createAppSupervisor(
         launcher,
         secretsFile: secretsEnvPath(app.name),
         readyFile: readyFilePath(launcher),
-        home: real(homedir()),
-        stateRoot: real(STATE_ROOT),
+        home: place.home,
+        stateRoot: place.stateRoot,
         bun,
         programs: Object.fromEntries(
           SANDBOX_PROGRAMS.map((name) => [name, sandboxProgram(name)]),
@@ -1793,23 +1842,16 @@ export function createAppSupervisor(
     },
 
     sandboxCommand(app) {
-      const { bun, runner, spec } = sandboxFor(app);
-      return [bun, runner, renderSpec(spec)];
+      return sandboxArgs(sandboxFor(app));
     },
 
     isolationActive(appName) {
       const r = host.run(
-        systemctl(
-          "show",
-          unitName(appName),
-          "--property=Id,ActiveState,InvocationID",
-        ),
+        systemctl("show", unitName(appName), ISOLATION_PROOF_PROPERTIES),
       );
       if (r.code !== 0) return false;
-      const props = parseShowBlocks(r.stdout).get(unitName(appName));
-      const id = props?.get("InvocationID") ?? "";
-      if (props?.get("ActiveState") !== "active" || !/^[0-9a-f]{32}$/.test(id))
-        return false;
+      const id = activeInvocation(r.stdout, unitName(appName));
+      if (id === null) return false;
       const ready = host.readFile(readyFilePath(launcherPath(appName)));
       return ready?.trim() === id;
     },

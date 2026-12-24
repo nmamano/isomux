@@ -21,8 +21,12 @@ export function isIsolated(app: { isolated?: unknown }): boolean {
 
 // What of the office an app's folder must stay apart from.
 export interface OfficeFolders {
+  // Of the OS user that runs the app: the office's, or its owner's own.
   home: string;
+  // The office's state, or the owner's agent space.
   stateRoot: string;
+  // The app's owner has their own OS user.
+  ownOsUser?: true;
   // The registered agents' folders, as real paths.
   agentFolders: readonly string[];
   // Every other app.
@@ -35,6 +39,9 @@ export function folderRefusal(
   realPath: (path: string) => string | null,
 ): string | null {
   const cwd = realPath(app.cwd);
+  // An enable moves no code folder, so this is what the owner meets first.
+  if (office.ownOsUser && !holds(office.home, cwd ?? app.cwd))
+    return `the app's folder ${app.cwd} must be in the home of its owner's OS user, ${office.home}. Move the folder there, then set it as the app's folder: PATCH /api/apps/${app.name} with cwd`;
   const refusal = staticFolderRefusal({
     cwd: cwd ?? app.cwd,
     realCwd: cwd,
@@ -63,13 +70,16 @@ export interface IsolationHost {
   platform: NodeJS.Platform;
   // The office runs its apps through the container supervisor.
   inContainer: boolean;
-  // The app's owner has their own OS user.
-  ownerHasOsUser(userId: string | null): boolean;
   // The absolute path of a system program, or null.
   program(name: SandboxProgram): string | null;
   bwrapVersion(): string | null;
-  office(app: AppRecord): OfficeFolders;
-  realPath(path: string): string | null;
+  // `realPath`: the real path of each folder it names, asked of the host of the
+  // app and of the office (app-isolation-host.ts folderResolver).
+  office(app: AppRecord): OfficeFolders & {
+    realPath: (path: string) => string | null;
+    // The app's own host cannot answer now.
+    notReady?: string;
+  };
   // Build the whole sandbox once and attack it from inside: null, or why not.
   probe(app: AppRecord): Promise<string | null>;
 }
@@ -105,8 +115,6 @@ export function isolationPrecheck(
   if (host.platform !== "linux") return "this needs a Linux server";
   if (host.inContainer)
     return "this office runs in a container, where an app cannot have a sandbox of its own";
-  if (host.ownerHasOsUser(app.userId))
-    return "the app's owner has their own OS user on this server, so the app cannot be public";
   for (const name of SANDBOX_PROGRAMS)
     if (host.program(name) === null) {
       const needed = PACKAGES[name];
@@ -114,7 +122,8 @@ export function isolationPrecheck(
     }
   if (bwrapTooOld(host.bwrapVersion()))
     return `bubblewrap ${MIN_BWRAP.join(".")} or newer is needed on this server`;
-  return folderRefusal(app, host.office(app), (path) => host.realPath(path));
+  const office = host.office(app);
+  return office.notReady ?? folderRefusal(app, office, office.realPath);
 }
 
 // The full answer, for the switch: the precheck, then the live probe.
@@ -185,9 +194,13 @@ export async function setAppIsolated(
 }
 
 const changing = new Set<string>();
+const stopping = new Set<string>();
 // How long a started app may take to prove its walls, and how often to ask.
 const ISOLATION_READY_MS = 30_000;
 const ISOLATION_ASK_MS = 500;
+// How long a queued stop may take: more than the unit's own limit
+// (APP_STOP_TIMEOUT_SEC in app-supervisor.ts).
+const ISOLATION_STOP_MS = 20_000;
 
 async function switchApp(
   deps: SetIsolatedDeps,
@@ -214,15 +227,29 @@ async function switchApp(
   // What the switch may have changed, also when the step then failed.
   const touched = { token: false, unit: false };
 
-  // Every change below is made to an app that provably does not run.
-  function stop(): void {
-    let failure = new Error("the app did not stop");
+  // Every change below is made to an app that provably does not run. null: it
+  // is stopped now, and the switch goes on in the same turn.
+  function stop(): Promise<void> | null {
     try {
       supervisor.stop(name);
     } catch (error) {
-      failure = new Error(errMessage(error), { cause: error });
+      if (supervisor.provablyNotRunning(name)) return null;
+      throw new Error(errMessage(error), { cause: error });
     }
-    if (!supervisor.provablyNotRunning(name)) throw failure;
+    return supervisor.provablyNotRunning(name) ? null : stopped();
+  }
+  // On the host of a member with their own OS user, a stop is only queued.
+  async function stopped(): Promise<void> {
+    const end = deps.now() + ISOLATION_STOP_MS;
+    stopping.add(name);
+    try {
+      do {
+        if (deps.now() >= end) throw new Error("the app did not stop");
+        await deps.sleep(ISOLATION_ASK_MS);
+      } while (!supervisor.provablyNotRunning(name));
+    } finally {
+      stopping.delete(name);
+    }
   }
   function write(isolated: boolean): AppRecord {
     const app = deps.registry.update(name, { isolated });
@@ -249,7 +276,8 @@ async function switchApp(
   }
 
   try {
-    stop();
+    const queued = stop();
+    if (queued) await queued;
     const app = write(on);
     if (on) dropToken();
     writeUnit(app);
@@ -266,7 +294,8 @@ async function switchApp(
       if (!now) return { ok: false, error: reason, restored: false };
       const flipped = isIsolated(now) === on;
       if (flipped || touched.token || touched.unit) {
-        stop();
+        const queued = stop();
+        if (queued) await queued;
         const app = flipped ? write(!on) : now;
         if (!on && touched.token) dropToken();
         if (touched.unit) writeUnit(app);
@@ -318,6 +347,13 @@ export function isolationChanging(name: string): boolean {
   return changing.has(name);
 }
 
+// True while a switch waits for a queued stop. A start or restart would take the
+// place of that stop, so every pass that can start an app leaves this one out:
+// the switch writes its unit and token and starts it.
+export function isolationStopping(name: string): boolean {
+  return stopping.has(name);
+}
+
 export interface IsolationReconcileDeps {
   list(): AppRecord[];
   skip?(app: AppRecord): boolean;
@@ -330,7 +366,7 @@ export interface IsolationReconcileDeps {
     | "readToken"
     | "removeToken"
     | "stop"
-    | "start"
+    | "restart"
     | "regenerate"
     | "states"
   >;
@@ -374,8 +410,10 @@ export function reconcileAppIsolation(deps: IsolationReconcileDeps): {
       dropToken();
       supervisor.regenerate(app);
       // shouldRun: a switch that a crash cut short had stopped the app.
+      // A restart: a start would only take back a stop that is still queued,
+      // and the old process would go on.
       if (state === "running" || state === "starting" || app.shouldRun === true)
-        supervisor.start(name);
+        supervisor.restart(name);
       report.fixed.push(name);
     } catch (error) {
       if (!report.failed.includes(name)) report.failed.push(name);

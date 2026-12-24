@@ -26,6 +26,7 @@ import { reconcileAppTokens } from "./app-token-reconcile.ts";
 import {
   isIsolated,
   isolationChanging,
+  isolationStopping,
   isolationPrecheck,
   isolationRefusal,
   reconcileAppIsolation,
@@ -33,7 +34,11 @@ import {
   type SetIsolatedResult,
 } from "./app-isolation.ts";
 import { officeIsolationHost } from "./app-isolation-host.ts";
-import { createAppPublic, type AppPublic } from "./app-public.ts";
+import {
+  createAppPublic,
+  publicOwnerRefused,
+  type AppPublic,
+} from "./app-public.ts";
 import { appRegistrationKey, closeStrangers } from "./app-lifecycle.ts";
 import {
   reconcileAppLaunchers,
@@ -185,6 +190,12 @@ export function appOwnerReachable(app: AppRecord): boolean {
   return false;
 }
 const appsWaitLogged = new Set<string>();
+
+// What the boot passes work on: not an app whose move out of its sandbox waits
+// for its stop.
+function appSettled(app: AppRecord): boolean {
+  return appOwnerReachable(app) && !isolationStopping(app.name);
+}
 let stopMemberAppReconcile: (() => void) | null = null;
 
 // A member's runner connected: their apps get the boot passes now. The
@@ -199,16 +210,20 @@ function reconcileMemberApps(userId: string, appSecrets: AppSecrets): void {
   const theirs = (app: AppRecord) => app.userId === userId;
   if (!appRegistry.list().some(theirs)) return;
   const noUnit = appsWithoutUnitAtBoot(theirs);
-  reconcileAppIsolationAtBoot(theirs);
-  const failedApps = reconcileAppLaunchersAtBoot(theirs);
-  reconcileAppTokensAtBoot(theirs);
-  reconcileAppUrlsAtBoot(theirs);
+  // First: the pass after it stops an app that may not run in a sandbox now.
+  moveOutPrivateApps(theirs);
+  const settled = (app: AppRecord) =>
+    theirs(app) && !isolationStopping(app.name);
+  reconcileAppIsolationAtBoot(settled);
+  const failedApps = reconcileAppLaunchersAtBoot(settled);
+  reconcileAppTokensAtBoot(settled);
+  reconcileAppUrlsAtBoot(settled);
   appSecrets.syncNow({ boot: true });
   stopAppsThatMayNotRun(theirs);
   restartAppsWithLostLaunchers(failedApps);
   startWantedAppsAtBoot(noUnit);
   startAppsAfterLock((name) => appRegistry.get(name)?.userId === userId);
-  seedAppRunIntent(theirs);
+  seedAppRunIntent(settled);
 }
 
 // Starts the apps a lock stopped (restartAppsAfterLock) whose owner is
@@ -282,6 +297,8 @@ const makePublicApps = () =>
     running: (name) =>
       appSupervisor.states([name]).get(name)?.state === "running",
     isolationActive: (name) => appSupervisor.isolationActive(name),
+    proveIsolation: (app) => appSupervisor.proveIsolation(app.name),
+    ownerRefused: (app) => publicOwnerRefused(app.userId),
     changing: isolationChanging,
     switchIsolation: switchAppIsolation,
     closeStrangers,
@@ -322,6 +339,63 @@ export function appPublicRefusal(
     : { code: "sandbox_failed", message: noSandbox };
 }
 
+// An owner became a member: their public apps become private when they have an
+// OS user of their own (publicOwnerRefused). Strangers are cut off in this
+// turn. The move out of the sandbox goes on after it; a runner that is not
+// ready leaves it to moveOutPrivateApps. Never throws.
+export function unpublishAppsOfFormerOwner(
+  userId: string,
+  announce: (app: AppRecord) => void,
+): void {
+  if (!publicOwnerRefused(userId)) return;
+  for (const name of publicAppsOf(userId))
+    void publicApps
+      .unpublish(name, announce)
+      .then((result) => {
+        if (!result.ok)
+          console.error(`[app-public] "${name}": ${result.error}`);
+        const app = appRegistry.get(name);
+        if (app) announce(app);
+      })
+      .catch((err: unknown) =>
+        console.error(`[app-public] "${name}" could not be unpublished:`, err),
+      );
+}
+
+// At boot and at a runner's connect: an app in a sandbox that is private and
+// may not be public leaves the sandbox, in this turn. One that fails is logged
+// and does not stop the others.
+export function moveOutPrivateApps(only: (app: AppRecord) => boolean): void {
+  let stuck: AppRecord[] = [];
+  try {
+    stuck = appRegistry
+      .list()
+      .filter(
+        (app) =>
+          isIsolated(app) &&
+          app.public !== true &&
+          publicOwnerRefused(app.userId) &&
+          only(app),
+      );
+  } catch (err) {
+    console.error("[app-public] could not read the apps:", err);
+  }
+  for (const { name } of stuck)
+    void switchAppIsolation(name, false)
+      .then((result) => {
+        if (!result.ok)
+          console.error(
+            `[app-public] "${name}" could not leave its sandbox: ${result.error}`,
+          );
+      })
+      .catch((err: unknown) =>
+        console.error(
+          `[app-public] "${name}" could not leave its sandbox:`,
+          err,
+        ),
+      );
+}
+
 // The names of a member's public apps.
 export function publicAppsOf(userId: string): string[] {
   try {
@@ -341,7 +415,7 @@ export function updateAppOwner(
   name: string,
   owner: { userId: string; username: string },
 ): void {
-  if (isolationChanging(name))
+  if (publicApps.busy(name))
     throw new Error("the app moves into or out of its sandbox");
   appRegistry.update(name, { owner });
 }
@@ -349,7 +423,7 @@ export function updateAppOwner(
 // Each app's unit is of the kind its record asks for, sandboxed or plain
 // (app-isolation.ts). ADVISORY: never throws.
 function reconcileAppIsolationAtBoot(
-  only: (app: AppRecord) => boolean = appOwnerReachable,
+  only: (app: AppRecord) => boolean = appSettled,
 ): void {
   try {
     const report = reconcileAppIsolation({
@@ -389,7 +463,7 @@ function regenerateAppsAfterMoveIn(): void {
 // restartAppsWithLostLaunchers starts them after the other passes.
 // ADVISORY: never throws.
 function reconcileAppLaunchersAtBoot(
-  only: (app: AppRecord) => boolean = appOwnerReachable,
+  only: (app: AppRecord) => boolean = appSettled,
 ): string[] {
   try {
     const report = reconcileAppLaunchers({
@@ -433,7 +507,7 @@ function restartAppsWithLostLaunchers(names: readonly string[]): void {
 // Before any boot pass writes a unit: the apps with no unit on their host,
 // as after a restore onto a new box (server/app-run-intent.ts). ADVISORY.
 function appsWithoutUnitAtBoot(
-  only: (app: AppRecord) => boolean = appOwnerReachable,
+  only: (app: AppRecord) => boolean = appSettled,
 ): string[] {
   try {
     return appsWithoutUnit({
@@ -471,7 +545,7 @@ function startWantedAppsAtBoot(names: readonly string[]): void {
 // state. After startAppsAfterLock, so an app a lock stopped reads running.
 // ADVISORY.
 export function seedAppRunIntent(
-  only: (app: AppRecord) => boolean = appOwnerReachable,
+  only: (app: AppRecord) => boolean = appSettled,
 ): void {
   try {
     const report = seedRunIntent({
@@ -504,7 +578,7 @@ export function seedAppRunIntent(
 // `only`: the apps to check (an isolated member's, at their runner's
 // connect); the others stay live.
 function reconcileAppTokensAtBoot(
-  only: (app: AppRecord) => boolean = appOwnerReachable,
+  only: (app: AppRecord) => boolean = appSettled,
 ): void {
   try {
     const report = reconcileAppTokens({
@@ -541,7 +615,7 @@ function reconcileAppTokensAtBoot(
 // ADVISORY, for the same reason as the token pass: a failure here must never
 // stop the office from booting.
 function reconcileAppUrlsAtBoot(
-  only: (app: AppRecord) => boolean = appOwnerReachable,
+  only: (app: AppRecord) => boolean = appSettled,
 ): void {
   try {
     const report = reconcileAppUrls({
@@ -578,6 +652,7 @@ export async function bootApps({
   const noUnit = step("appsWithoutUnitAtBoot", appsWithoutUnitAtBoot);
   // Before anything can start an app: one that must run in a sandbox and does
   // not is stopped here.
+  step("moveOutPrivateApps", () => moveOutPrivateApps(appOwnerReachable));
   step("reconcileAppIsolationAtBoot", () => reconcileAppIsolationAtBoot());
   // The first boot after a move-in (slice 2c-1): the app units came with
   // the old office's home and name its machine (the app's address, PATH).
@@ -609,6 +684,11 @@ export async function bootApps({
       provisionToken: provisionAppToken,
       revokeToken: (name) => appTokens.revoke(name),
       syncSecrets: () => appSecrets.syncNow(),
+      sandbox: {
+        busy: (name) => publicApps.busy(name),
+        close: (name) => publicApps.close(name),
+        left: (name) => void appRegistry.update(name, { isolated: false }),
+      },
     }),
   );
   // One listener per server, also when a test boots several.

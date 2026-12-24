@@ -264,7 +264,10 @@ export interface AppWsRelayContext {
   registry?: AppRegistry;
   // Present for a person who is not signed in, let in by the door of a public
   // app (app-public.ts). The recheck asks it again.
-  stranger?: { door: (app: AppRecord) => PublicDoor };
+  stranger?: {
+    door: (app: AppRecord) => PublicDoor;
+    prove?: (app: AppRecord) => Promise<void> | null;
+  };
   canAccess: (app: AppRecord, userId: string) => boolean;
   // The member's display name, or null when the user record is gone.
   memberName: (userId: string) => string | null;
@@ -397,7 +400,8 @@ export class AppWsRelay {
     private readonly session: {
       // Whether the person behind the socket may still use the app: the
       // question the gate asked, asked again by the revalidation timer.
-      allowed: (app: AppRecord) => boolean;
+      // A promise: no answer yet; ask again after it.
+      allowed: (app: AppRecord) => boolean | Promise<void>;
       label: string;
       hostGen: number;
       registrationGen: number;
@@ -640,8 +644,9 @@ export class AppWsRelay {
   // behind it is revoked, expires, or its user is deleted; for a stranger, the
   // public app's door) and the registry
   // (which fails when the app is deleted or its name re-registered into a new
-  // generation). Fail-closed on a registry that cannot be read.
-  recheck(): void {
+  // generation). Fail-closed on a registry that cannot be read. `waited`: this
+  // is the question after the wait for a new proof of the door.
+  recheck(waited = false): void {
     if (this.shuttingDown) return;
     let liveApp: AppRecord | null = null;
     try {
@@ -659,7 +664,13 @@ export class AppWsRelay {
       console.error("[app-ws-relay] registry unreadable; closing socket:", err);
       liveApp = null;
     }
-    if (liveApp !== null && this.session.allowed(liveApp)) return;
+    const allowed = liveApp !== null && this.session.allowed(liveApp);
+    if (allowed === true) return;
+    // Asked again once, with the registry as it is then.
+    if (allowed && !waited) {
+      void allowed.then(() => this.recheck(true));
+      return;
+    }
     this.finish(
       fault(CLOSE_REVOKED, "session ended"),
       liveApp ? "no longer allowed to use the app" : "app is gone",
@@ -757,7 +768,7 @@ function memberOfUpgrade(
   | {
       member: AppMember;
       relayKey: string;
-      allowed: (app: AppRecord) => boolean;
+      allowed: (app: AppRecord) => boolean | Promise<void>;
     }
   | Response {
   const rawCookie = readAppCookie(req);
@@ -808,7 +819,13 @@ export async function relayWsToApp(
     ? {
         member: null,
         relayKey: "stranger",
-        allowed: (app: AppRecord) => stranger.door(app) === "open",
+        allowed: (app: AppRecord) => {
+          const door = stranger.door(app);
+          // Down may only mean that the last proof is old.
+          return door === "down"
+            ? (stranger.prove?.(app) ?? false)
+            : door === "open";
+        },
       }
     : memberOfUpgrade(req, ctx);
   if (caller instanceof Response) return caller;

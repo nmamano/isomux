@@ -529,6 +529,16 @@ async function runFs(
           encodeData(FRAME_STDOUT, Buffer.from(await realpath(request.path))),
         );
         break;
+      case "realpaths": {
+        const real = await Promise.all(
+          request.paths.map((path) => realpath(path).catch(() => null)),
+        );
+        send(
+          socket,
+          encodeData(FRAME_STDOUT, Buffer.from(JSON.stringify(real))),
+        );
+        break;
+      }
     }
     finish(socket, { type: "fs" });
   } catch (error) {
@@ -556,6 +566,7 @@ function handleFs(socket: RunnerSocket, request: FsRequest): void {
       "chmod",
       "enter",
       "realpath",
+      "realpaths",
       "rename",
     ].includes(request.call) ||
     (request.call === "rename" &&
@@ -563,6 +574,13 @@ function handleFs(socket: RunnerSocket, request: FsRequest): void {
         !request.to.startsWith("/") ||
         request.to.split("/").includes("..") ||
         request.path.split("/").includes(".."))) ||
+    (request.call === "realpaths" &&
+      !(
+        Array.isArray(request.paths) &&
+        request.paths.every(
+          (path) => typeof path === "string" && path.startsWith("/"),
+        )
+      )) ||
     (needsMode && !validMode((request as { mode?: unknown }).mode)) ||
     (request.call === "readBytes" &&
       !(Number.isSafeInteger(request.max) && request.max >= 0)) ||

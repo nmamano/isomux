@@ -532,7 +532,6 @@ export function anySandbox(srv: TestServer): void {
   setIsolationHost({
     platform: "linux",
     inContainer: false,
-    ownerHasOsUser: () => false,
     program: (name) => `/usr/bin/${name}`,
     bwrapVersion: () => "0.9.0",
     office: () => ({
@@ -540,8 +539,8 @@ export function anySandbox(srv: TestServer): void {
       stateRoot: "/office-state",
       agentFolders: [],
       apps: [],
+      realPath: (path) => path,
     }),
-    realPath: (path) => path,
     probe: () => Promise.resolve(null),
   });
   srv.appSupervisor.isolationActive = () => true;

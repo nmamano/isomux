@@ -668,7 +668,7 @@ Cosas que puedes hacer por él:
   "settings.osUser.shared":
     "Los agentes de {members} también se ejecutan como {name}. Los miembros de un mismo usuario del sistema pueden leer los inicios de sesión, las variables y los secretos de los demás, y actuar como sus agentes.",
   "settings.osUser.publicApps":
-    "Al activarlo se detienen estas apps públicas: {apps}. Hazlas privadas antes para que sigan funcionando.",
+    "Al activarlo, estas apps públicas pasan a ser privadas: {apps}.",
   "settings.osUser.pickShared": "{name} (también {members})",
   "settings.osUser.disableHintShared":
     "{name} se queda como está para {members}. Para volver a ejecutar sus agentes como el usuario del sistema de la oficina y devolver sus chats de agentes e inicios de sesión, ejecuta esto en la máquina de la oficina:",
@@ -4143,7 +4143,7 @@ Cosas que puedes hacer por él:
   "apps.public.title": "¿Hacer pública {name}?",
   "apps.public.staysPrivate.title": "{name} sigue siendo privada",
   "apps.public.staysPrivate.body":
-    "El propietario de la app tiene su propio usuario del sistema, así que la app no puede ser pública.",
+    "El propietario de la app tiene su propio usuario del sistema y no es propietario de la oficina, así que la app no puede ser pública.",
   "apps.public.anyone":
     "Cualquier persona de internet podrá usarla sin iniciar sesión.",
   "apps.public.warning":
@@ -4155,6 +4155,12 @@ Cosas que puedes hacer por él:
   "apps.public.risk.slow": "ralentice toda la oficina",
   "apps.public.sandbox":
     "La app se ejecuta en un sandbox, lejos de los archivos y las sesiones de la oficina, pero ningún sandbox es un muro perfecto. Más seguro: pon una página en un alojamiento estático como Cloudflare Pages, y una app que necesite servidor en un servidor aparte sin sesiones de la oficina.",
+  "apps.public.reach.own":
+    "Si un desconocido sale del sandbox, puede llegar a los archivos y las sesiones del usuario del sistema del propietario de la app y, a través de sus agentes, al resto de la oficina.",
+  "apps.public.reach.shared":
+    "Si un desconocido sale del sandbox, puede llegar a los archivos y las sesiones de todos los miembros que usan el usuario del sistema del propietario de la app y, a través de sus agentes, al resto de la oficina.",
+  "apps.public.reach.root":
+    "Si un desconocido sale del sandbox, puede llegar a todo lo que hay en este servidor, porque el usuario del sistema del propietario de la app puede convertirse en root.",
   "apps.public.cannot": "Mientras es pública, la app no puede:",
   "apps.public.cannot.write": "escribir archivos fuera de su carpeta de datos",
   "apps.public.cannot.office":

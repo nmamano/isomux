@@ -133,9 +133,13 @@ export interface AppWire extends AppRecord {
   // The app runs in its sandbox. With no `public`: a private app that could
   // not leave it, and unpublish tries again.
   sandboxed?: true;
-  // The app's owner has their own OS user, so the app cannot be public. Derived
-  // at read time, never stored.
-  ownerHasOsUser?: true;
+  // The app's owner has their own OS user and is not an office owner, so the
+  // app cannot be public. Derived at read time, never stored.
+  staysPrivate?: true;
+  // Only in the list and the events that an office owner gets, and only when the
+  // app's owner has their own OS user: what a stranger who breaks out of the
+  // sandbox reaches.
+  osUser?: AppOsUserReach;
   // The app's address for members: an office path that shows the app with its
   // shared chat. Absent without an app domain or for reserved names.
   shortUrl?: string;
@@ -175,3 +179,7 @@ export interface AppViewerWire {
 }
 
 export type AppListWire = (AppWire & { canManage?: true }) | AppViewerWire;
+
+// own: the files and sign-ins of the owner's OS user. shared: also those of the
+// other members who run as it. root: the whole server.
+export type AppOsUserReach = "own" | "shared" | "root";

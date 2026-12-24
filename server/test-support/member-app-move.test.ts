@@ -7,7 +7,9 @@
 //   never reads a file back from her host;
 // - a host that cannot run apps: the app stays stopped and its token goes;
 // - a teardown that fails puts back what left and stops the move;
-// - a slow stop is tried again.
+// - a slow stop is tried again;
+// - a public app is private before the first teardown, and leaves its sandbox
+//   only after its own (task b7fb422c).
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,6 +23,7 @@ import {
 import {
   appsArrive,
   appsLeave,
+  madePrivateLine,
   setMemberAppMoveDeps,
 } from "../member-app-move.ts";
 import { createFakeAppSupervisor } from "./fake-app-supervisor.ts";
@@ -96,6 +99,13 @@ function setup(start: "office" | "member") {
   let minted = 0;
   const log: string[] = [];
   const order: string[] = [];
+  // The sandbox side, as office-apps.ts wires it: `sandbox` has the busy apps
+  // and the ones whose record cannot be written.
+  const sandbox = { busy: new Set<string>(), stuck: new Set<string>() };
+  const flag = (name: string, patch: Partial<AppRecord>): AppRecord => {
+    const at = apps.findIndex((app) => app.name === name);
+    return (apps[at] = { ...apps[at]!, ...patch });
+  };
   setMemberAppMoveDeps({
     apps: () => apps,
     supervisor: router,
@@ -108,6 +118,20 @@ function setup(start: "office" | "member") {
     },
     revokeToken: (name) => void hashes.delete(name),
     syncSecrets: () => void order.push("secrets"),
+    sandbox: {
+      busy: (name) => sandbox.busy.has(name),
+      close: (name) => {
+        const app = apps.find((one) => one.name === name);
+        if (app?.public !== true) return null;
+        if (sandbox.stuck.has(name)) throw new Error("the disk is full");
+        order.push(`close:${name}`);
+        return flag(name, { public: undefined });
+      },
+      left: (name) => {
+        order.push(`left:${name}`);
+        flag(name, { isolated: undefined });
+      },
+    },
     sleep: async () => {},
     log: (line) => void log.push(line),
   });
@@ -119,6 +143,7 @@ function setup(start: "office" | "member") {
     hashes,
     log,
     order,
+    sandbox,
     moveTo: (next: "office" | "member") => {
       where = next;
       key = {};
@@ -271,5 +296,138 @@ describe("a teardown that fails", () => {
     const left = await appsLeave(ALICE);
     // hello three times, then idle once.
     expect([tries, left.map((a) => a.name)]).toEqual([4, ["hello", "idle"]]);
+  });
+});
+
+// Task b7fb422c. The new host, or the new owner, may not be one that can have a
+// public app, and nobody proved its sandbox there.
+describe("a public app that moves", () => {
+  const PUBLIC = { public: true, isolated: true } as const;
+  function publicSetup(start: "office" | "member" = "office") {
+    const s = setup(start);
+    s.apps[0] = { ...s.apps[0]!, ...PUBLIC };
+    s.apps[1] = { ...s.apps[1]!, ...PUBLIC };
+    s.office.install(s.apps[0]!);
+    s.office.install(s.apps[1]!);
+    const teardown = s.office.teardown.bind(s.office);
+    // What the records said at each teardown.
+    s.office.teardown = (name) => {
+      s.order.push(
+        `teardown:${name} ${s.apps.map((a) => `${a.public === true}/${a.isolated === true}`).join(" ")}`,
+      );
+      teardown(name);
+    };
+    return s;
+  }
+  const flags = (s: ReturnType<typeof setup>) =>
+    s.apps.map((a) => [a.name, a.public === true, a.isolated === true]);
+  const errorOf = (run: Promise<unknown>) =>
+    run.then(
+      () => "",
+      (e: Error) => e.message,
+    );
+
+  // MUTANT: each app closed in its own turn (dies: idle is public while
+  // hello stops); `left` before the teardown (dies on the flags there).
+  it("is private before the first teardown, and leaves the sandbox after its own", async () => {
+    const s = publicSetup();
+    const left = await appsLeave(ALICE);
+    expect(s.order).toEqual([
+      "close:hello",
+      "close:idle",
+      "teardown:hello false/true false/true",
+      "left:hello",
+      "teardown:idle false/false false/true",
+      "left:idle",
+    ]);
+    expect(left).toEqual([
+      { name: "hello", running: true, madePrivate: true },
+      { name: "idle", running: true, madePrivate: true },
+    ]);
+    s.moveTo("member");
+    appsArrive(ALICE, left);
+    // Plain apps on the new host: they run, each with a token.
+    expect(s.router.states(["hello"]).get("hello")?.state).toBe("running");
+    expect(s.runner.appFiles("hello")).toContain(
+      join(AGENT_ROOT, "apps", "units", "hello.env"),
+    );
+    expect(flags(s)).toEqual([
+      ["hello", false, false],
+      ["idle", false, false],
+    ]);
+  });
+
+  it("only the apps that move are touched, and a private one is not named", async () => {
+    const s = publicSetup();
+    s.apps[0] = { ...s.apps[0]!, public: undefined, isolated: undefined };
+    const left = await appsLeave(ALICE, ["hello"]);
+    expect(left).toEqual([{ name: "hello", running: true }]);
+    expect(madePrivateLine(left)).toBeNull();
+    expect(flags(s)[1]).toEqual(["idle", true, true]);
+  });
+
+  it("a private app still in its sandbox leaves it too", async () => {
+    const s = publicSetup();
+    s.apps[0] = { ...s.apps[0]!, public: undefined };
+    const left = await appsLeave(ALICE, ["hello"]);
+    expect(flags(s)[0]).toEqual(["hello", false, false]);
+    expect(left[0]).not.toHaveProperty("madePrivate");
+  });
+
+  it("a busy app stops the move before anything changes", async () => {
+    const s = publicSetup();
+    s.sandbox.busy.add("idle");
+    expect(await errorOf(appsLeave(ALICE))).toContain("idle");
+    expect(s.order).toEqual([]);
+    expect(flags(s).every(([, pub, iso]) => pub && iso)).toBe(true);
+  });
+
+  // MUTANT: busy asked once at the start. A publish starts while another app
+  // stops slowly.
+  it("an app that gets busy while another stops is not torn down, and the reason names what is private now", async () => {
+    const s = publicSetup();
+    const teardown = s.office.teardown;
+    let tries = 0;
+    s.office.teardown = (name) => {
+      if (name === "hello" && ++tries === 1) {
+        s.sandbox.busy.add("idle");
+        throw new AppSupervisorError("supervisor_failed", APP_STILL_STOPPING);
+      }
+      teardown(name);
+    };
+    const reason = await errorOf(appsLeave(ALICE));
+    expect(reason).toContain("hello");
+    expect(reason).toContain("idle");
+    expect(s.order.filter((step) => step.startsWith("teardown:idle"))).toEqual(
+      [],
+    );
+    // hello is back where it was, as a private app.
+    expect(s.office.calls.filter((c) => c === "install:hello")).toHaveLength(2);
+    expect(flags(s)[0]).toEqual(["hello", false, false]);
+  });
+
+  it("a record that cannot be written stops the move before any teardown", async () => {
+    const s = publicSetup();
+    s.sandbox.stuck.add("idle");
+    const reason = await errorOf(appsLeave(ALICE));
+    // hello was closed first, and stays private.
+    expect(reason).toContain("hello");
+    expect(reason).toContain("idle");
+    expect(s.order).toEqual(["close:hello"]);
+  });
+
+  // An app may run outside its sandbox only when the old process is gone.
+  it("a teardown that fails leaves the app in its sandbox", async () => {
+    const s = publicSetup();
+    s.office.teardown = () => {
+      throw new AppSupervisorError("supervisor_failed", "nope");
+    };
+    const reason = await errorOf(appsLeave(ALICE));
+    expect(reason).toContain("hello");
+    expect(reason).toContain("idle");
+    expect(flags(s)).toEqual([
+      ["hello", false, true],
+      ["idle", false, true],
+    ]);
   });
 });

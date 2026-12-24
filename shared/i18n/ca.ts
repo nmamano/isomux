@@ -666,7 +666,7 @@ Coses que pots fer per ell:
   "settings.osUser.shared":
     "Els agents de {members} també s'executen com a {name}. Els membres d'un mateix usuari del sistema poden llegir els inicis de sessió, les variables i els secrets dels altres, i actuar com els seus agents.",
   "settings.osUser.publicApps":
-    "En activar-ho s'aturen aquestes apps públiques: {apps}. Fes-les privades abans perquè continuïn funcionant.",
+    "En activar-ho, aquestes apps públiques passen a ser privades: {apps}.",
   "settings.osUser.pickShared": "{name} (també {members})",
   "settings.osUser.disableHintShared":
     "{name} es queda tal com és per a {members}. Per tornar a executar els seus agents com l'usuari del sistema de l'oficina i tornar-hi els seus xats d'agents i inicis de sessió, executa això a la màquina de l'oficina:",
@@ -4141,7 +4141,7 @@ Coses que pots fer per ell:
   "apps.public.title": "Vols fer pública {name}?",
   "apps.public.staysPrivate.title": "{name} continua privada",
   "apps.public.staysPrivate.body":
-    "El propietari de l'app té el seu propi usuari del sistema, així que l'app no pot ser pública.",
+    "El propietari de l'app té el seu propi usuari del sistema i no és propietari de l'oficina, així que l'app no pot ser pública.",
   "apps.public.anyone":
     "Qualsevol persona d'internet la podrà fer servir sense iniciar sessió.",
   "apps.public.warning":
@@ -4155,6 +4155,12 @@ Coses que pots fer per ell:
   "apps.public.risk.slow": "alenteixi tota l'oficina",
   "apps.public.sandbox":
     "L'app s'executa en un sandbox, lluny dels fitxers i les sessions de l'oficina, però cap sandbox és un mur perfecte. Més segur: posa una pàgina en un allotjament estàtic com Cloudflare Pages, i una app que necessiti servidor en un servidor a part sense sessions de l'oficina.",
+  "apps.public.reach.own":
+    "Si un desconegut surt del sandbox, pot arribar als fitxers i les sessions de l'usuari del sistema del propietari de l'app i, a través dels seus agents, a la resta de l'oficina.",
+  "apps.public.reach.shared":
+    "Si un desconegut surt del sandbox, pot arribar als fitxers i les sessions de tots els membres que fan servir l'usuari del sistema del propietari de l'app i, a través dels seus agents, a la resta de l'oficina.",
+  "apps.public.reach.root":
+    "Si un desconegut surt del sandbox, pot arribar a tot el que hi ha en aquest servidor, perquè l'usuari del sistema del propietari de l'app pot esdevenir root.",
   "apps.public.cannot": "Mentre és pública, l'app no pot:",
   "apps.public.cannot.write":
     "escriure fitxers fora de la seva carpeta de dades",

@@ -49,6 +49,12 @@ export function memberRuntimeBinDir(osUserName: string): string {
   return join(memberSharePath(osUserName), "runtime", "current");
 }
 
+// What stands between Bun and the spec in the command of a member's sandboxed
+// app: the bundle in `runtimeBinDir` and its verb (agent-runner/member-main.ts).
+export function memberSandboxRunner(runtimeBinDir: string): readonly string[] {
+  return [join(runtimeBinDir, BUNDLE_NAME), "app-sandbox"];
+}
+
 export function setMemberShareRoot(root: string | null): void {
   shareRoot = root ?? DEFAULT_SHARE_ROOT;
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { AppListWire } from "../../shared/types.ts";
+import { forgetMemberOsUser, recordMemberOsUser } from "../member-os-users.ts";
 import { appDeltaFor, type AppViewer } from "./app-delta.ts";
 
 const ownerApp = {
@@ -79,6 +80,45 @@ describe("appDeltaFor", () => {
       app: viewerApp,
     });
     expect(appDeltaFor(change, viewer("neither"))).toBeNull();
+  });
+
+  // The list has the same rule (public-apps.test.ts). MUTANT: the owner of the
+  // app gets it too, and learns who shares an OS user.
+  it("tells only an office owner what a break-out from the app reaches", () => {
+    const upserted = {
+      kind: "upserted" as const,
+      ownerApp,
+      viewerApp,
+      visibility: facts("room-a"),
+    };
+    const moved = {
+      kind: "audience_changed" as const,
+      name: "hello",
+      ownerApp,
+      viewerApp,
+      before: { ...facts("room-b"), ownerUserId: "before" },
+      after: facts("room-a"),
+    };
+    const officeOwner = { ...viewer("boss"), isOfficeOwner: true };
+    recordMemberOsUser("owner", { name: "owner-os", uid: 4242 });
+    try {
+      expect(appDeltaFor(upserted, officeOwner)).toEqual({
+        type: "app_upserted",
+        app: { ...ownerApp, osUser: "own" },
+      });
+      for (const change of [upserted, moved]) {
+        expect(appDeltaFor(change, viewer("owner"))).toEqual({
+          type: "app_upserted",
+          app: ownerApp,
+        });
+        expect(appDeltaFor(change, viewer("member", ["room-a"]))).toEqual({
+          type: "app_upserted",
+          app: viewerApp,
+        });
+      }
+    } finally {
+      forgetMemberOsUser("owner");
+    }
   });
 
   it("keeps owners visible when the creator dies", () => {

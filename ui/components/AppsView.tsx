@@ -1028,6 +1028,17 @@ export function AppsView({
     };
   }, [dispatch, hydrationEpoch]);
 
+  // An app from a verb's answer. Success is manager-only, and the answer omits
+  // what only the list and the events have.
+  function mergeApp(app: AppWire) {
+    const known = apps.find((one) => one.name === app.name);
+    const osUser = known?.canManage ? known.osUser : undefined;
+    dispatch({
+      type: "app_upserted",
+      app: { ...app, canManage: true, ...(osUser ? { osUser } : {}) },
+    });
+  }
+
   // Lifecycle verbs and archive share one shape: POST, and the response is the
   // app's fresh state. The same wire object reaches every other open tab as a
   // delta, so nothing here has to re-fetch.
@@ -1039,8 +1050,7 @@ export function AppsView({
         "POST",
         `/api/apps/${encodeURIComponent(name)}/${verb}`,
       );
-      // Success is manager-only; its AppWire omits the list flag.
-      dispatch({ type: "app_upserted", app: { ...app, canManage: true } });
+      mergeApp(app);
     } catch (err) {
       setError(pageError(err, ACTION_FAILED[verb]));
     } finally {
@@ -1057,7 +1067,7 @@ export function AppsView({
         `/api/apps/${encodeURIComponent(app.name)}/publish`,
         { createdAt: app.createdAt },
       );
-      dispatch({ type: "app_upserted", app: { ...wire, canManage: true } });
+      mergeApp(wire);
       setConfirmPublic(null);
     } catch (err) {
       setPublicError(pageError(err, "apps.actionFailed.publish"));
@@ -1120,7 +1130,7 @@ export function AppsView({
   const publishing =
     confirmPublic !== null && busy === `${confirmPublic.name}:publish`;
   // Such an app cannot be public: the dialog says so and offers no switch.
-  const staysPrivate = confirmPublic?.ownerHasOsUser === true;
+  const staysPrivate = confirmPublic?.staysPrivate === true;
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
       if (e.key !== "Escape") return;
@@ -1891,7 +1901,7 @@ export function AppsView({
                 {t("apps.public.staysPrivate.body")}
               </div>
             ) : (
-              <AppPublicWarning />
+              <AppPublicWarning reach={confirmPublic.osUser} />
             )}
             {publicError && (
               <div

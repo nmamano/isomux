@@ -12,6 +12,8 @@ import { agentCwdProblem, agentHome } from "./agent-folder.ts";
 import {
   appsArrive,
   appsLeave,
+  madePrivateLine,
+  reasonWithPrivateApps,
   OFFICE_APP_DATA_ROOT,
   type LeftApp,
 } from "./member-app-move.ts";
@@ -428,7 +430,10 @@ async function move(
   const grantBefore = accessGrantOf(agent);
   let clamped = false;
   const fail = async (error: unknown): Promise<AgentHostMoveResult> => {
-    const reason = (error as Error)?.message ?? String(error);
+    const reason = reasonWithPrivateApps(
+      (error as Error)?.message ?? String(error),
+      left,
+    );
     await undoFiles();
     if (clamped && w.getAgent(agentId))
       await w
@@ -530,6 +535,12 @@ async function move(
         `[agent-move] ${agentId}: its chat was not told what did not move: ${(error as Error).message}`,
       );
     }
+  }
+  const nowPrivate = madePrivateLine(left);
+  if (nowPrivate) {
+    try {
+      w.systemLine(agentId, nowPrivate);
+    } catch {}
   }
   try {
     w.transferMade(agentId, from, to.id, new Set(stayed));

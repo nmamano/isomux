@@ -611,8 +611,7 @@ export const zh: Catalog = {
   "settings.osUser.existingName": "已有系统用户名",
   "settings.osUser.shared":
     "{members} 的代理也以 {name} 运行。同一系统用户上的成员可以读取彼此的登录信息、变量和机密，并以彼此的代理身份操作。",
-  "settings.osUser.publicApps":
-    "开启后会停止这些公开应用：{apps}。请先将它们设为私有，以保持运行。",
+  "settings.osUser.publicApps": "开启后，这些公开应用会变为私有：{apps}。",
   "settings.osUser.pickShared": "{name}（还有 {members}）",
   "settings.osUser.disableHintShared":
     "{name} 为 {members} 保持不变。要让其代理重新以办公室的系统用户运行，并把其代理的对话和登录信息移回，请在办公室的机器上运行：",
@@ -3714,7 +3713,7 @@ export const zh: Catalog = {
   "apps.public.title": "要公开 {name} 吗？",
   "apps.public.staysPrivate.title": "{name} 保持私有",
   "apps.public.staysPrivate.body":
-    "应用的所有者有自己的系统用户，因此该应用不能公开。",
+    "应用的所有者有自己的系统用户，且不是办公室所有者，因此该应用不能公开。",
   "apps.public.anyone": "互联网上的任何人都可以使用它，无需登录。",
   "apps.public.warning":
     "除非您已检查其全部代码的安全性，否则请勿开启。风险由您自行承担。代码中的一个错误就可能让陌生人：",
@@ -3724,6 +3723,12 @@ export const zh: Catalog = {
   "apps.public.risk.slow": "拖慢您的整个办公室",
   "apps.public.sandbox":
     "应用在 sandbox 中运行，与办公室的文件和登录信息隔离，但没有任何 sandbox 是完美的屏障。更安全的做法：将网页放在 Cloudflare Pages 等静态托管服务上，将需要服务器的应用放在没有办公室登录信息的独立服务器上。",
+  "apps.public.reach.own":
+    "如果陌生人突破 sandbox，就能访问应用所有者的系统用户的文件和登录信息，并通过其智能体访问办公室的其他部分。",
+  "apps.public.reach.shared":
+    "如果陌生人突破 sandbox，就能访问以应用所有者的系统用户运行的所有成员的文件和登录信息，并通过其智能体访问办公室的其他部分。",
+  "apps.public.reach.root":
+    "如果陌生人突破 sandbox，就能访问此服务器上的一切，因为应用所有者的系统用户可以成为 root。",
   "apps.public.cannot": "公开期间，应用无法：",
   "apps.public.cannot.write": "在其数据文件夹之外写入文件",
   "apps.public.cannot.office": "给其智能体发消息、呼叫您或发起请示",

@@ -36,6 +36,9 @@ export interface FakeMemberRunner {
   hung: boolean;
   // A stop leaves the unit deactivating for this many show calls.
   slowStopShows: number;
+  // path -> where it leads: what a realpaths call answers for a link. Any other
+  // path answers itself when it is in `fs`, and null when it is not.
+  links: Map<string, string>;
   // The runner's "info" answer (its uid, user and home).
   info: { uid: number; user: string; home: string };
   // path -> errno: a stat of that path fails with it.
@@ -84,6 +87,7 @@ export function createFakeMemberRunner(opts: {
     slowStopShows: 0,
     info: { uid: opts.uid, user: opts.user ?? "isomux-alice", home: opts.home },
     statErrors: new Map(),
+    links: new Map(),
     appFiles(appName) {
       return [...fs.entries()]
         .filter(([path, node]) => {
@@ -125,6 +129,15 @@ export function createFakeMemberRunner(opts: {
   function fsCall(request: RunnerRequest & { op: "fs" }, input?: Buffer) {
     const node = fs.get(request.path);
     switch (request.call) {
+      case "realpaths":
+        return done(
+          { type: "fs" },
+          JSON.stringify(
+            request.paths.map(
+              (path) => runner.links.get(path) ?? (fs.has(path) ? path : null),
+            ),
+          ),
+        );
       case "mkdir":
         mkdirs(request.path);
         return fsOk();

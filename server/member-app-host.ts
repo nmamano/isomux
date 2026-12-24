@@ -17,7 +17,11 @@ import {
   type RunResult,
   type SupervisorHost,
 } from "./app-supervisor.ts";
-import type { RunnerControl, RunnerRequest } from "./agent-runner/frames.ts";
+import {
+  RUNNER_PATH_MAX,
+  type RunnerControl,
+  type RunnerRequest,
+} from "./agent-runner/frames.ts";
 import { syncWorkerCall } from "./agent-runner/sync-transport.ts";
 
 export const CALL_BOUND_MS = 5_000;
@@ -30,6 +34,24 @@ export const USER_MANAGER_CHECK_MS = 60_000;
 // folders only, nothing of the office's.
 const SYSTEM_PATH =
   "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+// What systemctl and systemd-run need to reach the member's own user manager,
+// and nothing else of either user's environment.
+export function memberManagerEnv(
+  home: string,
+  uid: number,
+): Record<string, string> {
+  return {
+    PATH: SYSTEM_PATH,
+    HOME: home,
+    XDG_RUNTIME_DIR: `/run/user/${uid}`,
+    DBUS_SESSION_BUS_ADDRESS: `unix:path=/run/user/${uid}/bus`,
+  };
+}
+
+// Where the member's app launchers and ready files are.
+export const memberLauncherDir = (agentRoot: string): string =>
+  join(agentRoot, "apps", "units");
 
 // The only programs the supervisor runs. The runner would run anything as
 // the member; this is defense in depth.
@@ -76,6 +98,9 @@ export interface MemberAppHost extends SupervisorHost {
   // not a manager that is down. False when the folder is there or cannot be
   // read; throws member_os_user when the runner cannot be asked.
   managerFolderAbsent(): boolean;
+  // The real path of each, as the member sees it, or null. Throws when the
+  // runner cannot be asked or its answer has another shape.
+  realPaths(paths: readonly string[]): (string | null)[];
   // A folder (and its parents) of mode 0700, as the member.
   mkdir(path: string): void;
   // Move `path` to `to`, never onto an existing entry: an error with code
@@ -103,6 +128,21 @@ export function runnerSyncCall(socketPath: string, uid: number): SyncCall {
       stderr: bytes(reply.stderr),
     };
   };
+}
+
+// The member controls the answer, and it decides what an app may show to
+// strangers: only one absolute path or null for each path asked.
+function checkedRealPaths(text: string, count: number): (string | null)[] {
+  const answer: unknown = JSON.parse(text);
+  const fits = (path: unknown): path is string | null =>
+    path === null ||
+    (typeof path === "string" &&
+      path.startsWith("/") &&
+      !path.includes("\0") &&
+      Buffer.byteLength(path) <= RUNNER_PATH_MAX);
+  if (!Array.isArray(answer) || answer.length !== count || !answer.every(fits))
+    throw new Error("the member's runner sent no list of real paths");
+  return answer;
 }
 
 export function createMemberAppHost(
@@ -147,12 +187,7 @@ export function createMemberAppHost(
     );
   }
 
-  const env = {
-    PATH: SYSTEM_PATH,
-    HOME: options.home,
-    XDG_RUNTIME_DIR: `/run/user/${options.uid}`,
-    DBUS_SESSION_BUS_ADDRESS: `unix:path=/run/user/${options.uid}/bus`,
-  };
+  const env = memberManagerEnv(options.home, options.uid);
 
   function run(argv: string[]): RunResult {
     if (!ALLOWED_PROGRAMS.has(argv[0] ?? ""))
@@ -183,7 +218,7 @@ export function createMemberAppHost(
   return {
     uid: options.uid,
     unitDir: join(options.home, ".config", "systemd", "user"),
-    launcherDir: join(options.agentRoot, "apps", "units"),
+    launcherDir: memberLauncherDir(options.agentRoot),
     secretsDir: join(options.agentRoot, "apps", "secrets"),
     writeFile(path, contents, mode) {
       fs({ op: "fs", call: "mkdir", path: dirname(path), mode: 0o700 });
@@ -236,6 +271,11 @@ export function createMemberAppHost(
         if (error instanceof AppSupervisorError) throw error;
         return false;
       }
+    },
+    realPaths(paths) {
+      const request = { op: "fs", call: "realpaths", path: "/" } as const;
+      const said = fs({ ...request, paths: [...paths] }).stdout;
+      return checkedRealPaths(said.toString("utf8"), paths.length);
     },
     managerFolderAbsent() {
       try {

@@ -51,7 +51,11 @@ import {
   handleAppPreviewRedeem,
   unknownLabelAnswer,
 } from "./app-auth.ts";
-import { relayWsToApp, type AppRelayWsData } from "./app-ws-relay.ts";
+import {
+  relayWsToApp,
+  type AppRelayWsData,
+  type AppWsRelayContext,
+} from "./app-ws-relay.ts";
 import {
   APP_BAD_ORIGIN_BODY,
   APP_BUSY_BODY,
@@ -210,6 +214,8 @@ export interface AppHostDeps {
   // Whether a person who is not signed in may open the app
   // (app-public.ts). Absent: every app is private.
   door?: (app: AppRecord) => PublicDoor;
+  // Asked before `door` (AppPublic.prove).
+  prove?: (app: AppRecord) => Promise<void> | null;
 }
 
 // The office's request entry point calls this FIRST, before the URL is parsed
@@ -312,23 +318,72 @@ function strangerAnswer(
   app: AppRecord,
   refused: Response,
   upgrade: boolean,
+  // The request took its place in the rate before it waited (admitStranger).
+  counted: boolean,
 ): Response | null {
   const door = deps.door?.(app) ?? "closed";
   if (door === "closed") return refused;
-  // The office's frame signs the member in again when it gets this answer.
-  // The app instead would leave them a stranger, and they would not know. A
-  // frame of the app's own page is not the office's.
-  if (
-    !upgrade &&
-    req.method === "GET" &&
-    req.headers.get("Sec-Fetch-Dest") === "iframe" &&
-    req.headers.get("Sec-Fetch-Site") !== "same-origin"
-  )
-    return refused;
+  if (!upgrade && isOfficeFrame(req)) return refused;
   if (door === "down") return neutral(503, APP_STOPPED_BODY);
-  return countStrangerRequest(appRegistrationKey(app), Date.now())
+  return counted || countStrangerRequest(appRegistrationKey(app), Date.now())
     ? null
     : neutral(429, APP_BUSY_BODY);
+}
+
+// The office's frame signs the member in again when it gets the gate's answer.
+// The app instead would leave them a stranger, and they would not know. A frame
+// of the app's own page is not the office's.
+const isOfficeFrame = (req: Request): boolean =>
+  req.method === "GET" &&
+  req.headers.get("Sec-Fetch-Dest") === "iframe" &&
+  req.headers.get("Sec-Fetch-Site") !== "same-origin";
+
+// strangerAnswer, after the proof of the app's sandbox when the door needs one
+// (AppPublic.prove). `enter` runs in the same turn as the door's yes.
+//
+// The wait can take a second, and the app can be another one after it. So the
+// registry is read again, and `enter` gets the app and the list of that read.
+function admitStranger(
+  req: Request,
+  deps: AppHostDeps,
+  found: { app: AppRecord; apps: readonly AppRecord[] },
+  refused: Response,
+  upgrade: boolean,
+  enter: (
+    app: AppRecord,
+    apps: readonly AppRecord[],
+  ) => Response | Promise<Response | undefined>,
+): Response | Promise<Response | undefined> {
+  const { app, apps } = found;
+  const proof = deps.prove?.(app) ?? null;
+  if (proof === null)
+    return (
+      strangerAnswer(req, deps, app, refused, upgrade, false) ??
+      enter(app, apps)
+    );
+  if (!upgrade && isOfficeFrame(req)) return refused;
+  // Before the wait: a flood must not hold a request each until the proof ends.
+  const key = appRegistrationKey(app);
+  if (!countStrangerRequest(key, Date.now()))
+    return neutral(429, APP_BUSY_BODY);
+  return proof.then(() => {
+    let now: readonly AppRecord[];
+    try {
+      now = (deps.registry ?? productionRegistry).list();
+    } catch (err) {
+      console.error("[app-hosts] app registry unreadable; refusing host:", err);
+      return neutralNotFound();
+    }
+    const same = now.find(
+      (one) =>
+        one.hostLabel === app.hostLabel && appRegistrationKey(one) === key,
+    );
+    if (!same) return neutralNotFound();
+    return (
+      strangerAnswer(req, deps, same, refused, upgrade, true) ??
+      enter(same, now)
+    );
+  });
 }
 
 function dispatchAppHostRequest(
@@ -408,31 +463,43 @@ function dispatchAppHostRequest(
       app,
       canAccess: deps.canAccess,
     });
-    let stranger: { door: (app: AppRecord) => PublicDoor } | undefined;
-    if (wsGate !== null) {
-      const answer = strangerAnswer(req, deps, app, wsGate, true);
-      if (answer !== null) return answer;
-      stranger = { door: (now) => deps.door?.(now) ?? "closed" };
-    }
-    return relayWsToApp(req, {
-      stranger,
-      app,
-      host,
-      apps,
-      supervisor: deps.supervisor,
-      peer: deps.peer,
-      proxySecret: () => deps.proxySecretFor(app),
-      registry,
-      canAccess: deps.canAccess,
-      memberName: deps.memberName,
-      upgrade: (request, data, headers) => {
-        // No upgrade seam, no upgrade: an office that did not supply one cannot
-        // hand a socket to anything, and pretending otherwise would 101 a
-        // browser into a connection nobody is holding.
-        if (deps.upgrade === undefined) return false;
-        return deps.upgrade(request, data, headers);
-      },
-    });
+    const relay = (
+      to: AppRecord,
+      snapshot: readonly AppRecord[],
+      stranger?: AppWsRelayContext["stranger"],
+    ) =>
+      relayWsToApp(req, {
+        stranger,
+        app: to,
+        host,
+        apps: snapshot,
+        supervisor: deps.supervisor,
+        peer: deps.peer,
+        proxySecret: () => deps.proxySecretFor(to),
+        registry,
+        canAccess: deps.canAccess,
+        memberName: deps.memberName,
+        upgrade: (request, data, headers) => {
+          // No upgrade seam, no upgrade: an office that did not supply one cannot
+          // hand a socket to anything, and pretending otherwise would 101 a
+          // browser into a connection nobody is holding.
+          if (deps.upgrade === undefined) return false;
+          return deps.upgrade(request, data, headers);
+        },
+      });
+    if (wsGate === null) return relay(app, apps);
+    return admitStranger(
+      req,
+      deps,
+      { app, apps },
+      wsGate,
+      true,
+      (to, snapshot) =>
+        relay(to, snapshot, {
+          door: (now) => deps.door?.(now) ?? "closed",
+          prove: (now) => deps.prove?.(now) ?? null,
+        }),
+    );
   }
 
   const gate = appHostAuthGate(req, {
@@ -441,31 +508,32 @@ function dispatchAppHostRequest(
     canAccess: deps.canAccess,
     memberName: deps.memberName,
   });
-  if (!gate.ok) {
-    const answer = strangerAnswer(req, deps, app, gate.response, false);
-    if (answer !== null) return answer;
-  }
-  if (!appHttpRequestAllowed(req, host)) {
-    return neutral(403, APP_BAD_ORIGIN_BODY);
-  }
+  const enter = (to: AppRecord, snapshot: readonly AppRecord[]) => {
+    if (!appHttpRequestAllowed(req, host)) {
+      return neutral(403, APP_BAD_ORIGIN_BODY);
+    }
 
-  // The icon is app-host content too. Keep it behind the same per-request
-  // authorization as the relay so a live label is not an existence oracle.
-  if (
-    pathname === APP_FAVICON_PATH &&
-    (req.method === "GET" || req.method === "HEAD")
-  ) {
-    return appFavicon(app);
-  }
+    // The icon is app-host content too. Keep it behind the same per-request
+    // authorization as the relay so a live label is not an existence oracle.
+    if (
+      pathname === APP_FAVICON_PATH &&
+      (req.method === "GET" || req.method === "HEAD")
+    ) {
+      return appFavicon(to);
+    }
 
-  return relayToApp(req, {
-    app,
-    host,
-    apps,
-    supervisor: deps.supervisor,
-    peer: deps.peer,
-    member: gate.ok ? gate.member : null,
-    stranger: !gate.ok,
-    proxySecret: () => deps.proxySecretFor(app),
-  });
+    return relayToApp(req, {
+      app: to,
+      host,
+      apps: snapshot,
+      supervisor: deps.supervisor,
+      peer: deps.peer,
+      member: gate.ok ? gate.member : null,
+      stranger: !gate.ok,
+      proxySecret: () => deps.proxySecretFor(to),
+    });
+  };
+  return gate.ok
+    ? enter(app, apps)
+    : admitStranger(req, deps, { app, apps }, gate.response, false, enter);
 }

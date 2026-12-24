@@ -195,8 +195,8 @@ it("shows the whole warning first, then moves the app once and shows it public",
 });
 
 // Task 33527ee8: such an app cannot be public, so there is nothing to confirm.
-it("says at once that the app of an owner with their own OS user stays private, and sends nothing", async () => {
-  list = [app("theirs", { ownerHasOsUser: true }), app("habits")];
+it("says at once that the app of a member with their own OS user stays private, and sends nothing", async () => {
+  list = [app("theirs", { staysPrivate: true, osUser: "own" }), app("habits")];
   const { view, choose, dialog } = await mount();
   const parts = () =>
     ["stays-private", "public-warning", "public-confirm"].filter((part) =>
@@ -213,6 +213,30 @@ it("says at once that the app of an owner with their own OS user stays private, 
   // The next app is judged on its own.
   await choose("habits", "publish");
   expect(parts()).toEqual(["public-warning", "public-confirm"]);
+  view.unmount();
+});
+
+// Task b7fb422c: a break-out does not reach the same for each of them, and no
+// other app has the line.
+it("adds what a break-out reaches when the app's owner has their own OS user", async () => {
+  const reaches = ["own", "shared", "root"] as const;
+  list = [...reaches.map((osUser) => app(osUser, { osUser })), app("habits")];
+  const { view, choose, dialog, confirm } = await mount();
+  const line = () =>
+    dialog()!.querySelector<HTMLElement>("[data-app-public-reach]");
+  const texts = new Set<string>();
+  for (const reach of reaches) {
+    await choose(reach, "publish");
+    expect(line()?.dataset.appPublicReach).toBe(reach);
+    texts.add(line()!.textContent!.trim());
+    expect(missingWarningLines(dialog()!)).toEqual([]);
+    expect(confirm().disabled).toBe(false);
+    await act(async () => fireEvent.keyDown(window, { key: "Escape" }));
+    expect(dialog()).toBeNull();
+  }
+  expect([texts.size, texts.has("")]).toEqual([3, false]);
+  await choose("habits", "publish");
+  expect(line()).toBeNull();
   view.unmount();
 });
 

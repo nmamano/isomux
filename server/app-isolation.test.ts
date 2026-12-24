@@ -21,6 +21,7 @@ import {
   type OfficeFolders,
   type SetIsolatedDeps,
 } from "./app-isolation.ts";
+import { folderResolver } from "./app-isolation-host.ts";
 import { SANDBOX_PROGRAMS } from "./app-sandbox/spec.ts";
 import type { AppRuntime } from "./app-supervisor.ts";
 import type { AppRecord } from "../shared/types.ts";
@@ -127,14 +128,94 @@ describe("app-isolation: the app's folder and the rest of the office", () => {
   });
 });
 
+// The app's folder is on the host of its owner's OS user, the office's folders
+// are on the office's (task b7fb422c).
+describe("app-isolation: the real paths of two OS users", () => {
+  const OWN = "/home/own";
+  // Each host: its links, and each call it got.
+  const pathHost = (links: Record<string, string>, down = false) => {
+    const calls: string[][] = [];
+    return {
+      calls,
+      realPaths: (paths: readonly string[]) => {
+        calls.push([...paths]);
+        return down
+          ? null
+          : paths.map((path) => (path in links ? links[path] : null));
+      },
+    };
+  };
+  const paths = {
+    own: [`${OWN}/site`, `${OWN}/link`, `${OWN}/gone`],
+    office: [`${HOME}/bot`],
+  };
+
+  it("asks each of the two hosts once, for its own paths", () => {
+    const own = pathHost({
+      [`${OWN}/site`]: `${OWN}/site`,
+      [`${OWN}/link`]: `${OWN}/site/bot`,
+      // It says so of a path that it was not asked for.
+      [`${HOME}/bot`]: "/a/lie",
+    });
+    const office = pathHost({ [`${HOME}/bot`]: `${HOME}/real-bot` });
+    const real = folderResolver(paths, { own, office });
+    for (let i = 0; i < 2; i++)
+      expect(
+        [...paths.own, ...paths.office, "/home/third/bot"].map(real),
+      ).toEqual([
+        `${OWN}/site`,
+        `${OWN}/site/bot`,
+        null,
+        `${HOME}/real-bot`,
+        // A third member's runner is not asked: the path is judged by name.
+        null,
+      ]);
+    expect([own.calls, office.calls]).toEqual([[paths.own], [paths.office]]);
+  });
+
+  it("an owner's host that does not answer refuses the app", () => {
+    const real = folderResolver(paths, {
+      own: pathHost({}, true),
+      office: pathHost({ [`${HOME}/bot`]: `${HOME}/bot` }),
+    });
+    expect(real(`${HOME}/bot`)).toBe(`${HOME}/bot`);
+    expect(
+      folderRefusal(
+        record({ cwd: `${OWN}/site`, dataDir: `${OWN}/.space/data` }),
+        office({ home: OWN, stateRoot: `${OWN}/.space` }),
+        real,
+      ),
+    ).toBeString();
+  });
+
+  it("finds an agent's folder behind a link of the owner's own", () => {
+    const ask = (link: string) =>
+      folderRefusal(
+        record({ cwd: `${OWN}/site`, dataDir: `${OWN}/.space/data` }),
+        office({
+          home: OWN,
+          stateRoot: `${OWN}/.space`,
+          agentFolders: [`${OWN}/link`],
+        }),
+        folderResolver(paths, {
+          own: pathHost({
+            [`${OWN}/site`]: `${OWN}/site`,
+            [`${OWN}/link`]: link,
+          }),
+          office: pathHost({}),
+        }),
+      );
+    expect(ask(`${OWN}/site/bot`)).toBeString();
+    expect(ask(`${OWN}/bot`)).toBeNull();
+  });
+});
+
 const host = (over: Partial<IsolationHost> = {}): IsolationHost => ({
   platform: "linux",
   inContainer: false,
-  ownerHasOsUser: () => false,
   program: (name) => `/usr/bin/${name}`,
   bwrapVersion: () => "0.9.0",
-  office: () => office(),
-  realPath: same,
+  office: () => ({ ...office(), realPath: same }),
   probe: () => Promise.resolve(null),
   ...over,
 });
@@ -148,9 +229,10 @@ describe("app-isolation: where an app can be isolated", () => {
     const cases: Record<string, Partial<IsolationHost>> = {
       "not Linux": { platform: "darwin" },
       "in a container": { inContainer: true },
-      "own OS user": { ownerHasOsUser: (id) => id === "u1" },
-      "bad folder": { office: () => office({ home: "/home/other" }) },
-      "folder gone": { realPath: () => null },
+      "bad folder": {
+        office: () => ({ ...office({ home: "/home/other" }), realPath: same }),
+      },
+      "folder gone": { office: () => ({ ...office(), realPath: () => null }) },
     };
     for (const [what, over] of Object.entries(cases))
       expect([what, isolationPrecheck(record(), host(over))]).toEqual([
@@ -237,6 +319,9 @@ class World {
   readyAfterMs = 300;
   onTick: () => void = () => {};
   stopWorks = true;
+  // On a member's host a stop is only queued, and the app needs this long.
+  stopTakesMs = 0;
+  private stopsAt: number | null = null;
   // The app's owner may run apps.
   mayRun = true;
   private minted = 0;
@@ -263,6 +348,17 @@ class World {
       this.broken.push(`after ${name}: a plain process, record isolated`);
     if (this.running === "isolated" && (this.hash || this.tokenFile))
       this.broken.push(`after ${name}: an isolated process has a token`);
+  }
+
+  private begin(): void {
+    this.stopsAt = null;
+    this.running = this.unit;
+    this.startedAt = this.clock;
+    this.restarts = 0;
+  }
+
+  restart(): void {
+    this.step("restart", () => this.begin());
   }
 
   // The office comes back after a crash.
@@ -294,13 +390,16 @@ class World {
     supervisor: {
       stop: () =>
         this.step("stop", () => {
-          if (this.stopWorks) this.running = null;
+          if (!this.stopWorks || this.running === null) return;
+          if (this.stopTakesMs === 0) this.running = null;
+          else this.stopsAt = this.clock + this.stopTakesMs;
         }),
+      // As systemd: it takes the place of a queued stop, and the process that
+      // still runs goes on.
       start: () =>
         this.step("start", () => {
-          this.running = this.unit;
-          this.startedAt = this.clock;
-          this.restarts = 0;
+          this.stopsAt = null;
+          if (this.running === null) this.begin();
         }),
       regenerate: (app) =>
         this.step("regenerate", () => void (this.unit = asIsolated(app))),
@@ -329,6 +428,8 @@ class World {
     },
     sleep: (ms) => {
       this.clock += Math.max(1, ms);
+      if (this.stopsAt !== null && this.clock >= this.stopsAt)
+        this.running = this.stopsAt = null;
       this.onTick();
       return Promise.resolve();
     },
@@ -366,12 +467,16 @@ for (const on of [true, false]) {
   };
 
   describe(`app-isolation: a switch to ${to}`, () => {
-    it("changes the record, the unit, the process and the token", async () => {
-      const world = new World(from);
-      const result = await setAppIsolated(world.deps, "hello", on);
-      expect(result).toEqual({ ok: true, app: world.record });
-      expect(world.facts()).toEqual(settled(to, true));
-      expect(world.broken).toEqual([]);
+    // MUTANT: a queued stop is taken for a done one, or for a failed one.
+    it("changes the record, the unit, the process and the token, also when the stop is only queued", async () => {
+      for (const stopTakesMs of [0, 9_000]) {
+        const world = new World(from);
+        world.stopTakesMs = stopTakesMs;
+        const result = await setAppIsolated(world.deps, "hello", on);
+        expect(result).toEqual({ ok: true, app: world.record });
+        expect(world.facts()).toEqual(settled(to, true));
+        expect(world.broken).toEqual([]);
+      }
     });
 
     it("leaves a stopped app stopped", async () => {
@@ -400,15 +505,18 @@ for (const on of [true, false]) {
 
     it("puts everything back when any one step fails", async () => {
       const steps = await stepsOf();
-      for (let at = 0; at < steps.length; at++) {
+      for (let at = 0; at < steps.length * 2; at++) {
         const world = new World(from);
+        // Each step with a stop that ends at once, then with a queued one.
+        world.stopTakesMs = at < steps.length ? 0 : 2_000;
+        const failAt = at % steps.length;
         world.before = (_step, index) => {
-          if (index !== at) return;
+          if (index !== failAt) return;
           world.before = () => {};
           throw new Error("the disk is full");
         };
         const result = await setAppIsolated(world.deps, "hello", on);
-        const label = `step ${at} (${steps[at]})`;
+        const label = `step ${failAt} (${steps[failAt]}), stop ${world.stopTakesMs}`;
         expect([label, world.broken]).toEqual([label, []]);
         // A step whose failure the switch can live with ends it done, not half.
         expect([label, world.facts()]).toEqual([
@@ -505,6 +613,8 @@ describe("app-isolation: the watch after a switch on", () => {
   it("puts back an app whose walls are never proved, in bounded time", async () => {
     const world = await failing((w) => {
       w.readyAfterMs = Number.POSITIVE_INFINITY;
+      // The way back waits for a queued stop too.
+      w.stopTakesMs = 2_000;
     });
     expect(world.clock).toBeLessThan(120_000);
   });
@@ -605,7 +715,7 @@ function bootDeps(worlds: World[], over: Partial<BootDeps> = {}): BootDeps {
       readToken: (name) => of(name).tokenFile,
       removeToken: (name) => of(name).deps.supervisor.removeToken(name),
       stop: (name) => of(name).deps.supervisor.stop(name),
-      start: (name) => of(name).deps.supervisor.start(name),
+      restart: (name) => of(name).restart(),
       regenerate: (app) => of(app.name).deps.supervisor.regenerate(app),
       states: (names) =>
         new Map(
@@ -657,6 +767,16 @@ describe("app-isolation: boot", () => {
       failed: [],
     });
     expect(worlds.flatMap((w) => w.steps)).toEqual([]);
+  });
+
+  // MUTANT: start in place of restart. On a member's host it replaces the
+  // queued stop, and the open process goes on under a record that says isolated.
+  it("ends the old process also when its stop is only queued", async () => {
+    const open = openApp("open");
+    open.stopTakesMs = 2_000;
+    expect(reconcileAppIsolation(bootDeps([open])).fixed).toEqual(["open"]);
+    await open.deps.sleep(5_000);
+    expect(open.facts()).toEqual(settled("isolated", true));
   });
 
   // A crash in the middle of a switch leaves the app stopped, and nobody

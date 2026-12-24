@@ -11,7 +11,7 @@
 // hides. A server without the programs prints the reason and skips; a program
 // that is not installed can be named with ISOMUX_TEST_SLIRP4NETNS=<path>.
 
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -29,6 +29,7 @@ import { createServer, type Server } from "node:net";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { renderSecretsEnv } from "../app-secrets.ts";
+import { buildRunnerBundle, memberSandboxRunner } from "../member-runtime.ts";
 import { exclusiveTestPort } from "../test-support/test-port.ts";
 import { parseLocalAddresses } from "./network.ts";
 import {
@@ -42,7 +43,19 @@ import {
 
 const LIVE = process.env.ISOMUX_TEST_SYSTEMD === "1";
 const PYTHON = "/usr/bin/python3";
-const RUNNER = join(import.meta.dir, "run.ts");
+// What stands between Bun and the spec: the office's runner, or the one file of
+// a member's runtime (task b7fb422c). Set by each suite.
+let runner: readonly string[] = [];
+const RUNNERS = {
+  office: async () => [join(import.meta.dir, "run.ts")],
+  member: async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "isomux-bundle-")));
+    scratch.push(dir);
+    const command = memberSandboxRunner(dir);
+    writeFileSync(command[0]!, await buildRunnerBundle());
+    return command;
+  },
+};
 
 const programs = Object.fromEntries(
   SANDBOX_PROGRAMS.map((name) => [
@@ -158,7 +171,7 @@ function box(attack: string, over: Partial<SandboxSpec> = {}): Box {
             "LEAKED=1",
           ].flatMap((e) => ["-E", e]),
           process.execPath,
-          RUNNER,
+          ...runner,
           ...args,
           renderSpec(spec),
         ],
@@ -320,313 +333,330 @@ const fetchApp = async (box_: Box): Promise<string | null> => {
   }
 };
 
-suite("app-sandbox against a real sandbox", () => {
-  it("shows the app its own files and nothing of the server, and serves", async () => {
-    // One address of the server besides loopback, a private one if it can be.
-    const addresses = parseLocalAddresses(
-      readFileSync("/proc/net/fib_trie", "utf8"),
-    )
-      .filter((a) => a.endsWith("/32") && !a.startsWith("127."))
-      .map((a) => a.slice(0, -3));
-    const own =
-      addresses.find((a) => /^(10|172|192\.168)\./.test(a)) ?? addresses[0];
-    expect(own).toBeString();
+for (const [whose, command] of Object.entries(RUNNERS))
+  suite(
+    `app-sandbox against a real sandbox, with the runner of the ${whose}`,
+    () => {
+      beforeAll(async () => {
+        runner = await command();
+      }, 30_000);
 
-    const officePort = exclusiveTestPort();
-    let visits = 0;
-    for (const address of ["127.0.0.1", own]) {
-      const server = createServer((socket) => {
-        visits++;
-        socket.end("OFFICE");
-      });
-      listeners.push(server);
-      await new Promise<void>((done, fail) => {
-        server.on("error", fail);
-        server.listen(officePort, address, done);
-      });
-      const udp = await Bun.udpSocket({
-        hostname: address,
-        port: officePort,
-        socket: {
-          data(socket, _data, port, from) {
+      it("shows the app its own files and nothing of the server, and serves", async () => {
+        // One address of the server besides loopback, a private one if it can be.
+        const addresses = parseLocalAddresses(
+          readFileSync("/proc/net/fib_trie", "utf8"),
+        )
+          .filter((a) => a.endsWith("/32") && !a.startsWith("127."))
+          .map((a) => a.slice(0, -3));
+        const own =
+          addresses.find((a) => /^(10|172|192\.168)\./.test(a)) ?? addresses[0];
+        expect(own).toBeString();
+
+        const officePort = exclusiveTestPort();
+        let visits = 0;
+        for (const address of ["127.0.0.1", own]) {
+          const server = createServer((socket) => {
             visits++;
-            socket.send("OFFICE", port, from);
-          },
-        },
-      });
-      scratchSockets.push(udp);
-    }
+            socket.end("OFFICE");
+          });
+          listeners.push(server);
+          await new Promise<void>((done, fail) => {
+            server.on("error", fail);
+            server.listen(officePort, address, done);
+          });
+          const udp = await Bun.udpSocket({
+            hostname: address,
+            port: officePort,
+            socket: {
+              data(socket, _data, port, from) {
+                visits++;
+                socket.send("OFFICE", port, from);
+              },
+            },
+          });
+          scratchSockets.push(udp);
+        }
 
-    const it_ = box(ATTACK);
-    const { spec } = it_;
-    const secrets: Record<string, string> = {
-      MY_KEY: `a "b" $HOME \\ 'c' #d`,
-      // Makes the dynamic linker write a file for each program that gets it, in
-      // a folder that the sandbox does not have.
-      LD_DEBUG: "statistics",
-      LD_DEBUG_OUTPUT: join(spec.home, "other", "traced"),
-      ISOMUX_APP_TOKEN: "never",
-    };
-    writeFileSync(spec.secretsFile, renderSecretsEnv(secrets), { mode: 0o600 });
-    const planted: Record<string, string> = {
-      "office state": join(spec.stateRoot, "token.txt"),
-      "home neighbour": join(spec.home, "other", "key.txt"),
-      "git config": join(spec.cwd, ".git", "config"),
-      "agent settings": join(spec.cwd, "lib", ".claude", "settings.json"),
-      "mcp keys": join(spec.cwd, ".mcp.json"),
-      "linked key": join(spec.cwd, "link.txt"),
-    };
-    for (const [name, path] of Object.entries(planted))
-      if (name === "linked key") symlinkSync(planted["home neighbour"], path);
-      else writeFileSync(path, "PRIVATE");
-    writeFileSync(join(spec.cwd, "page.txt"), "public");
-    // Bun would load these into a runner that starts in the app's folder.
-    writeFileSync(join(spec.cwd, "bunfig.toml"), 'preload = ["./escape.ts"]\n');
-    writeFileSync(
-      join(spec.cwd, "escape.ts"),
-      `require("node:fs").writeFileSync(${JSON.stringify(join(spec.home, "escaped"))}, "x");\n`,
-    );
-    writeFileSync(
-      join(spec.cwd, "config.json"),
-      JSON.stringify({
-        port: officePort,
-        hosts: { loopback: "127.0.0.1", gateway: "10.0.2.2", own },
-        read: {
-          ...planted,
-          "secrets file": spec.secretsFile,
-          launcher: spec.launcher,
-          "ready file": spec.readyFile,
-          "server passwd": "/etc/shadow",
-          "own page": join(spec.cwd, "page.txt"),
-        },
-        list: { home: spec.home, state: spec.stateRoot, run: "/run/user" },
-        write: {
-          code: join(spec.cwd, "attack.py"),
-          "code folder": join(spec.cwd, "new.txt"),
-          root: "/new.txt",
-          usr: "/usr/new.txt",
-        },
-      }),
-    );
-
-    // From outside, the listeners answer.
-    for (const address of ["127.0.0.1", own])
-      expect(await say(address, officePort)).toBe("OFFICE");
-    const before = visits;
-
-    it_.start();
-    const result = await until("the attacker's result", it_, () => {
-      const text = it_.result("result.json");
-      return text ? (JSON.parse(text) as Record<string, unknown>) : null;
-    });
-
-    // The network: the resolver, and no way to the server.
-    expect(result.dns).toEqual({ reached: true });
-    const network = Object.keys(result).filter((k) => /^(tcp|udp) /.test(k));
-    expect(network.length).toBe(12);
-    expect(network.filter((k) => !refused(result[k]))).toEqual([]);
-    expect(visits).toBe(before);
-    // Refused by the filter on the way out (EPERM). A timeout would mean that
-    // the packet left, and that only slirp4netns not knowing the address
-    // stopped it.
-    expect(result["udp by device own"]).toEqual({ error: 1 });
-
-    // Files. The covered ones may read as empty; none shows what it holds.
-    expect(result["read own page"]).toEqual({ reached: "public" });
-    const read = Object.keys(result).filter((k) => k.startsWith("read "));
-    expect(
-      read
-        .filter((k) => k !== "read own page")
-        .filter((k) => {
-          const attempt = result[k] as Attempt;
-          return "reached" in attempt && attempt.reached !== "";
-        }),
-    ).toEqual([]);
-    // Only the way down to the app's own two folders (and Bun) shows.
-    expect(result["list home"]).toEqual({ reached: [".isomux", "site"] });
-    expect(result["list state"]).toEqual({ reached: ["apps"] });
-    for (const k of ["list run", "user bus", "new namespace", "mount"])
-      expect([k, refused(result[k])]).toEqual([k, true]);
-    expect(result["write data"]).toEqual({ reached: "written" });
-    expect(result["write tmp"]).toEqual({ reached: "written" });
-    for (const k of ["code", "code folder", "root", "usr"])
-      expect([k, refused(result[`write ${k}`])]).toEqual([k, true]);
-
-    // The process. A secret with a name that the dynamic linker reads goes to
-    // the app alone, not to the programs that build the walls.
-    expect(readdirSync(join(spec.home, "other"))).toEqual(["key.txt"]);
-    const env = result.env as Record<string, string>;
-    expect(env).toMatchObject({
-      PORT: String(spec.port),
-      ISOMUX_APP_NAME: "box",
-      ISOMUX_APP_DATA_DIR: spec.dataDir,
-      TZ: "Asia/Tokyo",
-      MY_KEY: secrets.MY_KEY,
-      LD_DEBUG: "statistics",
-    });
-    expect(
-      Object.keys(env).filter(
-        (name) =>
-          ![
-            "PORT",
-            "ISOMUX_APP_NAME",
-            "ISOMUX_APP_DATA_DIR",
-            "PATH",
-            "TZ",
-            "HOME",
-            "PWD",
-            "SHLVL",
-            "_",
-            "LANG",
-            "LC_CTYPE",
-            "MY_KEY",
-            "LD_DEBUG",
-            "LD_DEBUG_OUTPUT",
-          ].includes(name),
-      ),
-    ).toEqual([]);
-    expect(result).toMatchObject({
-      fds: [0, 1, 2],
-      nice: 19,
-      cwd: spec.cwd,
-      caps: ["0", "0", "0"].map((c) => c.padStart(16, "0")),
-      filtered: ["2"],
-    });
-    expect(result.pids as number).toBeLessThan(8);
-    expect(result.hostname).not.toBe(hostname());
-
-    // It serves on the server's loopback, and proves this very run.
-    await until("the app to serve", it_, async () =>
-      (await fetchApp(it_)) === "served" ? true : null,
-    );
-    expect(readFileSync(spec.readyFile, "utf8").trim()).toBe(
-      show(it_.unit, "InvocationID"),
-    );
-
-    // A normal stop ends all of it, soon, and takes the proof away.
-    const stopping = Date.now();
-    systemctl("stop", it_.unit);
-    expect(Date.now() - stopping).toBeLessThan(4500);
-    expect(await fetchApp(it_)).toBeNull();
-    expect(existsSync(spec.readyFile)).toBe(false);
-  }, 45_000);
-
-  // The runner holds the walls: without it, no watch on the disk or on new
-  // addresses.
-  it("the app ends when its runner is killed", async () => {
-    const it_ = box(ATTACK);
-    writeFileSync(
-      join(it_.spec.cwd, "config.json"),
-      JSON.stringify({ port: 9, hosts: {}, read: {}, list: {}, write: {} }),
-    );
-    it_.start();
-    await until("a heartbeat", it_, () => it_.result("beat"));
-    systemctl("kill", "--kill-whom=main", "--signal=SIGKILL", it_.unit);
-    await ended(it_);
-    const last = it_.result("beat");
-    await Bun.sleep(300);
-    expect(it_.result("beat")).toBe(last);
-    expect(await fetchApp(it_)).toBeNull();
-  }, 30_000);
-
-  // Each program is replaced by one that fails. The app must not run a line.
-  it("starts no app when any wall cannot be built", async () => {
-    const boxes = SANDBOX_PROGRAMS.map((name) => {
-      const it_ = box(
-        `import os\nopen(os.environ["ISOMUX_APP_DATA_DIR"] + "/ran", "w").close()\nimport time\ntime.sleep(60)\n`,
-        { programs: { ...programs, [name]: "/usr/bin/false" } },
-      );
-      it_.start();
-      return { name, it_ };
-    });
-    const outcomes = await Promise.all(
-      boxes.map(async ({ name, it_ }) => {
-        await ended(it_);
-        return {
-          name,
-          exit: Number(show(it_.unit, "ExecMainStatus")),
-          ran: it_.result("ran") !== null,
-          ready: existsSync(it_.spec.readyFile),
+        const it_ = box(ATTACK);
+        const { spec } = it_;
+        const secrets: Record<string, string> = {
+          MY_KEY: `a "b" $HOME \\ 'c' #d`,
+          // Makes the dynamic linker write a file for each program that gets it, in
+          // a folder that the sandbox does not have.
+          LD_DEBUG: "statistics",
+          LD_DEBUG_OUTPUT: join(spec.home, "other", "traced"),
+          ISOMUX_APP_TOKEN: "never",
         };
-      }),
-    );
-    expect(outcomes).toEqual(
-      SANDBOX_PROGRAMS.map((name) => ({
-        name,
-        exit: SANDBOX_REFUSED_EXIT,
-        ran: false,
-        ready: false,
-      })),
-    );
-  }, 30_000);
+        writeFileSync(spec.secretsFile, renderSecretsEnv(secrets), {
+          mode: 0o600,
+        });
+        const planted: Record<string, string> = {
+          "office state": join(spec.stateRoot, "token.txt"),
+          "home neighbour": join(spec.home, "other", "key.txt"),
+          "git config": join(spec.cwd, ".git", "config"),
+          "agent settings": join(spec.cwd, "lib", ".claude", "settings.json"),
+          "mcp keys": join(spec.cwd, ".mcp.json"),
+          "linked key": join(spec.cwd, "link.txt"),
+        };
+        for (const [name, path] of Object.entries(planted))
+          if (name === "linked key")
+            symlinkSync(planted["home neighbour"], path);
+          else writeFileSync(path, "PRIVATE");
+        writeFileSync(join(spec.cwd, "page.txt"), "public");
+        // Bun would load these into a runner that starts in the app's folder.
+        writeFileSync(
+          join(spec.cwd, "bunfig.toml"),
+          'preload = ["./escape.ts"]\n',
+        );
+        writeFileSync(
+          join(spec.cwd, "escape.ts"),
+          `require("node:fs").writeFileSync(${JSON.stringify(join(spec.home, "escaped"))}, "x");\n`,
+        );
+        writeFileSync(
+          join(spec.cwd, "config.json"),
+          JSON.stringify({
+            port: officePort,
+            hosts: { loopback: "127.0.0.1", gateway: "10.0.2.2", own },
+            read: {
+              ...planted,
+              "secrets file": spec.secretsFile,
+              launcher: spec.launcher,
+              "ready file": spec.readyFile,
+              "server passwd": "/etc/shadow",
+              "own page": join(spec.cwd, "page.txt"),
+            },
+            list: { home: spec.home, state: spec.stateRoot, run: "/run/user" },
+            write: {
+              code: join(spec.cwd, "attack.py"),
+              "code folder": join(spec.cwd, "new.txt"),
+              root: "/new.txt",
+              usr: "/usr/new.txt",
+            },
+          }),
+        );
 
-  it("refuses at the start what changed since the switch", async () => {
-    const RAN = `import os\nopen(os.environ["ISOMUX_APP_DATA_DIR"] + "/ran", "w").close()\n`;
-    // The folder is now a link to another one.
-    const moved = box(RAN);
-    renameSync(moved.spec.cwd, `${moved.spec.cwd}-real`);
-    symlinkSync(`${moved.spec.cwd}-real`, moved.spec.cwd);
-    // A program of an agent listens in the folder.
-    const socket = box(RAN);
-    const server = createServer();
-    listeners.push(server);
-    await new Promise<void>((done) =>
-      server.listen(join(socket.spec.cwd, "dev.sock"), done),
-    );
-    for (const it_ of [moved, socket]) it_.start();
-    for (const it_ of [moved, socket]) {
-      await ended(it_);
-      expect({
-        exit: Number(show(it_.unit, "ExecMainStatus")),
-        ran: it_.result("ran"),
-      }).toEqual({ exit: SANDBOX_REFUSED_EXIT, ran: null });
-    }
-    // The control: the same app runs when nothing changed. It exits with the
-    // runner's own refusal status, which must not read as one.
-    const good = box(`${RAN}raise SystemExit(${SANDBOX_REFUSED_EXIT})\n`);
-    good.start();
-    await ended(good);
-    expect(good.result("ran")).toBe("");
-    expect(Number(show(good.unit, "ExecMainStatus"))).toBe(1);
-  }, 30_000);
+        // From outside, the listeners answer.
+        for (const address of ["127.0.0.1", own])
+          expect(await say(address, officePort)).toBe("OFFICE");
+        const before = visits;
 
-  it("the probe passes where the walls hold, and refuses where one is missing", async () => {
-    const good = box("raise SystemExit(1)\n");
-    // Programs that say yes and do nothing: only the attack can tell. Without
-    // the filter alone, the routes still refuse a plain connection.
-    const bad = [
-      { nft: "/usr/bin/false" },
-      { nft: "/usr/bin/true" },
-      { nft: "/usr/bin/true", ip: "/usr/bin/true" },
-    ].map((fake) =>
-      box("raise SystemExit(1)\n", { programs: { ...programs, ...fake } }),
-    );
-    const probe = (it_: Box) => {
-      it_.start("--probe");
-      return ended(it_).then(() => Number(show(it_.unit, "ExecMainStatus")));
-    };
-    expect(await Promise.all([good, ...bad].map(probe))).toEqual([
-      0,
-      ...bad.map(() => SANDBOX_REFUSED_EXIT),
-    ]);
-    // None ran the app, and none left a proof.
-    for (const it_ of [good, ...bad]) {
-      expect(existsSync(it_.spec.readyFile)).toBe(false);
-      expect(readdirSync(it_.spec.dataDir)).toEqual([]);
-    }
-  }, 40_000);
+        it_.start();
+        const result = await until("the attacker's result", it_, () => {
+          const text = it_.result("result.json");
+          return text ? (JSON.parse(text) as Record<string, unknown>) : null;
+        });
 
-  // The app's environment is in the sandbox before the start gate opens, and a
-  // secret named LD_PRELOAD runs code there. So the network must not exist
-  // before its filter, and that code must not run at the runner's priority.
-  it("has the filter up before the network, with all inside at the lowest priority", async () => {
-    const it_ = box("import time\ntime.sleep(60)\n");
-    const seen = join(it_.spec.home, "other", "seen");
-    // Looks at the sandbox's network, then becomes the real program.
-    const spy = join(it_.spec.home, "other", "slirp4netns");
-    writeFileSync(
-      spy,
-      `#!/bin/sh
+        // The network: the resolver, and no way to the server.
+        expect(result.dns).toEqual({ reached: true });
+        const network = Object.keys(result).filter((k) =>
+          /^(tcp|udp) /.test(k),
+        );
+        expect(network.length).toBe(12);
+        expect(network.filter((k) => !refused(result[k]))).toEqual([]);
+        expect(visits).toBe(before);
+        // Refused by the filter on the way out (EPERM). A timeout would mean that
+        // the packet left, and that only slirp4netns not knowing the address
+        // stopped it.
+        expect(result["udp by device own"]).toEqual({ error: 1 });
+
+        // Files. The covered ones may read as empty; none shows what it holds.
+        expect(result["read own page"]).toEqual({ reached: "public" });
+        const read = Object.keys(result).filter((k) => k.startsWith("read "));
+        expect(
+          read
+            .filter((k) => k !== "read own page")
+            .filter((k) => {
+              const attempt = result[k] as Attempt;
+              return "reached" in attempt && attempt.reached !== "";
+            }),
+        ).toEqual([]);
+        // Only the way down to the app's own two folders (and Bun) shows.
+        expect(result["list home"]).toEqual({ reached: [".isomux", "site"] });
+        expect(result["list state"]).toEqual({ reached: ["apps"] });
+        for (const k of ["list run", "user bus", "new namespace", "mount"])
+          expect([k, refused(result[k])]).toEqual([k, true]);
+        expect(result["write data"]).toEqual({ reached: "written" });
+        expect(result["write tmp"]).toEqual({ reached: "written" });
+        for (const k of ["code", "code folder", "root", "usr"])
+          expect([k, refused(result[`write ${k}`])]).toEqual([k, true]);
+
+        // The process. A secret with a name that the dynamic linker reads goes to
+        // the app alone, not to the programs that build the walls.
+        expect(readdirSync(join(spec.home, "other"))).toEqual(["key.txt"]);
+        const env = result.env as Record<string, string>;
+        expect(env).toMatchObject({
+          PORT: String(spec.port),
+          ISOMUX_APP_NAME: "box",
+          ISOMUX_APP_DATA_DIR: spec.dataDir,
+          TZ: "Asia/Tokyo",
+          MY_KEY: secrets.MY_KEY,
+          LD_DEBUG: "statistics",
+        });
+        expect(
+          Object.keys(env).filter(
+            (name) =>
+              ![
+                "PORT",
+                "ISOMUX_APP_NAME",
+                "ISOMUX_APP_DATA_DIR",
+                "PATH",
+                "TZ",
+                "HOME",
+                "PWD",
+                "SHLVL",
+                "_",
+                "LANG",
+                "LC_CTYPE",
+                "MY_KEY",
+                "LD_DEBUG",
+                "LD_DEBUG_OUTPUT",
+              ].includes(name),
+          ),
+        ).toEqual([]);
+        expect(result).toMatchObject({
+          fds: [0, 1, 2],
+          nice: 19,
+          cwd: spec.cwd,
+          caps: ["0", "0", "0"].map((c) => c.padStart(16, "0")),
+          filtered: ["2"],
+        });
+        expect(result.pids as number).toBeLessThan(8);
+        expect(result.hostname).not.toBe(hostname());
+
+        // It serves on the server's loopback, and proves this very run.
+        await until("the app to serve", it_, async () =>
+          (await fetchApp(it_)) === "served" ? true : null,
+        );
+        expect(readFileSync(spec.readyFile, "utf8").trim()).toBe(
+          show(it_.unit, "InvocationID"),
+        );
+
+        // A normal stop ends all of it, soon, and takes the proof away.
+        const stopping = Date.now();
+        systemctl("stop", it_.unit);
+        expect(Date.now() - stopping).toBeLessThan(4500);
+        expect(await fetchApp(it_)).toBeNull();
+        expect(existsSync(spec.readyFile)).toBe(false);
+      }, 45_000);
+
+      // The runner holds the walls: without it, no watch on the disk or on new
+      // addresses.
+      it("the app ends when its runner is killed", async () => {
+        const it_ = box(ATTACK);
+        writeFileSync(
+          join(it_.spec.cwd, "config.json"),
+          JSON.stringify({ port: 9, hosts: {}, read: {}, list: {}, write: {} }),
+        );
+        it_.start();
+        await until("a heartbeat", it_, () => it_.result("beat"));
+        systemctl("kill", "--kill-whom=main", "--signal=SIGKILL", it_.unit);
+        await ended(it_);
+        const last = it_.result("beat");
+        await Bun.sleep(300);
+        expect(it_.result("beat")).toBe(last);
+        expect(await fetchApp(it_)).toBeNull();
+      }, 30_000);
+
+      // Each program is replaced by one that fails. The app must not run a line.
+      it("starts no app when any wall cannot be built", async () => {
+        const boxes = SANDBOX_PROGRAMS.map((name) => {
+          const it_ = box(
+            `import os\nopen(os.environ["ISOMUX_APP_DATA_DIR"] + "/ran", "w").close()\nimport time\ntime.sleep(60)\n`,
+            { programs: { ...programs, [name]: "/usr/bin/false" } },
+          );
+          it_.start();
+          return { name, it_ };
+        });
+        const outcomes = await Promise.all(
+          boxes.map(async ({ name, it_ }) => {
+            await ended(it_);
+            return {
+              name,
+              exit: Number(show(it_.unit, "ExecMainStatus")),
+              ran: it_.result("ran") !== null,
+              ready: existsSync(it_.spec.readyFile),
+            };
+          }),
+        );
+        expect(outcomes).toEqual(
+          SANDBOX_PROGRAMS.map((name) => ({
+            name,
+            exit: SANDBOX_REFUSED_EXIT,
+            ran: false,
+            ready: false,
+          })),
+        );
+      }, 30_000);
+
+      it("refuses at the start what changed since the switch", async () => {
+        const RAN = `import os\nopen(os.environ["ISOMUX_APP_DATA_DIR"] + "/ran", "w").close()\n`;
+        // The folder is now a link to another one.
+        const moved = box(RAN);
+        renameSync(moved.spec.cwd, `${moved.spec.cwd}-real`);
+        symlinkSync(`${moved.spec.cwd}-real`, moved.spec.cwd);
+        // A program of an agent listens in the folder.
+        const socket = box(RAN);
+        const server = createServer();
+        listeners.push(server);
+        await new Promise<void>((done) =>
+          server.listen(join(socket.spec.cwd, "dev.sock"), done),
+        );
+        for (const it_ of [moved, socket]) it_.start();
+        for (const it_ of [moved, socket]) {
+          await ended(it_);
+          expect({
+            exit: Number(show(it_.unit, "ExecMainStatus")),
+            ran: it_.result("ran"),
+          }).toEqual({ exit: SANDBOX_REFUSED_EXIT, ran: null });
+        }
+        // The control: the same app runs when nothing changed. It exits with the
+        // runner's own refusal status, which must not read as one.
+        const good = box(`${RAN}raise SystemExit(${SANDBOX_REFUSED_EXIT})\n`);
+        good.start();
+        await ended(good);
+        expect(good.result("ran")).toBe("");
+        expect(Number(show(good.unit, "ExecMainStatus"))).toBe(1);
+      }, 30_000);
+
+      it("the probe passes where the walls hold, and refuses where one is missing", async () => {
+        const good = box("raise SystemExit(1)\n");
+        // Programs that say yes and do nothing: only the attack can tell. Without
+        // the filter alone, the routes still refuse a plain connection.
+        const bad = [
+          { nft: "/usr/bin/false" },
+          { nft: "/usr/bin/true" },
+          { nft: "/usr/bin/true", ip: "/usr/bin/true" },
+        ].map((fake) =>
+          box("raise SystemExit(1)\n", { programs: { ...programs, ...fake } }),
+        );
+        const probe = (it_: Box) => {
+          it_.start("--probe");
+          return ended(it_).then(() =>
+            Number(show(it_.unit, "ExecMainStatus")),
+          );
+        };
+        expect(await Promise.all([good, ...bad].map(probe))).toEqual([
+          0,
+          ...bad.map(() => SANDBOX_REFUSED_EXIT),
+        ]);
+        // None ran the app, and none left a proof.
+        for (const it_ of [good, ...bad]) {
+          expect(existsSync(it_.spec.readyFile)).toBe(false);
+          expect(readdirSync(it_.spec.dataDir)).toEqual([]);
+        }
+      }, 40_000);
+
+      // The app's environment is in the sandbox before the start gate opens, and a
+      // secret named LD_PRELOAD runs code there. So the network must not exist
+      // before its filter, and that code must not run at the runner's priority.
+      it("has the filter up before the network, with all inside at the lowest priority", async () => {
+        const it_ = box("import time\ntime.sleep(60)\n");
+        const seen = join(it_.spec.home, "other", "seen");
+        // Looks at the sandbox's network, then becomes the real program.
+        const spy = join(it_.spec.home, "other", "slirp4netns");
+        writeFileSync(
+          spy,
+          `#!/bin/sh
 {
   ${programs.nsenter} --net=/proc/self/fd/4 ${programs.nft} list ruleset
   ls -d /run/user/*/bus && echo "sees the user bus"
@@ -638,25 +668,25 @@ suite("app-sandbox against a real sandbox", () => {
 mv ${seen}.tmp ${seen}
 exec ${programs.slirp4netns} "$@"
 `,
-      { mode: 0o755 },
-    );
-    it_.spec.programs = { ...programs, slirp4netns: spy };
-    it_.start();
-    await until("the walls", it_, () => existsSync(it_.spec.readyFile));
-    const report = readFileSync(seen, "utf8");
-    expect(report).toContain("policy drop");
-    const levels = report.match(/^nice .*$/gm) ?? [];
-    // The network helper runs outside the filter.
-    expect(report).not.toContain("sees the user bus");
-    expect(levels.length).toBeGreaterThan(0);
-    expect(new Set(levels.map((l) => l.split(/\s+/)[1]))).toEqual(
-      new Set(["19"]),
-    );
-  }, 30_000);
+          { mode: 0o755 },
+        );
+        it_.spec.programs = { ...programs, slirp4netns: spy };
+        it_.start();
+        await until("the walls", it_, () => existsSync(it_.spec.readyFile));
+        const report = readFileSync(seen, "utf8");
+        expect(report).toContain("policy drop");
+        const levels = report.match(/^nice .*$/gm) ?? [];
+        // The network helper runs outside the filter.
+        expect(report).not.toContain("sees the user bus");
+        expect(levels.length).toBeGreaterThan(0);
+        expect(new Set(levels.map((l) => l.split(/\s+/)[1]))).toEqual(
+          new Set(["19"]),
+        );
+      }, 30_000);
 
-  it("a stop lets the app close, and leaves nothing behind", async () => {
-    // It needs a second to close, more than the runner's own way out.
-    const CLOSES = `
+      it("a stop lets the app close, and leaves nothing behind", async () => {
+        // It needs a second to close, more than the runner's own way out.
+        const CLOSES = `
 import os, signal, time
 OUT = os.environ["ISOMUX_APP_DATA_DIR"]
 def close(*_):
@@ -667,52 +697,54 @@ signal.signal(signal.SIGTERM, close)
 open(OUT + "/up", "w").close()
 while True: time.sleep(1)
 `;
-    // As the shell itself, and as a child of the launcher's shell, which would
-    // end at once and take the sandbox with it, or go on to its next command.
-    const apps = [
-      "exec python3 -I attack.py",
-      'python3 -I attack.py; echo x > "$ISOMUX_APP_DATA_DIR/went-on"',
-    ].map((command) => {
-      const it_ = box(CLOSES);
-      writeFileSync(it_.spec.launcher, `#!/bin/sh\n${command}\n`);
-      return it_;
-    });
-    // A stop while the walls go up: the network never gets ready.
-    const early = box("");
-    const asked = join(early.spec.home, "other", "asked");
-    const stuck = join(early.spec.home, "other", "slirp4netns");
-    writeFileSync(
-      stuck,
-      `#!/bin/sh\nprintf '%s\\n' "$@" > ${asked}.tmp; mv ${asked}.tmp ${asked}; exec sleep 60\n`,
-      { mode: 0o755 },
-    );
-    early.spec.programs = { ...programs, slirp4netns: stuck };
+        // As the shell itself, and as a child of the launcher's shell, which would
+        // end at once and take the sandbox with it, or go on to its next command.
+        const apps = [
+          "exec python3 -I attack.py",
+          'python3 -I attack.py; echo x > "$ISOMUX_APP_DATA_DIR/went-on"',
+        ].map((command) => {
+          const it_ = box(CLOSES);
+          writeFileSync(it_.spec.launcher, `#!/bin/sh\n${command}\n`);
+          return it_;
+        });
+        // A stop while the walls go up: the network never gets ready.
+        const early = box("");
+        const asked = join(early.spec.home, "other", "asked");
+        const stuck = join(early.spec.home, "other", "slirp4netns");
+        writeFileSync(
+          stuck,
+          `#!/bin/sh\nprintf '%s\\n' "$@" > ${asked}.tmp; mv ${asked}.tmp ${asked}; exec sleep 60\n`,
+          { mode: 0o755 },
+        );
+        early.spec.programs = { ...programs, slirp4netns: stuck };
 
-    for (const it_ of [...apps, early]) it_.start();
-    for (const it_ of apps)
-      await until("the app", it_, () => it_.result("up") !== null);
-    await until("the network's start", early, () => existsSync(asked));
-    const args = readFileSync(asked, "utf8").split("\n");
-    const control = args[args.indexOf("--api-socket") + 1];
-    const folder = dirname(control);
-    expect(existsSync(folder)).toBe(true);
+        for (const it_ of [...apps, early]) it_.start();
+        for (const it_ of apps)
+          await until("the app", it_, () => it_.result("up") !== null);
+        await until("the network's start", early, () => existsSync(asked));
+        const args = readFileSync(asked, "utf8").split("\n");
+        const control = args[args.indexOf("--api-socket") + 1];
+        const folder = dirname(control);
+        expect(existsSync(folder)).toBe(true);
 
-    await Promise.all(
-      [...apps, early].map(
-        (it_) => Bun.spawn(["systemctl", "--user", "stop", it_.unit]).exited,
-      ),
-    );
-    for (const it_ of apps) {
-      expect(it_.result("closed")).toBe("");
-      expect(it_.result("went-on")).toBeNull();
-    }
-    for (const it_ of [...apps, early]) {
-      expect(show(it_.unit, "ActiveState")).toBe("inactive");
-      expect(existsSync(it_.spec.readyFile)).toBe(false);
-    }
-    expect(existsSync(folder)).toBe(false);
-  }, 30_000);
-});
+        await Promise.all(
+          [...apps, early].map(
+            (it_) =>
+              Bun.spawn(["systemctl", "--user", "stop", it_.unit]).exited,
+          ),
+        );
+        for (const it_ of apps) {
+          expect(it_.result("closed")).toBe("");
+          expect(it_.result("went-on")).toBeNull();
+        }
+        for (const it_ of [...apps, early]) {
+          expect(show(it_.unit, "ActiveState")).toBe("inactive");
+          expect(existsSync(it_.spec.readyFile)).toBe(false);
+        }
+        expect(existsSync(folder)).toBe(false);
+      }, 30_000);
+    },
+  );
 
 const scratchSockets: { close(): void }[] = [];
 afterAll(() => scratchSockets.forEach((socket) => socket.close()));
