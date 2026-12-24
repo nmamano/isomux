@@ -1,7 +1,7 @@
 // The driver supervisor (task 545c377a). On the Mac the companion starts Cua
 // Driver's daemon from its own folder on its own socket and speaks MCP
-// through a proxy child that exits when the daemon stops. The daemon is not
-// the companion's child, so the companion must stop it itself, and must
+// through a proxy child, which goes on when the daemon stops (since 0.83).
+// The daemon is not the companion's child, so the companion must stop it itself, and must
 // never start a second one while its own answers.
 import { test, expect } from "bun:test";
 import { join } from "node:path";
@@ -9,11 +9,12 @@ import {
   MAX_SOCKET_PATH,
   createDriverSupervisor,
   macLaunchCommand,
+  macProxyCommand,
   socketPath,
   type DaemonDeps,
   type DriverClient,
 } from "./driver-daemon";
-import { DRIVER_ENV } from "./driver";
+import { DRIVER_ENV, DRIVER_MCP_ARGS } from "./driver";
 import type { ToolResult } from "./mcp";
 
 test("the socket lives in the companion's folder; a path macOS cannot bind is refused, counted in bytes", () => {
@@ -60,29 +61,52 @@ test("the daemon starts from the companion's copy of the app, in the background,
   // (task b22fc09a).
   expect(envs).toContain("CUA_DRIVER_RS_PERMISSIONS_PANEL=0");
   expect(argv.slice(at + 1)).toEqual(["--args", "serve", "--socket", socket]);
+  // Embedded, the daemon would not ask macOS for its permissions.
+  expect(envs.filter((e) => e?.startsWith("CUA_DRIVER_EMBEDDED"))).toEqual([]);
 });
 
-// A fake proxy child: answers calls until it exits.
-function fakeClient(name: string) {
+test("the Mac proxy speaks to the companion's socket and is embedded, so it starts no other Cua Driver", () => {
+  const { cmd, env } = macProxyCommand("/x/cua-driver", "/x/driver.sock");
+  expect(cmd).toEqual([
+    "/x/cua-driver",
+    ...DRIVER_MCP_ARGS,
+    "--socket",
+    "/x/driver.sock",
+  ]);
+  expect(env).toEqual({ ...DRIVER_ENV, CUA_DRIVER_EMBEDDED: "1" });
+});
+
+// A fake proxy child: answers calls until it exits. `reaches`: whether its
+// daemon still answers; without one the proxy goes on and fails each call.
+// The tool "hang" gets no answer.
+function fakeClient(name: string, reaches = () => true) {
+  const calls: string[] = [];
+  const hanging = new Set<(error: Error) => void>();
+
   let exit!: (code: number | null) => void;
   const exited = new Promise<number | null>((resolve) => (exit = resolve));
   let closed = false;
   const client: DriverClient = {
-    call: (tool) =>
-      closed
-        ? Promise.reject(new Error("closed"))
-        : Promise.resolve({
-            isError: false,
-            text: `${name}:${tool}`,
-            images: [],
-          } satisfies ToolResult),
+    call: (tool) => {
+      calls.push(tool);
+      if (closed) return Promise.reject(new Error("closed"));
+      if (!reaches()) return Promise.reject(new Error("no daemon"));
+      if (tool === "hang")
+        return new Promise((_, reject) => hanging.add(reject));
+      return Promise.resolve({
+        isError: false,
+        text: `${name}:${tool}`,
+        images: [],
+      } satisfies ToolResult);
+    },
     exited,
     close: () => {
       closed = true;
+      for (const reject of hanging) reject(new Error("closed"));
       exit(null);
     },
   };
-  return { client, exit, isClosed: () => closed };
+  return { client, calls, exit, isClosed: () => closed };
 }
 
 // A Mac rig: a daemon that answers on the socket after launch, and proxies
@@ -94,37 +118,62 @@ function macRig(
     timeoutMs?: number;
     // How long a launched daemon takes to answer on its socket.
     answerAfterMs?: number;
+    // The daemon that answers at first is of another version: no proxy
+    // starts on it.
+    otherVersion?: boolean;
+    // No proxy starts on any daemon.
+    brokenProxy?: boolean;
+    // The daemon goes on answering after a stop, this many times.
+    ignoresStop?: number;
   } = {},
 ) {
   let answering = options.answering ?? false;
+  let otherVersion = options.otherVersion ?? false;
+  let ignoresStop = options.ignoresStop ?? 0;
   const events: string[] = [];
   // events plus the moment the daemon answers, for the shutdown race.
   const timeline: string[] = [];
   const proxies: ReturnType<typeof fakeClient>[] = [];
+  let daemons = 0;
   const deps: DaemonDeps = {
     launch: () => {
-      events.push("launch");
+      // A second daemon on a socket in use exits at once.
+      events.push(answering ? "launch-on-used-socket" : "launch");
       timeline.push("launch");
       if (!options.neverAnswers)
         setTimeout(() => {
           answering = true;
+          otherVersion = false;
+          daemons++;
           timeline.push("answering");
         }, options.answerAfterMs ?? 20);
       return Promise.resolve();
     },
     socketAnswers: () => Promise.resolve(answering),
     spawnProxy: () => {
+      if (answering && (otherVersion || options.brokenProxy)) {
+        events.push("proxy-refused");
+        return Promise.reject(new Error("the driver stopped"));
+      }
       events.push(answering ? "proxy" : "proxy-without-daemon");
-      const p = fakeClient(`proxy${proxies.length + 1}`);
+      const daemon = daemons;
+      const p = fakeClient(
+        `proxy${proxies.length + 1}`,
+        () => answering && daemons === daemon,
+      );
       proxies.push(p);
       return Promise.resolve(p.client);
     },
     stop: () => {
       events.push("stop");
       timeline.push("stop");
-      answering = false;
-      // The daemon going away ends the proxy, as the real one does.
-      for (const p of proxies) p.exit(1);
+      if (ignoresStop > 0) ignoresStop--;
+      // The daemon frees its socket a moment after the stop.
+      else
+        setTimeout(() => {
+          answering = false;
+          timeline.push("silent");
+        }, 20);
       return Promise.resolve();
     },
     launchTimeoutMs: options.timeoutMs ?? 2000,
@@ -137,10 +186,7 @@ function macRig(
     isAnswering: () => answering,
     proxies,
     supervisor: createDriverSupervisor(deps),
-    daemonDies: () => {
-      answering = false;
-      proxies.at(-1)!.exit(1);
-    },
+    daemonDies: () => void (answering = false),
   };
 }
 
@@ -191,22 +237,105 @@ test("Mac: a proxy that exits while the daemon answers is started again, without
   expect(rig.events).toEqual(["launch", "proxy", "proxy"]);
 });
 
-test("Mac: a daemon that stops is launched again before the next proxy", async () => {
+// The proxy goes on without its daemon, so its exit tells nothing.
+test("Mac: after the daemon died, the next calls start the companion's own daemon and a new proxy once, and go out once", async () => {
   const rig = macRig();
   await rig.supervisor.start();
-  rig.daemonDies();
-  await settle();
-  expect((await rig.supervisor.call("list_windows", {})).text).toBe(
-    "proxy2:list_windows",
+  const running = rig.supervisor.call("hang", {}).then(
+    () => "answered",
+    () => "failed",
   );
+  await rig.supervisor.call("list_apps", {});
+  rig.daemonDies();
+  const [a, b] = await Promise.all([
+    rig.supervisor.call("click", {}),
+    rig.supervisor.call("list_windows", {}),
+  ]);
+  expect([a.text, b.text]).toEqual(["proxy2:click", "proxy2:list_windows"]);
   expect(rig.events).toEqual(["launch", "proxy", "launch", "proxy"]);
+  // The call that ran when the daemon died may have done its work: it fails
+  // and is not sent again.
+  expect(await running).toBe("failed");
+  expect(rig.proxies.map((p) => p.calls)).toEqual([
+    ["hang", "list_apps"],
+    ["click", "list_windows"],
+  ]);
+  expect(rig.proxies.map((p) => p.isClosed())).toEqual([true, false]);
+});
+
+// An update that could not stop the old daemon leaves it on the socket, and
+// a proxy of another version does not start on it.
+test("Mac start on a daemon of another driver version: it is stopped, and the companion's own one starts when the socket is free", async () => {
+  const rig = macRig({ answering: true, otherVersion: true });
+  expect((await rig.supervisor.call("list_windows", {})).text).toBe(
+    "proxy1:list_windows",
+  );
+  expect(rig.events).toEqual(["proxy-refused", "stop", "launch", "proxy"]);
+});
+
+test.each([
+  [
+    "a daemon left on the socket is replaced once",
+    true,
+    ["proxy-refused", "stop", "launch", "proxy-refused"],
+  ],
+  [
+    "the daemon of this start is not replaced",
+    false,
+    ["launch", "proxy-refused"],
+  ],
+])(
+  "Mac: when no proxy starts, the start fails; %s",
+  async (_what, answering, events) => {
+    const rig = macRig({ answering, brokenProxy: true });
+    await expect(rig.supervisor.start()).rejects.toThrow();
+    await settle();
+    expect(rig.events).toEqual(events);
+  },
+);
+
+test("Mac: an old daemon that does not stop fails the start with no second daemon, and the next call tries again", async () => {
+  const rig = macRig({
+    answering: true,
+    otherVersion: true,
+    ignoresStop: 1,
+    timeoutMs: 200,
+  });
+  await expect(rig.supervisor.start()).rejects.toThrow();
+  expect(rig.events).toEqual(["proxy-refused", "stop"]);
+  expect((await rig.supervisor.call("list_windows", {})).text).toBe(
+    "proxy1:list_windows",
+  );
+  expect(rig.events.slice(2)).toEqual([
+    "proxy-refused",
+    "stop",
+    "launch",
+    "proxy",
+  ]);
+});
+
+test("Mac stop while an old daemon is being replaced: no daemon is left and none starts", async () => {
+  const rig = macRig({ answering: true, otherVersion: true });
+  const starting = rig.supervisor.start().then(
+    () => "started",
+    () => "rejected",
+  );
+  for (let i = 0; i < 100 && !rig.events.includes("stop"); i++)
+    await Bun.sleep(1);
+  expect(rig.events).toEqual(["proxy-refused", "stop"]);
+  await rig.supervisor.stop();
+  expect(await starting).toBe("rejected");
+  await settle();
+  expect(rig.isAnswering()).toBe(false);
+  expect(rig.events.filter((e) => e !== "stop")).toEqual(["proxy-refused"]);
 });
 
 test("Mac stop: the companion's daemon is stopped, the proxy closed, and nothing starts again", async () => {
   const rig = macRig();
   await rig.supervisor.start();
   await rig.supervisor.stop();
-  // The proxy exits because the daemon stopped: that exit is no crash.
+  expect(rig.proxies[0].isClosed()).toBe(true);
+  // The proxy's exit is no crash.
   await settle();
   expect(rig.events).toEqual(["launch", "proxy", "stop"]);
   // A call during shutdown does not bring the daemon back.

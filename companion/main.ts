@@ -37,6 +37,7 @@ import {
 import { activityLog, createActivity, oldLogPath } from "./activity";
 import {
   DRIVER_ENV,
+  DRIVER_MCP_ARGS,
   driverApp,
   driverPath,
   ensureDriver,
@@ -45,6 +46,7 @@ import {
 import {
   createDriverSupervisor,
   macLaunchCommand,
+  macProxyCommand,
   socketPath,
   type DriverSupervisor,
 } from "./driver-daemon";
@@ -258,17 +260,22 @@ function socketAnswers(path: string): Promise<boolean> {
 // own Isomux.app daemon on its own socket, and `cua-driver mcp --socket`
 // as the MCP proxy (driver-daemon.ts).
 function driverSupervisor(exe: string): DriverSupervisor {
-  const spawn = (args: string[]) => () =>
-    McpClient.spawn([exe, ...args], { env: DRIVER_ENV, timeoutMs: 60_000 });
-  if (!mac) return createDriverSupervisor({ spawnProxy: spawn(["mcp"]), log });
+  const spawn = (cmd: string[], env: Record<string, string>) => () =>
+    McpClient.spawn(cmd, { env, timeoutMs: 60_000 });
+  if (!mac)
+    return createDriverSupervisor({
+      spawnProxy: spawn([exe, ...DRIVER_MCP_ARGS], DRIVER_ENV),
+      log,
+    });
   const socket = socketPath(home);
+  const proxy = macProxyCommand(exe, socket);
   return createDriverSupervisor({
     launch: async () => {
       const code = await run(macLaunchCommand(driverApp(home), socket));
       if (code !== 0) throw new Error(`open exited with ${code}`);
     },
     socketAnswers: () => socketAnswers(socket),
-    spawnProxy: spawn(["mcp", "--socket", socket]),
+    spawnProxy: spawn(proxy.cmd, proxy.env),
     stop: async () => {
       if (!(await socketAnswers(socket))) return;
       const result = await run(

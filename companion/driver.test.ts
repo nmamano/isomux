@@ -1,6 +1,7 @@
 // The pinned Cua Driver download: only GitHub hosts, only the pinned bytes.
 import { test, expect, afterAll, spyOn } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -23,6 +24,7 @@ import {
   finishInstall,
   macIconCommand,
   migrateMacDriverApp,
+  removeOldDrivers,
   runIconCommand,
 } from "./driver";
 import { APP_ICON_PNG_BASE64 } from "./icon";
@@ -331,6 +333,78 @@ test.each(["linux", "win32"] as const)(
     expect(readFileSync(record, "utf8")).toBe("1 telemetry disable\n");
   },
 );
+
+// An update leaves the driver of the version before it: about 87 MB.
+function driverFolders(home: string): string[] {
+  const names = [
+    `cua-driver-${CUA_DRIVER_VERSION}`,
+    "cua-driver-0.1.0",
+    "cua-driver-0.12.3",
+    // None of these is the folder of another version.
+    "cua-driver-0.1.0.partial",
+    "cua-driver-0.1",
+    "my-cua-driver-0.1.0",
+    "cua-driver-notes",
+  ];
+  for (const name of names) {
+    mkdirSync(join(home, name));
+    writeFileSync(join(home, name, "file"), "x");
+  }
+  // A file with such a name is not one either.
+  writeFileSync(join(home, "cua-driver-0.2.0"), "x");
+  return [...names, "cua-driver-0.2.0"].sort();
+}
+const OLD_DRIVERS = ["cua-driver-0.1.0", "cua-driver-0.12.3"];
+
+test.each(["win32", "darwin"] as const)(
+  "%s: a good install removes the folders of other driver versions on Windows only, and nothing else",
+  async (platform) => {
+    const home = mkdtempSync(join(dir, `old-${platform}-`));
+    const all = driverFolders(home);
+    // The install puts this version's folder there.
+    rmSync(join(home, `cua-driver-${CUA_DRIVER_VERSION}`), { recursive: true });
+    const { staging } = stagedRelease(home, platform);
+    const r = iconRun();
+    await finishInstall(home, staging, platform, r);
+    expect(existsSync(driverPath(home, platform))).toBe(true);
+    expect(
+      readdirSync(home)
+        .filter((name) => name !== "driver-runs")
+        .sort(),
+    ).toEqual(
+      platform === "win32" ? all.filter((n) => !OLD_DRIVERS.includes(n)) : all,
+    );
+    expect(r.logs).toEqual([]);
+  },
+);
+
+test("an install that fails keeps the driver of the version before it", async () => {
+  const home = mkdtempSync(join(dir, "old-kept-"));
+  driverFolders(home);
+  rmSync(join(home, `cua-driver-${CUA_DRIVER_VERSION}`), { recursive: true });
+  const { staging } = stagedRelease(home, "win32");
+  writeFileSync(join(staging, "cua-driver.exe"), "#!/bin/sh\nexit 3\n");
+  await expect(finishInstall(home, staging, "win32")).rejects.toThrow();
+  for (const name of OLD_DRIVERS)
+    expect(existsSync(join(home, name))).toBe(true);
+});
+
+test("an old driver that cannot be removed is logged, and the others still go", () => {
+  const home = mkdtempSync(join(dir, "old-locked-"));
+  driverFolders(home);
+  const locked = join(home, OLD_DRIVERS[0]!);
+  const logs: string[] = [];
+  chmodSync(locked, 0o500);
+  try {
+    removeOldDrivers(home, "win32", (line) => void logs.push(line));
+  } finally {
+    chmodSync(locked, 0o700);
+  }
+  expect(existsSync(locked)).toBe(true);
+  expect(existsSync(join(home, OLD_DRIVERS[1]!))).toBe(false);
+  expect(logs).toHaveLength(1);
+  expect(logs[0]).toContain(OLD_DRIVERS[0]!);
+});
 
 test("the icon runner gives the command its environment and rejects a non-zero exit", async () => {
   await runIconCommand({

@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -16,11 +17,11 @@ import { POWERSHELL } from "./windows-system";
 
 // A new pin: run companion/driver-network.live.test.ts on its Linux build,
 // which fails on any network call the driver makes.
-export const CUA_DRIVER_VERSION = "0.68.0";
+export const CUA_DRIVER_VERSION = "0.85.0";
 const RELEASE = `https://github.com/trycua/cua/releases/download/cua-driver-rs-v${CUA_DRIVER_VERSION}/`;
 
 // One pinned asset per platform the companion runs on. The SHA-256 values
-// are the release's SHA256SUMS, checked against the files on 2026-11-28.
+// are the release's SHA256SUMS, checked against the files.
 const ASSETS: Partial<
   Record<
     NodeJS.Platform,
@@ -30,24 +31,23 @@ const ASSETS: Partial<
 > = {
   win32: {
     file: `cua-driver-rs-${CUA_DRIVER_VERSION}-windows-x86_64-binary.zip`,
-    sha256: "44704faba1e013e3859c8c11500e77d3303950c32634fd8980473516e5ba69ea",
+    sha256: "6451f99e8b09de726c38bde5b7bf9def1e25d785f370dcdaad3c1452a96bd051",
     exe: "cua-driver.exe",
   },
   // The Mac build holds CuaDriver.app, signed by Cua AI and notarized: the
   // member's Accessibility and Screen Recording grants are its own
   // (com.trycua.driver), so the unsigned companion needs none. The
-  // companion renames the bundle (MAC_APP). Checked against SHA256SUMS on
-  // 2026-11-29.
+  // companion renames the bundle (MAC_APP).
   darwin: {
     file: `cua-driver-rs-${CUA_DRIVER_VERSION}-darwin-universal.tar.gz`,
-    sha256: "6ca8510789230d394f7c200fe2782c598a1e23ef1cb4bf34b01c0ab98a571e72",
+    sha256: "7f262b7e5c14ff78ebc70f8c32c65ba0b220255b5c4ade4a1ca18efc61b27207",
     exe: "Isomux.app/Contents/MacOS/cua-driver",
     strip: 1,
   },
   // For tests and development only.
   linux: {
     file: `cua-driver-rs-${CUA_DRIVER_VERSION}-linux-x86_64-binary.tar.gz`,
-    sha256: "8e18942db45a3376519db960c4bb43c9804b29b93fa2d2491547583921a7c437",
+    sha256: "7fd27976b23f5986e9471a4536b68afa52cce120eb6eb179e5bfd31e5526e1ac",
     exe: "cua-driver",
   },
 };
@@ -117,6 +117,10 @@ export const DRIVER_ENV = {
   DO_NOT_TRACK: "1",
   CUA_DRIVER_RS_UPDATE_CHECK: "false",
 };
+
+// The driver as an MCP server. --legacy-mcp keeps the single tools the
+// companion calls; without it, newer drivers serve a packed set.
+export const DRIVER_MCP_ARGS = ["mcp", "--legacy-mcp"];
 
 // Sets update_check_enabled false in the driver's config file, where the
 // driver reads it: <HOME, else USERPROFILE>/.cua-driver/config.json. Keeps
@@ -275,6 +279,31 @@ export async function ensureDriver(
   return exe;
 }
 
+// Windows: removes the folders of other driver versions
+// (cua-driver-<n>.<n>.<n>) from dir, after a good install. Best effort: a
+// failure is logged. Nothing on a Mac: macOS can show a notice when a program
+// changes an app that has run.
+export function removeOldDrivers(
+  dir: string,
+  platform: NodeJS.Platform,
+  log?: (line: string) => void,
+): void {
+  if (platform !== "win32") return;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (
+      !entry.isDirectory() ||
+      !/^cua-driver-\d+\.\d+\.\d+$/.test(entry.name) ||
+      entry.name === `cua-driver-${CUA_DRIVER_VERSION}`
+    )
+      continue;
+    try {
+      rmSync(join(dir, entry.name), { recursive: true, force: true });
+    } catch (error) {
+      log?.(`Could not remove ${entry.name}: ${(error as Error).message}`);
+    }
+  }
+}
+
 // Places an unpacked driver: on the Mac renames the asset's bundle to
 // MAC_APP, then moves staging into place and turns the driver's telemetry
 // off. On the Mac it sets the Isomux icon on the bundle once, here and
@@ -302,6 +331,7 @@ export async function finishInstall(
   // Before the first start of the driver: on the Mac the daemon starts
   // through `open`, and its first start would report an install.
   await run([driverPath(dir, platform), "telemetry", "disable"], DRIVER_ENV);
+  removeOldDrivers(dir, platform, options.log);
 }
 
 async function installDriver(

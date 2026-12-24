@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { COMPUTER_CALL_MS } from "../server/computer-service";
 import {
+  CLICK_FOCUS_MS,
   PROMPT_WAIT_MS,
   SCROLL_SETTLE,
   appId,
@@ -16,6 +17,7 @@ import {
   type PromptAnswer,
 } from "./core";
 import { GrantStore, appKey, type AppIdentity } from "./grants";
+import type { ToolResult } from "./mcp";
 import type {
   ComputerAction,
   ComputerCall,
@@ -34,6 +36,7 @@ import {
   charmap,
   cmd,
   desktop,
+  mac,
   MAC_MESSAGES_RECORD,
   photos,
   settings,
@@ -211,6 +214,26 @@ function setup(
     store,
     log,
     used,
+  };
+}
+
+// The driver refuses this tool from now on; the call is still recorded.
+function refuses(
+  driver: ReturnType<typeof fakeDriver>,
+  tool: string,
+  code: string,
+) {
+  const real = driver.call;
+  driver.call = async (name, args, timeoutMs): Promise<ToolResult> => {
+    const result = await real(name, args, timeoutMs);
+    return name === tool
+      ? {
+          isError: true,
+          text: `The driver's own words: ${code}`,
+          structured: { code },
+          images: [],
+        }
+      : result;
   };
 }
 
@@ -522,6 +545,152 @@ test("type at a point: the driver clicks there and types, in the background, wit
     delivery_mode: "background",
   });
 });
+
+// Chrome on a Mac can answer the driver's look for the element at a point with
+// the whole page. The driver's own form then takes the focus from the field,
+// and the keys go to the page (task c213f1e5). So the companion clicks first.
+const WEB = 110;
+const macChrome = mac("/Applications/Google Chrome.app", "Google Chrome");
+const AT = { x: 120, y: 45.5 };
+
+function webSetup(
+  identity: AppIdentity = macChrome,
+  platform: NodeJS.Platform = "darwin",
+) {
+  const t = setup({ always: [identity], platform });
+  t.windows.set(WEB, { pid: 5200, title: "Form", rows: formRows, identity });
+  // When each driver call came, in the order of driver.calls.
+  const times: number[] = [];
+  const real = t.driver.call;
+  t.driver.call = (...call) => {
+    times.push(performance.now());
+    return real(...call);
+  };
+  return { ...t, times };
+}
+
+test.each<[string, AppIdentity, NodeJS.Platform, boolean]>([
+  ["Chrome on a Mac", macChrome, "darwin", true],
+  [
+    "Edge on a Mac",
+    mac("/Applications/Microsoft Edge.app", "Microsoft Edge"),
+    "darwin",
+    true,
+  ],
+  [
+    "Brave on a Mac",
+    mac("/Applications/Brave Browser.app", "Brave Browser"),
+    "darwin",
+    true,
+  ],
+  ["Safari", mac("/Applications/Safari.app", "Safari"), "darwin", false],
+  // One word of the name, not a part of a word.
+  [
+    "a Mac app with a similar name",
+    mac("/Applications/Knowledge.app", "Knowledge"),
+    "darwin",
+    false,
+  ],
+  [
+    "Chrome on Windows",
+    desktop(
+      "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+      "Google Chrome",
+    ),
+    "win32",
+    false,
+  ],
+])(
+  "type at a point in %s: who clicks",
+  async (_label, identity, platform, companionClicks) => {
+    const t = webSetup(identity, platform);
+    const result = await t.call("type", { window: WEB, ...AT, text: "hello" });
+    expect(result.ok).toBe(true);
+    const base = { pid: 5200, window_id: WEB, delivery_mode: "background" };
+    const calls = t.driver.calls.map(({ name, args }) => ({ name, args }));
+    expect(calls).toEqual(
+      companionClicks
+        ? [
+            { name: "click", args: { ...base, ...AT } },
+            // No point: with one, the driver would move the focus again.
+            { name: "type_text", args: { ...base, text: "hello" } },
+          ]
+        : [{ name: "type_text", args: { ...base, ...AT, text: "hello" } }],
+    );
+    // The page needs a moment to give the field the focus. A timer can be a
+    // little early.
+    if (companionClicks)
+      expect(t.times[1] - t.times[0]).toBeGreaterThan(CLICK_FOCUS_MS - 5);
+  },
+);
+
+test("type at a point in Chrome on a Mac: a refused click ends the call, and no text goes out", async () => {
+  const t = webSetup();
+  refuses(t.driver, "click", "select_menu_would_raise_window");
+  const result = await t.call("type", { window: WEB, ...AT, text: "hello" });
+  expect(failed(result).code).toBe("use_select");
+  expect(t.driver.inputCalls().map((c) => c.name)).toEqual(["click"]);
+});
+
+test.each([
+  ["no_focused_text_input", "text_not_entered", false],
+  ["window_not_key", "driver_refused", true],
+])(
+  "type at a point in Chrome on a Mac: the driver sends no text because of %s",
+  async (code, want, driversWords) => {
+    const t = webSetup();
+    refuses(t.driver, "type_text", code);
+    const result = failed(
+      await t.call("type", { window: WEB, ...AT, text: "hello" }),
+    );
+    expect(result.code).toBe(want);
+    // The driver's words for the first one name tools agents do not have.
+    expect(result.error.includes(code)).toBe(driversWords);
+    // The text is not tried again in another way.
+    expect(t.driver.inputCalls().map((c) => c.name)).toEqual([
+      "click",
+      "type_text",
+    ]);
+  },
+);
+
+test.each<[string, ComputerAction, Record<string, unknown>, string[]]>([
+  [
+    "a type at another point",
+    "type",
+    { x: 7, y: 7, text: "second" },
+    ["click 7", "type_text second"],
+  ],
+  [
+    "a type into an element",
+    "type",
+    { element: true, text: "second" },
+    ["type_text second"],
+  ],
+  ["a click", "click", { x: 7, y: 7 }, ["click 7"]],
+  ["a key", "key", { keys: "tab" }, ["press_key tab"]],
+])(
+  "on the Mac, %s waits until the text of the call before it is out",
+  async (_label, action, args, second) => {
+    const t = webSetup();
+    const element = await t.read(WEB, 1);
+    await Promise.all([
+      t.call("type", { window: WEB, ...AT, text: "first" }),
+      t.call(action, {
+        window: WEB,
+        ...args,
+        ...(args.element ? { element } : {}),
+      }),
+    ]);
+    expect(
+      t.driver
+        .inputCalls()
+        .map(
+          (c) => `${c.name} ${String(c.args.text ?? c.args.key ?? c.args.x)}`,
+        ),
+    ).toEqual(["click 120", "type_text first", ...second]);
+  },
+);
 
 test.each([
   ["no target", {}, "bad_target"],
@@ -1609,8 +1778,8 @@ const view = (...parts: Row[][]): FakeRead => {
   };
 };
 
-function scrollSetup(reads: FakeRead[]) {
-  const t = setup({ always: [charmap] });
+function scrollSetup(reads: FakeRead[], platform?: NodeJS.Platform) {
+  const t = setup({ always: [charmap], ...(platform ? { platform } : {}) });
   t.windows.set(LIST, {
     pid: 4400,
     title: "Messages",
@@ -1928,4 +2097,42 @@ test("scroll: a read that fails, is degraded or has no rows still scrolls and sa
       "Sent, effect not verified.",
     ]);
   }
+});
+
+// With an element, the Mac driver first scrolls that element into view. When
+// nothing is left to scroll after that, it answers refused (task c213f1e5).
+test.each<[string, NodeJS.Platform, string, boolean, string]>([
+  ["a Mac view that moved", "darwin", "background_unavailable", true, "ok"],
+  [
+    "a Mac view that did not move",
+    "darwin",
+    "background_unavailable",
+    false,
+    "driver_refused",
+  ],
+  // Refused before the driver did anything: a move is a change of the page.
+  [
+    "a covered Mac window",
+    "darwin",
+    "background_occluded",
+    true,
+    "window_covered",
+  ],
+  ["a Windows view", "win32", "background_unavailable", true, "driver_refused"],
+])("scroll: a refusal for %s", async (_label, platform, code, moves, want) => {
+  const before = view(chrome(), sidebar(), messages(10, 15));
+  const after = view(chrome(), sidebar(), messages(8, 13));
+  const t = scrollSetup([before, moves ? after : before], platform);
+  refuses(t.driver, "scroll", code);
+  const result = await t.call("scroll", { window: LIST, direction: "up" });
+  if (want === "ok") {
+    expect(ok(result)).toMatchObject({ moved: true, overlap: true });
+    // Not the refusal's words: the agent would scroll again.
+    expect(ok(result).detail).not.toContain(code);
+  } else {
+    const refusal = failed(result);
+    expect(refusal.code).toBe(want);
+    expect(refusal.error.includes(code)).toBe(want === "driver_refused");
+  }
+  expect(t.driver.inputCalls().map((c) => c.name)).toEqual(["scroll"]);
 });

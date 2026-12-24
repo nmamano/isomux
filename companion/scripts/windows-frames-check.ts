@@ -37,7 +37,11 @@ import {
 import { release, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { inflateSync } from "node:zlib";
-import { DRIVER_ENV, disableDriverUpdateCheck } from "../driver";
+import {
+  DRIVER_ENV,
+  DRIVER_MCP_ARGS,
+  disableDriverUpdateCheck,
+} from "../driver";
 import { loadWin32 } from "../identity";
 import { McpClient, type ToolResult } from "../mcp";
 import { POWERSHELL } from "../windows-system";
@@ -45,7 +49,7 @@ import { POWERSHELL } from "../windows-system";
 // The Windows zips and their SHA-256 in each release's SHA256SUMS.
 const DRIVERS: Record<string, string> = {
   "0.68.0": "44704faba1e013e3859c8c11500e77d3303950c32634fd8980473516e5ba69ea",
-  "0.83.0": "d532b60ee04f5186f585d4875b86ab079e0f07d291055d3c7530e7176300fa57",
+  "0.85.0": "6451f99e8b09de726c38bde5b7bf9def1e25d785f370dcdaad3c1452a96bd051",
 };
 const SETS = [
   "bar-second",
@@ -1239,7 +1243,9 @@ async function run(folder: string, version: string, set: CaseSet) {
 
   let failed = false;
   try {
-    driver = await McpClient.spawn([exe, "mcp"], {
+    // 0.68.0 does not know the flag and exits.
+    const args = version === "0.68.0" ? ["mcp"] : DRIVER_MCP_ARGS;
+    driver = await McpClient.spawn([exe, ...args], {
       env: driverEnv,
       timeoutMs: 15_000,
     });

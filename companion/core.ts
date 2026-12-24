@@ -156,6 +156,22 @@ export const REAL_KEYS = {
   raisedMs: 10 * 60_000,
 };
 
+// Mac: the wait between the companion's click in a web field and the text. In
+// the check on a real Mac the field had the focus 200 ms after each click
+// (scripts/driver-check.ts).
+export const CLICK_FOCUS_MS = 200;
+// The words that Cua Driver knows a Chromium browser by on the Mac
+// (type_text.rs, is_chromium_identity), as in the names of their apps.
+const MAC_CHROMIUM = new Set([
+  "chrome",
+  "chromium",
+  "brave",
+  "edge",
+  "vivaldi",
+  "opera",
+  "thorium",
+]);
+
 export interface CoreDeps {
   // The computer's platform: key rules and how an app starts differ on the
   // Mac. Defaults to win32.
@@ -576,6 +592,9 @@ const isCoord = (v: unknown): v is number =>
 const isSize = (v: unknown): v is number =>
   typeof v === "number" && Number.isFinite(v) && v > 0 && v < 100_000;
 
+const isMacChromium = ({ exeName }: AppIdentity) =>
+  exeName.split(/[^a-z0-9]+/).some((word) => MAC_CHROMIUM.has(word));
+
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -650,8 +669,9 @@ export function createCore(given: CoreDeps): Core {
   // The windows read since the last change of agent; undefined before the
   // first change.
   let readSince: Set<number> | undefined;
-  // Windows: the end of the last call that types or presses keys in each
-  // window.
+  const mac = deps.platform === "darwin";
+  // The end of the last call that types or presses keys in each window; on the
+  // Mac also a click.
   const typing = new Map<number, Promise<unknown>>();
   // The member hears once per run why screenshots do not work.
   let screenshotFailureLogged = false;
@@ -1056,22 +1076,21 @@ export function createCore(given: CoreDeps): Core {
     result.structured?.code === "background_unavailable" &&
     kinds.includes(result.structured.event_kind as string);
 
-  // Windows: one call at a time types or presses keys in a window, with its
-  // click, so that two texts do not mix. Every call ends by its own time
-  // limit, so the wait ends too.
+  // One call at a time types or presses keys in a window, with its click, so
+  // that two texts do not mix. Every call ends by its own time limit, so the
+  // wait ends too.
   async function alone(
     window: number,
     started: number,
     run: () => Promise<ComputerResult>,
   ): Promise<ComputerResult> {
-    if (!desktop) return run();
     const before = typing.get(window);
     const mine = (async () => {
       await before?.catch(() => {});
       if (performance.now() - started >= REAL_KEYS.callMs)
         refuse(
           "keys_timeout",
-          "The time of this call is over. No key was sent. Try again.",
+          "The time of this call is over. Nothing was sent. Try again.",
         );
       return run();
     })();
@@ -1183,6 +1202,30 @@ export function createCore(given: CoreDeps): Core {
     };
   }
 
+  // Mac, a Chromium browser: a type at a point as a click there, then the text
+  // into the field that has the focus. The driver's own form with a point does
+  // not click: it gives the focus to what accessibility finds at the point.
+  // That can be the whole page, and then the field loses the focus and the
+  // keys go to the page, where one letter can be a shortcut (seen with 0.68.0
+  // and 0.85.0). With no target, the driver sends nothing when it sees that no
+  // text field has the focus.
+  async function clickAndType(
+    base: Base,
+    p: { x: number; y: number },
+    text: string,
+  ): Promise<ComputerResult> {
+    const clicked = await input("click", { ...base, ...p });
+    if (!clicked.ok) return clicked;
+    await sleep(CLICK_FOCUS_MS);
+    const result = await send("type_text", { ...base, text });
+    if (result.isError && result.structured?.code === "no_focused_text_input")
+      refuse(
+        "text_not_entered",
+        "No text was sent: after the click at that point, no text field has the focus. Read the window, then type into the field's element, or at its middle.",
+      );
+    return driverAnswer(result, base.pid);
+  }
+
   // The one field with the role and the place of an earlier read; undefined
   // when that cannot be told.
   function fieldAt(
@@ -1202,19 +1245,18 @@ export function createCore(given: CoreDeps): Core {
 
   // Windows: writes a field through accessibility, for an app that takes no
   // typing in the background. No key and no focus; the text replaces what the
-  // field has.
+  // field has. The driver decides whether the write moves the focus: 0.68.0
+  // took it from a window that had it, 0.85.0 does not
+  // (scripts/windows-driver-measure.ts).
   async function writeField(
     base: Base,
     token: string,
     text: string,
   ): Promise<ComputerResult> {
-    const notEntered = (
-      why: string,
-      next = `To add the text with real keys, raise the window, then type at the field's x and y. To replace the old text, raise it, ${REPLACE_WITH_KEYS}`,
-    ) =>
+    const notEntered = (why: string) =>
       refuse(
         "text_not_entered",
-        `The text is not in the field: ${why} ${next}`,
+        `The text is not in the field: ${why} To add the text with real keys, raise the window, then type at the field's x and y. To replace the old text, raise it, ${REPLACE_WITH_KEYS}`,
       );
     const [snapshot, row] = token.split(":");
     const read = snapshots.get(snapshot)?.kinds?.get(Number(row));
@@ -1223,16 +1265,6 @@ export function createCore(given: CoreDeps): Core {
     if (read?.inside || before?.inside)
       notEntered(
         "it is a rich editor with content, and a write would replace all of it.",
-      );
-    // Measured on Windows (windows-focus-check.ts): the refused type, a read,
-    // the write and a read, one after the other, took the focus away from the
-    // window in 3 of 3 tries; a write alone in 0 of 7. Which call does it is
-    // not known. What the member types would go to another program. No await
-    // between this look and the write.
-    if (desktop!.foreground() === base.window_id)
-      notEntered(
-        "the window has the keyboard focus, and this write would take it away.",
-        `If the member uses the window, wait or ask them. If not, raise it, ${REPLACE_WITH_KEYS}`,
       );
     const result = await send("set_value", {
       ...base,
@@ -1297,7 +1329,9 @@ export function createCore(given: CoreDeps): Core {
     // covers (the grant prompt included), and its text says to retry in the
     // foreground, which agents cannot ask for. Raise uncovers the point. A
     // posted click (a left click in Chrome, for example) goes to the target
-    // window by its handle and is not refused.
+    // window by its handle and is not refused. A value write (type by element,
+    // select) into a Chromium window that is fully covered or minimized is
+    // refused with the same code. 0.68.0 wrote there, and the page got it.
     if (result.isError && result.structured?.code === "background_occluded")
       return {
         kind: "result",
@@ -1305,7 +1339,7 @@ export function createCore(given: CoreDeps): Core {
         ok: false,
         code: "window_covered",
         error:
-          "Another window covers that point: raise this window, then try again.",
+          "This window is minimized, or another window covers it: raise it, then try again.",
       };
     // The Mac refuses a background input at a point that a popup or menu of
     // the same app covers (it would land on the window under it), and its
@@ -2190,6 +2224,12 @@ export function createCore(given: CoreDeps): Core {
               : {}),
             ...(args.double ? { count: 2 } : {}),
           });
+        // Mac: a click between another call's click and its text would send
+        // that text to this field.
+        if (mac)
+          return alone(t.window, started, () =>
+            inPopup ? popupClick(base, row !== undefined, send) : send(),
+          );
         if (inPopup) return popupClick(base, row !== undefined, send);
         const result = await send();
         if (!result.ok || !pointer || !inRect(popup.rect, pointer))
@@ -2218,19 +2258,24 @@ export function createCore(given: CoreDeps): Core {
         if (!p) {
           const token = element(t.window, args.element);
           deps.log(`${agent.name} types in ${name}`);
-          const result = await send("type_text", {
-            ...base,
-            element_token: token,
-            text,
-          });
-          return takesNone(result, ["text_input"])
-            ? writeField(base, token, text)
-            : driverAnswer(result, t.pid);
+          const typeInto = async () => {
+            const result = await send("type_text", {
+              ...base,
+              element_token: token,
+              text,
+            });
+            return takesNone(result, ["text_input"])
+              ? writeField(base, token, text)
+              : driverAnswer(result, t.pid);
+          };
+          return mac ? alone(t.window, started, typeInto) : typeInto();
         }
         return alone(t.window, started, async () => {
           await placeHolds(base);
           refuseCovered(t.window, [p]);
           deps.log(`${agent.name} types in ${name}`);
+          if (mac && isMacChromium(t.identity))
+            return clickAndType(base, p, text);
           const result = await send("type_text", { ...base, ...p, text });
           return takesNone(result, ["text_input"])
             ? realKeys(t, textStrokes(text), started)
@@ -2304,15 +2349,22 @@ export function createCore(given: CoreDeps): Core {
           direction: args.direction,
           amount,
         });
-        if (!result.ok || !before) return result;
+        // Mac: with an element, the driver first scrolls that element into
+        // view. When there is nothing more to scroll after that, it answers
+        // refused, also when the view moved.
+        const mayHaveMoved =
+          mac && !result.ok && result.code === "driver_refused";
+        if ((!result.ok && !mayHaveMoved) || !before) return result;
         const effect = await scrollCheck(
           base,
           before,
           args.direction as ScrollDirection,
         );
-        if (!effect) return result;
+        if (!effect || (!result.ok && !effect.moved)) return result;
         return {
-          ...result,
+          kind: "result",
+          id: "",
+          ok: true,
           ...effect,
           detail: !effect.moved
             ? SCROLL_DETAIL.still
@@ -2486,7 +2538,7 @@ export function createCore(given: CoreDeps): Core {
   };
 }
 
-// An installed app from the driver's list_apps record. Cua Driver 0.68 on
+// An installed app from the driver's list_apps record. Cua Driver on
 // Windows: a packaged app is kind "uwp" with launch_path
 // "shell:appsFolder\<AUMID>"; a desktop app is kind "desktop" with its exe
 // path in bundle_id (its launch_path can carry arguments). An aumid or path
@@ -2511,7 +2563,7 @@ export function installedIdentity(
       : raw.kind === "desktop" && typeof raw.bundle_id === "string"
         ? raw.bundle_id
         : "";
-  // Cua Driver 0.68 on the Mac: bundle_id is a bundle id, not a path, and
+  // Cua Driver on the Mac: bundle_id is a bundle id, not a path, and
   // launch_path is the app bundle ("/System/Applications/Messages.app").
   const macBundle =
     typeof raw.launch_path === "string" && /^\/.*\.app$/i.test(raw.launch_path)

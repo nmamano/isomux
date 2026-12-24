@@ -1,5 +1,5 @@
-// What the login checks for Windows and the Mac share: the made-up logins,
-// the page on localhost and Chrome's debugging port.
+// What the live checks for Windows and the Mac share: Chrome's debugging port,
+// and for the login checks the made-up logins and the page on localhost.
 import { join } from "node:path";
 
 export const USERS = ["probe-user-one", "probe-user-two"];
@@ -41,6 +41,21 @@ export async function chromeVersion(port: number): Promise<string> {
     await fetch(`http://127.0.0.1:${port}/json/version`)
   ).json()) as { Browser?: string };
   return String(version.Browser);
+}
+
+// Asks the Chrome on this debugging port to quit.
+export async function quitChrome(port: number) {
+  const { webSocketDebuggerUrl } = (await (
+    await fetch(`http://127.0.0.1:${port}/json/version`)
+  ).json()) as { webSocketDebuggerUrl: string };
+  const socket = new WebSocket(webSocketDebuggerUrl);
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 2000);
+    socket.onclose = () => resolve();
+    socket.onopen = () =>
+      socket.send(JSON.stringify({ id: 1, method: "Browser.close" }));
+  });
+  socket.close();
 }
 
 export type Page = Awaited<ReturnType<typeof connectPage>>;

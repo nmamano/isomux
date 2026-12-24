@@ -34,7 +34,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appId, createCore, installedIdentity } from "../core";
-import { DRIVER_ENV, ensureDriver } from "../driver";
+import { DRIVER_ENV, DRIVER_MCP_ARGS, ensureDriver } from "../driver";
 import { GrantStore, NEVER_LIST, appKey } from "../grants";
 import { createResolver, loadWin32 } from "../identity";
 import { McpClient } from "../mcp";
@@ -89,7 +89,7 @@ async function main() {
     await killCheck(dir);
     await lockCheck(dir);
     const exe = await ensureDriver(dir);
-    driver = await McpClient.spawn([exe, "mcp"], {
+    driver = await McpClient.spawn([exe, ...DRIVER_MCP_ARGS], {
       env: DRIVER_ENV,
       timeoutMs: 60_000,
     });

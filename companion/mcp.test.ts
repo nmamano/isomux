@@ -51,36 +51,75 @@ test("spawn initializes before the first call; results keep text, structure and 
   }
 });
 
-test("concurrent calls are matched by id, not by order", async () => {
+// Cua Driver's Mac daemon refuses a call while another one runs (since 0.83).
+test("calls at the same time go out one after the other, in order, and each one gets its own answer", async () => {
   const { client } = await start();
   try {
-    const slow = client.call("slow", { ms: 150 });
-    const fast = client.call("echo", { n: 1 });
-    expect((await fast).structured).toEqual({ n: 1 });
-    expect((await slow).text).toBe("slow 150");
+    const done: string[] = [];
+    const [slow, ...rest] = await Promise.all([
+      client.call("slow", { ms: 150 }).finally(() => done.push("slow")),
+      ...[1, 2, 3].map((n) =>
+        client.call("echo", { n }).finally(() => done.push(`echo ${n}`)),
+      ),
+    ]);
+    expect(slow.text).toBe("slow 150");
+    expect(rest.map((r) => r.structured)).toEqual([
+      { n: 1 },
+      { n: 2 },
+      { n: 3 },
+    ]);
+    expect(done).toEqual(["slow", "echo 1", "echo 2", "echo 3"]);
   } finally {
     client.close();
   }
 });
 
-test("a timeout fails only that call; the session goes on", async () => {
+test("a timeout fails only that call: the next one waits until the driver has answered the late one", async () => {
   const { client } = await start({ timeoutMs: 5000 });
   try {
-    const started = Date.now();
-    await expect(client.call("slow", { ms: 2000 }, 100)).rejects.toThrow();
-    expect(Date.now() - started).toBeLessThan(1500);
+    const started = performance.now();
+    await expect(client.call("slow", { ms: 600 }, 50)).rejects.toThrow();
+    // The caller does not wait for the late answer.
+    expect(performance.now() - started).toBeLessThan(500);
     expect((await client.call("echo", { n: 2 })).structured).toEqual({ n: 2 });
   } finally {
     client.close();
   }
 });
 
-test("the child's exit fails every pending call and resolves exited", async () => {
+// The caller has given up, so an input must not reach an app after that.
+test("a call whose time ends while it waits is never sent; its time runs from the call", async () => {
+  const { client } = await start({ timeoutMs: 5000 });
+  try {
+    const order: string[] = [];
+    const slow = client
+      .call("slow", { ms: 600 })
+      .then(() => order.push("slow"));
+    const late = client.call("echo", {}, 50).then(
+      () => order.push("sent"),
+      () => order.push("expired"),
+    );
+    const next = client.call("received", {});
+    await Promise.all([slow, late]);
+    expect(order).toEqual(["expired", "slow"]);
+    expect(JSON.parse((await next).text)).toEqual(["slow", "received"]);
+  } finally {
+    client.close();
+  }
+});
+
+test("the child's exit fails the call it runs and every call that waits, and resolves exited", async () => {
   const { client } = await start();
-  const pending = client.call("slow", { ms: 5000 });
-  const dying = client.call("die", { code: 3 });
-  await expect(pending).rejects.toThrow();
-  await expect(dying).rejects.toThrow();
+  const calls = [
+    client.call("die", { code: 3 }),
+    client.call("echo", {}),
+    client.call("echo", {}),
+  ];
+  expect((await Promise.allSettled(calls)).map((c) => c.status)).toEqual([
+    "rejected",
+    "rejected",
+    "rejected",
+  ]);
   expect(await client.exited).toBe(3);
   // A call after the exit fails at once instead of hanging.
   await expect(client.call("echo", {})).rejects.toThrow();

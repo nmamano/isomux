@@ -5,10 +5,10 @@
 // Recording grants apply, so the companion
 // starts that app's daemon on a socket of its own (`open -n -g ... serve
 // --socket`) and speaks MCP through `cua-driver mcp --socket`, a stdio proxy
-// that exits when the daemon stops. The companion stops its own daemon on
+// that goes on when the daemon stops. The companion stops its own daemon on
 // exit (`cua-driver stop --socket`), never another copy of Cua Driver.
 import { join } from "node:path";
-import { DRIVER_ENV } from "./driver";
+import { DRIVER_ENV, DRIVER_MCP_ARGS } from "./driver";
 import type { ToolResult } from "./mcp";
 
 // macOS limits a socket path to 104 bytes, the terminating NUL included.
@@ -34,7 +34,8 @@ export interface DaemonDeps {
   spawnProxy(): Promise<DriverClient>;
   // Mac only: asks the companion's own daemon to exit.
   stop?: () => Promise<void>;
-  // How long to wait for the socket after a launch.
+  // How long to wait for the socket after a launch, and after a stop of a
+  // daemon that is replaced.
   launchTimeoutMs?: number;
   log(line: string): void;
 }
@@ -91,6 +92,20 @@ export function macLaunchCommand(app: string, socket: string): string[] {
   ];
 }
 
+// The MCP proxy in front of that daemon. CUA_DRIVER_EMBEDDED belongs to the
+// proxy only: with it, a proxy whose daemon died starts no daemon of its own
+// (that would be /Applications/CuaDriver.app, without DRIVER_ENV). In the
+// daemon it would turn off the questions to macOS for its permissions.
+export function macProxyCommand(
+  exe: string,
+  socket: string,
+): { cmd: string[]; env: Record<string, string> } {
+  return {
+    cmd: [exe, ...DRIVER_MCP_ARGS, "--socket", socket],
+    env: { ...DRIVER_ENV, CUA_DRIVER_EMBEDDED: "1" },
+  };
+}
+
 const LAUNCH_TIMEOUT_MS = 10_000;
 const POLL_MS = 100;
 
@@ -106,11 +121,12 @@ export function createDriverSupervisor(deps: DaemonDeps): DriverSupervisor {
   // for it to exit.
   let lateExit: Promise<unknown> | undefined;
 
-  // Mac: launch the daemon unless the companion's own already answers.
-  async function ensureDaemon(): Promise<void> {
+  // Mac: launch the daemon unless the companion's own already answers. True
+  // when it launched one.
+  async function ensureDaemon(): Promise<boolean> {
     const { launch, socketAnswers } = deps;
-    if (!launch || !socketAnswers) return;
-    if (await socketAnswers()) return;
+    if (!launch || !socketAnswers) return false;
+    if (await socketAnswers()) return false;
     if (stopped) throw new Error("the companion is stopping");
     // Polls on while the companion stops: stop() needs to know when the
     // daemon answers.
@@ -129,14 +145,43 @@ export function createDriverSupervisor(deps: DaemonDeps): DriverSupervisor {
     } finally {
       if (launching === launched) launching = undefined;
     }
+    return true;
+  }
+
+  // Mac: stops the daemon on the socket and launches the companion's own one
+  // once the socket is free (a second daemon does not start on a used one).
+  async function replaceDaemon(): Promise<void> {
+    await deps.stop!();
+    const deadline = Date.now() + (deps.launchTimeoutMs ?? LAUNCH_TIMEOUT_MS);
+    while (await deps.socketAnswers!()) {
+      if (Date.now() >= deadline)
+        throw new Error("The Cua Driver that was running did not stop.");
+      await Bun.sleep(POLL_MS);
+    }
+    await ensureDaemon();
+  }
+
+  async function startProxy(): Promise<DriverClient> {
+    const launched = await ensureDaemon();
+    if (stopped) throw new Error("the companion is stopping");
+    try {
+      return await deps.spawnProxy();
+    } catch (error) {
+      if (!mac || launched || stopped) throw error;
+      // A daemon that this start did not launch can be of another driver
+      // version (an update that could not stop it), and the proxy refuses
+      // that.
+      deps.log("Replacing the Cua Driver that was still running.");
+    }
+    await replaceDaemon();
+    if (stopped) throw new Error("the companion is stopping");
+    return deps.spawnProxy();
   }
 
   const start = (): Promise<DriverClient> => {
     if (stopped) return Promise.reject(new Error("the companion is stopping"));
     starting ??= (async () => {
-      await ensureDaemon();
-      if (stopped) throw new Error("the companion is stopping");
-      const c = await deps.spawnProxy();
+      const c = await startProxy();
       if (stopped) {
         lateExit = c.exited;
         c.close();
@@ -144,10 +189,9 @@ export function createDriverSupervisor(deps: DaemonDeps): DriverSupervisor {
       }
       client = c;
       void c.exited.then((code) => {
-        if (client === c) {
-          client = undefined;
-          starting = undefined;
-        }
+        if (client !== c) return;
+        client = undefined;
+        starting = undefined;
         if (!stopped)
           deps.log(
             `Cua Driver stopped (${String(code)}); it starts again at the next action.`,
@@ -161,13 +205,29 @@ export function createDriverSupervisor(deps: DaemonDeps): DriverSupervisor {
     return starting;
   };
 
+  // The client for the next call. The Mac's proxy goes on when its daemon is
+  // gone, so each call looks at the socket first.
+  async function live(): Promise<DriverClient> {
+    const c = client;
+    if (c && mac && deps.socketAnswers && !(await deps.socketAnswers())) {
+      // Calls that come together see the same dead daemon: the first one
+      // closes the proxy.
+      if (client === c) {
+        client = undefined;
+        starting = undefined;
+        c.close();
+        if (!stopped) deps.log("Cua Driver stopped; it starts again.");
+      }
+    }
+    return client ?? start();
+  }
+
   return {
     async start() {
       await start();
     },
     async call(name, args, timeoutMs) {
-      const c = client ?? (await start());
-      return c.call(name, args, timeoutMs);
+      return (await live()).call(name, args, timeoutMs);
     },
     async stop() {
       stopped = true;

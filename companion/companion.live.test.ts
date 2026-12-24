@@ -1,6 +1,6 @@
 // Live tier: the companion's checks in front of the real Cua Driver (Linux
 // build, X11 under Xvfb), on an xmessage window. Runs only with
-// ISOMUX_TEST_COMPUTER=1 and CUA_DRIVER_BIN=<path to cua-driver 0.68.0 linux>;
+// ISOMUX_TEST_COMPUTER=1 and CUA_DRIVER_BIN=<path to the pinned linux cua-driver>;
 // it spends no model tokens, so it has its own gate, not ISOMUX_TEST_LIVE.
 import { test, expect, afterAll } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Subprocess } from "bun";
 import { McpClient } from "./mcp";
+import { DRIVER_MCP_ARGS } from "./driver";
 import { createResolver } from "./identity";
 import { createCore, type PromptAnswer } from "./core";
 import { GrantStore, appKey } from "./grants";
@@ -52,7 +53,7 @@ test.skipIf(!LIVE)(
     );
     children.push(message);
     await Bun.sleep(500);
-    driver = await McpClient.spawn([BIN!, "mcp"], {
+    driver = await McpClient.spawn([BIN!, ...DRIVER_MCP_ARGS], {
       env: { ...process.env, ...env } as Record<string, string>,
       timeoutMs: 30_000,
     });

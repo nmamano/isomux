@@ -28,7 +28,7 @@ import type {
   ComputerResult,
 } from "../../shared/computer-protocol";
 import { createCore } from "../core";
-import { DRIVER_ENV, ensureDriver } from "../driver";
+import { DRIVER_ENV, DRIVER_MCP_ARGS, ensureDriver } from "../driver";
 import { appKey, GrantStore } from "../grants";
 import { createResolver } from "../identity";
 import { McpClient } from "../mcp";
@@ -173,7 +173,7 @@ async function main() {
         throw new Error("the driver download took too long");
       }),
     ]);
-    driver = await McpClient.spawn([exe, "mcp"], {
+    driver = await McpClient.spawn([exe, ...DRIVER_MCP_ARGS], {
       env: DRIVER_ENV,
       timeoutMs: 15_000,
     });

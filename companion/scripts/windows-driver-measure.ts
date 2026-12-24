@@ -1,21 +1,27 @@
-// Which background call of Cua Driver moves the keyboard focus in Chrome on
-// Windows, and when? (task 8f6abb9d) It measures and judges nothing.
-// Build: bun build --compile --target=bun-windows-x64 companion/scripts/windows-focus-check.ts --outfile windows-focus-check.exe
-// Run it in the member's interactive session (not Session 0), with a log file
-// as its argument, while another program is in front. It takes about 2 minutes:
-// hands off the mouse and the keyboard, and nothing else starts meanwhile.
+// Two versions of Cua Driver on Windows, side by side (task c213f1e5): does a
+// call move the keyboard focus in Chrome, does a slider move in a drag, does a
+// value write reach a covered or a minimized window? It measures and judges
+// nothing.
+// Build: bun build --compile --target=bun-windows-x64 companion/scripts/windows-driver-measure.ts --outfile windows-driver-measure.exe
+// Run it in the member's interactive session (not Session 0), with a new log
+// file as its argument, while another program is in front at the right side.
+// It takes about 2 minutes, at most 7 with the downloads: hands off the mouse
+// and the keyboard, and nothing else starts meanwhile.
 //
-// It uses only its own things: a Chrome with a new temporary profile, a page
-// on localhost, two versions of Cua Driver in a temporary folder. For the
-// rounds with the focus it clicks in an empty place of its own window
-// (windows-click.ts). At the end it closes and removes all of it.
+// It uses only its own things: a Chrome with a new temporary profile (two
+// windows), a page on localhost, the two drivers in a temporary folder. It
+// clicks only in an empty place of its own window. At the end it closes and
+// removes all of it. The log has no name and no title.
 //
-// A look every 5 ms notes who has the focus, never a name or a title. For each
-// change the log has the call, the time, and whether a person used the mouse
-// or the keyboard: only that and when, never which key or where.
-//
-// Each call is alone: a quiet second follows it, because an app can take the
-// focus some time after a click.
+// What it gave for 0.68.0 and 0.85.0 with Chrome 159 on Windows 11:
+//                                              0.68.0     0.85.0
+//   write, our window has the focus: moved     4 of 4     0 of 12
+//   drag in the background: focus moved        4 of 4     0 of 4
+//   drag in the background: slider moved       0 of 4     4 of 4
+//   write into a covered window: arrived       3 of 3     0 of 3 (refused)
+//   write into a minimized window: arrived     3 of 3     0 of 3 (refused)
+//   the same: focus moved                      3 of 3     0 of 3
+// A drag counts as an input of the member: the driver injects touch input.
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
@@ -41,25 +47,30 @@ import {
 import { loadClick } from "./windows-click";
 
 // The Windows zips and their SHA-256 in each release's SHA256SUMS.
-const PINNED = "0.68.0";
+const OLDER = "0.68.0";
 const NEWER = "0.85.0";
 const DRIVERS = {
-  [PINNED]: "44704faba1e013e3859c8c11500e77d3303950c32634fd8980473516e5ba69ea",
+  [OLDER]: "44704faba1e013e3859c8c11500e77d3303950c32634fd8980473516e5ba69ea",
   [NEWER]: "6451f99e8b09de726c38bde5b7bf9def1e25d785f370dcdaad3c1452a96bd051",
 };
 type Version = keyof typeof DRIVERS;
 
 const LOG = process.argv[2];
-const TITLE = "Isomux focus check";
-const BEHIND_ROUNDS = 8;
-const NEWER_ROUNDS = 8;
-const APART_ROUNDS = 3;
-const CHAIN_ROUNDS = 3;
+const TITLE = "Isomux driver check";
+const COVER = "Isomux cover";
+// The versions take turns, so that a change of the computer in the meantime
+// does not look like a difference between them.
+const CHAIN_TURNS = 4;
+const CHAINS = { [OLDER]: 1, [NEWER]: 3 };
+const DRAG_TURNS = 2;
+const DRAGS = 2;
+const HIDDEN_TURNS = 3;
+const BEHIND_ROUNDS = 6;
 const RAISE_ROUNDS = 4;
 const LOOK_MS = 5;
 const QUIET_MS = 1000;
 const DOWNLOAD_MS = 120_000;
-const RUN_MS = 150_000;
+const RUN_MS = 270_000;
 const CLEANUP_MS = 30_000;
 
 const started = Date.now();
@@ -73,7 +84,9 @@ const sleep = (ms: number) => Bun.sleep(ms);
 const PAGE = `<!doctype html><title>${TITLE}</title>
 <style>body{font:18px sans-serif;margin:20px}input,[contenteditable]{display:block;width:420px;height:26px;margin:0 0 14px;font:18px sans-serif;border:1px solid}</style>
 <h2>The Isomux check uses this window. It closes by itself.</h2>
-<input aria-label="Name"><div role="textbox" contenteditable aria-label="Blank"></div>`;
+<input aria-label="Name"><div role="textbox" contenteditable aria-label="Blank"></div>
+<input type="range" min="0" max="100" value="50" aria-label="Level">`;
+const COVER_PAGE = `<!doctype html><title>${COVER}</title><h2>The Isomux check uses this window. It closes by itself.</h2>`;
 
 async function fetchDriver(dir: string, version: Version): Promise<string> {
   const target = join(dir, version);
@@ -167,10 +180,11 @@ async function main() {
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
-    fetch: () =>
-      new Response(PAGE, {
-        headers: { "content-type": "text/html; charset=utf-8" },
-      }),
+    fetch: (request) =>
+      new Response(
+        new URL(request.url).pathname === "/cover" ? COVER_PAGE : PAGE,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      ),
   });
   let driver: McpClient | undefined;
   let chrome: Bun.Subprocess | undefined;
@@ -196,8 +210,8 @@ async function main() {
   try {
     // Before Chrome opens nothing shows on the screen.
     const exes = await Promise.race([
-      Promise.all([fetchDriver(dir, PINNED), fetchDriver(dir, NEWER)]).then(
-        ([pinned, newer]) => ({ [PINNED]: pinned, [NEWER]: newer }),
+      Promise.all([fetchDriver(dir, OLDER), fetchDriver(dir, NEWER)]).then(
+        ([pinned, newer]) => ({ [OLDER]: pinned, [NEWER]: newer }),
       ),
       sleep(DOWNLOAD_MS).then(() => {
         throw new Error("the driver download took too long");
@@ -232,17 +246,17 @@ async function main() {
     say(`Chrome ${await chromeVersion(port)}`);
     page = await connectPage(port);
     const view = page;
-    const findWindow = async () => {
+    const findWindow = async (title: string) => {
       for (let i = 0; i < 50; i++) {
         const found = desktop
           .topWindows()
-          .find((w) => w.pid === pid && w.title.startsWith(TITLE));
+          .find((w) => w.pid === pid && w.title.startsWith(title));
         if (found) return found.window;
         await sleep(100);
       }
       throw new Error("the window of the check was not found");
     };
-    const window = await findWindow();
+    const window = await findWindow(TITLE);
 
     // -----------------------------------------------------------------------
     // Who has the focus, and whether a person did something.
@@ -456,7 +470,8 @@ async function main() {
         };
         const name = field("Name");
         const blank = field("Blank");
-        if (name && blank) return { name, blank };
+        const level = field("Level");
+        if (name && blank && level) return { name, blank, level };
         await sleep(400);
       }
       throw new Error("the fields are not in the tree");
@@ -526,78 +541,193 @@ async function main() {
         skip(names, "an error ended this part");
       }
     };
+    const value = (name: string) =>
+      view.evaluate(`document.querySelector('[aria-label="${name}"]').value`);
+    const codeOf = (r: ToolResult) =>
+      r.isError
+        ? `refused ${typeof r.structured?.code === "string" ? r.structured.code : r.text.slice(0, 120)}`
+        : "ok";
+    // Never the same text twice: a write that did nothing leaves an old one.
+    let written = 0;
+    const textOf = (version: Version) => `${version} text ${++written}`;
+    // Turn by turn, and each turn starts with the other version.
+    const turns = (count: number): Version[] =>
+      Array.from({ length: count }, (_, i) =>
+        i % 2 ? [NEWER, OLDER] : [OLDER, NEWER],
+      ).flat() as Version[];
+
+    // The write may not take the focus from our window. As the companion did
+    // it when the focus went away.
+    for (const version of turns(CHAIN_TURNS)) {
+      const CHAIN = `${version}, our window has the focus: type, read, write, read`;
+      await part([CHAIN], async () => {
+        await startDriver(version);
+        for (let i = 0; i < CHAINS[version]; i++) {
+          if (!(await homeInFront())) {
+            skip([CHAIN], "the other program did not get the focus");
+            continue;
+          }
+          if (!(await ownClick())) {
+            skip([CHAIN], "our window did not get the focus");
+            continue;
+          }
+          const { name } = await read();
+          const text = textOf(version);
+          const steps: string[] = [];
+          const step = async (what: string, run: () => Promise<ToolResult>) => {
+            look();
+            const before = last;
+            const at = Date.now() - from;
+            const result = await run();
+            look();
+            steps.push(
+              `${what} ${codeOf(result)} ${at}-${Date.now() - from} ms [${before} | ${last}]`,
+            );
+            return result;
+          };
+          await call(CHAIN, async () => {
+            await step("type", () => typeInto(name));
+            await step("read", checkRead);
+            const result = await step("write", () => write(name, text));
+            await step("read", checkRead);
+            return result;
+          });
+          say(`  each call [focus before | after]: ${steps.join("; ")}`);
+          say(`  the page has the text: ${(await value("Name")) === text}`);
+        }
+      });
+    }
+
+    // The slider's own value is the proof, not the driver's answer.
+    for (const version of turns(DRAG_TURNS)) {
+      const DRAG = `${version}, behind: drag of the slider`;
+      await part([DRAG], async () => {
+        await startDriver(version);
+        for (let i = 0; i < DRAGS; i++) {
+          await view.evaluate(
+            `document.querySelector('[aria-label="Level"]').value = 50`,
+          );
+          const { level } = await read();
+          if (!(await homeInFront())) {
+            skip([DRAG], "the other program did not get the focus");
+            continue;
+          }
+          await call(DRAG, () =>
+            cua.call("drag", {
+              ...background,
+              from_x: level.x,
+              from_y: level.y,
+              to_x: level.x + (i % 2 ? -120 : 120),
+              to_y: level.y,
+            }),
+          );
+          say(`  slider: 50 -> ${String(await value("Level"))}`);
+        }
+      });
+    }
+
+    // A write into a window that nobody sees.
+    const bounds = async (set: Record<string, unknown>) => {
+      const found = (await view.send("Browser.getWindowForTarget")) as {
+        result?: { windowId?: number };
+      };
+      const answer = await view.send("Browser.setWindowBounds", {
+        windowId: found.result?.windowId,
+        bounds: set,
+      });
+      if (answer.error) throw new Error(JSON.stringify(answer.error));
+    };
+    label("the second window opens");
+    const opened = await view.send("Target.createTarget", {
+      url: `http://localhost:${server.port}/cover`,
+      newWindow: true,
+      left: 80,
+      top: 80,
+      width: 800,
+      height: 860,
+    });
+    if (opened.error) throw new Error(JSON.stringify(opened.error));
+    const cover = await findWindow(COVER);
+    const coversAll = () => {
+      const all = desktop.topWindows();
+      const over = all.findIndex((w) => w.window === cover);
+      const under = all.findIndex((w) => w.window === window);
+      const a = all[over]?.rect;
+      const b = all[under]?.rect;
+      return (
+        !!a &&
+        !!b &&
+        over < under &&
+        a.left <= b.left &&
+        a.top <= b.top &&
+        a.right >= b.right &&
+        a.bottom >= b.bottom
+      );
+    };
+    for (const version of turns(HIDDEN_TURNS)) {
+      const COVERED = `${version}, covered window: write`;
+      const MINIMIZED = `${version}, minimized window: write`;
+      await part([COVERED, MINIMIZED], async () => {
+        await startDriver(version);
+        {
+          label("the window comes back");
+          await bounds({ windowState: "normal" });
+          // Smaller than the window that covers it.
+          await bounds({ left: 100, top: 110, width: 700, height: 760 });
+          await uncover();
+          if (!(await homeInFront())) {
+            skip(
+              [COVERED, MINIMIZED],
+              "the other program did not get the focus",
+            );
+            return;
+          }
+          const { name } = await read();
+          label("the second window covers it");
+          await resolver.raiseWindow!(cover);
+          // Chrome looks for covered windows some time after a change.
+          await sleep(1200);
+          if (coversAll()) {
+            const text = textOf(version);
+            await call(COVERED, () => write(name, text));
+            say(`  the page has the text: ${(await value("Name")) === text}`);
+          } else skip([COVERED], "the second window does not cover it");
+          label("the window is minimized");
+          await bounds({ windowState: "minimized" });
+          await sleep(800);
+          const text = textOf(version);
+          await call(MINIMIZED, () => write(name, text));
+          say(`  the page has the text: ${(await value("Name")) === text}`);
+        }
+      });
+    }
+    label("the window comes back");
+    await bounds({ windowState: "normal" });
+    await uncover();
+
+    // Another program has the focus: nothing here may move it.
     const CLICK = "click at x,y";
     const TYPE_AT = "type at x,y";
     const WRITE_BEHIND = "write by element";
     const KEY = "key";
     await part(
-      [CLICK, TYPE_AT, WRITE_BEHIND, KEY].map((n) => `${PINNED}, behind: ${n}`),
+      [CLICK, TYPE_AT, WRITE_BEHIND, KEY].map((n) => `${NEWER}, behind: ${n}`),
       async () => {
-        await startDriver(PINNED);
-        label("the window to the front, without the focus");
-        await uncover();
+        await startDriver(NEWER);
         for (let i = 0; i < BEHIND_ROUNDS; i++) {
           const { name, blank } = await read();
-          await behind(PINNED, CLICK, () => clickAt(name), true);
-          await behind(PINNED, TYPE_AT, () => typeAt(name), true);
+          await behind(NEWER, CLICK, () => clickAt(name), true);
+          await behind(NEWER, TYPE_AT, () => typeAt(name), true);
           if (i % 2) continue;
-          await behind(PINNED, WRITE_BEHIND, () =>
+          await behind(NEWER, WRITE_BEHIND, () =>
             write(i % 4 ? name : blank, `behind ${i}`),
           );
-          await behind(PINNED, KEY, key);
+          await behind(NEWER, KEY, key);
         }
       },
     );
-    await part([`${NEWER}, behind: ${CLICK}`], async () => {
-      await startDriver(NEWER);
-      for (let i = 0; i < NEWER_ROUNDS; i++) {
-        const { name } = await read();
-        await behind(NEWER, CLICK, () => clickAt(name), true);
-      }
-    });
-
-    // -----------------------------------------------------------------------
-    // Our window has the focus: a write may not take it away.
-    const TYPE = `${PINNED}, focus from a click: type by element (refused)`;
-    const WRITE = `${PINNED}, focus from a click: write`;
-    const CHAIN = `${PINNED}, focus from a click: type, read, write, read`;
-    const RAISED = `${PINNED}, focus from a raise: write`;
-    const focused = async (names: string[]) => {
-      if (!(await homeInFront())) {
-        skip(names, "the other program did not get the focus");
-        return false;
-      }
-      if (await ownClick()) return true;
-      skip(names, "our window did not get the focus");
-      return false;
-    };
-    await part([TYPE, WRITE], async () => {
-      await startDriver(PINNED);
-      for (let i = 0; i < APART_ROUNDS; i++) {
-        const { name } = await read();
-        if (!(await focused([TYPE, WRITE]))) continue;
-        await call(TYPE, () => typeInto(name));
-        if (desktop.foreground() !== window) {
-          skip([WRITE], "the call before it moved the focus");
-          continue;
-        }
-        await call(WRITE, () => write(name, `apart ${i}`));
-      }
-    });
-    // As the companion did it when the focus went away.
-    await part([CHAIN], async () => {
-      for (let i = 0; i < CHAIN_ROUNDS; i++) {
-        if (!(await focused([CHAIN]))) continue;
-        const { name } = await read();
-        await call(CHAIN, async () => {
-          await typeInto(name);
-          await checkRead();
-          const result = await write(name, `chain ${i}`);
-          await checkRead();
-          return result;
-        });
-      }
-    });
+    // As an agent does it after window_covered.
+    const RAISED = `${NEWER}, focus from a raise: write`;
     await part([RAISED], async () => {
       for (let i = 0; i < RAISE_ROUNDS; i++) {
         const { name } = await read();

@@ -42,8 +42,8 @@ import type {
   ComputerResult,
 } from "../../shared/computer-protocol";
 import { createCore } from "../core";
-import { DRIVER_ENV, driverPath } from "../driver";
-import { socketPath } from "../driver-daemon";
+import { driverPath } from "../driver";
+import { macProxyCommand, socketPath } from "../driver-daemon";
 import { appKey, GrantStore } from "../grants";
 import { createResolver, isPopupOf } from "../identity";
 import { McpClient } from "../mcp";
@@ -56,6 +56,7 @@ import {
   loadPage,
   PAGE_TITLE,
   PASSWORDS,
+  quitChrome,
   saveLogins,
   servePage,
   USERS,
@@ -118,21 +119,6 @@ const overlap = (a: Rect, b: Rect) =>
 const inside = (p: Point, r: Rect) =>
   p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height;
 
-// Asks the Chrome on this debugging port to quit.
-async function quitChrome(port: number) {
-  const { webSocketDebuggerUrl } = (await (
-    await fetch(`http://127.0.0.1:${port}/json/version`)
-  ).json()) as { webSocketDebuggerUrl: string };
-  const socket = new WebSocket(webSocketDebuggerUrl);
-  await new Promise<void>((resolve) => {
-    setTimeout(resolve, 2000);
-    socket.onclose = () => resolve();
-    socket.onopen = () =>
-      socket.send(JSON.stringify({ id: 1, method: "Browser.close" }));
-  });
-  socket.close();
-}
-
 // The centre of a tree row, in pixels of the read's screenshot.
 const centre = (line: string): Point => {
   const frame = /frame=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(line);
@@ -181,10 +167,11 @@ async function main() {
     driver?.close();
   }, RUN_MS);
   try {
-    driver = await McpClient.spawn(
-      [driverPath(home), "mcp", "--socket", socket],
-      { env: DRIVER_ENV, timeoutMs: 15_000 },
-    );
+    const proxy = macProxyCommand(driverPath(home), socket);
+    driver = await McpClient.spawn(proxy.cmd, {
+      env: proxy.env,
+      timeoutMs: 15_000,
+    });
     const cua = driver;
     // In the background, as the member's Chrome is when an agent uses it.
     await run([

@@ -28,7 +28,7 @@ import type {
   ComputerResult,
 } from "../../shared/computer-protocol";
 import { createCore } from "../core";
-import { DRIVER_ENV, ensureDriver } from "../driver";
+import { DRIVER_ENV, DRIVER_MCP_ARGS, ensureDriver } from "../driver";
 import { appKey, GrantStore } from "../grants";
 import { createResolver } from "../identity";
 import { McpClient } from "../mcp";
@@ -189,7 +189,7 @@ async function main() {
         throw new Error("the driver download took too long");
       }),
     ]);
-    driver = await McpClient.spawn([exe, "mcp"], {
+    driver = await McpClient.spawn([exe, ...DRIVER_MCP_ARGS], {
       env: DRIVER_ENV,
       timeoutMs: 15_000,
     });
@@ -508,16 +508,14 @@ async function main() {
       const old = "old words";
       await view.evaluate(`document.querySelector("#name").value = "${old}"`);
       await events();
-      const kept = await ask("type", { element: name.element, text: "abc" });
+      const wrote = await ask("type", { element: name.element, text: "new" });
       check(
-        "no write by element in the window with the focus",
-        outcome(kept) === "text_not_entered" &&
-          (await textOf("name")) === old &&
-          !(await events()).some((e) => e.type === "input"),
-        outcome(kept),
+        "a write by element in the window with the focus",
+        wrote.ok && (await textOf("name")) === "new",
+        outcome(wrote),
       );
       check(
-        "the refusal leaves the focus with Chrome",
+        "the write leaves the focus with Chrome",
         desktop.foreground() === window,
         `the focus is with ${focusNow()}`,
       );
@@ -525,7 +523,9 @@ async function main() {
         noVerdict("real keys: the window did not get the focus back");
         return;
       }
-      // What the refusal tells the agent to do, in that order.
+      // What text_not_entered tells the agent to do, in that order.
+      await view.evaluate(`document.querySelector("#name").value = "${old}"`);
+      await events();
       await ask("click", { element: name.element });
       await ask("key", { keys: "ctrl+a" });
       await ask("key", { keys: "delete" });

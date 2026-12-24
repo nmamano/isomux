@@ -1,6 +1,7 @@
 // Live tier: the real pinned Cua Driver makes no outbound call when the
 // companion starts it. Each run starts the driver under strace with every
-// connect() failing (no network), and records each try. Runs only with
+// connect() failing (no network; for the Mac proxy, every name lookup), and
+// records each try. Runs only with
 // ISOMUX_TEST_COMPUTER=1 and CUA_DRIVER_BIN=<path to the pinned cua-driver
 // linux binary>, and needs strace. Run it on every new driver pin.
 //
@@ -25,9 +26,10 @@ import { McpClient } from "./mcp";
 import {
   CUA_DRIVER_VERSION,
   DRIVER_ENV,
+  DRIVER_MCP_ARGS,
   disableDriverUpdateCheck,
 } from "./driver";
-import { macLaunchCommand } from "./driver-daemon";
+import { macLaunchCommand, macProxyCommand } from "./driver-daemon";
 
 const BIN = process.env.CUA_DRIVER_BIN;
 const STRACE = Bun.which("strace");
@@ -59,11 +61,14 @@ function pairs(env: Record<string, string>): string[] {
 
 // The command line for one traced run: an empty environment except HOME,
 // PATH and env (no proxy or other settings from the test's shell), every
-// connect() made to fail, and strace's tracees killed when it exits.
+// connect() made to fail, and strace's tracees killed when it exits. The Mac
+// proxy must connect to its daemon, so there only the send of a name lookup
+// fails: no name resolves, and nothing leaves the machine.
 function traced(
   c: { home: string; log: string },
   env: Record<string, string>,
   args: string[],
+  fail = "connect",
 ): string[] {
   return [
     "/usr/bin/env",
@@ -77,9 +82,9 @@ function traced(
     // With -o and a command, strace blocks SIGTERM by default.
     "--interruptible=waiting",
     "-e",
-    "trace=execve,connect,sendto,sendmsg,socket,io_uring_setup",
+    "trace=execve,connect,sendto,sendmsg,sendmmsg,socket,io_uring_setup",
     "-e",
-    "inject=connect:error=ENETUNREACH",
+    `inject=${fail}:error=ENETUNREACH`,
     "-o",
     c.log,
     BIN!,
@@ -125,7 +130,7 @@ function ranDriver(log: string): boolean {
 
 async function runMcp(name: string, env: Record<string, string>) {
   const c = newCase(name);
-  const client = await McpClient.spawn(traced(c, env, ["mcp"]), {
+  const client = await McpClient.spawn(traced(c, env, DRIVER_MCP_ARGS), {
     timeoutMs: 10_000,
   });
   // McpClient.spawn resolved: the driver answered initialize.
@@ -133,6 +138,38 @@ async function runMcp(name: string, env: Record<string, string>) {
   client.close();
   await client.exited;
   return { ran: ranDriver(c.log), tries: outbound(c.log, c.sock) };
+}
+
+// The Mac proxy in front of a running daemon. Its calls at the same time all
+// get an answer (the daemon takes one at a time).
+async function runProxy(name: string, env?: Record<string, string>) {
+  const c = newCase(name);
+  const daemon = Bun.spawn([BIN!, "serve", "--socket", c.sock], {
+    env: { HOME: c.home, PATH, ...DRIVER_ENV },
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  tracers.push(daemon);
+  for (let i = 0; i < 100 && !existsSync(c.sock); i++) await Bun.sleep(50);
+  const proxy = macProxyCommand(BIN!, c.sock);
+  const client = await McpClient.spawn(
+    traced(c, env ?? proxy.env, proxy.cmd.slice(1), "sendmmsg"),
+    { timeoutMs: 10_000 },
+  );
+  const answers = await Promise.all(
+    [1, 2, 3, 4].map(() => client.call("check_permissions", { prompt: false })),
+  );
+  await Bun.sleep(HOLD_MS);
+  client.close();
+  await client.exited;
+  daemon.kill();
+  await daemon.exited;
+  return {
+    ran: ranDriver(c.log),
+    answers: answers.length,
+    tries: outbound(c.log, c.sock),
+  };
 }
 
 async function runServe(
@@ -204,6 +241,22 @@ test.skipIf(!LIVE)(
     expect(control.ran).toBe(true);
     expect(control.tries.length).toBeGreaterThan(0);
     expect(real.ran).toBe(true);
+    expect(real.tries).toEqual([]);
+  },
+  20_000,
+);
+
+test.skipIf(!LIVE)(
+  "Mac path: the proxy with the companion's command makes no outbound try, and answers calls made at the same time",
+  async () => {
+    const [control, real] = await Promise.all([
+      runProxy("proxy-control", { DO_NOT_TRACK: "1" }),
+      runProxy("proxy"),
+    ]);
+    expect(control.ran).toBe(true);
+    expect(control.tries.length).toBeGreaterThan(0);
+    expect(real.ran).toBe(true);
+    expect(real.answers).toBe(4);
     expect(real.tries).toEqual([]);
   },
   20_000,

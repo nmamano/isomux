@@ -453,6 +453,23 @@ test("a click the driver refuses because it would open a web dropdown's menu poi
   expect(other.error).toBe("The element is disabled.");
 });
 
+// A write by element has no point: the driver refuses it when the whole
+// Chrome window is covered or minimized (since 0.83). For type, see
+// core-keys.test.ts.
+test("select in a covered window points to raise", async () => {
+  const t = setup({ platform: "win32" });
+  t.answers.set_value = refused(
+    "Background set_value refused: target Chromium window class 'Chrome_WidgetWin_1' is occluded (covered, minimized, hidden, or off-monitor), so Chromium would silently drop the UIA write. No input was sent. Uncover the target window, then retry.",
+    "background_occluded",
+  );
+  const element = await t.read(0);
+  const result = failed(
+    await t.call("select", { window: PAGE, element, option: "SMS" }),
+  );
+  expect(result.code).toBe("window_covered");
+  expect(result.error).toContain("raise");
+});
+
 // The Windows driver refuses a background input at a point another window
 // covers (the grant prompt, or any window over the field) rather than click
 // the window on top, and its text says to retry with foreground delivery,

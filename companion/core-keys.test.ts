@@ -106,8 +106,7 @@ interface Press {
   // The window that had the focus when the keys went out.
   focus: number;
 }
-type Step =
-  { tool: string; args: Record<string, unknown>; front: number } | Press;
+type Step = { tool: string; args: Record<string, unknown> } | Press;
 
 let seq = 0;
 function setup(options: { deps?: Partial<CoreDeps> } = {}) {
@@ -191,11 +190,7 @@ function setup(options: { deps?: Partial<CoreDeps> } = {}) {
       if (name === "get_window_state")
         return Promise.resolve(t.fault?.() ?? readPage());
       if (!INPUT_TOOLS.has(name)) return Promise.resolve(sent());
-      t.steps.push({
-        tool: name,
-        args: structuredClone(args),
-        front: t.foreground,
-      });
+      t.steps.push({ tool: name, args: structuredClone(args) });
       if (name === "set_value") {
         const row = Number((args.element_token as string).split(":")[1]);
         return Promise.resolve(
@@ -863,6 +858,22 @@ test("a write that the driver could not do gives its reason", async () => {
   expect(result.error).toContain("does not implement ValuePattern");
 });
 
+// The driver writes nothing into a Chrome window that is covered or minimized
+// (since 0.83). Not text_not_entered: a raise is what helps.
+test("type into a field of a covered window points to raise, with no real key", async () => {
+  const t = setup();
+  t.write = () => ({
+    isError: true,
+    text: "Background set_value refused: target Chromium window is occluded.",
+    structured: { code: "background_occluded" },
+    images: [],
+  });
+  const result = failed(await t.fill("new"));
+  expect(result.code).toBe("window_covered");
+  expect(result.error).toContain("raise");
+  expect(t.presses()).toEqual([]);
+});
+
 // Chrome gives the page no event for a write in a rich editor, and the write
 // replaces all of its content.
 test("a rich editor with content is never overwritten; an empty one is written, and the answer says that the page may not know it", async () => {
@@ -892,48 +903,27 @@ test("a rich editor with content is never overwritten; an empty one is written, 
   expect(ok(await empty.fill("new")).detail).not.toBe(plain);
 });
 
-// The companion's calls around a write take the focus away from the window,
-// and what the member types then goes to another program (writeField has the
-// measurement). So a window with the focus is not written, whoever gave it the
-// focus.
-const FOCUSED: [string, (t: Setup) => Promise<unknown> | void][] = [
+// The driver's write leaves the focus where it is, also in a window that has
+// it (since 0.85.0, scripts/windows-driver-measure.ts), so the agent needs no
+// real keys there.
+test.each<[string, (t: Setup) => Promise<unknown> | void]>([
   ["the member uses the window", (t) => void (t.foreground = MAIN)],
   ["the agent raised the window", async (t) => ok(await t.call("raise"))],
-  [
-    "the window gets the focus during the last read before the write",
-    (t) => {
-      let reads = 0;
-      // The agent's own read is the first one.
-      t.fault = () => void (++reads === 2 && (t.foreground = MAIN));
-    },
-  ],
-];
-test.each(FOCUSED)(
-  "a field is not written while its window has the focus: %s",
+])(
+  "a field is written while its window has the focus, with no raise and no real key: %s",
   async (_what, focus) => {
     const t = setup();
     t.fields[0].value = "old";
     await focus(t);
     t.focused = [];
-    expect(failed(await t.fill("new")).code).toBe("text_not_entered");
+    ok(await t.fill("new"));
     expect(t.foreground).toBe(MAIN);
-    expect(t.tools("set_value")).toEqual([]);
-    expect(t.fields[0].value).toBe("old");
+    expect(t.tools("set_value")).toHaveLength(1);
+    expect(t.fields[0].value).toBe("new");
     expect(t.focused).toEqual([]);
     expect(t.presses()).toEqual([]);
   },
 );
-
-test("the look at the focus and the write are one step", async () => {
-  const t = setup();
-  t.looked = () => queueMicrotask(() => void (t.foreground = MAIN));
-  ok(await t.fill("new"));
-  expect(
-    t.steps.flatMap((s) =>
-      "tool" in s && s.tool === "set_value" ? [s.front] : [],
-    ),
-  ).toEqual([MEMO]);
-});
 
 test.each([
   ["the member's program keeps the focus", MEMO, MEMO],

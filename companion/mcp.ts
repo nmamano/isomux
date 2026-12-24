@@ -57,6 +57,11 @@ function toolResult(raw: unknown): ToolResult {
 export class McpClient {
   private nextId = 0;
   private pending = new Map<number, Pending>();
+  // Requests go out one at a time: Cua Driver's Mac daemon refuses a call
+  // while another one runs. `running` is the id of the one the driver works
+  // on, until its answer arrives, also when its caller has given up.
+  private waiting: { id: number; method: string; params: unknown }[] = [];
+  private running: number | undefined;
   private closedError: Error | undefined;
   private readonly exit: Promise<number | null>;
   private constructor(
@@ -143,15 +148,30 @@ export class McpClient {
     }
     if (typeof m.id !== "number") return;
     const pending = this.pending.get(m.id);
-    if (!pending) return;
-    this.pending.delete(m.id);
-    clearTimeout(pending.timer);
-    if (m.error) {
-      const e = m.error as { message?: unknown };
-      pending.reject(
-        new Error(typeof e.message === "string" ? e.message : "MCP error"),
-      );
-    } else pending.resolve(m.result);
+    if (pending) {
+      this.pending.delete(m.id);
+      clearTimeout(pending.timer);
+      if (m.error) {
+        const e = m.error as { message?: unknown };
+        pending.reject(
+          new Error(typeof e.message === "string" ? e.message : "MCP error"),
+        );
+      } else pending.resolve(m.result);
+    }
+    if (m.id !== this.running) return;
+    this.running = undefined;
+    this.sendNext();
+  }
+
+  private sendNext(): void {
+    while (this.running === undefined) {
+      const next = this.waiting.shift();
+      if (!next) return;
+      // Its time ended while it waited: it is never sent.
+      if (!this.pending.has(next.id)) continue;
+      this.running = next.id;
+      this.send({ jsonrpc: "2.0", ...next });
+    }
   }
 
   private request(
@@ -167,18 +187,14 @@ export class McpClient {
         reject(new Error(`${method} timed out`));
       }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
-      try {
-        this.send({ jsonrpc: "2.0", id, method, params });
-      } catch (error) {
-        clearTimeout(timer);
-        this.pending.delete(id);
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
+      this.waiting.push({ id, method, params });
+      this.sendNext();
     });
   }
 
   private fail(error: Error): void {
     this.closedError ??= error;
+    this.waiting = [];
     for (const [id, p] of this.pending) {
       clearTimeout(p.timer);
       p.reject(error);
@@ -186,8 +202,9 @@ export class McpClient {
     }
   }
 
-  // Concurrent calls are matched by id. A timeout rejects that call only; the
-  // child's exit rejects every pending call.
+  // Calls at the same time go out in order, each after the answer of the one
+  // before. The time limit runs from here, the wait included. A timeout
+  // rejects that call only; the child's exit rejects every call.
   // A call the caller has not awaited yet when the child exits is still
   // marked handled, so its rejection waits for the caller.
   call(
