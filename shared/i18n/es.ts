@@ -2211,7 +2211,7 @@ Cosas que puedes hacer por él:
   "settings.signIn.cancelSignIn": "Cancelar el inicio de sesión",
   "settings.signIn.signingIn": "Iniciando sesión…",
   "settings.signIn.signIn": "Iniciar sesión",
-  "settings.signIn.signInAgain": "Volver a iniciar sesión",
+  "settings.signIn.signInAgain": "Reconectar",
   "settings.signIn.codexHint":
     "Al iniciar sesión te damos un código de un solo uso para escribirlo en la página de OpenAI. La página se abre en una pestaña nueva; también la puedes abrir en cualquier otro dispositivo.",
   "settings.signIn.claudeHint":

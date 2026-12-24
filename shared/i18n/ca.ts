@@ -1566,7 +1566,7 @@ Coses que pots fer per ell:
     "Definit a la configuració local de Claude per a {folder}",
   "settings.connections.list.setInProject": "Definit a {file}",
   "settings.connections.test.button": "Prova",
-  "settings.connections.test.running": "S'està provant…",
+  "settings.connections.test.running": "Provant…",
   "settings.connections.test.noHostTest": "Sense prova per als seus hosts",
   "settings.connections.test.works": "Funciona",
   "settings.connections.test.help.github":
@@ -2211,7 +2211,7 @@ Coses que pots fer per ell:
   "settings.signIn.cancelSignIn": "Cancel·la l'inici de sessió",
   "settings.signIn.signingIn": "Iniciant la sessió…",
   "settings.signIn.signIn": "Inicia la sessió",
-  "settings.signIn.signInAgain": "Torna a iniciar la sessió",
+  "settings.signIn.signInAgain": "Reconnecta",
   "settings.signIn.codexHint":
     "En iniciar la sessió et donem un codi d'un sol ús per escriure'l a la pàgina d'OpenAI. La pàgina s'obre en una pestanya nova; també la pots obrir en qualsevol altre dispositiu.",
   "settings.signIn.claudeHint":

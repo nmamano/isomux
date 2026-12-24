@@ -577,6 +577,10 @@ ${emitThemesCss()}
   .provider-rows { container: provider-rows / inline-size; }
   .provider-row-head { display: flex; flex-direction: column; gap: 10px; }
   .provider-row-account { display: flex; gap: 8px; min-width: 0; }
+  /* On a small phone (360 px), three buttons fit with no label cut. */
+  @container provider-rows (max-width: 320px) {
+    .provider-row-account button { padding-inline: 10px !important; }
+  }
   @container provider-rows (min-width: 600px) {
     .provider-row-head { flex-direction: row; align-items: center; gap: 12px; min-height: 32px; }
     .provider-row-name { flex: 1; min-width: 0; }
