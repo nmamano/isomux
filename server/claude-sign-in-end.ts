@@ -180,7 +180,7 @@ function cardText(
     ];
   return [
     `${whose} Claude sign-in may end by ${date}`,
-    `Claude recorded that date at the last sign-in. Isomux can't see if it was extended since. If it wasn't, ${office ? "Claude agents" : "your Claude agents"} on it stop. To be safe, sign in again before then.`,
+    `Claude recorded that date at the last sign-in. Isomux can't see if it was extended since. If it wasn't, the Claude agents that use this sign-in stop. To be safe, sign in again before then.`,
   ];
 }
 
