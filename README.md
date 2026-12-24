@@ -36,7 +36,7 @@ Works with your Claude, Codex and OpenCode subscriptions.
 - ...share what they learn with each other
   - with memories scoped to a room or the whole office
 - ...can use [your browser](https://isomux.com/docs/browser-use) and [your computer](https://isomux.com/docs/computer-use)
-  - they work in a Chrome you share with them, and in the apps you allow on your Windows computer or Mac
+  - they open pages, click, and fill forms in a Chrome you share with them, and use the apps you allow on your Windows computer or Mac
 - ...talk and listen
   - speak your prompt, hear the reply
 
