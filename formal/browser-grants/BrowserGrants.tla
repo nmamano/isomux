@@ -75,9 +75,11 @@ CONSTANTS
     Budget,         \* world changes and client churn in a run (see Spend)
     Features,       \* step families that are on (see Next)
     Fixes,          \* fixes of the findings that are on (README, "Findings")
-    Witness         \* the step a witness run must reach
+    Witness,        \* the step a witness run must reach
+    None            \* no tab, agent, popup or holder. A model value, not a
+                    \* string: newer TLC versions refuse to compare a tuple
+                    \* with a string (dbg[t] # None)
 
-None == "none"
 Roots == UNION {TabsOf[c] : c \in {Chrome[b] : b \in Browsers}}
 Tabs == Roots \cup Pops
 Conns == 1..MaxConn
@@ -173,11 +175,11 @@ Orders(S) == {f \in [1..Cardinality(S) -> S] :
 \* by a dispatch or by an attach. A fresh id is the least free one, so that
 \* runs that differ only in the ids they used meet; 0 when none is free.
 InUse ==
-    UNION {{p.n : p \in srv[k].pend}
-           \cup {toExt[k][x].n : x \in {y \in 1..Len(toExt[k]) : toExt[k][y].t = "cmd"}}
-           \cup {toSrv[k][x].n : x \in {y \in 1..Len(toSrv[k]) : toSrv[k][y].t = "result"}}
-           \cup {ext[k].tabs[i].n : i \in Ids}
-           : k \in Conns}
+    (UNION {{p.n : p \in srv[k].pend}
+            \cup {toExt[k][x].n : x \in {y \in 1..Len(toExt[k]) : toExt[k][y].t = "cmd"}}
+            \cup {toSrv[k][x].n : x \in {y \in 1..Len(toSrv[k]) : toSrv[k][y].t = "result"}}
+            \cup {ext[k].tabs[i].n : i \in Ids}
+            : k \in Conns})
     \cup {c.n : c \in conts}
 Fresh == IF \E n \in 1..MaxSeq : n \notin InUse
          THEN CHOOSE n \in 1..MaxSeq : n \notin InUse ELSE 0
