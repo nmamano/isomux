@@ -56,7 +56,6 @@ export function MemberAccessControl({
   startedFrom,
   savedOwner,
   onChange,
-  headingStyle,
   disabled = false,
 }: {
   owner: boolean;
@@ -66,7 +65,6 @@ export function MemberAccessControl({
   // The saved role: anything below Owner on a saved owner is a demote.
   savedOwner: boolean;
   onChange: (next: MemberAccessChange) => void;
-  headingStyle?: React.CSSProperties;
   disabled?: boolean;
 }) {
   const { t, rich } = useI18n();
@@ -89,9 +87,9 @@ export function MemberAccessControl({
 
   return (
     <div data-member-access="">
-      <h5
+      <h4
+        className="agent-settings-group-title"
         style={{
-          ...headingStyle,
           display: "flex",
           alignItems: "center",
           gap: 8,
@@ -113,7 +111,7 @@ export function MemberAccessControl({
             {t("settings.apiTokens.access.custom")}
           </span>
         )}
-      </h5>
+      </h4>
       <div style={{ display: "flex", marginTop: 12 }}>
         <StepSlider<MemberLevel>
           steps={MEMBER_LEVELS}

@@ -359,8 +359,8 @@ export function AuditPane() {
     };
   }, [query, requestKey]);
   return (
-    <section style={{ padding: 20 }}>
-      <h2>{t("audit.title")}</h2>
+    <section>
+      <h2 className="agent-settings-group-title">{t("audit.title")}</h2>
       <RecordTerminalsSwitch />
       <form
         onSubmit={(event) => {

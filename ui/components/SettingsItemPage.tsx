@@ -307,7 +307,7 @@ export function SettingsFormLayout({
 /** The padded column a Settings section's content sits in. */
 export function settingsSectionBox(isMobile: boolean): CSSProperties {
   return {
-    padding: isMobile ? "0 16px 24px" : "0 24px 24px",
+    padding: isMobile ? "14px 16px 24px" : "20px 24px 24px",
     maxWidth: 720,
     width: "100%",
     boxSizing: "border-box",

@@ -24,9 +24,8 @@ import {
   markOfficeInstallNoticeSeen,
   officeInstallNoticeSeen,
 } from "../device-settings.ts";
-import { sectionHeader } from "./access-shared.tsx";
 import { BrowserInstall, useSignInLinkInstall } from "./BrowserInstall.tsx";
-import { dialogSaveBtn } from "./dialog-styles.ts";
+import { dialogSaveBtn, settingsSectionTitle } from "./dialog-styles.ts";
 import { InstallStepsText } from "./install-icons.tsx";
 import { NoticeCloseButton } from "./NoticeCloseButton.tsx";
 
@@ -184,9 +183,7 @@ export function OfficeInstallEntry({
   if (!mode) return null;
   return (
     <div data-office-install-entry={installMarker(mode)}>
-      <h4 style={{ ...sectionHeader, marginTop: 32 }}>
-        {t("appWidget.install")}
-      </h4>
+      <h5 style={settingsSectionTitle}>{t("appWidget.install")}</h5>
       {mode === "prompt" ? (
         <button
           onClick={() => void promptInstall()}

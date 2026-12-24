@@ -20,7 +20,6 @@ import { dialogInput } from "./dialog-styles.ts";
 import { SettingsFormLayout, SettingsSaveFooter } from "./SettingsItemPage.tsx";
 import {
   MintedUrlBox,
-  sectionHeader,
   subsectionHeader,
   subLabel,
   hint,
@@ -58,8 +57,10 @@ function AccessLayout({
   const { t } = useI18n();
   return (
     <SettingsFormLayout footer={footer}>
-      <div style={{ marginTop: 24 }}>
-        <h4 style={sectionHeader}>{t("settings.sidebar.address")}</h4>
+      <div>
+        <h4 className="agent-settings-group-title">
+          {t("settings.sidebar.address")}
+        </h4>
         {children}
       </div>
     </SettingsFormLayout>

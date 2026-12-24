@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { getDevice, setDevice } from "../device-settings.ts";
-import { sectionHeader, hint as hintStyle } from "./access-shared.tsx";
+import { hint as hintStyle } from "./access-shared.tsx";
 import { OfficeInstallEntry } from "./OfficeInstallNotice.tsx";
 import { useI18n } from "../i18n.tsx";
 import { dialogLabel, dialogInput, dialogHint } from "./dialog-styles.ts";
@@ -57,8 +57,10 @@ export function DevicePane({
         />
       }
     >
-      <div style={{ marginTop: 24 }}>
-        <h4 style={sectionHeader}>{t("settings.sidebar.thisDevice")}</h4>
+      <div>
+        <h4 className="agent-settings-group-title">
+          {t("settings.sidebar.thisDevice")}
+        </h4>
         <p style={hintStyle}>{t("settings.device.intro")}</p>
 
         <label style={labelStyle}>

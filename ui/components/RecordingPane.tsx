@@ -29,8 +29,9 @@ import {
   dialogInput,
   disabledLook,
   filledSecondaryBtn,
+  settingsSectionTitle,
 } from "./dialog-styles.ts";
-import { sectionHeader, hint, cardStyle } from "./access-shared.tsx";
+import { hint, cardStyle } from "./access-shared.tsx";
 import { useUnsavedChangesPrompt } from "./UnsavedChangesPrompt.tsx";
 import { SettingsFormLayout, SettingsSaveFooter } from "./SettingsItemPage.tsx";
 
@@ -110,8 +111,10 @@ export function RecordingPane({
         />
       }
     >
-      <div style={{ marginTop: 24 }}>
-        <h4 style={sectionHeader}>{t("settings.sidebar.recording")}</h4>
+      <div>
+        <h4 className="agent-settings-group-title">
+          {t("settings.sidebar.recording")}
+        </h4>
         <p style={{ ...hint, marginTop: 4 }}>{t("recording.intro")}</p>
 
         <div style={cardStyle}>
@@ -142,9 +145,7 @@ export function RecordingPane({
           ))}
         </div>
 
-        <h4 style={{ ...sectionHeader, marginTop: 20 }}>
-          {t("recording.words")}
-        </h4>
+        <h5 style={settingsSectionTitle}>{t("recording.words")}</h5>
         <p style={{ ...hint, marginTop: 4 }}>{t("recording.wordsHint")}</p>
         <div style={cardStyle}>
           {/* Until the member's record arrives, the rows show the default

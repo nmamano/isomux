@@ -10,7 +10,6 @@ import {
   BlockedNoteBanner,
   renderListSection,
   useAutoClearBlockedNote,
-  sectionHeader,
   hint,
 } from "./access-shared.tsx";
 
@@ -26,8 +25,10 @@ export function SessionsPane() {
   useAutoClearBlockedNote(setBlockedNote);
 
   return (
-    <div style={{ marginTop: 24 }}>
-      <h4 style={sectionHeader}>{t("settings.sidebar.sessions")}</h4>
+    <div>
+      <h4 className="agent-settings-group-title">
+        {t("settings.sidebar.sessions")}
+      </h4>
       {/* Owners looking to ADD a device tend to land here
           (it's where devices are listed) - point them at the two flows that
           actually mint links. */}

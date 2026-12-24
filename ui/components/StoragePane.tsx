@@ -41,8 +41,6 @@ import { keyFrom } from "../../shared/i18n/translate.ts";
 import type { Translator } from "../../shared/i18n/translate.ts";
 import { useUnsavedChangesPrompt } from "./UnsavedChangesPrompt.tsx";
 import { SettingsFormLayout, SettingsSaveFooter } from "./SettingsItemPage.tsx";
-import { useAppState } from "../store.tsx";
-import { PHONE_TOP } from "../safe-area.ts";
 import type { SupportedLanguageCode } from "../../shared/languages.ts";
 import {
   IN_ROOT_ORDER,
@@ -181,7 +179,6 @@ export function StoragePane({
   closeRef?: React.MutableRefObject<((after?: () => void) => void) | null>;
 }) {
   const { t } = useI18n();
-  const { isMobile } = useAppState();
   const [usage, setUsage] = useState<StorageUsageWire | null>(null);
   // null = still loading, "unavailable" = the probe failed. Both are distinct
   // from a backup that has never run, which is a real answer.
@@ -476,21 +473,8 @@ export function StoragePane({
         />
       }
     >
-      <div
-        style={{
-          marginTop: 24,
-          // The top inset the Settings section box gave this pane on a phone.
-          paddingTop: isMobile ? `max(16px, ${PHONE_TOP})` : undefined,
-        }}
-      >
-        <h3
-          style={{
-            fontSize: 17,
-            fontWeight: 700,
-            margin: 0,
-            color: "var(--text-primary)",
-          }}
-        >
+      <div>
+        <h3 className="agent-settings-group-title">
           {t("settings.storage.title")}
         </h3>
 

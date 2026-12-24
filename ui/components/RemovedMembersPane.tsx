@@ -16,7 +16,7 @@ import { useI18n } from "../i18n.tsx";
 import { Data } from "./Data.tsx";
 import { noTranslate } from "../no-translate.ts";
 import { GhostGraphic } from "../office/ghostVariants.tsx";
-import { cardStyle, hint, sectionHeader } from "./access-shared.tsx";
+import { cardStyle, hint } from "./access-shared.tsx";
 import { dialogSaveBtn, filledDangerBtn } from "./dialog-styles.ts";
 
 // One GET per connection; the event keeps the list current after it.
@@ -40,8 +40,10 @@ export function RemovedMembersPane({
   const { removedMembers } = useAppState();
   const { t } = useI18n();
   return (
-    <div style={{ marginTop: 24 }}>
-      <h4 style={sectionHeader}>{t("settings.removedMembers.title")}</h4>
+    <div>
+      <h4 className="agent-settings-group-title">
+        {t("settings.removedMembers.title")}
+      </h4>
       <p style={hint}>{t("settings.removedMembers.intro")}</p>
       {removedMembers.length === 0 ? (
         <p style={hint}>{t("settings.access.none")}</p>

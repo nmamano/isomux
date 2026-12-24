@@ -119,8 +119,8 @@ export function UsagePane() {
     }));
 
   return (
-    <div style={{ marginTop: 24 }} aria-busy={(!usage && !error) || undefined}>
-      <h3 style={{ fontSize: 17, fontWeight: 700, margin: 0 }}>
+    <div aria-busy={(!usage && !error) || undefined}>
+      <h3 className="agent-settings-group-title">
         {t("settings.usage.title")}
       </h3>
       <p

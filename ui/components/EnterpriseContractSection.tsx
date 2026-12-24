@@ -11,7 +11,6 @@ import type {
 } from "../../shared/contract-shapes.ts";
 import type { MessageKey } from "../../shared/i18n/translate.ts";
 import { dialogInput, dialogSaveBtn } from "./dialog-styles.ts";
-import { sectionHeader } from "./access-shared.tsx";
 import { SavedMarkRow, useSavedMark } from "./SavedMark.tsx";
 import { ENTERPRISE_HELP_EMAIL } from "../send-failure.ts";
 import {
@@ -67,8 +66,10 @@ export function useEnterpriseAvailable(isOwner: boolean): boolean {
 export function EnterprisePane() {
   const { t } = useI18n();
   return (
-    <div style={{ marginTop: 24 }}>
-      <h4 style={sectionHeader}>{t("settings.sidebar.enterprise")}</h4>
+    <div>
+      <h4 className="agent-settings-group-title">
+        {t("settings.sidebar.enterprise")}
+      </h4>
       <EnterpriseContractSection />
     </div>
   );

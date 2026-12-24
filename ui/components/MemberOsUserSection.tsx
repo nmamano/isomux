@@ -46,11 +46,9 @@ export const OS_USER_POLL_CAP_MS = 3 * 60 * 60_000;
 
 export function MemberOsUserSection({
   username,
-  headingStyle,
   hintStyle,
 }: {
   username: string;
-  headingStyle: CSSProperties;
   hintStyle: CSSProperties;
 }) {
   const i18n = useI18n();
@@ -156,7 +154,9 @@ export function MemberOsUserSection({
       (view.state === "off" ? view.officeOsUser : undefined);
     return (
       <div data-testid="member-os-user">
-        <h5 style={headingStyle}>{t("settings.osUser.title")}</h5>
+        <h4 className="agent-settings-group-title">
+          {t("settings.osUser.title")}
+        </h4>
         {name && (
           <input
             data-testid="member-os-user-name"
@@ -312,7 +312,9 @@ export function MemberOsUserSection({
 
   return (
     <div data-testid="member-os-user">
-      <h5 style={headingStyle}>{t("settings.osUser.title")}</h5>
+      <h4 className="agent-settings-group-title">
+        {t("settings.osUser.title")}
+      </h4>
       {!rootWarning && (
         <p data-testid="member-os-user-hint" style={hintStyle}>
           {t("settings.osUser.hint")}

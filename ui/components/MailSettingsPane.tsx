@@ -28,7 +28,6 @@ import {
   dialogHint,
   dialogInput,
   dialogLabel,
-  settingsSectionTitle,
 } from "./dialog-styles.ts";
 import { MaskedInput } from "./MaskedInput.tsx";
 import { useUnsavedChangesPrompt } from "./UnsavedChangesPrompt.tsx";
@@ -337,7 +336,9 @@ export function MailSettingsPane({
       }
     >
       <div data-mail-settings="">
-        <h4 style={settingsSectionTitle}>{t("settings.mail.title")}</h4>
+        <h4 className="agent-settings-group-title">
+          {t("settings.mail.title")}
+        </h4>
         <p
           data-mail-state=""
           style={{

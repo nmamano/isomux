@@ -147,7 +147,7 @@ const text: React.CSSProperties = {
 };
 const warning: React.CSSProperties = { ...text, color: "var(--red-text)" };
 const heading: React.CSSProperties = {
-  fontSize: 14,
+  fontSize: 13,
   fontWeight: 700,
   margin: 0,
   color: "var(--text-primary)",
@@ -217,17 +217,8 @@ export function OfficeMovePane(): React.ReactElement {
   // office and while a move-in runs or is done (the report on top).
   const [inFirst, setInFirst] = useState(!held.blocked);
   return (
-    <div style={{ marginTop: 24 }}>
-      <h3
-        style={{
-          fontSize: 17,
-          fontWeight: 700,
-          margin: 0,
-          color: "var(--text-primary)",
-        }}
-      >
-        {t("officeMove.title")}
-      </h3>
+    <div>
+      <h3 className="agent-settings-group-title">{t("officeMove.title")}</h3>
       <p style={{ ...hint, margin: "6px 0 0" }}>{t("officeMove.intro")}</p>
       {/* Keyed, so a reorder moves the cards and keeps their state. */}
       {(inFirst ? ["in", "out"] : ["out", "in"]).map((card) =>

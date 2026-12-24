@@ -134,7 +134,6 @@ async function mount() {
       null,
       createElement(MemberOsUserSection, {
         username: "Mia",
-        headingStyle: {},
         hintStyle: {},
       }),
     ),

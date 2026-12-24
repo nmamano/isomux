@@ -128,7 +128,6 @@ import { MemberPinnedAgents } from "./MemberPinnedAgents.tsx";
 import type { MemberLevel } from "../member-access.ts";
 import { samePack } from "../../shared/pack-fit.ts";
 import type { MemberPack } from "../../shared/pack-fit.ts";
-import { PHONE_TOP } from "../safe-area.ts";
 import {
   MEMBER_FIELD_PART,
   dirtyParts,
@@ -1337,14 +1336,6 @@ export function UserSettingsView({
             // The usage tables take more width on a wide screen, so the
             // agent names are not cut (task e54f4abf).
             ...(selection.section === "usage" && { maxWidth: 960 }),
-            paddingTop:
-              isMobile && selection.section === "usage"
-                ? `max(16px, ${PHONE_TOP})`
-                : undefined,
-            // Its title is the item pages' one, so it gets their top space.
-            ...(selection.section === "signIn" && {
-              paddingTop: isMobile ? 14 : 20,
-            }),
           }}
         >
           {selection.section === "signIn" && isOwner ? (
@@ -1366,14 +1357,7 @@ export function UserSettingsView({
           ) : null}
         </div>
       ) : selection?.kind === "removedMembers" && isOwner ? (
-        <div
-          style={{
-            padding: isMobile ? "0 16px 24px" : "0 24px 24px",
-            maxWidth: 720,
-            width: "100%",
-            boxSizing: "border-box",
-          }}
-        >
+        <div style={settingsSectionBox(isMobile)}>
           <RemovedMembersPane onRestored={(id) => show({ kind: "user", id })} />
         </div>
       ) : (
@@ -2462,7 +2446,6 @@ function UserEditPanel({
               setPackSetting(next.pack);
               setStartedFrom(next.startedFrom);
             }}
-            headingStyle={sectionTitleStyle}
             disabled={saving}
           />
         )}
@@ -2473,7 +2456,6 @@ function UserEditPanel({
         {isOwner && !creating && (
           <MemberOsUserSection
             username={user.name}
-            headingStyle={sectionTitleStyle}
             hintStyle={sectionHintStyle}
           />
         )}
@@ -2514,7 +2496,7 @@ function UserEditPanel({
             mounts this panel for themselves (canEdit), so !isOwner ⇒ isMe. */}
         {(isOwner && (!ownerTarget || isMe)) || (!isOwner && isMe) ? (
           <>
-            <h5 style={sectionTitleStyle}>{t("common.rooms")}</h5>
+            <h4 className="agent-settings-group-title">{t("common.rooms")}</h4>
             {isOwner && !ownerTarget && (
               <p style={sectionHintStyle}>{t("settings.profile.accessHint")}</p>
             )}
@@ -2683,7 +2665,9 @@ function UserEditPanel({
     ),
     instructions: (
       <>
-        <h5 style={sectionTitleStyle}>{t("common.instructionsAndMemory")}</h5>
+        <h4 className="agent-settings-group-title">
+          {t("common.instructionsAndMemory")}
+        </h4>
 
         <label style={subLabelStyle}>
           {t("common.instructions")}{" "}

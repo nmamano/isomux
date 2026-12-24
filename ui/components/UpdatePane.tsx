@@ -727,9 +727,10 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
   );
 
   return (
-    <div style={{ marginTop: 24 }}>
+    <div>
       <div>
         <div
+          className="agent-settings-group-title"
           style={{
             display: "flex",
             alignItems: "center",
@@ -737,14 +738,7 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
             gap: 8,
           }}
         >
-          <h3
-            style={{
-              fontSize: 17,
-              fontWeight: 700,
-              margin: 0,
-              color: "var(--text-primary)",
-            }}
-          >
+          <h3 style={{ font: "inherit", margin: 0 }}>
             {release
               ? t("settings.update.newRelease")
               : (notice?.title ??

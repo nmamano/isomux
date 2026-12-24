@@ -25,7 +25,6 @@ import {
   BlockedNoteBanner,
   renderListSection,
   useAutoClearBlockedNote,
-  sectionHeader,
   subsectionHeader,
   hint,
 } from "./access-shared.tsx";
@@ -135,8 +134,10 @@ export function NewDevicePane({
   }, []);
 
   return (
-    <div style={{ marginTop: 24 }}>
-      <h4 style={sectionHeader}>{t("settings.sidebar.newDevice")}</h4>
+    <div>
+      <h4 className="agent-settings-group-title">
+        {t("settings.sidebar.newDevice")}
+      </h4>
       <p style={hint}>
         {t(
           forBrowser
