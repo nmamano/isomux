@@ -54,6 +54,7 @@ import {
   telegramSupervisor,
 } from "./office-managers.ts";
 import { publicAppsOf, unpublishAppsOfFormerOwner } from "./office-apps.ts";
+import { settleWebhookRefusals } from "./office-webhooks.ts";
 import type { createSessionProjection } from "./office-session-projection.ts";
 import type { ProviderAccountManager } from "./provider-account-manager.ts";
 import { refreshPresenceForUser } from "./presence.ts";
@@ -234,6 +235,7 @@ function turnOffWebhook(id: string): void {
   try {
     const hook = webhookRegistry.get(id);
     if (hook?.enabled) webhookRegistry.update(id, { ...hook, enabled: false });
+    settleWebhookRefusals(id);
   } catch (err) {
     console.error(`[users] webhook ${id} did not turn off:`, err);
   }
@@ -268,6 +270,7 @@ function passMemberRecordsToHeir(
       const hook = webhookRegistry.get(id);
       if (!hook) continue;
       if (hook.enabled) webhookRegistry.update(id, { ...hook, enabled: false });
+      settleWebhookRefusals(id);
       webhookRegistry.rotateSecret(id);
       if (hook.userId === memberId)
         webhookRegistry.setOwner(id, heir.id, heir.name);
@@ -450,6 +453,8 @@ export function createUsersRoutes(
       else if (hook?.userId === heirId) {
         try {
           webhookRegistry.setOwner(id, userId, member.user.name);
+          // An open ask about it is the heir's.
+          settleWebhookRefusals(id);
           movedBack.webhookIds.push(id);
         } catch (err) {
           console.error(`[users] webhook ${id} did not come back:`, err);

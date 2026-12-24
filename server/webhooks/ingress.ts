@@ -10,7 +10,9 @@ import { recordAudit } from "../audit-store.ts";
 // STAGES 1 TO 6 (lookup, method, secret, ingress limit, body, signature) run
 // before the signature is verified. They write no row; they only raise a
 // counter on the hook, so an anonymous caller cannot push real rows out of the
-// log. From stage 7 (the claim, deliveries.ts) on, the delivery is verified.
+// log. A wrong signature or a missing secret also counts in refusals.ts, which
+// bounds what an anonymous caller can write and how often it tells somebody.
+// From stage 7 (the claim, deliveries.ts) on, the delivery is verified.
 //
 // IN MEMORY: the counters, the ingress bucket and the dispatch limiter reset
 // when the server restarts. They are sanity bounds, not quotas.
@@ -21,6 +23,7 @@ import { formatWebhookSenderPrefix } from "../../shared/identity.ts";
 import { buildWebhookBlock, reduceHeaderValue } from "./block.ts";
 import { findMatchingRule, renderArgs } from "./match.ts";
 import { verifyWebhookSignature } from "./verify.ts";
+import type { WebhookRefusalReason } from "./refusals.ts";
 import type { PolicyFailure } from "../policy/core.ts";
 import { isPolicyFailure } from "../policy/schedules.ts";
 import {
@@ -144,6 +147,11 @@ export interface WebhookIngressDeps {
     webhook: { webhookId: string; webhookName: string; deliveryRowId: string },
     block: string,
   ): { runId: string } | null;
+  // A delivery got 401 (a wrong or missing signature) or 503 (the hook has no
+  // secret). refusals.ts counts them in a row.
+  onRefused?(record: WebhookRecord, reason: WebhookRefusalReason): void;
+  // A delivery passed the signature check, whatever comes of it.
+  onAccepted?(hookId: string): void;
 }
 
 export interface WebhookIngress {
@@ -542,6 +550,7 @@ export function createWebhookIngress(deps: WebhookIngressDeps): WebhookIngress {
       }
       if (secret === null) {
         bump(hookId, "secret_missing");
+        deps.onRefused?.(record, "secret_missing");
         return reply(503, "secret_missing");
       }
 
@@ -581,6 +590,7 @@ export function createWebhookIngress(deps: WebhookIngressDeps): WebhookIngress {
       }
       if (secret === null) {
         bump(hookId, "secret_missing");
+        deps.onRefused?.(record, "secret_missing");
         return reply(503, "secret_missing");
       }
 
@@ -593,8 +603,10 @@ export function createWebhookIngress(deps: WebhookIngressDeps): WebhookIngress {
       );
       if (!verifyWebhookSignature(record.scheme, secret, body, signature)) {
         bump(hookId, "bad_signature");
+        deps.onRefused?.(record, "bad_signature");
         return reply(401, "bad_signature");
       }
+      deps.onAccepted?.(hookId);
 
       // 7: claim. The event is stored raw, because a retry matches the stored
       // event; the delivery id is display only, stored reduced.

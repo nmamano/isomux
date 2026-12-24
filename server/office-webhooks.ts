@@ -2,7 +2,7 @@
 // rules of a hook's targets. New webhook code that needs the live office goes
 // here, not in server/isomux-office.ts.
 import type { BootStep } from "./boot-timing.ts";
-import type { UserRecord } from "../shared/types.ts";
+import type { UserRecord, WebhookRecord } from "../shared/types.ts";
 import type { PolicyFailure } from "./policy/core.ts";
 import type { GuardDeps } from "./identity/guards.ts";
 import { getUserById } from "./users.ts";
@@ -17,7 +17,22 @@ import {
   type WebhookIngress,
   type WebhookIngressDeps,
 } from "./webhooks/ingress.ts";
-import { agentManager, cronjobManager } from "./office-managers.ts";
+import {
+  createWebhookRefusals,
+  type WebhookRefusals,
+} from "./webhooks/refusals.ts";
+import {
+  routeNewSecretNotice,
+  routeRefusalNotice,
+  webhookPageKey,
+  type WebhookNoticeDeps,
+} from "./webhook-notice.ts";
+import { translatorForUserId } from "./i18n.ts";
+import {
+  agentManager,
+  cronjobManager,
+  officePagers,
+} from "./office-managers.ts";
 
 // The public webhook route's state (counters, limits, delivery logs). Built
 // per boot in startServer, before the listener.
@@ -26,6 +41,30 @@ export function currentWebhookIngress(): WebhookIngress {
   if (!webhookIngress) throw new Error("webhook ingress is not built yet");
   return webhookIngress;
 }
+
+// The refused deliveries in a row of each hook, and who was told (task
+// 5a0898d5). Built with the ingress.
+let webhookRefusals: WebhookRefusals | null = null;
+
+const noticeDeps: WebhookNoticeDeps = {
+  agentManagerId: (agentId) => {
+    const agent = agentManager.getAgent(agentId);
+    return agent && (agent.userId ?? null);
+  },
+  noticeAgent: (agentId, hook, text) =>
+    agentManager.enqueueMessage(agentId, {
+      sender: { kind: "webhook", webhookId: hook.id, webhookName: hook.name },
+      text,
+      notice: true,
+    }).ok,
+  chatLine: (agentId, line) => {
+    agentManager.addSystemNote(agentId, line);
+  },
+  pageMember: (userId, key, title, body) =>
+    officePagers.webhooks.raise(userId, key, title, body),
+  translator: (userId) => translatorForUserId(userId),
+};
+
 export function startWebhookIngress({
   step,
   now,
@@ -37,6 +76,13 @@ export function startWebhookIngress({
   webhookAgentReachable: WebhookIngressDeps["agentReachableByUser"];
   webhookCronjobRunnable: WebhookIngressDeps["cronjobRunnableByUser"];
 }): void {
+  const refusals = createWebhookRefusals({
+    now,
+    tell: (record, reason) => routeRefusalNotice(record, reason, noticeDeps),
+    closeAsk: (userId, hookId) =>
+      officePagers.webhooks.close(userId, webhookPageKey(hookId)),
+  });
+  webhookRefusals = refusals;
   // Before the listener: the delivery logs load (and a crash's `pending` rows
   // become retryable) before the first delivery can arrive.
   const ingress = step("createWebhookIngress", () =>
@@ -59,10 +105,57 @@ export function startWebhookIngress({
         );
         return run ? { runId: run.id } : null;
       },
+      onRefused: (record, reason) => refusals.refused(record, reason),
+      onAccepted: (hookId) => refusals.settled(hookId),
     }),
   );
   webhookIngress = ingress;
   step("webhookIngress.recover", () => ingress.recover());
+}
+
+// The hook went off or passed to another owner: its row of refusals ends and
+// its open ask closes (server/webhooks/refusals.ts).
+export function settleWebhookRefusals(hookId: string): void {
+  webhookRefusals?.settled(hookId);
+}
+
+export function forgetWebhookRefusals(hookId: string): void {
+  webhookRefusals?.forget(hookId);
+}
+
+// A manager change: the hooks of `agentId` that `made` picks pass to `to`,
+// each with a new secret, because the old manager could read the secret (task
+// 37b2876b). Then the agent is told about those that are on, else the new
+// owner. Returns the names of the hooks the agent was told about, for its chat
+// line (managerMoveNote).
+//
+// Rotate before setOwner: a rotate that throws stops the loop before that hook
+// moves, so the old manager keeps it with the secret they knew. A setOwner that
+// throws leaves them the hook with a new secret: its refused deliveries tell
+// them. The hooks that moved before a throw are told about all the same.
+//
+// The daily limit does not hold this notice back: no stranger can cause it, and
+// the new secret undoes what an earlier notice made somebody fix.
+export function moveAgentWebhooks(
+  agentId: string,
+  made: (hook: WebhookRecord) => boolean,
+  to: { id: string; name: string },
+): string[] {
+  const hooks: WebhookRecord[] = [];
+  try {
+    for (const hook of webhookRegistry.list().filter(made)) {
+      webhookRegistry.rotateSecret(hook.id);
+      const moved = webhookRegistry.setOwner(hook.id, to.id, to.name);
+      if (moved?.enabled) hooks.push(moved);
+    }
+  } catch (err) {
+    console.error(`[manager] the webhooks of ${agentId} did not move:`, err);
+  }
+  if (hooks.length === 0) return [];
+  const told = routeNewSecretNotice(agentId, to.id, hooks, noticeDeps);
+  for (const hook of hooks)
+    webhookRefusals?.secretChanged(hook.id, told === "agent" ? null : to.id);
+  return told === "agent" ? hooks.map((hook) => hook.name) : [];
 }
 
 // What the webhook wiring reads from server/isomux-office.ts.

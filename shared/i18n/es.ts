@@ -3914,6 +3914,15 @@ Cosas que puedes hacer por él:
   "webhooks.counter.rateLimited": "límite alcanzado",
   "webhooks.counter.bodyTooLarge": "cuerpo demasiado grande",
   "webhooks.counter.badSignature": "firma incorrecta",
+  "webhookAsk.signature.title": 'El webhook "{name}" rechaza sus entregas',
+  "webhookAsk.signature.body":
+    "A varias entregas seguidas les faltaba la firma o era incorrecta. Si conoces al remitente, vuelve a pegar en él el secreto del webhook. El secreto está en la pestaña Webhooks de la página Automatizaciones.",
+  "webhookAsk.noSecret.title": 'El webhook "{name}" no tiene secreto',
+  "webhookAsk.noSecret.body":
+    "Rechaza todas las entregas. Rota el secreto en la pestaña Webhooks de la página Automatizaciones y pega el nuevo en el remitente.",
+  "webhookAsk.newSecret.title": 'El webhook "{name}" tiene un secreto nuevo',
+  "webhookAsk.newSecret.body":
+    "El agente que lo creó tiene otro responsable, así que el secreto anterior dejó de funcionar. Pega el nuevo en el remitente. Está en la pestaña Webhooks de la página Automatizaciones.",
   "webhooks.dryRun.title": "Probar las reglas",
   "webhooks.dryRun.hint":
     "Pega una carga útil, por ejemplo de Recent Deliveries en GitHub. No se envía nada ni se registra nada.",
@@ -4780,6 +4789,12 @@ Cosas que puedes hacer por él:
     "{app} pasó a {member} con su agente y ya no recibe tu {name}.",
   "systemEntries.managerMove.passOn":
     "Se pidió a {previous} que pasara: {names}.",
+  "systemEntries.managerMove.webhookSecrets":
+    "Estos webhooks tienen ahora un secreto nuevo, y sus remitentes lo necesitan: {names}.",
+  "systemEntries.webhookRefused.signature":
+    "El webhook {name} rechazó varias entregas seguidas: les faltaba la firma o era incorrecta. Isomux avisó al agente.",
+  "systemEntries.webhookRefused.noSecret":
+    "El webhook {name} rechazó varias entregas seguidas: no tiene secreto. Isomux avisó al agente.",
   "systemEntries.autoHandoff.writingTokens":
     "El contexto está en {thousands}k tokens. Escribiendo un resumen de traspaso para una sesión nueva.",
   "systemEntries.autoHandoff.writingPercent":

@@ -3911,6 +3911,16 @@ Coses que pots fer per ell:
   "webhooks.counter.rateLimited": "límit assolit",
   "webhooks.counter.bodyTooLarge": "cos massa gran",
   "webhooks.counter.badSignature": "signatura incorrecta",
+  "webhookAsk.signature.title":
+    'El webhook "{name}" rebutja els seus lliuraments',
+  "webhookAsk.signature.body":
+    "A diversos lliuraments seguits els faltava la signatura o era incorrecta. Si coneixes el remitent, torna-hi a enganxar el secret del webhook. El secret és a la pestanya Webhooks de la pàgina Automatitzacions.",
+  "webhookAsk.noSecret.title": 'El webhook "{name}" no té secret',
+  "webhookAsk.noSecret.body":
+    "Rebutja tots els lliuraments. Rota el secret a la pestanya Webhooks de la pàgina Automatitzacions i enganxa el nou al remitent.",
+  "webhookAsk.newSecret.title": 'El webhook "{name}" té un secret nou',
+  "webhookAsk.newSecret.body":
+    "L'agent que el va crear té un altre responsable, així que el secret anterior ha deixat de funcionar. Enganxa el nou al remitent. És a la pestanya Webhooks de la pàgina Automatitzacions.",
   "webhooks.dryRun.title": "Prova les regles",
   "webhooks.dryRun.hint":
     "Enganxa una càrrega, per exemple de Recent Deliveries a GitHub. No s'envia res ni es registra res.",
@@ -4778,6 +4788,12 @@ Coses que pots fer per ell:
     "{app} ha passat a {member} amb el seu agent i ja no rep el teu {name}.",
   "systemEntries.managerMove.passOn":
     "S'ha demanat a {previous} que passi: {names}.",
+  "systemEntries.managerMove.webhookSecrets":
+    "Aquests webhooks tenen ara un secret nou, i els seus remitents el necessiten: {names}.",
+  "systemEntries.webhookRefused.signature":
+    "El webhook {name} ha rebutjat diversos lliuraments seguits: els faltava la signatura o era incorrecta. Isomux ha avisat l'agent.",
+  "systemEntries.webhookRefused.noSecret":
+    "El webhook {name} ha rebutjat diversos lliuraments seguits: no té secret. Isomux ha avisat l'agent.",
   "systemEntries.autoHandoff.writingTokens":
     "El context és a {thousands}k tokens. S'està escrivint un resum de traspàs per a una sessió nova.",
   "systemEntries.autoHandoff.writingPercent":

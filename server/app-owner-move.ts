@@ -112,14 +112,16 @@ export function moveApps(
   return { moved, released };
 }
 
-// The agent's note on what a manager change did to its apps' secrets and its
-// requests: `member` is the new manager, `previous` the old one. Empty when
-// nothing changed.
+// The agent's note on what a manager change did to its apps' secrets, its
+// requests and its webhooks' secrets: `member` is the new manager, `previous`
+// the old one. Empty when nothing changed.
 export function managerMoveNote(
   member: string,
   previous: string,
   apps: AppOwnerMove,
   requests: ManagerMoveRequests,
+  // The webhooks with a new secret that the agent was told about.
+  newSecretHooks: readonly string[] = [],
 ): LogMessage[] {
   const note: LogMessage[] = [];
   for (const { app, names } of apps.released)
@@ -158,5 +160,11 @@ export function managerMoveNote(
     );
   if (requests.withdrawnBot)
     note.push(msg("systemEntries.managerMove.botWithdrawn", { previous }));
+  if (newSecretHooks.length > 0)
+    note.push(
+      msg("systemEntries.managerMove.webhookSecrets", {
+        names: newSecretHooks.join(", "),
+      }),
+    );
   return note;
 }

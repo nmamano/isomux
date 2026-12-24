@@ -3784,6 +3784,15 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "webhooks.counter.rateLimited": "rate limited",
   "webhooks.counter.bodyTooLarge": "body too large",
   "webhooks.counter.badSignature": "bad signature",
+  "webhookAsk.signature.title": 'Webhook "{name}" refuses its deliveries',
+  "webhookAsk.signature.body":
+    "Several deliveries in a row had a missing or wrong signature. If you know the sender, paste the webhook's secret into it again. The secret is on the Webhooks tab of the Automations page.",
+  "webhookAsk.noSecret.title": 'Webhook "{name}" has no secret',
+  "webhookAsk.noSecret.body":
+    "It refuses every delivery. Rotate the secret on the Webhooks tab of the Automations page, and then paste the new one into the sender.",
+  "webhookAsk.newSecret.title": 'Webhook "{name}" has a new secret',
+  "webhookAsk.newSecret.body":
+    "The agent that made it has a new manager, so the old secret stopped working. Paste the new one into the sender. It is on the Webhooks tab of the Automations page.",
   "webhooks.dryRun.title": "Test the rules",
   "webhooks.dryRun.hint":
     "Paste a payload, for example from Recent Deliveries in GitHub. Nothing is sent and nothing is logged.",
@@ -4655,6 +4664,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.managerMove.passOnReason":
     "{app} moved to {member} with its agent and no longer gets your {name}.",
   "systemEntries.managerMove.passOn": "Asked {previous} to pass on: {names}.",
+  "systemEntries.managerMove.webhookSecrets":
+    "These webhooks have a new secret now, and their senders need it: {names}.",
+  "systemEntries.webhookRefused.signature":
+    "Webhook {name} refused several deliveries in a row: their signature was missing or wrong. Isomux told the agent.",
+  "systemEntries.webhookRefused.noSecret":
+    "Webhook {name} refused several deliveries in a row: it has no secret. Isomux told the agent.",
   "systemEntries.autoHandoff.writingTokens":
     "Context is at {thousands}k tokens. Writing a handoff brief for a fresh session.",
   "systemEntries.autoHandoff.writingPercent":

@@ -23,7 +23,7 @@ When your own job sends the deliveries (a timer, a deploy script), it reads `.se
 (umask 077; curl -sf -o <file> -X POST "<office>/api/webhooks/<id>/secret" -H "<authorization>")
 ```
 
-A change of your manager also gives your hooks a new secret: when your sender gets 401 `bad_signature`, rotate and save again.
+A change of your manager also gives your hooks a new secret. Isomux tells you when that happens, and when a hook you made refuses 3 or more deliveries in a row for a wrong signature or a missing secret (at most once a day).
 
 When an outside service such as GitHub sends the deliveries, give the member the hook's `url` and ask them to open the Webhooks tab of the Automations page, which shows the secret and the GitHub settings. Test rules with `POST /api/webhooks/:id/dry-run` and a payload from GitHub's Recent deliveries page. Read results with `GET /api/webhooks/:id/deliveries`.
 

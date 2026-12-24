@@ -303,9 +303,10 @@ export let discordSupervisor: DiscordSupervisor;
 // What the WhatsApp and Discord supervisors page their member with: a paged
 // ask from the office itself (task 74e8fc07). Also a failing schedule's
 // member (task 420faed7), with an ask that rings nobody (task 323bc273).
+// Also a webhook's owner when its sender needs the secret (task 5a0898d5).
 // Also each owner when a backup is refused for free space (task ba85a430).
 export let officePagers: Record<
-  "whatsapp" | "discord" | "schedules" | "backups",
+  "whatsapp" | "discord" | "schedules" | "webhooks" | "backups",
   {
     raise(userId: string, key: string, title: string, body: string): void;
     close(userId: string, key: string): void;
@@ -964,6 +965,11 @@ export function createManagers(
     schedules: officePager(
       asks,
       { feature: "schedules", name: "Schedules" },
+      { ring: false },
+    ),
+    webhooks: officePager(
+      asks,
+      { feature: "webhooks", name: "Webhooks" },
       { ring: false },
     ),
     backups: officePager(asks, BACKUPS_OFFICE, { ring: false }),

@@ -3499,6 +3499,15 @@ export const zh: Catalog = {
   "webhooks.counter.rateLimited": "已达上限",
   "webhooks.counter.bodyTooLarge": "请求体过大",
   "webhooks.counter.badSignature": "签名错误",
+  "webhookAsk.signature.title": "Webhook“{name}”拒绝了投递",
+  "webhookAsk.signature.body":
+    "连续多次投递的签名缺失或错误。如果你认识发送方，请将该 Webhook 的密钥重新粘贴到发送方。密钥在「自动化」页面的 Webhook 标签页中。",
+  "webhookAsk.noSecret.title": "Webhook“{name}”没有密钥",
+  "webhookAsk.noSecret.body":
+    "它会拒绝所有投递。请在「自动化」页面的 Webhook 标签页中更换密钥，然后将新密钥粘贴到发送方。",
+  "webhookAsk.newSecret.title": "Webhook“{name}”有了新密钥",
+  "webhookAsk.newSecret.body":
+    "创建它的智能体换了负责人，因此旧密钥已失效。请将新密钥粘贴到发送方。新密钥在「自动化」页面的 Webhook 标签页中。",
   "webhooks.dryRun.title": "测试规则",
   "webhooks.dryRun.hint":
     "粘贴一个载荷，例如来自 GitHub 的 Recent Deliveries。不会发送任何内容，也不会记录。",
@@ -4259,6 +4268,12 @@ export const zh: Catalog = {
   "systemEntries.managerMove.passOnReason":
     "{app} 已随智能体转给 {member}，不再获得你的 {name}。",
   "systemEntries.managerMove.passOn": "已请 {previous} 转交：{names}。",
+  "systemEntries.managerMove.webhookSecrets":
+    "这些 Webhook 现在有了新密钥，发送方需要更新：{names}。",
+  "systemEntries.webhookRefused.signature":
+    "Webhook {name} 连续拒绝了多次投递：签名缺失或错误。Isomux 已通知智能体。",
+  "systemEntries.webhookRefused.noSecret":
+    "Webhook {name} 连续拒绝了多次投递：它没有密钥。Isomux 已通知智能体。",
   "systemEntries.autoHandoff.writingTokens":
     "上下文已达 {thousands}k 个 token。正在为新会话撰写交接简报。",
   "systemEntries.autoHandoff.writingPercent":

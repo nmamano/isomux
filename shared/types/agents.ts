@@ -272,8 +272,8 @@ export interface QueuedMessage {
   // An office notice: `text` is the whole agent-facing message, and the chat
   // already shows the system line it stands for, so its delivery writes no
   // chat entry. The sender is the member whose act it reports (a secret
-  // request's answer), so the turn stays theirs, but the agent reads no
-  // member label.
+  // request's answer), so the turn stays theirs, or the webhook it is about
+  // (server/webhook-notice.ts). The agent reads no sender label.
   notice?: boolean;
   // A message sent again after the provider refused the office-seeded free
   // model it went to: the flush sends it on its own, and a second refusal is

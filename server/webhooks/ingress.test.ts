@@ -7,10 +7,12 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createHmac } from "crypto";
-import { existsSync, mkdtempSync, rmSync } from "fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
+  WEBHOOK_BODY_MAX_BYTES,
+  WEBHOOK_INGRESS_BURST,
   createWebhookIngress,
   type WebhookIngress,
   type WebhookIngressDeps,
@@ -68,6 +70,8 @@ interface Rig {
   started: { cronjobId: string; deliveryRowId: string; block: string }[];
   // Replaces startCronjobRun's answer when set.
   onStart: { fn: (() => { runId: string } | null) | null };
+  // What onRefused and onAccepted heard, in order.
+  heard: string[];
 }
 
 const PR_RULES: WebhookRule[] = [
@@ -110,6 +114,7 @@ function rig(
     runnable: { value: "ok" },
     started: [],
     onStart: { fn: null },
+    heard: [],
   };
   const deps: WebhookIngressDeps = {
     registry,
@@ -137,6 +142,8 @@ function rig(
       });
       return { runId: `run-${r.started.length}` };
     },
+    onRefused: (record, reason) => r.heard.push(`${record.id} ${reason}`),
+    onAccepted: (hookId) => r.heard.push(`${hookId} accepted`),
   };
   return { ...r, ingress: createWebhookIngress(deps) };
 }
@@ -695,5 +702,79 @@ describe("webhook ingress: one reading of the signed bytes", () => {
       202,
     );
     expect(r.enqueued).toHaveLength(1);
+  });
+});
+
+// What counts for the notice about a sender with a wrong secret
+// (refusals.ts, task 5a0898d5).
+describe("webhook ingress: which answers are a refusal or an acceptance", () => {
+  const dropSecret = () =>
+    writeFileSync(join(dir, "secrets.json"), JSON.stringify({}));
+  const BAD = `sha256=${"0".repeat(64)}`;
+
+  it("a wrong or missing signature and a missing secret are refusals", async () => {
+    const r = rig();
+    const send = async (req: Request) =>
+      (await r.ingress.handle(req, r.hook.id)).status;
+    const body = encode(prBody(1));
+
+    expect(await send(request(r, body, BAD))).toBe(401);
+    const unsigned = request(r, body, BAD);
+    unsigned.headers.delete("X-Hub-Signature-256");
+    expect(await send(unsigned)).toBe(401);
+    expect(r.heard.splice(0)).toEqual([
+      `${r.hook.id} bad_signature`,
+      `${r.hook.id} bad_signature`,
+    ]);
+
+    // The secret goes while the body streams, then before the request.
+    const held = heldBody(body);
+    const pending = send(request(r, held.stream, sign(r.secret, body)));
+    await held.reading;
+    dropSecret();
+    held.release();
+    expect(await pending).toBe(503);
+    expect(await send(request(r, body, sign(r.secret, body)))).toBe(503);
+    expect(r.heard).toEqual([
+      `${r.hook.id} secret_missing`,
+      `${r.hook.id} secret_missing`,
+    ]);
+  });
+
+  it("every signed delivery is an acceptance, whatever comes of it", async () => {
+    const r = rig();
+    const send = async (text: string, event = "pull_request") => {
+      const body = encode(text);
+      const req = request(r, body, sign(r.secret, body));
+      req.headers.set("X-GitHub-Event", event);
+      return (await r.ingress.handle(req, r.hook.id)).status;
+    };
+    expect([
+      await send(prBody(1)),
+      // A copy of the first, a ping, an event no rule takes, and no JSON.
+      await send(prBody(1)),
+      await send("{}", "ping"),
+      await send(prBody(2), "issues"),
+      await send("not json"),
+    ]).toEqual([202, 200, 200, 200, 400]);
+    expect(r.heard).toEqual(Array(5).fill(`${r.hook.id} accepted`));
+  });
+
+  it("a wrong method, a body over the cap, the ingress limit and a hook that is off are neither", async () => {
+    const r = rig();
+    const send = async (req: Request) =>
+      (await r.ingress.handle(req, r.hook.id)).status;
+    const url = `http://localhost/hooks/${r.hook.id}`;
+    expect(await send(new Request(url))).toBe(405);
+    const big = new Uint8Array(WEBHOOK_BODY_MAX_BYTES + 1);
+    expect(await send(request(r, big, BAD))).toBe(413);
+    // The big body took one token of the burst.
+    for (let i = 1; i < WEBHOOK_INGRESS_BURST; i++)
+      expect(await send(request(r, encode("{}"), BAD))).toBe(401);
+    expect(r.heard.splice(0)).toHaveLength(WEBHOOK_INGRESS_BURST - 1);
+    expect(await send(request(r, encode("{}"), BAD))).toBe(429);
+    r.registry.update(r.hook.id, { ...r.hook, enabled: false });
+    expect(await send(request(r, encode("{}"), BAD))).toBe(404);
+    expect(r.heard).toEqual([]);
   });
 });

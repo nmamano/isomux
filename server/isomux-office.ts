@@ -759,6 +759,9 @@ import {
   currentWebhookIngress,
   startWebhookIngress,
   createOfficeWebhooks,
+  forgetWebhookRefusals,
+  settleWebhookRefusals,
+  moveAgentWebhooks,
 } from "./office-webhooks.ts";
 import { createRemovedMembers } from "./office-removed-members.ts";
 import { backupSpaceNotice } from "./backup-space-page.ts";
@@ -3327,28 +3330,13 @@ function madeRecordsMove(agentId: string, from: string | null) {
         );
       }
       turnOffSchedulesAbovePack((job) => movedJobs.has(job.id));
-      // The old manager could read each hook's secret, so a hook moves with
-      // a new one (task 37b2876b). Rotate before setOwner, in the one try: a
-      // rotate that throws stops the loop before that hook moves, so the old
-      // manager keeps it with the secret they knew. The maker agent rotates
-      // again to get the new secret.
-      try {
-        for (const hook of webhookRegistry.list().filter(made)) {
-          webhookRegistry.rotateSecret(hook.id);
-          webhookRegistry.setOwner(hook.id, to.id, to.name);
-        }
-      } catch (err) {
-        console.error(
-          `[manager] the webhooks of ${agentId} did not move:`,
-          err,
-        );
-      }
+      const newSecretHooks = moveAgentWebhooks(agentId, made, to);
       announceAppAudienceChanges(appAudienceBefore);
       announceWebhookAudienceChanges(webhookAudienceBefore);
       // An app reads only its owner's member secrets: the old manager's
       // leave it, and a running app whose file changed restarts.
       appSecrets.syncNow();
-      askNewManager(agentId, from, to, apps);
+      askNewManager(agentId, from, to, apps, newSecretHooks);
     },
   };
 }
@@ -3361,6 +3349,8 @@ function askNewManager(
   from: string | null,
   to: { id: string; name: string },
   apps: AppOwnerMove,
+  // The webhooks with a new secret that the agent was told about.
+  newSecretHooks: readonly string[],
 ): void {
   if (from === null) return;
   const previous = getUserById(from)?.name ?? from;
@@ -3398,7 +3388,13 @@ function askNewManager(
   } catch (err) {
     console.error(`[manager] the requests of ${agentId} did not move:`, err);
   }
-  const note = managerMoveNote(to.name, previous, apps, requests);
+  const note = managerMoveNote(
+    to.name,
+    previous,
+    apps,
+    requests,
+    newSecretHooks,
+  );
   if (note.length > 0)
     agentManager.addSystemNote(agentId, joinLogText(note, " "));
 }
@@ -4267,7 +4263,11 @@ function buildExecutorDeps(
         ),
       publicOrigin: () => buildPublicOrigin().origin,
       counters: (id) => currentWebhookIngress().counters(id),
-      forget: (id) => currentWebhookIngress().forget(id),
+      forget: (id) => {
+        currentWebhookIngress().forget(id);
+        forgetWebhookRefusals(id);
+      },
+      turnedOff: settleWebhookRefusals,
       announce: (wire, before) =>
         pushWebhookDeltaToEachWs({
           kind: "upserted",

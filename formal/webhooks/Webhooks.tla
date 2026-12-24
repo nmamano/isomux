@@ -317,7 +317,7 @@ RevokeToken(t) ==
   /\ UNCHANGED <<role, grants, agentRoom, manager, access, jobOwner>>
   /\ Unchanged6 /\ Deliveries
 
-\* madeRecordsMove (isomux-office.ts): the hook the agent made that its old
+\* moveAgentWebhooks (office-webhooks.ts): the hook the agent made that its old
 \* manager still owns moves with a new secret (Bug "noRotateOnMove": without).
 MoveMadeHook(a, from, to) ==
   IF hook.exists /\ hook.maker = a /\ hook.owner = from

@@ -81,6 +81,8 @@ export interface WebhooksDeps {
   // Drop ingress's in-memory state (counters, limits, the log's index) of a
   // deleted hook. Called after the delete commits.
   forget(id: string): void;
+  // An update turned the hook off (server/webhooks/refusals.ts settled).
+  turnedOff?(id: string): void;
   // Tell the sockets that can see the hook, and on an update the ones that
   // could see it before. Called only after a committed change, with the same
   // wire object the response carries. `before` is null for a new hook.
@@ -418,6 +420,7 @@ export function webhooksHandlers(
       const fields = resolveWebhookFields(ctx.identity, ctx.body, before);
       const record = registry.update(before.id, fields);
       if (!record) return fail(404, "not_found");
+      if (before.enabled && !record.enabled) deps.turnedOff?.(record.id);
       const wire = toWire(record);
       announced(() => deps.announce(wire, before));
       return ok(wire);

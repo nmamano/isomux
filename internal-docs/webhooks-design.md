@@ -73,9 +73,10 @@ Files, all under `STATE_ROOT` (`~/.isomux`):
 webhooks/webhooks.json            {webhooks: WebhookRecord[]}
 webhooks/secrets.json             {[id]: {secret, rotatedAt}}   mode 0600, dir 0700
 webhooks/<id>/deliveries.json     WebhookDelivery[], newest last, at most 500
+webhooks/refusals.json            {[id]: RefusalState}, a counter (section 6)
 ```
 
-All three use `atomicWriteFileSync`. A corrupt `webhooks.json` fails loudly (`registry_corrupt`), as `apps.json` does; the server never overwrites it with an empty list. A missing file means no hooks, so old installs need no migration. A failed write fails the API request with 500.
+All use `atomicWriteFileSync`. A corrupt `webhooks.json` fails loudly (`registry_corrupt`), as `apps.json` does; the server never overwrites it with an empty list. A missing file means no hooks, so old installs need no migration. A failed write fails the API request with 500.
 
 `WebhookRecord`:
 
@@ -104,7 +105,7 @@ The secret:
 - It is stored in plain text, because the HMAC needs it. It is in its own file, not in `webhooks.json`, so no list or read path can return it by accident.
 - The 201 answer of `POST /api/webhooks` holds it once, for every creator: a member, an agent or an API token (task 37b2876b, Nil, 2026-10-26). An agent whose own job sends the deliveries (a timer, a deploy script) saves it to a 0600 file, so no member copies it out of the UI. The agent reference gives the command, which prints only the id: a printed secret would land in the agent's conversation.
 - `GET /api/webhooks/:id/secret` accepts `scope === "user"` only, for the hook owner or an office owner. The rotate route accepts the same sessions, and the agent that made the hook while its manager still owns it (`webhookMakerAgent`; no office-owner arm). Every other agent, a cron run, an app and an API token get 403. Nil ruled on 2026-09-01 that an API token has the same reach as a privileged agent; an API token has no maker identity, so it rotates nothing, as a privileged agent that did not make the hook.
-- A hook that passes to another owner gets a new secret: on an agent manager change (`server/isomux-office.ts`), and on a member delete (`server/office-users-routes.ts`).
+- A hook that passes to another owner gets a new secret: on an agent manager change (`moveAgentWebhooks` in `server/office-webhooks.ts`), and on a member delete (`server/office-users-routes.ts`). Section 6 says who is told.
 - No other response, log row, event, prompt or delivery message contains the secret. A test checks this for every webhook route.
 - Limit, stated plainly: agents run as the same OS user as the server, and the safety policy allows reads of `~/.isomux/`. So an agent can read `secrets.json` from disk. This is the same limit that `server/app-tokens.ts` states for app tokens ("Cross-app secrecy is NOT enforceable at this layer"). "Never shown to agents" means: the office never gives the secret to an agent. It does not mean the OS stops an agent from reading the file. The planned server OS user (security audit, commit a2fdd887) closes this.
 - Backups exclude `webhooks/secrets.json`, in the same way as `apps/units` and `user-env` (`BACKUP_EXCLUSIONS` in `server/backup-exclusions.ts`), because backups contain no credentials. After a restore, each hook shows "needs a new secret". The owner rotates the secret once and pastes it into GitHub once. See open decision D5.
@@ -272,6 +273,12 @@ Two limits per hook. Both live in memory and reset on restart. They are sanity b
 - Dispatch: the app-message limiter (`createAppMessageLimiter()` in `server/app-message-limits.ts`), keyed by hook id. 10 dispatch attempts per minute: every matched delivery spends one, also when the target then refuses it. 500 accepted dispatches per rolling 24 hours: only a delivery the target accepted spends one, because only that costs a billed turn (PM ruling, 2026-10-05).
 
 Counters: each hook keeps `{reason: {count, lastAt}}` for the pre-verify reasons `disabled`, `method`, `secret_missing`, `rate_limited`, `body_too_large` and `bad_signature`, plus `countersSince`. They are in memory. An anonymous caller can only raise a number. It cannot write a row and cannot push real rows out of the log.
+
+Refusal notices (task 5a0898d5): a sender with an old secret gets 401 on every delivery, and nobody in the office sees it. `server/webhooks/refusals.ts` counts the refusals of each hook since its last accepted delivery, for `bad_signature` and `secret_missing` only. At the third it tells one receiver (`server/webhook-notice.ts`): the agent that made the hook, while its manager owns the hook, with an office notice and a system line in its chat; else the hook's owner, with an ask that rings nobody. An accepted delivery, turning the hook off, a new owner or a delete ends the row and closes the ask.
+
+- Anyone who knows the address can cause a refusal. So a hook sends at most one notice in 24 hours, nothing of the request is in it, and the text says that a stranger can be the cause. Refusals inside the 24 hours still count, so the first one after them tells again.
+- The state is `webhooks/refusals.json`, `{[id]: {row, noticedAt, askOf}}`, so a restart keeps the row and the limit. It stops at three: until the next notice is due, more refusals write nothing.
+- A manager change tells the agent at once, in one notice about all its hooks that are on, and starts the 24 hours. The limit does not hold this one back.
 
 Delivery log: `webhooks/<id>/deliveries.json`, newest last, trimmed to 500 rows on append. A row is written only for a verified delivery whose body hash has no row (section 5). Each later copy of that body updates the same row. Shape:
 

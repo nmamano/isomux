@@ -79,13 +79,14 @@
       "path": "server/isomux-office.ts",
       "symbols": {
         "afterMemberPackSaved": "4d16a6540d86de893e9c5ee27e5433cb8f33f2a69767bc8445e97d8202b36705",
-        "madeRecordsMove": "27ac6d9917966a0d9cd89113b6859ee474270f87e00d981b35d8538f2f385976"
+        "madeRecordsMove": "e1927cd98dfe25f3a23279e85c054ccf988ed715d1598179553d6400b92ad197"
       }
     },
     {
       "path": "server/office-webhooks.ts",
       "symbols": {
-        "createOfficeWebhooks.webhookAgentReachable": "da54dd7004238035e1583c9610155ddc5f85fb0c25763c6fb685d7ec88ca72b2"
+        "createOfficeWebhooks.webhookAgentReachable": "da54dd7004238035e1583c9610155ddc5f85fb0c25763c6fb685d7ec88ca72b2",
+        "moveAgentWebhooks": "9ecff7df902f51ab8e71024e7ea071199bcbbf09ee586bbdf2f6c257d37cdc44"
       }
     },
     {
