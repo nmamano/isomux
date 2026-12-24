@@ -52,6 +52,7 @@ export const STATIC_PATHS = [
   "/zh",
   "/demo",
   "/about",
+  "/blog",
   "/compare",
   "/enterprise",
   "/ai-instructions",
@@ -1029,7 +1030,7 @@ ${opts.body}
       <a href="/">isomux.com</a>
       <a href="https://github.com/nmamano/isomux" target="_blank" rel="noopener">GitHub</a>
       <a href="https://www.reddit.com/r/isomux/" target="_blank" rel="noopener">Reddit</a>
-      <a href="https://nilmamano.com/blog/isomux" target="_blank" rel="noopener">Blog post</a>
+      <a href="/blog/isomux">Blog post</a>
     </div>
   </div>
 </footer>

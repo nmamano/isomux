@@ -10,6 +10,7 @@ COPY node_modules/path-to-regexp-6 ./node_modules/path-to-regexp-6
 COPY site-routes.json middleware.ts ./
 COPY api ./api
 COPY site-host/server.ts ./site-host/server.ts
+COPY site-host/blog.ts ./site-host/blog.ts
 COPY site-host/deploy/egress-proxy.ts ./site-host/deploy/egress-proxy.ts
 COPY site ./site
 USER bun

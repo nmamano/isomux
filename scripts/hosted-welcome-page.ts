@@ -446,14 +446,7 @@ ${mailsHtml(approved)}
             <li><a href="/about">About</a></li>
             <li><a href="/contact">Contact</a></li>
             <li><a href="/ai-instructions">AI instructions</a></li>
-            <li>
-              <a
-                href="https://nilmamano.com/blog/category/isomux"
-                target="_blank"
-                rel="noopener"
-                >Blog</a
-              >
-            </li>
+            <li><a href="/blog">Blog</a></li>
             <li>
               <a href="https://nilmamano.com" target="_blank" rel="noopener"
                 >nilmamano.com</a

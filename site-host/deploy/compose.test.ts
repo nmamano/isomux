@@ -1,10 +1,12 @@
 // The isolation of isomux.com on the shared VPS (compose.yaml): no container runs
 // as root, writes its image or gains privileges, none publishes a port, the site
-// has no route out except the allowlist proxy, and the proxy allows only the two
-// hosts the chat calls. Caddy, the tmpfiles entry and compose agree on the socket.
+// has no route out except the allowlist proxy, and the proxy allows only the hosts
+// the site calls. Caddy, the tmpfiles entries and compose agree on the socket and on
+// the folder of the blog's copy.
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { FEED_URL } from "../blog.ts";
 
 type Service = {
   image?: string;
@@ -19,7 +21,10 @@ type Service = {
   networks?: string[] | Record<string, unknown>;
   environment?: Record<string, string> | string[];
   command?: string[] | string;
-  volumes?: ({ type?: string; source?: string; target?: string } | string)[];
+  volumes?: (
+    | { type?: string; source?: string; target?: string; read_only?: boolean }
+    | string
+  )[];
 };
 type Compose = {
   services: Record<string, Service>;
@@ -114,7 +119,7 @@ describe("compose.yaml", () => {
     expect(shared.length).toBeGreaterThan(0);
   });
 
-  it("lets the egress proxy reach only the hosts the chat and the contact form call", () => {
+  it("lets the egress proxy reach only the hosts the chat, the contact form and the blog call", () => {
     const allow = env(services.egress).EGRESS_ALLOW ?? "";
     expect(
       allow
@@ -126,42 +131,68 @@ describe("compose.yaml", () => {
       "api.resend.com:443",
       "challenges.cloudflare.com:443",
       "discord.com:443",
+      new URL(FEED_URL).host + ":443",
     ]);
   });
 });
 
-describe("the site socket", () => {
-  it("is the one path that compose, Caddy and tmpfiles name", () => {
-    const site = services.site;
-    expect(site).toBeDefined();
+describe("the host folders of the site container", () => {
+  const site = services.site;
+  /** The file that a flag of the site's command names. */
+  const flag = (name: string) => {
     const command = Array.isArray(site.command)
       ? site.command
       : (site.command ?? "").split(/\s+/);
-    const socket = command[command.indexOf("--socket") + 1];
+    expect(command).toContain(name);
+    return command[command.indexOf(name) + 1];
+  };
+  const folder = (file: string) => file.slice(0, file.lastIndexOf("/"));
+  // compose bind-mounts each folder into the container at the same path.
+  const mounts = (site.volumes ?? []).map((volume) =>
+    typeof volume === "string"
+      ? {
+          source: volume.split(":")[0],
+          target: volume.split(":")[1],
+          read_only: volume.split(":")[2] === "ro",
+        }
+      : volume,
+  );
+  const tmpfiles = readFileSync(join(dir, "isomux-site.tmpfiles.conf"), "utf8")
+    .split("\n")
+    .filter((line) => line.trim() && !line.trim().startsWith("#"))
+    .map((line) => line.split(/\s+/));
+
+  it("are the socket's and the blog copy's, writable, and made by tmpfiles for the site's user", () => {
+    const socket = flag("--socket");
     expect(socket).toMatch(/^\/run\/[^/]+\/[^/]+\.sock$/);
-    const socketDir = socket.slice(0, socket.lastIndexOf("/"));
+    // Not under /run or /tmp: the copy is there for a restart of the server.
+    const copy = flag("--blog-copy");
+    expect(copy).toMatch(/^\/var\/lib\/[^/]+\/[^/]+$/);
 
-    // compose bind-mounts the directory into the container at the same path.
-    const mounts = (site.volumes ?? []).map((volume) =>
-      typeof volume === "string"
-        ? { source: volume.split(":")[0], target: volume.split(":")[1] }
-        : volume,
+    const folders = [folder(socket), folder(copy)].sort();
+    expect(mounts.map((mount) => mount.source).sort()).toEqual(folders);
+    for (const mount of mounts) {
+      expect(mount.target).toBe(mount.source);
+      expect(mount.read_only ?? false).toBe(false);
+    }
+    // The last field is the age: "-" never cleans the folder.
+    expect(tmpfiles.sort((a, b) => a[1].localeCompare(b[1]))).toEqual(
+      folders.map((path) => [
+        "d",
+        path,
+        "0755",
+        "isomux-site",
+        "isomux-site",
+        "-",
+      ]),
     );
-    expect(mounts).toContainEqual(
-      expect.objectContaining({ source: socketDir, target: socketDir }),
-    );
+  });
 
+  it("has the socket that Caddy connects to", () => {
     const caddy = readFileSync(join(dir, "isomux-site.caddy"), "utf8");
-    expect(caddy.match(/reverse_proxy\s+(\S+)/)?.[1]).toBe(`unix/${socket}`);
-
-    const tmpfiles = readFileSync(
-      join(dir, "isomux-site.tmpfiles.conf"),
-      "utf8",
-    )
-      .split("\n")
-      .filter((line) => line.trim() && !line.trim().startsWith("#"));
-    expect(tmpfiles).toHaveLength(1);
-    expect(tmpfiles[0].split(/\s+/).slice(0, 2)).toEqual(["d", socketDir]);
+    expect(caddy.match(/reverse_proxy\s+(\S+)/)?.[1]).toBe(
+      `unix/${flag("--socket")}`,
+    );
   });
 });
 

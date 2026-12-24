@@ -64,6 +64,15 @@ describe("site image inputs", () => {
       }).toEqual({ source, admitted: true });
   });
 
+  it("the image copies every file of the repository that the server imports", () => {
+    const imported = new Bun.Transpiler({ loader: "ts" })
+      .scanImports(read("site-host/server.ts"))
+      .filter(({ path }) => path.startsWith("."))
+      .map(({ path }) => join("site-host", path));
+    expect(imported).toContain("site-host/blog.ts");
+    for (const path of imported) expect(copySources()).toContain(path);
+  });
+
   it("the image key hashes every COPY source and the two build files", () => {
     const sources = copySources();
     expect(sources).toContain(ROUTES_FILE);

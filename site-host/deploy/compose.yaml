@@ -9,7 +9,8 @@
 # Networks: the site container is only on `egress`, an internal network (no route out),
 # shared with the allowlist proxy. Caddy on the host reaches the site through the Unix
 # socket in /run/isomux-site (isomux-site.tmpfiles.conf: 0755; server.ts makes the
-# socket 0666), so no port is published. Only the proxy is also on `outbound`, and it
+# socket 0666), so no port is published. /var/lib/isomux-site (the same file) keeps the
+# blog's last good feed. Only the proxy is also on `outbound`, and it
 # opens tunnels only to EGRESS_ALLOW.
 name: isomux-site
 
@@ -31,7 +32,14 @@ services:
     <<: *hardening
     image: ${ISOMUX_SITE_IMAGE:?set in release.env}
     command:
-      ["bun", "site-host/server.ts", "--socket", "/run/isomux-site/site.sock"]
+      [
+        "bun",
+        "site-host/server.ts",
+        "--socket",
+        "/run/isomux-site/site.sock",
+        "--blog-copy",
+        "/var/lib/isomux-site/blog-feed.xml",
+      ]
     # ANTHROPIC_API_KEY, DISCORD_WEBHOOK_URL, RESEND_API_KEY, TURNSTILE_SITE_KEY,
     # TURNSTILE_SECRET_KEY (root-only, 0600). Without the Anthropic key the chat's
     # call fails; without the other three the contact form answers 503 and the page
@@ -45,6 +53,11 @@ services:
       - type: bind
         source: /run/isomux-site
         target: /run/isomux-site
+      # The last good copy of the blog's feed: the posts survive a restart while
+      # nilmamano.com is down.
+      - type: bind
+        source: /var/lib/isomux-site
+        target: /var/lib/isomux-site
     networks: [egress]
     depends_on:
       egress:
@@ -62,8 +75,9 @@ services:
     command: ["bun", "site-host/deploy/egress-proxy.ts"]
     environment:
       # The chat calls the Anthropic API and posts to a Discord webhook; the contact
-      # form checks Turnstile tokens with Cloudflare and sends mail through Resend.
-      EGRESS_ALLOW: api.anthropic.com:443,discord.com:443,api.resend.com:443,challenges.cloudflare.com:443
+      # form checks Turnstile tokens with Cloudflare and sends mail through Resend. The
+      # blog reads its posts from nilmamano.com.
+      EGRESS_ALLOW: api.anthropic.com:443,discord.com:443,api.resend.com:443,challenges.cloudflare.com:443,nilmamano.com:443
       EGRESS_PORT: "3128"
     networks: [egress, outbound]
     cpus: 0.25

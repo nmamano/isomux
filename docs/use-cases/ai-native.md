@@ -16,4 +16,4 @@ Find the narrowest business process, build agentic automation around it, and rep
 <img src="/use-cases/crew-room.jpeg" alt="A crew in its own room: five agents at their desks, Lead SRE and SRE 1 to SRE 4. Lead SRE and SRE 1 are awake, each with its current task over the desk; the other three sleep" width="1600" height="1019" loading="lazy">
 </div>
 
-More in the post [Isomux for Enterprise 2: Turning your company AI native](https://nilmamano.com/blog/isomux-crews).
+More in the post [Isomux for Enterprise 2: Turning your company AI native](https://isomux.com/blog/isomux-crews).

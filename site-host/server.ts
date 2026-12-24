@@ -4,8 +4,8 @@
 //
 // The routing file keeps Vercel's format and order, as recorded from live
 // isomux.com in parity.json: cleanUrls redirects, the file's redirects, the
-// middleware, the files of the output directory, the api/ functions, then the
-// rewrites. Its headers go on every response except a redirect; a rule matches the
+// blog (blog.ts), the middleware, the files of the output directory, the api/
+// functions, then the rewrites. Its headers go on every response except a redirect; a rule matches the
 // ORIGINAL request path, never the path a rewrite produced (that is how
 // /.well-known/api-catalog gets its own Content-Type while the file served is
 // /api-catalog.json).
@@ -13,12 +13,16 @@ import { createHash } from "node:crypto";
 import { chmod, readdir, readFile, rm, stat } from "node:fs/promises";
 import { basename, extname, join, resolve, sep } from "node:path";
 import { match, type MatchFunction } from "path-to-regexp-6";
+import { createBlog, type Blog } from "./blog.ts";
 
 /** The routing file at the repository root, read at boot. */
 export const ROUTES_FILE = "site-routes.json";
 
-/** The parsed ROUTES_FILE and the directory that holds it, api/ and middleware.ts. */
-export type SiteOptions = { root: string; routes: unknown };
+/**
+ * The parsed ROUTES_FILE, the directory that holds it, api/ and middleware.ts,
+ * and the blog (blog.ts), whose pages are not files.
+ */
+export type SiteOptions = { root: string; routes: unknown; blog?: Blog };
 
 export type SiteHandler = (request: Request) => Promise<Response>;
 
@@ -482,8 +486,10 @@ export async function createSiteHandler(
     });
   }
 
-  /** The middleware, then a file or a function, then the rewrites. */
+  /** The blog, the middleware, a file or a function, then the rewrites. */
   async function respond(request: Request, url: URL): Promise<Response> {
+    const post = options.blog?.respond(request);
+    if (post) return post;
     let target = url;
     let middlewareHeaders = new Headers();
     if (middleware?.matchers.some((matcher) => matcher(url.pathname))) {
@@ -575,25 +581,50 @@ export function serveSite(
   return Bun.serve({ ...listen, fetch: handler });
 }
 
-// The container runs `bun site-host/server.ts [--socket <path>]`: TCP on
-// 127.0.0.1:3000 for its health check, and the Unix socket that Caddy uses.
+// An edited post shows after at most this and the few minutes that each edge
+// (nilmamano.com's and ours) keeps its copy.
+const BLOG_REFRESH_MS = 5 * 60_000;
+const BLOG_RETRY_MS = 60_000;
+
+/** Reads the feed now and then on: the next wait starts when a refresh ends. */
+async function keepFresh(blog: Blog): Promise<void> {
+  const good = await blog.refresh();
+  setTimeout(
+    () => void keepFresh(blog),
+    good ? BLOG_REFRESH_MS : BLOG_RETRY_MS,
+  );
+}
+
+// The container runs `bun site-host/server.ts [--socket <path>]
+// [--blog-copy <path>]`: TCP on 127.0.0.1:3000 for its health check, the Unix
+// socket that Caddy uses, and the file that keeps the blog's last good feed.
 // One handler serves both, so the chat limit is one per process.
 if (import.meta.main) {
   const root = resolve(import.meta.dir, "..");
+  const flag = (name: string) => {
+    const at = process.argv.indexOf(name);
+    return at > 0 ? process.argv[at + 1] : undefined;
+  };
+  const blog = await createBlog({
+    page: await readFile(join(root, "site", "blog.html"), "utf8"),
+    copyFile: flag("--blog-copy"),
+  });
   const handler = await createSiteHandler({
     root,
     routes: JSON.parse(await readFile(join(root, ROUTES_FILE), "utf8")),
+    blog,
   });
   const servers = [serveSite(handler, { port: 3000, hostname: "127.0.0.1" })];
-  const flag = process.argv.indexOf("--socket");
-  if (flag > 0) {
-    const socket = process.argv[flag + 1];
+  const socket = flag("--socket");
+  if (socket !== undefined) {
     await rm(socket, { force: true });
     servers.push(serveSite(handler, { unix: socket }));
     // Caddy runs as another user; the socket serves only the public site.
     await chmod(socket, 0o666);
   }
   console.log(`isomux.com site host: ${servers.map((s) => s.url).join(", ")}`);
+  // After the site listens: a slow feed does not hold up the other pages.
+  void keepFresh(blog);
   const stop = () => {
     void Promise.all(servers.map((server) => server.stop())).then(() =>
       process.exit(0),

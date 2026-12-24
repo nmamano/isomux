@@ -17,4 +17,4 @@ Agents build apps for you on the spot, such as a to-do list or a dashboard. Isom
 <img src="/use-cases/app-chat.jpeg" alt="A demo standup board app with its chat panel open beside it: the member asks the agent Dev PM what is blocked today, and Dev PM answers" width="1340" height="900" loading="lazy">
 </div>
 
-More in the post [The Personal App Store](https://nilmamano.com/blog/personal-software-suites).
+More in the post [The Personal App Store](https://isomux.com/blog/personal-app-store).

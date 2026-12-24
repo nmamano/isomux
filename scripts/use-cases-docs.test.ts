@@ -76,6 +76,9 @@ function servedFile(requested: string): string | null {
     null
   );
 }
+// The posts of the blog are no files: site-host/blog.ts serves them from a feed
+// that a checkout does not have, so only the form of their address is checked.
+const POST = /^\/blog\/[a-z0-9][a-z0-9-]*$/;
 function builtDocsPaths(): string[] {
   return [
     "/docs",
@@ -156,7 +159,10 @@ describe("use cases in the docs", () => {
         a.getAttribute("href")!,
       );
       expect(
-        links.some((href) => /^https:\/\/(?!isomux\.com\/)/.test(href)),
+        links.some((href) => {
+          const url = new URL(href, "https://docs.invalid");
+          return url.origin === "https://isomux.com" && POST.test(url.pathname);
+        }),
         path,
       ).toBe(true);
       const variants = [".diagram-light", ".diagram-dark"].map((selector) => {
@@ -369,6 +375,7 @@ describe("every built docs page", () => {
         // A relative href means a source link the build did not rewrite.
         expect(href.startsWith("/") || href.startsWith("#"), link).toBe(true);
         const url = new URL(href, `https://isomux.com${path}`);
+        if (POST.test(url.pathname)) continue;
         const file = servedFile(url.pathname);
         expect(file, link).not.toBeNull();
         checked++;

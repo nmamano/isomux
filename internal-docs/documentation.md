@@ -128,6 +128,15 @@ Keep these consistent across all surfaces below.
 - **Language:** English only. All footers link the index under Product as Use cases, next to Docs; the Spanish, Catalan and Chinese footers translate both labels (Casos de uso, Casos d'ús, 使用场景; Documentación, Documentació, 文档).
 - **Deploy note:** the old standalone pages `/use-cases/parallel-agents` and `/use-cases/phone`, and `/use-cases`, redirect permanently to the docs pages (`site-routes.json`). So does `/docs/use-cases-agents-for-normies`, with its agent Markdown, to `/docs/use-cases-non-technical-colleagues`.
 
+## 2k. Blog (isomux.com/blog)
+
+- **Files:** `site/blog.html` (the page around the list and each post: styles, footer, and the text shown while there are no posts) and `site-host/blog.ts`, which puts the posts in it. The posts themselves are in the `nilmamano.com` repo (section 6): write and edit them only there. isomux.com is the original for search engines, and the same posts on nilmamano.com name it as canonical.
+- **How a post gets here:** `site-host/server.ts` reads `https://nilmamano.com/rss.xml` every five minutes and shows the posts with the category `isomux`. A new or edited post shows within about 15 minutes, with no commit or deploy here. A feed that is down, cut off or lacks a part of a post changes nothing: the last good posts stay, also after a restart.
+- **Structure:** `/blog` (the list), `/blog/<slug>`, `/blog/rss.xml` and `/blog/sitemap.xml` (named in `site/robots.txt`; `/blog` itself is in the site's own sitemap). A link from one Isomux post to another stays on isomux.com. Pictures load from nilmamano.com, which the CSP allows only on `/blog` paths (`site-routes.json`).
+- **HTML of a post:** only the elements and attributes of `ALLOWED` in `site-host/blog.ts` pass. An unknown element keeps its text; scripts, frames, forms and drawings go whole. The server's log names what did not pass, so a post with a new kind of element needs a look there.
+- **Update when:** a post's slug changes on nilmamano.com. Its old isomux.com address then answers 404: add a redirect in `site-routes.json`. Links to a post from this repo use its isomux.com address.
+- **Language:** English only. The footers of all four languages link it.
+
 ## 3. Site chatbot system prompt
 
 - **File:** `api/chat.ts` - `SYSTEM_PROMPT` constant (around line 25).
@@ -179,7 +188,7 @@ Keep these consistent across all surfaces below.
 ## 6. Blog post (external repo)
 
 - **File:** `~/nil/nilmamano.com/blog/isomux.mdx` (separate repo: `nilmamano.com`).
-- **Audience:** Readers of nilmamano.com - architecture deep dive, not a feature list.
+- **Audience:** Readers of isomux.com/blog, where it shows by itself (section 2k), and of nilmamano.com - architecture deep dive, not a feature list.
 - **Structure:** Introduction, How the Claude Agent SDK Works, How Codex Differs, The Agent Lifecycle, The WebSocket Layer, The Frontend, QoL Features, Final Thoughts.
 - **Images:** `~/nil/nilmamano.com/public/blog/isomux/`.
 - **Update when:** architecture-level changes land (SDK upgrades, lifecycle changes, new backends, new subsystems). Small feature tweaks usually don't need a blog update; the QoL Features section is the most likely to go stale.

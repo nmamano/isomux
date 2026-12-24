@@ -3,3 +3,4 @@ Allow: /
 Disallow: /api/
 
 Sitemap: https://isomux.com/sitemap.xml
+Sitemap: https://isomux.com/blog/sitemap.xml

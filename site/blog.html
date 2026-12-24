@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="canonical" href="https://isomux.com/blog" />
+    <title>Isomux Blog</title>
+    <meta
+      name="description"
+      content="Posts by Nil Mamano on building Isomux and working with agents."
+    />
+    <link
+      rel="alternate"
+      type="application/rss+xml"
+      title="Isomux Blog"
+      href="/blog/rss.xml"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://isomux.com/blog" />
+    <meta property="og:title" content="Isomux Blog" />
+    <meta
+      property="og:description"
+      content="Posts by Nil Mamano on building Isomux and working with agents."
+    />
+    <meta property="og:image" content="https://isomux.com/screenshot.png" />
+    <meta property="og:site_name" content="Isomux" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Isomux Blog" />
+    <meta
+      name="twitter:description"
+      content="Posts by Nil Mamano on building Isomux and working with agents."
+    />
+    <meta name="twitter:image" content="https://isomux.com/screenshot.png" />
+
+    <link rel="icon" href="/favicon.png" sizes="192x192" type="image/png" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <meta
+      name="theme-color"
+      content="#0d1117"
+      media="(prefers-color-scheme: dark)"
+    />
+    <meta
+      name="theme-color"
+      content="#f4f6f9"
+      media="(prefers-color-scheme: light)"
+    />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&family=Inter:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("isomux-theme");
+          if (saved) {
+            document.documentElement.setAttribute("data-theme", saved);
+            var lightIds = ["light", "solarized-light"];
+            document.documentElement.setAttribute(
+              "data-theme-mode",
+              lightIds.indexOf(saved) >= 0 ? "light" : "dark",
+            );
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="stylesheet" href="/footer.css" />
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      :root {
+        --bg: #0a0e16;
+        --bg-surface: #161b22;
+        --bg-card: #1c2128;
+        --text: #f0f3f6;
+        --text-dim: #bcc5d0;
+        --accent: #50b86c;
+        --border: #30363d;
+        --max-width: 760px;
+        color-scheme: dark;
+      }
+
+      @media (prefers-color-scheme: light) {
+        :root {
+          --bg: #f4f6f9;
+          --bg-surface: #ffffff;
+          --bg-card: #eef1f5;
+          --text: #1a2030;
+          --text-dim: #5a6a80;
+          --accent: #16803f;
+          --border: #d8dde6;
+          color-scheme: light;
+        }
+      }
+
+      :root[data-theme-mode="dark"] {
+        --bg: #0a0e16;
+        --bg-surface: #161b22;
+        --bg-card: #1c2128;
+        --text: #f0f3f6;
+        --text-dim: #bcc5d0;
+        --accent: #50b86c;
+        --border: #30363d;
+        color-scheme: dark;
+      }
+      :root[data-theme-mode="light"] {
+        --bg: #f4f6f9;
+        --bg-surface: #ffffff;
+        --bg-card: #eef1f5;
+        --text: #1a2030;
+        --text-dim: #5a6a80;
+        --accent: #16803f;
+        --border: #d8dde6;
+        color-scheme: light;
+      }
+
+      .theme-toggle {
+        position: absolute;
+        top: 16px;
+        right: 16px;
+        z-index: 90;
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        border: 1px solid var(--border);
+        background: var(--bg-surface);
+        color: var(--text-dim);
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        transition:
+          background 0.15s,
+          transform 0.15s;
+      }
+      .theme-toggle:hover {
+        background: var(--bg-card);
+        transform: scale(1.06);
+      }
+      .theme-toggle svg {
+        width: 18px;
+        height: 18px;
+      }
+
+      body {
+        font-family:
+          "Inter",
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          Helvetica,
+          Arial,
+          sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.65;
+      }
+
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+
+      h1,
+      h2,
+      h3 {
+        font-family:
+          "Space Grotesk",
+          -apple-system,
+          sans-serif;
+        letter-spacing: -0.01em;
+      }
+
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        /* Right: room for the theme button. */
+        padding: 16px 70px 0 24px;
+      }
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        height: 38px;
+        color: var(--text);
+        font:
+          700 1.35rem/1 "Space Grotesk",
+          sans-serif;
+        letter-spacing: -0.01em;
+      }
+      .brand:hover {
+        text-decoration: none;
+      }
+      .brand svg {
+        width: 1.2em;
+        height: 1.2em;
+      }
+      @media (max-width: 700px) {
+        .topbar {
+          padding-left: 16px;
+        }
+      }
+
+      main {
+        max-width: var(--max-width);
+        margin: 0 auto;
+        padding: 24px 24px 8px;
+      }
+
+      h1 {
+        font-size: 2rem;
+        font-weight: 700;
+        line-height: 1.25;
+        margin-bottom: 12px;
+      }
+
+      .post-list {
+        list-style: none;
+      }
+      .post-list li {
+        padding: 20px 0;
+        border-bottom: 1px solid var(--border);
+      }
+      .post-list li:last-child {
+        border-bottom: 0;
+      }
+      .post-list h2 {
+        font-size: 1.25rem;
+        line-height: 1.35;
+      }
+      .post-list h2 a {
+        color: var(--text);
+      }
+      .post-list h2 a:hover {
+        color: var(--accent);
+      }
+      .post-list p,
+      .post-meta {
+        color: var(--text-dim);
+      }
+      time,
+      .post-meta {
+        color: var(--text-dim);
+        font-size: 0.9rem;
+      }
+      .post-back {
+        margin-bottom: 20px;
+        font-size: 0.9rem;
+      }
+      .post-meta {
+        margin-bottom: 28px;
+      }
+
+      .post {
+        overflow-wrap: break-word;
+      }
+      .post h2 {
+        font-size: 1.5rem;
+        line-height: 1.3;
+        margin: 44px 0 14px;
+      }
+      .post h3 {
+        font-size: 1.15rem;
+        margin: 30px 0 10px;
+      }
+      .post h4 {
+        font-size: 1rem;
+        margin: 24px 0 8px;
+      }
+      .post :is(h2, h3, h4, li, a)[id] {
+        scroll-margin-top: 16px;
+      }
+      .post :is(p, ul, ol, pre, blockquote, figure, table) {
+        margin-bottom: 16px;
+      }
+      .post :is(ul, ol) {
+        padding-left: 24px;
+      }
+      .post li {
+        margin-bottom: 6px;
+      }
+      .post li > :is(ul, ol) {
+        margin: 6px 0 0;
+      }
+      .post a {
+        text-decoration: underline;
+        text-underline-offset: 2px;
+      }
+      .post blockquote {
+        border-left: 3px solid var(--accent);
+        padding: 4px 0 4px 16px;
+        color: var(--text-dim);
+      }
+      .post blockquote > :last-child {
+        margin-bottom: 0;
+      }
+      .post code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.88em;
+        background: var(--bg-card);
+        border-radius: 4px;
+        padding: 2px 5px;
+      }
+      .post pre {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 14px 16px;
+        overflow-x: auto;
+        line-height: 1.5;
+      }
+      .post pre code {
+        background: none;
+        padding: 0;
+        overflow-wrap: normal;
+      }
+      .post figure {
+        margin: 24px 0;
+      }
+      .post img {
+        display: block;
+        max-width: 100%;
+        height: auto;
+        margin: 0 auto;
+        border-radius: 8px;
+      }
+      .post figcaption {
+        margin-top: 8px;
+        color: var(--text-dim);
+        font-size: 0.88rem;
+        text-align: center;
+      }
+      .post hr {
+        border: 0;
+        border-top: 1px solid var(--border);
+        margin: 32px 0;
+      }
+      /* A table wider than the page scrolls by itself. */
+      .post table {
+        display: block;
+        overflow-x: auto;
+        border-collapse: collapse;
+        font-size: 0.92rem;
+      }
+      .post :is(th, td) {
+        text-align: left;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+      .post sup {
+        line-height: 0;
+      }
+      .post sup a {
+        text-decoration: none;
+        padding: 0 2px;
+      }
+      /* Safari draws the back arrow of a footnote as an emoji. */
+      .post a[href^="#user-content-fnref"] {
+        font-variant-emoji: text;
+        text-decoration: none;
+      }
+      /* The heading that remark puts over the footnotes. */
+      .post #footnote-label {
+        border-top: 1px solid var(--border);
+        padding-top: 24px;
+        font-size: 1.1rem;
+      }
+
+      @media (max-width: 640px) {
+        main {
+          padding: 20px 16px 8px;
+        }
+        h1 {
+          font-size: 1.6rem;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/">
+        <svg aria-hidden="true" viewBox="0 0 32 32">
+          <polygon points="2,10 16,18 16,30 2,22" fill="#209050" />
+          <polygon points="30,10 16,18 16,30 30,22" fill="#186840" />
+          <polygon points="16,8 24,12.5 16,17 8,12.5" fill="#0d1117" />
+          <text
+            x="16"
+            y="14.5"
+            text-anchor="middle"
+            font-size="6"
+            font-family="monospace"
+            font-weight="bold"
+            fill="#E6F5EC"
+          >
+            &gt;_
+          </text>
+          <polygon points="16,2 2,10 8,12.5 16,8" fill="#3AC874" />
+          <polygon points="16,2 30,10 24,12.5 16,8" fill="#4BE88A" />
+          <polygon points="2,10 16,18 16,17 8,12.5" fill="#30B76A" />
+          <polygon points="30,10 16,18 16,17 24,12.5" fill="#41D57E" />
+        </svg>
+        Isomux
+      </a>
+    </header>
+
+    <!-- site-host/blog.ts puts the posts in the main element. This text shows
+         while it has none. -->
+    <main>
+      <h1>Isomux Blog</h1>
+      <p>
+        The posts are not available right now. Read them on
+        <a href="https://nilmamano.com/blog/category/isomux">nilmamano.com</a>.
+      </p>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-brand">
+        <a class="footer-name" href="/">Isomux</a>
+      </div>
+      <div class="footer-columns">
+        <div class="footer-column">
+          <h2>Product</h2>
+          <ul>
+            <li><a href="/hosted">Hosted</a></li>
+            <li><a href="/enterprise">Enterprise</a></li>
+            <li><a href="/compare">Compare</a></li>
+            <li><a href="/docs">Docs</a></li>
+            <li><a href="/docs/use-cases">Use cases</a></li>
+            <li>
+              <a
+                href="https://github.com/nmamano/isomux"
+                target="_blank"
+                rel="noopener"
+                >GitHub</a
+              >
+            </li>
+            <li>
+              <a
+                href="https://www.reddit.com/r/isomux/"
+                target="_blank"
+                rel="noopener"
+                >Reddit</a
+              >
+            </li>
+          </ul>
+        </div>
+        <div class="footer-column">
+          <h2>Company</h2>
+          <ul>
+            <li><a href="/about">About</a></li>
+            <li><a href="/contact">Contact</a></li>
+            <li><a href="/ai-instructions">AI instructions</a></li>
+            <li><a href="/blog">Blog</a></li>
+            <li>
+              <a href="https://nilmamano.com" target="_blank" rel="noopener"
+                >nilmamano.com</a
+              >
+            </li>
+          </ul>
+        </div>
+        <div class="footer-column">
+          <h2>Legal</h2>
+          <ul>
+            <li><a href="/hosted-terms">Terms</a></li>
+            <li><a href="/hosted-privacy">Privacy</a></li>
+            <li><a href="/hosted-refund">Refunds</a></li>
+          </ul>
+        </div>
+      </div>
+    </footer>
+
+    <script defer src="/analytics.js"></script>
+    <script defer src="/theme-toggle.js"></script>
+  </body>
+</html>

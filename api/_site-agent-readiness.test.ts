@@ -202,6 +202,7 @@ describe("isomux.com agent readiness", () => {
     "site/ai-instructions.html",
     "site/contact.html",
     "site/compare.html",
+    "site/blog.html",
   ]) {
     it(`links ${file} from the sitemap, llms.txt, and every site footer`, async () => {
       const page = await Bun.file(file).text();

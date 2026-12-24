@@ -87,7 +87,7 @@ The core thesis: **by anthropomorphizing agents, we reduce cognitive load** - we
 - GitHub: github.com/nmamano/isomux
 - Docs: isomux.com/docs (full feature list, self-hosted setup including the unattended VPS install and Render Blueprint, access and invites, backup/restore, security audit)
 - Created by Nil Mamano (nilmamano.com)
-- Blog post with architecture deep dive: nilmamano.com/blog/isomux
+- Blog post with architecture deep dive: isomux.com/blog/isomux
 - Community and support: Discord: https://discord.gg/FrjEYyNvYs (questions, setup help, bug reports, and Hosted Isomux support)
 - Other ways to reach Nil: X (https://x.com/Nil053), LinkedIn (https://linkedin.com/in/nilmamano), or a GitHub issue for bugs and feature requests.
 
