@@ -6,6 +6,7 @@ import { CLAUDE_SIGN_IN_OFFICE } from "./claude-sign-in-end.ts";
 import { renewalPrefixOf } from "./sign-in-link-key.ts";
 import { unknownEmailCardKeyOf } from "./unknown-email-key.ts";
 import type {
+  AppOsUserReach,
   AskEntry,
   AskMemberWire,
   AskRef,
@@ -22,11 +23,13 @@ import {
 } from "./ask-audience.ts";
 
 // The entry without its opening session, which is for the reply note only,
-// with everyone it is for now by name (task 9461c464).
+// with everyone it is for now by name (task 9461c464). `readerId`: the member
+// who reads the row; absent for an agent's row.
 export function askMemberWire(
   { sessionId: _session, answering: _mark, page, ...entry }: AskEntry,
   memberName: (userId: string) => string | null,
   audience: AskAudienceDeps,
+  readerId?: string | null,
 ): AskMemberWire {
   const renewal = renewalPrefixOf({ office: entry.office, page });
   return {
@@ -49,7 +52,21 @@ export function askMemberWire(
       ? { unknownEmailCard: true as const }
       : {}),
     ...automateRuleWire(entry, memberName, audience),
+    ...appOsUserWire(entry, audience, readerId),
   };
+}
+
+// What a break-out from the sandbox reaches, with the ask that opens the app.
+// Only an office owner reads it: it can tell who shares an OS user.
+function appOsUserWire(
+  { step }: Pick<AskEntry, "step">,
+  audience: AskAudienceDeps,
+  readerId: string | null | undefined,
+): { appOsUser?: AppOsUserReach } {
+  if (step?.kind !== "app-public") return {};
+  if (!readerId || !audience.isOfficeOwner(readerId)) return {};
+  const appOsUser = audience.appOsUser?.(step.name, step.appCreatedAt);
+  return appOsUser ? { appOsUser } : {};
 }
 
 // The suggested rule as the card offers it (task 4898c572): the target now
@@ -99,8 +116,9 @@ export function askAgentWire(
   entry: AskEntry,
   memberName: (userId: string) => string | null,
   audience: AskAudienceDeps,
+  readerId?: string | null,
 ): AskAgentWire {
-  const wire = askMemberWire(entry, memberName, audience);
+  const wire = askMemberWire(entry, memberName, audience, readerId);
   const userId = entry.memberUserId ?? entry.secret?.answerUserId;
   return {
     ...wire,

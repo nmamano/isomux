@@ -4166,9 +4166,9 @@ Cosas que puedes hacer por él:
   "apps.public.sandbox":
     "La app se ejecuta en un sandbox, lejos de los archivos y las sesiones de la oficina, pero ningún sandbox es un muro perfecto. Más seguro: pon una página en un alojamiento estático como Cloudflare Pages, y una app que necesite servidor en un servidor aparte sin sesiones de la oficina.",
   "apps.public.reach.own":
-    "Si un desconocido sale del sandbox, puede llegar a los archivos y las sesiones del usuario del sistema del propietario de la app y, a través de sus agentes, al resto de la oficina.",
+    "Si un desconocido sale del sandbox, puede llegar a los archivos y las sesiones del usuario del sistema del propietario de la app y, a través de los agentes del propietario, al resto de la oficina.",
   "apps.public.reach.shared":
-    "Si un desconocido sale del sandbox, puede llegar a los archivos y las sesiones de todos los miembros que usan el usuario del sistema del propietario de la app y, a través de sus agentes, al resto de la oficina.",
+    "Si un desconocido sale del sandbox, puede llegar a los archivos y las sesiones de todos los miembros que usan el usuario del sistema del propietario de la app y, a través de los agentes de esos miembros, al resto de la oficina.",
   "apps.public.reach.root":
     "Si un desconocido sale del sandbox, puede llegar a todo lo que hay en este servidor, porque el usuario del sistema del propietario de la app puede convertirse en root.",
   "apps.public.cannot": "Mientras es pública, la app no puede:",

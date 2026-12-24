@@ -138,6 +138,7 @@ export function askHandlerContext(deps: AsksDeps) {
     ...(deps.canWriteInstructions
       ? { canWriteInstructions: deps.canWriteInstructions }
       : {}),
+    ...(deps.appOsUser ? { appOsUser: deps.appOsUser } : {}),
   };
   const audienceFor = (identity: Identity) =>
     askAudienceFor(audience, identity);

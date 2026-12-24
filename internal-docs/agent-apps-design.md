@@ -357,7 +357,7 @@ The network's owner is asked of the kernel (`NS_GET_USERNS`): bubblewrap makes t
 **An owner with their own OS user** (task b7fb422c). The app is a unit of the owner's own user manager, and the runner is the verb `app-sandbox` of the member bundle (`memberSandboxRunner`), so the sandbox needs no file of the office's home. The office checks the programs, which are system-wide. The probe goes through the owner's runner (`runWithManager`).
 
 - **The folder check asks two hosts at most**, each in one call (`folderResolver`): the app's own, for the folders of everyone who runs as that OS user, and the office's. The check blocks the office thread, and a member controls their runner, so an office app must not wait for the runner of every member. A folder of any other member is judged by its name.
-- **Trust.** Who runs as the owner's OS user can change the process that builds the walls, as office agents can for an office app. `osUser` (`own`, `shared`, `root`) tells an office owner what a break-out reaches; nobody else gets the field.
+- **Trust.** Who runs as the owner's OS user can change the process that builds the walls, as office agents can for an office app. `osUser` (`own`, `shared`, `root`), and `appOsUser` on an `app-public` ask, tell an office owner what a break-out reaches; nobody else gets the field.
 
 **What an isolated app cannot do:** write to its own folder, message its agent, page or open asks, reach a private network or another app's port, use programs from the home folder (nvm's node) or packages from a parent folder, read `.git`, open a terminal device, or run a browser's own sandbox.
 

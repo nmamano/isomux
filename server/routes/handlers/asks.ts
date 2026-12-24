@@ -57,7 +57,7 @@ import {
   askVisibleTo,
   type AskAudienceDeps,
 } from "../../ask-audience.ts";
-import { askMemberWire } from "../../ask-wire.ts";
+import { askAgentWire, askMemberWire } from "../../ask-wire.ts";
 import { type HandlerResult, askHandlerContext } from "./asks-context.ts";
 import { askAnswers } from "./asks-answer.ts";
 import { askWrites } from "./asks-write.ts";
@@ -107,6 +107,9 @@ export interface AsksDeps {
   // Who may save an ask's suggested rule (task 4898c572), for the member
   // wire (AskAudienceDeps.canWriteInstructions). Absent: nobody.
   canWriteInstructions?: AskAudienceDeps["canWriteInstructions"];
+  // What a break-out from an app's sandbox reaches, for the member wire
+  // (AskAudienceDeps.appOsUser).
+  appOsUser?: AskAudienceDeps["appOsUser"];
   // Every member who reaches a room.
   roomMemberIds(roomId: string): string[];
   isOfficeOwner(userId: string): boolean;
@@ -626,7 +629,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
           .listAll()
           .filter((entry) => askVisibleTo(entry, userId, seen))
           .map((entry) =>
-            askMemberWire(entry, (id) => deps.memberName(id), seen),
+            askMemberWire(entry, (id) => deps.memberName(id), seen, userId),
           ),
       );
     }),
@@ -644,7 +647,9 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
         store
           .listAll()
           .filter((entry) => askShownToOwnerAsOther(entry, userId, seen))
-          .map(wire),
+          .map((entry) =>
+            askAgentWire(entry, (id) => deps.memberName(id), seen, userId),
+          ),
       );
     }),
 

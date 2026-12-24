@@ -1869,6 +1869,7 @@ function ReplyAskCard({
             askingAgentId={entry.agentId}
             memberUserId={entry.memberUserId}
             step={entry.step}
+            appOsUser={entry.appOsUser}
             isMobile={isMobile}
             onRunning={setActionRunning}
           />

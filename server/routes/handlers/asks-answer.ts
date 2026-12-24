@@ -703,6 +703,7 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
         acked.entry,
         (id) => deps.memberName(id),
         audienceFor(ctx.identity),
+        userId,
       ),
     );
   };
@@ -730,6 +731,7 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
         set.entry,
         (id) => deps.memberName(id),
         audienceFor(ctx.identity),
+        userId,
       ),
     );
   };

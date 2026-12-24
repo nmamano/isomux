@@ -270,33 +270,85 @@ it("an Apply that destroys something asks again: the first click runs nothing, t
 // Nil's demand (task 505d8d4f): the owner reads the same warning on the card
 // as in the dialog of the Apps page (AppsView.public.dom.test.tsx).
 // So also what a break-out reaches for an owner with their own OS user (task
-// b7fb422c).
-it("an app-public card names the app and shows the whole warning before the first click", async () => {
-  let answerApps = (_apps: unknown) => {};
+// b7fb422c). The ask brings that sentence, so the card draws it at once and
+// Apply does not wait (task 1c8c1934).
+const publicAsk = (id: string, name: string, appOsUser?: string) => ({
+  ...memberAsk(id, { kind: "app-public", name, appCreatedAt: 1 }),
+  ...(appOsUser ? { appOsUser } : {}),
+});
+const reachOf = (block: HTMLElement | null) =>
+  block!.querySelector<HTMLElement>("[data-app-public-reach]")?.dataset
+    .appPublicReach;
+const listed = (name: string, osUser?: string) => ({
+  name,
+  createdAt: 1,
+  ...(osUser ? { osUser } : {}),
+});
+
+it("an app-public card names the app, shows the whole warning at once with Apply on, and then follows the apps list", async () => {
+  const answers: ((apps: unknown) => void)[] = [];
   read = (path) =>
     path === "/api/apps"
-      ? new Promise((resolve) => (answerApps = resolve))
+      ? new Promise((resolve) => answers.push(resolve))
       : undefined;
-  const { view, block, apply } = await mountSteps([
-    ["pub00001", { kind: "app-public", name: "habits", appCreatedAt: 1 }],
+  const { view, block, apply } = await mount([
+    publicAsk("pub00001", "habits", "shared"),
+    publicAsk("pub00002", "notes", "own"),
+    publicAsk("pub00003", "plain"),
   ]);
-  const warning = block("pub00001")!.querySelector<HTMLElement>(
-    "[data-app-public-warning]",
-  )!;
+  const ids = ["pub00001", "pub00002", "pub00003"];
+  const reaches = () => ids.map((id) => reachOf(block(id)) ?? "-");
+  // Enabling: every card asked for the list, and none has it.
+  expect(answers).toHaveLength(3);
   expect(block("pub00001")!.textContent).toContain("habits");
-  expect(missingWarningLines(warning)).toEqual([]);
-  // Nobody agrees before the last line of the warning is there.
-  expect(apply("pub00001")!.disabled).toBe(true);
-  await act(async () =>
-    answerApps([{ name: "habits", createdAt: 1, osUser: "shared" }]),
-  );
-  await waitFor(() =>
-    expect(
-      block("pub00001")!.querySelector<HTMLElement>("[data-app-public-reach]")
-        ?.dataset.appPublicReach,
-    ).toBe("shared"),
-  );
-  expect(apply("pub00001")!.disabled).toBe(false);
+  expect(
+    missingWarningLines(
+      block("pub00001")!.querySelector<HTMLElement>(
+        "[data-app-public-warning]",
+      )!,
+    ),
+  ).toEqual([]);
+  expect(reaches()).toEqual(["shared", "own", "-"]);
+  expect(ids.map((id) => apply(id)!.disabled)).toEqual([false, false, false]);
+  // The owner's OS user changed after the ask came.
+  await act(async () => {
+    for (const land of answers)
+      land([listed("habits", "root"), listed("notes"), listed("plain")]);
+  });
+  await waitFor(() => expect(reaches()).toEqual(["root", "-", "-"]));
+  view.unmount();
+});
+
+it("an app-public card keeps the ask's sentence when the apps list fails, and reads the list again when the ask's value changes", async () => {
+  let reads = 0;
+  let apps: unknown[] | null = null;
+  read = (path) => {
+    if (path !== "/api/apps") return undefined;
+    reads += 1;
+    if (!apps) throw new Error("offline");
+    return apps;
+  };
+  const { view, block, apply } = await mount([
+    publicAsk("pub00004", "habits", "own"),
+  ]);
+  await act(async () => {});
+  expect([reads, reachOf(block("pub00004"))]).toEqual([1, "own"]);
+  expect(apply("pub00004")!.disabled).toBe(false);
+  const push = (appOsUser: string) =>
+    act(async () =>
+      seeded({
+        type: "ask_upserted",
+        entry: publicAsk("pub00004", "habits", appOsUser) as never,
+      }),
+    );
+  // A member joined the OS user, then it could become root: each time the
+  // list the card holds is older than the ask.
+  for (const reach of ["shared", "root"]) {
+    apps = [listed("habits", reach)];
+    await push(reach);
+    await waitFor(() => expect(reachOf(block("pub00004"))).toBe(reach));
+  }
+  expect(reads).toBe(3);
   view.unmount();
 });
 

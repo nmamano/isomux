@@ -867,6 +867,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
               entry,
               (id) => getUserById(id)?.name ?? null,
               askAudience,
+              userId,
             ),
           }),
         );
@@ -880,6 +881,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
               entry,
               (id) => getUserById(id)?.name ?? null,
               askAudience,
+              userId,
             ),
           }),
         );

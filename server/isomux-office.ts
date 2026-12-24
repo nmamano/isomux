@@ -747,6 +747,7 @@ import {
   isolatedAppRefusal,
   publicAppsRoutes,
   publicAppsOf,
+  registeredAppReach,
   provisionAppToken,
   updateAppOwner,
   ensureAppLauncher,
@@ -1088,6 +1089,7 @@ const askAudience: AskAudienceDeps = {
       ) === null
     );
   },
+  appOsUser: registeredAppReach,
 };
 // Also the rule for computer use (office-managers.ts runComputerAction).
 export function mayUseExtension(member: string, agentId: string): boolean {
@@ -3875,6 +3877,7 @@ function buildExecutorDeps(
       memberName: (userId) => getUserById(userId)?.name ?? null,
       memberCanSeeRoom: askAudience.canSeeRoom,
       canWriteInstructions: askAudience.canWriteInstructions,
+      appOsUser: askAudience.appOsUser,
       memberRoomHidden: askAudience.roomHidden,
       roomMemberIds: askAudience.roomMemberIds,
       // The terminal panel's gate (terminalAllowed), then the agent's access.

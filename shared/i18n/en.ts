@@ -4028,9 +4028,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apps.public.sandbox":
     "The app runs in a sandbox, away from the office's files and logins, but no sandbox is a perfect wall. Safer: put a page on a static host such as Cloudflare Pages, and an app that needs a server on a separate server with no office logins.",
   "apps.public.reach.own":
-    "If a stranger gets out of the sandbox, they can reach the files and sign-ins of the app owner's OS user, and through their agents the rest of the office.",
+    "If a stranger gets out of the sandbox, they can reach the files and sign-ins of the app owner's OS user, and through the owner's agents the rest of the office.",
   "apps.public.reach.shared":
-    "If a stranger gets out of the sandbox, they can reach the files and sign-ins of every member who runs as the app owner's OS user, and through their agents the rest of the office.",
+    "If a stranger gets out of the sandbox, they can reach the files and sign-ins of every member who runs as the app owner's OS user, and through those members' agents the rest of the office.",
   "apps.public.reach.root":
     "If a stranger gets out of the sandbox, they can reach everything on this server, because the app owner's OS user can become root.",
   "apps.public.cannot": "While it is public, the app cannot:",

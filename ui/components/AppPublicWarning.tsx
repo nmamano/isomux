@@ -3,7 +3,6 @@
 import { useI18n } from "../i18n.tsx";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import type { AppOsUserReach } from "../../shared/types.ts";
-import { LoadingDots } from "./LoadingDots.tsx";
 
 const RISKS = [
   "apps.public.risk.data",
@@ -24,11 +23,11 @@ const REACH = {
   root: "apps.public.reach.root",
 } as const satisfies Record<AppOsUserReach, PlainMessageKey>;
 
-// `reach`: AppWire.osUser. "loading": not known yet.
+// `reach`: AppWire.osUser.
 export function AppPublicWarning({
   reach,
 }: {
-  reach: AppOsUserReach | "loading" | undefined;
+  reach: AppOsUserReach | undefined;
 }) {
   const { t } = useI18n();
   const list = (keys: readonly PlainMessageKey[]) => (
@@ -48,20 +47,16 @@ export function AppPublicWarning({
       </div>
       <div style={muted}>
         {t("apps.public.sandbox")}
-        {reach === "loading" ? (
-          <LoadingDots />
-        ) : (
-          reach && (
-            <>
-              {" "}
-              <span
-                data-app-public-reach={reach}
-                style={{ color: "var(--red-text)" }}
-              >
-                {t(REACH[reach])}
-              </span>
-            </>
-          )
+        {reach && (
+          <>
+            {" "}
+            <span
+              data-app-public-reach={reach}
+              style={{ color: "var(--red-text)" }}
+            >
+              {t(REACH[reach])}
+            </span>
+          </>
         )}
       </div>
       <div style={muted}>

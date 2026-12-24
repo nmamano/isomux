@@ -15,6 +15,7 @@ import {
 import type { PolicyFailure } from "./policy/core.ts";
 import {
   automateOffered,
+  type AppOsUserReach,
   type AskEntry,
   type AskRuleSave,
   type InstructionsScope,
@@ -44,6 +45,10 @@ export interface AskAudienceDeps {
     scope: InstructionsScope,
     targetId: string,
   ) => boolean;
+  // What a break-out from the sandbox of the app with this name and
+  // registration reaches (osUserReach in app-public.ts). askMemberWire gives it
+  // to office owners only.
+  appOsUser?: (name: string, createdAt: number) => AppOsUserReach | undefined;
 }
 
 // The agent's suggested rule an answer may save (task 4898c572), or null:

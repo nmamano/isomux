@@ -17,7 +17,7 @@ import {
 } from "./policy/folders.ts";
 import { AppSupervisorError, type AppSupervisor } from "./app-supervisor.ts";
 import { resolveCwd } from "./cwd-utils.ts";
-import type { AppRecord } from "../shared/types.ts";
+import type { AppOsUserReach, AppRecord } from "../shared/types.ts";
 import { getUserById, usersFileReadable } from "./users.ts";
 import { appRegistry, appRegistrationGeneration } from "./app-registry.ts";
 import { appHostDomain, appPublicUrl } from "./app-domain.ts";
@@ -36,6 +36,7 @@ import {
 import { officeIsolationHost } from "./app-isolation-host.ts";
 import {
   createAppPublic,
+  osUserReach,
   publicOwnerRefused,
   type AppPublic,
 } from "./app-public.ts";
@@ -68,6 +69,15 @@ import { restartAppsAfterLock, type LockdownApps } from "./lockdown.ts";
 import { lockdownApps as lockdownAppsOver } from "./lockdown-apps.ts";
 import { defaultAppSupervisor } from "./app-supervisor-default.ts";
 import { appSupervisor, appHostingUnsupported } from "./office-managers.ts";
+
+// osUserReach for the app of this name, unless it was registered again.
+export function registeredAppReach(
+  name: string,
+  createdAt: number,
+): AppOsUserReach | undefined {
+  const app = appRegistry.get(name);
+  return app?.createdAt === createdAt ? osUserReach(app.userId) : undefined;
+}
 
 // Every office verb that runs a new process for an app moves the widget's
 // revision and asks its open widgets to reload (task d7ac4f73).

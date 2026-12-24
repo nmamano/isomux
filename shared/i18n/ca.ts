@@ -4167,9 +4167,9 @@ Coses que pots fer per ell:
   "apps.public.sandbox":
     "L'app s'executa en un sandbox, lluny dels fitxers i les sessions de l'oficina, però cap sandbox és un mur perfecte. Més segur: posa una pàgina en un allotjament estàtic com Cloudflare Pages, i una app que necessiti servidor en un servidor a part sense sessions de l'oficina.",
   "apps.public.reach.own":
-    "Si un desconegut surt del sandbox, pot arribar als fitxers i les sessions de l'usuari del sistema del propietari de l'app i, a través dels seus agents, a la resta de l'oficina.",
+    "Si un desconegut surt del sandbox, pot arribar als fitxers i les sessions de l'usuari del sistema del propietari de l'app i, a través dels agents del propietari, a la resta de l'oficina.",
   "apps.public.reach.shared":
-    "Si un desconegut surt del sandbox, pot arribar als fitxers i les sessions de tots els membres que fan servir l'usuari del sistema del propietari de l'app i, a través dels seus agents, a la resta de l'oficina.",
+    "Si un desconegut surt del sandbox, pot arribar als fitxers i les sessions de tots els membres que fan servir l'usuari del sistema del propietari de l'app i, a través dels agents d'aquests membres, a la resta de l'oficina.",
   "apps.public.reach.root":
     "Si un desconegut surt del sandbox, pot arribar a tot el que hi ha en aquest servidor, perquè l'usuari del sistema del propietari de l'app pot esdevenir root.",
   "apps.public.cannot": "Mentre és pública, l'app no pot:",

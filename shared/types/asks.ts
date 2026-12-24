@@ -3,6 +3,7 @@
 
 import type { ActionStepRequest, InstructionsScope } from "../action-steps.ts";
 import type { ExchangeSpec, SecretForm } from "../secret-hosts.ts";
+import type { AppOsUserReach } from "./apps.ts";
 import type { Attachment, FilePayload } from "./chat.ts";
 import type { PagerDelivery } from "./pager.ts";
 import type { TaskPriority } from "./tasks.ts";
@@ -453,6 +454,9 @@ export type AskMemberWire = Omit<AskEntry, "sessionId" | "page"> & {
   // 4898c572): where it would be saved now, and the names of the ask's
   // members who may change those instructions. Derived, never stored.
   automateRule?: AskAutomateRuleWire;
+  // An app-public step, only for a reader who is an office owner: AppWire.osUser
+  // of the app it names. Derived, never stored.
+  appOsUser?: AppOsUserReach;
 };
 
 // AskMemberWire.automateRule (task 4898c572). The line is the ask's
