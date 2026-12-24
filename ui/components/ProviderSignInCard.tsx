@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useId,
   useRef,
@@ -24,6 +25,7 @@ import { useCan } from "../hooks/useCan.ts";
 import type { Translator } from "../../shared/i18n/translate.ts";
 import { formatDateTime } from "../../shared/i18n/time.ts";
 import {
+  PairLabel,
   ProviderRowHead,
   actionRowStyle,
   actionsStyle,
@@ -38,8 +40,6 @@ import {
   setProviderLayout,
   type ProviderRow,
 } from "../device-settings.ts";
-
-const ANY_DATE = Date.UTC(2026, 11, 28);
 
 // Not a component (it labels a button inside one), so it takes the translator
 // rather than reaching for the hook.
@@ -109,8 +109,9 @@ export function ProviderSignInCard({
   // The Integrations page lays the card flat inside its own card.
   style?: CSSProperties;
   // The Integrations page's short look (task 92c30c31): the provider's mark,
-  // its name and its status on one line, every button in one row (a Test per
-  // sign-in too), and what a button opens under the row. The panel around it
+  // its name, its status and its own buttons (a Test per sign-in too), then the
+  // set-up buttons in one row, and what a button opens under them. The lines
+  // are the same in every settled state (task 6f4b6fd9). The panel around it
   // says who the sign-ins are for. The log view's card keeps its plain look.
   pageLook?: boolean;
   // The chat card's look: the scope line names the sign-in, with no hint
@@ -180,6 +181,23 @@ const connectedRowStyle: CSSProperties = {
   alignItems: "center",
   gap: 12,
   flexWrap: "wrap",
+};
+
+const keepWidth: CSSProperties = { flexShrink: 0, whiteSpace: "nowrap" };
+
+// A long label on a narrow page ends in an ellipsis: the account buttons stay
+// on one line.
+const shrinks: CSSProperties = {
+  flex: "0 1 auto",
+  minWidth: 0,
+  whiteSpace: "nowrap",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+};
+// As tall as the bordered buttons that can take its place.
+const pageSignInStyle: CSSProperties = {
+  ...shrinks,
+  border: "1px solid transparent",
 };
 
 function ProviderScopeConnection({
@@ -487,7 +505,8 @@ function ProviderScopeConnection({
   const signInButton = (live: boolean, locked = false, again = false) => (
     <button
       data-start-provider-login={live && !locked ? "" : undefined}
-      style={{ ...dialogSaveBtn, flexShrink: 0 }}
+      style={{ ...dialogSaveBtn, ...(pageLook ? pageSignInStyle : keepWidth) }}
+      title={pageLook && again ? t("settings.signIn.signInAgain") : undefined}
       onClick={
         live && !locked
           ? () => void connect(provider === "codex" ? "device" : "browser")
@@ -505,26 +524,20 @@ function ProviderScopeConnection({
     </button>
   );
   const mayEnd = connected && end?.state === "may_end";
-  const mayEndText = (at: number) =>
-    t("settings.signIn.mayEnd", {
-      date: formatDateTime(i18n.language, at, "monthDay"),
-    });
-  const mayEndLine = mayEnd ? (
-    <p data-sign-in-may-end style={{ ...hint, margin: "8px 0 0" }}>
-      {mayEndText(end.at)}
-    </p>
-  ) : null;
-  const signInHint =
-    provider === "codex"
-      ? t("settings.signIn.codexHint")
-      : t("settings.signIn.claudeHint");
-
-  // The row this card draws under its status once it knows the account,
-  // remembered on this device so the next load holds its space; null while
+  const mayEndText = mayEnd
+    ? t("settings.signIn.mayEnd", {
+        date: formatDateTime(i18n.language, end.at, "monthDay"),
+      })
+    : null;
+  // The account buttons this card draws once it knows the account,
+  // remembered on this device so the next load holds the same ones; null while
   // a sign-in runs. A member's card, which their owner opens, holds Sign in
   // and remembers nothing. The page draws the row whether or not the viewer
   // may act (disabled when not), so the layout is the same for both.
   const canAct = !readOnly && environmentWrite;
+  const checking = statusState === "checking";
+  // An answer with no account for this provider leaves nothing to set up.
+  const canSetUp = canAct && (checking || account !== undefined);
   const drawnRow = account ? drawnProviderRow(account) : null;
   const [heldRow] = useState<ProviderRow>(() =>
     member ? "signIn" : getProviderLayout()[scope][provider],
@@ -545,7 +558,7 @@ function ProviderScopeConnection({
       style={{
         ...filledSecondaryBtn,
         color: "var(--red-text)",
-        flexShrink: 0,
+        ...keepWidth,
       }}
       onClick={live && canAct ? () => setConfirmingSignOut(true) : undefined}
       disabled={!canAct || pending}
@@ -555,7 +568,7 @@ function ProviderScopeConnection({
   );
   const testButton = (live: boolean) => (
     <button
-      style={{ ...filledSecondaryBtn, flexShrink: 0 }}
+      style={{ ...filledSecondaryBtn, ...keepWidth }}
       disabled={!environmentWrite || (live && test.state === "running")}
       onClick={live && environmentWrite ? () => void runTest() : undefined}
       data-sign-in-test={live && environmentWrite ? "" : undefined}
@@ -565,9 +578,33 @@ function ProviderScopeConnection({
         : t("settings.connections.test.button")}
     </button>
   );
-  // The confirm step of a sign-out. What the sign-out reaches beyond the
-  // office is said here, where no other button stands beside it.
-  const confirmSignOut = (style?: CSSProperties) => (
+  const confirmButtons = (
+    <>
+      <button
+        autoFocus
+        style={{ ...filledSecondaryBtn, ...keepWidth }}
+        onClick={() => setConfirmingSignOut(false)}
+        disabled={pending}
+      >
+        {t("common.cancel")}
+      </button>
+      <button
+        style={{
+          ...filledSecondaryBtn,
+          color: "var(--red-text)",
+          ...(pageLook ? shrinks : null),
+        }}
+        title={pageLook ? signOutButtonLabel(i18n, pending) : undefined}
+        onClick={() => void disconnect()}
+        disabled={pending}
+      >
+        {signOutButtonLabel(i18n, pending)}
+      </button>
+    </>
+  );
+  // The chat card's confirm step of a sign-out. What the sign-out reaches
+  // beyond the office is said here, where no other button stands beside it.
+  const confirmSignOut = () => (
     <div
       role="dialog"
       aria-label={t("settings.signIn.signOutDialog", { provider: title })}
@@ -579,25 +616,10 @@ function ProviderScopeConnection({
         flexWrap: "wrap",
         flex: 1,
         minWidth: 0,
-        ...style,
       }}
     >
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <button
-          autoFocus
-          style={filledSecondaryBtn}
-          onClick={() => setConfirmingSignOut(false)}
-          disabled={pending}
-        >
-          {t("common.cancel")}
-        </button>
-        <button
-          style={{ ...filledSecondaryBtn, color: "var(--red-text)" }}
-          onClick={() => void disconnect()}
-          disabled={pending}
-        >
-          {signOutButtonLabel(i18n, pending)}
-        </button>
+        {confirmButtons}
       </div>
       {signOutWarning && (
         <p
@@ -620,7 +642,9 @@ function ProviderScopeConnection({
     provider,
     scope,
     set: account?.apiKey === true,
-    canAct,
+    // A cloud owns the route: no API key to set beside it.
+    held: account?.cloud !== undefined,
+    canAct: canSetUp,
     routes,
     member,
   });
@@ -628,27 +652,31 @@ function ProviderScopeConnection({
     scope,
     cloud: account?.cloud,
     cloudVariable: account?.cloudVariable,
-    canAct,
+    canAct: canSetUp,
     routes,
     member,
   });
 
+  // The source line speaks to the viewer ("your agents"); a member's card
+  // says only that the key is used.
+  const apiKeySourceText =
+    !member && apiKeySource && API_KEY_SOURCE_LINE[apiKeySource]
+      ? rich(API_KEY_SOURCE_LINE[apiKeySource], {
+          name: apiKeyName,
+          code: (chunk) => <Data>{chunk}</Data>,
+        })
+      : null;
+  // The check itself failed: what the read answered, not an action's reason.
+  // The page says it in the row's tip.
+  const checkError =
+    pageLook &&
+    account?.accountStatus === "unavailable" &&
+    account.loginStatus !== "failed"
+      ? account.error
+      : undefined;
   const notes = (
     <>
-      {/* The source line speaks to the viewer ("your agents"); a member's
-          card says only that the key is used. */}
-      {!member && apiKeySource && API_KEY_SOURCE_LINE[apiKeySource] && (
-        <p
-          {...{ [`data-${provider}-api-key-source`]: apiKeySource }}
-          style={{ ...hint, margin: "8px 0 0" }}
-        >
-          {rich(API_KEY_SOURCE_LINE[apiKeySource], {
-            name: apiKeyName,
-            code: (chunk) => <Data>{chunk}</Data>,
-          })}
-        </p>
-      )}
-      {account?.error && (
+      {account?.error && checkError === undefined && (
         <p role="alert" style={{ color: "var(--red-text)", fontSize: 12 }}>
           {account.error}
         </p>
@@ -775,89 +803,149 @@ function ProviderScopeConnection({
   );
 
   if (pageLook) {
-    const checking = statusState === "checking";
-    const row: ProviderRow = checking
+    // Every state draws one of these, so the account line is never empty.
+    const row = checking
       ? heldRow
       : connected
         ? mayEnd
           ? "renew"
           : "signOut"
-        : account?.canBrowserLogin &&
-            !login &&
-            !account.loginQueue &&
-            (canAct || account.loginStatus !== "waiting_external")
-          ? "signIn"
-          : "none";
-    const buttons = (live: boolean) => (
-      <>
-        {row === "signIn" && signInButton(live, !checking && !canAct)}
-        {row === "renew" && signInButton(live, !checking && !canAct, true)}
-        {(row === "signOut" || row === "renew") && signOutButton(live)}
-        {(row === "signOut" || row === "renew") && testButton(live)}
-        {/* A cloud owns the route: no API key to set beside it. */}
-        {!account?.cloud && apiKey.button(live)}
-        {provider === "claude" && cloud.buttons(live)}
-      </>
-    );
+        : "signIn";
+    const canSignIn =
+      canAct &&
+      (connected ||
+        (account?.canBrowserLogin && !login && !account.loginQueue));
     const confirming = connected && canAct && confirmingSignOut;
-    // Every button of the block in one row, and under it what they open or
-    // say. The confirm step takes the row's place: the buttons it replaces
-    // keep their space, so nothing under them moves.
-    const body = (
-      <>
-        {/* A held row holds the line with any date, so it wraps the same. */}
-        {mayEndLine ??
-          (row === "renew" && (
-            <p style={{ ...hint, margin: "8px 0 0", visibility: "hidden" }}>
-              {mayEndText(ANY_DATE)}
-            </p>
-          ))}
-        <div data-provider-actions="" style={actionsStyle}>
-          <div
-            inert={confirming}
+    const live = !checking && !confirming;
+    const accountActions = (
+      <div
+        data-provider-account-actions=""
+        className="provider-row-account"
+        {...(confirming
+          ? {
+              role: "dialog",
+              "aria-label": t("settings.signIn.signOutDialog", {
+                provider: title,
+              }),
+              "aria-describedby": signOutWarning ? signOutWarningId : undefined,
+            }
+          : null)}
+      >
+        {confirming ? (
+          confirmButtons
+        ) : row === "signOut" || row === "renew" ? (
+          <>
+            {row === "renew" &&
+              signInButton(live, !checking && !canSignIn, true)}
+            {signOutButton(live)}
+            {testButton(live)}
+          </>
+        ) : (
+          signInButton(live, !checking && !canSignIn)
+        )}
+      </div>
+    );
+    // A sign-out asks in the place of the account buttons. The set-up buttons
+    // keep their space under it, and what the sign-out reaches is said there.
+    const setUp = (
+      <div style={actionsStyle}>
+        <div
+          data-provider-setup-actions=""
+          inert={confirming}
+          style={{
+            ...actionRowStyle,
+            visibility: confirming ? "hidden" : undefined,
+          }}
+        >
+          {apiKey.button(live)}
+          {provider === "claude" && cloud.buttons(live)}
+        </div>
+        {confirming && signOutWarning && (
+          <p
+            id={signOutWarningId}
             style={{
-              ...actionRowStyle,
-              visibility: confirming ? "hidden" : undefined,
+              ...hint,
+              gridArea: "1 / 1",
+              color: "var(--red-text)",
+              margin: 0,
             }}
           >
-            {buttons(!checking && !confirming)}
-          </div>
-          {confirming &&
-            confirmSignOut({
-              gridArea: "1 / 1",
-              alignContent: "start",
-            })}
-        </div>
-        <div data-provider-row-detail="">
-          {row === "signIn" && (
-            <p style={{ ...hint, margin: "8px 0 0" }}>{signInHint}</p>
-          )}
-          {/* A "Works" from before a sign-out no longer holds. */}
-          {(connected || test.state !== "works") && (
-            <SignInTestResult test={test} provider={provider} />
-          )}
-          {account && !account.cloud && apiKey.detail}
-          {account && provider === "claude" && cloud.detail}
-        </div>
-      </>
+            {signOutWarning}
+          </p>
+        )}
+      </div>
     );
+    // The status says each fact short, on one line that can be cut; the tip
+    // beside it has the full sentences.
+    const usesKey =
+      !account?.cloud &&
+      (account?.apiKey || (scope === "personal" && apiKeySource));
+    const facts = (
+      statusState === "cloud"
+        ? [status, account?.cloud?.region]
+        : statusState === "connected"
+          ? [
+              mayEndText && <span data-sign-in-may-end="">{mayEndText}</span>,
+              usesKey && t("settings.signIn.apiKey"),
+              status,
+            ]
+          : [status]
+    ).filter(Boolean);
+    const sentences = [
+      // After another fact, the line can cut the account.
+      statusState === "connected" && facts.length > 1 && status,
+      mayEndText,
+      apiKeySourceText,
+      !account?.cloud && apiKey.state,
+      cloud.state,
+      provider === "claude" && cloud.variable,
+      checkError,
+    ].filter(Boolean);
+    const held = (part: ReactNode) =>
+      checking ? <Reserved dim>{part}</Reserved> : part;
     return (
-      <div style={{ paddingBottom: 8 }}>
+      <div data-provider-row={provider} style={{ paddingBottom: 8 }}>
         <ProviderRowHead
           provider={provider}
           title={title}
-          status={status}
+          status={facts.map((fact, index) => (
+            <Fragment key={index}>
+              {index > 0 && " · "}
+              {fact}
+            </Fragment>
+          ))}
           checking={checking}
           statusAttrs={{
             "data-provider-account-state": statusState,
             title: statusTitle,
           }}
+          tip={
+            sentences.length > 0 && (
+              <span
+                data-provider-status-detail=""
+                style={{ display: "grid", gap: 6 }}
+              >
+                {sentences.map((sentence, index) => (
+                  <span key={index}>{sentence}</span>
+                ))}
+              </span>
+            )
+          }
+          account={held(accountActions)}
           data-sign-in-scope={scope}
         />
+        {held(setUp)}
+        <div data-provider-row-detail="">
+          {/* A "Works" from before a sign-out no longer holds. */}
+          {(connected || test.state !== "works") && (
+            <SignInTestResult test={test} provider={provider} />
+          )}
+          {apiKey.detail}
+          {provider === "claude" && cloud.detail}
+        </div>
         {notes}
         {canAct && ownLogin}
         {loginSteps}
-        {checking ? <Reserved dim>{body}</Reserved> : account && body}
       </div>
     );
   }
@@ -884,7 +972,19 @@ function ProviderScopeConnection({
       >
         <strong>{t("settings.signIn.status")}</strong> {status}
       </p>
-      {mayEndLine}
+      {mayEndText !== null && (
+        <p data-sign-in-may-end style={{ ...hint, margin: "8px 0 0" }}>
+          {mayEndText}
+        </p>
+      )}
+      {apiKeySourceText && (
+        <p
+          {...{ [`data-${provider}-api-key-source`]: apiKeySource }}
+          style={{ ...hint, margin: "8px 0 0" }}
+        >
+          {apiKeySourceText}
+        </p>
+      )}
       {notes}
 
       {!canAct
@@ -904,7 +1004,11 @@ function ProviderScopeConnection({
               <div style={signInRowStyle}>
                 {signInButton(true)}
                 <p style={{ ...hint, margin: 0, flex: 1, minWidth: 180 }}>
-                  {signInHint}
+                  {t(
+                    provider === "codex"
+                      ? "settings.signIn.codexHint"
+                      : "settings.signIn.claudeHint",
+                  )}
                 </p>
               </div>
             )}
@@ -946,12 +1050,13 @@ function ProviderScopeConnection({
 // engine signs in with it. The typed key lives only in the field's own DOM node: it is never in
 // React state, and closing the field (Save, Cancel, the card going) drops it.
 // The page draws `button` in its row (disabled for a viewer who may not change
-// the key) and `detail` under it; the chat card draws `block`, which gives
-// such a viewer no button.
+// the key) and `detail` under it, and says `state` in the row's tip; the chat
+// card draws `block`, which gives such a viewer no button.
 function useProviderApiKey({
   provider,
   scope,
   set,
+  held,
   canAct,
   routes,
   member,
@@ -959,12 +1064,17 @@ function useProviderApiKey({
   provider: ProviderAccountProvider;
   scope: ProviderAccountScope;
   set: boolean;
+  // Something else owns the route: the page's button stays, disabled.
+  held: boolean;
   canAct: boolean;
   routes: string;
   member?: MemberSignIns;
 }): {
   // `live` false: a held button, with nothing to act on.
   button: (live: boolean) => ReactNode;
+  // The set key's sentence.
+  state: ReactNode;
+  // The open form, or why a remove failed.
   detail: ReactNode;
   block: ReactNode;
 } {
@@ -1025,38 +1135,37 @@ function useProviderApiKey({
     </p>
   );
 
-  const showForm = open && canAct && !set;
-  const button = (live: boolean, style?: CSSProperties) => {
-    const usable = live && canAct;
-    return set ? (
+  const showForm = open && canAct && !set && !held;
+  const button = (live: boolean) => {
+    const usable = live && canAct && !held;
+    const use = t("settings.signIn.apiKeyUse");
+    const removal = t("settings.signIn.apiKeyRemove");
+    return (
       <button
-        data-provider-api-key-remove={usable ? "" : undefined}
-        style={{ ...filledSecondaryBtn, color: "var(--red-text)", ...style }}
-        onClick={usable ? () => void remove() : undefined}
-        disabled={!canAct || busy}
+        data-provider-api-key-remove={usable && set ? "" : undefined}
+        data-provider-api-key-open={
+          usable && !set && !showForm ? "" : undefined
+        }
+        style={{
+          ...filledSecondaryBtn,
+          ...(set ? { color: "var(--red-text)" } : null),
+        }}
+        onClick={
+          usable ? () => (set ? void remove() : setOpen(true)) : undefined
+        }
+        disabled={!canAct || held || (set ? busy : showForm)}
       >
-        {t("settings.signIn.apiKeyRemove")}
-      </button>
-    ) : (
-      <button
-        data-provider-api-key-open={usable && !showForm ? "" : undefined}
-        style={filledSecondaryBtn}
-        onClick={usable ? () => setOpen(true) : undefined}
-        disabled={!canAct || showForm}
-      >
-        {t("settings.signIn.apiKeyUse")}
+        <PairLabel now={set ? removal : use} other={set ? use : removal} />
       </button>
     );
   };
-  const stateLine = (margin: CSSProperties["margin"]) => (
-    <p data-provider-api-key-state style={{ ...hint, margin }}>
-      {scope === "office"
-        ? t("settings.signIn.apiKeyOffice")
-        : member
-          ? t("settings.signIn.apiKeyMember", { member: member.username })
-          : t("settings.signIn.apiKeyPersonal")}
-    </p>
-  );
+  const state = !set
+    ? null
+    : scope === "office"
+      ? t("settings.signIn.apiKeyOffice")
+      : member
+        ? t("settings.signIn.apiKeyMember", { member: member.username })
+        : t("settings.signIn.apiKeyPersonal");
   const form = (
     <div style={{ margin: "12px 0" }}>
       <label style={{ display: "block", fontSize: 12, marginBottom: 8 }}>
@@ -1095,26 +1204,42 @@ function useProviderApiKey({
       {errorLine}
     </div>
   );
-  const detail = set ? (
-    <>
-      {stateLine("8px 0 0")}
-      {errorLine}
-    </>
-  ) : showForm ? (
-    form
-  ) : null;
+  const detail = showForm ? form : set && !held ? errorLine : null;
   const block = set ? (
     <div style={{ margin: "12px 0" }}>
-      {stateLine(0)}
-      {canAct && button(true, { marginTop: 8 })}
+      <p data-provider-api-key-state style={{ ...hint, margin: 0 }}>
+        {state}
+      </p>
+      {canAct && (
+        <button
+          data-provider-api-key-remove=""
+          style={{
+            ...filledSecondaryBtn,
+            color: "var(--red-text)",
+            marginTop: 8,
+          }}
+          onClick={() => void remove()}
+          disabled={busy}
+        >
+          {t("settings.signIn.apiKeyRemove")}
+        </button>
+      )}
       {errorLine}
     </div>
   ) : !canAct ? null : showForm ? (
     form
   ) : (
-    <div style={{ margin: "12px 0" }}>{button(true)}</div>
+    <div style={{ margin: "12px 0" }}>
+      <button
+        data-provider-api-key-open=""
+        style={filledSecondaryBtn}
+        onClick={() => setOpen(true)}
+      >
+        {t("settings.signIn.apiKeyUse")}
+      </button>
+    </div>
   );
-  return { button, detail, block };
+  return { button, state, detail, block };
 }
 
 type SignInRequest = {

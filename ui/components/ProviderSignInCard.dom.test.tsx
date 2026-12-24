@@ -14,6 +14,11 @@ const { setShim, shimEmit } = await import("../ws.ts");
 const { useProviderAccounts } =
   await import("../integrations/ProvidersSection.tsx");
 const t = translatorFor("en").t;
+// A scope's part of the card: the page's row, or the chat card's block.
+const scopeRoot = (root: Element, scope: string) => {
+  const head = root.querySelector(`[data-sign-in-scope="${scope}"]`)!;
+  return head.closest("[data-provider-row]") ?? head.parentElement!;
+};
 // No server: the store's connect() fires no message; pushes go by shimEmit.
 setShim(
   () => {},
@@ -677,8 +682,9 @@ for (const { name, fields, warning } of signOutWarnings)
         const describedBy = dialog.getAttribute("aria-describedby");
         if (text === null) expect(describedBy).toBeNull();
         else {
-          // The id must name a real element inside the step.
-          const description = [...dialog.querySelectorAll("[id]")].find(
+          // The id must name a real element. On the page the warning stands
+          // under the two answers, in the set-up buttons' place.
+          const description = [...view.container.querySelectorAll("[id]")].find(
             (element) => element.id === describedBy,
           );
           expect(description?.textContent).toBe(text);
@@ -730,9 +736,7 @@ it("leaves a member only the status and Test of an office sign-in", () => {
   const half = (
     view: ReturnType<typeof render>,
     scope: "office" | "personal",
-  ) =>
-    view.container.querySelector(`[data-sign-in-scope="${scope}"]`)!
-      .parentElement!;
+  ) => scopeRoot(view.container, scope);
   const controls = (root: Element) => ({
     signIn: !!root.querySelector("[data-start-provider-login]"),
     signOut: !!root.querySelector("[data-provider-sign-out]"),
@@ -871,9 +875,7 @@ it("leaves a member at environment read the status of each sign-in and no usable
     view: ReturnType<typeof render>,
     scope: "office" | "personal",
   ) => {
-    const root = view.container.querySelector(
-      `[data-sign-in-scope="${scope}"]`,
-    )!.parentElement!;
+    const root = scopeRoot(view.container, scope);
     return {
       signIn: !!root.querySelector("[data-start-provider-login]"),
       signOut: !!root.querySelector("[data-provider-sign-out]"),
@@ -1453,76 +1455,5 @@ for (const provider of ["claude", "codex"] as const) {
     expect(save?.path).toBe(`${base}/claude/api-key`);
     expect((save?.body as { key?: string } | undefined)?.key).toBe(KEY);
     setApiShim(null);
-  });
-}
-
-// On Model providers a provider is a short block (task 92c30c31): every
-// button in one row, and what a button opens goes under it.
-{
-  const signedIn = (provider: "claude" | "codex") =>
-    render(
-      createElement(ProviderSignInCard, {
-        provider,
-        scopes: ["office"],
-        canChangeOffice: true,
-        pageLook: true,
-        accounts: [
-          {
-            provider,
-            scope: "office",
-            accountStatus: "connected",
-            loginStatus: "idle",
-            canBrowserLogin: true,
-          },
-        ],
-      }),
-    ).container;
-  const click = (el: Element | null) => act(async () => fireEvent.click(el!));
-
-  it("the page's block has its sign-in, Test, key and cloud buttons in one row, and a form under it", async () => {
-    const row = (root: Element) => {
-      const rows = root.querySelectorAll("[data-provider-actions]");
-      const has = (selector: string) =>
-        rows[0]?.querySelectorAll(selector).length ?? 0;
-      return {
-        rows: rows.length,
-        signOut: has("[data-provider-sign-out]"),
-        test: has("[data-sign-in-test]"),
-        key: has("[data-provider-api-key-open]"),
-        clouds: has("[data-claude-cloud-open]"),
-      };
-    };
-    const own = { rows: 1, signOut: 1, test: 1, key: 1 };
-    expect(row(signedIn("codex"))).toEqual({ ...own, clouds: 0 });
-    const claude = signedIn("claude");
-    expect(row(claude)).toEqual({ ...own, clouds: 2 });
-
-    await click(claude.querySelector("[data-provider-api-key-open]"));
-    const field = claude.querySelector("[data-provider-api-key-input]");
-    expect({
-      inRow: !!field?.closest("[data-provider-actions]"),
-      under: !!field?.closest("[data-provider-row-detail]"),
-    }).toEqual({ inRow: false, under: true });
-  });
-
-  // The replaced buttons keep their space: on a phone the row is two lines
-  // high, and the page must not move (AGENTS.md "UI rules").
-  it("the page's block offers only the two answers while it asks to confirm a sign-out, in the space of the row", async () => {
-    const root = signedIn("claude");
-    const buttons = () => {
-      const all = [
-        ...root.querySelectorAll("[data-provider-actions] button"),
-      ].map((el) => el.closest<HTMLElement>("[inert]"));
-      return {
-        live: all.filter((inert) => inert === null).length,
-        held: all.filter((inert) => inert?.style.visibility === "hidden")
-          .length,
-      };
-    };
-    expect(buttons()).toEqual({ live: 5, held: 0 });
-    await click(root.querySelector("[data-provider-sign-out]"));
-    expect(buttons()).toEqual({ live: 2, held: 5 });
-    await click(root.querySelector('[role="dialog"] button'));
-    expect(buttons()).toEqual({ live: 5, held: 0 });
   });
 }

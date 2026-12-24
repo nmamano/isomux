@@ -295,6 +295,7 @@ export function ProviderTabsCard({
           <div
             key={scope}
             role="tabpanel"
+            className="provider-rows"
             id={`${id}-panel-${scope}`}
             aria-labelledby={`${id}-tab-${scope}`}
             data-integrations-card={scope}

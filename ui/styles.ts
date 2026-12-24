@@ -570,6 +570,18 @@ ${emitThemesCss()}
     .agent-settings-page-body .agent-settings-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   }
 
+  /* A provider's row on Model providers (ui/components/provider-row.tsx): the
+     account buttons end the head line, or have a line of their own on a
+     narrow card. The width alone picks, and the head keeps one height, so no
+     state of an account moves the rows under it. */
+  .provider-rows { container: provider-rows / inline-size; }
+  .provider-row-head { display: flex; flex-direction: column; gap: 10px; }
+  .provider-row-account { display: flex; gap: 8px; min-width: 0; }
+  @container provider-rows (min-width: 600px) {
+    .provider-row-head { flex-direction: row; align-items: center; gap: 12px; min-height: 32px; }
+    .provider-row-name { flex: 1; min-width: 0; }
+  }
+
   /* Copy buttons. A button that shows a copy outcome keeps its colors under
      the pointer, which is still on it right after the click. */
   .copy-btn:not([data-copy-outcome]):not(:disabled):hover { color: var(--text-secondary) !important; border-color: var(--border-light) !important; background: var(--bg-hover) !important; }

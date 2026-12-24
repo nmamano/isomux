@@ -46,7 +46,7 @@ it("holds the sign-in buttons until the reads answer", async () => {
   const heldButtons = (provider: string) =>
     [
       ...yours.querySelectorAll(
-        `[data-provider-card="${provider}"] [data-provider-actions] button`,
+        `[data-provider-card="${provider}"] [data-provider-row] button`,
       ),
     ].filter((button) => button.closest("[data-reserved]")).length;
   expect([heldButtons("codex"), heldButtons("claude")]).toEqual([2, 4]);

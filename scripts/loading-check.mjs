@@ -3,7 +3,7 @@
 // "UI rules": a view keeps its layout while it loads.
 //
 //   bash scripts/loading-check.sh <out-dir> [--phone] [--light] [--warm]
-//        [--root <css>] [--name <name>] [-- <selector to click>...]
+//        [--root <css>] [--name <name>] [-- <step>...]
 //
 // With no selectors, the demo is held from boot (the office state and every
 // fetch): for the office, the sidebar, the lobby. With selectors, they are
@@ -12,7 +12,8 @@
 // sidebar is a drawer: open it first, as in
 //   --phone -- '[data-show-sidebar]' '[data-sidebar-nav="integrations"]'. An element that takes
 // no pointer events (a lobby control) is clicked with the mouse at its
-// center, so the click lands on the prop drawn under it.
+// center, so the click lands on the prop drawn under it. A step
+// `<selector> -> <option label>` picks that option in a select instead.
 //
 // With --warm, the demo first loads once with nothing held, runs the clicks
 // and then leaves the page, so the shapes the views store on this device for
@@ -33,6 +34,7 @@ import { dirname, join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { layoutChanges, unstableIds } from "./loading-check-diff.ts";
 import { clickPoint, rootShown, snapshot } from "./loading-check-snapshot.ts";
+import { parseLoadingCheckStep } from "./loading-check-step.ts";
 
 const repo = resolve(dirname(new URL(import.meta.url).pathname), "..");
 
@@ -50,7 +52,7 @@ const die = (message) => {
 
 function usage() {
   fail(
-    "usage: loading-check.sh <out-dir under /tmp> [--phone] [--light] [--warm] [--root <css>] [--name <name>] [-- <selector>...]",
+    "usage: loading-check.sh <out-dir under /tmp> [--phone] [--light] [--warm] [--root <css>] [--name <name>] [-- <step>...]\n  a step: '<selector>' to click, or '<selector> -> <option label>' to pick in a select",
   );
 }
 
@@ -77,6 +79,12 @@ for (let i = 0; i < opts.length; i++) {
   else usage();
 }
 if (!outArg) usage();
+let steps;
+try {
+  steps = clicks.map(parseLoadingCheckStep);
+} catch (err) {
+  fail(err.message);
+}
 if (!/^[\w.-]+$/.test(name))
   fail("--name takes letters, digits, '.', '_' and '-'");
 const outDir = resolve(outArg);
@@ -219,7 +227,8 @@ try {
   // starts just before the last.
   async function runClicks(page, hold) {
     await page.evaluate(quiet, ["body", 500, 10000]);
-    for (const [i, sel] of clicks.entries()) {
+    for (const [i, step] of steps.entries()) {
+      const sel = step.selector;
       const target = page.locator(sel).first();
       const found = await target.waitFor({ timeout: 10000 }).then(
         () => true,
@@ -241,6 +250,19 @@ try {
       if (hold && i === clicks.length - 1)
         await page.evaluate(() => window.__isomuxDemoHold.hold());
       await target.scrollIntoViewIfNeeded();
+      if (step.kind === "select") {
+        const labels = await target.evaluate((el) =>
+          [...(el.options ?? [])].map((o) => o.label),
+        );
+        if (!labels.includes(step.option))
+          die(
+            `step ${i + 1}: no option "${step.option}" in ${sel} (${labels.join(", ") || "not a select"})`,
+          );
+        await target.selectOption({ label: step.option });
+        if (i < steps.length - 1)
+          await page.evaluate(quiet, ["body", 500, 10000]);
+        continue;
+      }
       const point = await target.evaluate(clickPoint);
       if (point === null) await target.click();
       else {

@@ -5,10 +5,11 @@
 // React state, and closing the form (Save, Cancel, the card going) drops
 // them. A set entry shows its cloud with one remove button; a cloud from the
 // server's own environment shows with none. The page draws `buttons` in the
-// Claude block's row (disabled for a viewer who may not change the entry) and
-// `detail` under it; the chat card draws `block`, which gives such a viewer no
-// button.
-import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+// Claude block's row: always the same two, disabled when they do not apply or
+// the viewer may not change the entry. It draws `detail` under them, and says
+// `state` and `variable` in the row's tip. The chat card draws `block`, which
+// gives such a viewer no button.
+import { useRef, useState, type ReactNode } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import type {
   ClaudeCloudEntry as Entry,
@@ -20,6 +21,7 @@ import { hint } from "./access-shared.tsx";
 import { dialogSaveBtn, filledSecondaryBtn } from "./dialog-styles.ts";
 import { useI18n } from "../i18n.tsx";
 import { Data } from "./Data.tsx";
+import { PairLabel } from "./provider-row.tsx";
 import type { MemberSignIns } from "./ProviderSignInCard.tsx";
 
 // Product names: never translated.
@@ -27,6 +29,15 @@ const CLOUD_NAME: Record<ClaudeCloudName, string> = {
   bedrock: "Amazon Bedrock",
   vertex: "Google Vertex AI",
 };
+
+const USE_LABEL = {
+  bedrock: "settings.signIn.cloudUseBedrock",
+  vertex: "settings.signIn.cloudUseVertex",
+} as const satisfies Record<ClaudeCloudName, string>;
+const REMOVE_LABEL = {
+  bedrock: "settings.signIn.cloudRemoveBedrock",
+  vertex: "settings.signIn.cloudRemoveVertex",
+} as const satisfies Record<ClaudeCloudName, string>;
 
 type Kind = Entry["credential"]["kind"];
 
@@ -55,6 +66,11 @@ export function useClaudeCloudEntry({
 }): {
   // `live` false: held buttons, with nothing to act on.
   buttons: (live: boolean) => ReactNode;
+  // The set entry's sentence.
+  state: ReactNode;
+  // The variable that no longer chooses a cloud.
+  variable: ReactNode;
+  // The open form, or why a remove failed.
   detail: ReactNode;
   block: ReactNode;
 } {
@@ -65,6 +81,12 @@ export function useClaudeCloudEntry({
   const [error, setError] = useState<string | null>(null);
   const form = useRef<HTMLDivElement>(null);
   const reread = () => member?.reread() ?? Promise.resolve();
+
+  function openForm(name: ClaudeCloudName) {
+    setOpen(name);
+    setKind(null);
+    setError(null);
+  }
 
   function close() {
     setOpen(null);
@@ -158,14 +180,45 @@ export function useClaudeCloudEntry({
     </p>
   );
 
-  const variableHint = cloudVariable && (
+  const variable =
+    cloudVariable &&
+    rich("settings.signIn.cloudVariable", {
+      name: cloudVariable,
+      code: (chunk) => <Data>{chunk}</Data>,
+    });
+  const variableHint = variable && (
     <p data-claude-cloud-variable style={{ ...hint, margin: "8px 0 0" }}>
-      {rich("settings.signIn.cloudVariable", {
-        name: cloudVariable,
-        code: (chunk) => <Data>{chunk}</Data>,
-      })}
+      {variable}
     </p>
   );
+
+  const showForm = open !== null && canAct && !cloud;
+  // The page's two buttons: Remove on the cloud of a set entry, else Use. A
+  // cloud that is set holds the other one.
+  const buttons = (live: boolean) =>
+    (["bedrock", "vertex"] as const).map((name) => {
+      const set = cloud?.name === name && cloud.from === "entry";
+      const usable = live && canAct && (set || (!cloud && !showForm));
+      const use = t(USE_LABEL[name]);
+      const removal = t(REMOVE_LABEL[name]);
+      return (
+        <button
+          key={name}
+          data-claude-cloud-open={usable && !set ? name : undefined}
+          data-claude-cloud-remove={usable && set ? "" : undefined}
+          style={{
+            ...filledSecondaryBtn,
+            ...(set ? { color: "var(--red-text)" } : null),
+          }}
+          onClick={
+            usable ? () => (set ? void remove() : openForm(name)) : undefined
+          }
+          disabled={!canAct || (set ? busy : cloud !== undefined || showForm)}
+        >
+          <PairLabel now={set ? removal : use} other={set ? use : removal} />
+        </button>
+      );
+    });
 
   if (cloud) {
     const name = CLOUD_NAME[cloud.name];
@@ -187,39 +240,33 @@ export function useClaudeCloudEntry({
                 cloud: name,
                 region: cloud.region,
               });
-    const stateLine = (margin: CSSProperties["margin"]) => (
-      <p data-claude-cloud-state={cloud.name} style={{ ...hint, margin }}>
-        {line}
-      </p>
-    );
-    const removeButton = (live: boolean, style?: CSSProperties) =>
-      cloud.from === "entry" && (
-        <button
-          data-claude-cloud-remove={live && canAct ? "" : undefined}
-          style={{ ...filledSecondaryBtn, color: "var(--red-text)", ...style }}
-          onClick={live && canAct ? () => void remove() : undefined}
-          disabled={!canAct || busy}
-        >
-          {t(
-            cloud.name === "bedrock"
-              ? "settings.signIn.cloudRemoveBedrock"
-              : "settings.signIn.cloudRemoveVertex",
-          )}
-        </button>
-      );
     return {
-      buttons: removeButton,
-      detail: (
-        <>
-          {stateLine("8px 0 0")}
-          {variableHint}
-          {errorLine}
-        </>
-      ),
+      buttons,
+      state: line,
+      variable,
+      detail: errorLine,
       block: (
         <div style={{ margin: "12px 0" }}>
-          {stateLine(0)}
-          {canAct && removeButton(true, { marginTop: 8 })}
+          <p
+            data-claude-cloud-state={cloud.name}
+            style={{ ...hint, margin: 0 }}
+          >
+            {line}
+          </p>
+          {canAct && cloud.from === "entry" && (
+            <button
+              data-claude-cloud-remove=""
+              style={{
+                ...filledSecondaryBtn,
+                color: "var(--red-text)",
+                marginTop: 8,
+              }}
+              onClick={() => void remove()}
+              disabled={busy}
+            >
+              {t(REMOVE_LABEL[cloud.name])}
+            </button>
+          )}
           {variableHint}
           {errorLine}
         </div>
@@ -227,43 +274,26 @@ export function useClaudeCloudEntry({
     };
   }
 
-  const showForm = open !== null && canAct;
-  const buttons = (live: boolean) =>
-    (["bedrock", "vertex"] as const).map((name) => {
-      const usable = live && canAct && !showForm;
-      return (
-        <button
-          key={name}
-          data-claude-cloud-open={usable ? name : undefined}
-          style={filledSecondaryBtn}
-          onClick={
-            usable
-              ? () => {
-                  setOpen(name);
-                  setKind(null);
-                  setError(null);
-                }
-              : undefined
-          }
-          disabled={!canAct || showForm}
-        >
-          {t(
-            name === "bedrock"
-              ? "settings.signIn.cloudUseBedrock"
-              : "settings.signIn.cloudUseVertex",
-          )}
-        </button>
-      );
-    });
   if (!showForm)
     return {
       buttons,
-      detail: variableHint,
+      state: null,
+      variable,
+      detail: null,
       block: canAct ? (
         <div style={{ margin: "12px 0" }}>
           {variableHint}
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            {buttons(true)}
+            {(["bedrock", "vertex"] as const).map((name) => (
+              <button
+                key={name}
+                data-claude-cloud-open={name}
+                style={filledSecondaryBtn}
+                onClick={() => openForm(name)}
+              >
+                {t(USE_LABEL[name])}
+              </button>
+            ))}
           </div>
         </div>
       ) : (
@@ -290,9 +320,9 @@ export function useClaudeCloudEntry({
       style={fieldStyle}
     />
   );
-  const formBlock = (
+  const formBlock = (note: ReactNode) => (
     <div ref={form} data-claude-cloud-form style={{ margin: "12px 0" }}>
-      {variableHint}
+      {note}
       {open === "vertex" && (
         <label style={labelStyle}>
           {t("settings.signIn.cloudProjectId")}
@@ -391,5 +421,11 @@ export function useClaudeCloudEntry({
       {errorLine}
     </div>
   );
-  return { buttons, detail: formBlock, block: formBlock };
+  return {
+    buttons,
+    state: null,
+    variable,
+    detail: formBlock(null),
+    block: formBlock(variableHint),
+  };
 }

@@ -1,7 +1,13 @@
 // The parts every tab of the Integrations page shares: buttons, pills, rows,
 // form fields and the card styles (task 911c9bbb, design A of the mocks).
 
-import { useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { useAppState } from "../store.tsx";
 import type { ConfirmBindings } from "../hooks/useConfirmStep.ts";
 import { useI18n } from "../i18n.tsx";
@@ -517,11 +523,24 @@ export function FormButtons({
   );
 }
 
+const TIP_LEFT = -40;
+const TIP_EDGE = 8;
+
 // A (?) that opens a short explanation in place. A title tooltip never shows
 // on a phone, so it is a button.
 export function HelpTip({ text }: { text: ReactNode }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  // Near an edge of the window, the panel shifts to stay on the screen.
+  const panel = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (!open || !el) return;
+    const { left, right } = el.getBoundingClientRect();
+    const over = Math.max(0, right - (window.innerWidth - TIP_EDGE));
+    const shift = Math.max(-over, TIP_EDGE - left);
+    if (shift !== 0) el.style.left = `${TIP_LEFT + shift}px`;
+  }, [open]);
   return (
     <span style={{ position: "relative", display: "inline-block" }}>
       <button
@@ -549,13 +568,14 @@ export function HelpTip({ text }: { text: ReactNode }) {
       </button>
       {open && (
         <span
+          ref={panel}
           role="note"
           style={{
             display: "block",
             whiteSpace: "normal",
             position: "absolute",
             zIndex: 30,
-            left: -40,
+            left: TIP_LEFT,
             top: "calc(100% + 6px)",
             width: 240,
             padding: "8px 10px",

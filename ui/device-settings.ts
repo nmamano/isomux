@@ -1113,7 +1113,7 @@ const providerRows = (
     : null;
 };
 
-// The row a sign-in card draws under an account it knows: null while a
+// The account buttons a sign-in card draws for an account it knows: null while a
 // sign-in runs (its controls, not a row to hold). A viewer who may not change
 // the sign-in gets the same row, disabled.
 export function drawnProviderRow(

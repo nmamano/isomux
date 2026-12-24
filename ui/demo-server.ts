@@ -5143,7 +5143,18 @@ const demoProviderLogins = new Map<string, ProviderLoginWire>();
 const demoOfficeSignedOut = new Set<ProviderAccountProvider>();
 // A member's own sign-ins, by "<user id>:<provider>", as an owner changed
 // them (task f183fac3): a sign-in in progress, or "signedOut".
-const demoMemberSignIns = new Map<string, ProviderLoginWire | "signedOut">();
+const demoMemberSignIns = new Map<
+  string,
+  ProviderLoginWire | "signedIn" | "signedOut"
+>();
+// The members' own sign-ins at the start: Claude, but for these. One member
+// each for Codex alone, both and neither; Lena's Claude may end soon.
+const DEMO_MEMBER_SIGN_INS: Record<
+  string,
+  readonly ProviderAccountProvider[] | undefined
+> = { Ines: ["codex"], Jonas: ["claude", "codex"], Kai: [] };
+const demoMemberSignedIn = (name: string): readonly ProviderAccountProvider[] =>
+  DEMO_MEMBER_SIGN_INS[name] ?? ["claude"];
 // The Claude and Codex API keys set on the cards (tasks 2abdc171, b34bf45c):
 // only which "<provider>:<scope>" has one (scope "office", "personal", or a
 // member's user id), never the key.
@@ -6699,15 +6710,17 @@ export async function demoApi(
     return {
       names: Object.keys(demoManagedEnv[existing.id] ?? {}).sort(),
       notes: { ...(demoEnvNotes[existing.id] ?? {}) },
-      providers: [
-        { provider: "claude", status: "connected" },
-        { provider: "codex", status: "not_connected" },
-      ],
+      providers: (["claude", "codex"] as const).map((provider) => ({
+        provider,
+        status: demoMemberSignedIn(existing.name).includes(provider)
+          ? "connected"
+          : "not_connected",
+      })),
     };
   }
   // memberConnections.list - an owner's read of a member's connections list,
-  // sign-in accounts included (task b85f4051). The demo member's Claude is
-  // signed in, as userEnv.names says, with a made-up account.
+  // sign-in accounts included (task b85f4051): the ones userEnv.names says
+  // are signed in, with a made-up account.
   const memberConnectionsMatch = pathname.match(
     /^\/api\/users\/([^/]+)\/connections$/,
   );
@@ -6726,22 +6739,20 @@ export async function demoApi(
           name,
           note: demoEnvNotes[existing.id]?.[name] ?? null,
         })),
-      signIns: [
-        {
-          scope: "personal",
-          engine: "claude",
-          account: `${existing.name.toLowerCase()}@example.com`,
-        },
-      ],
+      signIns: demoMemberSignedIn(existing.name).map((engine) => ({
+        scope: "personal",
+        engine,
+        account: `${existing.name.toLowerCase()}@example.com`,
+      })),
       claudeConnectors: [],
       mcpServers: demoMcpServerRows(existing.id, false),
       engineMcpServers: [],
     };
   }
   // memberProviderAccounts.* - an owner signs a member in to or out of their
-  // own Claude and Codex (task f183fac3). The member's Claude starts signed
-  // in with the account memberConnections.list names; a sign-out or a
-  // sign-in here changes only the demo's memory.
+  // own Claude and Codex (task f183fac3). They start signed in as
+  // memberConnections.list says; a sign-out or a sign-in here changes only
+  // the demo's memory.
   const memberSignInMatch = pathname.match(
     /^\/api\/users\/([^/]+)\/provider-accounts(?:\/refresh|\/(claude|codex)\/(login|callback|cancel|disconnect|api-key\/remove|api-key|cloud\/remove|cloud))?$/,
   );
@@ -6770,7 +6781,7 @@ export async function demoApi(
       demoMemberSignIns.set(key(selected), "signedOut");
     // A code finishes the sign-in: the member's Claude reads as signed in.
     else if (selected && action === "callback")
-      demoMemberSignIns.delete(key(selected));
+      demoMemberSignIns.set(key(selected), "signedIn");
     else if (action === "api-key" || action === "api-key/remove") {
       if (!selected) throw new ApiError(404, "provider_not_found", "Not found");
       if (action === "api-key/remove")
@@ -6795,7 +6806,11 @@ export async function demoApi(
     }
     const own: ProviderAccountWire[] = (["claude", "codex"] as const).map(
       (provider) => {
-        const state = demoMemberSignIns.get(key(provider));
+        const state =
+          demoMemberSignIns.get(key(provider)) ??
+          (demoMemberSignedIn(existing.name).includes(provider)
+            ? "signedIn"
+            : "signedOut");
         const base = {
           provider,
           scope: "personal" as const,
@@ -6807,19 +6822,27 @@ export async function demoApi(
             ? { cloud: demoClouds.get(existing.id) }
             : {}),
         };
-        if (state && state !== "signedOut")
+        if (typeof state !== "string")
           return {
             ...base,
             accountStatus: "not_connected",
             loginStatus: "waiting_external",
             login: state,
           };
-        return provider === "claude" && state !== "signedOut"
+        return state === "signedIn"
           ? {
               ...base,
               accountStatus: "connected",
               loginStatus: "idle",
               accountLabel: `${existing.name.toLowerCase()}@example.com`,
+              ...(existing.name === "Lena" && provider === "claude"
+                ? {
+                    signInEnd: {
+                      state: "may_end" as const,
+                      at: Date.now() + 3 * 24 * 60 * 60_000,
+                    },
+                  }
+                : {}),
             }
           : { ...base, accountStatus: "not_connected", loginStatus: "idle" };
       },
