@@ -302,7 +302,6 @@ Each app has its own host name, a different origin from the office. The relay re
 - An app page can be framed only by the app itself and the office.
 - **The sandbox of public apps.** A public app runs in bubblewrap, in its own namespaces and with a system call filter. It sees its own folder read-only, its data folder, its own secrets and the system programs, and nothing else of the office, the agents or their sign-ins. It has no app token, so it cannot call the office.
   - Network: it reaches the internet and the server's DNS resolver. A packet filter refuses private ranges and each address of the server. A new address of the server is refused within about a second. A private network on public addresses stays reachable, and DNS can show private names.
-  - Limits: memory, CPU, processes and file size. It stops when the server's disk has less than 5% free (at least 3 GB, at most 10 GB).
   - If a part of the sandbox cannot be set up, the app does not start.
   - What it does not stop: a bug in the kernel, or in the network helper, which runs as the office's OS user. An app can send traffic to the internet. A socket that a program puts in the app's folder or data folder while the app runs is reachable. What a stranger stores in the data folder is untrusted for an agent that reads or runs it.
 
