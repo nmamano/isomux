@@ -27,13 +27,11 @@ describe("Settings report panes", () => {
           { isMobile },
         ),
       );
-      for (const [label, heading] of [
-        ["Storage", "Office Storage"],
-        ["Usage", "Office Usage"],
-      ]) {
+      // Each page is titled as its menu row.
+      for (const heading of ["Storage", "Usage"]) {
         const row = view
           .getAllByRole("button")
-          .find((el) => el.textContent?.trim() === label);
+          .find((el) => el.textContent?.trim() === heading);
         expect(row).toBeDefined();
         await act(async () => {
           fireEvent.click(row!);

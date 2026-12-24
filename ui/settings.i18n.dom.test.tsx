@@ -94,7 +94,6 @@ const page = (language: "ca" | "es" | null) =>
 
 const SETTINGS = translationsFor("common.settings");
 const STORAGE = translationsFor("settings.sidebar.storage");
-const STORAGE_TITLE = translationsFor("settings.storage.title");
 const CA = {
   office: translationsFor("settings.sidebar.office").ca,
   you: translationsFor("common.you").ca,
@@ -105,7 +104,7 @@ const CA = {
   signOut: translationsFor("common.signOut").ca,
   discardPrompt: translationsFor("common.discardPrompt").ca,
   discard: translationsFor("common.discard").ca,
-  usageTitle: translationsFor("settings.usage.title").ca,
+  usageTitle: translationsFor("settings.sidebar.usage").ca,
   upToDate: translationsFor("settings.update.upToDate").ca,
   devicePlaceholder: translationsFor("settings.device.placeholder").ca,
 } as const;
@@ -165,7 +164,7 @@ const heading = (view: View, text: string, tag: string) =>
 
 describe("the anchors", () => {
   it("resolves each anchor in every shipped language", () => {
-    for (const anchor of [SETTINGS, STORAGE, STORAGE_TITLE]) {
+    for (const anchor of [SETTINGS, STORAGE]) {
       expect(Object.keys(anchor).sort()).toEqual(
         [...SHIPPED_LANGUAGE_CODES].sort(),
       );
@@ -233,7 +232,7 @@ describe("the settings page", () => {
 
     open(view, "storage");
     await settle();
-    expect(heading(view, STORAGE_TITLE.ca, "H3")).toBe(true);
+    expect(heading(view, STORAGE.ca, "H3")).toBe(true);
 
     open(view, "updates");
     expect(view.queryByText(CA.upToDate)).not.toBeNull();
@@ -283,13 +282,13 @@ describe("the settings page", () => {
     ).not.toBeNull();
     open(view, "storage");
     await settle();
-    expect(heading(view, STORAGE_TITLE.es, "H3")).toBe(true);
+    expect(heading(view, STORAGE.es, "H3")).toBe(true);
 
     // English for one who never chose.
     view.rerender(page(null));
     expect(view.queryByRole("heading", { name: SETTINGS.en })).not.toBeNull();
     expect(view.queryByRole("heading", { name: SETTINGS.es })).toBeNull();
-    expect(heading(view, STORAGE_TITLE.en, "H3")).toBe(true);
+    expect(heading(view, STORAGE.en, "H3")).toBe(true);
     // Every fixed row has its own words in Catalan, but for the words that
     // the two languages share.
     const SHARED = [

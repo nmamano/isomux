@@ -121,7 +121,7 @@ export function UsagePane() {
   return (
     <div aria-busy={(!usage && !error) || undefined}>
       <h3 className="agent-settings-group-title">
-        {t("settings.usage.title")}
+        {t("settings.sidebar.usage")}
       </h3>
       <p
         style={{

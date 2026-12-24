@@ -292,7 +292,7 @@ function RecordTerminalsSwitch() {
     }
   };
   return (
-    <div style={{ marginBottom: 16 }}>
+    <div style={{ marginBottom: 16, fontSize: 12 }}>
       <SavedMarkRow state={mark.state}>
         <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <input

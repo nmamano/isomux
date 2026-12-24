@@ -998,7 +998,6 @@ Coses que pots fer per ell:
   "lazyPanel.loadFailed": "No s'ha pogut carregar.",
   "lazyPanel.reload": "Recarrega",
 
-  "settings.usage.title": "Ús de l'oficina",
   "settings.usage.intro":
     "Els límits del pla de subscripció no es mostren aquí. Aquesta pàgina informa de l'ús de tokens i del cost estimat que registra Isomux.",
   "settings.usage.scoped":
@@ -1039,7 +1038,6 @@ Coses que pots fer per ell:
   "settings.usage.starter.office": "Oficina",
   "settings.usage.percent": "{value} %",
 
-  "settings.storage.title": "Emmagatzematge de l'oficina",
   "settings.storage.category.transcripts": "Transcripcions de converses",
   "settings.storage.category.tokenLogs": "Converses de tokens d’API",
   "settings.storage.category.terminalRecordings":

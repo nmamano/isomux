@@ -475,7 +475,7 @@ export function StoragePane({
     >
       <div>
         <h3 className="agent-settings-group-title">
-          {t("settings.storage.title")}
+          {t("settings.sidebar.storage")}
         </h3>
 
         <UsageBlock usage={usage} error={loadError} />

@@ -987,7 +987,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "lazyPanel.loadFailed": "Could not load.",
   "lazyPanel.reload": "Reload",
 
-  "settings.usage.title": "Office Usage",
   "settings.usage.intro":
     "Subscription plan limits are not shown here. This page reports token usage and estimated cost recorded by Isomux.",
   "settings.usage.scoped":
@@ -1028,7 +1027,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.usage.starter.office": "Office",
   "settings.usage.percent": "{value}%",
 
-  "settings.storage.title": "Office Storage",
   "settings.storage.category.transcripts": "Conversation transcripts",
   "settings.storage.category.tokenLogs": "API token conversations",
   "settings.storage.category.terminalRecordings": "Terminal recordings",

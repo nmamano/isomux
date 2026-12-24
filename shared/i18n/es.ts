@@ -1004,7 +1004,6 @@ Cosas que puedes hacer por él:
   "lazyPanel.loadFailed": "No se pudo cargar.",
   "lazyPanel.reload": "Recargar",
 
-  "settings.usage.title": "Uso de la oficina",
   "settings.usage.intro":
     "Los límites del plan de suscripción no se muestran aquí. Esta página informa del uso de tokens y del coste estimado que registra Isomux.",
   "settings.usage.scoped":
@@ -1045,7 +1044,6 @@ Cosas que puedes hacer por él:
   "settings.usage.starter.office": "Oficina",
   "settings.usage.percent": "{value} %",
 
-  "settings.storage.title": "Almacenamiento de la oficina",
   "settings.storage.category.transcripts": "Transcripciones de conversaciones",
   "settings.storage.category.tokenLogs": "Conversaciones de tokens de API",
   "settings.storage.category.terminalRecordings": "Grabaciones de terminales",

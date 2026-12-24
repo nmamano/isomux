@@ -899,7 +899,6 @@ export const zh: Catalog = {
   "update.outcome.title": "更新说明",
   "lazyPanel.loadFailed": "无法加载。",
   "lazyPanel.reload": "重新加载",
-  "settings.usage.title": "办公室用量",
   "settings.usage.intro":
     "此处不显示订阅套餐的限额。此页面报告 Isomux 记录的 token 用量和估算费用。",
   "settings.usage.scoped": "仅限有权访问的房间。不包括定时任务的用量。",
@@ -937,7 +936,6 @@ export const zh: Catalog = {
   "settings.usage.starter.outside": "外部",
   "settings.usage.starter.office": "办公室",
   "settings.usage.percent": "{value}%",
-  "settings.storage.title": "办公室存储",
   "settings.storage.category.transcripts": "对话记录",
   "settings.storage.category.tokenLogs": "API 令牌对话",
   "settings.storage.category.terminalRecordings": "终端录制",
