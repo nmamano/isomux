@@ -2071,6 +2071,12 @@ describe("the runner unit", () => {
     ]);
   });
 
+  // Task 82adfb7c: systemd's default, "stop", ends every agent of the member
+  // when the kernel kills one build for its memory.
+  it("goes on after an out-of-memory kill of one process", () => {
+    expect(value("OOMPolicy")).toEqual(["continue"]);
+  });
+
   it("keeps restarting without a start limit, with no new privileges and a private /tmp", () => {
     expect(value("Restart")).toEqual(["always"]);
     expect(Number(value("RestartSec")[0])).toBeGreaterThan(0);

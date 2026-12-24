@@ -48,7 +48,10 @@ import {
   FRAME_STDOUT,
 } from "./frames.ts";
 import { ENTRY_NAMES, parseRunnerArgs, startRunner } from "./runner.ts";
+import { AGENT_OOM_SCORE_ADJ } from "../oom-stamp.ts";
+import { mintProcessMarker, PROCESS_MARKER_ENV } from "../process-guard.ts";
 import { expectRejection } from "../test-support/expect-rejection.ts";
+import { oomScoreOf, ownOomScore } from "../test-support/process-markers.ts";
 
 let dir: string;
 let socketPath: string;
@@ -1316,3 +1319,74 @@ describe("member-main", () => {
     }
   });
 });
+
+// Task 82adfb7c: the office's sweep (server/oom-stamp.ts) does not reach the
+// agents of a member with their own OS user; their runner sweeps. The production
+// entry, runnerMain, in its own process: it refuses its own uid as the server's,
+// so the script shows it another one. Raising is one-way: a test process that is
+// itself at the agents' score, as in an agent's shell, cannot show it. There, run
+// this file with systemd-run --user.
+describe.skipIf(ownOomScore() >= AGENT_OOM_SCORE_ADJ)(
+  "the out-of-memory score of a runner's children",
+  () => {
+    // A terminal has no marker for the process guard; an agent session has one.
+    const children: [string, (argv: string[]) => () => void][] = [
+      [
+        "a terminal, with no agent session before it",
+        (argv) => {
+          const child = new RunnerProcess(socketPath, argv);
+          return () => void child.stdin.end();
+        },
+      ],
+      [
+        "an agent session",
+        (argv) => {
+          const marker = mintProcessMarker({
+            office: "test",
+            kind: "session",
+            owner: null,
+          });
+          const env = { ...process.env, [PROCESS_MARKER_ENV]: marker };
+          const child = new RunnerChild(socketPath, argv, env, {});
+          return () => void child.stdin.end();
+        },
+      ],
+    ];
+    for (const [name, startChild] of children)
+      it(`is above the runner's own: ${name}`, async () => {
+        const script = join(dir, "runner-main.ts");
+        writeFileSync(
+          script,
+          `import { runnerMain } from ${JSON.stringify(join(import.meta.dir, "runner.ts"))};
+const uid = process.getuid();
+process.getuid = () => uid + 1;
+runnerMain(["--socket", ${JSON.stringify(socketPath)}, "--server-uid", String(uid)]);
+`,
+        );
+        const main = Bun.spawn([process.execPath, script], {
+          stdout: "ignore",
+          stderr: "ignore",
+        });
+        let end: (() => void) | undefined;
+        try {
+          expect(await waitFor(() => existsSync(socketPath), 10_000)).toBe(
+            true,
+          );
+          const pidFile = join(dir, "pid");
+          end = startChild(["sh", "-c", `echo $$ > ${pidFile}; exec cat`]);
+          const pid = () =>
+            existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : 0;
+          expect(await waitFor(() => pid() > 0, 10_000)).toBe(true);
+          await waitFor(() => oomScoreOf(pid()) === AGENT_OOM_SCORE_ADJ, 5_000);
+          expect({
+            child: oomScoreOf(pid()),
+            runner: oomScoreOf(main.pid),
+          }).toEqual({ child: AGENT_OOM_SCORE_ADJ, runner: ownOomScore() });
+        } finally {
+          end?.();
+          main.kill("SIGKILL");
+          await main.exited;
+        }
+      }, 30_000);
+  },
+);

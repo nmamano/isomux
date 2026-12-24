@@ -16,6 +16,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -28,6 +29,7 @@ import {
   AGENT_OOM_SCORE_ADJ,
   createAgentOomStamper,
   descendantsOf,
+  raiseOwnOomScore,
   stampProcess,
 } from "./oom-stamp.ts";
 
@@ -238,6 +240,45 @@ describe("stampProcess", () => {
       target: 300,
     });
     expect(outcome).toBe("skipped");
+  });
+});
+
+// The caller's own score: the OpenCode server's start helper raises itself, and
+// the server inherits it.
+describe("raiseOwnOomScore", () => {
+  const score = () => join(dir, "self", "oom_score_adj");
+  const own = (value: string) => {
+    mkdirSync(join(dir, "self"));
+    writeFileSync(score(), `${value}\n`);
+  };
+  const held = () => readFileSync(score(), "utf8").trim();
+
+  it("raises a lower score to the agents' value and never lowers a higher one", () => {
+    own("-500");
+    expect(raiseOwnOomScore({ procRoot: dir })).toBe("stamped");
+    expect(held()).toBe(String(AGENT_OOM_SCORE_ADJ));
+    writeFileSync(score(), "900\n");
+    expect(raiseOwnOomScore({ procRoot: dir })).toBe("already");
+    expect(held()).toBe("900");
+  });
+
+  it("reports a write that fails, and one that the kernel did not keep", () => {
+    own("-500");
+    const writes = [
+      () => {
+        throw new Error("EACCES");
+      },
+      () => {},
+    ];
+    expect(
+      writes.map((writeAdj) => raiseOwnOomScore({ procRoot: dir, writeAdj })),
+    ).toEqual(["refused", "refused"]);
+  });
+
+  it("does nothing where the system has no such file", () => {
+    mkdirSync(join(dir, "self"));
+    expect(raiseOwnOomScore({ procRoot: dir })).toBe("skipped");
+    expect(existsSync(score())).toBe(false);
   });
 });
 

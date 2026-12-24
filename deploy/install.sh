@@ -2160,6 +2160,9 @@ Restart=always
 RestartSec=1
 NoNewPrivileges=yes
 PrivateTmp=yes
+# An out-of-memory kill of one build must not stop all of the member's agents:
+# isomux.service has the same line, for the same reason.
+OOMPolicy=continue
 
 [Install]
 WantedBy=multi-user.target

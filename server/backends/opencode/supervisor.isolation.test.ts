@@ -14,7 +14,11 @@ import {
   setProcessIsolationProbe,
   setProcessIsolationSwitch,
 } from "../../process-isolation-state.ts";
-import { bwrapMakesPidNamespace } from "../../test-support/process-markers.ts";
+import { AGENT_OOM_SCORE_ADJ } from "../../oom-stamp.ts";
+import {
+  bwrapMakesPidNamespace,
+  ownOomScore,
+} from "../../test-support/process-markers.ts";
 import { OPENCODE_CLI_VERSION } from "./runtime.ts";
 
 const pidNamespaces = bwrapMakesPidNamespace();
@@ -39,11 +43,17 @@ async function office() {
   scratch.push(path);
   const binary = join(path, "health-only-opencode");
   const launches = join(path, "launches");
+  const scores = join(path, "oom-scores");
   await writeFile(
     binary,
     `#!/usr/bin/env bun
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 appendFileSync(${JSON.stringify(launches)}, process.pid + "\\n");
+if (existsSync("/proc/self/oom_score_adj"))
+  writeFileSync(${JSON.stringify(scores)}, JSON.stringify([
+    readFileSync("/proc/self/oom_score_adj", "utf8"),
+    Bun.spawnSync(["cat", "/proc/self/oom_score_adj"]).stdout.toString(),
+  ].map(Number)));
 const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
 Bun.serve({ hostname: "127.0.0.1", port, fetch(request) {
   if (new URL(request.url).pathname === "/api/experimental/migration/v1") return Response.json({ status: "completed" });
@@ -80,7 +90,10 @@ await new Promise(() => {});
       pid: number;
       isolated?: boolean;
     };
-  return { supervisor, lastLaunch, record };
+  // The score of the server at its launch, and of a command that it ran then.
+  const oomScores = async () =>
+    JSON.parse(await readFile(scores, "utf8")) as number[];
+  return { supervisor, lastLaunch, record, oomScores };
 }
 
 describe.skipIf(!pidNamespaces)("OpenCode server isolation", () => {
@@ -121,3 +134,28 @@ describe.skipIf(!pidNamespaces)("OpenCode server isolation", () => {
     plain.release();
   });
 });
+
+// Task 82adfb7c: the server outlives its helper, so its parent is pid 1 and the
+// office's sweep (server/oom-stamp.ts) does not reach it. Nothing sweeps here.
+// Raising is one-way: a test process that is itself at the agents' score, as in
+// an agent's shell, cannot show it. There, run this file with systemd-run --user.
+describe.skipIf(ownOomScore() >= AGENT_OOM_SCORE_ADJ)(
+  "the out-of-memory score of the OpenCode server",
+  () => {
+    for (const isolated of [true, false])
+      it.skipIf(isolated && !pidNamespaces)(
+        `is the agents' from its launch, for its commands too, ${isolated ? "in" : "without"} a namespace`,
+        async () => {
+          const o = await office();
+          switchOn = isolated;
+          const lease = await o.supervisor().acquire();
+          lease.release();
+          expect((await o.record()).isolated === true).toBe(isolated);
+          expect(await o.oomScores()).toEqual([
+            AGENT_OOM_SCORE_ADJ,
+            AGENT_OOM_SCORE_ADJ,
+          ]);
+        },
+      );
+  },
+);

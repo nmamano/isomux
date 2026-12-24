@@ -6,6 +6,7 @@ import type { ChildProcess } from "child_process";
 import { availableParallelism } from "os";
 import {
   createProcessGuard,
+  GUARD_FULL_READ_MS,
   GUARD_TICK_MS,
   parseProcessMarker,
   PROCESS_MARKER_ENV,
@@ -13,14 +14,15 @@ import {
   type ProcessGuard,
   type ProcessStop,
 } from "./process-guard.ts";
-import type { ProcTable } from "./proc-table.ts";
+import { readProcTable, type ProcTable } from "./proc-table.ts";
 
 // Stops that no office listened to yet.
 const HELD_STOPS = 100;
 
 export interface GuardHost {
   // Watch a child from its spawn to its end, and what it leaves behind after
-  // that. Nothing without a marker, or before start().
+  // that. Nothing before start(). Without a marker it only starts the reads
+  // for onTable.
   watch(
     child: ChildProcess,
     env: Record<string, string | undefined>,
@@ -34,6 +36,8 @@ export interface GuardHost {
   start(options?: {
     // Reads the table also with no child to watch, for this office.
     office?: string;
+    // Each full read, at least each GUARD_FULL_READ_MS. Without `office`,
+    // from the first child on.
     onTable?: (table: ProcTable) => void;
     beforeTick?: () => void;
   }): () => void;
@@ -46,6 +50,10 @@ export function createGuardHost(): GuardHost {
   const listeners = new Set<(stop: ProcessStop) => void>();
   const held: ProcessStop[] = [];
   let running = false;
+  let tableReader: ((table: ProcTable) => void) | undefined;
+  // The reads for tableReader while there is no guard.
+  let childStarted = false;
+  let lastRead: number | null = null;
 
   const onStop = (stop: ProcessStop) => {
     console.warn(
@@ -58,17 +66,28 @@ export function createGuardHost(): GuardHost {
     for (const listener of [...listeners]) listener(stop);
   };
 
-  function guardOf(
-    office: string,
-    onTable?: (table: ProcTable) => void,
-  ): ProcessGuard {
+  function guardOf(office: string): ProcessGuard {
     let guard = guards.get(office);
     if (!guard) {
       const cores = availableParallelism();
+      // One guard's reads are enough for the reader.
+      const onTable = guards.size === 0 ? tableReader : undefined;
       guard = createProcessGuard({ office, cores, onStop, onTable });
       guards.set(office, guard);
     }
     return guard;
+  }
+
+  function readWithoutGuard(): void {
+    if (!tableReader || !childStarted) return;
+    const now = performance.now();
+    if (lastRead !== null && now - lastRead < GUARD_FULL_READ_MS) return;
+    lastRead = now;
+    try {
+      tableReader(readProcTable());
+    } catch (error) {
+      console.error("[process-guard] the table's reader failed:", error);
+    }
   }
 
   function markerOf(env: Record<string, string | undefined>) {
@@ -80,6 +99,7 @@ export function createGuardHost(): GuardHost {
   return {
     watch(child, env, { isolated, cap }) {
       const marker = markerOf(env);
+      childStarted ||= running;
       if (!running || !marker || child.pid === undefined) return;
       const guard = guardOf(marker.office);
       const { pid: rootPid } = child;
@@ -106,9 +126,13 @@ export function createGuardHost(): GuardHost {
     start({ office, onTable, beforeTick } = {}) {
       if (process.platform !== "linux") return () => {};
       running = true;
-      if (office !== undefined) guardOf(office, onTable);
+      tableReader = onTable;
+      if (office !== undefined) guardOf(office);
       const tick = () => {
-        if (guards.size === 0) return;
+        if (guards.size === 0) {
+          readWithoutGuard();
+          return;
+        }
         beforeTick?.();
         for (const guard of guards.values()) {
           try {
@@ -123,6 +147,9 @@ export function createGuardHost(): GuardHost {
       timer.unref?.();
       return () => {
         running = false;
+        tableReader = undefined;
+        childStarted = false;
+        lastRead = null;
         clearInterval(timer);
         guards.clear();
       };

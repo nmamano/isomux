@@ -59,3 +59,15 @@ export async function waitFor(
   }
   return check();
 }
+
+// The oom_score_adj of a process, or this one's. Infinity where the system has
+// none, so a test that needs a low score skips there.
+export function oomScoreOf(pid: number | "self"): number {
+  try {
+    return Number(readFileSync(`/proc/${pid}/oom_score_adj`, "utf8"));
+  } catch {
+    return Infinity;
+  }
+}
+
+export const ownOomScore = (): number => oomScoreOf("self");

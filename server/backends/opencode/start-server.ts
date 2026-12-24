@@ -28,6 +28,7 @@ import {
   signalIsolated,
   statusHasExitCode,
 } from "../../process-isolation.ts";
+import { raiseOwnOomScore } from "../../oom-stamp.ts";
 import { lockDarwinFileUntilExit } from "./darwin-libsystem.ts";
 import { openCodeServerHealth } from "./server-health.ts";
 import {
@@ -549,6 +550,10 @@ for (const name of earlierOutputs)
   if (!keptOutputs.includes(name))
     await rm(join(startupOutputDir, name), { recursive: true, force: true });
 const debugDir = join(startupOutputDir, `${Date.now()}-${process.pid}`);
+// The server and all it starts inherit this helper's score. The office's sweep
+// does not reach them: the server outlives this helper. A refusal does not stop
+// the start.
+raiseOwnOomScore();
 let started: ServerRecord | null = null;
 // R5: a lost port gets a new one, at most 3 times.
 const OPENCODE_PORT_RETRIES = 3;

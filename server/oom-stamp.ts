@@ -34,6 +34,12 @@
 // inheritance: only a process whose whole ancestry is newer than the last sweep
 // is unmarked at all, and an agent takes seconds to come up in the first place.
 //
+// An agent runner (server/agent-runner/runner.ts) does the same sweep for the
+// agents of a member with their own OS user: the office's own does not reach
+// them. The shared OpenCode server is in neither tree, since it outlives the
+// helper that starts it: the helper raises itself first (raiseOwnOomScore), and
+// the server inherits that.
+//
 // Two properties keep the sweep cheap. A stamp is inherited, so a process born
 // after its parent was stamped already carries the value and the sweep does
 // nothing for it; and the sweep never lowers a value, so it converges and then
@@ -88,7 +94,7 @@ export interface OomSweepResult {
  * kernel holds, and this whole module exists because a value nobody read back
  * was wrong for a week.
  */
-function readAdj(procRoot: string, pid: number): number | null {
+function readAdj(procRoot: string, pid: number | "self"): number | null {
   let raw: string;
   try {
     raw = readFileSync(`${procRoot}/${pid}/oom_score_adj`, "utf8");
@@ -208,10 +214,41 @@ function defaultWriteAdj(path: string, value: number): void {
   writeFileSync(path, String(value));
 }
 
+export interface RaiseOwnOptions {
+  procRoot?: string;
+  target?: number;
+  /** The seam of StampOptions.writeAdj. */
+  writeAdj?: (path: string, value: number) => void;
+}
+
+/**
+ * Raise the calling process's own `oom_score_adj`, for what it starts next.
+ * Never lowers it. "skipped" where the system has none (macOS).
+ */
+export function raiseOwnOomScore(opts: RaiseOwnOptions = {}): StampOutcome {
+  const procRoot = opts.procRoot ?? DEFAULT_PROC_ROOT;
+  const target = opts.target ?? AGENT_OOM_SCORE_ADJ;
+  const current = readAdj(procRoot, "self");
+  if (current === null) return "skipped";
+  if (current >= target) return "already";
+  try {
+    (opts.writeAdj ?? defaultWriteAdj)(
+      `${procRoot}/self/oom_score_adj`,
+      target,
+    );
+  } catch {
+    return "refused";
+  }
+  const actual = readAdj(procRoot, "self");
+  return actual !== null && actual >= target ? "stamped" : "refused";
+}
+
 export interface OomStamperOptions {
   procRoot?: string;
   rootPid?: number;
   target?: number;
+  /** What the texts call this process. Default: "the office server". */
+  self?: string;
   log?: (message: string) => void;
   warn?: (message: string) => void;
 }
@@ -227,6 +264,7 @@ export function createAgentOomStamper(opts: OomStamperOptions = {}): {
   const procRoot = opts.procRoot ?? DEFAULT_PROC_ROOT;
   const rootPid = opts.rootPid ?? process.pid;
   const target = opts.target ?? AGENT_OOM_SCORE_ADJ;
+  const self = opts.self ?? "the office server";
   const log = opts.log ?? ((m: string) => console.log(m));
   const warn = opts.warn ?? ((m: string) => console.warn(m));
   let announced = false;
@@ -263,14 +301,14 @@ export function createAgentOomStamper(opts: OomStamperOptions = {}): {
         announced = true;
         const own = readAdj(procRoot, rootPid);
         log(
-          `[oom] the processes this office starts are biased toward being killed before the office server is, when the box runs out of memory (oom_score_adj=${target}; this server is at ${own ?? "an unknown value"}). It makes a runaway agent or build much more likely to be the one that goes.`,
+          `[oom] the processes that ${self} starts are biased toward being killed before it is, when the box runs out of memory (oom_score_adj=${target}; ${self} is at ${own ?? "an unknown value"}). It makes a runaway agent or build much more likely to be the one that goes.`,
         );
       }
       if (!warned && result.refused.length > 0) {
         warned = true;
         const { pid, detail } = result.refused[0];
         warn(
-          `[oom] could not bias pid ${pid} toward being killed before the office: asked for ${target}, ${detail}. Under memory pressure this box is more likely to kill the office server than it should be. Said once per office run.`,
+          `[oom] could not bias pid ${pid} toward being killed before ${self}: asked for ${target}, ${detail}. Under memory pressure this box is more likely to kill ${self} than it should be. Said once per run.`,
         );
       }
       return result;

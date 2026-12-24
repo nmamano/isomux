@@ -45,6 +45,8 @@ import { claudeTranscriptRestoredCostUSD } from "../claude-cost-state.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { createGuardHost, type GuardHost } from "../process-guard-host.ts";
 import { dropOwnProcessMarker } from "../process-guard.ts";
+import type { ProcTable } from "../proc-table.ts";
+import { agentOomStampSweep } from "../oom-stamp.ts";
 import {
   applyClaudeKeyMove,
   type ClaudeKeyStep,
@@ -183,6 +185,9 @@ export interface RunnerOptions {
   groupPollMs?: number;
   // Tests: the readText bound in place of RUNNER_READ_MAX.
   readMax?: number;
+  // Each full read of the process table; runnerMain sets the OOM stamp here
+  // (server/oom-stamp.ts).
+  onTable?: (table: ProcTable) => void;
   // Called after an "exit" op has closed the listener; default exits 0.
   onExit?: () => void;
 }
@@ -864,7 +869,7 @@ export function startRunner(options: RunnerOptions): { stop(): void } {
   const open = new Set<RunnerSocket>();
   // The guard of the sessions this runner starts (server/process-guard.ts).
   const guard = createGuardHost();
-  const stopGuard = guard.start();
+  const stopGuard = guard.start({ onTable: options.onTable });
   // Every group this runner sent SIGTERM to (also through a connection that
   // closed before the exit), until a check sees it gone.
   const signalled = new Set<number>();
@@ -1002,7 +1007,11 @@ export function runnerMain(
     );
     process.exit(1);
   }
-  startRunner(options);
+  startRunner({
+    ...options,
+    // The office's sweep does not reach what this runner starts.
+    onTable: agentOomStampSweep({ self: "the agent runner" }),
+  });
   console.log(`[agent-runner] listening on ${options.socketPath}`);
 }
 
