@@ -613,6 +613,14 @@ Coses que pots fer per ell:
   "settings.osUser.warned.other": "L'ordre ha acabat amb avisos.",
   "settings.osUser.stillRunning":
     "Alguns programes de {name} encara s'estan executant.",
+  "settings.osUser.stayed.office":
+    "Una conversa de {agent} no s'ha mogut. Encara és als fitxers de l'oficina.",
+  "settings.osUser.stayed.officeUnnamed":
+    "Una conversa no s'ha mogut. Encara és als fitxers de l'oficina.",
+  "settings.osUser.stayed.member":
+    "Una conversa de {agent} no s'ha mogut. Encara és a la carpeta personal del membre.",
+  "settings.osUser.stayed.memberUnnamed":
+    "Una conversa no s'ha mogut. Encara és a la carpeta personal del membre.",
   "settings.osUser.failedDetails": "Detalls",
   "settings.osUser.check.write":
     "L'ordre ha fallat: el seu usuari del sistema podria canviar els fitxers de l'oficina.",

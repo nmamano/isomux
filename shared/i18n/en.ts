@@ -620,6 +620,14 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.osUser.warned.one": "The command finished with a warning.",
   "settings.osUser.warned.other": "The command finished with warnings.",
   "settings.osUser.stillRunning": "Some programs of {name} are still running.",
+  "settings.osUser.stayed.office":
+    "A conversation of {agent} did not move. It is still in the office's files.",
+  "settings.osUser.stayed.officeUnnamed":
+    "A conversation did not move. It is still in the office's files.",
+  "settings.osUser.stayed.member":
+    "A conversation of {agent} did not move. It is still in the member's home.",
+  "settings.osUser.stayed.memberUnnamed":
+    "A conversation did not move. It is still in the member's home.",
   "settings.osUser.failedDetails": "Details",
   "settings.osUser.check.write":
     "The command failed: their OS user could change the office's files.",

@@ -20,6 +20,7 @@ import { useI18n } from "../i18n.tsx";
 import { useRecordingRedactor } from "../recording-mode.ts";
 import { shorten } from "../shorten.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
+import { parseMoveLeftLine } from "../../shared/move-left-line.ts";
 import { failureCheckId, type CheckId } from "../../shared/trusted-checks.ts";
 
 // Settings > Members > a member > OS user (server/member-os-user-view.ts,
@@ -37,7 +38,8 @@ import { failureCheckId, type CheckId } from "../../shared/trusted-checks.ts";
 // with a failure row under it after a failed or stopped command; a long
 // failure shows its first reason and folds the rest. A Run that succeeded
 // with warnings (task 1c868335) has its row in the same place: programs that
-// still run show in the open, and every other warning folds.
+// still run and conversations that stayed show in the open, and the
+// command's own lines fold.
 //
 // The page reads the state again every 3 s while it can still change: while
 // the command runs, and after a Copy until the state changes. It stops on
@@ -856,23 +858,61 @@ function FoldedLines({ children }: { children: ReactNode }) {
 // owner must not miss: programs of the OS user outlived the command.
 const STILL_RUNNING = /^some processes of (\S+) are still running$/;
 
-// The warnings of a Run that succeeded: programs that still run, in plain
-// words in the open, and every other warning folded. Also the member-os-user
-// ask card's.
+// The warnings of a Run that succeeded: programs that still run, and each
+// conversation that stayed, in plain words in the open. Every line but the
+// one about programs folds as the command printed it: a conversation's line
+// has the reason and the path. Also the member-os-user ask card's.
 export function WarningRow({ warnings }: { warnings: string[] }) {
-  const { rich, tn } = useI18n();
+  const { rich, t, tn } = useI18n();
   const important = warnings.find((warning) => STILL_RUNNING.test(warning));
   const name = important?.match(STILL_RUNNING)?.[1];
   const folded = warnings.filter((warning) => warning !== important);
+  const open: ReactNode[] = [];
+  if (name)
+    open.push(
+      rich("settings.osUser.stillRunning", { name: <Data>{name}</Data> }),
+    );
+  for (const warning of warnings) {
+    const stayed = parseMoveLeftLine(warning);
+    if (!stayed) continue;
+    const { agent, side } = stayed;
+    open.push(
+      <span data-testid="member-os-user-stayed">
+        {agent === null
+          ? t(`settings.osUser.stayed.${side}Unnamed`)
+          : rich(`settings.osUser.stayed.${side}`, {
+              agent: <Data>{agent}</Data>,
+            })}
+      </span>,
+    );
+  }
+  const [title, ...more] = open;
   return (
     <StatusRow
       kind="warning"
-      text={
-        name
-          ? rich("settings.osUser.stillRunning", { name: <Data>{name}</Data> })
-          : tn("settings.osUser.warned", warnings.length)
-      }
+      text={title ?? tn("settings.osUser.warned", warnings.length)}
     >
+      {more.length > 0 && (
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 4,
+            marginTop: 2,
+            marginBottom: -2,
+            marginLeft: 16,
+            // The scroll box cuts what a name's chip draws past its line.
+            paddingBlock: 2,
+            maxHeight: 200,
+            overflow: "auto",
+            overflowWrap: "anywhere",
+          }}
+        >
+          {more.map((line, i) => (
+            <div key={i}>{line}</div>
+          ))}
+        </div>
+      )}
       {folded.length > 0 && (
         <FoldedLines>
           {folded.map((warning, i) => (

@@ -571,6 +571,14 @@ export const zh: Catalog = {
   "settings.osUser.warned.one": "命令已完成，但有警告。",
   "settings.osUser.warned.other": "命令已完成，但有警告。",
   "settings.osUser.stillRunning": "{name} 的一些程序仍在运行。",
+  "settings.osUser.stayed.office":
+    "{agent} 的一个对话未能迁移。它仍在办公室的文件中。",
+  "settings.osUser.stayed.officeUnnamed":
+    "一个对话未能迁移。它仍在办公室的文件中。",
+  "settings.osUser.stayed.member":
+    "{agent} 的一个对话未能迁移。它仍在该成员的主目录中。",
+  "settings.osUser.stayed.memberUnnamed":
+    "一个对话未能迁移。它仍在该成员的主目录中。",
   "settings.osUser.failedDetails": "详细信息",
   "settings.osUser.check.write": "命令失败：其系统用户可以更改办公室的文件。",
   "settings.osUser.check.owner":

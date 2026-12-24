@@ -22,7 +22,8 @@
 //   under the state line, and is a final state. The warning that programs of
 //   the OS user still run is the row's title, a sentence that names the user
 //   as a value; every other warning is folded in a closed <details> (task
-//   ddeb916a);
+//   ddeb916a). A conversation that stayed is a sentence in the open too, and
+//   its whole line, with the reason and the path, is folded (task c49ffa9f);
 // - a trusted-check failure (task caa5ca07) shows a plain sentence for the
 //   first reason's check family instead of that raw reason, with every raw
 //   reason folded in a closed <details>, even a single one; a reason that
@@ -63,6 +64,10 @@ import {
   describeFailureLines,
   describeFailures,
 } from "../../server/split/trusted-checks.ts";
+import {
+  moveLeftReason,
+  moveLeftWarnings,
+} from "../../server/member-move-left.ts";
 import { outputWarnings } from "../../server/member-os-user-run.ts";
 
 const t = translatorFor("en").t;
@@ -1401,6 +1406,87 @@ it("knows each line by which the root command says that processes still run", as
     });
     m.rendered.unmount();
   }
+});
+
+// Nil, 2026-12-24: the page says that the conversation stayed and where; why,
+// and the path, are under Details.
+it("a conversation that stayed shows in the open, with its agent and side, whatever else the command warned of, and its reason and path only in the closed details", async () => {
+  const PATH = "/srv/stand-in/s-1.jsonl";
+  const reason = moveLeftReason("links");
+  const still = "some processes of isomux-mia are still running";
+  const unrelated = "cannot restore their units: the stand-in refused";
+  // What the row shows for these warnings.
+  const shown = async (warnings: string[]) => {
+    answers = [
+      view({
+        attempt: { action: "disable", status: "warned", at: 2, warnings },
+      }),
+    ];
+    const m = await mount();
+    const stayed = all(m, "member-os-user-stayed");
+    const read = {
+      ...warningRow(m),
+      stayed: stayed.map(textOutsideData),
+      stayedNames: stayed.map((el) => dataChips(el)),
+    };
+    m.rendered.unmount();
+    return read;
+  };
+  const stillWords = (await shown([still])).words;
+  // The sentences with the agent taken out: each side, named or not.
+  const sentences = new Set<string>();
+  for (const [side, own, other] of [
+    ["office", /\boffice\b/, /\bmember\b/],
+    ["member", /\bmember\b/, /\boffice\b/],
+  ] as const) {
+    const line = (agent: string | null) =>
+      moveLeftWarnings(
+        [{ kind: "conversation", agent, reason: "links", path: PATH }],
+        side,
+      )[0]!;
+    const count = moveLeftWarnings(
+      [{ kind: "more_conversations", count: 3 }],
+      side,
+    )[0]!;
+    const [scout, pip, unnamed] = [line("Scout"), line("Pip"), line(null)];
+    for (const [label, warnings, agents, runs] of [
+      ["alone", [scout], ["Scout"], false],
+      ["no agent", [unnamed], [null], false],
+      ["with still running", [scout, still], ["Scout"], true],
+      ["with an unrelated one", [unrelated, scout], ["Scout"], false],
+      [
+        "several, two of one agent",
+        [scout, scout, unrelated, unnamed, pip, count, still],
+        ["Scout", "Scout", null, "Pip"],
+        true,
+      ],
+    ] as [string, string[], (string | null)[], boolean][]) {
+      const row = await shown(warnings);
+      const named = agents.filter((agent) => agent !== null);
+      const folded = warnings.filter((warning) => warning !== still);
+      expect({ side, label, ...row }).toEqual({
+        side,
+        label,
+        names: [...(runs ? ["isomux-mia"] : []), ...named],
+        // Nothing else is in the open: no general title, no raw line.
+        words: (runs ? stillWords : "") + row.stayed.join(""),
+        details: CLOSED,
+        folded,
+        lines: folded.length,
+        stayed: row.stayed,
+        stayedNames: agents.map((agent) => (agent === null ? [] : [agent])),
+      });
+      for (const words of row.stayed) {
+        expect(words).toMatch(own);
+        expect(words).not.toMatch(other);
+        expect(words).not.toMatch(/[{}]|undefined|null/);
+        expect(words).not.toContain(reason);
+        expect(words).not.toContain(PATH);
+        sentences.add(words);
+      }
+    }
+  }
+  expect(sentences.size).toBe(4);
 });
 
 it("a short failure shows whole with no details, and a failure with no message or a stop shows its line", async () => {

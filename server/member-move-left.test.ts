@@ -1,8 +1,10 @@
 // The lines an owner reads about what a file move left behind
 // (server/member-move-left.ts, task 0410d3d9): the warnings of the root
-// command, printed in a root terminal and shown on the OS user page. The copy
-// is not matched, only what each line carries.
+// command, printed in a root terminal and shown on the OS user page, which
+// reads the agent and the side back from each conversation's line (task
+// c49ffa9f). The copy is not matched, only what each line carries.
 import { describe, expect, it } from "bun:test";
+import { parseMoveLeftLine } from "../shared/move-left-line.ts";
 import {
   conversationsLeft,
   MOVE_LEFT_LINES_MAX,
@@ -85,6 +87,62 @@ describe("moveLeftWarnings", () => {
     expect(lines[0]).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
     // The condition: the rest of the name is there.
     expect(lines[0]).toContain("[2J");
+  });
+});
+
+// The page has only the line: a Run reads it from the command's output.
+describe("parseMoveLeftLine", () => {
+  // MUTANTS: the agent's part ends at the first separator (dies on the name
+  // that holds a whole line); the sides swapped.
+  it("gives back the agent and the side of every conversation's line", () => {
+    const names = [
+      "Scout",
+      "Dr. Who: the 2nd",
+      "X did not move: a. It is still in the office's files: b",
+      "X did not move: a. It is still in the member's home.",
+      null,
+    ];
+    const paths = ["/office/s-1.jsonl", "/home/mia/My files/a: b.jsonl"];
+    let lines = 0;
+    for (const side of ["office", "member"] as const)
+      for (const reason of MOVE_LEFT_REASONS)
+        for (const agent of names)
+          for (const path of [...paths, undefined]) {
+            const [line] = moveLeftWarnings(
+              [conversation({ agent, reason, path })],
+              side,
+            );
+            expect({ line, parts: parseMoveLeftLine(line!) }).toEqual({
+              line,
+              parts: { agent, side },
+            });
+            lines++;
+          }
+    expect(lines).toBe(2 * MOVE_LEFT_REASONS.length * names.length * 3);
+  });
+
+  // MUTANT: the line is looked for anywhere in the warning (dies on the
+  // last one).
+  it("is null for the counts and for every other warning", () => {
+    const [line] = moveLeftWarnings([conversation()], "office");
+    expect(parseMoveLeftLine(line!)).not.toBeNull();
+    const others = [
+      ...moveLeftWarnings(
+        [
+          { kind: "more_conversations", count: 1 },
+          { kind: "files", count: 2 },
+        ],
+        "office",
+      ),
+      "some processes of isomux-mia are still running",
+      `cannot restore their units: ${line}`,
+    ];
+    expect(others).toHaveLength(4);
+    for (const other of others)
+      expect({ other, parts: parseMoveLeftLine(other) }).toEqual({
+        other,
+        parts: null,
+      });
   });
 });
 

@@ -615,6 +615,14 @@ Cosas que puedes hacer por él:
   "settings.osUser.warned.other": "El comando terminó con advertencias.",
   "settings.osUser.stillRunning":
     "Algunos programas de {name} siguen en ejecución.",
+  "settings.osUser.stayed.office":
+    "Una conversación de {agent} no se movió. Sigue en los archivos de la oficina.",
+  "settings.osUser.stayed.officeUnnamed":
+    "Una conversación no se movió. Sigue en los archivos de la oficina.",
+  "settings.osUser.stayed.member":
+    "Una conversación de {agent} no se movió. Sigue en la carpeta personal del miembro.",
+  "settings.osUser.stayed.memberUnnamed":
+    "Una conversación no se movió. Sigue en la carpeta personal del miembro.",
   "settings.osUser.failedDetails": "Detalles",
   "settings.osUser.check.write":
     "El comando falló: su usuario del sistema podría cambiar los archivos de la oficina.",

@@ -1,7 +1,10 @@
 // What a file move between the office and a member's own OS user left where
 // it was (member-move.ts, member-move-out.ts), for the owner: the warnings
 // of the root command and of the OS user page, and the chat line of a
-// manager change. No imports: the runner bundle takes the reason codes.
+// manager change. The runner bundle takes the reason codes from here, so it
+// imports only the line's own text.
+
+import { MOVE_LEFT_PLACE, moveLeftLine } from "../shared/move-left-line.ts";
 
 // Why a file did not move. The runner sends these codes; the office takes
 // any other text as "other".
@@ -87,7 +90,7 @@ export function moveLeftWarnings(
   left: readonly MoveLeft[],
   side: "office" | "member",
 ): string[] {
-  const where = side === "office" ? "the office's files" : "the member's home";
+  const where = MOVE_LEFT_PLACE[side];
   const lines: string[] = [];
   let more = 0;
   let files = 0;
@@ -98,7 +101,12 @@ export function moveLeftWarnings(
     else
       lines.push(
         clean(
-          `${one.agent === null ? "A conversation" : `A conversation of ${one.agent}`} did not move: ${REASON_TEXT[one.reason]}. It is still in ${where}${one.path ? `: ${one.path}` : "."}`,
+          moveLeftLine({
+            agent: one.agent,
+            side,
+            reason: REASON_TEXT[one.reason],
+            path: one.path,
+          }),
         ),
       );
   }
