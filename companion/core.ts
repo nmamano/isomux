@@ -28,6 +28,30 @@ import {
 } from "./grants";
 import { createHold } from "./hold";
 import { isPopupOf, POPUP_LIST_MS, POPUP_SCAN_MS } from "./identity";
+import {
+  FIND_CUT,
+  FIND_MANY,
+  FIND_MAX,
+  FIND_NONE,
+  FIND_SESSION,
+  LARGE_FAILED,
+  LARGE_READ,
+  LARGE_READ_MS,
+  type LargeRead,
+  MORE_CUT,
+  MORE_DETAIL,
+  MORE_END,
+  MORE_KEPT_MS,
+  MORE_NONE,
+  MORE_SESSION,
+  NO_ANSWER_DETAIL,
+  TREE_ROWS,
+  type Tail,
+  degradedReason,
+  newRows,
+  noAnswer,
+  rowKey,
+} from "./more-rows";
 import type { ToolResult } from "./mcp";
 import { cropPng, pngSize, type PixelRect } from "./png-crop";
 import {
@@ -39,9 +63,14 @@ import {
 } from "./scroll-check";
 import {
   cutTree,
+  findRows,
+  rowLines,
+  treeRows,
   pagesMoved,
+  type TreeRow,
   webPages,
   withoutBehind,
+  withoutHints,
   type ShownPage,
 } from "./web-pages";
 import {
@@ -90,14 +119,12 @@ export const CHECK_SESSION = "isomux-scroll-check";
 // pages behind come first. These limits reach the shown page; the time is
 // below CHECK_READ_MS.
 const PAST_PAGES = { max_elements: 5000, timeout_ms: 4000 };
-// The agent still gets a read of the driver's normal size.
-const TREE_ROWS = 250;
 
 const pagesDetail = (count: number) =>
   count === 1
     ? "1 web page in a tab behind the shown one is left out."
     : `${count} web pages in tabs behind the shown one are left out.`;
-const ROWS_DETAIL = `The tree stops at ${TREE_ROWS} rows. For the rest, take a screenshot.`;
+
 const NO_PAGE_DETAIL =
   "The shown web page could not be read. Take a screenshot and use x and y.";
 
@@ -348,6 +375,8 @@ const IMAGES_KEPT = 4;
 type Snapshot = {
   window: number;
   rows: Map<number, PixelRect | undefined>;
+  // A larger read: the rows the agent got of it. Only those have an id.
+  given?: Set<number>;
   screenshot: boolean;
   // Each row's role and place in screen points, from the structured
   // elements: a select finds its dropdown again by them. centre: of its
@@ -651,9 +680,17 @@ export function createCore(given: CoreDeps): Core {
   const snapshots = new Map<string, Snapshot>();
   // The snapshot of each window's last read.
   const lastRead = new Map<number, string>();
-  // The screenshot of the last read of the last IMAGES_KEPT windows read, in
-  // memory only: it leaves the computer only as a crop an agent asks for.
-  const images = new Map<number, { snapshot: string; png?: string }>();
+  // The snapshots of the larger reads since each window's last read: the ids
+  // of all of them are good.
+  const further = new Map<number, { more?: string; find?: string }>();
+  // The screenshot of each of these reads, for the last IMAGES_KEPT windows
+  // read, in memory only: it leaves the computer only as a crop an agent asks
+  // for.
+  const images = new Map<number, Map<string, string | undefined>>();
+  // What `more` goes on from, for the same windows.
+  const tails = new Map<number, Tail>();
+  // The end of the last `more` in each window.
+  const paging = new Map<number, Promise<unknown>>();
   // The open prompt of each app key, shared by every call for that app,
   // and the prompts whose card is open, by card id.
   const prompts = new Map<string, OpenPrompt>();
@@ -683,16 +720,58 @@ export function createCore(given: CoreDeps): Core {
       snapshots.delete(snapshots.keys().next().value!);
   };
 
-  const keepRead = (window: number, snapshot: string, png?: string) => {
+  const forget = (id: string | undefined) => {
+    if (id) snapshots.delete(id);
+  };
+
+  // The agent's read of a window. tail: undefined when `more` has nothing to
+  // go on from.
+  const keepRead = (
+    window: number,
+    snapshot: string | undefined,
+    png: string | undefined,
+    tail: Tail | undefined,
+  ) => {
+    const old = further.get(window);
+    forget(old?.more);
+    forget(old?.find);
+    further.delete(window);
+    tails.delete(window);
+    if (tail) tails.set(window, tail);
+    while (tails.size > IMAGES_KEPT) tails.delete(tails.keys().next().value!);
+    if (!snapshot) return;
     lastRead.delete(window);
     lastRead.set(window, snapshot);
     while (lastRead.size > SNAPSHOTS_KEPT)
       lastRead.delete(lastRead.keys().next().value!);
     images.delete(window);
-    images.set(window, { snapshot, ...(png ? { png } : {}) });
+    images.set(window, new Map([[snapshot, png]]));
     while (images.size > IMAGES_KEPT)
       images.delete(images.keys().next().value!);
   };
+
+  // A larger read, in the place of the last one of its kind.
+  const keepFurther = (
+    window: number,
+    kind: "more" | "find",
+    snapshot: string,
+    png: string | undefined,
+  ) => {
+    const old = further.get(window);
+    forget(old?.[kind]);
+    images.get(window)?.delete(old?.[kind] ?? "");
+    images.get(window)?.set(snapshot, png);
+    further.delete(window);
+    further.set(window, { ...old, [kind]: snapshot });
+    while (further.size > SNAPSHOTS_KEPT)
+      further.delete(further.keys().next().value!);
+  };
+
+  // Whether a snapshot is of the window as the agent knows it now.
+  const isCurrent = (window: number, snapshot: string) =>
+    lastRead.get(window) === snapshot ||
+    further.get(window)?.more === snapshot ||
+    further.get(window)?.find === snapshot;
 
   // Another agent has the computer: this one waits.
   const refuseBusy = (agent: ComputerCall["agent"]) => {
@@ -710,7 +789,9 @@ export function createCore(given: CoreDeps): Core {
     if (!hold.take(call)) return;
     snapshots.clear();
     lastRead.clear();
+    further.clear();
     images.clear();
+    tails.clear();
     raises.clear();
     readSince = new Set();
   };
@@ -930,7 +1011,7 @@ export function createCore(given: CoreDeps): Core {
   function element(window: number, value: unknown): string {
     const m = typeof value === "string" ? ELEMENT.exec(value) : null;
     const snapshot = m ? snapshots.get(m[1]) : undefined;
-    const known = snapshot?.rows.has(Number(m?.[2]));
+    const known = (snapshot?.given ?? snapshot?.rows)?.has(Number(m?.[2]));
     if (!m || !snapshot || snapshot.window !== window || !known)
       refuse(
         "element_unknown",
@@ -994,6 +1075,39 @@ export function createCore(given: CoreDeps): Core {
     };
   }
 
+  // What a state call asks for past a read's first rows.
+  function furtherOf(
+    args: Record<string, unknown>,
+  ): { more: true } | { find: string } | undefined {
+    if (args.more !== undefined && typeof args.more !== "boolean")
+      refuse("bad_field", "more must be true or false.");
+    const { find } = args;
+    if (
+      find !== undefined &&
+      (typeof find !== "string" ||
+        !find.trim() ||
+        find.length > FIND_MAX ||
+        CONTROL_CHARS.test(find))
+    )
+      refuse(
+        "bad_field",
+        `find must be a text of 1 to ${FIND_MAX} characters, with no control characters.`,
+      );
+    if (args.more !== true && find === undefined) return undefined;
+    if (args.more === true && find !== undefined)
+      refuse("bad_field", "Give more or find, not both.");
+    if (
+      ["screenshot", "element", "x", "y", "width", "height"].some(
+        (k) => args[k] !== undefined && args[k] !== false,
+      )
+    )
+      refuse(
+        "bad_field",
+        "more and find take no screenshot, element, x, y, width or height.",
+      );
+    return typeof find === "string" ? { find } : { more: true };
+  }
+
   // Where an element of the window's last read is, as a drag end: the
   // centre of its frame, in pixels of that read's screenshot (the driver's
   // drag takes pixels of the window's last screenshot).
@@ -1002,7 +1116,7 @@ export function createCore(given: CoreDeps): Core {
     value: unknown,
   ): { x: number; y: number } {
     const [snapshot, row] = element(window, value).split(":");
-    if (lastRead.get(window) !== snapshot)
+    if (!isCurrent(window, snapshot))
       refuse(
         "element_unknown",
         "That element is not from the last state of this window. Read the window again.",
@@ -1018,9 +1132,8 @@ export function createCore(given: CoreDeps): Core {
     const y = frame!.y + frame!.h / 2;
     // The image of that read, when it is still kept, tells whether the
     // centre is inside it.
-    const kept = images.get(window);
-    const size =
-      kept?.snapshot === snapshot && kept.png ? pngSize(kept.png) : undefined;
+    const kept = images.get(window)?.get(snapshot);
+    const size = kept ? pngSize(kept) : undefined;
     if (x < 0 || y < 0 || (size && (x >= size.width || y >= size.height)))
       refuse(
         "element_unplaced",
@@ -1310,6 +1423,29 @@ export function createCore(given: CoreDeps): Core {
   // pid: the target window's process, for a refusal under its own popup.
   function driverAnswer(result: ToolResult, pid?: number): ComputerResult {
     const detail = result.text.slice(0, DRIVER_TEXT_MAX);
+    // The driver no longer has the read that the element or the point is
+    // from, and its text names sessions and tools agents do not have.
+    const gone = [
+      result.structured?.code,
+      (result.structured?.refusal as { code?: unknown } | undefined)?.code,
+    ];
+    if (result.isError && gone.includes("stale_element_token"))
+      return {
+        kind: "result",
+        id: "",
+        ok: false,
+        code: "element_unknown",
+        error:
+          "That element is not from the last state of this window. Read the window again.",
+      };
+    if (result.isError && gone.includes("screenshot_context_missing"))
+      return {
+        kind: "result",
+        id: "",
+        ok: false,
+        code: "read_again",
+        error: "x and y need a new read of this window. Read it with state.",
+      };
     // The Mac driver refuses a background click that would open a web
     // dropdown's menu (the menu brings the browser in front), and its text
     // names tools agents do not have.
@@ -1744,18 +1880,51 @@ export function createCore(given: CoreDeps): Core {
   // The agent's read. On Windows a web page behind the shown one is left
   // out, and a read that such a page used up is done again with more room.
   // details: what the agent is told about it.
-  async function stateRead(
-    base: Base,
-  ): Promise<{ result: ToolResult; shown?: ShownPage[]; details: string[] }> {
+  async function stateRead(base: Base): Promise<{
+    result: ToolResult;
+    shown?: ShownPage[];
+    details: string[];
+    tail?: Tail;
+  }> {
     // "both" adds each element's frame to the markdown tree.
     const args = { ...base, tree_format: "both" };
-    const first = await readWindow(args);
+    // rows: of the read, `cut` when others were left out.
+    const answer = (
+      result: ToolResult,
+      rows: TreeRow[],
+      shown: ShownPage[] | undefined,
+      details: string[],
+      cut = false,
+    ) => {
+      const stopped = cut || result.structured?.truncated === true;
+      const numbered = rows.some((r) => r.index !== undefined);
+      return {
+        result,
+        shown,
+        details: [
+          ...details,
+          ...(noAnswer(result)
+            ? [NO_ANSWER_DETAIL]
+            : stopped && numbered
+              ? [MORE_DETAIL]
+              : []),
+        ],
+        ...(numbered
+          ? {
+              tail: {
+                keys: rows.map(rowKey),
+                whole: !stopped && result.structured?.degraded !== true,
+              },
+            }
+          : {}),
+      };
+    };
+    const first = withoutHints(await readWindow(args));
+    if (first.isError) return { result: first, details: [] };
     const pages =
-      first.isError || (deps.platform ?? "win32") !== "win32"
-        ? undefined
-        : webPages(first);
+      (deps.platform ?? "win32") === "win32" ? webPages(first) : undefined;
     if (!pages?.behind.length)
-      return { result: first, shown: pages?.shown, details: [] };
+      return answer(first, treeRows(first).rows, pages?.shown, []);
     let read = first;
     let found = pages;
     if (first.structured?.truncation_reason === "node_budget") {
@@ -1774,19 +1943,262 @@ export function createCore(given: CoreDeps): Core {
           shown: [],
           details: [NO_PAGE_DETAIL],
         };
-      read = second;
+      read = withoutHints(second);
       found = webPages(second, true)!;
     }
-    const { result, more } = cutTree(read, found, TREE_ROWS);
-    return {
+    const { result, rows, more } = cutTree(read, found, TREE_ROWS);
+    return answer(
       result,
-      shown: found.shown,
-      details: [
+      rows,
+      found.shown,
+      [
         ...(found.shown.length ? [] : [NO_PAGE_DETAIL]),
         ...(found.behind.length ? [pagesDetail(found.behind.length)] : []),
-        ...(more ? [ROWS_DETAIL] : []),
+      ],
+      more,
+    );
+  }
+
+  // Keeps what the companion knows of a read. before: the open windows at
+  // its start. A popup that opened or closed during the read counts too.
+  function recordRead(
+    window: number,
+    result: ToolResult,
+    shown: ShownPage[] | undefined,
+    before: TopWindow[],
+    larger?: { given: Set<number>; placed: boolean },
+  ) {
+    const popup = popupOf(before, window);
+    const over = [before, openWindows()].flatMap((windows) =>
+      popupsOver(windows, window),
+    );
+    const snapshot = snapshotId(result);
+    const captured = result.images.find(
+      (i) => i.mimeType === "image/png",
+    )?.data;
+    const rows = parseRows(result);
+    const kinds = parseKinds(result);
+    const inPopup = [...kinds].flatMap(([row, { centre }]) =>
+      centre && over.some((w) => inRect(w.rect, centre)) ? [row] : [],
+    );
+    const size = captured && desktop ? pngSize(captured) : undefined;
+    if (snapshot)
+      remember(snapshot, {
+        window,
+        rows,
+        screenshot: larger ? larger.placed : captured !== undefined,
+        kinds,
+        ...(larger ? { given: larger.given } : {}),
+        ...(shown ? { shown } : {}),
+        ...(size ? { size } : {}),
+        ...(popup ? { popup: popup.rect } : {}),
+        ...(inPopup.length ? { inPopup: new Set(inPopup) } : {}),
+      });
+    return { snapshot, captured, rows };
+  }
+
+  // The larger read of `more` and `find`, in a driver session of its own.
+  // Refused when the agent's read of the window is another one after it.
+  async function largeRead(
+    base: Base,
+    kind: "more" | "find",
+  ): Promise<LargeRead> {
+    const window = base.window_id;
+    const last = lastRead.get(window);
+    const tail = tails.get(window);
+    const since = tail?.read;
+    const before = openWindows();
+    const raw = await readWindow(
+      {
+        ...base,
+        tree_format: "both",
+        session: kind === "more" ? MORE_SESSION : FIND_SESSION,
+        ...LARGE_READ,
+      },
+      LARGE_READ_MS,
+    ).catch(() => undefined);
+    if (
+      lastRead.get(window) !== last ||
+      (kind === "more" && (tails.get(window) !== tail || tail?.read !== since))
+    )
+      refuse(
+        "read_again",
+        "This window was read again during this call. Go on from that read, or try again.",
+      );
+    const failed = (reason?: string) =>
+      refuse(
+        "read_failed",
+        joinReasons([LARGE_FAILED, ...(reason ? [reason] : [])]),
+      );
+    if (!raw || raw.isError) failed();
+    const read = withoutHints(raw!);
+    const pages =
+      (deps.platform ?? "win32") === "win32"
+        ? webPages(read, shownPages(window) !== undefined)
+        : undefined;
+    const { rows } = treeRows(read, pages);
+    const noPage = !!pages?.behind.length && !pages.shown.length;
+    const reason = degradedReason(read);
+    if (
+      !snapshotId(read) ||
+      (!noPage && rows.every((r) => r.index === undefined))
+    )
+      failed(reason);
+    const given = new Set<number>();
+    const mine = images.get(window)?.get(last ?? "");
+    const size = mine && pngSize(mine);
+    const png = read.images.find((i) => i.mimeType === "image/png")?.data;
+    const own = png && pngSize(png);
+    const placed =
+      !!size && !!own && size.width === own.width && size.height === own.height;
+    if (kind === "more") {
+      // Rows that repeat what the agent has are no new ones.
+      if (
+        !newRows(tail!.keys, rows).length &&
+        (read.structured?.truncated === true || reason)
+      )
+        failed(noPage ? NO_PAGE_DETAIL : reason);
+    }
+    const {
+      snapshot,
+      captured,
+      rows: places,
+    } = recordRead(
+      window,
+      {
+        ...(pages ? withoutBehind(read, pages) : read),
+        text: rowLines(rows).join("\n"),
+      },
+      pages?.shown,
+      before,
+      { given, placed },
+    );
+    keepFurther(window, kind, snapshot!, captured);
+    return {
+      snapshot: snapshot!,
+      rows,
+      parents: new Map(
+        [...snapshots.get(snapshot!)!.kinds!].map(([n, k]) => [n, k.parent]),
+      ),
+      given,
+      ...(placed ? { places } : {}),
+      complete: read.structured?.truncated !== true && !reason && !noPage,
+      details: [
+        ...(noPage ? [NO_PAGE_DETAIL] : []),
+        ...(reason ? [reason] : []),
       ],
     };
+  }
+
+  // The answer with rows of a larger read: from now on they have an id.
+  function giveRows(
+    id: string,
+    read: LargeRead,
+    rows: TreeRow[],
+    details: string[],
+  ): ComputerResult {
+    for (const { index } of rows)
+      if (index !== undefined) read.given.add(index);
+    const tree = rowLines(rows).join("\n");
+    return {
+      kind: "result",
+      id,
+      ok: true,
+      tree: read.places ? withFrames(tree, read.places) : tree,
+      snapshot: read.snapshot,
+      ...(details.length ? { detail: joinReasons(details) } : {}),
+    };
+  }
+
+  // One `more` at a time in a window: the next one takes the next page of the
+  // same read. undefined: nothing to go on from.
+  async function moreInTurn(
+    id: string,
+    base: Base,
+    started: number,
+  ): Promise<ComputerResult | undefined> {
+    const window = base.window_id;
+    const before = paging.get(window);
+    const mine = (async () => {
+      await before?.catch(() => {});
+      const tail = tails.get(window);
+      return tail && moreRows(id, base, tail, started);
+    })();
+    paging.set(window, mine);
+    try {
+      return await mine;
+    } finally {
+      if (paging.get(window) === mine) paging.delete(window);
+    }
+  }
+
+  // `more`: the rows after those the agent has.
+  async function moreRows(
+    id: string,
+    base: Base,
+    tail: Tail,
+    started: number,
+  ): Promise<ComputerResult> {
+    const none = (detail: string): ComputerResult => ({
+      kind: "result",
+      id,
+      ok: true,
+      tree: "",
+      detail,
+    });
+    if (tail.whole) return none(MORE_NONE);
+    let read = tail.read;
+    if (read && read.next >= read.rest.length)
+      return none(read.complete ? MORE_NONE : MORE_CUT);
+    const at = performance.now();
+    if (!read || at - read.at >= MORE_KEPT_MS) {
+      // After a wait for another `more` that failed: a read now could end
+      // after the office stops waiting.
+      if (at - started > PROMPT_WAIT_MS + 5_000)
+        refuse("read_failed", LARGE_FAILED);
+      const larger = await largeRead(base, "more");
+      if (read) {
+        const missing = new Set(read.rest.slice(read.next));
+        tail.keys = read.rows.filter((r) => !missing.has(r)).map(rowKey);
+      }
+      const rest = newRows(tail.keys, larger.rows);
+      read = { ...larger, at, rest, next: 0 };
+      tail.read = read;
+      if (!rest.length)
+        return none(
+          joinReasons([...read.details, read.complete ? MORE_NONE : MORE_CUT]),
+        );
+    }
+    const rows = read.rest.slice(read.next, read.next + TREE_ROWS);
+    read.next += rows.length;
+    return giveRows(id, read, rows, [
+      ...read.details,
+      read.next < read.rest.length
+        ? MORE_DETAIL
+        : read.complete
+          ? MORE_END
+          : MORE_CUT,
+    ]);
+  }
+
+  // `find`: the rows with a text, and the rows they are in.
+  async function findText(
+    id: string,
+    base: Base,
+    find: string,
+  ): Promise<ComputerResult> {
+    const read = await largeRead(base, "find");
+    const { rows, more } = findRows(read.rows, read.parents, find, TREE_ROWS);
+    return giveRows(id, read, rows, [
+      ...read.details,
+      ...(more
+        ? [FIND_MANY]
+        : !read.complete
+          ? [FIND_CUT]
+          : rows.length
+            ? []
+            : [FIND_NONE]),
+    ]);
   }
 
   // Reads the window after an input until two reads agree (at most
@@ -2041,10 +2453,18 @@ export function createCore(given: CoreDeps): Core {
 
     // A state screenshot of one element or one region: its fields are
     // checked before the grant and before any read.
+    const past = action === "state" ? furtherOf(args) : undefined;
     const shot = action === "state" ? screenshotOf(args) : undefined;
 
     const t = await target(call, args.window);
-    if (action !== "state" && action !== "raise") refuseUnread(t.window);
+    // An element of a `find` is from a read of this agent, also with no other
+    // read of the window. A point is not.
+    const byFind =
+      typeof args.element === "string" &&
+      further.get(t.window)?.find === args.element.split(":")[0] &&
+      ["x", "y", "toX", "toY"].every((k) => args[k] === undefined);
+    if (action !== "state" && action !== "raise" && !byFind)
+      refuseUnread(t.window);
     const name = t.identity.name || t.identity.exeName;
     const base = { pid: t.pid, window_id: t.window };
 
@@ -2053,7 +2473,7 @@ export function createCore(given: CoreDeps): Core {
         if (shot?.kind === "element") {
           element(t.window, shot.element);
           const [snapshot, row] = shot.element.split(":");
-          if (lastRead.get(t.window) !== snapshot)
+          if (!isCurrent(t.window, snapshot))
             refuse(
               "element_unknown",
               "That element is not from the last state of this window. Read the window again.",
@@ -2071,12 +2491,13 @@ export function createCore(given: CoreDeps): Core {
             ...(png ? { png } : {}),
             ...(detail ? { detail } : {}),
           });
-          if (!kept || kept.snapshot !== snapshot)
+          if (!kept?.has(snapshot))
             return answer(
               undefined,
               "No image: the screenshot of that read is no longer kept. Read the window again.",
             );
-          if (!kept.png)
+          const image = kept.get(snapshot);
+          if (!image)
             return answer(undefined, "No image: that read took no screenshot.");
           if (!frame)
             return answer(
@@ -2084,51 +2505,33 @@ export function createCore(given: CoreDeps): Core {
               "No image: that element has no position on the screen.",
             );
           const rect = wholePixels(frame);
-          if (!meetsImage(kept.png, rect))
+          if (!meetsImage(image, rect))
             return answer(
               undefined,
               "No image: that element is outside the window's screenshot. Scroll it into view, then read the window again.",
             );
-          const crop = cropPng(kept.png, rect);
+          const crop = cropPng(image, rect);
           return crop
             ? answer(crop)
             : answer(undefined, "No image: the screenshot could not be cut.");
         }
         deps.log(`${agent.name} reads ${name}`);
+        if (past && "find" in past) return findText(call.id, base, past.find);
+        const next = past && (await moreInTurn(call.id, base, started));
+        if (next) return next;
         // The driver always captures: its pixel clicks are placed on the
         // last screenshot it took. The image goes to the office only when
         // asked.
         const before = openWindows();
-        const { result, shown, details } = await stateRead(base);
+        const { result, shown, details, tail } = await stateRead(base);
         if (result.isError) return driverAnswer(result);
-        const popup = popupOf(before, t.window);
-        // A popup that opened or closed during the read counts too.
-        const over = [before, openWindows()].flatMap((windows) =>
-          popupsOver(windows, t.window),
+        const { snapshot, captured, rows } = recordRead(
+          t.window,
+          result,
+          shown,
+          before,
         );
-        const snapshot = snapshotId(result);
-        const captured = result.images.find(
-          (i) => i.mimeType === "image/png",
-        )?.data;
-        const rows = parseRows(result);
-        const kinds = parseKinds(result);
-        const inPopup = [...kinds].flatMap(([row, { centre }]) =>
-          centre && over.some((w) => inRect(w.rect, centre)) ? [row] : [],
-        );
-        const size = captured && desktop ? pngSize(captured) : undefined;
-        if (snapshot) {
-          remember(snapshot, {
-            window: t.window,
-            rows,
-            screenshot: captured !== undefined,
-            kinds,
-            ...(shown ? { shown } : {}),
-            ...(size ? { size } : {}),
-            ...(popup ? { popup: popup.rect } : {}),
-            ...(inPopup.length ? { inPopup: new Set(inPopup) } : {}),
-          });
-          keepRead(t.window, snapshot, captured);
-        }
+        keepRead(t.window, snapshot, captured, tail);
         readSince?.add(t.window);
         // Frames only with a screenshot: with none, they point to pixels
         // that do not exist.
@@ -2139,12 +2542,8 @@ export function createCore(given: CoreDeps): Core {
         // agent why the tree is empty. A screenshot asked for and not taken
         // (Screen Recording off): its reason tells the agent why.
         const reasons: string[] = [...details];
-        const degraded = result.structured?.degraded_reason;
-        if (
-          result.structured?.degraded === true &&
-          typeof degraded === "string"
-        )
-          reasons.push(degraded);
+        const degraded = degradedReason(result);
+        if (degraded && !reasons.includes(degraded)) reasons.push(degraded);
         const error = result.structured?.screenshot_error as
           { reason?: unknown } | undefined;
         if (shot && !png && typeof error?.reason === "string") {
@@ -2377,7 +2776,13 @@ export function createCore(given: CoreDeps): Core {
         const from = dragEnd(t.window, args.element, args.x, args.y);
         const to = dragEnd(t.window, args.toElement, args.toX, args.toY);
         const before = await viewRead(base);
-        refuseMoved(shownPages(t.window), before?.pages);
+        for (const end of [args.element, args.toElement])
+          refuseMoved(
+            end === undefined
+              ? shownPages(t.window)
+              : snapshots.get((end as string).split(":")[0])?.shown,
+            before?.pages,
+          );
         refuseCovered(t.window, [
           (args.element as string | undefined) ?? from,
           (args.toElement as string | undefined) ?? to,
@@ -2415,7 +2820,7 @@ export function createCore(given: CoreDeps): Core {
         const option = args.option as string;
         const token = element(t.window, args.element);
         const [snapshot, row] = token.split(":");
-        if (lastRead.get(t.window) !== snapshot)
+        if (!isCurrent(t.window, snapshot))
           refuse(
             "element_unknown",
             "That element is not from the last state of this window. Read the window again.",

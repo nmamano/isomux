@@ -46,7 +46,18 @@ export const COMPUTER_ACTION_FIELDS: Record<ComputerAction, readonly string[]> =
   {
     apps: [],
     open: ["app"],
-    state: ["window", "screenshot", "element", "x", "y", "width", "height"],
+    // more: the rows after those the agent has; find: the rows with a text.
+    state: [
+      "window",
+      "screenshot",
+      "element",
+      "x",
+      "y",
+      "width",
+      "height",
+      "more",
+      "find",
+    ],
     click: ["window", "element", "x", "y", "button", "double"],
     // A field the tree leaves out is typed into by its point, as for click.
     type: ["window", "element", "x", "y", "text"],

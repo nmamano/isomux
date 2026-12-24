@@ -8,343 +8,39 @@ import { test, expect, afterAll } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { CHECK_SESSION, createCore, type CoreDeps } from "./core";
-import { GrantStore, appKey, type AppIdentity } from "./grants";
-import type { ToolResult } from "./mcp";
-import type {
-  ComputerAction,
-  ComputerCall,
-  ComputerResult,
-} from "../shared/computer-protocol";
-import { fakeDriver } from "./test-fixtures/driver";
-import { encodePng, placePng } from "./test-fixtures/png";
-import { charmap, desktop, mac } from "./test-fixtures/apps";
+import type { AppIdentity } from "./grants";
+import type { ComputerAction } from "../shared/computer-protocol";
+import { charmap, mac } from "./test-fixtures/apps";
+import {
+  BEHIND,
+  BOUNDS,
+  NO_SCREENSHOT,
+  SHOWN,
+  button,
+  buttons,
+  chromeWindow,
+  codeOf,
+  driverId,
+  ok,
+  page,
+  rowsOf,
+  text,
+  treeSetup,
+  type Box,
+  type Node,
+  type Read,
+  type View,
+} from "./test-fixtures/window-tree";
 
 const dir = mkdtempSync(join(tmpdir(), "companion-pages-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-
-const WINDOW = 701;
-const PID = 6000;
-const chrome = desktop(
-  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-  "Google Chrome",
-);
-
-// ---------------------------------------------------------------------------
-// A window as UI Automation sees it, and Cua Driver 0.68.0's read of it.
-
-type Box = [x: number, y: number, w: number, h: number];
-interface Node {
-  role: string;
-  name?: string;
-  value?: string;
-  id?: string;
-  at?: Box;
-  // No element_index: a pane, or display-only text (an observation).
-  plain?: boolean;
-  kids?: Node[];
-}
-interface View {
-  // window_bounds; "none": the read does not give it.
-  bounds: Box | "none";
-  root: Node;
-}
-
-// The numbers of the measurement: Chrome maximized on a 1920x1080 monitor at
-// 96 dpi. The window's rectangle has 8 hidden pixels on each side, and the
-// page behind is higher than the shown one by the height of Chrome's bars.
-const BOUNDS: Box = [908, -1088, 1936, 1096];
-const SHOWN: Box = [916, -993, 1920, 993];
-const BEHIND: Box = [916, -1080, 1920, 993];
-// The same page under an information bar.
-const UNDER_BAR: Box = [916, -937, 1920, 937];
-
-const button = (name: string, at: Box = [956, -953, 160, 40]): Node => ({
-  role: "Button",
-  name,
-  at,
-});
-const text = (name: string): Node => ({ role: "Text", name, plain: true });
-const buttons = (prefix: string, count: number, top = -950): Node[] =>
-  Array.from({ length: count }, (_, i) =>
-    button(`${prefix} ${i}`, [956, top + i * 20, 160, 18]),
-  );
-const page = (name: string, at: Box, kids: Node[], url?: string): Node => ({
-  role: "Document",
-  name,
-  value: url ?? `https://${name.replaceAll(" ", "-")}.example/page`,
-  id: "RootWebArea",
-  at,
-  kids,
-});
-
-// Chrome's own part of the window: the toolbar, and the shown pages at the
-// depth where Chrome has them (7).
-const browser = (shown: Node[], toolbar: Node[] = [button("Reload")]): Node => {
-  let node: Node = { role: "Pane", plain: true, kids: shown };
-  for (let i = 0; i < 4; i++)
-    node = { role: "Pane", plain: true, kids: [node] };
-  return {
-    role: "Pane",
-    name: "Google Chrome",
-    plain: true,
-    kids: [...toolbar, node],
-  };
-};
-const chromeWindow = (
-  behind: Node[],
-  shown: Node[],
-  options: { bounds?: Box | "none"; toolbar?: Node[] } = {},
-): View => ({
-  bounds: options.bounds ?? BOUNDS,
-  root: {
-    role: "Window",
-    name: "Google Chrome",
-    plain: true,
-    kids: [...behind, browser(shown, options.toolbar)],
-  },
-});
-
-interface Walked {
-  index?: number;
-  depth: number;
-  web: boolean;
-  node: Node;
-}
-// The driver's walk: depth first, cut at max_elements nodes (250 by default)
-// or at timeout_ms (1000 by default).
-function walk(root: Node, max: number, timeoutMs: number, nodeMs: number) {
-  const seen: Walked[] = [];
-  let reason: string | undefined;
-  let index = 0;
-  const visit = (node: Node, depth: number, web: boolean) => {
-    if (reason) return;
-    if (seen.length >= max) return void (reason = "node_budget");
-    if ((seen.length + 1) * nodeMs > timeoutMs)
-      return void (reason = "timeout");
-    seen.push({
-      ...(node.plain ? {} : { index: index++ }),
-      depth,
-      web,
-      node,
-    });
-    for (const kid of node.kids ?? [])
-      visit(kid, depth + 1, web || node.role === "Document");
-  };
-  visit(root, 0, false);
-  return { seen, reason };
-}
-
-// format_node_line: names and values are raw, line breaks included.
-const line = ({ index, depth, node }: Walked): string => {
-  const name = node.name !== undefined ? ` "${node.name}"` : "";
-  if (index === undefined) return `${"  ".repeat(depth)}- ${node.role}${name}`;
-  const attrs = [
-    ...(node.value !== undefined ? [`value="${node.value}"`] : []),
-    ...(node.id ? [`id=${node.id}`] : []),
-    "actions=[invoke]",
-  ];
-  return `${"  ".repeat(depth)}- [${index}] ${node.role}${name} [${attrs.join(" ")}]`;
-};
-
-type Fault = "error" | "throw" | "degraded" | "empty";
-interface Read {
-  args: Record<string, unknown>;
-  check: boolean;
-  snapshot: string;
-  text: string;
-  png: string;
-}
-
-let seq = 0;
-function setup(
+const setup = (
   first: View,
-  options: { identity?: AppIdentity; platform?: NodeJS.Platform } = {},
-) {
-  const identity = options.identity ?? chrome;
-  // The other tools answer as the shared fake driver does.
-  const fake = fakeDriver(new Map());
-  let view: View | ((read: number) => View) = first;
-  let nodeMs = 1;
-  const faults: (Fault | undefined)[] = [];
-  const reads: Read[] = [];
-  // Every driver call in order: "read", "check", or the input tool.
-  const order: string[] = [];
+  options?: { identity?: AppIdentity; platform?: NodeJS.Platform },
+) => treeSetup(dir, first, options);
 
-  function windowState(args: Record<string, unknown>): ToolResult {
-    const n = reads.length;
-    const now = typeof view === "function" ? view(n) : view;
-    const snapshot = "s" + (n + 1).toString(16).padStart(8, "0");
-    const check = args.session === CHECK_SESSION;
-    // Each read of the agent has its own picture; the check reads see equal
-    // pixels, so only the rows can tell a change.
-    const png = encodePng(placePng(200, 100, check ? 99 : n + 1));
-    const fault = faults.shift();
-    const { seen, reason } = walk(
-      fault === "empty" || fault === "degraded"
-        ? { role: "Window", name: "Google Chrome", plain: true }
-        : now.root,
-      Number(args.max_elements ?? 250),
-      Number(args.timeout_ms ?? 1000),
-      nodeMs,
-    );
-    const rows = seen.filter((w) => w.index !== undefined);
-    const tree = [
-      `window_id=${WINDOW} pid=${PID} elements=${rows.length} snapshot_id=${snapshot}`,
-      ...(reason
-        ? [`⚠️ PARTIAL TREE: ${reason} after ${seen.length} node(s)`]
-        : []),
-      "",
-      ...seen.map(line),
-    ].join("\n");
-    reads.push({
-      args: structuredClone(args),
-      check,
-      snapshot,
-      text: tree,
-      png,
-    });
-    order.push(check ? "check" : "read");
-    if (fault === "throw") throw new Error("the driver did not answer in time");
-    if (fault === "error")
-      return { isError: true, text: "The tree could not be read.", images: [] };
-    const [ox, oy] = now.bounds === "none" ? [0, 0] : now.bounds;
-    return {
-      isError: false,
-      text: tree,
-      images:
-        args.include_screenshot === false
-          ? []
-          : [{ mimeType: "image/png", data: png }],
-      structured: {
-        snapshot_id: snapshot,
-        window_id: WINDOW,
-        pid: PID,
-        ...(now.bounds === "none"
-          ? {}
-          : {
-              window_bounds: {
-                x: now.bounds[0],
-                y: now.bounds[1],
-                width: now.bounds[2],
-                height: now.bounds[3],
-              },
-            }),
-        ...(reason ? { truncated: true, truncation_reason: reason } : {}),
-        ...(fault === "degraded"
-          ? { degraded: true, degraded_reason: "The tree is not available." }
-          : {}),
-        elements: rows.map(({ index, depth, web, node }) => ({
-          element_index: index,
-          element_token: `${snapshot}:${index}`,
-          role: node.role,
-          depth,
-          ...(web ? { in_web_content: true } : {}),
-          label: node.name ?? node.value ?? "",
-          ...(node.value ? { value: node.value } : {}),
-          ...(node.at
-            ? {
-                frame: box(node.at),
-                screenshot_frame: box([
-                  node.at[0] - ox,
-                  node.at[1] - oy,
-                  node.at[2],
-                  node.at[3],
-                ]),
-              }
-            : {}),
-        })),
-        // No index, and no frame on Windows.
-        observations: seen
-          .filter((w) => w.index === undefined && w.node.name !== undefined)
-          .map(({ depth, node }) => ({
-            role: node.role,
-            label: node.name,
-            depth,
-          })),
-      },
-    };
-  }
-
-  const driver: CoreDeps["driver"] = {
-    async call(name, args, timeoutMs) {
-      if (name === "get_window_state") return windowState(args);
-      order.push(name);
-      return fake.call(name, args, timeoutMs);
-    },
-  };
-  const store = new GrantStore(join(dir, `grants-${++seq}.json`));
-  store.allowAlways(appKey(identity));
-  const core = createCore({
-    platform: options.platform ?? "win32",
-    driver,
-    resolveWindow: () => Promise.resolve({ pid: PID, identity }),
-    prompt: () => Promise.resolve("deny"),
-    grants: store,
-    log: () => {},
-    ownProcess: () => false,
-    scrollSettle: { firstMs: 0, nextMs: 0 },
-  });
-  let id = 0;
-  const call = (
-    action: ComputerAction,
-    args: Record<string, unknown> = {},
-  ): Promise<ComputerResult> =>
-    core.handleCall({
-      kind: "call",
-      id: String(++id),
-      agent: { id: "agent-1", name: "Helper" },
-      action,
-      args: { window: WINDOW, ...args },
-    } satisfies ComputerCall);
-
-  // The agent reads the window.
-  const state = async (args: Record<string, unknown> = {}) => {
-    const result = ok(await call("state", args));
-    const tree = result.tree ?? "";
-    return {
-      result,
-      tree,
-      // What the agent is told: the tree and the detail.
-      told: `${tree}\n${result.detail ?? ""}`,
-      // The element id of the row the agent sees with this name.
-      id: (name: string): string => {
-        const row = tree
-          .split("\n")
-          .find((l) => l.includes(`"${name}"`) && ROW.test(l));
-        if (!row) throw new Error(`the agent sees no row "${name}"`);
-        return `${result.snapshot}:${ROW.exec(row)![1]}`;
-      },
-    };
-  };
-  return {
-    call,
-    state,
-    reads,
-    order,
-    faults,
-    inputs: () => fake.inputCalls().map((c) => c.name),
-    show: (next: View | ((read: number) => View)) => void (view = next),
-    slow: (ms: number) => void (nodeMs = ms),
-  };
-}
-
-const ROW = /^\s*- \[(\d+)\]\s/;
-const box = ([x, y, w, h]: Box) => ({ x, y, w, h });
-const rowsOf = (tree: string) => tree.split("\n").filter((l) => ROW.test(l));
-const ok = (result: ComputerResult) => {
-  if (!result.ok) throw new Error(`${result.code}: ${result.error}`);
-  return result;
-};
-const codeOf = (result: ComputerResult) => (result.ok ? "ok" : result.code);
-// The id the driver gave a row of a read, also a row the agent did not see.
-const driverId = (read: Read, name: string): string => {
-  const row = read.text
-    .split("\n")
-    .find((l) => l.includes(`"${name}"`) && ROW.test(l));
-  if (!row) throw new Error(`the driver gave no row "${name}"`);
-  return `${read.snapshot}:${ROW.exec(row)![1]}`;
-};
+// The shown page under an information bar.
+const UNDER_BAR: Box = [916, -937, 1920, 937];
 
 // The lines the agent is told that are not from the driver's read (its
 // header, with the driver's count, may change).
@@ -392,6 +88,17 @@ test("a page behind is not in the read, its elements cannot be clicked, and the 
   const lines = added(seen.told, t.reads[0]);
   expect(lines).toHaveLength(1);
   expect(lines[0]).toMatch(/\b(2|two)\b/i);
+});
+
+test("a read with no picture says why, also when a page behind is left out", async () => {
+  for (const view of [chromeWindow([], [shop()]), SAME()]) {
+    const t = setup(view);
+    t.faults.push("no picture");
+    const seen = await t.state({ screenshot: true });
+    expect(seen.result.png).toBeUndefined();
+    seen.id("Buy");
+    expect(seen.told).toContain(NO_SCREENSHOT);
+  }
 });
 
 // Which Documents are a page behind. The rows of every other page stay.

@@ -126,73 +126,191 @@ export function withoutBehind(result: ToolResult, pages: WebPages): ToolResult {
   };
 }
 
-// The read with no row of a page behind, in the text too, and with at most
-// maxRows lines of the tree. `more`: lines were left out for that limit.
-// Names and values are raw in the text, line breaks included, so the rows to
-// leave out come from the structured elements; a line is a row only when it
+// A row of a read's text: its own line, then the other lines of its text.
+export interface TreeRow {
+  // Only a numbered row has it.
+  index?: number;
+  depth: number;
+  // Without the lines that only look like a numbered row.
+  lines: string[];
+  // All its text as the app gives it, without the row number and the actions.
+  text: string;
+}
+
+// The text of a read: the driver's header, the rows, and what the driver
+// writes after them. tree_markdown is the rows alone; without it, all from the
+// first row on.
+function parts({ text, structured }: ToolResult) {
+  const markdown = structured?.tree_markdown;
+  const tree = typeof markdown === "string" ? markdown : undefined;
+  const at = tree ? text.indexOf(tree) : text.search(/^ *- /m);
+  if (at < 0) return { head: tree ? "" : text, tree: tree ?? "", after: "" };
+  const end = tree ? at + tree.length : text.length;
+  return {
+    head: text.slice(0, at),
+    tree: text.slice(at, end),
+    after: text.slice(end),
+  };
+}
+
+// The rows of a read, none of a page behind, and the driver's header. Names
+// and values are raw in the text, line breaks included, so the rows to leave
+// out come from the structured elements; a line is a numbered row only when it
 // starts as the driver writes that row.
-export function cutTree(
+export function treeRows(
   result: ToolResult,
-  pages: WebPages,
-  maxRows: number,
-): { result: ToolResult; more: boolean } {
+  pages?: WebPages,
+): { header: string; rows: TreeRow[] } {
   const start = new Map(
     elementsOf(result).map((e) => [
       e.element_index as number,
       `${"  ".repeat(Number(e.depth))}- [${String(e.element_index)}] ${String(e.role)}`,
     ]),
   );
-  const lines: string[] = [];
-  const printed = new Set<number>();
+  const { head, tree } = parts(result);
+  const rows: TreeRow[] = [];
   // The last row of the page being left out, until its line went by; then
   // the page ends at the next line right under the window.
   let last: number | undefined;
   let leaving = false;
-  let count = 0;
-  let more = false;
-  for (const line of result.text.split("\n")) {
+  for (const line of tree.replace(/\n$/, "").split("\n")) {
     const n = Number(/^ *- \[(\d+)\] /.exec(line)?.[1]);
-    const row = line.startsWith(start.get(n) ?? "\n") ? n : undefined;
-    const page = pages.behind.find((b) => b.first === row);
+    const index = line.startsWith(start.get(n) ?? "\n") ? n : undefined;
+    const page = pages?.behind.find((b) => b.first === index);
     if (page) {
       leaving = true;
       last = page.last;
     }
     if (leaving) {
-      if (row !== undefined && row === last) last = undefined;
+      if (index !== undefined && index === last) last = undefined;
       if (page || last !== undefined || !/^ {2}- /.test(line)) continue;
       leaving = false;
     }
-    if (/^ *- /.test(line)) {
-      if (count === maxRows) {
-        more = true;
-        break;
-      }
-      count++;
-      if (row !== undefined) printed.add(row);
+    const lookalike = index === undefined && !Number.isNaN(n);
+    if (!lookalike && /^ *- /.test(line))
+      rows.push({
+        ...(index === undefined ? {} : { index }),
+        depth: line.search(/[^ ]/) / 2,
+        lines: [line],
+        text: line.replace(/^ *- (\[\d+\] )?/, ""),
+      });
+    else if (rows.length) {
+      const row = rows.at(-1)!;
+      row.text += `\n${line}`;
+      if (!lookalike) row.lines.push(line);
     }
-    lines.push(line);
   }
+  for (const row of rows)
+    row.text = row.text.replace(/\bactions=\[[^[\]]*\]\]\s*$/, "");
+  return { header: head, rows };
+}
+
+export const rowLines = (rows: TreeRow[]) => rows.flatMap((r) => r.lines);
+
+// The read with no row of a page behind, in the text too, and with at most
+// maxRows rows of the tree. `more`: rows were left out for that limit.
+export function cutTree(
+  result: ToolResult,
+  pages: WebPages,
+  maxRows: number,
+): { result: ToolResult; rows: TreeRow[]; more: boolean } {
+  const { header, rows } = treeRows(result, pages);
+  const shown = rows.slice(0, maxRows);
+  const printed = new Set(shown.map((r) => r.index));
   const cut = withoutBehind(result, pages);
+  const tree = rowLines(shown).join("\n");
   return {
     result: {
       ...cut,
-      // A page can quote the number of a row that is not here.
-      text: lines
-        .filter((l) => {
-          const m = /^\s*(?:-\s*)?\[(\d+)\]\s/.exec(l);
-          return !m || printed.has(Number(m[1]));
-        })
-        .join("\n"),
+      // What comes after the rows can say why there is no picture.
+      text: header + tree + parts(result).after,
       structured: {
         ...cut.structured,
+        tree_markdown: tree,
         elements: elementsOf(cut).filter((e) =>
           printed.has(e.element_index as number),
         ),
       },
     },
-    more,
+    rows: shown,
+    more: rows.length > maxRows,
   };
+}
+
+// The driver's words about a read that stopped early name fields that agents
+// do not have.
+const HINT = /^\W*PARTIAL TREE: |^Tree truncated at max_elements=/;
+export const isDriverHint = (text: string) => HINT.test(text);
+
+// The read without those words. They are in the header, or on the Mac after
+// the last row. An app's text can have the same words: it stays. The line that
+// the ids of an earlier read are stale goes too: the companion knows it.
+export function withoutHints(result: ToolResult): ToolResult {
+  let { head, tree, after } = parts(result);
+  after = after.replace(/^Invalidated snapshots .*$/m, "").trimEnd();
+  if (result.structured?.truncated === true) {
+    const lines = head.split("\n");
+    const kept = lines.filter((l) => !isDriverHint(l));
+    head = kept.join("\n");
+    const rest = tree.trimEnd().split("\n");
+    if (kept.length === lines.length && isDriverHint(rest.at(-1)!))
+      tree = rest.slice(0, -1).join("\n");
+  }
+  return {
+    ...result,
+    text: head + tree + after,
+    structured: { ...result.structured, tree_markdown: tree },
+  };
+}
+
+// The rows that have the text, in any case, each with the rows it is in: at
+// most `max` of them. `more`: others have it too. parents: the row that each
+// numbered row is in.
+export function findRows(
+  rows: TreeRow[],
+  parents: Map<number, number | undefined>,
+  find: string,
+  max: number,
+): { rows: TreeRow[]; more: boolean } {
+  const at = new Map<number, number>();
+  rows.forEach((r, i) => {
+    if (r.index !== undefined) at.set(r.index, i);
+  });
+  const parentOf = (index: number) => at.get(parents.get(index) ?? -1);
+  const wanted = find.toLowerCase();
+  const kept = new Set<number>();
+  let count = 0;
+  let more = false;
+  for (const [i, row] of rows.entries()) {
+    if (!row.text.toLowerCase().includes(wanted)) continue;
+    if (count === max) {
+      more = true;
+      break;
+    }
+    count++;
+    kept.add(i);
+    let parent: number | undefined;
+    if (row.index !== undefined) parent = parentOf(row.index);
+    else {
+      // The driver gives no parent for a row with no number, so its place in
+      // the text says it: going up, each row less deep than the last such one
+      // has it.
+      let { depth } = row;
+      for (parent = i - 1; parent >= 0; parent--) {
+        if (rows[parent].depth >= depth) continue;
+        depth = rows[parent].depth;
+        if (rows[parent].index !== undefined) break;
+      }
+    }
+    // A parent comes before its rows.
+    let below = i;
+    while (parent !== undefined && parent >= 0 && parent < below) {
+      kept.add(parent);
+      below = parent;
+      parent = parentOf(rows[parent].index!);
+    }
+  }
+  return { rows: rows.filter((_, i) => kept.has(i)), more };
 }
 
 // Whether a page of an earlier read is no longer where it was, from a later

@@ -53,6 +53,8 @@ const element = (
 ) => ({
   element_index,
   role,
+  // fakeDriver prints every row at this depth.
+  depth: 1,
   label: value,
   value,
   ...(parent_index === undefined ? {} : { parent_index }),
@@ -97,6 +99,8 @@ function setup(
     // The reads of the list: the agent's, then the companion's before and
     // after the click. The last one repeats.
     reads?: FakeRead[];
+    // The rows of the list as the driver prints them.
+    rows?: string[];
     // The looks after the click; the last one repeats.
     looks?: Look[];
     pointer?: { x: number; y: number } | "fails";
@@ -115,7 +119,13 @@ function setup(
   const fake = fakeDriver(
     new Map([
       [MAIN, window({ title: "Sign in" })],
-      [LIST, window(options.reads ? { reads: options.reads } : {})],
+      [
+        LIST,
+        window({
+          ...(options.reads ? { reads: options.reads } : {}),
+          ...(options.rows ? { rows: options.rows } : {}),
+        }),
+      ],
     ]),
   );
   const looks = [...(options.looks ?? ["open"])];
@@ -321,6 +331,21 @@ test.each<[string, Record<string, unknown>]>([
     for (const r of reads) expect(r.args.session).toBe(CHECK_SESSION);
   },
 );
+
+// find shows the outer row only, and the row is still one of a login: the
+// companion knows the rows that find left out (task df47f9b5).
+test("a pick of a login that find gave is checked as any other pick", async () => {
+  const t = setup({
+    rows: ROWS.with(4, '[4] AXStaticText = "Second login" [actions=[press]]'),
+  });
+  const seen = await t.call("state", { window: LIST, find: "second login" });
+  if (!seen.ok) throw new Error(seen.error);
+  expect(seen.tree).toContain("[4]");
+  expect(seen.tree).not.toContain("[5]");
+  const element = `${seen.snapshot}:4`;
+  const { code } = failed(await t.call("click", { window: LIST, element }));
+  expect(code).toBe("click_ignored");
+});
 
 test("the last look that worked decides: a list seen open is still open after a failed look", async () => {
   const { t, result } = await clickRow(4, {

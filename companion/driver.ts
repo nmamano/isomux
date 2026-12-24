@@ -116,6 +116,9 @@ async function run(cmd: string[], env?: Record<string, string>): Promise<void> {
 export const DRIVER_ENV = {
   DO_NOT_TRACK: "1",
   CUA_DRIVER_RS_UPDATE_CHECK: "false",
+  // The driver ends a session with no call for this long, 300 s by default,
+  // and drops its element ids: those of `more` and `find` (core.ts).
+  CUA_DRIVER_RS_SESSION_IDLE_TTL_SECS: "3600",
 };
 
 // The driver as an MCP server. --legacy-mcp keeps the single tools the
