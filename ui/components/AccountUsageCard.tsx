@@ -51,7 +51,11 @@ import {
   getAccountUsageLayout,
   setAccountUsageLayout,
 } from "../device-settings.ts";
-import { formatTimeUntil, windowLine } from "../log-view/SubscriptionPill.tsx";
+import {
+  formatTimeUntil,
+  paceColor,
+  windowLine,
+} from "../log-view/SubscriptionPill.tsx";
 
 const LIST = "/api/office/account-usage";
 // A held line's text: a no-break space keeps the line's height, where a
@@ -378,7 +382,11 @@ function AccountRow({
   const passed = weekly ? weekElapsedPercent(weekly.resetsAtMs, now) : null;
   const used =
     weekly === null ? null : Math.max(0, Math.min(100, weekly.usedPercent));
-  const overPace = !held && used !== null && passed !== null && used > passed;
+  // With no marker there is no pace, and the numbers stay neutral.
+  const numbersColor =
+    used === null || passed === null
+      ? "var(--text-primary)"
+      : paceColor(used, passed);
   const text = (line: string) => (held || loading ? BLANK : line);
   const stateLine =
     row.state === "no_limit" ? (
@@ -413,7 +421,6 @@ function AccountRow({
       data-account-row={held ? undefined : row.id}
       data-held-row={held ? "" : undefined}
       data-loading={loading ? "" : undefined}
-      data-over-pace={overPace ? "" : undefined}
       role={canOpen ? "button" : undefined}
       tabIndex={canOpen ? 0 : undefined}
       aria-expanded={canOpen ? open : undefined}
@@ -461,7 +468,7 @@ function AccountRow({
               style={{
                 ...paceStyle,
                 gridColumn: grid.pace,
-                color: overPace ? "var(--red-text)" : "var(--text-primary)",
+                color: numbersColor,
               }}
             >
               {used === null || held || loading

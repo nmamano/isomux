@@ -382,31 +382,55 @@ it("opens a row's details on a click and closes them on the next", async () => {
   view.unmount();
 });
 
-it("marks a row whose weekly use is ahead of the week passed", async () => {
-  // Half the week has passed for both.
+// The color of a row's weekly numbers. A row's first <strong> is the used
+// share; the color is on the line around it.
+function weeklyColor(el: Element): string {
+  let at = el.querySelector("strong")?.parentElement ?? null;
+  while (at && at !== el && !at.style.color) at = at.parentElement;
+  return at && at !== el ? at.style.color : "no color";
+}
+
+// Task ec548ef5: the header's three colors (SubscriptionPill.dom.test.tsx has
+// the table of the thresholds).
+it("colors a row's weekly numbers by how far the use is ahead of the week passed", async () => {
+  const lateWeek = row("used-up", "usage", 100);
+  lateWeek.windows[0].resetsAtMs = Date.now() + 0.7 * DAY;
+  // Half the week has passed for the first three, 90% for the last.
   listAnswer = {
-    rows: [row("ahead", "usage", 80), row("behind", "usage", 20)],
+    rows: [
+      row("behind", "usage", 50),
+      // Drawn as 50%: the color does not follow the rounded number.
+      row("ahead", "usage", 50.4),
+      row("way-ahead", "usage", 80),
+      lateWeek,
+    ],
   };
   const view = render(
     onLanguage(null, createElement(AccountUsageCard, { viewer: OWNER_VIEWER })),
   );
   await act(async () => {});
   expect(
-    ["ahead", "behind"].map((id) =>
-      rowEl(view, id).hasAttribute("data-over-pace"),
-    ),
-  ).toEqual([true, false]);
+    ["behind", "ahead", "way-ahead", "used-up"].map((id) => [
+      id,
+      weeklyColor(rowEl(view, id)),
+    ]),
+  ).toEqual([
+    ["behind", "var(--text-primary)"],
+    ["ahead", "var(--orange-text)"],
+    ["way-ahead", "var(--red-text)"],
+    ["used-up", "var(--red-text)"],
+  ]);
   view.unmount();
 });
 
 // A weekly window with no reset time has no week-passed share: the row gives
-// the used share alone, with no tick and no pace mark.
+// the used share alone, with no tick and no pace color, however much is used.
 it("gives a weekly window with no reset time its used share only", async () => {
   listAnswer = {
     rows: [
       {
-        ...row("noreset", "usage", 30),
-        windows: [{ label: "W", usedPercent: 30, resetsAtMs: null }],
+        ...row("noreset", "usage", 90),
+        windows: [{ label: "W", usedPercent: 90, resetsAtMs: null }],
       },
     ],
   };
@@ -419,8 +443,8 @@ it("gives a weekly window with no reset time its used share only", async () => {
   expect({
     percents: text.split("%").length - 1,
     tick: el.querySelector("[data-week-passed]") !== null,
-    overPace: el.hasAttribute("data-over-pace"),
-  }).toEqual({ percents: 1, tick: false, overPace: false });
+    color: weeklyColor(el),
+  }).toEqual({ percents: 1, tick: false, color: "var(--text-primary)" });
   view.unmount();
 });
 

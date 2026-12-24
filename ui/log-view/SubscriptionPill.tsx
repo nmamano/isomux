@@ -120,8 +120,9 @@ export function shownWindows(usage: SubscriptionUsageWire): number[] {
 const WAY_AHEAD_POINTS = 25;
 
 // A row's color, from the unrounded used and elapsed percentages. A limit that
-// is used up is red however late in the period.
-function paceColor(used: number, elapsed: number | null): string {
+// is used up is red however late in the period. The Accounts card
+// (AccountUsageCard.tsx) colors its weekly numbers with it too.
+export function paceColor(used: number, elapsed: number | null): string {
   if (elapsed === null) return bandColor(used);
   if (used >= 100 || used - elapsed >= WAY_AHEAD_POINTS)
     return "var(--red-text)";
