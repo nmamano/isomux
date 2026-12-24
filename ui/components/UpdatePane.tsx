@@ -594,6 +594,9 @@ function RestartDue() {
   );
 }
 
+// The copy button's size, and the height of the Refresh button beside it.
+const COPY_SIZE = 28;
+
 type CheckError = { code: "failed" | "off" } | { code: "limit"; at: number };
 
 function checkErrorOf(err: unknown): CheckError {
@@ -760,11 +763,12 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
                   updateInfo.checksOff === true
                 }
                 onClick={() => void releaseCheck.check()}
+                style={{ height: COPY_SIZE, borderRadius: 6 }}
               >
                 {t("settings.update.refresh")}
               </Btn>
             )}
-            <CopyButton getText={getText} size={28} />
+            <CopyButton getText={getText} size={COPY_SIZE} />
           </div>
         </div>
         <CheckedLine
