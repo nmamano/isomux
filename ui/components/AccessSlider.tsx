@@ -106,7 +106,6 @@ export function AccessSlider({
       <p style={{ ...dialogHint, margin: "6px 0 0", lineHeight: 1.4 }}>
         {t(STOP_HINT[access])}
       </p>
-      {codexModels && <CodexBelowStandardNote models={codexModels} />}
       {note && (
         <p style={{ ...dialogHint, margin: "6px 0 0", lineHeight: 1.4 }}>
           {note}
@@ -120,6 +119,7 @@ export function AccessSlider({
           {t("dialogs.agent.access.boundaryNote")}
         </p>
       )}
+      {codexModels && <CodexBelowStandardNote models={codexModels} />}
     </div>
   );
 }
