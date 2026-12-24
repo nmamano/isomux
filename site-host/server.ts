@@ -30,8 +30,8 @@ const PAGE = "public, max-age=0, s-maxage=86400, stale-while-revalidate=604800";
 const DEMO_PAGE = "public, max-age=0, s-maxage=86400";
 // Every other file of site/, asked for without its version.
 const FILE = "public, max-age=3600, s-maxage=86400";
-// A script or style asked for with ?v=<its version> (site-host/version-assets.ts
-// writes it into the pages), or a chunk of the demo: a new content gets a new URL.
+// A file asked for with ?v=<its version> (site-host/version-assets.ts writes it
+// into the pages), or a chunk of the demo: a new content gets a new URL.
 const IMMUTABLE = "public, max-age=31536000, immutable";
 // Markdown and the 406 share their URL with the HTML page. Cloudflare does not
 // key its cache on Accept, so these must never enter a shared cache; nor must
@@ -403,7 +403,6 @@ export async function createSiteHandler(
     // A ?v= that names another content (a page the edge kept from before a
     // deploy) gets the plain file policy, never a year.
     const versioned =
-      (extension === ".js" || extension === ".css") &&
       new URL(request.url).searchParams.get("v") === cached.version;
     // build:demo writes this folder, so a hash in a name there is bun's.
     const inDemo = path.startsWith(join(output, "demo") + sep);

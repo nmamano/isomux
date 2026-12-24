@@ -1,4 +1,6 @@
 import { describe, expect, it, jest } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type {
   BackupStatusWire,
   StorageUsageWire,
@@ -9,7 +11,6 @@ import type {
 } from "../shared/contract-shapes.ts";
 import type {
   AgentInfo,
-  AskStep,
   CronjobListWire,
   CronjobRun,
   LogEntry,
@@ -37,20 +38,9 @@ import {
   setDemoStill,
 } from "./demo-server.ts";
 import type { Floor } from "../shared/floors.ts";
-import {
-  discordPlacesMatching,
-  type DiscordGuildSeen,
-  type DiscordRouteScope,
-} from "../shared/discord.ts";
 import { demoAppMockContent } from "./demo-app.ts";
 import { addRawListener, removeRawListener } from "./ws.ts";
 import { isomuxRequestForToolCall } from "./log-view/tool-call-groups.ts";
-import { isActionStep } from "../shared/action-steps.ts";
-import {
-  whatsappChatMatches,
-  type WhatsAppChatSeen,
-  type WhatsAppRoute,
-} from "../shared/whatsapp.ts";
 
 function sumBucket(rows: UsageBucketWire[]): UsageBucketWire {
   return rows.reduce(
@@ -188,10 +178,10 @@ describe("demo office fixture", () => {
         expect(live.has(hook.target.agentId)).toBe(true);
       else expect(cronIds.has(hook.target.cronjobId)).toBe(true);
     const routes = [
-      ...((await demoApi("GET", "/api/whatsapp/routes")) as {
+      ...((await demoApi("GET", "/api/discord/routes")) as {
         agentId: string;
       }[]),
-      ...((await demoApi("GET", "/api/discord/routes")) as {
+      ...((await demoApi("GET", "/api/telegram/routes")) as {
         agentId: string;
       }[]),
     ];
@@ -252,9 +242,6 @@ describe("demo office fixture", () => {
       ...((await embed.demoApi("GET", "/api/asks/others")) as {
         agentId: string;
       }[]),
-      ...((await embed.demoApi("GET", "/api/whatsapp/routes")) as {
-        agentId: string;
-      }[]),
       ...((await embed.demoApi("GET", "/api/discord/routes")) as {
         agentId: string;
       }[]),
@@ -270,10 +257,97 @@ describe("demo office fixture", () => {
   });
 });
 
-// Task f86ef1b6: a visitor reads each ask on its own. An agent's ask that is
-// no action step offers options and starts its reply field on the agent's
-// pick (the recommended option, or a lone option such as Done for a step the
-// member does and reports), never on the card's plain "done". Each ask curl
+// The landing's hero (task d1d69693) names its rooms in the address of the live
+// demo, without the company, and a name that matches no room draws no tile, with
+// no error. The scene stands still until the page starts it; then the ghosts
+// walk, and no envelope flies: nothing turns up that the picture does not hold.
+describe("the landing's hero", () => {
+  const seenBy = (body: (seen: ServerMessage[]) => void) => {
+    const seen: ServerMessage[] = [];
+    const listen = (data: string) => seen.push(JSON.parse(data));
+    addRawListener(listen);
+    try {
+      body(seen);
+    } finally {
+      removeRawListener(listen);
+    }
+    return seen;
+  };
+
+  it("holds every room that the landing pages ask for", async () => {
+    const spec = "./demo-server.ts?hero-rooms";
+    const hero = (await import(spec)) as DemoModule;
+    hero.setHeroMode();
+    const seen = seenBy(() => hero.sendInitialState());
+    const full = seen.find((m) => m.type === "full_state");
+    if (full?.type !== "full_state") throw new Error("no full_state sent");
+    const rooms = ordinaryRooms(full.rooms).map((r) => r.name);
+    const asked = ["", "es/", "ca/", "zh/"].flatMap((lang) =>
+      [
+        ...readFileSync(
+          join(import.meta.dir, `../site/${lang}index.html`),
+          "utf8",
+        ).matchAll(/\/demo\?embed&(?:amp;)?rooms=([^"'&]+)/g),
+      ].flatMap((m) => decodeURIComponent(m[1]).split(",")),
+    );
+    // The condition this test needs: a landing page asks for rooms.
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.filter((name) => !rooms.includes(name))).toEqual([]);
+  });
+
+  it("stands still until it starts and while it is stopped; the ghosts go on from where they stood, and no envelope flies", async () => {
+    const spec = "./demo-server.ts?hero-start";
+    const hero = (await import(spec)) as DemoModule;
+    jest.useFakeTimers();
+    try {
+      hero.setHeroMode();
+      const stops = (seen: ServerMessage[]) =>
+        new Set(
+          seen.flatMap((m) =>
+            m.type === "presence_list"
+              ? [m.entries.map((e) => e.focusedAgentId).join()]
+              : [],
+          ),
+        );
+      const held = seenBy(() => {
+        hero.sendInitialState();
+        jest.advanceTimersByTime(60_000);
+      });
+      expect(stops(held).size).toBe(1);
+      const started = seenBy((seen) => {
+        hero.startHero();
+        // The first step the page sees is the one the picture holds.
+        expect([...stops(seen)]).toEqual([...stops(held)]);
+        jest.advanceTimersByTime(60_000);
+      });
+      expect(stops(started).size).toBeGreaterThan(1);
+      const stopped = seenBy(() => {
+        hero.stopHero();
+        jest.advanceTimersByTime(60_000);
+      });
+      expect(stops(stopped).size).toBe(0);
+      const again = seenBy((seen) => {
+        hero.startHero();
+        expect([...stops(seen)]).toEqual([...stops(started)].slice(-1));
+        jest.advanceTimersByTime(60_000);
+      });
+      expect(stops(again).size).toBeGreaterThan(1);
+      expect(
+        [...started, ...stopped, ...again].filter(
+          (m) => m.type === "agent_message_flight",
+        ).length,
+      ).toBe(0);
+    } finally {
+      hero.setDemoStill(true);
+      jest.useRealTimers();
+    }
+  });
+});
+
+// Task f86ef1b6: a visitor reads each ask on its own. An ask offers options and
+// starts its reply field on the agent's pick (the recommended option, or a lone
+// option such as Done for a step the member does and reports), never on the
+// card's plain "done". Each ask curl
 // a seeded chat shows opens that same ask, so the chat card and the Inbox
 // card agree. A fresh module: later tests in this file answer asks.
 describe("demo asks", () => {
@@ -283,7 +357,6 @@ describe("demo asks", () => {
     prompt: string;
     options?: string[];
     recommended?: string;
-    step?: AskStep;
   };
 
   async function freshDemo(tag: string) {
@@ -295,14 +368,11 @@ describe("demo asks", () => {
     return { mod, asks };
   }
 
-  it("gives every agent's ask that is no action step options and a pick", async () => {
+  it("gives every ask options and a pick", async () => {
     const { asks } = await freshDemo("asks-pick");
-    const decisions = asks.filter(
-      (a) => a.agentId !== "" && !(a.step && isActionStep(a.step)),
-    );
-    // The condition this test needs: the demo seeds such asks.
-    expect(decisions.length).toBeGreaterThan(0);
-    const unpicked = decisions
+    // The condition this test needs: the demo seeds asks.
+    expect(asks.length).toBeGreaterThan(0);
+    const unpicked = asks
       .filter((a) => {
         const options = a.options ?? [];
         if (options.length === 1) return false;
@@ -374,46 +444,6 @@ describe("demo asks", () => {
       };
     });
     expect(inInbox).toEqual(opened.map(({ id, chat }) => ({ id, ask: chat })));
-  });
-
-  // Task 5f45d0a6: a whatsapp-route ask names one chat, so its card matches
-  // only that chat (the card's rule: the seen chats and the rows that match
-  // the step) and Apply is ready without a pick.
-  it("matches each whatsapp-route ask to the one chat its prompt names", async () => {
-    const { mod, asks } = await freshDemo("asks-wa");
-    const seen = (await mod.demoApi(
-      "GET",
-      "/api/whatsapp/chats",
-    )) as WhatsAppChatSeen[];
-    const rows = (await mod.demoApi(
-      "GET",
-      "/api/whatsapp/routes",
-    )) as WhatsAppRoute[];
-    const waAsks = asks.filter((a) => a.step?.kind === "whatsapp-route");
-    // The condition this test needs: the demo seeds such an ask.
-    expect(waAsks.length).toBeGreaterThan(0);
-    const got = waAsks.map((a) => {
-      const step = a.step as { chatName: string; phone?: string };
-      const matched = new Set<string>();
-      for (const c of seen)
-        if (whatsappChatMatches(c, step)) matched.add(c.chat);
-      for (const r of rows) {
-        const s = seen.find((c) => c.chat === r.chat);
-        if (whatsappChatMatches(r, step) || (s && whatsappChatMatches(s, step)))
-          matched.add(r.chat);
-      }
-      const names = [...matched].map(
-        (chat) => seen.find((c) => c.chat === chat)?.name ?? chat,
-      );
-      return {
-        id: a.id,
-        matches: names.length,
-        named: names.every((n) => a.prompt.includes(n)),
-      };
-    });
-    expect(got).toEqual(
-      waAsks.map((a) => ({ id: a.id, matches: 1, named: true })),
-    );
   });
 });
 
@@ -784,8 +814,7 @@ describe("demo fixture data", () => {
 });
 
 describe("demo Discord card", () => {
-  // Task 386ec4d6: one demo bot, so the discord-route ask's card has a place
-  // to show. Discord cannot check a token from the demo.
+  // Task 386ec4d6: Discord cannot check a token from the demo.
   it("a connect is refused with a code the card words, and the bot list stays as it was", async () => {
     const before = (await demoApi("GET", "/api/discord")) as { id: string }[];
     await expect(
@@ -793,64 +822,6 @@ describe("demo Discord card", () => {
     ).rejects.toMatchObject({ status: 400, code: "check_failed" });
     const after = (await demoApi("GET", "/api/discord")) as { id: string }[];
     expect(after.map((b) => b.id)).toEqual(before.map((b) => b.id));
-  });
-
-  it("each discord-route ask of the Inbox matches a place of the demo bots, and Apply applies it", async () => {
-    const bots = (await demoApi("GET", "/api/discord")) as { id: string }[];
-    const seen = await Promise.all(
-      bots.map(async (b) => ({
-        botId: b.id,
-        guilds: (await demoApi(
-          "GET",
-          `/api/discord/bots/${b.id}/guilds`,
-        )) as DiscordGuildSeen[],
-      })),
-    );
-    const asks = (await demoApi("GET", "/api/asks", undefined)) as {
-      id: string;
-      step?: {
-        kind: string;
-        placeName?: string;
-        agentId?: string;
-        scope?: DiscordRouteScope;
-      };
-    }[];
-    const routeAsks = asks.filter((a) => a.step?.kind === "discord-route");
-    expect(routeAsks.length).toBeGreaterThan(0);
-    for (const ask of routeAsks) {
-      const places = discordPlacesMatching(
-        ask.step!.placeName!,
-        ask.step!.scope,
-        seen,
-      );
-      expect({ ask: ask.id, places: places.length > 0 }).toEqual({
-        ask: ask.id,
-        places: true,
-      });
-      const p = places[0];
-      await demoApi("POST", `/api/asks/${ask.id}/action`, {
-        botId: p.botId,
-        guildId: p.guildId,
-        scope: p.scope,
-        targetId: p.targetId,
-      });
-      const routes = (await demoApi("GET", "/api/discord/routes")) as {
-        botId: string;
-        scope: string;
-        targetId: string;
-        agentId: string;
-      }[];
-      expect(
-        routes
-          .filter(
-            (r) =>
-              r.botId === p.botId &&
-              r.scope === p.scope &&
-              r.targetId === p.targetId,
-          )
-          .map((r) => r.agentId),
-      ).toEqual([ask.step!.agentId!]);
-    }
   });
 });
 
@@ -1197,19 +1168,6 @@ it("lists the ordinary rooms on GET /api/me/rooms, never the lobby", async () =>
   expect(rooms).toEqual(
     ordinaryRooms(full.rooms).map((r) => ({ id: r.id, name: r.name })),
   );
-});
-
-// Task 74e8fc07, slice 4: a page is a paged ask. The demo Inbox holds a
-// ringing one, and serves no page list of its own.
-it("serves a ringing paged ask in the Inbox, and no page list", async () => {
-  const asks = (await demoApi("GET", "/api/asks", undefined)) as {
-    page?: { state: string; pageId?: string };
-  }[];
-  const ringing = asks.filter((a) => a.page?.state === "ringing");
-  expect(ringing.length).toBeGreaterThan(0);
-  expect(ringing[0].page?.pageId).toMatch(/^[0-9a-f]{16}$/);
-  const pages = await demoApi("GET", "/api/pager", undefined).catch(() => null);
-  expect(Array.isArray(pages) && pages.length > 0).toBe(false);
 });
 
 // Task 35596be5: an owner saves a member's Pinned list from that member's

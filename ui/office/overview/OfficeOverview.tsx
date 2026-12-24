@@ -20,9 +20,11 @@ import {
   isWorkingState,
   useAppState,
   useDispatch,
+  useFeatures,
   useRoomList,
 } from "../../store.tsx";
 import { useI18n } from "../../i18n.tsx";
+import { isTouchPrimary } from "../../touch-primary.ts";
 import { looksLikeMouseWheel } from "../useViewport.ts";
 import { Courier } from "./Courier.tsx";
 import { crossRoomFlights } from "./flights.ts";
@@ -126,6 +128,11 @@ function fitName(
   return `${chars.slice(0, lo).join("").trimEnd()}…`;
 }
 
+const plaqueFamily = () =>
+  getComputedStyle(document.documentElement)
+    .getPropertyValue("--font-ui")
+    .trim() || "sans-serif";
+
 let measureCtx: CanvasRenderingContext2D | null | undefined;
 /** A measure of room names in the plaque's font. It reads the font once
  *  and keeps each width: the overview renders on every store change. */
@@ -139,10 +146,7 @@ function plaqueMeasure(): (text: string, size: number) => number {
   }
   const ctx = measureCtx;
   if (!ctx) return (text, size) => text.length * size * 0.56;
-  const family =
-    getComputedStyle(document.documentElement)
-      .getPropertyValue("--font-ui")
-      .trim() || "sans-serif";
+  const family = plaqueFamily();
   const widths = new Map<string, number>();
   return (text, size) => {
     const key = `${size}|${text}`;
@@ -196,7 +200,24 @@ export function OfficeOverview({
   const { agents, needsAttention, flights } = useAppState();
   const list = useRoomList();
   const { t } = useI18n();
-  const [textWidth] = useState(plaqueMeasure);
+  const { overviewFirst, embed } = useFeatures();
+  const [textWidth, setTextWidth] = useState(plaqueMeasure);
+  // A load at the overview measures the names before the font is there:
+  // measure again with it.
+  useEffect(() => {
+    const font = `650 12px ${plaqueFamily()}`;
+    if (!document.fonts || document.fonts.check(font)) return;
+    let gone = false;
+    void document.fonts.load(font).then(
+      () => {
+        if (!gone) setTextWidth(() => plaqueMeasure());
+      },
+      () => {},
+    );
+    return () => {
+      gone = true;
+    };
+  }, []);
   const redact = useRecordingRedactor();
   const lobbyName = t("common.lobby");
   const rooms = useMemo(
@@ -267,17 +288,22 @@ export function OfficeOverview({
   const extraX = 2 * MARGIN * HALF_DX;
   const extraY = 2 * MARGIN * HALF_DY + BASE;
   // A phone crops the outer corners a little, as the room view crops its
-  // wall ends there.
-  const crop = width < 640 ? 1.22 : 1;
+  // wall ends there. The demo opens here, so it shows the whole building.
+  const phone = width < 640;
+  const crop = phone && !overviewFirst ? 1.22 : 1;
   const scale = Math.min(
     (width * crop) / (gridW + 2 * extraX),
     (height - NAME_PAD) / (gridH - top + 30 + extraY),
   );
   // Names shrink with the building on a small screen.
-  const ls = Math.max(0.62, Math.min(1, scale / 0.3));
+  // The landing's hero keeps them large, with the name alone.
+  const hero = embed && overviewFirst === true;
+  const ls = Math.max(hero ? 1 : 0.62, Math.min(1, scale / 0.3));
   const shownH = (gridH - top + 30 + extraY) * scale + NAME_PAD;
   const ox = (width - gridW * scale) / 2;
-  const oy = Math.max(0, (height - shownH) / 2) + NAME_PAD;
+  // The demo's whole building is small on a phone: it stands near the top.
+  const above = phone && overviewFirst && !embed ? 0.25 : 0.5;
+  const oy = Math.max(0, (height - shownH) * above) + NAME_PAD;
   const tx = (x: number) => ox + x * scale;
   const ty = (y: number) => oy + (y - top) * scale;
   const center = (p: Placed): Pt => ({
@@ -556,7 +582,9 @@ export function OfficeOverview({
     };
     const asking = p.agents.filter((a) => needsAttention.has(a.id)).length;
     const fs = 11.5 * ls;
-    const working = p.agents.filter((a) => isWorkingState(a.state)).length;
+    const working = hero
+      ? 0
+      : p.agents.filter((a) => isWorkingState(a.state)).length;
     const countW = working > 0 ? textWidth(String(working), fs) : 0;
     const workW = working > 0 ? 6 * ls + 5.2 * ls + 3.5 * ls + countW : 0;
     const badge = asking > 0 ? 7 * ls + 1 : 0;
@@ -952,6 +980,39 @@ export function OfficeOverview({
           </svg>
         </div>
       </div>
+      {overviewFirst && !embed && (
+        <div
+          data-overview-hint=""
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            // Just under the building, or over its base on a low screen.
+            top: Math.min(height - 60, oy - NAME_PAD + shownH + 12),
+            display: "flex",
+            justifyContent: "center",
+            pointerEvents: "none",
+            opacity: camera.kind === "idle" ? 1 : 0,
+            transition: camera.kind === "idle" ? "opacity 200ms" : "none",
+          }}
+        >
+          <span
+            style={{
+              padding: "8px 16px",
+              borderRadius: 999,
+              background: "var(--accent)",
+              color: "var(--bg-base)",
+              fontSize: 14,
+              fontWeight: 600,
+              boxShadow: "0 4px 16px rgba(0,0,0,0.3)",
+            }}
+          >
+            {isTouchPrimary()
+              ? t("demo.overview.tap")
+              : t("demo.overview.click")}
+          </span>
+        </div>
+      )}
     </div>
   );
 }

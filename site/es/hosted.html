@@ -6,7 +6,7 @@
     <title>Hosted Isomux - una oficina 24/7 para tus agentes</title>
     <meta
       name="description"
-      content="Tu oficina Isomux 24/7 en yourname.isomux.app, en tu servidor privado."
+      content="Tu oficina Isomux 24/7 en yourname.isomux.app, en tu propio servidor privado."
     />
     <link rel="canonical" href="https://isomux.com/es/hosted" />
     <link rel="alternate" hreflang="en" href="https://isomux.com/hosted" />
@@ -32,7 +32,7 @@
     />
     <meta
       property="og:description"
-      content="Tu oficina Isomux 24/7 en yourname.isomux.app, en tu servidor privado."
+      content="Tu oficina Isomux 24/7 en yourname.isomux.app, en tu propio servidor privado."
     />
     <meta property="og:image" content="https://isomux.com/screenshot.png" />
     <meta property="og:site_name" content="Isomux" />
@@ -46,7 +46,7 @@
     />
     <meta
       name="twitter:description"
-      content="Tu oficina Isomux 24/7 en yourname.isomux.app, en tu servidor privado."
+      content="Tu oficina Isomux 24/7 en yourname.isomux.app, en tu propio servidor privado."
     />
     <meta name="twitter:image" content="https://isomux.com/screenshot.png" />
 
@@ -62,12 +62,6 @@
       media="(prefers-color-scheme: light)"
     />
 
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&family=Inter:wght@400;500;600&display=swap"
-      rel="stylesheet"
-    />
     <link rel="stylesheet" href="/chatbot.css" />
     <!-- Pre-paint theme resolution, same contract as the landing: a theme
          picked anywhere on this origin (landing, docs, embedded demo) is
@@ -90,6 +84,20 @@
     </script>
     <link rel="stylesheet" href="/footer.css" />
     <style>
+      @font-face {
+        font-family: "Space Grotesk";
+        font-weight: 600 700;
+        font-display: block;
+        src: url(/fonts/space-grotesk.woff2) format("woff2");
+      }
+      @font-face {
+        font-family: "Inter";
+        font-weight: 400 700;
+        font-display: block;
+        src: url(/demo/assets/fonts/inter/inter-normal-latin.woff2)
+          format("woff2");
+      }
+
       * {
         margin: 0;
         padding: 0;
@@ -107,7 +115,7 @@
         --accent: #50b86c;
         --accent-hover: #3da85a;
         --border: #30363d;
-        --max-width: 960px;
+        --max-width: 1100px;
         color-scheme: dark;
       }
 
@@ -210,128 +218,78 @@
 
       /* ---- Top bar ---- */
       .topbar {
-        max-width: var(--max-width);
-        margin: 0 auto;
-        padding: 20px 24px 0;
-        font-size: 0.9rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        /* Right: room for the theme button. */
+        padding: 16px 70px 0 24px;
       }
-      .topbar a {
-        color: var(--text-dim);
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        height: 38px;
+        color: var(--text);
+        font:
+          700 1.35rem/1 "Space Grotesk",
+          sans-serif;
+        letter-spacing: -0.01em;
+      }
+      .brand:hover {
+        text-decoration: none;
+      }
+      .brand svg {
+        width: 1.2em;
+        height: 1.2em;
       }
 
       /* ---- Hero ---- */
       .hero {
         max-width: var(--max-width);
         margin: 0 auto;
-        padding: 32px 24px 8px;
+        padding: 20px 24px 12px;
         text-align: center;
       }
-
       .hero h1 {
-        font-size: 2.4rem;
-        font-weight: 700;
+        margin-bottom: 14px;
+        font-size: 2.7rem;
+        line-height: 1.15;
         letter-spacing: -0.02em;
-        margin-bottom: 10px;
       }
-
       .hero .tagline {
-        font-family:
-          "Space Grotesk",
-          -apple-system,
-          sans-serif;
-        font-size: 1.15rem;
         color: var(--text-dim);
-        margin-bottom: 18px;
+        font-size: 1.15rem;
+        text-wrap: balance;
       }
-
       .address {
-        font-family: "SF Mono", "Fira Code", "Fira Mono", Menlo, monospace;
+        color: var(--text);
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      /* The part of the address that the customer picks: a field to fill in. */
+      .address span {
+        margin-right: 0.12em;
+        padding: 0.02em 0.35em;
+        border: 1px dashed color-mix(in srgb, var(--accent) 75%, transparent);
+        border-radius: 0.3em;
         color: var(--accent);
       }
-
-      .hero-embed {
-        position: relative;
-        width: 100%;
-        max-width: 820px;
-        aspect-ratio: 4 / 3;
-        margin: 0 auto 12px;
-        overflow: hidden;
-      }
-
-      .hero-embed iframe {
-        width: 100%;
-        height: 100%;
-        border: none;
-        display: block;
-        position: absolute;
-        inset: 0;
-      }
-
-      .hero-embed-overlay {
-        position: absolute;
-        inset: 0;
-        cursor: pointer;
-        z-index: 1;
+      .hero-links {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         justify-content: center;
-        transition: background 0.2s;
+        gap: 8px 24px;
+        margin-top: 20px;
       }
-
-      .hero-embed-overlay:hover {
-        background: rgba(0, 0, 0, 0.35);
-      }
-
-      .hero-embed-overlay span {
-        font-family:
-          "Space Grotesk",
-          -apple-system,
-          sans-serif;
-        font-size: 1.1rem;
+      .hero-links a:not(.btn) {
+        padding: 9px 0;
+        color: var(--text);
         font-weight: 600;
-        color: #fff;
-        opacity: 0;
-        transition: opacity 0.2s;
-        pointer-events: none;
-        text-shadow: 0 1px 8px rgba(0, 0, 0, 0.5);
       }
 
-      .hero-embed-overlay:hover span {
-        opacity: 1;
-      }
-
-      /* Shimmer loading state behind iframe */
-      .hero-embed::before {
-        content: "";
-        position: absolute;
-        inset: 2px;
-        background: linear-gradient(
-          110deg,
-          var(--bg) 30%,
-          rgba(80, 184, 108, 0.06) 45%,
-          var(--bg) 60%
-        );
-        background-size: 200% 100%;
-        animation: hero-shimmer 2s ease-in-out infinite;
-      }
-
-      @keyframes hero-shimmer {
-        0% {
-          background-position: 200% 0;
-        }
-        100% {
-          background-position: -200% 0;
-        }
-      }
-
-      .cta-row {
-        display: flex;
-        gap: 12px;
-        justify-content: center;
-        align-items: flex-start;
-        flex-wrap: wrap;
-      }
-
+      /* The buttons, the live office and its pictures are kept identical to
+         site/index.html. */
       .btn {
         display: inline-flex;
         align-items: center;
@@ -357,130 +315,189 @@
         text-decoration: none;
       }
 
+      .btn-large {
+        height: 44px;
+        padding: 0 22px;
+        font-size: 1rem;
+      }
       .btn-secondary {
         height: 36px;
-        background: var(--bg-surface);
-        border: 1px solid var(--border);
-        border-radius: 8px;
         padding: 0 14px;
-        font-size: 0.9rem;
+        border: 1px solid var(--border);
+        background: var(--bg-surface);
         color: var(--text);
       }
       .btn-secondary:hover {
+        border-color: var(--accent);
         background: var(--bg-card);
         text-decoration: none;
       }
-      /* In light mode the white-on-near-white secondary button washes out;
-         give it a firmer border. */
+
+      .live-office .still,
+      .live-office iframe {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+        pointer-events: none;
+      }
+      /* A picture over the live demo, until the demo is ready. */
+      .live-office img {
+        z-index: 1;
+      }
+      .live-office iframe {
+        opacity: 0;
+      }
+      /* Painted, but not yet seen. */
+      .live-office.drawn iframe {
+        opacity: 0.01;
+      }
+      .live-office.live iframe {
+        opacity: 1;
+      }
+      .live-office.live img {
+        visibility: hidden;
+      }
+      .whole-office {
+        display: block;
+        position: relative;
+        margin-top: 16px;
+        container-type: inline-size;
+      }
+      .whole-office img {
+        position: relative;
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      .whole-office .room-names {
+        display: none;
+      }
+      /* A picture for each theme: the shown one is the only one that loads. */
+      .in-light {
+        display: none !important;
+      }
       @media (prefers-color-scheme: light) {
-        .btn-secondary {
-          border-color: #a3b0c2;
+        :root:not([data-theme-mode="dark"]) .in-light {
+          display: block !important;
+        }
+        :root:not([data-theme-mode="dark"]) .in-dark {
+          display: none !important;
         }
       }
-      :root[data-theme-mode="light"] .btn-secondary {
-        border-color: #a3b0c2;
+      :root[data-theme-mode="light"] .in-light {
+        display: block !important;
       }
-      :root[data-theme-mode="dark"] .btn-secondary {
-        border-color: var(--border);
-      }
-
-      .cta-note {
-        color: var(--text-dim);
-        font-size: 0.9rem;
-        margin-top: 12px;
+      :root[data-theme-mode="light"] .in-dark {
+        display: none !important;
       }
 
-      /* ---- Section shared ---- */
+      /* ---- Sections ---- */
       section {
         max-width: var(--max-width);
         margin: 0 auto;
-        padding: 28px 24px;
+        padding: 44px 24px;
       }
-
       section h2 {
-        font-size: 1.6rem;
-        font-weight: 700;
-        margin-bottom: 18px;
-        letter-spacing: -0.01em;
+        margin-bottom: 10px;
+        text-align: center;
+        text-wrap: balance;
+        font-size: 2.1rem;
+        line-height: 1.2;
+        letter-spacing: -0.02em;
       }
-
       .section-intro {
+        max-width: 720px;
+        margin: 0 auto;
         color: var(--text-dim);
-        margin-bottom: 18px;
-        font-size: 0.95rem;
+        font-size: 1.1rem;
+        text-align: center;
+        text-wrap: balance;
       }
 
-      /* ---- Steps ---- */
-      .steps {
-        list-style: none;
-        counter-reset: step;
+      /* ---- Cards: the look of the landing's .way ---- */
+      .grid {
         display: grid;
         grid-template-columns: repeat(2, 1fr);
-        gap: 14px;
+        gap: 24px;
+        margin-top: 28px;
+        list-style: none;
+      }
+      .grid > * {
+        padding: 20px 22px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--bg-surface);
+        color: var(--text-dim);
+        font-size: 1rem;
+        line-height: 1.45;
+      }
+      .grid h3 {
+        margin-bottom: 8px;
+        color: var(--text);
+        font-family: inherit;
+        font-size: 1.2rem;
+        line-height: 1.3;
+      }
+      .steps {
+        grid-template-columns: repeat(4, 1fr);
+        counter-reset: step;
       }
       .steps li {
         counter-increment: step;
-        background: var(--bg-surface);
-        border: 1px solid var(--border);
-        border-radius: 10px;
-        padding: 16px 18px;
-      }
-      .steps h3 {
-        font-size: 1rem;
-        font-weight: 600;
-        margin-bottom: 4px;
-        display: flex;
-        align-items: center;
-        gap: 8px;
       }
       .steps h3::before {
         content: counter(step);
-        display: inline-flex;
+        display: flex;
         align-items: center;
         justify-content: center;
-        flex: none;
-        width: 22px;
-        height: 22px;
+        width: 28px;
+        height: 28px;
+        margin-bottom: 12px;
         border-radius: 50%;
-        background: var(--accent);
+        background: #16803f;
         color: #fff;
-        font-size: 0.8rem;
-        font-weight: 700;
+        font-size: 0.95rem;
       }
-      .steps p {
-        color: var(--text-dim);
-        font-size: 0.9rem;
+      .plans {
+        max-width: 760px;
+        margin-inline: auto;
       }
-
-      /* ---- Feature cards ---- */
-      .cards {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 14px;
+      .plans h3 {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 0 12px;
       }
-      .card {
-        background: var(--bg-surface);
-        border: 1px solid var(--border);
-        border-radius: 10px;
-        padding: 16px 18px;
-      }
-      .card h3 {
-        font-size: 1rem;
-        font-weight: 600;
+      .price {
         color: var(--accent);
-        margin-bottom: 6px;
+        white-space: nowrap;
       }
-      .card p {
-        color: var(--text-dim);
-        font-size: 0.9rem;
+      .plans-cta {
+        margin-top: 24px;
+        text-align: center;
       }
 
+      /* ---- Questions ---- */
+      .faq {
+        max-width: 768px;
+      }
+      .faq h3 {
+        margin: 26px 0 6px;
+        font-family: inherit;
+        font-size: 1.1rem;
+        line-height: 1.35;
+      }
+      .faq p,
+      .faq summary {
+        color: var(--text-dim);
+        font-size: 1rem;
+      }
       /* The access answer folds: closed, it shows the first ~2 lines with an
          ellipsis, and the disclosure wedge sits on the answer itself. */
       .faq summary {
         cursor: pointer;
-        color: var(--text-dim);
-        font-size: 0.9rem;
         list-style: none;
       }
       .faq summary::-webkit-details-marker {
@@ -507,72 +524,6 @@
         color: var(--text);
       }
 
-      /* ---- Pricing ---- */
-      .plans {
-        display: grid;
-        grid-template-columns: repeat(2, 1fr);
-        gap: 14px;
-      }
-      .plan {
-        background: var(--bg-surface);
-        border: 1px solid var(--border);
-        border-radius: 10px;
-        padding: 20px 22px;
-      }
-      .plan h3 {
-        font-size: 1.1rem;
-        font-weight: 600;
-        margin-bottom: 4px;
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: space-between;
-        align-items: baseline;
-        gap: 8px;
-      }
-      .plan h3 .price {
-        font-size: 0.95rem;
-        color: var(--accent);
-        white-space: nowrap;
-      }
-      .plan p {
-        color: var(--text-dim);
-        font-size: 0.9rem;
-        margin-top: 8px;
-      }
-
-      .included {
-        list-style: none;
-      }
-      .included li {
-        color: var(--text-dim);
-        font-size: 0.9rem;
-        padding-left: 16px;
-        position: relative;
-        margin-bottom: 4px;
-      }
-      .included li::before {
-        content: "\b7";
-        position: absolute;
-        left: 0;
-        color: var(--accent);
-        font-weight: bold;
-      }
-
-      /* ---- FAQ ---- */
-      .faq h3 {
-        font-size: 1rem;
-        font-weight: 600;
-        margin-top: 18px;
-        margin-bottom: 4px;
-      }
-      .faq h3:first-child {
-        margin-top: 0;
-      }
-      .faq p {
-        color: var(--text-dim);
-        font-size: 0.9rem;
-      }
-
       /* Note on the legal links in the footer. Shares the footer's width and
          side padding so it lines up with them, and sits above its rule. */
       .legal-note {
@@ -584,74 +535,182 @@
       }
 
       /* ---- Responsive ---- */
-      @media (max-width: 640px) {
+      @media (max-width: 1000px) {
+        .steps {
+          grid-template-columns: repeat(2, 1fr);
+        }
+      }
+      @media (max-width: 700px) {
+        .topbar {
+          padding-left: 16px;
+        }
         .hero {
-          padding: 24px 16px 8px;
+          padding: 24px 16px 0;
         }
         .hero h1 {
-          font-size: 1.7rem;
+          font-size: 1.95rem;
         }
         .hero .tagline {
-          font-size: 1rem;
+          font-size: 1.1rem;
         }
-        .hero-embed {
-          width: 100vw;
-          margin-left: calc(-50vw + 50%);
-          max-width: none;
+        /* From edge to edge; the picture's four rooms get their names. */
+        .whole-office {
+          margin-inline: -16px;
+        }
+        .whole-office .room-names {
+          position: absolute;
+          inset: 0;
+          z-index: 3;
+          display: grid;
+          grid-template: repeat(2, 1fr) / repeat(2, 1fr);
+          padding: calc(100cqw * 6 / 390);
+          text-align: left;
+          font:
+            700 calc(100cqw * 16 / 390) / 1.1 "Space Grotesk",
+            sans-serif;
+          color: var(--text);
+          text-shadow:
+            0 0 4px var(--bg),
+            0 0 10px var(--bg);
+        }
+        .whole-office span:nth-child(n + 3) {
+          align-self: end;
         }
         section {
-          padding: 24px 16px;
+          padding: 32px 16px;
         }
         section h2 {
-          font-size: 1.3rem;
+          font-size: min(1.65rem, 7vw);
         }
-        .steps,
-        .cards,
-        .plans {
+        .grid,
+        .steps {
           grid-template-columns: 1fr;
+          gap: 8px;
+          margin-top: 20px;
+        }
+        .grid > * {
+          padding: 12px 14px;
+          font-size: 0.92rem;
+        }
+        .grid h3 {
+          margin-bottom: 4px;
+          font-size: 1.1rem;
+        }
+        .steps h3 {
+          display: flex;
+          align-items: center;
+          gap: 9px;
+        }
+        .steps h3::before {
+          flex: none;
+          width: 24px;
+          height: 24px;
+          margin: 0;
+          font-size: 0.85rem;
         }
       }
     </style>
   </head>
   <body>
-    <div class="topbar"><a href="/es">&larr; isomux.com</a></div>
+    <header class="topbar">
+      <a class="brand" href="/es">
+        <svg aria-hidden="true" viewBox="0 0 32 32">
+          <polygon points="2,10 16,18 16,30 2,22" fill="#209050" />
+          <polygon points="30,10 16,18 16,30 30,22" fill="#186840" />
+          <polygon points="16,8 24,12.5 16,17 8,12.5" fill="#0d1117" />
+          <text
+            x="16"
+            y="14.5"
+            text-anchor="middle"
+            font-size="6"
+            font-family="monospace"
+            font-weight="bold"
+            fill="#E6F5EC"
+          >
+            &gt;_
+          </text>
+          <polygon points="16,2 2,10 8,12.5 16,8" fill="#3AC874" />
+          <polygon points="16,2 30,10 24,12.5 16,8" fill="#4BE88A" />
+          <polygon points="2,10 16,18 16,17 8,12.5" fill="#30B76A" />
+          <polygon points="30,10 16,18 16,17 24,12.5" fill="#41D57E" />
+        </svg>
+        Isomux
+      </a>
+      <a class="btn btn-secondary" href="https://cloud.isomux.com?lang=es"
+        >Iniciar sesión</a
+      >
+    </header>
 
     <!-- Hero -->
     <div class="hero">
       <h1>Hosted Isomux</h1>
       <p class="tagline">
-        Tu oficina 24/7 en <span class="address">yourname.isomux.app</span>, en
-        tu servidor privado.
+        Tu oficina 24/7 en
+        <span class="address"><span>tu nombre</span>.isomux.app</span>, en tu
+        propio servidor privado.
       </p>
-      <div class="hero-embed">
-        <!-- Any future sandbox must include allow-popups and
-             allow-popups-to-escape-sandbox so demo app tabs do not inherit it. -->
-        <iframe
-          src="/demo?embed"
-          loading="eager"
-          title="Demo en vivo de Isomux"
-        ></iframe>
-        <a class="hero-embed-overlay" href="/demo"
-          ><span>Prueba la demo &rarr;</span></a
-        >
+      <div class="hero-links">
+        <a class="btn btn-primary btn-large" href="#plans">Ver planes</a>
+        <a href="/demo?lang=es">Ver la demo</a>
       </div>
-      <div class="cta-row">
-        <a href="/es" class="btn btn-secondary">¿Qué es Isomux?</a>
-        <a href="https://cloud.isomux.com?lang=es" class="btn btn-primary"
-          >Iniciar sesión</a
-        >
-      </div>
+      <!-- The landing's whole office: a picture, then the live demo
+           (site/landing.js). -->
+      <a
+        class="whole-office live-office"
+        href="/demo?lang=es"
+        aria-label="Ver la oficina de demostración"
+        data-office="/demo?embed&amp;overview=wide&amp;lang=en"
+        data-phone-max="700"
+      >
+        <picture class="in-dark">
+          <source
+            media="(max-width: 700px)"
+            srcset="/hero/whole-office-phone-dark.webp"
+            width="390"
+            height="299"
+          />
+          <img
+            src="/hero/building-wide-dark.webp"
+            width="1128"
+            height="720"
+            alt=""
+          />
+        </picture>
+        <picture class="in-light">
+          <source
+            media="(max-width: 700px)"
+            srcset="/hero/whole-office-phone-light.webp"
+            width="390"
+            height="299"
+          />
+          <img
+            src="/hero/building-wide-light.webp"
+            width="1128"
+            height="720"
+            alt=""
+          />
+        </picture>
+        <div class="room-names" aria-hidden="true">
+          <span>Dev</span><span>Family</span><span>Support</span
+          ><span>Personal</span>
+        </div>
+      </a>
     </div>
 
     <!-- How it works -->
     <section id="how">
       <h2>Cómo funciona</h2>
-      <ol class="steps">
+      <ol class="grid steps">
         <li>
           <h3>Elige un nombre</h3>
           <p>
-            Tu oficina se servirá en
-            <span class="address">yourname.isomux.app</span> por HTTPS.
+            Tu oficina se servirá desde tu propio VPS (<a
+              href="https://en.wikipedia.org/wiki/Virtual_private_server"
+              target="_blank"
+              rel="noopener"
+              >servidor privado virtual</a
+            >) en
+            <span class="address"><span>tu nombre</span>.isomux.app</span>.
           </p>
         </li>
         <li>
@@ -663,13 +722,16 @@
         </li>
         <li>
           <h3>Espera a que preparemos tu servidor</h3>
-          <p>Cuando tu oficina esté lista, puedes entrar desde tu panel.</p>
+          <p>
+            Instalamos Isomux y protegemos el servidor para que solo se pueda
+            acceder a la oficina, y por SSH con tu propia clave.
+          </p>
         </li>
         <li>
           <h3>Empieza a trabajar</h3>
           <p>
             Te recibirán agentes de Claude, Codex y OpenCode. Conecta tus
-            proveedores desde el chat.
+            suscripciones para chatear.
           </p>
         </li>
       </ol>
@@ -678,30 +740,20 @@
     <!-- What you get -->
     <section id="what">
       <h2>Qué incluye</h2>
-      <div class="cards">
-        <div class="card">
-          <h3>Una oficina entera</h3>
+      <p class="section-intro">
+        <a href="/es#features">Todo lo que hay en Isomux</a>, en un servidor
+        privado virtual solo para ti. Y con Hosted, además:
+      </p>
+      <div class="grid">
+        <div>
+          <h3>Siempre en marcha</h3>
           <p>
-            Salas de agentes Claude, Codex y OpenCode que se escriben entre
-            ellos, comparten un tablero de tareas y recuerdan lo que aprenden.
+            Tu servidor funciona 24/7, y también las apps de tu tienda de apps.
+            Es tu propio servidor privado virtual, así que puedes ejecutar en él
+            cualquier otra cosa además de Isomux.
           </p>
         </div>
-        <div class="card">
-          <h3>Agentes multijugador</h3>
-          <p>
-            Invita a gente con un enlace y elige qué salas ve cada uno. Sin
-            límite y sin precio por usuario. Las empresas de más de 10 personas
-            también necesitan una licencia comercial.
-          </p>
-        </div>
-        <div class="card">
-          <h3>Para cualquier dispositivo</h3>
-          <p>
-            La misma oficina y las mismas conversaciones desde tu portátil y
-            desde tu móvil.
-          </p>
-        </div>
-        <div class="card">
+        <div>
           <h3>Tus suscripciones</h3>
           <p>
             Inicia sesión con tu propio plan de Claude o de ChatGPT desde dentro
@@ -709,23 +761,17 @@
             proveedores de LLM.
           </p>
         </div>
-        <div class="card">
-          <h3>
-            Tu propio
-            <a
-              href="https://en.wikipedia.org/wiki/Virtual_private_server"
-              target="_blank"
-              rel="noopener"
-              >servidor privado virtual</a
-            >
-          </h3>
+        <div>
+          <h3>Sin precio por usuario</h3>
           <p>
-            Haz lo que quieras con tu máquina; nosotros solo te ayudamos a
-            montarla con Isomux.
+            Invita a toda la gente que quieras. (Las empresas de más de 10
+            personas necesitan una
+            <a href="/enterprise?lang=es">licencia comercial</a> para el uso en
+            producción.)
           </p>
         </div>
-        <div class="card">
-          <h3>Actualizaciones cuando tú quieras</h3>
+        <div>
+          <h3>Fácil de actualizar</h3>
           <p>
             Cuando sale una versión nueva, tu oficina te avisa y la aplicas con
             un clic.
@@ -738,20 +784,20 @@
     <section id="plans">
       <h2>Planes</h2>
       <p class="section-intro">
-        Elige un plan y crea tu cuenta en
-        <a href="https://cloud.isomux.com?lang=es">cloud.isomux.com</a>. Los
-        planes cubren solo el servidor: los agentes funcionan con tu propio plan
-        de Claude o de ChatGPT.
+        Los planes cubren solo el servidor: los agentes funcionan con tus
+        propias suscripciones.
       </p>
-      <div class="plans">
-        <div class="plan">
+      <!-- Prices are also shown on https://www.everydev.ai/tools/isomux: when
+           they change, send the correction there (Suggest an edit). -->
+      <div class="grid plans">
+        <div>
           <h3>Entry <span class="price">9 USD/mes</span></h3>
           <p>
             4 vCPU, 8 GB de RAM, 100 GB de SSD; para una oficina personal o un
             equipo pequeño.
           </p>
         </div>
-        <div class="plan">
+        <div>
           <h3>Poweruser <span class="price">19 USD/mes</span></h3>
           <p>
             8 vCPU, 24 GB de RAM, 300 GB de SSD; para cargas que piden mucha
@@ -759,6 +805,13 @@
           </p>
         </div>
       </div>
+      <p class="plans-cta">
+        <a
+          class="btn btn-primary btn-large"
+          href="https://cloud.isomux.com?lang=es"
+          >Elige un plan</a
+        >
+      </p>
     </section>
 
     <!-- FAQ -->
@@ -787,12 +840,7 @@
       <p>
         Sí. Las organizaciones de hasta 10 personas lo usan gratis. Las
         organizaciones más grandes necesitan una
-        <a
-          href="https://github.com/nmamano/isomux/blob/main/COMMERCIAL-LICENSE.md"
-          target="_blank"
-          rel="noopener"
-          >licencia comercial</a
-        >
+        <a href="/enterprise?lang=es">licencia comercial</a>
         para el uso en producción, también en Hosted Isomux.
       </p>
       <h3>¿Hay prueba gratuita?</h3>
@@ -810,7 +858,8 @@
         de ese periodo se apaga y el acceso se corta. El servidor no se borra
         durante 14 días. En ese tiempo, si reanudas la suscripción, la misma
         oficina se enciende en cuanto se confirma el pago. Pasados los 14 días,
-        pedimos al proveedor que lo borre en cuanto lo permita.
+        pedimos al proveedor que lo borre en cuanto el proveedor del VPS lo
+        permita.
       </p>
       <h3>¿Cómo de privado es mi servidor?</h3>
       <details id="access">
@@ -844,8 +893,8 @@
           Aviso: como alquilamos el servidor, técnicamente podemos apagarlo,
           borrarlo y entrar en el sistema de rescate del proveedor, que llega al
           disco. No usamos nada de eso salvo que nos lo pidas por escrito, y
-          dejamos registrado exactamente qué hacemos. Lo mismo vale para
-          cualquier servicio de VPS alojado.
+          dejamos registrado exactamente qué hacemos. (Lo mismo vale para
+          cualquier servicio de VPS alojado.)
         </p>
       </details>
     </section>
@@ -913,6 +962,14 @@
                 >GitHub</a
               >
             </li>
+            <li>
+              <a
+                href="https://www.reddit.com/r/isomux/"
+                target="_blank"
+                rel="noopener"
+                >Reddit</a
+              >
+            </li>
           </ul>
         </div>
         <div class="footer-column">
@@ -948,6 +1005,7 @@
     </footer>
 
     <script defer src="/analytics.js"></script>
+    <script defer src="/landing.js"></script>
     <script defer src="/theme-toggle.js"></script>
 
     <!-- Chat widget -->

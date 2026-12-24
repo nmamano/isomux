@@ -169,11 +169,6 @@ import {
   setProviderLayout,
 } from "./device-settings.ts";
 import {
-  chatNameMatches,
-  type WhatsAppChatSeen,
-  type WhatsAppRoute,
-} from "../shared/whatsapp.ts";
-import {
   discordInviteUrl,
   type DiscordBotListed,
   type DiscordGuildSeen,
@@ -478,12 +473,6 @@ function seedMembersChat(now: number): void {
         "Desktop",
         14,
         "great. Support sent the calendar import bug to Dev",
-      ),
-      ...roomPost(
-        "jonas",
-        "Android",
-        1,
-        "new phone, so I tried to sign in with my work email. Maya, can you let it through?",
       ),
     ]);
   const side = state.rooms.find((r) => r.name === "Side Projects");
@@ -1028,6 +1017,23 @@ export function seedDemoHeldLayouts(): void {
 
 export function setEmbedMode() {
   embedMode = true;
+}
+
+// The landing's hero names the departments without the company.
+const COMPANY = "AntiFeed ";
+let shortRoomNames = false;
+export function setHeroMode(): void {
+  shortRoomNames = true;
+  setDemoStill(true);
+}
+/** The ghosts start to walk. No envelopes: nothing turns up in the hero. */
+export function startHero(): void {
+  setDemoStill(false);
+  startGhostCycle();
+}
+/** The ghosts stand where they are until the next startHero. */
+export function stopHero(): void {
+  setDemoStill(true);
 }
 
 // Per-backend defaults for demo agents. A real server takes capabilities from
@@ -2005,7 +2011,7 @@ function seedOffice() {
   }
 }
 
-// Demo presence: every member but the viewer is online as a ghost that walks
+// Demo presence: a few members are online, each as a ghost that walks
 // the agents in the rooms that member reaches, each on its own device and
 // pace, advertising a different focusedAgentId / currentRoomId on each step.
 // Clients render a ghost SE of whichever desk it is "looking at"; a ghost on
@@ -2014,6 +2020,8 @@ function seedOffice() {
 // on. The lobby receptionist and the rooms a member does not reach are not
 // stops. Re-emitting the entire presence_list on each step is what the real
 // server does too - the shape is identical, just constructed inline here.
+// Few on purpose: a crowd makes the room tabs busy. At most two of them share a
+// room (Marco and Omar both reach Dev), so no tab shows more than two.
 const DEMO_GHOSTS: readonly {
   member: string;
   // null: a device with no label, which shows the name alone.
@@ -2021,17 +2029,9 @@ const DEMO_GHOSTS: readonly {
   everyMs: number;
 }[] = [
   { member: "Marco", device: "iPhone", everyMs: 12_000 },
-  { member: "Kai", device: "MacBook", everyMs: 18_000 },
   { member: "Omar", device: null, everyMs: 21_000 },
   { member: "Nadia", device: "Desktop", everyMs: 15_000 },
   { member: "Victor", device: "iPad", everyMs: 27_000 },
-  { member: "Ines", device: "Android", everyMs: 24_000 },
-  { member: "Lena", device: "iPhone", everyMs: 15_000 },
-  { member: "Mei", device: null, everyMs: 21_000 },
-  { member: "Sofia", device: "MacBook", everyMs: 18_000 },
-  { member: "Ravi", device: "Desktop", everyMs: 24_000 },
-  { member: "Jonas", device: "Android", everyMs: 18_000 },
-  { member: "Diego", device: "Laptop", everyMs: 15_000 },
 ];
 // Each ghost's step, by lowercase member name. Ghosts start apart, so they do
 // not all stand at the first desk of a shared room.
@@ -2473,7 +2473,7 @@ const DEMO_LOGS: { agentName: string; entries: DemoLogEntry[] }[] = [
       {
         kind: "text",
         content:
-          "One thing is blocked: the Slack reconnect fix waits for Dev Reviewer 1, who asked for a test with a slow network. Everything else for 2.0 is on track:\n\n- **Slack reconnect** (Dev Worker 1): fix ready, in review, QA Tester checks it on a phone\n- **Annual billing** (Dev Worker 2): checkout done, emails next\n- **Reset link** (from Security): P1, next free worker\n- **Outlook import** (from Support): triaged, not started\n\nThe release-dashboard app has the details. I opened a few asks below for the launch.",
+          "One thing is blocked: the Slack reconnect fix waits for Dev Reviewer 1, who asked for a test with a slow network. Everything else for 2.0 is on track:\n\n- **Slack reconnect** (Dev Worker 1): fix ready, in review, QA Tester checks it on a phone\n- **Annual billing** (Dev Worker 2): checkout done, emails next\n- **Reset link** (from Security): P1, next free worker\n- **Outlook import** (from Support): triaged, not started\n\nThe release-dashboard app has the details. I opened an Ask below for the launch date.",
       },
       ...askOpened(
         "tool-dev-pm-1",
@@ -2482,14 +2482,6 @@ const DEMO_LOGS: { agentName: string; entries: DemoLogEntry[] }[] = [
         "Can I move the 2.0 launch from Tuesday to Thursday? The Slack reconnect fix needs two more days in review. Thursday ships it with the fix; Tuesday ships it without.",
         ["Move to Thursday", "Keep Tuesday"],
         "Move to Thursday",
-      ),
-      ...askOpened(
-        "tool-dev-pm-3",
-        "Dev PM",
-        "dea0ac03",
-        "Who takes the Outlook import bug, Dev Worker 1 or Dev Worker 2?",
-        ["Dev Worker 1", "Dev Worker 2"],
-        "Dev Worker 2",
       ),
       ...messageTo(
         "tool-dev-pm-5",
@@ -2639,18 +2631,10 @@ const DEMO_LOGS: { agentName: string; entries: DemoLogEntry[] }[] = [
         "AntiFeed Growth",
         "The launch post is ready in docs/launch-2.0.md: 600 words, rules first, a short billing note at the end.",
       ),
-      ...askOpened(
-        "tool-growth-pm-3",
-        "Growth PM",
-        "dea0ac10",
-        "The 2.0 blog post is ready. Publish it Thursday at 9 AM with the launch?",
-        ["Publish Thursday", "Hold it"],
-        "Publish Thursday",
-      ),
       {
         kind: "text",
         content:
-          "The post is ready and scheduled for Thursday at 9 AM, after the release. I opened an Ask for Maya to approve it, and Ads sends two versions of the ad today.",
+          "The post is ready and scheduled for Thursday at 9 AM, after the release. Ads sends two versions of the ad today.",
       },
     ],
   },
@@ -2743,18 +2727,10 @@ const DEMO_LOGS: { agentName: string; entries: DemoLogEntry[] }[] = [
         "15 of 30 approaches done\nproofs Lean accepts:        0\nstopped by relativization:  4\nstopped by natural proofs:  6\nstopped by algebrization:   3\nout of ideas:               2",
         48000,
       ),
-      ...askOpened(
-        "tool-swarm-3",
-        "Swarm Coordinator",
-        "dea0ac15",
-        "No proof yet: 15 approaches hit a known barrier. Keep the other 15 going, or stop and write up what we learned?",
-        ["Keep going", "Write it up"],
-        "Keep going",
-      ),
       {
         kind: "text",
         content:
-          "15 of 30 approaches are done, and none proves P = NP or P ≠ NP: each one hit a known barrier. Since you asked for no mistakes, I will not claim a proof that Lean has not checked. I opened an Ask: keep the other 15 going, or write up what we learned.",
+          "15 of 30 approaches are done, and none proves P = NP or P ≠ NP: each one hit a known barrier. Since you asked for no mistakes, I will not claim a proof that Lean has not checked. The other 15 keep going.",
       },
     ],
   },
@@ -2792,18 +2768,10 @@ const DEMO_LOGS: { agentName: string; entries: DemoLogEntry[] }[] = [
         "Added (tentative): Thu 2:00 PM, Call with Kai.",
         300,
       ),
-      ...askOpened(
-        "tool-assistant-5",
-        "Assistant",
-        "dea0ac14",
-        "Kai asks for a 30-minute call this week. Send him Thursday at 2 PM?",
-        ["Send Thursday 2 PM", "Pick another time"],
-        "Send Thursday 2 PM",
-      ),
       {
         kind: "text",
         content:
-          "9 new emails. I handled 7: archived 4 newsletters, sent 2 receipts and the insurance renewal to Finances, and the airline's schedule change to Trips.\n\n**One needs you:** Kai asks for a call this week. I held Thursday at 2 PM on your calendar and opened an Ask to send it.",
+          "9 new emails. I handled 7: archived 4 newsletters, sent 2 receipts and the insurance renewal to Finances, and the airline's schedule change to Trips.\n\n**One needs you:** Kai asks for a call this week. I held Thursday at 2 PM on your calendar, and the reply is in your drafts.",
       },
     ],
   },
@@ -2921,18 +2889,10 @@ const DEMO_LOGS: { agentName: string; entries: DemoLogEntry[] }[] = [
         "Added (tentative): Sat 7:00 PM, Mom's birthday dinner. Driver: Victor.",
         300,
       ),
-      ...askOpened(
-        "tool-family-cal-4",
-        "Family Calendar",
-        "dea0ac12",
-        "Book the usual restaurant for Mom's birthday, Saturday at 7 PM, for 6 people?",
-        ["Book it", "Not yet"],
-        "Book it",
-      ),
       {
         kind: "text",
         content:
-          "Everyone is free on Saturday evening, and the usual place has tables at 6:30, 7:00 and 8:15 PM. I put the dinner on the family calendar at 7 PM as tentative, with Dad as the driver, and opened an Ask for Maya to confirm the booking.",
+          "Everyone is free on Saturday evening, and the usual place has tables at 6:30, 7:00 and 8:15 PM. I put the dinner on the family calendar at 7 PM as tentative, with Dad as the driver. Tell me when to book the table.",
       },
       fromMember("Victor", "iPad", "I will pick up Grandma at 6:30."),
       ...ran(
@@ -2958,16 +2918,8 @@ const DEMO_LOGS: { agentName: string; entries: DemoLogEntry[] }[] = [
       {
         kind: "text",
         content:
-          "It is the router again: it gave the printer a new address last night, and the laptop still looks for the old one.\n\nI connected the laptop to the printer's new address. Please try to print a page now. So that it does not happen again, I opened an Ask for Maya to give the printer a fixed address on the router.",
+          "It is the router again: it gave the printer a new address last night, and the laptop still looks for the old one.\n\nI connected the laptop to the printer's new address. Please try to print a page now.",
       },
-      ...askOpened(
-        "tool-dads-tech-1",
-        "Dad's Tech Help",
-        "dea0ac17",
-        "Dad's printer lost its address again. Can I give it a fixed address on the home router?",
-        ["Yes", "Not now"],
-        "Yes",
-      ),
     ],
   },
   {
@@ -3239,34 +3191,9 @@ const demoApps: (AppWire & { canManage: true })[] = demoAppFixtures.map(
   ({ page: _page, ...app }) => ({ ...app, canManage: true }),
 );
 
-// The WhatsApp chats and rows the whatsapp-route ask's card reads (task
-// 0b53ff37). No phone is linked in the demo, so the Integrations card shows
-// none of them. The ask names the AntiFeed Beta Testers group, so its card
-// matches that one chat and Apply is ready; Beta Feedback already goes to
-// Dev PM.
-const DEMO_WA_TESTERS = "120363000000000001@g.us";
-const DEMO_WA_FEEDBACK = "120363000000000002@g.us";
-const demoWhatsAppChats: WhatsAppChatSeen[] = [
-  { chat: DEMO_WA_TESTERS, name: "AntiFeed Beta Testers", group: true },
-  { chat: DEMO_WA_FEEDBACK, name: "AntiFeed Beta Feedback", group: true },
-  { chat: "15555550100@s.whatsapp.net", name: "Priya", group: false },
-];
-let demoWhatsAppRoutes: WhatsAppRoute[] = [
-  {
-    id: "r_demo0001",
-    chat: DEMO_WA_FEEDBACK,
-    group: true,
-    name: "Beta feedback",
-    agentId: "demo-dev-pm",
-    trigger: "mention",
-    createdAt: Date.now() - 7 * 24 * 60 * 60_000,
-  },
-];
-
-// The visitor's Discord bot (task 386ec4d6), for the discord-route ask's card
-// and the Integrations Discord card. #bug-reports already goes to Dev
-// Curator, so the ask's Apply moves it to Support. Discord never answers in the demo: the bot
-// shows connected and nothing posts.
+// The visitor's Discord bot (task 386ec4d6), for the Integrations Discord
+// card. Discord never answers in the demo: the bot shows connected and
+// nothing posts.
 const DEMO_DC_BOT = "1100000000000000777";
 const DEMO_DC_GUILD = "1200000000000000777";
 const demoDiscordBots: DiscordBotListed[] = [
@@ -3332,8 +3259,8 @@ let demoDiscordRoutes: DiscordRoute[] = [
 ];
 
 // The visitor's Telegram bot (task efd4f9dd), for the Integrations Telegram
-// card and the telegram-route ask's card. Telegram never answers in the
-// demo: the bot shows connected and nothing is sent.
+// card. Telegram never answers in the demo: the bot shows connected and
+// nothing is sent.
 const demoTelegramBot: TelegramBot = {
   id: "7000000777",
   username: "antifeed_office_bot",
@@ -3426,15 +3353,11 @@ function demoAutomate(body: unknown): { automate?: string } {
   return typeof automate === "string" ? { automate } : {};
 }
 
-// Asks to the viewer. Dev PM's are the ones its chat shows it
-// opening: short prompts and a long one, so the stack shows its clamp and,
-// on a desktop, its maximum height. Built on the first list so they can
-// name the viewer.
+// Asks to the viewer: three, each from another agent, so the Inbox shows what
+// it is for and the office stays calm. Dev PM's and Trips' are the ones their
+// chats show them opening. Built on the first list so they can name the
+// viewer.
 let demoAsks: AskMemberWire[] | null = null;
-const DEMO_UNKNOWN_EMAIL_ASK = "dea0ac0c";
-// Jonas's work address: he is a member with no sign-in email yet, and his
-// post in the AntiFeed Support room chat says why he typed it.
-const DEMO_UNKNOWN_EMAIL = "jonas@antifeed.com";
 
 function demoAskEntries(): AskMemberWire[] {
   if (demoAsks) return demoAsks;
@@ -3453,191 +3376,6 @@ function demoAskEntries(): AskMemberWire[] {
       recommended: "Move to Thursday",
     },
     {
-      id: "dea0ac02",
-      agentId: "demo-dev-pm",
-      memberUserId: member,
-      prompt:
-        "Two versions of the 2.0 announcement are ready. The short one leads with rules and fits the in-app banner; the long one walks through every change and suits the newsletter. Which one goes out Thursday? I recommend the short one: most users see the banner, not the newsletter. I'll hold the release notes until you pick, since their first line depends on it.",
-      createdAt: now - 40 * 60_000,
-      updatedAt: now - 40 * 60_000,
-      options: ["Short one", "Long one"],
-      recommended: "Short one",
-    },
-    {
-      id: "dea0ac03",
-      agentId: "demo-dev-pm",
-      memberUserId: member,
-      prompt: "Who takes the Outlook import bug, Dev Worker 1 or Dev Worker 2?",
-      createdAt: now - 5 * 60_000,
-      updatedAt: now - 5 * 60_000,
-      options: ["Dev Worker 1", "Dev Worker 2"],
-      recommended: "Dev Worker 2",
-      automateText:
-        "Give each new bug to the worker with fewer open tasks. Ask me only for P0 bugs.",
-      // The agent's suggested rule, offered with the answer (task 4898c572).
-      automateRule: {
-        scope: "agent",
-        targetId: "demo-dev-pm",
-        savers: [sessionContext?.username ?? "demo"],
-      },
-    },
-    // A paged ask (task 74e8fc07): it rings until the viewer acks it.
-    {
-      id: "dea0ac08",
-      agentId: "demo-release",
-      memberUserId: member,
-      prompt:
-        "The production database disk is at 95%. Do I expand the volume now?",
-      createdAt: now - 60_000,
-      updatedAt: now - 60_000,
-      options: ["Expand now", "Wait"],
-      recommended: "Expand now",
-      priority: "P1",
-      page: { state: "ringing", pageId: "d3a0a0010000beef" },
-    },
-    {
-      id: "dea0ac06",
-      agentId: "demo-dev-pm",
-      memberUserId: member,
-      prompt: "Sign in to Linear so I can file the 6 follow-ups for 2.0.",
-      createdAt: now - 3 * 60_000,
-      updatedAt: now - 3 * 60_000,
-      link: "/integrations/mcp",
-      options: ["Done"],
-    },
-    // An action ask (task 0b53ff37): a WhatsApp chat routed to Support. One
-    // chat matches, so Apply is ready.
-    {
-      id: "dea0ac09",
-      agentId: "demo-support",
-      memberUserId: member,
-      prompt:
-        "Can I follow the AntiFeed Beta Testers group on WhatsApp? Testers report bugs there and often wait hours for an answer. I'll draft each reply for you to send.",
-      createdAt: now - 2 * 60_000,
-      updatedAt: now - 2 * 60_000,
-      step: {
-        kind: "whatsapp-route",
-        chatName: "AntiFeed Beta Testers",
-        agentId: "demo-support",
-      },
-    },
-    // An action ask (task 386ec4d6): a Discord channel routed to Support. One
-    // place matches, and it goes to Dev Curator now, so Apply moves it.
-    {
-      id: "dea0ac0a",
-      agentId: "demo-support",
-      memberUserId: member,
-      prompt:
-        "Can I take the #bug-reports channel on Discord? Most posts there are user questions, not bugs. I'll draft each reply for you to send.",
-      createdAt: now - 60_000,
-      updatedAt: now - 60_000,
-      step: {
-        kind: "discord-route",
-        placeName: "#bug-reports",
-        agentId: "demo-support",
-      },
-    },
-    // An action ask (task efd4f9dd): a Telegram chat routed to Support. One
-    // chat the bot has seen matches, and it has no route yet.
-    {
-      id: "dea0ac0e",
-      agentId: "demo-support",
-      memberUserId: member,
-      prompt:
-        "Can I take Sam Rivera's Telegram chat? Sam is a beta tester and sends a few support questions each day. I'll draft each reply for you to send.",
-      createdAt: now - 45_000,
-      updatedAt: now - 45_000,
-      step: {
-        kind: "telegram-route",
-        chatName: "Sam",
-        agentId: "demo-support",
-      },
-    },
-    // An action ask (task 4088f164): Marco's own OS user turned on. The
-    // card reads it from GET /api/users/Marco/os-user and asks for the
-    // box account's password.
-    {
-      id: "dea0ac0b",
-      agentId: "demo-dev-pm",
-      memberUserId: member,
-      prompt:
-        "Can you give Marco his own OS user? His Hiking Maps agents can read AntiFeed's files now.",
-      createdAt: now - 30_000,
-      updatedAt: now - 30_000,
-      step: {
-        kind: "member-os-user",
-        userId: users.get("marco")?.id ?? "demo-marco",
-        on: true,
-      },
-    },
-    // An unknown-email card (task 3be8a01f part 4): an office ask with no
-    // agent that rings nobody. The card reads its address from GET
-    // /api/unknown-email-cards/:askId; no ask wire carries it.
-    {
-      id: DEMO_UNKNOWN_EMAIL_ASK,
-      agentId: "",
-      memberUserId: member,
-      prompt:
-        "Someone asked to sign in with an email no member has.\n\nAnyone can type any address on the sign-in page: Isomux did not check that this person owns it.",
-      createdAt: now - 2 * 60_000,
-      updatedAt: now - 2 * 60_000,
-      priority: "P2",
-      office: { feature: "unknown-email", name: "Email sign-in" },
-      unknownEmailCard: true,
-    },
-    // A member-email action ask (task 3be8a01f part 5): the card shows the
-    // address in full before Apply.
-    {
-      id: "dea0ac0d",
-      agentId: "demo-dev-pm",
-      memberUserId: member,
-      prompt:
-        "Can you set Marco's sign-in email? He wants to sign in from his new laptop.",
-      createdAt: now - 25_000,
-      updatedAt: now - 25_000,
-      step: {
-        kind: "member-email",
-        userId: users.get("marco")?.id ?? "demo-marco",
-        email: "marco@example.com",
-      },
-    },
-    // One from the back room, so its plate shows the count dot too.
-    {
-      id: "dea0ac04",
-      agentId: "demo-dev-reviewer-1",
-      memberUserId: member,
-      prompt:
-        "Can the Slack reconnect fix ship without the slow-network test? QA Tester checked a slow network on a phone by hand, and Slack reconnected. Ship it: the fix goes out Thursday and I add the test next week. Wait: the fix waits one more day for the test.",
-      createdAt: now - 15 * 60_000,
-      updatedAt: now - 15 * 60_000,
-      options: ["Ship it", "Wait for the test"],
-      recommended: "Ship it",
-    },
-    // One from the second room, so the Asks tab shows two rooms.
-    {
-      id: "dea0ac05",
-      agentId: "demo-hiking-maps",
-      memberUserId: member,
-      prompt:
-        "Can I delete the old test builds from the release bucket? The 212 builds from before 1.3 take 38 GB and cost $9 a month. Released builds stay.",
-      createdAt: now - 3 * 60 * 60_000,
-      updatedAt: now - 3 * 60 * 60_000,
-      options: ["Delete them", "Keep them"],
-      recommended: "Delete them",
-    },
-    // The other departments and Maya's life outside work share the one Inbox.
-    {
-      id: "dea0ac10",
-      agentId: "demo-growth-pm",
-      memberUserId: member,
-      prompt:
-        "The 2.0 blog post is ready. Publish it Thursday at 9 AM with the launch?",
-      createdAt: now - 25 * 60_000,
-      updatedAt: now - 25 * 60_000,
-      options: ["Publish Thursday", "Hold it"],
-      recommended: "Publish Thursday",
-    },
-    {
       id: "dea0ac11",
       agentId: "demo-access-review",
       memberUserId: member,
@@ -3647,39 +3385,6 @@ function demoAskEntries(): AskMemberWire[] {
       updatedAt: now - 70 * 60_000,
       options: ["Remove both", "Keep them"],
       recommended: "Remove both",
-    },
-    {
-      id: "dea0ac12",
-      agentId: "demo-family-calendar",
-      memberUserId: member,
-      prompt:
-        "Book the usual restaurant for Mom's birthday, Saturday at 7 PM, for 6 people?",
-      createdAt: now - 10 * 60_000,
-      updatedAt: now - 10 * 60_000,
-      options: ["Book it", "Not yet"],
-      recommended: "Book it",
-    },
-    {
-      id: "dea0ac14",
-      agentId: "demo-assistant",
-      memberUserId: member,
-      prompt:
-        "Kai asks for a 30-minute call this week. Send him Thursday at 2 PM?",
-      createdAt: now - 12 * 60_000,
-      updatedAt: now - 12 * 60_000,
-      options: ["Send Thursday 2 PM", "Pick another time"],
-      recommended: "Send Thursday 2 PM",
-    },
-    {
-      id: "dea0ac15",
-      agentId: "demo-swarm-coordinator",
-      memberUserId: member,
-      prompt:
-        "No proof yet: 15 approaches hit a known barrier. Keep the other 15 going, or stop and write up what we learned?",
-      createdAt: now - 8 * 60_000,
-      updatedAt: now - 8 * 60_000,
-      options: ["Keep going", "Write it up"],
-      recommended: "Keep going",
     },
     {
       id: "dea0ac16",
@@ -3692,37 +3397,15 @@ function demoAskEntries(): AskMemberWire[] {
       options: ["Book it", "Not yet"],
       recommended: "Book it",
     },
-    {
-      id: "dea0ac17",
-      agentId: "demo-dad's-tech-help",
-      memberUserId: member,
-      prompt:
-        "Dad's printer lost its address again. Can I give it a fixed address on the home router?",
-      createdAt: now - 90 * 60_000,
-      updatedAt: now - 90 * 60_000,
-      options: ["Yes", "Not now"],
-      recommended: "Yes",
-    },
-    {
-      id: "dea0ac13",
-      agentId: "demo-finances",
-      memberUserId: member,
-      prompt:
-        "Your car insurance renews on January 3 for 18% more. Can I get 3 quotes from other insurers? If none is cheaper, it renews as is.",
-      createdAt: now - 4 * 60 * 60_000,
-      updatedAt: now - 4 * 60 * 60_000,
-      options: ["Get 3 quotes", "Renew as is"],
-      recommended: "Get 3 quotes",
-    },
   ];
   demoAsks = seeded.filter(demoAgentLive);
   return demoAsks;
 }
 
 // An ask's agent is in the office: the embed seeds only the first room, so
-// it drops the asks of the agents it leaves out. Office asks have no agent.
+// it drops the asks of the agents it leaves out.
 function demoAgentLive(entry: { agentId: string }): boolean {
-  return entry.agentId === "" || state.getAgent(entry.agentId) !== undefined;
+  return state.getAgent(entry.agentId) !== undefined;
 }
 
 // Another member's open ask, for the owner's member select on the Asks tab
@@ -4226,16 +3909,17 @@ const users = new Map<string, UserRecord>();
 
 // Each member's rooms, by name (null: every room). Rooms the embed leaves out
 // drop from the list.
+// No nightcap: it reads as a Christmas hat, and the demo shows no season.
 const DEMO_GHOST_VARIANTS: Record<string, GhostVariant> = {
   Marco: "stubby-arms",
   Kai: "big-eyes",
   Omar: "wisp-tail",
   Nadia: "glow-halo",
-  Victor: "nightcap",
-  Ines: "sleepy",
+  Victor: "sleepy",
+  Ines: "big-eyes",
   Lena: "tongue-out",
   Mei: "classic",
-  Sofia: "nightcap",
+  Sofia: "classic",
   Ravi: "tongue-out",
   Jonas: "sleepy",
   Diego: "big-eyes",
@@ -4362,7 +4046,8 @@ function seedUsers() {
       tucked: [],
       pushRooms: [],
       memberPrompt: null,
-      avatarColor: defaultGhostColorForUserId(id),
+      // By name, not by the random id: the same color at every load.
+      avatarColor: defaultGhostColorForUserId(name),
       // Each member gets their own ghost shape, so the walking ghosts are
       // told apart at a glance.
       avatarVariant: DEMO_GHOST_VARIANTS[name] ?? "classic",
@@ -5534,8 +5219,8 @@ export async function demoApi(
     // The demo keeps no removed members.
     case "GET /api/removed-members":
       return { members: [] };
-    // Marco's own OS user (task 4088f164), off: the member-os-user ask's
-    // card reads it. The demo's office could run the command with a password.
+    // Marco's own OS user (task 4088f164), off: the
+    // member page reads it. The demo's office could run the command with a password.
     case "GET /api/users/Marco/os-user":
       return {
         state: "off",
@@ -5961,13 +5646,7 @@ export async function demoApi(
       return { state: "linking", method: "qr" };
     case "DELETE /api/whatsapp":
       return undefined;
-    // No phone is linked in the demo: these are for the whatsapp-route
-    // ask's card (demoWhatsAppChats).
-    case "GET /api/whatsapp/chats":
-      return [...demoWhatsAppChats];
-    case "GET /api/whatsapp/routes":
-      return [...demoWhatsAppRoutes];
-    // The Discord card and the discord-route ask's card: one demo bot
+    // The Discord card: one demo bot
     // (demoDiscordBots). Discord cannot check a token from the demo.
     case "GET /api/discord":
       return [...demoDiscordBots];
@@ -5995,7 +5674,7 @@ export async function demoApi(
       demoDiscordRoutes = [...demoDiscordRoutes, next];
       return next;
     }
-    // The Telegram card and the telegram-route ask's card: one demo bot
+    // The Telegram card: one demo bot
     // (demoTelegramBot). Telegram cannot check a token from the demo.
     case "GET /api/telegram":
       return { ...demoTelegramBot };
@@ -6457,12 +6136,6 @@ export async function demoApi(
       if (!email)
         throw new ApiError(422, "invalid_email", "Enter one email address.");
       demoMemberEmails.set(key, email);
-      // A member holds the card's address now: the card closes.
-      if (
-        email === DEMO_UNKNOWN_EMAIL &&
-        demoAskEntries().some((e) => e.id === DEMO_UNKNOWN_EMAIL_ASK)
-      )
-        demoRemoveAsk(DEMO_UNKNOWN_EMAIL_ASK, false);
       return {
         email,
         confirmed: false,
@@ -6485,19 +6158,6 @@ export async function demoApi(
     if (!email)
       throw new ApiError(409, "no_email", "Set the member's email first.");
     return { sentTo: email };
-  }
-  // unknownEmailCards.get (part 4): the open demo card's address.
-  const unknownCardMatch = pathname.match(
-    /^\/api\/unknown-email-cards\/([^/]+)$/,
-  );
-  if (unknownCardMatch) {
-    const id = decodeURIComponent(unknownCardMatch[1]);
-    if (
-      id !== DEMO_UNKNOWN_EMAIL_ASK ||
-      !demoAskEntries().some((e) => e.id === id)
-    )
-      throw new ApiError(404, "not_found", "Not found.");
-    return { address: DEMO_UNKNOWN_EMAIL };
   }
   if (pathname === "/api/mail-settings/test") {
     const me = sessionContext?.username.toLowerCase() ?? "";
@@ -7304,149 +6964,16 @@ export async function demoApi(
     );
     return next;
   }
-  // asks.runAction for a whatsapp-route step (task 0b53ff37): the picked
-  // chat gets a row to the agent, or its row moves there, and the ask
-  // closes, as the server's reconcile closes it. A discord-route step (task
-  // 386ec4d6) does the same with the picked place.
+  // asks.runAction: the demo's one step is the rule of "... and automate"
+  // (task 1b4dfa91). Apply saves it and the ask closes.
   const actionMatch = pathname.match(/^\/api\/asks\/([^/]+)\/action$/);
   if (actionMatch && method === "POST") {
     const found = demoFindAsk(decodeURIComponent(actionMatch[1]));
     if (!found) throw new ApiError(404, "not_found", "No such open ask.");
-    const step = found.entry.step;
-    // The rule of "... and automate" (task 1b4dfa91): Apply saves it and
-    // the ask closes.
-    if (step?.kind === "instructions-line") {
-      demoRemoveAsk(found.entry.id, found.other !== null);
-      return undefined;
-    }
-    // A member-email step (task 3be8a01f part 5): the demo stores the
-    // address as the member page does, and the ask closes.
-    if (step?.kind === "member-email") {
-      const member = [...users.values()].find((u) => u.id === step.userId);
-      if (member) {
-        const key = member.name.toLowerCase();
-        if (step.email === null) demoMemberEmails.delete(key);
-        else demoMemberEmails.set(key, step.email);
-      }
-      demoRemoveAsk(found.entry.id, found.other !== null);
-      return undefined;
-    }
-    // A member-os-user step (task 4088f164): the demo has no root command;
-    // the run "ends" at once and the ask closes.
-    if (step?.kind === "member-os-user") {
-      demoRemoveAsk(found.entry.id, found.other !== null);
-      return { action: step.on ? "enable" : "disable" };
-    }
-    if (step?.kind === "telegram-route") {
-      const chat = (body as { chat?: unknown } | null)?.chat;
-      const seen = demoTelegramChats.find((c) => c.chat === chat);
-      if (
-        typeof chat !== "string" ||
-        !seen ||
-        !chatNameMatches(seen.title, step.chatName)
-      )
-        throw new ApiError(400, "invalid_request", "Pick a chat.");
-      const row = demoTelegramRoutes.find((r) => r.chat === chat);
-      const settings = {
-        replyMode: step.replyMode ?? "ask",
-        ...(step.prefix ? { prefix: step.prefix } : {}),
-      };
-      const next: TelegramRoute = row
-        ? { ...row, agentId: step.agentId, ...settings }
-        : {
-            id: `t_demo${String(demoTelegramRoutes.length + 1).padStart(4, "0")}`,
-            chat,
-            name: seen.title,
-            agentId: step.agentId,
-            ...settings,
-            createdAt: Date.now(),
-          };
-      demoTelegramRoutes = row
-        ? demoTelegramRoutes.map((r) => (r.id === row.id ? next : r))
-        : [...demoTelegramRoutes, next];
-      demoRemoveAsk(found.entry.id, found.other !== null);
-      return next;
-    }
-    if (step?.kind === "discord-route") {
-      const pick = (body ?? {}) as Partial<DiscordRoute>;
-      const route = demoDiscordRoutes.find(
-        (r) =>
-          r.botId === pick.botId &&
-          r.scope === pick.scope &&
-          r.targetId === pick.targetId,
-      );
-      const place = demoDiscordGuilds
-        .flatMap((g) => [
-          { guildId: g.id, id: g.id, name: g.name },
-          ...g.channels.map((c) => ({ guildId: g.id, id: c.id, name: c.name })),
-        ])
-        .find((p) => p.guildId === pick.guildId && p.id === pick.targetId);
-      if (pick.botId !== DEMO_DC_BOT || !place)
-        throw new ApiError(400, "invalid_request", "Pick a place.");
-      const next: DiscordRoute = route
-        ? { ...route, agentId: step.agentId }
-        : {
-            id: `d_demo${String(demoDiscordRoutes.length + 1).padStart(4, "0")}`,
-            botId: DEMO_DC_BOT,
-            guildId: place.guildId,
-            scope: pick.scope ?? "channel",
-            targetId: place.id,
-            name: place.name,
-            agentId: step.agentId,
-            trigger: step.trigger ?? "mention",
-            replyMode: step.replyMode ?? "ask",
-            createdAt: Date.now(),
-          };
-      demoDiscordRoutes = route
-        ? demoDiscordRoutes.map((r) => (r.id === route.id ? next : r))
-        : [...demoDiscordRoutes, next];
-      demoRemoveAsk(found.entry.id, found.other !== null);
-      return next;
-    }
-    if (step?.kind !== "whatsapp-route")
+    if (found.entry.step?.kind !== "instructions-line")
       throw new ApiError(409, "not_runnable", "This ask has no action to run.");
-    const chat = (body as { chat?: unknown } | null)?.chat;
-    const seen = demoWhatsAppChats.find((c) => c.chat === chat);
-    const row = demoWhatsAppRoutes.find((r) => r.chat === chat);
-    if (typeof chat !== "string" || (!seen && !row))
-      throw new ApiError(400, "invalid_request", "Pick a chat.");
-    const next: WhatsAppRoute = row
-      ? { ...row, agentId: step.agentId }
-      : {
-          id: `r_demo${demoWhatsAppRoutes.length + 1}`,
-          chat,
-          group: chat.endsWith("@g.us"),
-          name: seen?.name ?? step.chatName,
-          agentId: step.agentId,
-          ...(chat.endsWith("@g.us") ? { trigger: "mention" as const } : {}),
-          createdAt: Date.now(),
-        };
-    demoWhatsAppRoutes = row
-      ? demoWhatsAppRoutes.map((r) => (r.id === row.id ? next : r))
-      : [...demoWhatsAppRoutes, next];
     demoRemoveAsk(found.entry.id, found.other !== null);
-    return next;
-  }
-  // asks.ack - stop a paged ask's alarm; the ask stays open.
-  const ackMatch = pathname.match(/^\/api\/asks\/([^/]+)\/ack$/);
-  if (ackMatch && method === "POST") {
-    const found = demoFindAsk(decodeURIComponent(ackMatch[1]));
-    if (!found) throw new ApiError(404, "not_found", "No such open ask.");
-    const { entry } = found;
-    if (!entry.page)
-      throw new ApiError(409, "not_paged", "This ask is not paged.");
-    if (entry.page.state === "ringing")
-      demoUpdateAsk(found.other, {
-        ...entry,
-        page: {
-          state: "acked",
-          ackedBy: sessionContext?.username ?? "Maya",
-          ackedAt: Date.now(),
-        },
-      });
-    return found.other
-      ? (demoOthersAskEntries().find((e) => e.id === entry.id) ?? entry)
-      : (demoAskEntries().find((e) => e.id === entry.id) ?? entry);
+    return undefined;
   }
   // asks.setPriority - the member picks the ask's priority on its card.
   const priorityMatch = pathname.match(/^\/api\/asks\/([^/]+)\/priority$/);
@@ -7677,7 +7204,13 @@ export function sendInitialState() {
     agents: s.agents,
     recentCwds: s.recentCwds,
     office: s.office,
-    rooms: s.rooms,
+    rooms: shortRoomNames
+      ? s.rooms.map((r) =>
+          r.name.startsWith(COMPANY)
+            ? { ...r, name: r.name.slice(COMPANY.length) }
+            : r,
+        )
+      : s.rooms,
     // The demo doesn't simulate kill/revive - the chip row in the spawn
     // menu just stays empty.
     killedAgents: [],

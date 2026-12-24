@@ -447,7 +447,9 @@
 
   // A phone's keyboard covers the page's lower part without a resize of the
   // page. While it is up, the panel fills what is left to see. A pinch zoom
-  // shrinks the visual viewport too, and it is not a keyboard.
+  // shrinks the visual viewport too, and it is not a keyboard. On the demo
+  // page the panel lives in a layer under the banner, and its top counts from
+  // that layer's top, which the banner covers above.
   function fitPanel() {
     const vv = window.visualViewport;
     const keyboard =
@@ -456,14 +458,15 @@
       phone.matches &&
       Math.abs(vv.scale - 1) < 0.01 &&
       window.innerHeight - vv.height > 120;
-    panel.style.top = keyboard ? `${Math.max(0, vv.offsetTop) + 8}px` : "";
+    panel.style.top = keyboard ? "0px" : "";
+    const layerTop = keyboard ? panel.getBoundingClientRect().top : 0;
+    const seenTop = keyboard ? Math.max(0, vv.offsetTop, layerTop) : 0;
+    const seen = keyboard ? vv.offsetTop + vv.height - seenTop : 0;
+    if (keyboard) panel.style.top = `${seenTop - layerTop + 8}px`;
     panel.style.bottom = keyboard ? "auto" : "";
-    panel.style.height = keyboard ? `${vv.height - 16}px` : "";
+    panel.style.height = keyboard ? `${seen - 16}px` : "";
     // A phone on its side: only the messages and the composer fit.
-    panel.classList.toggle(
-      "chat-panel-short",
-      Boolean(keyboard && vv.height < 300),
-    );
+    panel.classList.toggle("chat-panel-short", Boolean(keyboard && seen < 300));
   }
   window.visualViewport?.addEventListener("resize", fitPanel);
   window.visualViewport?.addEventListener("scroll", fitPanel);

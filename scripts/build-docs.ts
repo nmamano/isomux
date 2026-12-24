@@ -852,6 +852,8 @@ footer.site-footer .footer-links { display: flex; gap: 18px; }
   .doc-nav { grid-template-columns: 1fr; }
   .doc-nav-card.next { text-align: left; }
   .footer-bottom { flex-direction: column; gap: 10px; text-align: center; }
+  /* The side padding keeps the links clear of the chat button. */
+  footer.site-footer .footer-links { flex-wrap: wrap; justify-content: center; gap: 6px 18px; padding: 0 56px; }
 }
 /* Native links keep the decision diagram usable without JavaScript. */
 .hosting-picker { margin: 24px 0 32px; }
@@ -1026,6 +1028,7 @@ ${opts.body}
     <div class="footer-links">
       <a href="/">isomux.com</a>
       <a href="https://github.com/nmamano/isomux" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://www.reddit.com/r/isomux/" target="_blank" rel="noopener">Reddit</a>
       <a href="https://nilmamano.com/blog/isomux" target="_blank" rel="noopener">Blog post</a>
     </div>
   </div>

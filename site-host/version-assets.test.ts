@@ -1,4 +1,4 @@
-// version-assets.ts gives a page's scripts and styles URLs that change with
+// version-assets.ts gives the files that a page loads URLs that change with
 // their content, so the site host can cache them as immutable (server.test.ts
 // checks that side). Here: what it rewrites, what it leaves alone, and that a
 // second run changes nothing (CI runs it on site/, then server.test.ts runs it
@@ -25,6 +25,10 @@ const ASSETS: Record<string, string> = {
   "s/c.js": "console.log('c');\n",
   "docs/_styles.css": "p { color: red; }\n",
   "demo/e.js": "export {};\n",
+  "p/a.webp": "picture a",
+  "p/b.svg": "<svg />",
+  "p/c.mp4": "clip c",
+  "p/c.jpg": "poster c",
 };
 
 // References that must stay as written: a query or a fragment, a relative or
@@ -37,6 +41,11 @@ const LEFT_ALONE = `<script src="/a.js?x=1"></script>
 <script src="//cdn.example/a.js"></script>
 <script src="/missing.js"></script>
 <link rel="stylesheet" href="/missing.css" />
+<a href="/p/a.webp">the picture</a>
+<link rel="icon" href="/p/b.svg" />
+<meta property="og:image" content="https://isomux.com/p/a.webp" />
+<img src="/p/a.webp?x=1" />
+<img src="/missing.webp" />
 `;
 
 // The home page, with `ref` turning a site path into the URL the page holds.
@@ -46,6 +55,9 @@ const home = (ref: (path: string) => string) => `<!doctype html>
 <link rel="stylesheet" href="${ref("/docs/_styles.css")}"/>
 <script type="module" src="${ref("/demo/e.js")}"></script>
 <p>twice</p><script src="${ref("/a.js")}"></script>
+<picture><source srcset="${ref("/p/a.webp")}" /><img src="${ref("/p/b.svg")}" /></picture>
+<video data-dark="${ref("/p/c.mp4")}" data-dark-poster="${ref("/p/c.jpg")}"></video>
+<script>var still = { dark: "${ref("/p/a.webp")}" };</script>
 ${LEFT_ALONE}`;
 const docPage = (ref: (path: string) => string) => `<!doctype html>
 <link rel="stylesheet" href="${ref("/docs/_styles.css")}" />
@@ -87,7 +99,7 @@ describe("assetVersion", () => {
 });
 
 describe("versionAssets", () => {
-  it("adds ?v=<version> to every script and style reference of the site's pages", async () => {
+  it("adds ?v=<version> to every script, style, picture and clip that the site's pages load", async () => {
     const dir = makeSite("rewrite");
     const count = await versionAssets(dir);
     expect(read(dir, "index.html")).toBe(home(versioned));
@@ -95,8 +107,8 @@ describe("versionAssets", () => {
     expect(read(dir, "notes.md")).toBe(MARKDOWN);
     for (const [path, content] of Object.entries(ASSETS))
       expect(read(dir, path)).toBe(content);
-    // Five references on the home page, two on the doc page.
-    expect(count).toBe(7);
+    // Ten references on the home page, two on the doc page.
+    expect(count).toBe(12);
   });
 
   it("changes nothing on a second run", async () => {

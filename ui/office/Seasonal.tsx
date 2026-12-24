@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { SCENE_W, SCENE_H, VB_X, VB_Y } from "./grid.ts";
+import { useFeatures } from "../store.tsx";
 
 // Seasonal dressing for the office scene. Everything here is decided once, at
 // mount, from the calendar date - there is no setting, no server data and no
@@ -301,14 +302,16 @@ function ChocolateBox() {
 
 // ------------------------------------------------------------- the scene ---
 
-// Read the calendar once, when the scene mounts.
+// Read the calendar once, when the scene mounts. The public demo shows no
+// season (features.seasons); the query override still works there.
 export function useSeasonalItems(): SeasonalItem[] {
-  const [items] = useState(() =>
-    seasonalItemsFor(
-      typeof location === "undefined" ? "" : location.search,
-      new Date(),
-    ),
-  );
+  const { seasons } = useFeatures();
+  const [items] = useState(() => {
+    const search = typeof location === "undefined" ? "" : location.search;
+    if (seasons === false && !new URLSearchParams(search).has("officeDate"))
+      return [];
+    return seasonalItemsFor(search, new Date());
+  });
   return items;
 }
 
