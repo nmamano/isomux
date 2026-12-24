@@ -1,8 +1,16 @@
 import { useCreatesRooms } from "../hooks/useCan.ts";
 import { createRoom } from "./create-room.ts";
-import { useState, useMemo, useRef, useEffect, useCallback } from "react";
+import {
+  useState,
+  useMemo,
+  useRef,
+  useEffect,
+  useCallback,
+  type RefObject,
+} from "react";
 import { useAppState, useDispatch, useRoomList } from "../store.tsx";
 import { OverviewTab } from "./overview/OverviewTab.tsx";
+import type { OverviewControls } from "./overview/OfficeOverview.tsx";
 import { apiFetch } from "../api.ts";
 import type {
   TuckedRoomsReq,
@@ -202,11 +210,13 @@ function TuckedChipPlaceholder({ width }: { width: number }) {
 export function RoomTabBar({
   onOpenRoomSettings,
   onSelectRoom,
+  overviewControlsRef,
 }: {
   onOpenRoomSettings?: (roomId: string) => void;
   /** Runs after every tab click, the open room's included: the back screen
    *  closes, so the click lands on that room's front (task f0af4677). */
   onSelectRoom?: () => void;
+  overviewControlsRef?: RefObject<OverviewControls | null>;
 }) {
   const {
     agents,
@@ -516,7 +526,7 @@ export function RoomTabBar({
           paddingLeft: 4,
         }}
       >
-        <OverviewTab />
+        <OverviewTab controlsRef={overviewControlsRef} />
       </div>
       <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
         <div

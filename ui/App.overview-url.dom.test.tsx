@@ -19,13 +19,16 @@ const { bootIn, clickTab, overview, withReducedMotion } =
 setUpChatSidebarTests();
 
 it("opening the overview writes /overview and closing it writes /", async () => {
-  const view = await bootIn("r2");
-  expect(window.location.pathname).toBe("/");
-  await clickTab(view);
-  expect(window.location.pathname).toBe("/overview");
-  await clickTab(view);
-  expect(window.location.pathname).toBe("/");
-  view.unmount();
+  // With reduced motion, the tab goes back into the room at once.
+  await withReducedMotion(async () => {
+    const view = await bootIn("r2");
+    expect(window.location.pathname).toBe("/");
+    await clickTab(view);
+    expect(window.location.pathname).toBe("/overview");
+    await clickTab(view);
+    expect(window.location.pathname).toBe("/");
+    view.unmount();
+  });
 });
 
 it("a load at /overview opens the overview over the saved room", async () => {

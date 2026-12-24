@@ -59,9 +59,9 @@ export interface OverviewControls {
   /** Flies into place n (1 is the Lobby, then the rooms in the overview's
    *  order); false when there is no such place. */
   openPlace: (n: number) => boolean;
-  /** Flies back into the room the overview opened over (Esc); false when
-   *  there is none or the camera already flies, and the caller closes the
-   *  overview at once. */
+  /** Flies back into the room the overview opened over (Esc, the building
+   *  tab); false when there is none or the camera already flies, and the
+   *  caller closes the overview at once. */
   close: () => boolean;
 }
 

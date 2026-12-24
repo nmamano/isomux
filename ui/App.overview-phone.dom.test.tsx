@@ -12,7 +12,7 @@ setUpDomTestFile();
 const { act } = await import("@testing-library/react");
 const { activeRoom, setUpChatSidebarTests } =
   await import("./test-support/chat-sidebar-fixture.tsx");
-const { bootIn, clickTab, overview } =
+const { bootIn, clickTab, overview, withReducedMotion } =
   await import("./test-support/overview-fixture.ts");
 
 setUpChatSidebarTests();
@@ -48,10 +48,13 @@ it("a one-finger swipe across the overview on a phone does not switch the room",
   await swipeLeft(view.container.querySelector("[data-floor-view]")!);
   expect(activeRoom(view)).toBe("r2");
 
-  await clickTab(view);
-  await swipeLeft(overview(view)!);
-  expect(overview(view)).not.toBeNull();
-  await clickTab(view);
-  expect(activeRoom(view)).toBe("r2");
+  // With reduced motion, the tab goes back into the room at once.
+  await withReducedMotion(async () => {
+    await clickTab(view);
+    await swipeLeft(overview(view)!);
+    expect(overview(view)).not.toBeNull();
+    await clickTab(view);
+    expect(activeRoom(view)).toBe("r2");
+  });
   view.unmount();
 });

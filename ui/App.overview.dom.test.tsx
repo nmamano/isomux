@@ -1,7 +1,7 @@
 // The office overview's doors in and out (task 6edb6b07, agreed with the
-// worker at the design, and Nil's look feedback): the building tab opens and
-// closes it; Esc flies back into the room the member came from, then closes
-// it, but only when nothing else was open when the key came. The room view's
+// worker at the design, and Nil's look feedback): the building tab opens it;
+// the tab and Esc fly back into the room the member came from, then close
+// it, Esc only when nothing else was open when the key came. The room view's
 // keys are in ui/App.overview-keys.dom.test.tsx, the address in
 // ui/App.overview-url.dom.test.tsx, the overview itself in
 // ui/office/overview/OfficeOverview.dom.test.tsx. The setup is in
@@ -30,7 +30,7 @@ setUpChatSidebarTests();
 // 520 ms; this is past both.
 const CAMERA_DONE_MS = 700;
 
-it("the building tab opens the overview over the room, no tab active, and a second click closes it", async () => {
+it("the building tab opens the overview over the room, no tab active, and a second click flies back into the room", async () => {
   const view = await bootIn("r2");
   expect(activeRoom(view)).toBe("r2");
   expect(overviewTab(view)?.tagName).toBe("BUTTON");
@@ -41,7 +41,11 @@ it("the building tab opens the overview over the room, no tab active, and a seco
     expect(activeRoom(view)).toBeNull();
     // Like a room or the Lobby, the overview is no history step.
     expect(push).not.toHaveBeenCalled();
+    await wait(CAMERA_DONE_MS);
     await clickTab(view);
+    // The camera flies first, as for a click on the room.
+    expect(overview(view)?.dataset.camera).toBe("flying");
+    await wait(CAMERA_DONE_MS);
     expect(overview(view)).toBeNull();
     expect(activeRoom(view)).toBe("r2");
   } finally {

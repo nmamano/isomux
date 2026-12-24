@@ -1,9 +1,15 @@
 // The building tab (task 6edb6b07), left of the Lobby tab and pinned outside
 // the scrolling room tabs (task aa44f532): opens and closes the office overview.
+import type { RefObject } from "react";
 import { useAppState, useDispatch } from "../../store.tsx";
 import { useI18n } from "../../i18n.tsx";
+import type { OverviewControls } from "./OfficeOverview.tsx";
 
-export function OverviewTab() {
+export function OverviewTab({
+  controlsRef,
+}: {
+  controlsRef?: RefObject<OverviewControls | null>;
+}) {
   const { overviewOpen } = useAppState();
   const dispatch = useDispatch();
   const { t } = useI18n();
@@ -17,6 +23,9 @@ export function OverviewTab() {
       title={label}
       onClick={(e) => {
         e.currentTarget.blur();
+        // The camera flies back into the room under the overview, as Escape
+        // does.
+        if (overviewOpen && controlsRef?.current?.close()) return;
         dispatch({ type: "set_overview_open", open: !overviewOpen });
       }}
       style={{

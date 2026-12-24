@@ -125,7 +125,8 @@ interface OfficeViewProps {
   onSwipeLeft?: () => void;
   onSwipeRight?: () => void;
   viewportControlsRef?: React.RefObject<ViewportControls | null>;
-  /** The office overview's controls, while it shows (its number keys). */
+  /** The office overview's controls, while it shows (its number keys,
+   *  Escape and the building tab). */
   overviewControlsRef?: React.RefObject<OverviewControls | null>;
   /** The overview opened at a load of /overview: it shows with no
    *  pull-back from the room. */
@@ -653,6 +654,7 @@ export function OfficeView({
         <RoomTabBar
           onOpenRoomSettings={onEditRoomSettings}
           onSelectRoom={showBackRoom ? onCloseBackRoom : undefined}
+          overviewControlsRef={overviewControlsRef}
         />
       )}
 
