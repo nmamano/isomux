@@ -2,7 +2,8 @@
 // cards: rows that are always drawn (free models, paid models and the key,
 // Google Gemini, NVIDIA, your own model server), their content held while it
 // loads.
-// On another member's card (an owner) it is one row beside Claude and Codex.
+// On another member's card (an owner) it is one row, drawn as the Claude and
+// Codex rows are.
 //
 // `keySet`: whether the card's own OPENCODE_API_KEY variable is set, from the
 // variable names the page already reads; null while they are not read. The key
@@ -32,6 +33,12 @@ import { useI18n } from "../i18n.tsx";
 import { useCan } from "../hooks/useCan.ts";
 import { MaskedInput } from "../components/MaskedInput.tsx";
 import { ProviderMark } from "../components/ProviderMark.tsx";
+import {
+  ProviderRowHead,
+  actionRowStyle,
+  actionsStyle,
+} from "../components/provider-row.tsx";
+import { filledSecondaryBtn } from "../components/dialog-styles.ts";
 import { Reserved } from "../components/Reserved.tsx";
 import {
   notifyManagedEnvSaved,
@@ -46,6 +53,7 @@ import {
   Pill,
   Placeholder,
   errorText,
+  flatCard,
   input,
   mono,
   useWhose,
@@ -462,41 +470,66 @@ function MemberOpenCodeRow({
   const { t } = useI18n();
   const [saved, setSaved] = useState<boolean | null>(null);
   const set = saved ?? keySet;
-  const pill = (
-    <Pill tone={set ? "green" : "neutral"}>
-      {t(
-        set
-          ? "integrations.providers.opencode.pill.keySet"
-          : "integrations.providers.opencode.pill.noKey",
-      )}
-    </Pill>
+  const held = set === null;
+  const { mode, setMode, editable, panel } = useKeyControls({
+    target,
+    role,
+    onSaved: setSaved,
+  });
+  // The buttons stay, disabled, over an open panel, so it opens in place.
+  const locked = held || !editable || mode !== "idle";
+  const buttons = (
+    <div style={actionsStyle}>
+      <div style={actionRowStyle}>
+        <button
+          type="button"
+          style={filledSecondaryBtn}
+          disabled={locked}
+          onClick={() => setMode("edit")}
+          data-opencode-key-edit=""
+        >
+          {t(
+            set
+              ? "integrations.providers.opencode.replaceKey"
+              : "integrations.providers.opencode.addKey",
+          )}
+        </button>
+        {set && (
+          <button
+            type="button"
+            style={{ ...filledSecondaryBtn, color: "var(--red-text)" }}
+            disabled={locked}
+            onClick={() => setMode("remove")}
+            data-opencode-key-remove=""
+          >
+            {t("integrations.remove")}
+          </button>
+        )}
+      </div>
+    </div>
   );
   return (
-    <KeyRow
-      target={target}
-      role={role}
-      ownKeySet={set}
-      onSaved={setSaved}
-      attrs={{ "data-member-provider": "opencode" }}
-      logo={<ProviderMark provider="opencode" size={28} />}
-      title="OpenCode"
-      status={
-        <span
-          data-opencode-key={set === null ? undefined : set ? "set" : "none"}
-        >
-          {set === null ? (
-            <Reserved dim>
-              <Pill tone="neutral">
-                <Placeholder width="5em" />
-              </Pill>
-            </Reserved>
-          ) : (
-            pill
+    <section data-member-provider="opencode" style={flatCard}>
+      <div style={{ paddingBottom: 8 }}>
+        <ProviderRowHead
+          provider="opencode"
+          title="OpenCode"
+          status={t(
+            held
+              ? "settings.signIn.checking"
+              : set
+                ? "integrations.providers.opencode.pill.keySet"
+                : "integrations.providers.opencode.pill.noKey",
           )}
-        </span>
-      }
-      ready={set !== null}
-    />
+          checking={held}
+          statusAttrs={{
+            "data-opencode-key": held ? undefined : set ? "set" : "none",
+          }}
+        />
+        {held ? <Reserved dim>{buttons}</Reserved> : buttons}
+        {panel}
+      </div>
+    </section>
   );
 }
 
@@ -507,9 +540,7 @@ function KeyRow({
   target,
   role,
   ownKeySet,
-  onSaved,
   attrs,
-  logo,
   title,
   detail,
   status,
@@ -519,25 +550,14 @@ function KeyRow({
   role: Role;
   // The card's own variable: Replace and Remove act on it.
   ownKeySet: boolean | null;
-  onSaved?: (set: boolean) => void;
   attrs: Record<`data-${string}`, string | undefined>;
-  logo?: ReactNode;
   title: ReactNode;
   detail?: ReactNode;
   status?: ReactNode;
   ready: boolean;
 }) {
   const { t } = useI18n();
-  const whoseHeading = useWhose();
-  const environmentWrite = useCan("environment", "write");
-  const editable = canEdit(target, role) && environmentWrite;
-  const [mode, setMode] = useState<"idle" | "edit" | "remove">("idle");
-  const close = () => setMode("idle");
-  const done = (set: boolean) => {
-    close();
-    onSaved?.(set);
-    notifyManagedEnvSaved();
-  };
+  const { mode, setMode, editable, panel } = useKeyControls({ target, role });
   // Drawn, disabled, while the row waits for its answer: the actions line
   // is there before the answer (on a phone it is a line of its own). A
   // viewer who may not change the key gets them disabled in their place.
@@ -572,43 +592,67 @@ function KeyRow({
   return (
     <ItemRow
       {...attrs}
-      logo={logo}
       title={title}
       detail={detail}
       status={status}
       actions={actions}
     >
-      {mode === "edit" && (
-        <KeyEditor
-          heading={whoseHeading(
-            "integrations.providers.opencode.keyHeading",
-            target,
-          )}
-          onCancel={close}
-          onSave={async (value) => {
-            await putEnvVariable(target, KEY, { value });
-            done(true);
-          }}
-        />
-      )}
-      {mode === "remove" && (
-        <Confirm
-          data-opencode-remove-panel=""
-          heading={whoseHeading("integrations.dialog.remove", target, {
-            name: KEY,
-          })}
-          action={t("integrations.remove")}
-          danger
-          request={() => deleteEnvVariable(target, KEY)}
-          errorFor={(caught) =>
-            envErrorText(caught, t("settings.env.saveFailed"))
-          }
-          onCancel={close}
-          onDone={async () => done(false)}
-        />
-      )}
+      {panel}
     </ItemRow>
   );
+}
+
+// The key form and the remove confirm of a row, and which one is open.
+function useKeyControls({
+  target,
+  role,
+  onSaved,
+}: {
+  target: Target;
+  role: Role;
+  onSaved?: (set: boolean) => void;
+}) {
+  const { t } = useI18n();
+  const whoseHeading = useWhose();
+  const environmentWrite = useCan("environment", "write");
+  const editable = canEdit(target, role) && environmentWrite;
+  const [mode, setMode] = useState<"idle" | "edit" | "remove">("idle");
+  const close = () => setMode("idle");
+  const done = (set: boolean) => {
+    close();
+    onSaved?.(set);
+    notifyManagedEnvSaved();
+  };
+  const panel =
+    mode === "edit" ? (
+      <KeyEditor
+        heading={whoseHeading(
+          "integrations.providers.opencode.keyHeading",
+          target,
+        )}
+        onCancel={close}
+        onSave={async (value) => {
+          await putEnvVariable(target, KEY, { value });
+          done(true);
+        }}
+      />
+    ) : mode === "remove" ? (
+      <Confirm
+        data-opencode-remove-panel=""
+        heading={whoseHeading("integrations.dialog.remove", target, {
+          name: KEY,
+        })}
+        action={t("integrations.remove")}
+        danger
+        request={() => deleteEnvVariable(target, KEY)}
+        errorFor={(caught) =>
+          envErrorText(caught, t("settings.env.saveFailed"))
+        }
+        onCancel={close}
+        onDone={async () => done(false)}
+      />
+    ) : null;
+  return { mode, setMode, editable, panel };
 }
 
 function KeyEditor({

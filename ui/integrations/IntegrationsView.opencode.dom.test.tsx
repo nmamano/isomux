@@ -575,6 +575,27 @@ describe("an owner on another member's card", () => {
     card(view, "personal").querySelector<HTMLElement>(
       '[data-member-provider="opencode"]',
     )!;
+  // The head line of a provider's row. happy-dom lays nothing out, so the
+  // rows compare by the sizes and gaps they set.
+  const head = (view: View, provider: string) => {
+    const mark = card(view, "personal").querySelector<HTMLElement>(
+      `[data-provider-mark="${provider}"]`,
+    )!;
+    const name = mark.closest("h5");
+    return {
+      size: mark.style.width,
+      name: name?.style.cssText,
+      line: name?.parentElement?.style.cssText,
+    };
+  };
+  // Whether each key button is disabled; undefined when it is not drawn.
+  const locked = (view: View) =>
+    (["edit", "remove"] as const).map(
+      (which) =>
+        theirs(view).querySelector<HTMLButtonElement>(
+          `[data-opencode-key-${which}]`,
+        )?.disabled,
+    );
 
   it("reads the member's key from their names, not the owner's, and sets it for them", async () => {
     // The owner's own agents have a key; Stephen has none.
@@ -591,8 +612,14 @@ describe("an owner on another member's card", () => {
     ).toBe("none");
     // The owner's environment says nothing about the member's models.
     expect(listings()).toBe(listed);
+    // The three rows of the member look alike (Nil, sign-off of 92c30c31).
+    expect(head(view, "codex").name).toBeTruthy();
+    expect(head(view, "claude")).toEqual(head(view, "codex"));
+    expect(head(view, "opencode")).toEqual(head(view, "codex"));
 
     await click(stephen.querySelector("[data-opencode-key-edit]"));
+    // The buttons keep their place over the open panel.
+    expect(locked(view)).toEqual([true, undefined]);
     const panel = stephen.querySelector("[data-opencode-key-panel]")!;
     await type(panel.querySelector("input[data-masked-credential]"), "sk-st");
     await click(panel.querySelector("[data-panel-save]"));
@@ -607,7 +634,9 @@ describe("an owner on another member's card", () => {
         .getAttribute("data-opencode-key"),
     ).toBe("set");
 
+    expect(locked(view)).toEqual([false, false]);
     await click(theirs(view).querySelector("[data-opencode-key-remove]"));
+    expect(locked(view)).toEqual([true, true]);
     await click(
       theirs(view).querySelector(
         "[data-opencode-remove-panel] [data-panel-save]",

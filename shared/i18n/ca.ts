@@ -2298,7 +2298,7 @@ Coses que pots fer per ell:
   "common.model.openCodeListFailed":
     "OpenCode no ha pogut llistar els seus models. Torna a obrir aquest diàleg.",
   "common.model.codexNotSignedIn":
-    "No has iniciat la sessió a Codex. Obre un agent de Codex i fes clic a la targeta d'inici de sessió que emet, i després torna a obrir aquest diàleg. (O selecciona «Fer servir una clau d'API» a la targeta de Codex a Integracions → Proveïdors de models.)",
+    "No has iniciat la sessió a Codex. Obre un agent de Codex i fes clic a la targeta d'inici de sessió que emet, i després torna a obrir aquest diàleg. (O selecciona «Fer servir una clau d'API» a sota de Codex a Integracions → Proveïdors de models.)",
   "common.model.openCodeLoadFailed":
     "No s'han pogut carregar els models d'OpenCode{detail}. Torna a obrir aquest diàleg per provar-ho de nou.",
   "common.model.listLoadFailed":
@@ -5168,15 +5168,15 @@ Coses que pots fer per ell:
   "systemEntries.loginInstructions.generic":
     "Obre Integracions → Proveïdors de models per iniciar sessió i després fes servir `/clear`.",
   "systemEntries.loginInstructions.claude":
-    "Inicia sessió a Claude a Integracions → Proveïdors de models i després fes servir `/clear`.\n\nAlternativa: selecciona «Fer servir una clau d'API» a la targeta de Claude i després fes servir `/clear`.",
+    "Inicia sessió a Claude a Integracions → Proveïdors de models i després fes servir `/clear`.\n\nAlternativa: selecciona «Fer servir una clau d'API» a sota de Claude i després fes servir `/clear`.",
   "systemEntries.loginInstructions.claudeSignedIn":
     "Claude Code té la sessió iniciada. Escriu `/clear` per renovar la sessió d'aquest agent i aplicar la nova autenticació.",
   "systemEntries.loginInstructions.codex":
-    "Inicia sessió a Codex a Integracions → Proveïdors de models i després fes servir `/clear`.\n\nAlternativa: selecciona «Fer servir una clau d'API» a la targeta de Codex i després fes servir `/clear`.",
+    "Inicia sessió a Codex a Integracions → Proveïdors de models i després fes servir `/clear`.\n\nAlternativa: selecciona «Fer servir una clau d'API» a sota de Codex i després fes servir `/clear`.",
   "systemEntries.loginInstructions.codexSignedIn":
     "Codex té la sessió iniciada. Escriu `/clear` per renovar la sessió d'aquest agent i aplicar la nova autenticació.",
   "systemEntries.loginInstructions.codexKeyRejected":
-    "Codex ha rebutjat la clau d'API de la targeta de Codex. Corregeix-la o elimina-la a Integracions → Proveïdors de models i després fes servir `/clear`.",
+    "Codex ha rebutjat la clau d'API que hi ha a sota de Codex. Corregeix-la o elimina-la a Integracions → Proveïdors de models i després fes servir `/clear`.",
   "systemEntries.loginInstructions.openCode":
     "Afegeix `OPENCODE_API_KEY` a la pàgina Integracions (pestanya Variables) i després fes servir `/clear`, o fes servir un agent amb el motor Claude o Codex.",
   "systemEntries.codexTokenRefresh":

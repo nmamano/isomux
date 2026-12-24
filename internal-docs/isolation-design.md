@@ -274,7 +274,7 @@ interface UserRecord {
 
 Members set personal variables in Settings → You → Individual connections. These variables can select their Claude/Codex account. The following recipes use personal variables:
 
-**Flavor A - API-key billing** (requires an Anthropic / OpenAI API account): not a variable. Select "Use an API key" on the Claude or Codex card of Integrations → Model providers, Personal. A model key in the variables reaches only the agents' commands.
+**Flavor A - API-key billing** (requires an Anthropic / OpenAI API account): not a variable. Select "Use an API key" under Claude or Codex in Integrations → Model providers, Personal. A model key in the variables reaches only the agents' commands.
 
 **Flavor B - OAuth subscription billing** (Claude Pro/Max, ChatGPT Plus/Pro):
 

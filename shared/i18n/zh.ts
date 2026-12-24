@@ -2028,7 +2028,7 @@ export const zh: Catalog = {
   "common.model.openCodeListFailed":
     "OpenCode 无法列出模型。请重新打开此对话框。",
   "common.model.codexNotSignedIn":
-    "Codex 尚未登录。请打开一个 Codex 智能体，点击其发出的登录卡片，再重新打开此对话框。（也可以在「集成 → 模型提供商」中的 Codex 卡片上选择“使用 API 密钥”。）",
+    "Codex 尚未登录。请打开一个 Codex 智能体，点击其发出的登录卡片，再重新打开此对话框。（也可以在「集成 → 模型提供商」中的 Codex 下方选择“使用 API 密钥”。）",
   "common.model.openCodeLoadFailed":
     "无法加载 OpenCode 模型 {detail}。请重新打开此对话框重试。",
   "common.model.listLoadFailed":
@@ -4585,15 +4585,15 @@ export const zh: Catalog = {
   "systemEntries.loginInstructions.generic":
     "请在「集成 → 模型提供商」中登录，然后输入 `/clear`。",
   "systemEntries.loginInstructions.claude":
-    "请在「集成 → 模型提供商」中登录 Claude，然后输入 `/clear`。\n\n也可以在那里的 Claude 卡片上选择“使用 API 密钥”，然后输入 `/clear`。",
+    "请在「集成 → 模型提供商」中登录 Claude，然后输入 `/clear`。\n\n也可以在那里的 Claude 下方选择“使用 API 密钥”，然后输入 `/clear`。",
   "systemEntries.loginInstructions.claudeSignedIn":
     "Claude Code 已登录。输入 `/clear` 刷新此智能体的会话，以使用新的身份验证。",
   "systemEntries.loginInstructions.codex":
-    "请在「集成 → 模型提供商」中登录 Codex，然后输入 `/clear`。\n\n也可以在那里的 Codex 卡片上选择“使用 API 密钥”，然后输入 `/clear`。",
+    "请在「集成 → 模型提供商」中登录 Codex，然后输入 `/clear`。\n\n也可以在那里的 Codex 下方选择“使用 API 密钥”，然后输入 `/clear`。",
   "systemEntries.loginInstructions.codexSignedIn":
     "Codex 已登录。输入 `/clear` 刷新此智能体的会话，以使用新的身份验证。",
   "systemEntries.loginInstructions.codexKeyRejected":
-    "Codex 拒绝了 Codex 卡片上的 API 密钥。请在「集成 → 模型提供商」中修正或删除它，然后输入 `/clear`。",
+    "Codex 拒绝了 Codex 下方的 API 密钥。请在「集成 → 模型提供商」中修正或删除它，然后输入 `/clear`。",
   "systemEntries.loginInstructions.openCode":
     "请在「集成」页面（「变量」标签页）添加 `OPENCODE_API_KEY`，然后输入 `/clear`，或改用 Claude 或 Codex 引擎的智能体。",
   "systemEntries.codexTokenRefresh":

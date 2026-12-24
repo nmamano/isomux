@@ -2232,7 +2232,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "common.model.openCodeListFailed":
     "OpenCode could not list its models. Reopen this dialog.",
   "common.model.codexNotSignedIn":
-    "Codex is not signed in. Open a Codex agent and click the sign-in card it emits, then reopen this dialog. (Or select “Use an API key” on the Codex card in Integrations → Model providers.)",
+    "Codex is not signed in. Open a Codex agent and click the sign-in card it emits, then reopen this dialog. (Or select “Use an API key” under Codex in Integrations → Model providers.)",
   "common.model.openCodeLoadFailed":
     "Could not load OpenCode models{detail}. Reopen this dialog to try again.",
   "common.model.listLoadFailed":
@@ -5024,15 +5024,15 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.loginInstructions.generic":
     "Open Integrations → Model providers to sign in, then `/clear`.",
   "systemEntries.loginInstructions.claude":
-    "Sign in to Claude in Integrations → Model providers, then `/clear`.\n\nAlternative: select “Use an API key” on the Claude card there, then `/clear`.",
+    "Sign in to Claude in Integrations → Model providers, then `/clear`.\n\nAlternative: select “Use an API key” under Claude there, then `/clear`.",
   "systemEntries.loginInstructions.claudeSignedIn":
     "Claude Code is signed in. Type `/clear` to refresh this agent's session and pick up the new auth.",
   "systemEntries.loginInstructions.codex":
-    "Sign in to Codex in Integrations → Model providers, then `/clear`.\n\nAlternative: select “Use an API key” on the Codex card there, then `/clear`.",
+    "Sign in to Codex in Integrations → Model providers, then `/clear`.\n\nAlternative: select “Use an API key” under Codex there, then `/clear`.",
   "systemEntries.loginInstructions.codexSignedIn":
     "Codex is signed in. Type `/clear` to refresh this agent's session and pick up the new auth.",
   "systemEntries.loginInstructions.codexKeyRejected":
-    "Codex rejected the API key on the Codex card. Fix or remove it in Integrations → Model providers, then `/clear`.",
+    "Codex rejected the API key under Codex. Fix or remove it in Integrations → Model providers, then `/clear`.",
   "systemEntries.loginInstructions.openCode":
     "Add `OPENCODE_API_KEY` on the Integrations page (Variables tab), then `/clear`, or use an agent with the Claude or Codex backend.",
   "systemEntries.codexTokenRefresh":

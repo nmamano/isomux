@@ -2298,7 +2298,7 @@ Cosas que puedes hacer por él:
   "common.model.openCodeListFailed":
     "OpenCode no ha podido listar sus modelos. Vuelve a abrir este diálogo.",
   "common.model.codexNotSignedIn":
-    "No has iniciado sesión en Codex. Abre un agente de Codex y pulsa la tarjeta de inicio de sesión que emite, y luego vuelve a abrir este diálogo. (O selecciona «Usar una clave de API» en la tarjeta de Codex en Integraciones → Proveedores de modelos.)",
+    "No has iniciado sesión en Codex. Abre un agente de Codex y pulsa la tarjeta de inicio de sesión que emite, y luego vuelve a abrir este diálogo. (O selecciona «Usar una clave de API» debajo de Codex en Integraciones → Proveedores de modelos.)",
   "common.model.openCodeLoadFailed":
     "No se pudieron cargar los modelos de OpenCode{detail}. Vuelve a abrir este diálogo para intentarlo de nuevo.",
   "common.model.listLoadFailed":
@@ -5166,15 +5166,15 @@ Cosas que puedes hacer por él:
   "systemEntries.loginInstructions.generic":
     "Abre Integraciones → Proveedores de modelos para iniciar sesión y luego usa `/clear`.",
   "systemEntries.loginInstructions.claude":
-    "Inicia sesión en Claude en Integraciones → Proveedores de modelos y luego usa `/clear`.\n\nAlternativa: selecciona «Usar una clave de API» en la tarjeta de Claude y luego usa `/clear`.",
+    "Inicia sesión en Claude en Integraciones → Proveedores de modelos y luego usa `/clear`.\n\nAlternativa: selecciona «Usar una clave de API» debajo de Claude y luego usa `/clear`.",
   "systemEntries.loginInstructions.claudeSignedIn":
     "Claude Code tiene la sesión iniciada. Escribe `/clear` para renovar la sesión de este agente y aplicar la nueva autenticación.",
   "systemEntries.loginInstructions.codex":
-    "Inicia sesión en Codex en Integraciones → Proveedores de modelos y luego usa `/clear`.\n\nAlternativa: selecciona «Usar una clave de API» en la tarjeta de Codex y luego usa `/clear`.",
+    "Inicia sesión en Codex en Integraciones → Proveedores de modelos y luego usa `/clear`.\n\nAlternativa: selecciona «Usar una clave de API» debajo de Codex y luego usa `/clear`.",
   "systemEntries.loginInstructions.codexSignedIn":
     "Codex tiene la sesión iniciada. Escribe `/clear` para renovar la sesión de este agente y aplicar la nueva autenticación.",
   "systemEntries.loginInstructions.codexKeyRejected":
-    "Codex rechazó la clave de API de la tarjeta de Codex. Corrígela o elimínala en Integraciones → Proveedores de modelos y luego usa `/clear`.",
+    "Codex rechazó la clave de API que figura debajo de Codex. Corrígela o elimínala en Integraciones → Proveedores de modelos y luego usa `/clear`.",
   "systemEntries.loginInstructions.openCode":
     "Añade `OPENCODE_API_KEY` en la página Integraciones (pestaña Variables) y luego usa `/clear`, o usa un agente con el motor Claude o Codex.",
   "systemEntries.codexTokenRefresh":

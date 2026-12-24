@@ -23,7 +23,11 @@ import { useDispatch } from "../store.tsx";
 import { useCan } from "../hooks/useCan.ts";
 import type { Translator } from "../../shared/i18n/translate.ts";
 import { formatDateTime } from "../../shared/i18n/time.ts";
-import { ProviderMark } from "./ProviderMark.tsx";
+import {
+  ProviderRowHead,
+  actionRowStyle,
+  actionsStyle,
+} from "./provider-row.tsx";
 import { Reserved } from "./Reserved.tsx";
 import { HelpTip } from "../integrations/kit.tsx";
 import { Data } from "./Data.tsx";
@@ -161,21 +165,6 @@ const API_KEY_SOURCE_LINE = {
 } as const satisfies Record<EnvVariableSource, string>;
 
 const scopeLineStyle: CSSProperties = { fontSize: 12, fontWeight: 650 };
-
-// The page's row of buttons and the confirm step that takes its place, in one
-// grid cell.
-const actionsStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "minmax(0, 1fr)",
-  margin: "10px 0 0",
-};
-const actionRowStyle: CSSProperties = {
-  gridArea: "1 / 1",
-  display: "flex",
-  flexWrap: "wrap",
-  alignItems: "center",
-  gap: 8,
-};
 
 const signInRowStyle: CSSProperties = {
   margin: "12px 0",
@@ -854,42 +843,17 @@ function ProviderScopeConnection({
     );
     return (
       <div style={{ paddingBottom: 8 }}>
-        <div
+        <ProviderRowHead
+          provider={provider}
+          title={title}
+          status={status}
+          checking={checking}
+          statusAttrs={{
+            "data-provider-account-state": statusState,
+            title: statusTitle,
+          }}
           data-sign-in-scope={scope}
-          style={{ display: "flex", alignItems: "center", gap: 8 }}
-        >
-          <h5
-            style={{
-              margin: 0,
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              flexShrink: 0,
-            }}
-          >
-            <ProviderMark provider={provider} />
-            {title}
-          </h5>
-          {/* One line at any width, so an answer keeps the line's height. The
-              key: the answer is a new value on the line, as the loading check
-              reads it. */}
-          <span
-            key={checking ? "checking" : "known"}
-            data-provider-account-state={statusState}
-            title={statusTitle}
-            style={{
-              ...hint,
-              margin: 0,
-              flex: 1,
-              minWidth: 0,
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-            }}
-          >
-            {status}
-          </span>
-        </div>
+        />
         {notes}
         {canAct && ownLogin}
         {loginSteps}
