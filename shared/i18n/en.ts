@@ -4024,12 +4024,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apps.public.cannot.office": "message its agent, page you or open asks",
   "apps.public.cannot.network":
     "reach your private network, this server or another app",
-  "apps.public.cannot.programs":
-    "use programs from the home folder or packages from a parent folder, read .git, open a terminal or run a browser",
-  "apps.public.stops":
-    "If it does not start this way, it stays private. It stops when the server's disk is nearly full.",
-  "apps.public.members":
-    "The app knows who a member is only when they open it from the office.",
   "apps.public.poweredBy":
     'Visitors see a small "Powered by Isomux" link on each page.',
   "apps.public.confirm": "Make public",

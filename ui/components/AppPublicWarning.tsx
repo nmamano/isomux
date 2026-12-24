@@ -14,7 +14,6 @@ const CANNOT = [
   "apps.public.cannot.write",
   "apps.public.cannot.office",
   "apps.public.cannot.network",
-  "apps.public.cannot.programs",
 ] as const satisfies readonly PlainMessageKey[];
 
 export function AppPublicWarning() {
@@ -39,8 +38,6 @@ export function AppPublicWarning() {
         {t("apps.public.cannot")}
         {list(CANNOT)}
       </div>
-      <div style={muted}>{t("apps.public.stops")}</div>
-      <div style={muted}>{t("apps.public.members")}</div>
       <div style={muted}>{t("apps.public.poweredBy")}</div>
     </div>
   );

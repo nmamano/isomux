@@ -3730,11 +3730,6 @@ export const zh: Catalog = {
   "apps.public.cannot.write": "在其数据文件夹之外写入文件",
   "apps.public.cannot.office": "给其智能体发消息、呼叫您或发起请示",
   "apps.public.cannot.network": "访问您的专用网络、此服务器或其他应用",
-  "apps.public.cannot.programs":
-    "使用主文件夹中的程序或上级文件夹中的软件包、读取 .git、打开终端或运行浏览器",
-  "apps.public.stops":
-    "如果应用无法以这种方式启动，它将保持私有。服务器磁盘将满时，应用会停止。",
-  "apps.public.members": "只有成员从办公室打开应用时，应用才知道其身份。",
   "apps.public.poweredBy":
     "访问者会在每个页面上看到一个小的“Powered by Isomux”链接。",
   "apps.public.confirm": "公开",

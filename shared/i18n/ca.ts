@@ -4164,12 +4164,6 @@ Coses que pots fer per ell:
     "enviar missatges al seu agent, avisar-te ni obrir peticions",
   "apps.public.cannot.network":
     "accedir a la teva xarxa privada, a aquest servidor ni a una altra app",
-  "apps.public.cannot.programs":
-    "fer servir programes de la carpeta d'inici ni paquets d'una carpeta superior, llegir .git, obrir un terminal ni executar un navegador",
-  "apps.public.stops":
-    "Si no s'engega així, continua privada. S'atura quan el disc del servidor és gairebé ple.",
-  "apps.public.members":
-    "L'app només sap qui és un membre quan l'obre des de l'oficina.",
   "apps.public.poweredBy":
     'Els visitants veuen un petit enllaç "Powered by Isomux" a cada pàgina.',
   "apps.public.confirm": "Fes-la pública",
