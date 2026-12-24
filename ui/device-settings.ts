@@ -1147,7 +1147,8 @@ export function setProviderLayout(layout: ProviderLayout): void {
 
 // Integrations → GitHub issues: whether the room the card opens on was
 // linked, and whether an office secret could sign the sync (a select, not the
-// "no secret" line). A first visit is an owner who has not set it up.
+// "no secret" line). A first visit is an owner who has not set it up. The
+// GitHub link form in an ask card reads and writes `secret` too.
 const KEY_GITHUB_LAYOUT = "isomux-github-layout";
 
 export type GithubLayout = { linked: boolean; secret: boolean };

@@ -19,7 +19,9 @@ const { oauthSecretNames } = await import("../../shared/mcp-servers.ts");
 const { setShim, connect } = await import("../ws.ts");
 const { AsksStack } = await import("./AsksStack.tsx");
 const { OfficeLinkOpener } = await import("../office-link.tsx");
-const { setGithubLayout } = await import("../device-settings.ts");
+const { getGithubLayout, setGithubLayout } =
+  await import("../device-settings.ts");
+const { notifyConnectionsChanged } = await import("../connections-events.ts");
 const { GITHUB_HOST } = await import("../../shared/github-sync.ts");
 type AskEntry = import("../../shared/types.ts").AskEntry;
 
@@ -433,6 +435,77 @@ it.each(["/api/office/secrets", "/api/rooms/r9/github-link"])(
       )!.disabled,
     ).toBe(false);
     view.unmount();
+  },
+);
+
+// Task 9e06bca8: the card remembers whether the office has a secret the sync
+// can use, so the next load holds the form it ends with and does not grow.
+// The remembered `linked` is about the room the Integrations page opens on:
+// the card, which knows one room (not linked here), leaves it.
+it.each([
+  { stored: null, before: false, after: true },
+  { stored: { linked: true, secret: true }, before: true, after: false },
+])(
+  "remembers the office secret for the next load of the link form: $before, then $after",
+  async ({ stored, before, after }) => {
+    if (stored) setGithubLayout(stored);
+    let has = before;
+    let hold: Promise<void> | null = null;
+    setApiShim(async (method, path) => {
+      if (method !== "GET") return {};
+      if (path === "/api/office/secrets") {
+        const secrets = has ? [{ name: "GH_TOKEN", hosts: [GITHUB_HOST] }] : [];
+        await hold;
+        return { secrets };
+      }
+      if (path === "/api/rooms/r9/github-link") return { link: null };
+      return undefined;
+    });
+    const open = () =>
+      mount([
+        stepAsk(
+          "0000cc04",
+          { kind: "github-link", roomId: "r9" },
+          "/integrations/github",
+        ),
+      ]);
+    type Opened = Awaited<ReturnType<typeof open>>;
+    // The form's secret part: the select, or the line that there is none.
+    const part = ({ inStep }: Opened, scope = "") => ({
+      select:
+        inStep(
+          "0000cc04",
+          "github-link",
+          `${scope}select[data-github-link-secret]`,
+        ) !== null,
+      line:
+        inStep(
+          "0000cc04",
+          "github-link",
+          `${scope}[data-github-link-no-secret]`,
+        ) !== null,
+    });
+    const form = (secret: boolean) => ({ select: secret, line: !secret });
+
+    // The secrets change while the card is open, as from the Secrets tab.
+    const first = await open();
+    await waitFor(() => expect(first.liveRepo("0000cc04") !== null).toBe(true));
+    expect(part(first)).toEqual(form(before));
+    has = after;
+    await act(async () => notifyConnectionsChanged());
+    await waitFor(() => expect(part(first)).toEqual(form(after)));
+    first.view.unmount();
+
+    let release = () => {};
+    hold = new Promise<void>((done) => (release = done));
+    const next = await open();
+    await act(async () => {});
+    expect(part(next, "[inert] ")).toEqual(form(after));
+    await act(async () => release());
+    expect(next.liveRepo("0000cc04") !== null).toBe(true);
+    expect(part(next)).toEqual(form(after));
+    expect(getGithubLayout().linked).toBe(stored?.linked ?? false);
+    next.view.unmount();
   },
 );
 

@@ -13,7 +13,7 @@ import { apiFetch, ApiError } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { Data } from "../components/Data.tsx";
 import { Reserved } from "../components/Reserved.tsx";
-import { getGithubLayout } from "../device-settings.ts";
+import { getGithubLayout, setGithubLayout } from "../device-settings.ts";
 import { useAppState } from "../store.tsx";
 import { OfficeLinkOpener } from "../office-link.tsx";
 import { officeLinkFor } from "../../shared/office-links.ts";
@@ -280,6 +280,12 @@ function AskMcpSignIn({
 function AskGithubLink({ roomId }: { roomId: string }) {
   const usable = useGithubSecrets();
   const [held] = useState(getGithubLayout);
+  // The next load holds the secret part this one ends with. `linked` is about
+  // the room the Integrations page opens on, so the card leaves it.
+  useEffect(() => {
+    if (usable)
+      setGithubLayout({ ...getGithubLayout(), secret: usable.length > 0 });
+  }, [usable]);
   const openLink = useContext(OfficeLinkOpener);
   const [saved, setSaved] = useState<GithubLinkWire | null | undefined>(
     undefined,
