@@ -2456,8 +2456,8 @@ Cosas que puedes hacer por él:
     "Con una terminal, un agente puede leer los tokens de oficina de otros agentes. Solo Chat, Oficina, Carpeta y Web limitan lo que puede alcanzar.",
   "dialogs.agent.access.engineCannot":
     "Aún no disponible para este motor o modelo",
-  "dialogs.agent.access.codexModels":
-    "Por debajo de Estándar, Codex solo funciona con {models}.",
+  "dialogs.agent.access.codexModelCannot":
+    "{model} no puede funcionar por debajo de Estándar. Elige otro modelo.",
   "dialogs.agent.access.codexNoModel":
     "Esta cuenta no tiene ningún modelo de Codex que funcione por debajo de Estándar. Usa una clave de API de OpenAI, Claude u OpenCode.",
   "dialogs.agent.access.roomHasNoFolder": "Esta sala no tiene carpeta",

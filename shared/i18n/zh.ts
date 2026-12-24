@@ -2174,8 +2174,8 @@ export const zh: Catalog = {
   "dialogs.agent.access.boundaryNote":
     "有终端的智能体可以读取其他智能体的办公室令牌。只有聊天、办公室、文件夹和网络会限制它能访问的范围。",
   "dialogs.agent.access.engineCannot": "此引擎或模型暂不可用",
-  "dialogs.agent.access.codexModels":
-    "低于标准级别时，Codex 只能使用 {models}。",
+  "dialogs.agent.access.codexModelCannot":
+    "{model} 不能在标准级别以下运行。请选择其他模型。",
   "dialogs.agent.access.codexNoModel":
     "此登录账户没有可在标准级别以下运行的 Codex 模型。请使用 OpenAI API 密钥、Claude 或 OpenCode。",
   "dialogs.agent.access.roomHasNoFolder": "此房间没有文件夹",

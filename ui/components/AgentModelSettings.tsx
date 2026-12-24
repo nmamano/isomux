@@ -56,7 +56,7 @@ export function AgentModelSettings({
   modelsError,
   engineUnavailable,
   codexChoiceBlocked,
-  codexModelNames,
+  codexModelName,
   openCodeCatalogRejectsSelection,
   effortOptions,
   cancelPendingTemplateModelResolution,
@@ -81,7 +81,7 @@ export function AgentModelSettings({
   modelsError: { message: string; authError: boolean } | null;
   engineUnavailable: boolean;
   codexChoiceBlocked: boolean;
-  codexModelNames: string[];
+  codexModelName: string | null;
   openCodeCatalogRejectsSelection: boolean;
   effortOptions: ReturnType<typeof effortPickerOptions>;
   // A pick by hand wins over the template's model, which may still wait for
@@ -276,7 +276,7 @@ export function AgentModelSettings({
           );
         })()}
         {codexChoiceBlocked && (
-          <CodexBelowStandardNote models={codexModelNames} error />
+          <CodexBelowStandardNote model={codexModelName} error />
         )}
         {usesBackendModels && modelsLoading && (
           <p

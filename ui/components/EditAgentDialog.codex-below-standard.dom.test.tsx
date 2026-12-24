@@ -3,6 +3,7 @@
 // before the agent is made. The same rule at the server is
 // server/test-support/routes-codex-below-standard.test.ts.
 import { describe, expect, it } from "bun:test";
+import { act } from "@testing-library/react";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
 setUpDomTestFile();
@@ -11,6 +12,7 @@ const {
   BELOW,
   CHATGPT_LIST,
   agentAt,
+  change,
   cleanup,
   codexReason,
   NO_PROVEN_LIST,
@@ -25,6 +27,7 @@ const {
   stopChecked,
   stopDisabled,
   UNPROVEN_DEFAULT_LIST,
+  UNPROVEN_LABEL,
 } = await import("../test-support/access-slider-fixture.tsx");
 const { pickEngine } = await import("../test-support/engine-tiles.ts");
 
@@ -87,7 +90,7 @@ describe("a new Codex agent", () => {
     }
   });
 
-  it("Codex at Standard on a model that runs no stop below it names the listed models that do", async () => {
+  it("Codex at Standard on a model that runs no stop below it names that model, and no other", async () => {
     shim({ models: UNPROVEN_DEFAULT_LIST });
     const view = renderSpawn();
     try {
@@ -97,11 +100,55 @@ describe("a new Codex agent", () => {
       await pickCodex(view.container);
       expect(stopDisabled(view.container, "office")).toBe(true);
       const reason = codexReason(view.container);
-      expect(reason).toContain("gpt-6-luna");
-      expect(reason).toContain("gpt-5.6-luna");
-      expect(reason).not.toContain("gpt-5.5");
+      expect(reason).toContain(UNPROVEN_LABEL);
+      expect(reason).not.toMatch(/luna|gpt-/i);
       // At Standard it is a hint: the agent can be made.
       expect(saveButton(view.container).disabled).toBe(false);
+    } finally {
+      cleanup(view);
+    }
+  });
+
+  // A template takes the login's default when the login lists none of its own
+  // models, also below Standard.
+  it("a template at office that lands on a model that cannot run there names it and blocks the save until another is picked", async () => {
+    const calls = shim({ models: UNPROVEN_DEFAULT_LIST });
+    const view = renderSpawn();
+    try {
+      await settle();
+      await pick(view.container, "office");
+      await pickTemplate(view.container);
+      await pickCodex(view.container);
+      expect(modelSelect(view.container).value).toBe("gpt-5.6-sol");
+      const reason = codexReason(view.container);
+      expect(reason).toContain(UNPROVEN_LABEL);
+      expect(reason).not.toMatch(/luna|gpt-/i);
+      expect(saveButton(view.container).disabled).toBe(true);
+      await save(view.container);
+      expect(calls.map(route)).toEqual([]);
+      await change(modelSelect(view.container), "gpt-6-luna");
+      expect(codexReason(view.container)).toBeNull();
+      expect(saveButton(view.container).disabled).toBe(false);
+    } finally {
+      cleanup(view);
+    }
+  });
+
+  // The picker leaves a hidden model out, so there is no other to pick.
+  it("a login that lists its only proven model as hidden says what else works", async () => {
+    shim({
+      models: UNPROVEN_DEFAULT_LIST.filter((m) => m.id !== "gpt-5.6-luna").map(
+        (m) => (m.id === "gpt-6-luna" ? { ...m, hidden: true } : m),
+      ),
+    });
+    const view = renderSpawn();
+    try {
+      await settle();
+      await pick(view.container, "standard");
+      await pickCodex(view.container);
+      const reason = codexReason(view.container);
+      expect(reason).toMatch(/API key/i);
+      expect(reason).not.toContain(UNPROVEN_LABEL);
     } finally {
       cleanup(view);
     }
@@ -195,6 +242,43 @@ describe("a Codex agent whose login no longer lists its model", () => {
     }
   });
 });
+
+describe("a Codex agent at Standard on a model that runs no stop below it", () => {
+  // A list that was not read does not say that the login has no proven model.
+  it("names the model when the list cannot be read", async () => {
+    shim({ models: "fail" });
+    const view = renderEdit({
+      ...agentAt("standard", "codex"),
+      modelFamily: "gpt-5.6-sol",
+    });
+    try {
+      await settle();
+      const reason = codexReason(view.container);
+      expect(reason).toMatch(/5\.6.sol/i);
+      expect(reason).not.toMatch(/luna|API key/i);
+    } finally {
+      cleanup(view);
+    }
+  });
+});
+
+function modelSelect(container: HTMLElement): HTMLSelectElement {
+  const select = [...container.querySelectorAll("select")].find((s) =>
+    [...s.options].some((o) => o.value === "gpt-5.6-sol"),
+  );
+  if (!select) throw new Error("no Codex model select");
+  return select;
+}
+
+// The first template after Blank.
+async function pickTemplate(container: HTMLElement) {
+  const click = (selector: string, index: number) =>
+    act(async () => {
+      container.querySelectorAll<HTMLElement>(selector)[index].click();
+    });
+  await click("[data-profile-trigger]", 0);
+  await click("[data-profile-option]", 1);
+}
 
 async function pickCodex(container: HTMLElement) {
   await pickEngine(container, "codex");

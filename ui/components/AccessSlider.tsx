@@ -27,9 +27,9 @@ export interface AccessSliderProps {
   // A line under the stop hint, for example that saving restarts the
   // session.
   note?: ReactNode;
-  // Codex at Standard and above on a model that runs no stop below it: the
-  // names of the ones that do. Undefined shows nothing.
-  codexModels?: string[];
+  // Codex at Standard and above on a model that runs no stop below it: see
+  // CodexBelowStandardNote. Undefined shows nothing.
+  codexModel?: string | null;
   // The agent ceiling of the manager's permission pack: stops above it are
   // disabled.
   ceiling?: AgentAccess;
@@ -68,7 +68,7 @@ export function AccessSlider({
   agentType,
   model,
   note,
-  codexModels,
+  codexModel,
   ceiling,
   noFolder = false,
 }: AccessSliderProps) {
@@ -119,22 +119,25 @@ export function AccessSlider({
           {t("dialogs.agent.access.boundaryNote")}
         </p>
       )}
-      {codexModels && <CodexBelowStandardNote models={codexModels} />}
+      {codexModel !== undefined && (
+        <CodexBelowStandardNote model={codexModel} />
+      )}
     </div>
   );
 }
 
-// Which Codex models run below Standard, or what to use when this login has
-// none. Visible text: a phone shows no title.
+// That the selected Codex model cannot run below Standard, or what to use when
+// this login offers no model that can. Visible text: a phone shows no title.
 export function CodexBelowStandardNote({
-  models,
+  model,
   error = false,
 }: {
-  models: string[];
+  // The selected model's name; null: this login offers none that can.
+  model: string | null;
   // It blocks Save.
   error?: boolean;
 }) {
-  const { t, language } = useI18n();
+  const { t } = useI18n();
   return (
     <p
       data-codex-below-standard=""
@@ -145,12 +148,8 @@ export function CodexBelowStandardNote({
         lineHeight: 1.4,
       }}
     >
-      {models.length > 0
-        ? t("dialogs.agent.access.codexModels", {
-            models: new Intl.ListFormat(language, {
-              type: "disjunction",
-            }).format(models),
-          })
+      {model !== null
+        ? t("dialogs.agent.access.codexModelCannot", { model })
         : t("dialogs.agent.access.codexNoModel")}
     </p>
   );

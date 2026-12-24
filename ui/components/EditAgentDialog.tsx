@@ -484,10 +484,13 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
           backendModels.some((m) => m.id === id),
         )
       : null;
-  const codexModelNames = (codexListed ?? CODEX_BELOW_STANDARD_MODELS).map(
-    (id) =>
-      backendModels?.find((m) => m.id === id)?.label ?? familyDisplayLabel(id),
-  );
+  // The selected model as the picker names it. Null: the list was read, and
+  // the picker offers no model that runs below Standard.
+  const codexModelName =
+    codexListed && !codexBelowStandardModel(backendModels!)
+      ? null
+      : (backendModels?.find((m) => m.id === modelFamily)?.label ??
+        familyDisplayLabel(modelFamily));
   // The server refuses a new engine or model that the login or the stop
   // cannot run (codexListRefusal). An agent that keeps its model stays
   // editable.
@@ -1375,7 +1378,7 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
         modelsError={modelsError}
         engineUnavailable={engineUnavailable}
         codexChoiceBlocked={codexChoiceBlocked}
-        codexModelNames={codexModelNames}
+        codexModelName={codexModelName}
         openCodeCatalogRejectsSelection={openCodeCatalogRejectsSelection}
         effortOptions={effortOptions}
         cancelPendingTemplateModelResolution={
@@ -1692,7 +1695,7 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
           {...(isCodex &&
           !belowStandard(access) &&
           !CODEX_BELOW_STANDARD_MODELS.includes(modelFamily)
-            ? { codexModels: codexModelNames }
+            ? { codexModel: codexModelName }
             : {})}
           {...(ceiling ? { ceiling } : {})}
           {...(roomHasNoFolder ? { noFolder: true } : {})}

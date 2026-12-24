@@ -64,9 +64,11 @@ export const NO_PROVEN_LIST = [
   listed("gpt-5.6-sol", true),
   listed("gpt-5.6-terra"),
 ];
-// The Lunas behind a default that runs no stop below Standard.
+// The Lunas behind a default that runs no stop below Standard. Its label is
+// not its id, so a test sees which one a line shows.
+export const UNPROVEN_LABEL = "Sol fixture";
 export const UNPROVEN_DEFAULT_LIST = [
-  listed("gpt-5.6-sol", true),
+  { ...listed("gpt-5.6-sol", true), label: UNPROVEN_LABEL },
   listed("gpt-5.6-luna"),
   listed("gpt-6-luna"),
 ];
