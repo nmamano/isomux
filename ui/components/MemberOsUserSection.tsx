@@ -36,7 +36,8 @@ import { failureCheckId, type CheckId } from "../../shared/trusted-checks.ts";
 // shows alone: no state line, commands or picker. Otherwise the state line,
 // with a failure row under it after a failed or stopped command; a long
 // failure shows its first reason and folds the rest. A Run that succeeded
-// with warnings (task 1c868335) shows them in the same place.
+// with warnings (task 1c868335) has its row in the same place: programs that
+// still run show in the open, and every other warning folds.
 //
 // The page reads the state again every 3 s while it can still change: while
 // the command runs, and after a Copy until the state changes. It stops on
@@ -727,7 +728,7 @@ function StatusRow({
   children,
 }: {
   kind: "running" | "waiting" | "failed" | "warning";
-  text: string;
+  text: ReactNode;
   children?: ReactNode;
 }) {
   const { color, border, dot } = STATUS_COLORS[kind];
@@ -810,68 +811,77 @@ export function FailureRow({
       }
     >
       {folded !== null && (
-        <details
-          data-testid="member-os-user-attempt-details"
-          style={{ marginTop: 4, marginLeft: 16 }}
-        >
-          <summary style={{ cursor: "pointer", fontSize: 12 }}>
-            {t("settings.osUser.failedDetails")}
-          </summary>
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 6,
-              marginTop: 4,
-              maxHeight: 200,
-              overflow: "auto",
-              overflowWrap: "anywhere",
-              fontFamily: "monospace",
-              fontSize: 11,
-              color: "var(--text-muted)",
-            }}
-          >
-            {folded.map((reason, i) => (
-              <div key={i}>{reason}</div>
-            ))}
-          </div>
-        </details>
+        <FoldedLines>
+          {folded.map((reason, i) => (
+            <div key={i}>{reason}</div>
+          ))}
+        </FoldedLines>
       )}
     </StatusRow>
   );
 }
 
-// The warnings of a Run that succeeded. All of them in the open, not under
-// Details as a raw error is: the one that says that the member's processes
-// still run can be any of them, and folded it is hidden from the owner.
-// Also the member-os-user ask card's.
-export function WarningRow({ warnings }: { warnings: string[] }) {
-  const { tn } = useI18n();
+// The lines a row folds: what the command itself said.
+function FoldedLines({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
   return (
-    <StatusRow
-      kind="warning"
-      text={tn("settings.osUser.warned", warnings.length)}
+    <details
+      data-testid="member-os-user-attempt-details"
+      style={{ marginTop: 4, marginLeft: 16 }}
     >
+      <summary style={{ cursor: "pointer", fontSize: 12 }}>
+        {t("settings.osUser.failedDetails")}
+      </summary>
       <div
         style={{
           display: "flex",
           flexDirection: "column",
           gap: 6,
           marginTop: 4,
-          marginLeft: 16,
           maxHeight: 200,
           overflow: "auto",
           overflowWrap: "anywhere",
-          fontSize: 12,
-          color: "var(--text-primary)",
+          fontFamily: "monospace",
+          fontSize: 11,
+          color: "var(--text-muted)",
         }}
       >
-        {warnings.map((warning, i) => (
-          <div key={i} data-testid="member-os-user-warning">
-            {warning}
-          </div>
-        ))}
+        {children}
       </div>
+    </details>
+  );
+}
+
+// The warning of the root command (deploy/isomux-member-user.sh) that the
+// owner must not miss: programs of the OS user outlived the command.
+const STILL_RUNNING = /^some processes of (\S+) are still running$/;
+
+// The warnings of a Run that succeeded: programs that still run, in plain
+// words in the open, and every other warning folded. Also the member-os-user
+// ask card's.
+export function WarningRow({ warnings }: { warnings: string[] }) {
+  const { rich, tn } = useI18n();
+  const important = warnings.find((warning) => STILL_RUNNING.test(warning));
+  const name = important?.match(STILL_RUNNING)?.[1];
+  const folded = warnings.filter((warning) => warning !== important);
+  return (
+    <StatusRow
+      kind="warning"
+      text={
+        name
+          ? rich("settings.osUser.stillRunning", { name: <Data>{name}</Data> })
+          : tn("settings.osUser.warned", warnings.length)
+      }
+    >
+      {folded.length > 0 && (
+        <FoldedLines>
+          {folded.map((warning, i) => (
+            <div key={i} data-testid="member-os-user-warning">
+              {warning}
+            </div>
+          ))}
+        </FoldedLines>
+      )}
     </StatusRow>
   );
 }

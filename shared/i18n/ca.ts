@@ -609,8 +609,10 @@ Coses que pots fer per ell:
     "L'ordre s'ha aturat abans d'acabar. Torna-la a executar.",
   "settings.osUser.failedWith": "L'ordre ha fallat: {message}",
   "settings.osUser.failed": "L'ordre ha fallat.",
-  "settings.osUser.warned.one": "L'ordre ha acabat amb un avís:",
-  "settings.osUser.warned.other": "L'ordre ha acabat amb avisos:",
+  "settings.osUser.warned.one": "L'ordre ha acabat amb un avís.",
+  "settings.osUser.warned.other": "L'ordre ha acabat amb avisos.",
+  "settings.osUser.stillRunning":
+    "Alguns programes de {name} encara s'estan executant.",
   "settings.osUser.failedDetails": "Detalls",
   "settings.osUser.check.write":
     "L'ordre ha fallat: el seu usuari del sistema podria canviar els fitxers de l'oficina.",

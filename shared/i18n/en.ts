@@ -617,8 +617,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The command stopped before it finished. Run it again.",
   "settings.osUser.failedWith": "The command failed: {message}",
   "settings.osUser.failed": "The command failed.",
-  "settings.osUser.warned.one": "The command finished with a warning:",
-  "settings.osUser.warned.other": "The command finished with warnings:",
+  "settings.osUser.warned.one": "The command finished with a warning.",
+  "settings.osUser.warned.other": "The command finished with warnings.",
+  "settings.osUser.stillRunning": "Some programs of {name} are still running.",
   "settings.osUser.failedDetails": "Details",
   "settings.osUser.check.write":
     "The command failed: their OS user could change the office's files.",
