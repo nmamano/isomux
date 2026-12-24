@@ -95,6 +95,11 @@ const PLATE_TOP = "#9c9384";
 const NAME_PAD = 46;
 const CAMERA_MS = 520;
 const CAMERA_EASE = "cubic-bezier(.4,0,.2,1)";
+// The pull back waits at its start for two frames in a row this close, at
+// most HOLD_MAX_MS. PARK_MS only has to be longer than any wait.
+const CALM_FRAME_MS = 100;
+const HOLD_MAX_MS = 1000;
+const PARK_MS = 60_000;
 const FLIGHT_MS = 2600;
 const MAX_ZOOM = 4;
 // A drag past this many px is a pan, not a click.
@@ -343,9 +348,15 @@ export function OfficeOverview({
   // transform, Chrome does not draw the layers again at the new scale, and
   // the rooms stay jagged at rest and blurry when zoomed in. Under opacity
   // it keeps the old picture until the sharp one is drawn.
+  // The pull back waits until the building is painted: WebKit counts the
+  // time of the first paint as part of the move, and a slow phone would see
+  // only its end. The wait is a running animation parked at the start, not
+  // a paused one: WebKit makes the layers outside the screen only when the
+  // animation runs, and their paint must fall in the wait too.
   const [camera, setCamera] = useState<Camera>({ kind: "opening" });
   const opened = () =>
     setCamera((c) => (c.kind === "opening" ? { kind: "idle" } : c));
+  const stopPullBack = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     if (!size.measured) return;
     const el = camRef.current;
@@ -356,14 +367,46 @@ export function OfficeOverview({
     }
     const root = rootRef.current;
     if (root) root.dataset.walls = "none";
-    el.style.transition = "none";
-    el.style.transform = start;
-    void el.getBoundingClientRect();
-    el.style.transition = `transform ${CAMERA_MS}ms ${CAMERA_EASE}`;
-    el.style.transform = "none";
-    if (root) delete root.dataset.walls;
-    const timer = setTimeout(opened, CAMERA_MS);
-    return () => clearTimeout(timer);
+    const move = el.animate(
+      [
+        { transform: start, offset: 0 },
+        {
+          transform: start,
+          offset: PARK_MS / (PARK_MS + CAMERA_MS),
+          easing: CAMERA_EASE,
+        },
+        { transform: "none", offset: 1 },
+      ],
+      { duration: PARK_MS + CAMERA_MS },
+    );
+    let first: number | null = null;
+    let last = 0;
+    let calm = 0;
+    const onFrame = (now: number) => {
+      first ??= now;
+      calm = now > first && now - last < CALM_FRAME_MS ? calm + 1 : 0;
+      last = now;
+      if (calm < 2 && now - first < HOLD_MAX_MS) {
+        frame = requestAnimationFrame(onFrame);
+        return;
+      }
+      move.currentTime = PARK_MS;
+      if (root) delete root.dataset.walls;
+    };
+    let frame = requestAnimationFrame(onFrame);
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      move.cancel();
+      stopPullBack.current = null;
+    };
+    move.onfinish = () => {
+      stop();
+      // Still off after a page hidden for longer than the park.
+      if (root) delete root.dataset.walls;
+      opened();
+    };
+    stopPullBack.current = stop;
+    return stop;
     // Once per open, on the measured layout: the overview mounts on each
     // open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -396,6 +439,15 @@ export function OfficeOverview({
     const el = camRef.current;
     const end = roomCamera(id, restBox);
     if (el && end) {
+      // A click before the pull back ends: the flight starts where the
+      // camera is now.
+      if (stopPullBack.current) {
+        const at = getComputedStyle(el).transform;
+        stopPullBack.current();
+        el.style.transition = "none";
+        el.style.transform = at;
+        void el.getBoundingClientRect();
+      }
       el.style.transition = `transform ${CAMERA_MS}ms ${CAMERA_EASE}`;
       el.style.transform = end;
       if (rootRef.current) rootRef.current.dataset.walls = "out";

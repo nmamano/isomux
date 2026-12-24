@@ -249,6 +249,25 @@ function stubMissingBrowserApis(): void {
     globals.AudioContext = class AudioContextStub {};
     stubbed.add("AudioContext");
   }
+  settleCanceledAnimations();
+}
+
+const settled = new WeakSet<object>();
+
+/**
+ * A canceled animation rejects its `finished` promise. A browser marks that
+ * promise as handled (web-animations-1, "cancel an animation"); happy-dom does
+ * not, so each cancel() fails the test with an unhandled AbortError.
+ */
+function settleCanceledAnimations(): void {
+  const proto = Animation.prototype;
+  if (settled.has(proto)) return;
+  settled.add(proto);
+  const cancel = proto.cancel;
+  proto.cancel = function (this: Animation) {
+    this.finished.catch(() => {});
+    cancel.call(this);
+  };
 }
 
 function removeStubs(): void {
