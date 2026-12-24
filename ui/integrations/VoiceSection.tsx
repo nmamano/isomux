@@ -239,6 +239,12 @@ export function VoiceSection({
           onChange={(voiceInput) => save({ voiceInput })}
         />
       </Row>
+      <p style={{ ...hintText, margin: "6px 0 0" }}>
+        {t("integrations.voice.micBrowser")}
+      </p>
+      <p style={{ ...hintText, margin: "2px 0 0" }}>
+        {t("integrations.voice.micRecorded")}
+      </p>
       <Row label={t("integrations.voice.readAloud")} mark={readAloudMark.state}>
         <Radios
           name="voiceOutput"

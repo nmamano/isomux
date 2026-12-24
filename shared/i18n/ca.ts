@@ -1815,6 +1815,10 @@ Coses que pots fer per ell:
   "integrations.github.update": "Actualitzar l'enllaç",
   "integrations.github.unlink": "Desenllaçar",
   "integrations.voice.mic": "Micròfon",
+  "integrations.voice.micBrowser":
+    "Navegador: el text apareix mentre parles. Digues «coma», «punt», etc. per puntuar. Fes una pausa i digues «enviar» per enviar-lo.",
+  "integrations.voice.micRecorded":
+    "Google, OpenAI: el text apareix quan atures el micròfon, ja puntuat. Acaba amb «enviar» per enviar-lo.",
   "integrations.voice.readAloud": "Lectura en veu alta",
   "integrations.voice.voiceName": "Veu",
   "integrations.voice.browser": "Navegador",

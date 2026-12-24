@@ -282,7 +282,7 @@ Hosted customers sign in at the Hosted Isomux dashboard and open their office fr
 
 ### Other
 - Office language: each person picks English, Spanish, Catalan or Simplified Chinese under Settings → You → General, and the whole office reads in it
-- Voice-to-text prompting (HTTPS or localhost) and text-to-speech responses. Saying "submit" sends the message. With the browser mic, "period" adds a '.', "question mark" adds a '?', and so on; Google and OpenAI punctuate on their own. This works across languages.
+- Voice-to-text prompting (HTTPS or localhost) and text-to-speech responses. Saying "submit" sends the message. With the browser mic, "period" adds a '.', and so on. This works across languages.
 - Per-member profiles - your notification preferences, credentials, and personal preferences follow you wherever you log in from
 - Managed variables for config and provider API keys: on the Integrations page (Variables tab), office owners edit office-wide variables and each member edits personal ones. Isomux loads them at session start, personal values overriding office-wide ones, never in prompts or logs. A change applies to the agent's next session.
 - Secrets: other credentials, such as GH_TOKEN, go on the Secrets tab of the same page. Save a credential with the hosts that may receive it. Agents get a stand-in, not the value, and can ask you for a credential on a card where you type it masked. An agent that reads the office's files on purpose can still find the value. Show reveals a value to its own member, and an office value to an owner.

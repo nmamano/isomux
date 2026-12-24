@@ -1612,6 +1612,10 @@ export const zh: Catalog = {
   "integrations.github.update": "更新链接",
   "integrations.github.unlink": "取消链接",
   "integrations.voice.mic": "麦克风",
+  "integrations.voice.micBrowser":
+    "浏览器：边说边显示文字。说“逗号”“句号”等来添加标点。停顿一下，再说“提交”即可发送。",
+  "integrations.voice.micRecorded":
+    "Google、OpenAI：停止麦克风后显示文字，标点已自动添加。最后说“提交”即可发送。",
   "integrations.voice.readAloud": "朗读",
   "integrations.voice.voiceName": "声音",
   "integrations.voice.browser": "浏览器",

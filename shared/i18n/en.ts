@@ -1769,6 +1769,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.github.update": "Update link",
   "integrations.github.unlink": "Unlink",
   "integrations.voice.mic": "Mic",
+  "integrations.voice.micBrowser":
+    'Browser: text appears as you speak. Say "comma", "period", etc. to punctuate. Pause, then say "submit" to send.',
+  "integrations.voice.micRecorded":
+    'Google, OpenAI: text appears when you stop the mic, already punctuated. End with "submit" to send it.',
   "integrations.voice.readAloud": "Read aloud",
   "integrations.voice.voiceName": "Voice",
   "integrations.voice.browser": "Browser",
