@@ -1000,7 +1000,7 @@ function ReplyAskCard({
     heldRef.current = null;
     clearTimeout(pending.timer);
     sending.current = false;
-    pendingFocus.current = true;
+    if (!touchPrimary) pendingFocus.current = true;
     setHeld(null);
     if (pending.toRule)
       dispatch({ type: "ask_sent_answer", id: entry.id, answer: null });
