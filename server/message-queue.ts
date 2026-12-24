@@ -1035,13 +1035,13 @@ export function createMessageQueue(deps: MessageQueueDeps) {
   }
 
   // The record of the installed session, left by a turn that ended without
-  // turn_completed (its process is gone, or the turn failed): the groups the
-  // engine saved are dropped, the others go back to the head of the queue,
-  // in one store write (server/unsaved-delivery.ts). Groups the engine cannot
-  // tell about are marked and stay until the next turn end. One run per
-  // agent: a second caller waits for the running one. The caller calls it
-  // only after the process that took the record closed or its turn ended.
-  // Returns how many items went back.
+  // turn_completed (its process is gone, or the turn failed) or that was
+  // interrupted: the groups the engine saved are dropped, the others go back to
+  // the head of the queue, in one store write (server/unsaved-delivery.ts).
+  // Groups the engine cannot tell about are marked and stay until the next turn
+  // end. One run per agent: a second caller waits for the running one. The
+  // caller calls it only after the process that took the record closed or its
+  // turn ended. Returns how many items went back.
   function reconcileUnsavedDelivery(
     agentId: string,
     managed: ManagedAgent,

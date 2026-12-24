@@ -77,11 +77,11 @@ describe("the record", () => {
     recordUnsavedDelivery(m, [item("one")]);
     (m.sessionManager as { session: BackendSession | null }).session = B;
     (m.sessionManager as { sessionId: string | null }).sessionId = "s-b";
-    expect(clearUnsavedDeliveryOnTurnEnd(m)).toBe(false);
+    expect(clearUnsavedDeliveryOnTurnEnd(m, "completed")).toBe(false);
     expect(texts(m)).toEqual(["one"]);
     (m.sessionManager as { session: BackendSession | null }).session = A;
     (m.sessionManager as { sessionId: string | null }).sessionId = "s-a";
-    expect(clearUnsavedDeliveryOnTurnEnd(m)).toBe(true);
+    expect(clearUnsavedDeliveryOnTurnEnd(m, "completed")).toBe(true);
     expect(m.unsavedDelivery).toBeNull();
   });
 

@@ -261,6 +261,7 @@ export async function switchAppIsolation(
         const host = officeIsolationHost();
         return host ? await isolationRefusal(app, host) : NOT_STARTED;
       },
+      refuseStart: refuseAppThatMayNotRun,
       sleep: (ms) => Bun.sleep(ms),
       now: () => Date.now(),
     },
@@ -299,8 +300,8 @@ export function publicAppsRoutes(
   published: () => void,
 ): Pick<AppPublic, "publish" | "unpublish"> {
   return {
-    publish: async (name, createdAt) => {
-      const result = await publicApps.publish(name, createdAt);
+    publish: async (name, createdAt, stillAllowed) => {
+      const result = await publicApps.publish(name, createdAt, stillAllowed);
       if (result.ok) published();
       return result;
     },

@@ -3,7 +3,7 @@
     {
       "path": "server/agent-manager.ts",
       "symbols": {
-        "createAgentManager.abort": "57afbbf16cdc55e63dc432b615ac171cbafe8a4b4a8469a275d0c405556e1692",
+        "createAgentManager.abort": "99557dadc0dde65fc5c24a27c9b12a0c4e48f25304674c532a51c9d4b19ae8ee",
         "createAgentManager.applyAccess": "6e64de41af3bdc74fb5ca33cbdab212df00d6bcfbd684a35442ae7945cb63f25",
         "createAgentManager.applyPrivileged": "20912674ca9b7260bfdf2b8d1bd7e8ed37f6f693a7d1e026c8fd8a1d0c173cb0",
         "createAgentManager.beginTurn": "2e712a858b51bb4b3cb4c9e0e7962161ee42699dfb5329aed651b6988c232cbb",
@@ -14,7 +14,7 @@
         "createAgentManager.claimUnsavedRecovery": "ad8ad36657a2867f052bb399bc736b4e83d604b3d209929654e3cd4988cd43f3",
         "createAgentManager.demoteToLazy": "ec3e1c55a7fefeefa33d139bc7680662fbb7c92cf2c8a58eb7472bd2153fbc24",
         "createAgentManager.dropUnresumableSession": "166cbe2237c728e89dd3c09ef319303a80599190cc39809db28da82d0c8c88c4",
-        "createAgentManager.flushQueue": "f7b9c15cba0c7405ec0ed95c7e378a837b2094dce6ee20a2837676c464bea65e",
+        "createAgentManager.flushQueue": "3cf20eb93f53b4ccc65cad4ae4d4931b4a841aab7e311b5ff51a11d24feb1070",
         "createAgentManager.flushStillWanted": "8660742f176f92f77911d4dbc8d67425b6c33accc51dec00607c4f3af18b3ba4",
         "createAgentManager.newConversation": "0ed0385f2e18d3ff79423fcdd5c8a7f41abb72494ae1b20da3045ffedf45cd0f",
         "createAgentManager.ownedTurnFailure": "2bbde880f0c82b6a84c07be00958822d4ba48611466e95d789e1b7a85e79b9a1",
@@ -40,9 +40,9 @@
       "path": "server/message-queue.ts",
       "symbols": {
         "createMessageQueue.drainQueueItems": "20dc6f69ebc37ac66d07678e3a4ccd55a57ff1bbcb668c1bfdeb3a202308efe0",
-        "createMessageQueue.enqueueMessage": "616d9299c1cfd52bca99180be5cea8bbb5242f9664fde2557e341423a27ba743",
+        "createMessageQueue.enqueueMessage": "a9686b10da90f1cda0cf8a9dee3f1c1b7cc602ee5f5e01f300940e0020ea316a",
         "createMessageQueue.reconcileUnsavedDelivery": "304ef6919f2bfef931843aa47aff010bee56eeb8ee252695b17805770b73b7ab",
-        "createMessageQueue.requeueUnsavedDelivery": "82e1ded2ec87358ae257465a444a354733e7540152cc525c2af04f5cec6726cf"
+        "createMessageQueue.requeueUnsavedDelivery": "b8b74ece50c7228b72d3508556c8a8282197e1f9db5c7ea2de14f79c2779cf41"
       }
     },
     {
@@ -60,13 +60,13 @@
         "SessionManager.abortForSwap": "64fca451f1808c62bf1c0e694523c207f0abc7b7d7f4d77c1b89d188d2c9e5d6",
         "SessionManager.endStopForSwap": "c6411e69fed91a64e45f276f2347c43fba429f49866cef068d7fe9661c6c1a33",
         "SessionManager.cancelSince": "f54c5292484cbb647859b63e9ca1819754e56bac26c86dd82c24e62864aefaad",
-        "SessionManager.cancelForAbort": "a5c5f614b7972ba675eca3487d2f7d3d9befaa12387b02e47f681db9a6b218f4",
+        "SessionManager.cancelForAbort": "60cd5bf2663c459c690c93976b97cdbb318831777b1ec8e80abf7f36a64823a3",
         "SessionManager.streamEndToken": "ac214da7a84107ffe862661dccf1ce32e0c8bdba1cc8cb58e5b589876c550783"
       }
     },
     {
       "path": "server/unsaved-delivery.ts",
-      "file": "ac18fa7bccf26489f9fa140faa300c25aeecde544d351d98a0831ed013562357"
+      "file": "f01e31fe6804374c028c5ac7b23e03c2dbd8a6c3b4e732435218667b7726c36e"
     },
     {
       "path": "server/idle-release.ts",
@@ -79,14 +79,18 @@
     {
       "path": "server/agent-restore.ts",
       "symbols": {
-        "createAgentRestore.restoreOrReviveAgent": "3ce6f5eff75e51e374caac62cc6176dca380fe5f45214f8d8f13658f05778a97"
+        "createAgentRestore.restoreOrReviveAgent": "940347cef037d7c04dfee39cddc3c38c71bad7a6f5c310692e7f4b5b1354c109"
       }
     },
     {
       "path": "server/agent-turn.ts",
       "symbols": {
-        "runAgentTurn": "41264c8e068b7aa9cc3cc75fa47e336236023790630da7d39e05d4b2adadbd49"
+        "runAgentTurn": "231636812c6e17cfbb31352d1828ee0198d66b08590fa1c7b56ff06310e944fa"
       }
+    },
+    {
+      "path": "server/untaken-send.ts",
+      "file": "35309175205d5341fda9f5ccff2d72be19f209516e11c03ab8c8948fbbf10d8b"
     }
   ]
 }

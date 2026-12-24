@@ -197,6 +197,29 @@ export interface RouteHandlerContext {
   resolveAgain?: () => Identity | null;
 }
 
+// The caller authorized again for a dep that waits before its write (task
+// 14968e3e): `stillAllowed` for the dep, and the refusal it kept, which is
+// the answer whatever the dep returned.
+export function authorizeAtWrite(ctx: RouteHandlerContext): {
+  stillAllowed: () => boolean;
+  refusal: () => HandlerResult | null;
+} {
+  let refusal: HandlerResult | null = null;
+  return {
+    stillAllowed: () => {
+      const again = ctx.authorizeAgain
+        ? ctx.authorizeAgain()
+        : { refusal: fail(500, "internal") };
+      if ("refusal" in again) {
+        refusal = again.refusal;
+        return false;
+      }
+      return true;
+    },
+    refusal: () => refusal,
+  };
+}
+
 // The member a `member: true` route acts for. Its guard admits only an
 // identity with a userId, so a missing one is a bug: the throw is a 500
 // internal, as is a call on a route that did not declare `member`.

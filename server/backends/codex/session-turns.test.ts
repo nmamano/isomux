@@ -1017,4 +1017,55 @@ describe("CodexSession input ids", () => {
     const { session } = await bootstrapped(fake);
     expect(await session.settleInputs!(["turn-1"])).toBeNull();
   });
+
+  // Every Send now on Codex waits for this answer, and Codex takes longer to
+  // list more turns, so the newest turn must not cost the whole thread.
+  // MUTANTS: the thread read from its oldest turn (dies on `served`); a read
+  // that stops at the first page, or at the first turn found (both die on
+  // turn-1).
+  it("reads a long thread only as far back as the turns it is asked about", async () => {
+    const total = 250;
+    class LongThread extends NamingFake {
+      served = 0;
+      override request<T = unknown>(
+        method: string,
+        params?: unknown,
+      ): Promise<T> {
+        if (method !== "thread/turns/list")
+          return super.request<T>(method, params);
+        const { cursor, limit, sortDirection } = params as {
+          cursor: string | null;
+          limit: number;
+          sortDirection: "asc" | "desc";
+        };
+        const from = Number(cursor ?? 0);
+        const to = Math.min(from + limit, total);
+        const data = Array.from({ length: to - from }, (_, i) => {
+          const n = sortDirection === "desc" ? total - from - i : from + i + 1;
+          // The newest turn was stopped before Codex wrote its input.
+          const items = n === total ? [] : [{ type: "userMessage" }];
+          return { id: `turn-${n}`, items };
+        });
+        this.served += data.length;
+        return Promise.resolve({
+          data,
+          nextCursor: to < total ? String(to) : null,
+        } as T);
+      }
+    }
+    const fake = new LongThread();
+    const { session } = await bootstrapped(fake);
+
+    expect(await session.settleInputs!(["turn-250"])).toEqual(new Set());
+    expect(await session.settleInputs!(["turn-249"])).toEqual(
+      new Set(["turn-249"]),
+    );
+    expect(fake.served).toBeLessThan(total / 5);
+
+    expect(
+      await session.settleInputs!(["turn-250", "turn-249", "turn-1"]),
+    ).toEqual(new Set(["turn-249", "turn-1"]));
+    // A turn that Codex never stored: the whole thread is read, then "no".
+    expect(await session.settleInputs!(["turn-999"])).toEqual(new Set());
+  });
 });

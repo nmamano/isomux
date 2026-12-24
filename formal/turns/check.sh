@@ -128,7 +128,9 @@ witnesses=(
   MCQueue:W_BusyArm MCQueue:W_ForcedArm
   MCQueue:W_FailRecovered MCQueue:W_CutTold
   MCCrash:W_AtLeastOnce MCCrash:W_RestartWake MCCrash:W_DropEmpty
-  MCOpenCode:W_ServerRetry
+  MCOpenCode:W_ServerRetry MCQueue:W_SendNowResent
+  MCOpenCode:W_LateStop MCOpenCode:W_LateNow
+  MCQueue:W_InPlaceResent
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>. The liveness mutants except
@@ -153,6 +155,9 @@ mutants=(
   'cancelInFlight:"cancelInFlight":MCQueue:CancelHonest'
   'noReconcile:"noReconcile":MCUnsaved:NoLoss'
   'stopClearsAll:"stopClearsAll":MCNoTell:NoLoss'
+  'sendNowDropsRecord:"sendNowDropsRecord":MCQueue:NoLoss'
+  'interruptClears:"interruptClears":MCQueue:NoLoss'
+  'lateNoRecord:"lateNoRecord":MCOpenCode:NoLoss'
   'noUnsavedRecovery:"noUnsavedRecovery":MCLiveTriggers:EveryQueuedGetsTurn'
   'noRequeueRecovery:"noRequeueRecovery":MCLiveNoTell:EveryQueuedGetsTurn'
 )

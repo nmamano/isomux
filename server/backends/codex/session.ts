@@ -875,11 +875,16 @@ export class CodexSession implements BackendSession {
   // An input is named by its turn (turn/start's answer comes before Codex
   // writes the input), so a stored turn that holds a userMessage item is a
   // saved input. A turn of a closed process takes nothing later. A failed
-  // read cannot tell.
+  // read cannot tell. A Send now waits for this answer.
   async settleInputs(inputIds: string[]): Promise<Set<string> | null> {
     if (!this.threadId) return null;
     try {
-      const turns = await listThreadTurns(this.client, this.threadId, "full");
+      const turns = await listThreadTurns(
+        this.client,
+        this.threadId,
+        "full",
+        new Set(inputIds),
+      );
       const held = new Set(
         turns
           .filter((turn) =>

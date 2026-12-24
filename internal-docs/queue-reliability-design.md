@@ -242,7 +242,8 @@ conversation found". Two parts close that:
   `ManagedAgent.unsavedDelivery`, stored as `unsaved: {sessionId, items}` in
   the agent's record. runAgentTurn writes it at send-accept (in the drain's
   own store write); the system_init of a fresh session gives a record with no
-  id that session's id; every `turn_completed` and a Stop clear it. Every
+  id that session's id; every `turn_completed` clears it, except an
+  interrupted one, and a Stop takes its own turn's send out. Every
   site that installs a session calls `resumeIdOrDrop`: on a drop, the
   dropped session's items go back to the head of the queue, with one chat
   line, in one store write (`requeueUnsavedDelivery`); with no session id, a
@@ -272,8 +273,8 @@ Now:
   record with no groups reads as one group with no id).
 - `settleInputs(ids)` on the installed session answers which ids the
   conversation holds: Claude reads the transcript through the session store
-  (member hosts too), Codex lists the thread's turns (a turn with a
-  userMessage item), OpenCode reads the messages and withdraws each other id's
+  (member hosts too), Codex lists the thread's turns, newest first, back
+  to the oldest one asked about (a turn with a userMessage item), OpenCode reads the messages and withdraws each other id's
   pending inbox row. Null: cannot tell (no transcript, a failed read).
 - An OpenCode turn retried on a new server (task 824be3df) sends the input
   again under a new prompt id: the transport emits `input_renamed`, and the
@@ -292,8 +293,18 @@ Now:
   schedules the recovery.
 - A Stop removes only the stopped turn's send; earlier groups stay.
 
+- A turn stopped in place (Send now on Codex or OpenCode) ends with
+  `turn_completed` interrupted, and the record stays for the reconcile. A probe
+  of Codex 0.179.0 with a stub API showed why: stopped within about 3 ms after
+  `turn/started`, a turn can end with no input in the thread, and Codex did not
+  write it later.
+
 Known limits: a turn the engine starts on its own ends with `turn_completed`,
 which clears the record even when the CLI had only queued the send.
+
+Known limits: Codex writes an input to the model's history about a millisecond
+before its turn list shows it. A stop or a death between the two reads as "not
+saved", and the message goes again (the same probe).
 
 Known limits: a process killed after the send was accepted but before Claude
 created the file leaves no file, which reads as durable, so its resume still

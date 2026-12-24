@@ -146,6 +146,9 @@ export interface SetIsolatedDeps {
     | "isolationActive"
   >;
   refusal(app: AppRecord): Promise<string | null>;
+  // Throws when the app may not run now. A switch waits, and in that time the
+  // app's owner can be removed or lose the right to run apps.
+  refuseStart(name: string): void;
   sleep(ms: number): Promise<void>;
   now(): number;
 }
@@ -239,6 +242,11 @@ async function switchApp(
     touched.unit = true;
     supervisor.regenerate(app);
   }
+  // No await between the check and the start.
+  function start(): void {
+    deps.refuseStart(name);
+    supervisor.start(name);
+  }
 
   try {
     stop();
@@ -247,7 +255,7 @@ async function switchApp(
     writeUnit(app);
     if (!on) giveToken(app);
     if (ran) {
-      supervisor.start(name);
+      start();
       if (on) await watch(deps, name);
     }
     return { ok: true, app: deps.registry.get(name) ?? app };
@@ -264,7 +272,7 @@ async function switchApp(
         if (touched.unit) writeUnit(app);
         if (on && touched.token) giveToken(app);
       }
-      if (ran && supervisor.provablyNotRunning(name)) supervisor.start(name);
+      if (ran && supervisor.provablyNotRunning(name)) start();
       return { ok: false, error: reason, restored: true };
     } catch (undo) {
       return {

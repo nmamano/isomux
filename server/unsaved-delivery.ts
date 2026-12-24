@@ -9,17 +9,23 @@
 // gets them.
 //
 // Lifetime: written when a send is accepted (runAgentTurn); cleared at every
-// turn end the process reports (turn_completed, whatever its status) and at a
-// Stop, which ends the turn on purpose; replaced when a send goes to another
-// session. Keyed by the session's id, so a conversation change needs no
-// clear of its own.
+// turn end the process reports (turn_completed), except an interrupted one; a
+// Stop, which ends the turn on purpose, takes its own turn's send out;
+// replaced when a send goes to another session. Keyed by the session's id, so
+// a conversation change needs no clear of its own.
 
 import type { QueuedMessage } from "../shared/types.ts";
+import type { NormalizedEvent } from "./backends/types.ts";
 import type {
   ManagedAgent,
   UnsavedDelivery,
   UnsavedSend,
 } from "./internal-types.ts";
+
+type TurnEndStatus = Extract<
+  NormalizedEvent,
+  { kind: "turn_completed" }
+>["status"];
 
 // The record as the message-queue store keeps it (field `unsaved` of the
 // agent's record): the session object does not survive a restart. `items`
@@ -98,8 +104,14 @@ export function renameUnsavedInput(
 }
 
 // The installed session ended its turn: the engine saved what it accepted.
-// True when the record changed.
-export function clearUnsavedDeliveryOnTurnEnd(managed: ManagedAgent): boolean {
+// Not when the turn was interrupted: Codex can end it before it writes the
+// input, so the record stays and the reconcile asks. True when the record
+// changed.
+export function clearUnsavedDeliveryOnTurnEnd(
+  managed: ManagedAgent,
+  status: TurnEndStatus,
+): boolean {
+  if (status === "interrupted") return false;
   const current = managed.unsavedDelivery;
   if (!current) return false;
   const session = managed.sessionManager.session;

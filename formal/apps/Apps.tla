@@ -16,13 +16,16 @@
 (* invalidateAppRegistration), app-ws-relay.ts (recheck), the PATCH guard *)
 (* of routes/handlers/apps.ts, office-access-policy.ts canUserAccessApp,  *)
 (* office-apps.ts appsMayRunFor and the agent and member steps that       *)
-(* move apps (app-owner-move.ts, office-users-routes.ts delete). Each     *)
-(* action names what it copies.                                            *)
+(* move apps (app-owner-move.ts, office-users-routes.ts delete). A public *)
+(* app is open to strangers from its sandbox: app-public.ts (the switch   *)
+(* and the door), app-isolation.ts (the move in and out, the boot pass).  *)
+(* Each action names what it copies.                                      *)
 (*                                                                         *)
 (* Durable: the registry row, the token hash, app-sessions.json, members, *)
-(* agents. In memory: codes, open sockets, the owner resolver (unset      *)
-(* until Boot). Time is not modelled; an office session's expiry is a     *)
-(* step that no recheck follows.                                           *)
+(* agents, units. In memory: codes, open sockets, the switch of a public  *)
+(* app and its private mark, the owner resolver (unset until Boot). Time  *)
+(* is not modelled; an office session's expiry is a step that no recheck  *)
+(* follows.                                                                *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets, Sequences
 
@@ -41,6 +44,8 @@ CONSTANTS
     ExpiryExcused,  \* TRUE: a frame on a socket whose office session
                     \* expired since its last recheck is excused (the 30 s
                     \* timer of app-ws-relay.ts)
+    PublicOn,       \* TRUE: the switch of public apps and strangers run, and
+                    \* the steps that touch neither are off (PublicNext)
     Bugs,           \* defects put back (README "Teeth")
     KnownGaps       \* gaps the board tracks; a property excuses only these
 
@@ -558,14 +563,34 @@ VARIABLES
     \* Counters and ghost.
     n, restarts, rollbacks,
     last,      \* the last request's facts, for the properties
+    \* Public apps (all constant when PublicOn is FALSE).
+    pub,       \* durable: the record says public
+    iso,       \* durable: the record says isolated
+    unit,      \* durable: the kind of the unit, "plain" or "iso"; a running
+               \* process is of that kind, since a unit is written only while
+               \* the app is stopped
+    closed,    \* a member made this registration private in this process
+    sw,        \* the publish that waits (NoSwitch: none): its phase, its
+               \* publisher and their session, whether the app was isolated
+               \* before, ran at the stop, and an off came during it
+    ssocks,    \* the strangers' open sockets: [lg, reg]
+    holds,     \* a ghost: an office owner's publish holds, no off since
+    offLost,   \* a ghost: the last off of this registration was not saved,
+               \* and a restart forgot it
+    swKept,    \* a ghost: a removal found the app in a switch, and it stayed
+               \* with the member (cleared by Delete)
     passThrew  \* at a removal, the pass of the app to the heir threw and
                \* left it with the member (a ghost, cleared by Delete)
 
 vars == <<role, memLive, pack, grant, live, room, mgr, stop, ex, reg, lg,
           owner, creator, running, tok, cmdBy, cache, rows, olive, osid,
           booted, old, downPending, patch, codes, socks, recheck, n,
-          restarts, rollbacks, last, passThrew>>
+          restarts, rollbacks, last, passThrew,
+          pub, iso, unit, closed, sw, ssocks, holds, offLost, swKept>>
+pubVars == <<pub, iso, unit, closed, sw, ssocks, holds, offLost, swKept>>
 
+NoSwitch == [phase |-> "none", by |-> None, os |-> 0, was |-> FALSE,
+             ran |-> FALSE, off |-> FALSE]
 NoEvent == [kind |-> "none"]
 NoPatch == [who |-> None, priv |-> FALSE, agent |-> None, ownerAtSet |-> None,
             ownerPrivAtSet |-> FALSE]
@@ -592,6 +617,9 @@ Init ==
     /\ n = 0 /\ restarts = 0 /\ rollbacks = 0
     /\ last = NoEvent
     /\ passThrew = FALSE
+    /\ pub = FALSE /\ iso = FALSE /\ unit = "plain" /\ closed = FALSE
+    /\ sw = NoSwitch /\ ssocks = {} /\ holds = FALSE /\ offLost = FALSE
+    /\ swKept = FALSE
 
 -----------------------------------------------------------------------------
 (* Live facts *)
@@ -661,6 +689,22 @@ SessionOk(s) ==
 AccessNow(s) ==
     ex /\ s.reg = reg /\ olive[s.u] /\ osid[s.u] = s.os /\ CanAccess(s.u)
 
+\* isolationChanging: the switch works on the app, and no request starts,
+\* stops, changes, moves or deletes it (refuseChanging, updateAppOwner).
+Changing == sw.phase # "none"
+\* Phases with no await before the next one: only their own step or a
+\* restart (the server dies between two writes) may follow.
+SameTurn == sw.phase \in {"moving", "ready", "leaving"}
+\* appIdentityFromToken: an isolated app's token resolves to nothing.
+TokOk == tok /\ (~iso \/ Bug("noIsoCheck"))
+\* app-public.ts door = "open". Bug noSandboxProof: the record is enough.
+\* Bug noClosedMark: an off that was not saved leaves the door open.
+DoorOpen ==
+    /\ ex /\ pub /\ iso /\ (~closed \/ Bug("noClosedMark"))
+    /\ (running /\ unit = "iso") \/ Bug("noSandboxProof")
+\* An app that stops ends its open connections.
+StrangersOf(runs) == IF runs THEN ssocks ELSE {}
+
 \* The PATCH guard of handlers/apps.ts for a caller agent `c` (None: a
 \* human). `field`: "creator" (to `to`), "command" or "cwd".
 PrivGuardOk(c, field, to) ==
@@ -672,11 +716,11 @@ CallerAgent(by) == IF by = "app" THEN creator ELSE IF by \in {A, P} THEN by ELSE
 \* The caller may manage the app at all (stage 1, limits, guard).
 MayManage(by) ==
     CASE by = "human" -> TRUE
-      [] by = "app" -> running /\ tok /\ AppMay("manageApp")
+      [] by = "app" -> running /\ TokOk /\ AppMay("manageApp")
       [] OTHER -> live[by] /\ mgr[by] = owner
                   /\ AgentLogic(stop[by], PackOf(owner), TRUE, "manageApp")
 
-Step == n < MaxSteps /\ ~recheck
+Step == n < MaxSteps /\ ~recheck /\ ~SameTurn
 Bump == n' = n + 1
 
 -----------------------------------------------------------------------------
@@ -700,7 +744,7 @@ Register(by) ==
                  ownerPrivAtSet |-> by = A /\ Priv(A)]
     /\ cache' = [stop |-> stop[A], reach |-> by = A]
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, rows,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, rows,
                    olive, osid, booted, old, downPending, patch, codes, socks,
                    recheck, restarts, rollbacks>>
 
@@ -708,7 +752,7 @@ Register(by) ==
 \* (invalidateAppRegistration, by label and generation), revoke the token,
 \* then free the name. An older server knows no app-sessions.json.
 Delete ==
-    /\ Step /\ ex
+    /\ Step /\ ex /\ ~Changing
     /\ ex' = FALSE /\ running' = FALSE /\ tok' = FALSE
     /\ rows' = IF old \/ Bug("noPurge") THEN rows ELSE {s \in rows : s.lg # lg}
     /\ codes' = IF Bug("noPurge") THEN codes ELSE {c \in codes : c.lg # lg}
@@ -716,6 +760,9 @@ Delete ==
     /\ patch' = NoPatch
     /\ last' = NoEvent /\ Bump
     /\ passThrew' = FALSE
+    /\ pub' = FALSE /\ iso' = FALSE /\ unit' = "plain" /\ closed' = FALSE
+    /\ sw' = NoSwitch /\ ssocks' = {} /\ holds' = FALSE /\ offLost' = FALSE
+    /\ swKept' = FALSE
     /\ UNCHANGED <<role, memLive, pack, grant, live, room, mgr, stop, reg, lg,
                    owner, creator, cmdBy, cache, olive, osid, booted, old,
                    downPending, recheck, restarts, rollbacks>>
@@ -725,16 +772,18 @@ Delete ==
 \* unit (startWantedAppsAtBoot, office-apps.ts): its guard is the same
 \* appsMayRunFor, plus an owner with a member record.
 StartApp ==
-    /\ Step /\ ex /\ ~running /\ MayRunFor(owner)
+    /\ Step /\ ex /\ ~running /\ MayRunFor(owner) /\ ~Changing
+    \* the pass over the units runs before the first request
+    /\ PublicOn => booted
     /\ running' = TRUE /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, tok, cmdBy, cache, rows, olive, osid,
                    booted, old, downPending, patch, codes, socks, recheck,
                    restarts, rollbacks>>
 StopApp ==
-    /\ Step /\ ex /\ running
-    /\ running' = FALSE /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ Step /\ ex /\ running /\ ~Changing
+    /\ running' = FALSE /\ ssocks' = {} /\ last' = NoEvent /\ Bump
+    /\ UNCHANGED <<pub, iso, unit, closed, sw, holds, offLost, swKept, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, tok, cmdBy, cache, rows, olive, osid,
                    booted, old, downPending, patch, codes, socks, recheck,
                    restarts, rollbacks>>
@@ -742,27 +791,27 @@ StopApp ==
 \* PATCH createdByAgentId: a live agent of the app owner; the privileged
 \* guard. announceAppAudienceChanges follows (isomux-office.ts).
 PatchCreator(by, to) ==
-    /\ Step /\ ex /\ to \in {A, P} /\ to # creator
+    /\ Step /\ ex /\ to \in {A, P} /\ to # creator /\ ~Changing
     /\ live[to] /\ mgr[to] = owner
     /\ MayManage(by)
     /\ PrivGuardOk(CallerAgent(by), "creator", to)
     /\ creator' = to /\ recheck' = TRUE
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, running, tok, cmdBy, cache, rows, olive, osid,
                    booted, old, downPending, patch, codes, socks, restarts,
                    rollbacks>>
 
 \* PATCH command: no await between the guard and the write.
 PatchCommand(by) ==
-    /\ Step /\ ex /\ MayManage(by)
+    /\ Step /\ ex /\ ~Changing /\ MayManage(by)
     /\ PrivGuardOk(CallerAgent(by), "command", None)
     /\ cmdBy' = [who |-> IF by = "app" THEN creator ELSE by,
                  priv |-> by = "human" \/ (CallerAgent(by) # None /\ Priv(CallerAgent(by))),
                  race |-> FALSE, ownerAtSet |-> creator,
                  ownerPrivAtSet |-> Priv(creator)]
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cache, rows, olive, osid,
                    booted, old, downPending, patch, codes, socks, recheck,
                    restarts, rollbacks>>
@@ -770,21 +819,21 @@ PatchCommand(by) ==
 \* PATCH cwd: the guard, then validateCwd and folderRefusal await, then the
 \* record is read again and the guard runs again before the write.
 PatchCwdGuard(by) ==
-    /\ Step /\ ex /\ patch = NoPatch /\ MayManage(by)
+    /\ Step /\ ex /\ ~Changing /\ patch = NoPatch /\ MayManage(by)
     /\ PrivGuardOk(CallerAgent(by), "cwd", None)
     /\ patch' = [who |-> IF by = "app" THEN creator ELSE by,
                  priv |-> by = "human" \/ (CallerAgent(by) # None /\ Priv(CallerAgent(by))),
                  agent |-> CallerAgent(by), ownerAtSet |-> creator,
                  ownerPrivAtSet |-> Priv(creator)]
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, codes, socks, recheck,
                    restarts, rollbacks>>
 \* The second guard reads the flags live. A refusal (403) writes nothing.
 \* noCwdRecheck: the write skips the second guard.
 PatchCwdWrite ==
-    /\ Step /\ patch # NoPatch /\ ex
+    /\ Step /\ patch # NoPatch /\ ex /\ ~Changing
     /\ LET guardOk == PrivGuardOk(patch.agent, "cwd", None)
        IN IF guardOk \/ Bug("noCwdRecheck")
           THEN /\ cmdBy' = [who |-> patch.who,
@@ -798,7 +847,7 @@ PatchCwdWrite ==
           ELSE /\ cmdBy' = cmdBy
                /\ last' = [kind |-> "cwdRefused"]
     /\ patch' = NoPatch /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cache, rows, olive, osid,
                    booted, old, downPending, codes, socks, recheck, restarts,
                    rollbacks>>
@@ -813,7 +862,7 @@ SetAccess(x, s) ==
     /\ PackOf(mgr[x]) # "none" => s \in {"chat", "office"}
     /\ stop' = [stop EXCEPT ![x] = s]
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, ex, reg, lg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, ex, reg, lg,
                    owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, socks,
                    recheck, restarts, rollbacks>>
@@ -825,7 +874,7 @@ Kill(x) ==
     /\ live' = [live EXCEPT ![x] = FALSE]
     /\ recheck' = ~Bug("noRecheckOnKill")
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, room, mgr, stop, ex, reg, lg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, room, mgr, stop, ex, reg, lg,
                    owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, socks,
                    restarts, rollbacks>>
@@ -834,7 +883,7 @@ Revive(x) ==
     /\ Step /\ x \in {A, P} /\ ~live[x] /\ memLive[mgr[x]]
     /\ live' = [live EXCEPT ![x] = TRUE] /\ recheck' = TRUE
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, room, mgr, stop, ex, reg, lg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, room, mgr, stop, ex, reg, lg,
                    owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, socks,
                    restarts, rollbacks>>
@@ -843,7 +892,7 @@ MoveRoom(x, r) ==
     /\ Step /\ x \in {A, P} /\ live[x] /\ room[x] # r
     /\ room' = [room EXCEPT ![x] = r] /\ recheck' = TRUE
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, mgr, stop, ex, reg, lg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, mgr, stop, ex, reg, lg,
                    owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, socks,
                    restarts, rollbacks>>
@@ -856,11 +905,12 @@ SetManager(x, to) ==
     /\ Step /\ x = A /\ live[x] /\ to \in {O, V} /\ to # mgr[x] /\ memLive[to]
     /\ mgr' = [mgr EXCEPT ![x] = to]
     /\ \E keep \in BOOLEAN :
-       LET moves == ex /\ creator = x /\ owner = mgr[x] /\ ~keep
+       LET moves == ex /\ creator = x /\ owner = mgr[x] /\ ~keep /\ ~Changing
        IN /\ owner' = IF moves THEN to ELSE owner
           /\ running' = IF moves /\ ~MayRunFor(to) THEN FALSE ELSE running
+    /\ ssocks' = StrangersOf(running')
     /\ recheck' = TRUE /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, stop, ex, reg, lg,
+    /\ UNCHANGED <<pub, iso, unit, closed, sw, holds, offLost, swKept, passThrew, role, memLive, pack, grant, live, room, stop, ex, reg, lg,
                    creator, tok, cmdBy, cache, rows, olive, osid, booted, old,
                    downPending, patch, codes, socks, restarts, rollbacks>>
 
@@ -875,8 +925,9 @@ Pack(p) ==
     /\ downPending' = (p # "none")
     /\ running' = IF owner = M /\ p # "none" /\ PackLevel(p, "apps") = 0
                   THEN FALSE ELSE running
+    /\ ssocks' = StrangersOf(running')
     /\ recheck' = TRUE /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, grant, live, room, mgr, stop, ex, reg, lg,
+    /\ UNCHANGED <<pub, iso, unit, closed, sw, holds, offLost, swKept, passThrew, role, memLive, grant, live, room, mgr, stop, ex, reg, lg,
                    owner, creator, tok, cmdBy, cache, rows, olive, osid,
                    booted, old, patch, codes, socks, restarts, rollbacks>>
 
@@ -891,7 +942,7 @@ MoveDown ==
     /\ last' = [kind |-> "moveDown", moved |-> \E x \in {A, P} :
                    mgr[x] = M /\ PackOf(M) # "none" /\ stop[x] \notin {"chat", "office"}]
     /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, ex, reg, lg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, ex, reg, lg,
                    owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, patch, codes, socks, recheck, restarts,
                    rollbacks>>
@@ -900,7 +951,7 @@ MoveDown ==
 Demote ==
     /\ Step /\ role = "owner" /\ memLive[M]
     /\ role' = "member" /\ recheck' = TRUE /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, memLive, pack, grant, live, room, mgr, stop, ex, reg, lg,
+    /\ UNCHANGED <<pubVars, passThrew, memLive, pack, grant, live, room, mgr, stop, ex, reg, lg,
                    owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, socks,
                    restarts, rollbacks>>
@@ -909,7 +960,7 @@ SetRooms(u, rs) ==
     /\ Step /\ u \in {M, V} /\ memLive[u] /\ rs # grant[u]
     /\ grant' = [grant EXCEPT ![u] = rs] /\ recheck' = TRUE
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, live, room, mgr, stop, ex, reg, lg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, live, room, mgr, stop, ex, reg, lg,
                    owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, socks,
                    restarts, rollbacks>>
@@ -921,7 +972,8 @@ SetRooms(u, rs) ==
 \* owner; a throw leaves it
 \* with the member); the record goes, and an app still the member's stops
 \* (stopAppsThatMayNotRun); the member's office sessions end
-\* (evictSessionsForUserId, bug noEvict).
+\* (evictSessionsForUserId, bug noEvict). An app in a switch keeps its owner
+\* (updateAppOwner throws on both paths) and stops.
 RemoveMember(u) ==
     /\ Step /\ u \in {M, V} /\ memLive[u]
     /\ mgr' = [x \in Agents |-> IF mgr[x] = u THEN O ELSE mgr[x]]
@@ -929,16 +981,19 @@ RemoveMember(u) ==
        LET madeByLive == creator # None /\ live[creator] /\ mgr[creator] = u
            mine == ex /\ owner = u
            passStops == mine /\ ~madeByLive /\ ~throws /\ ~Bug("noPassApps")
-           passes == \/ mine /\ madeByLive /\ ~Bug("noMoveApps")
+                        /\ ~Changing
+           passes == \/ mine /\ madeByLive /\ ~Bug("noMoveApps") /\ ~Changing
                      \/ passStops
            backstop == mine /\ ~passes /\ ~Bug("noBackstop") /\ ~GoneMayRun
        IN /\ owner' = IF passes THEN O ELSE owner
           /\ running' = IF passStops \/ backstop THEN FALSE ELSE running
-          /\ passThrew' = (passThrew \/ (mine /\ ~madeByLive /\ throws))
+          /\ passThrew' = (passThrew \/ (mine /\ ~madeByLive /\ throws /\ ~Changing))
+          /\ swKept' = (swKept \/ (mine /\ Changing))
+          /\ ssocks' = StrangersOf(running')
     /\ memLive' = [memLive EXCEPT ![u] = FALSE]
     /\ olive' = IF Bug("noEvict") THEN olive ELSE [olive EXCEPT ![u] = FALSE]
     /\ recheck' = TRUE /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<role, pack, grant, live, room, stop, ex, reg, lg, creator,
+    /\ UNCHANGED <<pub, iso, unit, closed, sw, holds, offLost, role, pack, grant, live, room, stop, ex, reg, lg, creator,
                    tok, cmdBy, cache, rows, osid, booted, old,
                    downPending, patch, codes, socks, restarts, rollbacks>>
 
@@ -949,7 +1004,7 @@ SignIn(u) ==
     /\ Step /\ memLive[u] /\ ~olive[u]
     /\ olive' = [olive EXCEPT ![u] = TRUE] /\ osid' = [osid EXCEPT ![u] = @ + 1]
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, booted,
                    old, downPending, patch, codes, socks, recheck, restarts,
                    rollbacks>>
@@ -959,7 +1014,7 @@ SignOut(u) ==
     /\ Step /\ olive[u]
     /\ olive' = [olive EXCEPT ![u] = FALSE] /\ recheck' = TRUE
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, osid,
                    booted, old, downPending, patch, codes, socks, restarts,
                    rollbacks>>
@@ -971,7 +1026,7 @@ Expire(u) ==
     /\ olive' = [olive EXCEPT ![u] = FALSE]
     /\ socks' = {IF s.u = u THEN [s EXCEPT !.stale = TRUE] ELSE s : s \in socks}
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, osid,
                    booted, old, downPending, patch, codes, recheck, restarts,
                    rollbacks>>
@@ -981,7 +1036,7 @@ Mint(u) ==
     /\ Step /\ ~old /\ ex /\ olive[u] /\ CanAccess(u)
     /\ codes' = codes \cup {[u |-> u, os |-> osid[u], lg |-> lg, reg |-> reg]}
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, socks, recheck,
                    restarts, rollbacks>>
@@ -1000,7 +1055,7 @@ Redeem(c) ==
             /\ last' = [kind |-> "redeem", sessionLive |-> olive[c.u] /\ osid[c.u] = c.os]
        ELSE rows' = rows /\ last' = NoEvent
     /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, olive, osid,
                    booted, old, downPending, patch, socks, recheck, restarts,
                    rollbacks>>
@@ -1012,7 +1067,7 @@ Http(s) ==
                 access |-> AccessNow(s),
                 stale |-> FALSE]
     /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, socks, recheck,
                    restarts, rollbacks>>
@@ -1023,7 +1078,7 @@ OpenWs(s) ==
     /\ socks' = socks \cup {[u |-> s.u, os |-> s.os, lg |-> s.lg, reg |-> s.reg,
                              mintReg |-> s.mintReg, stale |-> FALSE]}
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, recheck,
                    restarts, rollbacks>>
@@ -1035,39 +1090,46 @@ Frame(s) ==
                 access |-> AccessNow(s),
                 stale |-> s.stale]
     /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, socks, recheck,
                    restarts, rollbacks>>
 
+\* A stranger's socket at its recheck: its registration, and the door again
+\* (bug noDoorRecheck).
+StrangerSockOk(s) ==
+    ex /\ s.lg = lg /\ s.reg = reg /\ (DoorOpen \/ Bug("noDoorRecheck"))
+
 \* AppWsRelay.recheck on every open socket: after a step that announces
 \* (in the same turn), or on the 30 s timer.
 Recheck ==
-    /\ n < MaxSteps
+    /\ n < MaxSteps /\ ~SameTurn
     /\ socks' = {s \in socks : SessionOk(s)}
+    /\ ssocks' = {s \in ssocks : StrangerSockOk(s)}
     /\ recheck' = FALSE
-    /\ last' = [kind |-> "recheck", closed |-> \E s \in socks : ~SessionOk(s)]
+    /\ last' = [kind |-> "recheck", closed |-> \E s \in socks : ~SessionOk(s),
+                strangers |-> \E s \in ssocks' : ~(DoorOpen /\ s.reg = reg)]
     /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<pub, iso, unit, closed, sw, holds, offLost, swKept, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, restarts,
                    rollbacks>>
 
 \* A call of the app's server to the office API with its token.
 AppCall(op) ==
-    /\ Step /\ ~old /\ ex /\ running /\ tok
+    /\ Step /\ ~old /\ ex /\ running /\ TokOk
     /\ last' = [kind |-> "call", op |-> op, ok |-> AppMay(op),
                 within |-> AppBaseMay(op) \/ OwnerMay(op),
                 reach |-> ReachNow, booted |-> booted,
                 liveReach |-> Match /\ creator # None /\ live[creator] /\ booted,
                 privReach |-> ReachNow /\ StopUsed = "privileged",
                 codeOk |-> cmdBy.who \in {"human", creator} \/ cmdBy.priv,
-                race |-> cmdBy.race,
+                race |-> cmdBy.race, boxed |-> iso \/ unit = "iso",
                 promoted |-> ~cmdBy.ownerPrivAtSet \/ cmdBy.ownerAtSet # creator,
                 cut |-> /\ ReachNow /\ op \in AgentOps /\ StopUsed \in Below
                         /\ AgentLogic("standard", AppPack, RoomReach(owner, room[B]), op)]
     /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, socks, recheck,
                    restarts, rollbacks>>
@@ -1077,7 +1139,9 @@ AppCall(op) ==
 
 \* The server stops and starts: codes and sockets go, a PATCH in flight is
 \* cut, the resolver is unset until Boot. Tokens, rows and units stay. A
-\* restart may go to an older server, and the next one back.
+\* restart may go to an older server, and the next one back. A switch is cut
+\* where it is, also between two of its writes, and the private marks go: an
+\* off that was not saved is forgotten.
 Restart ==
     /\ n < MaxSteps /\ restarts < MaxRestart
     /\ booted' = FALSE /\ codes' = {} /\ socks' = {} /\ patch' = NoPatch
@@ -1086,20 +1150,185 @@ Restart ==
        \/ ~old /\ old' = FALSE /\ rollbacks' = rollbacks
        \/ ~old /\ rollbacks < MaxRollback /\ old' = TRUE /\ rollbacks' = rollbacks + 1
     /\ restarts' = restarts + 1 /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ sw' = NoSwitch /\ closed' = FALSE /\ ssocks' = {}
+    /\ offLost' = (offLost \/ (closed /\ pub))
+    /\ UNCHANGED <<pub, iso, unit, holds, swKept, passThrew, role, memLive, pack,
+                   grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, downPending>>
 
-\* setAppOwnerAgentResolver in the office's construction.
+\* setAppOwnerAgentResolver in the office's construction. With public apps
+\* also the boot passes: reconcileAppIsolation (a unit that is not of the
+\* record's kind is written again while the app is stopped; an isolated app
+\* that may not run isolated now stays stopped) and reconcileAppTokens. An
+\* older server knows no isolated app: its token pass gives every app a
+\* token and writes a plain unit for one whose unit does not carry it.
 Boot ==
     /\ Step /\ ~booted
     /\ booted' = TRUE /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
-                   lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
+    /\ IF ~(PublicOn /\ ex)
+       THEN UNCHANGED <<running, tok, unit>>
+       ELSE IF old
+       THEN /\ unit' = "plain" /\ tok' = TRUE /\ UNCHANGED running
+       ELSE LET kind == IF iso THEN "iso" ELSE "plain"
+            IN /\ unit' = IF Bug("noBootPass") THEN unit ELSE kind
+               /\ tok' = ~iso
+               /\ running' \in IF unit = kind THEN {running, running /\ ~iso}
+                               ELSE IF Bug("noBootPass") THEN {running}
+                               ELSE {FALSE, MayRunFor(owner)}
+    /\ ssocks' = StrangersOf(running')
+    /\ UNCHANGED <<pub, iso, closed, sw, holds, offLost, swKept, passThrew, role,
+                   memLive, pack, grant, live, room, mgr, stop, ex, reg,
+                   lg, owner, creator, cmdBy, cache, rows, olive,
                    osid, old, downPending, patch, codes, socks, recheck,
                    restarts, rollbacks>>
 
-Next ==
+-----------------------------------------------------------------------------
+(* Public apps (app-public.ts, app-isolation.ts) *)
+
+\* What no step of the switch or of a stranger touches.
+PubRest == <<passThrew, swKept, role, memLive, pack, grant, live, room, mgr, stop,
+             ex, reg, lg, owner, creator, cmdBy, cache, rows, olive, osid, booted,
+             old, downPending, patch, codes, socks, recheck, restarts, rollbacks>>
+
+\* The publisher as authorizeAgain reads them: a live office owner on the
+\* session that asked.
+CallerOk == /\ memLive[sw.by] /\ RoleOf(sw.by) = "owner"
+            /\ olive[sw.by] /\ osid[sw.by] = sw.os
+
+\* publish up to its first wait (the probe of the sandbox): an office owner,
+\* the app runs, no switch works on it.
+Publish(u) ==
+    /\ Step /\ ~old /\ booted /\ ex /\ running /\ ~Changing
+    /\ memLive[u] /\ RoleOf(u) = "owner" /\ olive[u]
+    /\ ~(pub /\ iso /\ ~closed)
+    /\ sw' = [phase |-> "probe", by |-> u, os |-> osid[u], was |-> iso,
+              ran |-> FALSE, off |-> FALSE]
+    /\ last' = NoEvent /\ Bump
+    /\ UNCHANGED <<PubRest, running, tok, pub, iso, unit, closed, ssocks, holds, offLost>>
+
+\* The probe answers: no, or the move in begins (stop, then the record).
+\* An app that is isolated already has no move.
+Probed ==
+    /\ Step /\ sw.phase = "probe"
+    /\ \/ /\ sw' = NoSwitch /\ last' = [kind |-> "publishStopped", why |-> "probe"]
+          /\ UNCHANGED <<running, iso, ssocks>>
+       \/ /\ iso /\ sw' = [sw EXCEPT !.phase = "ready"] /\ last' = NoEvent
+          /\ UNCHANGED <<running, iso, ssocks>>
+       \/ /\ ~iso /\ sw' = [sw EXCEPT !.phase = "moving", !.ran = running]
+          /\ running' = FALSE /\ iso' = TRUE /\ ssocks' = {} /\ last' = NoEvent
+    /\ Bump
+    /\ UNCHANGED <<PubRest, tok, pub, unit, closed, holds, offLost>>
+
+\* The rest of the move in: the token goes, the unit is written, and an app
+\* that ran starts and is watched. Its owner may run it: the office stops
+\* the apps of one who may not in the same step (StartCheck).
+MoveIn ==
+    /\ sw.phase = "moving"
+    /\ tok' = Bug("keepToken") /\ unit' = "iso" /\ running' = sw.ran
+    /\ sw' = [sw EXCEPT !.phase = IF sw.ran THEN "watch" ELSE "ready"]
+    /\ last' = NoEvent
+    /\ UNCHANGED <<PubRest, n, pub, iso, closed, ssocks, holds, offLost>>
+
+\* The first writes of a move out: the app stops, its record is plain.
+Out(why) ==
+    /\ sw' = [sw EXCEPT !.phase = "leaving"]
+    /\ running' = FALSE /\ iso' = FALSE /\ ssocks' = {}
+    /\ last' = [kind |-> "publishStopped", why |-> why]
+
+\* The watch ends: the app ran in its sandbox for all of it, or it did not
+\* (it failed, or the office stopped it) and the switch is undone.
+Watched ==
+    /\ Step /\ sw.phase = "watch"
+    /\ \/ /\ running /\ sw' = [sw EXCEPT !.phase = "ready"] /\ last' = NoEvent
+          /\ UNCHANGED <<running, iso, ssocks>>
+       \/ Out("watch")
+    /\ Bump
+    /\ UNCHANGED <<PubRest, tok, pub, unit, closed, holds, offLost>>
+
+\* The rest of a move out: the plain unit, a new token, and the start of an
+\* app that ran, if its owner may run apps (refuseStart, bug noStartCheck).
+MoveOut ==
+    /\ sw.phase = "leaving"
+    /\ unit' = "plain" /\ tok' = TRUE
+    /\ running' = (sw.ran /\ (MayRunFor(owner) \/ Bug("noStartCheck")))
+    /\ sw' = NoSwitch
+    /\ last' = [kind |-> "movedOut", refused |-> sw.ran /\ ~MayRunFor(owner)]
+    /\ UNCHANGED <<PubRest, n, pub, iso, closed, ssocks, holds, offLost>>
+
+\* publish after its wait, in one turn: an off that came during it, the proof
+\* of the sandbox, the caller again, then the write, which may fail. An app
+\* that was isolated before stays in its sandbox on a no.
+Undo(why) ==
+    IF sw.was
+    THEN /\ sw' = NoSwitch /\ last' = [kind |-> "publishStopped", why |-> why]
+         /\ UNCHANGED <<running, iso, ssocks>>
+    ELSE /\ sw' = [sw EXCEPT !.phase = "leaving", !.ran = running]
+         /\ running' = FALSE /\ iso' = FALSE /\ ssocks' = {}
+         /\ last' = [kind |-> "publishStopped", why |-> why]
+PublishWrite ==
+    /\ sw.phase = "ready"
+    /\ IF sw.off /\ ~Bug("noOffCheck")
+       THEN /\ sw' = [sw EXCEPT !.phase = "leaving", !.ran = running]
+            /\ running' = FALSE /\ iso' = FALSE /\ ssocks' = {}
+            /\ last' = [kind |-> "publishStopped", why |-> "off"]
+            /\ UNCHANGED <<pub, closed, holds, offLost>>
+       ELSE \/ /\ Undo("proof") /\ UNCHANGED <<pub, closed, holds, offLost>>
+            \/ /\ (running /\ unit = "iso") \/ Bug("noSandboxProof")
+               /\ ~CallerOk /\ ~Bug("noPublishRecheck")
+               /\ Undo("caller") /\ UNCHANGED <<pub, closed, holds, offLost>>
+            \/ /\ (running /\ unit = "iso") \/ Bug("noSandboxProof")
+               /\ CallerOk \/ Bug("noPublishRecheck")
+               /\ \/ /\ Undo("save") /\ UNCHANGED <<pub, closed, holds, offLost>>
+                  \/ /\ pub' = TRUE /\ closed' = FALSE /\ offLost' = FALSE
+                     /\ holds' = ~sw.off
+                     /\ sw' = NoSwitch
+                     /\ last' = [kind |-> "publish", byOwner |-> CallerOk]
+                     /\ UNCHANGED <<running, iso, ssocks>>
+    /\ UNCHANGED <<PubRest, n, tok, unit>>
+
+\* unpublish, by any member who may change the app: the private mark, the
+\* cut of the strangers, the write (which may fail: the app is private in
+\* this process only, and stays in its sandbox), then the move out. A
+\* running publish sees the off when its wait ends. A move out may fail and
+\* leave the app private in its sandbox.
+Unpublish ==
+    /\ Step /\ ~old /\ booted /\ ex /\ (pub \/ iso \/ Changing)
+    /\ closed' = TRUE /\ holds' = FALSE /\ offLost' = FALSE
+    /\ \E saved, moves \in BOOLEAN :
+         /\ ~pub => saved
+         /\ pub' = (pub /\ ~saved)
+         /\ IF saved /\ iso /\ ~Changing /\ moves
+            THEN /\ sw' = [NoSwitch EXCEPT !.phase = "leaving", !.ran = running]
+                 /\ running' = FALSE /\ iso' = FALSE /\ ssocks' = {}
+            ELSE /\ sw' = IF Changing THEN [sw EXCEPT !.off = TRUE] ELSE sw
+                 /\ ssocks' = IF Bug("noCutAtOff") THEN ssocks ELSE {}
+                 /\ UNCHANGED <<running, iso>>
+         /\ last' = [kind |-> "off", saved |-> saved]
+    /\ Bump
+    /\ UNCHANGED <<PubRest, tok, unit>>
+
+\* What a stranger's request or frame reached.
+Reached(k, r) ==
+    [kind |-> k, same |-> r = reg, boxed |-> unit = "iso", holds |-> holds,
+     lost |-> offLost]
+\* strangerAnswer on each HTTP request, and at the upgrade of a socket.
+StrangerHttp ==
+    /\ Step /\ ~old /\ DoorOpen /\ running
+    /\ last' = Reached("stranger", reg) /\ Bump
+    /\ UNCHANGED <<PubRest, running, tok, pubVars>>
+StrangerOpen ==
+    /\ Step /\ ~old /\ DoorOpen /\ running
+    /\ ssocks' = ssocks \cup {[lg |-> lg, reg |-> reg]}
+    /\ last' = NoEvent /\ Bump
+    /\ UNCHANGED <<PubRest, running, tok, pub, iso, unit, closed, sw, holds, offLost>>
+StrangerFrame(s) ==
+    /\ Step /\ s \in ssocks /\ running
+    /\ last' = Reached("strangerFrame", s.reg) /\ Bump
+    /\ UNCHANGED <<PubRest, running, tok, pubVars>>
+
+\* The base model: no public apps.
+BaseNext ==
     \/ \E by \in {"human", A} : Register(by)
     \/ Delete \/ StartApp \/ StopApp
     \/ \E by \in {"human", "app", A, P}, to \in {A, P} : PatchCreator(by, to)
@@ -1127,7 +1356,26 @@ Next ==
     \/ \E op \in AppOps : AppCall(op)
     \/ Restart \/ Boot
 
-Spec == Init /\ [][Next]_vars
+\* With public apps: the switch, the strangers, and the steps that change who
+\* owns the app, whether it runs, or who may publish it. Rooms, the slider,
+\* PATCH, codes and app sessions touch none of that, and AppsBase has them.
+PublicNext ==
+    \/ Register("human") \/ Delete \/ StartApp \/ StopApp
+    \/ Kill(A)
+    \/ \E to \in {O, V} : SetManager(A, to)
+    \/ \E p \in Packs : Pack(p)
+    \/ Demote \/ RemoveMember(M)
+    \/ \E u \in {O, M} : SignIn(u) \/ SignOut(u) \/ Expire(u) \/ Publish(u)
+    \/ Recheck
+    \/ \E op \in {"ask", "manageApp"} : AppCall(op)
+    \/ Restart \/ Boot
+    \/ Probed \/ MoveIn \/ Watched \/ PublishWrite \/ MoveOut \/ Unpublish
+    \/ StrangerHttp \/ StrangerOpen
+    \/ \E s \in ssocks : StrangerFrame(s)
+
+Spec == Init /\ [][BaseNext]_vars
+\* The spec of the configs with PublicOn.
+PublicSpec == Init /\ [][PublicNext]_vars
 
 -----------------------------------------------------------------------------
 (* Properties *)
@@ -1176,9 +1424,10 @@ KilledOrRemovedEnds ==
         /\ ~(ex /\ running /\ owner = u)
 
 \* A removed member owns no app: each passed to the heir, unless its pass
-\* threw (then KilledOrRemovedEnds: it is stopped).
+\* threw or a switch worked on it at the removal (then KilledOrRemovedEnds:
+\* it is stopped).
 RemovedOwnsNothing ==
-    \A u \in {M, V} : ~memLive[u] => ~(ex /\ owner = u) \/ passThrew
+    \A u \in {M, V} : ~memLive[u] => ~(ex /\ owner = u) \/ passThrew \/ swKept
 
 \* Before Boot no app call has owner reach; after it, the reach is the live
 \* owner agent's (registry, agents, members), nothing cached.
@@ -1190,7 +1439,33 @@ RestartNoWiden ==
 \* A deleted registration has no token, no unit, no code and no socket
 \* (its rows: SessionOnlyThatApp).
 DeleteEnds ==
-    ~ex => ~tok /\ ~running /\ codes = {} /\ socks = {}
+    ~ex => ~tok /\ ~running /\ codes = {} /\ socks = {} /\ ssocks = {}
+
+\* A stranger's request or frame reaches only this registration, in its
+\* sandbox, while an office owner's publish holds. An off whose save failed
+\* is forgotten by a restart (the refusal says so); a new off, a publish or
+\* a delete ends that excuse.
+StrangerOnlyPublic ==
+    last.kind \in {"stranger", "strangerFrame"} =>
+        last.same /\ last.boxed /\ (last.holds \/ last.lost)
+
+\* At the write that opens an app, its publisher is a live office owner on a
+\* live session.
+PublishByOwner == last.kind = "publish" => last.byOwner
+
+\* An app in its sandbox, or whose record says so, has no office call.
+SandboxNoCalls == last.kind = "call" => ~last.boxed
+
+\* Once the boot passes ran, a running app is of the kind its record says:
+\* no plain process under a record that says isolated.
+UnitFitsRecord ==
+    booted /\ ~old /\ ex /\ running => (unit = "iso") = iso
+
+\* No app runs whose owner may not run apps.
+OnlyWhoMayRun == ~recheck /\ ex /\ running => MayRunFor(owner)
+
+\* A recheck leaves no stranger's socket open that the door would refuse.
+StrangersRechecked == last.kind = "recheck" => ~last.strangers
 
 -----------------------------------------------------------------------------
 (* Witnesses: each must be violated (check.sh), so its step is reachable. *)
@@ -1222,4 +1497,16 @@ W_LaterPromotion == ~(last.kind = "call" /\ last.ok /\ last.privReach
                       /\ ~last.codeOk /\ ~last.race /\ last.promoted)
 \* The second guard of a PATCH cwd refuses.
 W_CwdRefused == ~(last.kind = "cwdRefused")
+\* Public apps: a stranger's request and frame, each way a publish stops, a
+\* start that the undo refuses, an app public again after a restart whose off
+\* was not saved, an app that a switch kept with a removed member, and a
+\* plain unit of an older server that the boot pass writes again.
+W_Stranger == ~(last.kind = "stranger" /\ last.holds)
+W_StrangerFrame == ~(last.kind = "strangerFrame" /\ last.holds)
+W_StoppedByOff == ~(last.kind = "publishStopped" /\ last.why = "off")
+W_StoppedByCaller == ~(last.kind = "publishStopped" /\ last.why = "caller")
+W_StartRefused == ~(last.kind = "movedOut" /\ last.refused)
+W_OffForgotten == ~(last.kind = "stranger" /\ ~last.holds)
+W_SwitchKept == ~(ex /\ swKept /\ ~memLive[owner] /\ ~passThrew)
+W_PlainUnit == ~(ex /\ iso /\ unit = "plain" /\ running /\ ~old)
 =============================================================================

@@ -559,6 +559,27 @@ describe("a message the engine took and never saved", () => {
     expect(next.sent[0].text).not.toContain("FIRST");
   });
 
+  // Codex answers turn/start before it writes the input, so a stop in place can
+  // end the turn first.
+  for (const held of [false, true])
+    it(`in place: ${held ? "is not sent again when the engine saved it" : "goes ahead of the message that Send now delivers"}`, async () => {
+      const ctx = await setup({ abortInPlace: true });
+      ctx.send("DIRECT");
+      const s = await ctx.sendWaits(0);
+      s.releaseSends();
+      await sleep(20);
+      if (held) ctx.saved.add(s.receipts[0]);
+      ctx.send("LATER", true);
+      await waitUntil(() => s.abortCount === 1, "stopped in place");
+      s.completeTurn({ status: "interrupted" });
+      await ctx.sendWaits(0, 2);
+      if (held) expect(s.sent[1].text).not.toContain("DIRECT");
+      else order(s.sent[1].text, "DIRECT", "LATER");
+      expect(ctx.fake.sessions).toHaveLength(1);
+      await ctx.answer(s);
+      await nothingElseComes(ctx, s);
+    });
+
   it("is dropped by a Stop", async () => {
     const ctx = await setup();
     ctx.send("DIRECT");

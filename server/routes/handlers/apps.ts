@@ -48,6 +48,7 @@ import {
 } from "../../app-public.ts";
 import type { VisibilityMemo } from "../../policy/visibility.ts";
 import {
+  authorizeAtWrite,
   bytes,
   created,
   decisionRefusal,
@@ -1279,9 +1280,11 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
         return fail(400, "invalid_request", "createdAt is the app's createdAt");
       const refused = refuseUnsupportedHost(deps);
       if (refused) return refused;
-      return await switchPublic(ctx.params.name, (apps) =>
-        apps.publish(ctx.params.name, createdAt),
+      const atWrite = authorizeAtWrite(ctx);
+      const answer = await switchPublic(ctx.params.name, (apps) =>
+        apps.publish(ctx.params.name, createdAt, atWrite.stillAllowed),
       );
+      return atWrite.refusal() ?? answer;
     },
     // No refusal comes before the switch: nothing may keep an app public.
     "apps.unpublish": (ctx) =>

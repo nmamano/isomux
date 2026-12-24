@@ -77,7 +77,10 @@ VARIABLES
                   \* (await turn)
     batch,        \* the flush's snapshot of the queue
     rerun,        \* FlushRun.rerun
-    flCancel,     \* turnCancelToken moved since the flush's runAgentTurn began
+    flCancel,     \* what moved turnCancelToken since the flush's runAgentTurn
+                  \* began: "no", "stop" (a Stop) or "now" (a Send now or a
+                  \* move) that left the process in place, or "swap" (any
+                  \* other cancel)
     envStale,     \* an environment change marked the process
     released,     \* sessionManager.releasedReason: "none","idle","env","boot"
     notice,       \* the notice the next turn carries about a cut tool call:
@@ -94,6 +97,7 @@ VARIABLES
     badRelease,   \* a release closed a process with a turn or a turn deferred
     badTell,      \* a turn started after a cut tool call with no notice
     wrongBlame,   \* a notice blamed a member for a cut they did not make
+    nowCut,       \* messages a Send now cut before the engine saved them
     sentCancelled, \* messages that reached the engine after their sender took them back
     reqErr        \* messages a drop put back in the queue of an errored agent
 
@@ -103,17 +107,18 @@ office == <<queue, wakeQ, unsaved, unsavedSid, resumeId, turnRec, turnRecWake,
 engine == <<conv, file, used, proc, gone, turn, tool, toolDone, stalled,
             tbatch, tsaved, retried>>
 ghost == <<crashes, fails, memberActs, bgTurns, cancels, forced, status, saves, dupWin, gapLost,
-           cutBy, badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
+           cutBy, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 vars == <<office, engine, ghost>>
 ghostButCut == <<crashes, fails, memberActs, bgTurns, cancels, forced,
                  status, saves, dupWin,
-                 gapLost, badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
+                 gapLost, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 
 -----------------------------------------------------------------------------
 (* Helpers *)
 
 Bug(b) == b \in Bugs
 Gap(g) == g \in KnownGaps
+Cancelled == flCancel # "no"
 SavedAnywhere(m) == \E s \in Sids : m \in conv[s]
 ExcusedLoss(m) == \E g \in KnownGaps : <<m, g>> \in gapLost
 \* Messages of the unsaved record that no conversation holds.
@@ -200,7 +205,7 @@ Init ==
     /\ turn = "none" /\ tool = FALSE /\ toolDone = FALSE /\ stalled = FALSE
     /\ tbatch = {} /\ tsaved = FALSE /\ retried = FALSE
     /\ pending = FALSE /\ waiter = FALSE
-    /\ fl = "none" /\ batch = {} /\ rerun = FALSE /\ flCancel = FALSE
+    /\ fl = "none" /\ batch = {} /\ rerun = FALSE /\ flCancel = "no"
     /\ envStale = FALSE /\ released = "none" /\ notice = "none"
     /\ failUsed = FALSE /\ recoverDue = FALSE
     /\ crashes = 0 /\ fails = 0 /\ memberActs = 0 /\ bgTurns = 0 /\ cancels = 0
@@ -208,7 +213,7 @@ Init ==
     /\ status = [m \in Msgs |-> "unsent"] /\ saves = [m \in Msgs |-> 0]
     /\ dupWin = [m \in Msgs |-> FALSE] /\ gapLost = {} /\ reqErr = {}
     /\ cutBy = "none" /\ badRelease = FALSE /\ badTell = FALSE
-    /\ wrongBlame = FALSE /\ sentCancelled = {}
+    /\ wrongBlame = FALSE /\ nowCut = {} /\ sentCancelled = {}
 
 -----------------------------------------------------------------------------
 (* Senders *)
@@ -242,7 +247,7 @@ Arrive(m) ==
     /\ UNCHANGED <<conv, file, used, turn, tool, toolDone, stalled, tbatch,
                    tsaved, retried>>
     /\ UNCHANGED <<crashes, cancels, forced, fails, memberActs, bgTurns, saves, dupWin, gapLost,
-                   cutBy, badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
+                   cutBy, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 
 \* cancelQueued: the sender takes a waiting message back. An ask answer
 \* reopens its ask (de3b773c), so the member may answer again. A message
@@ -261,7 +266,7 @@ Cancel(m) ==
                    envStale, released, notice, failUsed, recoverDue>>
     /\ UNCHANGED engine
     /\ UNCHANGED <<crashes, forced, fails, memberActs, bgTurns, saves, dupWin, gapLost,
-                   cutBy, badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
+                   cutBy, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 
 -----------------------------------------------------------------------------
 (* The flush (requestFlush, flushQueue, runAgentTurn) *)
@@ -329,7 +334,7 @@ FlushWait ==
                        /\ turnRec' = TRUE /\ turnRecWake' = wakeQ
                        /\ UNCHANGED rerun
                /\ UNCHANGED <<proc, gone, resumeId, used, file, released, notice>>
-    /\ flCancel' = FALSE
+    /\ flCancel' = "no"
     /\ (proc # NoSid \/ ~Wanted(state, queue, wakeQ) \/ swap # "none") => UNCHANGED cutBy
     /\ UNCHANGED <<wakeQ, swap, pending, waiter, envStale, failUsed, recoverDue>>
     /\ UNCHANGED <<conv, turn, tool, toolDone, stalled, tbatch, tsaved, retried>>
@@ -345,12 +350,12 @@ Finish(st, q, wq, r) ==
 \* before it throws SessionSwappedError: the items stay queued, rerun.
 FlushSend ==
     /\ fl = "prep"
-    /\ IF flCancel
+    /\ IF Cancelled
        THEN /\ Finish(state, queue, wakeQ, TRUE)
             /\ UNCHANGED <<pending, batch>>
        ELSE /\ fl' = "send" /\ pending' = TRUE
             /\ UNCHANGED <<rerun, batch>>
-    /\ flCancel' = FALSE
+    /\ flCancel' = "no"
     /\ UNCHANGED <<queue, wakeQ, unsaved, unsavedSid, resumeId, turnRec,
                    turnRecWake, state, swap, waiter, envStale, released, notice,
                    failUsed, recoverDue>>
@@ -360,7 +365,7 @@ FlushSend ==
 \* session.send resolves: the engine takes the batch and the turn starts.
 \* The notice of a cut tool call goes with it.
 EngineAccept ==
-    /\ fl = "send" /\ proc # NoSid /\ turn = "none" /\ ~flCancel
+    /\ fl = "send" /\ proc # NoSid /\ turn = "none" /\ ~Cancelled
     /\ fl' = "accepted"
     /\ turn' = "owned" /\ tbatch' = batch /\ tsaved' = FALSE
     /\ tool' = FALSE /\ toolDone' = FALSE /\ stalled' = FALSE /\ retried' = FALSE
@@ -374,14 +379,37 @@ EngineAccept ==
                    flCancel, envStale, released, failUsed, recoverDue>>
     /\ UNCHANGED <<conv, file, used, proc, gone>>
     /\ UNCHANGED <<crashes, cancels, forced, fails, memberActs, bgTurns, status, saves, dupWin,
-                   gapLost, badRelease, reqErr>>
+                   gapLost, badRelease, nowCut, reqErr>>
+
+\* The engine took the batch, and a Stop or a Send now came before
+\* session.send resolved (OpenCode: the stop comes while the prompt request
+\* is out). The turn has ended already, so none starts here. The engine
+\* saved the input or never takes it (BackendSession.settleInputs).
+\* OfficeDrain follows. A send whose process a swap closed ends in SendLost.
+EngineAcceptLate ==
+  \E save \in BOOLEAN :
+    /\ fl = "send" /\ flCancel \in {"stop", "now"} /\ proc # NoSid /\ turn = "none"
+    /\ fl' = "accepted"
+    /\ IF save THEN SaveOf(proc, batch) ELSE UNCHANGED <<conv, file, saves>>
+    /\ badTell' = (badTell \/ (cutBy # "none" /\ notice = "none"))
+    /\ wrongBlame' = (wrongBlame \/ (notice = "member" /\ cutBy # "member"))
+    /\ sentCancelled' = sentCancelled \cup
+                         {m \in batch : status[m] \in {"cancelled", "unsent"}}
+    /\ notice' = "none" /\ cutBy' = "none"
+    /\ UNCHANGED <<queue, wakeQ, unsaved, unsavedSid, resumeId, turnRec,
+                   turnRecWake, state, swap, pending, waiter, batch, rerun,
+                   flCancel, envStale, released, failUsed, recoverDue>>
+    /\ UNCHANGED <<used, proc, gone, turn, tool, toolDone, stalled, tbatch,
+                   tsaved, retried>>
+    /\ UNCHANGED <<crashes, cancels, forced, fails, memberActs, bgTurns, status, dupWin,
+                   gapLost, badRelease, nowCut, reqErr>>
 
 \* session.send rejects: the process could not take the input. runAgentTurn
 \* rejects its own deferred - but before da065287 only when no waiter had
 \* wrapped it, so a wrapped one was never settled. A send whose process is
 \* gone or whose turn was cancelled ends in SendLost or SendRefused.
 SendThrow ==
-    /\ fl = "send" /\ proc # NoSid /\ ~flCancel /\ fails < MaxFail
+    /\ fl = "send" /\ proc # NoSid /\ ~Cancelled /\ fails < MaxFail
     /\ fails' = fails + 1
     /\ pending' = (Bug("wrapWake") /\ waiter)
     /\ state' = "error" /\ recoverDue' = TRUE
@@ -391,7 +419,7 @@ SendThrow ==
                    released, notice, failUsed>>
     /\ UNCHANGED engine
     /\ UNCHANGED <<crashes, cancels, forced, memberActs, bgTurns, status, saves, dupWin, gapLost,
-                   cutBy, badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
+                   cutBy, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 
 \* The send goes to a process that is gone or a token that moved: it
 \* rejects. A cancel (SessionSwappedError) asks a rerun; a dead process
@@ -399,15 +427,15 @@ SendThrow ==
 \* wins too (streamEndToken). Not counted as a failure: the step that ended
 \* the process was.
 SendLost ==
-    /\ fl = "send" /\ (flCancel \/ (proc = NoSid /\ ~gone))
-    /\ IF flCancel
+    /\ fl = "send" /\ (Cancelled \/ (proc = NoSid /\ ~gone))
+    /\ IF Cancelled
        THEN /\ Finish(state, queue, wakeQ, TRUE)
             /\ pending' = FALSE
             /\ UNCHANGED <<state, recoverDue>>
        ELSE /\ Finish("error", queue, wakeQ, FALSE)
             /\ pending' = (Bug("wrapWake") /\ waiter)
             /\ state' = "error" /\ recoverDue' = TRUE
-    /\ flCancel' = FALSE
+    /\ flCancel' = "no"
     /\ gone' = (gone /\ proc # NoSid)
     /\ UNCHANGED <<queue, wakeQ, unsaved, unsavedSid, resumeId, turnRec,
                    turnRecWake, swap, waiter, batch, envStale, released, notice,
@@ -417,14 +445,21 @@ SendLost ==
     /\ UNCHANGED ghost
 
 \* onSendAccepted (drainQueueItems) and recordUnsavedDelivery, one store
-\* write. A record of another session is replaced.
+\* write. A record of another session is replaced. After a Stop during the
+\* send no record is written: the stopped message is not sent again.
 OfficeDrain ==
     /\ fl = "accepted"
     /\ fl' = "await"
     /\ queue' = queue \ batch
     /\ wakeQ' = FALSE
+    /\ LET unsavedNow == {m \in batch : status[m] = "acked" /\ ~SavedAnywhere(m)}
+       IN gapLost' = IF flCancel = "stop"
+                     THEN gapLost \cup {<<m, "stopEnds">> : m \in unsavedNow}
+                     ELSE gapLost
     \* recordUnsavedDelivery: no items, no record change
-    /\ IF batch = {} THEN UNCHANGED <<unsaved, unsavedSid>>
+    /\ IF batch = {} \/ flCancel = "stop"
+          \/ (flCancel = "now" /\ Bug("lateNoRecord"))
+       THEN UNCHANGED <<unsaved, unsavedSid>>
        ELSE IF unsavedSid = proc
        THEN /\ unsaved' = unsaved \cup batch /\ UNCHANGED unsavedSid
        ELSE /\ unsaved' = batch /\ unsavedSid' = proc
@@ -433,13 +468,13 @@ OfficeDrain ==
                    recoverDue>>
     /\ UNCHANGED engine
     /\ UNCHANGED <<crashes, cancels, forced, fails, memberActs, bgTurns, status, saves, dupWin,
-                   gapLost, cutBy, badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
+                   cutBy, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 
 \* await turn: the deferred settled (resolved or rejected); the finally.
 FlushAwait ==
     /\ fl = "await" /\ ~pending
-    /\ Finish(state, queue, wakeQ, rerun \/ flCancel)
-    /\ flCancel' = FALSE
+    /\ Finish(state, queue, wakeQ, rerun \/ Cancelled)
+    /\ flCancel' = "no"
     /\ UNCHANGED <<queue, wakeQ, unsaved, unsavedSid, resumeId, turnRec,
                    turnRecWake, state, swap, pending, waiter, batch, envStale,
                    released, notice, failUsed, recoverDue>>
@@ -493,7 +528,7 @@ EngineSave ==
                    retried>>
     /\ UNCHANGED office
     /\ UNCHANGED <<crashes, cancels, forced, fails, memberActs, bgTurns, status, dupWin, gapLost,
-                   cutBy, badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
+                   cutBy, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 
 \* The engine makes its file before any conversation line is in it
 \* (5d8e6cd4: a process killed in its first turn leaves such a file).
@@ -529,7 +564,7 @@ TurnComplete ==
                    envStale, released, notice, recoverDue>>
     /\ UNCHANGED <<used, proc, gone>>
     /\ UNCHANGED <<crashes, cancels, forced, fails, memberActs, bgTurns, status, dupWin, cutBy,
-                   badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
+                   badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 
 \* An error event: the deferred is rejected, the agent goes to error and
 \* the failed-turn recovery is scheduled. The unsaved record stays.
@@ -544,7 +579,7 @@ TurnError ==
                    failUsed>>
     /\ UNCHANGED <<conv, file, used, proc, gone>>
     /\ UNCHANGED <<crashes, cancels, forced, memberActs, bgTurns, status, saves, dupWin, gapLost,
-                   cutBy, badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
+                   cutBy, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 
 \* The engine has no conversation for the resumed session ("No
 \* conversation found"): recoverGoneSession drops the id, sends the
@@ -591,7 +626,7 @@ GoneEnds ==
 \* the queue. A cancel wins over the refusal (SendLost). Before b4532776 a
 \* refusal after the stream's end left the agent busy with no turn.
 SendRefused ==
-    /\ fl = "send" /\ gone /\ ~flCancel
+    /\ fl = "send" /\ gone /\ ~Cancelled
     /\ pending' = (Bug("wrapWake") /\ waiter)
     /\ IF Bug("noDropEmpty")
        THEN /\ state' = "error" /\ recoverDue' = TRUE
@@ -632,7 +667,7 @@ StreamEnds ==
        THEN UNCHANGED <<pending, waiter, state, fl, rerun, flCancel, turnRec,
                         recoverDue>>
        ELSE /\ pending' = FALSE /\ waiter' = FALSE
-            /\ flCancel' = (flCancel \/ fl = "prep")
+            /\ flCancel' = IF Cancelled \/ fl = "prep" THEN "swap" ELSE "no"
             /\ IF pending /\ fl = "await"
                THEN /\ state' = "error" /\ recoverDue' = TRUE
                     /\ turnRec' = FALSE
@@ -645,7 +680,7 @@ StreamEnds ==
                    swap, batch, envStale, released, failUsed>>
     /\ UNCHANGED <<conv, file, used>>
     /\ UNCHANGED <<crashes, cancels, forced, memberActs, bgTurns, status, saves, dupWin, gapLost,
-                   badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
+                   badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 
 \* After a tool result the engine sends nothing more: no turn end, no
 \* error (Agent SDK #333, aa39c87f). Only after a result: a stall with an
@@ -657,7 +692,7 @@ Stall ==
                    tsaved, retried>>
     /\ UNCHANGED office
     /\ UNCHANGED <<crashes, cancels, forced, memberActs, bgTurns, status, saves, dupWin, gapLost,
-                   cutBy, badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
+                   cutBy, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 
 \* OpenCode's shared server stops answering. A turn that had no effect
 \* (nothing saved, no tool call) and was not retried runs once more on
@@ -677,7 +712,7 @@ ServerLost ==
                    failUsed>>
     /\ UNCHANGED <<conv, file, used, proc, gone>>
     /\ UNCHANGED <<crashes, cancels, forced, memberActs, bgTurns, status, saves, dupWin, gapLost,
-                   cutBy, badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
+                   cutBy, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 
 \* Background work ends and Claude starts a turn of its own. Since
 \* bffe3153 the desk shows it busy, so messages wait for it; before
@@ -694,7 +729,7 @@ EngineOwnTurn ==
                    turnRecWake, swap, pending, waiter, fl, batch, rerun,
                    flCancel, envStale, released, notice, failUsed, recoverDue>>
     /\ UNCHANGED <<crashes, cancels, forced, fails, memberActs, status, saves, dupWin, gapLost,
-                   cutBy, badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
+                   cutBy, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 
 EngineOwnEnd ==
     /\ Live /\ turn = "engine" /\ ~tool
@@ -733,12 +768,14 @@ Release(why) ==
     /\ proc' = NoSid /\ gone' = FALSE /\ KillTurn
     /\ released' = why
     /\ envStale' = FALSE
+    \* a cancelled send can no longer end on the bound session
+    /\ flCancel' = IF Cancelled THEN "swap" ELSE "no"
     /\ UNCHANGED <<queue, wakeQ, unsaved, unsavedSid, resumeId, turnRec,
                    turnRecWake, state, swap, pending, waiter, fl, batch, rerun,
-                   flCancel, failUsed, recoverDue>>
+                   failUsed, recoverDue>>
     /\ UNCHANGED <<conv, file, used>>
     /\ UNCHANGED <<crashes, cancels, forced, fails, memberActs, bgTurns, status, saves, dupWin,
-                   gapLost, badTell, wrongBlame, sentCancelled, reqErr>>
+                   gapLost, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 
 EnvChange ==
     /\ Atomic /\ ~envStale /\ proc # NoSid /\ memberActs < MaxMember
@@ -749,7 +786,7 @@ EnvChange ==
                    flCancel, released, notice, failUsed, recoverDue>>
     /\ UNCHANGED engine
     /\ UNCHANGED <<crashes, cancels, forced, fails, bgTurns, status, saves, dupWin, gapLost,
-                   cutBy, badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
+                   cutBy, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 
 -----------------------------------------------------------------------------
 (* Session replacement in place (replaceWith: a model, effort or access  *)
@@ -759,19 +796,22 @@ EnvChange ==
 (* down first stops the turn in place; its end is held until the swap    *)
 (* (abortForSwap), so the two are one step.                              *)
 
+\* The cancel of a flush whose process a swap closes.
+SwapCancel == IF fl \in {"prep", "send", "await"} THEN "swap" ELSE "no"
+
 ReplaceStart(cause, kind) ==
     /\ Atomic /\ proc # NoSid /\ swap = "none"
     /\ swap' = kind
     /\ Cut(cause)
     /\ proc' = NoSid /\ gone' = FALSE /\ KillTurn
     /\ pending' = FALSE /\ waiter' = FALSE
-    /\ flCancel' = (fl \in {"prep", "send", "await"})
+    /\ flCancel' = SwapCancel
     /\ UNCHANGED <<queue, wakeQ, unsaved, unsavedSid, resumeId, turnRec,
                    turnRecWake, state, fl, batch, rerun, envStale, released,
                    failUsed, recoverDue>>
     /\ UNCHANGED <<conv, file, used>>
     /\ UNCHANGED <<crashes, cancels, fails, bgTurns, status, saves, dupWin,
-                   gapLost, badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
+                   gapLost, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 
 \* The install, the normalization of a busy agent whose turn died with no
 \* deferred, and the post-swap flush kick (314ee9fb parts 3 and 4).
@@ -813,7 +853,7 @@ ReplaceEnd ==
     /\ UNCHANGED <<conv, turn, tool, toolDone, stalled, tbatch, tsaved,
                    retried>>
     /\ UNCHANGED <<crashes, fails, memberActs, bgTurns, cancels, forced, status,
-                   saves, dupWin, gapLost, badRelease, badTell, wrongBlame,
+                   saves, dupWin, gapLost, badRelease, badTell, wrongBlame, nowCut,
                    sentCancelled>>
 
 \* A member edits the model, effort or permissions ("edit": editAgent takes
@@ -856,15 +896,28 @@ WatchIdle ==
 -----------------------------------------------------------------------------
 (* Member cuts *)
 
-\* Stop, or the Stop part of send-now: the turn is interrupted in place
-\* (the engine saves what it took), the deferred settles, a flush before
-\* its send is cancelled (abort stamps the token), and the agent idles.
-\* A Stop removes the stopped turn's input from the unsaved record (the
-\* turn ended on purpose, removeStoppedSend), also when the engine did not
-\* save it. Earlier sends stay for the reconcile.
-Stop ==
-  \E save \in IF turn = "owned" /\ ~tsaved /\ proc # NoSid /\ ~gone
-              THEN BOOLEAN ELSE {FALSE} :
+\* abort: a Stop (stop), or the Stop part of a Send now or a move (~stop).
+\* The deferred settles, a flush before its send is cancelled (the token),
+\* and the agent idles. How the turn ends:
+\*   "none"     no turn deferred is open: only the token and the state move;
+\*   "inPlace"  the engine interrupts its turn and reports the end (Codex,
+\*              OpenCode). That end clears nothing: Codex can end the turn
+\*              before it writes the input, and never writes it then;
+\*   "replace"  the process is closed and replaced (Claude always; a turn the
+\*              engine runs on its own; a stalled or a gone one).
+\* What the engine did not save by then (save) stays unsaved.
+\* A Stop takes the stopped turn's own input out of the unsaved record (the
+\* turn ended on purpose, removeStoppedSend). A Send now keeps it, and the
+\* reconcile sends again what the engine did not save. Earlier sends stay.
+AbortModes ==
+    IF ~pending /\ turn # "engine" THEN {"none"}
+    ELSE IF turn = "engine" \/ stalled \/ gone \/ proc = NoSid THEN {"replace"}
+    ELSE {"inPlace", "replace"}
+
+Abort(stop) ==
+  \E mode \in AbortModes,
+     save \in IF turn = "owned" /\ ~tsaved /\ proc # NoSid /\ ~gone
+             THEN BOOLEAN ELSE {FALSE} :
     /\ Atomic /\ memberActs < MaxMember /\ swap = "none"
     /\ (turn # "none" \/ fl \in {"prep", "send"})
     /\ memberActs' = memberActs + 1
@@ -872,29 +925,40 @@ Stop ==
     /\ IF save THEN SaveOf(proc, tbatch) ELSE UNCHANGED <<conv, file, saves>>
     /\ KillTurn
     /\ pending' = FALSE /\ waiter' = FALSE
-    /\ flCancel' = (fl \in {"prep", "send", "await"})
+    /\ IF mode = "replace"
+       THEN proc' = NoSid /\ gone' = FALSE /\ swap' = "keep"
+       ELSE UNCHANGED <<proc, gone, swap>>
+    /\ flCancel' = IF fl \notin {"prep", "send", "await"} THEN "no"
+                   ELSE IF mode = "replace" \/ flCancel = "swap" THEN "swap"
+                   ELSE IF stop \/ flCancel = "stop" THEN "stop" ELSE "now"
     /\ state' = IF state = "error" THEN "error" ELSE "idle"
     \* updateState's move to idle requests a flush
     /\ IF state = "busy" THEN Request("idle", queue, wakeQ)
        ELSE UNCHANGED <<fl, rerun>>
-    /\ IF turn = "owned" /\ unsavedSid = proc
-       THEN LET left == IF Bug("stopClearsAll") THEN {} ELSE unsaved \ tbatch
-            IN /\ unsaved' = left
-               /\ unsavedSid' = IF left = {} THEN NoSid ELSE unsavedSid
-               \* the stopped turn's own input, unless the engine saved it,
-               \* ends by design; the mutant loses earlier sends too
-               /\ gapLost' = gapLost
-                    \cup {<<m, "stopEnds">> :
-                           m \in IF save THEN {} ELSE UnsavedOnly \cap tbatch}
-                    \cup {<<m, "stopClearsUnsaved">> :
-                           m \in (UnsavedOnly \ tbatch) \ left}
-       ELSE UNCHANGED <<unsaved, unsavedSid, gapLost>>
+    /\ LET ours == turn = "owned" /\ unsavedSid = proc
+           drops == stop \/ Bug("sendNowDropsRecord")
+           left == IF Bug("interruptClears") /\ mode = "inPlace"
+                      /\ unsavedSid = proc THEN {}
+                   ELSE IF ~(ours /\ drops) THEN unsaved
+                   ELSE IF Bug("stopClearsAll") THEN {} ELSE unsaved \ tbatch
+           unsavedNow == IF save THEN UnsavedOnly \ tbatch ELSE UnsavedOnly
+           lost == unsavedNow \ left
+       IN /\ unsaved' = left
+          /\ unsavedSid' = IF left = {} THEN NoSid ELSE unsavedSid
+          \* the stopped turn's own input, unless the engine saved it, ends
+          \* by design. Any other loss has no excuse.
+          /\ gapLost' = gapLost
+               \cup {<<m, "stopEnds">> : m \in IF stop THEN lost \cap tbatch ELSE {}}
+          /\ nowCut' = IF stop THEN nowCut ELSE nowCut \cup (unsavedNow \cap tbatch)
     /\ turnRec' = FALSE
-    /\ UNCHANGED <<queue, wakeQ, resumeId, turnRecWake, swap, batch,
+    /\ UNCHANGED <<queue, wakeQ, resumeId, turnRecWake, batch,
                    envStale, released, failUsed, recoverDue>>
-    /\ UNCHANGED <<used, proc, gone>>
+    /\ UNCHANGED used
     /\ UNCHANGED <<crashes, cancels, forced, fails, bgTurns, status, dupWin,
                    badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
+
+Stop == Abort(TRUE)
+SendNow == Abort(FALSE)
 
 \* A conversation change (engine switch, /clear, new conversation): the
 \* session id is cleared, the process closed, the queue carried to the
@@ -906,7 +970,7 @@ ConvChange ==
     /\ memberActs' = memberActs + 1
     /\ proc' = NoSid /\ gone' = FALSE /\ resumeId' = NoSid /\ KillTurn
     /\ pending' = FALSE /\ waiter' = FALSE
-    /\ flCancel' = (fl \in {"prep", "send", "await"})
+    /\ flCancel' = SwapCancel
     /\ state' = "idle" /\ recoverDue' = FALSE /\ failUsed' = FALSE
     /\ notice' = "none" /\ cutBy' = "none"
     /\ released' = "none"
@@ -916,7 +980,7 @@ ConvChange ==
                    swap, batch, envStale>>
     /\ UNCHANGED <<conv, file, used>>
     /\ UNCHANGED <<crashes, cancels, forced, fails, bgTurns, status, saves, dupWin,
-                   badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
+                   badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 
 -----------------------------------------------------------------------------
 (* Failed-turn recovery (recoverQueueAfterFailedTurn) *)
@@ -998,12 +1062,12 @@ Restart ==
     /\ state' = "idle" /\ proc' = NoSid /\ gone' = FALSE /\ swap' = "none"
     /\ KillTurn
     /\ pending' = FALSE /\ waiter' = FALSE
-    /\ batch' = {} /\ rerun' = FALSE /\ flCancel' = FALSE
+    /\ batch' = {} /\ rerun' = FALSE /\ flCancel' = "no"
     /\ envStale' = FALSE /\ released' = "boot"
     /\ failUsed' = FALSE /\ recoverDue' = FALSE
     /\ UNCHANGED <<conv, file, used>>
     /\ UNCHANGED <<fails, memberActs, bgTurns, cancels, forced, status, saves,
-                   gapLost, badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
+                   gapLost, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 
 -----------------------------------------------------------------------------
 OfficeStep ==
@@ -1012,13 +1076,13 @@ OfficeStep ==
     \/ WatchForced \/ WatchBusy \/ WatchIdle
 
 EngineStep ==
-    \/ EngineAccept \/ SendThrow \/ ToolStart \/ ToolEnd \/ EngineSave
+    \/ EngineAccept \/ EngineAcceptLate \/ SendThrow \/ ToolStart \/ ToolEnd \/ EngineSave
     \/ EngineMakeFile \/ TurnComplete \/ TurnError \/ GoneFail \/ GoneEnds \/ StreamEnds
     \/ Stall \/ ServerLost \/ EngineOwnTurn \/ EngineOwnEnd
 
 OutsideStep ==
     \/ \E m \in Msgs : Arrive(m) \/ Cancel(m)
-    \/ Settings \/ Stop \/ ConvChange \/ EnvChange \/ Restart
+    \/ Settings \/ Stop \/ SendNow \/ ConvChange \/ EnvChange \/ Restart
 
 Next == OfficeStep \/ EngineStep \/ OutsideStep
 
@@ -1045,6 +1109,7 @@ LiveSpec == Spec /\ Fairness
 TypeOK ==
     /\ queue \subseteq Msgs /\ unsaved \subseteq Msgs /\ batch \subseteq Msgs
     /\ swap \in {"none", "edit", "keep"}
+    /\ flCancel \in {"no", "stop", "now", "swap"}
     /\ state \in {"idle", "busy", "error"}
     /\ turn \in {"none", "owned", "engine"}
     /\ fl \in {"none", "wait", "prep", "send", "accepted", "await"}
@@ -1111,7 +1176,7 @@ EveryQueuedGetsTurn ==
 \* Invariants: a state that must be reachable.
 W_IdleRelease == released # "idle"
 W_EnvRelease == released # "env"
-W_PreSendCancel == ~(swap # "none" /\ fl = "prep" /\ flCancel)
+W_PreSendCancel == ~(swap # "none" /\ fl = "prep" /\ Cancelled)
 W_EngineTurnHoldsQueue == ~(turn = "engine" /\ queue # {} /\ fl = "none")
 W_AtLeastOnce == \A m \in Msgs : ~(saves[m] >= 2 /\ dupWin[m])
 W_ServerRetry == ~(retried /\ tsaved)
@@ -1143,6 +1208,17 @@ W_FailRecovered == [][~(state = "error" /\ failUsed' /\ ~failUsed)]_vars
 W_Reconcile == [][~(unsaved # {} /\ unsaved' = {} /\ fl = "wait"
                     /\ resumeId # NoSid /\ resumeId' = resumeId
                     /\ queue' # queue)]_vars
+\* The engine saves a message that a Send now cut before the save.
+W_SendNowResent == \A m \in nowCut : ~SavedAnywhere(m)
+\* The same process is asked after a Send now stopped its turn in place, and
+\* the message goes back in the queue: a replaced process that resumed a
+\* conversation with nothing in it would be gone.
+W_InPlaceResent == [][~(fl = "wait" /\ proc # NoSid /\ proc' = proc /\ ~gone
+                        /\ conv[proc] = {} /\ nowCut \cap (queue' \ queue) # {})]_vars
+\* session.send resolves after a Stop or a Send now cut its turn.
+W_LateStop == [][~(fl = "accepted" /\ fl' = "await" /\ flCancel = "stop")]_vars
+W_LateNow == [][~(fl = "accepted" /\ fl' = "await" /\ flCancel = "now"
+                  /\ unsaved' # {})]_vars
 W_UnsavedRecovered == [][~(state = "error" /\ queue = {} /\ unsaved # {}
                            /\ state' = "idle" /\ queue' # {})]_vars
 W_CutTold == [][~(notice # "none" /\ fl = "send" /\ fl' = "accepted")]_vars

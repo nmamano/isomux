@@ -4489,7 +4489,8 @@ export function createAgentManager(deps: ManagerDeps) {
           if (m && ev.status === "completed") m.failedTurnRecoveryUsed = false;
         }
         // The engine ended the turn, so it saved what it accepted, unless
-        // it had no conversation to save it in: then the drop in the turn
+        // the turn was interrupted (clearUnsavedDeliveryOnTurnEnd), or it
+        // had no conversation to save it in: then the drop in the turn
         // owner's catch sends it again (ownedTurnFailure).
         const goneManaged = agents.get(agentId);
         const sessionGone =
@@ -4500,7 +4501,7 @@ export function createAgentManager(deps: ManagerDeps) {
           keepEngineSession(agentId, goneManaged);
         {
           const m = agents.get(agentId);
-          if (m && !sessionGone && clearUnsavedDeliveryOnTurnEnd(m))
+          if (m && !sessionGone && clearUnsavedDeliveryOnTurnEnd(m, ev.status))
             persistQueueState(agentId, m);
         }
         // Items delivered at this turn's tool boundaries leave the queue now,

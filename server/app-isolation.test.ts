@@ -237,6 +237,8 @@ class World {
   readyAfterMs = 300;
   onTick: () => void = () => {};
   stopWorks = true;
+  // The app's owner may run apps.
+  mayRun = true;
   private minted = 0;
   private dead = false;
 
@@ -322,6 +324,9 @@ class World {
         this.clock - this.startedAt >= this.readyAfterMs,
     },
     refusal: () => Promise.resolve(null),
+    refuseStart: () => {
+      if (!this.mayRun) throw new Error("the owner is gone");
+    },
     sleep: (ms) => {
       this.clock += Math.max(1, ms);
       this.onTick();
@@ -375,6 +380,22 @@ for (const on of [true, false]) {
       expect(result.ok).toBe(true);
       expect(world.facts()).toEqual(settled(to, false));
       expect(world.steps).not.toContain("start");
+    });
+
+    // MUTANTS: no check before the start of the switch, or of the way back.
+    it("starts nothing when the app may not run, and says so", async () => {
+      const world = new World(from);
+      world.mayRun = false;
+      const result = await setAppIsolated(world.deps, "hello", on);
+      expect(result).toEqual({
+        ok: false,
+        restored: false,
+        error: expect.stringContaining("the owner is gone"),
+      });
+      expect(world.steps).not.toContain("start");
+      expect(world.broken).toEqual([]);
+      expect(world.facts()).toEqual(settled(from, false));
+      expect(isolationChanging("hello")).toBe(false);
     });
 
     it("puts everything back when any one step fails", async () => {

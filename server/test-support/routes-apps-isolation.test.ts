@@ -31,6 +31,7 @@ function heldSwitch(srv: TestServer, name: string) {
       tokens: { mint: unused, revoke: unused },
       supervisor: srv.appSupervisor,
       refusal: () => new Promise((ok) => (release = ok)),
+      refuseStart: unused,
       sleep: () => Promise.resolve(),
       now: () => 0,
     },

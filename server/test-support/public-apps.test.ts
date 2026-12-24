@@ -43,6 +43,11 @@ import {
   APP_STOPPED_BODY,
 } from "../app-host-responses.ts";
 import { mintApiToken } from "../api-tokens.ts";
+import { evictSessionsForUserId } from "../auth.ts";
+import {
+  officeIsolationHost,
+  setIsolationHost,
+} from "../app-isolation-host.ts";
 import { appRegistrationKey } from "../app-lifecycle.ts";
 import { appRegistry } from "../app-registry.ts";
 import { forgetMemberOsUser, recordMemberOsUser } from "../member-os-users.ts";
@@ -320,6 +325,61 @@ describe("the routes", () => {
     expect(off.body).not.toHaveProperty("public");
     expect(off.body).not.toHaveProperty("sandboxed");
     expectBounce(await o.get(), { label: o.label, path: "/" }, "after");
+  });
+
+  // The move into the sandbox takes 10 s and more.
+  it("a caller who lost the right during the move opens nothing", async () => {
+    const o = await office({ isolated: true });
+    const { userId, rawSessionId } = await secondOwner();
+    const during = async (change: () => unknown) => {
+      const host = officeIsolationHost()!;
+      setIsolationHost({
+        ...host,
+        probe: async () => {
+          await change();
+          return null;
+        },
+      });
+      const res = await publish(o, { rawSessionId });
+      setIsolationHost(host);
+      return [res.status, appRegistry.get(APP)?.public === true];
+    };
+    expect(
+      await during(() => updateUserById(userId, { role: "member" })),
+    ).toEqual([403, false]);
+    expect(updateUserById(userId, { role: "owner" }).ok).toBe(true);
+    expect(await during(() => evictSessionsForUserId(userId))).toEqual([
+      401,
+      false,
+    ]);
+    expectBounce(await o.get(), { label: o.label, path: "/" }, "after");
+  });
+
+  // The office stops the app of a member it removes. The switch that watches
+  // the app then puts it back as it was, and that must not start it again.
+  // MUTANT: office-apps.ts passes a refuseStart that lets every app start.
+  it("an app whose owner is removed during the move stays stopped and private", async () => {
+    const o = await office();
+    const { calls } = o.srv.appSupervisor;
+    const starts = () => calls.filter((c) => c === `start:${APP}`).length;
+    const before = starts();
+    const { rawSessionId } = await secondOwner();
+    const publishing = publish(o, { rawSessionId });
+    const until = Date.now() + 2_000;
+    while (starts() === before && Date.now() < until) await Bun.sleep(5);
+    // The switch watches the app now.
+    expect(starts()).toBe(before + 1);
+    const removed = await api(o.srv, "/api/users/Morgan", {
+      method: "DELETE",
+      rawSessionId,
+    });
+    expect(removed.status).toBeLessThan(300);
+    const answer = await publishing;
+    expect([answer.status, errCode(answer)]).toEqual([409, "sandbox_failed"]);
+    expect(starts()).toBe(before + 1);
+    expect(o.srv.appSupervisor.states([APP]).get(APP)?.state).toBe("stopped");
+    const stored = appRegistry.get(APP)!;
+    expect([stored.public, stored.isolated]).toEqual([undefined, undefined]);
   });
 
   it("unpublish ends what a stranger has open, and leaves a member's", async () => {

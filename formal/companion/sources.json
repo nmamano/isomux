@@ -40,7 +40,7 @@
       "path": "companion/core.ts",
       "symbols": {
         "PROMPT_WAIT_MS": "73c8c432fbc3ffb6e52b68cf330fb3dbee27df2e00217f105c5bfa91e77002b1",
-        "createCore": "3645e7b7a236bae90296fe511f45eda8fc8caf75f6e7e5df94bc10efe8af2cfe"
+        "createCore": "39e6064838755054cf51f1b3d0e75cfc18566cfa9bb8d5239b99bda06ef9d4a1"
       }
     },
     {
@@ -61,7 +61,7 @@
     },
     {
       "path": "companion/driver-daemon.ts",
-      "file": "b0ae3885a2bab601933cc7038fb8aaeffe17a76bfdd4eb9beb70c0f227fdbcf8"
+      "file": "23184c504332999f931312ea497a4ad6274048d80171320cd04c47f7aafc1361"
     },
     {
       "path": "server/computer-service.ts",

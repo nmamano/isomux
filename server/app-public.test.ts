@@ -89,6 +89,7 @@ function rig(first: AppRecord | null = record()) {
 }
 
 const PUBLIC = { public: true, isolated: true };
+const allowed = () => true;
 const codeOf = (result: SetPublicResult) => (result.ok ? "ok" : result.code);
 const flags = (app: AppRecord | null) => ({
   public: app?.public === true,
@@ -144,7 +145,7 @@ describe("publish", () => {
     w.during = () => {
       seen.push(flags(w.stored), app.door(w.stored!));
     };
-    const result = await app.publish(NAME, 7);
+    const result = await app.publish(NAME, 7, allowed);
     expect(codeOf(result)).toBe("ok");
     expect(seen).toEqual([{ public: false, isolated: false }, "closed"]);
     expect(w.switches).toEqual([true]);
@@ -155,7 +156,7 @@ describe("publish", () => {
     });
     expect(app.door(w.stored!)).toBe("open");
     // Again: nothing to do.
-    expect(codeOf(await app.publish(NAME, 7))).toBe("ok");
+    expect(codeOf(await app.publish(NAME, 7, allowed))).toBe("ok");
     expect(w.switches).toEqual([true]);
   });
 
@@ -181,7 +182,7 @@ describe("publish", () => {
       const { w, app } = rig();
       change(w);
       const before = w.stored;
-      const result = await app.publish(NAME, 7);
+      const result = await app.publish(NAME, 7, allowed);
       expect({ ok: result.ok, code: codeOf(result) }).toEqual({
         ok: false,
         code: code as never,
@@ -193,7 +194,7 @@ describe("publish", () => {
   it("a sandbox that refuses the app leaves it private, with the reason", async () => {
     const { w, app } = rig();
     w.fails = "bubblewrap is not installed";
-    const result = await app.publish(NAME, 7);
+    const result = await app.publish(NAME, 7, allowed);
     expect(codeOf(result)).toBe("sandbox_failed");
     expect(!result.ok && result.error).toContain("bubblewrap is not installed");
     expect(flags(w.stored)).toEqual({ public: false, isolated: false });
@@ -204,7 +205,7 @@ describe("publish", () => {
   it("an app in its sandbox with no proof stays private", async () => {
     const { w, app } = rig(record({ isolated: true }));
     w.active = false;
-    expect(codeOf(await app.publish(NAME, 7))).toBe("sandbox_failed");
+    expect(codeOf(await app.publish(NAME, 7, allowed))).toBe("sandbox_failed");
     expect(flags(w.stored).public).toBe(false);
   });
 
@@ -212,17 +213,31 @@ describe("publish", () => {
     const { w, app } = rig();
     // The same createdAt: only the registration tells them apart.
     w.during = () => void (w.stored = record({ hostGen: 2 }));
-    expect(codeOf(await app.publish(NAME, 7))).toBe("app_changed");
+    expect(codeOf(await app.publish(NAME, 7, allowed))).toBe("app_changed");
     expect(flags(w.stored).public).toBe(false);
   });
 
   it("a failed write takes the app out of its sandbox again", async () => {
     const { w, app } = rig();
     w.during = (on) => void (w.writeFails = on);
-    expect(codeOf(await app.publish(NAME, 7))).toBe("persist_failed");
+    expect(codeOf(await app.publish(NAME, 7, allowed))).toBe("persist_failed");
     expect(w.switches).toEqual([true, false]);
     expect(flags(w.stored)).toEqual({ public: false, isolated: false });
   });
+
+  // The caller is asked again after the wait: an owner can lose the right
+  // while the app moves.
+  for (const wasIsolated of [false, true])
+    it(`a caller who lost the right during the switch opens nothing, ${wasIsolated ? "and an app that was in its sandbox stays there" : "and the app moves out again"}`, async () => {
+      const { w, app } = rig(record(wasIsolated ? { isolated: true } : {}));
+      let may = true;
+      w.during = (on) => void (may &&= !on);
+      const result = await app.publish(NAME, 7, () => may);
+      expect(result.ok).toBe(false);
+      expect(w.switches).toEqual(wasIsolated ? [true] : [true, false]);
+      expect(flags(w.stored)).toEqual({ public: false, isolated: wasIsolated });
+      expect(app.door(w.stored!)).toBe("closed");
+    });
 
   it("an unpublish during the switch wins, and publish moves the app out itself", async () => {
     const { w, app } = rig();
@@ -233,14 +248,14 @@ describe("publish", () => {
       off = await app.unpublish(NAME);
       w.changing = false;
     };
-    expect(codeOf(await app.publish(NAME, 7))).toBe("made_private");
+    expect(codeOf(await app.publish(NAME, 7, allowed))).toBe("made_private");
     // The caller of the unpublish got what it asked for.
     expect(off as SetPublicResult | null).toMatchObject({ ok: true });
     expect(w.switches).toEqual([true, false]);
     expect(flags(w.stored)).toEqual({ public: false, isolated: false });
     // The next publish is not held by the old unpublish.
     w.during = () => {};
-    expect(codeOf(await app.publish(NAME, 7))).toBe("ok");
+    expect(codeOf(await app.publish(NAME, 7, allowed))).toBe("ok");
     expect(app.door(w.stored!)).toBe("open");
   });
 });
@@ -275,10 +290,10 @@ describe("unpublish", () => {
     expect(app.door(w.stored!)).toBe("closed");
     expect(w.strangersClosed).toBe(1);
     // A publish that is not written opens nothing.
-    expect(codeOf(await app.publish(NAME, 7))).toBe("persist_failed");
+    expect(codeOf(await app.publish(NAME, 7, allowed))).toBe("persist_failed");
     expect(app.door(w.stored!)).toBe("closed");
     w.writeFails = false;
-    expect(codeOf(await app.publish(NAME, 7))).toBe("ok");
+    expect(codeOf(await app.publish(NAME, 7, allowed))).toBe("ok");
     expect(flags(w.stored)).toEqual({ public: true, isolated: true });
     expect(app.door(w.stored!)).toBe("open");
   });

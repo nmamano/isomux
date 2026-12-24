@@ -16,6 +16,8 @@ interface RawTurn {
 
 const THREAD_HISTORY_PAGE_LIMIT = 100;
 const THREAD_HISTORY_PAGE_CAP = 1_000;
+// The first page of a read that looks for the newest turns.
+const THREAD_HISTORY_NEWEST_LIMIT = 5;
 
 // JSON-RPC "method not found". Codex answers thread/items/list with it for a
 // thread stored with legacy history (threads from before paginated history);
@@ -23,11 +25,14 @@ const THREAD_HISTORY_PAGE_CAP = 1_000;
 const JSON_RPC_METHOD_NOT_FOUND = -32601;
 
 // One pass over thread/turns/list. With itemsView "full" each turn carries its
-// items; with "notLoaded" the items come from thread/items/list.
+// items; with "notLoaded" the items come from thread/items/list. The turns
+// come oldest first. With `until`, newest first, and the pass ends at the page
+// that completes these turn ids: Codex takes longer to list more turns.
 export async function listThreadTurns(
   client: Pick<JsonRpcLiteClient, "request">,
   threadId: string,
   itemsView: "notLoaded" | "full",
+  until?: ReadonlySet<string>,
 ): Promise<RawTurn[]> {
   const turns: RawTurn[] = [];
   const seenIds = new Set<string>();
@@ -41,8 +46,11 @@ export async function listThreadTurns(
       }>("thread/turns/list", {
         threadId,
         cursor,
-        limit: THREAD_HISTORY_PAGE_LIMIT,
-        sortDirection: "asc",
+        limit:
+          until && page === 0
+            ? THREAD_HISTORY_NEWEST_LIMIT
+            : THREAD_HISTORY_PAGE_LIMIT,
+        sortDirection: until ? "desc" : "asc",
         itemsView,
       });
     for (const raw of resp.data ?? []) {
@@ -58,6 +66,7 @@ export async function listThreadTurns(
       });
       seenIds.add(id);
     }
+    if (until && [...until].every((id) => seenIds.has(id))) break;
     const next: string | null = resp.nextCursor ?? null;
     if (!next) break;
     if (seenTurnCursors.has(next))

@@ -42,7 +42,12 @@ export interface AppPublic {
   // Why the app cannot be made public now, by the checks that take no time;
   // null when it can.
   refusal(app: AppRecord): Extract<SetPublicResult, { ok: false }> | null;
-  publish(name: string, createdAt: number): Promise<SetPublicResult>;
+  // stillAllowed: the caller authorized again now. A no keeps the app private.
+  publish(
+    name: string,
+    createdAt: number,
+    stillAllowed: () => boolean,
+  ): Promise<SetPublicResult>;
   // `closed`: called when the app is private, before it leaves its sandbox.
   unpublish(
     name: string,
@@ -112,6 +117,7 @@ export function createAppPublic(deps: AppPublicDeps): AppPublic {
   async function publish(
     name: string,
     createdAt: number,
+    stillAllowed: () => boolean,
   ): Promise<SetPublicResult> {
     const before = registry.get(name);
     if (!before) return NO_APP;
@@ -153,6 +159,13 @@ export function createAppPublic(deps: AppPublicDeps): AppPublic {
       return refused(
         "sandbox_failed",
         "the app stays private: Isomux could not confirm that it runs in its sandbox. Restart the app and try again",
+      );
+    }
+    if (!stillAllowed()) {
+      await undo();
+      return refused(
+        "app_changed",
+        "the app stays private: you may no longer make it public",
       );
     }
     try {

@@ -616,7 +616,8 @@ export interface BackendSession {
   ): Promise<SendReceipt | void>;
 
   // Inputs an earlier process of this conversation took (send's receipt
-  // ids), or this session took in a turn that ended without turn_completed:
+  // ids), or this session took in a turn that was interrupted or ended
+  // without turn_completed:
   // the ids the conversation holds. Every other id is never taken later (a
   // backend withdraws what it still holds). Null: the backend cannot tell.
   // The caller calls it only after the process that took the inputs closed

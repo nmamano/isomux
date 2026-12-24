@@ -120,7 +120,7 @@ expect() {
   fi
 }
 
-models=(AppsBase)
+models=(AppsBase AppsPublic)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -130,6 +130,9 @@ witnesses=(
   AppsBase:W_PreBootCall AppsBase:W_MovedDown AppsBase:W_SliderCut
   AppsBase:W_PassedStopped AppsBase:W_PassThrew AppsBase:W_KeptApp
   AppsBase:W_LaterPromotion AppsBase:W_CwdRefused
+  AppsPublic:W_Stranger AppsPublic:W_StrangerFrame AppsPublic:W_StoppedByOff
+  AppsPublic:W_StoppedByCaller AppsPublic:W_StartRefused
+  AppsPublic:W_OffForgotten AppsPublic:W_SwitchKept AppsPublic:W_PlainUnit
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>.
@@ -152,6 +155,16 @@ mutants=(
   'noPackBelow:"noPackBelow":AppsBase:AppWithinOwner'
   'noCwdRecheck:"noCwdRecheck":AppsBase:PrivReachHumanCode'
   'noSliderLimits:"noSliderLimits":AppsBase:AppWithinOwner'
+  'noCutAtOff:"noCutAtOff":AppsPublic:StrangerOnlyPublic'
+  'noDoorRecheck:"noDoorRecheck","noCutAtOff":AppsPublic:StrangersRechecked'
+  'noClosedMark:"noClosedMark":AppsPublic:StrangerOnlyPublic'
+  'noOffCheck:"noOffCheck":AppsPublic:StrangerOnlyPublic'
+  'noSandboxProof:"noSandboxProof":AppsPublic:StrangerOnlyPublic'
+  'noBootPass:"noBootPass":AppsPublic:UnitFitsRecord'
+  'noIsoCheck:"noIsoCheck","keepToken":AppsPublic:SandboxNoCalls'
+  'noPublishRecheck:"noPublishRecheck":AppsPublic:PublishByOwner'
+  'noStartCheck:"noStartCheck":AppsPublic:KilledOrRemovedEnds'
+  'noStartCheckPack:"noStartCheck":AppsPublic:OnlyWhoMayRun'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
