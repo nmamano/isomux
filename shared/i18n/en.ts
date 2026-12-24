@@ -2122,7 +2122,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.signIn.cancelShared": "Cancel this sign-in",
   "settings.signIn.signOutFailed": "Could not sign out {provider}.",
   "settings.signIn.externalWarning":
-    "This signs out {provider} in this machine, even outside the office.",
+    "This signs out {provider} on this machine, even outside the office.",
   "settings.signIn.directoryWarning":
     "This removes the sign-in from the account directory you chose.",
   "settings.signIn.pasteCode": "Paste the code from Claude:",
