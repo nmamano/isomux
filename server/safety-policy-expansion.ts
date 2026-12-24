@@ -462,7 +462,7 @@ export function lineMayMove(syntax: ShellSyntax[]): boolean {
 /**
  * What may change the shell's directory on the line (lineMayMove): true for
  * a directory command, eval or source; else the first command name word that
- * expands, as written; null when nothing can.
+ * expands, as written; null when nothing can. A child's name moves nothing.
  */
 export function lineMove(syntax: ShellSyntax[]): true | string | null {
   const moves = [...DIRECTORY_COMMANDS, ...ANY_NAME_SETTERS];
@@ -477,7 +477,8 @@ export function lineMove(syntax: ShellSyntax[]): true | string | null {
       for (const candidate of commandCandidates(words)) {
         if (candidate.name === ".") return true;
         const nameWord = words[words.length - candidate.args.length - 1];
-        if (nameWord?.dynamic) named ??= nameWord.raw ?? nameWord.text;
+        if (nameWord?.dynamic && !candidate.child)
+          named ??= nameWord.raw ?? nameWord.text;
       }
       return false;
     });

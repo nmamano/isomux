@@ -324,6 +324,8 @@ function shellWriteFlow(
   // The second read of the line: the folders $PWD is at each command, by its
   // place in commandNodes.
   pwdAt?: PwdFolders[],
+  // The payload's cutGlobs.
+  cutGlobs: readonly number[] = [],
 ): { decision: PolicyDecision | null; flow: DirectoryFlow } {
   // CDPATH and cdable_vars can send a relative cd anywhere, so with either
   // named on the line such a cd leaves the directory unresolved.
@@ -1222,9 +1224,8 @@ function shellWriteFlow(
           if (!word.redirect) checkTarget(word, directories);
       // A coproc runs in a child, as a background job does, and a program
       // such as env or timeout cannot run the shell's own cd.
-      if (candidate.child) {
-        // its cd cannot move this shell
-      } else if (candidate.name === "popd" || candidate.name === "pushd") {
+      if (candidate.child) continue;
+      if (candidate.name === "popd" || candidate.name === "pushd") {
         success = new Set([UNKNOWN_DIRECTORY]);
       } else if (candidate.name === "cd") {
         const target = candidate.args.find(
@@ -1554,6 +1555,8 @@ function shellWriteFlow(
               words,
               exactLevel && !runDepth,
             ),
+            undefined,
+            payload.cutGlobs,
           );
           if (nested.decision)
             decision = outerFix(
@@ -1644,18 +1647,30 @@ function shellWriteFlow(
     // A CSS attribute selector is no option of a program the check has no
     // grammar of (task 2cdefe82): such a word reaches it from a script's
     // arguments, read as a line. git and gh take a subcommand there.
-    const selectorOperand = (word: ShellWord) => {
+    const selectorOperand = (word: ShellWord, index: number) => {
       const holders = commandCandidates(words).filter((candidate) =>
         candidate.args.includes(word),
       );
-      return holders.length &&
-        holders.every(
+      if (
+        !holders.length ||
+        !holders.every(
           (candidate) =>
             unlistedWriter(candidate) &&
             !["git", "gh"].includes(candidate.name),
         )
-        ? attributeSelector(word.raw ?? word.text)
-        : null;
+      )
+        return null;
+      // Nor is the glob a quoted redirect ends (cutGlobs), but where a
+      // runner may run it as a line. The offsets hold where no heredoc body
+      // was cut from the text.
+      if (
+        stripped === command &&
+        word.span &&
+        cutGlobs.includes(word.span[0]) &&
+        !runnerWords.has(index)
+      )
+        return { dash: false };
+      return attributeSelector(word.raw ?? word.text);
     };
     // A selector that can match the name -: each word list is read with the
     // - in its place too.
@@ -1688,7 +1703,7 @@ function shellWriteFlow(
       if (!code && word.outputAt?.length) unknown.push(word);
       // A glob can match a name that starts with - (task fbfeac7f).
       if (!code && !word.refs && leadingGlob(word)) {
-        const selector = selectorOperand(word);
+        const selector = selectorOperand(word, index);
         if (!selector) unknown.push(word);
         else if (selector.dash) {
           const dash = { text: "-", quoted: false, raw: "-", shown: word.raw };
@@ -2098,7 +2113,7 @@ function shellWriteFlow(
         return true;
       for (const candidate of commandCandidates(words)) {
         const nameWord = words[words.length - candidate.args.length - 1];
-        if (expandedNameMayMove(nameWord))
+        if (!candidate.child && expandedNameMayMove(nameWord))
           movedBy ??= nameWord.raw ?? nameWord.text;
       }
       return false;
@@ -2212,6 +2227,7 @@ function shellWriteFlow(
       fixable,
       inheritedPositional,
       commandNodes(syntax).map((node) => pwdFolders.get(node)),
+      cutGlobs,
     );
   // A prompt runs at each command and an alias anywhere on the line: after
   // a directory change, in a directory the hook does not know.

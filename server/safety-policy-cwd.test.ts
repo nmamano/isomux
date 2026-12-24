@@ -1017,6 +1017,9 @@ describe("reason for a command named by an expansion", () => {
     ["cd sub; c=declare; $c -i n; echo > f", "$c"],
     // A prompt runs after the command named by $X.
     ["PS4='$(echo > f)'; set -x; X=true; $X", "$X"],
+    // command runs a builtin of this shell, and source runs in this shell.
+    ["c=declare; command $c -i n; echo > f", "$c"],
+    [`source s.sh a '[x="y"]'; echo > f`, `[x="y"]`],
   ])
     it(`names the command word: ${command}`, () => {
       const line = reasonLine(command);
@@ -1060,6 +1063,26 @@ describe("reason for a command named by an expansion", () => {
     expect(check({ name: stays, command: stays, denied: false }).decision).toBe(
       "allow",
     );
+  });
+
+  // A program of its own (a shell, timeout) cannot move this shell, whatever
+  // command an expansion names there (task 9f6337df).
+  for (const command of [
+    `bash s.sh a '[x="y"]'\necho > f`,
+    "timeout 5 $C a\necho > f",
+    `for i in 1 2; do bash s.sh a '[x="y"]'; echo > f; done`,
+    "for i in 1 2; do timeout 5 $C; echo > f; done",
+    "PS4='$(echo > f)'; set -x; timeout 5 $C",
+  ])
+    it(`a child leaves the folder known: ${command}`, () => {
+      expect(check({ name: command, command, denied: false }).decision).toBe(
+        "allow",
+      );
+    });
+
+  it("a function that drops the child's name still moves the folder", () => {
+    const command = `f(){ shift; "$@"; }; f timeout eval 'cd ..'; echo > f`;
+    expect(reasonLine(command)).toBe(cdReason);
   });
 
   it("still allows an absolute target after the command", () => {

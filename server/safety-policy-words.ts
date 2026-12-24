@@ -301,6 +301,11 @@ export type Payload = {
   /** The line is the whole text of args[at[0]] as written: a fixed line
    *  of the line goes back into that word (task 00dfd2b1). */
   whole?: true;
+  /** The offsets in text of the globs that are no option of an unlisted
+   *  program: each starts an argument of a script the line does not show,
+   *  and a redirect in the same argument ends it ('[a]=>b', task
+   *  9f6337df). */
+  cutGlobs?: number[];
 };
 
 export type PayloadFolder = "shell" | "home" | "unknown" | ShellWord;

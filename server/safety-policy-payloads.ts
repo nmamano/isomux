@@ -49,6 +49,7 @@ import {
   rsyncPayloads,
 } from "./safety-policy-programs.ts";
 import { quotedThroughout } from "./safety-policy-quoting.ts";
+import { startsWithGlob } from "./safety-policy-state-glob.ts";
 import { callTextNeverRuns, FUNCTION_LINE } from "./safety-policy-call-text.ts";
 import { type XargsOption, xargsRuns } from "./xargs-input.ts";
 import { readerRuns } from "./safety-policy-unlisted.ts";
@@ -239,7 +240,7 @@ export function commandPayloads(
   // shell or a function: it may run its arguments where it stands (task
   // 52b95e34). A later command may run them too (linePayloads).
   if (cmd.named && (!variables || unreadName(cmd.named, variables)))
-    return argumentLines(args);
+    return argumentLines(args, 0, !showsScript(cmd.named, args));
   if (cmd.name === "eval") {
     const at = args.map((_, i) => i).filter(plain);
     return [{ text: at.map((i) => args[i].text).join(" "), at }];
@@ -260,12 +261,10 @@ export function commandPayloads(
     const file = args.findIndex((word) => !word.redirect && word.text !== "--");
     // The words after the file are its positional parameters (task
     // 52b95e34), in this shell.
-    return file === -1
-      ? []
-      : [
-          ...scriptPayloads(args, file, variables),
-          ...argumentLinesFrom(args, file + 1),
-        ];
+    if (file === -1) return [];
+    const script = scriptPayloads(args, file, variables);
+    const unseen = !script.length && !holdsScript(args[file]);
+    return [...script, ...argumentLinesFrom(args, file + 1, 0, unseen)];
   }
   if (cmd.name === "mapfile" || cmd.name === "readarray")
     return mapfilePayloads(args, variables);
@@ -1109,8 +1108,9 @@ function argumentLinesFrom(
   args: ShellWord[],
   from: number,
   joinFrom = 0,
+  unseen = false,
 ): Payload[] {
-  return argumentLines(args.slice(from), joinFrom).map((line) => ({
+  return argumentLines(args.slice(from), joinFrom, unseen).map((line) => ({
     ...line,
     at: line.at.map((k) => k + from),
   }));
@@ -1131,7 +1131,8 @@ function shellDataPayloads(
   args: ShellWord[],
   code: Payload[],
 ): Payload[] {
-  const lines = shellDataLines(name, args);
+  const unseen = !code.length && !args.some(holdsScript);
+  const lines = shellDataLines(name, args, unseen);
   if (!lines.length || !dataMoves(args, code, lines)) return lines;
   return lines.map((line) => ({ ...line, folders: ["unknown"] }));
 }
@@ -1167,19 +1168,31 @@ export function shellDataMoves(
   );
 }
 
-function shellDataLines(name: string, args: ShellWord[]): Payload[] {
+/** unseen: the line does not show the script (argumentLines). */
+function shellDataLines(
+  name: string,
+  args: ShellWord[],
+  unseen = false,
+): Payload[] {
   const lines: Payload[] = [];
   if (POSIX_SHELLS.includes(name))
     for (const call of shellInvocations(args)) {
       if (call.first === -1) continue;
       if (call.command)
         lines.push(...argumentLinesFrom(args, call.first + 1, 1));
-      else if (call.stdin) lines.push(...argumentLinesFrom(args, call.first));
-      else lines.push(...argumentLinesFrom(args, call.first + 1));
+      else
+        lines.push(
+          ...argumentLinesFrom(
+            args,
+            call.stdin ? call.first : call.first + 1,
+            0,
+            unseen,
+          ),
+        );
     }
   if (!CHECKED_SHELLS.includes(name)) {
     const from = legacyShellData(args);
-    if (from !== null) lines.push(...argumentLinesFrom(args, from));
+    if (from !== null) lines.push(...argumentLinesFrom(args, from, 0, unseen));
   }
   return lines;
 }
@@ -1729,9 +1742,14 @@ export function commandLines(
  * and the arguments from joinFrom joined are one when there are more than
  * one and none holds a value the hook does not know. A plain word is no
  * other line: "$@" runs it as a command (commandCandidates). at: the
- * indices in args.
+ * indices in args. unseen: the line does not show what runs the arguments,
+ * so the joined line is only a guess, and its cutGlobs are marked.
  */
-function argumentLines(args: ShellWord[], joinFrom = 0): Payload[] {
+function argumentLines(
+  args: ShellWord[],
+  joinFrom = 0,
+  unseen = false,
+): Payload[] {
   const at = args.map((_, k) => k).filter((k) => !args[k].redirect);
   const unknown = (k: number) =>
     Boolean(args[k].refs?.length || args[k].outputAt?.length);
@@ -1739,12 +1757,44 @@ function argumentLines(args: ShellWord[], joinFrom = 0): Payload[] {
     .filter((k) => !unknown(k) && FUNCTION_LINE.test(args[k].text))
     .map((k) => ({ text: args[k].text, at: [k] }));
   const joined = at.slice(joinFrom);
-  if (lines.length && joined.length > 1 && !joined.some(unknown))
-    lines.unshift({
-      text: joined.map((k) => args[k].text).join(" "),
-      at: joined,
-    });
+  if (lines.length && joined.length > 1 && !joined.some(unknown)) {
+    const texts = joined.map((k) => args[k].text);
+    const cutGlobs: number[] = [];
+    let offset = 0;
+    for (const text of unseen ? texts : []) {
+      const first = CUT_BY_REDIRECT.exec(text)?.[1];
+      if (first && startsWithGlob(first)) cutGlobs.push(offset);
+      offset += text.length + 1;
+    }
+    lines.unshift({ text: texts.join(" "), at: joined, cutGlobs });
+  }
   return lines;
+}
+
+// The first word of a text, where a redirect ends it, also as an arrow of its
+// own ("* => b").
+const CUT_BY_REDIRECT =
+  /^((?:"[^"]*"|'[^']*'|[^\s;&|<>()$`'"\\])+)(?:[ \t]+[-=]+)?[ \t]*[<>](?!\()/;
+
+/** Whether a script operand is a process substitution: its text is on the
+ *  line, also where scriptPayloads cannot read it. */
+function holdsScript(word: ShellWord): boolean {
+  return /^[<>]\(/.test(word.raw ?? word.text);
+}
+
+/** Whether a line shows what a command it names by an expansion runs: the
+ *  name is command output ($(echo eval)), or the name may be a shell with a
+ *  -c line, a script on stdin or a process substitution. */
+function showsScript(name: ShellWord, args: ShellWord[]): boolean {
+  return (
+    Boolean(name.outputAt?.length) ||
+    args.some(
+      (word) =>
+        word.redirect === "string" ||
+        SHELL_COMMAND_FLAG.test(word.text) ||
+        holdsScript(word),
+    )
+  );
 }
 
 // Commands whose payload runs in this shell, with every name the line sets.

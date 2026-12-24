@@ -92,3 +92,83 @@ describe("a selector hides no other word of its line", () => {
       expect(decide(command, cwd)).toBe("deny");
     });
 });
+
+// A script's arguments are also read as a line the script may run, where a
+// quoted > is a redirect and the glob before it a word of its own (task
+// 9f6337df).
+describe("a glob before a quoted redirect passes as a script's argument", () => {
+  const rows = [
+    `bash foo.sh /tmp/t-x/out --name d --root '[data-tabs]' -- '[data-tab="personal"]' '[data-picker]=>Ines'`,
+    `bash foo.sh out '[data-x]= > Ines'`,
+    `bash foo.sh out '*=>Ines'`,
+    `bash foo.sh out '* => Ines'`,
+    `bash foo.sh out "[data-x]=>Ines"`,
+    `bash foo.sh out '[data-x]=<b>'`,
+    `zsh foo.sh out '[data-x]=>Ines'`,
+    `fish foo.sh out '[data-x]=>Ines'`,
+    `source foo.sh out '[data-x]=>Ines'`,
+    `bash -s out '[data-x]=>Ines' < foo.sh`,
+    `$C out '[data-x]=>Ines'`,
+  ];
+  for (const command of rows)
+    it(command, () => {
+      expect(decide(command)).toBe("allow");
+    });
+
+  for (const arrow of ["->", "=>"])
+    it(`in two lines, with ${arrow}`, () => {
+      const line = `bash foo.sh /tmp/t-x/out --name d -- '[data-tab="personal"]' '[data-picker] ${arrow} Ines'`;
+      expect(decide(`${line}\n${line}`)).toBe("allow");
+    });
+});
+
+describe("a glob before a redirect that may be real stays refused", () => {
+  // [command, the word or target its refusal names]
+  const rows: [string, string][] = [
+    // The rest of the argument, and of the line, is still read.
+    [`bash foo.sh out '[x]=> ~/.isomux/f'`, "~/.isomux/"],
+    [`bash foo.sh out '[x]=> f; rm -rf ~/.isomux'`, "~/.isomux/"],
+    [`bash foo.sh out '[x]=> f; touch' ~/.isomux/x`, "~/.isomux/"],
+    [`bash foo.sh out '*=>f' '?"b"'`, `?"b"`],
+    // The same text in an argument of its own.
+    [`bash foo.sh out '*=>f' '*='`, "*="],
+    [`bash foo.sh out '[x]=' '>Ines'`, "[x]="],
+    // The whole argument may be a command line.
+    [`bash foo.sh 'prog *.txt > f'`, "*.txt"],
+    // No quotes: bash globs it and opens the file.
+    ["out [data-x]=>Ines", "[data-x]="],
+    // A program whose words the check knows.
+    [`bash foo.sh git '[r]m > x' -rf y`, "[r]m"],
+    [`bash foo.sh make '*=>f'`, "*="],
+    // The line shows that the text runs again.
+    [`bash -c 'eval "$*"' _ prog '*.txt > f'`, "*.txt"],
+    [`f(){ eval "$*"; }; f prog '*.txt > f'`, "*.txt"],
+    [`set -- prog '*.txt > f'; eval "$*"`, "*.txt"],
+    [`bash -s prog '*.txt > f' <<< 'eval "$*"'`, "*.txt"],
+    [`bash -s prog '*.txt > f' <<'X'\neval "$*"\nX`, "*.txt"],
+    [`echo 'eval "$*"' | bash -s prog '*.txt > f'`, "*.txt"],
+    [`bash <(echo 'eval "$*"') prog '*.txt > f'`, "*.txt"],
+    [`source /dev/stdin prog '*.txt > f' <<< 'eval "$*"'`, "*.txt"],
+    // So does a script the check cannot read whole, and a name that is
+    // command output or may be a shell with its script on the line.
+    [`bash <(cat a.sh; echo 'eval "$*"') prog '*.txt > f'`, "*.txt"],
+    [`source <(cat a.sh; echo 'eval "$*"') prog '*.txt > f'`, "*.txt"],
+    [`$(echo eval) prog '*.txt > f'`, "*.txt"],
+    [`$C -s prog '*.txt > f' <<< 'eval "$*"'`, "*.txt"],
+    [`$C <(echo 'eval "$*"') prog '*.txt > f'`, "*.txt"],
+    [`$C -c x prog '*.txt > f'`, "*.txt"],
+    // The target is relative to a folder the check does not know.
+    [`cd "$D"; bash foo.sh cat '*.txt > joined.log'`, "joined.log"],
+  ];
+  for (const [command, named] of rows)
+    it(command, () => {
+      const result = evaluateProposedAction(
+        { kind: "shell", command },
+        { cwd: "/tmp/project" },
+      );
+      expect(result.decision).toBe("deny");
+      // The word or target, not the command, which a refusal can echo.
+      const reason = result.decision === "deny" ? result.reason : "";
+      expect(reason.replaceAll(command, "")).toContain(named);
+    });
+});
