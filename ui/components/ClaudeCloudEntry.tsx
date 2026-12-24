@@ -21,7 +21,7 @@ import { hint } from "./access-shared.tsx";
 import { dialogSaveBtn, filledSecondaryBtn } from "./dialog-styles.ts";
 import { useI18n } from "../i18n.tsx";
 import { Data } from "./Data.tsx";
-import { PairLabel } from "./provider-row.tsx";
+import { ConfirmRemoveButton, PairLabel } from "./provider-row.tsx";
 import type { MemberSignIns } from "./ProviderSignInCard.tsx";
 
 // Product names: never translated.
@@ -201,21 +201,32 @@ export function useClaudeCloudEntry({
       const usable = live && canAct && (set || (!cloud && !showForm));
       const use = t(USE_LABEL[name]);
       const removal = t(REMOVE_LABEL[name]);
+      if (usable && set)
+        return (
+          <ConfirmRemoveButton
+            key={name}
+            data-claude-cloud-remove=""
+            label={removal}
+            others={[use]}
+            onRemove={() => void remove()}
+            disabled={busy}
+          />
+        );
       return (
         <button
           key={name}
-          data-claude-cloud-open={usable && !set ? name : undefined}
-          data-claude-cloud-remove={usable && set ? "" : undefined}
+          data-claude-cloud-open={usable ? name : undefined}
           style={{
             ...filledSecondaryBtn,
             ...(set ? { color: "var(--red-text)" } : null),
           }}
-          onClick={
-            usable ? () => (set ? void remove() : openForm(name)) : undefined
-          }
+          onClick={usable ? () => openForm(name) : undefined}
           disabled={!canAct || (set ? busy : cloud !== undefined || showForm)}
         >
-          <PairLabel now={set ? removal : use} other={set ? use : removal} />
+          <PairLabel
+            now={set ? removal : use}
+            others={[set ? use : removal, t("common.confirmQuestion")]}
+          />
         </button>
       );
     });
@@ -254,18 +265,14 @@ export function useClaudeCloudEntry({
             {line}
           </p>
           {canAct && cloud.from === "entry" && (
-            <button
+            <ConfirmRemoveButton
+              key={cloud.name}
               data-claude-cloud-remove=""
-              style={{
-                ...filledSecondaryBtn,
-                color: "var(--red-text)",
-                marginTop: 8,
-              }}
-              onClick={() => void remove()}
+              label={t(REMOVE_LABEL[cloud.name])}
+              onRemove={() => void remove()}
               disabled={busy}
-            >
-              {t(REMOVE_LABEL[cloud.name])}
-            </button>
+              style={{ marginTop: 8 }}
+            />
           )}
           {variableHint}
           {errorLine}

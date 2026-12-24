@@ -8,6 +8,9 @@ import type { CSSProperties, ReactNode } from "react";
 import type { AgentBackendType } from "../../shared/types.ts";
 import { hint } from "./access-shared.tsx";
 import { HelpTip } from "../integrations/kit.tsx";
+import { useConfirmStep } from "../hooks/useConfirmStep.ts";
+import { useI18n } from "../i18n.tsx";
+import { armedConfirmLook, filledSecondaryBtn } from "./dialog-styles.ts";
 import { ProviderMark } from "./ProviderMark.tsx";
 
 type DataAttrs = { [data: `data-${string}`]: string | undefined };
@@ -94,15 +97,71 @@ export const actionRowStyle: CSSProperties = {
   gap: 8,
 };
 
-// The label of a button that does one of two things: as wide as the longer
-// one, so the buttons wrap the same in both states.
-export function PairLabel({ now, other }: { now: string; other: string }) {
+// The label of a button that can say something else: as wide as its longest
+// label, so the buttons wrap the same in every state.
+export function PairLabel({
+  now,
+  others,
+}: {
+  now: string;
+  others: readonly string[];
+}) {
   return (
     <span style={{ display: "grid" }}>
       <span style={{ gridArea: "1 / 1" }}>{now}</span>
-      <span aria-hidden style={{ gridArea: "1 / 1", visibility: "hidden" }}>
-        {other}
-      </span>
+      {others.map((other) => (
+        <span
+          key={other}
+          aria-hidden
+          style={{ gridArea: "1 / 1", visibility: "hidden" }}
+        >
+          {other}
+        </span>
+      ))}
     </span>
+  );
+}
+
+// Removes a stored key or cloud entry, which cannot be read back, so it asks
+// first. The confirm ends with the button: draw it only for an entry the
+// viewer can remove now, and key it by the entry where another can take its
+// place.
+export function ConfirmRemoveButton({
+  label,
+  others = [],
+  onRemove,
+  disabled,
+  style,
+  ...data
+}: {
+  label: string;
+  // What else the button in this place can say.
+  others?: readonly string[];
+  onRemove: () => void;
+  disabled: boolean;
+  style?: CSSProperties;
+} & DataAttrs) {
+  const { t } = useI18n();
+  const step = useConfirmStep();
+  const armed = step.armed === "remove";
+  const question = t("common.confirmQuestion");
+  return (
+    <button
+      {...data}
+      {...step.bind("remove")}
+      style={{
+        ...filledSecondaryBtn,
+        color: "var(--red-text)",
+        ...style,
+        ...(armed ? armedConfirmLook : null),
+      }}
+      onClick={() => step.confirm("remove", onRemove)}
+      disabled={disabled}
+    >
+      <PairLabel
+        now={armed ? question : label}
+        others={[armed ? label : question, ...others]}
+      />
+    </button>
   );
 }

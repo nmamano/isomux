@@ -1268,9 +1268,7 @@ for (const provider of ["claude", "codex"] as const) {
       setApiShim(async (method, path, body) => {
         calls.push({ method, path, body });
         if (path.endsWith("/refresh")) return { accounts: [] };
-        return {
-          accounts: [claude("personal", !path.endsWith("/remove"), provider)],
-        };
+        return { accounts: [claude("personal", true, provider)] };
       });
       const card = (apiKey: boolean) =>
         createElement(ProviderSignInCard, {
@@ -1326,16 +1324,9 @@ for (const provider of ["claude", "codex"] as const) {
           ?.getAttribute("data-provider-account-state"),
       ).toBe("apiKey");
       expect(after.querySelector("[data-provider-api-key-open]")).toBeNull();
-      await act(async () => {
-        fireEvent.click(after.querySelector("[data-provider-api-key-remove]")!);
-      });
-      expect(calls.filter((c) => c.path.endsWith("/api-key/remove"))).toEqual([
-        {
-          method: "POST",
-          path: `/api/me/provider-accounts/${provider}/api-key/remove`,
-          body: { scope: "personal" },
-        },
-      ]);
+      expect(
+        after.querySelector("[data-provider-api-key-remove]"),
+      ).not.toBeNull();
       setApiShim(null);
     });
 

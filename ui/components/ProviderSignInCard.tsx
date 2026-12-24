@@ -25,6 +25,7 @@ import { useCan } from "../hooks/useCan.ts";
 import type { Translator } from "../../shared/i18n/translate.ts";
 import { formatDateTime } from "../../shared/i18n/time.ts";
 import {
+  ConfirmRemoveButton,
   PairLabel,
   ProviderRowHead,
   actionRowStyle,
@@ -1140,22 +1141,30 @@ function useProviderApiKey({
     const usable = live && canAct && !held;
     const use = t("settings.signIn.apiKeyUse");
     const removal = t("settings.signIn.apiKeyRemove");
+    if (usable && set)
+      return (
+        <ConfirmRemoveButton
+          data-provider-api-key-remove=""
+          label={removal}
+          others={[use]}
+          onRemove={() => void remove()}
+          disabled={busy}
+        />
+      );
     return (
       <button
-        data-provider-api-key-remove={usable && set ? "" : undefined}
-        data-provider-api-key-open={
-          usable && !set && !showForm ? "" : undefined
-        }
+        data-provider-api-key-open={usable && !showForm ? "" : undefined}
         style={{
           ...filledSecondaryBtn,
           ...(set ? { color: "var(--red-text)" } : null),
         }}
-        onClick={
-          usable ? () => (set ? void remove() : setOpen(true)) : undefined
-        }
+        onClick={usable ? () => setOpen(true) : undefined}
         disabled={!canAct || held || (set ? busy : showForm)}
       >
-        <PairLabel now={set ? removal : use} other={set ? use : removal} />
+        <PairLabel
+          now={set ? removal : use}
+          others={[set ? use : removal, t("common.confirmQuestion")]}
+        />
       </button>
     );
   };
@@ -1211,18 +1220,13 @@ function useProviderApiKey({
         {state}
       </p>
       {canAct && (
-        <button
+        <ConfirmRemoveButton
           data-provider-api-key-remove=""
-          style={{
-            ...filledSecondaryBtn,
-            color: "var(--red-text)",
-            marginTop: 8,
-          }}
-          onClick={() => void remove()}
+          label={t("settings.signIn.apiKeyRemove")}
+          onRemove={() => void remove()}
           disabled={busy}
-        >
-          {t("settings.signIn.apiKeyRemove")}
-        </button>
+          style={{ marginTop: 8 }}
+        />
       )}
       {errorLine}
     </div>
