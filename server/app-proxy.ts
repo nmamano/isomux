@@ -45,6 +45,7 @@ import { APP_COOKIE_NAME } from "./app-auth.ts";
 import { isSessionCookieName } from "./auth.ts";
 import { isEmailCodeCookieName } from "./email-code-cookie.ts";
 import { setAppFramingPolicy } from "./app-framing.ts";
+import { directDocumentRequest, injectAppMark } from "./app-mark.ts";
 import { framedDocumentRequest, injectAppView } from "./app-view-script.ts";
 import {
   APP_BODY_TOO_LARGE_BODY,
@@ -318,9 +319,10 @@ function buildDownstreamHeaders(upstream: Response): Headers {
   return out;
 }
 
-// A page's framed answer can differ from its direct one (the app-view script),
-// so a cache must keep them apart. Every GET HTML answer says so, framed or
-// not: the direct copy must not be reused for a frame either.
+// A page's framed answer can differ from its direct one (the app-view script,
+// or the mark of a public app), so a cache must keep them apart. Every GET HTML
+// answer says so, framed or not: the direct copy must not be reused for a frame
+// either.
 function varyOnFrame(req: Request, headers: Headers): void {
   if (req.method !== "GET") return;
   const type = headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
@@ -579,6 +581,7 @@ export async function relayToApp(
 
   try {
     const url = new URL(req.url);
+    const marked = ctx.app.public === true && directDocumentRequest(req);
     // Loopback and the registry's own port, always. Nothing from the request
     // decides where this connects.
     const target = `http://127.0.0.1:${ctx.app.port}${url.pathname}${url.search}`;
@@ -593,9 +596,15 @@ export async function relayToApp(
         ctx.member ?? null,
         proxySecret.secret,
       );
-      // A framed page may get the app-view script, which needs plain bytes.
-      if (framedDocumentRequest(req))
+      // Isomux adds to such a page, which needs plain bytes.
+      if (marked || framedDocumentRequest(req))
         upstreamHeaders.set("Accept-Encoding", "identity");
+      // The browser may hold a copy without the mark, from before the app was
+      // public: a 304 would show it.
+      if (marked && req.method === "GET") {
+        upstreamHeaders.delete("If-None-Match");
+        upstreamHeaders.delete("If-Modified-Since");
+      }
       upstream = await (ctx.fetch ?? fetch)(target, {
         method: req.method,
         headers: upstreamHeaders,
@@ -661,13 +670,15 @@ export async function relayToApp(
     });
     terminateStartedResponse = guarded.terminate;
     disarmStall = guarded.disarm;
-    // The script decision reads the app's own CSP, so it runs before the
-    // framing policy adds one.
-    const response = injectAppView(
-      new Response(guarded.body, { status: upstream.status, headers }),
-      req,
-      ctx.app.name,
-    );
+    // Both read the app's own CSP, so they run before the framing policy adds
+    // one.
+    const page = new Response(guarded.body, {
+      status: upstream.status,
+      headers,
+    });
+    const response = marked
+      ? injectAppMark(page)
+      : injectAppView(page, req, ctx.app.name);
     setAppFramingPolicy(response.headers);
     return response;
   } catch (err) {

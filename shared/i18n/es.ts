@@ -4155,6 +4155,8 @@ Cosas que puedes hacer por él:
     "Si no arranca así, sigue siendo privada. Se detiene cuando el disco del servidor está casi lleno.",
   "apps.public.members":
     "La app solo sabe quién es un miembro cuando la abre desde la oficina.",
+  "apps.public.poweredBy":
+    'Los visitantes ven un pequeño enlace "Powered by Isomux" en cada página.',
   "apps.public.confirm": "Hacer pública",
   "apps.public.moving": "Moviendo la app a su sandbox. Puede tardar un minuto.",
   "apps.notFound.title": "app no encontrada",

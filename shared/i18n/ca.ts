@@ -4156,6 +4156,8 @@ Coses que pots fer per ell:
     "Si no s'engega així, continua privada. S'atura quan el disc del servidor és gairebé ple.",
   "apps.public.members":
     "L'app només sap qui és un membre quan l'obre des de l'oficina.",
+  "apps.public.poweredBy":
+    'Els visitants veuen un petit enllaç "Powered by Isomux" a cada pàgina.',
   "apps.public.confirm": "Fes-la pública",
   "apps.public.moving":
     "S'està movent l'app al seu sandbox. Pot trigar un minut.",

@@ -366,6 +366,7 @@ Task 505d8d4f. An office owner makes an app public from the Apps page or an `app
 - **`stranger` is an explicit flag** in both relays, never "no member": a screenshot capture and the office's own requests have none either. A stranger's request registers with `watchStrangers` in the same turn as the door's yes. A stranger's socket asks the door again at each recheck.
 - **The office's frame** (`Sec-Fetch-Dest: iframe`, not same-origin) still gets the sign-in answer, or a member whose app session ended would go on as a stranger.
 - **No limit per visitor:** behind an undeclared proxy each visitor has the proxy's address.
+- **The mark** (`server/app-mark.ts`, task e48158dc): a page opened directly (`Sec-Fetch-Dest: document`) ends with the "Powered by Isomux" link, for members too. For such a request the relay asks the app for plain bytes and drops `If-None-Match` and `If-Modified-Since`. The mark's style is allowed in the app's CSP by its hash, and nothing else in the policy changes. A policy that Isomux cannot fix means no mark.
 
 ### Visibility, as shipped (`server/app-visibility.ts`)
 

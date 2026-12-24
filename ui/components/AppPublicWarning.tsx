@@ -41,6 +41,7 @@ export function AppPublicWarning() {
       </div>
       <div style={muted}>{t("apps.public.stops")}</div>
       <div style={muted}>{t("apps.public.members")}</div>
+      <div style={muted}>{t("apps.public.poweredBy")}</div>
     </div>
   );
 }

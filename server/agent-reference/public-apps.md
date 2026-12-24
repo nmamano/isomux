@@ -20,6 +20,10 @@ When strangers abuse an app, stop it. What they stored is still there: check or 
 
 It stops when the server's disk is nearly full. The app cannot be public when its owner has their own OS user (`ownerHasOsUser: true` on the app), in a container, or with a folder that holds another app or an agent's folder. A missing program is named in the refusal with the command that installs it.
 
+## The "Powered by Isomux" link
+
+Isomux adds it to each page that opens by the direct `url`, not in the office. It sits in the bottom left corner, 8 px from the edges, 144 px wide and 24 px high, at `z-index: 1`. No setting removes it. Keep buttons and text out of that corner: leave 40 px free below the last item of a page, and start a fixed bottom bar's controls 160 px from the left, or lift the bar 40 px. It takes its light or dark colors from the page's `color-scheme`, so set that. A page that code puts in place of the first one (a service worker, htmx, `document.body.innerHTML`) loses the link: keep the `isomux-mark` element.
+
 ## Who the visitor is
 
 A stranger's request has no `X-Isomux-Member-Id`. A member has it only when they open the app from the office or by the short address; by the direct link alone they can be a stranger too. A screenshot capture has no member either. `X-Isomux-Proxy-Secret` proves here only that the office passed the request on, not who sent it. So give a request with no member id nothing that a stranger may not have. The connection comes from `10.0.2.2`, not from `127.0.0.1`.

@@ -7,7 +7,7 @@ import { expect } from "bun:test";
 const { en } = await import("../../shared/i18n/en.ts");
 
 const PART =
-  /^apps\.public\.(anyone|warning|risk\..+|sandbox|cannot(\..+)?|stops|members)$/;
+  /^apps\.public\.(anyone|warning|risk\..+|sandbox|cannot(\..+)?|stops|members|poweredBy)$/;
 
 export function missingWarningLines(warning: HTMLElement): string[] {
   const lines = Object.entries(en).filter(([key]) => PART.test(key));

@@ -3722,6 +3722,8 @@ export const zh: Catalog = {
   "apps.public.stops":
     "如果应用无法以这种方式启动，它将保持私有。服务器磁盘将满时，应用会停止。",
   "apps.public.members": "只有成员从办公室打开应用时，应用才知道其身份。",
+  "apps.public.poweredBy":
+    "访问者会在每个页面上看到一个小的“Powered by Isomux”链接。",
   "apps.public.confirm": "公开",
   "apps.public.moving": "正在将应用移入其 sandbox。这可能需要一分钟。",
   "apps.notFound.title": "未找到应用",

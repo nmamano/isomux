@@ -3,9 +3,10 @@
 // which page the member sees, that reloads the page in place when the wrapper
 // asks after a change, and that opens the app's own pages in a new tab on
 // their widget page (task 469e8886). Every other answer keeps the app's bytes: a
-// direct visit, a non-2xx or non-HTML answer, a compressed body, a charset
-// that is not UTF-8, and a page whose CSP (header or meta tag) restricts
-// scripts. The protocol is in internal-docs/app-chat-widget-design.md.
+// direct visit, a non-2xx answer, one that plainHtmlPage refuses, and a page
+// whose CSP (header or meta tag) restricts scripts. A direct page of a public
+// app gets the mark instead (app-mark.ts). The protocol is in
+// internal-docs/app-chat-widget-design.md.
 
 import { buildPublicOrigin } from "./auth.ts";
 
@@ -91,6 +92,22 @@ function isUtf8Html(contentType: string | null): boolean {
   return true;
 }
 
+// A whole HTML page in plain UTF-8 bytes that the browser shows: the only
+// answer that Isomux can add to. A download or a part of a page is not one.
+export function plainHtmlPage(response: Response): boolean {
+  const { headers } = response;
+  const encoding = headers.get("Content-Encoding");
+  const disposition = headers.get("Content-Disposition");
+  return (
+    response.body !== null &&
+    response.status !== 206 &&
+    !headers.has("Content-Range") &&
+    disposition?.split(";")[0].trim().toLowerCase() !== "attachment" &&
+    isUtf8Html(headers.get("Content-Type")) &&
+    (encoding === null || encoding.trim().toLowerCase() === "identity")
+  );
+}
+
 // The upstream response with the script appended, or the same response when
 // any check refuses. Runs on the upstream headers, before the framing policy
 // adds its own CSP.
@@ -99,14 +116,11 @@ export function injectAppView(
   req: Request,
   appName: string,
 ): Response {
-  const encoding = response.headers.get("Content-Encoding");
   if (
     !framedDocumentRequest(req) ||
     response.status < 200 ||
     response.status > 299 ||
-    response.body === null ||
-    !isUtf8Html(response.headers.get("Content-Type")) ||
-    (encoding !== null && encoding.trim().toLowerCase() !== "identity") ||
+    !plainHtmlPage(response) ||
     cspLimitsScripts(response.headers)
   )
     return response;

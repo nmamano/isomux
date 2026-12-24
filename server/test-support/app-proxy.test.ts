@@ -1319,15 +1319,20 @@ describe("relay: a stranger", () => {
 // appended at the end of the document, so the office wrapper learns which page
 // the member sees. Every other answer keeps the app's bytes exactly: a direct
 // visit, an error page, a non-HTML body, a compressed body, a page whose CSP
-// (header or meta) restricts scripts, and a charset that is not UTF-8.
-describe("relay: the app-view script", () => {
+// (header or meta) restricts scripts, and a charset that is not UTF-8. A public
+// app is the one exception: its direct pages get the mark (at the end).
+describe("relay: what a page gets from Isomux", () => {
   const PAGE =
     "<!doctype html><html><head><title>Pasta</title></head><body><p>Pasta</p></body></html>";
   const FRAMED = { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate" };
+  const DIRECT = { "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate" };
+  const META_STYLE = `<meta http-equiv="Content-Security-Policy" content="default-src 'self'">`;
+  const META_ESCAPED = `<meta http-equiv="Content-Security-Policy" content="default-src &#39;self&#39;; img-src *">`;
   let pages: ReturnType<typeof Bun.serve> | null = null;
   let streamClosed = false;
   let streamCancelled = false;
   const seenEncoding: Record<string, string | null> = {};
+  let seenHeaders = new Headers();
   afterEach(async () => {
     await pages?.stop(true);
     pages = null;
@@ -1347,11 +1352,45 @@ describe("relay: the app-view script", () => {
       fetch(req) {
         const path = new URL(req.url).pathname;
         seenEncoding[path] = req.headers.get("accept-encoding");
+        seenHeaders = new Headers(req.headers);
         switch (path) {
           case "/page":
             return html(PAGE, {
               ETag: '"v1"',
+              "Last-Modified": "Wed, 09 Jun 2027 10:18:14 GMT",
               Vary: "Accept-Encoding",
+            });
+          case "/attachment":
+            return html(PAGE, {
+              "Content-Disposition": 'Attachment; filename="report.html"',
+            });
+          case "/inline":
+            return html(PAGE, {
+              "Content-Disposition": 'inline; filename="attachment.html"',
+            });
+          case "/partial":
+            return new Response(PAGE, {
+              status: 206,
+              headers: {
+                "Content-Type": "text/html; charset=utf-8",
+                "Content-Range": `bytes 0-${PAGE.length - 1}/9999`,
+              },
+            });
+          case "/csp-style":
+            return html(PAGE, {
+              "Content-Security-Policy": "default-src 'self'; img-src *",
+              "Content-Security-Policy-Report-Only": "style-src 'none'",
+            });
+          case "/csp-meta-style":
+            return html(PAGE.replace("<head>", `<head>${META_STYLE}`));
+          case "/csp-meta-escaped":
+            return html(PAGE.replace("<head>", `<head>${META_ESCAPED}`));
+          case "/json-csp":
+            return new Response('{"a":1}', {
+              headers: {
+                "Content-Type": "application/json",
+                "Content-Security-Policy": "default-src 'self'",
+              },
             });
           case "/upper-utf8":
             return html(PAGE, { "Content-Type": 'text/html; charset="UTF-8"' });
@@ -1525,6 +1564,8 @@ describe("relay: the app-view script", () => {
     ["a CSP meta tag", "/csp-meta", {}],
     ["a charset other than UTF-8", "/latin1", {}],
     ["a framed POST", "/page", { method: "POST", body: "x" }],
+    ["a page that the browser saves as a file", "/attachment", {}],
+    ["a part of a page", "/partial", {}],
   ] as const) {
     it(`keeps the app's bytes for ${why}`, async () => {
       const app = startPages();
@@ -1538,17 +1579,194 @@ describe("relay: the app-view script", () => {
   // The rewriter sits between the app and the client: it must pass each chunk
   // on as it comes (a server-rendered page streams), and a client that hangs up
   // must still reach the app and return the permit.
-  it("streams a framed page and passes a client's hang-up to the app", async () => {
-    const app = startPages();
-    const res = await relay(get("/stream", { headers: FRAMED }), { app });
-    const reader = res.body!.getReader();
-    const first = await reader.read();
-    expect(new TextDecoder().decode(first.value)).toContain("first");
-    expect(streamClosed).toBe(false);
-    expect(_testRelayInFlight()).toEqual({ total: 1, perApp: 1 });
-    await reader.cancel();
-    await settlesTo(() => streamCancelled, true);
-    await settlesTo(_testRelayInFlight, NO_PERMITS);
-    expect(streamClosed).toBe(false);
+  for (const [what, dest, isPublic] of [
+    ["a framed page", FRAMED, false],
+    ["a direct page of a public app", DIRECT, true],
+  ] as const)
+    it(`streams ${what} and passes a client's hang-up to the app`, async () => {
+      const app = startPages();
+      if (isPublic) app.public = true;
+      const res = await relay(get("/stream", { headers: dest }), { app });
+      const reader = res.body!.getReader();
+      const first = await reader.read();
+      expect(new TextDecoder().decode(first.value)).toContain("first");
+      expect(streamClosed).toBe(false);
+      expect(_testRelayInFlight()).toEqual({ total: 1, perApp: 1 });
+      await reader.cancel();
+      await settlesTo(() => streamCancelled, true);
+      await settlesTo(_testRelayInFlight, NO_PERMITS);
+      expect(streamClosed).toBe(false);
+    });
+
+  // The "Powered by Isomux" mark (task e48158dc): every page of a public app
+  // that a person opens directly ends with it, and nothing else changes.
+  describe("the mark of a public app", () => {
+    function startPublic(): AppRecord {
+      const app = startPages();
+      app.public = true;
+      return app;
+    }
+
+    // What the relay added after the app's own page: the text of the mark's
+    // style, and every address in it. Null when it added no mark.
+    async function markAfter(page: string, body: string) {
+      expect(body.slice(0, page.length)).toBe(page);
+      const added = body.slice(page.length);
+      if (!added.startsWith("<isomux-mark hidden>")) return null;
+      const seen = { hosts: 0, scripts: 0, links: [] as string[], style: "" };
+      await new HTMLRewriter()
+        .on("isomux-mark", { element: () => void seen.hosts++ })
+        .on("script", { element: () => void seen.scripts++ })
+        .on("style", { text: (t) => void (seen.style += t.text) })
+        .on("*", {
+          element(el) {
+            for (const [name, value] of el.attributes)
+              if (/^(xlink:)?href$|^src/.test(name)) seen.links.push(value);
+          },
+        })
+        .transform(new Response(added))
+        .text();
+      return seen;
+    }
+
+    const directives = (policy: string | null) =>
+      (policy ?? "").split(";").map((part) => part.trim());
+
+    it("ends each page with one link to Isomux that loads nothing and needs no script", async () => {
+      const app = startPublic();
+      for (const [path, init] of [
+        ["/page", {}],
+        ["/page", { method: "POST", body: "x" }],
+        ["/missing", {}],
+        ["/no-charset", {}],
+        ["/inline", {}],
+        ["/csp-script-src", {}],
+        ["/csp-default-src", {}],
+      ] as const) {
+        const res = await relay(
+          get(path, {
+            ...init,
+            headers: { ...DIRECT, "Accept-Encoding": "gzip, br" },
+          }),
+          { app },
+        );
+        const mark = await markAfter(PAGE, await res.text());
+        expect({ path, ...mark }).toEqual({
+          path,
+          hosts: 1,
+          scripts: 0,
+          links: ["https://isomux.com"],
+          style: expect.stringContaining(":host"),
+        });
+        expect(mark!.style).not.toMatch(/url\(|@import/i);
+        expect(seenEncoding[path]).toBe("identity");
+      }
+      expect(_testRelayInFlight()).toEqual(NO_PERMITS);
+    });
+
+    // A copy from before the app was public has no mark, and a copy with the
+    // mark must not outlive the switch back. So neither may answer for the
+    // other through a 304.
+    it("lets no stored copy of the page be confirmed", async () => {
+      const app = startPublic();
+      const headers = {
+        ...DIRECT,
+        "If-None-Match": '"v1"',
+        "If-Modified-Since": "Wed, 09 Jun 2027 10:18:14 GMT",
+      };
+      const res = await relay(get("/page", { headers }), { app });
+      expect(await markAfter(PAGE, await res.text())).not.toBeNull();
+      expect(seenHeaders.get("if-none-match")).toBeNull();
+      expect(seenHeaders.get("if-modified-since")).toBeNull();
+      expect(res.headers.get("etag")).toBeNull();
+      expect(res.headers.get("last-modified")).toBeNull();
+      expect(res.headers.get("content-length")).toBeNull();
+      expect(varyNames(res)).toContain("sec-fetch-dest");
+
+      app.public = false;
+      const own = await relay(get("/page", { headers }), { app });
+      expect(await own.text()).toBe(PAGE);
+      expect(seenHeaders.get("if-none-match")).toBe('"v1"');
+      expect(own.headers.get("etag")).toBe('"v1"');
+      expect(own.headers.get("last-modified")).not.toBeNull();
+    });
+
+    it("gives a frame of a public app the script and no mark", async () => {
+      const app = startPublic();
+      const res = await relay(get("/page", { headers: FRAMED }), { app });
+      expect(await res.text()).toBe(PAGE + script());
+    });
+
+    for (const [why, path, headers] of [
+      [
+        "a request that the page's code makes",
+        "/page",
+        { "Sec-Fetch-Dest": "empty" },
+      ],
+      ["a client that names no destination", "/page", {}],
+      ["a body that is not HTML", "/json-csp", DIRECT],
+      ["a compressed body", "/gzip", DIRECT],
+      ["a charset other than UTF-8", "/latin1", DIRECT],
+      ["a page that the browser saves as a file", "/attachment", DIRECT],
+      ["a part of a page", "/partial", DIRECT],
+    ] as const) {
+      it(`keeps a public app's own bytes and policy for ${why}`, async () => {
+        const app = startPages();
+        const own = await relay(get(path), { app });
+        app.public = true;
+        const res = await relay(get(path, { headers }), { app });
+        expect(new Uint8Array(await res.arrayBuffer())).toEqual(
+          new Uint8Array(await own.arrayBuffer()),
+        );
+        expect(res.status).toBe(own.status);
+        expect(res.headers.get("content-security-policy")).toBe(
+          own.headers.get("content-security-policy"),
+        );
+      });
+    }
+
+    it("allows exactly its own style in the page's policies", async () => {
+      const app = startPublic();
+      const res = await relay(get("/csp-style", { headers: DIRECT }), { app });
+      const mark = await markAfter(PAGE, await res.text());
+      expect(mark).not.toBeNull();
+      const digest = new Bun.CryptoHasher("sha256").update(mark!.style);
+      const hash = `'sha256-${digest.digest("base64")}'`;
+      expect(directives(res.headers.get("content-security-policy"))).toEqual([
+        "default-src 'self'",
+        "img-src *",
+        `style-src-elem 'self' ${hash}`,
+        `frame-ancestors 'self' ${buildPublicOrigin().origin}`,
+      ]);
+      // The app's report address must not hear of the mark.
+      expect(
+        directives(res.headers.get("content-security-policy-report-only")),
+      ).toEqual(["style-src 'none'", `style-src-elem ${hash}`]);
+
+      const meta = await relay(get("/csp-meta-style", { headers: DIRECT }), {
+        app,
+      });
+      const body = await meta.text();
+      const tag = /<meta [^>]*>/.exec(body)![0];
+      expect(directives(/ content="([^"]*)"/.exec(tag)?.[1] ?? null)).toEqual([
+        "default-src 'self'",
+        `style-src-elem 'self' ${hash}`,
+      ]);
+      expect(await markAfter(PAGE, body.replace(tag, ""))).not.toBeNull();
+    });
+
+    // The rewriter does not decode character references, and ";" ends both a
+    // reference and a directive: a rewrite would break the app's own policy.
+    it("leaves a policy tag with character references as the app wrote it", async () => {
+      const app = startPublic();
+      const res = await relay(get("/csp-meta-escaped", { headers: DIRECT }), {
+        app,
+      });
+      // It is a page that Isomux handled, not one that it passed by.
+      expect(seenEncoding["/csp-meta-escaped"]).toBe("identity");
+      expect(await res.text()).toStartWith(
+        PAGE.replace("<head>", `<head>${META_ESCAPED}`),
+      );
+    });
   });
 });
