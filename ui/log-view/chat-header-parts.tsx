@@ -83,16 +83,14 @@ export function GoneModelMark({
   );
 }
 
+// Desktop only: on a phone the agent's name needs the width. The status light
+// says the state there, and the end of the chat shows the time.
 export function HeaderTimer({
   state,
   stateChangedAt,
-  phone = false,
 }: {
   state: AgentState;
   stateChangedAt?: number;
-  /** Only the time: the status light says the state, and the agent's name
-   * needs the width. */
-  phone?: boolean;
 }) {
   const { t } = useI18n();
   const labelKey = STATE_LABEL_KEYS[state];
@@ -109,7 +107,7 @@ export function HeaderTimer({
   const color = escalationColor(elapsedMs, baseColor);
   return (
     <>
-      {!phone && <span style={{ color: "var(--text-ghost)" }}>&middot;</span>}
+      <span style={{ color: "var(--text-ghost)" }}>&middot;</span>
       <span
         style={{
           color,
@@ -119,12 +117,12 @@ export function HeaderTimer({
           flexShrink: 0,
         }}
       >
-        {!phone && labelKey && t(labelKey)}
+        {labelKey && t(labelKey)}
         <span
           {...noTranslate()}
           style={{
-            width: phone ? undefined : "5ch",
-            marginLeft: phone ? undefined : "0.35em",
+            width: "5ch",
+            marginLeft: "0.35em",
             textAlign: "right",
             fontVariantNumeric: "tabular-nums",
           }}

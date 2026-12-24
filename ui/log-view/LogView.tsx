@@ -1020,7 +1020,6 @@ export function LogView({
             <PhoneChatHeader
               agent={agent}
               interaction={interaction}
-              stateChangedAt={stateChangedAt}
               onEditAgent={onEditAgent}
               onShowSidebar={onShowSidebar}
               actions={navActions.phone}

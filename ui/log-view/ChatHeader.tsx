@@ -67,7 +67,6 @@ type ChatHeaderProps = {
   agent: AgentInfo;
   // The choice card open in the chat: it stands for the agent's prompt.
   interaction: AgentChoiceInteraction | undefined;
-  stateChangedAt: ReadonlyMap<string, number>;
   onEditAgent: (section?: AgentSettingsSection) => void;
   onShowSidebar?: () => void;
   actions: NavAction[];
@@ -86,6 +85,7 @@ export function DesktopChatHeader({
   sidebarOpen,
   backName,
 }: ChatHeaderProps & {
+  stateChangedAt: ReadonlyMap<string, number>;
   topic: ReturnType<typeof useTopicEditor>;
   sidebarOpen: boolean;
   backName: PageCloseLabel;
@@ -452,7 +452,6 @@ export function DesktopChatHeader({
 export function PhoneChatHeader({
   agent,
   interaction,
-  stateChangedAt,
   onEditAgent,
   onShowSidebar,
   actions,
@@ -552,13 +551,6 @@ export function PhoneChatHeader({
             <GoneModelMark
               model={agent.goneModel}
               onClick={() => onEditAgent("engine")}
-            />
-          )}
-          {STATE_LABEL_KEYS[agent.state] && (
-            <HeaderTimer
-              state={agent.state}
-              stateChangedAt={stateChangedAt.get(agent.id)}
-              phone
             />
           )}
           {agent.pendingPrompt && !interaction && (
