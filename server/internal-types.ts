@@ -21,6 +21,7 @@ import type {
   NormalizedEvent,
 } from "./backends/types.ts";
 import type { SessionManager } from "./session-manager.ts";
+import type { UntakenSend } from "./untaken-send.ts";
 import type { LogPart } from "../shared/i18n/log-message.ts";
 import type { OfficeEvent } from "../shared/office-state.ts";
 import type { BillingAccount } from "./member-usage-cap.ts";
@@ -533,6 +534,8 @@ export interface ManagedAgent {
   // holds it so the flush does not retry in a loop (the next message
   // releases it). In memory only.
   flush: FlushState;
+  // The sends the engine has not taken yet (server/untaken-send.ts).
+  untakenSends: Set<UntakenSend>;
   // The running turn's input, kept so the turn can be sent again on another
   // free model after its model was refused (RunAgentTurnOpts.resend). Null
   // when the turn has none, or once it emitted output or ran a tool.
@@ -952,9 +955,12 @@ export interface UnsavedDelivery {
 // boot asks once more.
 // `turn`: the turn deferred that was open when the send was accepted, so a
 // Stop finds its own send. In memory only.
+// `undoInterrupt`: a Send now cut that turn. Run when the group goes back
+// because its turn never ran (stampInterrupt). In memory only.
 export interface UnsavedSend {
   inputId: string | null;
   items: QueuedMessage[];
   unknown?: true;
   turn?: unknown;
+  undoInterrupt?: () => void;
 }

@@ -161,7 +161,9 @@ Paths that still abort: human Send now, and agent steers at OpenCode receivers.
 Ctrl+Enter. The stamp lives on the items, so it has the items' lifetime: a cancelled item takes its stamp with it,
 queue-clearing resets drop it, and it is consumed only when the flush that carries the item is accepted
 (`onSendAccepted`). If the abort fails (`AbortResult` not ok; on a busy receiver that means the replacement
-failed), `sendNow` restores the previous stamps on the items still queued. The send-now route stamps
+failed), `sendNow` restores the previous stamps on the items still queued. It does the same, and drops the
+"queued while you were processing" mark, when no turn ran: the engine did not take the send that was cut, or
+took it and never saved it (`stampInterrupt`). An agent's abort of such a send arms no `AGENT_STOP_NOTE`. The send-now route stamps
 `"agent_steer"` for an agent caller and `"member_send_now"` for a member (cookie or personal API token). The flush picks the note by precedence (member over agent)
 and uses it in place of the "queued while you were processing" note:
 

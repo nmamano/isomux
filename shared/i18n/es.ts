@@ -5010,7 +5010,7 @@ Cosas que puedes hacer por él:
   "systemEntries.openCodeSessionMoved":
     "La carpeta {from} ya no existe. Esta sesión continúa en {to}.",
   "systemEntries.codexInterruptFallback":
-    "Codex no atendió la interrupción a tiempo; se pasa a una sesión nueva.",
+    "El agente no se detuvo a tiempo. Isomux lo está reiniciando.",
   "systemEntries.deliveryStalled":
     "La entrega del mensaje se ha atascado; recuperando.",
   "systemEntries.freshSessionAfterRestoreFailure":

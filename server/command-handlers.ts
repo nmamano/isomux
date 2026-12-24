@@ -88,7 +88,8 @@ import {
 } from "./internal-types.ts";
 import { runAgentTurn } from "./agent-turn.ts";
 import { handlerRoute } from "./command-areas.ts";
-import { resendWaits } from "./unsaved-delivery.ts";
+import type { DirectSend } from "./message-queue.ts";
+import { openSend, queueGoesFirst, type UntakenSend } from "./untaken-send.ts";
 import type { SessionPluginReload } from "./backends/types.ts";
 import { directInputCapped } from "./member-usage-cap.ts";
 import { modelListingLabel } from "./model-listing-label.ts";
@@ -214,15 +215,6 @@ export type CommandSender = Extract<
   { kind: "user" } | { kind: "agent" }
 >;
 
-// A command turn the engine never took, as it goes back in the queue.
-type RequeuedCommand = {
-  text: string;
-  sdkText?: string;
-  native?: boolean;
-  attachments?: Attachment[];
-  sender: CommandSender;
-};
-
 // What `/<cmd>` is on one agent, with no side effects. handleSlashCommand
 // dispatches on it for a member's typed command; runCommand for the route.
 export type SlashResolution =
@@ -328,19 +320,27 @@ interface HandlerDeps {
   ) => void;
   persistAll: () => void;
   // A skill turn whose session ended or changed before the backend took it
-  // goes back in the queue for the next session (agent-manager
+  // goes back in the queue for the next session (message-queue
   // requeueSwappedSend). Returns whether `err` was that case.
   requeueSwappedSend: (
     agentId: string,
     err: unknown,
-    msg: RequeuedCommand,
+    direct: DirectSend,
+    send: UntakenSend,
   ) => boolean;
   // Puts back a skill turn the engine refused before it took it
-  // (agent-manager requeueDirectSend).
+  // (message-queue requeueDirectSend).
   requeueDirectSend: (
     agentId: string,
-    msg: RequeuedCommand,
+    direct: DirectSend,
+    send: UntakenSend,
     resend: { echoed: boolean },
+  ) => void;
+  // The end of a command's send (message-queue closeSend).
+  closeSend: (
+    agentId: string,
+    managed: ManagedAgent,
+    send: UntakenSend,
   ) => void;
   // The chat metadata of an agent sender (message-queue senderMeta).
   senderMeta: (
@@ -1660,12 +1660,8 @@ export function createCommandHandling(deps: HandlerDeps) {
     // /clear or /isomux-diff, but wrong for skills that actually run the
     // model. Multi-step pending flows still take the immediate path: the
     // user's reply during /resume etc. is a pick, not a skill.
-    // Also when a process died before its engine saved what it accepted:
-    // those messages go first (resendWaits).
-    if (
-      (turnRunning(managed) || resendWaits(managed)) &&
-      !inMultiStepFlow(managed)
-    ) {
+    // Also while older messages are on their way (queueGoesFirst).
+    if (queueGoesFirst(managed) && !inMultiStepFlow(managed)) {
       const result = deps.enqueueMessage(agentId, {
         sender,
         text: rawText,
@@ -1744,10 +1740,12 @@ export function createCommandHandling(deps: HandlerDeps) {
       : sender.kind === "agent"
         ? deps.commandItemText(agentId, sender, rawText, fullPrompt)
         : `${formatPrefix({ username, device })}${fullPrompt}`;
+    const send = openSend(managed);
     try {
       const typerId = getUserByName(username)?.id;
       await runAgentTurn({
         managed,
+        send,
         sdkText,
         attachments: files,
         memberIds: typerId ? [typerId] : [],
@@ -1760,21 +1758,25 @@ export function createCommandHandling(deps: HandlerDeps) {
       // runAgentTurn re-throws whatever the underlying turn threw and has
       // already cleaned up the pendingTurn deferred if session.send fell
       // before await turn. Per-site error semantics remain here.
-      const send: RequeuedCommand = {
+      const direct: DirectSend = {
         text: rawText,
         ...(native ? { native: true } : { sdkText: fullPrompt }),
         ...(files ? { attachments: files } : {}),
         sender,
       };
-      if (deps.requeueSwappedSend(agentId, err, send)) return { kind: "ran" };
+      if (deps.requeueSwappedSend(agentId, err, direct, send))
+        return { kind: "ran" };
       if (err instanceof SessionSwappedError) return { kind: "ran" };
       deps.turnFailure(agentId, managed, err, {
         username,
         label: "command",
         frame: (error) => msg(errorKey, { error }),
         // The drop cleared the chat, so the command is shown again.
-        requeue: () => deps.requeueDirectSend(agentId, send, { echoed: false }),
+        requeue: () =>
+          deps.requeueDirectSend(agentId, direct, send, { echoed: false }),
       });
+    } finally {
+      deps.closeSend(agentId, managed, send);
     }
     return { kind: "ran" };
   }

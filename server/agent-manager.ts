@@ -311,7 +311,6 @@ import {
   ProviderNoAnswerError,
   AuthNeededError,
   SessionSwappedError,
-  SwappedBeforeSendError,
   TurnSupersededError,
   freshTurnFlags,
   awaitsMemberAnswer,
@@ -454,8 +453,16 @@ import {
   recordUnsavedDelivery,
   removeStoppedSend,
   unsettledUnsaved,
-  resendWaits,
 } from "./unsaved-delivery.ts";
+import {
+  cutBeforeTurn,
+  openSend,
+  queueGoesFirst,
+  sendToCut,
+  stampInterrupt,
+  untakenSendsSettled,
+  type UntakenSend,
+} from "./untaken-send.ts";
 // AgentManager was a singleton function-module (module-level officeState /
 // eventHandler / agents map + exported functions). It is now an instantiable
 // unit: createAgentManager(deps) owns its collaborators; the production wiring
@@ -975,6 +982,9 @@ export function createAgentManager(deps: ManagerDeps) {
     readPersistedQueueRecord,
     queueKeyDelivered,
     requeueUnsavedDelivery,
+    requeueSwappedSend,
+    requeueDirectSend,
+    closeSend,
     reconcileUnsavedDelivery,
     generateQueuedId,
     isQueueIdleState,
@@ -6962,6 +6972,7 @@ export function createAgentManager(deps: ManagerDeps) {
       ptySidecar: null,
       ptyBuffer: "",
       messageQueue: [],
+      untakenSends: new Set(),
       autoResumeInProgress: false,
       failedTurnRecoveryUsed: false,
       flush: newFlushState(),
@@ -7088,6 +7099,7 @@ export function createAgentManager(deps: ManagerDeps) {
       persistAll,
       requeueSwappedSend,
       requeueDirectSend,
+      closeSend,
       alignAccount,
       modelUnset,
       fillUnsetModel,
@@ -7241,6 +7253,11 @@ export function createAgentManager(deps: ManagerDeps) {
           await managed.sessionManager.abortPromise;
         } catch {}
         // Re-check again after the abort handoff.
+        if (!flushStillWanted(agentId, managed)) return;
+      }
+      // A cut send that has not ended yet puts its message back first.
+      if (managed.untakenSends.size > 0) {
+        await untakenSendsSettled(managed, consumerDrainTimeoutMs);
         if (!flushStillWanted(agentId, managed)) return;
       }
       // The account check (server/provider-fallback.ts), before the batch
@@ -7507,9 +7524,11 @@ export function createAgentManager(deps: ManagerDeps) {
       // record says so (recordTurnStart), and the next boot does not wake it
       // again. It goes with the run.
       run.restartWake = items.some((m) => m.restartWake);
+      const send = openSend(managed);
       try {
         await runAgentTurn({
           managed,
+          send,
           contextSampleDeadline,
           sdkText: prompt,
           attachments: allAttachments.length > 0 ? allAttachments : undefined,
@@ -7603,6 +7622,8 @@ export function createAgentManager(deps: ManagerDeps) {
           label: "flush",
           frame: (raw) => msg("systemEntries.flushError", { error: raw }),
         });
+      } finally {
+        closeSend(agentId, managed, send);
       }
     } finally {
       // A request while this flush ran, or a cancel of its send, starts the
@@ -7742,22 +7763,15 @@ export function createAgentManager(deps: ManagerDeps) {
       // half-closed one.
       //
       // Stamp the cause on the items this abort delivers, so the flush can say
-      // why the turn was cut. A member's stamp wins over an agent's. If the
-      // abort turns out to have interrupted nothing, restore what was there.
-      const stamped = unclaimedQueue(managed).map((m) => {
-        const prev = m.interruptCause;
-        if (prev !== "member_send_now") m.interruptCause = cause;
-        return { m, prev };
-      });
+      // why the turn was cut.
+      const undo = stampInterrupt(managed, unclaimedQueue(managed), cause);
       persistQueueState(agentId, managed);
       void abort(agentId, { stop: false })
         .then((r) => {
           if (r.ok) return;
-          for (const { m, prev } of stamped) {
-            if (prev === undefined) delete m.interruptCause;
-            else m.interruptCause = prev;
-          }
-          persistQueueState(agentId, managed);
+          undo();
+          if (agents.get(agentId) === managed)
+            persistQueueState(agentId, managed);
         })
         .catch(() => {});
     } else {
@@ -7956,6 +7970,7 @@ export function createAgentManager(deps: ManagerDeps) {
     const parked = agents.get(agentId);
     const answersPrompt =
       !!opts?.claimedChoice || (!!parked && inMultiStepFlow(parked));
+    const claimed: { send?: UntakenSend } = {};
     try {
       await sendMessageInner(agentId, text, username, device, attachments, {
         sendNow: opts?.sendNow,
@@ -7967,6 +7982,7 @@ export function createAgentManager(deps: ManagerDeps) {
         deviceTimeZone: opts?.deviceTimeZone,
         accept: () => settle({ ok: true }),
         refuse: settle,
+        claim: (managed) => (claimed.send = openSend(managed)),
       });
       if (answersPrompt) requestFlush(agentId, "prompt answered");
     } finally {
@@ -7976,6 +7992,7 @@ export function createAgentManager(deps: ManagerDeps) {
         code: "acceptance_missing",
         message: "The message did not reach an acceptance decision.",
       });
+      if (claimed.send && parked) closeSend(agentId, parked, claimed.send);
     }
   }
 
@@ -8006,6 +8023,8 @@ export function createAgentManager(deps: ManagerDeps) {
       deviceTimeZone?: string;
       accept: () => void;
       refuse: (result: Exclude<UserSendAcceptance, { ok: true }>) => void;
+      // The message claims the agent for a turn of its own.
+      claim: (managed: ManagedAgent) => UntakenSend;
     },
   ) {
     const { accept, refuse, ask, clientMessageId } = opts;
@@ -8109,8 +8128,7 @@ export function createAgentManager(deps: ManagerDeps) {
     const isSlash = !ask && !asData && text.startsWith("/");
     // A new message retries a queue kept after a backend failure. The release
     // starts that flush before this message is handled, so the queue goes
-    // first unless the flush waits (usage-cap read, in-flight sample); then
-    // this message goes first and the queue follows at its turn's end.
+    // first, and this message waits behind it (queueGoesFirst).
     if (!claimedChoice && !isSlash) releaseBackendHold(agentId, managed);
     const state = managed.info.state;
     const turnRunning =
@@ -8121,13 +8139,8 @@ export function createAgentManager(deps: ManagerDeps) {
     // queue for the fresh session. So does a swap that switches the
     // conversation (a /resume pick, an edit): the message is delivered on the
     // conversation it installs, after its chat replay.
-    // So does a message to a process that died before its engine saved what
-    // it accepted: those messages go first (resendWaits).
-    const busy =
-      turnRunning ||
-      managed.autoHandoffPhase !== null ||
-      managed.sessionManager.swapSwitches ||
-      resendWaits(managed);
+    // So does a message while older ones are on their way (queueGoesFirst).
+    const busy = queueGoesFirst(managed) || managed.sessionManager.swapSwitches;
     // An ask reply also waits behind a pending prompt: the flush that
     // follows the prompt delivers it, so it is never read as the answer.
     const queueIt = ask
@@ -8199,6 +8212,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // the path that ends up at the addLogEntry/send block at the bottom of
     // this function.
     const echoEarly = !managed.pendingPermission && !claimedChoice && !isSlash;
+    let send: UntakenSend | undefined;
     if (echoEarly) {
       if (
         !addLogEntry(
@@ -8219,6 +8233,7 @@ export function createAgentManager(deps: ManagerDeps) {
       // system_init backfill writes it; a crash in that window loses it
       // (Isomux PM ruling, task 51de8814).
       accept();
+      send = opts.claim(managed);
       beginTurn(agentId, { memberIds: memberIdsOf(username) });
       maybeFillTopic(agentId, managed);
     }
@@ -8281,6 +8296,17 @@ export function createAgentManager(deps: ManagerDeps) {
     // this wait and the check.
     while (managed.sessionManager.swapping)
       await managed.sessionManager.swapSettled();
+    // A Stop or Send now during the waits above: no process starts for it.
+    const cut = send && cutBeforeTurn(managed, send);
+    if (send && cut) {
+      requeueSwappedSend(
+        agentId,
+        cut,
+        { sender: userSender, text, attachments, ask },
+        send,
+      );
+      return;
+    }
     // Skip auto-recovery for slash commands: they are control-plane actions
     // (/clear creates a fresh session, /resume picks from disk) and must stay
     // reachable when the data-plane session is broken. Auto-recovery applies the
@@ -8830,13 +8856,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // would supersede the running turn, so it waits in the queue, and the
     // flush sends it alone and unprefixed.
     if (nativeCommand) {
-      const nowState = managed.info.state;
-      if (
-        nowState === "thinking" ||
-        nowState === "tool_executing" ||
-        managed.sessionManager.pendingTurn !== null ||
-        managed.autoHandoffPhase !== null
-      ) {
+      if (queueGoesFirst(managed)) {
         const result = enqueueMessage(agentId, {
           sender: userSender,
           text,
@@ -8926,6 +8946,7 @@ export function createAgentManager(deps: ManagerDeps) {
 
       maybeFillTopic(agentId, managed);
     }
+    send ??= opts.claim(managed);
 
     // A native command goes as typed: the engine expands it only at the start
     // of the message, so the member prefix would turn it into plain text.
@@ -8935,9 +8956,17 @@ export function createAgentManager(deps: ManagerDeps) {
     // A replies-only token's text is data: no label lines, no file mentions.
     const body = asData ? defuseFileMentions(defuseSenderLabels(text)) : text;
     const prefixedText = prefix ? `${prefix}${body}` : body;
+    const direct = {
+      sender: userSender,
+      text,
+      native: nativeCommand,
+      attachments,
+      ask,
+    };
     try {
       await runAgentTurn({
         managed,
+        send,
         sdkText: prefixedText,
         attachments,
         memberIds: memberIdsOf(username),
@@ -8962,34 +8991,15 @@ export function createAgentManager(deps: ManagerDeps) {
       // handles the deferred-cleanup invariant (rejecting managed.sessionManager.pendingTurn
       // if session.send threw before await turn ran). The per-call-site catch
       // remains responsible for the distinct error semantics each path needs.
-      if (
-        requeueSwappedSend(agentId, err, {
-          sender: userSender,
-          text,
-          native: nativeCommand,
-          attachments,
-          ask,
-        })
-      )
-        return;
+      if (requeueSwappedSend(agentId, err, direct, send)) return;
       if (err instanceof SessionSwappedError) return;
       ownedTurnFailure(agentId, managed, err, {
         username,
         label: "send",
         frame: (raw) => msg("systemEntries.genericError", { error: raw }),
+        // The drop cleared the chat, so the message is shown again.
         requeue: () =>
-          requeueDirectSend(
-            agentId,
-            {
-              sender: userSender,
-              text,
-              native: nativeCommand,
-              ask,
-              attachments,
-            },
-            // The drop cleared the chat, so the message is shown again.
-            { echoed: false },
-          ),
+          requeueDirectSend(agentId, direct, send, { echoed: false }),
       });
     }
   }
@@ -9272,6 +9282,10 @@ export function createAgentManager(deps: ManagerDeps) {
     // window pendingTurn is null and abort() returns early, so `aborting`
     // never covers exactly the case where the stamp matters most.
     managed.sessionManager.cancelForAbort(stop);
+    // A Stop ends an open send for good: the queue does not wait for it.
+    if (stop)
+      for (const send of managed.untakenSends)
+        closeSend(agentId, managed, send);
     // A member's /handoff that waits for this turn does not happen: the
     // member wants attention. Before any await, so the stopped turn's end
     // does not start the brief. A setting handoff that waits fails instead.
@@ -9363,8 +9377,9 @@ export function createAgentManager(deps: ManagerDeps) {
     managed.sessionManager.aborting = true;
     // A Stop ends the turn on purpose: what it accepted is not sent again
     // when the engine did not save it. Earlier sends stay for the reconcile
-    // (server/unsaved-delivery.ts).
-    if (removeStoppedSend(managed)) persistQueueState(agentId, managed);
+    // (server/unsaved-delivery.ts), and so does a send that Send now or a
+    // move cuts: an engine that was still starting never saved it.
+    if (stop && removeStoppedSend(managed)) persistQueueState(agentId, managed);
     let abortDone!: (result: AbortResult) => void;
     managed.sessionManager.abortPromise = new Promise<AbortResult>((res) => {
       abortDone = res;
@@ -9526,8 +9541,10 @@ export function createAgentManager(deps: ManagerDeps) {
     const stamp = Date.now();
     managed.recentSteers.push(stamp);
     const arm = pushStopArm(managed, AGENT_STOP_NOTE);
+    // A send the engine did not take ran no turn, so there is nothing to note.
+    const noTurn = sendToCut(managed) !== null;
     const result = await abort(agentId);
-    settleStopArm(managed, arm, result.ok);
+    settleStopArm(managed, arm, result.ok && !noTurn);
     if (!result.ok) {
       const i = managed.recentSteers.indexOf(stamp);
       if (i >= 0) managed.recentSteers.splice(i, 1);
@@ -10373,66 +10390,6 @@ export function createAgentManager(deps: ManagerDeps) {
     addLogEntry(agentId, "system", msgN("systemEntries.queueCarried", count));
   }
 
-  // A direct send (member message, skill, edit) whose session ended or
-  // changed before the backend took it goes back in the queue, and the
-  // post-swap flush (or enqueue's own idle flush) delivers it to the next
-  // session. Returns whether `err` was that case. When the chat was emptied
-  // meanwhile, the delivery writes its entry.
-  function requeueSwappedSend(
-    agentId: string,
-    err: unknown,
-    send: DirectSend,
-  ): boolean {
-    if (!(err instanceof SwappedBeforeSendError)) return false;
-    if (!agents.has(agentId)) return true;
-    requeueDirectSend(agentId, send, { echoed: err.chatKept });
-    return true;
-  }
-
-  type DirectSend = {
-    text: string;
-    sdkText?: string;
-    native?: boolean;
-    attachments?: Attachment[];
-    username?: string;
-    device?: string;
-    ask?: AskRef;
-    // Who sent it, when not the member named above (an agent's command).
-    sender?: QueuedMessage["sender"];
-  };
-
-  // A direct send the backend did not take goes back in the queue, ahead of
-  // what came during its turn (message-queue enqueueMessage). `echoed`: the
-  // chat still shows it.
-  function requeueDirectSend(
-    agentId: string,
-    send: DirectSend,
-    resend: { echoed: boolean },
-  ): void {
-    const result = enqueueMessage(agentId, {
-      sender: send.sender ?? {
-        kind: "user",
-        username: send.username,
-        device: send.device,
-      },
-      text: send.text,
-      ...(send.sdkText ? { sdkText: send.sdkText } : {}),
-      ...(send.native ? { native: true } : {}),
-      ...(send.ask ? { ask: send.ask } : {}),
-      attachments: send.attachments,
-      resend,
-    });
-    if (!result.ok) {
-      addLogEntry(
-        agentId,
-        "system",
-        msg("systemEntries.queueFailed", {
-          error: result.error,
-        }),
-      );
-    }
-  }
-
   // Self-handoff: put `text` at the head of the agent's queue as a
   // self-addressed brief, THEN reset the session (newConversation with
   // keepQueue). The fresh session gets the brief first and then every message
@@ -11099,6 +11056,7 @@ export function createAgentManager(deps: ManagerDeps) {
     persistCurrentSessionTopic(agentId, managed);
     const oldTopic = managed.info.topic;
 
+    let send: UntakenSend | undefined;
     try {
       // 1. Get backend session messages and match by content + occurrence index.
       const backend = getBackend(managed.info.agentType);
@@ -11337,9 +11295,11 @@ export function createAgentManager(deps: ManagerDeps) {
       const editPrefix = formatPrefix({ username, device });
       const prefixedNew = editPrefix ? `${editPrefix}${newText}` : newText;
       managed.editTurnText = newText;
+      send = openSend(managed);
       try {
         const turn = runAgentTurn({
           managed,
+          send,
           sdkText: prefixedNew,
           attachments: targetEntry.attachments,
           memberIds: memberIdsOf(username),
@@ -11368,12 +11328,17 @@ export function createAgentManager(deps: ManagerDeps) {
       // An edited message the swap cut before the backend took it goes to
       // the next session through the queue.
       if (
-        requeueSwappedSend(agentId, err, {
-          text: newText,
-          attachments: targetEntry.attachments,
-          username,
-          device,
-        })
+        send &&
+        requeueSwappedSend(
+          agentId,
+          err,
+          {
+            sender: { kind: "user", username, device },
+            text: newText,
+            attachments: targetEntry.attachments,
+          },
+          send,
+        )
       )
         return;
       if (err instanceof SessionSwappedError) {
@@ -11451,6 +11416,7 @@ export function createAgentManager(deps: ManagerDeps) {
       failEdit(branchFailed);
       updateState(agentId, "error");
     } finally {
+      if (send) closeSend(agentId, managed, send);
       // Every exit before the edited turn began (a failed history read or
       // fork, a rollback) releases here; a second release is a no-op.
       releaseQueueHold(agentId, managed, hold);

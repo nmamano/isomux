@@ -77,8 +77,9 @@ class CodexLikeSession extends FakeSession {
   }
   override close(): void {
     super.close();
-    // A closed client fails the bootstrap's in-flight request.
-    this.boot();
+    // A closed client fails the bootstrap's in-flight request, once its
+    // process ends: after the swap that closed it (task 48109646).
+    setTimeout(() => this.boot(), 30);
   }
 }
 
@@ -264,7 +265,7 @@ describe("Codex: a message right after new-conversation", () => {
     ).toHaveLength(1);
   });
 
-  it("a Send now while the woken session boots sends the direct message too, each once", async () => {
+  it("a Send now while the woken session boots sends the direct message and the later one in one turn, in order", async () => {
     const { fake, mgr, logs, id } = await setup();
     await mgr.newConversation(id);
     void mgr.sendMessage(id, "DIRECT", "nil");
@@ -276,22 +277,20 @@ describe("Codex: a message right after new-conversation", () => {
     mgr.sendNow(id, "member_send_now");
     const replacement = (await waitForSession(fake, 3)) as CodexLikeSession;
     replacement.finishBoot();
-    await waitUntil(
-      () => replacement.sent.some((m) => m.text.includes("LATER")),
-      "later message delivered",
-    );
-    await waitUntil(
-      () => mgr.getAgent(id)?.state === "thinking",
-      "its turn runs",
-    );
+    await waitUntil(() => replacement.sent.length > 0, "a turn starts");
+    // One turn holds both, in the order they were written (task 48109646).
+    const text = replacement.sent[0].text;
+    expect(text).toMatch(/DIRECT[\s\S]*LATER/);
     replacement.completeTurn({ text: "ok" });
     await waitUntil(
-      () => replacement.sent.some((m) => m.text.includes("DIRECT")),
-      "direct message delivered",
+      () =>
+        mgr.getAgent(id)?.state === "waiting_for_response" &&
+        queueOf(mgr, id).length === 0,
+      "its turn ends",
     );
-    const all = replacement.sent.map((m) => m.text).join("\n");
-    expect(all.split("DIRECT")).toHaveLength(2);
-    expect(all.split("LATER")).toHaveLength(2);
+    expect(replacement.sent).toHaveLength(1);
+    expect(text.split("DIRECT")).toHaveLength(2);
+    expect(text.split("LATER")).toHaveLength(2);
     expect(woken.sent).toHaveLength(0);
     expect(logs.some((e) => e.kind === "error")).toBe(false);
   });

@@ -299,6 +299,7 @@ export class SessionManager<H extends SessionHost = SessionHost> {
   // rejection can't cover, because pendingTurn isn't installed yet - this
   // counter fills that gap.
   turnCancelToken = 0;
+  private readonly cancelWaiters = new Set<() => void>();
   // The turnCancelToken value stamped by abort()'s bump - i.e.
   // `abortCancelToken === turnCancelToken` holds exactly when the LATEST
   // cancellation came from abort() (Stop, Send-now, a move). flushQueue's
@@ -444,9 +445,25 @@ export class SessionManager<H extends SessionHost = SessionHost> {
     while (this.current.kind === "swapping") await this.current.settled;
   }
 
+  // A cancel by the control plane. A stream that ends on its own moves the
+  // token too, but it is a death: it ends no wait (onNextCancel).
+  private bumpCancelToken(): void {
+    this.turnCancelToken++;
+    const waiters = [...this.cancelWaiters];
+    this.cancelWaiters.clear();
+    for (const wake of waiters) wake();
+  }
+
+  // Runs `wake` at the next cancel, for a wait before the send that a cancel
+  // ends. Returns the unsubscribe.
+  onNextCancel(wake: () => void): () => void {
+    this.cancelWaiters.add(wake);
+    return () => void this.cancelWaiters.delete(wake);
+  }
+
   // abort()'s cancel. `stop`: a member or an agent stopped the turn.
   cancelForAbort(stop: boolean): void {
-    this.turnCancelToken++;
+    this.bumpCancelToken();
     this.abortCancelToken = this.turnCancelToken;
     if (stop) this.lastCancel.stop = this.turnCancelToken;
   }
@@ -480,7 +497,7 @@ export class SessionManager<H extends SessionHost = SessionHost> {
     // Any concurrent runAgentTurn that hasn't yet installed pendingTurn
     // (pre-send notice assembly) bails on its next await checkpoint instead
     // of calling session.send on a dying session.
-    this.turnCancelToken++;
+    this.bumpCancelToken();
     const turn = this.pendingTurn;
     this.pendingTurn = null;
     if (turn) {
@@ -950,7 +967,7 @@ export class SessionManager<H extends SessionHost = SessionHost> {
     host.engineTurn = null;
     this.stopForSwap = null;
     this.clearLiveTurn(host);
-    this.turnCancelToken++;
+    this.bumpCancelToken();
     if (swapReason) this.lastCancel[swapReason] = this.turnCancelToken;
     const turn = this.pendingTurn;
     this.pendingTurn = null;

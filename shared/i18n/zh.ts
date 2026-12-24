@@ -4459,7 +4459,7 @@ export const zh: Catalog = {
   "systemEntries.openCodeSessionMoved":
     "文件夹 {from} 已不存在。此会话将在 {to} 中继续。",
   "systemEntries.codexInterruptFallback":
-    "Codex 未及时响应中断，改为使用新会话。",
+    "智能体未及时停止。Isomux 正在重启它。",
   "systemEntries.deliveryStalled": "消息传送停滞，正在恢复。",
   "systemEntries.freshSessionAfterRestoreFailure":
     "已开始新会话（无法恢复原会话）。",

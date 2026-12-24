@@ -362,6 +362,14 @@ describe("ClaudeSession send", () => {
     }
     expect(new Set(uuids).size).toBe(3);
   });
+
+  // Task 48109646. MUTANT: the uuid returned for a message nobody pushed.
+  it("names no input when the conversation closed before the push", async () => {
+    const fake = new FakeSdkClient();
+    const { session, conv } = makeSession(fake);
+    conv.send = async () => false;
+    expect(await session.send("late")).toEqual({ taken: false });
+  });
 });
 
 // ---------------------------------------------------------------------------

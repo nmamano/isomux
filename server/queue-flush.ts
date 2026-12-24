@@ -69,9 +69,14 @@ export function holdBackend(managed: ManagedAgent): void {
 }
 
 export function hasBackendHold(managed: ManagedAgent): boolean {
-  for (const reason of managed.flush.holds.values())
-    if (reason === "backend") return true;
-  return false;
+  return heldFor(managed, "backend");
+}
+
+export function heldFor(
+  managed: ManagedAgent,
+  reason: QueueHoldReason,
+): boolean {
+  return [...managed.flush.holds.values()].includes(reason);
 }
 
 // Removes one hold. The caller then calls requestFlush, which owns the

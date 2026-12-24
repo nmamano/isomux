@@ -165,6 +165,7 @@ async function setup() {
       }),
     );
   return {
+    admission,
     fake,
     mgr,
     id,
@@ -301,26 +302,44 @@ describe("a direct send cut while it waits before the engine", () => {
     expect(ctx.shown("one, edited")).toBe(1);
   });
 
-  it("is sent after a Send now of a message that came later, each once", async () => {
+  // Task 48109646. The reading for "two" never comes: Send now ends that wait.
+  // MUTANT: the flush waits for the reading (dies on the first waitUntil).
+  it("goes with a later message sent by Send now, in one turn and in order, and a third waits behind them", async () => {
     const ctx = await setup();
     const { endWait } = await ctx.holdMessage("two");
-    const queued = ctx.mgr.enqueueMessage(ctx.id, {
-      sender: { kind: "user", username: MEMBER },
-      text: "later",
+    ctx.admission.hold = true;
+    void ctx.mgr.sendMessage(ctx.id, "later", MEMBER, DEVICE, undefined, {
+      sendNow: true,
     });
-    expect(queued).toMatchObject({ ok: true, queued: true });
-    ctx.mgr.sendNow(ctx.id, "member_send_now");
-    await endWait();
-    const all = () => ctx.sent().slice(1).join("\n");
+    // The flush now asks for a reading of its own, with the desk idle.
     await waitUntil(
-      () => all().includes("] two") && all().includes("] later"),
-      "both messages are sent",
+      () => ctx.admission.held.length === 2,
+      "the flush asks for its admission",
+    );
+    expect(ctx.state()).toBe("waiting_for_response");
+    ctx.admission.hold = false;
+    void ctx.mgr.sendMessage(ctx.id, "third", MEMBER, DEVICE);
+    await sleep(20);
+    expect(ctx.sent()).toHaveLength(1);
+    ctx.admission.held[1]!();
+    await waitUntil(
+      () =>
+        ctx
+          .sent()
+          .slice(1)
+          .some((t) => t.includes("] third")),
+      "the third message is sent",
     );
     await ctx.settled();
-    expect(all().split("] two")).toHaveLength(2);
-    expect(all().split("] later")).toHaveLength(2);
-    expect(ctx.shown("two")).toBe(1);
-    expect(ctx.shown("later")).toBe(1);
+    const got = ctx.sent().slice(1);
+    expect(got).toHaveLength(2);
+    expect(got[0]).toMatch(/\] two[\s\S]*\] later$/);
+    expect(got[1]).toEndWith("] third");
+    for (const text of ["two", "later", "third"])
+      expect(ctx.shown(text)).toBe(1);
+    await endWait();
+    await sleep(20);
+    expect(ctx.sent()).toHaveLength(3);
   });
 
   const stops: { name: string; cut: (ctx: Ctx) => Promise<unknown> }[] = [

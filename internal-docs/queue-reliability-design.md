@@ -483,3 +483,33 @@ for a queued message too.
 
 The chat shows the message once: `echoed` marks an item the chat already shows,
 and every path that empties the chat clears the mark or never sets it.
+
+## Task 48109646 - the cut message keeps its place
+
+A cut send ends only when its own wait ends, for example when the engine's start
+fails. `server/untaken-send.ts` keeps one record per send from the moment it
+claims the agent until the engine takes it or its caller has put the message
+back:
+
+- `flushQueue` waits for the open records before it takes its batch, so the older
+  message and the later one go in one turn. The wait is bounded
+  (`CONSUMER_DRAIN_TIMEOUT_MS`): after that the queue goes out, and the older
+  message follows when its send ends. A Stop closes the record at once: its
+  message does not come back.
+- The message goes back behind what was in the queue when it was sent, and ahead
+  of everything newer except a handoff brief.
+- `queueGoesFirst` is the one question for "queue it or send it": a new message,
+  command or skill waits while a record is open, a running flush still has a
+  queue, or the agent's files move.
+- An `abort()` between the claim and the turn cuts the send too. A swap there does
+  not: the send goes to the session it installs.
+- A cancel ends the wait for the usage reading. A process that dies does not.
+- After a stop in place, the cut send waits for the end of its own turn. That end
+  can come after the engine's answer, and would end the next turn.
+
+`BackendSession.send` answers `taken: false` when a close or a stop came before the
+engine got the input (Claude: while its MCP servers connect; OpenCode: before the
+prompt request). A Claude process that closes while it starts has taken the input
+and never saved it: only a Stop clears that send from the unsaved record, so after
+a Send now the reconcile puts it back. A send that the engine takes only after the
+Stop makes no record.

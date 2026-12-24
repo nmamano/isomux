@@ -4872,7 +4872,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.openCodeSessionMoved":
     "Folder {from} no longer exists. This session continues in {to}.",
   "systemEntries.codexInterruptFallback":
-    "Codex didn't honor the interrupt in time; falling back to a fresh session.",
+    "The agent did not stop in time. Isomux is restarting it.",
   "systemEntries.deliveryStalled": "Message delivery stalled; recovering.",
   "systemEntries.freshSessionAfterRestoreFailure":
     "Started a fresh session (previous one could not be restored).",

@@ -256,8 +256,9 @@ const PERMISSION_MODES: PermissionModeOption[] = [
 export interface SdkConversation {
   /** One stream of SDK messages spanning every turn of the conversation. */
   messages(): AsyncIterable<SDKMessage>;
-  /** Push a user message into the conversation. */
-  send(msg: string | SDKUserMessage): Promise<void>;
+  /** Push a user message into the conversation. False: the conversation
+   *  closed before the push. */
+  send(msg: string | SDKUserMessage): Promise<void | false>;
   /** Tear down the conversation. Idempotent; never throws. */
   close(): void;
   /** Per-session context-usage breakdown for /context, or null when unavailable. */
@@ -636,7 +637,7 @@ export function wrapV1Query(
       return q;
     },
     async send(msg) {
-      if (closed) return;
+      if (closed) return false;
       const userMsg: SDKUserMessage =
         typeof msg === "string"
           ? {
@@ -646,7 +647,7 @@ export function wrapV1Query(
             }
           : msg;
       if (mcpReady) await mcpReady;
-      if (closed) return;
+      if (closed) return false;
       input.push(userMsg);
     },
     close() {
@@ -1370,8 +1371,8 @@ export class ClaudeSession implements BackendSession {
             message: { role: "user", content: text },
             parent_tool_use_id: null,
           };
-    await this.conversation.send({ ...message, uuid });
-    return { inputId: uuid };
+    const pushed = await this.conversation.send({ ...message, uuid });
+    return pushed === false ? { taken: false } : { inputId: uuid };
   }
 
   approve(approvalId: string, decision: ApprovalDecision): Promise<void> {

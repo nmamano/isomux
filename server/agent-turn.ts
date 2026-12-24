@@ -26,13 +26,22 @@ import type { Attachment, QueuedMessage } from "../shared/types.ts";
 import {
   BackendSignedOutError,
   SessionSwappedError,
-  SwappedBeforeSendError,
   type ManagedAgent,
 } from "./internal-types.ts";
-import { memberUsageCap, UsageCapError } from "./member-usage-cap.ts";
+import {
+  memberUsageCap,
+  UsageCapError,
+  type Admission,
+} from "./member-usage-cap.ts";
 import { autoHandoffPossible } from "./auto-handoff.ts";
 import { SIGN_IN_NOTICE_TEXT } from "./provider-fallback.ts";
 import type { SettingsNoticeArm } from "./settings-notice.ts";
+import {
+  cancelErrorSince,
+  cutBeforeTurn,
+  settleSend,
+  type UntakenSend,
+} from "./untaken-send.ts";
 import { setTurnStarter, type TurnStarter } from "./usage-split.ts";
 
 export interface RunAgentTurnOpts {
@@ -71,6 +80,10 @@ export interface RunAgentTurnOpts {
   resend?: QueuedMessage[];
   /** This turn is that second send. */
   modelRetry?: boolean;
+  /** The record of this send, which the caller opened and closes
+   *  (server/untaken-send.ts). Unset: a handoff's brief turn, which no Send
+   *  now cuts. */
+  send?: UntakenSend;
 }
 
 // Dependency injection: agent-manager owns beginTurn and createTurnDeferred as
@@ -127,6 +140,10 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
   const { managed, sdkText, attachments, memberIds, onSendAccepted } = opts;
   const agentId = managed.info.id;
 
+  // A Stop or Send now after the caller claimed the agent.
+  const cut = opts.send && cutBeforeTurn(managed, opts.send);
+  if (cut) throw cut;
+
   // 1. Claim the turn lifecycle immediately. Concurrent ingress (sendMessage,
   // executeSkill, enqueueMessage's "isQueueIdleState" branch) would see the agent as
   // not-busy and skip the queue, leading to either a deferred supersession
@@ -150,27 +167,16 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
   // Snapshot the cancel token immediately after beginTurn. Built-in notice
   // assembly can await a context sample before pendingTurn is installed.
   const cancelTokenAtEntry = managed.sessionManager.turnCancelToken;
-  const contextGenAtEntry = managed.contextGen;
+  const contextGenAtEntry = opts.send?.contextGen ?? managed.contextGen;
   // The error of a cancel before the backend took the message, or null when
-  // nothing cancelled this turn. After a Stop it is a plain swap: the message
-  // stays unsent. After any other cancel the caller keeps the message for the
-  // next session. A conversation change ("carry") empties the chat, maybe
-  // only after this; a dropped conversation has emptied it already.
+  // nothing cancelled this turn.
   const cancelError = (
-    message: string,
+    message?: string,
     since = cancelTokenAtEntry,
-  ): SessionSwappedError | null => {
-    const cancel = managed.sessionManager.cancelSince(since);
-    if (!cancel) return null;
-    if (cancel.stopped) return new SessionSwappedError(message, cancel.reason);
-    return new SwappedBeforeSendError(
-      message,
-      cancel.reason,
-      cancel.reason !== "carry" && managed.contextGen === contextGenAtEntry,
-    );
-  };
+  ): SessionSwappedError | null =>
+    cancelErrorSince(managed, since, contextGenAtEntry, message);
   const checkCancelled = () => {
-    const cancelled = cancelError("Turn cancelled before send.");
+    const cancelled = cancelError();
     if (cancelled) throw cancelled;
   };
 
@@ -187,14 +193,25 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
     managed.sessionManager.session &&
     memberUsageCap().isEnabled()
   ) {
-    const admission = await memberUsageCap().admit(
-      managed.billingAccount ?? null,
-    );
+    // A cancel ends the wait: the reading can take longer than the queue
+    // waits for a cut send (untakenSendsSettled).
+    let off = () => {};
+    let admission: Admission | null;
+    try {
+      admission = await new Promise<Admission | null>((res, rej) => {
+        off = managed.sessionManager.onNextCancel(() => res(null));
+        memberUsageCap()
+          .admit(managed.billingAccount ?? null)
+          .then(res, rej);
+      });
+    } finally {
+      off();
+    }
     checkCancelled();
-    if (admission.kind === "refused") {
+    if (admission?.kind === "refused") {
       throw new UsageCapError(admission.retryAtMs);
     }
-    if (admission.kind === "admitted") usageHeadsUp = admission.headsUp;
+    if (admission?.kind === "admitted") usageHeadsUp = admission.headsUp;
   }
 
   // The bounded await inside buildContextNoticeBlock caps the added latency
@@ -333,6 +350,22 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
       finalText,
       attachments && attachments.length > 0 ? attachments : undefined,
     );
+    if (receipt?.taken === false) {
+      // A close or a stop came before the engine got the input. With no
+      // cancel the engine ended the turn itself, and the turn's end says why.
+      const { streamEndToken } = managed.sessionManager;
+      const cancelled = cancelError(
+        undefined,
+        Math.max(cancelTokenAtEntry, streamEndToken),
+      );
+      if (cancelled) {
+        // After a stop in place the turn's end can come after this answer.
+        // Wait for it, or it would end the next turn.
+        await turn.catch(() => {});
+        throw cancelled;
+      }
+    }
+    if (opts.send) settleSend(managed, opts.send, true);
     // Send accepted: consume the fullness notice NOW (never before send, so a
     // failed send doesn't burn a once-per-generation notice). The sample-commit
     // path never touches this set, so runAgentTurn is its sole mutator - see
@@ -402,8 +435,12 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
     // Before onSendAccepted: its queue drain writes the record in the same
     // store write that takes the items out of the queue. Only for the
     // session the send went to: a swap during the send installed another
-    // one, and these items do not belong to its conversation.
-    if (managed.sessionManager.session === sentTo)
+    // one, and these items do not belong to its conversation. Not after a
+    // Stop during the send: the record would send the stopped message again.
+    if (
+      managed.sessionManager.session === sentTo &&
+      !managed.sessionManager.cancelSince(cancelTokenAtEntry)?.stopped
+    )
       deps.recordUnsavedDelivery(
         managed,
         opts.resend,
@@ -467,8 +504,7 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
       else {
         const { streamEndToken } = managed.sessionManager;
         if (settled !== err && streamEndToken > cancelTokenAtEntry)
-          thrown =
-            cancelError("Turn cancelled before send.", streamEndToken) ?? err;
+          thrown = cancelError(undefined, streamEndToken) ?? err;
       }
     }
   }

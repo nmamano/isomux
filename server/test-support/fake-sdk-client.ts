@@ -50,7 +50,7 @@ export class FakeSdkConversation implements SdkConversation {
     }
   }
 
-  send(msg: string | SDKUserMessage): Promise<void> {
+  send(msg: string | SDKUserMessage): Promise<void | false> {
     this.sends.push(msg);
     return Promise.resolve();
   }

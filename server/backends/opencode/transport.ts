@@ -980,12 +980,13 @@ export class OpenCodeTransport {
     };
   }
 
-  // Resolves with the prompt's id once OpenCode answered it (null when the
-  // turn ended before an answer): it names the input (settleInputs).
+  // Resolves with the id of the input once OpenCode answered the prompt
+  // (settleInputs), false when OpenCode did not get it, or null when it can
+  // have it but gave no answer.
   async send(
     parts: OpenCodePromptPart[],
     sink: EventSink,
-  ): Promise<string | null> {
+  ): Promise<string | null | false> {
     // The owned turn reads a stream of its own. A turn of OpenCode's own ends
     // first: the desk shows it busy, so a message waits for it anyway.
     this.stopWatcher();
@@ -1004,6 +1005,8 @@ export class OpenCodeTransport {
     // The id the current attempt gave its prompt's input; null until its
     // prompt goes out.
     let promptInput: string | null = null;
+    // What send returns: false until an attempt's prompt request starts.
+    let taken: string | null | false = false;
     // The step a failure happened in, for the journal.
     let step: OpenCodeTurnStep | undefined;
     // 1 for the first attempt, 2 for its one retry on a new server (task
@@ -1107,14 +1110,14 @@ export class OpenCodeTransport {
         new Error(),
         "OpenCode cannot send a turn without an Isomux system prompt",
       );
-      return null;
+      return taken;
     }
     if (this.systemPrompt.includes(OPENCODE_TURN_HANDLE_PLACEHOLDER)) {
       fail(
         new Error(),
         "OpenCode cannot send office instructions without an authority binding",
       );
-      return null;
+      return taken;
     }
     // A skill's office calls carry the turn handle placeholder too
     // (command-handlers.ts executeSkill).
@@ -1134,7 +1137,7 @@ export class OpenCodeTransport {
           new Error(),
           "OpenCode cannot send office calls without an authority binding",
         );
-        return null;
+        return taken;
       }
       turnText = fillAuthority(turnText, this.authorityBinding);
     }
@@ -1401,6 +1404,7 @@ export class OpenCodeTransport {
         promptInput = chosen;
         promptOut = true;
         const postPrompt = () => {
+          taken = null;
           this.promptSent = true;
           this.promptSentAt = Date.now();
           return this.request(`/api/session/${session}/prompt`, {
@@ -1425,6 +1429,7 @@ export class OpenCodeTransport {
           // more, with the same id: the 404 took no input. No steer is
           // admitted until then, or it would run before the input.
           this.promptSent = false;
+          taken = false;
           try {
             await this.request(`/api/session/${session}/move`, {
               method: "POST",
@@ -1475,6 +1480,7 @@ export class OpenCodeTransport {
         if (input !== chosen)
           throw new Error("OpenCode returned an invalid prompt answer.");
         this.turnInput.id = input;
+        taken = input;
         // The send's receipt names the first attempt's input, which the
         // retry withdrew: the office's record takes the new id.
         if (lost?.input)
@@ -1505,7 +1511,7 @@ export class OpenCodeTransport {
       }
     };
     await runAttempt(1);
-    return this.turnInput.id;
+    return taken;
   }
 
   // The shared server was lost under the turn, and nothing the turn did

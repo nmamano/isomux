@@ -503,6 +503,7 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       ptySidecar: null,
       ptyBuffer: "",
       messageQueue: [],
+      untakenSends: new Set(),
       autoResumeInProgress: false,
       failedTurnRecoveryUsed: false,
       flush: newFlushState(),

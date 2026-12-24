@@ -373,13 +373,14 @@ class OpenCodeServerSession implements BackendSession {
     attachments: AttachmentSpec[] | undefined,
     delivery: AttachmentDelivery | undefined,
   ): Promise<SendReceipt> {
-    const inputId = await this.transport.send(
+    const input = await this.transport.send(
       delivery
         ? limitedPromptParts(text, attachments, this.agentId, delivery)
         : buildOpenCodePromptParts(text, attachments, this.agentId),
       this.push,
     );
-    return inputId ? { inputId } : {};
+    if (input === false) return { taken: false };
+    return input === null ? {} : { inputId: input };
   }
 
   async approve(approvalId: string, decision: ApprovalDecision): Promise<void> {

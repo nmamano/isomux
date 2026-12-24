@@ -367,7 +367,7 @@ describe("wrapV1Query", () => {
     const input = makePushableInput<SDKUserMessage>();
     const conv = wrapV1Query(q, input, new AbortController());
     conv.close();
-    await conv.send("late");
+    expect(await conv.send("late")).toBe(false);
     // Iterator should have ended after close; no late items leak through.
     const it = input.iterable[Symbol.asyncIterator]();
     expect((await it.next()).done).toBe(true);
@@ -1084,6 +1084,26 @@ describe("registerMcpServers", () => {
     expect(((await it.next()).value as SDKUserMessage).message.content).toBe(
       "second",
     );
+  });
+
+  // Task 48109646: the message was reported as taken, and nobody sent it again.
+  it("says a message was not pushed when the conversation closes while it waits for the servers", async () => {
+    const q = new FakeQuery();
+    let settle!: (value: unknown) => void;
+    q.setMcpServers = () => new Promise((resolve) => (settle = resolve));
+    const input = makePushableInput<SDKUserMessage>();
+    const conv = wrapV1Query(
+      q,
+      input,
+      new AbortController(),
+      registerMcpServers(q, mcp),
+    );
+    const sent = conv.send("first");
+    conv.close();
+    settle({ added: ["isomux-docs"], removed: [], errors: {} });
+    expect(await sent).toBe(false);
+    const it = input.iterable[Symbol.asyncIterator]();
+    expect((await it.next()).done).toBe(true);
   });
 
   it("logs failed servers by name, never the SDK's error text", async () => {

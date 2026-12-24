@@ -436,6 +436,42 @@ describe("OpenCode pinned transport", () => {
       expect(cancels(fake)).toEqual([]);
     });
 
+    // Task 48109646: a turn stopped or closed before its prompt goes out was
+    // reported as taken, and nobody sent it again. MUTANT for the early
+    // close: the receipt read from the state of the turn before.
+    for (const [end, when] of [
+      ["abort", "before the prompt"],
+      ["close", "before the prompt"],
+      ["close", "before the turn begins"],
+    ] as const) {
+      it(`says the input was not taken after ${end}() ${when}`, async () => {
+        let hold = false;
+        let held = false;
+        let answer = () => {};
+        const { fake, session } = settleHarness([], {
+          pendingInputs: false,
+          turns: [oneShotTurn([oneShot.succeeded()])],
+          override: (route) => {
+            if (route !== "model.select" || !hold) return undefined;
+            held = true;
+            return new Promise<Response>((resolve) => {
+              answer = () => resolve(new Response(null, { status: 204 }));
+            });
+          },
+        });
+        expect(await session.send("taken")).toEqual({ inputId: fake.input(1) });
+        expect((await untilCompleted(session))?.status).toBe("completed");
+        hold = true;
+        const second = session.send("cut");
+        if (when === "before the prompt") while (!held) await Bun.sleep(2);
+        const ended = session[end]();
+        answer();
+        await ended;
+        expect(await second).toEqual({ taken: false });
+        expect(fake.prompts()).toBe(1);
+      });
+    }
+
     // MUTANT: no withdraw for an input the conversation lacks (dies on the
     // row state: the resend would go in beside it).
     it("withdraws an input the conversation does not hold", async () => {

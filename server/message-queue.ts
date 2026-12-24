@@ -35,6 +35,7 @@ import {
 import type { BackendSession } from "./backends/types.ts";
 import { getAgentTokenIdentity } from "./identity/tokens.ts";
 import { AGENT_DOES_NOT_FIT, agentPackSender } from "./identity/agent-fit.ts";
+import { settleSend, type UntakenSend } from "./untaken-send.ts";
 import { agentSenderLabel, decide } from "./policy/core.ts";
 import {
   agentSenderFacts,
@@ -46,6 +47,7 @@ import {
 import {
   inMultiStepFlow,
   type AgentEvent,
+  SwappedBeforeSendError,
   type EnqueueResult,
   type ManagedAgent,
   type SendNowResult,
@@ -70,6 +72,17 @@ export const TOOL_BOUNDARY_NOTE =
 // member cannot reach the receiver's room (task 9d6ea9e9).
 export const OUTSIDE_ROOMS_NOTICE =
   "[Isomux: this sender's manager cannot see your room. Share with this sender only what you would share with its manager.]";
+
+// A direct send (member message, command, edited message) as it goes back in
+// the queue.
+export interface DirectSend {
+  text: string;
+  sdkText?: string;
+  native?: boolean;
+  attachments?: Attachment[];
+  ask?: AskRef;
+  sender: QueuedMessage["sender"];
+}
 
 export interface MessageQueueDeps {
   agents: Map<string, ManagedAgent>;
@@ -1003,6 +1016,9 @@ export function createMessageQueue(deps: MessageQueueDeps) {
   ): number {
     const items = unsavedItemsToSendAgain(managed, droppedId);
     if (!items) return 0;
+    // The process never reported a session, so its turn never ran.
+    if (managed.unsavedDelivery?.sessionId === null)
+      for (const g of managed.unsavedDelivery.groups) g.undoInterrupt?.();
     managed.unsavedDelivery = null;
     const back: QueuedMessage[] = [];
     for (const item of cleanedForSendAgain(items, echoed)) {
@@ -1076,9 +1092,9 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     const settled = new Set<UnsavedSend>(live);
     record.groups = record.groups.filter((g) => !settled.has(g));
     if (record.groups.length === 0) managed.unsavedDelivery = null;
-    const items = live
-      .filter((g) => !saved.has(g.inputId))
-      .flatMap((g) => g.items);
+    const unsaved = live.filter((g) => !saved.has(g.inputId));
+    for (const g of unsaved) g.undoInterrupt?.();
+    const items = unsaved.flatMap((g) => g.items);
     const back: QueuedMessage[] = [];
     for (const item of cleanedForReconcile(items, managed.messageQueue)) {
       back.push({
@@ -1205,8 +1221,12 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       handoff?: boolean;
       // A direct send the backend did not take (requeueDirectSend). Not
       // marked as queued during a busy turn: it was sent before that turn.
-      // `echoed`: the chat already shows it.
-      resend?: { echoed: boolean };
+      // `echoed`: the chat already shows it. `queuedBefore`: what was in the
+      // queue when it was sent.
+      resend?: {
+        echoed: boolean;
+        queuedBefore: UntakenSend["queuedBefore"];
+      };
       // QueuedMessage.ask.
       ask?: AskRef;
       // QueuedMessage.limitResume.
@@ -1336,11 +1356,13 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       attachments: msg.attachments,
       queuedAt: Date.now(),
     };
-    // A resend was sent before what queued during its turn, so it goes first.
-    const firstBusy = msg.resend
-      ? managed.messageQueue.findIndex((m) => m.queuedDuringBusyTurn)
+    // A resend goes ahead of what came after it, but not of a handoff brief,
+    // which opens the fresh session.
+    const before = msg.resend?.queuedBefore;
+    const firstNewer = before
+      ? managed.messageQueue.findIndex((m) => !before.has(m) && !m.handoff)
       : -1;
-    if (firstBusy >= 0) managed.messageQueue.splice(firstBusy, 0, item);
+    if (firstNewer >= 0) managed.messageQueue.splice(firstNewer, 0, item);
     else managed.messageQueue.push(item);
     // Transactional acceptance: item + dedupe key land in
     // memory, then ONE combined durable write. On failure both are rolled back
@@ -1473,6 +1495,54 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     return { ok: true, queued: true, messageId: id };
   }
 
+  // A direct send whose session ended or changed before the backend took it
+  // goes back in the queue, and the post-swap flush (or enqueue's own idle
+  // flush) delivers it to the next session. Returns whether `err` was that
+  // case. When the chat was emptied meanwhile, the delivery writes its entry.
+  function requeueSwappedSend(
+    agentId: string,
+    err: unknown,
+    direct: DirectSend,
+    send: UntakenSend,
+  ): boolean {
+    if (!(err instanceof SwappedBeforeSendError)) return false;
+    if (!agents.has(agentId)) return true;
+    requeueDirectSend(agentId, direct, send, { echoed: err.chatKept });
+    return true;
+  }
+
+  // A direct send the backend did not take goes back in the queue, ahead of
+  // what came after it. `echoed`: the chat still shows it.
+  function requeueDirectSend(
+    agentId: string,
+    direct: DirectSend,
+    send: UntakenSend,
+    { echoed }: { echoed: boolean },
+  ): void {
+    const result = enqueueMessage(agentId, {
+      ...direct,
+      resend: { echoed, queuedBefore: send.queuedBefore },
+    });
+    if (!result.ok) {
+      addLogEntry(
+        agentId,
+        "system",
+        msg("systemEntries.queueFailed", { error: result.error }),
+      );
+    }
+  }
+
+  // The caller of runAgentTurn is done with its send, and has put back the
+  // message the engine did not take.
+  function closeSend(
+    agentId: string,
+    managed: ManagedAgent,
+    send: UntakenSend,
+  ): void {
+    if (settleSend(managed, send, false) && agents.get(agentId) === managed)
+      persistQueueState(agentId, managed);
+  }
+
   // Restore's hygiene: drop the records of agents that no longer exist (e.g.
   // killed while the store write failed, or removed from agents.json by hand).
   // Copy-on-success like every store write.
@@ -1513,6 +1583,9 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     readPersistedQueueRecord,
     queueKeyDelivered,
     requeueUnsavedDelivery,
+    requeueSwappedSend,
+    requeueDirectSend,
+    closeSend,
     reconcileUnsavedDelivery,
     generateQueuedId,
     isQueueIdleState,

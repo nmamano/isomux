@@ -477,6 +477,9 @@ describe("conversation changes carry the queue to the next session (df2c820b)", 
     const { mgr, logs, info, fake, old } = await busyWithTwoQueued({
       session: { manualSend: true },
     });
+    // The engine took the message whose turn the /clear cuts.
+    old.releaseSends();
+    await sleep(20);
     const from = logs.length;
     await mgr.sendMessage(info.id, "/clear");
     expect(old.closed).toBe(true);

@@ -154,7 +154,7 @@ export class FakeSession implements BackendSession {
   private readonly hangOnClose: boolean;
   private readonly planModeError?: Error;
   private sendWaiters: {
-    resolve: () => void;
+    resolve: (receipt?: SendReceipt) => void;
     reject: (err: unknown) => void;
   }[] = [];
 
@@ -260,11 +260,12 @@ export class FakeSession implements BackendSession {
     this.wake();
   }
 
-  // Settle all parked manualSend sends successfully (in call order).
-  releaseSends(): void {
+  // Settle all parked manualSend sends successfully (in call order), or with
+  // `receipt` in place of their own.
+  releaseSends(receipt?: SendReceipt): void {
     const waiters = this.sendWaiters;
     this.sendWaiters = [];
-    for (const w of waiters) w.resolve();
+    for (const w of waiters) w.resolve(receipt);
   }
 
   // Settle all parked manualSend sends with a rejection (in call order).
@@ -306,9 +307,12 @@ export class FakeSession implements BackendSession {
     if (inputId) this.receipts.push(inputId);
     this.onSend?.(text, attachments, this);
     if (this.manualSend) {
-      await new Promise<void>((resolve, reject) => {
-        this.sendWaiters.push({ resolve, reject });
-      });
+      const receipt = await new Promise<SendReceipt | undefined>(
+        (resolve, reject) => {
+          this.sendWaiters.push({ resolve, reject });
+        },
+      );
+      if (receipt) return receipt;
     }
     if (inputId) return { inputId };
   }
