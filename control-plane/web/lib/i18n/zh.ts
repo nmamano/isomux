@@ -123,18 +123,16 @@ export const zh: Catalog = {
     "此密钥用于访问整个服务器，而不仅是 Isomux 办公室。以管理员身份安装软件、管理或修复服务器时都需要此密钥。它在浏览器本地生成，仅向你显示。请将其保存在只有你能访问的位置。设置后，我们会移除自己的服务器访问权限，因此之后无法生成新密钥。",
   "signup.keyHowTo":
     "<label>使用方法：</label>这是 SSH 私钥。聊天机器人可以指导你通过终端使用它访问服务器，本地计算机上运行的智能体也可以用它代为访问服务器。",
-  "signup.keyHidden": "私钥已隐藏",
-  "signup.keyHide": "隐藏私钥",
-  "signup.keyReveal": "显示私钥",
-  "signup.keyCopy": "复制私钥",
+  "signup.keyHide": "隐藏",
+  "signup.keyReveal": "显示",
+  "signup.keyCopy": "复制",
   "signup.keyCopied": "已复制",
   "signup.keyDownload": "下载私钥",
   "signup.keySaved": "我已保存",
   "signup.saveKeyReason": "请先保存服务器管理员密钥，再继续。",
   "signup.cryptoError":
     "浏览器无法在此页面上创建或复制服务器管理员密钥。请使用当前版本的浏览器，通过 HTTPS 打开注册页面后重试。",
-  "signup.clipboardError":
-    "浏览器无法复制服务器管理员密钥。请显示密钥，然后从字段中选择密钥。",
+  "signup.clipboardError": "无法复制密钥。请点击“显示”后手动复制。",
   "signup.checkoutError": "暂时无法打开付款页面。请稍后重试。",
   "signup.refusedError": "无法继续注册。请重新加载页面后重试。",
   "policy.notice":

@@ -9,6 +9,7 @@ import {
   generateServerAdministratorKey,
   type ServerAdministratorKey,
 } from "./server-administrator-key";
+import { ServerKeyBox } from "./server-key-box";
 import type { SupportedLanguageCode } from "../lib/i18n/languages";
 import { signupSourceFields } from "../lib/signup-source";
 import { trackSignupStep } from "../lib/analytics";
@@ -70,13 +71,10 @@ export function SignupForm({
   const [saved, setSaved] = useState(false);
   /** The key-saved step goes once per page, however often the box is ticked. */
   const keySavedSent = useRef(false);
-  const [copied, setCopied] = useState(false);
-  const [revealed, setRevealed] = useState(false);
   const [error, setError] = useState<FormError | null>(
     initialError ? { kind: "text", text: initialError } : null,
   );
   const [submitting, setSubmitting] = useState(false);
-  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const errorRef = useRef<HTMLParagraphElement | null>(null);
   const { t, rich } = webTranslatorFor(language);
 
@@ -94,46 +92,9 @@ export function SignupForm({
     });
   }, []);
 
-  useEffect(
-    () => () => {
-      if (copiedTimer.current) clearTimeout(copiedTimer.current);
-    },
-    [],
-  );
-
   useEffect(() => {
     if (error) errorRef.current?.scrollIntoView({ block: "nearest" });
   }, [error]);
-
-  async function copyPrivateKey(): Promise<void> {
-    if (!key) return;
-    try {
-      await navigator.clipboard.writeText(key.privateKey);
-      setCopied(true);
-      if (copiedTimer.current) clearTimeout(copiedTimer.current);
-      copiedTimer.current = setTimeout(() => {
-        setCopied(false);
-        copiedTimer.current = null;
-      }, 2_000);
-    } catch {
-      setCopied(false);
-      setError(asError("signup.clipboardError"));
-    }
-  }
-
-  function downloadPrivateKey(): void {
-    if (!key) return;
-    const url = URL.createObjectURL(
-      new Blob([key.privateKey], { type: "application/octet-stream" }),
-    );
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "isomux-server-administrator-key";
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-  }
 
   async function submit(
     event: React.FormEvent<HTMLFormElement>,
@@ -253,62 +214,20 @@ export function SignupForm({
               label: (chunk) => <strong>{chunk}</strong>,
             })}
           </span>
-          <span className="key-field">
-            <textarea
-              data-testid="server-administrator-private-key"
-              rows={8}
-              readOnly
-              value={revealed ? (key?.privateKey ?? "") : ""}
-              placeholder={t("signup.keyHidden")}
-              autoComplete="off"
-              spellCheck={false}
-            />
-            <button
-              className="key-reveal"
-              type="button"
-              onClick={() => setRevealed((current) => !current)}
-              disabled={!key}
-              aria-pressed={revealed}
-            >
-              {revealed ? t("signup.keyHide") : t("signup.keyReveal")}
-            </button>
-            <button
-              className="key-copy"
-              type="button"
-              onClick={() => void copyPrivateKey()}
-              disabled={!key}
-            >
-              {t("signup.keyCopy")}
-            </button>
-            <span className="copy-status" aria-live="polite">
-              {copied ? t("signup.keyCopied") : ""}
-            </span>
-            <button
-              className="key-download"
-              type="button"
-              onClick={downloadPrivateKey}
-              disabled={!key}
-            >
-              {t("signup.keyDownload")}
-            </button>
-          </span>
-          <label className="key-confirm">
-            <input
-              type="checkbox"
-              checked={saved}
-              onChange={(event) => {
-                const checked = event.target.checked;
-                if (checked && !keySavedSent.current) {
-                  keySavedSent.current = true;
-                  trackSignupStep("key_saved");
-                }
-                setSaved(checked);
-              }}
-              disabled={!key}
-            />{" "}
-            {t("signup.keySaved")}
-          </label>
         </p>
+        <ServerKeyBox
+          language={language}
+          privateKey={key?.privateKey ?? null}
+          saved={saved}
+          onSavedChange={(checked) => {
+            if (checked && !keySavedSent.current) {
+              keySavedSent.current = true;
+              trackSignupStep("key_saved");
+            }
+            setSaved(checked);
+          }}
+          onCopyFailed={() => setError(asError("signup.clipboardError"))}
+        />
       </section>
       <div className="signup-pay">
         <PolicyNotice language={language} />

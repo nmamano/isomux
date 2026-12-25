@@ -158,10 +158,9 @@ export const es: Catalog = {
     "Esta clave da acceso a todo tu servidor, no solo a la oficina de Isomux. La necesitas para instalar software como administrador y para gestionar o reparar tu servidor. Se ha generado en tu navegador y solo se te muestra a ti. Guárdala en un sitio al que solo tú tengas acceso. No podemos crear otra más tarde porque nos bloqueamos el acceso a tu servidor después de la configuración.",
   "signup.keyHowTo":
     "<label>Cómo usarla:</label> Es una clave privada SSH. Un chatbot puede guiarte para usarla y acceder a tu servidor desde un terminal, o un agente que se ejecute en tu ordenador puede usarla para acceder al servidor por ti.",
-  "signup.keyHidden": "Clave privada oculta",
-  "signup.keyHide": "Ocultar la clave privada",
-  "signup.keyReveal": "Mostrar la clave privada",
-  "signup.keyCopy": "Copiar la clave privada",
+  "signup.keyHide": "Ocultar",
+  "signup.keyReveal": "Mostrar",
+  "signup.keyCopy": "Copiar",
   "signup.keyCopied": "Copiada",
   "signup.keyDownload": "Descargar la clave privada",
   "signup.keySaved": "La he guardado",
@@ -170,7 +169,7 @@ export const es: Catalog = {
   "signup.cryptoError":
     "Tu navegador no puede crear ni copiar la clave de administrador del servidor en esta página. Abre la página de registro por HTTPS en un navegador actual y vuelve a intentarlo.",
   "signup.clipboardError":
-    "Tu navegador no ha podido copiar la clave de administrador del servidor. Muestra la clave y selecciónala desde el campo.",
+    "No se ha podido copiar la clave. Usa Mostrar y cópiala a mano.",
   "signup.checkoutError":
     "No hemos podido abrir una página de pago ahora mismo. Vuelve a intentarlo en un momento.",
   "signup.refusedError":

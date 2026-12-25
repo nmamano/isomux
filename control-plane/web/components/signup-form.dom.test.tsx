@@ -109,10 +109,11 @@ function button(selector: string): HTMLButtonElement {
   return container.querySelector(selector) as HTMLButtonElement;
 }
 
-function privateKeyBox(): HTMLTextAreaElement {
-  return container.querySelector(
+/** The field with the private key; null while the key is hidden. */
+function privateKeyBox(): HTMLTextAreaElement | null {
+  return container.querySelector<HTMLTextAreaElement>(
     '[data-testid="server-administrator-private-key"]',
-  ) as HTMLTextAreaElement;
+  );
 }
 
 async function click(element: HTMLElement): Promise<void> {
@@ -124,7 +125,9 @@ async function click(element: HTMLElement): Promise<void> {
 
 async function reveal(): Promise<string> {
   await click(button(".key-reveal"));
-  return privateKeyBox().value;
+  const box = privateKeyBox();
+  if (!box) throw new Error("the private key is not shown");
+  return box.value;
 }
 
 /** The base64 body lines of an OpenSSH private key, at full width. */
@@ -134,12 +137,61 @@ function bodyLines(privateKey: string): string[] {
     .filter((line) => line.length === 70 && !line.startsWith("-----"));
 }
 
-test("the private key is shown only on request", async () => {
+test("the private key is shown only on request, below its buttons, and can be hidden again", async () => {
   await renderWithKey();
-  expect(privateKeyBox().value).toBe("");
+  const showLabel = button(".key-reveal").textContent;
+  expect(privateKeyBox()).toBeNull();
+
   const shown = await reveal();
   expect(shown).toContain("BEGIN OPENSSH PRIVATE KEY");
   expect(bodyLines(shown).length).toBeGreaterThan(0);
+  expect(button(".key-reveal").textContent).not.toBe(showLabel);
+  for (const name of [".key-download", ".key-copy", ".key-reveal"]) {
+    const position = button(name).compareDocumentPosition(privateKeyBox()!);
+    expect([name, position & Node.DOCUMENT_POSITION_FOLLOWING]).toEqual([
+      name,
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    ]);
+  }
+
+  await click(button(".key-reveal"));
+  expect(privateKeyBox()).toBeNull();
+  expect(button(".key-reveal").textContent).toBe(showLabel);
+});
+
+test("copy takes the whole hidden key and says so, and a refused copy shows an error instead", async () => {
+  const copied: string[] = [];
+  let refuse = false;
+  const write = spyOn(navigator.clipboard, "writeText").mockImplementation(
+    async (text: string) => {
+      if (refuse) throw new Error("denied");
+      copied.push(text);
+    },
+  );
+  try {
+    await renderWithKey();
+    const copyLabel = button(".key-copy").textContent;
+    const status = () => container.querySelector(".copy-status")?.textContent;
+    const alert = () => container.querySelector('[data-testid="signup-error"]');
+    expect(status()).toBe("");
+
+    await click(button(".key-copy"));
+    expect(button(".key-copy").textContent).not.toBe(copyLabel);
+    expect(status()).not.toBe("");
+    expect(privateKeyBox()).toBeNull();
+    expect(alert()).toBeNull();
+
+    refuse = true;
+    await click(button(".key-copy"));
+    expect(button(".key-copy").textContent).toBe(copyLabel);
+    expect(status()).toBe("");
+    expect(alert()).not.toBeNull();
+
+    // The field is the way out of a refused copy, so it holds the same text.
+    expect(copied).toEqual([await reveal()]);
+  } finally {
+    write.mockRestore();
+  }
 });
 
 test("submit sends the public line and no part of the private key", async () => {

@@ -19,6 +19,20 @@ function expectPoliciesBefore(html: string, marker: string) {
   }
 }
 
+/** The opening tag of the button that has the class `name`. */
+function buttonTag(html: string, name: string): string {
+  const tag = [...html.matchAll(/<button[^>]*>/g)]
+    .map((match) => match[0])
+    .find((candidate) =>
+      candidate
+        .match(/class="([^"]*)"/)?.[1]
+        .split(" ")
+        .includes(name),
+    );
+  if (!tag) throw new Error(`no button with the class ${name}`);
+  return tag;
+}
+
 test("the server render offers each plan, keeps the key hidden, and orders the form", () => {
   const html = renderToStaticMarkup(
     <SignupForm
@@ -56,11 +70,13 @@ test("the server render offers each plan, keeps the key hidden, and orders the f
   expect(html).toContain("4 vCPU, 8 GB RAM, 100 GB SSD");
   expect(html).toContain("8 vCPU, 24 GB RAM, 300 GB SSD");
 
-  // Coupon, then the key, then the saved-key confirmation, then the policies,
-  // then the payment button.
+  // Coupon, then the key buttons with the download first, then the saved-key
+  // confirmation, then the policies, then the payment button.
   const order = [
     'data-testid="coupon"',
-    'data-testid="server-administrator-private-key"',
+    buttonTag(html, "key-download"),
+    buttonTag(html, "key-copy"),
+    buttonTag(html, "key-reveal"),
     'class="key-confirm"',
     `href="${POLICY_HREFS[0]}"`,
     'data-testid="signup-submit"',
@@ -69,20 +85,14 @@ test("the server render offers each plan, keeps the key hidden, and orders the f
   expect([...order].sort((a, b) => a - b)).toEqual(order);
   expectPoliciesBefore(html, 'data-testid="signup-submit"');
 
-  // No key exists before the browser makes one: the key field is empty and
+  // No key exists before the browser makes one: there is no key field, and
   // every control that needs a key, and the payment button, is off.
   expect(html).not.toContain("PRIVATE KEY");
-  expect(html).toMatch(
-    /data-testid="server-administrator-private-key"[^>]*><\/textarea>/,
-  );
-  for (const control of [
-    /class="key-reveal"[^>]*disabled=""/,
-    /class="key-copy"[^>]*disabled=""/,
-    /class="key-download"[^>]*disabled=""/,
-    /data-testid="signup-submit"[^>]*disabled=""/,
-  ]) {
-    expect(html).toMatch(control);
+  expect(html).not.toContain("<textarea");
+  for (const name of ["key-download", "key-copy", "key-reveal"]) {
+    expect(buttonTag(html, name)).toContain('disabled=""');
   }
+  expect(html).toMatch(/data-testid="signup-submit"[^>]*disabled=""/);
   expect(html).not.toContain("aria-describedby");
 });
 

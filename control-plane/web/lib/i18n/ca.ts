@@ -156,10 +156,9 @@ export const ca: Catalog = {
     "Aquesta clau dona accés a tot el teu servidor, no només a l'oficina d'Isomux. La necessites per instal·lar programari com a administrador i per gestionar o reparar el teu servidor. S'ha generat al teu navegador i només se't mostra a tu. Desa-la en un lloc on només tu hi tinguis accés. No en podem crear una altra més tard perquè ens bloquegem l'accés al teu servidor després de la configuració.",
   "signup.keyHowTo":
     "<label>Com fer-la servir:</label> És una clau privada SSH. Un chatbot et pot guiar per fer-la servir i accedir al teu servidor des d'un terminal, o un agent que s'executi al teu ordinador la pot fer servir per accedir al servidor per tu.",
-  "signup.keyHidden": "Clau privada amagada",
-  "signup.keyHide": "Amaga la clau privada",
-  "signup.keyReveal": "Mostra la clau privada",
-  "signup.keyCopy": "Copia la clau privada",
+  "signup.keyHide": "Amaga",
+  "signup.keyReveal": "Mostra",
+  "signup.keyCopy": "Copia",
   "signup.keyCopied": "Copiada",
   "signup.keyDownload": "Descarrega la clau privada",
   "signup.keySaved": "L'he desada",
@@ -168,7 +167,7 @@ export const ca: Catalog = {
   "signup.cryptoError":
     "El teu navegador no pot crear ni copiar la clau d'administrador del servidor en aquesta pàgina. Obre la pàgina de registre per HTTPS en un navegador actual i torna-ho a provar.",
   "signup.clipboardError":
-    "El teu navegador no ha pogut copiar la clau d'administrador del servidor. Mostra la clau i selecciona-la des del camp.",
+    "No s'ha pogut copiar la clau. Fes servir Mostra i copia-la a mà.",
   "signup.checkoutError":
     "No hem pogut obrir una pàgina de pagament ara mateix. Torna-ho a provar d'aquí a un moment.",
   "signup.refusedError":

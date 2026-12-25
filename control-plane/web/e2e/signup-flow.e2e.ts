@@ -93,10 +93,8 @@ async function submitSignup(
 ): Promise<string> {
   await page.goto(`${BASE}/signup?another=1`);
   await page.waitForFunction(() => {
-    const reveal = [...document.querySelectorAll("button")].find(
-      (button) => button.textContent === "Reveal private key",
-    );
-    return reveal instanceof HTMLButtonElement && !reveal.disabled;
+    const reveal = document.querySelector<HTMLButtonElement>(".key-reveal");
+    return reveal !== null && !reveal.disabled;
   });
   await page.fill('[data-testid="office-name"]', name);
   if (coupon) await page.fill('[data-testid="coupon"]', coupon);
@@ -108,9 +106,9 @@ async function submitSignup(
           !document.documentElement.innerHTML.includes(
             "-----BEGIN OPENSSH PRIVATE KEY-----",
           ) &&
-          document.querySelector<HTMLTextAreaElement>(
+          document.querySelector(
             '[data-testid="server-administrator-private-key"]',
-          )?.value === "",
+          ) === null,
       ),
     );
     const submit = page.locator('[data-testid="signup-submit"]');
@@ -128,30 +126,32 @@ async function submitSignup(
       "the promotional code appears before the administrator key",
       await page.evaluate(() => {
         const promo = document.querySelector('[data-testid="coupon"]');
-        const privateKey = document.querySelector(
-          '[data-testid="server-administrator-private-key"]',
-        );
+        const keyStep = document.querySelector(".key-download");
         return !!(
           promo &&
-          privateKey &&
-          promo.compareDocumentPosition(privateKey) &
+          keyStep &&
+          promo.compareDocumentPosition(keyStep) &
             Node.DOCUMENT_POSITION_FOLLOWING
         );
       }),
     );
   }
-  await page.click('button:has-text("Copy private key")');
+  const copyLabel = await page.textContent(".key-copy");
+  await page.click(".key-copy");
   if (options.verifyUx) {
     await page
-      .waitForSelector('.copy-status:has-text("Copied")', { timeout: 2_000 })
+      .waitForSelector(".copy-status:not(:empty)", {
+        state: "attached",
+        timeout: 2_000,
+      })
       .catch(() => {});
     check(
       "copying the private key shows success feedback",
-      (await page.locator(".copy-status").textContent()) === "Copied" &&
-        (await page.locator('button:has-text("Copy private key")').isVisible()),
+      (await page.textContent(".copy-status")) !== "" &&
+        (await page.textContent(".key-copy")) !== copyLabel,
     );
     const downloadPromise = page.waitForEvent("download");
-    await page.click('button:has-text("Download private key")');
+    await page.click(".key-download");
     const download = await downloadPromise;
     const downloadedPath = await download.path();
     const copiedPrivate = await page.evaluate(() =>
@@ -163,14 +163,14 @@ async function submitSignup(
         fs.readFileSync(downloadedPath, "utf8") === copiedPrivate &&
         (await page
           .locator('[data-testid="server-administrator-private-key"]')
-          .inputValue()) === "" &&
+          .count()) === 0 &&
         (await page.locator('a[href^="blob:"]').count()) === 0,
     );
     await page.screenshot({
       path: "/tmp/signup-key-hidden.png",
       fullPage: true,
     });
-    await page.click('button:has-text("Reveal private key")');
+    await page.click(".key-reveal");
     check(
       "explicit reveal puts the private key in the field",
       (
@@ -184,7 +184,7 @@ async function submitSignup(
       fullPage: true,
     });
   }
-  await page.click('label:has-text("I saved it") input');
+  await page.click(".key-confirm input");
   if (options.verifyUx) {
     check(
       "saving the key enables payment",

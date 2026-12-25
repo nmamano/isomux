@@ -159,10 +159,9 @@ export const en = {
     "This key is for accessing your entire server, not just the Isomux office. You need it to install software as an administrator and manage or repair your server. It was generated locally in your browser and is shown only to you. Save it somewhere only you can access. We cannot create a new one after the fact because we lock ourselves out of your server after setup.",
   "signup.keyHowTo":
     "<label>How to use it:</label> This is an SSH private key. A chatbot can walk you through how to use it to access your server through a terminal, or an agent running locally on your computer can use it to access the server for you.",
-  "signup.keyHidden": "Private key hidden",
-  "signup.keyHide": "Hide private key",
-  "signup.keyReveal": "Reveal private key",
-  "signup.keyCopy": "Copy private key",
+  "signup.keyHide": "Hide",
+  "signup.keyReveal": "Show",
+  "signup.keyCopy": "Copy",
   "signup.keyCopied": "Copied",
   "signup.keyDownload": "Download private key",
   "signup.keySaved": "I saved it",
@@ -171,7 +170,7 @@ export const en = {
   "signup.cryptoError":
     "Your browser cannot create or copy the server administrator key on this page. Open the signup page over HTTPS in a current browser and try again.",
   "signup.clipboardError":
-    "Your browser could not copy the server administrator key. Reveal the key and select it from the field instead.",
+    "Could not copy the key. Use Show and copy it by hand.",
   "signup.checkoutError":
     "We could not open a payment page just now. Try again in a moment.",
   "signup.refusedError":

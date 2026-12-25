@@ -930,35 +930,55 @@ main .btn-primary:hover:not(:disabled) {
   display: block;
   margin-top: 8px;
 }
-.form .key-field {
-  position: relative;
+/* The box where a customer saves their server administrator key. It stands
+   alone, so it needs no .form around it. */
+.server-key-box .key-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  max-width: 360px;
+}
+.server-key-box .key-actions button {
+  height: auto;
+  min-height: 40px;
+}
+.server-key-box .key-download {
+  grid-column: 1 / -1;
+}
+.server-key-box .key-box {
   display: block;
+  width: 100%;
+  margin-top: 10px;
+  /* The key ends in a newline, so its empty last row is the bottom padding. */
+  padding: 10px 12px 0;
+  background: var(--bg);
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  resize: none;
 }
-.form .key-field textarea {
-  padding-top: 104px;
-}
-.form .key-field .key-copy {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  min-width: 136px;
-}
-.form .key-field .key-reveal {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-}
-.form .key-field .key-download {
-  position: absolute;
-  top: 56px;
-  right: 10px;
-}
-.form .copy-status {
-  position: absolute;
-  top: 18px;
-  right: 166px;
+.server-key-box .key-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  min-height: 44px;
+  margin-top: 6px;
+  padding-right: 12px;
   color: var(--text-dim);
   font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.server-key-box .key-confirm input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
 }
 .form fieldset {
   margin: 0 0 18px;
@@ -1229,22 +1249,11 @@ main .auth-or {
   .card {
     padding: 14px 16px;
   }
-  .form .key-field textarea {
-    padding-top: 156px;
+  .server-key-box .key-actions {
+    max-width: none;
   }
-  .form .key-field .key-copy {
-    top: 56px;
-    left: 10px;
-    right: auto;
-  }
-  .form .key-field .key-download {
-    top: 102px;
-    left: 10px;
-    right: auto;
-  }
-  .form .copy-status {
-    top: 64px;
-    right: 10px;
+  .server-key-box .key-actions button {
+    min-height: 44px;
   }
 }
 
