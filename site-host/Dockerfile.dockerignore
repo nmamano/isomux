@@ -9,3 +9,4 @@ api/_*.test.ts
 !site-host/blog.ts
 !site-host/deploy/egress-proxy.ts
 !node_modules/path-to-regexp-6
+!node_modules/highlight.js

@@ -4,13 +4,16 @@
 //
 // A refresh builds every page, then swaps all of them in at once. Whatever goes
 // wrong before that (the feed is down, cut off, or lacks a part of a post)
-// leaves the last good pages and the last good copy on disk.
+// leaves the last good pages and the last good copy on disk. The covers follow:
+// small copies, served from here and kept only in memory.
 //
 // The feed is HTML from another server, and the pages allow inline scripts. So
 // a post's HTML is never passed through: clean() reads its parts and writes new
 // HTML with only the elements and attributes of ALLOWED.
 import { createHash } from "node:crypto";
 import { readFile, rename, writeFile } from "node:fs/promises";
+import hljs from "highlight.js/lib/common";
+import type { HLJSApi, Language } from "highlight.js";
 
 const SOURCE = "https://nilmamano.com";
 const ORIGIN = "https://isomux.com";
@@ -24,9 +27,22 @@ const AUTHOR = "Nil Mamano";
 const FEED_TIMEOUT_MS = 20_000;
 const MAX_FEED_BYTES = 10 * 1024 * 1024;
 
+// The list shows a cover at most about 360 pixels wide, on screens with two
+// pixels or more to each.
+const COVER_WIDTH = 720;
+const COVER_TIMEOUT_MS = 5_000;
+const MAX_COVER_BYTES = 10 * 1024 * 1024;
+// The server has 256 MB, and reading a picture of this size takes about 70.
+const MAX_COVER_PIXELS = 8_000_000;
+// The first entries are in view when the page opens.
+const EAGER_COVERS = 3;
+
 // No deploy purges an edited post from the edge, so the edge keeps it for
 // minutes and the browser always asks.
 const CACHE = "public, max-age=0, s-maxage=300";
+// A cover asked for with ?v=<its version>: a new picture gets a new address.
+const COVER_CACHE = "public, max-age=31536000, immutable";
+const VERSION_LENGTH = 12;
 // The wait until the server reads the feed again after a failure (server.ts).
 const RETRY_AFTER_SECONDS = 60;
 
@@ -40,6 +56,8 @@ export type BlogOptions = {
   /** Where the last good feed is kept, so that a restart has the posts. */
   copyFile?: string;
   feedUrl?: string;
+  /** The site that the covers are read from: another one only in a test. */
+  coverOrigin?: string;
 };
 
 export type Blog = {
@@ -62,7 +80,23 @@ type Post = {
   html: string;
 };
 
-type Page = { type: string; body: string; etag: string };
+type Page = {
+  type: string;
+  body: string | Uint8Array<ArrayBuffer>;
+  etag: string;
+  /** What ?v= must be for the page to be kept for a year. */
+  version?: string;
+};
+
+type Cover = {
+  /** The small picture, and the start of its sha1. */
+  webp: Uint8Array<ArrayBuffer>;
+  version: string;
+  /** What nilmamano.com calls the picture it was made from. */
+  sourceEtag: string | null;
+};
+/** The covers that could be read, by their address on nilmamano.com. */
+type Covers = Map<string, Cover>;
 
 function log(message: string): void {
   console.error(`blog: ${message}`);
@@ -70,6 +104,9 @@ function log(message: string): void {
 
 const reason = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
+
+const sha1 = (content: string | Uint8Array) =>
+  createHash("sha1").update(content).digest("hex");
 
 /** Text for an element or a double-quoted attribute. */
 function escapeText(text: string): string {
@@ -87,24 +124,52 @@ function escapeMark(mark: string): string {
 
 // --- Reading the feed ---
 
-async function download(feedUrl: string): Promise<string> {
-  const response = await fetch(feedUrl, {
+/** Null when the address still has the content that `known` names. */
+async function download(
+  address: string,
+  limits: { bytes: number; ms: number },
+  known: string | null = null,
+): Promise<{ bytes: Buffer; etag: string | null } | null> {
+  const response = await fetch(address, {
     redirect: "error",
-    signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
+    signal: AbortSignal.timeout(limits.ms),
+    headers: known === null ? {} : { "If-None-Match": known },
   });
+  if (known !== null && response.status === 304) return null;
   if (response.status !== 200 || !response.body) {
     await response.body?.cancel();
-    throw new Error(`the feed answered ${response.status}`);
+    throw new Error(`${address} answered ${response.status}`);
   }
   // Counted while it arrives: a compressed answer names only its packed size.
   const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
     size += chunk.length;
-    if (size > MAX_FEED_BYTES) throw new Error("the feed is too large");
+    if (size > limits.bytes) throw new Error(`${address} is too large`);
     chunks.push(chunk);
   }
-  return Buffer.concat(chunks).toString("utf8");
+  return { bytes: Buffer.concat(chunks), etag: response.headers.get("etag") };
+}
+
+/** The cover at this address: `held` when that is still the one. */
+async function readCover(address: string, held?: Cover): Promise<Cover> {
+  const source = await download(
+    address,
+    { bytes: MAX_COVER_BYTES, ms: COVER_TIMEOUT_MS },
+    held?.sourceEtag,
+  );
+  if (source === null) return held!;
+  const webp = await new Bun.Image(source.bytes, {
+    maxPixels: MAX_COVER_PIXELS,
+  })
+    .resize(COVER_WIDTH, undefined, { withoutEnlargement: true })
+    .webp({ quality: 80 })
+    .bytes();
+  return {
+    webp: new Uint8Array(webp),
+    version: sha1(webp).slice(0, VERSION_LENGTH),
+    sourceEtag: source.etag,
+  };
 }
 
 const XML_ENTITIES: Record<string, string> = {
@@ -248,15 +313,86 @@ const DROPPED = new Set(
   ).split(" "),
 );
 
+/** An element that clean() has written the start of. */
+type Open = {
+  tag: string;
+  /** It is the link from a footnote back to the text. */
+  isBack?: boolean;
+  /** It is a code block, whose content starts at this part of the output. */
+  code?: { language: string; from: number };
+};
+
+// --- The colours of code ---
+
+// highlight.js has no TLA+. A proof is not covered: no post shows one.
+const tla = ({
+  C_LINE_COMMENT_MODE,
+  COMMENT,
+  NUMBER_MODE,
+  QUOTE_STRING_MODE,
+}: HLJSApi): Language => ({
+  name: "TLA+",
+  aliases: ["tlaplus"],
+  keywords: {
+    keyword:
+      "ASSUME ASSUMPTION AXIOM BOOLEAN CASE CHOOSE CONSTANT CONSTANTS DOMAIN " +
+      "ELSE ENABLED EXCEPT EXTENDS IF IN INSTANCE INVARIANT LAMBDA LEMMA LET " +
+      "LOCAL MODULE OTHER PROPERTY RECURSIVE SPECIFICATION STRING SUBSET " +
+      "THEN THEOREM UNCHANGED UNION VARIABLE VARIABLES WITH",
+    literal: "TRUE FALSE",
+  },
+  contains: [
+    { ...C_LINE_COMMENT_MODE, begin: /\\\*/ },
+    COMMENT(/\(\*/, /\*\)/, { contains: ["self"] }),
+    QUOTE_STRING_MODE,
+    // \A, \in, \cup; the start of WF_vars.
+    { scope: "keyword", begin: /\\[A-Za-z]+|\b[WS]F_/ },
+    { scope: "operator", begin: /\/\\|\\\/|=>|<=>|\|->|==|~>|\[\]|<>/ },
+    // The name that is defined: Next ==, Expire(t) ==
+    {
+      scope: "title",
+      begin: /\b[A-Za-z_]\w*(?=(?:\([^()\n]*\))?[ \t]*==)/,
+    },
+    NUMBER_MODE,
+  ],
+});
+hljs.registerLanguage("tla", tla);
+
+/**
+ * The colours for the inside of a code block, which is HTML with only text in
+ * it; null to leave it as it is.
+ */
+function highlight(raw: string, language: string): string | null {
+  if (!hljs.getLanguage(language)) return null;
+  // With an element, or an entity that decodeXml does not know, the text that
+  // goes to highlight.js would not be the text of the post.
+  if (/<|&(?!(?:lt|gt|quot|apos|amp);)[a-z]/i.test(raw)) return null;
+  return hljs.highlight(decodeXml(raw), { language, ignoreIllegals: true })
+    .value;
+}
+
+// The link from a footnote back to the text. iPhones draw its character as an
+// emoji.
+const BACK_CHARACTER = /\u21a9[\ufe0e\ufe0f]?/g;
+const BACK_ARROW =
+  '<svg class="back-arrow" aria-hidden="true" viewBox="0 0 16 16">' +
+  '<path d="M6 3 2.5 6.5 6 10M2.5 6.5h7a3.5 3.5 0 0 1 0 7H7"></path></svg>';
+
 /**
  * Writes a post's HTML anew from the parts that Bun's HTMLRewriter finds in it.
  * The rewriter's own output is not used: what it does not report (a tag that the
  * text cuts off, an end tag with no start) is in there unchanged. `skipped` gets
- * the names of the elements that did not pass.
+ * the names of the elements that did not pass. `styled` is for our own pages,
+ * which have the CSS for it: code gets colours, and a footnote a drawn arrow.
  */
-function clean(html: string, link: Linker, skipped: Set<string>): string {
+function clean(
+  html: string,
+  link: Linker,
+  skipped: Set<string>,
+  styled: boolean,
+): string {
   const out: string[] = [];
-  const open: { tag: string }[] = [];
+  const open: Open[] = [];
   let dropping = false;
 
   const start = (element: HTMLRewriterTypes.Element) => {
@@ -293,7 +429,13 @@ function clean(html: string, link: Linker, skipped: Set<string>): string {
     out.push(`<${tag}${attributes.join("")}>`);
     if (!element.canHaveContent) return;
 
-    const entry = { tag };
+    const entry: Open = { tag };
+    if (styled && tag === "a")
+      entry.isBack = element.hasAttribute("data-footnote-backref");
+    if (styled && tag === "code" && open.at(-1)?.tag === "pre") {
+      const language = values.get("class")?.slice("language-".length);
+      if (language) entry.code = { language, from: out.length };
+    }
     open.push(entry);
     element.onEndTag(() => {
       const at = open.indexOf(entry);
@@ -303,14 +445,26 @@ function clean(html: string, link: Linker, skipped: Set<string>): string {
   };
   /** Ends the open elements from this depth on, the innermost first. */
   const close = (depth: number) => {
-    for (const { tag } of open.splice(depth).reverse()) out.push(`</${tag}>`);
+    for (const { tag, code } of open.splice(depth).reverse()) {
+      if (code) {
+        const raw = out.splice(code.from).join("");
+        out.push(highlight(raw, code.language) ?? raw);
+      }
+      out.push(`</${tag}>`);
+    }
   };
 
   new HTMLRewriter()
     .on("*", { element: start })
     .onDocument({
       text(chunk) {
-        if (!dropping) out.push(escapeMarks(chunk.text));
+        if (dropping) return;
+        const text = escapeMarks(chunk.text);
+        out.push(
+          open.some((entry) => entry.isBack)
+            ? text.replace(BACK_CHARACTER, BACK_ARROW)
+            : text,
+        );
       },
     })
     .transform(html);
@@ -342,6 +496,9 @@ function linker(post: Post, slugs: Set<string>, absolute: boolean): Linker {
 
 const postUrl = (slug: string) => `${ORIGIN}/blog/${slug}`;
 const day = (date: Date) => date.toISOString().slice(0, 10);
+const coverPath = (post: Post) => `/blog/covers/${post.slug}.webp`;
+const coverOf = (post: Post, covers: Covers) =>
+  post.image === null ? undefined : covers.get(post.image);
 
 /** The day in the feed's zone: pubDate is midnight UTC. */
 function timeElement(date: Date): string {
@@ -355,15 +512,24 @@ function timeElement(date: Date): string {
 }
 
 /** The template with another <main>, for the list. */
-function listPage(template: string, posts: Post[]): string {
-  const items = posts.map(
-    (post) => `
-        <li>
-          <h2><a href="/blog/${post.slug}">${escapeText(post.title)}</a></h2>
-          ${timeElement(post.date)}
-          <p>${escapeText(post.excerpt)}</p>
-        </li>`,
-  );
+function listPage(template: string, posts: Post[], covers: Covers): string {
+  const items = posts.map((post, at) => {
+    const cover = coverOf(post, covers);
+    const loading = at < EAGER_COVERS ? "" : ' loading="lazy"';
+    // No text for the picture: it says what the title says.
+    const picture =
+      cover &&
+      `
+          <img src="${coverPath(post)}?v=${cover.version}" alt="" width="1200" height="630"${loading}>`;
+    return `
+        <li>${picture ?? ""}
+          <div>
+            <h2><a href="/blog/${post.slug}">${escapeText(post.title)}</a></h2>
+            ${timeElement(post.date)}
+            <p>${escapeText(post.excerpt)}</p>
+          </div>
+        </li>`;
+  });
   const main = `
       <h1>${NAME}</h1>
       <ul class="post-list">${items.join("")}
@@ -481,23 +647,36 @@ ${urls.join("")}</urlset>
 `;
 }
 
-/** Every page of the blog, by path. Throws when the feed is not good. */
-function build(template: string, source: string): Map<string, Page> {
-  const posts = parseFeed(source);
+/** Every page of the blog, by path. */
+function build(
+  template: string,
+  posts: Post[],
+  covers: Covers,
+): Map<string, Page> {
   const slugs = new Set(posts.map((post) => post.slug));
   const skipped = new Set<string>();
   const body = (post: Post, absolute: boolean) =>
-    clean(post.html, linker(post, slugs, absolute), skipped);
+    clean(post.html, linker(post, slugs, absolute), skipped, !absolute);
 
   const pages = new Map<string, Page>();
   const add = (path: string, type: string, text: string) =>
     pages.set(path, {
       type,
       body: text,
-      etag: `"${createHash("sha1").update(text).digest("hex")}"`,
+      etag: `"${sha1(text)}"`,
     });
   const HTML = "text/html; charset=utf-8";
-  add("/blog", HTML, listPage(template, posts));
+  add("/blog", HTML, listPage(template, posts, covers));
+  for (const post of posts) {
+    const cover = coverOf(post, covers);
+    if (cover)
+      pages.set(coverPath(post), {
+        type: "image/webp",
+        body: cover.webp,
+        etag: `"${cover.version}"`,
+        version: cover.version,
+      });
+  }
   for (const post of posts)
     add(
       `/blog/${post.slug}`,
@@ -517,16 +696,24 @@ function build(template: string, source: string): Map<string, Page> {
 
 /** Builds the blog from the copy file, if there is a good one. Reads no feed. */
 export async function createBlog(options: BlogOptions): Promise<Blog> {
-  const { page: template, copyFile, feedUrl = FEED_URL } = options;
+  const {
+    page: template,
+    copyFile,
+    feedUrl = FEED_URL,
+    coverOrigin = SOURCE,
+  } = options;
   let pages: Map<string, Page> | null = null;
   // The feed the pages show, and whether the copy file holds it.
   let shown: string | null = null;
+  let posts: Post[] = [];
+  let covers: Covers = new Map();
   let saved = copyFile === undefined;
 
   if (copyFile !== undefined)
     try {
       const copy = await readFile(copyFile, "utf8");
-      pages = build(template, copy);
+      posts = parseFeed(copy);
+      pages = build(template, posts, covers);
       shown = copy;
       saved = true;
     } catch (error) {
@@ -545,29 +732,63 @@ export async function createBlog(options: BlogOptions): Promise<Blog> {
     }
   }
 
+  /** Reads the covers of the posts, and shows those that are new. */
+  async function refreshCovers(): Promise<void> {
+    const next: Covers = new Map();
+    // One at a time, for the memory that a picture takes.
+    for (const address of new Set(posts.map((post) => post.image))) {
+      if (address === null) continue;
+      const held = covers.get(address);
+      if (held) next.set(address, held);
+      try {
+        const { pathname, search } = new URL(address);
+        const from = coverOrigin + pathname + search;
+        next.set(address, await readCover(from, held));
+      } catch (error) {
+        log(`a cover stays as it was: ${reason(error)}`);
+      }
+    }
+    const changed = [...next].some(([key, cover]) => covers.get(key) !== cover);
+    covers = next;
+    if (changed) pages = build(template, posts, covers);
+  }
+
   async function refresh(): Promise<boolean> {
     try {
-      const source = await download(feedUrl);
+      const feed = await download(feedUrl, {
+        bytes: MAX_FEED_BYTES,
+        ms: FEED_TIMEOUT_MS,
+      });
+      const source = feed!.bytes.toString("utf8");
       if (source !== shown) {
-        pages = build(template, source);
+        const read = parseFeed(source);
+        pages = build(template, read, covers);
+        posts = read;
         shown = source;
         saved = copyFile === undefined;
       }
       if (!saved) await save(source);
-      return true;
     } catch (error) {
       log(`the last good posts stay: ${reason(error)}`);
       return false;
     }
+    // After the pages: a slow or broken cover holds back no post.
+    await refreshCovers();
+    return true;
   }
 
   function respond(request: Request): Response | null {
-    const { pathname, search } = new URL(request.url);
+    const { pathname, search, searchParams } = new URL(request.url);
     const path = pathname.replace(/\/$/, "");
     const isPage = path === "/blog" || POST_PATH.test(path);
-    if (!isPage && path !== "/blog/rss.xml" && path !== "/blog/sitemap.xml")
-      return null;
     const page = pages?.get(path);
+    if (
+      !page &&
+      !isPage &&
+      path !== "/blog/rss.xml" &&
+      path !== "/blog/sitemap.xml"
+    )
+      return null;
     if (pages && !page) return null;
     if (request.method !== "GET" && request.method !== "HEAD")
       return new Response(null, {
@@ -580,7 +801,8 @@ export async function createBlog(options: BlogOptions): Promise<Blog> {
         headers: { Location: path + search },
       });
 
-    const body = (text: string) => (request.method === "HEAD" ? null : text);
+    const body = (content: Page["body"]) =>
+      request.method === "HEAD" ? null : content;
     if (!page)
       return new Response(
         body(isPage ? template : "The posts are not available right now.\n"),
@@ -597,7 +819,10 @@ export async function createBlog(options: BlogOptions): Promise<Blog> {
     const headers = {
       "Content-Type": page.type,
       ETag: page.etag,
-      "Cache-Control": CACHE,
+      "Cache-Control":
+        page.version !== undefined && searchParams.get("v") === page.version
+          ? COVER_CACHE
+          : CACHE,
     };
     // Cloudflare marks the ETag of a page it compresses as weak (W/).
     const known = (request.headers.get("if-none-match") ?? "")

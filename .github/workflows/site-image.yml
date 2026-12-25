@@ -54,7 +54,7 @@ jobs:
       - name: Key the image inputs
         id: key
         run: |
-          key=$(find site api middleware.ts site-routes.json site-host/server.ts site-host/blog.ts site-host/deploy/egress-proxy.ts site-host/Dockerfile site-host/Dockerfile.dockerignore node_modules/path-to-regexp-6 -type f ! -name '_*.test.ts' -print0 \
+          key=$(find site api middleware.ts site-routes.json site-host/server.ts site-host/blog.ts site-host/deploy/egress-proxy.ts site-host/Dockerfile site-host/Dockerfile.dockerignore node_modules/path-to-regexp-6 node_modules/highlight.js -type f ! -name '_*.test.ts' -print0 \
             | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-32)
           echo "key=$key" >> "$GITHUB_OUTPUT"
 

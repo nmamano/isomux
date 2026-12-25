@@ -227,13 +227,24 @@
 
       .post-list {
         list-style: none;
+        /* The entries have padding: their text lines up with the heading. */
+        margin: 0 -16px;
       }
       .post-list li {
-        padding: 20px 0;
-        border-bottom: 1px solid var(--border);
+        position: relative;
+        display: flex;
+        flex-direction: row-reverse;
+        align-items: flex-start;
+        gap: 24px;
+        padding: 18px 16px;
+        border-radius: 12px;
       }
-      .post-list li:last-child {
-        border-bottom: 0;
+      .post-list li + li {
+        margin-top: 6px;
+      }
+      .post-list li > div {
+        flex: 1;
+        min-width: 0;
       }
       .post-list h2 {
         font-size: 1.25rem;
@@ -241,9 +252,44 @@
       }
       .post-list h2 a {
         color: var(--text);
+        text-decoration: none;
+        outline: none;
+        -webkit-tap-highlight-color: transparent;
       }
-      .post-list h2 a:hover {
-        color: var(--accent);
+      /* The link of the title covers its whole entry. */
+      .post-list h2 a::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: 12px;
+      }
+      .post-list h2 a:focus-visible::after {
+        outline: 2px solid var(--accent);
+      }
+      .post-list li:active {
+        background: var(--bg-surface);
+      }
+      @media (hover: hover) {
+        .post-list li:hover {
+          background: var(--bg-surface);
+        }
+        .post-list li:hover h2 a {
+          color: var(--accent);
+        }
+      }
+      /* The covers have many shapes and backgrounds: one frame for all. */
+      .post-list img {
+        flex: none;
+        width: 232px;
+        height: auto;
+        aspect-ratio: 1200 / 630;
+        object-fit: cover;
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+      }
+      .post-list p {
+        margin-top: 4px;
       }
       .post-list p,
       .post-meta {
@@ -325,6 +371,32 @@
         padding: 0;
         overflow-wrap: normal;
       }
+      /* The colours of code, light then dark. The spans come from highlight.js
+         (site-host/blog.ts). */
+      .post :is(.hljs-comment, .hljs-quote, .hljs-meta, .hljs-operator) {
+        color: light-dark(#57606a, #97a3b1);
+      }
+      .post :is(.hljs-keyword, .hljs-selector-tag, .hljs-name, .hljs-deletion) {
+        color: light-dark(#c01f2b, #ff8a80);
+      }
+      .post :is(.hljs-string, .hljs-regexp, .hljs-addition) {
+        color: light-dark(#0a5c36, #8ddb9f);
+      }
+      .post
+        :is(
+          .hljs-number,
+          .hljs-literal,
+          .hljs-built_in,
+          .hljs-type,
+          .hljs-attr,
+          .hljs-attribute,
+          .hljs-symbol
+        ) {
+        color: light-dark(#0550ae, #8cc8ff);
+      }
+      .post :is(.hljs-title, .hljs-section) {
+        color: light-dark(#7440d0, #d6b4ff);
+      }
       .post figure {
         margin: 24px 0;
       }
@@ -366,10 +438,18 @@
         text-decoration: none;
         padding: 0 2px;
       }
-      /* Safari draws the back arrow of a footnote as an emoji. */
       .post a[href^="#user-content-fnref"] {
-        font-variant-emoji: text;
         text-decoration: none;
+      }
+      .post .back-arrow {
+        width: 0.9em;
+        height: 0.9em;
+        vertical-align: -0.1em;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.5;
+        stroke-linecap: round;
+        stroke-linejoin: round;
       }
       /* The heading that remark puts over the footnotes. */
       .post #footnote-label {
@@ -384,6 +464,17 @@
         }
         h1 {
           font-size: 1.6rem;
+        }
+        .post-list li {
+          flex-direction: column;
+          align-items: stretch;
+          gap: 12px;
+        }
+        .post-list li + li {
+          margin-top: 10px;
+        }
+        .post-list img {
+          width: 100%;
         }
       }
     </style>

@@ -7,7 +7,7 @@
 // moves the tags to the old image, and the VPS keeps serving stale files.
 import { describe, expect, it } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { ROUTES_FILE } from "./server.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -64,13 +64,35 @@ describe("site image inputs", () => {
       }).toEqual({ source, admitted: true });
   });
 
-  it("the image copies every file of the repository that the server imports", () => {
-    const imported = new Bun.Transpiler({ loader: "ts" })
-      .scanImports(read("site-host/server.ts"))
-      .filter(({ path }) => path.startsWith("."))
-      .map(({ path }) => join("site-host", path));
-    expect(imported).toContain("site-host/blog.ts");
-    for (const path of imported) expect(copySources()).toContain(path);
+  it("the image copies every file and package that its server imports", () => {
+    const sources = copySources();
+    const copied = (path: string) =>
+      sources.some(
+        (source) => path === source || path.startsWith(`${source}/`),
+      );
+    const scan = new Bun.Transpiler({ loader: "ts" });
+    // server.ts loads the middleware and the functions by name.
+    const files = [
+      "site-host/server.ts",
+      "middleware.ts",
+      ...new Bun.Glob("api/[!_]*.ts").scanSync(REPO),
+    ];
+    const packages = new Set<string>();
+    for (const file of files)
+      for (const { path } of scan.scanImports(read(file))) {
+        if (path.startsWith("node:")) continue;
+        if (!path.startsWith(".")) {
+          const name = /^(?:@[^/]+\/)?[^/]+/.exec(path)![0];
+          packages.add(`node_modules/${name}`);
+          continue;
+        }
+        const target = join(dirname(file), path).replace(/(?<!\.ts)$/, ".ts");
+        if (!files.includes(target)) files.push(target);
+      }
+    expect(files).toContain("site-host/blog.ts");
+    expect(files).toContain("api/_content-negotiation.ts");
+    expect(packages).toContain("node_modules/path-to-regexp-6");
+    expect([...files, ...packages].filter((path) => !copied(path))).toEqual([]);
   });
 
   it("the image key hashes every COPY source and the two build files", () => {
