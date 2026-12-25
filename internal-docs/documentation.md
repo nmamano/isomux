@@ -31,7 +31,7 @@ Keep these consistent across all surfaces below.
 - **Audience:** Visitors to isomux.com.
 - **Structure:**
   - `<title>` and social meta tags (og/twitter title + description): Isomux's category pitch. **Must stay in lockstep with the README headline (section 1)** and the org profile tagline (section 11). The `<title>` and social titles use the short form; the description uses the full line.
-  - Hero: the office behind the headline, six rooms on a wide screen and the whole building up to 700 px. A still picture shows first, then the live demo takes its place (`ui/demo-hero.tsx`). The "Step up." link opens `/demo`.
+  - Hero: the office behind the headline, six rooms on a wide screen and the whole building up to 700 px. A still picture shows first, then the live demo takes its place (`ui/demo-hero.tsx`). The "Step up." link opens `/demo`; in English, its last word turns to "in." and back (`site/landing.js`).
   - `.quotes` - what users say, word for word and with their permission.
   - `<section id="features">` - a silent clip per headline feature (`site/features/`), a link to `/docs`.
   - `<section id="whole-office">` - the building, live on a wide screen, a picture of four rooms up to 700 px.

@@ -2,7 +2,7 @@
 // parts of each landing and Hosted page that loads it. The live offices: a box shows a
 // picture until the demo in its frame says ready, then the frame takes the
 // picture's place and gets "go" (the demo's half is in
-// ui/demo-hero.dom.test.tsx). Then the "Get started" buttons, the changing word,
+// ui/demo-hero.dom.test.tsx). Then the "Get started" buttons, the changing words,
 // the row of quotes and the clips. The frames, the sizes on screen and the window width
 // are fakes: happy-dom lays out nothing.
 
@@ -40,6 +40,7 @@ let width = 1440;
 let calm = false;
 let watchers: Watcher[] = [];
 let queries: { max: number; tell: (() => void)[] }[] = [];
+let sizers: { report(): void; targets: Set<Element> }[] = [];
 let putBack: () => void = () => {};
 
 // Own members over the document's prototype ones: a delete puts those back.
@@ -50,6 +51,7 @@ function ownMember(name: "readyState" | "createElement", value: unknown): void {
 beforeEach(() => {
   watchers = [];
   queries = [];
+  sizers = [];
   calm = false;
   jest.useFakeTimers();
   ownMember("readyState", "complete");
@@ -93,8 +95,16 @@ beforeEach(() => {
   stubGlobal(
     "ResizeObserver",
     class {
-      observe() {}
-      disconnect() {}
+      targets = new Set<Element>();
+      constructor(public report: () => void) {
+        sizers.push(this);
+      }
+      observe(el: Element) {
+        this.targets.add(el);
+      }
+      disconnect() {
+        this.targets.clear();
+      }
     },
   );
   const create = document.createElement.bind(document);
@@ -398,7 +408,7 @@ describe.each(PAGES)("the live offices of $name", ({ html }) => {
   });
 });
 
-describe.each(PAGES)("the parts below the hero of $name", ({ html }) => {
+describe.each(PAGES)("the parts below the hero of $name", ({ name, html }) => {
   it("Get started takes the keyboard to the ways to start, which light up once they are on screen", () => {
     put(html, ', .ways, a[href="#get-started"]');
     const ways = document.querySelector<HTMLElement>(".ways")!;
@@ -424,57 +434,167 @@ describe.each(PAGES)("the parts below the hero of $name", ({ html }) => {
     }
   });
 
-  it("the heading's word goes round while it is in view, and a screen reader keeps the first one", () => {
-    put(html, ", #whole-office h2");
-    const heading = document.querySelector<HTMLElement>("h2")!;
-    const turn = heading.querySelector<HTMLElement>(".turn")!;
-    const text = (el: Element) => el.textContent!.replace(/\s+/g, " ").trim();
-    const written = text(heading);
+  // The headings with a word that changes, and the time between two changes. The
+  // hero's word changes in English only.
+  const HERO = {
+    name: "the hero link",
+    at: ".hero h1",
+    part: ".step-up",
+    every: 6000,
+  };
+  const OFFICE = {
+    name: "the office heading",
+    at: "#whole-office h2",
+    part: "",
+    every: 2500,
+  };
+  const english = name === "index.html";
+  const TURNS = english ? [HERO, OFFICE] : [OFFICE];
+  const text = (el: Element) => el.textContent!.replace(/\s+/g, " ").trim();
+  function putTurn({ at, part }: { at: string; part: string }) {
+    put(html, `, ${at}`);
+    const heading = document.querySelector<HTMLElement>(at.split(" ")[1])!;
+    const turn = heading.querySelector<HTMLElement>(`${part} .turn`)!;
+    expect(turn).not.toBeNull();
     const words = [text(turn), ...turn.dataset.words!.split("|")];
-    expect(new Set(words).size).toBeGreaterThan(2);
-    new Function(SCRIPT)();
-    const read = () => {
-      const copy = heading.cloneNode(true) as Element;
-      for (const el of copy.querySelectorAll('[aria-hidden="true"]'))
-        el.remove();
-      return text(copy);
-    };
-    // After the roll, only the new word is left.
-    const shown = () => text(turn.querySelector('[aria-hidden="true"]')!);
-    const next = () => {
-      jest.advanceTimersByTime(2500);
-      expect(read()).toBe(written);
-    };
-    jest.advanceTimersByTime(10_000);
-    expect(text(heading)).toBe(written);
+    // The script watches the element that holds the word.
+    const seen = (height: number) => onScreen([[turn.parentElement!, height]]);
+    // The part that rolls, which a screen reader does not read.
+    const place = () =>
+      turn.querySelector<HTMLElement>('[aria-hidden="true"]')!;
+    return { heading, turn, words, seen, place };
+  }
 
-    onScreen([[heading, 40]]);
-    // A second report must not make a second clock.
-    onScreen([[heading, 40]]);
-    expect(shown()).toBe(words[0]);
-    jest.advanceTimersByTime(1000);
-    for (const word of [...words.slice(1), words[0], words[1]]) {
-      next();
-      expect(shown()).toBe(word);
-    }
-    onScreen([[heading, 0]]);
-    jest.advanceTimersByTime(10_000);
-    expect(shown()).toBe(words[1]);
-    onScreen([[heading, 40]]);
-    jest.advanceTimersByTime(1000);
-    next();
-    expect(shown()).toBe(words[2 % words.length]);
-  });
+  it.each(TURNS)(
+    "the word of $name goes round while it is in view, and a screen reader keeps the first one",
+    ({ every, ...which }) => {
+      const { heading, words, seen, place } = putTurn(which);
+      const written = text(heading);
+      expect(words.length).toBeGreaterThan(1);
+      expect(new Set(words).size).toBe(words.length);
+      new Function(SCRIPT)();
+      const read = () => {
+        const copy = heading.cloneNode(true) as Element;
+        for (const el of copy.querySelectorAll('[aria-hidden="true"]'))
+          el.remove();
+        return text(copy);
+      };
+      // After the roll, only the new word is left.
+      const shown = () => text(place());
+      // From one second after a change to one second after the next one.
+      const next = (from: string, to: string) => {
+        jest.advanceTimersByTime(every - 1100);
+        expect(shown()).toBe(from);
+        jest.advanceTimersByTime(1100);
+        expect(shown()).toBe(to);
+        expect(read()).toBe(written);
+      };
+      jest.advanceTimersByTime(20_000);
+      expect(text(heading)).toBe(written);
 
-  it("leaves the heading as written for a visitor who wants less motion", () => {
-    calm = true;
-    put(html, ", #whole-office h2");
-    const heading = document.querySelector<HTMLElement>("h2")!;
-    const written = heading.innerHTML;
+      seen(40);
+      // A second report must not make a second clock.
+      seen(40);
+      expect(shown()).toBe(words[0]);
+      jest.advanceTimersByTime(1000);
+      const round = [...words, words[0], words[1]];
+      for (let i = 1; i < round.length; i++) next(round[i - 1], round[i]);
+      seen(0);
+      jest.advanceTimersByTime(20_000);
+      expect(shown()).toBe(words[1]);
+      seen(40);
+      jest.advanceTimersByTime(1000);
+      next(words[1], words[2 % words.length]);
+    },
+  );
+
+  it.each(TURNS)(
+    "leaves $name as written for a visitor who wants less motion",
+    (which) => {
+      calm = true;
+      const { heading, seen } = putTurn(which);
+      const written = heading.innerHTML;
+      new Function(SCRIPT)();
+      seen(40);
+      jest.advanceTimersByTime(20_000);
+      expect(heading.innerHTML).toBe(written);
+    },
+  );
+
+  // The words laid out: each phrase has the width that the test gives it. The
+  // script writes its sizes in em, and these are in px.
+  function openTurn(which: typeof HERO, widths: number[]) {
+    const FONT = 20;
+    const { turn, words, seen, place } = putTurn(which);
+    turn.style.fontSize = `${FONT}px`;
+    let now = widths;
+    const own = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "offsetWidth",
+    )!;
+    Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return now[words.indexOf(text(this))] ?? 0;
+      },
+    });
+    putBack = () =>
+      Object.defineProperty(HTMLElement.prototype, "offsetWidth", own);
     new Function(SCRIPT)();
-    onScreen([[heading, 40]]);
-    jest.advanceTimersByTime(10_000);
-    expect(heading.innerHTML).toBe(written);
+    seen(40);
+    const px = (em: string) => Math.round(parseFloat(em) * FONT * 100) / 100;
+    const sizes = () => {
+      // "none" gives NaN, which equals no size.
+      const move = turn.nextElementSibling
+        ?.getAttribute("style")
+        ?.match(/transform:([^;]+)/);
+      return {
+        place: px(place().style.width),
+        arrow: move ? px(/translateX\((.+)em\)/.exec(move[1])?.[1] ?? "") : 0,
+      };
+    };
+    return {
+      turn,
+      sizes,
+      next: () => {
+        jest.advanceTimersByTime(which.every);
+        return sizes();
+      },
+      // A font arrives, or the text gets another size.
+      resize: (to: number[]) => {
+        now = to;
+        for (const s of sizers)
+          if ([...s.targets].some((el) => turn.contains(el))) s.report();
+        return sizes();
+      },
+    };
+  }
+
+  if (english)
+    it("the hero's line keeps the first word's width, and the arrow goes to the end of the word that shows", () => {
+      // A narrower second word, and a wider one.
+      for (const [first, second] of [
+        [60, 45],
+        [60, 63],
+      ]) {
+        const { turn, sizes, next, resize } = openTurn(HERO, [first, second]);
+        // Nothing between the word and the arrow, a space neither.
+        expect((turn.nextSibling as Element).tagName.toLowerCase()).toBe("svg");
+        const one = { place: first, arrow: 0 };
+        const two = { place: first, arrow: second - first };
+        expect([sizes(), next(), next(), next()]).toEqual([one, two, one, two]);
+        // Both words get new widths while the second one shows.
+        expect(resize([80, 50])).toEqual({ place: 80, arrow: -30 });
+        expect(next()).toEqual({ place: 80, arrow: 0 });
+        putBack();
+      }
+    });
+
+  it("the office heading's line goes with the width of the word that shows", () => {
+    const { sizes, next, resize } = openTurn(OFFICE, [60, 90, 40, 70]);
+    const places = [sizes(), next(), next()].map((s) => s.place);
+    expect(places).toEqual([60, 90, 40]);
+    expect(resize([60, 90, 50, 70]).place).toBe(50);
   });
 
   // The row laid out: each quote is 300 px, and `shown` of them fit. A smooth
