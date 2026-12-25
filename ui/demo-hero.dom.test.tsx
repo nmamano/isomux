@@ -5,6 +5,9 @@
 //   scene's animations are stopped at their start;
 // - the scene starts on HERO_GO and holds again on HERO_STOP, from the page's
 //   own origin only; a word it already follows does nothing.
+// And one to the visitor (task 369457cd): no part of the scene takes a finger,
+// so a swipe that starts on the picture scrolls the page. By its source, iOS
+// Safari reads the styles inside the frame, not the frame's own pointer-events.
 // The swap itself, and the picture against the live scene, are checked in a
 // real browser: happy-dom paints nothing.
 
@@ -120,4 +123,24 @@ it("says ready only with the ghosts and the fonts there, and moves only between 
   await say(HERO_GO, location.origin);
   expect(now()).toEqual({ told: "go,stop,go", held: false });
   expect(svgCalls).toEqual(["pause", "at 0", "run", "pause", "run"]);
+});
+
+it("takes no finger from the page: no part of the scene is hit, and its own page does not scroll", () => {
+  const view = render(
+    <Hero onGo={() => {}} onStop={() => {}}>
+      <div data-testid="office" style={{ touchAction: "none" }}>
+        <svg>
+          <g data-testid="prop" style={{ pointerEvents: "auto" }} />
+        </svg>
+      </div>
+    </Hero>,
+  );
+  const prop = view.getByTestId("prop");
+  // As in the office, the prop asks for the finger itself.
+  expect(prop.style.pointerEvents).toBe("auto");
+  expect(getComputedStyle(view.getByTestId("office")).pointerEvents).toBe(
+    "none",
+  );
+  expect(getComputedStyle(prop).pointerEvents).toBe("none");
+  expect(getComputedStyle(root).overflow).toBe("hidden");
 });
