@@ -59,6 +59,12 @@ const STATE: Record<
   noWords: "call.state.noWords",
 };
 
+type BarState = keyof typeof STATE;
+const STATES = Object.keys(STATE) as BarState[];
+
+// The widest time that the bar keeps room for.
+const LONG_CALL = elapsedClock(3_600_000);
+
 // What is read out for the office.
 const SAY: Record<OfficeLine, PlainMessageKey> = {
   failed: "call.say.failed",
@@ -197,6 +203,7 @@ function LiveCall({
   const time = view.liveAt !== null && (
     <CallTimer since={view.liveAt} isMobile={isMobile} />
   );
+  const stop = { isMobile, label: t("call.stopWork"), icon: <StopIcon /> };
   return (
     <>
       <span
@@ -232,35 +239,65 @@ function LiveCall({
         </button>
         {isMobile && time}
       </span>
-      {/* The only part that a screen reader reads out by itself. It stays for
-          the whole call, and the chip in it is new with each state. */}
-      <span
-        role="status"
-        data-call-state={shown}
-        style={{ minWidth: 0, lineHeight: 1.2, display: "inline-flex" }}
+      {!isMobile && (
+        <RoomFor sizes={[<span style={TIME_STYLE}>{LONG_CALL}</span>]}>
+          {time}
+        </RoomFor>
+      )}
+      <RoomFor
+        sizes={STATES.map((state) => (
+          <StateRow
+            chip={<StateChip state={state} isMobile={isMobile} still />}
+            // The agent works in these, so Stop shows beside them.
+            stop={
+              (state === "working" || state === "speaking") && (
+                <BarButton {...stop} />
+              )
+            }
+          />
+        ))}
       >
-        <StateChip key={shown} state={shown} isMobile={isMobile} />
-      </span>
-      {!isMobile && time}
-      {mutable && (
-        <BarButton
-          action="mute"
-          isMobile={isMobile}
-          pressed={view.muted}
-          label={t(view.muted ? "call.unmute" : "call.mute")}
-          icon={<MuteIcon muted={view.muted} />}
-          onClick={() => muteCall(!view.muted)}
+        <StateRow
+          chip={
+            // The only part that a screen reader reads out by itself. It stays
+            // for the whole call, and the chip in it is new with each state.
+            <span
+              role="status"
+              data-call-state={shown}
+              style={{ minWidth: 0, display: "inline-flex" }}
+            >
+              <StateChip key={shown} state={shown} isMobile={isMobile} />
+            </span>
+          }
+          stop={
+            live &&
+            view.working && (
+              <BarButton
+                {...stop}
+                action="stop"
+                onClick={() => sendAbortDebounced(call.agentId)}
+              />
+            )
+          }
         />
-      )}
-      {live && view.working && (
-        <BarButton
-          action="stop"
-          isMobile={isMobile}
-          label={t("call.stopWork")}
-          icon={<StopIcon />}
-          onClick={() => sendAbortDebounced(call.agentId)}
-        />
-      )}
+      </RoomFor>
+      <RoomFor
+        sizes={(["call.mute", "call.unmute"] as const).map((label) => (
+          <BarButton isMobile={isMobile} label={t(label)} icon={<MicIcon />} />
+        ))}
+      >
+        {mutable && (
+          <BarButton
+            action="mute"
+            isMobile={isMobile}
+            fill
+            pressed={view.muted}
+            label={t(view.muted ? "call.unmute" : "call.mute")}
+            icon={<MuteIcon muted={view.muted} />}
+            onClick={() => muteCall(!view.muted)}
+          />
+        )}
+      </RoomFor>
       <BarButton
         action="hang-up"
         isMobile={isMobile}
@@ -270,6 +307,72 @@ function LiveCall({
         onClick={hangUp}
       />
     </>
+  );
+}
+
+// Room for the largest of sizes, so the bar keeps its size and its buttons
+// their places while the children change.
+function RoomFor({
+  sizes,
+  children,
+}: {
+  sizes: readonly ReactNode[];
+  children: ReactNode;
+}) {
+  const cell = {
+    gridArea: "1 / 1",
+    minWidth: 0,
+    display: "flex",
+    justifyContent: "center",
+  } as const;
+  return (
+    <span
+      style={{
+        display: "grid",
+        gridTemplateColumns: "minmax(0, max-content)",
+        alignItems: "center",
+        minWidth: 0,
+      }}
+    >
+      {sizes.map((size, i) => (
+        <span
+          key={i}
+          aria-hidden="true"
+          style={{ ...cell, visibility: "hidden" }}
+        >
+          {size}
+        </span>
+      ))}
+      <span style={cell}>{children}</span>
+    </span>
+  );
+}
+
+// The state in the middle of its room, and Stop always at the end of it.
+function StateRow({ chip, stop }: { chip: ReactNode; stop: ReactNode }) {
+  return (
+    <span
+      style={{
+        flex: 1,
+        minWidth: 0,
+        display: "flex",
+        alignItems: "center",
+        gap: 8,
+        lineHeight: 1.2,
+      }}
+    >
+      <span
+        style={{
+          flex: 1,
+          minWidth: 0,
+          display: "flex",
+          justifyContent: "center",
+        }}
+      >
+        {chip}
+      </span>
+      {stop}
+    </span>
   );
 }
 
@@ -295,9 +398,12 @@ function VoiceNotice({ voice }: { voice: "browser" | "none" }) {
 function StateChip({
   state,
   isMobile,
+  still,
 }: {
-  state: keyof typeof STATE;
+  state: BarState;
   isMobile: boolean;
+  // It only keeps room, so nothing in it moves.
+  still?: boolean;
 }) {
   const { t } = useI18n();
   const waits = state === "connecting" || state === "reconnecting";
@@ -307,6 +413,7 @@ function StateChip({
     return (
       <span
         style={{
+          textAlign: "center",
           color:
             state === "muted"
               ? "var(--text-muted)"
@@ -320,7 +427,7 @@ function StateChip({
     );
   return (
     <span
-      className={talk ? "call-talk-now" : undefined}
+      className={talk && !still ? "call-talk-now" : undefined}
       style={{
         display: "inline-flex",
         alignItems: "center",
@@ -338,7 +445,7 @@ function StateChip({
         background: talk ? "var(--green-text)" : "var(--orange-bg)",
       }}
     >
-      {talk ? <MicIcon /> : <WaitRing />}
+      {talk ? <MicIcon /> : <WaitRing still={still} />}
       {/* On a phone, two short lines leave room for the agent's name. */}
       <span style={{ maxWidth: isMobile && waits ? "8.5em" : undefined }}>
         {words}
@@ -347,10 +454,10 @@ function StateChip({
   );
 }
 
-function WaitRing() {
+function WaitRing({ still }: { still?: boolean }) {
   return (
     <svg
-      className="call-wait-ring"
+      className={still ? undefined : "call-wait-ring"}
       width="14"
       height="14"
       viewBox="0 0 16 16"
@@ -366,6 +473,12 @@ function WaitRing() {
     </svg>
   );
 }
+
+const TIME_STYLE = {
+  color: "var(--text-muted)",
+  fontVariantNumeric: "tabular-nums",
+  whiteSpace: "nowrap",
+} as const;
 
 // On a phone it lies on the agent's button, under the name, so it takes no
 // width of its own. It is not a part of the button: a screen reader would read
@@ -392,19 +505,15 @@ function CallTimer({ since, isMobile }: { since: number; isMobile: boolean }) {
       role="timer"
       data-call-timer=""
       style={{
-        color: "var(--text-muted)",
-        fontVariantNumeric: "tabular-nums",
-        whiteSpace: "nowrap",
-        ...(isMobile
-          ? {
-              gridArea: "1 / 1",
-              placeSelf: "end center",
-              paddingBottom: 4,
-              fontSize: 11,
-              lineHeight: 1,
-              pointerEvents: "none",
-            }
-          : { flexShrink: 0 }),
+        ...TIME_STYLE,
+        ...(isMobile && {
+          gridArea: "1 / 1",
+          placeSelf: "end center",
+          paddingBottom: 4,
+          fontSize: 11,
+          lineHeight: 1,
+          pointerEvents: "none",
+        }),
       }}
     >
       {elapsedClock(now - since)}
@@ -416,19 +525,23 @@ function CallTimer({ since, isMobile }: { since: number; isMobile: boolean }) {
 function BarButton({
   action,
   isMobile,
+  fill,
   pressed,
   danger,
   label,
   icon,
   onClick,
 }: {
-  action: string;
+  // None: it only keeps room.
+  action?: string;
   isMobile: boolean;
+  // As wide as its room.
+  fill?: boolean;
   pressed?: boolean;
   danger?: boolean;
   label: string;
   icon: ReactNode;
-  onClick: () => void;
+  onClick?: () => void;
 }) {
   return (
     <button
@@ -444,6 +557,7 @@ function BarButton({
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
+        flexGrow: fill ? 1 : undefined,
         flexShrink: 0,
         borderRadius: 999,
         border: danger ? "1px solid var(--red)" : secondaryBorder,

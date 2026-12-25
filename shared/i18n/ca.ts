@@ -3598,7 +3598,7 @@ Coses que pots fer per ell:
   "call.mute": "Silencia",
   "call.unmute": "Activa el micròfon",
   "call.stopWork": "Atura la feina",
-  "call.state.connecting": "Connectant, no parlis encara",
+  "call.state.connecting": "Connectant, no parlis",
   "call.state.reconnecting": "Reconnectant, no parlis",
   "call.state.listening": "Parla ara",
   "call.state.muted": "Silenciat",
