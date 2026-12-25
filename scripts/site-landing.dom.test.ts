@@ -44,8 +44,18 @@ let sizers: { report(): void; targets: Set<Element> }[] = [];
 let putBack: () => void = () => {};
 
 // Own members over the document's prototype ones: a delete puts those back.
-function ownMember(name: "readyState" | "createElement", value: unknown): void {
+function ownMember(
+  name: "readyState" | "createElement" | "hidden" | "visibilityState",
+  value: unknown,
+): void {
   Object.defineProperty(document, name, { configurable: true, value });
+}
+
+// The visitor goes to another tab, or comes back.
+function tabHidden(hidden: boolean): void {
+  ownMember("hidden", hidden);
+  ownMember("visibilityState", hidden ? "hidden" : "visible");
+  document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
 }
 
 beforeEach(() => {
@@ -127,6 +137,8 @@ afterEach(() => {
   jest.useRealTimers();
   delete (document as { readyState?: unknown }).readyState;
   delete (document as { createElement?: unknown }).createElement;
+  delete (document as { hidden?: unknown }).hidden;
+  delete (document as { visibilityState?: unknown }).visibilityState;
   document.body.innerHTML = "";
   document.documentElement.removeAttribute("data-theme-mode");
 });
@@ -462,13 +474,15 @@ describe.each(PAGES)("the parts below the hero of $name", ({ name, html }) => {
     // The part that rolls, which a screen reader does not read.
     const place = () =>
       turn.querySelector<HTMLElement>('[aria-hidden="true"]')!;
-    return { heading, turn, words, seen, place };
+    // After the roll, only the new word is left.
+    const shown = () => text(place());
+    return { heading, turn, words, seen, place, shown };
   }
 
   it.each(TURNS)(
     "the word of $name goes round while it is in view, and a screen reader keeps the first one",
     ({ every, ...which }) => {
-      const { heading, words, seen, place } = putTurn(which);
+      const { heading, words, seen, shown } = putTurn(which);
       const written = text(heading);
       expect(words.length).toBeGreaterThan(1);
       expect(new Set(words).size).toBe(words.length);
@@ -479,8 +493,6 @@ describe.each(PAGES)("the parts below the hero of $name", ({ name, html }) => {
           el.remove();
         return text(copy);
       };
-      // After the roll, only the new word is left.
-      const shown = () => text(place());
       // From one second after a change to one second after the next one.
       const next = (from: string, to: string) => {
         jest.advanceTimersByTime(every - 1100);
@@ -509,6 +521,68 @@ describe.each(PAGES)("the parts below the hero of $name", ({ name, html }) => {
   );
 
   it.each(TURNS)(
+    "a visitor who comes to the tab sees the same word of $name for a full wait",
+    ({ every, ...which }) => {
+      const { words, seen, shown } = putTurn(which);
+      const word = (i: number) => words[i % words.length];
+      // The word stays until just before the end of a wait that starts now, and
+      // one roll after the end the next word is alone.
+      const fullWait = (i: number) => {
+        jest.advanceTimersByTime(every - 100);
+        expect(shown()).toBe(word(i));
+        jest.advanceTimersByTime(900);
+        expect(shown()).toBe(word(i + 1));
+      };
+      // From the end of a full wait to just before the next change.
+      const late = () => jest.advanceTimersByTime(every - 900);
+
+      // The page opens in a tab behind this one.
+      tabHidden(true);
+      new Function(SCRIPT)();
+      seen(40);
+      jest.advanceTimersByTime(every * 3 + 1000);
+      expect(shown()).toBe(word(0));
+      tabHidden(false);
+      fullWait(0);
+
+      // The visitor leaves late in a wait, for a long time.
+      late();
+      tabHidden(true);
+      jest.advanceTimersByTime(every * 3 + 1000);
+      expect(shown()).toBe(word(1));
+      tabHidden(false);
+      fullWait(1);
+
+      // The tab was in view behind another window: only the window's focus tells.
+      late();
+      window.dispatchEvent(new Event("focus"));
+      fullWait(2);
+
+      // A browser can tell both at once, which makes one clock.
+      late();
+      tabHidden(true);
+      tabHidden(false);
+      window.dispatchEvent(new Event("focus"));
+      fullWait(3);
+
+      // Another window takes the focus and this one stays in view.
+      window.dispatchEvent(new Event("blur"));
+      jest.advanceTimersByTime(every);
+      expect(shown()).toBe(word(5));
+
+      // Out of view, neither starts it; back in view, it goes on.
+      seen(0);
+      tabHidden(true);
+      tabHidden(false);
+      window.dispatchEvent(new Event("focus"));
+      jest.advanceTimersByTime(every * 3 + 1000);
+      expect(shown()).toBe(word(5));
+      seen(40);
+      fullWait(5);
+    },
+  );
+
+  it.each(TURNS)(
     "leaves $name as written for a visitor who wants less motion",
     (which) => {
       calm = true;
@@ -516,6 +590,9 @@ describe.each(PAGES)("the parts below the hero of $name", ({ name, html }) => {
       const written = heading.innerHTML;
       new Function(SCRIPT)();
       seen(40);
+      tabHidden(true);
+      tabHidden(false);
+      window.dispatchEvent(new Event("focus"));
       jest.advanceTimersByTime(20_000);
       expect(heading.innerHTML).toBe(written);
     },
