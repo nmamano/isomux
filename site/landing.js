@@ -247,9 +247,12 @@
     });
 })();
 
-// The heading over the whole office: a word changes while it is in view. Screen
-// readers keep the first word, and so does a visitor who wants less motion. The
-// words before the last one of a phrase are in the text's colour.
+// The hero's link and the heading over the whole office: a word changes while it
+// is in view. Screen readers keep the first word, and so does a visitor who wants
+// less motion. The words before the last one of a phrase are in the text's colour.
+// data-every: ms between two changes. data-steady: the place keeps the width of
+// the first word, so the line stays as the page has it, and only the element
+// after the turn (the link's arrow) moves to the end of the word.
 function startTurn(turn) {
   const phrases = [turn.textContent.trim()].concat(
     turn.dataset.words.split("|"),
@@ -258,6 +261,7 @@ function startTurn(turn) {
   let timer = 0;
   let roll = null;
   let shown = null;
+  const after = "steady" in turn.dataset ? turn.nextElementSibling : null;
   function make(phrase) {
     const cut = phrase.lastIndexOf(" ") + 1;
     const item = document.createElement("span");
@@ -270,7 +274,15 @@ function startTurn(turn) {
   // In em: a new text size keeps the fit.
   function fit() {
     const size = parseFloat(getComputedStyle(roll).fontSize);
-    roll.style.width = shown.offsetWidth / size + "em";
+    const own = shown.offsetWidth;
+    let width = own;
+    if (after) {
+      const first = make(phrases[0]);
+      width = first.offsetWidth;
+      first.remove();
+      after.style.transform = "translateX(" + (own - width) / size + "em)";
+    }
+    roll.style.width = width / size + "em";
   }
   // The word gets another width when its font arrives.
   const sized = new ResizeObserver(fit);
@@ -307,7 +319,7 @@ function startTurn(turn) {
       clearInterval(timer);
       if (!entries[entries.length - 1].isIntersecting) return;
       if (!roll) build();
-      timer = setInterval(change, 2500);
+      timer = setInterval(change, Number(turn.dataset.every) || 2500);
     },
     { threshold: 1 },
   ).observe(turn.parentElement);

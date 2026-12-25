@@ -509,6 +509,8 @@
         fill: none;
         stroke: currentColor;
         stroke-width: 2.5;
+        /* It goes with the end of the word (site/landing.js). */
+        transition: transform 0.6s cubic-bezier(0.5, 0, 0.2, 1);
       }
       /* The Chinese full stop has its own space after it. */
       .step-up svg:lang(zh) {
@@ -878,6 +880,11 @@
         transition:
           transform 0.6s cubic-bezier(0.5, 0, 0.2, 1),
           opacity 0.6s;
+      }
+      /* The place keeps its width: a wider word goes past its end. */
+      .step-up .turn .roll {
+        clip-path: inset(0 -0.1em);
+        transition: none;
       }
       .turn .roll .next {
         transform: translateY(100%) rotate(4deg);
@@ -1264,7 +1271,10 @@
         <h1>
           An office full of agents is waiting for its CEO.
           <a class="step-up" href="/demo"
-            >Step up.<svg viewBox="0 0 20 14" aria-hidden="true">
+            >Step
+            <span class="turn" data-words="in." data-every="6000" data-steady
+              ><b>up.</b></span
+            ><svg viewBox="0 0 20 14" aria-hidden="true">
               <path d="M0 7h18M11.5 .8 17.7 7l-6.2 6.2" /></svg
           ></a>
         </h1>
