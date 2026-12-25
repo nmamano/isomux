@@ -1,7 +1,7 @@
-// The landing's two bodies: the signed-out hero and the office list.
+// The signed-in home: the office list. The signed-out one is the sign-in form
+// (home-view.test.tsx, signin/email-link.dom.test.tsx).
 //
-// The hero sends a visitor to sign in, or to the product site in their own
-// language. Each office card is one link to its office and carries the plan
+// Each office card is one link to its office and carries the plan
 // and the price; a deleted office's card is marked ended and shows no price,
 // because nothing is charged for it. The head offers another office only to an
 // account that has one.
@@ -23,10 +23,7 @@ import {
   test,
 } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import * as fs from "node:fs";
-import * as path from "node:path";
 import type { OfficeCard } from "../lib/session-view";
-import type { SupportedLanguageCode } from "../lib/i18n/languages";
 
 GlobalRegistrator.register({ url: "http://localhost:3999/" });
 (
@@ -54,7 +51,7 @@ const { createElement } = await import("react");
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { Dashboard, HomeView, SignedOut } = await import("./home-view");
+const { Dashboard, HomeView } = await import("./home-view");
 const { webTranslatorFor } = await import("../lib/i18n/rich");
 const { customerPriceLine } = await import("../components/plan-copy");
 
@@ -201,55 +198,6 @@ describe("the office list", () => {
     ).toBeNull();
     // An account with no office is offered its first one instead.
     expect(none.querySelector('a[href="/signup"]')?.tagName ?? null).toBe("A");
-  });
-});
-
-describe("the signed-out hero", () => {
-  const hero = (language: SupportedLanguageCode) =>
-    mount(
-      renderToStaticMarkup(
-        createElement(SignedOut, { i18n: webTranslatorFor(language) }),
-      ),
-    );
-
-  // The product site's front page in each storefront language.
-  const SITE: Record<SupportedLanguageCode, string> = {
-    en: "https://isomux.com/",
-    es: "https://isomux.com/es/",
-    ca: "https://isomux.com/ca/",
-    zh: "https://isomux.com/zh/",
-  };
-
-  test.each(Object.keys(SITE) as SupportedLanguageCode[])(
-    "%s: sign in, or read about Isomux in the same language",
-    (language) => {
-      const box = hero(language);
-      expect(box.querySelector('a[href="/signin"]')?.tagName ?? null).toBe("A");
-      const site = box.querySelector(`a[href="${SITE[language]}"]`);
-      expect([language, site?.textContent?.trim() || null]).not.toEqual([
-        language,
-        null,
-      ]);
-      // No other language's page is linked.
-      const others = Object.entries(SITE).filter(([code]) => code !== language);
-      for (const [code, href] of others)
-        expect([code, box.querySelector(`a[href="${href}"]`)]).toEqual([
-          code,
-          null,
-        ]);
-    },
-  );
-
-  test("the office art is decorative, reserves its box, and is a small file", () => {
-    const image = hero("en").querySelector("img");
-    expect(image?.tagName ?? null).toBe("IMG");
-    expect(image!.getAttribute("alt")).toBe("");
-    expect(Number(image!.getAttribute("width"))).toBeGreaterThan(0);
-    expect(Number(image!.getAttribute("height"))).toBeGreaterThan(0);
-    const src = image!.getAttribute("src") ?? "";
-    expect(src.startsWith("/")).toBe(true);
-    const file = path.join(import.meta.dir, "..", "public", src);
-    expect(fs.statSync(file).size).toBeLessThan(40 * 1024);
   });
 });
 

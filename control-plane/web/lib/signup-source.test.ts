@@ -10,7 +10,10 @@
 import { describe, expect, test } from "bun:test";
 import {
   captureSignupSource,
+  decodeSignupSource,
+  encodeSignupSource,
   parseSignupSource,
+  SIGNUP_SOURCE_FRAGMENT_KEY,
   SIGNUP_SOURCE_TTL_MS,
   storedSignupSource,
 } from "./signup-source";
@@ -251,4 +254,104 @@ describe("captureSignupSource and storedSignupSource", () => {
     captureSignupSource(TAGGED, "", storage, T0);
     expect(storedSignupSource(storage, T0)?.utmSource).toBe("newsletter");
   });
+});
+
+// The emailed sign-in link can open in another browser, so it carries the
+// source. Anyone can ask for a link to any address, so the source is one
+// opaque value there: a stranger's words must not be readable in our mail.
+describe("the source in an emailed sign-in link", () => {
+  const base64url = (text: string) => Buffer.from(text).toString("base64url");
+
+  test("survives the round trip, also with letters outside ASCII", () => {
+    for (const source of [
+      parse(GOOD),
+      parse({ utm_campaign: "campaña-上市", landing_path: "/zh/hosted" }),
+    ])
+      expect(decodeSignupSource(encodeSignupSource(source))).toEqual(source);
+  });
+
+  test("shows none of its words, and nothing when there is no source", () => {
+    const words = "Your-account-is-locked.-Write-to-evil.example";
+    const encoded = encodeSignupSource(
+      parse({
+        utm_source: words,
+        utm_campaign: words,
+        ref_host: "evil.example",
+        landing_path: `/${words}`,
+      }),
+    );
+    expect(encoded).toMatch(/^[A-Za-z0-9_-]+$/);
+    for (const word of ["account", "locked", "evil"])
+      expect([word, encoded!.toLowerCase().includes(word)]).toEqual([
+        word,
+        false,
+      ]);
+    expect(encodeSignupSource(parse({}))).toBeNull();
+  });
+
+  test.each([
+    ["absent", null],
+    ["empty", ""],
+    ["not base64url", "%%%"],
+    ["not a source", base64url("hello")],
+    ["only refused values", base64url("utm_source=someone%40example.com")],
+  ])("a value that is %s is no source", (_name, value) => {
+    expect(decodeSignupSource(value)).toBeNull();
+  });
+
+  test("a refused value in it costs only itself", () => {
+    expect(
+      decodeSignupSource(
+        base64url("utm_source=newsletter&ref_host=https%3A%2F%2Ft.co"),
+      ),
+    ).toEqual(parse({ utm_source: "newsletter" }));
+  });
+
+  const WEBMAIL = "https://mail.example.org/";
+  const link = (query: string, fragment: Record<string, string>) =>
+    `https://cloud.isomux.com/signin/email${query}#${new URLSearchParams({ token: "a.b", ...fragment })}`;
+
+  test("the page the link opens stores that source, and not the webmail that opened it", () => {
+    const source = parse({ utm_source: "newsletter" });
+    const storage = memoryStorage();
+    captureSignupSource(
+      link("?plan=office&utm_campaign=typed-by-hand", {
+        [SIGNUP_SOURCE_FRAGMENT_KEY]: encodeSignupSource(source)!,
+      }),
+      WEBMAIL,
+      storage,
+      T0,
+    );
+    expect(storedSignupSource(storage, T0)).toEqual(source);
+  });
+
+  test("a link with no source stores nothing", () => {
+    const storage = memoryStorage();
+    captureSignupSource(link("", {}), WEBMAIL, storage, T0);
+    expect(storedSignupSource(storage, T0)).toBeNull();
+    // The enabling condition: the same referrer counts on any other page.
+    captureSignupSource("https://cloud.isomux.com/", WEBMAIL, storage, T0);
+    expect(storedSignupSource(storage, T0)?.referrerHost).toBe(
+      "mail.example.org",
+    );
+  });
+});
+
+// A visitor comes back from these in the middle of a signup: they did not send
+// the visitor here.
+test("Google's sign-in and Stripe's Checkout are not a visit source, and Google search is", () => {
+  const storage = memoryStorage();
+  for (const referrer of [
+    "https://accounts.google.com/",
+    "https://checkout.stripe.com/",
+  ])
+    captureSignupSource("https://cloud.isomux.com/", referrer, storage, T0);
+  expect(storedSignupSource(storage, T0)).toBeNull();
+  captureSignupSource(
+    "https://cloud.isomux.com/",
+    "https://www.google.com/",
+    storage,
+    T0,
+  );
+  expect(storedSignupSource(storage, T0)?.referrerHost).toBe("www.google.com");
 });

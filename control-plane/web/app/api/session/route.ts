@@ -23,7 +23,7 @@ export const dynamic = "force-dynamic";
  * That is the same test `/signin` used to make on the server, moved rather than
  * relaxed.
  *
- * The store reads are OPT-IN. The landing page needs the offices and asks with
+ * The store reads are OPT-IN. The home page needs the offices and asks with
  * `?offices=1` (and whether the account has an enterprise account); the top
  * bar needs the account's address and whether it is an operator, and asks with
  * `?account=1`; the sign-in page's redirect guard needs only the boolean, and

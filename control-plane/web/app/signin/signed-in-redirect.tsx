@@ -3,8 +3,16 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { useSessionProbe } from "../../lib/use-session";
+import type { SessionProbe } from "../../lib/use-session";
 import { SIGNIN_PRODUCTS, type SignInProduct } from "../../lib/signin-product";
 import { trackSignupStep } from "../../lib/analytics";
+import {
+  planOnPage,
+  signupPath,
+  type SignInPlan,
+} from "../../lib/signup-start";
+
+const NO_PLANS: readonly SignInPlan[] = [];
 
 /**
  * The guard that keeps a signed-in visitor off the sign-in page.
@@ -22,6 +30,9 @@ import { trackSignupStep } from "../../lib/analytics";
  * server before the page renders. The way out is automatic, which is the property
  * that was missing.
  *
+ * A visitor who brought a plan from the Hosted page goes to the signup form with
+ * it instead; /signup sends an account that has an office on to `/`.
+ *
  * On the enterprise sign-in page the product's home is `/enterprise`
  * (lib/signin-product.ts).
  *
@@ -33,26 +44,34 @@ import { trackSignupStep } from "../../lib/analytics";
  */
 export function SignedInRedirect({
   product = "hosted",
+  plans = NO_PLANS,
 }: {
   product?: SignInProduct;
+  /** The plans on sale: ?plan= is checked against them. */
+  plans?: readonly SignInPlan[];
 }): null {
   const router = useRouter();
   const probe = useSessionProbe();
 
   useEffect(() => {
-    if (probe.state === "signed-in")
-      router.replace(SIGNIN_PRODUCTS[product].home);
-  }, [probe.state, router, product]);
+    if (probe.state === "signed-in") {
+      const plan = product === "hosted" ? planOnPage(plans) : null;
+      router.replace(plan ? signupPath(plan) : SIGNIN_PRODUCTS[product].home);
+    }
+  }, [probe.state, router, product, plans]);
+  useSignInView(probe);
 
-  // The sign-in view counts only a visitor who stays on the form: one the
-  // guard sends home is not counted. The enterprise page is outside the
-  // analytics path gate.
+  return null;
+}
+
+/** The sign-in view step, once per mount, on /signin and on / for a signed-out
+ * visitor. It counts only a visitor who stays on the form: one who is signed
+ * in is not counted. The enterprise page is outside the analytics path gate. */
+export function useSignInView(probe: SessionProbe): void {
   const viewSent = useRef(false);
   useEffect(() => {
     if (probe.state !== "signed-out" || viewSent.current) return;
     viewSent.current = true;
     trackSignupStep("signin_view");
   }, [probe.state]);
-
-  return null;
 }

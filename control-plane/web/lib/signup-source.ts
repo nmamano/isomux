@@ -4,6 +4,7 @@
 // in localStorage, and the signup form posts it with the reservation.
 //
 // localStorage, not sessionStorage: the emailed sign-in link opens in a new tab.
+// It can also open in another browser, so the link carries the source too.
 
 import type { SignupSource } from "../../signup";
 
@@ -65,8 +66,42 @@ export function parseSignupSource(
   };
 }
 
+/** The name of the encoded source in the fragment of an emailed sign-in link. */
+export const SIGNUP_SOURCE_FRAGMENT_KEY = "source";
+
+/** A source as one opaque value for an emailed sign-in link, or null when it is
+ * empty. Opaque, because a stranger can ask for a link to any address: its text
+ * must not be readable in our mail. */
+export function encodeSignupSource(source: SignupSource): string | null {
+  const params = signupSourceParams(source);
+  if (params.length === 0) return null;
+  // Percent-encoded by URLSearchParams, so btoa gets ASCII only.
+  return btoa(new URLSearchParams(params).toString())
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+}
+
+/** The source encodeSignupSource wrote, validated again, or null. */
+export function decodeSignupSource(value: string | null): SignupSource | null {
+  if (!value) return null;
+  let query: URLSearchParams;
+  try {
+    query = new URLSearchParams(
+      atob(value.replaceAll("-", "+").replaceAll("_", "/")),
+    );
+  } catch {
+    return null;
+  }
+  const source = parseSignupSource((key) => query.get(key));
+  return isEmpty(source) ? null : source;
+}
+
+/** Pages a visitor comes back from in the middle of a signup. */
+const RETURN_HOSTS = ["accounts.google.com", "checkout.stripe.com"];
+
 /** The referrer's host when it is a site other than isomux.com and its
- * subdomains, else null. */
+ * subdomains and the visitor did not only pass through it, else null. */
 function outsideHost(referrer: string): string | null {
   let host: string;
   try {
@@ -75,6 +110,7 @@ function outsideHost(referrer: string): string | null {
     return null;
   }
   if (host === "isomux.com" || host.endsWith(".isomux.com")) return null;
+  if (RETURN_HOSTS.includes(host)) return null;
   return hostValue(host);
 }
 
@@ -82,8 +118,23 @@ function isEmpty(source: SignupSource): boolean {
   return Object.values(source).every((value) => value === null);
 }
 
-/** Keep the source a page's URL (or, without ref_host, its referrer) names,
- * unless an unexpired one is already stored: first touch wins. */
+/** The page an emailed sign-in link opens. */
+const EMAIL_LINK_PATH = "/signin/email";
+
+/** The source a page's URL (or, without ref_host, its referrer) names. An
+ * emailed link names it in its fragment alone: its referrer is the webmail. */
+function sourceOf(url: URL, referrer: string): SignupSource | null {
+  if (url.pathname === EMAIL_LINK_PATH)
+    return decodeSignupSource(
+      new URLSearchParams(url.hash.slice(1)).get(SIGNUP_SOURCE_FRAGMENT_KEY),
+    );
+  const source = parseSignupSource((key) => url.searchParams.get(key));
+  if (!source.referrerHost) source.referrerHost = outsideHost(referrer);
+  return isEmpty(source) ? null : source;
+}
+
+/** Keep the source of the page, unless an unexpired one is already stored:
+ * first touch wins. */
 export function captureSignupSource(
   url: string,
   referrer: string,
@@ -91,15 +142,14 @@ export function captureSignupSource(
   now: number,
 ): void {
   if (storedSignupSource(storage, now)) return;
-  let query: URLSearchParams;
+  let page: URL;
   try {
-    query = new URL(url).searchParams;
+    page = new URL(url);
   } catch {
     return;
   }
-  const source = parseSignupSource((key) => query.get(key));
-  if (!source.referrerHost) source.referrerHost = outsideHost(referrer);
-  if (isEmpty(source)) return;
+  const source = sourceOf(page, referrer);
+  if (!source) return;
   storage.setItem(
     SIGNUP_SOURCE_STORAGE_KEY,
     JSON.stringify({ at: now, source }),
@@ -153,7 +203,11 @@ export function signupSourceFields(): [string, string][] {
   } catch {
     return [];
   }
-  if (!source) return [];
+  return source ? signupSourceParams(source) : [];
+}
+
+/** The values of a source, each under its parameter name. */
+export function signupSourceParams(source: SignupSource): [string, string][] {
   const fields: [string, string | null][] = [
     ["utm_source", source.utmSource],
     ["utm_campaign", source.utmCampaign],

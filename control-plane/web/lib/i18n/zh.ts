@@ -17,12 +17,11 @@ export const zh: Catalog = {
   "home.noOffice": "还没有办公室。<link>设置一个</link>。",
   "nav.offices": "办公室",
   "nav.menu": "菜单",
-  "home.tagline":
-    "全天候办公室位于 <address>yourname.isomux.app</address>，运行在你的专用服务器上。",
-  "home.whatIsIsomux": "Isomux 是什么？",
   "signIn.heading": "登录",
   "signIn.google": "使用 Google 继续",
   "signIn.subheading": "以设置或管理你的办公室",
+  "signIn.planSubheading": "请先登录或创建账户。",
+  "signIn.newHere": "第一次来？<link>查看套餐</link>",
   "signIn.enterpriseSubheading":
     "以获取或管理你的 Isomux for Enterprise 许可证",
   "signIn.enterpriseStepSignIn": "登录",
@@ -139,6 +138,7 @@ export const zh: Catalog = {
     "付款前，请阅读 <terms>Terms of Service</terms>、<privacy>Privacy Policy</privacy> 和 <refund>Refund Policy</refund>。",
   "plan.priceLine": "每{period} {amount}",
   "plan.period.month": "月",
+  "plan.nameAndPrice": "{plan}，{price}",
   "steps.labelWaitingForPayment": "正在等待付款",
   "steps.labelCreateInstance": "正在订购服务器",
   "steps.labelWaitForAddress": "正在等待服务器地址",

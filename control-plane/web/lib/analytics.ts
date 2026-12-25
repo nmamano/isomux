@@ -18,7 +18,6 @@
 export type AnalyticsPage = "/" | "/signin" | "/signup";
 
 export type SignupStep =
-  | "home_view"
   | "signin_view"
   | "signin_google"
   | "signin_email_sent"

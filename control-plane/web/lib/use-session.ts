@@ -32,7 +32,7 @@ export type SessionProbe =
     };
 
 /** Long enough for a dropped request or a route cold start, short enough that a
- * signed-in visitor does not read the marketing copy first. */
+ * signed-in visitor does not start on the sign-in form. */
 const RETRY_DELAY_MS = 1000;
 
 export function useSessionProbe(options?: {

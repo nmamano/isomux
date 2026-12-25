@@ -4,7 +4,11 @@ import { signIn } from "next-auth/react";
 import { useEffect, useState } from "react";
 import { DocumentLanguage } from "../../lib/i18n/document-language";
 import { useLanguage } from "../../lib/i18n/use-language";
-import { translatorFor, type Translator } from "../../lib/i18n/translate";
+import type { Translator } from "../../lib/i18n/translate";
+import { webTranslatorFor } from "../../lib/i18n/rich";
+import type { SupportedLanguageCode } from "../../lib/i18n/languages";
+import { planLine } from "../../components/plan-copy";
+import { signupSourceFields } from "../../lib/signup-source";
 import { SIGNIN_LINK_TTL_MS } from "../../lib/signin-link-payload";
 import { RATE_LIMITED_MARKER } from "../../lib/rate-limit-marker";
 import { GOOGLE_REMOVED_MARKER } from "../../lib/google-removed-marker";
@@ -17,6 +21,21 @@ import {
 } from "../../lib/signin-product";
 import { trackSignupStep } from "../../lib/analytics";
 import { signInReturn } from "../../lib/consent-return";
+import {
+  planOnPage,
+  signupPath,
+  type SignInPlan,
+} from "../../lib/signup-start";
+
+const NO_PLANS: readonly SignInPlan[] = [];
+
+/** The Hosted page, which has the plans, in each storefront language. */
+const HOSTED_PAGE_URL: Record<SupportedLanguageCode, string> = {
+  en: "https://isomux.com/hosted",
+  es: "https://isomux.com/es/hosted",
+  ca: "https://isomux.com/ca/hosted",
+  zh: "https://isomux.com/zh/hosted",
+};
 
 const EMAIL_LINK_PROVIDER = "email-link";
 /** The error Auth.js puts on the sign-in page when a Credentials sign-in is
@@ -36,11 +55,12 @@ const LINK_FAILED_ERROR = "CredentialsSignin";
  * loop looked exactly like a failure. The dev provider already passed `"/"`;
  * that asymmetry is why no earlier transcript caught it.
  *
- * The email-link form is rendered only when GET /api/auth/providers lists
- * "email-link", which the server does only once its mail key is set: the page
- * is prerendered and deploys from main, so before then it must look exactly as
- * it did without the feature. A link that failed (used or expired) comes back
- * here as Auth.js's CredentialsSignin error.
+ * The email-link form works only when GET /api/auth/providers lists
+ * "email-link", which the server does only once its mail key is set. Until that
+ * answer the form stands in its place, disabled, so that Google below it does
+ * not move under a finger; an answer without the provider removes it. A link
+ * that failed (used or expired) comes back here as Auth.js's CredentialsSignin
+ * error.
  *
  * The dev provider's form is rendered only when the server put it in the
  * providers list; `NEXT_PUBLIC_CONTROL_PLANE_DEV_AUTH` mirrors that flag for the
@@ -54,30 +74,40 @@ const LINK_FAILED_ERROR = "CredentialsSignin";
  * the enterprise one names its product and shows nothing of Hosted but the
  * privacy policy, which covers both products.
  *
- * This page is prerendered too, so its language is resolved in the browser and
- * the first paint is English. See `home-view.tsx` for why.
+ * A visitor who chose a plan on the Hosted page (?plan=) reads its name and
+ * price, and every way in returns them to the signup form with it
+ * (lib/signup-start.ts). Without one, Hosted's page links to the plans. It is
+ * also what `/` shows a signed-out visitor (app/home-view.tsx).
+ *
+ * This page is prerendered too, so its plan and its language are resolved in the
+ * browser, and the first paint is English with no plan. See `home-view.tsx` for
+ * why.
  */
 export function SignInForm({
   product = "hosted",
+  plans = NO_PLANS,
 }: {
   product?: SignInProduct;
+  /** The plans on sale: ?plan= is checked against them. */
+  plans?: readonly SignInPlan[];
 }) {
-  const home = SIGNIN_PRODUCTS[product].home;
   const [email, setEmail] = useState("");
   const devAuth = process.env.NEXT_PUBLIC_CONTROL_PLANE_DEV_AUTH === "1";
   const language = useLanguage();
-  const { t } = translatorFor(language);
+  const { t, rich } = webTranslatorFor(language);
   // A sign-in refused by the per-address quota lands here with a marker. The
   // query is the external system: the page is prerendered and cannot see it.
   const [rateLimited, setRateLimited] = useState(false);
   const [linkFailed, setLinkFailed] = useState(false);
   const [googleRefused, setGoogleRefused] = useState(false);
+  const [planId, setPlanId] = useState<string | null>(null);
   useEffect(() => {
     const error = new URLSearchParams(window.location.search).get("error");
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setRateLimited(error === RATE_LIMITED_MARKER);
     setLinkFailed(error === LINK_FAILED_ERROR);
     setGoogleRefused(error === GOOGLE_REMOVED_MARKER);
+    setPlanId(product === "hosted" ? planOnPage(plans) : null);
     // Auth.js sends every failed sign-in here. One this tab started on the
     // enterprise page goes on to that page, with the same query.
     if (
@@ -89,18 +119,26 @@ export function SignInForm({
         `${SIGNIN_PRODUCTS.enterprise.signInPath}${window.location.search}`,
       );
     }
-  }, [product]);
-  const [emailLink, setEmailLink] = useState(false);
+  }, [product, plans]);
+  const plan = plans.find((offered) => offered.id === planId) ?? null;
+  // The chosen plan is the newer intent, so it beats a kept consent page.
+  const returnTo = () =>
+    planId ? signupPath(planId) : signInReturn(SIGNIN_PRODUCTS[product].home);
+  const [emailLink, setEmailLink] = useState<"asking" | "on" | "off">("asking");
   useEffect(() => {
     let live = true;
     void fetch("/api/auth/providers")
       .then((response) => (response.ok ? response.json() : {}))
       .then((listed: unknown) => {
-        if (live && typeof listed === "object" && listed !== null) {
-          setEmailLink(EMAIL_LINK_PROVIDER in listed);
-        }
+        const on =
+          typeof listed === "object" &&
+          listed !== null &&
+          EMAIL_LINK_PROVIDER in listed;
+        if (live) setEmailLink(on ? "on" : "off");
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (live) setEmailLink("off");
+      });
     return () => {
       live = false;
     };
@@ -111,7 +149,12 @@ export function SignInForm({
       <DocumentLanguage language={language} />
       <div className="auth-card">
         <span className="brand-mark" />
-        <h1>{t("signIn.heading")}</h1>
+        <h1>{t(plan ? "signup.heading" : "signIn.heading")}</h1>
+        {plan && (
+          <p className="auth-plan" data-testid="signin-plan">
+            {planLine(language, plan)}
+          </p>
+        )}
         {product === "enterprise" ? (
           <>
             <p className="auth-sub">{t("signIn.enterpriseSubheading")}</p>
@@ -122,7 +165,9 @@ export function SignInForm({
             </ol>
           </>
         ) : (
-          <p className="auth-sub">{t("signIn.subheading")}</p>
+          <p className="auth-sub">
+            {t(plan ? "signIn.planSubheading" : "signIn.subheading")}
+          </p>
         )}
         {rateLimited && (
           <p
@@ -143,9 +188,14 @@ export function SignInForm({
             {t("signIn.googleAccountRefused")}
           </p>
         )}
-        {emailLink && (
+        {emailLink !== "off" && (
           <>
-            <EmailLinkRequest t={t} product={product} />
+            <EmailLinkRequest
+              t={t}
+              product={product}
+              plan={planId}
+              ready={emailLink === "on"}
+            />
             <p className="auth-or" data-testid="signin-or">
               {t("signIn.or")}
             </p>
@@ -156,22 +206,29 @@ export function SignInForm({
           type="button"
           data-testid="signin-google"
           onClick={() => {
-            recordSignInStart(product);
+            recordSignInStart(product, planId);
             trackSignupStep("signin_google");
-            void signIn("google", { callbackUrl: signInReturn(home) });
+            void signIn("google", { callbackUrl: returnTo() });
           }}
         >
           <GoogleLogo />
           {t("signIn.google")}
         </button>
+        {product === "hosted" && !plan && (
+          <p className="auth-new" data-testid="see-plans">
+            {rich("signIn.newHere", {
+              link: (chunk) => <a href={HOSTED_PAGE_URL[language]}>{chunk}</a>,
+            })}
+          </p>
+        )}
       </div>
       {devAuth && (
         <form
           className="form auth-card"
           onSubmit={(event) => {
             event.preventDefault();
-            recordSignInStart(product);
-            void signIn("dev", { email, callbackUrl: signInReturn(home) });
+            recordSignInStart(product, planId);
+            void signIn("dev", { email, callbackUrl: returnTo() });
           }}
         >
           <h2>Developer sign-in</h2>
@@ -229,9 +286,14 @@ function GoogleLogo() {
 function EmailLinkRequest({
   t,
   product,
+  plan,
+  ready,
 }: {
   t: Translator["t"];
   product: SignInProduct;
+  plan: string | null;
+  /** False until the server says it can send the link. */
+  ready: boolean;
 }) {
   const [email, setEmail] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
@@ -245,9 +307,16 @@ function EmailLinkRequest({
       const response = await fetch("/api/signin/email", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        // Hosted's body stays the address alone.
+        // Hosted's link can open in another browser, so it carries the plan and
+        // the visit source.
         body: JSON.stringify(
-          product === "hosted" ? { email } : { email, product },
+          product === "hosted"
+            ? {
+                email,
+                ...(plan === null ? {} : { plan }),
+                ...Object.fromEntries(signupSourceFields()),
+              }
+            : { email, product },
         ),
       });
       if (response.ok) {
@@ -292,13 +361,18 @@ function EmailLinkRequest({
             type="email"
             autoComplete="email"
             required
+            disabled={!ready}
             data-testid="email-link-address"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
           />
         </label>
       </p>
-      <button className="btn-primary btn-block" type="submit" disabled={busy}>
+      <button
+        className="btn-primary btn-block"
+        type="submit"
+        disabled={busy || !ready}
+      >
         {t("signIn.emailSubmit")}
       </button>
       {refusal && (

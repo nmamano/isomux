@@ -6,15 +6,20 @@ import { OFFICE_DOMAIN } from "../../../signup";
 import { SignupForm } from "../../components/signup-form";
 import { PolicyNotice } from "../../components/policy-notice";
 import { ContinueSignupForm, SignupView } from "../../components/signup-steps";
+import { planLine } from "../../components/plan-copy";
 import { DocumentLanguage } from "../../lib/i18n/document-language";
 import { languageForRequest } from "../../lib/i18n/request.server";
+import { isSupportedLanguage } from "../../lib/i18n/languages";
 import { translatorFor } from "../../lib/i18n/translate";
+import { parseSignupSource } from "../../lib/signup-source";
+import { checkedPlan, signupStartQuery } from "../../lib/signup-start";
 
 export const dynamic = "force-dynamic";
 
 /**
  * This page renders on the server, so it resolves the language from the request
- * itself - the switch's cookie first, then Accept-Language - and the HTML the
+ * itself - a link's ?lang= (useLanguage in the top bar then saves it), the
+ * switch's cookie, then Accept-Language - and the HTML the
  * customer receives is already translated. `lang` on the <main> marks the
  * translated region for a reader with no JavaScript, because the root layout's
  * attribute is a static "en" it cannot change per request; `DocumentLanguage`
@@ -26,20 +31,39 @@ export default async function Signup({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const session = await auth();
-  if (!session?.accountId) redirect("/signin");
+  const params = await searchParams;
+  const param = (key: string): string | null => {
+    const value = params[key];
+    return typeof value === "string" ? value : null;
+  };
+  const lang = param("lang");
+  const linkedLanguage = isSupportedLanguage(lang) ? lang : null;
+  if (!session?.accountId)
+    redirect(
+      `/signin${signupStartQuery({
+        plan: checkedPlan(await plans(), params.plan),
+        language: linkedLanguage,
+        source: parseSignupSource(param),
+      })}`,
+    );
 
-  const language = await languageForRequest();
+  const language = linkedLanguage ?? (await languageForRequest());
   const { t } = translatorFor(language);
 
-  const params = await searchParams;
-  const error = typeof params.error === "string" ? params.error : null;
-  const name = typeof params.name === "string" ? params.name : "";
-  const plan = typeof params.plan === "string" ? params.plan : undefined;
+  const error = param("error");
+  const name = param("name") ?? "";
+  const plan = param("plan") ?? undefined;
   const settingUpAnother = params.another === "1";
   const [options, state] = await Promise.all([
     plans(),
     signupPageState(session.accountId),
   ]);
+  // An account holds one unpaid office at a time, so its plan stands whatever
+  // plan the link names. A plan no longer on sale has no line.
+  const heldPlan =
+    state.kind === "continue"
+      ? options.find((option) => option.id === state.plan)
+      : undefined;
   // A name means a signup in progress: the office page's link to set an
   // expired office up again, or a refused new-office form.
   if (state.kind === "paid" && !settingUpAnother && !name) redirect("/");
@@ -64,6 +88,13 @@ export default async function Signup({
         <ContinueSignupForm>
           <input type="hidden" name="signupIntent" value="continue" />
           <input type="hidden" name="officeName" value={state.officeName} />
+          <div className="held-plan" data-testid="held-plan">
+            <p className="address">
+              {state.officeName}.{OFFICE_DOMAIN}
+            </p>
+            {heldPlan && <p>{planLine(language, heldPlan)}</p>}
+            <p className="note">{t("signup.planChangeNote")}</p>
+          </div>
           <PolicyNotice language={language} />
           <button
             className="btn-primary"

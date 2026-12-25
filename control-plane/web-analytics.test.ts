@@ -255,7 +255,6 @@ describe("syncAnalyticsRoute", () => {
 
 describe("trackSignupStep", () => {
   const steps: SignupStep[] = [
-    "home_view",
     "signin_view",
     "signin_google",
     "signin_email_sent",

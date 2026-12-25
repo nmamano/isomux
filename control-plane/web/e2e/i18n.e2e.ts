@@ -406,15 +406,15 @@ async function main(): Promise<void> {
     check("its root lang is Catalan", (await rootLang(page)) === "ca");
     await shot(page, "office-ca");
 
-    // The landing paints its signed-out shell first and swaps to the dashboard
+    // The home page paints the sign-in form first and swaps to the dashboard
     // when /api/session answers, so wait for the dashboard rather than for the
-    // language: the shell is Catalan too, and its heading is the product name.
+    // language: the form is Catalan too.
     await page.goto(`${BASE}/`);
     await page.waitForSelector('[data-testid="dashboard"]', {
       timeout: 20_000,
     });
     check(
-      "the landing dashboard reads Catalan",
+      "the dashboard reads Catalan",
       ((await page.textContent("h1")) ?? "").includes("La teva oficina"),
       (await page.textContent("h1")) ?? "",
     );
@@ -498,14 +498,14 @@ async function main(): Promise<void> {
       resetLang === "en",
       resetLang,
     );
-    // The dashboard replaces the shell when /api/session answers; the shell's
-    // own heading is the product name, so waiting for the dashboard is what
-    // makes this an assertion about language rather than about timing.
+    // The dashboard replaces the sign-in form when /api/session answers, so
+    // waiting for it is what makes this an assertion about language rather than
+    // about timing.
     await mixedPage.waitForSelector('[data-testid="dashboard"]', {
       timeout: 20_000,
     });
     check(
-      "and the landing really is English for this browser",
+      "and the dashboard really is English for this browser",
       ((await mixedPage.textContent("h1")) ?? "").includes("Your office"),
       (await mixedPage.textContent("h1")) ?? "",
     );

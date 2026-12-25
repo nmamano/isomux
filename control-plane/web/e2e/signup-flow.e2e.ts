@@ -900,7 +900,7 @@ async function main(): Promise<void> {
     const sessionCookiesBefore = (await context.cookies()).filter((cookie) =>
       cookie.name.includes("session-token"),
     );
-    // The sign-out POST moved when the landing page became a prerendered shell
+    // The sign-out POST moved when the home page became a prerendered shell
     // (task 1cccebcf): a server action cannot live in a client component, so the
     // click now calls Auth.js from the browser and posts to its own route rather
     // than back to `/`. The PROPERTIES asserted below did not move - the response

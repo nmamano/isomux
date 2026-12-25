@@ -2,9 +2,9 @@
 // (lib/analytics.ts), at the pages that take them.
 //
 // Each step is one event with no parameters, sent once when it happens: the
-// signed-out home, the sign-in page and its two ways in, the signup page, the
-// saved key and the move to Stripe Checkout. A signed-in visitor on the home or
-// sign-in page is not a step, and neither is anything on the enterprise
+// sign-in form on the home page or the sign-in page, its two ways in, the signup
+// page, the saved key and the move to Stripe Checkout. A signed-in visitor on
+// the home or sign-in page is not a step, and neither is anything on the enterprise
 // sign-in page or after a refused request. Checkout's event is in the data
 // layer before the browser leaves: gtag sends it at pagehide.
 //
@@ -237,16 +237,18 @@ afterEach(async () => {
 });
 
 describe("home", () => {
-  test("a signed-out visitor is one home view", async () => {
+  const form = () =>
+    container.querySelector('[data-testid="signin-google"]')?.tagName ?? null;
+
+  test("a signed-out visitor reads the sign-in form, and is one sign-in view", async () => {
     at("/");
     serve({ "/api/session": signedOut });
     await render(createElement(HomeView));
-    // The enabling condition: the hero is drawn.
-    expect(container.querySelector(".hero")?.tagName).toBe("MAIN");
-    expect(steps()).toEqual([["event", "hosted_home_view"]]);
+    expect(form()).toBe("BUTTON");
+    expect(steps()).toEqual([["event", "hosted_signin_view"]]);
   });
 
-  test("a signed-in visitor, or an unanswered probe, is no home view", async () => {
+  test("a signed-in visitor, or an unanswered probe, is no sign-in view", async () => {
     at("/");
     serve({ "/api/session": signedIn });
     await render(createElement(HomeView));
@@ -259,9 +261,9 @@ describe("home", () => {
     container.remove();
     serve({ "/api/session": () => new Response("down", { status: 503 }) });
     await render(createElement(HomeView));
-    // The hero is drawn while the probe has no answer, but no one is known
+    // The form is drawn while the probe has no answer, but no one is known
     // to be signed out.
-    expect(container.querySelector(".hero")?.tagName).toBe("MAIN");
+    expect(form()).toBe("BUTTON");
     expect(steps()).toEqual([]);
   });
 });
@@ -278,7 +280,7 @@ describe("sign-in", () => {
       "/api/session": signedOut,
       "/api/auth/providers": providers(false),
     });
-    await render(createElement(SignInPage));
+    await render(await Promise.resolve(SignInPage()));
     expect(steps()).toEqual([["event", "hosted_signin_view"]]);
 
     await click(find('[data-testid="signin-google"]'));
@@ -294,7 +296,7 @@ describe("sign-in", () => {
       "/api/session": signedIn,
       "/api/auth/providers": providers(false),
     });
-    await render(createElement(SignInPage));
+    await render(await Promise.resolve(SignInPage()));
     // The enabling condition: the guard moved the visitor home.
     expect(routed).toEqual(["/"]);
     expect(steps()).toEqual([]);
@@ -308,7 +310,7 @@ describe("sign-in", () => {
       "/api/auth/providers": providers(true),
       "/api/signin/email": () => answer(),
     });
-    await render(createElement(SignInPage));
+    await render(await Promise.resolve(SignInPage()));
     const address = find(
       '[data-testid="email-link-address"]',
     ) as HTMLInputElement;
@@ -427,7 +429,7 @@ describe("signup", () => {
   });
 
   test("the continue form is one signup view, and sending it starts checkout", async () => {
-    pageState = { kind: "continue", officeName: "acme" };
+    pageState = { kind: "continue", officeName: "acme", plan: "office" };
     serve({});
     await renderSignup();
     const form = find('input[name="signupIntent"][value="continue"]').closest(

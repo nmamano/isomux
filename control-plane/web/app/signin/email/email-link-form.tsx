@@ -15,11 +15,25 @@ import {
   signInProductOf,
   type SignInProduct,
 } from "../../../lib/signin-product";
+import {
+  planOnPage,
+  signupPath,
+  signupStartQuery,
+  type SignInPlan,
+} from "../../../lib/signup-start";
+
+const NO_PLANS: readonly SignInPlan[] = [];
 
 type LinkState =
   | { state: "reading" }
-  | { state: "none"; product: SignInProduct }
-  | { state: "found"; token: string; email: string; product: SignInProduct };
+  | { state: "none"; product: SignInProduct; plan: string | null }
+  | {
+      state: "found";
+      token: string;
+      email: string;
+      product: SignInProduct;
+      plan: string | null;
+    };
 
 /**
  * The page an emailed sign-in link opens: one button, never an auto-submit.
@@ -30,7 +44,12 @@ type LinkState =
  * out of it for display, and the server checks the signature when the button
  * posts it.
  */
-export function EmailLinkForm() {
+export function EmailLinkForm({
+  plans = NO_PLANS,
+}: {
+  /** The plans on sale: ?plan= is checked against them. */
+  plans?: readonly SignInPlan[];
+}) {
   const language = useLanguage();
   const i18n = webTranslatorFor(language);
   const [link, setLink] = useState<LinkState>({ state: "reading" });
@@ -39,14 +58,15 @@ export function EmailLinkForm() {
     const token = fragment.get("token") ?? "";
     // A link the enterprise sign-in page asked for returns to /enterprise.
     const product = signInProductOf(fragment.get("product"));
+    const plan = product === "hosted" ? planOnPage(plans) : null;
     const email = token ? addressInSignInToken(token) : null;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setLink(
       email
-        ? { state: "found", token, email, product }
-        : { state: "none", product },
+        ? { state: "found", token, email, product, plan }
+        : { state: "none", product, plan },
     );
-  }, []);
+  }, [plans]);
 
   return (
     <main className="auth-page">
@@ -58,7 +78,9 @@ export function EmailLinkForm() {
           <p className="callout callout-danger" role="alert">
             {i18n.rich("signIn.linkInvalid", {
               signin: (chunk) => (
-                <Link href={SIGNIN_PRODUCTS[link.product].signInPath}>
+                <Link
+                  href={`${SIGNIN_PRODUCTS[link.product].signInPath}${signupStartQuery({ plan: link.plan })}`}
+                >
                   {chunk}
                 </Link>
               ),
@@ -71,10 +93,12 @@ export function EmailLinkForm() {
             type="button"
             data-testid="email-link-signin"
             onClick={() => {
-              recordSignInStart(link.product);
+              recordSignInStart(link.product, link.plan);
               void signIn("email-link", {
                 token: link.token,
-                callbackUrl: signInReturn(SIGNIN_PRODUCTS[link.product].home),
+                callbackUrl: link.plan
+                  ? signupPath(link.plan)
+                  : signInReturn(SIGNIN_PRODUCTS[link.product].home),
               });
             }}
           >

@@ -1,7 +1,8 @@
 import { HomeView } from "./home-view";
 
 /**
- * The landing page, prerendered.
+ * The sign-in page for a signed-out visitor and the dashboard for a signed-in
+ * one, prerendered.
  *
  * It used to be `force-dynamic` and ask `auth()` while it rendered, which made
  * every visitor - including the ones who were never signed in - pay a round trip

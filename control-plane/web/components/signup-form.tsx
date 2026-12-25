@@ -14,6 +14,7 @@ import type { SupportedLanguageCode } from "../lib/i18n/languages";
 import { signupSourceFields } from "../lib/signup-source";
 import { trackSignupStep } from "../lib/analytics";
 import { webTranslatorFor } from "../lib/i18n/rich";
+import { checkedPlan, signupStartQuery } from "../lib/signup-start";
 
 type SignupResponse = {
   ok: boolean;
@@ -64,7 +65,7 @@ export function SignupForm({
 }) {
   // A link from an app can name the plan; a plan this site does not sell
   // leaves the first one checked.
-  const checkedPlan = plans.some((plan) => plan.id === initialPlan)
+  const firstPlan = plans.some((plan) => plan.id === initialPlan)
     ? initialPlan
     : plans[0]?.id;
   const [key, setKey] = useState<ServerAdministratorKey | null>(null);
@@ -113,7 +114,8 @@ export function SignupForm({
         headers: { Accept: "application/json" },
       });
       if (response.redirected && new URL(response.url).pathname === "/signin") {
-        window.location.assign(response.url);
+        const plan = checkedPlan(plans, form.get("plan"));
+        window.location.assign(`/signin${signupStartQuery({ plan })}`);
         return;
       }
       const responseText = await response.text();
@@ -183,7 +185,7 @@ export function SignupForm({
                   type="radio"
                   name="plan"
                   value={plan.id}
-                  defaultChecked={plan.id === checkedPlan}
+                  defaultChecked={plan.id === firstPlan}
                 />
                 <strong>{plan.label}</strong>
                 <span className="note">{plan.specification}</span>

@@ -28,13 +28,12 @@ export const ca: Catalog = {
   "home.noOffice": "Encara no tens cap oficina. <link>Configura'n una</link>.",
   "nav.offices": "Oficines",
   "nav.menu": "Menú",
-  "home.tagline":
-    "La teva oficina 24/7 a <address>yourname.isomux.app</address>, al teu servidor privat.",
-  "home.whatIsIsomux": "Què és Isomux?",
 
   "signIn.heading": "Inicia la sessió",
   "signIn.google": "Continua amb Google",
   "signIn.subheading": "per configurar o gestionar la teva oficina",
+  "signIn.planSubheading": "Primer, inicia la sessió o crea un compte.",
+  "signIn.newHere": "Primera vegada aquí? <link>Mira els plans</link>",
   "signIn.enterpriseSubheading":
     "per obtenir o gestionar la teva llicència d'Isomux for Enterprise",
   "signIn.enterpriseStepSignIn": "Inicia la sessió",
@@ -178,6 +177,7 @@ export const ca: Catalog = {
 
   "plan.priceLine": "{amount} per {period}",
   "plan.period.month": "mes",
+  "plan.nameAndPrice": "{plan}, {price}",
 
   "steps.labelWaitingForPayment": "Esperant el pagament",
   "steps.labelCreateInstance": "Demanant el teu servidor",

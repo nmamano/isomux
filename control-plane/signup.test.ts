@@ -1241,6 +1241,7 @@ describe("the signup page state", () => {
     expect(await signupPageState(id)).toEqual({
       kind: "continue",
       officeName: "alpha",
+      plan: "office",
     });
 
     await expireCheckout(store, alpha.reservation);
@@ -1251,11 +1252,16 @@ describe("the signup page state", () => {
     await payFor(store, bravo.reservation);
     expect(await signupPageState(id)).toEqual({ kind: "paid" });
 
-    const charlie = await signup(store, { officeName: "charlie" });
+    const charlie = await signup(store, {
+      officeName: "charlie",
+      plan: "poweruser",
+    });
     if (!charlie.ok) throw new Error(charlie.reason);
+    // The plan is the held office's own, not a first or default one.
     expect(await signupPageState(id)).toEqual({
       kind: "continue",
       officeName: "charlie",
+      plan: "poweruser",
     });
 
     now += UNPAID_OPENING_HOLD_MS;

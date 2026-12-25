@@ -233,9 +233,10 @@ export function clientKey(headers: Headers): string {
   return address.length > 0 ? address : UNKNOWN_CLIENT;
 }
 
-// The same precedence as languageForRequest (cookie, then Accept-Language),
-// read from the request itself so this file needs no request scope.
-export function languageOf(headers: Headers): SupportedLanguageCode {
+/** The language the visitor chose with the switch or a link, or null. */
+export function languageCookieOf(
+  headers: Headers,
+): SupportedLanguageCode | null {
   const cookie = headers.get("cookie") ?? "";
   for (const part of cookie.split(";")) {
     const [name, ...value] = part.trim().split("=");
@@ -244,7 +245,16 @@ export function languageOf(headers: Headers): SupportedLanguageCode {
       if (chosen) return chosen;
     }
   }
-  return languageFromAcceptLanguage(headers.get("accept-language"));
+  return null;
+}
+
+// The same precedence as languageForRequest (cookie, then Accept-Language),
+// read from the request itself so this file needs no request scope.
+export function languageOf(headers: Headers): SupportedLanguageCode {
+  return (
+    languageCookieOf(headers) ??
+    languageFromAcceptLanguage(headers.get("accept-language"))
+  );
 }
 
 /**

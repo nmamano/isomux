@@ -16,6 +16,11 @@ import { createSignInTokens } from "./signin-link.server";
 import { LANGUAGE_COOKIE, SUPPORTED_LANGUAGES } from "./i18n/languages";
 import { translatorFor } from "./i18n/translate";
 import { SUPPORT_EMAIL } from "./support-email";
+import {
+  decodeSignupSource,
+  SIGNUP_SOURCE_FRAGMENT_KEY,
+} from "./signup-source";
+import { PLANS } from "../../plans";
 
 const ORIGIN = "https://hosted.example.com";
 const CONTAINER = "http://localhost:3000";
@@ -84,8 +89,9 @@ describe("a request that gets a link", () => {
     // The deployment origin, not the container origin the request URL carries.
     expect(link.origin).toBe(ORIGIN);
     expect(link.pathname).toBe("/signin/email");
-    // Nothing in the query: a query reaches the proxy log, the server log and
-    // a Referer; a fragment reaches none of them.
+    // Nothing in the query here: a query reaches the proxy log, the server log
+    // and a Referer; a fragment reaches none of them. Only a plan or a language
+    // may ride there (below).
     expect(link.search).toBe("");
     const fragment = new URLSearchParams(link.hash.slice(1));
     const token = fragment.get("token") ?? "";
@@ -159,6 +165,101 @@ describe("the product a link signs in to", () => {
       expect(mail.product).toBe("hosted");
     },
   );
+});
+
+// The link can open in another browser, so it carries what the visitor brought
+// from the Hosted page (task 4a606f6b). The plan and the language are values
+// from a fixed list and ride in the query. The visit source is free text from
+// whoever posts here, and the mail goes to any address they name: it rides
+// encoded, so our mail shows none of their words.
+describe("what a Hosted link carries to the signup", () => {
+  const PLAN = PLANS[PLANS.length - 1].id;
+  const SOURCE = {
+    utm_source: "Your-account-is-locked",
+    utm_campaign: "launch-week",
+    ref_host: "news.example.org",
+    landing_path: "/es/hosted",
+  };
+
+  async function linkFor(
+    body: Record<string, unknown>,
+    headers: Record<string, string> = {},
+  ) {
+    const { deps, mails, tokens } = harness();
+    const response = await handleSignInLinkRequest(
+      post({ email: "user@example.com", ...body }, headers),
+      deps,
+    );
+    expect(response.status).toBe(200);
+    expect(mails).toHaveLength(1);
+    const link = new URL(mails[0].link);
+    expect([link.origin, link.pathname]).toEqual([ORIGIN, "/signin/email"]);
+    const fragment = new URLSearchParams(link.hash.slice(1));
+    expect(tokens.redeem(fragment.get("token") ?? "")).toEqual({
+      ok: true,
+      email: "user@example.com",
+    });
+    return {
+      text: mails[0].link,
+      query: Object.fromEntries(link.searchParams),
+      keys: [...fragment.keys()].sort(),
+      source: decodeSignupSource(fragment.get(SIGNUP_SOURCE_FRAGMENT_KEY)),
+    };
+  }
+
+  test("the plan, the chosen language, and the source with none of its words", async () => {
+    const link = await linkFor(
+      { plan: PLAN, ...SOURCE },
+      { cookie: `${LANGUAGE_COOKIE}=ca` },
+    );
+    expect(link.query).toEqual({ plan: PLAN, lang: "ca" });
+    expect(link.keys).toEqual(["source", "token"]);
+    expect(link.source).toEqual({
+      utmSource: SOURCE.utm_source,
+      utmCampaign: SOURCE.utm_campaign,
+      referrerHost: SOURCE.ref_host,
+      landingPath: SOURCE.landing_path,
+    });
+    for (const value of Object.values(SOURCE))
+      expect([value, decodeURIComponent(link.text).includes(value)]).toEqual([
+        value,
+        false,
+      ]);
+  });
+
+  test.each([
+    ["an unknown plan", { plan: "nope" }],
+    ["a list of plans", { plan: [PLAN] }],
+    ["a path as the plan", { plan: `${PLAN}&callbackUrl=//evil.example` }],
+    ["a refused source", { utm_source: "someone@example.com" }],
+    ["a source that is no text", { utm_source: ["x"], landing_path: 5 }],
+    ["a return address", { callbackUrl: "https://evil.example/" }],
+  ] as [string, Record<string, unknown>][])(
+    "%s is left out of the link",
+    async (_name, body) => {
+      const { query, keys } = await linkFor(body);
+      expect(query).toEqual({});
+      expect(keys).toEqual(["token"]);
+    },
+  );
+
+  test("a language the browser only prefers is not made a choice", async () => {
+    // ?lang= becomes a cookie for a year in the browser that opens the link.
+    const { query } = await linkFor(
+      { plan: PLAN },
+      { "accept-language": "es-ES,es;q=0.9" },
+    );
+    expect(query).toEqual({ plan: PLAN });
+  });
+
+  test("an enterprise link carries none of it", async () => {
+    const { query, keys } = await linkFor(
+      { product: "enterprise", plan: PLAN, ...SOURCE },
+      { cookie: `${LANGUAGE_COOKIE}=ca` },
+    );
+    expect(query).toEqual({});
+    expect(keys).toEqual(["product", "token"]);
+  });
 });
 
 describe("a request that is refused", () => {

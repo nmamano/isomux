@@ -1,7 +1,7 @@
 /**
  * What the browser is told about the visitor's session.
  *
- * The landing page and the sign-in page are prerendered as static shells, so
+ * The home page and the sign-in page are prerendered as static shells, so
  * neither can ask `auth()` while it renders. They ask this shape instead, over
  * `/api/session`, and swap in the signed-in content when it comes back.
  *
@@ -17,7 +17,7 @@
 
 import type { PlanDisplay } from "../../plans";
 
-/** One office, as the landing page's card draws it. */
+/** One office, as the dashboard's card draws it. */
 export interface OfficeCard {
   instanceId: string;
   officeName: string;

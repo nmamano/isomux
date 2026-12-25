@@ -225,7 +225,10 @@ export type SignupResult =
   | { ok: false; code?: string; reason: string };
 
 export type SignupPageState =
-  { kind: "new" } | { kind: "continue"; officeName: string } | { kind: "paid" };
+  | { kind: "new" }
+  /** `plan` is the id of the plan the unpaid office was reserved with. */
+  | { kind: "continue"; officeName: string; plan: string }
+  | { kind: "paid" };
 
 export async function signupPageState(
   accountId: string,
@@ -241,7 +244,8 @@ export async function signupPageState(
     // Continue only while the checkout can still be paid. Once it is over the
     // name is free, and the new-office form takes it over afresh.
     const held = await heldUnpaidReservation(store, accountId, store.now());
-    if (held) return { kind: "continue", officeName: held.name };
+    if (held)
+      return { kind: "continue", officeName: held.name, plan: held.plan };
     for (const reservation of await reservationsForAccount(store, accountId)) {
       if (await subscriptionForInstance(store, reservation.instance_id))
         return { kind: "paid" };
@@ -940,7 +944,8 @@ export async function signUpOffice(args: {
   return openReservedCheckout({ language, ...reserved });
 }
 
-/** The account's offices, in reservation order. */
+/** The account's offices: the deleted ones after all the others, each group in
+ * reservation order. */
 export async function officesForAccount(
   accountId: string,
 ): Promise<ProgressView[]> {
@@ -957,7 +962,11 @@ export async function officesForAccount(
           instanceId: reservation.instance_id,
         }),
       ),
-    ).then((offices) => offices.filter((office) => office !== null));
+    ).then((offices) =>
+      offices
+        .filter((office) => office !== null)
+        .sort((a, b) => Number(a.ended) - Number(b.ended)),
+    );
   });
 }
 

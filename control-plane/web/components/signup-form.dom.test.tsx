@@ -94,6 +94,12 @@ async function renderWithKey(): Promise<void> {
             specification: "4 vCPU",
             customerPrice: null,
           },
+          {
+            id: "poweruser",
+            label: "Poweruser",
+            specification: "8 vCPU",
+            customerPrice: null,
+          },
         ],
       }),
     );
@@ -296,4 +302,47 @@ test("submit posts no expired signup source", async () => {
       post.body.has(key),
     ),
   ).toEqual([]);
+});
+
+// The session can end while the form is open. The route then redirects to the
+// sign-in page (api/signup/route.test.ts), and the browser follows it. The
+// visitor signs in again for the plan they have selected now, not for none.
+test("after the session ended, the form goes to the sign-in page for the selected plan", async () => {
+  const refusing = globalThis.fetch;
+  const left: string[] = [];
+  const assign = spyOn(window.location, "assign").mockImplementation(
+    (url: string | URL) => void left.push(String(url)),
+  );
+  globalThis.fetch = (async () => {
+    const response = new Response("<html></html>", {
+      headers: { "content-type": "text/html" },
+    });
+    Object.defineProperties(response, {
+      redirected: { value: true },
+      url: { value: "https://storefront.example.com/signin" },
+    });
+    return response;
+  }) as unknown as typeof fetch;
+  try {
+    await renderWithKey();
+    // Not the first plan, which the form checks by itself.
+    await click(
+      container.querySelector('input[value="poweruser"]') as HTMLElement,
+    );
+    await click(container.querySelector(".key-confirm input") as HTMLElement);
+    await click(button('[data-testid="signup-submit"]'));
+  } finally {
+    assign.mockRestore();
+    globalThis.fetch = refusing;
+  }
+  const targets = left.map(
+    (href) => new URL(href, "https://storefront.example.com/signup"),
+  );
+  expect(
+    targets.map((url) => [
+      url.origin,
+      url.pathname,
+      url.searchParams.get("plan"),
+    ]),
+  ).toEqual([["https://storefront.example.com", "/signin", "poweruser"]]);
 });

@@ -17,7 +17,8 @@
 // `/api/session` and to a client guard that runs after the shell paints.
 //
 // The PROPERTY is unchanged. A signed-in visitor who reaches `/signin` by any
-// route still ends up on `/`, and every `signIn` call still names `/`. The
+// route still ends up off it, and every `signIn` call still names its target:
+// `/`, or the signup form when the visitor chose a plan (task 4a606f6b). The
 // prerendered page of 2026-08-11 was a loop because it had NO WAY OUT - it could
 // not know a session existed, so the visitor stayed until they navigated away by
 // hand. The way out is now automatic. What changed is which file owns which
@@ -118,8 +119,8 @@ describe("the sign-in page is a prerendered shell", () => {
     expect(page).toMatch(
       /import \{ SignedInRedirect \} from ".\/signed-in-redirect"/,
     );
-    expect(page).toContain("<SignedInRedirect />");
-    expect(page).toContain("<SignInForm />");
+    expect(page).toMatch(/<SignedInRedirect\b/);
+    expect(page).toMatch(/<SignInForm\b/);
   });
 
   test("the page itself is not a client component", () => {
@@ -181,7 +182,7 @@ describe("the guard reaches the session route, link by link", () => {
   });
 });
 
-describe("a signed-in visitor is moved to the product's home and nowhere else", () => {
+describe("a signed-in visitor is moved off the sign-in page", () => {
   test("the guard replaces rather than pushes", () => {
     // Back must not restore the page the visitor was just moved off.
     const guard = code(SIGNIN_GUARD);
@@ -189,16 +190,13 @@ describe("a signed-in visitor is moved to the product's home and nowhere else", 
     expect(guard).not.toMatch(/router\.push\(/);
   });
 
-  test("the guard's one navigation is to the product's home", () => {
-    // No literal target: the guard reads SIGNIN_PRODUCTS (/ for Hosted,
-    // /enterprise for the enterprise page). The DOM test in
-    // web/app/signin/email-link.dom.test.tsx renders both and pins each.
+  test("the guard has one navigation, and no literal target", () => {
+    // The target is the product's home (SIGNIN_PRODUCTS), or the signup form
+    // with the plan the page is for. web/app/signin/email-link.dom.test.tsx
+    // renders each case and pins where it goes.
     const guard = code(SIGNIN_GUARD);
     expect(navigationTargets(guard)).toEqual([]);
     expect([...guard.matchAll(/router\.(?:replace|push)\(/g)]).toHaveLength(1);
-    expect(guard).toMatch(
-      /router\.replace\(\s*SIGNIN_PRODUCTS\[product\]\.home\s*\)/,
-    );
   });
 
   test("the unauthenticated render is unchanged: Google always, dev gated", () => {
@@ -211,7 +209,7 @@ describe("a signed-in visitor is moved to the product's home and nowhere else", 
   });
 });
 
-describe("the landing page is a prerendered shell too", () => {
+describe("the home page is a prerendered shell too", () => {
   test("the page asks nothing about the session while it renders", () => {
     const page = code(HOME_PAGE);
     expect(page).not.toMatch(/\bauth\(/);
@@ -233,8 +231,8 @@ describe("the landing page is a prerendered shell too", () => {
 describe("NO REDIRECT LOOP", () => {
   test("nothing on the landing side sends an authenticated visitor to /signin", () => {
     // If `/` sent a signed-in visitor to `/signin` for any state, the guard
-    // would bounce them between the two forever. The marketing shell's `Link`
-    // to /signin is not that: a link is the visitor's choice, not a redirect.
+    // would bounce them between the two forever. The signed-out home draws the
+    // sign-in form itself.
     for (const file of [HOME_PAGE, HOME_VIEW]) {
       const source = code(file);
       expect(source).not.toMatch(/redirect\(\s*["'`]\/signin/);

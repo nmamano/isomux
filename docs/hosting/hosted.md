@@ -6,12 +6,12 @@ address. You do not need to buy a domain or install Isomux on your computer.
 
 ## Sign in and choose an office
 
-1. Open [Hosted Isomux](https://cloud.isomux.com) and select **Sign in**.
+1. Choose a plan on the [Hosted page](https://isomux.com/hosted).
 2. Enter your email address, select **Email me a sign-in link**, and open the
    link in the email. Or select **Continue with Google**.
-3. Select **Set one up**. Enter an office name and check the address preview.
+3. Enter an office name and check the address preview.
    The address cannot be changed after setup.
-4. Choose a plan. Check the current price and resources in the form before
+4. Check the plan, its price and its resources in the form before
    continuing. Hosting does not include AI provider usage.
 
 ## Save the administrator key and pay

@@ -12,6 +12,10 @@
 // returns the buyer to /enterprise, and every way a sign-in fails lands on the
 // enterprise sign-in page, never on Hosted's.
 //
+// A visitor who chose a plan on the Hosted page comes to the sign-in page with
+// it, and every way in returns them to the signup form with that plan (task
+// 4a606f6b). Only a plan on sale is carried, never an address.
+//
 // happy-dom is registered in this file's body and removed when it ends: the
 // rest of the suite shares this process and needs Bun's own globals. Every
 // module that touches the DOM is loaded after registration.
@@ -67,8 +71,15 @@ const { renderToStaticMarkup } = await import("react-dom/server");
 const { SignInForm } = await import("./signin-form");
 const { EmailLinkForm } = await import("./email/email-link-form");
 const { SignedInRedirect } = await import("./signed-in-redirect");
+const { default: SignInPage } = await import("./page");
+const { default: EmailLinkPage } = await import("./email/page");
+const { PLANS: ON_SALE } = await import("../../../plans");
 const { translatorFor } = await import("../../lib/i18n/translate");
 const { createSignInTokens } = await import("../../lib/signin-link.server");
+const { customerPriceLine } = await import("../../components/plan-copy");
+const { recordConsentReturn } = await import("../../lib/consent-return");
+const { captureSignupSource } = await import("../../lib/signup-source");
+const { LANGUAGE_COOKIE } = await import("../../lib/i18n/languages");
 const { GOOGLE_REMOVED_MARKER } =
   await import("../../lib/google-removed-marker");
 
@@ -184,6 +195,62 @@ describe("the sign-in page", () => {
     expect(find("signin-google")?.tagName ?? null).toBe("BUTTON");
     expect(find("signin-or")?.tagName ?? null).toBeNull();
   });
+
+  // The Google button must not move down under a finger when the list arrives,
+  // so the form stands there from the prerendered first paint, not usable yet.
+  test("the email form holds its place, disabled, until the server lists the providers", async () => {
+    const controls = (scope: ParentNode) =>
+      [
+        ...scope.querySelectorAll<HTMLInputElement | HTMLButtonElement>(
+          '[data-testid="email-link-form"] input, [data-testid="email-link-form"] button',
+        ),
+      ].map((control) => [control.tagName, control.matches(":disabled")]);
+    const waiting = [
+      ["INPUT", true],
+      ["BUTTON", true],
+    ];
+    const shell = document.createElement("div");
+    shell.innerHTML = renderToStaticMarkup(createElement(SignInForm));
+    expect(controls(shell)).toEqual(waiting);
+    expect(
+      shell.querySelector('[data-testid="signin-or"]')?.tagName ?? null,
+    ).not.toBeNull();
+
+    let answer = (_: Response) => {};
+    globalThis.fetch = (() =>
+      new Promise<Response>((resolve) => {
+        answer = resolve;
+      })) as unknown as typeof fetch;
+    await render(createElement(SignInForm));
+    expect(controls(container)).toEqual(waiting);
+    // Google does not wait for the list.
+    expect(find("signin-google")?.matches(":disabled")).toBe(false);
+    await act(async () => answer(providers("google", "email-link")()));
+    await settle();
+    expect(controls(container)).toEqual([
+      ["INPUT", false],
+      ["BUTTON", false],
+    ]);
+  });
+
+  // A disabled form that nothing will ever enable is worse than none.
+  for (const [name, answer] of [
+    ["fails", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["is refused", () => Promise.resolve(new Response("", { status: 503 }))],
+  ] as const) {
+    test(`the email form goes when the request for the list ${name}`, async () => {
+      let asked = 0;
+      globalThis.fetch = ((url: string) => {
+        if (url === PROVIDERS) asked += 1;
+        return answer();
+      }) as unknown as typeof fetch;
+      await render(createElement(SignInForm));
+      expect(asked).toBe(1);
+      expect(find("email-link-form")?.tagName ?? null).toBeNull();
+      expect(find("signin-or")?.tagName ?? null).toBeNull();
+      expect(find("signin-google")?.matches(":disabled")).toBe(false);
+    });
+  }
 
   test('with the provider an "or" stands between the email form and Google', async () => {
     serve({ [PROVIDERS]: providers("google", "email-link") });
@@ -587,5 +654,307 @@ describe("a failed sign-in that started on the enterprise page", () => {
     expect(
       container.querySelector('[role="alert"]')?.textContent?.trim(),
     ).toBeTruthy();
+  });
+});
+
+describe("a plan chosen on the Hosted page", () => {
+  const PLANS = [
+    { id: "office", label: "Entry", usd: 9, eur: 8 },
+    { id: "poweruser", label: "Poweruser", usd: 19, eur: 17 },
+  ].map(({ id, label, usd, eur }) => ({
+    id,
+    label,
+    customerPrice: {
+      amounts: { USD: usd, EUR: eur },
+      billingPeriod: "month" as const,
+    },
+  }));
+  const CHOSEN = PLANS[1];
+  const SIGNUP = `/signup?plan=${CHOSEN.id}`;
+  const FAILED = "error=CredentialsSignin&code=credentials";
+  const devAuth = process.env.NEXT_PUBLIC_CONTROL_PLANE_DEV_AUTH;
+
+  function clear(): void {
+    localStorage.clear();
+    sessionStorage.clear();
+    document.cookie = `${LANGUAGE_COOKIE}=; Path=/; Max-Age=0`;
+    if (devAuth === undefined)
+      delete process.env.NEXT_PUBLIC_CONTROL_PLANE_DEV_AUTH;
+    else process.env.NEXT_PUBLIC_CONTROL_PLANE_DEV_AUTH = devAuth;
+    window.history.replaceState(null, "", "/signin");
+  }
+  // Earlier tests in this file start sign-ins in this tab too.
+  beforeEach(clear);
+  afterEach(clear);
+
+  async function unmount(): Promise<void> {
+    await act(async () => root?.unmount());
+    root = null;
+    container.remove();
+  }
+
+  /** The sign-in page at this address. */
+  async function open(
+    address: string,
+    product: "hosted" | "enterprise" = "hosted",
+  ): Promise<void> {
+    window.history.replaceState(null, "", address);
+    serve({
+      [PROVIDERS]: providers("google", "email-link"),
+      [REQUEST]: () => new Response("", { status: 200 }),
+    });
+    await render(createElement(SignInForm, { product, plans: PLANS }));
+  }
+
+  const newToken = () =>
+    createSignInTokens({
+      secret: "dom-test-secret-0123456789abcdef",
+    }).create("user@example.com");
+
+  /** The page a mailed link opens, at this query and fragment. */
+  async function openLink(query: string, fragment: string): Promise<void> {
+    window.history.replaceState(null, "", `/signin/email${query}#${fragment}`);
+    serve({});
+    await render(createElement(EmailLinkForm, { plans: PLANS }));
+  }
+
+  const planLine = () => find("signin-plan")?.textContent ?? null;
+  const heading = () => container.querySelector("h1")?.textContent ?? "";
+
+  /** Presses Google and gives the return target it named. */
+  async function googleReturn(): Promise<unknown> {
+    signInCalls.length = 0;
+    await click(find("signin-google")!);
+    expect(signInCalls.map((call) => call[0])).toEqual(["google"]);
+    return (signInCalls[0][1] as { callbackUrl?: unknown }).callbackUrl;
+  }
+
+  test("the page names the plan and its price, and Google returns to the form with it", async () => {
+    await open(`/signin?plan=${CHOSEN.id}`);
+    expect(planLine() ?? "").toContain(CHOSEN.label);
+    expect(planLine() ?? "").toContain(
+      customerPriceLine("en", CHOSEN.customerPrice, null) as string,
+    );
+    // The name of the step the visitor is in, as the form's own heading.
+    expect(heading()).toBe(translatorFor("en").t("signup.heading"));
+    // They came from the plans.
+    expect(find("see-plans")?.tagName ?? null).toBeNull();
+    expect(await googleReturn()).toBe(SIGNUP);
+  });
+
+  test.each([
+    ["no plan", "/signin"],
+    ["a plan that is not on sale", "/signin?plan=nope"],
+    ["an address as the plan", "/signin?plan=//evil.example"],
+    ["a return address", "/signin?callbackUrl=https://evil.example/"],
+  ])(
+    "with %s it is the plain sign-in page, and returns home",
+    async (_name, address) => {
+      await open(address);
+      expect(planLine()).toBeNull();
+      expect(heading()).toBe(translatorFor("en").t("signIn.heading"));
+      expect(find("see-plans")?.tagName ?? null).not.toBeNull();
+      expect(await googleReturn()).toBe("/");
+    },
+  );
+
+  test("the plan line and the way to the plans are in each language, and the plans page is too", async () => {
+    const seen: string[][] = [];
+    for (const [language, hosted] of [
+      ["en", "https://isomux.com/hosted"],
+      ["es", "https://isomux.com/es/hosted"],
+      ["ca", "https://isomux.com/ca/hosted"],
+      ["zh", "https://isomux.com/zh/hosted"],
+    ]) {
+      document.cookie = `${LANGUAGE_COOKIE}=${language}; Path=/`;
+      await open("/signin");
+      const link = find("see-plans")?.querySelector("a") ?? null;
+      expect([language, link?.getAttribute("href") ?? null]).toEqual([
+        language,
+        hosted,
+      ]);
+      const words = [
+        find("see-plans")!.textContent ?? "",
+        link!.textContent ?? "",
+      ];
+      await unmount();
+      await open(`/signin?plan=${CHOSEN.id}`);
+      words.push(
+        planLine() ?? "",
+        container.querySelector(".auth-sub")?.textContent ?? "",
+      );
+      await unmount();
+      for (const text of words) expect(text.trim()).not.toBe("");
+      seen.push(words);
+    }
+    // Four languages, four wordings of each.
+    for (const index of [0, 1, 2, 3])
+      expect(new Set(seen.map((words) => words[index])).size).toBe(4);
+  });
+
+  test("the developer sign-in returns to the form with the plan", async () => {
+    process.env.NEXT_PUBLIC_CONTROL_PLANE_DEV_AUTH = "1";
+    await open(`/signin?plan=${CHOSEN.id}`);
+    await type(find("dev-email") as HTMLInputElement, "user@example.com");
+    await click(find("dev-submit")!);
+    expect(signInCalls).toEqual([
+      ["dev", { email: "user@example.com", callbackUrl: SIGNUP }],
+    ]);
+  });
+
+  test("the request for an email link carries the plan and the stored visit source", async () => {
+    captureSignupSource(
+      "https://cloud.isomux.com/signin?utm_source=newsletter&landing_path=%2Fhosted",
+      "",
+      localStorage,
+      Date.now(),
+    );
+    await open(`/signin?plan=${CHOSEN.id}`);
+    await type(
+      find("email-link-address") as HTMLInputElement,
+      "user@example.com",
+    );
+    await click(
+      find("email-link-form")!.querySelector(
+        'button[type="submit"]',
+      ) as HTMLElement,
+    );
+    const posts = calls.filter((c) => c.url === REQUEST);
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0].body ?? "null")).toEqual({
+      email: "user@example.com",
+      plan: CHOSEN.id,
+      utm_source: "newsletter",
+      landing_path: "/hosted",
+    });
+  });
+
+  test("a plan beats a consent page kept from before", async () => {
+    const consent = "/oauth/authorize?client_id=x";
+    recordConsentReturn(consent);
+    // The enabling condition: without a plan the sign-in returns there.
+    await open("/signin");
+    expect(await googleReturn()).toBe(consent);
+    await unmount();
+    await open(`/signin?plan=${CHOSEN.id}`);
+    expect(await googleReturn()).toBe(SIGNUP);
+  });
+
+  test("the enterprise page takes no plan", async () => {
+    await open(`/enterprise/signin?plan=${CHOSEN.id}`, "enterprise");
+    expect(planLine()).toBeNull();
+    expect(find("see-plans")?.tagName ?? null).toBeNull();
+    expect(await googleReturn()).toBe("/enterprise");
+  });
+
+  // Auth.js sends a failed sign-in to /signin with an error and no plan.
+  test("after a failed sign-in the page still has the plan, until a sign-in without one starts", async () => {
+    await open(`/signin?plan=${CHOSEN.id}`);
+    await googleReturn();
+    await unmount();
+
+    await open(`/signin?${FAILED}`);
+    expect(planLine() ?? "").toContain(CHOSEN.label);
+    expect(await googleReturn()).toBe(SIGNUP);
+    await unmount();
+
+    // A visit that is no failed sign-in is plain, and so is what it starts.
+    await open("/signin");
+    expect(planLine()).toBeNull();
+    expect(await googleReturn()).toBe("/");
+    await unmount();
+
+    await open(`/signin?${FAILED}`);
+    expect(planLine()).toBeNull();
+    expect(await googleReturn()).toBe("/");
+  });
+
+  test.each([
+    ["a plan", `/signin?plan=${CHOSEN.id}`, SIGNUP],
+    ["a plan that is not on sale", "/signin?plan=nope", "/"],
+  ])(
+    "a visitor who is already signed in, with %s, is moved on",
+    async (_name, address, target) => {
+      window.history.replaceState(null, "", address);
+      serve({
+        "/api/session": () =>
+          Response.json({
+            signedIn: true,
+            email: "user@example.com",
+            offices: null,
+            enterprise: null,
+          }),
+      });
+      await render(createElement(SignedInRedirect, { plans: PLANS }));
+      expect(routed).toEqual([target]);
+    },
+  );
+
+  test.each([
+    ["a plan", `?plan=${CHOSEN.id}`, "", SIGNUP],
+    ["a plan that is not on sale", "?plan=nope", "", "/"],
+    [
+      "a plan on an enterprise link",
+      `?plan=${CHOSEN.id}`,
+      "&product=enterprise",
+      "/enterprise",
+    ],
+  ])("a mailed link with %s", async (_name, query, extra, target) => {
+    const token = newToken();
+    await openLink(query, `token=${token}${extra}`);
+    await click(find("email-link-signin")!);
+    expect(signInCalls).toEqual([
+      ["email-link", { token, callbackUrl: target }],
+    ]);
+  });
+
+  test("a mailed link that is no longer good keeps the plan on the way to a new one", async () => {
+    // Pressed, and refused by the server.
+    await openLink(`?plan=${CHOSEN.id}`, `token=${newToken()}`);
+    await click(find("email-link-signin")!);
+    await unmount();
+    await open(`/signin?${FAILED}`);
+    expect(planLine() ?? "").toContain(CHOSEN.label);
+    await unmount();
+
+    // Cut short by the mail client, so there is no token to press.
+    await openLink(`?plan=${CHOSEN.id}`, "");
+    expect(find("email-link-signin")?.tagName ?? null).toBeNull();
+    const back = container.querySelector('[role="alert"] a');
+    expect(back?.getAttribute("href")).toBe(`/signin?plan=${CHOSEN.id}`);
+  });
+
+  // The tests above hand the plans to each part; these are the pages the
+  // visitor opens, with the plans this site sells.
+  test("the pages themselves know the plans on sale", async () => {
+    const plan = ON_SALE[ON_SALE.length - 1].id;
+    const target = `/signup?plan=${plan}`;
+    window.history.replaceState(null, "", `/signin?plan=${plan}`);
+    serve({
+      "/api/session": () => Response.json({ signedIn: false }),
+      [PROVIDERS]: providers("google"),
+    });
+    await render(await Promise.resolve(SignInPage()));
+    expect(await googleReturn()).toBe(target);
+    await unmount();
+
+    serve({ "/api/session": () => Response.json({ signedIn: true }) });
+    await render(await Promise.resolve(SignInPage()));
+    expect(routed).toEqual([target]);
+    await unmount();
+
+    const token = newToken();
+    signInCalls.length = 0;
+    window.history.replaceState(
+      null,
+      "",
+      `/signin/email?plan=${plan}#token=${token}`,
+    );
+    serve({});
+    await render(await Promise.resolve(EmailLinkPage()));
+    await click(find("email-link-signin")!);
+    expect(signInCalls).toEqual([
+      ["email-link", { token, callbackUrl: target }],
+    ]);
   });
 });

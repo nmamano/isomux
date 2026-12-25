@@ -107,7 +107,7 @@ describe("POST /api/signup redirects to the configured origin", () => {
   });
 
   test("continuing an office that already exists: to that office", async () => {
-    pageState = { kind: "continue", officeName: "acme" };
+    pageState = { kind: "continue", officeName: "acme", plan: "office" };
     continued = { ok: false, officeName: "acme" };
     const target = location(
       await POST(signupPost({ signupIntent: "continue", officeName: "acme" })),
@@ -117,7 +117,7 @@ describe("POST /api/signup redirects to the configured origin", () => {
   });
 
   test("a refused continue: back to the form with its reason", async () => {
-    pageState = { kind: "continue", officeName: "acme" };
+    pageState = { kind: "continue", officeName: "acme", plan: "office" };
     continued = { ok: false, reason: "continue-refused" };
     const target = location(
       await POST(signupPost({ signupIntent: "continue", officeName: "acme" })),
@@ -183,7 +183,7 @@ describe("POST /api/signup selects its path only by signupIntent", () => {
   });
 
   test("intent continue with a key is refused before continuation", async () => {
-    pageState = { kind: "continue", officeName: "acme" };
+    pageState = { kind: "continue", officeName: "acme", plan: "office" };
     const response = await POST(
       signupPost({
         signupIntent: "continue",
@@ -207,7 +207,7 @@ describe("POST /api/signup selects its path only by signupIntent", () => {
   });
 
   test("intent continue for another name than the reserved one is a conflict", async () => {
-    pageState = { kind: "continue", officeName: "acme" };
+    pageState = { kind: "continue", officeName: "acme", plan: "office" };
     const response = await POST(
       signupPost({ signupIntent: "continue", officeName: "other" }),
     );

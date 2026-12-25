@@ -1,25 +1,25 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useSessionProbe } from "../lib/use-session";
 import type { OfficeCard } from "../lib/session-view";
 import { DocumentLanguage } from "../lib/i18n/document-language";
 import { useLanguage } from "../lib/i18n/use-language";
 import { webTranslatorFor, type WebTranslator } from "../lib/i18n/rich";
-import type { SupportedLanguageCode } from "../lib/i18n/languages";
 import { customerPriceLine } from "../components/plan-copy";
-import { trackSignupStep } from "../lib/analytics";
+import { SignInForm } from "./signin/signin-form";
+import { useSignInView } from "./signin/signed-in-redirect";
 
 /**
- * The landing page's body, on the client, so that `page.tsx` can be prerendered.
+ * The body of `/`, on the client, so that `page.tsx` can be prerendered: the
+ * sign-in page for a signed-out visitor, the dashboard for a signed-in one.
  *
- * WHAT PAINTS FIRST IS THE SIGNED-OUT PAGE, and that is deliberate rather than a
- * placeholder: it is the marketing shell a CDN can hold, and it has to carry the
- * real copy and the real link or there is nothing worth caching. A signed-in
- * visitor therefore reads it for the length of one same-origin fetch before the
- * dashboard replaces it. That flash is the price of the page being cacheable at
- * all; cookie-varying HTML cannot be held by a shared cache under any flag.
+ * WHAT PAINTS FIRST IS THE SIGNED-OUT PAGE, because that is the shell a CDN can
+ * hold. A signed-in visitor therefore sees the sign-in form for the length of
+ * one same-origin fetch before the dashboard replaces it. That flash is the
+ * price of the page being cacheable at all; cookie-varying HTML cannot be held
+ * by a shared cache under any flag.
  *
  * IT ALSO PAINTS FIRST IN ENGLISH, for the same reason: the prerendered bytes
  * are English, so `useLanguage` returns English on the first render and moves to
@@ -43,74 +43,14 @@ export function HomeView() {
   useEffect(() => {
     if (enterpriseOnly) window.location.replace("/enterprise");
   }, [enterpriseOnly]);
-  // A funnel step only once the visitor is known to be signed out: the hero
-  // also shows while the probe has no answer.
-  const signedOut = probe.state === "signed-out";
-  const homeViewSent = useRef(false);
-  useEffect(() => {
-    if (!signedOut || homeViewSent.current) return;
-    homeViewSent.current = true;
-    trackSignupStep("home_view");
-  }, [signedOut]);
+  useSignInView(probe);
   if (enterpriseOnly) return <DocumentLanguage language={language} />;
+  if (probe.state !== "signed-in") return <SignInForm />;
   return (
     <>
       <DocumentLanguage language={language} />
-      {probe.state === "signed-in" ? (
-        <Dashboard i18n={i18n} offices={probe.offices ?? []} />
-      ) : (
-        <SignedOut i18n={i18n} />
-      )}
+      <Dashboard i18n={i18n} offices={probe.offices ?? []} />
     </>
-  );
-}
-
-/** The product site's front page in each storefront language. */
-export const WHAT_IS_ISOMUX_URL: Record<SupportedLanguageCode, string> = {
-  en: "https://isomux.com/",
-  es: "https://isomux.com/es/",
-  ca: "https://isomux.com/ca/",
-  zh: "https://isomux.com/zh/",
-};
-
-/** The shell a CDN holds: the hosted landing's hero, with its art as a still.
- * Exported so its test can render it on a language without running an
- * effect. */
-export function SignedOut({ i18n }: { i18n: WebTranslator }) {
-  return (
-    <main className="hero">
-      <h1>Hosted Isomux</h1>
-      <p className="hero-tagline">
-        {i18n.rich("home.tagline", {
-          address: (chunk) => <span className="address">{chunk}</span>,
-        })}
-      </p>
-      {/* A still of the landing's live office, in the landing's light or dark
-          theme as the visitor's system asks. Decorative: the sentence above
-          says what it shows. The size attributes reserve its box before it
-          loads. */}
-      <picture>
-        <source
-          srcSet="/office-light.webp"
-          media="(prefers-color-scheme: light)"
-        />
-        <img
-          className="hero-art"
-          src="/office.webp"
-          alt=""
-          width={820}
-          height={616}
-        />
-      </picture>
-      <p className="hero-actions">
-        <a className="btn" href={WHAT_IS_ISOMUX_URL[i18n.language]}>
-          {i18n.t("home.whatIsIsomux")}
-        </a>
-        <Link className="btn btn-primary" href="/signin">
-          {i18n.t("signIn.heading")}
-        </Link>
-      </p>
-    </main>
   );
 }
 

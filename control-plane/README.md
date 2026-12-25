@@ -1894,6 +1894,26 @@ reservation kept. No account id, email or office name.
 - **Daily count by source:**
   `select to_char(to_timestamp(paid_at / 1000) at time zone 'UTC', 'YYYY-MM-DD') as day, utm_source, referrer_host, count(*) from first_paid_checkouts group by 1, 2, 3 order by 1;`
 
+## A chosen plan crosses the sign-in
+
+A plan card on isomux.com/hosted opens `/signin?plan=<id>&lang=<code>`, and every
+way in returns to `/signup?plan=<id>` (`web/lib/signup-start.ts`). Only a plan on
+sale, a supported language and a checked source are carried, never an address.
+
+- **Google** returns to the callback URL that the sign-in named.
+- **An emailed link** can open in another browser, so it carries all three: the
+  plan and the language in its query, the source encoded in its fragment. Anyone
+  can ask for a link to any address, so our mail must not show a stranger's
+  words. The language goes in only when the visitor chose it (the cookie).
+- **A failed sign-in** lands on `/signin?error=` without the plan: the tab's
+  sessionStorage has the plan of the sign-in it started.
+- **`/signup` signed out** redirects to `/signin` with the same values. An account
+  with a paid office goes on to the dashboard, unless `another=1` or a name.
+- **An unpaid office** holds the account's one place, so its own plan stands and
+  the page names it.
+
+`/` signed out is the sign-in page with no plan.
+
 ## Analytics on the signup funnel
 
 GA4 (`web/lib/analytics.ts`, stream G-6QKGF1LV4X, shared with isomux.com)
@@ -1908,8 +1928,8 @@ can hold an office name or an invite link.
   are on for the stream, and gtag takes their location from the last
   config or set, else the real URL. So each config and set carries the bare
   page and an empty referrer, with `send_page_view: false`. Keep the pin.
-- **Steps**, one event each with no parameters: `hosted_home_view` (signed
-  out only), `hosted_signin_view` (not for a visitor sent home),
+- **Steps**, one event each with no parameters: `hosted_signin_view` (on
+  `/signin` and on `/`; not for a visitor who is signed in),
   `hosted_signin_google`, `hosted_signin_email_sent` (accepted only),
   `hosted_signup_view`, `hosted_key_saved` (once per page) and
   `hosted_checkout_start`. gtag sends the last one at pagehide, so the move to
@@ -2689,8 +2709,9 @@ webhook path out of the storefront's module graph.
   credentials provider gated on `CONTROL_PLANE_DEV_AUTH=1` AND a non-production
   build drives every test, because no Google OAuth client exists yet.
 - Email sign-in for customers without Google, configured only when
-  `AUTH_RESEND_KEY` is set (the sign-in page shows the form only when
-  `/api/auth/providers` lists `email-link`). `POST /api/signin/email` mails a
+  `AUTH_RESEND_KEY` is set (the sign-in page shows the form disabled until
+  `/api/auth/providers` answers, and removes it when the answer does not list
+  `email-link`). `POST /api/signin/email` mails a
   link through Resend (`lib/signin-mail.server.ts`) after an origin check, a
   per-IP limit and a per-address limit. Each send Resend accepts logs one line
   with Resend's message id and the recipient's domain only (support runbook,
@@ -2735,7 +2756,7 @@ webhook path out of the storefront's module graph.
 
 ### The customer pages in Spanish, Catalan and Simplified Chinese
 
-Added 2026-09-06. A customer reads sign-in, the landing dashboard, sign-up, the
+Added 2026-09-06. A customer reads sign-in, the dashboard, sign-up, the
 office page and every payment refusal in English, Spanish, Catalan or Simplified Chinese. `app/ops`
 is English and carries no language switch: it is an operator surface.
 

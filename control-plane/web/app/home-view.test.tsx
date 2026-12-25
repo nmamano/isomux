@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { webTranslatorFor } from "../lib/i18n/rich";
-import { HomeView, SignedOut } from "./home-view";
+import { HomeView } from "./home-view";
+import { SignInForm } from "./signin/signin-form";
 
 /**
  * THE FIRST PAINT, which is the whole product of the static shell.
@@ -10,13 +10,11 @@ import { HomeView, SignedOut } from "./home-view";
  * signed-out visitor reads, and the bytes a crawler with no JavaScript reads -
  * are whatever `HomeView` renders before its probe has answered.
  * `renderToStaticMarkup` runs no effects, so it renders exactly that moment:
- * the English signed-out landing and nothing else, so no signed-in fragment
- * leaks into the shell.
+ * the plain sign-in page and nothing else, so no signed-in fragment leaks into
+ * the shell, and no landing page of its own either (task 4a606f6b).
  */
-test("the first paint is the English signed-out landing", () => {
-  const shell = renderToStaticMarkup(
-    <SignedOut i18n={webTranslatorFor("en")} />,
-  );
-  expect(shell).toContain('href="/signin"');
+test("the first paint is the plain sign-in page", () => {
+  const shell = renderToStaticMarkup(<SignInForm />);
+  expect(shell).toContain('data-testid="signin-google"');
   expect(renderToStaticMarkup(<HomeView />)).toBe(shell);
 });

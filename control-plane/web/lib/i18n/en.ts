@@ -20,7 +20,7 @@ export const en = {
   // ------------------------------------------------------------- language switch
   "language.label": "Language",
 
-  // ------------------------------------------------------------- landing
+  // ------------------------------------------------------------- dashboard
   "home.officeHeading": "Your office",
   "home.ready": "ready",
   "home.notReady": "not ready yet",
@@ -31,14 +31,13 @@ export const en = {
   "home.noOffice": "You have no office yet. <link>Set one up</link>.",
   "nav.offices": "Offices",
   "nav.menu": "Menu",
-  "home.tagline":
-    "Your 24/7 office at <address>yourname.isomux.app</address>, on your private server.",
-  "home.whatIsIsomux": "What's Isomux?",
 
   // ------------------------------------------------------------- sign in
   "signIn.heading": "Sign in",
   "signIn.google": "Continue with Google",
   "signIn.subheading": "to set up or manage your office",
+  "signIn.planSubheading": "First, sign in or create an account.",
+  "signIn.newHere": "New here? <link>See the plans</link>",
   "signIn.enterpriseSubheading":
     "to get or manage your Isomux for Enterprise license",
   "signIn.enterpriseStepSignIn": "Sign in",
@@ -183,6 +182,7 @@ export const en = {
   // ------------------------------------------------------------- plan price
   "plan.priceLine": "{amount} per {period}",
   "plan.period.month": "month",
+  "plan.nameAndPrice": "{plan}, {price}",
 
   // ------------------------------------------------------------- progress steps
   "steps.labelWaitingForPayment": "Waiting for payment",

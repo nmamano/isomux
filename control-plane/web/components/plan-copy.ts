@@ -34,3 +34,17 @@ export function customerPriceLine(
   const period = periodKey ? t(periodKey) : price.billingPeriod;
   return t("plan.priceLine", { amount: format(currency ?? "USD"), period });
 }
+
+/** A plan's name with its list price, or its name alone when it has none. */
+export function planLine(
+  language: SupportedLanguageCode,
+  plan: { label: string; customerPrice: CustomerPrice | null },
+): string {
+  const price = customerPriceLine(language, plan.customerPrice, null);
+  return price
+    ? translatorFor(language).t("plan.nameAndPrice", {
+        plan: plan.label,
+        price,
+      })
+    : plan.label;
+}

@@ -820,6 +820,11 @@ main .btn-block {
   display: flex;
   gap: 10px;
   width: 100%;
+  /* A long label or address wraps inside the button. */
+  height: auto;
+  min-height: 36px;
+  padding-block: 7px;
+  overflow-wrap: anywhere;
 }
 main .btn-block svg {
   width: 18px;
@@ -1027,42 +1032,6 @@ main .btn-primary:hover:not(:disabled) {
   font-weight: 400;
 }
 
-/* ---------- Landing hero ---------- */
-
-/* site/hosted.html .hero: the same heading, the same tagline and a still of
-   the same office. */
-main.hero {
-  text-align: center;
-  padding-top: 40px;
-}
-main.hero h1 {
-  font-size: 2.6rem;
-  line-height: 1.1;
-  margin-bottom: 0;
-}
-.hero-tagline {
-  margin: 14px 0 0;
-  font-family:
-    "Space Grotesk",
-    -apple-system,
-    sans-serif;
-  font-size: 1.15rem;
-  font-weight: 500;
-}
-.hero-art {
-  display: block;
-  width: 480px;
-  max-width: 100%;
-  height: auto;
-  margin: 12px auto 8px;
-}
-.hero-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 12px;
-}
-
 /* ---------- Sign-in card ---------- */
 
 main.auth-page {
@@ -1100,8 +1069,29 @@ main .auth-card h2 {
 main .auth-sub {
   margin-bottom: 22px;
 }
+/* The plan chosen on the Hosted page. */
+main .auth-plan {
+  text-align: center;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+main .auth-new {
+  text-align: center;
+  font-size: 0.85rem;
+  margin: 18px 0 0;
+}
+/* The unpaid office a signup continues: address, plan, note. */
+.held-plan {
+  margin-bottom: 16px;
+}
+main .held-plan p {
+  margin-bottom: 4px;
+}
 .auth-card .form > p {
   margin-bottom: 14px;
+}
+.auth-card .form input:disabled {
+  border-color: var(--border);
 }
 main .auth-or {
   display: flex;
@@ -1226,9 +1216,6 @@ main .auth-or {
   }
   .page-head > .btn {
     margin-left: 0;
-  }
-  main.hero h1 {
-    font-size: 2rem;
   }
   main.auth-page {
     padding-top: 24px;

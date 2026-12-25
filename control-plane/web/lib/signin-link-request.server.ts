@@ -9,16 +9,23 @@ import { translatorFor } from "./i18n/translate";
 import type { SupportedLanguageCode } from "./i18n/languages";
 import {
   createLimiter,
+  languageCookieOf,
   languageOf,
   limitRequest,
   tooManyRequests,
   type Limiter,
 } from "./rate-limit.server";
-import { checkTrustedOrigin } from "./services.server";
+import { checkTrustedOrigin, plans } from "./services.server";
 import { normalizeEmail, type SignInTokens } from "./signin-link.server";
 import type { SendResult } from "./signin-mail.server";
 import { SUPPORT_EMAIL } from "./support-email";
 import { signInProductOf, type SignInProduct } from "./signin-product";
+import { checkedPlan, signupStartQuery } from "./signup-start";
+import {
+  SIGNUP_SOURCE_FRAGMENT_KEY,
+  encodeSignupSource,
+  parseSignupSource,
+} from "./signup-source";
 
 export interface SignInLinkDeps {
   /** AUTH_RESEND_KEY; absent means the route answers 503. */
@@ -96,8 +103,27 @@ export async function handleSignInLinkRequest(
   // The token rides in the fragment: a query would reach the proxy log, the
   // server log and a Referer, and a fragment reaches none of them.
   const fragment = new URLSearchParams({ token });
+  let query = "";
   if (product !== "hosted") fragment.set("product", product);
-  const link = `${trusted.origin}/signin/email#${fragment}`;
+  else {
+    // The link can open in another browser, so it carries what the visitor
+    // brought to the signup. The plan and the language are from fixed lists.
+    // The source is free text from whoever posts here, and the mail goes to any
+    // address they name: encoded, our mail shows none of their words.
+    const text = (name: string) => {
+      const value = fields[name];
+      return typeof value === "string" ? value : null;
+    };
+    query = signupStartQuery({
+      plan: checkedPlan(await plans(), fields.plan),
+      // Only a chosen language: the link makes it a choice in the browser that
+      // opens it.
+      language: languageCookieOf(request.headers),
+    });
+    const source = encodeSignupSource(parseSignupSource(text));
+    if (source) fragment.set(SIGNUP_SOURCE_FRAGMENT_KEY, source);
+  }
+  const link = `${trusted.origin}/signin/email${query}#${fragment}`;
   const sent = await deps
     .sendMail({ to: email, link, language, product }, { apiKey })
     .catch((): SendResult => ({ ok: false, reason: "the sender threw" }));

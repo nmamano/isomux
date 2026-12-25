@@ -265,6 +265,7 @@ describe("hosted signup page state", () => {
     expect(await signupPageState(account.id)).toEqual({
       kind: "continue",
       officeName: "continue-me",
+      plan: "office",
     });
     await seed.tx(async () =>
       insertSubscription(seed, {
@@ -307,6 +308,7 @@ describe("hosted signup page state", () => {
     expect(await signupPageState(account.id)).toEqual({
       kind: "continue",
       officeName: "continue-second",
+      plan: "office",
     });
     expect(
       await subscriptionForInstance(seed, reserved.reservation.instance_id),
@@ -386,9 +388,17 @@ describe("office route authorization", () => {
         officeName: "route-owner",
       }),
     );
-    expect(
-      (await officesForAccount(owner.id)).map((item) => item.officeName),
-    ).toEqual(["route-owner", "route-owner-two"]);
+    const names = async () =>
+      (await officesForAccount(owner.id)).map((item) => item.officeName);
+    expect(await names()).toEqual(["route-owner", "route-owner-two"]);
+    // A deleted office comes after the others, however old it is.
+    const box = await Store.open(dsn);
+    await box.sqlRun(
+      "update instances set service_state = 'deprovisioned' where id = $1",
+      [owned.reservation.instance_id],
+    );
+    await box.close();
+    expect(await names()).toEqual(["route-owner-two", "route-owner"]);
 
     // Foreign names, internal ids and unknown values take the same null path.
     expect(

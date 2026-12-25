@@ -1,5 +1,6 @@
 import { SignedInRedirect } from "./signed-in-redirect";
 import { SignInForm } from "./signin-form";
+import { plans } from "../../lib/services.server";
 
 /**
  * The sign-in page, prerendered, and the guard that keeps a signed-in visitor
@@ -14,20 +15,24 @@ import { SignInForm } from "./signin-form";
  *
  * The redirect target is unchanged and so is the reason for it: see the loop
  * measured on 2026-08-11, written up in `signed-in-redirect.tsx`. Both providers
- * name `/`, and a signed-in visitor who reaches `/signin` by any route still ends
- * up on `/`. The enterprise sign-in page (app/enterprise/signin) is the same
- * shell for /enterprise.
+ * name `/` (or the signup form, with a chosen plan), and a signed-in visitor who
+ * reaches `/signin` by any route still ends up there. The enterprise sign-in
+ * page (app/enterprise/signin) is the same shell for /enterprise.
+ *
+ * The plans on sale are a constant, read at the build, so the browser can check
+ * the ?plan= of a visitor who chose one on the Hosted page.
  *
  * `dynamic = "error"`: an `auth()` call added back to this file must fail the
  * build rather than silently make the page uncacheable again.
  */
 export const dynamic = "error";
 
-export default function SignIn() {
+export default async function SignIn() {
+  const onSale = await plans();
   return (
     <>
-      <SignedInRedirect />
-      <SignInForm />
+      <SignedInRedirect plans={onSale} />
+      <SignInForm plans={onSale} />
     </>
   );
 }

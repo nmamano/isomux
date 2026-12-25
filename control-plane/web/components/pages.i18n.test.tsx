@@ -10,7 +10,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SignedOut, Dashboard } from "../app/home-view";
+import { Dashboard } from "../app/home-view";
 import { SignupForm } from "./signup-form";
 import { OfficeView } from "./office-view";
 import { PolicyNotice } from "./policy-notice";
@@ -72,17 +72,6 @@ function expectTranslated(
 const policyNames = links(renderToStaticMarkup(<PolicyNotice language="en" />));
 
 describe("the prerendered shells", () => {
-  test("the signed-out landing reads every language", () => {
-    const render = (language: Language) =>
-      renderToStaticMarkup(<SignedOut i18n={webTranslatorFor(language)} />);
-    // The product name is not copy (ruling 11) and is the same in all of them.
-    for (const language of ["es", "ca", "zh"] as const)
-      expectTranslated(render(language), render("en"), [
-        "Hosted Isomux",
-        "yourname.isomux.app",
-      ]);
-  });
-
   test("the dashboard reads every language, and its heading follows the English split", () => {
     const office = {
       instanceId: "i-1",

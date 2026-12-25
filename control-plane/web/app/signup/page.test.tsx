@@ -1,6 +1,9 @@
 // Which form the signup page shows a signed-in account. A paid account goes
 // home unless it is setting up another office, and the office page's link to
 // set an expired office up again names that office (task 9ed7430a).
+//
+// A signed-out visitor goes to sign in, with the plan, the language and the
+// visit source the address carried, each checked (task 4a606f6b).
 
 import { afterAll, beforeEach, expect, mock, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -9,13 +12,17 @@ import * as authModule from "../../auth";
 import * as languageModule from "../../lib/i18n/request.server";
 import * as servicesModule from "../../lib/services.server";
 import type { SignupPageState } from "../../lib/services.server";
+import type { CustomerPrice } from "../../../plans";
+import { OFFICE_DOMAIN } from "../../../signup";
+import { customerPriceLine } from "../../components/plan-copy";
+import { translatorFor } from "../../lib/i18n/translate";
 
 let pageState: SignupPageState = { kind: "new" };
 let planOptions: {
   id: string;
   label: string;
   specification: string;
-  customerPrice: null;
+  customerPrice: CustomerPrice | null;
 }[] = [];
 
 // Outside a Next request `auth()` and `next/headers` throw, and the services
@@ -25,10 +32,11 @@ let planOptions: {
 const realAuth = { ...authModule };
 const realLanguage = { ...languageModule };
 const realServices = { ...servicesModule };
-const session: Session = {
+const signedIn: Session = {
   accountId: "account-1",
   expires: new Date(Date.now() + 3_600_000).toISOString(),
 };
+let session: Session | null = signedIn;
 await mock.module("../../auth", () => ({
   ...realAuth,
   auth: async () => session,
@@ -52,7 +60,7 @@ const { default: Signup } = await import("./page");
 
 /** The page for these query parameters: where it redirected, or its HTML. */
 async function visit(
-  params: Record<string, string>,
+  params: Record<string, string | string[]>,
 ): Promise<{ redirectedTo: string | null; html: string }> {
   try {
     const page = await Signup({ searchParams: Promise.resolve(params) });
@@ -67,6 +75,7 @@ async function visit(
 }
 
 beforeEach(() => {
+  session = signedIn;
   pageState = { kind: "new" };
   planOptions = [];
 });
@@ -111,4 +120,110 @@ test("a link that names a plan checks that plan", async () => {
   ]);
   expect(await checked({ another: "1" })).toEqual(["office"]);
   expect(await checked({ another: "1", plan: "nope" })).toEqual(["office"]);
+});
+
+const PLANS = [
+  { id: "office", label: "Entry", usd: 9, eur: 8 },
+  { id: "poweruser", label: "Poweruser", usd: 19, eur: 17 },
+].map(({ id, label, usd, eur }) => ({
+  id,
+  label,
+  specification: "spec",
+  customerPrice: {
+    amounts: { USD: usd, EUR: eur },
+    billingPeriod: "month" as const,
+  },
+}));
+
+const SOURCE = {
+  utm_source: "newsletter",
+  utm_campaign: "launch-week",
+  ref_host: "t.co",
+  landing_path: "/es/hosted",
+};
+
+test.each([
+  ["nothing", {}, {}],
+  [
+    "a plan, a language and a source",
+    { plan: "poweruser", lang: "es", ...SOURCE },
+    { plan: "poweruser", lang: "es", ...SOURCE },
+  ],
+  [
+    "values the app does not know, and a return address",
+    {
+      plan: "nope",
+      lang: "fr",
+      utm_source: "someone@example.com",
+      ref_host: "https://evil.example/x",
+      landing_path: "//evil.example?x=1",
+      callbackUrl: "https://evil.example/",
+      error: "words from a stranger",
+    },
+    // A path is kept without its query; it is data for Growth, never a link.
+    { landing_path: "//evil.example" },
+  ],
+  [
+    "a repeated plan",
+    { plan: ["poweruser", "office"], lang: ["es", "ca"], utm_source: "x" },
+    { utm_source: "x" },
+  ],
+] as [string, Record<string, string | string[]>, Record<string, string>][])(
+  "signed out with %s: to the sign-in page with only what was checked",
+  async (_name, params, carried) => {
+    session = null;
+    planOptions = PLANS;
+    const { redirectedTo } = await visit(params);
+    const target = new URL(redirectedTo ?? "", "https://app.example.com");
+    expect([target.origin, target.pathname]).toEqual([
+      "https://app.example.com",
+      "/signin",
+    ]);
+    expect(Object.fromEntries(target.searchParams)).toEqual(carried);
+  },
+);
+
+// useLanguage in the top bar writes the cookie from ?lang= after the page is
+// drawn, so the server must read the parameter itself for that first page.
+test("signed in, a supported ?lang= is the language of the page", async () => {
+  const lang = async (params: Record<string, string>) =>
+    /<main lang="([^"]*)"/.exec((await visit(params)).html)?.[1];
+  expect(await lang({ lang: "ca" })).toBe("ca");
+  expect(await lang({ lang: "fr" })).toBe("en");
+  expect(await lang({})).toBe("en");
+});
+
+// An account may hold one unpaid office, so a visitor who now chose another
+// plan is still offered the held one. The page says which office and plan they
+// would pay for, and that the plan stays.
+test("a signup in progress names the held office's address, plan and price, whatever plan the link names", async () => {
+  planOptions = PLANS;
+  pageState = { kind: "continue", officeName: "acme", plan: "office" };
+  const { t } = translatorFor("en");
+  const { html } = await visit({ plan: "poweruser" });
+  const held = html.slice(html.indexOf('data-testid="held-plan"'));
+  // The enabling condition: the block is there, in the form that pays.
+  expect(html).toContain('data-testid="held-plan"');
+  expect(html).toContain('name="signupIntent" value="continue"');
+  const text = held.replace(/<[^>]*>/g, "").replaceAll("&#x27;", "'");
+  expect(text).toContain(`acme.${OFFICE_DOMAIN}`);
+  expect(text).toContain("Entry");
+  expect(text).toContain(
+    customerPriceLine("en", PLANS[0].customerPrice, null) as string,
+  );
+  expect(text).toContain(t("signup.planChangeNote"));
+  expect(html).not.toContain("Poweruser");
+});
+
+// Any other plan's line there would be a wrong price above the pay button.
+test("a held office on a plan no longer on sale names no plan and no price", async () => {
+  planOptions = PLANS;
+  pageState = { kind: "continue", officeName: "acme", plan: "retired" };
+  const { html } = await visit({ plan: "poweruser" });
+  expect(html).toContain(`acme.${OFFICE_DOMAIN}`);
+  expect(html).toContain('name="signupIntent" value="continue"');
+  for (const { label, customerPrice } of PLANS) {
+    expect(html).not.toContain(label);
+    expect(html).not.toContain(customerPriceLine("en", customerPrice, null));
+  }
 });
