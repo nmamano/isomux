@@ -20,9 +20,10 @@
   box-shadow: 0 3px 18px rgba(0, 0, 0, 0.3);
   transition: transform 0.25s ease-out;
 }
-/* Beside a page button on a phone: about half the head shows at the edge. */
+/* Beside a page button on a phone: part of the head shows at the edge, clear
+   of the arrows in the landing's box. */
 .chat-btn-aside {
-  transform: translateX(41px) rotate(-14deg);
+  transform: translateX(50px) rotate(-14deg);
 }
 /* The Receptionist stands behind the circle's lower edge; the head and a
    raised hand come out of its top. */

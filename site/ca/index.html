@@ -1209,10 +1209,33 @@
          rules and scripts: above it the hero shows rooms and the whole-office
          section the building; up to it, the other way round. */
       @media (max-width: 700px) {
+        /* Little space between the parts: the first two ways to start are on
+           the first screen. */
+        .theme-toggle {
+          top: 10px;
+        }
+        .hero-head {
+          padding-top: 14px;
+        }
+        .hero-brand {
+          margin-bottom: 8px;
+        }
         .hero-office {
           aspect-ratio: 390 / 296;
           /* The picture is empty above and below the building. */
-          margin: -6vw 0 -5vw;
+          margin: -11.5vw 0 -7vw;
+        }
+        /* Over the empty parts of the picture. */
+        .hero-head,
+        .hero-line {
+          z-index: 1;
+        }
+        .hero-line {
+          padding-top: 14px;
+          line-height: 1.45;
+        }
+        #get-started {
+          padding-top: 12px;
         }
         .room-signs {
           display: none;
@@ -1246,25 +1269,28 @@
         .more {
           font-size: 0.92rem;
         }
+        /* Each hangs from its room's corner, like the hero's room signs. */
         .room-names {
-          position: absolute;
-          inset: 0;
-          z-index: 3;
-          display: grid;
-          grid-template: repeat(2, 1fr) / repeat(2, 1fr);
-          padding: calc(100cqw * 6 / 390);
-          text-align: left;
-          font:
-            700 calc(100cqw * 16 / 390) / 1.1 "Space Grotesk",
-            sans-serif;
-          letter-spacing: -0.01em;
-          color: var(--text);
-          text-shadow:
-            0 0 4px var(--bg),
-            0 0 10px var(--bg);
+          display: block;
+          font-size: calc(100cqw * 11.5 / 390);
+          line-height: 1.5;
+        }
+        .room-names span {
+          left: 17%;
+          top: 7%;
+          padding: 0 0.6em;
+          transform: translate(-100%, -50%);
         }
         .room-names span:nth-child(n + 3) {
-          align-self: end;
+          left: 32.3%;
+          top: 93.4%;
+          transform: translate(0, -50%);
+        }
+        .room-names span:nth-child(2) {
+          left: 66.1%;
+        }
+        .room-names span:nth-child(4) {
+          left: 81.4%;
         }
       }
       /* The two longest titles take two lines. */
@@ -1900,7 +1926,7 @@
             alt=""
           />
         </picture>
-        <div class="room-names" aria-hidden="true">
+        <div class="signs room-names" aria-hidden="true">
           <span>Dev</span><span>Family</span><span>Support</span
           ><span>Personal</span>
         </div>
