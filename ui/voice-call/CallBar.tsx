@@ -288,8 +288,13 @@ function LiveCall({
         onClick={() => sendAbortDebounced(call.agentId)}
       />
       <RoomFor
-        sizes={(["call.mute", "call.unmute"] as const).map((label) => (
-          <BarButton isMobile={isMobile} label={t(label)} icon={<MicIcon />} />
+        sizes={[false, true].map((muted) => (
+          <BarButton
+            isMobile={isMobile}
+            pressed={muted}
+            label={t(muted ? "call.unmute" : "call.mute")}
+            icon={<MuteIcon muted={muted} isMobile={isMobile} />}
+          />
         ))}
       >
         <BarButton
@@ -300,7 +305,7 @@ function LiveCall({
           disabled={view.liveAt === null}
           pressed={view.muted}
           label={t(view.muted ? "call.unmute" : "call.mute")}
-          icon={<MuteIcon muted={view.muted} />}
+          icon={<MuteIcon muted={view.muted} isMobile={isMobile} />}
           onClick={() => muteCall(!view.muted)}
         />
       </RoomFor>
@@ -506,7 +511,8 @@ function CallTimer({ since, isMobile }: { since: number; isMobile: boolean }) {
   );
 }
 
-// Words on a desktop; on a phone an icon, so the bar stays one row.
+// Words on a desktop; on a phone an icon, so the bar stays one row. A pressed
+// button on a desktop is solid and has its icon too.
 function BarButton({
   action,
   isMobile,
@@ -530,6 +536,7 @@ function BarButton({
   icon: ReactNode;
   onClick?: () => void;
 }) {
+  const solid = pressed && !isMobile;
   return (
     <button
       type="button"
@@ -545,12 +552,25 @@ function BarButton({
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
+        gap: 5,
         flexGrow: fill ? 1 : undefined,
         flexShrink: 0,
         borderRadius: 999,
-        border: danger ? "1px solid var(--red)" : secondaryBorder,
-        background: danger ? "var(--red-bg)" : secondaryFill,
-        color: danger ? "var(--red-text)" : "var(--text-secondary)",
+        border: danger
+          ? "1px solid var(--red)"
+          : solid
+            ? "1px solid var(--orange-text)"
+            : secondaryBorder,
+        background: danger
+          ? "var(--red-bg)"
+          : solid
+            ? "var(--orange-text)"
+            : secondaryFill,
+        color: danger
+          ? "var(--red-text)"
+          : solid
+            ? "var(--bg-surface-solid)"
+            : "var(--text-secondary)",
         font: "inherit",
         fontWeight: 600,
         whiteSpace: "nowrap",
@@ -558,12 +578,13 @@ function BarButton({
         opacity: disabled ? 0.45 : undefined,
       }}
     >
-      {isMobile ? icon : label}
+      {(isMobile || solid) && icon}
+      {!isMobile && label}
     </button>
   );
 }
 
-function MuteIcon({ muted }: { muted: boolean }) {
+function MuteIcon({ muted, isMobile }: { muted: boolean; isMobile: boolean }) {
   return (
     <span style={{ position: "relative", display: "inline-flex" }}>
       <MicIcon />
@@ -572,7 +593,8 @@ function MuteIcon({ muted }: { muted: boolean }) {
           width="16"
           height="16"
           viewBox="0 0 24 24"
-          stroke="var(--red)"
+          // Red does not show on the solid button of a desktop.
+          stroke={isMobile ? "var(--red)" : "currentColor"}
           strokeWidth="3"
           strokeLinecap="round"
           aria-hidden="true"
