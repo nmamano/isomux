@@ -33,7 +33,10 @@ interface Bed {
   open(kind: string, status?: OperationStatus): Promise<string>;
 }
 
-async function bed(opts: { linked?: boolean } = {}): Promise<Bed> {
+/** An office whose key is installed, unless `key` is false. */
+async function bed(
+  opts: { linked?: boolean; key?: boolean } = {},
+): Promise<Bed> {
   const store = await openTestStore();
   const account = await accountForDevSignIn(store, "asker@example.com");
   const reserved = await reserveOffice(store, {
@@ -48,6 +51,12 @@ async function bed(opts: { linked?: boolean } = {}): Promise<Bed> {
     await store.casAsset(asset.id, asset.version, {
       provider_id: "203474835",
       asset_state: "active",
+    });
+  }
+  if (opts.key !== false) {
+    const instance = (await store.getInstance(instanceId))!;
+    await store.casInstance(instance.id, instance.version, {
+      customer_ssh_key_fingerprint: "SHA256:installed",
     });
   }
   let n = 0;
@@ -159,6 +168,67 @@ describe("the access window gates minting", () => {
       outcome: "failed",
     });
     expect(await b.store.operationsFor(b.instanceId)).toHaveLength(0);
+  });
+});
+
+// The gate on the button is the page's; this one holds for a request that was
+// made without the page (task 82efc8d6).
+describe("the owner's key comes before the invite and before our removal", () => {
+  test("both are refused until the key is on the server, and open nothing", async () => {
+    const b = await bed({ key: false });
+    await b.succeed("first_contact");
+    await b.succeed("verify_https");
+    const req = { accountId: b.accountId, instanceId: b.instanceId };
+    const attempts = async () => [
+      await requestInvite(b.store, req),
+      await confirmHandoff(b.store, req),
+    ];
+    const refused = { ok: false, code: "key_not_installed" };
+    expect(await attempts()).toMatchObject([refused, refused]);
+    // Saved is not installed.
+    const saved = (await b.store.getInstance(b.instanceId))!;
+    await b.store.casInstance(saved.id, saved.version, {
+      customer_ssh_key: "ssh-ed25519 AAAA",
+    });
+    expect(await attempts()).toMatchObject([refused, refused]);
+    expect(
+      (await b.store.operationsFor(b.instanceId)).map((op) => op.kind),
+    ).toEqual(["first_contact", "verify_https"]);
+
+    const row = (await b.store.getInstance(b.instanceId))!;
+    await b.store.casInstance(row.id, row.version, {
+      customer_ssh_key_fingerprint: "SHA256:installed",
+    });
+    expect(await attempts()).toMatchObject([{ ok: true }, { ok: true }]);
+  });
+
+  test("a closed window and a removal in progress keep their own answers", async () => {
+    const closed = await bed({ key: false });
+    await closed.succeed("first_contact");
+    await closed.succeed("verify_https");
+    await closed.succeed("revoke_access");
+    const req = (b: Bed) => ({
+      accountId: b.accountId,
+      instanceId: b.instanceId,
+    });
+    expect(await requestInvite(closed.store, req(closed))).toMatchObject({
+      ok: false,
+      code: "window_gone",
+    });
+    expect(await confirmHandoff(closed.store, req(closed))).toMatchObject({
+      ok: false,
+      code: "already_revoked",
+    });
+
+    const removing = await bed({ key: false });
+    await removing.succeed("first_contact");
+    await removing.succeed("verify_https");
+    const open = await removing.open("revoke_access");
+    expect(await confirmHandoff(removing.store, req(removing))).toMatchObject({
+      ok: true,
+      alreadyOpen: true,
+      operationId: open,
+    });
   });
 });
 

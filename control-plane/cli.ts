@@ -114,6 +114,10 @@ import {
   sweepProvisioningStalls,
 } from "./provisioning-stall.ts";
 import { sweepCustomerKeyRetention } from "./access-retention.ts";
+import {
+  sweepCustomerKeyInstalls,
+  sweepCustomerKeyWarnings,
+} from "./customer-key.ts";
 import { setOperator } from "./operator-admin.ts";
 import { readAndRefreshMarker } from "./state-marker.ts";
 import { Store } from "./store.ts";
@@ -776,6 +780,8 @@ async function runLifecycleCadence(
   // check sees it.
   await sweepProvisioningStarts(store, (kind) => running.handles(kind));
   await sweepProvisioningStalls(store);
+  await sweepCustomerKeyInstalls(store, (kind) => running.handles(kind));
+  await sweepCustomerKeyWarnings(store);
   await sweepCustomerKeyRetention(store, (line) => reporter.line(line));
   const summary = await lifecycleTick(store, store.now(), (line) =>
     reporter.line(line),

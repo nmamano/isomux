@@ -259,7 +259,6 @@ describe("trackSignupStep", () => {
     "signin_google",
     "signin_email_sent",
     "signup_view",
-    "key_saved",
     "checkout_start",
   ];
 

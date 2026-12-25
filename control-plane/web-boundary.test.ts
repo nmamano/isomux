@@ -124,6 +124,7 @@ describe("only one file reaches the store", () => {
       "revokeAppGrantFor",
       "revokeAppTokenFor",
       "rotateIncidentKeyFor",
+      "saveCustomerKeyFor",
       "sessionEpochFor",
       // The mail relay's Resend call, swapped only by web-mail-relay.test.ts.
       "setMailRelaySenderForTest",

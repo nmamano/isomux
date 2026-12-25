@@ -14,15 +14,22 @@ address. You do not need to buy a domain or install Isomux on your computer.
 4. Check the plan, its price and its resources in the form before
    continuing. Hosting does not include AI provider usage.
 
-## Save the administrator key and pay
+## Pay
 
-The browser creates a server administrator SSH key. Download or copy the private
-key and save it somewhere only you can access. This key can administer the
-whole server. Keep it outside the office, where agents cannot read it.
+Review the linked terms and policies and select **Continue to payment**.
+Complete payment on Stripe's checkout page. You return to your office's page in
+the Hosted Isomux dashboard, and setup starts.
 
-Select **I saved it**, review the linked terms and policies, and select
-**Continue to payment**. Complete payment on Stripe's checkout page and return
-to the Hosted Isomux dashboard.
+## Save the administrator key
+
+On the office's page, your browser creates a server administrator SSH key.
+Download or copy the private key and save it somewhere only you can access. This
+key can administer the whole server. Keep it outside the office, where agents
+cannot read it.
+
+Select **I saved it**, then **Add this key to my server**. You can do this once,
+and only before the date on the page. You need the key on the server before you
+can open the office.
 
 ## Open the office
 

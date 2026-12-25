@@ -92,6 +92,7 @@ const liveView: ProgressView = {
     invite: { state: "none", operationId: null, mintedAt: 1 },
     revocation: { state: "none", customerConfirmed: false, confirmedAt: null },
   },
+  serverKey: { state: "installed", deadline: null },
   liveness: null,
   checkoutOver: false,
   restart: { state: "none", active: false, lastRequestedAt: null },

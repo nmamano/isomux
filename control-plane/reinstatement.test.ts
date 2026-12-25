@@ -74,8 +74,6 @@ async function fixture(at = ENDED + 1): Promise<{
       accountId: account.id,
       officeName: `retained-${crypto.randomUUID().slice(0, 6)}`,
       plan: "office",
-      customerSshKey:
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEgL3jWq4j1K5POI3XiZmqha6w3qjVYf9w1c8S0nTest same@example.test",
     },
     { now: c.now },
   );

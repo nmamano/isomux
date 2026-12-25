@@ -12,7 +12,6 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { createHash } from "node:crypto";
 import { CREATE_ARMED_PHASE } from "./create-latch.ts";
 import type { CreateCoordinator } from "./create-coordinator.ts";
 import {
@@ -35,12 +34,13 @@ import {
   revokeAccess,
   rewriteKeyWithExpiry,
   timerIsArmed,
+  type TimerEvidence,
 } from "./driver.ts";
 import { ACCESS_WINDOW_MS } from "./access-window-policy.ts";
 import { runtimeRepoFile } from "./runtime-files.ts";
 import { failureEvidence, diagnosticText } from "./failure-evidence.ts";
 import { destroyPrivateKey, type KeyPair } from "./keys.ts";
-import { validateCustomerSshKey } from "./key-lines.ts";
+import { customerKeyFingerprint, validateCustomerSshKey } from "./key-lines.ts";
 import { probeLiveness } from "./liveness.ts";
 import type { LivenessResult } from "./liveness.ts";
 import {
@@ -555,21 +555,29 @@ export function firstContactHandler(deps: HandlerDeps): Handler {
 
 // ---------------------------------------------------- install_customer_key
 
+/**
+ * Put the customer's key on the box, then tell the cleanup timer about it.
+ *
+ * customer-key.ts opens this for every key, whenever the customer saved it, so
+ * it may run beside the installer or on a serving office. The fingerprint is
+ * written last: it means that the key is on the box AND that the cleanup of our
+ * own key checks for it. The invite, the removal of our access and the restart
+ * of a closed office all read it.
+ */
 export function installCustomerKeyHandler(deps: HandlerDeps): Handler {
   return {
     kind: "install_customer_key",
     async run(ctx): Promise<HandlerResult> {
-      const rec = runFor(ctx, deps);
       const raw = ctx.instance.customer_ssh_key;
-      if (!raw) {
-        const updated = await ctx.store.casInstance(
-          ctx.instance.id,
-          ctx.instance.version,
-          { ssh_login_user: rec.loginUser },
-        );
-        if (!updated)
-          return { kind: "retry", reason: "the instance row changed" };
-        return { kind: "done", evidence: { skipped: true } };
+      // Nothing to install: a row the setup chain opened before the key left
+      // it, or a removal of our access that cleared the key first.
+      if (!raw) return { kind: "done", evidence: { skipped: true } };
+      if ((ctx.instance.access_window_expires_at ?? 0) <= ctx.now) {
+        return {
+          kind: "fatal",
+          reason:
+            "the access window closed before the customer's key was on the server",
+        };
       }
       const key = validateCustomerSshKey(raw);
       if (!key.ok) {
@@ -578,29 +586,32 @@ export function installCustomerKeyHandler(deps: HandlerDeps): Handler {
           reason: "the stored customer SSH key is invalid",
         };
       }
-      let line: "added" | "existing";
-      try {
-        line = await remote(ctx, "install_customer_key", () =>
-          installCustomerKey(
-            sshFor(ctx, rec, deps, "install_customer_key"),
-            identityFor(rec.loginUser),
-            key,
-            rec.blob,
-          ),
-        );
-      } catch (err) {
-        ctx.report(`customer key installation failed: ${messageOf(err)}`);
-        return {
-          kind: "ambiguous",
-          reason: "the box did not confirm the customer key",
-        };
+      const rec = runFor(ctx, deps);
+      const ev = evidenceOf(ctx);
+      if (ev.phase !== "on_server") {
+        let line: "added" | "existing";
+        try {
+          line = await remote(ctx, "install_customer_key", () =>
+            installCustomerKey(
+              sshFor(ctx, rec, deps, "install_customer_key"),
+              identityFor(rec.loginUser),
+              key,
+              rec.blob,
+            ),
+          );
+        } catch (err) {
+          ctx.report(`customer key installation failed: ${messageOf(err)}`);
+          return {
+            kind: "ambiguous",
+            reason: "the box did not confirm the customer key",
+          };
+        }
+        return { kind: "progress", evidence: { phase: "on_server", line } };
       }
-      const fingerprint =
-        "SHA256:" +
-        createHash("sha256")
-          .update(Buffer.from(key.blob, "base64"))
-          .digest("base64")
-          .replace(/=+$/, "");
+
+      const armed = await armCleanup(ctx, deps, rec, key.blob);
+      if (!armed.ok) return { kind: "retry", reason: armed.reason };
+      const fingerprint = customerKeyFingerprint(key.blob);
       const updated = await ctx.store.casInstance(
         ctx.instance.id,
         ctx.instance.version,
@@ -612,7 +623,7 @@ export function installCustomerKeyHandler(deps: HandlerDeps): Handler {
       if (!updated)
         return { kind: "retry", reason: "the instance row changed" };
       await ctx.audit("install_customer_ssh_key", "succeeded", fingerprint);
-      return { kind: "done", evidence: { installed: true, line } };
+      return { kind: "done", evidence: { installed: true, line: ev.line } };
     },
   };
 }
@@ -620,10 +631,80 @@ export function installCustomerKeyHandler(deps: HandlerDeps): Handler {
 // ---------------------------------------------------------- arm_revocation
 
 /**
- * Arm the box-local backstop at the same instant, and read systemd's own answer
- * back. `systemctl enable --now` exiting 0 says the command was accepted, not
- * that a timer is loaded, active, persistent and pointed at OUR instant.
+ * Arm the box-local backstop at the access ceiling, and read systemd's own
+ * answer back. `systemctl enable --now` exiting 0 says the command was
+ * accepted, not that a timer is loaded, active, persistent and pointed at OUR
+ * instant.
+ *
+ * Safe to run again on an armed box: install_customer_key does, to give the
+ * cleanup the customer's key to look for. It writes no run record.
  */
+async function armCleanup(
+  ctx: HandlerContext,
+  deps: HandlerDeps,
+  rec: RunRecord,
+  customerBlob: string | null,
+): Promise<{ ok: true; timer: TimerEvidence } | { ok: false; reason: string }> {
+  const identity = identityFor(rec.loginUser);
+  await remote(ctx, "install_cleanup_script", () =>
+    installText(
+      sshFor(ctx, rec, deps, "install_cleanup_script"),
+      identity,
+      composeRemoteScript(["authorizedKeys", "cleanup"]),
+      CLEANUP_REMOTE_PATH,
+      "0755",
+    ),
+  );
+  const units = renderCleanupUnits(
+    identity.authorizedKeysPath,
+    rec.blob,
+    new Date(ctx.instance.access_window_expires_at ?? 0),
+    customerBlob,
+  );
+  const unitSsh = sshFor(ctx, rec, deps, "install_cleanup_units");
+  await remote(ctx, "install_cleanup_units", async () => {
+    await installText(
+      unitSsh,
+      identity,
+      units.service,
+      `/etc/systemd/system/${CLEANUP_UNIT_NAME}.service`,
+      "0644",
+    );
+    await installText(
+      unitSsh,
+      identity,
+      units.timer,
+      `/etc/systemd/system/${CLEANUP_UNIT_NAME}.timer`,
+      "0644",
+    );
+  });
+  const enable = await remote(ctx, "enable_cleanup_timer", () =>
+    sshFor(ctx, rec, deps, "enable_cleanup_timer").script(
+      `set -euo pipefail\nsystemctl daemon-reload\nsystemctl enable --now ${CLEANUP_UNIT_NAME}.timer\n`,
+    ),
+  );
+  if (enable.code !== 0) {
+    return { ok: false, reason: "arming the cleanup timer failed" };
+  }
+  const shown = await remote(ctx, "read_cleanup_timer", () =>
+    sshFor(ctx, rec, deps, "read_cleanup_timer").script(
+      `systemctl show ${CLEANUP_UNIT_NAME}.timer ` +
+        `-p UnitFileState -p ActiveState -p Persistent -p NextElapseUSecRealtime ` +
+        `-p TimersCalendar\n`,
+    ),
+  );
+  const timer = parseTimerEvidence(shown.stdout);
+  if (!timerIsArmed(timer, units.onCalendar)) {
+    return {
+      ok: false,
+      reason:
+        `the cleanup timer is not armed for OUR instant (wanted ` +
+        `${units.onCalendar}, systemd reports ${timer.onCalendar || "nothing"})`,
+    };
+  }
+  return { ok: true, timer };
+}
+
 export function armRevocationHandler(deps: HandlerDeps): Handler {
   return {
     kind: "arm_revocation",
@@ -636,77 +717,25 @@ export function armRevocationHandler(deps: HandlerDeps): Handler {
             "no confirmed expiry on the run; first contact has not passed",
         };
       }
-      const identity = identityFor(rec.loginUser);
-      const expiresAt = new Date(ctx.instance.access_window_expires_at ?? 0);
-      const customer = ctx.instance.customer_ssh_key
-        ? validateCustomerSshKey(ctx.instance.customer_ssh_key)
-        : null;
+      // Only a key that is on the box already. A later one arms the cleanup
+      // again itself (install_customer_key).
+      const { customer_ssh_key, customer_ssh_key_fingerprint } = ctx.instance;
+      const customer =
+        customer_ssh_key && customer_ssh_key_fingerprint
+          ? validateCustomerSshKey(customer_ssh_key)
+          : null;
       if (customer && !customer.ok) {
         return {
           kind: "fatal",
           reason: "the stored customer SSH key is invalid",
         };
       }
-      await remote(ctx, "install_cleanup_script", () =>
-        installText(
-          sshFor(ctx, rec, deps, "install_cleanup_script"),
-          identity,
-          composeRemoteScript(["authorizedKeys", "cleanup"]),
-          CLEANUP_REMOTE_PATH,
-          "0755",
-        ),
-      );
-      const units = renderCleanupUnits(
-        identity.authorizedKeysPath,
-        rec.blob,
-        expiresAt,
-        customer?.blob,
-      );
-      const unitSsh = sshFor(ctx, rec, deps, "install_cleanup_units");
-      await remote(ctx, "install_cleanup_units", async () => {
-        await installText(
-          unitSsh,
-          identity,
-          units.service,
-          `/etc/systemd/system/${CLEANUP_UNIT_NAME}.service`,
-          "0644",
-        );
-        await installText(
-          unitSsh,
-          identity,
-          units.timer,
-          `/etc/systemd/system/${CLEANUP_UNIT_NAME}.timer`,
-          "0644",
-        );
-      });
-      const enable = await remote(ctx, "enable_cleanup_timer", () =>
-        sshFor(ctx, rec, deps, "enable_cleanup_timer").script(
-          `set -euo pipefail\nsystemctl daemon-reload\nsystemctl enable --now ${CLEANUP_UNIT_NAME}.timer\n`,
-        ),
-      );
-      if (enable.code !== 0) {
-        return { kind: "retry", reason: "arming the cleanup timer failed" };
-      }
-      const shown = await remote(ctx, "read_cleanup_timer", () =>
-        sshFor(ctx, rec, deps, "read_cleanup_timer").script(
-          `systemctl show ${CLEANUP_UNIT_NAME}.timer ` +
-            `-p UnitFileState -p ActiveState -p Persistent -p NextElapseUSecRealtime ` +
-            `-p TimersCalendar\n`,
-        ),
-      );
-      const evidence = parseTimerEvidence(shown.stdout);
-      if (!timerIsArmed(evidence, units.onCalendar)) {
-        return {
-          kind: "retry",
-          reason:
-            `the cleanup timer is not armed for OUR instant (wanted ` +
-            `${units.onCalendar}, systemd reports ${evidence.onCalendar || "nothing"})`,
-        };
-      }
-      rec.timerArmed = evidence;
+      const armed = await armCleanup(ctx, deps, rec, customer?.blob ?? null);
+      if (!armed.ok) return { kind: "retry", reason: armed.reason };
+      rec.timerArmed = armed.timer;
       rec.state = "first_contact_done";
       saveRun(deps.runsDir, rec);
-      return { kind: "done", evidence: { timer: evidence } };
+      return { kind: "done", evidence: { timer: armed.timer } };
     },
   };
 }

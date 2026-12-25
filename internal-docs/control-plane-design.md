@@ -63,8 +63,8 @@ Sign in with Google, pay, and about ten minutes later get a working office at
 dashboard. Everything else is deferred.
 
 **In:** Google sign-in, Stripe Checkout and webhooks, 100%-off coupons as the
-comped path, provisioning with step-level progress, invite handoff, an optional
-customer SSH key at signup, access revocation at handoff with a box-local
+comped path, provisioning with step-level progress, invite handoff, a customer
+SSH key saved after the payment, access revocation at handoff with a box-local
 fail-closed backstop, classified liveness, reboot, cancel and deprovision, an
 internal audit log.
 
@@ -261,18 +261,25 @@ state it carefully rather than enthusiastically:
 - **We cannot export a customer's data for them** from a running box.
 
 The mitigation for the first two, and the reason it is in the MVP: **collect an
-optional SSH public key at signup** and install it during provisioning. That
-converts our access into theirs, which is aligned with the ruling rather than a
-dilution of it, and it is cheap precisely because it happens during the install
-- no post-hoc key installation, no re-running the hardening, none of what made
-the parent design's SSH toggle expensive. Customers who skip it get a box
-nobody can enter, which is a legitimate thing to want, stated plainly at signup.
+SSH public key after the payment** and install it while we still hold access.
+That converts our access into theirs, which is aligned with the ruling rather
+than a dilution of it.
 
-The implemented carriage stores the normalized public key on the instance
-until revocation is proven. Provisioning installs and reads it back immediately
-after first contact. Early revocation and the box-local cleanup both require
-that key to remain present exactly once. After proven revocation, the control
-plane clears the key and retains only its SHA256 fingerprint for audit.
+The customer's browser makes the pair on the office page once the office is paid
+(Nil, 2026-12-24, which reverses the part of the 2026-08-15 ruling that allowed
+no key after payment). The office takes one key, once: the first key the
+customer confirms counts, so a stolen dashboard sign-in cannot swap it. Setup
+does not wait for the key. The owner invite and the early removal of our access
+do, on the server and not only on the page, so every customer who opens an
+office has a key. The access window does not move for a late one.
+
+The normalized public key stays on the instance until revocation is proven. One
+operation, outside the setup chain, installs it whenever it comes, reads it
+back, and arms the box-local cleanup again with it. Early revocation and that
+cleanup both check that the key is present exactly once. After proven
+revocation, the control plane clears the key and retains only its SHA256
+fingerprint, which is also the proof that the customer can get in.
+`control-plane/README.md` has the states and the operator's steps.
 
 ### The provider account is the honest limit, and Nil has to rule on it
 

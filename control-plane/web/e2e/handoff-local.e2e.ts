@@ -8,8 +8,10 @@
 // this file pins was found by a real run and must be provable afterwards.
 //
 // WHAT IS REAL HERE: the store, the signup rows, requests.ts, the projection,
-// the invite hold, the mint seam, the Next app and a real Chrome. WHAT IS
-// FAKED: the SSH mint (a fake exec returns a distinct URL per call) and the
+// the key the browser makes, the sweep that opens its install, the invite hold,
+// the mint seam, the Next app and a real Chrome. WHAT IS FAKED: the box (it
+// keeps the customer's key, and its mint returns a distinct URL per call), the
+// payment (a subscription row) and the
 // revocation (marked succeeded directly, since proving removal needs a box).
 // Nothing about the invite's handling is faked - that is the point.
 //
@@ -19,6 +21,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
+import { sweepCustomerKeyInstalls } from "../../customer-key.ts";
 import { boxHandlers } from "../../handlers.ts";
 import { InviteHold } from "../../invite-hold.ts";
 import { startMintSeam } from "../../mint-seam.ts";
@@ -26,6 +29,7 @@ import { Reporter, type Sink } from "../../report.ts";
 import { saveRun, type RunRecord } from "../../run-record.ts";
 import { accountForDevSignIn, reserveOffice } from "../../signup.ts";
 import { Store } from "../../store.ts";
+import { insertSubscription } from "../../stripe/billing-store.ts";
 import { databaseUrl } from "../../config.ts";
 import { quoteIdentifier } from "../../testing/pg.ts";
 import type { Exec, ExecOptions, ExecResult } from "../../ssh.ts";
@@ -55,14 +59,35 @@ function check(label: string, ok: boolean, detail = ""): void {
 /** A different link every time, so "the resend gave me a new one" is provable
  * without printing either. */
 let minted = 0;
-class FakeMint implements Exec {
-  async run(_argv: string[], _opts?: ExecOptions): Promise<ExecResult> {
+class FakeBox implements Exec {
+  /** The customer key lines the box holds, as `<algorithm> <blob>`. */
+  readonly customerKeys: string[] = [];
+  readonly files = new Map<string, string>();
+
+  async run(argv: string[], opts?: ExecOptions): Promise<ExecResult> {
+    const ok = (stdout = ""): ExecResult => ({ code: 0, stdout, stderr: "" });
+    const stdin = opts?.stdin ?? "";
+    if (argv.includes("/dev/stdin")) {
+      this.files.set(argv.at(-1)!, stdin);
+      return ok();
+    }
+    if (stdin.includes("RESULT: customer key installed")) {
+      const [, algorithm, blob] = argv.slice(argv.indexOf("--") + 1);
+      this.customerKeys.push(`${algorithm} ${blob}`);
+      return ok("RESULT: customer key installed\nCUSTOMER-KEY: added\n");
+    }
+    if (stdin.includes("systemctl show")) {
+      const timer = [...this.files].find(([file]) => file.endsWith(".timer"));
+      const at = /^OnCalendar=(.*)$/m.exec(timer?.[1] ?? "")?.[1] ?? "";
+      return ok(
+        "UnitFileState=enabled\nActiveState=active\nPersistent=yes\n" +
+          "NextElapseUSecRealtime=later\n" +
+          `TimersCalendar={ OnCalendar=${at} ; next_elapse=later }\n`,
+      );
+    }
+    if (stdin.includes("daemon-reload")) return ok();
     minted++;
-    return {
-      code: 0,
-      stdout: `https://cp1.test.isomux.app/i/local-link-${minted}\n`,
-      stderr: "",
-    };
+    return ok(`https://cp1.test.isomux.app/i/local-link-${minted}\n`);
   }
 }
 
@@ -112,6 +137,81 @@ async function collect(page: Page): Promise<string> {
   const shown = await waitFor(page, "invite-link");
   if (!shown) return "";
   return (await page.getAttribute('[data-testid="invite-link"]', "href")) ?? "";
+}
+
+/** No part of the page is wider than the window, on a computer or a phone. */
+async function fits(page: Page, what: string): Promise<void> {
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const over = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    check(`${what} fits a ${width}px window`, over <= 0, `${over}px over`);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+}
+
+/** Save the server administrator key as the customer does, and wait for the
+ * box to have it. */
+async function saveKey(page: Page, box: FakeBox): Promise<void> {
+  await page.waitForSelector(".key-download:not([disabled])");
+  check(
+    "a serving office with no key offers no invite and no removal",
+    !(await page.$('[data-testid="invite-button"]')) &&
+      !(await page.$('[data-testid="revoke-button"]')),
+  );
+  check(
+    "the private key is absent until the customer asks for it",
+    !(await page.content()).includes("OPENSSH PRIVATE KEY"),
+  );
+  check(
+    "the key cannot be sent before the customer says it is saved",
+    await page.locator('[data-testid="server-key-save"]').isDisabled(),
+  );
+  await page.click(".key-copy");
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  const downloading = page.waitForEvent("download");
+  await page.click(".key-download");
+  const file = await (await downloading).path();
+  check(
+    "copy and download give the same private key",
+    copied.startsWith("-----BEGIN OPENSSH PRIVATE KEY-----") &&
+      fs.readFileSync(file, "utf8") === copied,
+  );
+  await page.click(".key-reveal");
+  await fits(page, "the key card with the private key shown");
+  await page.click(".key-confirm input");
+  const sending = page.waitForRequest(`${BASE}/api/server-key`);
+  await page.click('[data-testid="server-key-save"]');
+  const sent = (await sending).postData() ?? "";
+  check(
+    "the browser sends the public half only",
+    sent.includes("ssh-ed25519 ") && !sent.includes("PRIVATE KEY"),
+  );
+  check(
+    "the invite opens once the key is on the server",
+    (await waitFor(page, "invite-button")) !== "",
+  );
+  const keyFile = path.join(path.dirname(file), "browser-key");
+  fs.writeFileSync(keyFile, copied, { mode: 0o600 });
+  const derived = Bun.spawnSync(["ssh-keygen", "-y", "-f", keyFile]);
+  fs.rmSync(keyFile, { force: true });
+  check(
+    "the box holds the public half of the saved file, and nothing else",
+    derived.exitCode === 0 &&
+      box.customerKeys.join("|") ===
+        derived.stdout.toString().trim().split(" ").slice(0, 2).join(" "),
+  );
+  await page.reload();
+  await waitFor(page, "server-key");
+  await fits(page, "the office page with the key done");
+  check(
+    "a reload shows the key as done and offers no second one",
+    (await page.getAttribute(
+      '[data-testid="server-key"]',
+      "data-key-state",
+    )) === "installed" && !(await page.$(".server-key-box")),
+  );
 }
 
 async function succeed(
@@ -184,7 +284,33 @@ async function main(): Promise<void> {
   });
   await succeed(store, instanceId, "create_instance");
   await succeed(store, instanceId, "first_contact");
+  await succeed(store, instanceId, "arm_revocation");
   await succeed(store, instanceId, "verify_https");
+  await store.tx(() =>
+    insertSubscription(store, {
+      id: "sub_handoff_local",
+      account_id: account.id,
+      instance_id: instanceId,
+      stripe_customer_id: "cus_handoff_local",
+      status: "active",
+      current_period_end: null,
+      cancel_at_period_end: 0,
+      ended_at: null,
+      canceled_at: null,
+      cancellation_reason: null,
+      discount_percent_off: null,
+      discount_coupon_id: null,
+      discount_ends_at: null,
+      ever_full_discount: 0,
+      latest_invoice_id: null,
+      payment_failures: 0,
+      exhaustion_observed_at: null,
+      coupon_grace_until: null,
+      episode_id: null,
+      last_event_id: null,
+      last_event_created: null,
+    }),
+  );
 
   // A second office pins the origin exception: an adopted office can already
   // have a signed-in owner, so requiring this dashboard to mint a new invite
@@ -211,6 +337,8 @@ async function main(): Promise<void> {
   await store.casInstance(adoptedInstance.id, adoptedInstance.version, {
     run_id: adoptedRun.runId,
     service_state: "live",
+    customer_ssh_key_fingerprint: "SHA256:adopted",
+    ssh_login_user: "root",
   });
   const adoptedAsset = (await store.assetForInstance(adoptedInstanceId))!;
   await store.casAsset(adoptedAsset.id, adoptedAsset.version, {
@@ -225,10 +353,11 @@ async function main(): Promise<void> {
   const lines: string[] = [];
   const sink: Sink = { out: (l) => lines.push(l), err: (l) => lines.push(l) };
   const reporter = new Reporter(sink);
+  const box = new FakeBox();
   const ticker = new Ticker({
     store,
     handlers: boxHandlers({
-      exec: new FakeMint(),
+      exec: box,
       reporter,
       runsDir: dir,
       keysDir: dir,
@@ -241,6 +370,7 @@ async function main(): Promise<void> {
   let ticking = true;
   const loop = (async () => {
     while (ticking) {
+      await sweepCustomerKeyInstalls(store, (kind) => ticker.handles(kind));
       await ticker.once();
       await new Promise((r) => setTimeout(r, 500));
     }
@@ -271,13 +401,17 @@ async function main(): Promise<void> {
   try {
     await waitForServer(`${BASE}/signin`);
     browser = await chromium.launch({ executablePath: CHROME, headless: true });
-    const page = await browser.newPage();
+    const context = await browser.newContext();
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: BASE,
+    });
+    const page = await context.newPage();
     await page.goto(`${BASE}/signin`);
     await page.fill('[data-testid="dev-email"]', "local@example.com");
     await page.click('[data-testid="dev-submit"]');
     await page.waitForURL(`${BASE}/`, { timeout: 20_000 });
     await openOffice(page, reserved.reservation.name);
-    await waitFor(page, "handoff");
+    await saveKey(page, box);
     await waitFor(page, "revoke-button");
 
     check("nothing minted before the customer asked", minted === 0);

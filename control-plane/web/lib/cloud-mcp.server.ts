@@ -202,7 +202,7 @@ function buildServer(caller: AppCaller, site: string): McpServer {
       {
         title: "List offices",
         description:
-          "Your Hosted Isomux offices: name, address, plan, and whether each is ready, powered off or deleted.",
+          "Your Hosted Isomux offices: name, address, plan, whether each is ready, powered off or deleted, and its server administrator key (serverKey): needed (the owner still has to save it on the office's page, before they can get their owner invite), installing, installed, missed (no key was on the server in time; the owner has to email support) or none.",
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       audited("list_offices", async () => {
@@ -631,6 +631,8 @@ function officeSummary(office: ProgressView) {
     ready: office.ready,
     poweredOff: office.serviceState === "suspended",
     ended: office.ended,
+    // The state only: the date is our access window, which apps never get.
+    serverKey: office.serverKey.state,
   };
 }
 

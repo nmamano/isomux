@@ -955,7 +955,9 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
     via:
       "acknowledgeOpsInstance -> ops:acknowledgeInstance -> attention-ack.ts " +
       "acknowledgeAttentionIn -> store.refreshAttentionSummary; signUpOffice -> " +
-      "signup:reserveOffice retires a taken-over office (store.casInstance)",
+      "signup:reserveOffice retires a taken-over office (store.casInstance); " +
+      "saveCustomerKeyFor -> requests:saveCustomerKey locks the row (select ... " +
+      "for update) and stores the key (store.casInstance)",
   },
   {
     table: "provider_assets",
@@ -1386,7 +1388,12 @@ export const AUDITED_WEB_SURFACES: Readonly<Record<string, readonly string[]>> =
       "reinstatementSessionKey",
     ],
     report: ["credentialValues", "redactLogText"],
-    requests: ["confirmHandoff", "requestInvite", "requestRestart"],
+    requests: [
+      "confirmHandoff",
+      "requestInvite",
+      "requestRestart",
+      "saveCustomerKey",
+    ],
     signup: [
       "GoogleSignInRemoved",
       "OFFICE_DOMAIN",
@@ -1738,7 +1745,9 @@ export const AUDITED_CMDRUN_HELPER_SURFACES: Readonly<
     "running.handles",
     "store.now",
     "sweepAbandonedOffices",
+    "sweepCustomerKeyInstalls",
     "sweepCustomerKeyRetention",
+    "sweepCustomerKeyWarnings",
     "sweepProvisioningStalls",
     "sweepProvisioningStarts",
     "sweepPlanPrices",

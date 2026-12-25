@@ -15,6 +15,9 @@
 //   export CONTROL_PLANE_DB=...            # the provisioner's database
 //   export CONTROL_PLANE_MINT_URL=http://127.0.0.1:4311
 //   export CONTROL_PLANE_MINT_TOKEN=...    # the same one the provisioner has
+// The office must have its administrator key on the server already (save it on
+// the office page): without one, no invite is offered.
+//
 //   export E2E_INSTANCE=inst-...  E2E_OFFICE_NAME=my-office  E2E_EMAIL=...
 //   bun run --cwd control-plane/web e2e:handoff
 

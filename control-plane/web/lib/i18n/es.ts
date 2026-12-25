@@ -163,10 +163,8 @@ export const es: Catalog = {
   "signup.keyCopied": "Copiada",
   "signup.keyDownload": "Descargar la clave privada",
   "signup.keySaved": "La he guardado",
-  "signup.saveKeyReason":
-    "Guarda la clave de administrador de tu servidor antes de continuar.",
   "signup.cryptoError":
-    "Tu navegador no puede crear ni copiar la clave de administrador del servidor en esta página. Abre la página de registro por HTTPS en un navegador actual y vuelve a intentarlo.",
+    "Tu navegador no puede crear la clave de administrador del servidor en esta página. Abre esta página por HTTPS en un navegador actual y vuelve a intentarlo.",
   "signup.clipboardError":
     "No se ha podido copiar la clave. Usa Mostrar y cópiala a mano.",
   "signup.checkoutError":
@@ -233,7 +231,23 @@ export const es: Catalog = {
   "office.sshAccess": "Tu acceso SSH: <cmd>{command}</cmd>",
   "office.sshKeyPath": "ruta a tu clave privada",
   "office.sshKeyNote":
-    "Tu clave privada es la clave de administrador del servidor que guardaste al registrarte.",
+    "Tu clave privada es la clave de administrador del servidor que guardaste para esta oficina.",
+  "serverKey.heading": "Clave de administrador del servidor",
+  "serverKey.once":
+    "Solo puedes hacerlo una vez, así que comprueba antes que tienes el archivo.",
+  "serverKey.save": "Añadir esta clave a mi servidor",
+  "serverKey.saving": "Guardando...",
+  "serverKey.failed":
+    "No hemos podido confirmar que la clave se haya guardado. Vuelve a intentarlo en un momento; la clave que descargaste sigue siendo la misma.",
+  "serverKey.deadline":
+    "Hazlo antes del {date}. Después, nadie podrá añadir una clave ni abrir esta oficina.",
+  "serverKey.installing":
+    "Tu clave está guardada. Cuando esté en tu servidor, podrás conseguir tu invitación de propietario.",
+  "serverKey.installed": "Tu clave está en tu servidor.",
+  "serverKey.foreign":
+    "Ya se guardó una clave para esta oficina desde otra página. Solo funciona el archivo de clave de esa página. Si descargaste un archivo de clave desde esta página, bórralo.",
+  "serverKey.missed":
+    "El plazo para configurar el acceso a esta oficina ha terminado y no tiene clave de administrador. Nadie ha abierto la oficina todavía, así que no se pierde ningún trabajo. Escribe a <mail>{address}</mail> y te ayudaremos a configurar una nueva.",
 
   "office.attention.heading": "Tenemos que revisar tu configuración",
   "office.attention.seen": " (ya lo hemos visto)",
@@ -259,6 +273,8 @@ export const es: Catalog = {
 
   "office.invite.heading": "Consigue tu invitación de propietario",
   "office.invite.notYet": "Espera a que la oficina esté sirviendo.",
+  "office.invite.needsKey":
+    "Podrás conseguir tu invitación cuando la clave de administrador esté en tu servidor.",
   "office.invite.get": "Conseguir mi invitación de propietario",
   "office.invite.resend": "Enviarme una invitación nueva",
   "office.invite.resendCaveat":
@@ -441,6 +457,14 @@ export const es: Catalog = {
     "Esta oficina no se puede reiniciar. El panel de tu oficina muestra las opciones disponibles ahora.",
   "refusals.requestPaymentSuspended":
     "Esta oficina está apagada porque falló un pago. Para volver a encenderla, actualiza tu tarjeta y paga la factura pendiente en Tu plan, o contacta con soporte.",
+  "refusals.requestKeyNotInstalled":
+    "Guarda primero la clave de administrador de tu servidor en la página de tu oficina. Esto funciona cuando la clave está en tu servidor.",
+  "refusals.requestKeyNotPaid": "Completa primero el pago de esta oficina.",
+  "refusals.requestKeyInvalid": "Esa no es una clave pública SSH válida.",
+  "refusals.requestKeyAlreadySaved":
+    "Esta oficina ya tiene una clave de administrador del servidor. Solo funciona la clave privada que se guardó primero.",
+  "refusals.requestKeyWindowClosed":
+    "Hosted Isomux Provisioning ya no tiene acceso a tu servidor, así que no puede añadir una clave. Contacta con soporte.",
   "refusals.cancelNotYours": "No hemos encontrado esa oficina.",
   "refusals.cancelNoSubscription":
     "Todavía no tenemos ninguna suscripción para esta oficina.",

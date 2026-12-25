@@ -410,6 +410,7 @@ describe("first_contact", () => {
   });
 });
 
+// With a key: customer-key.test.ts, against a simulated box.
 describe("install_customer_key", () => {
   test("a skipped key completes without touching the box", async () => {
     const exec = new FakeExec(() => OK);
@@ -417,31 +418,6 @@ describe("install_customer_key", () => {
     const result = await installCustomerKeyHandler(b.deps).run(await b.ctx({}));
     expect(result).toEqual({ kind: "done", evidence: { skipped: true } });
     expect(exec.calls).toHaveLength(0);
-    expect((await b.store.getInstance("inst-1"))?.ssh_login_user).toBe("root");
-  });
-
-  test("installs, records the fingerprint, and retains the key until revocation", async () => {
-    const exec = new FakeExec(() => ({
-      code: 0,
-      stdout: "RESULT: customer key installed\n",
-      stderr: "",
-    }));
-    const b = await bed(exec);
-    const before = (await b.store.getInstance("inst-1"))!;
-    await b.store.casInstance(before.id, before.version, {
-      customer_ssh_key: validKey(),
-    });
-    const result = await installCustomerKeyHandler(b.deps).run(await b.ctx({}));
-    expect(result).toEqual({
-      kind: "done",
-      evidence: { installed: true, line: "added" },
-    });
-    const after = await b.store.getInstance("inst-1");
-    expect(after?.customer_ssh_key).toBe(validKey());
-    expect(after?.customer_ssh_key_fingerprint).toStartWith("SHA256:");
-    expect(
-      b.audits.find((line) => line.startsWith("install_customer_ssh_key:")),
-    ).toStartWith("install_customer_ssh_key:succeeded:SHA256:");
   });
 });
 

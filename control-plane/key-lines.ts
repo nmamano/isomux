@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 export const MAX_CUSTOMER_SSH_KEY_LENGTH = 16_384;
 const CUSTOMER_KEY_ALGORITHMS = new Set([
   "ssh-ed25519",
@@ -51,6 +53,17 @@ export function validateCustomerSshKey(raw: string): CustomerSshKeyValidation {
     };
   }
   return { ok: true, normalized: `${algorithm} ${blob}`, algorithm, blob };
+}
+
+/** The OpenSSH SHA256 fingerprint of a key's base64 blob. */
+export function customerKeyFingerprint(blob: string): string {
+  return (
+    "SHA256:" +
+    createHash("sha256")
+      .update(Buffer.from(blob, "base64"))
+      .digest("base64")
+      .replace(/=+$/, "")
+  );
 }
 
 /** One authorized_keys algorithm field, as remote/authorized-keys.sh matches it. */

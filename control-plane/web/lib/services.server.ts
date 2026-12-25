@@ -837,10 +837,8 @@ export async function signUpOffice(args: {
   officeName: string;
   plan: string;
   couponId?: string | null;
-  customerSshKey?: string | null;
   source?: SignupSource | null;
 }): Promise<SignupResult> {
-  if (!args.customerSshKey) return { ok: false, reason: "" };
   const language = args.language;
   const context: CustomerFailureContext = {
     accountId: args.accountId,
@@ -856,7 +854,6 @@ export async function signUpOffice(args: {
   const valid = validateSignup({
     officeName: args.officeName,
     plan: args.plan,
-    customerSshKey: args.customerSshKey,
   });
   if (!valid.ok) return refusedResult(language, "payments", valid, context);
 
@@ -935,7 +932,6 @@ export async function signUpOffice(args: {
       officeName: args.officeName,
       plan: args.plan,
       couponId: args.couponId ?? null,
-      customerSshKey: args.customerSshKey ?? null,
       source: args.source ?? null,
     }),
   );
@@ -1020,6 +1016,9 @@ export type RequestResult =
   | { ok: true; operationId: string }
   | { ok: false; code: string; reason: string };
 
+export type SaveKeyResult =
+  { ok: true } | { ok: false; code: string; reason: string };
+
 async function customerRequest(
   verb: "requestInvite" | "confirmHandoff" | "requestRestart",
   accountId: string,
@@ -1049,6 +1048,20 @@ export async function confirmHandoff(
   instanceId: string,
 ): Promise<RequestResult> {
   return customerRequest("confirmHandoff", accountId, instanceId);
+}
+
+/** Save the office's server administrator key, the public half. */
+export async function saveCustomerKeyFor(
+  accountId: string,
+  instanceId: string,
+  publicKey: string,
+): Promise<SaveKeyResult> {
+  const { saveCustomerKey } = await import("../../requests");
+  const outcome = await withStore((store) =>
+    saveCustomerKey(store, { accountId, instanceId, publicKey }),
+  );
+  if (outcome.ok) return { ok: true };
+  return { ok: false, code: outcome.code, reason: outcome.reason };
 }
 
 /** Restart the server at the provider, for the dashboard's /api/restart and the Isomux Cloud

@@ -363,29 +363,11 @@ describe("signup", () => {
     await render(page);
   }
 
-  /** The key-saved box, once the browser has generated the key. */
-  async function keyBox(): Promise<HTMLInputElement> {
-    const box = find(".key-confirm input") as HTMLInputElement;
-    for (let i = 0; i < 100 && box.disabled; i++) await settle();
-    expect(box.disabled).toBe(false);
-    return box;
-  }
-
-  test("the new-office form is one signup view, and the saved key one step however often it is ticked", async () => {
+  test("the new-office form is one signup view", async () => {
     serve({});
     await renderSignup();
     expect(container.querySelector(".signup-steps")?.tagName).toBe("FORM");
     expect(steps()).toEqual([["event", "hosted_signup_view"]]);
-
-    const box = await keyBox();
-    await click(box);
-    await click(box);
-    await click(box);
-    expect(box.checked).toBe(true);
-    expect(steps()).toEqual([
-      ["event", "hosted_signup_view"],
-      ["event", "hosted_key_saved"],
-    ]);
   });
 
   test("checkout starts only when the server returned a checkout page, and the event is queued before the browser leaves", async () => {
@@ -398,17 +380,12 @@ describe("signup", () => {
     });
     try {
       await renderSignup();
-      await click(await keyBox());
-
       await submit(find(".signup-steps"));
       // The enabling condition: the refusal is on screen.
       expect(find('[data-testid="signup-error"]').getAttribute("role")).toBe(
         "alert",
       );
-      expect(steps()).toEqual([
-        ["event", "hosted_signup_view"],
-        ["event", "hosted_key_saved"],
-      ]);
+      expect(steps()).toEqual([["event", "hosted_signup_view"]]);
 
       answer = () =>
         Response.json({
@@ -419,7 +396,6 @@ describe("signup", () => {
       expect(queuedAtLeave).toEqual([
         [
           ["event", "hosted_signup_view"],
-          ["event", "hosted_key_saved"],
           ["event", "hosted_checkout_start"],
         ],
       ]);

@@ -1,4 +1,4 @@
-// The three things a customer may ask us to do, and nothing else.
+// The four things a customer may ask us to do, and nothing else.
 //
 // This is the whole verb surface the web app has over the control plane. It
 // exists so that the app can ask for work without being able to NAME work: no
@@ -18,6 +18,8 @@
 //   message's provenance, never the outcome.
 
 import { accessForInstance, windowIsOpen, type AccessView } from "./access.ts";
+import { paysForKey, serverKeyFor } from "./customer-key-state.ts";
+import { customerKeyFingerprint, validateCustomerSshKey } from "./key-lines.ts";
 import {
   cancellationStateFrom,
   isEndedByStripe,
@@ -52,7 +54,12 @@ export type RefusalCode =
   | "already_revoked"
   | "restart_in_progress"
   | "cancellation_suspended"
-  | "payment_suspended";
+  | "payment_suspended"
+  | "key_not_installed"
+  | "key_not_paid"
+  | "key_invalid"
+  | "key_already_saved"
+  | "key_window_closed";
 
 /**
  * What the customer reads. Functional copy; the provisioning actor is "Hosted
@@ -83,6 +90,14 @@ export const REFUSAL_WORDS: Record<RefusalCode, string> = {
     "This office cannot be restarted. Your office dashboard shows the options available now.",
   payment_suspended:
     "This office is powered off because a payment failed. To power it back on, update your card and pay the open invoice under Your plan, or contact support.",
+  key_not_installed:
+    "Save your server administrator key on your office's page first. This works as soon as the key is on your server.",
+  key_not_paid: "Complete the payment for this office first.",
+  key_invalid: "That is not a valid SSH public key.",
+  key_already_saved:
+    "This office already has a server administrator key. Only the private key from the first save works.",
+  key_window_closed:
+    "Hosted Isomux Provisioning no longer has access to your server, so it cannot add a key. Contact support.",
 };
 
 export type RequestOutcome =
@@ -165,6 +180,15 @@ async function audit(
   });
 }
 
+/** The fingerprint is written once the key is on the box (handlers.ts). */
+async function keyIsInstalled(
+  store: Store,
+  instanceId: string,
+): Promise<boolean> {
+  const instance = await store.getInstance(instanceId);
+  return !!instance && instance.customer_ssh_key_fingerprint !== null;
+}
+
 export interface CustomerRequest {
   accountId: string;
   instanceId: string;
@@ -199,6 +223,18 @@ export async function requestInvite(
         code,
       );
       return refuse(code);
+    }
+    // After the handoff nobody can add a key, so the way in waits for it.
+    if (!(await keyIsInstalled(store, req.instanceId))) {
+      await audit(
+        store,
+        req.accountId,
+        req.instanceId,
+        "request_invite",
+        "failed",
+        "key_not_installed",
+      );
+      return refuse("key_not_installed");
     }
     const active = await store.activeOperation(req.instanceId, "mint_invite");
     if (active) return refuse("mint_in_progress");
@@ -274,6 +310,17 @@ export async function confirmHandoff(
         `already open: ${active.id}`,
       );
       return { ok: true, operationId: active.id, alreadyOpen: true };
+    }
+    if (!(await keyIsInstalled(store, req.instanceId))) {
+      await audit(
+        store,
+        req.accountId,
+        req.instanceId,
+        "confirm_handoff",
+        "failed",
+        "key_not_installed",
+      );
+      return refuse("key_not_installed");
     }
     let id: string;
     try {
@@ -379,5 +426,98 @@ export async function requestRestart(
       id,
     );
     return { ok: true, operationId: id, alreadyOpen: false };
+  });
+}
+
+export interface CustomerKeyRequest extends CustomerRequest {
+  /** One OpenSSH public key line. The private half never leaves the browser. */
+  publicKey: string;
+}
+
+/** `alreadySaved` when this same key was saved before: a lost answer. */
+export type SaveKeyOutcome =
+  | { ok: true; alreadySaved: boolean }
+  | { ok: false; code: RefusalCode; reason: string };
+
+/**
+ * Save the office's server administrator key: one key, once. The first key the
+ * customer confirms counts, so a stolen dashboard sign-in cannot swap it.
+ *
+ * It writes the key and opens nothing. The provisioner puts the key on the
+ * server when there is one (customer-key.ts).
+ */
+export async function saveCustomerKey(
+  store: Store,
+  req: CustomerKeyRequest,
+): Promise<SaveKeyOutcome> {
+  const refuseKey = (code: RefusalCode): SaveKeyOutcome => ({
+    ok: false,
+    code,
+    reason: REFUSAL_WORDS[code],
+  });
+  return store.tx(async () => {
+    if (!(await instanceOwnedBy(store, req.accountId, req.instanceId))) {
+      return refuseKey("not_yours");
+    }
+    const key = validateCustomerSshKey(req.publicKey);
+    if (!key.ok) return refuseKey("key_invalid");
+    const fingerprint = customerKeyFingerprint(key.blob);
+    // Locked, so two pages that send two keys decide one after the other.
+    await store.sqlGet("select id from instances where id = $1 for update", [
+      req.instanceId,
+    ]);
+    const instance = await store.getInstance(req.instanceId);
+    if (!instance) return refuseKey("not_yours");
+    // The same key again is a lost answer, whatever happened since. After the
+    // handoff only the fingerprint is left of it.
+    if (
+      instance.customer_ssh_key === key.normalized ||
+      instance.customer_ssh_key_fingerprint === fingerprint
+    ) {
+      return { ok: true, alreadySaved: true };
+    }
+    const subscription = await currentSubscriptionForInstance(
+      store,
+      req.instanceId,
+    );
+    const { state } = serverKeyFor(
+      instance,
+      await store.operationsFor(req.instanceId),
+      subscription?.status ?? null,
+      store.now(),
+    );
+    if (state !== "needed") {
+      const code: RefusalCode =
+        state === "installing" || state === "installed"
+          ? "key_already_saved"
+          : state === "none" && !paysForKey(subscription?.status)
+            ? "key_not_paid"
+            : "key_window_closed";
+      await audit(
+        store,
+        req.accountId,
+        req.instanceId,
+        "save_customer_key",
+        "failed",
+        code,
+      );
+      return refuseKey(code);
+    }
+    if (
+      !(await store.casInstance(instance.id, instance.version, {
+        customer_ssh_key: key.normalized,
+      }))
+    ) {
+      throw new Error(`instance ${instance.id} moved while it was locked`);
+    }
+    await audit(
+      store,
+      req.accountId,
+      req.instanceId,
+      "save_customer_key",
+      "succeeded",
+      fingerprint,
+    );
+    return { ok: true, alreadySaved: false };
   });
 }

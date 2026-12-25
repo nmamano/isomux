@@ -100,7 +100,6 @@ describe("the ladder is walked, not written down", () => {
       "wait_for_address",
       "wait_for_ssh",
       "first_contact",
-      "install_customer_key",
       "arm_revocation",
     ]);
     expect(ladderFor("installed")).toEqual([
@@ -108,7 +107,6 @@ describe("the ladder is walked, not written down", () => {
       "wait_for_address",
       "wait_for_ssh",
       "first_contact",
-      "install_customer_key",
       "arm_revocation",
       "wait_for_package_manager",
       "set_dns",
@@ -123,7 +121,6 @@ describe("the ladder is walked, not written down", () => {
       "wait_for_address",
       "wait_for_ssh",
       "first_contact",
-      "install_customer_key",
       "arm_revocation",
       "wait_for_package_manager",
       "set_dns",
@@ -1038,6 +1035,13 @@ describe("the handoff panel", () => {
   test("a live office with our key held may mint, and nothing has yet", async () => {
     const store = await tempStore();
     const { instanceId, accountId } = await ready(store);
+    const keyless = (await projectionFor(store, { accountId, instanceId }))!;
+    expect(keyless.access.state).toBe("held");
+    expect(keyless.handoff.canMint).toBe(false);
+    // The owner's key is on the server: now the invite may be asked for.
+    await store.sqlRun(
+      "update instances set customer_ssh_key_fingerprint = 'SHA256:installed'",
+    );
     const view = (await projectionFor(store, { accountId, instanceId }))!;
     expect(view.handoff.canMint).toBe(true);
     expect(view.handoff.invite).toEqual({

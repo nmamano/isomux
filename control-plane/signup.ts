@@ -37,7 +37,6 @@ import {
 } from "./stripe/billing-store.ts";
 import type { OpenCheckoutArgs } from "./stripe/checkout.ts";
 import { validateOfficeName } from "./stripe/checkout.ts";
-import { validateCustomerSshKey } from "./key-lines.ts";
 import { ACCESS_WINDOW_MS } from "./access-window-policy.ts";
 import { planById, type Plan } from "./plans.ts";
 import type { Refusal } from "./refusal.ts";
@@ -605,7 +604,6 @@ export interface SignupRequest {
   officeName: string;
   plan: string;
   couponId?: string | null;
-  customerSshKey?: string | null;
   /** Where the visitor came from, already validated (parseSignupSource). */
   source?: SignupSource | null;
 }
@@ -640,7 +638,6 @@ export type SignupValidation = { ok: true; plan: Plan } | Refusal;
 export function validateSignup(req: {
   officeName: string;
   plan: string;
-  customerSshKey?: string | null;
 }): SignupValidation {
   const plan = planById(req.plan);
   if (!plan)
@@ -652,10 +649,6 @@ export function validateSignup(req: {
   const verdict = validateOfficeName(req.officeName);
   if (!verdict.ok)
     return { ok: false, kind: "customer", reason: verdict.reason };
-  if (req.customerSshKey) {
-    const key = validateCustomerSshKey(req.customerSshKey);
-    if (!key.ok) return { ok: false, kind: "customer", reason: key.reason };
-  }
   return { ok: true, plan };
 }
 
@@ -777,12 +770,6 @@ export async function reserveOffice(
   const plan = valid.plan;
 
   const coupon = req.couponId ? req.couponId : null;
-  const key = req.customerSshKey
-    ? validateCustomerSshKey(req.customerSshKey)
-    : null;
-  if (key && !key.ok)
-    return { ok: false, kind: "customer", reason: key.reason };
-  const customerSshKey = key?.normalized ?? null;
   const uuid = newId();
   const ts = now();
 
@@ -916,15 +903,6 @@ export async function reserveOffice(
               `setup-access policy; recycle it from a new signup`,
           };
         }
-        if ((heldInstance.customer_ssh_key ?? null) !== customerSshKey) {
-          return {
-            ok: false,
-            kind: "customer",
-            reason: heldInstance.customer_ssh_key
-              ? `"${req.officeName}" is already reserved with an SSH key; finish or abandon that checkout before changing it`
-              : `"${req.officeName}" is already reserved without an SSH key; finish or abandon that checkout before adding one`,
-          };
-        }
         const { dead: _, ...row } = held;
         return { ok: true, reservation: row, account, reused: true };
       }
@@ -967,7 +945,8 @@ export async function reserveOffice(
       // the chain this instance will walk ends at the invite.
       goal: "live",
       access_window_expires_at: ts + ACCESS_WINDOW_MS,
-      customer_ssh_key: customerSshKey,
+      // Saved on the office page, after the payment (requests.ts).
+      customer_ssh_key: null,
       ssh_login_user: null,
     });
     await store.createAsset({

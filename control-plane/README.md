@@ -1087,8 +1087,8 @@ passes fail. `ok` requires both readings.
 After one startup pass, an idle provisioner runs one scheduling statement at a
 60-second ceiling. That row names the independent due classes and their next
 actionable timestamp: claimable operations/provider reconciliation, lifecycle
-work (including missed-webhook Checkout recovery), liveness, and a silent
-provisioning-stall check. Only due classes run. A committed Stripe event also
+work (including missed-webhook Checkout recovery), a saved customer key that
+waits for its install, liveness, and a silent provisioning-stall check. Only due classes run. A committed Stripe event also
 wakes the in-process loop, so paid provisioning does not wait behind the idle
 ceiling; a missed wake falls back to the durable scheduling row. Claimable
 operation work retains the five-second cadence, and handler step retries remain
@@ -1931,10 +1931,10 @@ can hold an office name or an invite link.
 - **Steps**, one event each with no parameters: `hosted_signin_view` (on
   `/signin` and on `/`; not for a visitor who is signed in),
   `hosted_signin_google`, `hosted_signin_email_sent` (accepted only),
-  `hosted_signup_view`, `hosted_key_saved` (once per page) and
-  `hosted_checkout_start`. gtag sends the last one at pagehide, so the move to
-  Stripe does not wait. Payment and the office build are on the office page,
-  outside GA: `first_paid_checkouts` counts them.
+  `hosted_signup_view` and `hosted_checkout_start`. gtag sends the last one at pagehide, so the move to
+  Stripe does not wait. Payment, the saved key and the office build are
+  on the office page, outside GA: `first_paid_checkouts` and the
+  `save_customer_key` audit rows count them.
 - **The signed-in dashboard is `/` too.** It reports only because its links stay
   inside the app. A link there to `<name>.isomux.app` would send the office
   name as an outbound click.
@@ -3004,6 +3004,54 @@ directly above it. And "no charge" needs an ACTIVE full discount - 100% off with
 `discount_ends_at` null or still in the future - because a cached discount that
 has already ended is not a reason to tell somebody they are not being billed.
 
+### The customer's administrator key
+
+The browser makes the pair on the office page after the payment, and
+`POST /api/server-key` carries the public half to `requests.ts saveCustomerKey`.
+The office takes one key, once; the same key again is a lost answer and is ok.
+`customer-key-state.ts serverKeyFor` is the one rule for the page and the save:
+
+| State        | Rows                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------ |
+| `needed`     | active or trialing subscription, no `customer_ssh_key`, no fingerprint, access window open |
+| `installing` | `customer_ssh_key` set, no `customer_ssh_key_fingerprint`, window open                     |
+| `installed`  | `customer_ssh_key_fingerprint` set                                                         |
+| `missed`     | paid, no fingerprint, window closed, no invite was ever minted                             |
+| `none`       | everything else: unpaid, past due with no key, ended, our access removed                   |
+
+So "paid, key not saved" is stored nowhere else: it is a live subscription and
+two null columns. While it lasts there is no open operation, so a customer who
+waits never looks like stuck work.
+
+`customer-key.ts sweepCustomerKeyInstalls` opens `install_customer_key` for a
+saved key once `arm_revocation` has succeeded. It is the one path for a key that
+came before the server, during setup or after the office served. The handler
+puts the key on the box, then writes the cleanup units again with the key's
+blob, and writes the fingerprint last. `requestInvite` and `confirmHandoff`
+refuse with `key_not_installed` without that fingerprint, and reinstatement
+reads it. `install_customer_key` is off the chain, so its end opens nothing; a
+row the old chain opened still leads to `arm_revocation` once.
+
+Each accepted save writes the audit row `save_customer_key` / `succeeded` with
+the fingerprint. Count it against `first_paid_checkouts`: Google Analytics does
+not run on the office page.
+
+**The operator warning.** `sweepCustomerKeyWarnings` raises one `warning` (source
+id `customer-key`) 3 days before the access window closes, and not in the first
+hour after the payment. It clears when the key is installed or the office ends.
+The customer does not see it. What to do:
+
+1. Before the date in the audit row's detail: write to the customer that they
+   must save the key on the office's page. Every customer mail needs approval.
+2. After the date: the window never reopens, and we have no way into the box.
+   Nobody ever had an invite, so the office is empty. Refund and cancel the
+   subscription in Stripe, which ends the office, and ask the customer to sign
+   up again. A paid office keeps its name, so the new one needs another name.
+
+The storefront and the provisioner can deploy in either order. A key saved
+before the new provisioner runs waits for its first sweep, and an old storefront
+still stores a key at signup, which the same sweep installs.
+
 ### Driving a signed-up instance against a real box
 
 `exercises/adopt-run.ts` links a signed-up instance to an existing run record,
@@ -3086,7 +3134,8 @@ evidence, and it is the one that found the collection race described below.
 
 `e2e/handoff-local.e2e.ts` runs the same surface with the BOX faked - real
 store, real requests, real projection, real hold, real seam, real browser, but
-a fake exec for the mint and a directly-marked revocation. It exists because
+a fake box and a directly-marked revocation. It also saves the administrator
+key: a real pair from the browser, through the save, the sweep and the install. It exists because
 the real-box legs are gated on a certificate, and Let's Encrypt's
 duplicate-certificate limit is 5 per week per name: a run that needs a fresh
 `cp1.test.isomux.app` certificate cannot simply be repeated. Anything about how
@@ -3429,8 +3478,8 @@ new Stripe subscription and links it to the retained instance only after the
 fetched Stripe object and the control-plane rows agree. The plan comes from
 the instance's stored provider product, the price comes from that tier's
 deployment configuration, and
-the reservation's coupon and Stripe customer are reused. A changed plan,
-coupon, or customer SSH key remains a refusal. No second provider asset is
+the reservation's coupon and Stripe customer are reused. A changed plan
+or coupon remains a refusal. No second provider asset is
 created.
 
 `reinstatement_attempts` is the durable bridge from the terminal subscription

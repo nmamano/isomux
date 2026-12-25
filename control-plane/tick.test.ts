@@ -92,9 +92,10 @@ describe("the chain", () => {
     const kinds = (await store.operationsFor(inst)).map(
       (o) => `${o.kind}:${o.status}`,
     );
-    expect(kinds).toEqual([
+    // Sorted: the clock stands still, so the rows share one created_at.
+    expect(kinds.sort()).toEqual([
+      "arm_revocation:pending",
       "first_contact:succeeded",
-      "install_customer_key:pending",
     ]);
   });
 
@@ -112,9 +113,9 @@ describe("the chain", () => {
     // the arbiter, and this holder must lose the whole transaction. It is
     // parked in the future so this tick dispatches only the row under test.
     await store.enqueue({
-      id: "op-key-existing",
+      id: "op-arm-existing",
       instance_id: inst,
-      kind: "install_customer_key",
+      kind: "arm_revocation",
       next_attempt_at: c.now() + 600_000,
       inactivity_deadline_at: c.now() + 600_000,
       absolute_deadline_at: c.now() + 600_000,
@@ -123,10 +124,51 @@ describe("the chain", () => {
     expect((await store.getOperation(first.id))?.status).not.toBe("succeeded");
     expect(
       (await store.operationsFor(inst)).filter(
-        (o) => o.kind === "install_customer_key",
+        (o) => o.kind === "arm_revocation",
       ),
     ).toHaveLength(1);
   });
+
+  // The key install left the chain (task 82efc8d6). A row the old chain opened
+  // still has the rest of the setup behind it; one the sweep opened has none,
+  // and starting the steps after it again would run the installer on a serving
+  // office.
+  test.each([
+    ["no arm_revocation row yet", null, ["pending"]],
+    ["a succeeded arm_revocation", "succeeded", ["succeeded"]],
+    ["a failed arm_revocation", "failed", ["failed"]],
+  ] as const)(
+    "a finished key install goes on only from the old chain: %s",
+    async (_name, armed, expected) => {
+      const c = clock();
+      const store = await tempStore(c.now);
+      const inst = await seed(store);
+      const ticker = new Ticker({
+        store,
+        handlers: [
+          fakeHandler("install_customer_key", async () => ({ kind: "done" })),
+        ],
+        holder: "a",
+      });
+      if (armed)
+        await store.enqueue({
+          id: "op-armed",
+          instance_id: inst,
+          kind: "arm_revocation",
+          status: armed,
+          inactivity_deadline_at: c.now(),
+          absolute_deadline_at: c.now(),
+        });
+      const install = await ticker.enqueue(inst, "install_customer_key");
+      await ticker.once();
+      expect((await store.getOperation(install.id))?.status).toBe("succeeded");
+      const others = (await store.operationsFor(inst)).filter(
+        (op) => op.id !== install.id,
+      );
+      expect(others.map((op) => op.kind)).toEqual(["arm_revocation"]);
+      expect(others.map((op) => op.status)).toEqual([...expected]);
+    },
+  );
 
   test("the goal decides where the chain stops", async () => {
     expect(nextKind("arm_revocation", "first_contact")).toBeNull();

@@ -38,6 +38,11 @@ import {
   reinstatementFactsFor,
   type ReinstatementRefusal,
 } from "./reinstatement.ts";
+import {
+  CUSTOMER_KEY_ATTENTION_SOURCE,
+  serverKeyFor,
+  type ServerKeyView,
+} from "./customer-key-state.ts";
 import { LIVENESS_STRIKES } from "./liveness.ts";
 import {
   type Goal,
@@ -146,8 +151,9 @@ export interface LifecycleView {
  * that arrived any other way is not described as their confirmation.
  */
 export interface HandoffView {
-  /** Whether a mint may be opened at all right now, and if not, why - the
-   * same computation that gates the seam, never a second one. */
+  /** Whether a mint may be opened right now: the window is open and the
+   * customer's key is on the server, the two facts requests.ts checks. False
+   * is not "the window closed"; `access` says that. */
   canMint: boolean;
   invite: {
     state: StepState | "none";
@@ -224,6 +230,8 @@ export interface ProgressView {
   attention: AttentionView[];
   access: AccessView;
   handoff: HandoffView;
+  /** The server administrator key: what the customer still has to do. */
+  serverKey: ServerKeyView;
   liveness: LivenessView | null;
   restart: RestartView;
   subscription: SubscriptionView | null;
@@ -405,7 +413,11 @@ const ATTENTION_WORDS: Record<ReasonClass, string> = {
 };
 
 function attentionViews(reasons: AttentionReasonRow[]): AttentionView[] {
-  return reasons.map((r) => ({
+  // The missing-key warning is for us; the customer has serverKey.
+  const ours = reasons.filter(
+    (r) => r.source_op_id !== CUSTOMER_KEY_ATTENTION_SOURCE,
+  );
+  return ours.map((r) => ({
     reasonClass: r.reason_class,
     severity: r.severity,
     raisedAt: r.raised_at,
@@ -654,6 +666,7 @@ async function originOf(
  */
 function handoffFor(
   access: AccessView,
+  keyInstalled: boolean,
   byKind: Map<string, OperationRow>,
   operations: OperationRow[],
 ): HandoffView {
@@ -669,7 +682,7 @@ function handoffFor(
     (op) => op.kind === "revoke_access" && requestedByCustomer(op),
   );
   return {
-    canMint: windowIsOpen(access),
+    canMint: windowIsOpen(access) && keyInstalled,
     invite: {
       state: mint ? stateOf(mint) : "none",
       operationId: mint?.id ?? null,
@@ -851,7 +864,18 @@ export async function projectionFor(
     ended,
     attention: ended ? [] : attention,
     access,
-    handoff: handoffFor(access, byKind, operations),
+    handoff: handoffFor(
+      access,
+      instance.customer_ssh_key_fingerprint !== null,
+      byKind,
+      operations,
+    ),
+    serverKey: serverKeyFor(
+      instance,
+      operations,
+      subscriptionRow?.status ?? null,
+      asOf,
+    ),
     liveness,
     restart: restartFor(byKind),
     checkoutOver: rows.checkout_over === true,

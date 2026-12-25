@@ -28,7 +28,6 @@ import {
   type ReservationRow,
   type SignupSource,
 } from "./signup.ts";
-import { sweepCustomerKeyRetention } from "./access-retention.ts";
 import { validateCustomerSshKey } from "./key-lines.ts";
 import { accountByEmail, insertSubscription } from "./stripe/billing-store.ts";
 import { signUpOffice, signupPageState } from "./web/lib/services.server.ts";
@@ -213,17 +212,22 @@ describe("refusals that never reach the database", () => {
 });
 
 describe("the reservation", () => {
-  test("persists the normalized key and refuses a retry that changes it", async () => {
+  test("an unpaid reservation that stored a key at sign-up continues, and keeps it", async () => {
     const store = await tempStore();
-    const first = await signup(store, { customerSshKey: VALID_KEY });
+    const first = await signup(store);
     if (!first.ok) throw new Error("signup failed");
-    const instance = await store.getInstance(first.reservation.instance_id);
-    expect(instance?.customer_ssh_key).toBe(`ssh-ed25519 ${keyBlob()}`);
-    const second = await signup(store, { customerSshKey: null });
-    expect(second.ok).toBe(false);
-    if (!second.ok)
-      expect(second.reason).toContain("already reserved with an SSH key");
+    const made = (await store.getInstance(first.reservation.instance_id))!;
+    expect(made.customer_ssh_key).toBeNull();
+    const key = `ssh-ed25519 ${keyBlob()}`;
+    await store.casInstance(made.id, made.version, { customer_ssh_key: key });
+    expect(await signup(store)).toMatchObject({
+      ok: true,
+      reused: true,
+      reservation: { id: first.reservation.id },
+    });
+    expect((await store.getInstance(made.id))?.customer_ssh_key).toBe(key);
   });
+
   test("creates account, reservation, instance and a placeholder asset together", async () => {
     const now = 1_700_000_000_000;
     const store = await tempStore(() => now);
@@ -991,7 +995,7 @@ describe("an unpaid reservation whose checkout is over", () => {
   test("a name taken over gets new Stripe keys and a new office, and the old office is released", async () => {
     let now = NOW;
     const store = await tempStore(() => now);
-    const first = await signup(store, { customerSshKey: VALID_KEY });
+    const first = await signup(store);
     if (!first.ok) throw new Error("signup failed");
     await expireCheckout(store, first.reservation);
     now += 60 * 60 * 1000;
@@ -1001,7 +1005,6 @@ describe("an unpaid reservation whose checkout is over", () => {
       accountId: other.id,
       officeName: "acme",
       plan: "office",
-      customerSshKey: VALID_KEY,
     });
     expect(out.ok).toBe(true);
     if (!out.ok) return;
@@ -1017,7 +1020,7 @@ describe("an unpaid reservation whose checkout is over", () => {
       name: hostnameForNewOffice("acme"),
       service_state: "provisioning",
       access_window_expires_at: now + ACCESS_WINDOW_MS,
-      customer_ssh_key: `ssh-ed25519 ${keyBlob()}`,
+      customer_ssh_key: null,
     });
     expect(
       (await store.assetForInstance(out.reservation.instance_id))?.asset_state,
@@ -1067,18 +1070,11 @@ describe("an unpaid reservation whose checkout is over", () => {
   test("the owner's own reservation whose checkout is over starts afresh, past the access window too", async () => {
     let now = NOW;
     const store = await tempStore(() => now);
-    const first = await signup(store, { customerSshKey: VALID_KEY });
+    const first = await signup(store);
     if (!first.ok) throw new Error("signup failed");
     now += ACCESS_WINDOW_MS + 60 * 60 * 1000;
-    await sweepCustomerKeyRetention(store);
-    // The state a returning owner meets: the retention sweep has cleared the
-    // key from the office the old reservation names.
-    expect(
-      (await store.getInstance(first.reservation.instance_id))
-        ?.customer_ssh_key,
-    ).toBeNull();
 
-    const again = await signup(store, { customerSshKey: VALID_KEY });
+    const again = await signup(store);
     expect(again.ok).toBe(true);
     if (!again.ok) return;
     expect(again.reused).toBe(false);
@@ -1089,7 +1085,7 @@ describe("an unpaid reservation whose checkout is over", () => {
       await store.getInstance(again.reservation.instance_id),
     ).toMatchObject({
       access_window_expires_at: now + ACCESS_WINDOW_MS,
-      customer_ssh_key: `ssh-ed25519 ${keyBlob()}`,
+      customer_ssh_key: null,
     });
     expect(
       (await store.getInstance(first.reservation.instance_id))?.service_state,
@@ -1339,7 +1335,6 @@ describe("the web facade shows a reservation refusal by its kind", () => {
         officeName,
         plan: "office",
         couponId: opts.couponId,
-        customerSshKey: VALID_KEY,
       });
       return { result, logged };
     } finally {
@@ -1361,7 +1356,6 @@ describe("the web facade shows a reservation refusal by its kind", () => {
         accountId: first.account.id,
         officeName: "acme-two",
         plan: "office",
-        customerSshKey: VALID_KEY,
       });
       expect(direct).toMatchObject({ ok: false, kind: "configuration" });
       if (direct.ok) return;
@@ -1397,7 +1391,6 @@ describe("the web facade shows a reservation refusal by its kind", () => {
       accountId: other.id,
       officeName: "acme",
       plan: "office",
-      customerSshKey: VALID_KEY,
     });
     expect(direct).toMatchObject({ ok: false, kind: "customer" });
     if (direct.ok) return;
@@ -1444,7 +1437,7 @@ describe("the web facade shows a reservation refusal by its kind", () => {
     expect(await reservationByName(store, "acme")).toBeNull();
     expect(await store.listInstances()).toEqual([]);
     // The customer corrects the code: the same name is theirs at once.
-    expect(await signup(store, { customerSshKey: VALID_KEY })).toMatchObject({
+    expect(await signup(store)).toMatchObject({
       ok: true,
       reused: false,
     });
@@ -1466,7 +1459,7 @@ describe("the web facade shows a reservation refusal by its kind", () => {
     expect(requests).toEqual(["GET /v1/coupons/maybe"]);
     expect(await reservationByName(store, "acme")).toBeNull();
     expect(await store.listInstances()).toEqual([]);
-    expect(await signup(store, { customerSshKey: VALID_KEY })).toMatchObject({
+    expect(await signup(store)).toMatchObject({
       ok: true,
       reused: false,
     });

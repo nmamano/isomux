@@ -1,9 +1,4 @@
-// The server administrator key on the signup form.
-//
-// The browser generates the key pair. Only the public line goes to the
-// server; the private key stays on the customer's machine. The form shows it
-// on request and saves it to a file, and neither path leaves it in the request
-// or in the page.
+// What the signup form posts.
 //
 // happy-dom is registered in this file's body and removed when it ends: the
 // rest of the suite shares this process and needs Bun's own globals. Every
@@ -16,11 +11,6 @@ GlobalRegistrator.register({ url: "https://storefront.example.com/signup" });
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
-// happy-dom has no secure-context flag; the form generates a key only in one.
-Object.defineProperty(window, "isSecureContext", {
-  value: true,
-  configurable: true,
-});
 
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
@@ -32,8 +22,6 @@ const realFetch = globalThis.fetch;
 afterAll(async () => {
   globalThis.fetch = realFetch;
   await GlobalRegistrator.unregister();
-  // Bun has none; a leftover becomes the baseline of the next DOM harness file.
-  delete (globalThis as { isSecureContext?: boolean }).isSecureContext;
 });
 
 interface Post {
@@ -76,8 +64,7 @@ async function settle(): Promise<void> {
   });
 }
 
-/** Renders the form and waits for the browser to generate the key. */
-async function renderWithKey(): Promise<void> {
+async function render(): Promise<void> {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -104,22 +91,10 @@ async function renderWithKey(): Promise<void> {
       }),
     );
   });
-  for (let i = 0; i < 100 && button(".key-reveal").disabled; i++) {
-    await settle();
-  }
-  // The enabling condition: a key exists, so the key buttons are live.
-  expect(button(".key-reveal").disabled).toBe(false);
 }
 
 function button(selector: string): HTMLButtonElement {
   return container.querySelector(selector) as HTMLButtonElement;
-}
-
-/** The field with the private key; null while the key is hidden. */
-function privateKeyBox(): HTMLTextAreaElement | null {
-  return container.querySelector<HTMLTextAreaElement>(
-    '[data-testid="server-administrator-private-key"]',
-  );
 }
 
 async function click(element: HTMLElement): Promise<void> {
@@ -129,135 +104,19 @@ async function click(element: HTMLElement): Promise<void> {
   await settle();
 }
 
-async function reveal(): Promise<string> {
-  await click(button(".key-reveal"));
-  const box = privateKeyBox();
-  if (!box) throw new Error("the private key is not shown");
-  return box.value;
-}
-
-/** The base64 body lines of an OpenSSH private key, at full width. */
-function bodyLines(privateKey: string): string[] {
-  return privateKey
-    .split("\n")
-    .filter((line) => line.length === 70 && !line.startsWith("-----"));
-}
-
-test("the private key is shown only on request, below its buttons, and can be hidden again", async () => {
-  await renderWithKey();
-  const showLabel = button(".key-reveal").textContent;
-  expect(privateKeyBox()).toBeNull();
-
-  const shown = await reveal();
-  expect(shown).toContain("BEGIN OPENSSH PRIVATE KEY");
-  expect(bodyLines(shown).length).toBeGreaterThan(0);
-  expect(button(".key-reveal").textContent).not.toBe(showLabel);
-  for (const name of [".key-download", ".key-copy", ".key-reveal"]) {
-    const position = button(name).compareDocumentPosition(privateKeyBox()!);
-    expect([name, position & Node.DOCUMENT_POSITION_FOLLOWING]).toEqual([
-      name,
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    ]);
-  }
-
-  await click(button(".key-reveal"));
-  expect(privateKeyBox()).toBeNull();
-  expect(button(".key-reveal").textContent).toBe(showLabel);
-});
-
-test("copy takes the whole hidden key and says so, and a refused copy shows an error instead", async () => {
-  const copied: string[] = [];
-  let refuse = false;
-  const write = spyOn(navigator.clipboard, "writeText").mockImplementation(
-    async (text: string) => {
-      if (refuse) throw new Error("denied");
-      copied.push(text);
-    },
-  );
-  try {
-    await renderWithKey();
-    const copyLabel = button(".key-copy").textContent;
-    const status = () => container.querySelector(".copy-status")?.textContent;
-    const alert = () => container.querySelector('[data-testid="signup-error"]');
-    expect(status()).toBe("");
-
-    await click(button(".key-copy"));
-    expect(button(".key-copy").textContent).not.toBe(copyLabel);
-    expect(status()).not.toBe("");
-    expect(privateKeyBox()).toBeNull();
-    expect(alert()).toBeNull();
-
-    refuse = true;
-    await click(button(".key-copy"));
-    expect(button(".key-copy").textContent).toBe(copyLabel);
-    expect(status()).toBe("");
-    expect(alert()).not.toBeNull();
-
-    // The field is the way out of a refused copy, so it holds the same text.
-    expect(copied).toEqual([await reveal()]);
-  } finally {
-    write.mockRestore();
-  }
-});
-
-test("submit sends the public line and no part of the private key", async () => {
-  await renderWithKey();
-  // Revealed is the worst case: the page then holds the private key in a field.
-  const privateKey = await reveal();
-  const lines = bodyLines(privateKey);
-  expect(lines.length).toBeGreaterThan(0);
-  await click(container.querySelector(".key-confirm input") as HTMLElement);
+test("submit posts the name, the plan and the code, and no key", async () => {
+  await render();
   await click(button('[data-testid="signup-submit"]'));
-
   expect(posts.length).toBe(1);
   const [post] = posts;
-  expect(post.url).toBe("/api/signup");
-  expect(post.method).toBe("POST");
+  expect([post.method, post.url]).toEqual(["POST", "/api/signup"]);
+  expect(post.body.get("officeName")).toBe("acme");
   expect([...post.body.keys()].sort()).toEqual([
     "couponId",
-    "customerSshKey",
     "officeName",
     "plan",
     "signupIntent",
   ]);
-  const publicLine = post.body.get("customerSshKey");
-  if (typeof publicLine !== "string") throw new Error("no public key line");
-  expect(publicLine).toMatch(/^ssh-ed25519 [A-Za-z0-9+/]+=*$/);
-  // An Ed25519 public blob: the type string and the 32-byte key, each with a
-  // 4-byte length.
-  expect(atob(publicLine.slice("ssh-ed25519 ".length)).length).toBe(
-    4 + "ssh-ed25519".length + 4 + 32,
-  );
-
-  const sent = [
-    post.url,
-    ...post.headers.flat(),
-    ...[...post.body.values()].map(String),
-  ];
-  for (const value of sent) {
-    expect(value).not.toContain("PRIVATE KEY");
-    for (const line of lines) expect(value).not.toContain(line);
-  }
-});
-
-test("download hands the private key to a file and leaves nothing behind", async () => {
-  const url = "blob:https://storefront.example.com/key";
-  const created = spyOn(URL, "createObjectURL").mockImplementation(() => url);
-  const revoked = spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
-  try {
-    await renderWithKey();
-    const privateKey = await reveal();
-
-    await click(button(".key-download"));
-
-    expect(created.mock.calls.length).toBe(1);
-    expect(await (created.mock.calls[0][0] as Blob).text()).toBe(privateKey);
-    expect(document.querySelector("a[download]")?.tagName ?? null).toBeNull();
-    expect(revoked.mock.calls).toEqual([[url]]);
-  } finally {
-    created.mockRestore();
-    revoked.mockRestore();
-  }
 });
 
 // The signup source (task 8a12ba81): a page of this app stored it when the
@@ -272,8 +131,7 @@ async function submitWithStoredSource(capturedAt: number): Promise<Post> {
     capturedAt,
   );
   try {
-    await renderWithKey();
-    await click(container.querySelector(".key-confirm input") as HTMLElement);
+    await render();
     await click(button('[data-testid="signup-submit"]'));
   } finally {
     localStorage.clear();
@@ -324,12 +182,11 @@ test("after the session ended, the form goes to the sign-in page for the selecte
     return response;
   }) as unknown as typeof fetch;
   try {
-    await renderWithKey();
+    await render();
     // Not the first plan, which the form checks by itself.
     await click(
       container.querySelector('input[value="poweruser"]') as HTMLElement,
     );
-    await click(container.querySelector(".key-confirm input") as HTMLElement);
     await click(button('[data-testid="signup-submit"]'));
   } finally {
     assign.mockRestore();

@@ -173,29 +173,6 @@ describe("POST /api/signup selects its path only by signupIntent", () => {
     }
   });
 
-  test("intent new without a key is refused before the new-office service", async () => {
-    const response = await POST(
-      signupPost({ ...newOffice, customerSshKey: "", signupIntent: "new" }),
-    );
-    expect(response.status).toBe(400);
-    expect(calls).not.toContain("signUpOffice");
-    expect(calls).not.toContain("continueSignup");
-  });
-
-  test("intent continue with a key is refused before continuation", async () => {
-    pageState = { kind: "continue", officeName: "acme", plan: "office" };
-    const response = await POST(
-      signupPost({
-        signupIntent: "continue",
-        officeName: "acme",
-        customerSshKey: "ssh-ed25519 AAAA",
-      }),
-    );
-    expect(response.status).toBe(400);
-    expect(calls).not.toContain("continueSignup");
-    expect(calls).not.toContain("signUpOffice");
-  });
-
   test("intent continue with nothing to continue is refused before continuation", async () => {
     const response = await POST(
       signupPost({ signupIntent: "continue", officeName: "acme" }),

@@ -3,9 +3,6 @@ import { signUpOffice } from "./web/lib/services.server";
 import { translatorFor } from "./web/lib/i18n/translate";
 import { SUPPORT_EMAIL } from "./web/lib/support-email";
 
-const CUSTOMER_KEY =
-  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH";
-
 // A configuration refusal is deliberately opaque to the customer: one fixed
 // sentence that names support, plus a reference code that finds the real
 // detail in the server log. Which tier maps to which Stripe price is pinned where it is decided,
@@ -28,7 +25,6 @@ async function attempt(plan: string) {
     accountId: "acct-price-test",
     officeName: "price-test",
     plan,
-    customerSshKey: CUSTOMER_KEY,
   });
 }
 

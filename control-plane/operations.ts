@@ -129,10 +129,12 @@ export const DEADLINES: Record<OperationKind, Deadlines> = {
     absoluteMs: 3 * MINUTE,
     maxRemoteMs: 90_000,
   },
+  // Two runs: the key on the box, then arm_revocation's five children again so
+  // the cleanup knows that key. The bound is for the longer one.
   install_customer_key: {
     inactivityMs: 3 * MINUTE,
-    absoluteMs: 3 * MINUTE,
-    maxRemoteMs: 60_000,
+    absoluteMs: 6 * MINUTE,
+    maxRemoteMs: 150_000,
   },
   // Five children: the cleanup script, two unit files, the enable, and reading
   // systemd's own answer back. This is the kind that proves a per-child bound is
@@ -277,7 +279,10 @@ export function nextKind(
     case "wait_for_ssh":
       return "first_contact";
     case "first_contact":
-      return "install_customer_key";
+      return "arm_revocation";
+    // Not on the ladder: customer-key.ts opens it when the customer has saved a
+    // key. A row the chain itself opened, before the key left the chain, still
+    // leads to arm_revocation; the tick opens that once per office.
     case "install_customer_key":
       return "arm_revocation";
     case "arm_revocation":

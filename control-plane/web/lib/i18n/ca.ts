@@ -161,10 +161,8 @@ export const ca: Catalog = {
   "signup.keyCopied": "Copiada",
   "signup.keyDownload": "Descarrega la clau privada",
   "signup.keySaved": "L'he desada",
-  "signup.saveKeyReason":
-    "Desa la clau d'administrador del teu servidor abans de continuar.",
   "signup.cryptoError":
-    "El teu navegador no pot crear ni copiar la clau d'administrador del servidor en aquesta pàgina. Obre la pàgina de registre per HTTPS en un navegador actual i torna-ho a provar.",
+    "El teu navegador no pot crear la clau d'administrador del servidor en aquesta pàgina. Obre aquesta pàgina per HTTPS en un navegador actual i torna-ho a provar.",
   "signup.clipboardError":
     "No s'ha pogut copiar la clau. Fes servir Mostra i copia-la a mà.",
   "signup.checkoutError":
@@ -232,7 +230,23 @@ export const ca: Catalog = {
   "office.sshAccess": "El teu accés SSH: <cmd>{command}</cmd>",
   "office.sshKeyPath": "camí a la teva clau privada",
   "office.sshKeyNote":
-    "La teva clau privada és la clau d'administrador del servidor que vas desar en registrar-te.",
+    "La teva clau privada és la clau d'administrador del servidor que vas desar per a aquesta oficina.",
+  "serverKey.heading": "Clau d'administrador del servidor",
+  "serverKey.once":
+    "Només ho pots fer una vegada, així que comprova abans que tens el fitxer.",
+  "serverKey.save": "Afegeix aquesta clau al meu servidor",
+  "serverKey.saving": "S'està desant...",
+  "serverKey.failed":
+    "No hem pogut confirmar que la clau s'hagi desat. Torna-ho a provar d'aquí a un moment; la clau que vas descarregar continua sent la mateixa.",
+  "serverKey.deadline":
+    "Fes-ho abans del {date}. Després, ningú podrà afegir una clau ni obrir aquesta oficina.",
+  "serverKey.installing":
+    "La teva clau està desada. Quan sigui al teu servidor, podràs aconseguir la teva invitació de propietari.",
+  "serverKey.installed": "La teva clau és al teu servidor.",
+  "serverKey.foreign":
+    "Ja es va desar una clau per a aquesta oficina des d'una altra pàgina. Només funciona el fitxer de clau d'aquella pàgina. Si vas descarregar un fitxer de clau des d'aquesta pàgina, esborra'l.",
+  "serverKey.missed":
+    "El termini per configurar l'accés a aquesta oficina s'ha acabat i no té clau d'administrador. Encara ningú ha obert l'oficina, així que no es perd cap feina. Escriu a <mail>{address}</mail> i t'ajudarem a configurar-ne una de nova.",
 
   "office.attention.heading": "Hem de revisar la teva configuració",
   "office.attention.seen": " (ja ho hem vist)",
@@ -258,6 +272,8 @@ export const ca: Catalog = {
 
   "office.invite.heading": "Aconsegueix la teva invitació de propietari",
   "office.invite.notYet": "Espera que l'oficina estigui servint.",
+  "office.invite.needsKey":
+    "Podràs aconseguir la invitació quan la clau d'administrador sigui al teu servidor.",
   "office.invite.get": "Aconsegueix la meva invitació de propietari",
   "office.invite.resend": "Envia'm una invitació nova",
   "office.invite.resendCaveat":
@@ -440,6 +456,15 @@ export const ca: Catalog = {
     "Aquesta oficina no es pot reiniciar. El tauler de la teva oficina mostra les opcions disponibles ara.",
   "refusals.requestPaymentSuspended":
     "Aquesta oficina està apagada perquè ha fallat un pagament. Per tornar-la a engegar, actualitza la targeta i paga la factura pendent a El teu pla, o contacta amb el suport.",
+  "refusals.requestKeyNotInstalled":
+    "Desa primer la clau d'administrador del teu servidor a la pàgina de la teva oficina. Això funciona quan la clau és al teu servidor.",
+  "refusals.requestKeyNotPaid":
+    "Completa primer el pagament d'aquesta oficina.",
+  "refusals.requestKeyInvalid": "Aquesta no és una clau pública SSH vàlida.",
+  "refusals.requestKeyAlreadySaved":
+    "Aquesta oficina ja té una clau d'administrador del servidor. Només funciona la clau privada que es va desar primer.",
+  "refusals.requestKeyWindowClosed":
+    "Hosted Isomux Provisioning ja no té accés al teu servidor, així que no pot afegir cap clau. Contacta amb el suport.",
   "refusals.cancelNotYours": "No hem trobat aquesta oficina.",
   "refusals.cancelNoSubscription":
     "Encara no tenim cap subscripció per a aquesta oficina.",

@@ -256,6 +256,7 @@ const baseView: ProgressView = {
     invite: { state: "none", operationId: null, mintedAt: null },
     revocation: { state: "done", customerConfirmed: true, confirmedAt: 0 },
   },
+  serverKey: { state: "installed", deadline: null },
   liveness: null,
   checkoutOver: false,
   restart: { state: "none", active: false, lastRequestedAt: null },

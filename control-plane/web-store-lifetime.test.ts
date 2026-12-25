@@ -41,7 +41,6 @@ import {
   officesForAccount,
   officeRouteForAccount,
   progressForAccount,
-  signUpOffice,
   signupPageState,
 } from "./web/lib/services.server.ts";
 import { accountForDevSignIn, reserveOffice } from "./signup.ts";
@@ -49,7 +48,6 @@ import {
   insertSubscription,
   subscriptionForInstance,
 } from "./stripe/billing-store.ts";
-import { generateServerAdministratorKey } from "./web/components/server-administrator-key.ts";
 
 /** The same symbol the facade caches on. Reached here, and nowhere else, so the
  * facade's export list stays the fixed list the boundary test pins. */
@@ -221,44 +219,15 @@ describe("the web app's store outlives the request", () => {
 });
 
 describe("hosted signup page state", () => {
-  test("a keyless first signup is refused before reservation or Stripe", async () => {
-    const dsn = await appDsn();
-    process.env.CONTROL_PLANE_DB = dsn;
-    const seed = await Store.open(dsn);
-    const account = await accountForDevSignIn(seed, "keyless@example.com");
-    await seed.close();
-
-    const result = await signUpOffice({
-      language: "en",
-      accountId: account.id,
-      officeName: "keyless",
-      plan: "office",
-      customerSshKey: null,
-    });
-    expect(result).toEqual({ ok: false, reason: "" });
-
-    const inspect = await Store.open(dsn);
-    expect(
-      await inspect.sqlGet(
-        "select * from name_reservations where account_id = $1",
-        [account.id],
-      ),
-    ).toBeNull();
-    await inspect.close();
-  });
-
   test("an unpaid reservation continues, while a paid office returns to the dashboard", async () => {
     const dsn = await appDsn();
     process.env.CONTROL_PLANE_DB = dsn;
     const seed = await Store.open(dsn);
     const account = await accountForDevSignIn(seed, "continue@example.com");
-    const customerKey = (await generateServerAdministratorKey(crypto))
-      .publicKey;
     const reserved = await reserveOffice(seed, {
       accountId: account.id,
       officeName: "continue-me",
       plan: "office",
-      customerSshKey: customerKey,
     });
     if (!reserved.ok) throw new Error(reserved.reason);
 
@@ -302,7 +271,6 @@ describe("hosted signup page state", () => {
       accountId: account.id,
       officeName: "continue-second",
       plan: "office",
-      customerSshKey: customerKey,
     });
     if (!second.ok) throw new Error(second.reason);
     expect(await signupPageState(account.id)).toEqual({
@@ -316,10 +284,6 @@ describe("hosted signup page state", () => {
     expect(
       await subscriptionForInstance(seed, second.reservation.instance_id),
     ).toBeNull();
-    expect(
-      (await seed.getInstance(reserved.reservation.instance_id))
-        ?.customer_ssh_key,
-    ).toBe(customerKey);
     await seed.close();
   });
 });

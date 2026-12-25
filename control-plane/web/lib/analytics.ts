@@ -22,7 +22,6 @@ export type SignupStep =
   | "signin_google"
   | "signin_email_sent"
   | "signup_view"
-  | "key_saved"
   | "checkout_start";
 
 export type AnalyticsWindow = {

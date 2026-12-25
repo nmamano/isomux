@@ -279,13 +279,13 @@
         Google, the identifier Google assigns to your account. The office name
         you pick becomes your web address. Addresses with HTTPS certificates
         land in public certificate logs, so pick a name you don't mind strangers
-        seeing. Your browser creates a server administrator key. We receive its
-        public half and install it on your server so you can access it with the
-        private half. The private key is not sent to us. We keep the public key
-        only while we set up your server. After that, we keep only its
-        fingerprint, which confirms which key was installed. For safety reasons,
-        Isomux agents and the built-in terminal cannot act as a privileged user.
-        Only you can do so with the administrator key.
+        seeing. After you pay, your browser creates a server administrator key.
+        We receive its public half and install it on your server so you can
+        access it with the private half. The private key is not sent to us. We
+        keep the public key only while we set up your server. After that, we
+        keep only its fingerprint, which confirms which key was installed. For
+        safety reasons, Isomux agents and the built-in terminal cannot act as a
+        privileged user. Only you can do so with the administrator key.
       </p>
       <p>
         <strong>Payment:</strong> Stripe handles the card. We never see or store
@@ -346,7 +346,7 @@
         by requiring a reconnect attempt to fail, and destroy our copy. If you
         do not confirm, the server makes the key unusable seven days after
         signup and removes it during cleanup. You can also confirm the result
-        yourself if you added your own SSH key at signup.
+        yourself with your server administrator key.
       </p>
 
       <h2>What we can still do, because we rent the server</h2>

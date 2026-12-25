@@ -183,7 +183,11 @@ async function bed(): Promise<Bed> {
   };
   saveRun(dir, rec);
   const instance = (await store.getInstance(instanceId))!;
-  await store.casInstance(instance.id, instance.version, { run_id: "run-1" });
+  await store.casInstance(instance.id, instance.version, {
+    run_id: "run-1",
+    // No invite is offered before the customer's key is on the server.
+    customer_ssh_key_fingerprint: "SHA256:customer",
+  });
   const asset = (await store.assetForInstance(instanceId))!;
   await store.casAsset(asset.id, asset.version, {
     provider_id: "203474835",

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { raiseAttentionIn } from "./attention.ts";
 import { Store } from "./store.ts";
+import { CUSTOMER_KEY_WARNING_LEAD_MS } from "./customer-key.ts";
 import {
   PROVISIONING_STALL_MS,
   PROVISIONING_STALL_REASON,
@@ -135,7 +136,12 @@ describe("silent provisioning stalls", () => {
       expect(await sweepProvisioningStalls(f.store)).toBe(0);
       s = await schedule(f.store);
       expect(s.cadenceDue).toBe(false);
-      expect(s.nextDueAt).toBeNull();
+      // The stall owes nothing more. This buyer has no administrator key, so
+      // the next work is that warning (customer-key.ts).
+      const office = (await f.store.getInstance(f.instanceId))!;
+      expect(s.nextDueAt).toBe(
+        office.access_window_expires_at! - CUSTOMER_KEY_WARNING_LEAD_MS,
+      );
 
       await f.store.enqueue({
         id: "op-ended",

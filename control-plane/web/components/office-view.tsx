@@ -14,6 +14,7 @@ import {
   type RefusalTable,
 } from "../lib/i18n/refusal-text";
 import { SUPPORT_EMAIL } from "../lib/support-email";
+import { ServerKeyCard } from "./server-key-card";
 import { AppConfirm, confirmTarget, useAppConfirm } from "./app-confirm";
 
 export { refusalText, type RefusalTable };
@@ -127,6 +128,8 @@ export function progressBusy(
   return (
     (!view.ready && !view.ended) ||
     explicitAction ||
+    // Saved, and maybe not picked up yet: no operation shows it.
+    view.serverKey.state === "installing" ||
     view.handoff.invite.state === "active" ||
     view.handoff.revocation.state === "active"
   );
@@ -454,6 +457,8 @@ export function OfficeView({
   const [handoffPending, setHandoffPending] = useState(false);
   const [handoffProblem, setHandoffProblem] = useState<string | null>(null);
   const [signedInConfirmed, setSignedInConfirmed] = useState(false);
+  /** The key card has its answer, and the polled view may not show it yet. */
+  const [keySaved, setKeySaved] = useState(false);
   /** Which billing change we have asked Stripe for and not yet seen land.
    * Cleared by the poll, because the WEBHOOK is what makes it true - this side
    * never writes subscription state, so it must not claim it either. */
@@ -492,6 +497,7 @@ export function OfficeView({
     billing !== null ||
     invite.phase === "waiting" ||
     handoffPending ||
+    (keySaved && view.serverKey.state === "needed") ||
     view.restart.active;
   const busy = progressBusy(view, explicitAction);
 
@@ -797,6 +803,16 @@ export function OfficeView({
     }
   };
 
+  // The window is open and the office serves, and only the key is not there.
+  const keyMissing =
+    view.ready && view.access.state === "held" && !view.handoff.canMint;
+  // Done work leaves the page with our access; a step still open stays.
+  const showServerKey =
+    !view.ended &&
+    !poweredOff &&
+    (view.serverKey.state !== "installed" ||
+      (view.access.state === "held" &&
+        view.handoff.revocation.state === "none"));
   // The way in, while the office is being built, waits in the side column:
   // there is nothing to do with it yet. Once the office is ready it leads.
   // With the box off, nothing here works: the invite, the sign-in and the
@@ -858,11 +874,18 @@ export function OfficeView({
             </p>
           )}
 
-          {!view.handoff.canMint && view.handoff.invite.mintedAt !== null && (
-            <p className="note" data-testid="invite-closed">
-              {i18n.t("office.invite.closed")}
+          {keyMissing && (
+            <p className="note" data-testid="invite-needs-key">
+              {i18n.t("office.invite.needsKey")}
             </p>
           )}
+
+          {view.access.state !== "held" &&
+            view.handoff.invite.mintedAt !== null && (
+              <p className="note" data-testid="invite-closed">
+                {i18n.t("office.invite.closed")}
+              </p>
+            )}
 
           {invite.phase === "asking" && (
             <p className="note">{i18n.t("office.invite.asking")}</p>
@@ -1094,6 +1117,15 @@ export function OfficeView({
             })}
           </p>
         </section>
+      )}
+
+      {showServerKey && (
+        <ServerKeyCard
+          language={language}
+          instanceId={instanceId}
+          serverKey={view.serverKey}
+          onSaved={() => setKeySaved(true)}
+        />
       )}
 
       {/* DOM order is reading order: a narrow screen stacks the columns, and a

@@ -93,6 +93,7 @@ const liveView: ProgressView = {
     invite: { state: "none", operationId: null, mintedAt: 1 },
     revocation: { state: "none", customerConfirmed: false, confirmedAt: null },
   },
+  serverKey: { state: "installed", deadline: null },
   liveness: null,
   checkoutOver: false,
   restart: { state: "none", active: false, lastRequestedAt: null },
@@ -495,6 +496,118 @@ describe("the office page's layout", () => {
     expect(byId(box, "office-tier").contains(byId(box, "subscription"))).toBe(
       true,
     );
+  });
+});
+
+// THE KEY STEP (task 82efc8d6). The server decides the state; the page puts the
+// card on top while there is something to do, and keeps the invite back until
+// the key is on the server. The card itself is in server-key-card.dom.test.tsx.
+describe("the server administrator key on the office page", () => {
+  const page = (view: ProgressView): HTMLElement => {
+    const element = document.createElement("div");
+    element.innerHTML = renderToStaticMarkup(
+      createElement(OfficeView, {
+        language: "en",
+        initial: view,
+        instanceId: view.instanceId,
+      }),
+    );
+    return element;
+  };
+  const tag = (element: HTMLElement, testId: string): string | null =>
+    element.querySelector(`[data-testid="${testId}"]`)?.tagName ?? null;
+  const needed: ProgressView = {
+    ...liveView,
+    serverKey: { state: "needed", deadline: Date.UTC(2027, 0, 11) },
+    handoff: {
+      ...liveView.handoff,
+      canMint: false,
+      invite: { state: "none", operationId: null, mintedAt: null },
+    },
+  };
+
+  test("while a key is needed its card leads, and there is no invite or removal to press", () => {
+    for (const ready of [true, false]) {
+      const element = page({ ...needed, ready });
+      const card = element.querySelector('[data-testid="server-key"]')!;
+      expect(card.getAttribute("data-key-state")).toBe("needed");
+      for (const later of ["handoff", "steps"])
+        expect([
+          later,
+          card.compareDocumentPosition(
+            element.querySelector(`[data-testid="${later}"]`)!,
+          ) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ]).toEqual([later, Node.DOCUMENT_POSITION_FOLLOWING]);
+      expect(tag(element, "invite-button")).toBeNull();
+      expect(tag(element, "revoke-button")).toBeNull();
+    }
+    // The enabling condition: with the key installed the same office has both.
+    const open = page(liveView);
+    expect(tag(open, "invite-button")).toBe("BUTTON");
+    expect(tag(open, "revoke-button")).toBe("BUTTON");
+  });
+
+  test("an office with nothing to say about a key shows no card", () => {
+    const element = page({
+      ...needed,
+      serverKey: { state: "none", deadline: null },
+    });
+    expect(tag(element, "handoff")).toBe("SECTION");
+    expect(tag(element, "server-key")).toBeNull();
+  });
+
+  // An office from before this step: it had an invite, and its key is missing.
+  test("only a closed window reads as closed", () => {
+    const minted: ProgressView = {
+      ...needed,
+      handoff: {
+        ...needed.handoff,
+        invite: { state: "done", operationId: "op-1", mintedAt: 1 },
+      },
+    };
+    expect(tag(page(minted), "invite-closed")).toBeNull();
+    const closed = page({
+      ...minted,
+      access: { state: "gone", expiresAt: 1, ceilingProven: true },
+      serverKey: { state: "none", deadline: null },
+    });
+    expect(tag(closed, "invite-closed")).toBe("P");
+  });
+
+  // Between the save and the install no operation is active, so the page must
+  // not fall back to its slow poll.
+  test.each([
+    ["installing", 3_000],
+    ["installed", 30_000],
+  ] as const)("%s polls every %i ms", async (state, delay) => {
+    const delays: unknown[] = [];
+    const real = globalThis.setTimeout;
+    const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
+      run: () => void,
+      ms?: number,
+    ) => {
+      delays.push(ms);
+      return real(run, ms);
+    }) as typeof setTimeout);
+    try {
+      box = document.createElement("div");
+      document.body.append(box);
+      root = createRoot(box);
+      await act(async () => {
+        root!.render(
+          createElement(OfficeView, {
+            language: "en",
+            initial: { ...liveView, serverKey: { state, deadline: null } },
+            instanceId: liveView.instanceId,
+          }),
+        );
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(delays.filter((ms) => ms === 3_000 || ms === 30_000)).toEqual([
+      delay,
+    ]);
   });
 });
 

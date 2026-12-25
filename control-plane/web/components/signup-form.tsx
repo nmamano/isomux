@@ -5,11 +5,6 @@ import { OfficeAddressPreview } from "./office-address-preview";
 import type { CustomerPrice } from "../../plans";
 import { customerPriceLine } from "./plan-copy";
 import { PolicyNotice } from "./policy-notice";
-import {
-  generateServerAdministratorKey,
-  type ServerAdministratorKey,
-} from "./server-administrator-key";
-import { ServerKeyBox } from "./server-key-box";
 import type { SupportedLanguageCode } from "../lib/i18n/languages";
 import { signupSourceFields } from "../lib/signup-source";
 import { trackSignupStep } from "../lib/analytics";
@@ -31,11 +26,7 @@ type SignupResponse = {
  * the server already worded for this request, and there is nothing left to look
  * up.
  */
-type FormErrorKey =
-  | "signup.cryptoError"
-  | "signup.clipboardError"
-  | "signup.checkoutError"
-  | "signup.refusedError";
+type FormErrorKey = "signup.checkoutError" | "signup.refusedError";
 
 type FormError =
   { kind: "key"; key: FormErrorKey } | { kind: "text"; text: string };
@@ -68,30 +59,12 @@ export function SignupForm({
   const firstPlan = plans.some((plan) => plan.id === initialPlan)
     ? initialPlan
     : plans[0]?.id;
-  const [key, setKey] = useState<ServerAdministratorKey | null>(null);
-  const [saved, setSaved] = useState(false);
-  /** The key-saved step goes once per page, however often the box is ticked. */
-  const keySavedSent = useRef(false);
   const [error, setError] = useState<FormError | null>(
     initialError ? { kind: "text", text: initialError } : null,
   );
   const [submitting, setSubmitting] = useState(false);
   const errorRef = useRef<HTMLParagraphElement | null>(null);
-  const { t, rich } = webTranslatorFor(language);
-
-  useEffect(() => {
-    void Promise.resolve().then(async () => {
-      if (!window.isSecureContext || !globalThis.crypto?.subtle) {
-        setError(asError("signup.cryptoError"));
-        return;
-      }
-      try {
-        setKey(await generateServerAdministratorKey());
-      } catch {
-        setError(asError("signup.cryptoError"));
-      }
-    });
-  }, []);
+  const { t } = webTranslatorFor(language);
 
   useEffect(() => {
     if (error) errorRef.current?.scrollIntoView({ block: "nearest" });
@@ -101,11 +74,9 @@ export function SignupForm({
     event: React.FormEvent<HTMLFormElement>,
   ): Promise<void> {
     event.preventDefault();
-    if (!key || !saved) return;
     setSubmitting(true);
     setError(null);
     const form = new FormData(event.currentTarget);
-    form.set("customerSshKey", key.publicKey);
     for (const [name, value] of signupSourceFields()) form.set(name, value);
     try {
       const response = await fetch("/api/signup", {
@@ -165,7 +136,7 @@ export function SignupForm({
       onSubmit={(event) => void submit(event)}
     >
       <input type="hidden" name="signupIntent" value="new" />
-      {/* Three numbered cards. Each card's own label or legend is its title,
+      {/* Two numbered cards. Each card's own label or legend is its title,
           and the number is drawn by a CSS counter, so no digit enters the
           page's text. */}
       <section className="card signup-step">
@@ -207,30 +178,6 @@ export function SignupForm({
           <span className="note">{t("signup.couponHint")}</span>
         </p>
       </section>
-      <section className="card signup-step">
-        <p>
-          <label>{t("signup.keyLabel")}</label>
-          <span className="note">{t("signup.keyNote")}</span>
-          <span className="note">
-            {rich("signup.keyHowTo", {
-              label: (chunk) => <strong>{chunk}</strong>,
-            })}
-          </span>
-        </p>
-        <ServerKeyBox
-          language={language}
-          privateKey={key?.privateKey ?? null}
-          saved={saved}
-          onSavedChange={(checked) => {
-            if (checked && !keySavedSent.current) {
-              keySavedSent.current = true;
-              trackSignupStep("key_saved");
-            }
-            setSaved(checked);
-          }}
-          onCopyFailed={() => setError(asError("signup.clipboardError"))}
-        />
-      </section>
       <div className="signup-pay">
         <PolicyNotice language={language} />
         {error && (
@@ -248,16 +195,10 @@ export function SignupForm({
             className="btn-primary"
             type="submit"
             data-testid="signup-submit"
-            disabled={!key || !saved || submitting}
-            aria-describedby={
-              key && !saved ? "signup-save-key-reason" : undefined
-            }
+            disabled={submitting}
           >
             {t("common.continueToPayment")}
           </button>
-          {key && !saved && (
-            <span id="signup-save-key-reason">{t("signup.saveKeyReason")}</span>
-          )}
         </div>
       </div>
     </form>

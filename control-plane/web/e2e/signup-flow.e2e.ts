@@ -89,111 +89,12 @@ async function submitSignup(
   page: Page,
   name: string,
   coupon = "",
-  options: { verifyUx?: boolean; expireSession?: boolean } = {},
+  options: { expireSession?: boolean } = {},
 ): Promise<string> {
   await page.goto(`${BASE}/signup?another=1`);
-  await page.waitForFunction(() => {
-    const reveal = document.querySelector<HTMLButtonElement>(".key-reveal");
-    return reveal !== null && !reveal.disabled;
-  });
+  await page.waitForSelector('[data-testid="signup-submit"]:not([disabled])');
   await page.fill('[data-testid="office-name"]', name);
   if (coupon) await page.fill('[data-testid="coupon"]', coupon);
-  if (options.verifyUx) {
-    check(
-      "the private key is absent from the default DOM",
-      await page.evaluate(
-        () =>
-          !document.documentElement.innerHTML.includes(
-            "-----BEGIN OPENSSH PRIVATE KEY-----",
-          ) &&
-          document.querySelector(
-            '[data-testid="server-administrator-private-key"]',
-          ) === null,
-      ),
-    );
-    const submit = page.locator('[data-testid="signup-submit"]');
-    check(
-      "payment stays disabled until the key is saved",
-      await submit.isDisabled(),
-    );
-    check(
-      "the disabled payment action explains its key gate",
-      (await page.textContent("#signup-save-key-reason"))?.includes(
-        "Save your server administrator key before continuing.",
-      ) === true,
-    );
-    check(
-      "the promotional code appears before the administrator key",
-      await page.evaluate(() => {
-        const promo = document.querySelector('[data-testid="coupon"]');
-        const keyStep = document.querySelector(".key-download");
-        return !!(
-          promo &&
-          keyStep &&
-          promo.compareDocumentPosition(keyStep) &
-            Node.DOCUMENT_POSITION_FOLLOWING
-        );
-      }),
-    );
-  }
-  const copyLabel = await page.textContent(".key-copy");
-  await page.click(".key-copy");
-  if (options.verifyUx) {
-    await page
-      .waitForSelector(".copy-status:not(:empty)", {
-        state: "attached",
-        timeout: 2_000,
-      })
-      .catch(() => {});
-    check(
-      "copying the private key shows success feedback",
-      (await page.textContent(".copy-status")) !== "" &&
-        (await page.textContent(".key-copy")) !== copyLabel,
-    );
-    const downloadPromise = page.waitForEvent("download");
-    await page.click(".key-download");
-    const download = await downloadPromise;
-    const downloadedPath = await download.path();
-    const copiedPrivate = await page.evaluate(() =>
-      navigator.clipboard.readText(),
-    );
-    check(
-      "copy and download work while the private key is hidden",
-      downloadedPath !== null &&
-        fs.readFileSync(downloadedPath, "utf8") === copiedPrivate &&
-        (await page
-          .locator('[data-testid="server-administrator-private-key"]')
-          .count()) === 0 &&
-        (await page.locator('a[href^="blob:"]').count()) === 0,
-    );
-    await page.screenshot({
-      path: "/tmp/signup-key-hidden.png",
-      fullPage: true,
-    });
-    await page.click(".key-reveal");
-    check(
-      "explicit reveal puts the private key in the field",
-      (
-        await page
-          .locator('[data-testid="server-administrator-private-key"]')
-          .inputValue()
-      ).startsWith("-----BEGIN OPENSSH PRIVATE KEY-----"),
-    );
-    await page.screenshot({
-      path: "/tmp/signup-key-revealed.png",
-      fullPage: true,
-    });
-  }
-  await page.click(".key-confirm input");
-  if (options.verifyUx) {
-    check(
-      "saving the key enables payment",
-      await page.locator('[data-testid="signup-submit"]').isEnabled(),
-    );
-    await page
-      .locator('[data-testid="signup-submit"]')
-      .scrollIntoViewIfNeeded();
-  }
   if (options.expireSession) await page.context().clearCookies();
   // WAIT FOR THE NAVIGATION THE CLICK CAUSES, not for the page already loaded.
   // waitForLoadState resolves immediately against the current document, so it
@@ -365,9 +266,7 @@ async function main(): Promise<void> {
     );
 
     // ---- the three refusals, with their actual copy
-    const firstRequest = await submitSignup(page, "Not A Label", "", {
-      verifyUx: true,
-    });
+    const firstRequest = await submitSignup(page, "Not A Label");
     const refusalBox = await page
       .locator('[data-testid="signup-error"]')
       .boundingBox();
@@ -382,33 +281,10 @@ async function main(): Promise<void> {
       `box=${refusalBox ? `${refusalBox.y}..${refusalBox.y + refusalBox.height}` : "missing"} viewport=0..${viewportHeight} scrollY=${scrollTop}`,
     );
     check(
-      "the signup request contains no private key",
-      !firstRequest.includes("OPENSSH PRIVATE KEY"),
+      "the signup form makes, shows and sends no server administrator key",
+      !/ssh-ed25519|OPENSSH|customerSshKey/.test(firstRequest) &&
+        (await page.$(".server-key-box")) === null,
     );
-    const submittedPublic = firstRequest.match(
-      /ssh-ed25519 [A-Za-z0-9+/=]+/,
-    )?.[0];
-    if (!submittedPublic) throw new Error("signup request has no public key");
-    const copiedPrivate = await page.evaluate(() =>
-      navigator.clipboard.readText(),
-    );
-    const verifyDir = fs.mkdtempSync(
-      path.join(os.tmpdir(), "browser-key-check-"),
-    );
-    const verifyFile = path.join(verifyDir, "id_ed25519");
-    try {
-      fs.writeFileSync(verifyFile, copiedPrivate, { mode: 0o600 });
-      const derived = Bun.spawnSync(["ssh-keygen", "-y", "-f", verifyFile]);
-      const derivedPublic = derived.stdout.toString().trim();
-      say(`browser key ssh-keygen exit: ${derived.exitCode}`);
-      say(`browser key derived public: ${derivedPublic}`);
-      check(
-        "the copied private key derives the submitted public key",
-        derived.exitCode === 0 && derivedPublic === submittedPublic,
-      );
-    } finally {
-      fs.rmSync(verifyDir, { recursive: true, force: true });
-    }
     say(`refusal (bad label): ${await errorCopy(page)}`);
     check("a bad label is refused", (await errorCopy(page)).length > 0);
 
@@ -494,7 +370,6 @@ async function main(): Promise<void> {
         accountId: customer.id,
         officeName: continuationOfficeName,
         plan: "office",
-        customerSshKey: submittedPublic,
       });
       if (!continuation.ok) throw new Error(continuation.reason);
       await continuationStore.close();
@@ -617,7 +492,6 @@ async function main(): Promise<void> {
           officeName: "cp1",
           plan: "office",
           couponId: couponId ?? "",
-          customerSshKey: submittedPublic,
         },
         maxRedirects: 0,
       });

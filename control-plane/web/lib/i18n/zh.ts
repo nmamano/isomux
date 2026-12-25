@@ -128,9 +128,8 @@ export const zh: Catalog = {
   "signup.keyCopied": "已复制",
   "signup.keyDownload": "下载私钥",
   "signup.keySaved": "我已保存",
-  "signup.saveKeyReason": "请先保存服务器管理员密钥，再继续。",
   "signup.cryptoError":
-    "浏览器无法在此页面上创建或复制服务器管理员密钥。请使用当前版本的浏览器，通过 HTTPS 打开注册页面后重试。",
+    "浏览器无法在此页面上创建服务器管理员密钥。请使用当前版本的浏览器，通过 HTTPS 打开此页面后重试。",
   "signup.clipboardError": "无法复制密钥。请点击“显示”后手动复制。",
   "signup.checkoutError": "暂时无法打开付款页面。请稍后重试。",
   "signup.refusedError": "无法继续注册。请重新加载页面后重试。",
@@ -184,7 +183,22 @@ export const zh: Catalog = {
   "office.gettingInHeading": "进入办公室",
   "office.sshAccess": "SSH 访问命令：<cmd>{command}</cmd>",
   "office.sshKeyPath": "私钥文件路径",
-  "office.sshKeyNote": "私钥就是你注册时保存的服务器管理员密钥。",
+  "office.sshKeyNote": "私钥就是你为此办公室保存的服务器管理员密钥。",
+  "serverKey.heading": "服务器管理员密钥",
+  "serverKey.once": "此操作只能进行一次，请先确认你已保存密钥文件。",
+  "serverKey.save": "将此密钥添加到我的服务器",
+  "serverKey.saving": "正在保存...",
+  "serverKey.failed":
+    "无法确认密钥是否已保存。请稍后重试；你下载的密钥不会改变。",
+  "serverKey.deadline":
+    "请在 {date} 之前完成。此后将无法添加密钥，也无法打开此办公室。",
+  "serverKey.installing":
+    "密钥已保存。密钥添加到服务器后，你就可以获取所有者邀请。",
+  "serverKey.installed": "密钥已在你的服务器上。",
+  "serverKey.foreign":
+    "已有另一个页面为此办公室保存了密钥。只有那个页面的密钥文件有效。如果你从本页面下载过密钥文件，请将其删除。",
+  "serverKey.missed":
+    "设置此办公室访问权限的时间已过，且办公室没有管理员密钥。还没有人打开过此办公室，因此不会丢失任何工作。请发送邮件至 <mail>{address}</mail>，我们会帮助你设置新的办公室。",
   "office.attention.heading": "我们需要检查设置",
   "office.attention.seen": "（我们已看到）",
   "office.attention.note":
@@ -202,6 +216,8 @@ export const zh: Catalog = {
   "office.access.holds": "Hosted Isomux Provisioning 持有服务器临时密钥。",
   "office.invite.heading": "获取所有者邀请",
   "office.invite.notYet": "请等待办公室开始提供服务。",
+  "office.invite.needsKey":
+    "服务器管理员密钥添加到服务器后，你就可以获取邀请。",
   "office.invite.get": "获取我的所有者邀请",
   "office.invite.resend": "发送新邀请给我",
   "office.invite.resendCaveat": "新邀请会替换上一个邀请，使其失效。",
@@ -351,6 +367,14 @@ export const zh: Catalog = {
     "无法重启此办公室。办公室控制台会显示当前可用的选项。",
   "refusals.requestPaymentSuspended":
     "此办公室因付款失败已关机。如需重新开机，请在“你的套餐”中更新银行卡并支付未结发票，或联系支持人员。",
+  "refusals.requestKeyNotInstalled":
+    "请先在办公室页面上保存服务器管理员密钥。密钥添加到服务器后即可使用此功能。",
+  "refusals.requestKeyNotPaid": "请先完成此办公室的付款。",
+  "refusals.requestKeyInvalid": "这不是有效的 SSH 公钥。",
+  "refusals.requestKeyAlreadySaved":
+    "此办公室已有服务器管理员密钥。只有首次保存的私钥有效。",
+  "refusals.requestKeyWindowClosed":
+    "Hosted Isomux Provisioning 已无法访问你的服务器，因此无法添加密钥。请联系支持人员。",
   "refusals.cancelNotYours": "找不到该办公室。",
   "refusals.cancelNoSubscription": "此办公室还没有订阅。",
   "refusals.cancelAlreadyCancelled": "你的订阅已安排结束。",

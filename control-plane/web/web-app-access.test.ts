@@ -142,6 +142,7 @@ const officeProjection = {
   attention: [],
   access: { state: "open", expiresAt: 1_800_000_000_000 },
   handoff: { state: "ready", inviteUrl: "owner-invite-secret" },
+  serverKey: { state: "needed", deadline: 1_799_999_123_456 },
   liveness: { state: "live" },
   restart: { state: "idle" },
   subscription: {
@@ -792,6 +793,9 @@ describe("Cloud MCP bearer boundary and tools", () => {
       ready: true,
       poweredOff: false,
       ended: false,
+      // The one step left for the person. A state only: the deadline is our
+      // access window, which this server never returns.
+      serverKey: "needed",
     });
     expect(list[0]).not.toHaveProperty("instanceId");
     expect(JSON.stringify(list)).not.toContain("internal-instance-id");
@@ -801,7 +805,13 @@ describe("Cloud MCP bearer boundary and tools", () => {
       name: "get_office_status",
       arguments: { office: "north" },
     });
+    expect(toolJson(statusResult)).toMatchObject({ serverKey: "needed" });
     const status = JSON.stringify(toolJson(statusResult));
+    for (const deadline of [
+      "1799999123456",
+      new Date(1_799_999_123_456).toISOString(),
+    ])
+      expect(status).not.toContain(deadline);
     expect(officeRouteLookups).toStrictEqual([["account-1", "north"]]);
     expect(status).toContain("north");
     expect(status).not.toContain("internal-instance-id");

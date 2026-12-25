@@ -868,7 +868,13 @@ export class Ticker {
             op.kind as OperationKind,
             (instance?.goal ?? "live") as Goal,
           );
-          if (next) {
+          // A late key must not run the rest of setup again on a serving box.
+          const setupWentOn =
+            op.kind === "install_customer_key" &&
+            (await this.store.operationsFor(op.instance_id)).some(
+              (other) => other.kind === next,
+            );
+          if (next && !setupWentOn) {
             const nd = deadlinesFor(next);
             await this.store.enqueue({
               id: newOperationId(next, await this.store.nextSeq("audit")),

@@ -164,10 +164,8 @@ export const en = {
   "signup.keyCopied": "Copied",
   "signup.keyDownload": "Download private key",
   "signup.keySaved": "I saved it",
-  "signup.saveKeyReason":
-    "Save your server administrator key before continuing.",
   "signup.cryptoError":
-    "Your browser cannot create or copy the server administrator key on this page. Open the signup page over HTTPS in a current browser and try again.",
+    "Your browser cannot create the server administrator key on this page. Open this page over HTTPS in a current browser and try again.",
   "signup.clipboardError":
     "Could not copy the key. Use Show and copy it by hand.",
   "signup.checkoutError":
@@ -237,7 +235,23 @@ export const en = {
   "office.sshAccess": "Your SSH access: <cmd>{command}</cmd>",
   "office.sshKeyPath": "path to your private key",
   "office.sshKeyNote":
-    "Your private key is the server administrator key you saved at signup.",
+    "Your private key is the server administrator key you saved for this office.",
+  "serverKey.heading": "Server administrator key",
+  "serverKey.once":
+    "You can do this only once, so check first that you have the file.",
+  "serverKey.save": "Add this key to my server",
+  "serverKey.saving": "Saving...",
+  "serverKey.failed":
+    "We could not confirm that the key was saved. Try again in a moment; the key you downloaded stays the same.",
+  "serverKey.deadline":
+    "Do this before {date}. After that, nobody can add a key or open this office.",
+  "serverKey.installing":
+    "Your key is saved. When it is on your server, you can get your owner invite.",
+  "serverKey.installed": "Your key is on your server.",
+  "serverKey.foreign":
+    "A key for this office was already saved from another page. Only the key file from that page works. If you downloaded a key file from this page, delete it.",
+  "serverKey.missed":
+    "The time to set up access to this office is over, and it has no administrator key. Nobody has opened the office yet, so no work is lost. Email <mail>{address}</mail> and we will help you set up a new one.",
 
   "office.attention.heading": "We need to check your setup",
   "office.attention.seen": " (we have seen it)",
@@ -263,6 +277,8 @@ export const en = {
 
   "office.invite.heading": "Get your owner invite",
   "office.invite.notYet": "Wait until the office is serving.",
+  "office.invite.needsKey":
+    "You can get your invite when your server administrator key is on your server.",
   "office.invite.get": "Get my owner invite",
   "office.invite.resend": "Send me a new invite",
   "office.invite.resendCaveat":
@@ -449,6 +465,14 @@ export const en = {
     "This office cannot be restarted. Your office dashboard shows the options available now.",
   "refusals.requestPaymentSuspended":
     "This office is powered off because a payment failed. To power it back on, update your card and pay the open invoice under Your plan, or contact support.",
+  "refusals.requestKeyNotInstalled":
+    "Save your server administrator key on your office's page first. This works when the key is on your server.",
+  "refusals.requestKeyNotPaid": "Complete the payment for this office first.",
+  "refusals.requestKeyInvalid": "That is not a valid SSH public key.",
+  "refusals.requestKeyAlreadySaved":
+    "This office already has a server administrator key. Only the private key from the first save works.",
+  "refusals.requestKeyWindowClosed":
+    "Hosted Isomux Provisioning no longer has access to your server, so it cannot add a key. Contact support.",
   "refusals.cancelNotYours": "We could not find that office.",
   "refusals.cancelNoSubscription":
     "We have no subscription for this office yet.",

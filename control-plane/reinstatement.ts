@@ -225,8 +225,8 @@ export async function checkReinstatementEligibility(
   const handoff = operations.some(
     (op) => op.kind === "revoke_access" && op.status === "succeeded",
   );
-  // ssh_login_user is deliberately NOT evidence. It is also written when the
-  // customer supplied no key. Only the installed-key fingerprint proves access.
+  // ssh_login_user is deliberately NOT evidence. Rows from the old chain can
+  // have it with no key. Only the installed-key fingerprint proves access.
   if (!handoff && instance.customer_ssh_key_fingerprint === null)
     return refusal("no_customer_access");
   return { ok: true, operations, deadline };
