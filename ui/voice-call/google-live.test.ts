@@ -15,8 +15,6 @@ function read(events: GoogleEvent[]): unknown[][] {
   const reader = googleEventReader({
     onHearing: (text) => heard.push(["hearing", text]),
     onWords: (text) => heard.push(["words", text]),
-    onVoiceWords: (text, done) => heard.push(["voice", text, done]),
-    onVoiceTurn: (state) => heard.push(["turn", state]),
     onReplace: () => heard.push(["replace"]),
     onLost: () => heard.push(["lost"]),
   });
@@ -40,7 +38,7 @@ const stop = (id: string): GoogleEvent => ({
   event_type: "output.transcript.stop",
 });
 
-it("reads the member's turn and the voice's turn out of a real conversation", () => {
+it("reads the member's turn out of a real conversation, and nothing of the model's own", () => {
   expect(
     read([
       { event_type: "interaction.connected" },
@@ -74,11 +72,6 @@ it("reads the member's turn and the voice's turn out of a real conversation", ()
     ["hearing", ""],
     ["hearing", "We are out of milk."],
     ["words", "We are out of milk."],
-    ["turn", "open"],
-    ["voice", "Sure", false],
-    ["voice", "Sure thing.", false],
-    ["voice", "Sure thing.", true],
-    ["turn", "closed"],
   ]);
 });
 
@@ -101,24 +94,21 @@ it("takes a guess as heard so far, and only the final words into the turn", () =
   ]);
 });
 
-// The member talks over the voice, so both turns are open at once. Google ends
-// the voice's text with dashes where it was cut off.
-it("keeps two open turns apart, and drops the dashes of a cut one", () => {
+// The model talks by itself, so both turns can be open at once.
+it("keeps the member's turn apart from one of the model that is open", () => {
   const heard = read([
     start("tr_1", "model"),
     piece("tr_1", "There is milk and--"),
     start("tr_2", "user"),
     { event_type: "output.interrupted" },
     piece("tr_2", "Wait."),
+    piece("tr_1", " eggs"),
     stop("tr_1"),
     stop("tr_2"),
   ]);
   expect(heard).toEqual([
-    ["voice", "There is milk and", false],
     ["hearing", ""],
-    ["turn", "cut"],
     ["hearing", "Wait."],
-    ["voice", "There is milk and", true],
     ["words", "Wait."],
   ]);
 });

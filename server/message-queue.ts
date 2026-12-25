@@ -102,7 +102,6 @@ export interface MessageQueueDeps {
     device?: string,
     call?: boolean,
     callHeard?: string,
-    callSaid?: string,
   ) => Record<string, unknown> | undefined;
   getCurrentSessionId: (agentId: string) => string | null;
   // The zone the agent's session runs in (task 2f7ee072), for the times the
@@ -208,7 +207,6 @@ export function createMessageQueue(deps: MessageQueueDeps) {
           sender.device,
           sender.call,
           sender.callHeard,
-          sender.callSaid,
         );
       case "agent":
         return {

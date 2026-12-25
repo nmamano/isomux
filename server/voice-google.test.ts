@@ -17,6 +17,7 @@ import type { SpeechResult as SpeakGoogleResult } from "./voice-speech.ts";
 import {
   GOOGLE_TRANSCRIBE_MODEL,
   VOICE_SPEAK_MODEL,
+  VOICE_SPEAK_SECOND_MODEL,
   type VoiceAudioExtension,
 } from "../shared/voice.ts";
 
@@ -210,10 +211,13 @@ it("asks for one streamed, unstored reading, with the key in the header only", a
 });
 
 // Google performs <sigh> and <short pause> and drops the words (tested
-// 2026-12-22), so no angle bracket reaches it; the words do.
-it("sends the words of a text in angle brackets, without the brackets", async () => {
+// 2026-12-22), and drops [laughs] (2026-12-25), so no such bracket reaches it;
+// the words do.
+it("sends the words of a text in angle or square brackets, without the brackets", async () => {
   const g = google();
-  const result = say(g.deps, { text: "Keep <sigh> and Map<string, number>." });
+  const result = say(g.deps, {
+    text: "Keep <sigh> and Map<string, number>. [laughs] Section [4].",
+  });
   await Bun.sleep(0);
   g.calls[0].push(audioEvent(1, 2) + ended("completed"));
   g.calls[0].close();
@@ -223,7 +227,7 @@ it("sends the words of a text in angle brackets, without the brackets", async ()
       input: { content: { text: string }[] }[];
     }
   ).input[0].content[0].text;
-  expect(sent).not.toMatch(/[<>]/);
+  expect(sent).not.toMatch(/[<>[\]]/);
   expect(sent.match(/\w+/g)).toEqual([
     "Keep",
     "sigh",
@@ -231,6 +235,9 @@ it("sends the words of a text in angle brackets, without the brackets", async ()
     "Map",
     "string",
     "number",
+    "laughs",
+    "Section",
+    "4",
   ]);
 });
 
@@ -319,8 +326,9 @@ it("names each refusal before the first audio, asks again only after an outage, 
     ["bad key in an array", http(400, [badKey]), "keyRejected", 1],
     ["401", http(401), "keyRejected", 1],
     ["403", http(403), "keyRejected", 1],
-    ["429", http(429), "quotaReached", 1],
-    ["429 in an array", http(429, [errorBody(429)]), "quotaReached", 1],
+    // The second model, and no more.
+    ["429", http(429), "quotaReached", 2],
+    ["429 in an array", http(429, [errorBody(429)]), "quotaReached", 2],
     ["another 400", http(400), "rejected", 1],
     ["another 400 in an array", http(400, [errorBody(400)]), "rejected", 1],
     ["a retired model", http(404), "rejected", 1],
@@ -371,8 +379,35 @@ it("reads the text when the second request after an outage works", async () => {
   }
 });
 
+// Each model has a limit of its own.
+it("a used-up limit asks the second model for the same reading, and the next reading asks the first again", async () => {
+  const g = google([http(429), "stream", "stream"]);
+  const finish = async (n: number, result: Promise<SpeakGoogleResult>) => {
+    for (let i = 0; i < 200 && g.calls.length <= n; i++) await Bun.sleep(1);
+    expect(g.calls.length).toBeGreaterThan(n);
+    g.calls[n].push(audioEvent(1, 2) + ended("completed"));
+    g.calls[n].close();
+    expect(await drain(audioOf(await result))).toEqual({
+      bytes: [1, 2],
+      error: null,
+    });
+  };
+  await finish(0, say(g.deps, { text: "Two eggs." }));
+  await finish(1, say(g.deps));
+  expect(g.asked()).toBe(3);
+  const [second, next] = g.calls.map(
+    ({ init }) => JSON.parse(init.body as string) as object,
+  );
+  expect(second).toMatchObject({
+    model: VOICE_SPEAK_SECOND_MODEL,
+    generation_config: { speech_config: [{ voice: "Puck" }] },
+    input: [{ content: [{ text: "Two eggs." }] }],
+  });
+  expect(next).toMatchObject({ model: VOICE_SPEAK_MODEL });
+});
+
 // The 200 is already out, so the event decides, not the HTTP status.
-it("a stream that fails before any audio is a failure, and a quota is named and costs no second request", async () => {
+it("a stream that fails before any audio is a failure, and a quota is named", async () => {
   for (const [wire, failure] of [
     [created + inBandError("resource_exhausted"), "quotaReached"],
     [created + inBandError("gateway_timeout"), "failed"],
@@ -401,7 +436,7 @@ it("a stream that fails before any audio is a failure, and a quota is named and 
       wire,
       result: { ok: false, failure },
     });
-    if (failure === "quotaReached") expect(g.asked()).toBe(1);
+    expect(g.asked()).toBeLessThanOrEqual(2);
     expect(lines.join("\n")).not.toContain("isomux-private");
   }
 });

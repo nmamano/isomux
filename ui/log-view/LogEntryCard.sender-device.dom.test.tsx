@@ -97,39 +97,6 @@ it("marks a message that was said on a call, by a name, and no other one", () =>
   expect(markOf(message.metadata)).toBeNull();
 });
 
-// The voice says "Let me see." by itself: the chat shows what was heard, as
-// it is, after the message it answered.
-it("shows the quick word of the voice after a call message, as plain text", () => {
-  const card = (metadata: Record<string, unknown>, isEditing = false) => {
-    const view = render(
-      onLanguage(
-        "en",
-        <LogEntryCard entry={{ ...message, metadata }} isEditing={isEditing} />,
-      ),
-    );
-    const said = view.container.querySelector("[data-call-said]");
-    const all = view.container.textContent ?? "";
-    const seen = said && {
-      text: said.textContent,
-      marked: said.querySelector("[data-call-mark]") !== null,
-      after: all.indexOf(message.content) < all.indexOf(said.textContent!),
-    };
-    view.unmount();
-    return seen;
-  };
-  const spoken = { ...message.metadata, call: true };
-  const callSaid = "**Let** me see.";
-  expect(card({ ...spoken, callSaid })).toEqual({
-    text: callSaid,
-    marked: true,
-    after: true,
-  });
-  expect(card(spoken)).toBeNull();
-  expect(card({ ...spoken, callSaid: "" })).toBeNull();
-  // The member edits only their own words.
-  expect(card({ ...spoken, callSaid }, true)).toBeNull();
-});
-
 // Spoken words can reach a turn that runs. The engine then has no message of
 // its own that an edit could change.
 it("offers no edit on a message that was read inside a running turn", () => {

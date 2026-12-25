@@ -1,14 +1,19 @@
 // The call that runs on this page (task d49f6630): one at a time, for the
 // whole page, so it goes on while the member opens other views. It connects
-// ui/voice-call/call.ts to the mic, the voice, the office's frames and the
-// message route. A reload or an app's own page is another document: the call
-// ends there.
+// ui/voice-call/call.ts to the mic, the live session, what reads aloud, the
+// office's frames and the message route. A reload or an app's own page is
+// another document: the call ends there.
 
 import { useSyncExternalStore } from "react";
 import { localTimeZone } from "../../shared/time-zone.ts";
 import type { AgentInfo, LogEntry, ServerMessage } from "../../shared/types.ts";
 import type { SendMessageReq } from "../../shared/contract-shapes.ts";
-import type { AgentCallReq, AgentCallRes } from "../../shared/voice.ts";
+import {
+  DEFAULT_VOICE_NAMES,
+  type AgentCallReq,
+  type AgentCallRes,
+  type VoiceName,
+} from "../../shared/voice.ts";
 import { apiFetch } from "../api.ts";
 import { getDevice } from "../device-settings.ts";
 import { stopReadAloud } from "../hooks/useStreamedSpeech.ts";
@@ -28,6 +33,7 @@ import {
   type OfficeLine,
 } from "./call.ts";
 import { connectGoogleLive } from "./google-live.ts";
+import { createSpeaker } from "./speaker.ts";
 
 export interface ActiveCall {
   agentId: string;
@@ -38,6 +44,9 @@ export interface ActiveCall {
 // What the call needs from the page's React side. CallBar keeps it current.
 export interface CallPage {
   line(kind: OfficeLine): string;
+  // The member's voice at Google, and the language for the browser's voice.
+  voice(): VoiceName;
+  locale(): string;
   appendDraft(agentId: string, text: string): void;
 }
 
@@ -150,8 +159,15 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
   claimMic(leave, { hold: true });
   const audio = new AudioContext();
   void audio.resume().catch(() => {});
-  const out = new Audio();
-  out.autoplay = true;
+  const speaker = createSpeaker({
+    audio,
+    now: callClock,
+    fetch: (url, init) => fetch(url, init),
+    speech: typeof speechSynthesis === "undefined" ? null : speechSynthesis,
+    voice: () => page?.voice() ?? DEFAULT_VOICE_NAMES.google,
+    locale: () => page?.locale() ?? navigator.language,
+  });
+  speaker.prime();
   const mic = navigator.mediaDevices.getUserMedia({
     audio: {
       echoCancellation: true,
@@ -181,14 +197,13 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
       return connectGoogleLive(
         {
           mic: stream,
-          out,
           audio,
           answer: (offerSdp) => answerOf(agentId, offerSdp),
         },
         events,
       );
     },
-    send: async (text, clientMessageId, callHeard, callSaid) => {
+    send: async (text, clientMessageId, callHeard) => {
       await apiFetch(
         "POST",
         `/api/agents/${encodeURIComponent(agentId)}/messages`,
@@ -197,7 +212,6 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
           clientMessageId,
           call: true,
           callHeard,
-          callSaid,
           device: getDevice() || undefined,
           timeZone: localTimeZone(),
         } satisfies SendMessageReq,
@@ -205,6 +219,8 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
         { keepalive: true },
       );
     },
+    read: (text, events) => speaker.read(text, events),
+    tone: () => speaker.tone(),
     draft: (text) => page?.appendDraft(agentId, text),
     speakable: spokenText,
     line: (kind) => page?.line(kind) ?? "",
@@ -220,7 +236,10 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
     },
   });
 
-  const ticks = setInterval(() => call.tick(), TICK_MS);
+  const ticks = setInterval(() => {
+    speaker.tick();
+    call.tick();
+  }, TICK_MS);
   // Typed messages of this page belong to the call too.
   const noted = new Set(outboxFor(agentId).map(({ id }) => id));
   const stopTyped = onAttempts(() => {
@@ -254,7 +273,7 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
         },
         () => {},
       );
-      out.srcObject = null;
+      speaker.close();
       void audio.close().catch(() => {});
     },
   };

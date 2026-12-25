@@ -901,16 +901,7 @@ export const LogEntryCard = memo(function LogEntryCard({
           timestamp={entry.timestamp}
         />
       );
-      const said = entry.metadata?.callSaid;
-      if (!isEditing)
-        return typeof said === "string" && said ? (
-          <>
-            {sent}
-            <CallSaid text={said} />
-          </>
-        ) : (
-          sent
-        );
+      if (!isEditing) return sent;
       // The editor stays mounted in the export view, so the draft is kept.
       return (
         <>
@@ -2091,29 +2082,6 @@ function AssistantText({
         )}
       </BubbleCorner>
       <Markdown content={content} tasks={tasks} onOpenTask={onOpenTask} />
-    </div>
-  );
-}
-
-// What the voice of a call said by itself right after the member's words, such
-// as "Let me see.": the chat then matches what they heard.
-function CallSaid({ text }: { text: string }) {
-  return (
-    <div
-      {...noTranslate()}
-      data-call-said=""
-      style={{
-        margin: "8px 0",
-        padding: "10px 14px",
-        borderRadius: 10,
-        background: "var(--bg-subtle)",
-      }}
-    >
-      {/* The size of the agent's answers; the text itself is plain. */}
-      <div className="md-content">
-        {text}
-        <CallMark />
-      </div>
     </div>
   );
 }

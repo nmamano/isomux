@@ -900,7 +900,6 @@ export function createAgentManager(deps: ManagerDeps) {
     device?: string,
     call?: boolean,
     callHeard?: string,
-    callSaid?: string,
   ): Record<string, unknown> | undefined {
     if (!username && !device && !call) return undefined;
     const meta: Record<string, unknown> = {};
@@ -909,7 +908,6 @@ export function createAgentManager(deps: ManagerDeps) {
     if (call) meta.call = true;
     // An edit finds the message by the label that the agent got.
     if (call && callHeard !== undefined) meta.callHeard = callHeard;
-    if (call && callSaid) meta.callSaid = callSaid;
     return meta;
   }
 
@@ -7969,9 +7967,8 @@ export function createAgentManager(deps: ManagerDeps) {
       // Spoken on a call with the agent (SendMessageReq.call): only text, as
       // an ask reply is.
       call?: boolean;
-      // SendMessageReq.callHeard and callSaid.
+      // SendMessageReq.callHeard.
       callHeard?: string;
-      callSaid?: string;
     },
   ) {
     if (!agents.has(agentId)) {
@@ -8027,7 +8024,6 @@ export function createAgentManager(deps: ManagerDeps) {
         deviceTimeZone: opts?.deviceTimeZone,
         call: opts?.call,
         callHeard: opts?.callHeard,
-        callSaid: opts?.callSaid,
         accept: () => settle({ ok: true }),
         refuse: settle,
         claim: (managed) => (claimed.send = openSend(managed)),
@@ -8071,7 +8067,6 @@ export function createAgentManager(deps: ManagerDeps) {
       deviceTimeZone?: string;
       call?: boolean;
       callHeard?: string;
-      callSaid?: string;
       accept: () => void;
       refuse: (result: Exclude<UserSendAcceptance, { ok: true }>) => void;
       // The message claims the agent for a turn of its own.
@@ -8081,7 +8076,6 @@ export function createAgentManager(deps: ManagerDeps) {
     const { accept, refuse, ask, clientMessageId } = opts;
     const call = opts.call === true;
     const callHeard = call ? opts.callHeard : undefined;
-    const callSaid = call ? opts.callSaid : undefined;
     const callFrom = call ? (username ?? null) : null;
     // Never a command, and never the answer to a prompt or a picker: it waits
     // behind an open one.
@@ -8101,7 +8095,6 @@ export function createAgentManager(deps: ManagerDeps) {
       ...(timeZone ? { timeZone } : {}),
       ...(call ? { call } : {}),
       ...(callHeard !== undefined ? { callHeard } : {}),
-      ...(callSaid ? { callSaid } : {}),
     };
     // The chat entries of this send name its outbox attempt, so the client
     // drops the Sending row in the same render that shows the message.
@@ -8112,11 +8105,10 @@ export function createAgentManager(deps: ManagerDeps) {
     const userMeta =
       Object.keys(extraMeta).length > 0
         ? {
-            ...(buildUserMeta(username, device, call, callHeard, callSaid) ??
-              {}),
+            ...(buildUserMeta(username, device, call, callHeard) ?? {}),
             ...extraMeta,
           }
-        : buildUserMeta(username, device, call, callHeard, callSaid);
+        : buildUserMeta(username, device, call, callHeard);
     const promptGone = {
       ok: false,
       status: 409,

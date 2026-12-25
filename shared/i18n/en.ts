@@ -3477,6 +3477,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "call.say.prompt": "I need your OK on the screen.",
   "call.say.notSent":
     "Your last words did not arrive. They are in the message box.",
+  "call.say.rest": "The rest is in the chat.",
+  "call.voice.browser": "Google's voice is unavailable",
+  "call.voice.none": "No sound: read the chat",
   "call.mark": "Said on a call",
   "panels.resizer.label": "Resize side panel",
   "panels.terminal.ready": "Ready",

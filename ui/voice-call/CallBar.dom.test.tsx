@@ -12,6 +12,7 @@ const {
   AGENT_ID,
   AGENT_NAME,
   LOUD,
+  READ_MS,
   agentIs,
   bar,
   barButton,
@@ -19,6 +20,7 @@ const {
   call,
   callButton,
   click,
+  entryOf,
   frame,
   google,
   link,
@@ -74,25 +76,30 @@ it("says in each state what happens, in words of its own, and offers Stop only w
   await link("connected");
   see("working", ["mute", "stop", "hang-up"]);
 
-  world.loud.voice = LOUD;
-  await pass(300);
+  // The agent works on while its last answer is read out.
+  await frame(
+    entryOf("text", "Milk."),
+    agentIs("waiting_for_response"),
+    agentIs("thinking"),
+  );
+  await pass(500);
   see("speaking", ["mute", "stop", "hang-up"]);
-  world.loud.voice = 0;
-  await pass(1_000);
+  await pass(READ_MS + 1_000);
   see("working", ["mute", "stop", "hang-up"]);
 
   await frame(agentIs("waiting_for_response", { kind: "permission" }));
   see("prompt", ["mute", "hang-up"]);
   await frame(agentIs("waiting_for_response", null));
-  await pass(500);
+  // The line about it is read out too.
+  await pass(READ_MS + 2_000);
   see("listening", ["mute", "hang-up"]);
 
   // Sound goes in and no words come back, also from a second session.
-  world.loud.member = LOUD;
+  world.loud = LOUD;
   for (let s = 0; s < 3 * (NO_WORDS_MS / 1_000); s++) {
     if (barState(container) === "noWords") break;
     // Louder and louder, so that it stays over the noise.
-    world.loud.member *= 1.3;
+    world.loud *= 1.3;
     await pass(1_000);
   }
   expect(world.peers).toHaveLength(2);
@@ -255,6 +262,62 @@ it("the agent's name opens its chat, also from another agent's", async () => {
 
 const refusal = (code: string, extra: object = {}) =>
   Response.json({ error: { code, message: "x", ...extra } }, { status: 502 });
+
+it("says when the browser's voice reads in place of Google's, and when nothing can be heard", async () => {
+  // The Speak button of a reply would look for the browser's voices too.
+  const { container } = await openChat({
+    voiceInput: "google",
+    voiceOutput: "google",
+  });
+  const line = () => container.querySelector("[data-call-voice]");
+  const g = globalThis as Record<string, unknown>;
+  let spoken = 0;
+  const works = {
+    getVoices: () => [],
+    cancel() {},
+    speak(u: { onstart?(): void; onend?(): void }) {
+      spoken++;
+      setTimeout(() => {
+        u.onstart?.();
+        setTimeout(() => u.onend?.(), 200);
+      }, 200);
+    },
+  };
+  const lines: string[] = [];
+  for (const [speech, shown] of [
+    [works, "browser"],
+    [undefined, "none"],
+  ] as const) {
+    if (speech) {
+      g.speechSynthesis = speech;
+      g.SpeechSynthesisUtterance = class {};
+    }
+    try {
+      // An iPhone lets the browser's voice speak later only when it began
+      // inside the press.
+      spoken = 0;
+      const live = call(container);
+      expect(spoken).toBe(speech ? 1 : 0);
+      await live;
+      expect(line() === null).toBe(true);
+      world.read = () => refusal("voice_provider_failed");
+      await frame(
+        agentIs("thinking"),
+        entryOf("text", "Milk."),
+        agentIs("waiting_for_response"),
+      );
+      await pass(3_000);
+      expect(line()?.getAttribute("data-call-voice")).toBe(shown);
+      lines.push(line()!.textContent);
+      await click(barButton(container, "hang-up"));
+    } finally {
+      delete g.speechSynthesis;
+      delete g.SpeechSynthesisUtterance;
+    }
+  }
+  expect(lines.every(Boolean)).toBe(true);
+  expect(new Set(lines).size).toBe(2);
+});
 
 it("a call that ends by itself says why, each reason in its own words, until the member closes it", async () => {
   const { container } = await openChat();

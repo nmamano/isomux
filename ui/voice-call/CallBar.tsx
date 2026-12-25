@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
-import { GOOGLE_VOICE_KEY_NAME } from "../../shared/voice.ts";
+import { GOOGLE_VOICE_KEY_NAME, voiceNameFor } from "../../shared/voice.ts";
 import { useAgentLog } from "../agent-log.ts";
 import { Data } from "../components/Data.tsx";
 import { secondaryBorder, secondaryFill } from "../components/dialog-styles.ts";
@@ -21,6 +21,8 @@ import { PhoneIcon } from "../components/PhoneIcon.tsx";
 import { VoiceVariablesLink } from "../components/VoiceVariablesLink.tsx";
 import { elapsedClock } from "../elapsed-clock.ts";
 import { useCan } from "../hooks/useCan.ts";
+import { useSelfUser } from "../hooks/useSelfUser.ts";
+import { useSpeechLocale } from "../hooks/useSpeechLocale.ts";
 import { useI18n } from "../i18n.tsx";
 import { sendAbortDebounced } from "../log-view/abort.ts";
 import { micProblemMessage } from "../mic-permission.ts";
@@ -57,12 +59,13 @@ const STATE: Record<
   noWords: "call.state.noWords",
 };
 
-// What the voice says for the office.
+// What is read out for the office.
 const SAY: Record<OfficeLine, PlainMessageKey> = {
   failed: "call.say.failed",
   onScreen: "call.say.onScreen",
   prompt: "call.say.prompt",
   notSent: "call.say.notSent",
+  rest: "call.say.rest",
 };
 
 export function CallBar({
@@ -74,6 +77,8 @@ export function CallBar({
   const { t } = useI18n();
   const dispatch = useDispatch();
   const { drafts, isMobile } = useAppState();
+  const voice = voiceNameFor("google", useSelfUser()?.voiceName);
+  const locale = useSpeechLocale();
   const draftsRef = useRef(drafts);
   useLayoutEffect(() => {
     draftsRef.current = drafts;
@@ -81,6 +86,8 @@ export function CallBar({
   useLayoutEffect(() => {
     bindCallPage({
       line: (kind) => t(SAY[kind]),
+      voice: () => voice,
+      locale: () => locale,
       appendDraft(agentId, text) {
         const draft = draftsRef.current.get(agentId) ?? "";
         dispatch({
@@ -91,7 +98,7 @@ export function CallBar({
       },
     });
     return () => bindCallPage(null);
-  }, [t, dispatch]);
+  }, [t, dispatch, voice, locale]);
   // The agent's entries keep coming after a reconnect, also when its chat is
   // not on screen.
   useAgentLog(call && call.view.phase !== "ended" ? call.agentId : null);
@@ -112,12 +119,7 @@ export function CallBar({
         left: "50%",
         transform: "translateX(-50%)",
         zIndex: 8800,
-        display: "flex",
-        // One row: on a phone the name gets shorter first, and long words
-        // break in their own space, so no button falls onto a second row.
-        alignItems: "center",
-        justifyContent: "center",
-        gap: isMobile ? 6 : 8,
+        display: "grid",
         width: "max-content",
         maxWidth: "calc(100vw - 16px)",
         boxSizing: "border-box",
@@ -130,19 +132,34 @@ export function CallBar({
         fontSize: isMobile ? 14 : 12,
       }}
     >
-      {view.end ? (
-        <>
-          <span style={{ minWidth: 0, color: "var(--red-text)" }}>
-            <EndReason end={view.end} />
-          </span>
-          <NoticeCloseButton onClick={dismissCall} />
-        </>
-      ) : (
-        <LiveCall
-          call={call}
-          isMobile={isMobile}
-          onOpen={() => onOpenAgent(call.agentId)}
-        />
+      <div
+        style={{
+          display: "flex",
+          // One row: on a phone the name gets shorter first, and long words
+          // break in their own space, so no button falls onto a second row.
+          alignItems: "center",
+          justifyContent: "center",
+          gap: isMobile ? 6 : 8,
+          minWidth: 0,
+        }}
+      >
+        {view.end ? (
+          <>
+            <span style={{ minWidth: 0, color: "var(--red-text)" }}>
+              <EndReason end={view.end} />
+            </span>
+            <NoticeCloseButton onClick={dismissCall} />
+          </>
+        ) : (
+          <LiveCall
+            call={call}
+            isMobile={isMobile}
+            onOpen={() => onOpenAgent(call.agentId)}
+          />
+        )}
+      </div>
+      {!view.end && view.voice !== "own" && (
+        <VoiceNotice key={view.voice} voice={view.voice} />
       )}
     </div>
   );
@@ -247,6 +264,20 @@ function LiveCall({
         onClick={hangUp}
       />
     </>
+  );
+}
+
+// Under the row, which has no free width on a phone.
+function VoiceNotice({ voice }: { voice: "browser" | "none" }) {
+  const { t } = useI18n();
+  return (
+    <div
+      role="alert"
+      data-call-voice={voice}
+      style={{ textAlign: "center", color: "var(--text-muted)" }}
+    >
+      {t(voice === "browser" ? "call.voice.browser" : "call.voice.none")}
+    </div>
   );
 }
 

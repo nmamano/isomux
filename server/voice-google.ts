@@ -5,6 +5,7 @@
 import {
   GOOGLE_TRANSCRIBE_MODEL,
   VOICE_SPEAK_MODEL,
+  VOICE_SPEAK_SECOND_MODEL,
   type VoiceAudioExtension,
   type VoiceNameOf,
 } from "../shared/voice.ts";
@@ -35,11 +36,23 @@ export interface SpeakGoogleDeps extends SpeechLimits {
   fetch(url: string, init: RequestInit): Promise<Response>;
 }
 
+// A reading that the first model refuses for its limit goes to the second one,
+// before any sound. The next reading asks the first one again: its limit for a
+// minute is soon over.
 export function speakGoogle(
   request: SpeakGoogleRequest,
   deps: SpeakGoogleDeps,
 ): Promise<SpeechResult> {
-  return streamSpeech((signal) => openReading(request, deps, signal), {
+  const open = async (signal: AbortSignal) => {
+    try {
+      return await openReading(VOICE_SPEAK_MODEL, request, deps, signal);
+    } catch (caught) {
+      if (!(caught instanceof SpeechError) || caught.failure !== "quotaReached")
+        throw caught;
+      return openReading(VOICE_SPEAK_SECOND_MODEL, request, deps, signal);
+    }
+  };
+  return streamSpeech(open, {
     engine: "Google",
     signal: request.signal,
     firstAudioMs: deps.firstAudioMs,
@@ -48,6 +61,7 @@ export function speakGoogle(
 }
 
 async function openReading(
+  model: string,
   { key, text, voice }: SpeakGoogleRequest,
   deps: SpeakGoogleDeps,
   signal: AbortSignal,
@@ -56,14 +70,15 @@ async function openReading(
     method: "POST",
     headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: VOICE_SPEAK_MODEL,
+      model,
       store: false,
       stream: true,
       input: [
         {
           type: "user_input",
-          // Google performs "<sigh>" and drops the word (tested 2026-12-22).
-          content: [{ type: "text", text: text.replace(/[<>]/g, " ") }],
+          // Google performs "<sigh>" and drops the word (tested 2026-12-22),
+          // and drops "[laughs]" (2026-12-25).
+          content: [{ type: "text", text: text.replace(/[<>[\]]/g, " ") }],
         },
       ],
       response_format: { type: "audio" },

@@ -1,41 +1,35 @@
-// A call with an agent (task d49f6630): what goes to the agent, what the voice
-// says and when, when the voice session is replaced and when the call ends.
-// VoiceCall gets a fake voice, a fake office and a clock that moves only in
-// run(), one tick at a time, so a time limit is exact.
+// A call with an agent (task d49f6630): what goes to the agent, what is read
+// out and when, when the live session is replaced and when the call ends.
+// VoiceCall gets a fake session, a fake speaker, a fake office and a clock that
+// moves only in run(), one tick at a time, so a time limit is exact.
 
 import { describe, expect, it } from "bun:test";
 import type { LogEntry, LogEntryMetadata } from "../../shared/types.ts";
 import type { LogPart } from "../../shared/i18n/log-message.ts";
 import { NO_UPDATE } from "../../shared/no-update.ts";
-import type { Redactor } from "../../shared/recording-redact.ts";
-import { MAX_CALL_SAID_CHARS } from "../../shared/voice.ts";
-import { setShownRedactor } from "../shorten.ts";
+import { MAX_SPEAK_WEIGHT, speechWeight } from "../../shared/voice.ts";
 import {
   CallStartError,
-  CUT_MARK,
   EXCHANGES_PER_SESSION,
-  HEARD_LAG_MS,
   JOIN_WAIT_MS,
   MAX_HEARD_CHARS,
   MAX_SPOKEN_CHARS,
+  MEMBER_DONE_MS,
   MEMBER_QUIET_MS,
   NO_WORDS_MS,
   NOISE_AFTER_MS,
-  QUICK_WORD_CHARS,
-  QUICK_WORD_CHARS_CJK,
-  QUICK_WORD_END_MS,
-  QUICK_WORD_SOUND_MS,
   RESEND_AFTER_MS,
   SILENCE_ENDS_MS,
   TICK_MS,
   TURN_SETTLE_MS,
   UPDATE_AFTER_MS,
-  VOICE_OPEN_MS,
   VOICE_QUIET_MS,
   VoiceCall,
   WORDS_SETTLE_MS,
   type CallView,
   type OfficeLine,
+  type Reading,
+  type ReadingEvents,
   type VoiceSession,
   type VoiceSessionEvents,
 } from "./call.ts";
@@ -44,35 +38,61 @@ const CODE = "`only code`";
 const lineOf = (kind: OfficeLine) => `<line ${kind}>`;
 // Long enough that words the member said have gone to the agent.
 const SENT_MS = Math.max(MEMBER_QUIET_MS, WORDS_SETTLE_MS) + 300;
-// Long enough that an answer that ended a turn is said.
-const SAID_MS = TURN_SETTLE_MS + MEMBER_QUIET_MS + VOICE_QUIET_MS + 300;
+// Long enough that an answer that ended a turn is read.
+const SAID_MS = TURN_SETTLE_MS + MEMBER_DONE_MS + 300;
 
-class FakeVoice implements VoiceSession {
+class FakeSession implements VoiceSession {
   activated = 0;
   ended = 0;
   muted = false;
-  silent = false;
-  said: string[] = [];
   constructor(readonly events: VoiceSessionEvents) {}
   activate() {
     this.activated++;
   }
-  say(text: string) {
-    this.said.push(text);
-  }
   setMuted(muted: boolean) {
     this.muted = muted;
-  }
-  setSilent(silent: boolean) {
-    this.silent = silent;
   }
   end() {
     this.ended++;
   }
 }
 
+// A text that is read out. It makes no sound until the test plays it.
+class FakeReading implements Reading {
+  at = 0;
+  playing = false;
+  paused = false;
+  stopped = false;
+  over = false;
+  pauses = 0;
+  constructor(
+    readonly text: string,
+    readonly events: ReadingEvents,
+  ) {}
+  sounding() {
+    return this.playing && !this.paused && !this.stopped && !this.over;
+  }
+  position() {
+    return this.at;
+  }
+  pause() {
+    this.paused = true;
+    this.pauses++;
+  }
+  resume() {
+    this.paused = false;
+  }
+  stop() {
+    this.stopped = true;
+  }
+  end(whole: boolean) {
+    this.over = true;
+    this.events.onEnd(whole);
+  }
+}
+
 interface Connect {
-  voice: FakeVoice;
+  voice: FakeSession;
   open(): Promise<void>;
   fail(error: unknown): Promise<void>;
 }
@@ -107,13 +127,10 @@ function desk(opts: { hold?: number; holdLater?: boolean } = {}) {
   let ids = 0;
   let entries = 0;
   const connects: Connect[] = [];
-  const sent: {
-    text: string;
-    id: string;
-    at: number;
-    heard?: string;
-    said?: string;
-  }[] = [];
+  const readings: FakeReading[] = [];
+  // When the tone came.
+  const tones: number[] = [];
+  const sent: { text: string; id: string; at: number; heard?: string }[] = [];
   const drafts: string[] = [];
   // What the office answers each send, in order; then it takes every one.
   const answers: (() => Promise<void>)[] = [];
@@ -123,7 +140,7 @@ function desk(opts: { hold?: number; holdLater?: boolean } = {}) {
     now: () => now,
     newId: () => `m${++ids}`,
     connect: (events) => {
-      const voice = new FakeVoice(events);
+      const voice = new FakeSession(events);
       const { promise, resolve, reject } =
         Promise.withResolvers<VoiceSession>();
       connects.push({
@@ -142,10 +159,19 @@ function desk(opts: { hold?: number; holdLater?: boolean } = {}) {
       if (!holds) resolve(voice);
       return promise;
     },
-    send: (words, id, heard, said) => {
-      sent.push({ text: words, id, at: now, heard, said });
+    send: (words, id, heard) => {
+      sent.push({ text: words, id, at: now, heard });
       return answers.shift()?.() ?? Promise.resolve();
     },
+    read: (words, events) => {
+      // The speaker reads one text at a time.
+      const last = readings.at(-1);
+      expect(last === undefined || last.stopped || last.over).toBe(true);
+      const reading = new FakeReading(words, events);
+      readings.push(reading);
+      return reading;
+    },
+    tone: () => void tones.push(now),
     draft: (words) => void drafts.push(words),
     // As the Speak button: code goes, the words stay.
     speakable: (words) => words.replaceAll(CODE, "").trim(),
@@ -163,25 +189,30 @@ function desk(opts: { hold?: number; holdLater?: boolean } = {}) {
   const d = {
     call,
     connects,
+    readings,
+    tones,
     sent,
     drafts,
     answers,
     now: () => now,
     texts: () => sent.map((m) => m.text),
-    // The session that the member hears now.
-    get voice(): FakeVoice {
+    // The session that the member talks to now.
+    get voice(): FakeSession {
       const live = connects
         .map((c) => c.voice)
         .filter((v) => v.activated > 0 && v.ended === 0);
       expect(live).toHaveLength(1);
       return live[0];
     },
-    // All that any session was given to say, with the spaces between joined
-    // entries evened out.
-    said: () =>
-      connects
-        .flatMap((c) => c.voice.said)
-        .map((words) => words.replace(/\s+/g, " ").trim()),
+    // The text that is read out now.
+    get reading(): FakeReading {
+      const last = readings.at(-1);
+      expect(last !== undefined && !last.stopped && !last.over).toBe(true);
+      return last!;
+    },
+    // All that was given to read, with the spaces between joined entries
+    // evened out.
+    said: () => readings.map((r) => r.text.replace(/\s+/g, " ").trim()),
 
     async start(agent = { working: false, prompt: false }) {
       call.start(agent);
@@ -196,34 +227,42 @@ function desk(opts: { hold?: number; holdLater?: boolean } = {}) {
         checkShown();
       }
     },
-    sound(who: "member" | "voice", ms: number) {
+    // Sound in the member's mic, with no words.
+    sound(ms: number) {
       const { voice } = d;
-      return d.run(ms, () => voice.events.onSound(who));
+      return d.run(ms, () => voice.events.onSound());
     },
-    // One turn of the member's voice, with its words.
+    // The member begins to speak: sound, and no words yet.
+    begins() {
+      const { events } = d.voice;
+      events.onSound();
+      events.onHearing("");
+    },
+    // One turn of the member's voice. Its words come at its end.
     async speak(words: string, ms = 800) {
       const { voice } = d;
-      voice.events.onSound("member");
-      voice.events.onHearing(words.split(" ")[0]);
-      await d.run(ms, () => voice.events.onSound("member"));
+      d.begins();
+      await d.run(ms, () => voice.events.onSound());
       voice.events.onWords(words);
       await microtasks();
     },
-    // The voice says something by itself, at once.
-    quickWord(words: string) {
-      const { events } = d.voice;
-      events.onVoiceTurn("open");
-      events.onVoiceWords(words, true);
-      events.onVoiceTurn("closed");
+    // The reading sounds from where it is up to this place in its text.
+    async plays(to: number, ms = 1_000) {
+      const { reading } = d;
+      const from = reading.at;
+      reading.playing = true;
+      const ticks = Math.ceil(ms / TICK_MS);
+      let n = 0;
+      await d.run(ms, () => {
+        reading.at = from + Math.round(((to - from) * ++n) / ticks);
+      });
+      expect(reading.at).toBe(to);
     },
-    // One turn of the voice, with its words.
-    async voiceTells(words: string, ms = 1_000) {
-      const { voice } = d;
-      voice.events.onVoiceTurn("open");
-      voice.events.onVoiceWords(words.split(" ")[0], false);
-      await d.run(ms, () => voice.events.onSound("voice"));
-      voice.events.onVoiceWords(words, true);
-      voice.events.onVoiceTurn("closed");
+    // The reading sounds to its end.
+    async tells(ms = 1_000) {
+      const { reading } = d;
+      await d.plays(reading.text.length, ms);
+      reading.end(true);
       await microtasks();
     },
     entry(e: Entry, id = `e${++entries}`) {
@@ -249,12 +288,16 @@ function desk(opts: { hold?: number; holdLater?: boolean } = {}) {
       d.agent(false);
       await d.run(SAID_MS);
     },
-    // The member asks, the agent answers, the voice tells it.
-    async exchange(question: string, answer: string) {
+    // The member asks, and the agent's answer is given to read.
+    async asked(question: string, answer: string) {
       const id = await d.ask(question);
       await d.turn(user({ clientMessageId: id }), text(answer));
-      expect(d.said().at(-1)).toBe(answer);
-      await d.voiceTells(answer);
+      expect(d.reading.text).toBe(answer);
+    },
+    // The same, and it is read to its end.
+    async exchange(question: string, answer: string) {
+      await d.asked(question, answer);
+      await d.tells();
     },
   };
   return d;
@@ -321,7 +364,7 @@ describe("the member's words", () => {
     const d = desk();
     await d.start();
     await d.speak("First this");
-    await d.sound("member", SENT_MS + 500);
+    await d.sound(SENT_MS + 500);
     expect(d.sent).toEqual([]);
     d.voice.events.onWords("then that");
     await d.run(SENT_MS);
@@ -332,25 +375,13 @@ describe("the member's words", () => {
   it("go as one message when two parts are written down late, one after the other", async () => {
     const d = desk();
     await d.start();
-    await d.sound("member", 800);
+    await d.sound(800);
     await d.run(MEMBER_QUIET_MS + 500);
     d.voice.events.onWords("Look in the fridge");
     await d.run(WORDS_SETTLE_MS - 300);
     d.voice.events.onWords("and in the cellar");
     await d.run(SENT_MS);
     expect(d.texts()).toEqual(["Look in the fridge and in the cellar"]);
-  });
-
-  it("go to the agent when they talk over the voice", async () => {
-    const d = desk();
-    await d.start();
-    await d.exchange("What is left", "There is milk and there are two eggs");
-    d.voice.events.onVoiceWords("There is", false);
-    await d.sound("voice", 500);
-    d.voice.events.onSound("voice");
-    await d.speak("Wait, is the cheese gone");
-    await d.run(SENT_MS);
-    expect(d.texts().at(-1)).toBe("Wait, is the cheese gone");
   });
 
   // A slow office answer must not turn "do X" and "no, do Y" around.
@@ -370,33 +401,18 @@ describe("the member's words", () => {
 });
 
 describe("the voice heard through the mic", () => {
-  it("does not go to the agent when it began while the voice sounded", async () => {
+  it("does not go to the agent when it began while the voice sounded, or just after with several words", async () => {
     const d = desk();
     await d.start();
-    const id = await d.ask("What is left");
-    await d.turn(
-      user({ clientMessageId: id }),
-      text("The milk is in the fridge door behind the juice"),
-    );
-    const { voice } = d;
-    // What the voice says itself, and what it was given to say.
-    for (const [says, heard] of [
-      ["Sure, I am checking the kitchen list", "checking the kitchen list"],
-      ["It is behind", "the milk is in the fridge door"],
-      ["Got it", "got it"],
-    ]) {
-      voice.events.onVoiceWords(says, false);
-      voice.events.onSound("voice");
-      await d.run(300, () => voice.events.onSound("voice"));
-      voice.events.onSound("voice");
-      await d.speak(heard);
-      voice.events.onVoiceWords(says, true);
-      await d.run(SENT_MS + 500);
-      expect({ heard, sent: d.texts() }).toEqual({
-        heard,
-        sent: ["What is left"],
-      });
-    }
+    const answer = "The milk is in the fridge door behind the juice";
+    await d.asked("What is left", answer);
+    await d.plays(answer.length - 10);
+    await d.speak("the milk is in the fridge door");
+    await d.tells();
+    await d.run(100);
+    await d.speak("door behind the juice");
+    await d.run(SENT_MS + 500);
+    expect(d.texts()).toEqual(["What is left"]);
     // The same mic still takes the member's own words.
     await d.ask("Thank you, that helps");
   });
@@ -405,14 +421,17 @@ describe("the voice heard through the mic", () => {
   it("does not take a member's answer for an echo when it began after the voice had ended", async () => {
     const d = desk();
     await d.start();
-    await d.voiceTells("Do you want the red one or the blue one");
+    await d.turn(null, text("Do you want the red one or the blue one"));
+    await d.tells();
     await d.run(500);
     await d.speak("The blue one");
     await d.run(SENT_MS);
     expect(d.texts()).toEqual(["The blue one"]);
 
     // A short answer can come sooner.
-    await d.voiceTells("Shall I say yes or no");
+    await d.turn(null, text("Shall I say yes or no"));
+    await d.run(JOIN_WAIT_MS);
+    await d.tells();
     await d.run(200);
     await d.speak("Yes");
     await d.run(SENT_MS);
@@ -547,8 +566,7 @@ describe("what is read out at the end of a turn", () => {
     expect(d.said()).toEqual(["Milk."]);
   });
 
-  // Google loses a text that comes while the voice begins another one.
-  it("goes to the voice one at a time", async () => {
+  it("is read one at a time", async () => {
     const d = desk();
     await d.start();
     const answered = (id: string, answer: string) => {
@@ -558,20 +576,20 @@ describe("what is read out at the end of a turn", () => {
       d.agent(false);
     };
     answered(await d.ask("Milk"), "Milk is on the list.");
-    await d.run(TURN_SETTLE_MS + 700);
+    await d.run(SAID_MS);
     expect(d.said()).toEqual(["Milk is on the list."]);
-    // The next one is ready before the voice has begun.
+    // The next one is ready before the first one sounds.
     d.call.typed("typed");
     answered("typed", "So are the eggs.");
     await d.run(300);
     expect(d.said()).toEqual(["Milk is on the list."]);
-    await d.voiceTells("Milk is on the list.", 2_000);
+    await d.tells(2_000);
     expect(d.said()).toEqual(["Milk is on the list."]);
     await d.run(SAID_MS);
     expect(d.said()).toEqual(["Milk is on the list.", "So are the eggs."]);
   });
 
-  it("waits until neither side speaks", async () => {
+  it("waits until the member has finished", async () => {
     const d = desk();
     await d.start();
     const id = await d.ask("What is left");
@@ -579,10 +597,6 @@ describe("what is read out at the end of a turn", () => {
     d.agent(true);
     d.entry(text("Milk."));
     d.agent(false);
-    d.voice.events.onVoiceWords("One second", false);
-    await d.sound("voice", 1_500);
-    expect(d.said()).toEqual([]);
-    d.voice.events.onVoiceWords("One second", true);
     await d.speak("I mean the small fridge", 1_500);
     expect(d.said()).toEqual([]);
     await d.run(JOIN_WAIT_MS + SENT_MS);
@@ -598,10 +612,10 @@ describe("what is read out at the end of a turn", () => {
     d.entry(text("Milk."));
     d.agent(false);
     const { voice } = d;
-    const fan = () => voice.events.onSound("member");
+    const fan = () => voice.events.onSound();
     await d.run(NOISE_AFTER_MS - 1_000, fan);
     expect(d.said()).toEqual([]);
-    await d.run(SAID_MS + 1_000, fan);
+    await d.run(MEMBER_DONE_MS + 1_000, fan);
     expect(d.said()).toEqual(["Milk."]);
   });
 
@@ -625,6 +639,7 @@ describe("what is read out at the end of a turn", () => {
       d.entry(text("Wine."));
       await d.run(SAID_MS);
       expect(d.said()).toEqual(["Milk."]);
+      await d.tells();
       d.agent(false);
       await d.run(SAID_MS);
       expect(d.said()).toEqual(["Milk.", "Wine."]);
@@ -657,28 +672,27 @@ describe("what is read out at the end of a turn", () => {
           said: ["Milk is on the list"],
         });
         // The next session's turns are told again.
-        await d.voiceTells("Milk is on the list");
+        await d.tells();
         await d.exchange("And eggs", "Eggs too");
       }
   });
 
-  it("is cut at the limit, with the mark that tells the voice so", async () => {
+  it("is cut at the limit, between words, and then says that the rest is in the chat", async () => {
     const d = desk();
     await d.start();
     d.call.typed("typed");
     const fits = "a".repeat(MAX_SPOKEN_CHARS);
     await d.turn(user({ clientMessageId: "typed" }), text(fits));
     expect(d.said()).toEqual([fits]);
+    await d.tells();
 
     const long = "word ".repeat(MAX_SPOKEN_CHARS).trim();
     d.call.typed("typed-2");
     await d.turn(user({ clientMessageId: "typed-2" }), text(long));
-    const cut = d.voice.said[1];
-    expect(cut.endsWith(CUT_MARK)).toBe(true);
-    const kept = cut.slice(0, -CUT_MARK.length);
-    expect(long.startsWith(kept)).toBe(true);
+    const [, kept] = /^([^]*)\n\n<line rest>$/.exec(d.reading.text)!;
     expect(kept.length).toBeLessThanOrEqual(MAX_SPOKEN_CHARS);
-    expect(kept.length).toBeGreaterThan(MAX_SPOKEN_CHARS / 2);
+    expect(kept.length).toBeGreaterThan(MAX_SPOKEN_CHARS - 10);
+    expect(new Set(kept.split(" "))).toEqual(new Set(["word"]));
   });
 
   it("is an office line for a failure or for code alone, and nothing for a turn with nothing to tell", async () => {
@@ -709,6 +723,7 @@ describe("what is read out at the end of a turn", () => {
       await d.turn(first, ...(rest as Entry[]));
       await d.run(2_000);
       expect({ what, said: d.said() }).toEqual({ what, said });
+      if (said.length) await d.tells();
       // The next turn is read as usual.
       await d.turn(null, text("Later."));
       expect({ what, last: d.said().at(-1) }).toEqual({ what, last: "Later." });
@@ -729,7 +744,7 @@ describe("what is read out at the end of a turn", () => {
 });
 
 // The member speaks when an answer is ready and not told yet. Only the newest
-// words' answer can follow it, so both go to the voice as one text; it never
+// words' answer can follow it, so both are read as one text; it never
 // waits for an answer that takes long or does not come.
 describe("an answer that waits while newer words are with the agent", () => {
   const FIRST = "The fridge is fine.";
@@ -743,10 +758,10 @@ describe("an answer that waits while newer words are with the agent", () => {
     d.entry(user({ clientMessageId: first }));
     d.agent(true);
     d.entry(text(FIRST));
-    d.voice.events.onSound("member");
+    d.voice.events.onSound();
     d.voice.events.onHearing("And");
     d.agent(false);
-    await d.run(800, () => d.voice.events.onSound("member"));
+    await d.run(800, () => d.voice.events.onSound());
     d.voice.events.onWords("And where are you");
     await d.run(SENT_MS);
     expect(d.sent).toHaveLength(2);
@@ -769,10 +784,10 @@ describe("an answer that waits while newer words are with the agent", () => {
     d.entry(text(SECOND));
     d.agent(false);
     await d.run(SAID_MS);
-    expect(d.voice.said).toEqual([`${FIRST}\n\n${SECOND}`]);
-    await d.voiceTells("The fridge is fine, and I am in the office");
+    expect(d.readings.map((r) => r.text)).toEqual([`${FIRST}\n\n${SECOND}`]);
+    await d.tells();
     await d.run(JOIN_WAIT_MS + SAID_MS);
-    expect(d.voice.said).toHaveLength(1);
+    expect(d.readings.map((r) => r.text)).toHaveLength(1);
   });
 
   // The words found no next step in the running turn, so they start their own.
@@ -795,7 +810,7 @@ describe("an answer that waits while newer words are with the agent", () => {
     d.entry(text(SECOND));
     d.agent(false);
     await d.run(SAID_MS);
-    expect(d.voice.said).toEqual([`${FIRST}\n\n${SECOND}`]);
+    expect(d.readings.map((r) => r.text)).toEqual([`${FIRST}\n\n${SECOND}`]);
   });
 
   it("is told alone after the wait, and the newer answer after it", async () => {
@@ -805,7 +820,7 @@ describe("an answer that waits while newer words are with the agent", () => {
     expect(d.said()).toEqual([]);
     await d.run(800);
     expect(d.said()).toEqual([FIRST]);
-    await d.voiceTells(FIRST);
+    await d.tells();
     d.entry(text(SECOND));
     d.agent(false);
     await d.run(SAID_MS);
@@ -858,7 +873,7 @@ describe("an answer that waits while newer words are with the agent", () => {
       happens(d);
       await untilOf(d, JOIN_WAIT_MS - 1_000);
       expect(d.said().join(" ")).toStartWith(FIRST);
-      await d.voiceTells(FIRST);
+      await d.tells();
       await d.run(SAID_MS);
       expect(d.said().join(" ")).toBe(told.join(" "));
     },
@@ -879,7 +894,8 @@ describe("an answer that waits while newer words are with the agent", () => {
     d.agent(false);
     await d.run(SENT_MS + RESEND_AFTER_MS + 1_000);
     expect(d.drafts).toEqual(["And where are you"]);
-    await d.voiceTells("One moment", 500);
+    await d.run(SAID_MS);
+    await d.tells();
     await d.run(SAID_MS);
     expect(d.said().toSorted()).toEqual([lineOf("notSent"), FIRST].toSorted());
   });
@@ -898,11 +914,10 @@ describe("an answer that waits while newer words are with the agent", () => {
     d.entry(text(SECOND));
     d.agent(false);
     await d.run(SAID_MS);
-    expect(d.voice.said).toEqual([`${FIRST}\n\n${SECOND}`]);
+    expect(d.readings.map((r) => r.text)).toEqual([`${FIRST}\n\n${SECOND}`]);
   });
 
-  // Google leaves an answer out when it comes behind "something went wrong" in
-  // one text.
+  // The agent is told what was heard of its words, never of the office's.
   it("is not in one text with an office line, and the order stays", async () => {
     const d = desk();
     await d.start();
@@ -917,10 +932,10 @@ describe("an answer that waits while newer words are with the agent", () => {
       d.agent(false);
     }
     await d.run(1_000);
-    expect(d.voice.said).toEqual([lineOf("failed")]);
-    await d.voiceTells("Something went wrong");
+    expect(d.readings.map((r) => r.text)).toEqual([lineOf("failed")]);
+    await d.tells();
     await d.run(SAID_MS);
-    expect(d.voice.said).toEqual([lineOf("failed"), SECOND]);
+    expect(d.readings.map((r) => r.text)).toEqual([lineOf("failed"), SECOND]);
   });
 
   it("leaves room for the newer answer when it is long itself", async () => {
@@ -938,518 +953,415 @@ describe("an answer that waits while newer words are with the agent", () => {
       d.agent(false);
     }
     await d.run(SAID_MS);
-    expect(d.voice.said).toHaveLength(1);
-    expect(d.voice.said[0]).toEndWith(`${CUT_MARK}\n\n${SECOND}`);
+    expect(d.readings).toHaveLength(1);
+    expect(d.reading.text).toEndWith(`${lineOf("rest")}\n\n${SECOND}`);
+  });
+
+  // The office refuses a longer text (MAX_SPEAK_WEIGHT), and a Chinese
+  // character counts twice.
+  it("is told by itself when one request cannot take both", async () => {
+    const d = desk();
+    await d.start();
+    const long = "牛奶。".repeat(MAX_SPOKEN_CHARS);
+    const [a, b] = [await d.ask("Read it to me"), await d.ask("Read more")];
+    for (const id of [a, b]) {
+      d.entry(user({ clientMessageId: id }));
+      d.agent(true);
+      d.entry(text(long));
+      d.agent(false);
+    }
+    await d.run(SAID_MS);
+    await d.tells();
+    await d.run(SAID_MS);
+    expect(d.readings).toHaveLength(2);
+    expect(d.readings[1].text).toBe(d.readings[0].text);
+    for (const { text: part } of d.readings)
+      expect(speechWeight(part)).toBeLessThanOrEqual(MAX_SPEAK_WEIGHT.google);
   });
 });
 
-// The agent has its whole answer in the chat. The next message says how much
-// of it the member heard.
-describe("what the member heard of an answer they cut", () => {
+// Everything the agent wrote is read, unless the member speaks over it.
+describe("a member who speaks while an answer is read", () => {
   const ANSWER = "You have milk and two eggs";
+  const heardOf = (d: ReturnType<typeof desk>) => d.sent.map((m) => m.heard);
 
-  // The voice begins `told`, one piece after `gap` more ms of sound, and the
-  // member cuts it `last` ms after the last piece. No written words yet.
-  async function cut(
-    d: ReturnType<typeof desk>,
-    pieces: string[],
-    { gap = HEARD_LAG_MS + 500, last = 500 } = {},
-  ) {
-    const { events } = d.voice;
-    events.onVoiceTurn("open");
-    for (const [i, piece] of pieces.entries()) {
-      events.onVoiceWords(piece, false);
-      await d.sound("voice", i < pieces.length - 1 ? gap : last);
-    }
-    events.onVoiceTurn("cut");
-    events.onVoiceWords(pieces.at(-1)!, true);
-    events.onVoiceTurn("closed");
-  }
   async function answered(answer = ANSWER) {
     const d = desk();
     await d.start();
-    const id = await d.ask("What is left");
-    await d.turn(user({ clientMessageId: id }), text(answer));
-    expect(d.said()).toEqual([answer]);
+    await d.asked("What is left", answer);
     return d;
   }
-  const heardOf = (d: ReturnType<typeof desk>) => d.sent.map((m) => m.heard);
 
-  // The written words come before their sound.
-  it("is what was written a while before the cut, and only the next message says it", async () => {
+  it("holds it at once, before any word is written, and ends it with their words, however long it is", async () => {
+    for (const answer of [ANSWER, `${ANSWER}, ${"and juice ".repeat(150)}`]) {
+      const d = await answered(answer.trim());
+      const { reading } = d;
+      await d.plays("You have milk ".length);
+      d.begins();
+      expect([reading.paused, reading.stopped]).toEqual([true, false]);
+      // It stays silent over a long turn.
+      const { voice } = d;
+      await d.run(6_000, () => {
+        voice.events.onSound();
+        expect(reading.paused).toBe(true);
+      });
+      voice.events.onWords("Wait, is the cheese gone");
+      expect(reading.stopped).toBe(true);
+      await d.run(SENT_MS);
+      expect(d.texts().at(-1)).toBe("Wait, is the cheese gone");
+      // It is over for good.
+      await d.run(JOIN_WAIT_MS + 5_000);
+      expect(d.readings).toHaveLength(1);
+    }
+  });
+
+  // An echo, or a cough.
+  it.each([
+    ["the voice itself", "milk and two eggs"],
+    ["no words", ""],
+  ])("does not end it with %s: it goes on at once", async (_what, words) => {
     const d = await answered();
-    await cut(d, ["You have milk", ANSWER]);
+    const { reading } = d;
+    await d.plays(ANSWER.length - 5);
+    await d.speak(words, 500);
+    expect([reading.paused, reading.stopped, reading.pauses]).toEqual([
+      false,
+      false,
+      1,
+    ]);
+    await d.tells();
+    await d.run(SENT_MS + SAID_MS);
+    expect(d.texts()).toEqual(["What is left"]);
+    expect(d.readings).toHaveLength(1);
+  });
+
+  // On a loudspeaker each echo would hold it again.
+  it("is not held a second time by an echo, but still ends with their words", async () => {
+    const d = await answered(`${ANSWER} ${"and juice ".repeat(20)}`.trim());
+    const { reading } = d;
+    await d.plays(ANSWER.length);
+    await d.speak("milk and two eggs", 500);
+    await d.plays(ANSWER.length + 20);
+    await d.speak("and juice and juice", 500);
+    expect([reading.pauses, reading.stopped]).toEqual([1, false]);
+    await d.plays(ANSWER.length + 40);
+    await d.speak("Stop, please", 500);
+    expect(reading.stopped).toBe(true);
+    await d.run(SENT_MS);
+    expect(d.texts().slice(1)).toEqual(["Stop, please"]);
+    // The next answer is held again.
+    await d.turn(user({ clientMessageId: d.sent[1].id }), text("I stopped"));
+    await d.plays(4);
+    d.begins();
+    expect(d.reading.paused).toBe(true);
+  });
+
+  // The whole answer holds many words. Only those that sound now can come back
+  // through the mic.
+  it("is heard when their word stands elsewhere in the answer", async () => {
+    const filler = "the shelf is full of juice and bread and rice ";
+    const answer = `Yes, ${filler.repeat(6)}so I can stop here`;
+    for (const word of ["Yes", "Stop"]) {
+      const d = await answered(answer);
+      await d.plays(filler.length * 3);
+      await d.speak(word, 300);
+      await d.run(SENT_MS);
+      expect({ word, last: d.texts().at(-1) }).toEqual({ word, last: word });
+      expect(d.readings[0].stopped).toBe(true);
+    }
+  });
+
+  // Google does not always end a turn.
+  it("does not hold it for good when their turn gets no words and no end", async () => {
+    const d = await answered();
+    const { reading } = d;
+    await d.plays(9);
+    d.begins();
+    await d.run(1_500);
+    expect(reading.paused).toBe(true);
+    await d.run(3_500);
+    expect([reading.paused, reading.stopped]).toEqual([false, false]);
+  });
+
+  it("does not hold it with a noise that begins no turn", async () => {
+    const d = await answered();
+    const { voice, reading } = d;
+    reading.playing = true;
+    await d.run(3_000, () => voice.events.onSound());
+    expect(reading.pauses).toBe(0);
+  });
+
+  // The words come between the request for the sound and the sound.
+  it("puts it back when nothing of it sounded yet: it is told with the newer answer, or after noise at once", async () => {
+    const d = await answered();
+    // One more answer is ready behind it.
+    await d.turn(null, text("The build is done."));
+    d.begins();
+    expect(d.reading.paused).toBe(true);
+    await d.speak("And where are you");
+    expect(d.readings[0].stopped).toBe(true);
+    await d.run(SENT_MS);
+    expect(d.sent).toHaveLength(2);
+    // The agent need not know: it is told to the member yet.
+    expect(d.sent[1].heard).toBeUndefined();
+    await d.turn(user({ clientMessageId: d.sent[1].id }), text("At home."));
+    expect(d.readings.map((r) => r.text)).toEqual([
+      ANSWER,
+      `${ANSWER}\n\nThe build is done.\n\nAt home.`,
+    ]);
+
+    const noise = await answered();
+    await noise.speak("", 500);
+    expect([noise.reading.paused, noise.readings.length]).toEqual([false, 1]);
+  });
+
+  it("puts an office line back too, before the answers that wait", async () => {
+    const d = desk();
+    await d.start();
+    d.agent(true);
+    d.agent(false, true);
+    await d.run(SAID_MS);
+    expect(d.said()).toEqual([lineOf("prompt")]);
+    d.agent(true);
+    d.entry(text("It is gone."));
+    d.agent(false);
+    await d.ask("What is it");
+    await d.run(SAID_MS);
+    await d.tells();
+    await d.run(JOIN_WAIT_MS + SAID_MS);
+    const line = lineOf("prompt");
+    expect(d.said()).toEqual([line, line, "It is gone."]);
+  });
+
+  // The agent has its whole answer in the chat. The next message says how much
+  // of it the member heard.
+  it("tells the agent about the words that sounded, once, with the member's next message", async () => {
+    const d = await answered();
+    await d.plays("You have milk a".length);
     await d.ask("Wait, no cheese");
     await d.ask("Thank you");
+    // Not half a word.
     expect(heardOf(d)).toEqual([undefined, "You have milk", undefined]);
 
     const soon = await answered();
-    await cut(soon, ["You have milk"]);
+    await soon.plays(2);
     await soon.ask("Wait, no cheese");
     expect(heardOf(soon)).toEqual([undefined, ""]);
+
+    // No spaces to cut at.
+    const cjk = await answered("牛奶和两个鸡蛋都在冰箱里");
+    await cjk.plays(5);
+    await cjk.ask("等一下");
+    expect(heardOf(cjk)).toEqual([undefined, "牛奶和两个"]);
   });
 
-  it("is nothing to say for an answer told to its end, for a quick word and for an office line", async () => {
+  it("tells the agent nothing about an answer read to its end, or about an office line", async () => {
     const whole = await answered();
-    await whole.voiceTells(ANSWER);
+    await whole.tells();
     await whole.ask("Thank you");
     expect(heardOf(whole)).toEqual([undefined, undefined]);
-
-    const quick = desk();
-    await quick.start();
-    await quick.ask("What is left");
-    await cut(quick, ["One second"], { last: HEARD_LAG_MS + 500 });
-    await quick.ask("In the small fridge");
-    expect(heardOf(quick)).toEqual([undefined, undefined]);
 
     const line = desk();
     await line.start();
     const id = await line.ask("What is left");
     await line.turn(user({ clientMessageId: id }), error());
     expect(line.said()).toEqual([lineOf("failed")]);
-    await cut(line, ["Something went"], { last: HEARD_LAG_MS + 500 });
+    await line.plays(8);
     await line.ask("Try again");
+    expect(line.readings[0].stopped).toBe(true);
     expect(heardOf(line)).toEqual([undefined, undefined]);
   });
 
-  // A door or a cough stops the voice too.
-  it("waits for the next words when a noise cut the voice, and is dropped when a newer answer is told first", async () => {
-    const noise = await answered();
-    await cut(noise, ["You have milk", ANSWER]);
-    await noise.run(5_000);
-    await noise.ask("Sorry, go on");
-    expect(heardOf(noise)).toEqual([undefined, "You have milk"]);
-
-    const newer = await answered();
-    await cut(newer, ["You have milk", ANSWER]);
-    await newer.turn(null, text("The build is done"));
-    await newer.voiceTells("The build is done");
-    await newer.ask("Thank you");
-    expect(heardOf(newer)).toEqual([undefined, undefined]);
-  });
-
-  it("is nothing for an answer that the voice had not begun, and all its parts for one in several", async () => {
-    const early = await answered();
-    await early.ask("Wait, no cheese");
-    expect(heardOf(early)).toEqual([undefined, ""]);
-
-    const parts = await answered();
-    parts.voice.events.onVoiceTurn("open");
-    parts.voice.events.onVoiceWords("You have milk", true);
-    await parts.sound("voice", 500);
-    await cut(parts, ["and two eggs"], { last: HEARD_LAG_MS + 500 });
-    await parts.ask("Wait, no cheese");
-    expect(heardOf(parts)[1]).toBe("You have milk and two eggs");
-  });
-
-  it("is said of an answer that a lost session cut, and not of one whose turn stayed open", async () => {
-    const lost = await answered();
-    lost.voice.events.onVoiceTurn("open");
-    lost.voice.events.onVoiceWords("You have milk", false);
-    lost.voice.events.onReplace();
-    await lost.sound("voice", HEARD_LAG_MS + 500);
-    lost.connects[0].voice.events.onLost();
-    await lost.run(1_000);
-    expect(lost.voice).toBe(lost.connects[1].voice);
-    await lost.ask("Are you there");
-    expect(heardOf(lost)).toEqual([undefined, "You have milk"]);
-
-    const open = await answered();
-    open.voice.events.onVoiceTurn("open");
-    open.voice.events.onVoiceWords(ANSWER, true);
-    await open.sound("voice", HEARD_LAG_MS + 500);
-    await open.run(VOICE_OPEN_MS + 500);
-    open.voice.events.onVoiceTurn("cut");
-    await open.ask("Thank you");
-    expect(heardOf(open)).toEqual([undefined, undefined]);
-  });
-
-  it("is the end of a long part, within the limit of the message", async () => {
+  it("tells the agent the end of a long part, within the limit of the message", async () => {
     const told = Array.from({ length: 200 }, (_, i) => `word${i}`).join(" ");
     const d = await answered(told);
-    await cut(d, [told], { last: HEARD_LAG_MS + 500 });
+    const at = told.indexOf("word150 ");
+    await d.plays(at);
     await d.ask("Stop, that is enough");
     const heard = d.sent[1].heard!;
     expect(heard.length).toBeLessThanOrEqual(MAX_HEARD_CHARS);
     expect(heard.length).toBeGreaterThan(MAX_HEARD_CHARS / 2);
-    expect(told).toEndWith(heard);
+    // Whole words, up to about the place.
+    expect(told.split(" ")).toContain(heard.split(" ")[0]);
+    expect(heard).toMatch(/ word1(48|49)$/);
   });
 });
 
-// Google does not always end the voice's quick word. A text that it gets then
-// is lost or comes out as nonsense.
-describe("a turn of the voice that does not end", () => {
-  async function openTurn(opts?: Parameters<typeof desk>[0]) {
-    const d = desk(opts);
-    await d.start();
-    const id = await d.ask("What is left");
-    d.voice.events.onVoiceTurn("open");
-    d.voice.events.onVoiceWords("One second", false);
-    await d.sound("voice", 600);
-    return { d, id, old: d.voice };
+// People stop for a second or two inside a paragraph.
+describe("while the member talks", () => {
+  // One paragraph of about 20 s.
+  async function paragraph(d: ReturnType<typeof desk>, during?: () => void) {
+    for (const [i, [part, pause]] of (
+      [
+        ["So I was looking at the page this morning", 1_000],
+        ["and people do not read all of that", 1_500],
+        ["and what I would like is", 2_000],
+        ["something with a picture at the top", 1_200],
+        ["and then the prices at the end", 0],
+      ] as const
+    ).entries()) {
+      await d.speak(part, 3_000);
+      if (i === 1) during?.();
+      await d.run(pause);
+    }
   }
-  const answer = (d: ReturnType<typeof desk>, id: string) => {
-    d.entry(user({ clientMessageId: id }));
+
+  it("nothing sounds in the pauses of a paragraph, and one tone comes after it", async () => {
+    const d = desk();
+    await d.start();
+    await paragraph(d);
+    const ended = d.now();
+    expect([d.tones, d.said()]).toEqual([[], []]);
     d.agent(true);
-    d.entry(text("Milk."));
-    d.agent(false);
-  };
-
-  it("holds the answer until it ends", async () => {
-    const { d, id, old } = await openTurn();
-    answer(d, id);
-    await d.run(VOICE_OPEN_MS - 300);
+    await d.run(15_000);
+    expect(d.tones).toHaveLength(1);
+    const after = d.tones[0] - ended;
+    expect(after).toBeGreaterThan(2_000);
+    expect(after).toBeLessThanOrEqual(MEMBER_DONE_MS + 300);
     expect(d.said()).toEqual([]);
-    old.events.onVoiceWords("One second", true);
-    old.events.onVoiceTurn("closed");
-    await d.run(500);
-    expect(old.said).toEqual(["Milk."]);
-    expect(d.connects).toHaveLength(1);
+    expect(d.texts().join(" ")).toEndWith("and then the prices at the end");
   });
 
-  it("is left behind for a new session, which tells the answer; with nothing to tell it stays", async () => {
-    const { d, id, old } = await openTurn();
-    await d.run(VOICE_OPEN_MS + 3_000);
-    expect(d.connects).toHaveLength(1);
-    answer(d, id);
+  it("an answer and an office line that are ready in a paragraph wait for its end", async () => {
+    const d = desk();
+    await d.start();
+    await paragraph(d, () => {
+      d.agent(false, true);
+      d.agent(true);
+      d.entry(text("The build is done"));
+      d.agent(false);
+    });
+    expect([d.tones, d.said()]).toEqual([[], []]);
+    await d.run(MEMBER_DONE_MS + 300);
+    expect(d.said()).toEqual([lineOf("prompt")]);
+    await d.tells();
+    await d.run(JOIN_WAIT_MS + SAID_MS);
+    expect(d.said()).toEqual([lineOf("prompt"), "The build is done"]);
+  });
+});
+
+// The sign that the member was heard. No word is made up for it.
+describe("the tone", () => {
+  it("comes once in a wait, also when the member says more, and again after something was read", async () => {
+    const d = desk();
+    await d.start();
+    const id = await d.ask("What is left");
+    await d.run(3_000);
+    expect(d.tones).toHaveLength(1);
+    await d.ask("In the small fridge");
+    await d.run(5_000);
+    expect(d.tones).toHaveLength(1);
+    await d.turn(user({ clientMessageId: id }), text("Milk."));
+    await d.run(JOIN_WAIT_MS);
+    await d.tells();
+    await d.run(3_000);
+    expect(d.tones).toHaveLength(1);
+    await d.ask("And eggs");
+    await d.run(3_000);
+    expect(d.tones).toHaveLength(2);
+  });
+
+  it("does not come when the answer is there by then, nor after it", async () => {
+    const d = desk();
+    await d.start();
+    const id = await d.ask("What is left");
+    await d.turn(user({ clientMessageId: id }), text("Milk."));
+    expect(d.said()).toEqual(["Milk."]);
+    await d.tells();
+    await d.run(5_000);
+    expect(d.tones).toEqual([]);
+  });
+
+  it("does not come after a noise, an empty turn or an echo", async () => {
+    const d = desk();
+    await d.start();
+    await d.sound(1_500);
+    await d.run(4_000);
+    await d.speak("");
+    await d.run(4_000);
+    await d.turn(null, text("The build is done and it is green"));
+    await d.plays(18);
+    await d.speak("The build is done");
+    await d.tells();
+    await d.run(5_000);
+    expect(d.tones).toEqual([]);
+    // The same member is heard.
+    await d.ask("Thank you");
+    await d.run(3_000);
+    expect(d.tones).toHaveLength(1);
+  });
+
+  it("comes for the next words after a turn that had nothing to tell", async () => {
+    const d = desk();
+    await d.start();
+    const id = await d.ask("Thank you");
+    await d.run(2_000);
+    await d.turn(user({ clientMessageId: id }), text(NO_UPDATE));
+    await d.ask("One more thing");
+    await d.run(2_000);
+    expect(d.tones).toHaveLength(2);
+    expect(d.said()).toEqual([]);
+  });
+});
+
+describe("a reading that breaks off", () => {
+  it("is followed by the line about the rest, before the next answer", async () => {
+    const d = desk();
+    await d.start();
+    await d.asked("What is left", "You have milk and two eggs");
+    await d.plays(9);
+    await d.turn(null, text("The build is done"));
+    d.reading.end(false);
     await d.run(SAID_MS);
-    expect(d.connects).toHaveLength(2);
-    expect(old.said).toEqual([]);
-    expect(old.ended).toBe(1);
-    expect(d.voice.said).toEqual(["Milk."]);
+    expect(d.said().slice(1)).toEqual([lineOf("rest")]);
+    await d.tells();
+    await d.run(SAID_MS);
+    expect(d.said().slice(1)).toEqual([lineOf("rest"), "The build is done"]);
+    expect(d.call.view.voice).toBe("own");
   });
 
-  it("is not left while the member speaks", async () => {
-    const { d, id, old } = await openTurn({ holdLater: true });
-    answer(d, id);
-    await d.run(VOICE_OPEN_MS + 500);
-    old.events.onSound("member");
-    old.events.onHearing("And");
-    await d.connects[1].open();
-    await d.run(800, () => old.events.onSound("member"));
-    expect([old.ended, d.connects[1].voice.activated]).toEqual([0, 0]);
-    old.events.onWords("And the cheese");
-    await d.run(SENT_MS + 500);
-    expect(d.texts().at(-1)).toBe("And the cheese");
-    expect([old.ended, d.connects[1].voice.activated]).toEqual([1, 1]);
-  });
+  // It would ask for itself without end.
+  it("is not followed by that line when it was a line itself, or when nothing sounds", async () => {
+    const d = desk();
+    await d.start();
+    await d.asked("What is left", "You have milk and two eggs");
+    await d.plays(9);
+    d.reading.end(false);
+    await d.run(SAID_MS);
+    await d.plays(5);
+    d.reading.end(false);
+    await d.run(10_000);
+    expect(d.said().slice(1)).toEqual([lineOf("rest")]);
 
-  it("gets the answer after all when the new session does not open", async () => {
-    const { d, id, old } = await openTurn({ holdLater: true });
-    answer(d, id);
-    await d.run(VOICE_OPEN_MS + SAID_MS);
-    expect(d.connects).toHaveLength(2);
-    expect(old.said).toEqual([]);
-    await d.connects[1].fail(new Error("no"));
-    await d.run(1_000);
-    expect(old.said).toEqual(["Milk."]);
-    expect(d.call.view.phase).toBe("live");
+    const silent = desk();
+    await silent.start();
+    await silent.asked("What is left", "You have milk");
+    silent.reading.end(false);
+    await silent.run(10_000);
+    expect(silent.readings).toHaveLength(1);
+    expect(silent.call.view.voice).toBe("none");
   });
 });
 
-// The voice alone knows nothing. It may say that it heard, and no more.
-describe("a quick word that goes on", () => {
-  const says = async (d: ReturnType<typeof desk>, words: string, ms = 500) => {
-    d.voice.events.onVoiceTurn("open");
-    d.voice.events.onVoiceWords(words, false);
-    await d.sound("voice", ms);
-  };
-
-  it.each([
-    ["is long", "w".repeat(QUICK_WORD_CHARS + 1), 300],
-    [
-      "is long in a script with no spaces",
-      "冷".repeat(QUICK_WORD_CHARS_CJK + 1),
-      300,
-    ],
-    ["sounds long", "Hmm", QUICK_WORD_SOUND_MS + 300],
-  ])(
-    "is not heard any more when it %s, and a new session follows",
-    async (_what, words, ms) => {
-      const d = desk({ holdLater: true });
-      await d.start();
-      // An answer from before these words does not excuse it.
-      await d.exchange("Who are you", "I am your agent.");
-      await d.ask("What is left");
-      const old = d.voice;
-      await says(d, words, ms);
-      expect(old.silent).toBe(true);
-      await d.run(VOICE_OPEN_MS + 1_000);
-      expect(d.connects).toHaveLength(2);
-      await d.connects[1].open();
-      await d.run(3_000);
-      expect(d.voice).toBe(d.connects[1].voice);
-      expect(d.voice.silent).toBe(false);
-      // The new one can do it too, and is left also when its turn ends.
-      await d.ask("And the cheese");
-      await says(d, words, ms);
-      expect(d.voice.silent).toBe(true);
-      d.voice.events.onVoiceTurn("closed");
-      expect(d.voice.silent).toBe(false);
-      await d.run(500);
-      expect(d.connects).toHaveLength(3);
-    },
-  );
-
-  it("is left alone when it is short, and so is an answer of any length", async () => {
-    const d = desk();
-    await d.start();
-    const id = await d.ask("What is left");
-    await says(d, "w".repeat(QUICK_WORD_CHARS));
-    d.voice.events.onVoiceWords("w".repeat(QUICK_WORD_CHARS), true);
-    d.voice.events.onVoiceTurn("closed");
-    await d.turn(user({ clientMessageId: id }), text("Milk and more."));
-    expect(d.said()).toEqual(["Milk and more."]);
-    await says(d, "milk ".repeat(QUICK_WORD_CHARS), 2 * QUICK_WORD_SOUND_MS);
-    expect(d.voice.silent).toBe(false);
-    expect(d.connects).toHaveLength(1);
-  });
-
-  // Its own sound in the mic, or a "yes, yes" that does not stop it.
-  it.each([
-    ["the voice's own words", "milk and eggs"],
-    ["the member", "Yes, yes"],
-  ])("is not an answer that goes on over words of %s", async (_who, over) => {
-    const d = desk();
-    await d.start();
-    const id = await d.ask("What is left");
-    const answer = `Milk and eggs ${"and juice ".repeat(QUICK_WORD_CHARS)}`;
-    await d.turn(user({ clientMessageId: id }), text(answer));
-    expect(d.said()).toEqual([answer.trim()]);
-    await says(d, "Milk and eggs");
-    d.voice.events.onSound("voice");
-    await d.speak(over, 300);
-    d.voice.events.onVoiceWords(answer, false);
-    await d.sound("voice", 500);
-    expect(d.voice.silent).toBe(false);
-    expect(d.connects).toHaveLength(1);
-  });
-});
-
-// The voice says "Let me see." by itself after the member's words. The message
-// carries it, so that the chat matches what they heard.
-describe("the quick word that a message carries", () => {
-  const saidOf = (d: ReturnType<typeof desk>) => d.sent.map((m) => m.said);
-
-  it("is the one after its words, also when the voice began just before they were written", async () => {
-    const d = desk();
-    await d.start();
-    await d.speak("What is left");
-    d.quickWord("Let me see.");
-    await d.run(SENT_MS);
-    await d.ask("And the cheese");
-
-    const { events } = d.voice;
-    events.onSound("member");
-    events.onHearing("");
-    await d.sound("member", 800);
-    events.onVoiceTurn("open");
-    events.onVoiceWords("Okay", false);
-    events.onHearing("Then buy");
-    events.onWords("Then buy some");
-    events.onVoiceWords("Okay.", true);
-    events.onVoiceTurn("closed");
-    await d.run(SENT_MS);
-    expect(saidOf(d)).toEqual(["Let me see.", undefined, "Okay."]);
-  });
-
-  it("is both quick words when a pause cut the sentence in two", async () => {
-    const d = desk();
-    await d.start();
-    await d.speak("Look in the fridge");
-    d.quickWord("One second.");
-    await d.run(MEMBER_QUIET_MS - 400);
-    await d.speak("and in the cellar");
-    d.quickWord("Got it.");
-    await d.run(SENT_MS);
-    expect(d.sent.map((m) => [m.text, m.said])).toEqual([
-      ["Look in the fridge and in the cellar", "One second. Got it."],
-    ]);
-  });
-
-  // The words of an answer can still come after the member's own.
-  it.each([
-    ["is still being written", false],
-    ["has a written part that ended", true],
-  ])(
-    "is not the end of an answer that the member cut while it %s",
-    async (_, done) => {
-      const d = desk();
-      await d.start();
-      const id = await d.ask("What is left");
-      const answer = "You have milk and two eggs";
-      await d.turn(user({ clientMessageId: id }), text(answer));
-      const { events } = d.voice;
-      events.onVoiceTurn("open");
-      events.onVoiceWords("You have milk", done);
-      await d.sound("voice", 1_000);
-      events.onSound("member");
-      events.onHearing("");
-      events.onVoiceTurn("cut");
-      events.onWords("Wait, no cheese");
-      events.onVoiceWords(done ? "and two eggs" : answer, true);
-      events.onVoiceTurn("closed");
-      d.quickWord("Okay.");
-      await d.run(SENT_MS);
-      expect(d.sent.slice(1).map((m) => [m.text, m.said])).toEqual([
-        ["Wait, no cheese", "Okay."],
-      ]);
-    },
-  );
-
-  it("does not go with the next words when it was about an echo or came after its message went", async () => {
-    const echo = desk();
-    await echo.start();
-    await echo.exchange("What is left", "There is milk in the fridge door");
-    const { events } = echo.voice;
-    events.onVoiceTurn("open");
-    events.onVoiceWords("It is milk in the fridge door", false);
-    await echo.sound("voice", 500);
-    events.onSound("voice");
-    await echo.speak("milk in the fridge door", 300);
-    events.onVoiceTurn("closed");
-    echo.quickWord("Sure.");
-    await echo.run(SENT_MS);
-    // Enabling: it was an echo.
-    expect(echo.texts()).toEqual(["What is left"]);
-    await echo.ask("Thank you");
-    expect(saidOf(echo)).toEqual([undefined, undefined]);
-
-    const late = desk();
-    await late.start();
-    await late.ask("What is left");
-    late.quickWord("One second.");
-    await late.run(500);
-    await late.ask("And the cheese");
-    // It began before the next words, and its end is written after them.
-    const { events: more } = late.voice;
-    more.onVoiceTurn("open");
-    more.onVoiceWords("Let me", false);
-    await late.run(300);
-    more.onSound("member");
-    more.onHearing("");
-    more.onVoiceTurn("cut");
-    more.onVoiceWords("Let me check that.", true);
-    more.onVoiceTurn("closed");
-    more.onWords("And two eggs");
-    await late.run(SENT_MS + QUICK_WORD_END_MS);
-    expect(late.sent.map((m) => [m.text, m.said])).toEqual([
-      ["What is left", undefined],
-      ["And the cheese", undefined],
-      ["And two eggs", undefined],
-    ]);
-  });
-
-  it("holds the words back only while its own text has no end, and not for long", async () => {
-    // How long after the member's words the message goes.
-    const delay = async (
-      written: string | null,
-      later?: (d: ReturnType<typeof desk>) => void,
-    ) => {
-      const d = desk();
-      await d.start();
-      await d.speak("What is left");
-      const from = d.now();
-      if (written !== null) {
-        d.voice.events.onVoiceTurn("open");
-        d.voice.events.onVoiceWords(written, false);
-      }
-      if (later) {
-        await d.run(SENT_MS);
-        expect(d.sent).toEqual([]);
-        later(d);
-      }
-      await d.run(3_000);
-      expect(d.sent).toHaveLength(1);
-      return { ms: d.sent[0].at - from, said: d.sent[0].said };
-    };
-    const { ms } = await delay(null);
-    for (const said of ["Let me see.", "让我看看。", "Shall I?"])
-      expect(await delay(said)).toEqual({ ms, said });
-    const open = await delay("Let me take a look");
-    expect(open.said).toBe("Let me take a look");
-    expect(open.ms).toBeGreaterThan(ms);
-    expect(open.ms).toBeLessThanOrEqual(
-      Math.max(ms, WORDS_SETTLE_MS) + QUICK_WORD_END_MS,
-    );
-    for (const [whole, done] of [
-      ["Let me take a look at that.", false],
-      ["Let me take a look at that", true],
-    ] as const)
-      expect(
-        await delay("Let me take a look", (d) =>
-          d.voice.events.onVoiceWords(whole, done),
-        ),
-      ).toEqual({ ms: SENT_MS + TICK_MS, said: whole });
-  });
-
-  it.each([
-    ["Let me see.<start_of_turn>speaker 0: Look", "Let me see."],
-    ["Let me see.\n- See.", "Let me see."],
-    ["  Okay. ", "Okay."],
-    ["<noise>", undefined],
-    ["...", undefined],
-    ["- ", undefined],
-  ])("is only words that the voice said: %j", async (written, said) => {
-    const d = desk();
-    await d.start();
-    await d.speak("What is left");
-    d.quickWord(written);
-    await d.run(SENT_MS + QUICK_WORD_END_MS);
-    expect(d.sent).toHaveLength(1);
-    expect(d.sent[0].said).toBe(said);
-  });
-
-  it("is cut between words where the voice was made silent, and is never too long for the message", async () => {
-    const d = desk({ holdLater: true });
-    await d.start();
-    await d.speak("What is left");
-    const long = `Let me take a look ${"at everything ".repeat(10)}`.trim();
-    d.quickWord(long);
-    await d.run(SENT_MS + QUICK_WORD_END_MS);
-    const kept = d.sent[0].said!.replace(/\.\.\.$/, "");
-    expect(d.sent[0].said!.length).toBeLessThanOrEqual(QUICK_WORD_CHARS);
-    expect(kept.length).toBeGreaterThan(QUICK_WORD_CHARS / 2);
-    expect(long).toStartWith(`${kept} `);
-
-    const short = "Let me look at that for you now.";
-    for (let i = 0; i < 10; i++) {
-      await d.speak(`part${i}`, 300);
-      d.quickWord(short);
-      await d.run(300);
-    }
-    await d.run(SENT_MS + QUICK_WORD_END_MS);
-    expect(d.sent).toHaveLength(2);
-    // Enabling: they do not fit.
-    expect(10 * short.length).toBeGreaterThan(MAX_CALL_SAID_CHARS);
-    expect(d.sent[1].said!.length).toBeLessThanOrEqual(MAX_CALL_SAID_CHARS);
-    expect(d.sent[1].said).toStartWith(`${short} ${short}`);
-  });
-});
-
-// A cut does not go through a word that recording mode hides, so it can move
-// past the limit of the message.
-it("sends the member's words without a quick word that is too long for the message", async () => {
-  const hides: Redactor = (words) => words;
-  hides.spans = (words) => [
-    { from: 0, to: words.length - 1, standIn: "hidden" },
-  ];
-  setShownRedactor(hides);
-  try {
-    const d = desk();
-    await d.start();
-    for (let i = 0; i < 10; i++) {
-      await d.speak(`part${i}`, 300);
-      d.quickWord("Let me look at that for you now.");
-      await d.run(300);
-    }
-    await d.run(SENT_MS + QUICK_WORD_END_MS);
-    expect(d.sent).toHaveLength(1);
-    expect(d.sent[0].text).toEndWith("part9");
-    expect(d.sent[0].said).toBeUndefined();
-  } finally {
-    setShownRedactor(null);
-  }
+it("the bar knows what reads: the member's voice, the browser's from its first text on, or nothing", async () => {
+  const d = desk();
+  await d.start();
+  expect(d.call.view.voice).toBe("own");
+  await d.turn(null, text("One"));
+  d.reading.events.onBrowserVoice();
+  expect(d.call.view.voice).toBe("browser");
+  await d.tells();
+  await d.turn(null, text("Two"));
+  await d.tells();
+  expect(d.call.view.voice).toBe("browser");
+  // No sound at all. The next text is still tried.
+  await d.turn(null, text("Three"));
+  d.reading.end(false);
+  expect(d.call.view.voice).toBe("none");
+  await d.turn(null, text("Four"));
+  await d.tells();
+  expect(d.call.view.voice).toBe("browser");
+  expect(d.said()).toEqual(["One", "Two", "Three", "Four"]);
 });
 
 describe("a turn that takes long", () => {
@@ -1470,7 +1382,7 @@ describe("a turn that takes long", () => {
     expect(d.said()).toEqual(["I am sorting it."]);
 
     // Nothing new to tell: nothing more is said.
-    await d.voiceTells("It is sorting the list");
+    await d.tells();
     await d.run(UPDATE_AFTER_MS + 2_000);
     expect(d.said()).toHaveLength(1);
 
@@ -1491,6 +1403,7 @@ describe("a turn that takes long", () => {
     d.entry(text("The list is clean."));
     await d.run(UPDATE_AFTER_MS + 1_000);
     expect(d.said()).toEqual(["The list is clean."]);
+    await d.tells();
     // Nor what the update left out: it is old by now.
     d.entry(text("I kept a copy."));
     d.agent(false);
@@ -1506,18 +1419,27 @@ describe("a turn that takes long", () => {
     d.agent(true);
     d.entry(text("I am sorting it."));
     await d.run(UPDATE_AFTER_MS - 5_000);
-    await d.voiceTells("One second");
+    await d.speak("Take your time");
     await d.run(UPDATE_AFTER_MS - 5_000);
     expect(d.said()).toEqual([]);
     await d.run(6_000);
     expect(d.said()).toEqual(["I am sorting it."]);
+    await d.plays(5, 5_000);
+    d.entry(tool());
+    d.entry(text("Half of it is done."));
+    await d.tells(5_000);
+    await d.run(UPDATE_AFTER_MS - 1_000);
+    expect(d.said()).toHaveLength(1);
+    await d.run(2_000);
+    expect(d.said().slice(1)).toEqual(["Half of it is done."]);
+    await d.tells();
 
     d.entry(tool());
     d.entry(text(NO_UPDATE));
     await d.run(UPDATE_AFTER_MS + 2_000);
     d.agent(false);
     await d.run(SAID_MS);
-    expect(d.said()).toHaveLength(1);
+    expect(d.said()).toHaveLength(2);
   });
 });
 
@@ -1537,6 +1459,7 @@ describe("a prompt on the screen", () => {
     await d.run(SAID_MS);
     expect(d.said()).toEqual([lineOf("prompt")]);
     expect(d.call.view.activity).toBe("prompt");
+    await d.tells();
 
     d.agent(true);
     d.entry(tool());
@@ -1545,6 +1468,7 @@ describe("a prompt on the screen", () => {
     d.agent(false, true);
     await d.run(SAID_MS);
     expect(d.said()).toEqual([lineOf("prompt"), lineOf("prompt")]);
+    await d.tells();
 
     d.agent(true);
     d.entry(text("It is gone."));
@@ -1585,14 +1509,15 @@ describe("a new session in a running call", () => {
 
     const [old, fresh] = d.connects.map((c) => c.voice);
     d.call.setMuted(true);
-    // The member hears the old one until the switch, and it still works.
-    expect([old.ended, fresh.activated]).toEqual([0, 0]);
-    old.events.onVoiceWords("Anything else", false);
-    old.events.onSound("voice");
+    // The old one listens until the switch, which waits for the end of what is
+    // read out, also before its first sound.
+    await d.turn(null, text("Anything else"));
     await d.connects[1].open();
-    await d.run(500, () => old.events.onSound("voice"));
+    await d.run(2_000);
     expect([old.ended, fresh.activated]).toEqual([0, 0]);
-    old.events.onVoiceWords("Anything else", true);
+    await d.plays(4, 2_000);
+    expect([old.ended, fresh.activated]).toEqual([0, 0]);
+    await d.tells();
     await d.run(2_000);
     expect([old.ended, fresh.activated, fresh.muted]).toEqual([1, 1, true]);
     d.call.setMuted(false);
@@ -1606,50 +1531,56 @@ describe("a new session in a running call", () => {
     expect(d.sent).toHaveLength(before);
     expect(d.call.view.phase).toBe("live");
     await d.exchange("Question next", "Answer next.");
-    expect(fresh.said).toEqual(["Answer next."]);
     await d.run(3_000);
     expect(d.connects).toHaveLength(2);
   });
 
-  // Each turn of either side costs the whole session again.
-  it("comes also when only one side talks: words with no answer yet, or answers to typed messages", async () => {
-    const words = desk();
-    await words.start();
-    words.agent(true);
+  // Each turn of the member costs the whole session again.
+  it("comes also when no answer comes between the member's words", async () => {
+    const d = desk();
+    await d.start();
+    d.agent(true);
     for (let i = 0; i < EXCHANGES_PER_SESSION; i++)
-      await words.ask(`Also ${NUMBERS[i]}`);
-    await words.run(3_000);
-    expect(words.connects).toHaveLength(2);
-
-    const answers = desk();
-    await answers.start();
-    for (let i = 0; i < EXCHANGES_PER_SESSION; i++) {
-      answers.call.typed(`typed${i}`);
-      await answers.turn(
-        user({ clientMessageId: `typed${i}` }),
-        text(`Answer ${NUMBERS[i]}.`),
-      );
-      await answers.voiceTells(`Answer ${NUMBERS[i]}.`);
-    }
-    await answers.run(3_000);
-    expect(answers.connects).toHaveLength(2);
+      await d.ask(`Also ${NUMBERS[i]}`);
+    await d.run(3_000);
+    expect(d.connects).toHaveLength(2);
   });
 
-  // On a slow connection. What was given to the old session is lost with it.
-  it("waits for a voice that is slow to begin the answer it was given", async () => {
-    const d = desk({ holdLater: true });
-    await d.start();
-    const [old] = d.connects;
-    const id = await d.ask("What is left");
-    old.voice.events.onReplace();
-    await d.turn(user({ clientMessageId: id }), text("Milk."));
-    expect(old.voice.said).toEqual(["Milk."]);
-    await d.connects[1].open();
-    await d.run(3_000);
-    expect(old.voice.ended).toBe(0);
-    await d.voiceTells("Milk.");
-    await d.run(3_000);
-    expect([old.voice.ended, d.connects[1].voice.activated]).toEqual([1, 1]);
+  // What is read out does not go through the session.
+  it("leaves what is read out alone when the old one is lost: it goes on, and only words over it end it", async () => {
+    const reads = async () => {
+      const d = desk({ holdLater: true });
+      await d.start();
+      await d.asked("What is left", "You have milk and two eggs");
+      d.voice.events.onReplace();
+      await d.connects[1].open();
+      await d.plays("You have milk ".length);
+      return d;
+    };
+    const quiet = await reads();
+    quiet.connects[0].voice.events.onLost();
+    await quiet.tells();
+    expect(quiet.voice).toBe(quiet.connects[1].voice);
+    expect(quiet.readings).toHaveLength(1);
+
+    // Their turn had no words, so it is not known whose sound it was.
+    const held = await reads();
+    held.begins();
+    expect(held.reading.paused).toBe(true);
+    held.connects[0].voice.events.onLost();
+    await held.run(300);
+    expect(held.reading.paused).toBe(false);
+
+    const over = await reads();
+    over.begins();
+    over.voice.events.onHearing("Wait, no cheese");
+    over.connects[0].voice.events.onLost();
+    expect(over.readings[0].stopped).toBe(true);
+    await over.run(SENT_MS);
+    expect(over.sent.at(-1)).toMatchObject({
+      text: "Wait, no cheese",
+      heard: "You have milk",
+    });
   });
 
   it("waits until nothing waits to be said or sent", async () => {
@@ -1666,7 +1597,7 @@ describe("a new session in a running call", () => {
     const fresh = d.connects[1].voice;
     expect(fresh.activated).toBe(0);
     d.call.setMuted(true);
-    await d.run(SENT_MS + 1_000);
+    await d.run(MEMBER_DONE_MS + 300);
     expect(d.texts()).toEqual(["What is left"]);
     expect([old.voice.ended, fresh.activated]).toEqual([1, 1]);
     // The switch keeps a Mute pressed while the new one waited.
@@ -1688,8 +1619,9 @@ describe("a new session in a running call", () => {
     expect(d.call.view.phase).toBe("live");
     // The old session serves the call meanwhile.
     await d.turn(null, text("The build is done."));
-    expect(old.voice.said).toEqual(["The build is done."]);
-    await d.voiceTells("The build is done.");
+    expect(old.voice.ended).toBe(0);
+    expect(d.said()).toEqual(["The build is done."]);
+    await d.tells();
     await d.run(3_000);
     expect(d.connects).toHaveLength(3);
     await d.connects[2].open();
@@ -1702,12 +1634,12 @@ describe("a new session in a running call", () => {
     await d.start();
     const noise = async (ms: number) => {
       const { voice } = d;
-      await d.run(ms, () => voice.events.onSound("member"));
+      await d.run(ms, () => voice.events.onSound());
     };
     await noise(NO_WORDS_MS - 1_000);
     expect(d.connects).toHaveLength(1);
     await noise(1_500);
-    await d.run(2_000);
+    await d.run(MEMBER_DONE_MS + 500);
     expect(d.connects).toHaveLength(2);
     expect(d.voice).toBe(d.connects[1].voice);
     expect(d.call.view.activity).toBe("listening");
@@ -1724,12 +1656,11 @@ describe("a new session in a running call", () => {
     const d = desk();
     await d.start();
     await d.turn(null, text("A long story."));
-    const { voice } = d;
-    voice.events.onVoiceTurn("open");
-    await d.run(2 * NO_WORDS_MS, () => {
-      voice.events.onSound("voice");
-      voice.events.onSound("member");
-    });
+    const { voice, reading } = d;
+    reading.playing = true;
+    await d.run(2 * NO_WORDS_MS, () => voice.events.onSound());
+    expect(reading.pauses).toBe(0);
+    await d.tells();
     await d.run(3_000);
     expect(d.connects).toHaveLength(1);
     expect(d.call.view.activity).toBe("listening");
@@ -1771,7 +1702,7 @@ it("the words of a turn that a lost session cut off still go, when the next sess
   const old = d.voice;
   old.events.onReplace();
   await d.connects[1].open();
-  old.events.onSound("member");
+  old.events.onSound();
   old.events.onHearing("Buy milk and");
   old.events.onLost();
   expect(d.call.view.phase).toBe("live");
@@ -1862,18 +1793,19 @@ describe("a message that the office refuses", () => {
   it("is sent once more with the same id", async () => {
     const d = desk();
     await d.start();
+    await d.turn(null, text("You have milk"));
+    await d.plays(9);
     d.answers.push(refuse);
-    await d.speak("Buy milk");
-    d.quickWord("Got it.");
+    await d.speak("Buy bread");
     await d.run(SENT_MS + RESEND_AFTER_MS + 500);
-    expect(d.texts()).toEqual(["Buy milk", "Buy milk"]);
-    expect(d.sent.map((m) => m.said)).toEqual(["Got it.", "Got it."]);
-    expect(d.sent[1].id).toBe(d.sent[0].id);
+    const [first, second] = d.sent;
+    expect(first).toMatchObject({ text: "Buy bread", heard: "You have" });
+    expect(second).toEqual({ ...first, at: second.at });
     await d.run(SAID_MS + 3_000);
-    expect([d.sent.length, d.drafts, d.said()]).toEqual([2, [], []]);
+    expect([d.sent.length, d.drafts, d.readings.length]).toEqual([2, [], 1]);
   });
 
-  it("goes into the draft after the second refusal, and the voice says so", async () => {
+  it("goes into the draft after the second refusal, and a line says so", async () => {
     const d = desk();
     await d.start();
     d.answers.push(refuse, refuse);
@@ -1897,7 +1829,7 @@ describe("the end of a call", () => {
       await d.start();
       const { voice } = d;
       await d.speak("Buy milk");
-      voice.events.onSound("member");
+      voice.events.onSound();
       voice.events.onHearing("and two eggs");
       end(d);
       await microtasks();
@@ -1918,25 +1850,36 @@ describe("the end of a call", () => {
     }
   });
 
-  it("does not send the voice's own words that the mic was hearing", async () => {
+  // No tick comes after it, so nothing else would stop the sound.
+  it("ends what is read out, and tells the agent what the member spoke over", async () => {
+    for (const [words, last] of [
+      // The voice itself, in the mic.
+      ["You have milk", { text: "What is left" }],
+      ["Never mind", { text: "Never mind", heard: "You have milk" }],
+    ] as const) {
+      const d = desk();
+      await d.start();
+      await d.asked("What is left", "You have milk and two eggs");
+      await d.plays("You have milk ".length);
+      d.begins();
+      d.voice.events.onHearing(words);
+      d.call.hangUp();
+      await microtasks();
+      expect(d.readings[0].stopped).toBe(true);
+      expect(d.sent.at(-1)).toMatchObject(last);
+    }
     const d = desk();
     await d.start();
-    await d.exchange("What is left", "There is milk and there are two eggs");
-    const before = d.texts();
-    d.voice.events.onVoiceWords("There is milk and there are", false);
-    await d.sound("voice", 500);
-    d.voice.events.onSound("member");
-    d.voice.events.onHearing("milk and there are");
-    d.call.hangUp();
-    await microtasks();
-    expect(d.texts()).toEqual(before);
+    await d.asked("What is left", "You have milk and two eggs");
+    d.voice.events.onLost();
+    expect(d.readings[0].stopped).toBe(true);
   });
 
   it("closes a new session that waited for its moment, too", async () => {
     const d = desk({ holdLater: true });
     await d.start();
+    d.begins();
     d.connects[0].voice.events.onReplace();
-    d.connects[0].voice.events.onSound("voice");
     await d.connects[1].open();
     d.call.hangUp();
     expect(d.connects.map((c) => c.voice.ended)).toEqual([1, 1]);
@@ -1981,8 +1924,8 @@ describe("the end of a call", () => {
     await d.run(SILENCE_ENDS_MS - 1_000);
     expect(d.call.view.phase).toBe("live");
     // So does speech of either side.
-    await d.voiceTells("Are you there");
-    await d.run(SILENCE_ENDS_MS - 1_000);
+    await d.ask("Are you there");
+    await d.run(SILENCE_ENDS_MS - SENT_MS - 1_000);
     expect(d.call.view.phase).toBe("live");
     const { voice } = d;
     await d.run(2_000);
@@ -1993,13 +1936,24 @@ describe("the end of a call", () => {
     expect(voice.ended).toBe(1);
   });
 
+  it("does not come in a reading that takes longer than that, or soon after it", async () => {
+    const d = desk();
+    await d.start();
+    await d.turn(null, text("A long story"));
+    await d.tells(SILENCE_ENDS_MS + 30_000);
+    await d.run(SILENCE_ENDS_MS - 1_000);
+    expect(d.call.view.phase).toBe("live");
+    await d.run(2_000);
+    expect(d.call.view.end).toEqual({ kind: "silence" });
+  });
+
   // A fan would hold the call, and its price, open for hours.
   it("is not held off by a noise with no words", async () => {
     const d = desk();
     await d.start();
     for (let t = 0; t < SILENCE_ENDS_MS + 30_000; t += 1_000) {
       if (d.call.view.phase === "ended") break;
-      await d.sound("member", 1_000);
+      await d.sound(1_000);
     }
     expect(d.call.view).toMatchObject({
       phase: "ended",
@@ -2014,8 +1968,16 @@ it("the bar says who does what", async () => {
   expect(d.call.view).toMatchObject({ activity: "listening", working: false });
   d.agent(true);
   expect(d.call.view).toMatchObject({ activity: "working", working: true });
-  await d.sound("voice", 500);
+  // The line is about the screen. It has no sound yet.
+  d.agent(false, true);
+  d.agent(true);
+  await d.run(500);
+  expect(d.reading.text).toBe(lineOf("prompt"));
+  expect(d.call.view.activity).toBe("working");
+  await d.plays(3, 500);
   expect(d.call.view).toMatchObject({ activity: "speaking", working: true });
+  // It waits for the member.
+  d.begins();
   await d.run(VOICE_QUIET_MS + 300);
   expect(d.call.view.activity).toBe("working");
   d.agent(false);

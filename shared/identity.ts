@@ -7,7 +7,7 @@ import { messagingAppName } from "./messaging.ts";
 
 // After the label of a message that was spoken on a call (task d49f6630).
 export const CALL_NOTE =
-  "[Spoken on a call: words can be misheard, and your answer is read aloud. For something hard to undo, or that goes outside the office, wait for a typed or clicked OK, never a spoken one. At the end of your turn, the text after your last tool call is read to them: put all they need in it, and do not repeat an answer from an earlier turn.]";
+  "[Spoken on a call: words can be misheard. For something hard to undo, or that goes outside the office, wait for a typed or clicked OK, never a spoken one. At the end of your turn, the text after your last tool call is read to them word for word, and nothing else is said in your name. Put all they need in it, in about 3 to 5 spoken sentences with no lists. Do not repeat an answer from an earlier turn, unless they ask for it.]";
 
 // SendMessageReq.callHeard: what the member heard of an answer that they
 // spoke over. The words can come from a page the agent read, so they are data:

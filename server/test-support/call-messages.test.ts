@@ -40,11 +40,7 @@ import {
 } from "./managed-office-env.ts";
 import { CALL_WORDS_NOTE, MEMBER_INTERRUPT_NOTE } from "../agent-manager.ts";
 import { CALL_NOTE, formatPrefix } from "../../shared/identity.ts";
-import {
-  MAX_CALL_HEARD_CHARS,
-  MAX_CALL_SAID_CHARS,
-  VOICE_KEY_NAMES,
-} from "../../shared/voice.ts";
+import { MAX_CALL_HEARD_CHARS, VOICE_KEY_NAMES } from "../../shared/voice.ts";
 import type { AgentInfo, LogEntry } from "../../shared/types.ts";
 
 let server: TestServer | null = null;
@@ -203,7 +199,7 @@ describe("the mark of a call message", () => {
         code: "invalid_request",
       });
     }
-    // What was heard and said belongs to a call message only.
+    // What was heard belongs to a call message only.
     for (const [body, status, code] of [
       [{ call: true, callHeard: 1 }, 422, "invalid_request"],
       [
@@ -213,14 +209,6 @@ describe("the mark of a call message", () => {
       ],
       [{ callHeard: "milk" }, 400, "call_not_supported"],
       [{ call: false, callHeard: "" }, 400, "call_not_supported"],
-      [{ call: true, callSaid: 1 }, 422, "invalid_request"],
-      [
-        { call: true, callSaid: "x".repeat(MAX_CALL_SAID_CHARS + 1) },
-        422,
-        "invalid_request",
-      ],
-      [{ callSaid: "Okay." }, 400, "call_not_supported"],
-      [{ call: false, callSaid: "Okay." }, 400, "call_not_supported"],
     ] as const) {
       const r = await send(o, agent.id, { text: "hi", ...body });
       expect({ body, status: r.status, code: r.code }).toEqual({
@@ -253,17 +241,20 @@ describe("the mark of a call message", () => {
     const o = await office();
     const agent = await o.spawn("Asker");
     const label = formatPrefix({ username: o.owner.username });
+    // A page from before an update still sends callSaid, of any length. The
+    // office takes the words and leaves it out.
     await say(o, agent.id, "Look in the fridge", {
       clientMessageId: "at-1",
-      callSaid: "Sure.",
+      callSaid: "Sure.".repeat(100),
     });
     const session = await running(o, agent.id, "Look in the fridge");
     const [first] = sentTexts(o.srv, agent.id);
     expect(first.startsWith(`${label}${CALL_NOTE}`)).toBe(true);
     expect(first.endsWith("Look in the fridge")).toBe(true);
-    expect(entryOf(o, agent.id, "Look in the fridge")!.metadata).toMatchObject({
+    const { metadata } = entryOf(o, agent.id, "Look in the fridge")!;
+    expect(JSON.stringify([first, metadata])).not.toContain("Sure.");
+    expect(metadata).toMatchObject({
       call: true,
-      callSaid: "Sure.",
       clientMessageId: "at-1",
       username: o.owner.username,
     });
@@ -335,16 +326,12 @@ describe("the mark of a call message", () => {
     expect(quoted.match(/(?<!\\)"/g)).toHaveLength(2);
   });
 
-  // The quick word of the voice is for the chat: the agent did not say it.
-  it("stays on a message that waits in the queue over a restart, with the quick word for the chat only", async () => {
+  it("stays on a message that waits in the queue over a restart", async () => {
     const o = await office();
     const agent = await o.spawn("Asker");
     await send(o, agent.id, { text: "typed work" });
     await running(o, agent.id, "typed work");
-    await say(o, agent.id, "/clear", {
-      callHeard: "milk and two",
-      callSaid: "One second.",
-    });
+    await say(o, agent.id, "/clear", { callHeard: "milk and two" });
     expect(queueOf(o, agent.id)).toHaveLength(1);
     const srv = (server = await o.srv.restart());
     await waitUntil(
@@ -354,10 +341,8 @@ describe("the mark of a call message", () => {
     const text = sentTexts(srv, agent.id).find((t) => t.includes("/clear"))!;
     expect(text).toContain(CALL_NOTE);
     expect(text).toContain('"milk and two"');
-    expect(text).not.toContain("One second");
     expect(entryOf({ ...o, srv }, agent.id, "/clear")!.metadata).toMatchObject({
       call: true,
-      callSaid: "One second.",
     });
   });
 
@@ -375,16 +360,9 @@ describe("the mark of a call message", () => {
       },
     });
     const agent = await o.spawn("Asker", "claude");
-    await say(o, agent.id, "Book the bass", {
-      callHeard: "milk and",
-      callSaid: "Got it.",
-    });
+    await say(o, agent.id, "Book the bass", { callHeard: "milk and" });
     await idle(o, agent.id);
     const [recorded] = sentTexts(o.srv, agent.id);
-    expect(recorded).not.toContain("Got it");
-    expect(entryOf(o, agent.id, "Book the bass")!.metadata?.callSaid).toBe(
-      "Got it.",
-    );
     o.backend.sessionMessages = [
       { uuid: "u-1", role: "user", text: recorded },
       { uuid: "a-1", role: "assistant", text: "ok" },
@@ -411,10 +389,7 @@ describe("the mark of a call message", () => {
       `${formatPrefix({ username: o.owner.username })}Book the bus`,
     );
     const { metadata } = entryOf(o, agent.id, "Book the bus")!;
-    expect([metadata?.call ?? null, metadata?.callSaid ?? null]).toEqual([
-      null,
-      null,
-    ]);
+    expect(metadata?.call).toBeUndefined();
   });
 });
 
@@ -646,10 +621,7 @@ describe("a call message to a working agent", () => {
   it("keeps its attempt id when the office sends it again to a fresh session", async () => {
     const o = await office();
     const agent = await o.spawn("Asker");
-    await say(o, agent.id, "Delete the photos", {
-      clientMessageId: "at-1",
-      callSaid: "Sure.",
-    });
+    await say(o, agent.id, "Delete the photos", { clientMessageId: "at-1" });
     const dead = await running(o, agent.id, "Delete the photos");
     o.srv.fakeBackend.setStoredSessionState(dead.sessionId, "empty");
     dead.endStream();
@@ -661,15 +633,10 @@ describe("a call message to a working agent", () => {
     const ids = o.srv.agentManager
       .getAgentLogs(agent.id)
       .filter((e) => e.kind === "user_message")
-      .map((e) => [
-        e.content,
-        e.metadata?.call,
-        e.metadata?.clientMessageId,
-        e.metadata?.callSaid ?? null,
-      ]);
+      .map((e) => [e.content, e.metadata?.call, e.metadata?.clientMessageId]);
     expect(ids.slice(-2)).toEqual([
-      ["Delete the photos", true, "at-1", "Sure."],
-      ["No, keep them", true, "at-2", null],
+      ["Delete the photos", true, "at-1"],
+      ["No, keep them", true, "at-2"],
     ]);
   });
 
@@ -834,7 +801,7 @@ describe("POST /api/agents/:id/call", () => {
       if (value !== undefined) process.env[name] = value;
   });
 
-  it("calls with the member's own key and voice, for an agent the member reaches", async () => {
+  it("calls with the member's own key, for an agent the member reaches", async () => {
     const o = await office();
     const agent = await o.spawn("Zanzibar");
     const mia = await o.srv.seedMember("Mia");
@@ -890,18 +857,9 @@ describe("POST /api/agents/:id/call", () => {
           )
         ).status,
       ).toBe(204);
-    expect(
-      (
-        await call(o.srv, "PATCH", "/api/me/preferences", session, {
-          json: { voiceName: "Puck" },
-        })
-      ).status,
-    ).toBe(204);
     const r = await start(session);
     expect([r.status, r.body]).toEqual([200, { answerSdp: "v=0 answer" }]);
     expect(google).toHaveLength(3);
     expect(google[0].key).toBe("key-of-mia");
-    expect(google[0].body).toContain("Puck");
-    expect(google[0].body).toContain("Zanzibar");
   });
 });

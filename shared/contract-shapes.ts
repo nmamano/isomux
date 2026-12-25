@@ -406,11 +406,6 @@ export interface SendMessageReq {
   // they heard. "" when they heard almost nothing. At most
   // MAX_CALL_HEARD_CHARS (shared/voice.ts).
   callHeard?: string;
-  // With `call: true` only (else 400 call_not_supported): the quick word that
-  // the voice said by itself after these words, such as "Let me see." The chat
-  // shows it under the message; the agent does not read it. At most
-  // MAX_CALL_SAID_CHARS (shared/voice.ts).
-  callSaid?: string;
   // AGENT branch only: interrupt the receiver's in-flight turn
   // so this message lands now instead of after it. Enqueue and interrupt happen
   // in one request, decided against the same state read - the two-call

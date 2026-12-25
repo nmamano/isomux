@@ -908,7 +908,6 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
       deviceTimeZone?: string;
       call?: boolean;
       callHeard?: string;
-      callSaid?: string;
     } = {},
   ): Promise<UserSendAcceptance> {
     return new Promise((resolve) => {

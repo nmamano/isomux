@@ -3603,6 +3603,9 @@ Coses que pots fer per ell:
   "call.say.prompt": "Necessito el teu vistiplau a la pantalla.",
   "call.say.notSent":
     "Les teves últimes paraules no han arribat. Són al quadre de missatge.",
+  "call.say.rest": "La resta és al xat.",
+  "call.voice.browser": "La veu de Google no està disponible",
+  "call.voice.none": "Sense so: llegeix el xat",
   "call.mark": "Dit en una trucada",
   "panels.resizer.label": "Canvia l'amplada del plafó lateral",
   "panels.terminal.ready": "Llesta",

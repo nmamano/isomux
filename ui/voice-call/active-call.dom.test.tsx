@@ -42,13 +42,16 @@ afterAll(() => {
   delete (doc as { hidden?: boolean }).hidden;
 });
 
-it("spoken words go to the agent marked as a call, typed ones do not, and the voice tells the answers to both", async () => {
+it("spoken words go to the agent marked as a call, typed ones do not, and the answers to both are read out", async () => {
   const { container } = await openChat();
   await call(container);
   await say("We are out of milk.");
   expect(world.sent).toMatchObject([
     { text: "We are out of milk.", call: true },
   ]);
+  // The member hears that they were heard.
+  await pass(1_500);
+  expect(world.chimes).toBe(1);
   await answer(world.sent[0].clientMessageId, "Milk is on the list.");
   expect(told()).toEqual(["Milk is on the list."]);
 
@@ -61,6 +64,46 @@ it("spoken words go to the agent marked as a call, typed ones do not, and the vo
   expect(world.sent[1].call).toBeUndefined();
   await answer(world.sent[1].clientMessageId, "Bread too.");
   expect(told()).toEqual(["Milk is on the list.", "Bread too."]);
+  // Google's model talks too, and nobody hears it.
+  expect(world.elements).toEqual([]);
+});
+
+it("an answer is read in the member's own voice of Google", async () => {
+  const { container, pick } = await openChat({
+    voiceInput: "google",
+    voiceName: "Puck",
+  });
+  await call(container);
+  await say("What is left?");
+  await answer(world.sent[0].clientMessageId, "Two eggs.");
+  // A change on another device counts for the next answer.
+  await pick({ voiceName: "Zephyr" });
+  await pass(2_000);
+  await say("And bread?");
+  await answer(world.sent[1].clientMessageId, "No bread.");
+  expect(world.readings.map(({ voice }) => voice)).toEqual(["Puck", "Zephyr"]);
+});
+
+it("the agent learns what the member heard of an answer that they spoke over", async () => {
+  const { container } = await openChat();
+  await call(container);
+  await say("What is left?");
+  const words = "Two eggs and bread and milk.";
+  await frame(
+    entryOf("user_message", "words", {
+      metadata: { clientMessageId: world.sent[0].clientMessageId },
+    }),
+    agentIs("thinking"),
+    entryOf("text", words),
+    agentIs("waiting_for_response"),
+  );
+  while (barState(container) !== "speaking") await pass(100);
+  await pass(400);
+  await say("Stop, please.");
+  expect(world.sent[1]).toMatchObject({
+    text: "Stop, please.",
+    callHeard: expect.stringMatching(/^Two /),
+  });
 });
 
 // A chat with nothing in it when the call starts: a new conversation, or one
@@ -106,7 +149,7 @@ it("tells the answer of a turn that ended while the page was offline", async () 
   expect(barState(container)).toBe("listening");
 });
 
-it("words that the office refuses twice go behind the draft, and the voice says so", async () => {
+it("words that the office refuses twice go behind the draft, and a line says so", async () => {
   const { container } = await openChat();
   const box = () => container.querySelector("textarea")!;
   fireEvent.change(box(), { target: { value: "Dear team," } });

@@ -182,7 +182,7 @@ export interface QueuedMessage {
     // timeZone: the sending device's zone when it differed from the zone of
     // the agent's session at the send (task 2f7ee072).
     // call: spoken on a call with the agent (SendMessageReq.call), with
-    // callHeard and callSaid from the same request.
+    // callHeard from the same request.
     | {
         kind: "user";
         username?: string;
@@ -190,7 +190,6 @@ export interface QueuedMessage {
         timeZone?: string;
         call?: true;
         callHeard?: string;
-        callSaid?: string;
       }
     | { kind: "agent"; agentId: string; agentName: string; roomName: string }
     | { kind: "cronjob"; cronjobId: string; cronjobName: string }

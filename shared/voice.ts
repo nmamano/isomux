@@ -201,6 +201,10 @@ export function savedVoiceName(record: {
 }
 
 export const VOICE_SPEAK_MODEL = "gemini-3.8-flash-lite-tts";
+// It reads when the first one refuses for its limit: each has its own 10
+// requests a minute and 100 a day on a new paid key (read on Google's limits
+// page, 2026-12-25).
+export const VOICE_SPEAK_SECOND_MODEL = "gemini-3.8-flash-tts";
 export const OPENAI_SPEAK_MODEL = "gpt-realtime-2.1";
 
 // Cents (US) for a minute of speech, shown beside each engine on
@@ -211,8 +215,10 @@ export const OPENAI_SPEAK_MODEL = "gpt-realtime-2.1";
 export const VOICE_CENTS_PER_MINUTE = {
   readAloud: { google: 1.8, openai: 9 },
   mic: { google: 0.32, openai: 0.45 },
-  // A call with an agent, at a normal pace (gemini-live-1).
-  call: { google: 2 },
+  // A call with an agent: the live session that listens (GOOGLE_CALL_MODEL) and
+  // the read-aloud of the answers. Measured 2026-12-25 on calls of 3 to 4
+  // minutes: 0.7 to 1.1, the most with an answer read for half of the time.
+  call: { google: 1.1 },
 } as const;
 
 // The most one speech request may weigh (speechWeight). Google stops a request
@@ -263,8 +269,6 @@ export const MAX_OFFER_SDP_CHARS = 64 * 1024;
 
 // SendMessageReq.callHeard.
 export const MAX_CALL_HEARD_CHARS = 200;
-// SendMessageReq.callSaid.
-export const MAX_CALL_SAID_CHARS = 200;
 
 // POST /api/agents/:id/call (agents.call).
 export interface AgentCallReq {

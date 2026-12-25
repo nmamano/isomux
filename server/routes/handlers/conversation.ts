@@ -27,10 +27,7 @@
 // agent-manager touch; these handlers parse, branch on scope, and map outcomes).
 
 import { ATTACHMENT_NOT_ALLOWED } from "../../../shared/agent-access.ts";
-import {
-  MAX_CALL_HEARD_CHARS,
-  MAX_CALL_SAID_CHARS,
-} from "../../../shared/voice.ts";
+import { MAX_CALL_HEARD_CHARS } from "../../../shared/voice.ts";
 import {
   decisionRefusal,
   fail,
@@ -190,8 +187,6 @@ export interface ConversationDeps {
     call?: boolean,
     // With `call`: what they heard of an answer that they spoke over.
     callHeard?: string,
-    // With `call`: the quick word of the voice after them.
-    callSaid?: string,
   ): Promise<UserSendAcceptance>;
   // Stores the zone a member's own session reported (users.ts
   // noteUserTimeZone) and sends their record to their sessions on a change.
@@ -407,11 +402,6 @@ function malformedSendFields(b: Record<string, unknown>): boolean {
       b.callHeard.length > MAX_CALL_HEARD_CHARS)
   )
     return true;
-  if (
-    b.callSaid !== undefined &&
-    (typeof b.callSaid !== "string" || b.callSaid.length > MAX_CALL_SAID_CHARS)
-  )
-    return true;
   return false;
 }
 
@@ -470,7 +460,7 @@ export function conversationHandlers(
         return fail(
           422,
           "invalid_request",
-          "device, timeZone, clientMessageId, and deliverAt must be strings; attachments must be an array of {filename, originalName, mediaType} strings plus a nonnegative integer size; sendNow, steer and call must be booleans; callHeard and callSaid must be short strings",
+          "device, timeZone, clientMessageId, and deliverAt must be strings; attachments must be an array of {filename, originalName, mediaType} strings plus a nonnegative integer size; sendNow, steer and call must be booleans; callHeard must be a short string",
         );
       }
       // An attachment the receiver's access stop cannot take, from any
@@ -528,8 +518,7 @@ export function conversationHandlers(
       if (
         (b.call !== undefined &&
           (ctx.identity.scope !== "user" || !ctx.identity.userId)) ||
-        ((b.callHeard !== undefined || b.callSaid !== undefined) &&
-          b.call !== true)
+        (b.callHeard !== undefined && b.call !== true)
       ) {
         return fail(
           400,
@@ -782,7 +771,6 @@ export function conversationHandlers(
         deviceTimeZone,
         b.call === true,
         b.callHeard,
-        b.callSaid,
       );
       if (!r.ok) return refusal(ctx.identity, r);
       // Only a member's own session counts for Recent: not their agents,

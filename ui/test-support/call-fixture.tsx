@@ -1,7 +1,7 @@
 // A call with an agent in the page (task d49f6630), for DOM tests: the real
 // store, composer and call bar, over a fake Google. FakePeer is the browser's
 // WebRTC connection, and google() sends an event of Google's down its data
-// channel. The clock is bun's fake one and moves only in pass(). A test loads
+// channel. The office reads a text out as READ_MS of sound. The clock is bun's fake one and moves only in pass(). A test loads
 // this module with `await import(...)` after setUpDomTestFile().
 
 import { afterAll, afterEach, beforeEach, expect, jest } from "bun:test";
@@ -22,6 +22,7 @@ import { OfficeLinkOpener } from "../office-link.tsx";
 import { PRODUCTION_FEATURES } from "../../shared/features.ts";
 import { LanguageProvider } from "../i18n.tsx";
 import { ApiError, setApiShim } from "../api.ts";
+import { SPEECH_SAMPLE_RATE, type VoiceSpeakReq } from "../../shared/voice.ts";
 import { connect, setShim, shimEmit } from "../ws.ts";
 import { runTestFileResets } from "../test-file-resets.ts";
 import { CallBar } from "../voice-call/CallBar.tsx";
@@ -97,7 +98,7 @@ class FakeStream {
 class FakeChannel extends EventTarget {
   binaryType = "blob";
   readyState = "connecting";
-  sent: { event_type: string; content?: { text: string }[] }[] = [];
+  sent: { event_type: string }[] = [];
   open() {
     this.readyState = "open";
     this.dispatchEvent(new Event("open"));
@@ -151,9 +152,9 @@ export class FakePeer extends EventTarget {
 }
 
 class FakeAudio {
-  autoplay = false;
   srcObject: unknown = null;
   play() {
+    world.elements.push(this.srcObject);
     return Promise.resolve();
   }
 }
@@ -173,23 +174,57 @@ const param = () => ({
 
 class FakeAudioContext {
   state = "running";
-  currentTime = 0;
+  sampleRate = 48_000;
   destination = node();
+  private readonly began = performance.now();
   constructor() {
     world.audio.push(this);
+  }
+  get currentTime() {
+    return (performance.now() - this.began) / 1_000;
   }
   async resume() {}
   async suspend() {}
   async close() {
     this.state = "closed";
   }
-  // The loudness that the test set for this side.
+  createBuffer(_channels: number, length: number, rate: number) {
+    const samples = new Float32Array(length);
+    return {
+      duration: length / rate,
+      copyToChannel: (from: Float32Array) => samples.set(from),
+      getChannelData: () => samples,
+    };
+  }
+  createBufferSource() {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const source = Object.assign(new EventTarget(), node(), {
+      buffer: null as { duration: number } | null,
+      onended: null as (() => void) | null,
+      start: (when = 0, offset = 0) => {
+        const wait = Math.max(0, when - this.currentTime);
+        const lasts = source.buffer!.duration - offset;
+        timer = setTimeout(end, (wait + lasts) * 1_000);
+      },
+      stop: () => {
+        clearTimeout(timer);
+        end();
+      },
+    });
+    const end = () => {
+      source.onended?.();
+      source.dispatchEvent(new Event("ended"));
+    };
+    return source;
+  }
+  // The loudness that the test set for the member.
   createMediaStreamSource(stream: FakeStream) {
     const [track] = stream.getAudioTracks();
     return {
       ...node(),
       connect(analyser: { level: () => number }) {
-        analyser.level = () => (track.enabled ? world.loud[track.source] : 0);
+        const mine = track.source === "member";
+        analyser.level = () => (mine && track.enabled ? world.loud : 0);
       },
     };
   }
@@ -202,7 +237,7 @@ class FakeAudioContext {
       },
     };
   }
-  // The turn-end chime (ui/notification-sound.ts).
+  // The turn-end chime (ui/notification-sound.ts) and the call's own tone.
   createOscillator() {
     world.chimes++;
     return Object.assign(new EventTarget(), node(), {
@@ -224,6 +259,11 @@ const googleAnswer = () =>
       "v=0\r\na=candidate: 1 udp 2113932031 192.0.2.7 3478 typ host\r\n",
   });
 
+// How long the office's sound of a text lasts.
+export const READ_MS = 1_000;
+const readAloud = () =>
+  new Response(new Uint8Array((SPEECH_SAMPLE_RATE * 2 * READ_MS) / 1_000));
+
 /** GET /api/voice with this Google key, or with none; OpenAI always has one. */
 export const googleKey = (key: { source: string; name?: string } | null) => ({
   keys: {
@@ -244,8 +284,10 @@ function freshWorld() {
     tracks: [] as FakeTrack[],
     audio: [] as FakeAudioContext[],
     chimes: 0,
-    // RMS of each side now.
-    loud: { member: 0, voice: 0 },
+    // What an <audio> element played.
+    elements: [] as unknown[],
+    // RMS of the member's microphone now.
+    loud: 0,
     // Null: the member allows the microphone.
     micError: null as string | null,
     // When set, the browser's question for the microphone is open until then.
@@ -253,6 +295,9 @@ function freshWorld() {
     // The answer of agents.call.
     answer: googleAnswer,
     offers: [] as { url: string; body: unknown }[],
+    // voice.speak: its answer, and what it was asked.
+    read: readAloud as () => Response,
+    readings: [] as VoiceSpeakReq[],
     sent: [] as Sent[],
     // How many of the next messages the office refuses.
     refuse: 0,
@@ -299,7 +344,12 @@ export function setUpCalls(): void {
   stubGlobal("AudioContext", FakeAudioContext);
   stubGlobal("isSecureContext", true);
   stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-    world.offers.push({ url, body: JSON.parse(String(init?.body)) });
+    const body = JSON.parse(String(init?.body)) as unknown;
+    if (url === "/api/voice/speak") {
+      world.readings.push(body as VoiceSpeakReq);
+      return world.read();
+    }
+    world.offers.push({ url, body });
     return world.answer();
   });
   beforeEach(() => {
@@ -558,16 +608,8 @@ export async function say(words: string): Promise<void> {
   await pass(1_500);
 }
 
-/** What the voice was given to tell, in order. Its instructions wait for the
- *  mark (server/voice-google-live.ts), so a text without it stands out. */
-export const told = (): string[] =>
-  world.peers
-    .flatMap(({ events }) => events.sent)
-    .filter(({ event_type }) => event_type === "input")
-    .map(({ content }) => {
-      const [, mark, text] = /^(ANSWER: )?(.*)$/s.exec(content![0].text)!;
-      return mark ? text : `(no mark) ${text}`;
-    });
+/** What was read out to the member, in order. */
+export const told = (): string[] => world.readings.map(({ text }) => text);
 
 // --- the agent --------------------------------------------------------------
 

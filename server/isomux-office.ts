@@ -3962,7 +3962,6 @@ function buildExecutorDeps(
       fetch: (input, init) => fetch(input, init),
       agentName: (agentId) =>
         agentManager.getAgentDisplay(agentId)?.name ?? null,
-      voiceNameOf: (userId) => getUserById(userId)?.voiceName,
     }),
   );
 
@@ -5638,7 +5637,6 @@ function buildExecutorDeps(
         deviceTimeZone,
         call,
         callHeard,
-        callSaid,
       ) =>
         sendMemberMessage(agentId, text, username, device, attachments, {
           sendNow,
@@ -5648,7 +5646,6 @@ function buildExecutorDeps(
           deviceTimeZone,
           call,
           callHeard,
-          callSaid,
         }),
       noteUserTimeZone: (userId, timeZone) => noteZone(userId, timeZone),
       promptAnswerRefusal: (identity, agentId, how) =>

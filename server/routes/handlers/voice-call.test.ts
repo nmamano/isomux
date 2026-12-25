@@ -11,10 +11,8 @@ import type { RouteHandlerContext } from "../executor.ts";
 import type { Identity } from "../../identity/index.ts";
 import type { VoiceKey } from "../../voice-key.ts";
 import {
-  DEFAULT_VOICE_NAMES,
   GOOGLE_CALL_MODEL,
   MAX_OFFER_SDP_CHARS,
-  type VoiceName,
   type VoiceProvider,
 } from "../../../shared/voice.ts";
 import {
@@ -56,7 +54,6 @@ const good: Record<Step["name"], () => Response> = {
 function setup(
   opts: {
     key?: VoiceKey | null;
-    voice?: VoiceName | null;
     reply?: Partial<
       Record<Step["name"], (init: RequestInit) => Response | Promise<Response>>
     >;
@@ -72,12 +69,6 @@ function setup(
         : opts.key;
     },
     agentName: (id) => (id === "agent-1" ? "Zanzibar" : null),
-    voiceNameOf: (userId) =>
-      userId !== "u-member"
-        ? "Zephyr"
-        : opts.voice === undefined
-          ? "Puck"
-          : (opts.voice ?? undefined),
     fetch: async (address, init) => {
       const url = new URL(address);
       const name = url.pathname.endsWith(":webrtc")
@@ -225,7 +216,7 @@ describe("agents.call: refusals before Google", () => {
 });
 
 describe("agents.call: the call at Google", () => {
-  it("makes the session with the member's key, voice and agent, trades the offer, and gives back the answer alone", async () => {
+  it("makes the session with the member's key, trades the offer, and gives back the answer alone", async () => {
     captureConsole();
     const { run, steps } = setup();
     const res = await run();
@@ -244,11 +235,8 @@ describe("agents.call: the call at Google", () => {
     expect(create.body).toMatchObject({
       model: GOOGLE_CALL_MODEL,
       store: false,
-      generation_config: { speech_config: [{ voice: "Puck" }] },
+      system_instruction: expect.stringMatching(/\S/),
     });
-    expect(JSON.stringify(create.body.system_instruction)).toContain(
-      "Zanzibar",
-    );
     expect(token.url.href).toBe(`${INTERACTIONS}/int-1/auth_tokens`);
     expect(new Headers(token.init.headers).get("x-goog-api-key")).toBe(KEY);
     expect(webrtc.url.pathname).toEndWith("/interactions/int-1:webrtc");
@@ -257,22 +245,6 @@ describe("agents.call: the call at Google", () => {
     // The key is not in an address: addresses end up in logs.
     for (const { url } of steps) expect(url.href).not.toContain(KEY);
     expectNoSecrets(res);
-  });
-
-  // The record holds one name for read aloud and calls (task 29f0c0b1).
-  it("speaks in Google's default voice when the member has none, or one of OpenAI", async () => {
-    for (const voice of [null, "marin"] as const) {
-      const { run, steps } = setup({ voice });
-      expect(await run()).toMatchObject({ kind: "json" });
-      expect({ voice, body: steps[0].body }).toMatchObject({
-        voice,
-        body: {
-          generation_config: {
-            speech_config: [{ voice: DEFAULT_VOICE_NAMES.google }],
-          },
-        },
-      });
-    }
   });
 
   const refusal = (status: number, reason?: string) => () =>

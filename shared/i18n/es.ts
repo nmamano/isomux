@@ -3606,6 +3606,9 @@ Cosas que puedes hacer por él:
   "call.say.prompt": "Necesito tu visto bueno en la pantalla.",
   "call.say.notSent":
     "Tus últimas palabras no han llegado. Están en el cuadro de mensaje.",
+  "call.say.rest": "El resto está en el chat.",
+  "call.voice.browser": "La voz de Google no está disponible",
+  "call.voice.none": "Sin sonido: lee el chat",
   "call.mark": "Dicho en una llamada",
   "panels.resizer.label": "Cambiar el ancho del panel lateral",
   "panels.terminal.ready": "Lista",

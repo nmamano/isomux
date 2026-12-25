@@ -7,16 +7,12 @@ import { startGoogleCall } from "../../voice-google-live.ts";
 import {
   GOOGLE_VOICE_KEY_NAME,
   MAX_OFFER_SDP_CHARS,
-  voiceNameFor,
   type AgentCallRes,
-  type VoiceName,
 } from "../../../shared/voice.ts";
 import { keyMissing, speechFailed, type VoiceDeps } from "./voice.ts";
 
 export interface VoiceCallDeps extends Pick<VoiceDeps, "keyFor" | "fetch"> {
   agentName(agentId: string): string | null;
-  // The member's choice in Integrations > Voice.
-  voiceNameOf(userId: string): VoiceName | undefined;
 }
 
 export function voiceCallHandlers(
@@ -52,7 +48,6 @@ export function voiceCallHandlers(
           key,
           offerSdp,
           agentName,
-          voice: voiceNameFor("google", deps.voiceNameOf(userId)),
           signal: ctx.req.signal,
         },
         deps,

@@ -1,17 +1,18 @@
 // A call with an agent (task d49f6630), with no DOM and no provider: what goes
-// to the agent, what the voice says and when, and when the voice session is
-// replaced or the call ends. ui/voice-call/google-live.ts is the voice, and
-// ui/voice-call/active-call.ts connects both to the page and the office.
+// to the agent, what is read out and when, and when the live session is
+// replaced or the call ends. ui/voice-call/google-live.ts listens to the
+// member, ui/voice-call/speaker.ts reads out, and ui/voice-call/active-call.ts
+// connects them to the page and the office.
 // Time comes from deps.now() and tick(), so tests drive it.
 
 import { isNoUpdateReply } from "../../shared/no-update.ts";
 import type { LogEntry } from "../../shared/types.ts";
 import {
   MAX_CALL_HEARD_CHARS,
-  MAX_CALL_SAID_CHARS,
+  MAX_SPEAK_WEIGHT,
+  speechWeight,
 } from "../../shared/voice.ts";
 import type { MicProblem } from "../mic-permission.ts";
-import { shortenKeepingWords } from "../shorten.ts";
 import type { VoiceFailureKind } from "../voice-errors.ts";
 import { repeatsVoice, wordsOf } from "./echo.ts";
 
@@ -22,7 +23,10 @@ export const TICK_MS = 100;
 export const MEMBER_QUIET_MS = 1000;
 // And this long after the last written words.
 export const WORDS_SETTLE_MS = 600;
-// The voice is quiet this long before it gets something new to say.
+// Nothing sounds, not even the tone, until the member has been quiet this long:
+// people pause for 1 to 2 s inside a paragraph.
+export const MEMBER_DONE_MS = 2_200;
+// The quiet between two readings.
 export const VOICE_QUIET_MS = 700;
 // Sound this long with no written words is noise, not the member.
 export const NOISE_AFTER_MS = 4_000;
@@ -36,30 +40,15 @@ export const SILENCE_ENDS_MS = 120_000;
 export const EXCHANGES_PER_SESSION = 4;
 // A refused message is sent again once, after this.
 export const RESEND_AFTER_MS = 1_000;
-// The most text the voice is given for one answer. CUT_MARK ends a cut one:
-// the voice then says that the rest is in the chat.
+// The most that is read of one answer. Then a line says that the rest is in the
+// chat.
 export const MAX_SPOKEN_CHARS = 2_000;
-export const CUT_MARK = " [...]";
 // A turn's end counts after this, when its last entries are in.
 export const TURN_SETTLE_MS = 300;
 // An answer that is ready while newer words are with the agent waits this long
 // for the newer answer, so that both are told as one.
 export const JOIN_WAIT_MS = 6_000;
-// The provider can leave a turn of the voice open. After this much silence in
-// one, a new session takes over: an answer given to an open turn is lost.
-export const VOICE_OPEN_MS = 1_500;
-// The voice's written words come this long before their sound.
-export const HEARD_LAG_MS = 2_000;
 export const MAX_HEARD_CHARS = MAX_CALL_HEARD_CHARS;
-// By itself the voice says only a quick word. More than this is something it
-// made up, and is made silent. CJK: a text with Chinese, Japanese or Korean
-// letters.
-export const QUICK_WORD_CHARS = 48;
-export const QUICK_WORD_CHARS_CJK = 20;
-export const QUICK_WORD_SOUND_MS = 4_000;
-// The member's words wait this much longer for the end of a quick word that is
-// still being written, so that the chat shows all of it.
-export const QUICK_WORD_END_MS = 1_000;
 
 // Why a call ended.
 export type CallEnd =
@@ -92,35 +81,28 @@ export interface CallView {
   // The agent works now, so Stop has something to stop.
   working: boolean;
   muted: boolean;
+  // What reads: the member's voice at the provider, the browser's own in its
+  // place, or nothing, because neither makes a sound.
+  voice: "own" | "browser" | "none";
   end: CallEnd | null;
 }
 
-// One session with the voice provider.
+// One session with the provider, which only listens.
 export interface VoiceSession {
-  // The member is heard, and the voice is audible, from here on.
+  // The member is heard from here on.
   activate(): void;
-  // The agent's answer (or a line of the office's), for the voice to tell.
-  say(text: string): void;
   setMuted(muted: boolean): void;
-  // The voice's own sound, off or on.
-  setSilent(silent: boolean): void;
   end(): void;
 }
 
 export interface VoiceSessionEvents {
-  // Sound above the noise, from the member's mic or from the voice.
-  onSound(who: "member" | "voice"): void;
+  // Sound above the noise, from the member's mic.
+  onSound(): void;
   // The member's words so far, while their turn goes on. "" when it begins
   // before any word is written.
   onHearing(text: string): void;
   // A whole turn of the member.
   onWords(text: string): void;
-  // What the voice says, as written words: the text of its turn so far, then
-  // once more with done.
-  onVoiceWords(text: string, done: boolean): void;
-  // A turn of the voice begins and ends. cut: the member spoke over it; a
-  // "closed" can follow.
-  onVoiceTurn(state: "open" | "closed" | "cut"): void;
   // The connection is broken and can come back, or is back.
   onLink(up: boolean): void;
   // The provider asks for a new connection.
@@ -129,11 +111,34 @@ export interface VoiceSessionEvents {
   onLost(): void;
 }
 
+// One text that is read out, word for word.
+export interface Reading {
+  // Sound comes out now.
+  sounding(): boolean;
+  // About how many characters of the text have sounded. Rather too few than
+  // too many; 0 until the first sound.
+  position(): number;
+  pause(): void;
+  // Goes on where it stopped.
+  resume(): void;
+  // For good, with no onEnd.
+  stop(): void;
+}
+
+export interface ReadingEvents {
+  // The browser's own voice reads this one, in place of the provider's.
+  onBrowserVoice(): void;
+  // Once, and always within a limited time unless it is paused. whole: false
+  // when it broke off, or made no sound at all.
+  onEnd(whole: boolean): void;
+}
+
 // A line that is not the agent's, in the member's language. failed: a turn
 // ended with an error, a limit or no text. onScreen: the answer has nothing to
 // read out (only code). prompt: the agent needs an OK on the screen. notSent:
-// the words did not reach the agent and are in the draft.
-export type OfficeLine = "failed" | "onScreen" | "prompt" | "notSent";
+// the words did not reach the agent and are in the draft. rest: the answer goes
+// on in the chat.
+export type OfficeLine = "failed" | "onScreen" | "prompt" | "notSent" | "rest";
 
 export interface CallDeps {
   now(): number;
@@ -143,14 +148,11 @@ export interface CallDeps {
   // The member's words to the agent, marked as spoken. Rejects when the office
   // did not take them; a second call with the same id is safe. heard: the
   // member spoke over an answer, and these are about the last words of it that
-  // they heard ("": almost nothing). said: the voice's quick word after these
-  // words, for the chat.
-  send(
-    text: string,
-    clientMessageId: string,
-    heard?: string,
-    said?: string,
-  ): Promise<void>;
+  // they heard ("": almost nothing).
+  send(text: string, clientMessageId: string, heard?: string): Promise<void>;
+  read(text: string, events: ReadingEvents): Reading;
+  // The short sign that the member was heard.
+  tone(): void;
   // Puts words that could not be sent into the agent's draft.
   draft(text: string): void;
   // An answer as it is read out: no code, no markdown, recording mode's
@@ -161,20 +163,18 @@ export interface CallDeps {
   onChange(): void;
 }
 
-// The voice says one thing at a time: it gets this long to begin.
-const VOICE_STARTS_MS = 1_500;
 // A turn that began and then gave no words and no sound for this long is over.
 const WORDS_LATE_MS = 3_000;
-// The quick word comes about 1.5 s after the member stops.
-const QUICK_WORD_MS = 2_500;
 // A failed replacement is tried again after this.
 const REPLACE_RETRY_MS = 30_000;
 // A transcript is an echo only when it began while the voice sounded; a
 // longer one also when it began this soon after.
 const ECHO_TAIL_MS = 300;
 const ECHO_TAIL_WORDS = 3;
-// The voice's texts an echo is compared with.
-const SPOKEN_KEPT = 6;
+// An echo is compared with what sounded in the member's turn, and with this
+// many characters around it: a "yes" or "stop" can stand elsewhere in an answer.
+const ECHO_BEFORE_CHARS = 80;
+const ECHO_AFTER_CHARS = 40;
 
 // What the agent's current turn holds so far.
 interface Turn {
@@ -220,38 +220,40 @@ interface Outgoing {
   id: string;
   text: string;
   heard?: string;
-  said?: string;
   tried: boolean;
   // Set after a failure: when to try again.
   retryAt: number | null;
 }
 
-// What the voice was given and has not told to the end.
+// A text that is read out now.
 interface Telling {
-  // The agent's words, not a line of the office.
-  answer: boolean;
-  // The voice's turn for it began.
-  opened: boolean;
-  // Its written words so far, each time that they grew.
-  heard: { at: number; text: string }[];
-  // The words of its earlier transcripts.
-  before: string;
+  text: string;
+  // Of the office, not the agent's words.
+  line: boolean;
+  reading: Reading | null;
+  // A turn of the member began, and is not judged yet.
+  paused: boolean;
+  // A turn in it was its own echo: the next ones do not pause it.
+  echoed: boolean;
+}
+
+// A place in a text that was read out.
+interface Place {
+  text: string;
+  at: number;
 }
 
 // One voice session of the call.
 interface Line {
   // Null while it opens.
   session: VoiceSession | null;
-  // Turns of the member, and texts given to the voice.
+  // Turns of the member.
   exchanges: number;
-  answers: number;
   // The provider asked for a new connection, or no words come back.
   replace: boolean;
   lost: boolean;
   // Its connection is broken and can come back.
   linkDown: boolean;
-  // It was given something to say since the member's last words.
-  told: boolean;
 }
 
 function isSystemEntry(entry: LogEntry, keys: RegExp): boolean {
@@ -266,22 +268,12 @@ function isSystemEntry(entry: LogEntry, keys: RegExp): boolean {
 const CJK =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
-function quickWordLimit(text: string): number {
-  return CJK.test(text) ? QUICK_WORD_CHARS_CJK : QUICK_WORD_CHARS;
-}
-
-// A quick word as the chat shows it. Google's text can end in a tag of its own
-// or a line with a dash. Of one that was made silent, only what was heard.
-function quickWordText(text: string): string {
-  const own = text
-    .trim()
-    .split(/[<\n]/, 1)[0]
-    .replace(/[\s-]+$/, "");
-  return /[\p{L}\p{N}]/u.test(own) ? cutAtWord(own, quickWordLimit(own)) : "";
-}
-
-function cutAtWord(text: string, max: number): string {
-  return shortenKeepingWords(text, max, { breakAfter: 0, mark: "..." });
+// Not from or to the middle of a word. A script with no spaces is cut anywhere.
+function endAtWord(text: string, end: number): string {
+  const part = text.slice(0, end);
+  return end >= text.length || CJK.test(text)
+    ? part.trim()
+    : part.replace(/\S{0,30}$/, "").trim();
 }
 
 const INTERRUPTED = /^systemEntries\.interrupted/;
@@ -295,6 +287,7 @@ export class VoiceCall {
     activity: "listening",
     working: false,
     muted: false,
+    voice: "own",
     end: null,
   };
 
@@ -315,27 +308,23 @@ export class VoiceCall {
   private noWordsReplaced = false;
   private noWords = false;
 
-  // The voice's side.
+  // When the member last spoke, or may have.
+  private spokeAt = -Infinity;
+  // Where the reading was when the member's turn began.
+  private turnPlace: Place | null = null;
+
+  // What is read out. voiceAt: when it last sounded; saidAt: when the last
+  // reading began or ended.
+  private telling: Telling | null = null;
   private voiceAt = -Infinity;
   private saidAt = -Infinity;
-  private spoken: string[] = [];
-  private transcriptOpen = false;
-  private voiceOpen = false;
-  private openedAt = -Infinity;
-  // The first sound of the voice's open turn.
-  private turnSoundAt: number | null = null;
-  // What the voice said by itself since the words that wait to be sent.
-  private quickWords: string[] = [];
-  private quickWordOpen = false;
-  // The voice's open turn is not a quick word for the words to come: it was
-  // given something to say, or its message went without the rest of it. It
-  // stays so when the member cuts it: its last words can come late.
-  private notQuickWord = false;
-  private silent = false;
-  private telling: Telling | null = null;
+  private lastPlace: Place | null = null;
+  // The tone is to come, and it came with nothing read out since.
+  private toneDue = false;
+  private toned = false;
   // Of the last answer that was cut, for the member's next message.
   private heard: string | undefined;
-  // What waits for the voice: the office's lines, and the ends of the agent's
+  // What waits to be read: the office's lines, and the ends of the agent's
   // turns in order.
   private lines: string[] = [];
   private answers: { text: string; line: boolean }[] = [];
@@ -373,13 +362,14 @@ export class VoiceCall {
     if (this.ended) return;
     const now = this.deps.now();
     this.trackSound(now);
+    this.settlePause(now);
     this.flushWords(now);
     this.retrySend(now);
     this.settleTurn(now);
     if (this.active) {
       this.checkWords(now);
-      this.settleTelling(now);
       this.speak(now);
+      this.sayHeard(now);
       this.replaceSession(now);
       if (this.working || this.sending || this.outgoing.length > 0)
         this.livelyAt = now;
@@ -483,7 +473,9 @@ export class VoiceCall {
 
   private finish(end: CallEnd): void {
     if (this.ended) return;
-    this.keepHearing();
+    if (this.keepHearing()) this.cutTelling();
+    this.telling?.reading?.stop();
+    this.telling = null;
     this.view = {
       ...this.view,
       phase: "ended",
@@ -536,11 +528,9 @@ export class VoiceCall {
     const line: Line = {
       session: null,
       exchanges: 0,
-      answers: 0,
       replace: false,
       lost: false,
       linkDown: false,
-      told: false,
     };
     this.opening = line;
     // Only the active session is heard.
@@ -550,11 +540,9 @@ export class VoiceCall {
         if (line === this.active && !this.ended) run(...args);
       };
     const events: VoiceSessionEvents = {
-      onSound: heard((who) => this.sound(who)),
+      onSound: heard(() => this.sound()),
       onHearing: heard((text) => this.hears(text)),
       onWords: heard((text) => this.hearsTurn(text)),
-      onVoiceWords: heard((text, done) => this.voiceSays(text, done)),
-      onVoiceTurn: heard((state) => this.voiceTurn(state)),
       onLink: (up) => {
         line.linkDown = !up;
         this.show();
@@ -591,10 +579,8 @@ export class VoiceCall {
 
   private activate(line: Line): void {
     const old = this.active;
-    this.keepHearing();
-    this.cutTelling();
-    this.voiceOpen = this.silent = false;
-    this.quickWordOpen = this.notQuickWord = false;
+    // What is read out goes on over the switch, unless they spoke over it.
+    if (this.keepHearing()) this.cutTelling();
     this.active = line;
     this.opening = null;
     this.soundSince = this.soundAt = -Infinity;
@@ -619,21 +605,14 @@ export class VoiceCall {
   }
 
   // The new session opens at once, and waits for a quiet moment to take over.
-  // In the place of a stuck one, it takes over what waits to be said too.
   private replaceSession(now: number): void {
     const { active, opening } = this;
-    const stuck = this.stuck(now);
     if (opening?.session) {
       if (opening.lost) this.openFailed({ kind: "connection" });
-      else if (this.quiet(now) || (stuck && !this.memberSpeaks(now)))
-        this.activate(opening);
+      else if (this.quiet(now)) this.activate(opening);
       return;
     }
-    if (
-      stuck ||
-      active!.replace ||
-      Math.max(active!.exchanges, active!.answers) >= EXCHANGES_PER_SESSION
-    )
+    if (active!.replace || active!.exchanges >= EXCHANGES_PER_SESSION)
       this.openNext();
   }
 
@@ -644,9 +623,8 @@ export class VoiceCall {
   // Neither side speaks, and nothing waits to be sent or said.
   private quiet(now: number): boolean {
     return (
-      !this.memberSpeaks(now) &&
+      this.memberDone(now) &&
       this.voiceQuiet(now) &&
-      now - this.wordsAt >= QUICK_WORD_MS &&
       this.words.length === 0 &&
       !this.waiting() &&
       !this.telling
@@ -657,33 +635,11 @@ export class VoiceCall {
     return this.lines.length > 0 || this.answers.length > 0;
   }
 
-  // The voice's turn does not end, and nothing said to it now is told.
-  private stuck(now: number): boolean {
-    return (
-      this.voiceOpen && (this.silent || (this.waiting() && this.turnQuiet(now)))
-    );
-  }
-
-  private turnQuiet(now: number): boolean {
-    return now - Math.max(this.voiceAt, this.openedAt) >= VOICE_OPEN_MS;
-  }
-
   // ----- the member -----
 
-  private sound(who: "member" | "voice"): void {
-    const now = this.deps.now();
-    if (who === "voice") {
-      if (this.silent) return;
-      if (this.voiceOpen) {
-        this.turnSoundAt ??= now;
-        if (now - this.turnSoundAt > QUICK_WORD_SOUND_MS) this.quickWordEnds();
-        if (this.silent) return;
-      }
-      this.voiceAt = now;
-      this.livelyAt = now;
-      return;
-    }
+  private sound(): void {
     if (this.view.muted) return;
+    const now = this.deps.now();
     if (now - this.soundAt >= MEMBER_QUIET_MS) this.soundSince = now;
     this.soundAt = now;
   }
@@ -705,32 +661,45 @@ export class VoiceCall {
     this.wordsCame();
     this.active!.exchanges += 1;
     const words = text.trim();
-    if (!words) return;
-    this.active!.told = false;
-    if (this.isEcho(words, began)) return;
-    // Spoken just before the voice began: it does not begin any more.
-    if (this.telling && !this.telling.opened) this.cutTelling();
+    if (!words) {
+      this.goOn();
+      return;
+    }
+    if (this.isEcho(words, began)) {
+      if (this.telling) this.telling.echoed = true;
+      this.goOn();
+      return;
+    }
+    this.cutTelling();
     this.heardAt = this.wordsAt = this.livelyAt = now;
     this.words.push(words);
+    if (!this.toned) this.toneDue = true;
   }
 
-  // The session goes, and the member's turn has no end yet.
-  private keepHearing(): void {
+  // The session goes, and the member's turn has no end yet. True when words of
+  // theirs are kept.
+  private keepHearing(): boolean {
     const { hearing, turnBegan } = this;
     this.hearing = "";
     this.turnBegan = null;
-    if (!hearing || this.isEcho(hearing, turnBegan!)) return;
+    if (!hearing || this.isEcho(hearing, turnBegan!)) return false;
     this.wordsAt = this.deps.now();
     this.words.push(hearing);
+    return true;
   }
 
-  // The turn began with the sound, before its first written word.
+  // The turn began with the sound, before its first written word. What is read
+  // out waits at once, also before its first sound: whether the member speaks
+  // over it shows only when their words are there.
   private beginsTurn(now: number): void {
-    // Those so far belong to an echo, or to words that are sent.
-    if (this.turnBegan === null && this.words.length === 0)
-      this.takeQuickWords();
-    this.turnBegan ??=
+    if (this.turnBegan !== null) return;
+    this.turnBegan =
       now - this.soundAt < MEMBER_QUIET_MS ? this.soundSince : now;
+    this.turnPlace = this.place();
+    const { telling } = this;
+    if (!telling || telling.paused || telling.echoed) return;
+    telling.paused = true;
+    telling.reading?.pause();
   }
 
   private wordsCame(): void {
@@ -740,26 +709,52 @@ export class VoiceCall {
   }
 
   private isEcho(words: string, began: number): boolean {
+    const { turnPlace } = this;
+    if (!turnPlace) return false;
     const after = began - this.voiceAt;
     const tail = wordsOf(words).length >= ECHO_TAIL_WORDS ? ECHO_TAIL_MS : 0;
-    return after <= tail && repeatsVoice(words, this.spoken);
+    if (after > tail) return false;
+    const place = this.place();
+    const end = place?.text === turnPlace.text ? place.at : turnPlace.at;
+    return repeatsVoice(words, [
+      turnPlace.text.slice(
+        Math.max(0, turnPlace.at - ECHO_BEFORE_CHARS),
+        end + ECHO_AFTER_CHARS,
+      ),
+    ]);
+  }
+
+  // The words of a turn come a while after its sound.
+  private turnGoesOn(now: number): boolean {
+    return (
+      this.turnBegan !== null &&
+      now - Math.max(this.heardAt, this.soundAt) < WORDS_LATE_MS
+    );
   }
 
   private memberSpeaks(now: number): boolean {
-    // The words of a turn come a while after its sound.
-    if (
-      this.turnBegan !== null &&
-      now - Math.max(this.heardAt, this.soundAt) < WORDS_LATE_MS
-    )
-      return true;
+    if (this.turnGoesOn(now)) return true;
     if (now - this.soundAt >= MEMBER_QUIET_MS) return false;
     // A fan or a tap is sound with no words.
     return now - this.soundSince < NOISE_AFTER_MS;
   }
 
-  // The voice's own sound in the mic is not a member with no words.
+  // MEMBER_QUIET_MS of the quiet is behind them when they no longer speak.
+  private memberDone(now: number): boolean {
+    return (
+      !this.memberSpeaks(now) &&
+      now - this.spokeAt >= MEMBER_DONE_MS - MEMBER_QUIET_MS
+    );
+  }
+
   private trackSound(now: number): void {
+    if (this.telling?.reading?.sounding()) {
+      this.voiceAt = this.livelyAt = now;
+      this.lastPlace = this.place();
+    }
+    // The voice's own sound in the mic is not a member with no words.
     if (now - this.voiceAt < VOICE_QUIET_MS) this.soundSince = now;
+    if (this.memberSpeaks(now)) this.spokeAt = now;
   }
 
   private checkWords(now: number): void {
@@ -781,27 +776,10 @@ export class VoiceCall {
     if (
       this.words.length === 0 ||
       this.memberSpeaks(now) ||
-      now - this.wordsAt < WORDS_SETTLE_MS ||
-      (this.quickWordGoesOn() &&
-        now - this.wordsAt < WORDS_SETTLE_MS + QUICK_WORD_END_MS)
+      now - this.wordsAt < WORDS_SETTLE_MS
     )
       return;
     this.sendWords();
-  }
-
-  private takeQuickWords(): string[] {
-    if (this.quickWordOpen) this.notQuickWord = true;
-    this.quickWordOpen = false;
-    return this.quickWords.splice(0);
-  }
-
-  // Its written words have no end yet.
-  private quickWordGoesOn(): boolean {
-    return (
-      this.quickWordOpen &&
-      !this.silent &&
-      !/[.!?…。！？]$/.test(quickWordText(this.quickWords.at(-1)!))
-    );
   }
 
   private sendWords(): void {
@@ -812,20 +790,7 @@ export class VoiceCall {
     this.unanswered.set(id, this.deps.now());
     const { heard } = this;
     this.heard = undefined;
-    const said = cutAtWord(
-      this.takeQuickWords().map(quickWordText).filter(Boolean).join(" "),
-      MAX_CALL_SAID_CHARS,
-    );
-    this.outgoing.push({
-      id,
-      text,
-      heard,
-      // A longer one is refused, and the words with it: the cut can move
-      // behind a word that recording mode hides.
-      said: (said.length <= MAX_CALL_SAID_CHARS && said) || undefined,
-      tried: false,
-      retryAt: null,
-    });
+    this.outgoing.push({ id, text, heard, tried: false, retryAt: null });
     this.sendNext();
   }
 
@@ -834,7 +799,7 @@ export class VoiceCall {
     const next = this.outgoing[0];
     if (!next || this.sending || next.retryAt !== null) return;
     this.sending = true;
-    this.deps.send(next.text, next.id, next.heard, next.said).then(
+    this.deps.send(next.text, next.id, next.heard).then(
       () => {
         this.sending = false;
         this.outgoing.shift();
@@ -864,67 +829,43 @@ export class VoiceCall {
     this.sendNext();
   }
 
-  // ----- the voice -----
+  // ----- what is read out -----
 
-  private voiceSays(text: string, done: boolean): void {
-    if (this.transcriptOpen) this.spoken.pop();
-    this.remember(text);
-    this.transcriptOpen = !done;
+  // The place that was reached in it, or in the last one.
+  private place(): Place | null {
     const { telling } = this;
-    if (telling?.opened) {
-      const whole = telling.before + text;
-      telling.heard.push({ at: this.deps.now(), text: whole });
-      if (done) telling.before = `${whole} `;
-    }
-    if (!this.notQuickWord) {
-      if (this.quickWordOpen) this.quickWords.pop();
-      this.quickWords.push(text);
-      this.quickWordOpen = !done;
-    }
-    if (text.length > quickWordLimit(text)) this.quickWordEnds();
+    const at = telling?.reading?.position() ?? 0;
+    return telling && at > 0 ? { text: telling.text, at } : this.lastPlace;
   }
 
-  private voiceTurn(state: "open" | "closed" | "cut"): void {
-    if (state === "open") {
-      this.voiceOpen = true;
-      this.openedAt = this.deps.now();
-      this.turnSoundAt = null;
-      this.notQuickWord = this.telling !== null;
-      if (this.telling) this.telling.opened = true;
-      return;
-    }
-    if (state === "cut") this.cutTelling();
-    else if (this.telling?.opened) this.telling = null;
-    this.voiceOpen = false;
-    this.setSilent(false);
+  // The member's turn held no words, or an echo.
+  private goOn(): void {
+    const { telling } = this;
+    if (!telling?.paused) return;
+    telling.paused = false;
+    telling.reading?.resume();
   }
 
-  // The turn goes past a quick word. What was given to the voice may.
-  private quickWordEnds(): void {
-    const line = this.active!;
-    if (line.told || this.telling?.opened || !this.voiceOpen) return;
-    this.setSilent(true);
-    line.replace = true;
+  // A turn with no end, no words and no sound does not hold it back for good.
+  private settlePause(now: number): void {
+    if (this.telling?.paused && !this.turnGoesOn(now)) this.goOn();
   }
 
-  private setSilent(silent: boolean): void {
-    if (this.silent === silent) return;
-    this.silent = silent;
-    this.active!.session!.setSilent(silent);
-  }
-
-  // Told to the end, with a turn that stays open.
-  private settleTelling(now: number): void {
-    if (this.telling?.opened && this.turnQuiet(now)) this.telling = null;
-  }
-
+  // The member spoke over it.
   private cutTelling(): void {
     const { telling } = this;
+    if (!telling) return;
+    const at = telling.reading?.position() ?? 0;
     this.telling = null;
-    if (!telling?.answer) return;
-    const sounded = this.deps.now() - HEARD_LAG_MS;
-    const text =
-      telling.heard.findLast(({ at }) => at <= sounded)?.text.trim() ?? "";
+    telling.reading?.stop();
+    if (at === 0) {
+      // Nothing of it was heard: it waits, for the newer answer too.
+      if (telling.line) this.lines.unshift(telling.text);
+      else this.answers.unshift({ text: telling.text, line: false });
+      return;
+    }
+    if (telling.line) return;
+    const text = endAtWord(telling.text, at);
     this.heard =
       text.length <= MAX_HEARD_CHARS
         ? text
@@ -932,54 +873,96 @@ export class VoiceCall {
           text.slice(-MAX_HEARD_CHARS).replace(/^\S{0,30}\s+/, "");
   }
 
-  private remember(text: string): void {
-    this.spoken.push(text);
-    if (this.spoken.length > SPOKEN_KEPT) this.spoken.shift();
-  }
-
   private voiceQuiet(now: number): boolean {
-    return (
-      now - this.voiceAt >= VOICE_QUIET_MS &&
-      (now - this.saidAt >= VOICE_STARTS_MS || this.voiceAt > this.saidAt)
-    );
+    return now - this.voiceAt >= VOICE_QUIET_MS;
   }
 
   private speak(now: number): void {
-    if (this.memberSpeaks(now) || !this.voiceQuiet(now) || this.words.length)
-      return;
-    // An open turn, unless no new session can take its place now.
     if (
-      this.voiceOpen &&
-      !(this.stuck(now) && !this.opening && now < this.replaceNotBefore)
+      this.telling ||
+      this.words.length > 0 ||
+      !this.memberDone(now) ||
+      !this.voiceQuiet(now)
     )
       return;
-    let text: string | null | undefined = this.lines.shift();
-    let answer = text === undefined;
-    if (answer) {
-      if (this.answers.length === 0) text = this.update(now);
-      else if (this.newerAnswerComes(now)) return;
-      else {
-        // The voice can leave out an answer that follows a line in one text.
-        const [{ line }] = this.answers;
-        const other = this.answers.findIndex((part) => part.line !== line);
-        const parts = this.answers.splice(0, other < 0 ? Infinity : other);
-        answer = !line;
-        text = parts.map((part) => part.text).join("\n\n");
-      }
+    const line = this.lines.shift();
+    if (line !== undefined) this.read(line, true);
+    else if (this.answers.length === 0) {
+      const text = this.update(now);
+      if (text) this.read(text, false);
+    } else if (!this.newerAnswerComes(now)) {
+      const part = this.nextAnswers();
+      this.read(part.text, part.line);
     }
+  }
+
+  // The answers that wait, as one text, as far as one request takes them. An
+  // office line among them is read by itself.
+  private nextAnswers(): { text: string; line: boolean } {
+    const first = this.answers.shift()!;
+    let { text } = first;
+    while (!first.line && this.answers[0]?.line === false) {
+      const both = `${text}\n\n${this.answers[0].text}`;
+      if (speechWeight(both) > MAX_SPEAK_WEIGHT.google) break;
+      text = both;
+      this.answers.shift();
+    }
+    return { text, line: first.line };
+  }
+
+  private read(text: string, line: boolean): void {
     if (!text) return;
-    const line = this.active!;
-    line.answers += 1;
-    line.told = true;
-    this.telling = { answer, opened: false, heard: [], before: "" };
-    // It is about an answer from before this one.
-    if (answer) this.heard = undefined;
-    this.setSilent(false);
-    // Under the voice's own transcript, which may still be open.
-    this.transcriptOpen = false;
-    this.remember(text);
-    this.saidAt = this.livelyAt = now;
-    line.session!.say(text);
+    const telling: Telling = {
+      text,
+      line,
+      reading: null,
+      paused: false,
+      echoed: false,
+    };
+    this.telling = telling;
+    this.toneDue = this.toned = false;
+    this.saidAt = this.livelyAt = this.deps.now();
+    telling.reading = this.deps.read(text, {
+      onBrowserVoice: () => {
+        if (this.telling === telling) this.setVoice("browser");
+      },
+      onEnd: (whole) => {
+        if (this.telling === telling) this.told(telling, whole);
+      },
+    });
+  }
+
+  private told(telling: Telling, whole: boolean): void {
+    const { text, line } = telling;
+    const at = whole ? text.length : (telling.reading?.position() ?? 0);
+    this.telling = null;
+    this.saidAt = this.deps.now();
+    if (at > 0) this.lastPlace = { text, at };
+    if (whole) {
+      if (this.view.voice === "none") this.setVoice("browser");
+    } else if (at === 0) this.setVoice("none");
+    // Only for an answer: a line that breaks off would ask for itself again.
+    else if (!line) this.lines.unshift(this.deps.line("rest"));
+  }
+
+  private setVoice(voice: CallView["voice"]): void {
+    if (this.ended || this.view.voice === voice) return;
+    this.view = { ...this.view, voice };
+    this.deps.onChange();
+  }
+
+  // Once for each wait, when the member is done and nothing is ready to read.
+  private sayHeard(now: number): void {
+    if (
+      !this.toneDue ||
+      this.telling ||
+      this.words.length > 0 ||
+      !this.memberDone(now)
+    )
+      return;
+    this.toneDue = false;
+    this.toned = true;
+    this.deps.tone();
   }
 
   // Newer words are with the agent, in a turn that has not turned into work.
@@ -1010,7 +993,7 @@ export class VoiceCall {
     const whole = text.trim();
     return whole.length <= MAX_SPOKEN_CHARS
       ? whole
-      : whole.slice(0, MAX_SPOKEN_CHARS) + CUT_MARK;
+      : `${endAtWord(whole, MAX_SPOKEN_CHARS)}\n\n${this.deps.line("rest")}`;
   }
 
   // ----- the agent -----
@@ -1030,6 +1013,8 @@ export class VoiceCall {
     const readable = this.readable();
     this.turn = newTurn();
     this.answered(turn.ids);
+    // Nothing is read out after it, so the next words get their own tone.
+    if (turn.mine && turn.noUpdate && !turn.interrupted) this.toned = false;
     if (!readable || turn.interrupted) return;
     if (turn.error) {
       this.lineWaits("failed");

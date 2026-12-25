@@ -1,7 +1,8 @@
-// The voice of a call on Google's live model (task d49f6630): one WebRTC
+// The ears of a call, on Google's live model (task d49f6630): one WebRTC
 // connection from the page to Google. The office server trades the offer, so
-// the page holds no key and no token. What goes over it: the member's sound,
-// the voice's sound, and a data channel with the written words of both.
+// the page holds no key and no token. The member's sound goes over it, and
+// their written words come back on a data channel. The model talks too: its
+// sound is never played, because it speaks into a pause and makes things up.
 
 import type { VoiceSession, VoiceSessionEvents } from "./call.ts";
 
@@ -10,7 +11,6 @@ const LEVEL_EVERY_MS = 50;
 // mic must be this many times over the noise.
 const MEMBER_LEVEL = 0.02;
 const OVER_NOISE = 3;
-const VOICE_LEVEL = 0.006;
 // Per sample: the noise level doubles in about 3 s of sound with no pause.
 const NOISE_RISE = 1.012;
 const NOISE_START = 0.002;
@@ -21,9 +21,6 @@ const CLOSE_AFTER_MS = 300;
 
 export interface GoogleLiveDeps {
   mic: MediaStream;
-  // Plays the voice. One element for the whole call: a phone lets it play
-  // because of the member's press.
-  out: HTMLAudioElement;
   audio: AudioContext;
   // agents.call: the offer's answer.
   answer(offerSdp: string): Promise<string>;
@@ -37,56 +34,34 @@ interface GoogleLiveEvent {
   text?: string;
 }
 
-// Google's events as the call reads them. A turn comes in pieces: "interim"
-// ones are a guess that "final" ones replace.
+// Google's events as the call reads them. A turn of the member comes in
+// pieces: "interim" ones are a guess that "final" ones replace.
 export function googleEventReader(
   events: Pick<
     VoiceSessionEvents,
-    | "onHearing"
-    | "onWords"
-    | "onVoiceWords"
-    | "onVoiceTurn"
-    | "onReplace"
-    | "onLost"
+    "onHearing" | "onWords" | "onReplace" | "onLost"
   >,
 ): (event: GoogleLiveEvent) => void {
-  const turns = new Map<string, { member: boolean; text: string }>();
-  // The voice's text ends with dashes where the member cut it off.
-  const spokenText = (text: string) => text.replace(/-{2,}\s*$/, "").trim();
+  const turns = new Map<string, string>();
   return (event) => {
     const id = event.transcript_id ?? "";
     const turn = turns.get(id);
     switch (event.event_type) {
       case "output.transcript.start":
-        turns.set(id, { member: event.source === "user", text: "" });
+        if (event.source !== "user") break;
+        turns.set(id, "");
         // The words come only when the member has finished.
-        if (event.source === "user") events.onHearing("");
+        events.onHearing("");
         break;
       case "output.transcript.delta":
-        if (!turn || !event.text) break;
-        if (event.transcription_type === "interim") {
-          if (turn.member) events.onHearing(turn.text + event.text);
-          break;
-        }
-        turn.text += event.text;
-        if (turn.member) events.onHearing(turn.text);
-        else events.onVoiceWords(spokenText(turn.text), false);
+        if (turn === undefined || !event.text) break;
+        if (event.transcription_type !== "interim")
+          turns.set(id, turn + event.text);
+        events.onHearing(turn + event.text);
         break;
       case "output.transcript.stop":
         turns.delete(id);
-        if (!turn) break;
-        if (turn.member) events.onWords(turn.text.trim());
-        else events.onVoiceWords(spokenText(turn.text), true);
-        break;
-      case "output.audio.start":
-        events.onVoiceTurn("open");
-        break;
-      case "output.audio.stop":
-        events.onVoiceTurn("closed");
-        break;
-      // Before the stop events of the turn it cut.
-      case "output.interrupted":
-        events.onVoiceTurn("cut");
+        if (turn !== undefined) events.onWords(turn.trim());
         break;
       case "interaction.requires_reconnection":
         events.onReplace();
@@ -133,29 +108,28 @@ function iceDone(pc: RTCPeerConnection): Promise<void> {
   });
 }
 
-// Resolves when Google can take sound. Until activate() it hears silence and
-// nothing plays, so a session can open while another one still talks.
+// Resolves when Google can take sound. Until activate() it hears silence, so a
+// session can open while another one still listens.
 export async function connectGoogleLive(
   deps: GoogleLiveDeps,
   events: VoiceSessionEvents,
 ): Promise<VoiceSession> {
-  const { mic, out, audio } = deps;
+  const { mic, audio } = deps;
   const track = mic.getAudioTracks()[0].clone();
   track.enabled = false;
   const pc = new RTCPeerConnection();
   let active = false;
   let ended = false;
   let muted = false;
-  let voice: MediaStream | null = null;
   let channel: RTCDataChannel | null = null;
   let levels: ReturnType<typeof setInterval> | undefined;
-  const meters: { end(): void }[] = [];
+  let meter: ReturnType<typeof loudnessOf> | null = null;
 
   function release() {
     if (ended) return;
     ended = true;
     clearInterval(levels);
-    for (const meter of meters) meter.end();
+    meter?.end();
     track.stop();
   }
 
@@ -167,34 +141,20 @@ export async function connectGoogleLive(
   }
 
   function listen() {
-    const member = loudnessOf(audio, new MediaStream([track]));
-    meters.push(member);
-    let speaker: ReturnType<typeof loudnessOf> | null = null;
+    const member = (meter = loudnessOf(audio, new MediaStream([track])));
     let noise = NOISE_START;
     levels = setInterval(() => {
       const loud = member.now();
       noise = Math.min(Math.max(loud, NOISE_START), noise * NOISE_RISE);
       if (!muted && loud > Math.max(MEMBER_LEVEL, noise * OVER_NOISE))
-        events.onSound("member");
-      if (!speaker && voice) meters.push((speaker = loudnessOf(audio, voice)));
-      if (speaker && speaker.now() > VOICE_LEVEL) events.onSound("voice");
+        events.onSound();
     }, LEVEL_EVERY_MS);
-  }
-
-  function play() {
-    if (!active || !voice) return;
-    out.srcObject = voice;
-    void out.play().catch(() => {});
   }
 
   const read = googleEventReader({ ...events, onLost: lost });
   const decoder = new TextDecoder();
   try {
     pc.addTrack(track, new MediaStream([track]));
-    pc.addEventListener("track", (event) => {
-      voice = event.streams[0] ?? new MediaStream([event.track]);
-      play();
-    });
     const ready = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(
         () => reject(new Error("Google did not connect in time")),
@@ -266,19 +226,7 @@ export async function connectGoogleLive(
       if (ended) return;
       active = true;
       track.enabled = !muted;
-      play();
       listen();
-    },
-    // "ANSWER" is what the voice's instructions wait for
-    // (server/voice-google-live.ts).
-    say: (text) =>
-      send({
-        event_type: "input",
-        content: [{ type: "text", text: `ANSWER: ${text}` }],
-      }),
-    setSilent(silent) {
-      for (const sound of voice?.getAudioTracks() ?? [])
-        sound.enabled = !silent;
     },
     setMuted(next) {
       muted = next;
