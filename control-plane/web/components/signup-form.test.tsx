@@ -53,6 +53,8 @@ test("the server render offers each plan, asks for no key, and orders the form",
   for (const option of options) {
     expect(option.split('class="note"').length - 1).toBe(1);
   }
+  // The tax line is about a price, so it goes with the prices.
+  expect(html).not.toContain('data-testid="tax-note"');
   expect(html).toContain("4 vCPU, 8 GB RAM, 100 GB SSD");
   expect(html).toContain("8 vCPU, 24 GB RAM, 300 GB SSD");
 
@@ -72,6 +74,33 @@ test("the server render offers each plan, asks for no key, and orders the form",
   expect(html).toMatch(/<button[^>]*data-testid="signup-submit"/);
   expect(html).not.toMatch(/data-testid="signup-submit"[^>]*disabled=""/);
   expect(html).not.toContain("aria-describedby");
+});
+
+test("plans with a price have one tax note, after the plans and before the payment", () => {
+  const html = renderToStaticMarkup(
+    <SignupForm
+      language="en"
+      domain="test.isomux.app"
+      initialName=""
+      plans={["office", "poweruser"].map((id) => ({
+        id,
+        label: id,
+        specification: "spec",
+        customerPrice: {
+          amounts: { USD: 9, EUR: 8 },
+          billingPeriod: "month" as const,
+        },
+      }))}
+    />,
+  );
+  expect(html.split('data-testid="tax-note"').length - 1).toBe(1);
+  const order = [
+    html.lastIndexOf('class="plan-option"'),
+    html.indexOf('data-testid="tax-note"'),
+    html.indexOf('data-testid="signup-submit"'),
+  ];
+  expect(order[0]).toBeGreaterThan(0);
+  expect([...order].sort((a, b) => a - b)).toEqual(order);
 });
 
 test("returning signup shows every policy before continuing, and passes a refusal to the form", () => {

@@ -35,11 +35,13 @@ type KeyStep = "untaken" | "taken" | "confirmed";
 export function ServerKeyCard({
   language,
   instanceId,
+  officeName,
   serverKey,
   onSaved,
 }: {
   language: SupportedLanguageCode;
   instanceId: string;
+  officeName: string;
   serverKey: ServerKeyView;
   /** The save is confirmed: read the office again now. */
   onSaved: () => void;
@@ -162,6 +164,7 @@ export function ServerKeyCard({
           </p>
           <ServerKeyBox
             language={language}
+            officeName={officeName}
             privateKey={pair?.privateKey ?? null}
             taken={keyStep !== "untaken"}
             onTaken={() =>

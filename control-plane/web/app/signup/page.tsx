@@ -93,6 +93,11 @@ export default async function Signup({
               {state.officeName}.{OFFICE_DOMAIN}
             </p>
             {heldPlan && <p>{planLine(language, heldPlan)}</p>}
+            {heldPlan?.customerPrice && (
+              <p className="note" data-testid="tax-note">
+                {t("signup.taxNote")}
+              </p>
+            )}
             <p className="note">{t("signup.planChangeNote")}</p>
           </div>
           <PolicyNotice language={language} />

@@ -151,6 +151,8 @@ export const en = {
   "signup.addressPreview":
     "Your office will be <name>{hostname}</name>. It cannot be changed after setup.",
   "signup.choosePlan": "Choose your office",
+  "signup.taxNote":
+    "Tax may be added at payment, and the price may show in your currency.",
   "signup.planChangeNote": "Changing plans after signup is not available yet.",
   "signup.couponLabel": "Promotional code (optional)",
   "signup.couponHint": "If you received a promotional code, enter it here.",
@@ -232,6 +234,10 @@ export const en = {
   "office.paymentOver":
     "The payment page for this office expired. <link>Set up the office again</link>.",
   "office.openOffice": "Open your office",
+  "office.setupTime.addKey":
+    "Setup usually takes about 10 minutes. Add your key before you close this page.",
+  "office.setupTime.canClose":
+    "Setup usually takes about 10 minutes. You can close this page and come back then for your invite.",
   "office.progressHeading": "Progress",
   "office.otherWorkHeading": "Other work on this office",
   "office.gettingInHeading": "Getting in",
@@ -308,7 +314,7 @@ export const en = {
 
   "office.handoff.heading": "Confirm office access, then remove our access",
   "office.handoff.warning":
-    "Do not continue until your office is open in this browser. After removal, Hosted Isomux Provisioning cannot create another owner invite for you.",
+    "<strong>First open your office and sign in.</strong> If you remove our access before that, you can lock yourself out, because we can no longer make you an invite.",
   "office.handoff.confirm":
     "Click to confirm that your office is open in this browser.",
   "office.handoff.inviteRequired":

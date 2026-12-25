@@ -147,6 +147,8 @@ export const ca: Catalog = {
   "signup.addressPreview":
     "La teva oficina serà <name>{hostname}</name>. No es pot canviar després de la configuració.",
   "signup.choosePlan": "Tria la teva oficina",
+  "signup.taxNote":
+    "És possible que s'afegeixin impostos en pagar i que el preu aparegui en la teva moneda.",
   "signup.planChangeNote":
     "Canviar de pla després del registre encara no està disponible.",
   "signup.couponLabel": "Codi promocional (opcional)",
@@ -227,6 +229,10 @@ export const ca: Catalog = {
   "office.paymentOver":
     "La pàgina de pagament d'aquesta oficina ha caducat. <link>Torna a configurar l'oficina</link>.",
   "office.openOffice": "Obre la teva oficina",
+  "office.setupTime.addKey":
+    "La configuració sol trigar uns 10 minuts. Afegeix la teva clau abans de tancar aquesta pàgina.",
+  "office.setupTime.canClose":
+    "La configuració sol trigar uns 10 minuts. Pots tancar aquesta pàgina i tornar quan acabi per aconseguir la teva invitació.",
   "office.progressHeading": "Progrés",
   "office.otherWorkHeading": "Altres tasques en aquesta oficina",
   "office.gettingInHeading": "Com entrar-hi",
@@ -305,7 +311,7 @@ export const ca: Catalog = {
   "office.handoff.heading":
     "Confirma l'accés a l'oficina i retira el nostre accés",
   "office.handoff.warning":
-    "No continuïs fins que la teva oficina estigui oberta en aquest navegador. Després de retirar-lo, Hosted Isomux Provisioning no pot crear una altra invitació de propietari per a tu.",
+    "<strong>Primer obre la teva oficina i inicia la sessió.</strong> Si retires el nostre accés abans de fer-ho, et pots quedar sense poder entrar, perquè ja no et podrem crear cap invitació.",
   "office.handoff.confirm":
     "Fes clic per confirmar que la teva oficina està oberta en aquest navegador.",
   "office.handoff.inviteRequired":

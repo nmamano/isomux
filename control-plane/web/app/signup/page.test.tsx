@@ -212,6 +212,11 @@ test("a signup in progress names the held office's address, plan and price, what
     customerPriceLine("en", PLANS[0].customerPrice, null) as string,
   );
   expect(text).toContain(t("signup.planChangeNote"));
+  // The price shows here too, so the tax line does, before the payment.
+  expect(held.indexOf('data-testid="tax-note"')).toBeGreaterThan(0);
+  expect(held.indexOf('data-testid="tax-note"')).toBeLessThan(
+    held.indexOf('data-testid="signup-submit"'),
+  );
   expect(html).not.toContain("Poweruser");
 });
 
@@ -222,6 +227,7 @@ test("a held office on a plan no longer on sale names no plan and no price", asy
   const { html } = await visit({ plan: "poweruser" });
   expect(html).toContain(`acme.${OFFICE_DOMAIN}`);
   expect(html).toContain('name="signupIntent" value="continue"');
+  expect(html).not.toContain('data-testid="tax-note"');
   for (const { label, customerPrice } of PLANS) {
     expect(html).not.toContain(label);
     expect(html).not.toContain(customerPriceLine("en", customerPrice, null));
