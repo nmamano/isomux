@@ -142,7 +142,7 @@ function DemoApp() {
 startRecordingMode();
 const root = createRoot(document.getElementById("root")!);
 root.render(
-  <ThemeProvider>
+  <ThemeProvider embedded={isEmbed}>
     <FeaturesProvider features={features}>
       <StoreProvider>
         <LanguageProvider>

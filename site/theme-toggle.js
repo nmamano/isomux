@@ -7,11 +7,10 @@
 // "solarized-light"), the `data-theme` attr on <html> overrides the media
 // query (see the `:root[data-theme-mode=...]` blocks in the host CSS).
 //
-// The same localStorage key is used by the embedded /demo iframe (the
-// isomux app's ThemeProvider, ui/store.tsx). Both directions sync via the
-// cross-window `storage` event: toggling on the landing updates the demo
-// iframe live, and clicking the wall moon inside the demo flips the
-// landing's palette back the same way.
+// The demo uses the same localStorage key (ui/theme-provider.tsx) and syncs
+// via the cross-window `storage` event: toggling on the landing updates the
+// live offices in it, which show the plain dark or light theme and never write
+// the key. A theme picked in the full /demo flips the pages open in other tabs.
 
 (function () {
   const KEY = "isomux-theme";
@@ -107,9 +106,8 @@
   }
   updateButton(btn);
 
-  // Cross-window sync. Fires when another window on the same origin
-  // (e.g. the embedded /demo iframe writing via React ThemeProvider, or
-  // another open tab) changes our key.
+  // Cross-window sync. Fires when another tab on the same origin (another
+  // page of the site, or the full /demo) changes our key.
   window.addEventListener("storage", function (e) {
     if (e.key !== KEY && e.key !== null) return;
     applyAttrs();

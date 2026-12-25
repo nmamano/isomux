@@ -2,7 +2,8 @@
 // preferences, one at a time; the member's record moves the page; and the
 // browser keeps the theme in localStorage only for the first paint. The races
 // are the reducer's (ui/theme-state.test.ts); this file holds what only the
-// provider does: the requests, the page's data-theme and the kept key.
+// provider does: the requests, the page's data-theme and the kept key. The
+// office embedded in the landing shows only the landing's two looks.
 
 import { afterAll, afterEach, beforeEach, expect, it } from "bun:test";
 import { setUpDomTestFile, stubGlobal } from "./test-support/dom.ts";
@@ -14,6 +15,7 @@ const { createElement, useEffect } = await import("react");
 const { ApiError, setApiShim } = await import("./api.ts");
 const { ThemeProvider, useFollowMemberTheme, useTheme } =
   await import("./theme-provider.tsx");
+const { getThemeById } = await import("./themes.ts");
 type ThemeId = import("../shared/theme-ids.ts").ThemeId;
 
 const KEY = "isomux-theme";
@@ -133,5 +135,93 @@ it("another window's theme shows here and is not saved again", async () => {
     );
   });
   expect(shown()).toBe("dracula");
+  expect(sent).toEqual([]);
+});
+
+// The landing has one picture for dark and one for light, and the live office
+// takes the picture's place (task 89a92335).
+type Look = "dark" | "light";
+const LOOK_OF: Record<ThemeId, Look> = {
+  dark: "dark",
+  light: "light",
+  nord: "dark",
+  dracula: "dark",
+  "solarized-dark": "dark",
+  "solarized-light": "light",
+};
+const EMBEDDED: { saved: string | null; system: Look; look: Look }[] = [
+  // The system is the other look, so only the saved theme can give the answer.
+  ...Object.entries(LOOK_OF).map(([saved, look]) => ({
+    saved,
+    look,
+    system: look === "dark" ? ("light" as const) : ("dark" as const),
+  })),
+  { saved: null, system: "dark", look: "dark" },
+  { saved: null, system: "light", look: "light" },
+  { saved: "a-theme-of-a-later-version", system: "light", look: "dark" },
+];
+
+const embeddedPage = () =>
+  createElement(ThemeProvider, {
+    embedded: true,
+    children: createElement(Probe, { self: {} }),
+  });
+const systemIs = (look: Look) =>
+  stubGlobal("matchMedia", (query: string) => ({
+    matches: look === "light" && query === "(prefers-color-scheme: light)",
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+// Everything that draws with the theme: the CSS, the drawings and the browser.
+const drawnWith = () => ({
+  css: shown(),
+  cssMode: document.documentElement.getAttribute("data-theme-mode"),
+  scene: theme.theme,
+  sceneMode: theme.mode,
+  bar: document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+    ?.content,
+});
+const plain = (look: Look) => ({
+  css: look,
+  cssMode: look,
+  scene: look,
+  sceneMode: look,
+  bar: getThemeById(look).vars["--bg-base"],
+});
+
+it.each(EMBEDDED)(
+  "an embedded office with $saved saved on a $system system shows plain $look and leaves the saved theme",
+  ({ saved, system, look }) => {
+    systemIs(system);
+    if (saved !== null) window.localStorage.setItem(KEY, saved);
+    render(embeddedPage());
+    expect(drawnWith()).toEqual(plain(look));
+    expect(kept()).toBe(saved);
+  },
+);
+
+it("an embedded office follows the page's theme button and never touches the saved theme", async () => {
+  window.localStorage.setItem(KEY, "nord");
+  render(embeddedPage());
+  // The other window has written `now` by the time the event arrives here.
+  const written = (value: string | null, now = value) =>
+    act(async () => {
+      if (now === null) window.localStorage.removeItem(KEY);
+      else window.localStorage.setItem(KEY, now);
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: KEY, newValue: value }),
+      );
+    });
+
+  await written("light");
+  expect([drawnWith(), kept()]).toEqual([plain("light"), "light"]);
+  await written("dracula");
+  expect([drawnWith(), kept()]).toEqual([plain("dark"), "dracula"]);
+  // Two quick changes: the event of the first finds the second one saved.
+  await written("light", "nord");
+  expect([drawnWith(), kept()]).toEqual([plain("light"), "nord"]);
+  await written(null, "solarized-light");
+  expect([drawnWith(), kept()]).toEqual([plain("dark"), "solarized-light"]);
   expect(sent).toEqual([]);
 });

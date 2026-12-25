@@ -166,8 +166,8 @@
     />
     <link rel="stylesheet" href="/chatbot.css" />
     <!-- Pre-paint theme resolution: if the visitor has picked a theme (either
-         here on the landing or inside the embedded /demo iframe - both share
-         the same localStorage origin), apply it as a data-theme attr before
+         here on the landing or in the full /demo - both share the same
+         localStorage origin), apply it as a data-theme attr before
          first paint so the page doesn't flash the wrong palette. With no
          saved pick, the @media block below takes over. Mirrors the logic in
          site/theme-toggle.js. -->
@@ -239,7 +239,7 @@
       }
 
       /* Explicit visitor override (toggle button in site/theme-toggle.js or
-         the moon/sun inside the embedded demo iframe - both write the same
+         the theme picks in the full /demo - both write the same
          localStorage key, and site/theme-toggle.js sets data-theme-mode
          based on the saved theme id). The data-theme-mode blocks have
          higher specificity than :root inside @media, so they win regardless
@@ -1896,8 +1896,8 @@
     <script defer src="/landing.js"></script>
 
     <!-- Theme toggle (mounts a fixed top-right button on the landing). Also
-         keeps the page in sync with theme changes from the embedded /demo
-         iframe via the cross-window `storage` event. -->
+         keeps the page in sync with a theme picked in another tab, via the
+         cross-window `storage` event. -->
     <script defer src="/theme-toggle.js"></script>
 
     <!-- Chat widget -->

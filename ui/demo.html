@@ -44,8 +44,8 @@
     <link rel="icon" href="/favicon.png" sizes="192x192" type="image/png" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <!-- Pre-paint theme resolution so the demo iframe doesn't flash the
-         wrong mode before the JS bundle and ThemeProvider mount. Mirrors
-         the logic in ui/store.tsx (getInitialThemeId + ThemeProvider). -->
+         wrong mode before the JS bundle mounts ThemeProvider
+         (ui/theme-provider.tsx), which then sets the exact theme. -->
     <script>
       (function () {
         try {
