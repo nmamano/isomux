@@ -28,6 +28,10 @@ const HERO_CSS = `
   /* The landing shows through around the rooms. */
   :root { --bg-base: transparent !important; }
   body { background: transparent !important; }
+  /* Nobody touches the scene: a swipe on it scrolls the landing. On an iPhone
+     the frame's own pointer-events: none does not reach in here. */
+  * { pointer-events: none !important; }
+  html { overflow: hidden !important; }
   [data-hero-hold] *, [data-hero-hold] *::before, [data-hero-hold] *::after {
     animation-play-state: paused !important;
     transition: none !important;
