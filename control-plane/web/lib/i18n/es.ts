@@ -44,7 +44,7 @@ export const es: Catalog = {
     "Pega el secreto de tu página de cuenta en cada oficina",
   "signIn.or": "o",
   "signIn.emailLabel": "Correo electrónico",
-  "signIn.emailSubmit": "Enviarme un enlace de inicio de sesión",
+  "signIn.emailSubmit": "Enviarme un enlace por correo",
   "signIn.emailSent":
     "Hemos enviado un enlace de inicio de sesión a {email}. Funciona una vez, durante {minutes} minutos.",
   "signIn.emailInvalid": "Escribe una dirección de correo electrónico.",

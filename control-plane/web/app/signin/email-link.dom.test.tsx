@@ -758,6 +758,52 @@ describe("a plan chosen on the Hosted page", () => {
     },
   );
 
+  // The plan is known only in the browser, seconds late on a slow phone. Its
+  // line is in the prerendered page, so the form below does not move when the
+  // plan or the way to the plans arrives (task 56da5f36). The heights are CSS,
+  // which this DOM does not have: here is only what stands above the form.
+  test("one line above the form waits for the plan from the first paint, and holds the plan or the way to the plans", async () => {
+    const slots = (scope: ParentNode) => {
+      const form = scope.querySelector('[data-testid="email-link-form"]')!;
+      return [...scope.querySelectorAll('[data-testid="signin-slot"]')].map(
+        (slot) => ({
+          aboveForm: Boolean(
+            slot.compareDocumentPosition(form) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+          ),
+          filled: (slot.textContent ?? "").trim() !== "",
+          holds: ["signin-plan", "see-plans"].filter(
+            (id) => slot.querySelector(`[data-testid="${id}"]`) !== null,
+          ),
+        }),
+      );
+    };
+    const shell = document.createElement("div");
+    shell.innerHTML = renderToStaticMarkup(
+      createElement(SignInForm, { plans: PLANS }),
+    );
+    expect(slots(shell)).toEqual([
+      { aboveForm: true, filled: false, holds: [] },
+    ]);
+    // Nor anywhere else: a visitor with a plan must not be offered the plans.
+    expect(
+      shell.querySelector('[data-testid="see-plans"]')?.tagName ?? null,
+    ).toBeNull();
+
+    for (const [address, content] of [
+      [`/signin?plan=${CHOSEN.id}`, "signin-plan"],
+      ["/signin", "see-plans"],
+      ["/signin?plan=nope", "see-plans"],
+    ]) {
+      await open(address);
+      expect([address, slots(container)]).toEqual([
+        address,
+        [{ aboveForm: true, filled: true, holds: [content] }],
+      ]);
+      await unmount();
+    }
+  });
+
   test("the plan line and the way to the plans are in each language, and the plans page is too", async () => {
     const seen: string[][] = [];
     for (const [language, hosted] of [
@@ -844,6 +890,8 @@ describe("a plan chosen on the Hosted page", () => {
     await open(`/enterprise/signin?plan=${CHOSEN.id}`, "enterprise");
     expect(planLine()).toBeNull();
     expect(find("see-plans")?.tagName ?? null).toBeNull();
+    // So no line waits for one.
+    expect(find("signin-slot")?.tagName ?? null).toBeNull();
     expect(await googleReturn()).toBe("/enterprise");
   });
 

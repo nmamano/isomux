@@ -1081,16 +1081,37 @@ main .auth-card h2 {
 main .auth-sub {
   margin-bottom: 22px;
 }
-/* The plan chosen on the Hosted page. */
-main .auth-plan {
-  text-align: center;
-  font-weight: 600;
+/* Hosted's heading, the line under it and the slot. The email field and the
+   Google button below must not move when the browser learns the plan and the
+   language, so this block has one height in every state. */
+.auth-head {
+  container-type: inline-size;
+  margin-bottom: 22px;
+}
+/* One line for the longest heading (Catalan) on a phone. */
+main .auth-head h1 {
+  font-size: min(1.6rem, 8.4cqi);
+}
+main .auth-head p {
   margin-bottom: 4px;
 }
-main .auth-new {
+/* One line, also with large text: the chosen plan, or the link to the plans. */
+.auth-slot {
   text-align: center;
-  font-size: 0.85rem;
-  margin: 18px 0 0;
+  min-height: 1lh;
+}
+.auth-plan {
+  font-size: min(1rem, 6.3cqi);
+  font-weight: 600;
+}
+.auth-new {
+  font-size: min(0.85rem, 6cqi);
+}
+/* Too narrow for the longest language on one line: two lines for all. */
+@container (max-width: 17.6rem) {
+  main .auth-head .auth-sub {
+    min-height: 2lh;
+  }
 }
 /* The unpaid office a signup continues: address, plan, note. */
 .held-plan {
@@ -1101,6 +1122,15 @@ main .held-plan p {
 }
 .auth-card .form > p {
   margin-bottom: 14px;
+}
+/* The longest language stays on one line on a phone. */
+main .auth-card .form .btn-block {
+  padding-inline: 8px;
+}
+/* Without it the field's height follows the font, and the buttons below move
+   when the web font arrives. */
+.auth-card .form input {
+  line-height: 1.25;
 }
 .auth-card .form input:disabled {
   border-color: var(--border);

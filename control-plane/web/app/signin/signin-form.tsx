@@ -79,9 +79,14 @@ const LINK_FAILED_ERROR = "CredentialsSignin";
  * (lib/signup-start.ts). Without one, Hosted's page links to the plans. It is
  * also what `/` shows a signed-out visitor (app/home-view.tsx).
  *
+ * THE FORM STAYS IN ONE PLACE. The plan and the link to the plans share one
+ * line above it, the slot, which the prerendered page has too, empty: the
+ * browser fills it once it has read the address. `.auth-head` in globals.css
+ * keeps the lines around it at one height in every language.
+ *
  * This page is prerendered too, so its plan and its language are resolved in the
- * browser, and the first paint is English with no plan. See `home-view.tsx` for
- * why.
+ * browser, and the first paint is English with the slot empty. See
+ * `home-view.tsx` for why.
  */
 export function SignInForm({
   product = "hosted",
@@ -101,6 +106,8 @@ export function SignInForm({
   const [linkFailed, setLinkFailed] = useState(false);
   const [googleRefused, setGoogleRefused] = useState(false);
   const [planId, setPlanId] = useState<string | null>(null);
+  // False on the first paint, when "no plan" is not known yet.
+  const [addressRead, setAddressRead] = useState(false);
   useEffect(() => {
     const error = new URLSearchParams(window.location.search).get("error");
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -108,6 +115,7 @@ export function SignInForm({
     setLinkFailed(error === LINK_FAILED_ERROR);
     setGoogleRefused(error === GOOGLE_REMOVED_MARKER);
     setPlanId(product === "hosted" ? planOnPage(plans) : null);
+    setAddressRead(true);
     // Auth.js sends every failed sign-in here. One this tab started on the
     // enterprise page goes on to that page, with the same query.
     if (
@@ -144,19 +152,32 @@ export function SignInForm({
     };
   }, []);
 
+  const slot = (
+    <p className="auth-slot" data-testid="signin-slot">
+      {plan ? (
+        <span className="auth-plan" data-testid="signin-plan">
+          {planLine(language, plan)}
+        </span>
+      ) : (
+        addressRead && (
+          <span className="auth-new" data-testid="see-plans">
+            {rich("signIn.newHere", {
+              link: (chunk) => <a href={HOSTED_PAGE_URL[language]}>{chunk}</a>,
+            })}
+          </span>
+        )
+      )}
+    </p>
+  );
+
   return (
     <main className="auth-page">
       <DocumentLanguage language={language} />
       <div className="auth-card">
         <span className="brand-mark" />
-        <h1>{t(plan ? "signup.heading" : "signIn.heading")}</h1>
-        {plan && (
-          <p className="auth-plan" data-testid="signin-plan">
-            {planLine(language, plan)}
-          </p>
-        )}
         {product === "enterprise" ? (
           <>
+            <h1>{t("signIn.heading")}</h1>
             <p className="auth-sub">{t("signIn.enterpriseSubheading")}</p>
             <ol className="auth-steps" data-testid="enterprise-steps">
               <li>{t("signIn.enterpriseStepSignIn")}</li>
@@ -165,9 +186,14 @@ export function SignInForm({
             </ol>
           </>
         ) : (
-          <p className="auth-sub">
-            {t(plan ? "signIn.planSubheading" : "signIn.subheading")}
-          </p>
+          <div className="auth-head">
+            <h1>{t(plan ? "signup.heading" : "signIn.heading")}</h1>
+            {plan && slot}
+            <p className="auth-sub">
+              {t(plan ? "signIn.planSubheading" : "signIn.subheading")}
+            </p>
+            {!plan && slot}
+          </div>
         )}
         {rateLimited && (
           <p
@@ -214,13 +240,6 @@ export function SignInForm({
           <GoogleLogo />
           {t("signIn.google")}
         </button>
-        {product === "hosted" && !plan && (
-          <p className="auth-new" data-testid="see-plans">
-            {rich("signIn.newHere", {
-              link: (chunk) => <a href={HOSTED_PAGE_URL[language]}>{chunk}</a>,
-            })}
-          </p>
-        )}
       </div>
       {devAuth && (
         <form

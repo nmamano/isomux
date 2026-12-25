@@ -42,7 +42,7 @@ export const ca: Catalog = {
     "Enganxa el secret de la pàgina del teu compte a cada oficina",
   "signIn.or": "o",
   "signIn.emailLabel": "Correu electrònic",
-  "signIn.emailSubmit": "Envia'm un enllaç d'inici de sessió",
+  "signIn.emailSubmit": "Envia'm un enllaç per correu",
   "signIn.emailSent":
     "Hem enviat un enllaç d'inici de sessió a {email}. Funciona una vegada, durant {minutes} minuts.",
   "signIn.emailInvalid": "Escriu una adreça de correu electrònic.",
