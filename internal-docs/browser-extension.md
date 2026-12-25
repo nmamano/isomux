@@ -132,7 +132,8 @@ not seen since the office started is not out of date.
 
 - `GET /api/me/browser` gives each browser `package` and `outdated`; the
   Browser Use pane names the out-of-date browsers with the download and the
-  update steps.
+  update steps. A store install gets no notice, here or in the popup (see
+  "Store installs").
 - The popup compares its own manifest version with `ready.package` and shows
   the same notice, with a link to the office's ZIP. An extension before 0.4.5
   has no such notice.
@@ -227,11 +228,11 @@ per worker start, before the first socket, and the hello adds
 ZIP install). The check needs no store id. The service keeps the flag per
 credential for this server run, as it keeps `package`; any other `install` value is ignored, not refused.
 `GET /api/me/browser` gives each browser `store`, and `outdatedBrowsers`
-tells the session which are store installs. A store browser that is out of
-date gets a sentence that Chrome updates it, in the Browser Use pane, the
-popup, the agent errors and the Apply refusal of a `browser-access` ask, with
-no ZIP and no Reload. The store lags each
-office release by one review, so this notice can show for days.
+tells the session which are store installs. The store lags each office release
+by one review, so a store browser can be out of date for days, and the member
+can do nothing about it: the Browser Use pane and the popup show no notice
+(task 40e8b78a). Only a refused step says that the store updates it: the agent
+errors and the Apply refusal of a `browser-access` ask.
 
 `CHROME_WEB_STORE_URL` in `shared/browser-extension-protocol.ts` is the
 listing. While it is not null, status and `ready` carry `storeUrl`. The
@@ -403,7 +404,10 @@ asked to update for nothing. Then write the new sha256 into the record by hand.
 Only that exact extension URL and runtime id can call the background UI API.
 The UI API never returns raw credentials/codes. It accepts an HTTPS office
 origin (loopback HTTP for isolated fixtures), derives the socket path and rejects
-credentials, paths, query and fragment. State polls only while the popup or
+credentials, paths, query and fragment. The popup adds a missing scheme before
+it sends the address (`officeAddress`): `http://` on a loopback host, else
+`https://`. For an address that is still not valid, it sends nothing and shows
+an example under the field. State polls only while the popup or
 settings pane is open. The Agent control switch applies to the current tab and selected scope;
 Off names its current assignment and generation. Off cancels local ownership, detaches and sends the existing
 `detached` event; the server revalidates ownership before release. No audio or

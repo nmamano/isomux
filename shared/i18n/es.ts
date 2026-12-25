@@ -129,10 +129,6 @@ export const es: Catalog = {
     "Resultado de desvinculación desconocido. Comprueba Integraciones en la oficina.",
   "browser.download": "Descargar extensión {version}",
   "browser.outdated": "La extensión de {names} está desactualizada.",
-  "browser.outdatedStore":
-    "La extensión de {names} está desactualizada. Chrome instala la actualización desde Chrome Web Store por sí solo.",
-  "browser.updateStore":
-    "Chrome instala la versión más reciente desde Chrome Web Store por sí solo.",
   "browser.storeInstall": "Instalar desde Chrome Web Store",
   "browser.storeMove":
     "¿La instalaste antes desde el ZIP? Instálala desde la tienda y vincúlala; después quita la copia antigua en {address} y desvincúlala abajo.",
@@ -194,6 +190,8 @@ export const es: Catalog = {
   "browser.pairHelp":
     "Abre Isomux Browser e introduce la dirección de esta oficina y el código de vinculación.",
   "browser.office": "Dirección de la oficina",
+  "browser.officeInvalid":
+    "Escribe la dirección de una oficina, como https://office.example.com.",
   "browser.pair": "Vincular Chrome",
   "browser.reconnect": "Reconectar",
   "browser.disconnect": "Desconectar",

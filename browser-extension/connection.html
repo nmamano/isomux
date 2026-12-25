@@ -23,11 +23,15 @@
           <label id="office-label" for="office"></label>
           <input
             id="office"
-            type="url"
+            type="text"
+            inputmode="url"
             required
             placeholder="https://office.example.com"
             autocomplete="url"
+            spellcheck="false"
+            aria-describedby="office-error"
           />
+          <p id="office-error" role="alert" hidden></p>
           <label id="code-label" for="code"></label>
           <div class="code-entry">
             <input
@@ -55,7 +59,6 @@
         </div>
         <p id="offline-help"></p>
         <div id="update" role="status" hidden>
-          <p id="update-store" hidden></p>
           <div id="update-office">
             <p id="update-ready"></p>
             <p>

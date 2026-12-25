@@ -258,7 +258,8 @@ test("an out-of-date browser gets an update notice with the download; up-to-date
 });
 
 // Task 419dcb70: each out-of-date browser's name is a value of its own in
-// the notice; the list between them stays words.
+// the notice; the list between them stays words. Task 40e8b78a: a store
+// install is not in it, because Chrome updates that one by itself.
 test("the update notice shows each out-of-date browser's name as a value", async () => {
   const browser = (id: string, name: string, store: boolean) => ({
     id,
@@ -286,14 +287,10 @@ test("the update notice shows each out-of-date browser's name as a value", async
   const view = render(<BrowserPane />);
   await act(async () => {});
   const notice = view.getByTestId("browser-update");
-  for (const names of [
-    ["Desk", "Lab PC"],
-    ["Home", "Kiosk"],
-  ]) {
-    const line = expectValueAsData(notice, names[0]);
-    expect(dataChips(line)).toEqual(names);
-    expect(textOutsideData(line)).toContain(",");
-  }
+  const line = expectValueAsData(notice, "Desk");
+  expect(dataChips(line)).toEqual(["Desk", "Lab PC"]);
+  expect(textOutsideData(line)).toContain(",");
+  expect(dataChips(notice)).toEqual(["Desk", "Lab PC"]);
   view.unmount();
 });
 
@@ -458,10 +455,9 @@ test("each reloadable browser gets a Reload that posts its own reload route", as
   none.unmount();
 });
 
-// Task 328ef745: Chrome updates a store install by itself, so the pane gives
-// an out-of-date store browser no download and no Reload, and its note does
-// not read as the unpacked one.
-test("an out-of-date store browser gets no download and no Reload; an unpacked one beside it keeps the download", async () => {
+// Task 40e8b78a: Chrome updates a store install by itself and the member can do
+// nothing about it, so the pane shows no notice for one.
+test("an out-of-date store browser gets no notice; an unpacked one beside it keeps its download or Reload", async () => {
   type Status =
     import("../../shared/browser-extension-protocol").MemberBrowserStatus;
   // A browser with its newer files in place is reloadable, and the pane then
@@ -482,61 +478,46 @@ test("an out-of-date store browser gets no download and no Reload; an unpacked o
     store,
     agentTabs: null,
   });
-  const base: Status = {
-    paired: true,
-    online: true,
-    member: { id: "self", name: "Fixture member" },
-    version: "0.7.0",
-    browsers: [],
-  };
-  const notice = async (browsers: Status["browsers"]) => {
-    setApiShim(async () => ({ ...base, browsers }));
+  const pane = async (...browsers: Status["browsers"]) => {
+    setApiShim(async () => ({
+      paired: true,
+      online: true,
+      member: { id: "self", name: "Fixture member" },
+      version: "0.7.0",
+      browsers,
+    }));
     const view = render(<BrowserPane />);
     await act(async () => {});
-    const el = view.getByTestId("browser-update");
+    const notice = view.queryByTestId("browser-update");
     const result = {
-      text: el.textContent,
-      zip: !!el.querySelector('a[href="/api/me/browser/extension.zip"]'),
-      reloads: view
-        .queryAllByTestId("browser-reload")
-        .map((b) => b.textContent.includes("Desk")),
+      rows: view.getAllByTestId("browser-row").length,
+      names: notice && dataChips(notice),
+      zip: !!notice?.querySelector('a[href="/api/me/browser/extension.zip"]'),
+      reloads: view.queryAllByTestId("browser-reload").length,
     };
     view.unmount();
     return result;
   };
-  const kiosk = await notice([browser("kiosk", "Kiosk", true)]);
-  expect(kiosk.text).toContain("Kiosk");
-  expect(kiosk.zip).toBe(false);
-  // Keyed on store only: even a reloadable store browser gets no Reload.
-  expect(
-    (await notice([browser("kiosk", "Kiosk", true, true)])).reloads,
-  ).toEqual([]);
-  const desk = await notice([browser("desk", "Desk", false)]);
-  // Precondition: the unpacked one gets the download, and its Reload when
-  // its files are in place.
-  expect(desk.zip).toBe(true);
-  expect(
-    (await notice([browser("desk", "Desk", false, true)])).reloads,
-  ).toEqual([true]);
-  expect(kiosk.text.replaceAll("Kiosk", "<browser>")).not.toBe(
-    desk.text.replaceAll("Desk", "<browser>"),
-  );
-  const both = await notice([
-    browser("kiosk", "Kiosk", true),
-    browser("desk", "Desk", false),
-  ]);
-  expect(both.text).toContain("Kiosk");
-  expect(both.text).toContain("Desk");
-  expect(both.zip).toBe(true);
-  // Both reloadable: only Desk's Reload.
-  expect(
-    (
-      await notice([
-        browser("kiosk", "Kiosk", true, true),
-        browser("desk", "Desk", false, true),
-      ])
-    ).reloads,
-  ).toEqual([true]);
+  const none = { names: null, zip: false, reloads: 0 };
+  const kiosk = browser("kiosk", "Kiosk", true);
+  // Keyed on store only: a reloadable store browser gets no Reload either.
+  const kioskFiles = browser("kiosk", "Kiosk", true, true);
+  const desk = browser("desk", "Desk", false);
+  const deskFiles = browser("desk", "Desk", false, true);
+  expect(await pane(kiosk)).toEqual({ rows: 1, ...none });
+  expect(await pane(kioskFiles)).toEqual({ rows: 1, ...none });
+  expect(await pane(kiosk, desk)).toEqual({
+    rows: 2,
+    names: ["Desk"],
+    zip: true,
+    reloads: 0,
+  });
+  expect(await pane(kioskFiles, deskFiles)).toEqual({
+    rows: 2,
+    names: ["Desk"],
+    zip: false,
+    reloads: 1,
+  });
 });
 
 // Tasks 328ef745, 8d8c95f0: the setup offers one way at a time. With a store

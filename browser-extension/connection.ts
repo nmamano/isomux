@@ -11,6 +11,7 @@ import {
   savePairingDraft,
 } from "./pairing-draft";
 import { newerFiles } from "./disk-files";
+import { officeAddress } from "./office-address";
 import { ownMute } from "./own-mute";
 document.documentElement.lang = language;
 const element = (id: string) => document.getElementById(id)!;
@@ -31,11 +32,18 @@ codeVisibility.addEventListener("click", () =>
 const draft = await readPairingDraft();
 office.value = draft.office;
 code.value = draft.code;
-for (const field of [office, code])
-  field.addEventListener(
-    "input",
-    () => void savePairingDraft({ office: office.value, code: code.value }),
-  );
+const saveDraft = () =>
+  void savePairingDraft({ office: office.value, code: code.value });
+for (const field of [office, code]) field.addEventListener("input", saveDraft);
+// The message under the address field, until the member changes the address.
+const officeError = element("office-error");
+function markOffice(invalid: boolean) {
+  officeError.textContent = invalid ? t("browser.officeInvalid") : "";
+  officeError.hidden = !invalid;
+  if (invalid) office.setAttribute("aria-invalid", "true");
+  else office.removeAttribute("aria-invalid");
+}
+office.addEventListener("input", () => markOffice(false));
 const [invocationTab] = await chrome.tabs.query({
   active: true,
   currentWindow: true,
@@ -56,7 +64,6 @@ const labels: Record<string, ExtensionPlainKey> = {
   "update-files-ready": "browser.filesReady",
   "update-reload": "browser.reload",
   "update-reload-note": "browser.reloadNote",
-  "update-store": "browser.updateStore",
   "store-link": "browser.storeInstall",
   "agents-label": "browser.agents",
   "agents-mine": "browser.myAgents",
@@ -227,12 +234,12 @@ function render(next: typeof state) {
   if (unpair.hidden || armedFor !== picked) disarm();
   element("offline-help").hidden =
     state.state === "connected" || state.state === "unpaired";
-  // Chrome updates a store install by itself: no download and no Reload.
+  // Chrome updates a store install by itself, so the member has nothing to do
+  // and gets no notice.
   const store = state.store === true;
-  element("update").hidden = store ? !state.update : !state.update && !files;
-  element("update-store").hidden = !store;
-  element("update-office").hidden = store || !!files;
-  element("update-files").hidden = store || !files;
+  element("update").hidden = store || (!state.update && !files);
+  element("update-office").hidden = !!files;
+  element("update-files").hidden = !files;
   // An unpacked install links the store listing. Before a ready, as in the
   // pairing view, state.storeUrl is only the built-in CHROME_WEB_STORE_URL.
   const listing = !store && state.storeUrl;
@@ -330,7 +337,8 @@ officePicker.addEventListener("change", () => {
     showPair = true;
     office.value = "";
     code.value = "";
-    void savePairingDraft({ office: "", code: "" });
+    markOffice(false);
+    saveDraft();
     revealCode(false);
     render(state);
     return;
@@ -573,7 +581,17 @@ element("replace").addEventListener("click", () => {
 element("pair-form").addEventListener("submit", (event) => {
   event.preventDefault();
   revealCode(false);
-  void command("pair", { office: office.value, code: code.value });
+  const address = officeAddress(office.value);
+  if (!address) {
+    element("error").textContent = "";
+    markOffice(true);
+    office.focus();
+    return;
+  }
+  // The member sees the address that was filled in.
+  office.value = address;
+  saveDraft();
+  void command("pair", { office: address, code: code.value });
 });
 for (const action of ["disconnect", "reconnect"])
   element(action).addEventListener("click", () => void command(action));

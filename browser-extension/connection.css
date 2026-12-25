@@ -169,8 +169,12 @@ button:focus-visible {
   margin: 0;
   padding: 4px 8px;
 }
-#error {
+#error,
+#office-error {
   color: #ffb8b8;
+}
+#office-error {
+  margin: 4px 0 0;
 }
 #retained,
 #offline-help,

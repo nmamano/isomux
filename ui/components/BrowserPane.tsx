@@ -173,10 +173,9 @@ export function BrowserPane() {
     alignItems: "center",
     ...(agentsWrite ? { minHeight: ROW_MIN_HEIGHT } : {}),
   } as const;
-  const outdatedAll = status?.browsers.filter((b) => b.outdated) ?? [];
-  // Chrome updates a store install by itself: no download and no Reload.
-  const outdatedStore = outdatedAll.filter((b) => b.store);
-  const outdated = outdatedAll.filter((b) => !b.store);
+  // Chrome updates a store install by itself, so the member has nothing to do
+  // and gets no notice.
+  const outdated = status?.browsers.filter((b) => b.outdated && !b.store) ?? [];
   const reloadable =
     status?.browsers.filter((b) => b.reloadable && !b.store) ?? [];
   // Every out-of-date browser has the new files in place: only Reload is left.
@@ -382,7 +381,7 @@ export function BrowserPane() {
         </ul>
         {/* Under the list it is about, so nothing above it moves when
             the status arrives (the loading rule). */}
-        {outdatedAll.length > 0 && (
+        {outdated.length > 0 && (
           <div
             role="status"
             data-testid="browser-update"
@@ -392,21 +391,12 @@ export function BrowserPane() {
               marginBottom: agentsWrite ? 16 : 0,
             }}
           >
-            {outdatedStore.length > 0 && (
-              <p style={{ margin: 0 }}>
-                {rich("browser.outdatedStore", {
-                  names: dataList(outdatedStore.map((b) => b.name)),
-                })}
-              </p>
-            )}
-            {outdated.length > 0 && (
-              <p style={{ margin: outdatedStore.length > 0 ? "8px 0 0" : 0 }}>
-                {rich("browser.outdated", {
-                  names: dataList(outdated.map((b) => b.name)),
-                })}
-              </p>
-            )}
-            {outdated.length > 0 && !filesInPlace && (
+            <p style={{ margin: 0 }}>
+              {rich("browser.outdated", {
+                names: dataList(outdated.map((b) => b.name)),
+              })}
+            </p>
+            {!filesInPlace && (
               <>
                 <a
                   style={{ ...primaryLink, marginTop: 8 }}

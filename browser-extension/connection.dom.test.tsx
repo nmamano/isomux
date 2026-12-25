@@ -79,6 +79,7 @@ test("pairing code stays masked unless explicitly shown, including replacement a
   await popupScript.runInNewContext({
     document,
     window,
+    URL,
     navigator: { language: "en" },
     Date,
     chrome: {
@@ -105,6 +106,8 @@ test("pairing code stays masked unless explicitly shown, including replacement a
   const maskedLabel = reveal.textContent;
   expect(maskedLabel).toBeTruthy();
   expect(form.hidden).toBe(false);
+  (document.getElementById("office") as HTMLInputElement).value =
+    "https://example.com";
   code.value = "fixture-only-pairing-code";
   reveal.click();
   expect(code.type).toBe("text");
@@ -166,6 +169,7 @@ test("pairing fields survive closing and reopening the popup", async () => {
     await popupScript.runInNewContext({
       document,
       window,
+      URL,
       navigator: { language: "en" },
       Date,
       chrome: {
@@ -277,6 +281,7 @@ test("a code typed while the popup checks the confirmation is kept", async () =>
   await popupScript.runInNewContext({
     document,
     window,
+    URL,
     navigator: { language: "en" },
     Date,
     chrome: {
@@ -307,6 +312,8 @@ test("a code typed while the popup checks the confirmation is kept", async () =>
     code.dispatchEvent(new Event("input", { bubbles: true }));
   };
   try {
+    (document.getElementById("office") as HTMLInputElement).value =
+      "https://example.com";
     type("old-code");
     form.dispatchEvent(
       new Event("submit", { bubbles: true, cancelable: true }),
@@ -484,40 +491,27 @@ test("Reload in the popup checks the disk again and does nothing when the newer 
   window.dispatchEvent(new Event("pagehide"));
 });
 
-// Task 328ef745: Chrome updates a store install by itself, so its update
-// notice has no download and no Reload, and does not read as the unpacked one.
-// The text of the visible parts of an element.
-const shownText = (el: Element): string =>
-  [...el.childNodes]
-    .map((node) =>
-      node.nodeType === 3
-        ? node.textContent
-        : node instanceof HTMLElement && !node.hidden
-          ? shownText(node)
-          : "",
-    )
-    .join(" ");
-test("a store install's update notice has no download and no Reload, and differs from the unpacked notice", async () => {
-  const update = { latest: "0.7.0" };
-  const unpacked = await updatePopup({ update, disk: "0.6.0" });
-  // Precondition: the unpacked notice shows the download.
-  expect(unpacked.download()).toBe(true);
-  const unpackedText = shownText(unpacked.notice);
-  window.dispatchEvent(new Event("pagehide"));
-  const store = await updatePopup({
-    update,
-    disk: "0.6.0",
-    extra: { store: true },
-  });
-  expect(store.visible(store.notice)).toBe(true);
-  expect(store.download()).toBe(false);
-  expect(store.reloadButton()).toBeUndefined();
-  expect(
-    [...store.notice.querySelectorAll("a")].filter(store.visible),
-  ).toHaveLength(0);
-  expect(shownText(store.notice).trim().length).toBeGreaterThan(0);
-  expect(shownText(store.notice)).not.toBe(unpackedText);
-  window.dispatchEvent(new Event("pagehide"));
+// Task 40e8b78a: Chrome updates a store install by itself and the member can do
+// nothing about it, so its popup never shows an update notice.
+test("a store install shows no update notice, where an unpacked one shows it", async () => {
+  for (const [update, disk] of [
+    [{ latest: "0.7.0" }, "0.6.0"],
+    // Newer files on disk are no notice either.
+    [{ latest: "0.7.0" }, "0.7.0"],
+    [undefined, "0.7.0"],
+  ] as const) {
+    const unpacked = await updatePopup({ update, disk });
+    const shows = unpacked.visible(unpacked.notice);
+    window.dispatchEvent(new Event("pagehide"));
+    const store = await updatePopup({ update, disk, extra: { store: true } });
+    expect([update, disk, shows, store.visible(store.notice)]).toEqual([
+      update,
+      disk,
+      true,
+      false,
+    ]);
+    window.dispatchEvent(new Event("pagehide"));
+  }
 });
 
 // Task 328ef745: an unpacked popup links the store listing (install from the
@@ -664,6 +658,8 @@ async function openPopup(
     selection?: string | "refused";
     // chrome.storage.local, kept across popup opens.
     local?: Map<string, unknown>;
+    // chrome.storage.session, for the pairing draft.
+    session?: Map<string, unknown>;
   } = {},
 ) {
   document.body.innerHTML = popupHTML;
@@ -688,7 +684,10 @@ async function openPopup(
     navigator: { language: "en" },
     Date,
     chrome: {
-      storage: { session: noDraft, local: localOn(local) },
+      storage: {
+        session: tab.session ? sessionOn(tab.session) : noDraft,
+        local: localOn(local),
+      },
       scripting: {
         executeScript: async (injection: Record<string, unknown>) => {
           scripts.push(injection);
@@ -1461,6 +1460,17 @@ test("with no office paired, the popup shows the pair form and no office picker"
   }
 });
 
+// The text of the visible parts of an element.
+const shownText = (el: Element): string =>
+  [...el.childNodes]
+    .map((node) =>
+      node.nodeType === 3
+        ? node.textContent
+        : node instanceof HTMLElement && !node.hidden
+          ? shownText(node)
+          : "",
+    )
+    .join(" ");
 // Task cfbf6ba5: the picker already names the office and its state, so the
 // popup does not show them a second time.
 test("with the office picker shown, the status line shows only for the steps the picker shortens, and the office shows once", async () => {
@@ -1676,6 +1686,115 @@ test("an Unpair armed for one office never unpairs another: a pick or an answer 
     unpairButton().click();
     await settleDom();
     expect(q.sent("unpair")).toEqual([]);
+  } finally {
+    window.dispatchEvent(new Event("pagehide"));
+  }
+});
+
+// Task 40e8b78a: the popup fills in the scheme the member left out, and says
+// what to type under an address that cannot work. The Pair button is clicked,
+// so the browser's own check of the fields runs first, as for a member.
+const pairForm = () => ({
+  office: document.getElementById("office") as HTMLInputElement,
+  code: document.getElementById("code") as HTMLInputElement,
+  pair: document.getElementById("pair") as HTMLButtonElement,
+  problem: document.getElementById("office-error"),
+});
+const typeIn = (field: HTMLInputElement, value: string) => {
+  field.value = value;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+};
+const PAIR_CODE = "fixture-only-pairing-code";
+
+test("Pair fills in the scheme of a typed address: the field, the saved draft and the request all have it", async () => {
+  const session = new Map<string, unknown>();
+  const p = await openPopup({ ...UNPAIRED, offices: [] }, undefined, {
+    session,
+  });
+  try {
+    const { office, code, pair, problem } = pairForm();
+    typeIn(office, "office.example.com");
+    typeIn(code, PAIR_CODE);
+    pair.click();
+    await settleDom();
+    const filled = { office: "https://office.example.com", code: PAIR_CODE };
+    expect(p.sent("pair")).toHaveLength(1);
+    expect(p.sent("pair")[0]).toMatchObject(filled);
+    expect(office.value).toBe(filled.office);
+    expect(session.get("pairingDraft")).toEqual(filled);
+    expect(shown(problem)).toBe(false);
+  } finally {
+    window.dispatchEvent(new Event("pagehide"));
+  }
+});
+
+test("Pair with an address that cannot work sends nothing, says so at the field and keeps the code; typing clears it", async () => {
+  const p = await openPopup({ ...UNPAIRED, offices: [] }, (message) =>
+    message.action === "pair"
+      ? Promise.resolve({ error: "failed" })
+      : undefined,
+  );
+  try {
+    const { office, code, pair, problem } = pairForm();
+    // An earlier refusal, whose line must not stay beside the new one.
+    const failure = document.getElementById("error")!;
+    typeIn(office, "https://office.example.com");
+    typeIn(code, PAIR_CODE);
+    pair.click();
+    await settleDom();
+    expect(p.sent("pair")).toHaveLength(1);
+    expect(failure.textContent).not.toBe("");
+
+    typeIn(office, "office example");
+    code.focus();
+    pair.click();
+    await settleDom();
+    // The popup asks for its state each second; the message stays.
+    await p.poll();
+    expect(p.sent("pair")).toHaveLength(1);
+    expect(shown(problem)).toBe(true);
+    expect(problem!.textContent.trim()).not.toBe("");
+    expect(problem!.getAttribute("role")).toBe("alert");
+    expect(office.getAttribute("aria-invalid")).toBe("true");
+    expect(office.getAttribute("aria-describedby")).toBe(problem!.id);
+    expect(document.activeElement).toBe(office);
+    expect([office.value, code.value]).toEqual(["office example", PAIR_CODE]);
+    expect(failure.textContent).toBe("");
+
+    typeIn(office, "office.example.com");
+    expect(shown(problem)).toBe(false);
+    expect(office.getAttribute("aria-invalid")).not.toBe("true");
+    pair.click();
+    await settleDom();
+    expect(p.sent("pair").at(-1)).toMatchObject({
+      office: "https://office.example.com",
+      code: PAIR_CODE,
+    });
+    expect(p.sent("pair")).toHaveLength(2);
+  } finally {
+    window.dispatchEvent(new Event("pagehide"));
+  }
+});
+
+test("Add an office opens the pair form without the message of an earlier address", async () => {
+  await openPopup(bothOffices("connected"));
+  try {
+    const { office, code, pair, problem } = pairForm();
+    document.getElementById("replace")!.click();
+    typeIn(office, "office example");
+    typeIn(code, PAIR_CODE);
+    pair.click();
+    await settleDom();
+    expect(shown(problem)).toBe(true);
+    const picker = officePicker()!;
+    const add = [...picker.options]
+      .map((o) => o.value)
+      .find((v) => v !== ONE_OFFICE && v !== TWO_OFFICE)!;
+    await choose(picker, add);
+    expect(shown(document.getElementById("pair-form"))).toBe(true);
+    expect(office.value).toBe("");
+    expect(shown(problem)).toBe(false);
+    expect(office.getAttribute("aria-invalid")).not.toBe("true");
   } finally {
     window.dispatchEvent(new Event("pagehide"));
   }

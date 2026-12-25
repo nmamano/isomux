@@ -140,10 +140,6 @@ export const en = {
   "browser.unknown": "Unpair result unknown. Check office Integrations.",
   "browser.download": "Download extension {version}",
   "browser.outdated": "The extension in {names} is out of date.",
-  "browser.outdatedStore":
-    "The extension in {names} is out of date. Chrome installs the update from the Chrome Web Store by itself.",
-  "browser.updateStore":
-    "Chrome installs the newer version from the Chrome Web Store by itself.",
   "browser.storeInstall": "Install from the Chrome Web Store",
   "browser.storeMove":
     "Installed from the ZIP before? Install from the store and pair it, then remove the old copy in {address} and unpair it below.",
@@ -202,6 +198,8 @@ export const en = {
   "browser.pairHelp":
     "Open Isomux Browser and enter this office address and the pairing code.",
   "browser.office": "Office address",
+  "browser.officeInvalid":
+    "Enter an office address, such as https://office.example.com.",
   "browser.pair": "Pair Chrome",
   "browser.reconnect": "Reconnect",
   "browser.disconnect": "Disconnect",

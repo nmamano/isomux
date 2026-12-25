@@ -120,9 +120,6 @@ export const zh: Catalog = {
   "browser.unknown": "解除配对的结果未知。请检查办公室的“集成”。",
   "browser.download": "下载扩展 {version}",
   "browser.outdated": "{names} 中的扩展已过期。",
-  "browser.outdatedStore":
-    "{names} 中的扩展已过期。Chrome 会自动从 Chrome 应用商店安装更新。",
-  "browser.updateStore": "Chrome 会自动从 Chrome 应用商店安装新版本。",
   "browser.storeInstall": "从 Chrome 应用商店安装",
   "browser.storeMove":
     "之前从 ZIP 安装过？请从商店安装并配对，然后在 {address} 中移除旧副本，并在下方解除其配对。",
@@ -177,6 +174,8 @@ export const zh: Catalog = {
   "browser.copy": "复制配对码",
   "browser.pairHelp": "打开 Isomux Browser，输入此办公室地址和配对码。",
   "browser.office": "办公室地址",
+  "browser.officeInvalid":
+    "请输入办公室地址，例如 https://office.example.com。",
   "browser.pair": "配对 Chrome",
   "browser.reconnect": "重新连接",
   "browser.disconnect": "断开连接",
