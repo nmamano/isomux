@@ -6,7 +6,7 @@ These documents are written in my voice, so I need to approve any copy changes b
 
 ## Terminology
 
-- **meta-harness** is Isomux's category noun (what it is). Use it wherever a surface answers "what is Isomux?"
+- **meta-harness** is Isomux's category noun (what it is). Use it in search texts, the README and the pages for AI readers. The site chat tells the story instead (an office full of AI agents, and you're its CEO) and gives the word only when someone asks.
 - **office** is the product metaphor (the UI and experience). Keep it for the visual metaphor and the tagline.
 - **orchestration / orchestrator** stays for implementation internals (the session-management layer, provider dispatch) and general-domain discussion, not as Isomux's category label.
 
@@ -144,7 +144,7 @@ Keep these consistent across all surfaces below.
 
 - **File:** `api/chat.ts` - `SYSTEM_PROMPT` constant.
 - **Audience:** Indirect. Feeds the chatbot on isomux.com that answers visitor questions.
-- **Structure:** a "This Chat" rule (what the bot says when asked whether the chat is logged; keep it in line with the chat-widget paragraph of `site/hosted-privacy.html`), voice/tone rules, "What is Isomux?", getting started, self-hosted guide, and a `## Full Feature List` section that mirrors the canonical inventory in `docs/features.md`. References to setup/access detail point readers at `isomux.com/docs/<slug>`.
+- **Structure:** a "This Chat" rule (what the bot says when asked whether the chat is logged; keep it in line with the chat-widget paragraph of `site/hosted-privacy.html`), voice/tone rules (with the form of the answer to "What is Isomux?"), "What is Isomux?" (its first sentence is the approved short answer, which the bot repeats word for word; then what a person gets, and facts for when someone asks), getting started, self-hosted guide, and a `## Full Feature List` section that mirrors the canonical inventory in `docs/features.md`. References to setup/access detail point readers at `isomux.com/docs/<slug>`.
 - **Update when:** any feature changes. The prompt has an explicit "never make up features" guideline, so stale content here makes the bot lie by omission.
 - **Deploy note:** an `api/` function run by `site-host/server.ts`, redeployed with the site.
 
