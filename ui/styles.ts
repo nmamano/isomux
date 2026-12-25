@@ -485,6 +485,18 @@ ${emitThemesCss()}
   @media (prefers-reduced-motion: reduce) {
     .call-wait-ring, .call-talk-now { animation: none; }
   }
+  /* The marked Calls row (VoiceSection.tsx) pulses twice when the phone
+     button opens it, then keeps its still mark. */
+  [data-voice-marked] { animation: voiceMarkPulse 0.7s ease-in-out 0.2s 2; }
+  @keyframes voiceMarkPulse {
+    50% {
+      background: color-mix(in srgb, var(--accent) 32%, transparent);
+      box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 65%, transparent);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-voice-marked] { animation: none; }
+  }
   .phone-sidebar .chat-sidebar-row { min-height: 44px; }
   /* Task 25c4f64b: the page rows above the room list and the Office row's
      sliders are 32 px, so the rows take a third of a phone screen, not half. */

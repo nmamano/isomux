@@ -386,11 +386,11 @@ export function VoiceSection({
       </select>
     </label>
   );
-  // The phone button's door: its row is the last one, so it can be off a
-  // phone's screen.
+  // The phone button's door: its row is the last one, so it can be off the
+  // screen. Centered, it stays in view when a line above it wraps on load.
   const callsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (forCalls) callsRef.current?.scrollIntoView({ block: "nearest" });
+    if (forCalls) callsRef.current?.scrollIntoView({ block: "center" });
   }, [forCalls]);
 
   const cardId = forOffice ? "office-voice" : "voice";
@@ -448,7 +448,8 @@ export function VoiceSection({
           data-voice-calls={calls}
           data-voice-marked={forCalls ? "" : undefined}
           style={{
-            // The mark draws around the row, and moves nothing.
+            // The mark draws around the row, and moves nothing. Its pulse is
+            // [data-voice-marked] in ui/styles.ts.
             margin: "8px -10px 0",
             padding: "4px 10px 8px",
             borderRadius: 8,
