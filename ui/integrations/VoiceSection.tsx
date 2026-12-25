@@ -1,6 +1,6 @@
 // The Voice tab of Integrations (tasks 4481e64b, 29f0c0b1): what the member's
-// mic and read aloud use, saved on each change, what each engine costs, and
-// which variable holds the key of each engine in use. The status names the
+// mic and read aloud use, saved on each change, what each engine costs, whether
+// calls are ready, and which variable holds the key of each engine in use. The status names the
 // variable and its source, never a value. On another member's card (an owner,
 // task 7a3b4114) it reads and saves that member's choices on their route.
 
@@ -55,12 +55,8 @@ const USABLE: Partial<Record<EnvVariableSource, UsableKey>> = {
   server: "integrations.voice.key.server",
 };
 
-const CALLS_NEED = {
-  both: "integrations.voice.callsNeed.both",
-  google: "integrations.voice.callsNeed.google",
-  key: "integrations.voice.callsNeed.key",
-  ready: "integrations.voice.callsReady",
-} as const;
+// Who carries a call: one engine, so the Calls row shows it with no choice.
+const CALL_PROVIDER = "google" satisfies VoiceProvider;
 
 type Prefs = {
   voiceInput: VoiceInput;
@@ -71,8 +67,8 @@ type Prefs = {
 // onVariables switches the page to the Variables tab; without it the link
 // opens that tab's address. `target` is whose choices: the viewer's own (the
 // default) or, for an owner, another member's; onGone runs when that member
-// is no longer in the office. `forCalls` adds the line that says what a call
-// still needs, for a member who came from a chat's phone button.
+// is no longer in the office. `forCalls` marks the Calls row, for a member who
+// came from a chat's phone button.
 export function VoiceSection({
   onVariables,
   target,
@@ -84,7 +80,7 @@ export function VoiceSection({
   onGone?: () => void;
   forCalls?: boolean;
 } = {}) {
-  const { t, rich, language } = useI18n();
+  const { t, rich } = useI18n();
   const { isMobile } = useAppState();
   const self = useSelfUser();
   const member = target?.kind === "member" ? target : null;
@@ -235,46 +231,108 @@ export function VoiceSection({
   // A member whose permission pack hides the Variables tab gets no link to it
   // (task 93191798). An owner on another member's card has no pack.
   const variablesShown = canUse(self, "environment", "read");
-  const keyLines = status === "unknown" && !variablesShown ? [] : engines;
-  const googleKey =
-    typeof status === "string" ? null : (status.keys.google ?? null);
-  // What a call still needs. A failed read says nothing about a key.
-  const callsNeed = ():
-    "loading" | "both" | "google" | "key" | "ready" | null => {
-    if (status === "loading") return "loading";
-    const picked = engines.includes("google");
-    if (status === "unknown") return picked ? null : "google";
-    if (voiceKeySourceUsable(googleKey?.source ?? null))
-      return picked ? "ready" : "google";
-    return picked ? "key" : "both";
-  };
-  const calls = forCalls ? callsNeed() : null;
+  const keyRow = (provider: VoiceProvider, marginTop: number) =>
+    status === "unknown" && !variablesShown ? null : (
+      <p
+        key={provider}
+        data-key-engine={provider}
+        data-key-source={
+          typeof status === "string"
+            ? undefined
+            : (status.keys[provider]?.source ?? "none")
+        }
+        // At phone width the line takes two rows once the status is there:
+        // their height is kept from the start, with the link on the second
+        // one, so nothing moves.
+        style={{
+          ...hintText,
+          margin: `${marginTop}px 0 0`,
+          minHeight: isMobile ? "2.9em" : undefined,
+        }}
+      >
+        {keyLine(provider)}
+        {variablesShown && (
+          <>
+            {isMobile && status === "loading" ? <br /> : " "}
+            <a
+              href="/integrations/variables"
+              onClick={(e) => {
+                if (!onVariables) return;
+                e.preventDefault();
+                onVariables();
+              }}
+              style={{
+                color: "var(--accent-text)",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {t("voice.openVariables")}
+            </a>
+          </>
+        )}
+      </p>
+    );
+  const googleFree = (
+    <p data-voice-note="google-free" style={{ ...hintText, margin: "4px 0 0" }}>
+      {t("integrations.voice.googleFree")}
+    </p>
+  );
+  // The call route refuses a pack that gives voice below write.
+  const callsShown = !!member || canUse(self, "voice", "write");
+  // A call needs a usable key, whatever the other rows use.
+  const calls =
+    typeof status === "string"
+      ? status
+      : voiceKeySourceUsable(status.keys[CALL_PROVIDER]?.source ?? null)
+        ? "ready"
+        : "key";
   // Another member's choices show once read, so nothing is set on a guess.
   const loading = !!member && !theirs;
+  // The engine whose voices the select lists.
+  const speaker = prefs.voiceOutput === "browser" ? null : prefs.voiceOutput;
+  // It keeps its place on Browser, so a pick moves nothing.
+  const voiceList = (
+    <label
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 8,
+        visibility: speaker ? undefined : "hidden",
+      }}
+    >
+      {!isMobile && (
+        <span style={hintText}>{t("integrations.voice.voiceName")}</span>
+      )}
+      <select
+        name={speaker ? "voiceName" : undefined}
+        aria-label={t("integrations.voice.voiceName")}
+        disabled={!speaker}
+        value={speaker ? voiceNameFor(speaker, prefs.voiceName) : ""}
+        onChange={(e) => save({ voiceName: e.target.value as VoiceName })}
+        // One width for the names of every engine.
+        style={{ ...input, width: 130, padding: "4px 8px" }}
+      >
+        {speaker ? (
+          VOICE_NAMES[speaker].map((voice) => (
+            <option key={voice} value={voice}>
+              {voice}
+            </option>
+          ))
+        ) : (
+          <option value="">-</option>
+        )}
+      </select>
+    </label>
+  );
+  // The phone button's door: its row is the last one, so it can be off a
+  // phone's screen.
+  const callsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (forCalls) callsRef.current?.scrollIntoView({ block: "nearest" });
+  }, [forCalls]);
 
   return (
     <section data-integrations-card="voice" inert={loading} aria-busy={loading}>
-      {calls && (
-        <p
-          data-voice-calls={calls}
-          style={{
-            margin: "0 0 14px",
-            fontSize: 12.5,
-            lineHeight: 1.45,
-            color: "var(--text-primary)",
-            // Two rows on a phone, kept like the key line's.
-            minHeight: isMobile ? "2.9em" : undefined,
-          }}
-        >
-          {calls === "loading" ? (
-            <LoadingDots />
-          ) : (
-            rich(CALLS_NEED[calls], {
-              name: <Data>{googleKey?.name ?? VOICE_KEY_NAMES.google[0]}</Data>,
-            })
-          )}
-        </p>
-      )}
       <Row label={t("integrations.voice.mic")} mark={micMark.state}>
         <Radios
           name="voiceInput"
@@ -284,13 +342,12 @@ export function VoiceSection({
           onChange={(voiceInput) => save({ voiceInput })}
         />
       </Row>
-      <p style={{ ...hintText, margin: "6px 0 0" }}>
-        {t("integrations.voice.micBrowser")}
-      </p>
-      <p style={{ ...hintText, margin: "2px 0 0" }}>
-        {t("integrations.voice.micRecorded")}
-      </p>
-      <Row label={t("integrations.voice.readAloud")} mark={readAloudMark.state}>
+      <MicNote recorded={prefs.voiceInput !== "browser"} />
+      <Row
+        label={t("integrations.voice.readAloud")}
+        mark={readAloudMark.state}
+        aside={voiceList}
+      >
         <Radios
           name="voiceOutput"
           options={VOICE_OUTPUTS}
@@ -298,67 +355,46 @@ export function VoiceSection({
           value={prefs.voiceOutput}
           onChange={(voiceOutput) => save({ voiceOutput })}
         />
-        {prefs.voiceOutput !== "browser" && (
-          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={hintText}>{t("integrations.voice.voiceName")}</span>
-            <select
-              name="voiceName"
-              value={voiceNameFor(prefs.voiceOutput, prefs.voiceName)}
-              onChange={(e) => save({ voiceName: e.target.value as VoiceName })}
-              style={{ ...input, width: "auto", padding: "4px 8px" }}
-            >
-              {VOICE_NAMES[prefs.voiceOutput].map((voice) => (
-                <option key={voice} value={voice}>
-                  {voice}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
       </Row>
-      {engines.includes("google") && (
-        <p data-voice-note="calls" style={{ ...hintText, margin: "10px 0 0" }}>
-          {t("integrations.voice.calls", {
-            cents: formatNumber(language, VOICE_CENTS_PER_MINUTE.call.google),
-          })}
-        </p>
-      )}
-      {keyLines.map((provider) => (
-        <p
-          key={provider}
-          data-key-engine={provider}
-          data-key-source={
-            typeof status === "string"
-              ? undefined
-              : (status.keys[provider]?.source ?? "none")
-          }
-          // At phone width the line takes two rows once the status is there:
-          // their height is kept from the start, so nothing under it moves.
+      {callsShown && (
+        <div
+          ref={callsRef}
+          data-voice-calls={calls}
+          data-voice-marked={forCalls ? "" : undefined}
           style={{
-            ...hintText,
-            margin: "14px 0 0",
-            minHeight: isMobile ? "2.9em" : undefined,
+            // The mark draws around the row, and moves nothing.
+            margin: "8px -10px 0",
+            padding: "4px 10px 8px",
+            borderRadius: 8,
+            ...(forCalls && {
+              background: "var(--accent-bg)",
+              boxShadow: "0 0 0 1px var(--accent)",
+            }),
           }}
         >
-          {keyLine(provider)}
-          {variablesShown && (
-            <>
-              {" "}
-              <a
-                href="/integrations/variables"
-                onClick={(e) => {
-                  if (!onVariables) return;
-                  e.preventDefault();
-                  onVariables();
-                }}
-                style={{ color: "var(--accent-text)" }}
-              >
-                {t("voice.openVariables")}
-              </a>
-            </>
-          )}
-        </p>
-      ))}
+          <Row label={t("integrations.voice.callsRow")}>
+            <span style={{ fontSize: 12.5 }}>
+              {t(VOICE_ENGINE_LABEL[CALL_PROVIDER])}{" "}
+              <Price
+                engine={CALL_PROVIDER}
+                cents={VOICE_CENTS_PER_MINUTE.call[CALL_PROVIDER]}
+              />
+            </span>
+            {calls === "loading" && <LoadingDots />}
+            {calls === "ready" && (
+              <span style={{ fontSize: 12.5, color: "var(--green-text)" }}>
+                {t("integrations.voice.callsReady")}
+              </span>
+            )}
+          </Row>
+          {keyRow(CALL_PROVIDER, 4)}
+          {googleFree}
+        </div>
+      )}
+      {engines
+        .filter((provider) => !(callsShown && provider === CALL_PROVIDER))
+        .map((provider) => keyRow(provider, 14))}
+      {!callsShown && engines.includes("google") && googleFree}
       {prefs.voiceOutput === "google" && (
         <p
           data-voice-note="google-limit"
@@ -367,36 +403,74 @@ export function VoiceSection({
           {t("integrations.voice.googleLimit")}
         </p>
       )}
-      {engines.includes("google") && (
-        <p
-          data-voice-note="google-free"
-          style={{ ...hintText, margin: "6px 0 0" }}
-        >
-          {t("integrations.voice.googleFree")}
+      {engines.length > 0 && (
+        <p data-voice-note="where" style={{ ...hintText, margin: "6px 0 0" }}>
+          {member
+            ? rich("integrations.voice.whereTheirs", { member: memberName })
+            : t("integrations.voice.where")}
         </p>
       )}
-      <p style={{ ...hintText, margin: "14px 0 0" }}>
-        {member
-          ? rich("integrations.voice.whereTheirs", { member: memberName })
-          : t("integrations.voice.where")}
-      </p>
     </section>
+  );
+}
+
+// What the member's mic does, for the picked choice only. Both texts take the
+// same place, so a pick moves nothing under it.
+function MicNote({ recorded }: { recorded: boolean }) {
+  const { t } = useI18n();
+  const note = (name: string, shown: boolean, text: string) => (
+    <p
+      data-voice-note={name}
+      aria-hidden={!shown}
+      style={{
+        ...hintText,
+        margin: "6px 0 0",
+        gridArea: "1 / 1",
+        visibility: shown ? undefined : "hidden",
+      }}
+    >
+      {text}
+    </p>
+  );
+  return (
+    <div style={{ display: "grid" }}>
+      {note("mic-browser", !recorded, t("integrations.voice.micBrowser"))}
+      {note("mic-recorded", recorded, t("integrations.voice.micRecorded"))}
+    </div>
+  );
+}
+
+// What a minute costs; no cents means free.
+function Price({ engine, cents }: { engine: VoiceOutput; cents?: number }) {
+  const { t, language } = useI18n();
+  return (
+    <span data-voice-price={engine} style={hintText}>
+      {cents === undefined
+        ? t("integrations.voice.free")
+        : t("integrations.voice.price", {
+            cents: formatNumber(language, cents),
+          })}
+    </span>
   );
 }
 
 function Row({
   label,
   mark,
+  aside,
   children,
 }: {
   label: string;
-  mark: SavedMarkState;
+  // Absent for a row with nothing to save.
+  mark?: SavedMarkState;
+  // A second control: after the choices, or beside the label on a phone.
+  aside?: ReactNode;
   children: ReactNode;
 }) {
   const { isMobile } = useAppState();
   // At phone width the choices take their own rows, and the mark's kept space
   // under them would be an empty one.
-  const savedMark = <SavedMark state={mark} />;
+  const savedMark = mark && <SavedMark state={mark} />;
   return (
     <div
       role="group"
@@ -413,7 +487,9 @@ function Row({
         {label}
       </span>
       {isMobile && savedMark}
+      {isMobile && aside}
       {children}
+      {!isMobile && aside}
       {!isMobile && savedMark}
     </div>
   );
@@ -433,13 +509,7 @@ function Radios<T extends VoiceOutput>({
   value: T;
   onChange: (value: T) => void;
 }) {
-  const { t, language } = useI18n();
-  const priceOf = (engine: VoiceOutput) => {
-    const price = cents[engine];
-    return price === undefined
-      ? t("integrations.voice.free")
-      : t("integrations.voice.price", { cents: formatNumber(language, price) });
-  };
+  const { t } = useI18n();
   const labelOf = (engine: VoiceOutput) => t(VOICE_ENGINE_LABEL[engine]);
   return (
     <span style={{ display: "inline-flex", flexWrap: "wrap", gap: "4px 14px" }}>
@@ -462,9 +532,7 @@ function Radios<T extends VoiceOutput>({
             onChange={() => onChange(option)}
           />
           {labelOf(option)}
-          <span data-voice-price={option} style={hintText}>
-            {priceOf(option)}
-          </span>
+          <Price engine={option} cents={cents[option]} />
         </label>
       ))}
     </span>

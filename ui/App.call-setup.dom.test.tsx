@@ -1,6 +1,6 @@
 // The phone button of a chat, when calls are not set up (task 997aa51e),
-// through the real App and store: a press opens Integrations on Voice, which
-// says what is missing, and Close returns to the chat with its unsent message.
+// through the real App and store: a press opens Integrations on Voice, with its
+// Calls row marked, and Close returns to the chat with its unsent message.
 // What the button does in each state is in ui/voice-call/CallButton.dom.test.tsx.
 
 import { expect, it } from "bun:test";
@@ -11,13 +11,11 @@ setUpDomTestFile();
 const { act, fireEvent } = await import("@testing-library/react");
 const { saveDraft, saveDraftAttachments } =
   await import("./view-persistence.ts");
-const { shimEmit } = await import("./ws.ts");
 const {
   ask,
   boot,
   chatFromInbox,
   inboxButton,
-  selfRecord,
   setAsks,
   setExtraApi,
   setUpInboxTests,
@@ -25,7 +23,7 @@ const {
 
 setUpInboxTests();
 
-it("a press opens Voice with what is missing, and Close returns to the draft, ready to call", async () => {
+it("a press opens Voice with the Calls row marked, and Close returns to the draft, ready to call", async () => {
   stubGlobal("isSecureContext", true);
   stubGlobal("RTCPeerConnection", class {});
   Object.defineProperty(navigator, "mediaDevices", {
@@ -33,18 +31,11 @@ it("a press opens Voice with what is missing, and Close returns to the draft, re
     value: {},
   });
   let google: object | null = null;
-  setExtraApi((method, path, body) => {
-    if (method === "GET" && path === "/api/voice")
-      return Promise.resolve({ keys: { openai: null, google } });
-    if (method === "PATCH" && path === "/api/me/preferences") {
-      shimEmit({
-        type: "user_self_updated",
-        user: { ...selfRecord(), ...(body as object) },
-      } as never);
-      return Promise.resolve({});
-    }
-    return undefined;
-  });
+  setExtraApi((method, path) =>
+    method === "GET" && path === "/api/voice"
+      ? Promise.resolve({ keys: { openai: null, google } })
+      : undefined,
+  );
   setAsks([ask("q1", "a1")]);
   saveDraft("member", "a1", "a long thought");
   saveDraftAttachments("member", "a1", [
@@ -64,25 +55,24 @@ it("a press opens Voice with what is missing, and Close returns to the draft, re
     await act(async () => fireEvent.click(el!));
     await act(async () => {});
   };
-  const line = () =>
+  // The state of the Calls row that is marked for the member.
+  const calls = () =>
     view.container
-      .querySelector("[data-voice-calls]")
+      .querySelector("[data-voice-calls][data-voice-marked]")
       ?.getAttribute("data-voice-calls") ?? null;
   await act(async () => fireEvent.click(inboxButton(view)!));
   await chatFromInbox(view, "a1");
 
   await click("[data-call-start][data-call-setup]");
   expect(window.location.pathname).toBe("/integrations");
-  expect(line()).toBe("both");
+  expect(calls()).toBe("key");
   expect(view.container.querySelector("[data-call-bar]")).toBeNull();
 
-  // The member picks Google and adds the key in the Variables tab.
-  await click('input[name="voiceInput"][value="google"]');
-  expect(line()).toBe("key");
+  // The member adds the key in the Variables tab, and picks no engine.
   await click('[data-integrations-tab="variables"]');
   google = { source: "member_variable", name: "GEMINI_VOICE_API_KEY" };
   await click('[data-integrations-tab="voice"]');
-  expect(line()).toBe("ready");
+  expect(calls()).toBe("ready");
 
   await click("[data-page-close]");
   expect(document.title).toContain("Scout");

@@ -1,9 +1,9 @@
 // The button that calls an agent (task d49f6630), beside the composer's mic,
-// in a browser that can call. Until the member has picked Google in
-// Integrations > Voice and has a key, a press opens that tab, which says what
-// is missing (task 997aa51e).
+// in a browser that can call. While the member has no Google key that a call
+// can use, a press opens Integrations > Voice, which says what is missing
+// (tasks 997aa51e, 49d3a134).
 
-import { useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { AgentInfo, LogEntry } from "../../shared/types.ts";
 import {
   voiceKeySourceUsable,
@@ -16,13 +16,14 @@ import { canUse } from "../hooks/useCan.ts";
 import { useSelfUser } from "../hooks/useSelfUser.ts";
 import { secondaryBorder, secondaryFill } from "../components/dialog-styles.ts";
 import { OfficeLinkOpener } from "../office-link.tsx";
-import { useFeatures } from "../store.tsx";
+import { onManagedEnvSaved } from "../connections-events.ts";
+import { isWorkingState, useFeatures } from "../store.tsx";
 import { browserCanCall, startCall, useActiveCall } from "./active-call.ts";
 
 type CallAccess = "hidden" | "setup" | "ready";
 
 // What a press does for this member on this page.
-function useCallAccess(): CallAccess {
+function useCallAccess(agentWorks: boolean): CallAccess {
   const self = useSelfUser();
   const { llmConnected } = useFeatures();
   const canCall =
@@ -31,35 +32,57 @@ function useCallAccess(): CallAccess {
     // The call route refuses the others, and their pack can hide the tab.
     canUse(self, "voice", "write") &&
     browserCanCall();
-  const picked =
-    self?.voiceInput === "google" || self?.voiceOutput === "google";
-  const keyMissing = useGoogleKeyMissing(canCall && picked);
+  const keyMissing = useGoogleKeyMissing(canCall, agentWorks);
   if (!canCall) return "hidden";
-  return picked && !keyMissing ? "ready" : "setup";
+  return keyMissing ? "setup" : "ready";
 }
 
 // False until the office says so, and after a failed read: a call has to start
 // inside the press, which cannot wait for the answer. The call bar then tells
-// of a missing key. Never cached: a key added in Variables counts at the next
-// open of the chat.
-function useGoogleKeyMissing(read: boolean): boolean {
+// of a missing key.
+//
+// A new key counts with no page reload. It can come from another tab or
+// window, from this page, or through the agent of this chat: the key is read
+// again at each of these, and the last answer stays until then.
+function useGoogleKeyMissing(read: boolean, agentWorks: boolean): boolean {
   const [missing, setMissing] = useState(false);
-  useEffect(() => {
-    if (!read) return;
-    let live = true;
+  // The newest read: only its answer counts.
+  const newest = useRef<object | null>(null);
+  const readKey = useCallback(() => {
+    const mine = (newest.current = {});
     apiFetch<VoiceStatusRes | undefined>("GET", "/api/voice").then(
       (status) => {
         // A page that is not JSON (a sign-in proxy) gives no status.
-        if (live && status?.keys)
+        if (newest.current === mine && status?.keys)
           setMissing(!voiceKeySourceUsable(status.keys.google?.source ?? null));
       },
       () => {},
     );
+  }, []);
+  useEffect(() => {
+    if (!read) return;
+    const onVisibility = () => {
+      if (document.visibilityState !== "hidden") readKey();
+    };
+    readKey();
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", readKey);
+    const offSaved = onManagedEnvSaved(readKey);
     return () => {
-      live = false;
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", readKey);
+      offSaved();
+      newest.current = null;
       setMissing(false);
     };
-  }, [read]);
+  }, [read, readKey]);
+  // The agent starts or stops work. With a key, its turns ask for nothing.
+  const worked = useRef(agentWorks);
+  useEffect(() => {
+    if (worked.current === agentWorks) return;
+    worked.current = agentWorks;
+    if (missing) readKey();
+  }, [agentWorks, missing, readKey]);
   return missing;
 }
 
@@ -76,7 +99,7 @@ export function CallButton({
 }) {
   const { t } = useI18n();
   const call = useActiveCall();
-  const access = useCallAccess();
+  const access = useCallAccess(isWorkingState(agent.state));
   const openLink = useContext(OfficeLinkOpener);
   const running = call !== null && call.view.phase !== "ended";
   // One call at a time. The bar has this one's buttons.

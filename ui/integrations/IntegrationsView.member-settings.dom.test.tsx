@@ -101,34 +101,45 @@ describe("Voice and Pager for a member", () => {
     expect(radio(personal(view), "voiceInput", "openai").checked).toBe(true);
   });
 
-  // The phone button's door (task 997aa51e): the line is about the viewer's
+  // The phone button's door (task 997aa51e): the mark is about the viewer's
   // own calls.
-  it("Voice says what a call needs on the viewer's own card only, for as long as the page is open", async () => {
-    const line = (view: View) =>
-      personal(view)
-        .querySelector("[data-voice-calls]")
-        ?.getAttribute("data-voice-calls") ?? null;
+  it("Voice marks the Calls row on the viewer's own card only, for as long as the page is open", async () => {
+    fake.voices.set("stephen", {
+      keys: {
+        openai: null,
+        google: { source: "member_variable", name: "GEMINI_VOICE_API_KEY" },
+      },
+    });
+    const calls = (view: View) => {
+      const row = personal(view).querySelector("[data-voice-calls]");
+      return (
+        row && {
+          state: row.getAttribute("data-voice-calls"),
+          marked: row.hasAttribute("data-voice-marked"),
+        }
+      );
+    };
     const view = await open(undefined, {
       request: { tab: "voice", forCalls: true },
     });
     expect(selectedTab(view)).toBe("voice");
-    expect(line(view)).toBe("both");
+    expect(calls(view)).toEqual({ state: "key", marked: true });
     await pick(view, "Stephen");
     expect(personal(view).getAttribute("data-integrations-member")).toBe(
       "Stephen",
     );
-    expect(line(view)).toBeNull();
+    expect(calls(view)).toEqual({ state: "ready", marked: false });
     await pick(view, "");
-    expect(line(view)).toBe("both");
+    expect(calls(view)).toEqual({ state: "key", marked: true });
     await tab(view, "variables");
     await tab(view, "voice");
-    expect(line(view)).toBe("both");
+    expect(calls(view)).toEqual({ state: "key", marked: true });
     view.unmount();
 
     // Any other door to the tab.
     const other = await open(undefined, { request: { tab: "voice" } });
     expect(selectedTab(other)).toBe("voice");
-    expect(line(other)).toBeNull();
+    expect(calls(other)).toEqual({ state: "key", marked: false });
   });
 
   it("Voice's Variables link opens the same member's Variables", async () => {

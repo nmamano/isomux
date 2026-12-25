@@ -1780,7 +1780,7 @@ Cosas que puedes hacer por él:
   "integrations.tabIntro.variables":
     "Ajustes simples que los agentes pueden leer, como una zona horaria.",
   "integrations.tabIntro.voice":
-    "Lo que usan el micrófono y la lectura en voz alta, en todos tus dispositivos.",
+    "Lo que usan el micrófono, la lectura en voz alta y las llamadas, en todos tus dispositivos.",
   "integrations.tabIntro.github":
     "Las incidencias abiertas con todas las etiquetas de abajo se convierten en tareas de la sala. Cerrar o reabrir una incidencia en GitHub actualiza su tarea. Isomux no escribe nada en GitHub.",
   "integrations.github.room": "Sala",
@@ -1817,9 +1817,9 @@ Cosas que puedes hacer por él:
   "integrations.github.unlink": "Desenlazar",
   "integrations.voice.mic": "Micrófono",
   "integrations.voice.micBrowser":
-    "Navegador: el texto aparece mientras hablas. Di «coma», «punto», etc. para puntuar. Haz una pausa y di «enviar» para enviarlo.",
+    "El texto aparece mientras hablas. Di «coma», «punto», etc. para puntuar. Haz una pausa y di «enviar» para enviarlo.",
   "integrations.voice.micRecorded":
-    "Google, OpenAI: el texto aparece al detener el micrófono, ya puntuado. Termina con «enviar» para enviarlo.",
+    "El texto aparece al detener el micrófono, ya puntuado. Termina con «enviar» para enviarlo.",
   "integrations.voice.readAloud": "Lectura en voz alta",
   "integrations.voice.voiceName": "Voz",
   "integrations.voice.browser": "Navegador",
@@ -1827,15 +1827,8 @@ Cosas que puedes hacer por él:
   "integrations.voice.google": "Google",
   "integrations.voice.free": "gratis",
   "integrations.voice.price": "{cents} ¢ por minuto",
-  "integrations.voice.calls":
-    "Una llamada con un agente cuesta unos {cents} ¢ por minuto con Google.",
-  "integrations.voice.callsNeed.both":
-    "Las llamadas requieren Google (micrófono o lectura) y {name}.",
-  "integrations.voice.callsNeed.google":
-    "Las llamadas requieren Google (micrófono o lectura).",
-  "integrations.voice.callsNeed.key":
-    "Las llamadas requieren la variable {name}.",
-  "integrations.voice.callsReady": "Ya puedes llamar a agentes.",
+  "integrations.voice.callsRow": "Llamadas",
+  "integrations.voice.callsReady": "Listas",
   "integrations.voice.googleLimit":
     "Una clave de Google de pago nueva lee unas 100 respuestas al día.",
   "integrations.voice.googleFree":

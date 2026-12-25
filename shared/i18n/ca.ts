@@ -1782,7 +1782,7 @@ Coses que pots fer per ell:
   "integrations.tabIntro.variables":
     "Paràmetres simples que els agents poden llegir, com una zona horària.",
   "integrations.tabIntro.voice":
-    "El que fan servir el micròfon i la lectura en veu alta, a tots els teus dispositius.",
+    "El que fan servir el micròfon, la lectura en veu alta i les trucades, a tots els teus dispositius.",
   "integrations.tabIntro.github":
     "Les incidències obertes amb totes les etiquetes de sota es converteixen en tasques de la sala. Tancar o reobrir una incidència a GitHub actualitza la seva tasca. Isomux no escriu res a GitHub.",
   "integrations.github.room": "Sala",
@@ -1819,9 +1819,9 @@ Coses que pots fer per ell:
   "integrations.github.unlink": "Desenllaçar",
   "integrations.voice.mic": "Micròfon",
   "integrations.voice.micBrowser":
-    "Navegador: el text apareix mentre parles. Digues «coma», «punt», etc. per puntuar. Fes una pausa i digues «enviar» per enviar-lo.",
+    "El text apareix mentre parles. Digues «coma», «punt», etc. per puntuar. Fes una pausa i digues «enviar» per enviar-lo.",
   "integrations.voice.micRecorded":
-    "Google, OpenAI: el text apareix quan atures el micròfon, ja puntuat. Acaba amb «enviar» per enviar-lo.",
+    "El text apareix quan atures el micròfon, ja puntuat. Acaba amb «enviar» per enviar-lo.",
   "integrations.voice.readAloud": "Lectura en veu alta",
   "integrations.voice.voiceName": "Veu",
   "integrations.voice.browser": "Navegador",
@@ -1829,15 +1829,8 @@ Coses que pots fer per ell:
   "integrations.voice.google": "Google",
   "integrations.voice.free": "gratis",
   "integrations.voice.price": "{cents} ¢ per minut",
-  "integrations.voice.calls":
-    "Una trucada amb un agent costa uns {cents} ¢ per minut amb Google.",
-  "integrations.voice.callsNeed.both":
-    "Les trucades requereixen Google (micròfon o lectura) i {name}.",
-  "integrations.voice.callsNeed.google":
-    "Les trucades requereixen Google (micròfon o lectura).",
-  "integrations.voice.callsNeed.key":
-    "Les trucades requereixen la variable {name}.",
-  "integrations.voice.callsReady": "Ja pots trucar a agents.",
+  "integrations.voice.callsRow": "Trucades",
+  "integrations.voice.callsReady": "A punt",
   "integrations.voice.googleLimit":
     "Una clau de Google de pagament nova llegeix unes 100 respostes al dia.",
   "integrations.voice.googleFree":

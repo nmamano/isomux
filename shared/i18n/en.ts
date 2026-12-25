@@ -1734,7 +1734,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.tabIntro.variables":
     "Plain settings that agents can read, such as a time zone.",
   "integrations.tabIntro.voice":
-    "What the mic and read aloud use, on all your devices.",
+    "What the mic, read aloud and calls use, on all your devices.",
   "integrations.tabIntro.github":
     "Open issues with all the labels below become tasks in the room. Closing or reopening an issue on GitHub updates its task. Isomux writes nothing to GitHub.",
   "integrations.github.room": "Room",
@@ -1771,9 +1771,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.github.unlink": "Unlink",
   "integrations.voice.mic": "Mic",
   "integrations.voice.micBrowser":
-    'Browser: text appears as you speak. Say "comma", "period", etc. to punctuate. Pause, then say "submit" to send.',
+    'Text appears as you speak. Say "comma", "period", etc. to punctuate. Pause, then say "submit" to send.',
   "integrations.voice.micRecorded":
-    'Google, OpenAI: text appears when you stop the mic, already punctuated. End with "submit" to send it.',
+    'Text appears when you stop the mic, already punctuated. End with "submit" to send it.',
   "integrations.voice.readAloud": "Read aloud",
   "integrations.voice.voiceName": "Voice",
   "integrations.voice.browser": "Browser",
@@ -1781,14 +1781,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.voice.google": "Google",
   "integrations.voice.free": "free",
   "integrations.voice.price": "{cents}¢ a minute",
-  "integrations.voice.calls":
-    "A call with an agent costs about {cents}¢ a minute with Google.",
-  "integrations.voice.callsNeed.both":
-    "Calls need Google for the mic or read aloud, and the variable {name}.",
-  "integrations.voice.callsNeed.google":
-    "Calls need Google for the mic or read aloud.",
-  "integrations.voice.callsNeed.key": "Calls need the variable {name}.",
-  "integrations.voice.callsReady": "You can call agents now.",
+  "integrations.voice.callsRow": "Calls",
+  "integrations.voice.callsReady": "Ready",
   "integrations.voice.googleLimit":
     "A new paid Google key reads about 100 replies a day.",
   "integrations.voice.googleFree":

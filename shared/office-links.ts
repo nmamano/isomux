@@ -58,7 +58,7 @@ export interface PageLink {
   // The agent the Asks tab filters to (the chat's ask stack, task 586ebfe1).
   // The UI sets it; no ask link does.
   onlyAgent?: string;
-  // The Voice tab says what a call still needs (task 997aa51e): the phone
+  // The Voice tab marks its Calls row (task 997aa51e): the phone
   // button of a chat opens it so. Never in an address.
   forCalls?: true;
 }

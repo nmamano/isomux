@@ -83,7 +83,7 @@ export type IntegrationsRequest = {
   signIn?: string;
   // The tab to open on, for a door that names one.
   tab?: IntegrationsTab;
-  // The Voice tab says what a call still needs (the phone button's door).
+  // The Voice tab marks its Calls row (the phone button's door).
   forCalls?: true;
 };
 

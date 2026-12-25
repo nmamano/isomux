@@ -1581,7 +1581,8 @@ export const zh: Catalog = {
   "integrations.tabIntro.mcp": "智能体可以调用的工具，例如 Linear 或 Sentry。",
   "integrations.tabIntro.secrets": "GitHub 等服务的 API 密钥和令牌。",
   "integrations.tabIntro.variables": "智能体可以读取的普通设置，例如时区。",
-  "integrations.tabIntro.voice": "麦克风和朗读使用的服务，适用于你的所有设备。",
+  "integrations.tabIntro.voice":
+    "麦克风、朗读和通话使用的服务，适用于你的所有设备。",
   "integrations.tabIntro.github":
     "带有下方所有标签的开放议题会成为该房间的任务。在 GitHub 上关闭或重新打开议题会更新对应的任务。Isomux 不会向 GitHub 写入任何内容。",
   "integrations.github.room": "房间",
@@ -1615,9 +1616,9 @@ export const zh: Catalog = {
   "integrations.github.unlink": "取消链接",
   "integrations.voice.mic": "麦克风",
   "integrations.voice.micBrowser":
-    "浏览器：边说边显示文字。说“逗号”“句号”等来添加标点。停顿一下，再说“提交”即可发送。",
+    "边说边显示文字。说“逗号”“句号”等来添加标点。停顿一下，再说“提交”即可发送。",
   "integrations.voice.micRecorded":
-    "Google、OpenAI：停止麦克风后显示文字，标点已自动添加。最后说“提交”即可发送。",
+    "停止麦克风后显示文字，标点已自动添加。最后说“提交”即可发送。",
   "integrations.voice.readAloud": "朗读",
   "integrations.voice.voiceName": "声音",
   "integrations.voice.browser": "浏览器",
@@ -1625,13 +1626,8 @@ export const zh: Catalog = {
   "integrations.voice.google": "Google",
   "integrations.voice.free": "免费",
   "integrations.voice.price": "每分钟 {cents} 美分",
-  "integrations.voice.calls":
-    "使用 Google 与智能体通话，每分钟约 {cents} 美分。",
-  "integrations.voice.callsNeed.both":
-    "通话需要将麦克风或朗读设为 Google，并添加变量 {name}。",
-  "integrations.voice.callsNeed.google": "通话需要将麦克风或朗读设为 Google。",
-  "integrations.voice.callsNeed.key": "通话需要变量 {name}。",
-  "integrations.voice.callsReady": "现在可以呼叫智能体了。",
+  "integrations.voice.callsRow": "通话",
+  "integrations.voice.callsReady": "可以使用",
   "integrations.voice.googleLimit":
     "新的 Google 付费密钥每天大约可以朗读 100 条回复。",
   "integrations.voice.googleFree":

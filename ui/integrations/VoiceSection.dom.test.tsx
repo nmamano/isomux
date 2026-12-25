@@ -1,6 +1,6 @@
 // The Integrations Voice tab (tasks 4481e64b, 29f0c0b1): what the mic and read
-// aloud use, saved per member on each change, what each engine costs, and where
-// the key of each engine in use comes from. It names the source only, never a
+// aloud use, saved per member on each change, what each engine costs, whether
+// calls are ready, and where the key of each engine in use comes from. It names the source only, never a
 // value.
 import { beforeEach, afterAll, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
@@ -71,10 +71,9 @@ function page(
   over: Partial<UserRecord> = {},
   state: Partial<import("../store.tsx").AppState> = {},
   language: "es" | "ca" | null = null,
-  props: { forCalls?: boolean } = {},
 ) {
   const self = { ...selfUserRecord(language), ...over };
-  return onLanguage(language, createElement(VoiceSection, props as never), {
+  return onLanguage(language, createElement(VoiceSection), {
     users: new Map([[self.name.toLowerCase(), self]]),
     ...state,
   });
@@ -93,6 +92,8 @@ const radio = (c: HTMLElement, name: string, value: string) => {
   return el;
 };
 
+const callsRow = (c: HTMLElement) =>
+  c.querySelector<HTMLElement>("[data-voice-calls]");
 const keyLine = (c: HTMLElement, engine: Engine) =>
   c.querySelector(`[data-key-engine="${engine}"]`);
 
@@ -150,62 +151,85 @@ it("names the variable it found, and only the voice key when none is set", async
   }
 });
 
-it("shows one key line for each engine in use, in the order of the choices, and none on the browser", async () => {
+// Calls use Google whatever the rows pick, so its line is always there, once.
+it("shows one key line for Google, under Calls, and one for OpenAI where a row uses it", async () => {
   for (const [prefs, engines] of [
-    [{}, []],
-    [ON.openai, ["openai"]],
+    [{}, ["google"]],
     [ON.google, ["google"]],
-    [{ voiceInput: "google" }, ["google"]],
     [{ voiceInput: "google", voiceOutput: "google" }, ["google"]],
+    [ON.openai, ["google", "openai"]],
+    [{ voiceOutput: "openai" }, ["google", "openai"]],
     [{ ...ON.openai, ...ON.google }, ["google", "openai"]],
-    [{ voiceOutput: "openai" }, ["openai"]],
-    [{ voiceInput: "google", voiceOutput: "openai" }, ["google", "openai"]],
   ] as const) {
     const view = render(page(prefs));
     await settle();
-    const shown = [...view.container.querySelectorAll("[data-key-engine]")].map(
-      (el) => el.getAttribute("data-key-engine"),
-    );
-    expect({ prefs, shown }).toEqual({ prefs, shown: [...engines] });
-    const choices = [
-      ...view.container.querySelectorAll<HTMLInputElement>(
-        'input[name="voiceInput"]',
-      ),
-    ].map((el) => el.value);
-    expect(shown).toEqual(choices.filter((c) => shown.includes(c)));
+    const lines = (root: ParentNode) =>
+      [...root.querySelectorAll("[data-key-engine]")].map((el) =>
+        el.getAttribute("data-key-engine"),
+      );
+    expect({ prefs, shown: lines(view.container) }).toEqual({
+      prefs,
+      shown: [...engines],
+    });
+    expect(lines(callsRow(view.container)!)).toEqual(["google"]);
     view.unmount();
   }
 });
 
-// The limit is on readings only. What a free key costs in privacy is about
-// the recordings and the replies alike. Either row on Google brings the call
-// button, so both say what a call costs.
-it("says what a Google key brings only for the rows on Google", async () => {
-  for (const [prefs, notes] of [
-    [{}, []],
-    [ON.openai, []],
-    [{ voiceOutput: "openai" }, []],
-    [{ voiceInput: "google" }, ["calls", "google-free"]],
-    [ON.google, ["calls", "google-free", "google-limit"]],
+// The notes that the member sees: one that only keeps its place is not one.
+const notes = (c: HTMLElement) =>
+  [...c.querySelectorAll<HTMLElement>("[data-voice-note]")]
+    .filter((note) => {
+      for (let el: HTMLElement | null = note; el; el = el.parentElement)
+        if (
+          el.hidden ||
+          el.style.visibility === "hidden" ||
+          el.style.display === "none"
+        )
+          return false;
+      return true;
+    })
+    .map((note) => {
+      expect(note.textContent.trim()).toBeTruthy();
+      return note.getAttribute("data-voice-note");
+    })
+    .sort();
+
+// Nil, 2026-12-24: "the instructions for specific voice providers should only
+// appear when selecting that option". The free-key note is about calls too,
+// which are always on Google.
+it("shows a note only for the option that its row uses", async () => {
+  for (const [prefs, shown] of [
+    [{}, ["google-free", "mic-browser"]],
+    [ON.openai, ["google-free", "mic-recorded", "where"]],
+    [{ voiceInput: "google" }, ["google-free", "mic-recorded", "where"]],
+    [{ voiceOutput: "openai" }, ["google-free", "mic-browser", "where"]],
+    [ON.google, ["google-free", "google-limit", "mic-browser", "where"]],
     [
-      { voiceInput: "google", voiceOutput: "google" },
-      ["calls", "google-free", "google-limit"],
+      { voiceInput: "openai", voiceOutput: "google" },
+      ["google-free", "google-limit", "mic-recorded", "where"],
     ],
   ] as const) {
-    const view = render(page(prefs));
+    const saved = render(page(prefs));
     await settle();
-    const shown = [...view.container.querySelectorAll("[data-voice-note]")];
-    expect({
+    expect({ prefs, notes: notes(saved.container) }).toEqual({
       prefs,
-      notes: shown.map((el) => el.getAttribute("data-voice-note")).sort(),
-    }).toEqual({ prefs, notes: [...notes] });
-    for (const note of shown) expect(note.textContent.trim()).toBeTruthy();
-    const calls = shown.find((el) => el.matches('[data-voice-note="calls"]'));
-    if (calls)
-      expect(calls.textContent).toContain(
-        String(VOICE_CENTS_PER_MINUTE.call.google),
-      );
-    view.unmount();
+      notes: [...shown],
+    });
+    saved.unmount();
+
+    // The same for a pick, before its save lands.
+    held = [];
+    const picked = render(page());
+    await settle();
+    for (const [name, value] of Object.entries<string>(prefs))
+      fireEvent.click(radio(picked.container, name, value));
+    expect({ prefs, picked: notes(picked.container) }).toEqual({
+      prefs,
+      picked: [...shown],
+    });
+    picked.unmount();
+    held = null;
   }
 });
 
@@ -216,7 +240,7 @@ const priceIn = (c: HTMLElement, name: string, value: string) =>
     .closest("label")!
     .querySelector(`[data-voice-price="${value}"]`)!.textContent;
 
-it("shows what each engine costs beside its radio", async () => {
+it("shows what each engine costs beside its name", async () => {
   const view = render(page());
   await settle();
   const price = (name: string, value: string) =>
@@ -235,6 +259,12 @@ it("shows what each engine costs beside its radio", async () => {
   );
   for (const name of ["voiceInput", "voiceOutput"])
     expect(price(name, "browser")).not.toMatch(/[1-9]/);
+  // Calls have one engine: a price, and nothing to pick.
+  const calls = callsRow(view.container)!;
+  expect(
+    calls.querySelector('[data-voice-price="google"]')!.textContent,
+  ).toContain(String(VOICE_CENTS_PER_MINUTE.call.google));
+  expect(calls.querySelector("input, select, button")).toBeNull();
   view.unmount();
 });
 
@@ -582,84 +612,87 @@ it("shows the variable and the member named in the key and where lines as data",
     });
 });
 
-// Task 997aa51e: a member who came from the phone button reads, first on the
-// card, what a call still needs.
-const callsLine = (c: HTMLElement) =>
-  c.querySelector<HTMLElement>("[data-voice-calls]");
-const needs = (c: HTMLElement) => {
-  const line = callsLine(c);
-  return line && [line.getAttribute("data-voice-calls"), ...dataChips(line)];
-};
-const forCalls = async (over: Partial<UserRecord> = {}) => {
-  const view = render(page(over, {}, null, { forCalls: true }));
-  await settle();
-  return view;
-};
-
-it("says first what a call still needs: Google, the variable, both or nothing", async () => {
-  const usable = { source: "office_variable", name: GENERAL_KEY.google };
-  const secret = { source: "member_secret", name: GENERAL_KEY.google };
-  const texts = new Set<string>();
-  for (const [prefs, key, expected] of [
-    [{}, null, ["both", VOICE_KEY.google]],
-    [ON.openai, null, ["both", VOICE_KEY.google]],
-    [{}, usable, ["google"]],
-    [{ voiceOutput: "openai" }, usable, ["google"]],
-    [ON.google, null, ["key", VOICE_KEY.google]],
-    [{ voiceInput: "google" }, null, ["key", VOICE_KEY.google]],
-    [ON.google, usable, ["ready"]],
-    // A secret cannot reach Google. The line names the variable that the key
-    // line under the choices names.
-    [ON.google, secret, ["key", GENERAL_KEY.google]],
-    [{}, secret, ["both", GENERAL_KEY.google]],
-  ] as const) {
-    keys.openai = { source: "member_variable", name: VOICE_KEY.openai };
-    keys.google = key;
-    const view = await forCalls(prefs);
-    expect({ prefs, key, needs: needs(view.container) }).toEqual({
-      prefs,
-      key,
-      needs: [...expected],
-    });
-    const line = callsLine(view.container)!;
-    expect(line.parentElement!.firstElementChild).toBe(line);
-    texts.add(line.textContent.replace(GENERAL_KEY.google, VOICE_KEY.google));
-    view.unmount();
-  }
-  expect(texts.size).toBe(4);
+// Task 49d3a134: a call needs a Google key that the server can use, and
+// nothing of the other rows.
+it("Calls says whether its key is there, whatever the mic and read aloud use", async () => {
+  // The row with no key line and no note: the engine, the price, the state.
+  const row = (c: HTMLElement) => {
+    const copy = callsRow(c)!.cloneNode(true) as HTMLElement;
+    for (const el of copy.querySelectorAll(
+      "[data-key-engine], [data-voice-note]",
+    ))
+      el.remove();
+    return copy.textContent.trim();
+  };
+  const texts: Record<string, Set<string>> = {};
+  for (const prefs of [{}, ON.openai, ON.google, { voiceInput: "google" }])
+    for (const [source, state] of [
+      ["member_variable", "ready"],
+      ["office_variable", "ready"],
+      ["server", "ready"],
+      ["member_secret", "key"],
+      ["office_secret", "key"],
+      [null, "key"],
+      ["failed", "unknown"],
+      ["loading", "loading"],
+    ] as const) {
+      keys.google = source ? { source, name: GENERAL_KEY.google } : null;
+      keys.openai = { source: "member_variable", name: VOICE_KEY.openai };
+      statusRead =
+        source === "failed"
+          ? Promise.reject(new ApiError(503, "x", "down"))
+          : source === "loading"
+            ? new Promise(() => {})
+            : null;
+      const view = render(page(prefs as Partial<UserRecord>));
+      await settle();
+      const calls = callsRow(view.container)!;
+      expect({
+        prefs,
+        source,
+        state: calls.getAttribute("data-voice-calls"),
+        dots: calls.querySelector("[data-loading-dots]") !== null,
+      }).toEqual({ prefs, source, state, dots: state === "loading" });
+      (texts[state] ??= new Set()).add(row(view.container));
+      view.unmount();
+    }
+  // The key line says what is missing, so only a ready row has a word more.
+  for (const state of ["ready", "key", "unknown"])
+    expect({ state, texts: texts[state].size }).toEqual({ state, texts: 1 });
+  expect(texts.key).toEqual(texts.unknown);
+  expect(texts.ready).not.toEqual(texts.key);
 });
 
-it("the line follows a pick at once, before the save lands", async () => {
-  held = [];
-  const missing = await forCalls();
-  fireEvent.click(radio(missing.container, "voiceOutput", "google"));
-  expect(needs(missing.container)).toEqual(["key", VOICE_KEY.google]);
-  missing.unmount();
-  keys.google = { source: "member_variable", name: VOICE_KEY.google };
-  const there = await forCalls();
-  fireEvent.click(radio(there.container, "voiceInput", "google"));
-  expect(needs(there.container)).toEqual(["ready"]);
-  there.unmount();
-});
-
-it("the line claims nothing about a key that it does not know", async () => {
-  const failed = () => Promise.reject(new ApiError(503, "x", "down"));
-  const loading = () => new Promise(() => {});
-  for (const [name, read, prefs, expected] of [
-    ["loading", loading, {}, ["loading"]],
-    ["loading, Google", loading, ON.google, ["loading"]],
-    ["failed", failed, {}, ["google"]],
-    ["failed, Google", failed, ON.google, null],
-  ] as const) {
-    statusRead = read();
-    const view = await forCalls(prefs);
-    expect({ name, needs: needs(view.container) }).toEqual({
-      name,
-      needs: expected && [...expected],
-    });
-    expect(
-      !!callsLine(view.container)?.querySelector("[data-loading-dots]"),
-    ).toBe(name.startsWith("loading"));
-    view.unmount();
-  }
+// The call route refuses a pack without voice at write, and there is no phone
+// button. The mic and read aloud still need the key.
+it("a pack that cannot call has no Calls row, and Google's lines only where a row uses Google", async () => {
+  for (const voice of ["write", "read", undefined] as const)
+    for (const prefs of [{}, ON.google]) {
+      const member = asMember("write");
+      const { voice: _, ...areas } = member.record.pack!.areas;
+      const pack = {
+        ...member.record.pack!,
+        areas: { ...areas, ...(voice ? { voice } : {}) },
+      };
+      const view = render(
+        page({ ...member.record, pack, ...prefs }, member.state),
+      );
+      await settle();
+      const google = voice === "write" || prefs === ON.google;
+      expect({
+        voice,
+        prefs,
+        calls: callsRow(view.container) !== null,
+        key: view.container.querySelectorAll('[data-key-engine="google"]')
+          .length,
+        free: notes(view.container).includes("google-free"),
+      }).toEqual({
+        voice,
+        prefs,
+        calls: voice === "write",
+        key: google ? 1 : 0,
+        free: google,
+      });
+      view.unmount();
+    }
 });
