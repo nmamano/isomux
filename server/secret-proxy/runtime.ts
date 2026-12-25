@@ -33,6 +33,7 @@ import {
 import type { ProxySecret, ProxySnapshot, ProxyUse } from "./proxy.ts";
 import { createProxySupervisor, type ProxySupervisor } from "./supervisor.ts";
 import { swapSets } from "../policy/secrets.ts";
+import { companyProxy } from "../upstream-proxy.ts";
 
 // What env-loader merges for one member (or for an unowned context).
 export interface SecretEnvironment {
@@ -96,21 +97,6 @@ const START_WAIT_MS = 5000;
 const TIE_WAIT_MS = 5000;
 
 const NO_PROXY = "localhost,127.0.0.1,::1";
-
-function companyProxy(
-  env: Record<string, string | undefined>,
-): ProxySnapshot["upstreamProxy"] {
-  const url = env.HTTPS_PROXY || env.https_proxy;
-  if (!url) return null;
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
-      return null;
-  } catch {
-    return null;
-  }
-  return { url, noProxy: env.NO_PROXY || env.no_proxy || "" };
-}
 
 export function createSecretsRuntime(deps: SecretsRuntimeDeps) {
   let enabled = false;

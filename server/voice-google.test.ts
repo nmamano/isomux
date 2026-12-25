@@ -11,9 +11,9 @@ import {
   speakGoogle,
   transcribeGoogle,
   type SpeakGoogleDeps,
-  type SpeakGoogleResult,
   type TranscribeGoogleRequest,
 } from "./voice-google.ts";
+import type { SpeechResult as SpeakGoogleResult } from "./voice-speech.ts";
 import {
   GOOGLE_TRANSCRIBE_MODEL,
   VOICE_SPEAK_MODEL,

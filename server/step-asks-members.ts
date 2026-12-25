@@ -27,7 +27,7 @@ import {
   normalizeHexColor,
 } from "../shared/avatar.ts";
 import { parseMemberPack, samePack } from "../shared/pack-fit.ts";
-import { DEFAULT_VOICE_NAME } from "../shared/voice.ts";
+import { savedVoiceName } from "../shared/voice.ts";
 import { parsePreferenceChange } from "./routes/handlers/preferences.ts";
 import type {
   MemberSettings,
@@ -67,7 +67,7 @@ function effectivePreferences(m: MemberSettings): Record<string, unknown> {
     theme: m.theme ?? null,
     voiceInput: m.voiceInput ?? "browser",
     voiceOutput: m.voiceOutput ?? "browser",
-    voiceName: m.voiceName ?? DEFAULT_VOICE_NAME,
+    voiceName: savedVoiceName(m),
   };
 }
 

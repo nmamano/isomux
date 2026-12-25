@@ -3442,11 +3442,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Visit the HTTPS URL Tailscale prints (e.g. <url>{example}</url>).",
   "voice.openVariables": "Open Variables",
   "voice.keyRejected": "{engine} refused the key.",
-  "voice.googleQuotaReached":
-    "This Google key has reached its limit or has no credit left.",
+  "voice.quotaReached":
+    "This {engine} key has reached its limit or has no credit left.",
   "voice.retry": "Retry",
   "voice.useBrowser": "Use browser voices",
-  "voice.useGoogle": "Use Google voices",
   "voice.keyMissing.askOwner":
     "Ask an office owner to add {name} to use {engine}.",
   "voice.mic.keyMissing": "Add {name} to use the {engine} mic.",
@@ -3458,11 +3457,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "voice.mic.transcribing": "Transcribing",
   "voice.mic.talk": "Click to talk",
   "voice.mic.recording": "Recording",
-  "voice.speak.keyMissing": "Add {name} to read aloud with Google.",
-  "voice.speak.rejected": "Google could not read this reply.",
+  "voice.speak.keyMissing": "Add {name} to read aloud with {engine}.",
+  "voice.speak.rejected": "{engine} could not read this reply.",
   "voice.speak.failed": "Read aloud failed.",
-  "voice.speak.openaiEnded":
-    "OpenAI is ending its read-aloud voices. Pick another voice. The OpenAI mic keeps working.",
   "call.start": "Call {name}",
   "call.setUp": "Set up voice calls",
   "call.hangUp": "Hang up",

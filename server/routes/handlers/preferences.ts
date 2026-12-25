@@ -52,10 +52,10 @@ import type { UserRecord } from "../../../shared/types.ts";
 import { isSupportedLanguage } from "../../../shared/languages.ts";
 import { isThemeId, THEME_IDS } from "../../../shared/theme-ids.ts";
 import {
-  DEFAULT_VOICE_NAME,
   isVoiceInput,
   isVoiceName,
-  isVoiceOutputChoice,
+  isVoiceOutput,
+  savedVoiceName,
   type VoiceStatusRes,
 } from "../../../shared/voice.ts";
 import {
@@ -184,17 +184,20 @@ export function parsePreferenceChange(
     change.voiceInput = body.voiceInput;
   }
   if ("voiceOutput" in body) {
-    if (!isVoiceOutputChoice(body.voiceOutput)) {
+    if (!isVoiceOutput(body.voiceOutput)) {
       return refuse(
         "invalid_voice_output",
-        "voiceOutput must be browser or google",
+        "voiceOutput must be browser, google or openai",
       );
     }
     change.voiceOutput = body.voiceOutput;
   }
   if ("voiceName" in body) {
     if (!isVoiceName(body.voiceName)) {
-      return refuse("invalid_voice_name", "voiceName must be a Google voice");
+      return refuse(
+        "invalid_voice_name",
+        "voiceName must be a Google or an OpenAI voice",
+      );
     }
     change.voiceName = body.voiceName;
   }
@@ -223,7 +226,7 @@ export function preferencesHandlers(
       const res: MemberVoiceRes = {
         voiceInput: user.voiceInput ?? "browser",
         voiceOutput: user.voiceOutput ?? "browser",
-        voiceName: user.voiceName ?? DEFAULT_VOICE_NAME,
+        voiceName: savedVoiceName(user),
         ...deps.keyStatus(member.userId),
       };
       return ok(res);

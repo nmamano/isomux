@@ -6,148 +6,52 @@ import {
   GOOGLE_TRANSCRIBE_MODEL,
   VOICE_SPEAK_MODEL,
   type VoiceAudioExtension,
-  type VoiceName,
+  type VoiceNameOf,
 } from "../shared/voice.ts";
+import {
+  SpeechError,
+  streamSpeech,
+  type NextAudio,
+  type SpeechFailed,
+  type SpeechLimits,
+  type SpeechResult,
+} from "./voice-speech.ts";
 
 export const GOOGLE_INTERACTIONS =
   "https://generativelanguage.googleapis.com/v1beta/interactions";
-const FIRST_AUDIO_MS = 20_000;
-const STALL_MS = 15_000;
 // A 20-minute clip is the longest the recorder makes; 16 minutes took 9 s.
 const TRANSCRIBE_MS = 120_000;
-
-// keyRejected: the member fixes the key. quotaReached: the key's request
-// limit or its prepaid credit is used up. rejected: a request that Retry cannot
-// fix. failed: an outage.
-export type SpeechFailure =
-  "keyRejected" | "quotaReached" | "rejected" | "failed";
 
 export interface SpeakGoogleRequest {
   key: string;
   text: string;
-  voice: VoiceName;
+  voice: VoiceNameOf<"google">;
   // Ends the call to Google, before or after the first audio.
   signal: AbortSignal;
 }
 
-export interface SpeakGoogleDeps {
+export interface SpeakGoogleDeps extends SpeechLimits {
   // Google is reached only through this, so tests stub it.
   fetch(url: string, init: RequestInit): Promise<Response>;
-  // How long the first audio may take, and each wait on Google after it.
-  firstAudioMs?: number;
-  stallMs?: number;
 }
 
-export type SpeakGoogleResult =
-  | { ok: true; audio: ReadableStream<Uint8Array<ArrayBuffer>> }
-  | { ok: false; failure: SpeechFailure; status?: number };
-
-// What ends a reading early. The text goes into the server log through Bun
-// when it ends a response body, so it never holds Google's words.
-export class SpeechError extends Error {
-  constructor(
-    readonly failure: SpeechFailure,
-    readonly status?: number,
-    // An outage that a second request may get past.
-    readonly retry = false,
-  ) {
-    super("Google ended the reading early");
-    this.name = "SpeechError";
-  }
-}
-
-// Resolves at the first audio, so a failure before it is a plain result. A
-// later one errors the stream. Google is read only as fast as the listener
-// takes the audio, so nothing heard is lost to an error that comes after it.
-export async function speakGoogle(
+export function speakGoogle(
   request: SpeakGoogleRequest,
   deps: SpeakGoogleDeps,
-): Promise<SpeakGoogleResult> {
-  const call = new AbortController();
-  const stop = () => call.abort();
-  if (request.signal.aborted) stop();
-  else request.signal.addEventListener("abort", stop, { once: true });
-  const release = () => request.signal.removeEventListener("abort", stop);
-  const failed = (caught: unknown): SpeechError => {
-    release();
-    call.abort();
-    const error =
-      caught instanceof SpeechError ? caught : new SpeechError("failed");
-    if (!request.signal.aborted)
-      console.error(
-        `[voice] Google speech ended early: ${error.failure}` +
-          (error.status === undefined ? "" : ` (HTTP ${error.status})`),
-      );
-    return error;
-  };
-
-  // One limit for both requests: a second one gets what is left of it.
-  const late = setTimeout(stop, deps.firstAudioMs ?? FIRST_AUDIO_MS);
-  let next: () => Promise<AudioBytes | null>;
-  let first: AudioBytes | null;
-  try {
-    const start = async () => {
-      next = await openReading(request, deps, call.signal);
-      first = await next();
-      if (!first) throw new SpeechError("failed");
-    };
-    try {
-      await start();
-    } catch (caught) {
-      const again =
-        !call.signal.aborted &&
-        (!(caught instanceof SpeechError) || caught.retry);
-      if (!again) throw caught;
-      await start();
-    }
-  } catch (caught) {
-    const { failure, status } = failed(caught);
-    return { ok: false, failure, ...(status === undefined ? {} : { status }) };
-  } finally {
-    clearTimeout(late);
-  }
-
-  const audio = new ReadableStream<AudioBytes>(
-    {
-      async pull(controller) {
-        // Runs only while the listener waits for audio, so a slow listener is
-        // not a stall.
-        const stall = setTimeout(stop, deps.stallMs ?? STALL_MS);
-        try {
-          const bytes = first ?? (await next());
-          first = null;
-          if (bytes) {
-            controller.enqueue(bytes);
-          } else {
-            release();
-            controller.close();
-          }
-        } catch (caught) {
-          controller.error(failed(caught));
-        } finally {
-          clearTimeout(stall);
-        }
-      },
-      cancel() {
-        release();
-        call.abort();
-      },
-    },
-    { highWaterMark: 0 },
-  );
-  return { ok: true, audio };
+): Promise<SpeechResult> {
+  return streamSpeech((signal) => openReading(request, deps, signal), {
+    engine: "Google",
+    signal: request.signal,
+    firstAudioMs: deps.firstAudioMs,
+    stallMs: deps.stallMs,
+  });
 }
 
-type AudioBytes = Uint8Array<ArrayBuffer>;
-
-// Sends the request. The result gives the next audio, or null at a good end.
-// It throws a SpeechError for what Google says, and anything else for a
-// network failure.
 async function openReading(
   { key, text, voice }: SpeakGoogleRequest,
   deps: SpeakGoogleDeps,
   signal: AbortSignal,
-): Promise<() => Promise<AudioBytes | null>> {
+): Promise<NextAudio> {
   const res = await deps.fetch(GOOGLE_INTERACTIONS, {
     method: "POST",
     headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
@@ -277,9 +181,7 @@ export interface TranscribeGoogleDeps {
 }
 
 // A clip with no words gives "".
-export type TranscribeGoogleResult =
-  | { ok: true; text: string }
-  | { ok: false; failure: SpeechFailure; status?: number };
+export type TranscribeGoogleResult = { ok: true; text: string } | SpeechFailed;
 
 // The names of Google's list (its transcription guide, 2026-12-23). An mp4
 // clip holds the same audio as an m4a file.

@@ -1,7 +1,7 @@
 // Voice handlers (opIds voice.status, voice.transcribe, voice.speak), tasks
 // 4481e64b and 29f0c0b1. voice.transcribe sends a recorded clip to Google or
-// OpenAI and returns the text; voice.speak sends reply text to Google and streams its
-// audio (server/voice-google.ts). Each spends the caller's key for that
+// OpenAI and returns the text; voice.speak sends reply text to one of them and
+// streams its audio (server/voice-google.ts, server/voice-openai.ts). Each spends the caller's key for that
 // provider (server/voice-key.ts). The key never leaves the server, and no
 // response or log line carries a provider's error body (it can quote the key).
 //
@@ -11,15 +11,11 @@
 
 import { fail, ok, type RouteHandler } from "../executor.ts";
 import type { VoiceKey } from "../../voice-key.ts";
+import { speakGoogle, transcribeGoogle } from "../../voice-google.ts";
+import { speakOpenAI, type OpenSocket } from "../../voice-openai.ts";
+import type { SpeechFailed } from "../../voice-speech.ts";
 import {
-  speakGoogle,
-  transcribeGoogle,
-  type SpeakGoogleResult,
-} from "../../voice-google.ts";
-import {
-  DEFAULT_VOICE_NAME,
-  GOOGLE_VOICE_KEY_NAME,
-  isVoiceName,
+  isVoiceNameOf,
   isVoiceProvider,
   MAX_SPEAK_WEIGHT,
   MAX_VOICE_AUDIO_BYTES,
@@ -29,9 +25,11 @@ import {
   VOICE_TRANSCRIBE_MODEL,
   SPEECH_CONTENT_TYPE,
   speechWeight,
+  voiceNameFor,
   type VoiceAudioExtension,
   type VoiceKeyName,
   type VoiceProvider,
+  type VoiceSpeakReq,
   type VoiceStatusRes,
   type VoiceTranscribeRes,
 } from "../../../shared/voice.ts";
@@ -47,6 +45,8 @@ export interface VoiceDeps {
   keyStatus(userId: string | null): VoiceStatusRes;
   // The providers are reached only through this, so tests stub it.
   fetch(url: string, init: RequestInit): Promise<Response>;
+  // OpenAI's read aloud; Bun's own WebSocket when absent.
+  openSocket?: OpenSocket;
 }
 
 type Ctx = Parameters<RouteHandler>[0];
@@ -66,15 +66,21 @@ export const keyMissing = (name: VoiceKeyName) =>
     `Set ${name} as a variable in Integrations > Variables.`,
   );
 
-// Google's failure on the wire, in the shape of callOpenAI's.
-export function googleFailed({
-  failure,
-  status,
-}: Extract<SpeakGoogleResult, { ok: false }>) {
+const ENGINE: Record<VoiceProvider, string> = {
+  google: "Google",
+  openai: "OpenAI",
+};
+
+// A provider's failure on the wire, in the shape of callOpenAI's.
+export function speechFailed(
+  provider: VoiceProvider,
+  { failure, status }: SpeechFailed,
+) {
+  const engine = ENGINE[provider];
   const detail = status === undefined ? {} : { status };
   switch (failure) {
     case "keyRejected":
-      return fail(502, "voice_provider_failed", "Google refused the key.", {
+      return fail(502, "voice_provider_failed", `${engine} refused the key.`, {
         ...detail,
         keyRejected: true,
       });
@@ -82,21 +88,21 @@ export function googleFailed({
       return fail(
         502,
         "voice_provider_failed",
-        "The Google key reached its limit.",
+        `The ${engine} key reached its limit.`,
         { ...detail, quotaReached: true },
       );
     case "rejected":
       return fail(
         502,
         "voice_provider_rejected",
-        "Google refused the request.",
+        `${engine} refused the request.`,
         detail,
       );
     case "failed":
       return fail(
         502,
         "voice_provider_failed",
-        "Google did not answer.",
+        `${engine} did not answer.`,
         detail,
       );
   }
@@ -148,6 +154,13 @@ async function callOpenAI(
   });
 }
 
+const unknownProvider = () =>
+  fail(
+    422,
+    "invalid_request",
+    `provider must be one of: ${VOICE_PROVIDERS.join(", ")}`,
+  );
+
 function extensionOf(name: string): VoiceAudioExtension | undefined {
   const dot = name.lastIndexOf(".");
   const extension = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
@@ -191,11 +204,7 @@ export function voiceHandlers(deps: VoiceDeps): Record<string, RouteHandler> {
       }
       const provider = form.get("provider") ?? "openai";
       if (!isVoiceProvider(provider)) {
-        return fail(
-          422,
-          "invalid_request",
-          `provider must be one of: ${VOICE_PROVIDERS.join(", ")}`,
-        );
+        return unknownProvider();
       }
       const key = usableKey(deps, ctx, provider);
       if (!key) return keyMissing(VOICE_KEY_NAMES[provider][0]);
@@ -215,7 +224,7 @@ export function voiceHandlers(deps: VoiceDeps): Record<string, RouteHandler> {
           },
           deps,
         );
-        if (!result.ok) return googleFailed(result);
+        if (!result.ok) return speechFailed("google", result);
         return ok({ text: result.text } satisfies VoiceTranscribeRes);
       }
 
@@ -245,31 +254,46 @@ export function voiceHandlers(deps: VoiceDeps): Record<string, RouteHandler> {
     },
 
     "voice.speak": async (ctx) => {
-      const body = ctx.body as { text?: unknown; voice?: unknown } | undefined;
-      const text = body?.text;
+      const { text, provider, voice } = (ctx.body ?? {}) as Partial<
+        Record<keyof VoiceSpeakReq, unknown>
+      >;
+      if (provider !== undefined && !isVoiceProvider(provider)) {
+        return unknownProvider();
+      }
+      const engine = provider ?? "google";
       if (
         typeof text !== "string" ||
         !text.trim() ||
-        speechWeight(text) > MAX_SPEAK_WEIGHT
+        speechWeight(text) > MAX_SPEAK_WEIGHT[engine]
       ) {
         return fail(
           422,
           "invalid_request",
-          `text must be 1 to ${MAX_SPEAK_WEIGHT} characters, a Chinese, Japanese or Korean one counted twice`,
+          `text must be 1 to ${MAX_SPEAK_WEIGHT[engine]} characters for ${ENGINE[engine]}, a Chinese, Japanese or Korean one counted twice`,
         );
       }
-      const voice = body?.voice ?? DEFAULT_VOICE_NAME;
-      if (!isVoiceName(voice)) {
-        return fail(422, "invalid_voice", "voice is not a Google voice");
+      if (voice !== undefined && !isVoiceNameOf(engine, voice)) {
+        return fail(
+          422,
+          "invalid_voice",
+          `voice is not a voice of ${ENGINE[engine]}`,
+        );
       }
-      const key = usableKey(deps, ctx, "google");
-      if (!key) return keyMissing(GOOGLE_VOICE_KEY_NAME);
+      const key = usableKey(deps, ctx, engine);
+      if (!key) return keyMissing(VOICE_KEY_NAMES[engine][0]);
 
-      const reading = await speakGoogle(
-        { key, text, voice, signal: ctx.req.signal },
-        deps,
-      );
-      if (!reading.ok) return googleFailed(reading);
+      const request = { key, text, signal: ctx.req.signal };
+      const reading =
+        engine === "openai"
+          ? await speakOpenAI(
+              { ...request, voice: voiceNameFor(engine, voice) },
+              deps,
+            )
+          : await speakGoogle(
+              { ...request, voice: voiceNameFor(engine, voice) },
+              deps,
+            );
+      if (!reading.ok) return speechFailed(engine, reading);
       return {
         kind: "response",
         response: new Response(reading.audio, {

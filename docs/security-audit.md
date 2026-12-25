@@ -487,7 +487,7 @@ An agent reads the notes of its own and the office's connections, never a value 
 
 ### 8.9 Speech
 
-Voice input and read aloud use the browser's speech services by default, which can send audio and text to the browser vendor (Chrome sends them to Google). A member can pick Google or OpenAI for the mic, and Google for read aloud: then the office server sends the audio or the text there, and keeps none of it. The names of the agents that the member sees go with each recording, so that they are spelled right.
+Voice input and read aloud use the browser's speech services by default, which can send audio and text to the browser vendor (Chrome sends them to Google). A member can pick Google or OpenAI for the mic and for read aloud: then the office server sends the audio or the text there, and keeps none of it. The names of the agents that the member sees go with each recording, so that they are spelled right.
 
 A voice call with an agent (Google only) sends the sound of the microphone from the browser straight to Google, and Google sends the voice back. The office server opens the call with the member's key, which never reaches the browser, and gives Google the agent's name. Google also gets the answers that are read out, and no chat history. A spoken message is an ordinary message with the member's authority, so whoever the microphone hears can talk to the agent: another person, or a video. It never answers a permission prompt or runs a command, and it tells the agent to wait for a typed or clicked OK before something hard to undo.
 

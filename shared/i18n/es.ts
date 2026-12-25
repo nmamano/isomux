@@ -3571,11 +3571,10 @@ Cosas que puedes hacer por él:
     "Visita la URL HTTPS que imprime Tailscale (p. ej. <url>{example}</url>).",
   "voice.openVariables": "Abrir Variables",
   "voice.keyRejected": "{engine} rechazó la clave.",
-  "voice.googleQuotaReached":
-    "Esta clave de Google ha llegado a su límite o se ha quedado sin saldo.",
+  "voice.quotaReached":
+    "Esta clave de {engine} ha llegado a su límite o se ha quedado sin saldo.",
   "voice.retry": "Reintentar",
   "voice.useBrowser": "Usar las voces del navegador",
-  "voice.useGoogle": "Usar las voces de Google",
   "voice.keyMissing.askOwner":
     "Pide a un propietario de la oficina que añada {name} para usar {engine}.",
   "voice.mic.keyMissing": "Añade {name} para usar el micrófono con {engine}.",
@@ -3587,11 +3586,9 @@ Cosas que puedes hacer por él:
   "voice.mic.transcribing": "Transcribiendo",
   "voice.mic.talk": "Haz clic para hablar",
   "voice.mic.recording": "Grabando",
-  "voice.speak.keyMissing": "Añade {name} para leer en voz alta con Google.",
-  "voice.speak.rejected": "Google no pudo leer esta respuesta.",
+  "voice.speak.keyMissing": "Añade {name} para leer en voz alta con {engine}.",
+  "voice.speak.rejected": "{engine} no pudo leer esta respuesta.",
   "voice.speak.failed": "La lectura en voz alta falló.",
-  "voice.speak.openaiEnded":
-    "OpenAI va a retirar sus voces de lectura en voz alta. Elige otra voz. El micrófono con OpenAI sigue funcionando.",
   "call.start": "Llamar a {name}",
   "call.setUp": "Configurar llamadas de voz",
   "call.hangUp": "Colgar",

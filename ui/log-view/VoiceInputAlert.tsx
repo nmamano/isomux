@@ -28,13 +28,12 @@ const MESSAGE: Record<
     | "keySecret"
     | "keyMissing"
     | "keyRejected"
+    | "quotaReached"
     | "rejected"
     | "mic"
   >,
   PlainMessageKey
 > = {
-  // Only Google's answer says so.
-  quotaReached: "voice.googleQuotaReached",
   tooLarge: "voice.mic.tooLarge",
   failed: "voice.mic.failed",
 };
@@ -171,11 +170,13 @@ function ErrorLine({
                 )
               : kind === "keyRejected"
                 ? i18n.t("voice.keyRejected", { engine })
-                : kind === "rejected"
-                  ? i18n.t("voice.mic.rejected", { engine })
-                  : kind === "mic"
-                    ? i18n.t(micProblemMessage(error.problem))
-                    : i18n.t(MESSAGE[kind])}
+                : kind === "quotaReached"
+                  ? i18n.t("voice.quotaReached", { engine })
+                  : kind === "rejected"
+                    ? i18n.t("voice.mic.rejected", { engine })
+                    : kind === "mic"
+                      ? i18n.t(micProblemMessage(error.problem))
+                      : i18n.t(MESSAGE[kind])}
         {failedUpload && hasClip ? ` ${i18n.t("voice.mic.kept")}` : ""}
       </span>
       {keyProblem && <VoiceVariablesLink />}

@@ -1,9 +1,11 @@
 // voice.* handlers (tasks 4481e64b, 29f0c0b1): the transcribe route sends the
 // clip to the provider the form names (OpenAI when it names none) and the
-// speak route sends the text to Google, each with the
-// caller's user's key for that provider. Both refuse before any call when it
+// speak route sends the text to the one the body names (Google when it names
+// none), each with the caller's user's key for that provider. Both refuse before any call when it
 // cannot succeed, and neither lets the key or the provider's error body reach
-// a response or a log line. The providers are the injected fetch.
+// a response or a log line. The providers are the injected fetch, and for
+// read aloud on OpenAI a local WebSocket server (server/voice-openai.test.ts
+// has the reading itself).
 
 import { afterEach, describe, expect, it } from "bun:test";
 import { voiceHandlers, type VoiceDeps } from "./voice.ts";
@@ -11,7 +13,7 @@ import type { RouteHandlerContext } from "../executor.ts";
 import { type Identity } from "../../identity/index.ts";
 import type { VoiceKey } from "../../voice-key.ts";
 import {
-  DEFAULT_VOICE_NAME,
+  DEFAULT_VOICE_NAMES,
   GOOGLE_TRANSCRIBE_MODEL,
   MAX_SPEAK_WEIGHT,
   MAX_VOICE_AUDIO_BYTES,
@@ -83,6 +85,7 @@ function setup(opts: {
   key?: VoiceKey | null;
   reply?: (init: RequestInit) => Promise<Response>;
   status?: VoiceStatusRes;
+  openSocket?: VoiceDeps["openSocket"];
 }) {
   const calls: Call[] = [];
   const keyCalls: [string | null, VoiceProvider][] = [];
@@ -104,6 +107,7 @@ function setup(opts: {
         ? opts.reply(init)
         : Promise.resolve(Response.json({ text: "Hello there." }));
     },
+    openSocket: opts.openSocket,
   };
   return { handlers: voiceHandlers(deps), calls, keyCalls, statusCalls };
 }
@@ -615,7 +619,7 @@ describe("voice.speak", () => {
   it("streams the reading with the caller's Google key, in the voice asked for or the default one", async () => {
     for (const [voice, sent] of [
       ["Puck", "Puck"],
-      [undefined, DEFAULT_VOICE_NAME],
+      [undefined, DEFAULT_VOICE_NAMES.google],
     ]) {
       const { handlers, calls, keyCalls } = setup({
         key: googleKey,
@@ -639,8 +643,8 @@ describe("voice.speak", () => {
   // The limit is a weight: a Chinese or Japanese character is twice the audio.
   it("takes text up to the limit and refuses the rest, an unknown voice and an OpenAI one, before Google", async () => {
     for (const text of [
-      "a".repeat(MAX_SPEAK_WEIGHT),
-      "读".repeat(MAX_SPEAK_WEIGHT / 2),
+      "a".repeat(MAX_SPEAK_WEIGHT.google),
+      "读".repeat(MAX_SPEAK_WEIGHT.google / 2),
     ]) {
       const { handlers, calls } = setup({ key: googleKey, reply: reading });
       expect((await speak(handlers, { text })).kind).toBe("response");
@@ -649,10 +653,14 @@ describe("voice.speak", () => {
     for (const [name, body, code] of [
       ["empty", { text: "" }, "invalid_request"],
       ["blank", { text: "   " }, "invalid_request"],
-      ["long", { text: "a".repeat(MAX_SPEAK_WEIGHT + 1) }, "invalid_request"],
+      [
+        "long",
+        { text: "a".repeat(MAX_SPEAK_WEIGHT.google + 1) },
+        "invalid_request",
+      ],
       [
         "long in Chinese",
-        { text: "读".repeat(MAX_SPEAK_WEIGHT / 2 + 1) },
+        { text: "读".repeat(MAX_SPEAK_WEIGHT.google / 2 + 1) },
         "invalid_request",
       ],
       ["not a string", { text: 7 }, "invalid_request"],
@@ -745,6 +753,210 @@ describe("voice.speak", () => {
       else await res.body!.cancel();
       await Bun.sleep(5);
       expect({ how, over: over() }).toEqual({ how, over: true });
+    }
+  });
+});
+
+describe("voice.speak: provider openai", () => {
+  const openaiKey: VoiceKey = {
+    name: "OPENAI_VOICE_API_KEY",
+    source: "member_variable",
+    key: KEY,
+  };
+  const speak = (
+    handlers: ReturnType<typeof voiceHandlers>,
+    body: object,
+    signal?: AbortSignal,
+  ) =>
+    handlers["voice.speak"](
+      ctx(
+        member,
+        new Request("http://localhost/api/voice/speak", {
+          method: "POST",
+          signal,
+        }),
+        { provider: "openai", ...body },
+      ),
+    );
+  let server: { stop(force: boolean): unknown } | null = null;
+  afterEach(() => {
+    void server?.stop(true);
+    server = null;
+  });
+
+  const audio = {
+    type: "response.output_audio.delta",
+    delta: Buffer.from([1, 2, 3, 4]).toString("base64"),
+  };
+  const completed = {
+    type: "response.done",
+    response: { status: "completed" },
+  };
+  // OpenAI answers each request for a reading with `events`.
+  function openai(events: object[] = [audio, completed]) {
+    const seen = { auth: [] as (string | null)[], voices: [] as string[] };
+    let closed = 0;
+    const local = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req, srv) {
+        seen.auth.push(req.headers.get("authorization"));
+        srv.upgrade(req);
+        return undefined;
+      },
+      websocket: {
+        open: (ws) => void ws.send(JSON.stringify({ type: "session.created" })),
+        message(ws, data) {
+          const event = JSON.parse(String(data)) as {
+            type: string;
+            session?: { audio: { output: { voice: string } } };
+          };
+          if (event.session) seen.voices.push(event.session.audio.output.voice);
+          if (event.type === "response.create")
+            for (const e of events) ws.send(JSON.stringify(e));
+        },
+        close: () => void closed++,
+      },
+    });
+    server = local;
+    const openSocket: VoiceDeps["openSocket"] = (_url, { headers }) =>
+      new WebSocket(`ws://127.0.0.1:${local.port}/`, {
+        headers,
+      } as unknown as string[]);
+    return { openSocket, seen, closed: () => closed };
+  }
+
+  it("streams the reading with the caller's OpenAI key, in the voice asked for or the default one, and sends Google nothing", async () => {
+    for (const [voice, sent] of [
+      ["cedar", "cedar"],
+      [undefined, DEFAULT_VOICE_NAMES.openai],
+    ]) {
+      const { openSocket, seen } = openai();
+      const { handlers, calls, keyCalls } = setup({
+        key: openaiKey,
+        openSocket,
+      });
+      const res = await speak(handlers, { text: "Hi.", voice });
+      if (res.kind !== "response") throw new Error(`not a stream: ${res.kind}`);
+      expect(res.response.headers.get("content-type")).toBe(
+        SPEECH_CONTENT_TYPE,
+      );
+      expect([...new Uint8Array(await res.response.arrayBuffer())]).toEqual([
+        1, 2, 3, 4,
+      ]);
+      expect(keyCalls).toEqual([["u-member", "openai"]]);
+      expect(seen).toEqual({ auth: [`Bearer ${KEY}`], voices: [sent!] });
+      expect(calls).toHaveLength(0);
+    }
+  });
+
+  it("takes text up to OpenAI's own limit, and refuses the rest, a Google voice and an unknown provider before any call", async () => {
+    const { openSocket, seen } = openai();
+    const { handlers, calls, keyCalls } = setup({ key: openaiKey, openSocket });
+    const limit = MAX_SPEAK_WEIGHT.openai;
+    for (const text of ["a".repeat(limit), "读".repeat(limit / 2)])
+      expect((await speak(handlers, { text })).kind).toBe("response");
+    expect(seen.auth).toHaveLength(2);
+    keyCalls.length = 0;
+    for (const [name, body, code] of [
+      ["long", { text: "a".repeat(limit + 1) }, "invalid_request"],
+      [
+        "long in Chinese",
+        { text: "读".repeat(limit / 2 + 1) },
+        "invalid_request",
+      ],
+      ["a Google voice", { text: "Hi.", voice: "Puck" }, "invalid_voice"],
+      ["a retired voice", { text: "Hi.", voice: "nova" }, "invalid_voice"],
+      [
+        "no such provider",
+        { text: "Hi.", provider: "grok" },
+        "invalid_request",
+      ],
+      ["the browser", { text: "Hi.", provider: "browser" }, "invalid_request"],
+      ["a null provider", { text: "Hi.", provider: null }, "invalid_request"],
+    ] as const)
+      expect({ name, res: await speak(handlers, body) }).toMatchObject({
+        name,
+        res: { kind: "error", status: 422, code },
+      });
+    expect([seen.auth.length, calls.length, keyCalls.length]).toEqual([
+      2, 0, 0,
+    ]);
+  });
+
+  it("answers 409 voice_key_missing with no key or a secret source, and names OpenAI's variable", async () => {
+    for (const key of [
+      null,
+      { ...openaiKey, source: "office_secret", key: null },
+    ] as const) {
+      const { openSocket, seen } = openai();
+      const res = await speak(setup({ key, openSocket }).handlers, {
+        text: "Hi.",
+      });
+      expect(res).toMatchObject({
+        kind: "error",
+        status: 409,
+        code: "voice_key_missing",
+      });
+      expect((res as { message: string }).message).toContain(
+        "OPENAI_VOICE_API_KEY",
+      );
+      expect(seen.auth).toHaveLength(0);
+    }
+  });
+
+  it("answers a failure before the first audio as a JSON error with its kind, and nothing OpenAI said", async () => {
+    const said = `Incorrect API key provided: ${KEY}`;
+    const error = (type: string, code: string) => ({
+      type: "error",
+      error: { type, code, message: said },
+    });
+    for (const [event, code, flags] of [
+      [
+        error("invalid_request_error", "invalid_api_key"),
+        "voice_provider_failed",
+        { keyRejected: true },
+      ],
+      [
+        error("tokens", "rate_limit_exceeded"),
+        "voice_provider_failed",
+        { quotaReached: true },
+      ],
+      [error("server_error", "server_error"), "voice_provider_failed", {}],
+      [
+        error("invalid_request_error", "invalid_value"),
+        "voice_provider_rejected",
+        {},
+      ],
+    ] as const) {
+      const lines = captureConsole();
+      const { openSocket } = openai([event]);
+      const res = await speak(setup({ key: openaiKey, openSocket }).handlers, {
+        text: "Hi.",
+      });
+      restoreConsole?.();
+      expect(res).toMatchObject({ kind: "error", status: 502, code });
+      expect((res as { detail?: unknown }).detail).toEqual(flags);
+      expect((res as { message: string }).message).toContain("OpenAI");
+      expect(JSON.stringify(res) + lines.join("\n")).not.toContain(KEY);
+    }
+  });
+
+  it("a caller that leaves ends the session at OpenAI", async () => {
+    for (const how of ["signal", "body"] as const) {
+      const leave = new AbortController();
+      const { openSocket, closed } = openai([audio]);
+      const res = await speak(
+        setup({ key: openaiKey, openSocket }).handlers,
+        { text: "Hi." },
+        leave.signal,
+      );
+      if (res.kind !== "response") throw new Error(`not a stream: ${res.kind}`);
+      expect({ how, closed: closed() }).toEqual({ how, closed: 0 });
+      if (how === "signal") leave.abort();
+      else await res.response.body!.cancel();
+      for (let i = 0; i < 200 && closed() === 0; i++) await Bun.sleep(5);
+      expect({ how, closed: closed() }).toEqual({ how, closed: 1 });
     }
   });
 });

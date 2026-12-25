@@ -17,14 +17,14 @@ function expectLossless(text: string, chunks: string[], max: number) {
 
 describe("splitSpeechChunks", () => {
   it("keeps a reply that fits in one piece", () => {
-    expect(splitSpeechChunks("Short reply.  Two sentences.")).toEqual([
+    expect(splitSpeechChunks("Short reply.  Two sentences.", 100)).toEqual([
       "Short reply. Two sentences.",
     ]);
   });
 
   it("gives nothing for empty or blank text", () => {
-    expect(splitSpeechChunks("")).toEqual([]);
-    expect(splitSpeechChunks("  \n ")).toEqual([]);
+    expect(splitSpeechChunks("", 100)).toEqual([]);
+    expect(splitSpeechChunks("  \n ", 100)).toEqual([]);
   });
 
   it("cuts at sentence ends when sentences fit", () => {
@@ -60,11 +60,11 @@ describe("splitSpeechChunks", () => {
   it("splits a long reply at the default limit, with few pieces", () => {
     const sentence = "This sentence is part of a long reply. ";
     const text = sentence.repeat(300);
-    const chunks = splitSpeechChunks(text);
-    expectLossless(text, chunks, MAX_SPEAK_WEIGHT);
+    const chunks = splitSpeechChunks(text, MAX_SPEAK_WEIGHT.google);
+    expectLossless(text, chunks, MAX_SPEAK_WEIGHT.google);
     // Pieces are filled, not one per sentence: each cost is a request.
     expect(chunks.length).toBe(
-      Math.ceil(collapse(text).length / MAX_SPEAK_WEIGHT),
+      Math.ceil(collapse(text).length / MAX_SPEAK_WEIGHT.google),
     );
   });
 
@@ -91,7 +91,7 @@ describe("splitSpeechChunks", () => {
 
   it("keeps the space of a mixed text where the text has one", () => {
     const text = "Read this first. 然后读这个。 Then this one. 最后一句。";
-    for (const max of [MAX_SPEAK_WEIGHT, 24]) {
+    for (const max of [MAX_SPEAK_WEIGHT.google, 24]) {
       const chunks = splitSpeechChunks(text, max);
       expect({ max, text: chunks.join(" ").replace(/\s+/g, " ") }).toEqual({
         max,

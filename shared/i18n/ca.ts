@@ -3566,11 +3566,10 @@ Coses que pots fer per ell:
     "Visita l'URL HTTPS que imprimeix Tailscale (p. ex. <url>{example}</url>).",
   "voice.openVariables": "Obre Variables",
   "voice.keyRejected": "{engine} ha rebutjat la clau.",
-  "voice.googleQuotaReached":
-    "Aquesta clau de Google ha arribat al límit o s'ha quedat sense saldo.",
+  "voice.quotaReached":
+    "Aquesta clau per a {engine} ha arribat al límit o s'ha quedat sense saldo.",
   "voice.retry": "Torna-ho a provar",
   "voice.useBrowser": "Fes servir les veus del navegador",
-  "voice.useGoogle": "Fes servir les veus de Google",
   "voice.keyMissing.askOwner":
     "Demana a un propietari de l'oficina que afegeixi {name} per fer servir {engine}.",
   "voice.mic.keyMissing":
@@ -3583,11 +3582,10 @@ Coses que pots fer per ell:
   "voice.mic.transcribing": "S'està transcrivint",
   "voice.mic.talk": "Fes clic per parlar",
   "voice.mic.recording": "S'està gravant",
-  "voice.speak.keyMissing": "Afegeix {name} per llegir en veu alta amb Google.",
-  "voice.speak.rejected": "Google no ha pogut llegir aquesta resposta.",
+  "voice.speak.keyMissing":
+    "Afegeix {name} per llegir en veu alta amb {engine}.",
+  "voice.speak.rejected": "{engine} no ha pogut llegir aquesta resposta.",
   "voice.speak.failed": "La lectura en veu alta ha fallat.",
-  "voice.speak.openaiEnded":
-    "OpenAI retirarà les seves veus de lectura en veu alta. Tria una altra veu. El micròfon amb OpenAI continua funcionant.",
   "call.start": "Truca a {name}",
   "call.setUp": "Configura les trucades de veu",
   "call.hangUp": "Penja",

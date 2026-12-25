@@ -21,12 +21,13 @@ import {
 } from "../hooks/useStreamedSpeech.ts";
 import { apiFetch } from "../api.ts";
 import {
-  DEFAULT_VOICE_NAME,
-  GOOGLE_VOICE_KEY_NAME,
+  VOICE_KEY_NAMES,
+  voiceNameFor,
   type VoiceName,
-  type VoiceOutputChoice,
+  type VoiceProvider,
 } from "../../shared/voice.ts";
 import type { PreferencesReq } from "../../shared/contract-shapes.ts";
+import { VOICE_ENGINE_LABEL } from "../voice-engines.ts";
 import { VoiceVariablesLink } from "./VoiceVariablesLink.tsx";
 import { secondaryBorder, secondaryFill } from "./dialog-styles.ts";
 import { useCan } from "../hooks/useCan.ts";
@@ -147,16 +148,6 @@ function useVoices(): SpeechSynthesisVoice[] {
   return voices;
 }
 
-// keyMissing and keyRejected name something, so they are not in the table.
-const SPEAK_ERROR: Record<
-  Exclude<SpeechError["kind"], "keyMissing" | "keyRejected">,
-  PlainMessageKey
-> = {
-  quotaReached: "voice.googleQuotaReached",
-  rejected: "voice.speak.rejected",
-  failed: "voice.speak.failed",
-};
-
 export function SpeakButton({
   getText,
   size = 24,
@@ -165,21 +156,19 @@ export function SpeakButton({
   size?: number;
 }) {
   const self = useSelfUser();
-  // Integrations > Voice. Google reads the reply on the office server's call;
-  // it never falls back to the device's voices without a word.
-  if (self?.voiceOutput === "google") {
-    return (
-      <StreamedSpeakButton
-        getText={getText}
-        size={size}
-        voice={self.voiceName ?? DEFAULT_VOICE_NAME}
-      />
-    );
-  }
-  if (self?.voiceOutput === "openai") {
-    return <EndedSpeakButton getText={getText} size={size} />;
-  }
-  return <BrowserSpeakButton getText={getText} size={size} />;
+  const output = self?.voiceOutput ?? "browser";
+  if (output === "browser")
+    return <BrowserSpeakButton getText={getText} size={size} />;
+  // Integrations > Voice. The provider reads the reply on the office server's
+  // call; it never falls back to the device's voices without a word.
+  return (
+    <StreamedSpeakButton
+      getText={getText}
+      size={size}
+      provider={output}
+      voice={voiceNameFor(output, self?.voiceName)}
+    />
+  );
 }
 
 function BrowserSpeakButton({
@@ -266,10 +255,12 @@ function BrowserSpeakButton({
 function StreamedSpeakButton({
   getText,
   size,
+  provider,
   voice,
 }: {
   getText: () => string;
   size: number;
+  provider: VoiceProvider;
   voice: VoiceName;
 }) {
   const i18n = useI18n();
@@ -279,7 +270,25 @@ function StreamedSpeakButton({
   const silent = useNothingToSpeak(getText);
   // A member whose permission pack cannot add variables asks an owner.
   const canAddKey = useCan("environment", "write");
-  const keyName = <Data>{GOOGLE_VOICE_KEY_NAME}</Data>;
+  const keyName = <Data>{VOICE_KEY_NAMES[provider][0]}</Data>;
+  const engine = i18n.t(VOICE_ENGINE_LABEL[provider]);
+  const errorText = (kind: SpeechError["kind"]): ReactNode => {
+    switch (kind) {
+      case "keyMissing":
+        return i18n.rich(
+          canAddKey ? "voice.speak.keyMissing" : "voice.keyMissing.askOwner",
+          { name: keyName, engine },
+        );
+      case "keyRejected":
+        return i18n.t("voice.keyRejected", { engine });
+      case "quotaReached":
+        return i18n.t("voice.quotaReached", { engine });
+      case "rejected":
+        return i18n.t("voice.speak.rejected", { engine });
+      case "failed":
+        return i18n.t("voice.speak.failed");
+    }
+  };
   return (
     <SpeakControl
       size={size}
@@ -291,57 +300,16 @@ function StreamedSpeakButton({
           return;
         }
         const text = spokenText(getText());
-        if (text) speech.speak(text, voice);
+        if (text) speech.speak(text, provider, voice);
       }}
       alert={
         error && (
           <>
-            <span>
-              {error.kind === "keyRejected"
-                ? i18n.t("voice.keyRejected", { engine: "Google" })
-                : error.kind !== "keyMissing"
-                  ? i18n.t(SPEAK_ERROR[error.kind])
-                  : canAddKey
-                    ? i18n.rich("voice.speak.keyMissing", { name: keyName })
-                    : i18n.rich("voice.keyMissing.askOwner", {
-                        name: keyName,
-                        engine: "Google",
-                      })}
-            </span>
+            <span>{errorText(error.kind)}</span>
             {(error.kind === "keyMissing" || error.kind === "keyRejected") && (
               <VoiceVariablesLink />
             )}
-            <UseVoices engine="browser" />
-          </>
-        )
-      }
-    />
-  );
-}
-
-// A member who picked OpenAI's voices, which are no longer available. The
-// click sends nothing: the next engine is the member's choice.
-function EndedSpeakButton({
-  getText,
-  size,
-}: {
-  getText: () => string;
-  size: number;
-}) {
-  const i18n = useI18n();
-  const [asked, setAsked] = useState(false);
-  return (
-    <SpeakControl
-      size={size}
-      speaking={false}
-      disabled={useNothingToSpeak(getText)}
-      onClick={() => setAsked(true)}
-      alert={
-        asked && (
-          <>
-            <span>{i18n.t("voice.speak.openaiEnded")}</span>
-            <UseVoices engine="google" />
-            <UseVoices engine="browser" />
+            <UseBrowserVoices />
           </>
         )
       }
@@ -423,15 +391,15 @@ function SpeakControl({
 }
 
 // Changes what reads aloud, for every reply.
-function UseVoices({ engine }: { engine: VoiceOutputChoice }) {
+function UseBrowserVoices() {
   const { t } = useI18n();
   return (
     <button
       type="button"
-      data-voice-action={`use-${engine}`}
+      data-voice-action="use-browser"
       onClick={() => {
         void apiFetch("PATCH", "/api/me/preferences", {
-          voiceOutput: engine,
+          voiceOutput: "browser",
         } satisfies PreferencesReq).catch(() => {});
       }}
       // The look of the mic line's Discard (VoiceInputAlert.tsx).
@@ -447,7 +415,7 @@ function UseVoices({ engine }: { engine: VoiceOutputChoice }) {
         cursor: "pointer",
       }}
     >
-      {t(engine === "google" ? "voice.useGoogle" : "voice.useBrowser")}
+      {t("voice.useBrowser")}
     </button>
   );
 }

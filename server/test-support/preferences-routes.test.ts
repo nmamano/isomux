@@ -255,13 +255,12 @@ describe("prefs.update - value validation", () => {
       { voiceInput: "OpenAI" },
       { voiceInput: null },
       { voiceInput: 1 },
-      // A stored value only: OpenAI's voices are gone (task 29f0c0b1).
-      { voiceOutput: "openai" },
       { voiceOutput: "Google" },
       { voiceOutput: null },
       { voiceName: "robot" },
       { voiceName: "puck" },
-      { voiceName: "cedar" },
+      // OpenAI's older voices, which its live model lacks.
+      { voiceName: "nova" },
       { voiceName: null },
       // A bad field refuses the whole write.
       { language: "es", voiceInput: "gemini" },
@@ -280,45 +279,34 @@ describe("prefs.update - value validation", () => {
   });
 });
 
-// Read aloud on OpenAI is gone (task 29f0c0b1). A member who picked it keeps
-// the value, so that the Speak button can say so, until they pick another.
-describe("prefs.update - a stored voiceOutput openai", () => {
-  it("survives a restart and a write of other fields, and goes with the member's next choice", async () => {
+// A record from before 2026-12 can hold a voice that OpenAI has retired. The
+// choice of OpenAI stays the member's (task 29f0c0b1).
+describe("prefs.update - read aloud on OpenAI", () => {
+  it("is taken with a voice of OpenAI, and a restart keeps both but drops a retired voice", async () => {
     server = await startTestServer();
     const owner = await server.seedOwner("Morgan");
-    const session = owner.rawSessionId;
-    const file = join(STATE_ROOT, "users.json");
-    const storedMorgan = () => {
-      const raw = JSON.parse(readFileSync(file, "utf8")) as Record<
-        string,
-        Record<string, unknown>
-      >;
-      return {
-        raw,
-        morgan: Object.values(raw).find((u) => u.name === "Morgan")!,
-      };
+    const picked = () => {
+      const { voiceOutput, voiceName } = getUserByName("Morgan")!;
+      return [voiceOutput, voiceName];
     };
-    const { raw, morgan } = storedMorgan();
-    morgan.voiceOutput = "openai";
-    morgan.voiceName = "marin";
+    expect(
+      await putPrefs(server, owner.rawSessionId, {
+        voiceOutput: "openai",
+        voiceName: "cedar",
+      }),
+    ).toBe(204);
+    server = await server.restart();
+    expect(picked()).toEqual(["openai", "cedar"]);
+
+    const file = join(STATE_ROOT, "users.json");
+    const raw = JSON.parse(readFileSync(file, "utf8")) as Record<
+      string,
+      Record<string, unknown>
+    >;
+    Object.values(raw).find((u) => u.name === "Morgan")!.voiceName = "nova";
     writeFileSync(file, JSON.stringify(raw, null, 2));
     server = await server.restart();
-    expect(getUserByName("Morgan")!.voiceOutput).toBe("openai");
-    // An OpenAI voice is none of Google's, so the default applies.
-    expect(getUserByName("Morgan")!.voiceName).toBeUndefined();
-
-    for (const body of [{ voiceInput: "openai" }, { language: "es" }])
-      expect(await putPrefs(server, session, body)).toBe(204);
-    expect(storedMorgan().morgan).toMatchObject({
-      voiceInput: "openai",
-      language: "es",
-      voiceOutput: "openai",
-    });
-
-    expect(await putPrefs(server, session, { voiceOutput: "google" })).toBe(
-      204,
-    );
-    expect(storedMorgan().morgan.voiceOutput).toBe("google");
+    expect(picked()).toEqual(["openai", undefined]);
   });
 });
 

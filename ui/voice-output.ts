@@ -1,20 +1,12 @@
 // Read aloud through the office server (tasks 4481e64b, 29f0c0b1): the reply
 // text in the parts one speech request takes.
 
-import { MAX_SPEAK_WEIGHT, speechWeight } from "../shared/voice.ts";
-
-// After ". " and the like, and after a Chinese or Japanese mark with its
-// closing quote, where no space follows. A space stays with the text before it.
-const SENTENCE_END =
-  /(?<=[.!?] )|(?<=[。！？][”’」』）]*)(?![”’」』）。！？ ])|(?<=[。！？][”’」』）]* )/;
+import { SENTENCE_END, speechWeight } from "../shared/voice.ts";
 
 // Sentence boundaries first, then word boundaries, then a hard cut. Every part
 // is non-empty and weighs at most `max`, and parts are filled as far as they
 // go: each one is a request.
-export function splitSpeechChunks(
-  text: string,
-  max: number = MAX_SPEAK_WEIGHT,
-): string[] {
+export function splitSpeechChunks(text: string, max: number): string[] {
   const collapsed = text.replace(/\s+/g, " ").trim();
   if (!collapsed) return [];
   const fits = (unit: string) => speechWeight(unit.trimEnd()) <= max;

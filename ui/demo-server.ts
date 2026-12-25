@@ -90,7 +90,7 @@ import {
   accountUsageOrder,
   accountUsageRowShape,
 } from "../shared/account-usage.ts";
-import { DEFAULT_VOICE_NAME } from "../shared/voice.ts";
+import { savedVoiceName } from "../shared/voice.ts";
 import type {
   AgentBackendType,
   AgentCapabilities,
@@ -6147,7 +6147,7 @@ export async function demoApi(
     const res: MemberVoiceRes = {
       voiceInput: existing.voiceInput ?? "browser",
       voiceOutput: existing.voiceOutput ?? "browser",
-      voiceName: existing.voiceName ?? DEFAULT_VOICE_NAME,
+      voiceName: savedVoiceName(existing),
       keys: { openai: null, google: null },
     };
     return res;

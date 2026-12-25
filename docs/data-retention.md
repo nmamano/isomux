@@ -87,6 +87,7 @@ By default, Isomux keeps seven daily backups in a directory next to the state di
 - The Hosted mail relay: a Hosted office that sends through the `Isomux mail relay` gives cloud.isomux.com each mail's address, member name, office name and link token. The relay keeps the key's hash and one count of mails per office and day for as long as it keeps the office's records, and logs the recipient's domain, not the address. Resend, which sends the mail, keeps it for its own retention.
 - The Isomux Cloud MCP: for each app that a cloud.isomux.com account allows, cloud.isomux.com keeps the app's name and host, what it may do, when it was allowed and last used, the hashes of its codes and tokens, and one log row per tool call (the tool, not the answer). These stay after Revoke, for as long as cloud.isomux.com keeps the account's records.
 - Google speech: when a member picks Google for the mic or read aloud, or calls an agent, Google keeps what it gets and what it answers for 55 days to detect abuse, and with a key from an unpaid Google project it may also use them to improve its products and people may read them.
+- OpenAI speech: when a member picks OpenAI for read aloud, OpenAI keeps the text and the sound for up to 30 days to detect abuse. It keeps no recordings of the mic. It does not train on either by default.
 - Logs: the systemd journal (office and app output), the Caddy access logs in `/var/log/caddy/` when the installer set up Caddy, and the log stream of your container platform.
 
 ## Disk snapshots

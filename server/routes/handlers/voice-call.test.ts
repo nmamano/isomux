@@ -11,8 +11,10 @@ import type { RouteHandlerContext } from "../executor.ts";
 import type { Identity } from "../../identity/index.ts";
 import type { VoiceKey } from "../../voice-key.ts";
 import {
+  DEFAULT_VOICE_NAMES,
   GOOGLE_CALL_MODEL,
   MAX_OFFER_SDP_CHARS,
+  type VoiceName,
   type VoiceProvider,
 } from "../../../shared/voice.ts";
 import {
@@ -54,6 +56,7 @@ const good: Record<Step["name"], () => Response> = {
 function setup(
   opts: {
     key?: VoiceKey | null;
+    voice?: VoiceName | null;
     reply?: Partial<
       Record<Step["name"], (init: RequestInit) => Response | Promise<Response>>
     >;
@@ -69,7 +72,12 @@ function setup(
         : opts.key;
     },
     agentName: (id) => (id === "agent-1" ? "Zanzibar" : null),
-    voiceNameOf: (userId) => (userId === "u-member" ? "Puck" : "Kore"),
+    voiceNameOf: (userId) =>
+      userId !== "u-member"
+        ? "Zephyr"
+        : opts.voice === undefined
+          ? "Puck"
+          : (opts.voice ?? undefined),
     fetch: async (address, init) => {
       const url = new URL(address);
       const name = url.pathname.endsWith(":webrtc")
@@ -249,6 +257,22 @@ describe("agents.call: the call at Google", () => {
     // The key is not in an address: addresses end up in logs.
     for (const { url } of steps) expect(url.href).not.toContain(KEY);
     expectNoSecrets(res);
+  });
+
+  // The record holds one name for read aloud and calls (task 29f0c0b1).
+  it("speaks in Google's default voice when the member has none, or one of OpenAI", async () => {
+    for (const voice of [null, "marin"] as const) {
+      const { run, steps } = setup({ voice });
+      expect(await run()).toMatchObject({ kind: "json" });
+      expect({ voice, body: steps[0].body }).toMatchObject({
+        voice,
+        body: {
+          generation_config: {
+            speech_config: [{ voice: DEFAULT_VOICE_NAMES.google }],
+          },
+        },
+      });
+    }
   });
 
   const refusal = (status: number, reason?: string) => () =>

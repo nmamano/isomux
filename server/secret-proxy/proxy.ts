@@ -46,6 +46,7 @@ import {
   type ExchangeSpec,
   type SecretForm,
 } from "../../shared/secret-hosts.ts";
+import { noProxyMatches, type UpstreamProxy } from "../upstream-proxy.ts";
 import {
   bodyFraming,
   ByteReader,
@@ -95,7 +96,7 @@ export interface ProxySnapshot {
   rootsPem: string;
   // The server's own company proxy (HTTPS_PROXY), chained for every
   // upstream connection unless `noProxy` matches the host.
-  upstreamProxy: { url: string; noProxy: string } | null;
+  upstreamProxy: UpstreamProxy | null;
   // The password a client must send in Proxy-Authorization (Basic) on every
   // CONNECT (placeholders.ts, proxyClientToken).
   clientToken: string;
@@ -367,21 +368,6 @@ function once<T extends unknown[]>(fn: (...args: T) => void) {
 }
 
 // --- upstream connections ---
-
-function noProxyMatches(noProxy: string, host: string, port: number) {
-  for (const raw of noProxy.split(/[,\s]+/)) {
-    const entry = raw.trim().toLowerCase();
-    if (!entry) continue;
-    if (entry === "*") return true;
-    const [name, entryPort] = entry.startsWith("[")
-      ? [entry.slice(1, entry.indexOf("]")), entry.split("]:")[1]]
-      : entry.split(":");
-    if (entryPort && Number(entryPort) !== port) continue;
-    const bare = name.replace(/^\*?\./, "");
-    if (host === bare || host.endsWith(`.${bare}`)) return true;
-  }
-  return false;
-}
 
 function waitConnect(socket: Socket): Promise<void> {
   return new Promise((resolve, reject) => {

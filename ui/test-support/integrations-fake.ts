@@ -20,7 +20,7 @@ import type {
   EnvVariableSource,
   ProviderAccountWire,
 } from "../../shared/types.ts";
-import { DEFAULT_VOICE_NAME } from "../../shared/voice.ts";
+import { DEFAULT_VOICE_NAMES } from "../../shared/voice.ts";
 
 export type Call = { method: ApiMethod; path: string; body: unknown };
 
@@ -260,7 +260,7 @@ export class IntegrationsFake {
           ? {
               voiceInput: "browser",
               voiceOutput: "browser",
-              voiceName: DEFAULT_VOICE_NAME,
+              voiceName: DEFAULT_VOICE_NAMES.google,
               keys: { openai: null, google: null },
             }
           : { webhookUrlMasked: null, discordUserId: null, repeatMinutes: 5 }),

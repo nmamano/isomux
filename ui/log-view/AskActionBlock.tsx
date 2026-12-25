@@ -82,7 +82,7 @@ import { accessSummary, roomsSummary } from "../components/ApiTokensPane.tsx";
 import { SUPPORTED_LANGUAGES } from "../../shared/languages.ts";
 import { isThemeId } from "../../shared/theme-ids.ts";
 import { getThemeById } from "../themes.ts";
-import { DEFAULT_VOICE_NAME, isVoiceOutput } from "../../shared/voice.ts";
+import { isVoiceOutput, savedVoiceName } from "../../shared/voice.ts";
 import { VOICE_ENGINE_LABEL } from "../voice-engines.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import { AREA_LABEL as PACK_AREA_LABEL } from "../components/AreaLevelsGrid.tsx";
@@ -966,7 +966,7 @@ export function AskActionBlock({
           theme: self.theme ?? null,
           voiceInput: self.voiceInput ?? "browser",
           voiceOutput: self.voiceOutput ?? "browser",
-          voiceName: self.voiceName ?? DEFAULT_VOICE_NAME,
+          voiceName: savedVoiceName(self),
         }
       : null;
     return {

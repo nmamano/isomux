@@ -34,7 +34,7 @@ import {
 } from "../storage-retention.ts";
 import { FOLDER_NOT_ALLOWED } from "../../shared/agent-access.ts";
 import type { AgentInfo, AskEntry } from "../../shared/types.ts";
-import { DEFAULT_VOICE_NAME } from "../../shared/voice.ts";
+import { DEFAULT_VOICE_NAMES } from "../../shared/voice.ts";
 
 let server: TestServer | null = null;
 const folders: string[] = [];
@@ -1512,8 +1512,6 @@ describe("a member-preferences ask at create", () => {
       ["a language it does not know", prefsStep({ language: "xx" })],
       ["a voice input it does not know", prefsStep({ voiceInput: "loud" })],
       ["a voice it does not know", prefsStep({ voiceName: "nobody" })],
-      // Stored records only (task 29f0c0b1).
-      ["read aloud on OpenAI", prefsStep({ voiceOutput: "openai" })],
       ["a theme it does not have", prefsStep({ theme: "neon" })],
       ["no theme", prefsStep({ theme: null })],
       ["no set", { kind: "member-preferences" }],
@@ -1584,7 +1582,7 @@ describe("a member-preferences ask at create", () => {
       {
         voiceInput: "browser",
         voiceOutput: "browser",
-        voiceName: DEFAULT_VOICE_NAME,
+        voiceName: DEFAULT_VOICE_NAMES.google,
       },
     ])
       expect({
@@ -1596,6 +1594,20 @@ describe("a member-preferences ask at create", () => {
       asker.id,
       prefsStep({ voiceInput: "browser", voiceOutput: "google" }),
     );
+  });
+
+  // The record keeps one voice name, of either engine (task 29f0c0b1).
+  it("a voice of the engine that is not picked opens, and is step_done once it is theirs", async () => {
+    const o = await office();
+    const asker = await spawn(o, "Asker");
+    const step = prefsStep({ voiceName: "ash" });
+    const entry = await opened(o, asker.id, step);
+    expect((await run(o, o.morgan, entry.id)).status).toBe(204);
+    await closesDone(o, asker.id, entry.id);
+    expect(outcome(await ask(o, asker.id, step))).toEqual({
+      status: 409,
+      code: "step_done",
+    });
   });
 
   it("a theme opens while the member has another or none, and is step_done once it is theirs", async () => {

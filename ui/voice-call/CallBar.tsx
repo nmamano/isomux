@@ -348,7 +348,7 @@ function EndReason({ end }: { end: CallEnd }) {
             </>
           );
         case "quotaReached":
-          return t("voice.googleQuotaReached");
+          return t("voice.quotaReached", { engine: "Google" });
         default:
           return t("call.ended.failed");
       }

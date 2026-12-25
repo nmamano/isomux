@@ -96,28 +96,20 @@ export interface VoiceTranscribeRes {
   text: string;
 }
 
-// Read aloud: the browser's own voices, or Google's through the office server
-// (task 29f0c0b1). "openai" is a stored value only: OpenAI's voices are no
-// longer available, so nothing is sent for it, and no write takes it. The
-// record keeps it until the member picks another.
+// Read aloud: the browser's own voices, or a provider's through the office
+// server.
 export const VOICE_OUTPUTS = ["browser", "google", "openai"] as const;
 export type VoiceOutput = (typeof VOICE_OUTPUTS)[number];
-export const VOICE_OUTPUT_CHOICES = ["browser", "google"] as const;
-export type VoiceOutputChoice = (typeof VOICE_OUTPUT_CHOICES)[number];
 
 export function isVoiceOutput(value: unknown): value is VoiceOutput {
   return (VOICE_OUTPUTS as readonly unknown[]).includes(value);
 }
 
-export function isVoiceOutputChoice(
-  value: unknown,
-): value is VoiceOutputChoice {
-  return (VOICE_OUTPUT_CHOICES as readonly unknown[]).includes(value);
-}
-
-// Google's prebuilt voices (its speech generation guide, 2026-12-22). The UI
-// shows the names as they are.
-export const VOICE_NAMES = [
+// Each provider's voices: Google's speech generation guide (2026-12-22), and
+// OpenAI's realtime guide (2026-12-24), which advises the first two. The UI
+// shows the names as they are. No name is in both lists: a record holds one
+// name, of either provider.
+const GOOGLE_VOICE_NAMES = [
   "Achernar",
   "Achird",
   "Algenib",
@@ -149,22 +141,75 @@ export const VOICE_NAMES = [
   "Zephyr",
   "Zubenelgenubi",
 ] as const;
-export type VoiceName = (typeof VOICE_NAMES)[number];
+const OPENAI_VOICE_NAMES = [
+  "marin",
+  "cedar",
+  "alloy",
+  "ash",
+  "ballad",
+  "coral",
+  "echo",
+  "sage",
+  "shimmer",
+  "verse",
+] as const;
+export const VOICE_NAMES = {
+  google: GOOGLE_VOICE_NAMES,
+  openai: OPENAI_VOICE_NAMES,
+} as const satisfies Record<VoiceProvider, readonly string[]>;
+export type VoiceNameOf<P extends VoiceProvider> =
+  (typeof VOICE_NAMES)[P][number];
+export type VoiceName = VoiceNameOf<VoiceProvider>;
 
-export function isVoiceName(value: unknown): value is VoiceName {
-  return (VOICE_NAMES as readonly unknown[]).includes(value);
+export function isVoiceNameOf<P extends VoiceProvider>(
+  provider: P,
+  value: unknown,
+): value is VoiceNameOf<P> {
+  return (VOICE_NAMES[provider] as readonly unknown[]).includes(value);
 }
 
-export const DEFAULT_VOICE_NAME: VoiceName = "Kore";
+export function isVoiceName(value: unknown): value is VoiceName {
+  return VOICE_PROVIDERS.some((provider) => isVoiceNameOf(provider, value));
+}
+
+export const DEFAULT_VOICE_NAMES = {
+  google: "Kore",
+  openai: "marin",
+} as const satisfies { [P in VoiceProvider]: VoiceNameOf<P> };
+
+// The voice a provider speaks with, for the name in the member's record: the
+// other provider's name gives the default.
+export function voiceNameFor<P extends VoiceProvider>(
+  provider: P,
+  stored: VoiceName | undefined,
+): VoiceNameOf<P> {
+  return isVoiceNameOf(provider, stored)
+    ? stored
+    : DEFAULT_VOICE_NAMES[provider];
+}
+
+// The voice name of a record as every read shows it: the stored one, or the
+// default of what reads aloud.
+export function savedVoiceName(record: {
+  voiceOutput?: VoiceOutput;
+  voiceName?: VoiceName;
+}): VoiceName {
+  return (
+    record.voiceName ??
+    DEFAULT_VOICE_NAMES[record.voiceOutput === "openai" ? "openai" : "google"]
+  );
+}
 
 export const VOICE_SPEAK_MODEL = "gemini-3.8-flash-lite-tts";
+export const OPENAI_SPEAK_MODEL = "gpt-realtime-2.1";
 
 // Cents (US) for a minute of speech, shown beside each engine on
 // Integrations > Voice. Google: $12 for a million audio tokens at 25 a second,
 // from 2027-01-01 (half until then), and gemini-transcribe-1; OpenAI:
-// gpt-transcribe. From the providers' pricing pages, read 2026-12-22.
+// gpt-transcribe, and $64 for a million audio tokens at 20 a second, with the
+// text tokens. From the providers' pricing pages, read 2026-12-22 and 24.
 export const VOICE_CENTS_PER_MINUTE = {
-  readAloud: { google: 1.8 },
+  readAloud: { google: 1.8, openai: 9 },
   mic: { google: 0.32, openai: 0.45 },
   // A call with an agent, at a normal pace (gemini-live-1).
   call: { google: 2 },
@@ -172,8 +217,12 @@ export const VOICE_CENTS_PER_MINUTE = {
 
 // The most one speech request may weigh (speechWeight). Google stops a request
 // at 16,384 audio tokens, about 11 minutes: English fills about 1.6 tokens a
-// character, Chinese about 5.
-export const MAX_SPEAK_WEIGHT = 4096;
+// character, Chinese about 5. OpenAI's live model loses its place in a long
+// text that repeats itself.
+export const MAX_SPEAK_WEIGHT = {
+  google: 4096,
+  openai: 1000,
+} as const satisfies Record<VoiceProvider, number>;
 
 const DOUBLE_WEIGHT =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
@@ -186,6 +235,12 @@ export function speechWeight(text: string): number {
   return weight;
 }
 
+// Where a text splits into its sentences: after ". " and the like, and after a
+// Chinese or Japanese mark with its closing quote, where no space follows. A
+// space stays with the text before it.
+export const SENTENCE_END =
+  /(?<=[.!?] )|(?<=[。！？][”’」』）]*)(?![”’」』）。！？ ])|(?<=[。！？][”’」』）]* )/;
+
 // What voice.speak streams: 16-bit little-endian mono PCM at 24 kHz, no header.
 export const SPEECH_SAMPLE_RATE = 24_000;
 export const SPEECH_CONTENT_TYPE = `audio/pcm;rate=${SPEECH_SAMPLE_RATE};channels=1`;
@@ -193,6 +248,9 @@ export const SPEECH_CONTENT_TYPE = `audio/pcm;rate=${SPEECH_SAMPLE_RATE};channel
 // POST /api/voice/speak (voice.speak); the answer streams SPEECH_CONTENT_TYPE.
 export interface VoiceSpeakReq {
   text: string;
+  // "google" when absent.
+  provider?: VoiceProvider;
+  // One of the provider's voices.
   voice?: VoiceName;
 }
 

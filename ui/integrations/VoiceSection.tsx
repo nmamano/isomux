@@ -17,14 +17,15 @@ import type {
 } from "../../shared/contract-shapes.ts";
 import type { EnvVariableSource } from "../../shared/types.ts";
 import {
-  DEFAULT_VOICE_NAME,
   VOICE_CENTS_PER_MINUTE,
   VOICE_INPUTS,
   VOICE_KEY_NAMES,
   VOICE_NAMES,
-  VOICE_OUTPUT_CHOICES,
+  VOICE_OUTPUTS,
   VOICE_PROVIDERS,
+  savedVoiceName,
   voiceKeySourceUsable,
+  voiceNameFor,
   type VoiceInput,
   type VoiceName,
   type VoiceOutput,
@@ -94,7 +95,7 @@ export function VoiceSection({
   const saved: Prefs = {
     voiceInput: record?.voiceInput ?? "browser",
     voiceOutput: record?.voiceOutput ?? "browser",
-    voiceName: record?.voiceName ?? DEFAULT_VOICE_NAME,
+    voiceName: savedVoiceName(record ?? {}),
   };
   // A change shows at once; the self record catches up over the socket.
   const [pending, setPending] = useState<Partial<Prefs>>({});
@@ -197,11 +198,10 @@ export function VoiceSection({
   }
 
   const memberName = member ? <Data>{member.username}</Data> : null;
-  // The providers in use, each once. A stored read-aloud "openai" uses none.
+  // The providers in use, each once.
   const engines = VOICE_PROVIDERS.filter(
     (provider) =>
-      prefs.voiceInput === provider ||
-      (provider === "google" && prefs.voiceOutput === "google"),
+      prefs.voiceInput === provider || prefs.voiceOutput === provider,
   );
   const keyLine = (provider: VoiceProvider) => {
     if (status === "unknown") return null;
@@ -293,21 +293,21 @@ export function VoiceSection({
       <Row label={t("integrations.voice.readAloud")} mark={readAloudMark.state}>
         <Radios
           name="voiceOutput"
-          options={VOICE_OUTPUT_CHOICES}
+          options={VOICE_OUTPUTS}
           cents={VOICE_CENTS_PER_MINUTE.readAloud}
           value={prefs.voiceOutput}
           onChange={(voiceOutput) => save({ voiceOutput })}
         />
-        {prefs.voiceOutput === "google" && (
+        {prefs.voiceOutput !== "browser" && (
           <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span style={hintText}>{t("integrations.voice.voiceName")}</span>
             <select
               name="voiceName"
-              value={prefs.voiceName}
+              value={voiceNameFor(prefs.voiceOutput, prefs.voiceName)}
               onChange={(e) => save({ voiceName: e.target.value as VoiceName })}
               style={{ ...input, width: "auto", padding: "4px 8px" }}
             >
-              {VOICE_NAMES.map((voice) => (
+              {VOICE_NAMES[prefs.voiceOutput].map((voice) => (
                 <option key={voice} value={voice}>
                   {voice}
                 </option>
@@ -321,11 +321,6 @@ export function VoiceSection({
           {t("integrations.voice.calls", {
             cents: formatNumber(language, VOICE_CENTS_PER_MINUTE.call.google),
           })}
-        </p>
-      )}
-      {prefs.voiceOutput === "openai" && (
-        <p data-voice-ended style={{ ...hintText, margin: "6px 0 0" }}>
-          {t("voice.speak.openaiEnded")}
         </p>
       )}
       {keyLines.map((provider) => (
@@ -435,8 +430,7 @@ function Radios<T extends VoiceOutput>({
   options: readonly T[];
   // What a minute costs; an engine not named here is free.
   cents: Partial<Record<VoiceOutput, number>>;
-  // No radio is checked for a stored value that is no longer a choice.
-  value: VoiceOutput;
+  value: T;
   onChange: (value: T) => void;
 }) {
   const { t, language } = useI18n();

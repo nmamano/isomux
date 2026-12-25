@@ -139,7 +139,7 @@ function themeOf(value: unknown): Pick<UserRecord, "theme"> {
 }
 
 // The voice preferences (task 4481e64b) are optional fields: absent means the
-// default (browser, and DEFAULT_VOICE_NAME), so a legacy record or an
+// default (browser, and savedVoiceName), so a legacy record or an
 // unrecognized value simply leaves the field out.
 function voicePreferences(
   value: Partial<Record<"voiceInput" | "voiceOutput" | "voiceName", unknown>>,

@@ -20,7 +20,6 @@ import type {
   VoiceInput,
   VoiceName,
   VoiceOutput,
-  VoiceOutputChoice,
   VoiceStatusRes,
 } from "./voice.ts";
 import type {
@@ -1024,7 +1023,7 @@ export type PreferencesReq = Partial<{
   language: SupportedLanguageCode | null;
   theme: ThemeId;
   voiceInput: VoiceInput;
-  voiceOutput: VoiceOutputChoice;
+  voiceOutput: VoiceOutput;
   voiceName: VoiceName;
   recordingWords: RecordingWord[];
   inboxDismissed: string[];

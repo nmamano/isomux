@@ -1,9 +1,8 @@
-// Read aloud on Google (task 29f0c0b1), through SpeakButton: with the member's
-// voiceOutput on google, POST /api/voice/speak streams PCM and the page plays
-// it as it comes. Stop ends it all and one reply plays at a time. A failure
-// lets the sound that came play to its end, then shows a line that offers the
-// browser voices, never silence. A stored openai sends nothing and offers both
-// other choices.
+// Read aloud on Google or OpenAI (task 29f0c0b1), through SpeakButton: with the
+// member's voiceOutput on one of them, POST /api/voice/speak streams PCM and the
+// page plays it as it comes. Stop ends it all and one reply plays at a time. A
+// failure lets the sound that came play to its end, then shows a line that
+// offers the browser voices, never silence.
 import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import { setUpDomTestFile, stubGlobal } from "../test-support/dom.ts";
 import { dataChips } from "../test-support/data-values.ts";
@@ -16,7 +15,7 @@ const { asMember, onLanguage, selfUserRecord } =
   await import("../test-support/language-fixture.tsx");
 const { setApiShim } = await import("../api.ts");
 const { createElement, Fragment } = await import("react");
-const { DEFAULT_VOICE_NAME, SPEECH_SAMPLE_RATE } =
+const { DEFAULT_VOICE_NAMES, SPEECH_SAMPLE_RATE, MAX_SPEAK_WEIGHT } =
   await import("../../shared/voice.ts");
 const { splitSpeechChunks } = await import("../voice-output.ts");
 const { setRecording, setRecordingRules } =
@@ -29,6 +28,7 @@ type VoiceName = import("../../shared/voice.ts").VoiceName;
 
 class SpeakCall {
   readonly text: string;
+  readonly provider: unknown;
   readonly voice: unknown;
   readonly signal: AbortSignal | null | undefined;
   private controller!: ReadableStreamDefaultController<Uint8Array>;
@@ -37,6 +37,7 @@ class SpeakCall {
   constructor(init: RequestInit | undefined) {
     const body = JSON.parse(init?.body as string) as Record<string, string>;
     this.text = body.text;
+    this.provider = body.provider;
     this.voice = body.voice;
     this.signal = init?.signal;
     this.answer = new Promise((resolve, reject) => {
@@ -338,10 +339,12 @@ const isStopShown = (button: HTMLButtonElement) =>
 async function speaking(
   text: string,
   voiceName?: VoiceName,
-  opts = { speechSynthesis: true },
+  opts: { speechSynthesis: boolean; engine?: VoiceOutput } = {
+    speechSynthesis: true,
+  },
 ) {
   install(opts);
-  const view = render(page([text], "google", voiceName));
+  const view = render(page([text], opts.engine ?? "google", voiceName));
   const button = buttonOf(view.container);
   fireEvent.click(button);
   await settle();
@@ -382,15 +385,23 @@ describe("playing", () => {
     view.unmount();
   });
 
-  it("asks for the reply in the member's voice, or in the default one", async () => {
-    for (const [picked, sent] of [
-      ["Puck", "Puck"],
-      [undefined, DEFAULT_VOICE_NAME],
+  // The record holds one voice name: the other engine's gives the default.
+  it("asks the member's engine for the reply in its voice, or in its default one", async () => {
+    for (const [engine, picked, sent] of [
+      ["google", "Puck", "Puck"],
+      ["google", undefined, DEFAULT_VOICE_NAMES.google],
+      ["google", "cedar", DEFAULT_VOICE_NAMES.google],
+      ["openai", "cedar", "cedar"],
+      ["openai", undefined, DEFAULT_VOICE_NAMES.openai],
+      ["openai", "Puck", DEFAULT_VOICE_NAMES.openai],
     ] as const) {
       speakCalls = [];
-      const { view } = await speaking("Hello there.", picked);
-      expect(speakCalls.map((c) => [c.text, c.voice])).toEqual([
-        ["Hello there.", sent],
+      const { view } = await speaking("Hello there.", picked, {
+        speechSynthesis: true,
+        engine,
+      });
+      expect(speakCalls.map((c) => [c.text, c.provider, c.voice])).toEqual([
+        ["Hello there.", engine, sent],
       ]);
       view.unmount();
     }
@@ -490,7 +501,7 @@ describe("a reply longer than one request", () => {
   // wait: a member who stops early has not bought the rest.
   it("asks for the next part when little sound is left, and plays the parts in order", async () => {
     const { view, button } = await speaking(longReply);
-    const parts = splitSpeechChunks(longReply);
+    const parts = splitSpeechChunks(longReply, MAX_SPEAK_WEIGHT.google);
     expect(parts.length).toBe(3);
     const [first] = speakCalls;
     await during(() => first.start());
@@ -539,6 +550,20 @@ describe("a reply longer than one request", () => {
     expect(speakCalls).toHaveLength(3);
     view.unmount();
   });
+});
+
+it("cuts a long reply at the limit of the engine that reads it", async () => {
+  for (const engine of ["google", "openai"] as const) {
+    speakCalls = [];
+    const { view } = await speaking(longReply, undefined, {
+      speechSynthesis: true,
+      engine,
+    });
+    expect(speakCalls.map((c) => c.text)).toEqual([
+      splitSpeechChunks(longReply, MAX_SPEAK_WEIGHT[engine])[0],
+    ]);
+    view.unmount();
+  }
 });
 
 describe("the end of a playback", () => {
@@ -605,11 +630,12 @@ describe("failures", () => {
     const lineFor = async (
       key: "missing" | "rejected",
       environment?: "read" | "write" | "none",
+      engine: VoiceOutput = "google",
     ) => {
       speakCalls = [];
       install({ speechSynthesis: false });
       const view = render(
-        page(["Hello."], "google", undefined, asMember(environment)),
+        page(["Hello."], engine, undefined, asMember(environment)),
       );
       fireEvent.click(buttonOf(view.container));
       await settle();
@@ -651,6 +677,16 @@ describe("failures", () => {
     expect(reader.data).toEqual(["GEMINI_VOICE_API_KEY"]);
     expect(without).toEqual({ ...reader, environment: "none", link: false });
 
+    // OpenAI's lines name OpenAI and its variable.
+    for (const environment of [undefined, "read"] as const) {
+      const google = await lineFor("missing", environment);
+      const openai = await lineFor("missing", environment, "openai");
+      expect(openai.data).toEqual(["OPENAI_VOICE_API_KEY"]);
+      expect(openai.text).toContain("OpenAI");
+      expect(openai.text).not.toContain("Google");
+      expect(google.text).not.toContain("OpenAI");
+    }
+
     const refused = await lineFor("rejected");
     expect(refused.link).toBe(true);
     expect(refused.data).toEqual([]);
@@ -663,23 +699,32 @@ describe("failures", () => {
 
   // A used-up quota is not an outage: the member can add credit or wait.
   it("words a used-up quota, a refused text and an outage differently, each with the browser voices", async () => {
-    const lines: string[] = [];
-    for (const answer of [
-      failure(502, "voice_provider_failed", { quotaReached: true }),
-      failure(502, "voice_provider_rejected", { status: 404 }),
-      failure(502, "voice_provider_failed", { status: 503 }),
-    ]) {
-      speakCalls = [];
-      const { view, button, alert } = await speaking("Hello.");
-      await during(() => speakCalls[0].refuse(answer));
-      lines.push(alert()!.querySelector("span")!.textContent.trim());
-      expect(
-        alert()!.querySelector('[data-voice-action="use-browser"]'),
-      ).not.toBeNull();
-      expect(isStopShown(button)).toBe(false);
-      view.unmount();
+    for (const [engine, other] of [
+      ["google", "OpenAI"],
+      ["openai", "Google"],
+    ] as const) {
+      const lines: string[] = [];
+      for (const answer of [
+        failure(502, "voice_provider_failed", { quotaReached: true }),
+        failure(502, "voice_provider_rejected", { status: 404 }),
+        failure(502, "voice_provider_failed", { status: 503 }),
+      ]) {
+        speakCalls = [];
+        const { view, button, alert } = await speaking("Hello.", undefined, {
+          speechSynthesis: true,
+          engine,
+        });
+        await during(() => speakCalls[0].refuse(answer));
+        lines.push(alert()!.querySelector("span")!.textContent.trim());
+        expect(
+          alert()!.querySelector('[data-voice-action="use-browser"]'),
+        ).not.toBeNull();
+        expect(isStopShown(button)).toBe(false);
+        view.unmount();
+      }
+      expect(new Set(lines).size).toBe(3);
+      expect(lines.join()).not.toContain(other);
     }
-    expect(new Set(lines).size).toBe(3);
   });
 
   // Minutes of good sound can wait in the queue when the network fails.
@@ -772,31 +817,6 @@ describe("failures", () => {
   });
 });
 
-// OpenAI's voices are gone. The member chose them, so nothing is chosen for
-// them and no text goes to another company without their word.
-it("a stored openai sends nothing, and offers the Google and the browser voices", async () => {
-  install({ speechSynthesis: true });
-  for (const [action, voiceOutput] of [
-    ["use-google", "google"],
-    ["use-browser", "browser"],
-  ]) {
-    patches = [];
-    const view = render(page(["Hello."], "openai"));
-    expect(view.container.querySelector('[role="alert"]')).toBeNull();
-    fireEvent.click(buttonOf(view.container));
-    await settle();
-    const alert = view.getByRole("alert");
-    expect(isStopShown(buttonOf(view.container))).toBe(false);
-    fireEvent.click(alert.querySelector(`[data-voice-action="${action}"]`)!);
-    await settle();
-    expect(patches).toEqual([{ voiceOutput }]);
-    view.unmount();
-  }
-  expect([speakCalls.length, contexts.length, browserTexts.length]).toEqual([
-    0, 0, 0,
-  ]);
-});
-
 it("the line under the button scrolls into view, unless the button itself is out of view", async () => {
   install({ speechSynthesis: true });
   const scrolled: Element[] = [];
@@ -811,12 +831,16 @@ it("the line under the button scrolls into view, unless the button itself is out
       [window.innerHeight + 200, false],
     ] as const) {
       scrolled.length = 0;
-      const view = render(page(["Hello."], "openai"));
+      speakCalls = [];
+      const view = render(page(["Hello."], "google"));
       const button = buttonOf(view.container);
       button.closest<HTMLElement>("[data-chat-export]")!.getBoundingClientRect =
         () => new DOMRect(0, top, 24, 24);
       fireEvent.click(button);
       await settle();
+      await during(() =>
+        speakCalls[0].refuse(failure(502, "voice_provider_failed")),
+      );
       expect(scrolled).toEqual(scrolls ? [view.getByRole("alert")] : []);
       view.unmount();
     }

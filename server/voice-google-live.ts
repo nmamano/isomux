@@ -2,13 +2,9 @@
 // the session and trades the browser's WebRTC offer for Google's answer, so
 // the member's key and the session's token never reach the browser.
 
-import {
-  GOOGLE_INTERACTIONS,
-  SpeechError,
-  refusalOf,
-  type SpeechFailure,
-} from "./voice-google.ts";
-import { GOOGLE_CALL_MODEL, type VoiceName } from "../shared/voice.ts";
+import { GOOGLE_INTERACTIONS, refusalOf } from "./voice-google.ts";
+import { SpeechError, type SpeechFailed } from "./voice-speech.ts";
+import { GOOGLE_CALL_MODEL, type VoiceNameOf } from "../shared/voice.ts";
 
 // For the three requests together. They take about 1 s.
 const START_MS = 20_000;
@@ -18,13 +14,11 @@ export interface GoogleCallRequest {
   offerSdp: string;
   // The voice is this agent to the member.
   agentName: string;
-  voice: VoiceName;
+  voice: VoiceNameOf<"google">;
   signal: AbortSignal;
 }
 
-export type GoogleCallResult =
-  | { ok: true; answerSdp: string }
-  | { ok: false; failure: SpeechFailure; status?: number };
+export type GoogleCallResult = { ok: true; answerSdp: string } | SpeechFailed;
 
 // The voice hears the member first and says a quick word, and later tells the
 // agent's answer. To the member both are the agent. "ANSWER:" is what the page

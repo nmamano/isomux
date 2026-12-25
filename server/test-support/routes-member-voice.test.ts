@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mintApiToken } from "../api-tokens.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
-import { DEFAULT_VOICE_NAME, VOICE_KEY_NAMES } from "../../shared/voice.ts";
+import { DEFAULT_VOICE_NAMES, VOICE_KEY_NAMES } from "../../shared/voice.ts";
 import {
   startTestServer,
   type TestServer,
@@ -248,9 +248,35 @@ describe("member voice: what the owner reads", () => {
     expect(r.body).toEqual({
       voiceInput: "browser",
       voiceOutput: "browser",
-      voiceName: DEFAULT_VOICE_NAME,
+      voiceName: DEFAULT_VOICE_NAMES.google,
       keys: { openai: null, google: null },
     });
+  });
+
+  // The read shows the stored choice, also a voice that the picked engine does
+  // not have: what was written is what is read.
+  it("reads the picked engine's default voice, then the voice as it was written", async () => {
+    const o = await office();
+    const write = async (body: unknown) =>
+      expect(
+        (
+          await call(o.srv, "PATCH", o.path, {
+            session: o.owner.rawSessionId,
+            body,
+          })
+        ).status,
+      ).toBeLessThan(300);
+    const read = async () => {
+      const { body } = await call(o.srv, "GET", o.path, {
+        session: o.owner.rawSessionId,
+      });
+      const { voiceOutput, voiceName } = body as Record<string, unknown>;
+      return [voiceOutput, voiceName];
+    };
+    await write({ voiceOutput: "openai" });
+    expect(await read()).toEqual(["openai", DEFAULT_VOICE_NAMES.openai]);
+    await write({ voiceName: "Puck" });
+    expect(await read()).toEqual(["openai", "Puck"]);
   });
 
   // The key lines name where the SUBJECT's keys come from: here the member has
@@ -298,7 +324,6 @@ describe("member voice: a bad body", () => {
     for (const body of [
       { voiceInput: "Google" },
       { voiceInput: null },
-      { voiceOutput: "openai" },
       { voiceOutput: "Google" },
       { voiceName: "robot" },
       { voiceOutput: "google", voiceName: "robot" },

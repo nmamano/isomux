@@ -15,7 +15,7 @@ const { asMember, onLanguage, selfUserRecord } =
   await import("../test-support/language-fixture.tsx");
 const { setApiShim, ApiError } = await import("../api.ts");
 const { createElement } = await import("react");
-const { DEFAULT_VOICE_NAME, VOICE_CENTS_PER_MINUTE } =
+const { DEFAULT_VOICE_NAMES, VOICE_CENTS_PER_MINUTE, VOICE_NAMES } =
   await import("../../shared/voice.ts");
 const { formatNumber } = await import("../../shared/i18n/number.ts");
 
@@ -158,8 +158,8 @@ it("shows one key line for each engine in use, in the order of the choices, and 
     [{ voiceInput: "google" }, ["google"]],
     [{ voiceInput: "google", voiceOutput: "google" }, ["google"]],
     [{ ...ON.openai, ...ON.google }, ["google", "openai"]],
-    // Its voices are gone, so its key is of no use to read aloud.
-    [{ voiceOutput: "openai" }, []],
+    [{ voiceOutput: "openai" }, ["openai"]],
+    [{ voiceInput: "google", voiceOutput: "openai" }, ["google", "openai"]],
   ] as const) {
     const view = render(page(prefs));
     await settle();
@@ -184,6 +184,7 @@ it("says what a Google key brings only for the rows on Google", async () => {
   for (const [prefs, notes] of [
     [{}, []],
     [ON.openai, []],
+    [{ voiceOutput: "openai" }, []],
     [{ voiceInput: "google" }, ["calls", "google-free"]],
     [ON.google, ["calls", "google-free", "google-limit"]],
     [
@@ -222,6 +223,9 @@ it("shows what each engine costs beside its radio", async () => {
     priceIn(view.container, name, value);
   expect(price("voiceOutput", "google")).toContain(
     String(VOICE_CENTS_PER_MINUTE.readAloud.google),
+  );
+  expect(price("voiceOutput", "openai")).toContain(
+    String(VOICE_CENTS_PER_MINUTE.readAloud.openai),
   );
   expect(price("voiceInput", "google")).toContain(
     String(VOICE_CENTS_PER_MINUTE.mic.google),
@@ -279,27 +283,42 @@ it("claims nothing about a key while the status is unknown: loading, a failed re
   }
 });
 
-// OpenAI's voices are gone: nothing is picked for the member, and the tab says
-// why no choice is marked.
-it("a stored openai read aloud marks no choice and says why, until the member picks", async () => {
-  const view = render(page({ voiceOutput: "openai" }));
+// The record holds one voice name. A name that the list does not have would
+// leave the select on another voice than the one that reads.
+it("lists the voices of the picked engine, and shows the one that reads", async () => {
+  const voices = (c: HTMLElement) => {
+    const select = c.querySelector('select[name="voiceName"]');
+    if (!(select instanceof HTMLSelectElement)) throw new Error("no voices");
+    return {
+      value: select.value,
+      names: [...select.options].map((o) => o.value),
+    };
+  };
+  for (const [voiceOutput, voiceName, value] of [
+    ["openai", "cedar", "cedar"],
+    ["openai", undefined, DEFAULT_VOICE_NAMES.openai],
+    ["openai", "Puck", DEFAULT_VOICE_NAMES.openai],
+    ["google", "cedar", DEFAULT_VOICE_NAMES.google],
+  ] as const) {
+    const view = render(page({ voiceOutput, voiceName }));
+    await settle();
+    expect(radio(view.container, "voiceOutput", voiceOutput).checked).toBe(
+      true,
+    );
+    expect(voices(view.container)).toEqual({
+      value,
+      names: [...VOICE_NAMES[voiceOutput]],
+    });
+    view.unmount();
+  }
+
+  // A pick of the other engine changes the list at once and leaves the name.
+  const view = render(page({ voiceOutput: "google", voiceName: "Puck" }));
   await settle();
-  const outputs = () => [
-    ...view.container.querySelectorAll<HTMLInputElement>(
-      'input[name="voiceOutput"]',
-    ),
-  ];
-  expect(outputs().map((r) => [r.value, r.checked])).toEqual([
-    ["browser", false],
-    ["google", false],
-  ]);
-  const notice = () => view.container.querySelector("[data-voice-ended]");
-  expect(notice()?.textContent.trim()).toBeTruthy();
-  fireEvent.click(radio(view.container, "voiceOutput", "google"));
+  fireEvent.click(radio(view.container, "voiceOutput", "openai"));
   await settle();
-  expect(patches).toEqual([{ voiceOutput: "google" }]);
-  expect(radio(view.container, "voiceOutput", "google").checked).toBe(true);
-  expect(notice()).toBeNull();
+  expect(voices(view.container).value).toBe(DEFAULT_VOICE_NAMES.openai);
+  expect(patches).toEqual([{ voiceOutput: "openai" }]);
   view.unmount();
 });
 
@@ -317,7 +336,7 @@ it("shows the saved choices, Browser when none is saved", async () => {
   expect(radio(picked.container, "voiceOutput", "google").checked).toBe(true);
   const select = picked.container.querySelector('select[name="voiceName"]');
   expect(select instanceof HTMLSelectElement).toBe(true);
-  expect((select as HTMLSelectElement).value).toBe(DEFAULT_VOICE_NAME);
+  expect((select as HTMLSelectElement).value).toBe(DEFAULT_VOICE_NAMES.google);
   picked.unmount();
 });
 
@@ -510,7 +529,7 @@ it("shows the variable and the member named in the key and where lines as data",
           return {
             voiceInput: "browser",
             voiceOutput: "google",
-            voiceName: DEFAULT_VOICE_NAME,
+            voiceName: DEFAULT_VOICE_NAMES.google,
             keys,
           };
         return {};
@@ -585,6 +604,7 @@ it("says first what a call still needs: Google, the variable, both or nothing", 
     [{}, null, ["both", VOICE_KEY.google]],
     [ON.openai, null, ["both", VOICE_KEY.google]],
     [{}, usable, ["google"]],
+    [{ voiceOutput: "openai" }, usable, ["google"]],
     [ON.google, null, ["key", VOICE_KEY.google]],
     [{ voiceInput: "google" }, null, ["key", VOICE_KEY.google]],
     [ON.google, usable, ["ready"]],

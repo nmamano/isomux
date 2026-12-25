@@ -2,10 +2,16 @@
 // across the page. POST /api/voice/speak streams PCM, which plays as it
 // arrives. Stop, a playback on another reply, unmount and a lost audio device
 // end it at once. A failure lets the sound that arrived play to its end first:
-// minutes of it can wait, because Google sends faster than it plays.
+// minutes of it can wait, because the providers send faster than it plays.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SPEECH_SAMPLE_RATE, type VoiceName } from "../../shared/voice.ts";
+import {
+  MAX_SPEAK_WEIGHT,
+  SPEECH_SAMPLE_RATE,
+  type VoiceName,
+  type VoiceProvider,
+  type VoiceSpeakReq,
+} from "../../shared/voice.ts";
 import { splitSpeechChunks } from "../voice-output.ts";
 import { voiceFailureOf, type VoiceFailureKind } from "../voice-errors.ts";
 
@@ -25,7 +31,8 @@ export interface StreamedSpeech {
   speaking: boolean;
   error: SpeechError | null;
   // Call inside the click: iOS Safari plays only audio a tap started.
-  speak(text: string, voice: VoiceName): void;
+  // `voice` is one of the provider's.
+  speak(text: string, provider: VoiceProvider, voice: VoiceName): void;
   stop(): void;
 }
 
@@ -35,7 +42,7 @@ interface Playback {
 
 let current: Playback | null = null;
 
-// Ends what is read aloud on this page, by Google or by the browser.
+// Ends what is read aloud on this page, by a provider or by the browser.
 export function stopReadAloud(): void {
   current?.stop();
   if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
@@ -115,103 +122,110 @@ export function useStreamedSpeech(): StreamedSpeech {
     mineRef.current?.stop();
   }, []);
 
-  const speak = useCallback((text: string, voice: VoiceName) => {
-    current?.stop();
-    const parts = splitSpeechChunks(text);
-    if (parts.length === 0) return;
+  const speak = useCallback(
+    (text: string, provider: VoiceProvider, voice: VoiceName) => {
+      current?.stop();
+      const parts = splitSpeechChunks(text, MAX_SPEAK_WEIGHT[provider]);
+      if (parts.length === 0) return;
 
-    let context: AudioContext;
-    try {
-      // The browser would resample each piece on its own at another rate,
-      // which can click where they join.
-      context = new AudioContext({ sampleRate: SPEECH_SAMPLE_RATE });
-    } catch {
-      setError({ kind: "failed" });
-      return;
-    }
-    void context.resume().catch(() => {});
-    setAudioSession("playback");
-
-    const controller = new AbortController();
-    let nextPart = 0;
-    let loading = false;
-    let failure: SpeechError | null = null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let hasRun = false;
-    let ended = false;
-
-    const finish = (shown: SpeechError | null) => {
-      if (ended) return;
-      ended = true;
-      controller.abort();
-      clearTimeout(timer);
-      context.onstatechange = null;
-      void context.close().catch(() => {});
-      setAudioSession("auto");
-      if (current === playback) current = null;
-      if (mineRef.current === playback) mineRef.current = null;
-      setSpeaking(false);
-      if (shown) setError(shown);
-    };
-
-    // What comes next, once no part is arriving: the end, or the next part.
-    const advance = () => {
-      if (ended || loading) return;
-      if (failure || nextPart >= parts.length) {
-        if (queue.drained) finish(failure);
+      let context: AudioContext;
+      try {
+        // The browser would resample each piece on its own at another rate,
+        // which can click where they join.
+        context = new AudioContext({ sampleRate: SPEECH_SAMPLE_RATE });
+      } catch {
+        setError({ kind: "failed" });
         return;
       }
-      clearTimeout(timer);
-      const early = queue.secondsLeft - NEXT_PART_AT_SECONDS;
-      if (early > 0) timer = setTimeout(advance, early * 1000);
-      else void load(parts[nextPart++]);
-    };
-    const queue = new SpeechQueue(context, advance);
+      void context.resume().catch(() => {});
+      setAudioSession("playback");
 
-    const load = async (part: string) => {
-      loading = true;
-      try {
-        const res = await fetch("/api/voice/speak", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: part, voice }),
-          credentials: "same-origin",
-          signal: controller.signal,
-        });
-        if (!res.ok || !res.body) {
-          const kind = await voiceFailureOf(res);
-          failure = { kind: kind === "tooLarge" ? "rejected" : kind };
-        } else {
-          const reader = res.body.getReader();
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (ended) return;
-            if (done) break;
-            queue.add(value);
-          }
+      const controller = new AbortController();
+      let nextPart = 0;
+      let loading = false;
+      let failure: SpeechError | null = null;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let hasRun = false;
+      let ended = false;
+
+      const finish = (shown: SpeechError | null) => {
+        if (ended) return;
+        ended = true;
+        controller.abort();
+        clearTimeout(timer);
+        context.onstatechange = null;
+        void context.close().catch(() => {});
+        setAudioSession("auto");
+        if (current === playback) current = null;
+        if (mineRef.current === playback) mineRef.current = null;
+        setSpeaking(false);
+        if (shown) setError(shown);
+      };
+
+      // What comes next, once no part is arriving: the end, or the next part.
+      const advance = () => {
+        if (ended || loading) return;
+        if (failure || nextPart >= parts.length) {
+          if (queue.drained) finish(failure);
+          return;
         }
-      } catch {
-        failure = { kind: "failed" };
-      }
-      queue.endPart();
-      loading = false;
+        clearTimeout(timer);
+        const early = queue.secondsLeft - NEXT_PART_AT_SECONDS;
+        if (early > 0) timer = setTimeout(advance, early * 1000);
+        else void load(parts[nextPart++]);
+      };
+      const queue = new SpeechQueue(context, advance);
+
+      const load = async (part: string) => {
+        loading = true;
+        try {
+          const res = await fetch("/api/voice/speak", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: part,
+              provider,
+              voice,
+            } satisfies VoiceSpeakReq),
+            credentials: "same-origin",
+            signal: controller.signal,
+          });
+          if (!res.ok || !res.body) {
+            const kind = await voiceFailureOf(res);
+            failure = { kind: kind === "tooLarge" ? "rejected" : kind };
+          } else {
+            const reader = res.body.getReader();
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (ended) return;
+              if (done) break;
+              queue.add(value);
+            }
+          }
+        } catch {
+          failure = { kind: "failed" };
+        }
+        queue.endPart();
+        loading = false;
+        advance();
+      };
+
+      // A phone call takes the audio device; iOS calls that "interrupted". The
+      // state is "suspended" at first, before the context has run.
+      context.onstatechange = () => {
+        if (context.state === "running") hasRun = true;
+        else if (hasRun) finish(null);
+      };
+
+      const playback: Playback = { stop: () => finish(null) };
+      current = playback;
+      mineRef.current = playback;
+      setError(null);
+      setSpeaking(true);
       advance();
-    };
-
-    // A phone call takes the audio device; iOS calls that "interrupted". The
-    // state is "suspended" at first, before the context has run.
-    context.onstatechange = () => {
-      if (context.state === "running") hasRun = true;
-      else if (hasRun) finish(null);
-    };
-
-    const playback: Playback = { stop: () => finish(null) };
-    current = playback;
-    mineRef.current = playback;
-    setError(null);
-    setSpeaking(true);
-    advance();
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => () => mineRef.current?.stop(), []);
 
