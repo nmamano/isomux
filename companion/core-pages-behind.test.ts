@@ -27,10 +27,12 @@ import {
   text,
   treeSetup,
   type Box,
+  type Fault,
   type Node,
   type Read,
   type View,
 } from "./test-fixtures/window-tree";
+import { pngSize } from "./png-crop";
 
 const dir = mkdtempSync(join(tmpdir(), "companion-pages-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -144,6 +146,21 @@ test.each<[string, "left out" | "kept", View]>([
     "no other page, but it is too short for its window",
     "left out",
     topPage(BEHIND, BOUNDS),
+  ],
+  [
+    "no other page, but it is wider than its window",
+    "left out",
+    topPage([916, -1080, 2400, 1080], BOUNDS),
+  ],
+  [
+    "no other page, but it is higher than its window",
+    "left out",
+    topPage([916, -1080, 1920, 1400], BOUNDS),
+  ],
+  [
+    "it is larger than its window, which is minimized",
+    "kept",
+    topPage([-31992, -31992, 1920, 1080], [-32000, -32000, 160, 28]),
   ],
   [
     "it fills its window, with a page inside it",
@@ -263,8 +280,9 @@ test("a long page behind: the read goes past it, and rows, ids and picture come 
   const seen = await t.state({ screenshot: true });
   // The first read never reached the shown page.
   expect(t.reads[0].text).not.toContain('"Buy"');
-  // Both in the agent's session: the driver takes its input by the last one.
-  expect(t.order).toEqual(["read", "read"]);
+  // The second one is not in the agent's session: there it would end the ids
+  // of the first one.
+  expect(t.order).toEqual(["read", "large"]);
   expect(seen.tree).not.toContain('"Mail ');
   expect(seen.result.snapshot).toBe(t.reads[1].snapshot);
   expect(seen.result.png).toBe(t.reads[1].png);
@@ -276,6 +294,139 @@ test("a long page behind: the read goes past it, and rows, ids and picture come 
   ok(await t.call("click", { element: seen.id("Buy") }));
   expect(t.inputs()).toEqual(["click"]);
 });
+
+// Chrome keeps a hidden page at the size it had when it was shown. After the
+// window got smaller, that page does not look too short for the window.
+const RESTORED: Box = [73, 60, 1974, 1587];
+const OLD_SIZE: Box = [75, 60, 3840, 1823];
+test.each<[string, number, View]>([
+  [
+    "larger than its window (measured)",
+    0,
+    chromeWindow(
+      [
+        mail(buttons("Mail", 300, 100), OLD_SIZE),
+        page("news", OLD_SIZE, [button("Subscribe")]),
+      ],
+      [shop(undefined, [75, 277, 1970, 1368])],
+      { bounds: RESTORED },
+    ),
+  ],
+  [
+    "as large as its window",
+    0,
+    chromeWindow([longMail()], [shop(undefined, [916, -993, 1920, 906])], {
+      bounds: [908, -1088, 1936, 1009],
+    }),
+  ],
+  [
+    "as large as its window, and the time limit stops the first read",
+    5,
+    chromeWindow([longMail(400)], [shop(undefined, [916, -993, 1920, 906])], {
+      bounds: [908, -1088, 1936, 1009],
+    }),
+  ],
+  [
+    "too short for its window, and the time limit stops the first read",
+    5,
+    chromeWindow([longMail(400)], [shop()]),
+  ],
+])(
+  "a long page behind, %s: the agent gets the shown page, and its clicks go through",
+  async (_label, nodeMs, view) => {
+    const t = setup(view);
+    if (nodeMs) t.slow(nodeMs);
+    const seen = await t.state();
+    // The first read never reached the shown page.
+    expect(t.reads[0].text).not.toContain('"Buy"');
+    expect(seen.tree).not.toContain('"Mail ');
+    expect(seen.tree).not.toContain("Subscribe");
+    for (const read of t.reads)
+      expect(
+        codeOf(await t.call("click", { element: driverId(read, "Mail 7") })),
+      ).toBe("element_unknown");
+    expect(t.inputs()).toEqual([]);
+    ok(await t.call("click", { element: seen.id("Buy") }));
+    ok(await t.call("click", { x: 50, y: 60 }));
+    expect(t.inputs()).toEqual(["click", "click"]);
+  },
+);
+
+// An app whose page is right under the window and fills it: a read that
+// stopped in the page cannot tell it from a page behind.
+const appPage = (count: number): View => ({
+  bounds: BOUNDS,
+  root: {
+    role: "Window",
+    name: "App",
+    plain: true,
+    kids: [mail(buttons("Mail", count, -1040), [916, -1080, 1920, 1080])],
+  },
+});
+test.each<[string, number, Fault | undefined, string[]]>([
+  ["short", 20, undefined, ["read"]],
+  ["long", 1200, undefined, ["read", "large"]],
+  ["long, and the second read fails", 1200, "error", ["read", "large"]],
+  ["long, and the second read throws", 1200, "throw", ["read", "large"]],
+  [
+    "long, and the second read is degraded",
+    1200,
+    "degraded",
+    ["read", "large"],
+  ],
+  ["long, and the second read is empty", 1200, "empty", ["read", "large"]],
+])(
+  "an app page that fills its window (%s): its rows stay, and they can be clicked",
+  async (_label, count, fault, order) => {
+    const t = setup(appPage(count));
+    t.faults.push(undefined, fault);
+    const seen = await t.state();
+    expect(t.order).toEqual(order);
+    const rows = rowsOf(seen.tree).length;
+    expect(rows).toBeLessThanOrEqual(250);
+    expect(rows).toBeGreaterThan(Math.min(count, 200));
+    ok(await t.call("click", { element: seen.id("Mail 7") }));
+    ok(await t.call("click", { x: 50, y: 60 }));
+    expect(t.inputs()).toEqual(["click", "click"]);
+  },
+);
+
+// The second read is in a driver session of its own, so the driver does not
+// end its ids at the agent's next read.
+test("a new state ends the ids of the one before, also when that one took a second read", async () => {
+  const t = setup(longView());
+  const old = (await t.state()).id("Buy");
+  t.show(chromeWindow([], [shop([button("Cancel"), button("Buy")])]));
+  const again = await t.state();
+  expect(t.order).toEqual(["read", "large", "read"]);
+  expect(codeOf(await t.call("click", { element: old }))).toBe(
+    "element_unknown",
+  );
+  expect(t.inputs()).toEqual([]);
+  ok(await t.call("click", { element: again.id("Buy") }));
+});
+
+// The driver places x,y on the picture of the agent's own session: the first
+// read.
+test.each<[string, () => View]>([
+  ["behind a long page", longView],
+  ["in an app page that fills it", () => appPage(1200)],
+])(
+  "the window gets another size between the two reads (%s): the agent's picture has the size of the driver's",
+  async (_label, view) => {
+    const t = setup(view());
+    t.show((n) => {
+      if (n === 1) t.resize(150, 75);
+      return view();
+    });
+    const seen = await t.state({ screenshot: true });
+    expect(t.order).toEqual(["read", "large"]);
+    expect(pngSize(t.reads[1].png)).not.toEqual(pngSize(t.reads[0].png));
+    expect(pngSize(seen.result.png!)).toEqual(pngSize(t.reads[0].png));
+    // The frames in the tree are places in that picture.
+    expect(seen.result.snapshot).toBe(t.reads[0].snapshot);
+  },
+);
 
 test("a long shown page after a long page behind: the agent gets a normal read, and only the rows it sees are usable", async () => {
   const t = setup(chromeWindow([longMail()], [shop(buttons("Item", 900))]));

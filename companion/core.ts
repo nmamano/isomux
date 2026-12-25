@@ -119,6 +119,15 @@ export const CHECK_SESSION = "isomux-scroll-check";
 // pages behind come first. These limits reach the shown page; the time is
 // below CHECK_READ_MS.
 const PAST_PAGES = { max_elements: 5000, timeout_ms: 4000 };
+// The driver session of the agent's second read: in the agent's own session
+// it would end the ids of the first one, and the first one can still be the
+// answer. A click takes ids of any session.
+const PAST_PAGES_SESSION = "isomux-past-pages";
+
+const pictureSize = (result: ToolResult | undefined) => {
+  const png = result?.images.find((i) => i.mimeType === "image/png")?.data;
+  return png ? pngSize(png) : undefined;
+};
 
 const pagesDetail = (count: number) =>
   count === 1
@@ -681,8 +690,13 @@ export function createCore(given: CoreDeps): Core {
   // The snapshot of each window's last read.
   const lastRead = new Map<number, string>();
   // The snapshots of the larger reads since each window's last read: the ids
-  // of all of them are good.
-  const further = new Map<number, { more?: string; find?: string }>();
+  // of all of them are good. state: the last read itself when it is a second
+  // read past the pages behind. The driver does not end the ids of any of
+  // them at the agent's next read, so the companion forgets them there.
+  const further = new Map<
+    number,
+    { more?: string; find?: string; state?: string }
+  >();
   // The screenshot of each of these reads, for the last IMAGES_KEPT windows
   // read, in memory only: it leaves the computer only as a crop an agent asks
   // for.
@@ -731,11 +745,14 @@ export function createCore(given: CoreDeps): Core {
     snapshot: string | undefined,
     png: string | undefined,
     tail: Tail | undefined,
+    pastPages: boolean,
   ) => {
     const old = further.get(window);
     forget(old?.more);
     forget(old?.find);
+    forget(old?.state);
     further.delete(window);
+    if (pastPages && snapshot) further.set(window, { state: snapshot });
     tails.delete(window);
     if (tail) tails.set(window, tail);
     while (tails.size > IMAGES_KEPT) tails.delete(tails.keys().next().value!);
@@ -1879,12 +1896,14 @@ export function createCore(given: CoreDeps): Core {
 
   // The agent's read. On Windows a web page behind the shown one is left
   // out, and a read that such a page used up is done again with more room.
-  // details: what the agent is told about it.
+  // details: what the agent is told about it. pastPages: the answer is that
+  // second read.
   async function stateRead(base: Base): Promise<{
     result: ToolResult;
     shown?: ShownPage[];
     details: string[];
     tail?: Tail;
+    pastPages?: boolean;
   }> {
     // "both" adds each element's frame to the markdown tree.
     const args = { ...base, tree_format: "both" };
@@ -1923,14 +1942,32 @@ export function createCore(given: CoreDeps): Core {
     if (first.isError) return { result: first, details: [] };
     const pages =
       (deps.platform ?? "win32") === "win32" ? webPages(first) : undefined;
-    if (!pages?.behind.length)
+    const cut = first.structured?.truncated === true;
+    if (!pages || (!pages.behind.length && !(cut && pages.guessed)))
       return answer(first, treeRows(first).rows, pages?.shown, []);
     let read = first;
     let found = pages;
-    if (first.structured?.truncation_reason === "node_budget") {
-      const second = await readWindow({ ...args, ...PAST_PAGES }).catch(
-        () => undefined,
-      );
+    if (cut) {
+      let second = await readWindow({
+        ...args,
+        ...PAST_PAGES,
+        session: PAST_PAGES_SESSION,
+      }).catch(() => undefined);
+      // The driver places x,y on the picture of the agent's own session, the
+      // first one. After a resize the second one has other places.
+      const [own, other] = [first, second].map(pictureSize);
+      if (
+        own &&
+        other &&
+        (own.width !== other.width || own.height !== other.height)
+      )
+        second = undefined;
+      // The second read did not find a shown page: the guess stays.
+      if (
+        !pages.behind.length &&
+        (!second || !webPages(second, true)?.shown.length)
+      )
+        return answer(first, treeRows(first).rows, pages.shown, []);
       if (!second || second.isError)
         // The first read has only a part of the pages behind. Its picture is
         // still good.
@@ -1947,16 +1984,19 @@ export function createCore(given: CoreDeps): Core {
       found = webPages(second, true)!;
     }
     const { result, rows, more } = cutTree(read, found, TREE_ROWS);
-    return answer(
-      result,
-      rows,
-      found.shown,
-      [
-        ...(found.shown.length ? [] : [NO_PAGE_DETAIL]),
-        ...(found.behind.length ? [pagesDetail(found.behind.length)] : []),
-      ],
-      more,
-    );
+    return {
+      ...answer(
+        result,
+        rows,
+        found.shown,
+        [
+          ...(found.shown.length ? [] : [NO_PAGE_DETAIL]),
+          ...(found.behind.length ? [pagesDetail(found.behind.length)] : []),
+        ],
+        more,
+      ),
+      pastPages: cut,
+    };
   }
 
   // Keeps what the companion knows of a read. before: the open windows at
@@ -2523,7 +2563,8 @@ export function createCore(given: CoreDeps): Core {
         // last screenshot it took. The image goes to the office only when
         // asked.
         const before = openWindows();
-        const { result, shown, details, tail } = await stateRead(base);
+        const { result, shown, details, tail, pastPages } =
+          await stateRead(base);
         if (result.isError) return driverAnswer(result);
         const { snapshot, captured, rows } = recordRead(
           t.window,
@@ -2531,7 +2572,7 @@ export function createCore(given: CoreDeps): Core {
           shown,
           before,
         );
-        keepRead(t.window, snapshot, captured, tail);
+        keepRead(t.window, snapshot, captured, tail, pastPages === true);
         readSince?.add(t.window);
         // Frames only with a screenshot: with none, they point to pixels
         // that do not exist.

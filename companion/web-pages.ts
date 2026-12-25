@@ -19,13 +19,18 @@ export interface WebPages {
   shown: ShownPage[];
   // Each page behind: the indexes of its first and its last row.
   behind: { first: number; last: number }[];
+  // The shown pages are right under the window, and the browser's own rows
+  // have none: a read that stopped early can have missed the shown page.
+  guessed: boolean;
 }
 
 // Smaller Documents are icons of the browser's toolbar.
 const PAGE_MIN = 100;
-// A page behind is at the window's corner and shorter than the window. The
-// window's rectangle has hidden edges of up to 16 px on each side (240 dpi),
-// so a page that fills its window can be 32 px shorter.
+// A page behind is at the window's corner and does not fit the window: it is
+// too short, or it kept the size of a larger window. The window's rectangle
+// has hidden edges of up to 16 px on each side (240 dpi), so a page that
+// fills its window can be 32 px shorter. A minimized window's rectangle is
+// smaller than any page and says nothing.
 const CORNER = 20;
 const SHORTER = 48;
 
@@ -82,10 +87,14 @@ export function webPages(
     window !== undefined &&
     finite(window.x) &&
     finite(window.y) &&
+    finite(window.width) &&
     finite(window.height) &&
+    window.height >= PAGE_MIN &&
     Math.abs(p.x - window.x) <= CORNER &&
     Math.abs(p.y - window.y) <= CORNER &&
-    window.height - p.h >= SHORTER;
+    (window.height - p.h >= SHORTER ||
+      p.h - window.height > CORNER ||
+      p.w - window.width > CORNER);
 
   const shown = [...inBrowser];
   const behind: WebPages["behind"] = [];
@@ -102,7 +111,7 @@ export function webPages(
       });
     } else if (isShown(page)) shown.push(page);
   }
-  return { shown, behind };
+  return { shown, behind, guessed: shown.length > inBrowser.length };
 }
 
 const isBehind = (index: unknown, pages: WebPages) =>

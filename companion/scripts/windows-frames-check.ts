@@ -8,6 +8,12 @@
 //     one set of cases: bar-second, tabs-second, tabs-main, windows or
 //     bar-main. It stops after RUN_MS. Exit 0: every step ran, whatever the
 //     frames were; the log's summary has the results.
+//   windows-frames-check.exe <log file>
+//     the set tabs-companion: several tabs, read and clicked through the
+//     companion's own code (windows-tabs-steps.ts), with the companion's
+//     driver version, which it downloads before anything shows. It stops
+//     after TABS_RUN_MS. Exit 0: every step PASS; 1: a FAIL or an error; 3: a
+//     step gave NO VERDICT, because the window was not in its state.
 //
 // It uses only its own things: a Chrome with a new temporary profile, a page
 // on localhost and its own driver. It never touches the member's Chrome and
@@ -37,14 +43,20 @@ import {
 import { release, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { inflateSync } from "node:zlib";
+import type { ComputerResult } from "../../shared/computer-protocol";
+import { createCore } from "../core";
 import {
+  CUA_DRIVER_VERSION,
   DRIVER_ENV,
   DRIVER_MCP_ARGS,
   disableDriverUpdateCheck,
 } from "../driver";
-import { loadWin32 } from "../identity";
+import { appKey, GrantStore } from "../grants";
+import { createResolver, loadWin32 } from "../identity";
 import { McpClient, type ToolResult } from "../mcp";
+import { loadDesktop as loadCompanionDesktop } from "../windows-desktop";
 import { POWERSHELL } from "../windows-system";
+import { tabsSteps, type StepResult } from "./windows-tabs-steps";
 
 // The Windows zips and their SHA-256 in each release's SHA256SUMS.
 const DRIVERS: Record<string, string> = {
@@ -58,10 +70,14 @@ const SETS = [
   "windows",
   "bar-main",
 ] as const;
-type CaseSet = (typeof SETS)[number];
+type DriverSet = (typeof SETS)[number];
+type CaseSet = DriverSet | "tabs-companion";
 const TITLE = "Isomux frames check";
 // For one set.
 const RUN_MS = 75_000;
+const TABS_RUN_MS = 150_000;
+// Whoever starts the program waits a limited time for it.
+const DOWNLOAD_MS = 100_000;
 const CLEANUP_MS = 15_000;
 // chrome/app/chrome_command_ids.h: a new tab beside this one (split view).
 const IDC_NEW_SPLIT_TAB = 34057;
@@ -116,13 +132,17 @@ const box = (b: Box | undefined) =>
 const rowsOf = (r: ToolResult, key: "elements" | "observations") =>
   (Array.isArray(r.structured?.[key]) ? r.structured[key] : []) as Row[];
 
-async function prepare(folder: string) {
+async function prepare(folder: string, versions = Object.keys(DRIVERS)) {
   mkdirSync(folder, { recursive: true });
-  for (const [version, sha256] of Object.entries(DRIVERS)) {
+  for (const version of versions) {
+    const sha256 = DRIVERS[version];
+    if (!sha256) throw new Error(`no SHA-256 for driver ${version}`);
     const target = join(folder, version);
     if (existsSync(join(target, "cua-driver.exe"))) continue;
     const url = `https://github.com/trycua/cua/releases/download/cua-driver-rs-v${version}/cua-driver-rs-${version}-windows-x86_64-binary.zip`;
-    const answer = await fetch(url);
+    const answer = await fetch(url, {
+      signal: AbortSignal.timeout(DOWNLOAD_MS),
+    });
     if (!answer.ok) throw new Error(`${version}: HTTP ${answer.status}`);
     const bytes = new Uint8Array(await answer.arrayBuffer());
     if (createHash("sha256").update(bytes).digest("hex") !== sha256)
@@ -441,6 +461,7 @@ button{position:absolute;width:160px;height:40px;border:0;padding:0;border-radiu
 <input id="text" aria-label="text ${page}" style="position:absolute;left:180px;top:340px;width:120px">
 <input id="slider" type="range" min="0" max="100" value="0" aria-label="slider ${page}" style="position:absolute;left:40px;top:390px;width:300px;margin:0">
 <p style="position:absolute;left:40px;top:430px">The Isomux check uses this window. It closes by itself.</p>
+${page === "long" ? Array.from({ length: 300 }, (_, i) => `<button aria-label="row${i} long" style="height:18px;left:40px;top:${480 + i * 20}px"></button>`).join("") : ""}
 <script>
 const send = (path, body) => fetch(path, { method: "POST", body: JSON.stringify(body) });
 addEventListener("mousedown", (e) => send("/press", { page: ${JSON.stringify(page)}, on: e.target.id || e.target.tagName,
@@ -616,14 +637,15 @@ async function run(folder: string, version: string, set: CaseSet) {
       process.exit(2);
     }, CLEANUP_MS);
   };
+  const runMs = set === "tabs-companion" ? TABS_RUN_MS : RUN_MS;
   const limit = setTimeout(() => {
     stopped = true;
-    say(`ERROR stopped after ${RUN_MS / 1000} s`);
+    say(`ERROR stopped after ${runMs / 1000} s`);
     endSoon();
     driver?.close();
     browser?.close();
     chrome?.kill();
-  }, RUN_MS);
+  }, runMs);
 
   // The member's window that has the focus, read right before each step that
   // can bring our Chrome in front, so the focus goes back to where the
@@ -1127,6 +1149,129 @@ async function run(folder: string, version: string, set: CaseSet) {
     );
   };
 
+  // The tabs of tabsSet, read and clicked through the companion's own code.
+  const companionSet = async (m: Monitor): Promise<StepResult[]> => {
+    const c = await startChrome();
+    const problem = await place(c.window, normal(m));
+    if (problem) say(problem);
+    await maximize(c.window);
+    const cua = driver!;
+    const resolver = createResolver({
+      platform: "win32",
+      listWindows: async () => {
+        const { structured } = await cua.call("list_windows", {});
+        return (structured?.windows ?? []) as {
+          window_id: number;
+          pid: number;
+          app_name?: string;
+        }[];
+      },
+    });
+    const resolved = await resolver.resolveWindow(c.window);
+    if (resolved?.pid !== c.pid) throw new Error("Chrome was not identified");
+    // A grant for Chrome in the temporary folder, not the member's.
+    const grants = new GrantStore(join(dir, "grants.json"));
+    grants.allowForSession(appKey(resolved.identity));
+    const core = createCore({
+      platform: "win32",
+      driver: cua,
+      desktop: loadCompanionDesktop(),
+      resolveWindow: (id) => resolver.resolveWindow(id),
+      raiseWindow: (id) => resolver.raiseWindow!(id),
+      prompt: () => Promise.resolve("deny"),
+      grants,
+      ownProcess: () => false,
+      log: () => {},
+    });
+    const session = "isomux-frames-raw";
+    const targets = new Map<string, string>();
+    const results: StepResult[] = [];
+    const titleNow = () =>
+      desktop.windowsOf(c.pid).find((w) => w.window === c.window)?.title ?? "";
+    const shows = (page: string) => titleNow().startsWith(`${TITLE} ${page}`);
+    const look = (page: string) => {
+      if (!shows(page)) return `the window shows "${titleNow().slice(0, 60)}"`;
+      const shape = desktop.visibleRect(c.window);
+      const there = desktop.rootAt(
+        Math.round(shape.x + shape.w / 2),
+        Math.round(shape.y + shape.h / 2),
+      );
+      return there === c.window ? "" : "another window covers it";
+    };
+    let calls = 0;
+    await tabsSteps(
+      {
+        async core(action, args) {
+          goOn();
+          const from = Date.now();
+          const answer: ComputerResult = await core.handleCall({
+            kind: "call",
+            id: String(++calls),
+            agent: { id: "check", name: "Check" },
+            action,
+            args: { window: c.window, ...args },
+          });
+          say(
+            `${action} ${JSON.stringify(args)}: ${answer.ok ? `ok ${answer.detail ?? ""}` : `${answer.code} ${answer.error}`} [${Date.now() - from} ms]`,
+          );
+          return answer;
+        },
+        raw: (wide) =>
+          cua.call("get_window_state", {
+            pid: c.pid,
+            window_id: c.window,
+            tree_format: "both",
+            session,
+            ...(wide ? { max_elements: 5000, timeout_ms: 4000 } : {}),
+          }),
+        rawClick: (token) =>
+          cua.call("click", {
+            pid: c.pid,
+            window_id: c.window,
+            element_token: token,
+            delivery_mode: "background",
+            session,
+          }),
+        async openTab(page) {
+          goOn();
+          say(`--- tab ${page} opens in front`);
+          targets.set(page, await openTab(c.browser, page, "focus"));
+        },
+        async showTab(page) {
+          goOn();
+          say(`--- tab ${page} is shown again`);
+          await showTab(c.browser, targets.get(page)!);
+        },
+        async shrink() {
+          say("--- the window gets smaller");
+          const wrong = await place(c.window, normal(m));
+          return (
+            wrong ||
+            (desktop.facts(c.window).maximized ? "still maximized" : "")
+          );
+        },
+        look,
+        async onTop(page) {
+          goOn();
+          desktop.giveBack(prior, c.pid);
+          if (!win32.raise(c.window)) say("raise failed");
+          await until(() => shows(page), 2000);
+          await sleep(300);
+          return look(page);
+        },
+        presses: () => presses,
+        clearPresses: () => void (presses = []),
+        sleep,
+        say,
+      },
+      (result) => {
+        results.push(result);
+        report(`${result.verdict} ${result.name}: ${result.detail}`);
+      },
+    );
+    return results;
+  };
+
   // Chrome's "controlled by automated test software" bar: the same kind of
   // bar as the debugging bar.
   const barSet = async (where: string, m: Monitor, tabs: boolean) => {
@@ -1242,6 +1387,7 @@ async function run(folder: string, version: string, set: CaseSet) {
   };
 
   let failed = false;
+  let steps: StepResult[] = [];
   try {
     // 0.68.0 does not know the flag and exits.
     const args = version === "0.68.0" ? ["mcp"] : DRIVER_MCP_ARGS;
@@ -1252,6 +1398,7 @@ async function run(folder: string, version: string, set: CaseSet) {
     if (set === "bar-second") await barSet("second", monitor, true);
     else if (set === "bar-main") await barSet("main", monitor, false);
     else if (set === "windows") await windowsSet();
+    else if (set === "tabs-companion") steps = await companionSet(monitor);
     else await tabsSet(set === "tabs-main" ? "main" : "second", monitor);
   } catch (error) {
     failed = true;
@@ -1279,7 +1426,8 @@ async function run(folder: string, version: string, set: CaseSet) {
   }
   say("=== SUMMARY");
   for (const line of summary) say(line);
-  return failed || stopped ? 1 : 0;
+  if (failed || stopped || steps.some((s) => s.verdict === "FAIL")) return 1;
+  return steps.some((s) => s.verdict === "NO VERDICT") ? 3 : 0;
 }
 
 if (import.meta.main) {
@@ -1287,6 +1435,27 @@ if (import.meta.main) {
   if (process.platform !== "win32") {
     console.log("run this on Windows");
     process.exit(64);
+  }
+  if (mode && !folder && mode !== "prepare" && mode !== "run") {
+    logFile = resolve(mode);
+    const drivers = mkdtempSync(join(tmpdir(), "isomux-frames-driver-"));
+    let code = 1;
+    try {
+      await prepare(drivers, [CUA_DRIVER_VERSION]);
+      code = await run(drivers, CUA_DRIVER_VERSION, "tabs-companion");
+    } catch (error) {
+      say(`ERROR ${(error as Error).message}`);
+    }
+    // The driver's file is free a moment after it ends.
+    for (let i = 0; i < 20 && existsSync(drivers); i++)
+      try {
+        rmSync(drivers, { recursive: true, force: true });
+      } catch {
+        await sleep(250);
+      }
+    if (existsSync(drivers)) say(`ERROR the folder stayed: ${drivers}`);
+    say(`exit ${code}`);
+    process.exit(code);
   }
   if (mode === "prepare" && folder) {
     await prepare(resolve(folder));
@@ -1297,13 +1466,13 @@ if (import.meta.main) {
     folder &&
     Object.hasOwn(DRIVERS, version ?? "") &&
     log &&
-    SETS.includes(set as CaseSet)
+    SETS.includes(set as DriverSet)
   ) {
     logFile = resolve(log);
-    process.exit(await run(resolve(folder), version, set as CaseSet));
+    process.exit(await run(resolve(folder), version, set as DriverSet));
   }
   console.log(
-    `prepare <folder> | run <folder> <${Object.keys(DRIVERS).join("|")}> <log file> <${SETS.join("|")}>`,
+    `<log file> | prepare <folder> | run <folder> <${Object.keys(DRIVERS).join("|")}> <log file> <${SETS.join("|")}>`,
   );
   process.exit(64);
 }
