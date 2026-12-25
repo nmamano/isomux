@@ -249,13 +249,15 @@ describe("member voice: what the owner reads", () => {
       voiceInput: "browser",
       voiceOutput: "browser",
       voiceName: DEFAULT_VOICE_NAMES.google,
+      picked: { voiceInput: null, voiceOutput: null, voiceName: null },
+      office: {},
       keys: { openai: null, google: null },
     });
   });
 
-  // The read shows the stored choice, also a voice that the picked engine does
-  // not have: what was written is what is read.
-  it("reads the picked engine's default voice, then the voice as it was written", async () => {
+  // voiceName is the voice that is heard; `picked` keeps what was written, also
+  // a voice that the picked engine does not have.
+  it("reads the picked engine's voice, and the picked voice as it was written", async () => {
     const o = await office();
     const write = async (body: unknown) =>
       expect(
@@ -270,13 +272,23 @@ describe("member voice: what the owner reads", () => {
       const { body } = await call(o.srv, "GET", o.path, {
         session: o.owner.rawSessionId,
       });
-      const { voiceOutput, voiceName } = body as Record<string, unknown>;
-      return [voiceOutput, voiceName];
+      const { voiceOutput, voiceName, picked } = body as {
+        voiceOutput: string;
+        voiceName: string;
+        picked?: { voiceName: string | null };
+      };
+      return [voiceOutput, voiceName, picked?.voiceName];
     };
     await write({ voiceOutput: "openai" });
-    expect(await read()).toEqual(["openai", DEFAULT_VOICE_NAMES.openai]);
+    expect(await read()).toEqual(["openai", DEFAULT_VOICE_NAMES.openai, null]);
     await write({ voiceName: "Puck" });
-    expect(await read()).toEqual(["openai", "Puck"]);
+    expect(await read()).toEqual([
+      "openai",
+      DEFAULT_VOICE_NAMES.openai,
+      "Puck",
+    ]);
+    await write({ voiceName: "cedar" });
+    expect(await read()).toEqual(["openai", "cedar", "cedar"]);
   });
 
   // The key lines name where the SUBJECT's keys come from: here the member has
@@ -323,7 +335,6 @@ describe("member voice: a bad body", () => {
     const o = await office();
     for (const body of [
       { voiceInput: "Google" },
-      { voiceInput: null },
       { voiceOutput: "Google" },
       { voiceName: "robot" },
       { voiceOutput: "google", voiceName: "robot" },

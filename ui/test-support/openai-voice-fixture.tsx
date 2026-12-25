@@ -14,6 +14,7 @@ import {
   asMember,
   selfUserRecord,
   stateWithSelfUser,
+  withOfficeVoice,
 } from "./language-fixture.tsx";
 import { stubGlobal } from "./dom.ts";
 import { StateCtx, DispatchCtx, reducer } from "../store.tsx";
@@ -24,6 +25,7 @@ import { resetBetweenTestFiles } from "../test-file-resets.ts";
 type AgentInfo = import("../../shared/types.ts").AgentInfo;
 type VoiceInput = import("../../shared/voice.ts").VoiceInput;
 type VoiceProvider = import("../../shared/voice.ts").VoiceProvider;
+type VoiceChoice = import("../../shared/voice.ts").VoiceChoice;
 
 const agent = {
   id: "voice-agent",
@@ -319,11 +321,12 @@ function LiveStore({
   );
 }
 
-// `member` (asMember) signs in a member instead of the owner.
+// `member` (asMember) signs in a member instead of the owner; with
+// withOfficeVoice as its state, the office has a default.
 export function page(
   voiceInput: VoiceInput | undefined,
   draft = "",
-  member?: ReturnType<typeof asMember>,
+  member?: Partial<ReturnType<typeof asMember>>,
 ) {
   const self = { ...selfUserRecord(null), ...member?.record, voiceInput };
   const initial = stateWithSelfUser(null, {
@@ -349,11 +352,23 @@ export function page(
 
 // The member picks another mic in Integrations > Voice, on this page or on
 // another device: their record comes over the socket.
-export async function pickMic(voiceInput: VoiceInput) {
+// undefined: they go back to the office default.
+export async function pickMic(voiceInput: VoiceInput | undefined) {
   await act(async () =>
     liveDispatch({
       type: "user_self_updated",
       user: { ...selfUserRecord(null), voiceInput },
+    }),
+  );
+}
+
+// An owner changes the office's default, or a key comes or goes: the server
+// sends session_context again.
+export async function officeVoiceNow(officeVoice: VoiceChoice) {
+  await act(async () =>
+    liveDispatch({
+      type: "session_context",
+      context: withOfficeVoice(officeVoice).sessionContext!,
     }),
   );
 }

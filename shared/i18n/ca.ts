@@ -1836,7 +1836,7 @@ Coses que pots fer per ell:
   "integrations.voice.googleFree":
     "Amb una clau gratuïta, Google pot llegir i fer servir el que rep.",
   "integrations.voice.where":
-    "Si tries Google o OpenAI, el servidor de l'oficina li envia les teves gravacions o les respostes que llegeixes en veu alta.",
+    "Si es tria Google o OpenAI, el servidor de l'oficina li envia les teves gravacions o les respostes que llegeixes en veu alta.",
   "integrations.voice.whereTheirs":
     "Si es tria Google o OpenAI, el servidor de l'oficina li envia les gravacions de {member} o les respostes que llegeix en veu alta.",
   "integrations.voice.key.member":
@@ -1848,6 +1848,17 @@ Coses que pots fer per ell:
   "integrations.voice.key.secret":
     "{name} està desada com a secret. {engine} la necessita com a variable.",
   "integrations.voice.key.none": "Afegeix {name} per fer servir {engine}.",
+  "integrations.voice.officeDefault": "De l'oficina: {engine}",
+  "integrations.voice.officeWho":
+    "El predeterminat per a qui no ha triat pel seu compte",
+  "integrations.voice.officeWhoMember":
+    "El predeterminat per a qui no ha triat pel seu compte. Només els propietaris el poden canviar.",
+  "integrations.voice.key.noneOffice":
+    "Afegeix {name} a les variables de l'oficina. Sense aquesta variable, {engine} només funciona per als membres amb la seva pròpia clau.",
+  "integrations.voice.whereOffice":
+    "Si es tria Google o OpenAI, el servidor de l'oficina li envia les gravacions dels membres o les respostes que llegeixen en veu alta.",
+  "integrations.voice.loadFailed":
+    "No s'ha pogut carregar la configuració de veu.",
   "integrations.voice.saveFailed": "El canvi no s'ha desat.",
   "integrations.voice.key.theirs":
     "{engine} fa servir {name} de les variables de {member}.",
@@ -2826,6 +2837,7 @@ Coses que pots fer per ell:
   "asks.action.instructionsMember":
     "Instruccions de {member}, per a tots els seus agents",
   "asks.action.notSet": "Sense triar",
+  "asks.action.officeDefault": "Predeterminat de l'oficina",
   "asks.action.alertsStop":
     "El seu so i les seves notificacions push també s'aturen.",
   "asks.action.notifOn": "El seu so també s'activa.",
@@ -5649,6 +5661,8 @@ Coses que pots fer per ell:
   "apiCall.voice.speak": "Llegir un text en veu alta",
   "apiCall.memberVoice.read": "Llegir els ajustos de veu",
   "apiCall.memberVoice.save": "Desar els ajustos de veu",
+  "apiCall.officeVoice.read": "Llegir la veu predeterminada de l'oficina",
+  "apiCall.officeVoice.save": "Desar la veu predeterminada de l'oficina",
   "push.test": "Notificació de prova d'Isomux.",
   "push.turnEnd.title": "{agent} ha acabat",
   "push.settings.switch": "Notificacions",

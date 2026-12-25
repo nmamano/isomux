@@ -50,6 +50,7 @@ import type { StepRunDeps } from "./step-asks.ts";
 import { loadBackupSettings } from "./backup.ts";
 import { loadLogRetentionSettings } from "./storage-retention.ts";
 import { getUser, getUserById, wouldDeleteLeaveNoOwner } from "./users.ts";
+import { officeVoiceForMember } from "./office-voice.ts";
 import { versionOf } from "../shared/blob-version.ts";
 import { getRemovedMember, listRemovedMembers } from "./removed-members.ts";
 import { getUpdateStatus } from "./update-checker.ts";
@@ -172,6 +173,7 @@ export function officeStepRuns(deps: {
             ...(user.voiceInput ? { voiceInput: user.voiceInput } : {}),
             ...(user.voiceOutput ? { voiceOutput: user.voiceOutput } : {}),
             ...(user.voiceName ? { voiceName: user.voiceName } : {}),
+            officeVoice: officeVoiceForMember(user),
             accessible: [...deps.accessibleRoomIdsFor(user)],
             hidden: user.hidden,
             tucked: user.tucked,

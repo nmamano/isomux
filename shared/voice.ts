@@ -177,27 +177,96 @@ export const DEFAULT_VOICE_NAMES = {
   openai: "marin",
 } as const satisfies { [P in VoiceProvider]: VoiceNameOf<P> };
 
-// The voice a provider speaks with, for the name in the member's record: the
-// other provider's name gives the default.
+// The voice a provider speaks with: the first of the member's own name and the
+// office's that is one of the provider's, or the provider's default.
 export function voiceNameFor<P extends VoiceProvider>(
   provider: P,
-  stored: VoiceName | undefined,
+  own: VoiceName | undefined,
+  office?: VoiceName,
 ): VoiceNameOf<P> {
-  return isVoiceNameOf(provider, stored)
-    ? stored
+  if (isVoiceNameOf(provider, own)) return own;
+  return isVoiceNameOf(provider, office)
+    ? office
     : DEFAULT_VOICE_NAMES[provider];
 }
 
-// The voice name of a record as every read shows it: the stored one, or the
-// default of what reads aloud.
-export function savedVoiceName(record: {
+// What a member picked, or the office's default (Integrations > Voice, task
+// d1333d7b). Absent: not picked, or no default.
+export interface VoiceChoice {
+  voiceInput?: VoiceInput;
   voiceOutput?: VoiceOutput;
   voiceName?: VoiceName;
-}): VoiceName {
-  return (
-    record.voiceName ??
-    DEFAULT_VOICE_NAMES[record.voiceOutput === "openai" ? "openai" : "google"]
-  );
+}
+
+// What the mic and read aloud use for a member.
+export type ResolvedVoice = Required<VoiceChoice>;
+
+// A change of a VoiceChoice: null clears a field, an absent one stays.
+export type VoiceChange = {
+  [K in keyof ResolvedVoice]?: ResolvedVoice[K] | null;
+};
+
+export function changedVoice(
+  before: VoiceChoice,
+  change: VoiceChange,
+): VoiceChoice {
+  const next = <K extends keyof VoiceChoice>(key: K) =>
+    change[key] === undefined ? before[key] : change[key];
+  return voiceChoiceOf({
+    voiceInput: next("voiceInput"),
+    voiceOutput: next("voiceOutput"),
+    voiceName: next("voiceName"),
+  });
+}
+
+// The choice in stored or sent fields: an unknown value is left out, so it
+// reads as not picked.
+export function voiceChoiceOf(
+  value: Partial<Record<keyof VoiceChoice, unknown>>,
+): VoiceChoice {
+  return {
+    ...(isVoiceInput(value.voiceInput) ? { voiceInput: value.voiceInput } : {}),
+    ...(isVoiceOutput(value.voiceOutput)
+      ? { voiceOutput: value.voiceOutput }
+      : {}),
+    ...(isVoiceName(value.voiceName) ? { voiceName: value.voiceName } : {}),
+  };
+}
+
+// The office default as it applies to a member: an engine whose key does not
+// reach them is left out. The voice name stays, because a call can use it.
+export function officeVoiceFor(
+  office: VoiceChoice,
+  usable: Record<VoiceProvider, boolean>,
+): VoiceChoice {
+  const { voiceInput, voiceOutput, voiceName } = office;
+  return {
+    ...(isVoiceProvider(voiceInput) && usable[voiceInput]
+      ? { voiceInput }
+      : {}),
+    ...(isVoiceProvider(voiceOutput) && usable[voiceOutput]
+      ? { voiceOutput }
+      : {}),
+    ...(voiceName ? { voiceName } : {}),
+  };
+}
+
+// The member's own pick, else the office default that applies to them, else
+// the browser. Each field on its own.
+export function resolveVoice(
+  own: VoiceChoice,
+  office: VoiceChoice | undefined,
+): ResolvedVoice {
+  const voiceOutput = own.voiceOutput ?? office?.voiceOutput ?? "browser";
+  return {
+    voiceInput: own.voiceInput ?? office?.voiceInput ?? "browser",
+    voiceOutput,
+    // The browser's voices have no name here: the name waits for an engine.
+    voiceName:
+      voiceOutput === "browser"
+        ? (own.voiceName ?? office?.voiceName ?? DEFAULT_VOICE_NAMES.google)
+        : voiceNameFor(voiceOutput, own.voiceName, office?.voiceName),
+  };
 }
 
 export const VOICE_SPEAK_MODEL = "gemini-3.8-flash-lite-tts";

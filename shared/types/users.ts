@@ -7,7 +7,12 @@ import type { MemberPack } from "../pack-fit.ts";
 import type { PresencePage } from "../presence-pages.ts";
 import type { RecordingWord } from "../recording-redact.ts";
 import type { ThemeId } from "../theme-ids.ts";
-import type { VoiceInput, VoiceName, VoiceOutput } from "../voice.ts";
+import type {
+  VoiceChoice,
+  VoiceInput,
+  VoiceName,
+  VoiceOutput,
+} from "../voice.ts";
 import type { ClaudeFamilyModels } from "./models.ts";
 
 // Per-user record stored server-side in ~/.isomux/users.json. Keyed by
@@ -95,11 +100,11 @@ export interface UserRecord {
   // each browser keeps its own earlier pick, else the system's light or dark.
   theme?: ThemeId;
   // `voiceInput`: what the composer mic uses (shared/voice.ts). Absent means
-  // "browser", the default, so legacy records need no rewrite.
+  // not picked: the office default that applies, else "browser"
+  // (resolveVoice).
   voiceInput?: VoiceInput;
-  // `voiceOutput`: what read aloud uses; absent means "browser".
-  // `voiceName`: a Google or an OpenAI voice; absent means the default
-  // (savedVoiceName).
+  // `voiceOutput`: what read aloud uses, and `voiceName`, a Google or an
+  // OpenAI voice: absent as for `voiceInput`.
   voiceOutput?: VoiceOutput;
   voiceName?: VoiceName;
   // `recordingWords`: the member's words and their stand-ins for recording
@@ -179,6 +184,10 @@ export interface SessionContext {
   // The models Claude families run in this member's env (ClaudeFamilyModels),
   // for the model labels in the spawn and cronjob dialogs.
   claudeFamilyModels?: ClaudeFamilyModels;
+  // The office's voice default as it applies to this member (shared/voice.ts
+  // officeVoiceFor): only what a key that reaches them can run. Sent again
+  // when the default, a variable or a secret changes.
+  officeVoice?: VoiceChoice;
 }
 
 // Wire shape for an outstanding invite (owner UI). Raw token never crosses

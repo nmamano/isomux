@@ -27,6 +27,8 @@ const {
   world,
 } = await import("../test-support/call-fixture.tsx");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
+const { withOfficeVoice } =
+  await import("../test-support/language-fixture.tsx");
 const { fireEvent } = await import("@testing-library/react");
 
 setUpCalls();
@@ -68,7 +70,7 @@ it("spoken words go to the agent marked as a call, typed ones do not, and the an
   expect(world.elements).toEqual([]);
 });
 
-it("an answer is read in the member's own voice of Google", async () => {
+it("an answer is read in the member's own voice of Google, or else in the office's", async () => {
   const { container, pick } = await openChat({
     voiceInput: "google",
     voiceName: "Puck",
@@ -81,7 +83,26 @@ it("an answer is read in the member's own voice of Google", async () => {
   await pass(2_000);
   await say("And bread?");
   await answer(world.sent[1].clientMessageId, "No bread.");
-  expect(world.readings.map(({ voice }) => voice)).toEqual(["Puck", "Zephyr"]);
+  // An owner sets a voice for the office: the member's own still wins.
+  await frame({
+    type: "session_context",
+    context: withOfficeVoice({ voiceName: "Leda" }).sessionContext!,
+  });
+  await pass(2_000);
+  await say("And rice?");
+  await answer(world.sent[2].clientMessageId, "Some rice.");
+  // With no pick of a voice it is the office's, although OpenAI reads the chat
+  // aloud to this member.
+  await pick({ voiceName: undefined, voiceOutput: "openai" });
+  await pass(2_000);
+  await say("And tea?");
+  await answer(world.sent[3].clientMessageId, "No tea.");
+  expect(world.readings.map(({ voice }) => voice)).toEqual([
+    "Puck",
+    "Zephyr",
+    "Zephyr",
+    "Leda",
+  ]);
 });
 
 it("the agent learns what the member heard of an answer that they spoke over", async () => {

@@ -1834,7 +1834,7 @@ Cosas que puedes hacer por él:
   "integrations.voice.googleFree":
     "Con una clave gratuita, Google puede leer y usar lo que recibe.",
   "integrations.voice.where":
-    "Si eliges Google u OpenAI, el servidor de la oficina le envía tus grabaciones o las respuestas que lees en voz alta.",
+    "Si se elige Google u OpenAI, el servidor de la oficina le envía tus grabaciones o las respuestas que lees en voz alta.",
   "integrations.voice.whereTheirs":
     "Si se elige Google u OpenAI, el servidor de la oficina le envía las grabaciones de {member} o las respuestas que lee en voz alta.",
   "integrations.voice.key.member": "{engine} usa {name} de tus variables.",
@@ -1845,6 +1845,16 @@ Cosas que puedes hacer por él:
   "integrations.voice.key.secret":
     "{name} está guardada como secreto. {engine} la necesita como variable.",
   "integrations.voice.key.none": "Añade {name} para usar {engine}.",
+  "integrations.voice.officeDefault": "De la oficina: {engine}",
+  "integrations.voice.officeWho":
+    "Lo predeterminado para quien no ha elegido por su cuenta",
+  "integrations.voice.officeWhoMember":
+    "Lo predeterminado para quien no ha elegido por su cuenta. Solo los propietarios pueden cambiarlo.",
+  "integrations.voice.key.noneOffice":
+    "Añade {name} a las variables de la oficina. Sin ella, {engine} solo funciona para los miembros con su propia clave.",
+  "integrations.voice.whereOffice":
+    "Si se elige Google u OpenAI, el servidor de la oficina le envía las grabaciones de los miembros o las respuestas que leen en voz alta.",
+  "integrations.voice.loadFailed": "No se pudo cargar la configuración de voz.",
   "integrations.voice.saveFailed": "El cambio no se guardó.",
   "integrations.voice.key.theirs":
     "{engine} usa {name} de las variables de {member}.",
@@ -2828,6 +2838,7 @@ Cosas que puedes hacer por él:
   "asks.action.instructionsMember":
     "Instrucciones de {member}, para todos sus agentes",
   "asks.action.notSet": "Sin elegir",
+  "asks.action.officeDefault": "Predeterminado de la oficina",
   "asks.action.alertsStop":
     "Su sonido y sus notificaciones push también se detienen.",
   "asks.action.notifOn": "Su sonido también se activa.",
@@ -5645,6 +5656,8 @@ Cosas que puedes hacer por él:
   "apiCall.voice.speak": "Leer un texto en voz alta",
   "apiCall.memberVoice.read": "Leer los ajustes de voz",
   "apiCall.memberVoice.save": "Guardar los ajustes de voz",
+  "apiCall.officeVoice.read": "Leer la voz predeterminada de la oficina",
+  "apiCall.officeVoice.save": "Guardar la voz predeterminada de la oficina",
   "push.test": "Notificación de prueba de Isomux.",
   "push.turnEnd.title": "{agent} ha terminado",
   "push.settings.switch": "Notificaciones",

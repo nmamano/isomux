@@ -17,6 +17,8 @@ import type { RoomPet } from "./pets.ts";
 import type { RoomSkin } from "./room-skins.ts";
 import type { RoomDecor, RoomDecorPatch } from "./room-decor.ts";
 import type {
+  ResolvedVoice,
+  VoiceChoice,
   VoiceInput,
   VoiceName,
   VoiceOutput,
@@ -1017,9 +1019,10 @@ export const INBOX_SEEN_MAX = 500;
 export type PreferencesReq = Partial<{
   language: SupportedLanguageCode | null;
   theme: ThemeId;
-  voiceInput: VoiceInput;
-  voiceOutput: VoiceOutput;
-  voiceName: VoiceName;
+  // null: back to not picked, so the office default applies.
+  voiceInput: VoiceInput | null;
+  voiceOutput: VoiceOutput | null;
+  voiceName: VoiceName | null;
   recordingWords: RecordingWord[];
   inboxDismissed: string[];
 }>;
@@ -1074,12 +1077,26 @@ export type MemberVoiceReq = Pick<
   (typeof VOICE_PREFERENCE_KEYS)[number]
 >;
 
-// memberVoice.get: the member's saved choices with the defaults filled, and
-// where THAT member's keys come from (never a value).
-export interface MemberVoiceRes extends VoiceStatusRes {
+// memberVoice.get: what the member's mic and read aloud use, what they picked
+// themselves, the office default that applies to them, and where THAT member's
+// keys come from (never a value).
+export interface MemberVoiceRes extends VoiceStatusRes, ResolvedVoice {
+  // Optional only while a new UI bundle can talk to the old server before the
+  // server-side half of an update restarts.
+  picked?: { [K in keyof ResolvedVoice]: ResolvedVoice[K] | null };
+  office?: VoiceChoice;
+}
+
+// officeVoice.update (PATCH /api/office/voice): the default for the members
+// who have not picked for themselves. "browser" and null both clear an engine.
+export type OfficeVoiceReq = MemberVoiceReq;
+
+// officeVoice.get: the default, and where the keys that reach every member
+// come from (never a value).
+export interface OfficeVoiceRes extends VoiceStatusRes {
   voiceInput: VoiceInput;
   voiceOutput: VoiceOutput;
-  voiceName: VoiceName;
+  voiceName: VoiceName | null;
 }
 
 // integrationChanges.list (GET /api/me/integration-changes): the Integrations

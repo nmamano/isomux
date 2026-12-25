@@ -76,8 +76,14 @@ export function CallBar({
   const call = useActiveCall();
   const { t } = useI18n();
   const dispatch = useDispatch();
-  const { drafts, isMobile } = useAppState();
-  const voice = voiceNameFor("google", useSelfUser()?.voiceName);
+  const { drafts, isMobile, sessionContext } = useAppState();
+  // Google reads on a call, also for a member whose read aloud is on another
+  // engine.
+  const voice = voiceNameFor(
+    "google",
+    useSelfUser()?.voiceName,
+    sessionContext?.officeVoice?.voiceName,
+  );
   const locale = useSpeechLocale();
   const draftsRef = useRef(drafts);
   useLayoutEffect(() => {

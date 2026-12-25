@@ -1642,6 +1642,15 @@ export const zh: Catalog = {
   "integrations.voice.key.secret":
     "{name} 保存为密钥。{engine} 需要将它设为变量。",
   "integrations.voice.key.none": "添加 {name} 后才能使用 {engine}。",
+  "integrations.voice.officeDefault": "办公室默认：{engine}",
+  "integrations.voice.officeWho": "适用于尚未自行选择的成员",
+  "integrations.voice.officeWhoMember":
+    "适用于尚未自行选择的成员。只有所有者可以更改。",
+  "integrations.voice.key.noneOffice":
+    "请将 {name} 添加到办公室变量。否则，{engine} 仅对拥有自己密钥的成员可用。",
+  "integrations.voice.whereOffice":
+    "选择 Google 或 OpenAI 后，办公室服务器会将成员的录音或他们朗读的回复发送给它。",
+  "integrations.voice.loadFailed": "无法加载语音设置。",
   "integrations.voice.saveFailed": "更改未保存。",
   "integrations.voice.key.theirs": "{engine} 使用 {member} 的变量中的 {name}。",
   "integrations.voice.key.noneTheirs":
@@ -2510,6 +2519,7 @@ export const zh: Catalog = {
   "asks.action.instructionsRoom": "房间 {room} 的指令，适用于其中所有智能体",
   "asks.action.instructionsMember": "{member} 的指令，适用于其所有智能体",
   "asks.action.notSet": "未设置",
+  "asks.action.officeDefault": "办公室默认",
   "asks.action.alertsStop": "它的声音和推送通知也会停止。",
   "asks.action.notifOn": "它的声音也会打开。",
   "asks.action.backupHolds":
@@ -5025,6 +5035,8 @@ export const zh: Catalog = {
   "apiCall.voice.speak": "朗读文本",
   "apiCall.memberVoice.read": "读取语音设置",
   "apiCall.memberVoice.save": "保存语音设置",
+  "apiCall.officeVoice.read": "读取办公室的默认语音设置",
+  "apiCall.officeVoice.save": "保存办公室的默认语音设置",
   "push.test": "来自 Isomux 的测试通知。",
   "push.turnEnd.title": "{agent} 已完成",
   "push.settings.switch": "通知",

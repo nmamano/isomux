@@ -46,7 +46,7 @@ import type {
   SendMessageReq,
   PreferencesReq,
   MemberVoiceReq,
-  MemberVoiceRes,
+  OfficeVoiceReq,
   PagerSettingsReq,
   MailSmtpReq,
   MailSettingsWire,
@@ -90,7 +90,13 @@ import {
   accountUsageOrder,
   accountUsageRowShape,
 } from "../shared/account-usage.ts";
-import { savedVoiceName } from "../shared/voice.ts";
+import {
+  DEMO_VOICE_KEYS,
+  demoMemberVoice,
+  demoOfficeVoice,
+  setDemoOfficeVoice,
+  withDemoVoice,
+} from "./demo-voice.ts";
 import type {
   AgentBackendType,
   AgentCapabilities,
@@ -5520,12 +5526,9 @@ export async function demoApi(
         : undefined;
       if (!existing) return undefined;
       const updated: UserRecord = {
-        ...existing,
+        ...withDemoVoice(existing, b),
         language: b.language !== undefined ? b.language : existing.language,
         ...(b.theme !== undefined ? { theme: b.theme } : {}),
-        ...(b.voiceInput !== undefined ? { voiceInput: b.voiceInput } : {}),
-        ...(b.voiceOutput !== undefined ? { voiceOutput: b.voiceOutput } : {}),
-        ...(b.voiceName !== undefined ? { voiceName: b.voiceName } : {}),
         ...(b.recordingWords !== undefined
           ? { recordingWords: b.recordingWords }
           : {}),
@@ -5541,7 +5544,12 @@ export async function demoApi(
       return { computers: [] };
     // The Voice tab: the demo has no voice key.
     case "GET /api/voice":
-      return { keys: { openai: null, google: null } };
+      return DEMO_VOICE_KEYS;
+    case "GET /api/office/voice":
+      return demoOfficeVoice();
+    case "PATCH /api/office/voice":
+      setDemoOfficeVoice(body as OfficeVoiceReq);
+      return undefined;
     // The WhatsApp card of the Messaging tab: the demo has no phone to link.
     case "GET /api/whatsapp":
       return { state: "unlinked" };
@@ -6139,18 +6147,12 @@ export async function demoApi(
     if (!existing) throw new ApiError(404, "not_found", "");
     if (method === "PATCH") {
       const b = (body ?? {}) as MemberVoiceReq;
-      const updated: UserRecord = { ...existing, ...b };
+      const updated = withDemoVoice(existing, b);
       users.set(key, updated);
       shimEmit({ type: "user_updated", user: updated });
       return undefined;
     }
-    const res: MemberVoiceRes = {
-      voiceInput: existing.voiceInput ?? "browser",
-      voiceOutput: existing.voiceOutput ?? "browser",
-      voiceName: savedVoiceName(existing),
-      keys: { openai: null, google: null },
-    };
-    return res;
+    return demoMemberVoice(existing);
   }
   const viewer = {
     userId: sessionContext?.userId ?? null,

@@ -67,6 +67,7 @@ import {
   generateRoomId,
   MAX_UPLOAD_BYTES,
 } from "../shared/types.ts";
+import { voiceChoiceOf, type VoiceChoice } from "../shared/voice.ts";
 import { errMessage } from "../shared/errors.ts";
 import { isSafeId, requireSafeId } from "./safe-id.ts";
 import { normalizePublicOrigin } from "../shared/public-origin.ts";
@@ -1581,6 +1582,19 @@ export function saveMemberUsageCap(enabled: boolean): void {
   saveOfficeConfigField("memberUsageCap", enabled);
 }
 
+// The office's voice default (server/office-voice.ts), beside the settings in
+// office-config.json. An absent or unknown value reads as no default.
+export function loadOfficeVoice(): VoiceChoice {
+  const { voice } = readOfficeConfigRaw();
+  return typeof voice === "object" && voice !== null
+    ? voiceChoiceOf(voice)
+    : {};
+}
+
+export function saveOfficeVoice(voice: VoiceChoice): void {
+  saveOfficeConfigField("voice", voice);
+}
+
 // The fallback to the office sign-in (server/provider-fallback.ts), beside
 // the settings in office-config.json. An absent switch reads as off.
 export function loadProviderFallback(): boolean {
@@ -1782,6 +1796,7 @@ export const OFFICE_CONFIG_OFFICE_KEYS: readonly string[] = [
   "recordTerminals",
   "claudeIsomuxLabel",
   "limitResume",
+  "voice",
   "freeModelMarkBackfillDone",
   "backupIntervalHours",
   "backupRetention",

@@ -42,7 +42,12 @@ import type { GhostVariant } from "../shared/avatar.ts";
 import type { MemberPack } from "../shared/pack-fit.ts";
 import type { SupportedLanguageCode } from "../shared/languages.ts";
 import type { ThemeId } from "../shared/theme-ids.ts";
-import type { VoiceInput, VoiceName, VoiceOutput } from "../shared/voice.ts";
+import type {
+  VoiceChoice,
+  VoiceInput,
+  VoiceName,
+  VoiceOutput,
+} from "../shared/voice.ts";
 import type { AskStore } from "./asks.ts";
 import type { SecretScope } from "./secret-store.ts";
 import type { StorageApplied } from "./office-storage-routes.ts";
@@ -326,6 +331,8 @@ export interface MemberSettings {
   voiceInput?: VoiceInput;
   voiceOutput?: VoiceOutput;
   voiceName?: VoiceName;
+  // The office's voice default as it applies to the member.
+  officeVoice: VoiceChoice;
   accessible: readonly string[];
   hidden: readonly string[];
   tucked: readonly string[];

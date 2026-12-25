@@ -405,6 +405,7 @@ describe("route table: managed office env is owner-only", () => {
       "officeMcpServers.delete",
       "officeMcpServers.test",
       "officeMcpServers.signIn",
+      "officeVoice.update",
     ]) {
       const route = API_ROUTES.find((r) => r.opId === opId)!;
       const allowed = (candidate: Identity) =>
@@ -451,6 +452,7 @@ describe("route table: managed office env is owner-only", () => {
       "officeEnv.names",
       "officeSecrets.list",
       "officeMcpServers.list",
+      "officeVoice.get",
     ]) {
       const route = API_ROUTES.find((r) => r.opId === opId)!;
       const allowed = (candidate: Identity) =>

@@ -169,6 +169,8 @@ const API_REACHABLE_OPIDS = [
   "memberVoice.get",
   "memberRecordingWords.get",
   "memberVoice.update",
+  "officeVoice.get",
+  "officeVoice.update",
   "pagerSettings.get",
   "pagerSettings.update",
   "pagerSettings.test",

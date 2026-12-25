@@ -3,8 +3,10 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   type CSSProperties,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { pickVoice } from "../browser-voices.ts";
 import { useSpeechLocale } from "../hooks/useSpeechLocale.ts";
@@ -15,7 +17,7 @@ import {
 } from "../../shared/languages.ts";
 import { useI18n } from "../i18n.tsx";
 import { hasWords, spokenText, stripMarkdown } from "../spoken-text.ts";
-import { useSelfUser } from "../hooks/useSelfUser.ts";
+import { useVoiceChoice } from "../hooks/useVoiceChoice.ts";
 import {
   useStreamedSpeech,
   type SpeechError,
@@ -129,18 +131,43 @@ export function SpeakButton({
   getText: () => string;
   size?: number;
 }) {
-  const self = useSelfUser();
-  const output = self?.voiceOutput ?? "browser";
+  const choice = useVoiceChoice();
+  const output = choice?.voiceOutput ?? "browser";
+  // The engine can change while the browser reads: the member picks another
+  // one on another device, or an owner changes the office default. The button
+  // that would stop the browser goes, so the reading does too.
+  const outputRef = useRef(output);
+  const browserReadsRef = useRef(false);
+  useEffect(() => {
+    const before = outputRef.current;
+    outputRef.current = output;
+    if (
+      before === "browser" &&
+      output !== "browser" &&
+      browserReadsRef.current
+    ) {
+      browserReadsRef.current = false;
+      speechSynthesis.cancel();
+    }
+  }, [output]);
   if (output === "browser")
-    return <BrowserSpeakButton getText={getText} size={size} />;
+    return (
+      <BrowserSpeakButton
+        getText={getText}
+        size={size}
+        readsRef={browserReadsRef}
+      />
+    );
   // Integrations > Voice. The provider reads the reply on the office server's
   // call; it never falls back to the device's voices without a word.
   return (
     <StreamedSpeakButton
+      // A reading ends with its engine.
+      key={output}
       getText={getText}
       size={size}
       provider={output}
-      voice={voiceNameFor(output, self?.voiceName)}
+      voice={voiceNameFor(output, choice?.voiceName)}
     />
   );
 }
@@ -148,11 +175,21 @@ export function SpeakButton({
 function BrowserSpeakButton({
   getText,
   size,
+  readsRef,
 }: {
   getText: () => string;
   size: number;
+  // Whether this button's reading runs, for SpeakButton once this one is gone.
+  readsRef: RefObject<boolean>;
 }) {
-  const [speaking, setSpeaking] = useState(false);
+  const [speaking, setSpeakingState] = useState(false);
+  const setSpeaking = useCallback(
+    (next: boolean) => {
+      readsRef.current = next;
+      setSpeakingState(next);
+    },
+    [readsRef],
+  );
   const i18n = useI18n();
   const locale = useSpeechLocale();
   const voices = useVoices();
@@ -187,7 +224,7 @@ function BrowserSpeakButton({
 
     setSpeaking(true);
     speechSynthesis.speak(utterance);
-  }, [getText, speaking, locale, voice, noVoiceForLanguage]);
+  }, [getText, speaking, setSpeaking, locale, voice, noVoiceForLanguage]);
 
   if (typeof speechSynthesis === "undefined") return null;
 

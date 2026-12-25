@@ -42,7 +42,7 @@ import {
   useRecordedDictation,
   type RecordedDictation,
 } from "./useRecordedDictation.ts";
-import { useSelfUser } from "./useSelfUser.ts";
+import { useVoiceChoice } from "./useVoiceChoice.ts";
 import { useSpeechLocale } from "./useSpeechLocale.ts";
 
 export interface ComposerVoiceOptions {
@@ -90,7 +90,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   const i18n = useI18n();
   const optsRef = useRef(opts);
   const speechLocale = useSpeechLocale();
-  const self = useSelfUser();
+  const choice = useVoiceChoice();
   const [browserMic, setBrowserMic] = useState<BrowserMic>("idle");
   const browserMicRef = useRef<BrowserMic>("idle");
   // The latest press on the browser's mic. An answer or an error line that
@@ -106,7 +106,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   // A recorded engine never falls back to the browser's recognizer, which would
   // send the audio to the browser vendor. Until the member's own record arrives
   // the choice is unknown, so there is no mic.
-  const voiceInput = self?.voiceInput ?? "browser";
+  const voiceInput = choice?.voiceInput ?? "browser";
   const recorderMimeType =
     typeof MediaRecorder !== "undefined" && navigator.mediaDevices
       ? pickRecorderMimeType((type) => MediaRecorder.isTypeSupported(type))
@@ -116,7 +116,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   const held = useMicIsHeld();
   const micShown =
     !held &&
-    self !== null &&
+    choice !== null &&
     micAvailable({
       speechRecognition: Boolean(SpeechRecognition),
       voiceInput,
@@ -124,7 +124,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
       recorderMimeType,
     });
   const micNeedsHttps =
-    self !== null &&
+    choice !== null &&
     !window.isSecureContext &&
     (recording ? recorderMimeType !== null : Boolean(SpeechRecognition));
   const micShownRef = useRef(micShown);
@@ -322,6 +322,17 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     startRef.current = start;
     stopRef.current = stop;
   });
+  // The engine can change while the mic runs: the member picks another one on
+  // another device, or an owner changes the office default. Between the browser
+  // and an engine the button no longer stands for what runs, so that stops and
+  // its words stay. Between engines the recording goes on, for the new one.
+  const engineRef = useRef(voiceInput);
+  useEffect(() => {
+    const before = engineRef.current;
+    engineRef.current = voiceInput;
+    if (before !== voiceInput && [before, voiceInput].includes("browser"))
+      stopRef.current();
+  }, [voiceInput]);
   const { pushToTalk } = opts;
   useEffect(() => {
     if (!pushToTalk || !window.isSecureContext) return;

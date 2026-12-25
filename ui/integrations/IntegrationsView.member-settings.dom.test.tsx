@@ -2,7 +2,8 @@
 // owners able to set Integrations for other users, including the voice
 // selector"), and the member's own "changed for you" list.
 //
-// Pins: the two tabs show the member card with the picker and no office card;
+// Pins: the two tabs show the member card with the picker, and only Voice an
+// office card;
 // a picked member's tab reads and writes that member's route, never the
 // owner's own; their Pager shows no push devices (those stay the member's
 // own); the viewer's own card lists the changes others made for them, each on
@@ -18,6 +19,7 @@ const { act, fireEvent } = await import("@testing-library/react");
 const { setApiShim } = await import("../api.ts");
 const { IntegrationsFake } =
   await import("../test-support/integrations-fake.ts");
+const { en } = await import("../../shared/i18n/en.ts");
 const { MEMBER, card, click, open, pick, selectedTab, tab, type } =
   await import("../test-support/integrations-page-fixture.ts");
 afterAll(() => setApiShim(null));
@@ -45,11 +47,17 @@ const radio = (c: HTMLElement, name: string, value: string) => {
 };
 
 describe("Voice and Pager for a member", () => {
-  it("show the member card with the picker, and no office card", async () => {
+  // Voice has an office default (task d1333d7b); a pager is a member's own.
+  it("show the member card with the picker, and an office card for Voice only", async () => {
     const view = await open();
     for (const id of ["voice", "pager"]) {
       await tab(view, id);
-      expect(officeCard(view), id).toBeNull();
+      expect([id, officeCard(view) !== null]).toEqual([id, id === "voice"]);
+      // The line on which agents use the items: these are for the member.
+      expect([
+        id,
+        personal(view).textContent.includes(en["integrations.personalWhoSelf"]),
+      ]).toEqual([id, false]);
       expect(
         personal(view).querySelector("[data-integrations-picker]"),
         id,
@@ -124,6 +132,13 @@ describe("Voice and Pager for a member", () => {
     });
     expect(selectedTab(view)).toBe("voice");
     expect(calls(view)).toEqual({ state: "key", marked: true });
+    // One mark on the page: the office's row is not what the member came for.
+    expect(view.container.querySelectorAll("[data-voice-calls]")).toHaveLength(
+      2,
+    );
+    expect(view.container.querySelectorAll("[data-voice-marked]")).toHaveLength(
+      1,
+    );
     await pick(view, "Stephen");
     expect(personal(view).getAttribute("data-integrations-member")).toBe(
       "Stephen",

@@ -973,6 +973,9 @@ describe("privileged agents", () => {
           // Every Integrations setting of a member (task 7a3b4114).
           "memberVoice.get",
           "memberVoice.update",
+          // The office's voice default (task d1333d7b).
+          "officeVoice.get",
+          "officeVoice.update",
           // The member's recording mode words: names of customers and
           // people, behind the same gate (task 6e08239a).
           "memberRecordingWords.get",

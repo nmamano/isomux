@@ -196,6 +196,7 @@ export const AUDIT_OPERATIONS = [
   "officeSecrets.rotate",
   "officeSecrets.test",
   "officeSecrets.update",
+  "officeVoice.update",
   "pager.ack",
   "pager.appRaise",
   "pager.appResolve",

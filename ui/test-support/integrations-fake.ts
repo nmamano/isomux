@@ -13,6 +13,8 @@ import type {
   ConnectionTestResult,
   McpServerWire,
   MemberProviderStatus,
+  OfficeVoiceReq,
+  OfficeVoiceRes,
   SecretWire,
 } from "../../shared/contract-shapes.ts";
 import type {
@@ -114,6 +116,13 @@ export class IntegrationsFake {
   // GET /api/users/<name>/voice, by lower-case member name; a member with no
   // entry reads the defaults and no key. PATCH merges into it.
   voices = new Map<string, Record<string, unknown>>();
+  // GET /api/office/voice: no default and no office key.
+  officeVoice: OfficeVoiceRes = {
+    voiceInput: "browser",
+    voiceOutput: "browser",
+    voiceName: null,
+    keys: { openai: null, google: null },
+  };
   // GET /api/users/<name>/pager-settings, by lower-case member name.
   pagers = new Map<string, Record<string, unknown>>();
   // GET /api/me/integration-changes: the viewer's own "changed for you" list.
@@ -217,6 +226,28 @@ export class IntegrationsFake {
     // The Voice tab's status: no key for either engine.
     if (path === "/api/voice" && method === "GET")
       return { keys: { openai: null, google: null } };
+    // The office's voice default: every member reads it, an owner sets it.
+    // "browser" and null both clear an engine.
+    if (path === "/api/office/voice") {
+      if (method === "GET") return this.officeVoice;
+      if (method === "PATCH") {
+        if (!owner) this.forbidden();
+        const change = body as OfficeVoiceReq;
+        this.officeVoice = {
+          ...this.officeVoice,
+          ...change,
+          voiceInput:
+            change.voiceInput === undefined
+              ? this.officeVoice.voiceInput
+              : (change.voiceInput ?? "browser"),
+          voiceOutput:
+            change.voiceOutput === undefined
+              ? this.officeVoice.voiceOutput
+              : (change.voiceOutput ?? "browser"),
+        };
+        return undefined;
+      }
+    }
     // The Browser Use tab's status: the viewer's own Chrome, none paired.
     if (path === "/api/me/browser" && method === "GET")
       return {

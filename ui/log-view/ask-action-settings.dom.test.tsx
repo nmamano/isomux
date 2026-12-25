@@ -255,6 +255,51 @@ it("a member-preferences card has one row per key, with the value now (the defau
   view.unmount();
 });
 
+// Task d1333d7b: "now" is what the member uses, the office's default included,
+// so a card that pins the browser does not read as no change.
+it("a member-preferences card shows the office default as the value now, and names a step back to it", async () => {
+  const { view, block } = await mount([
+    memberAsk("voice001", {
+      kind: "member-preferences",
+      set: { voiceInput: "browser", voiceOutput: null },
+    }),
+  ]);
+  const office = (voiceOutput?: "google") =>
+    act(async () =>
+      seeded({
+        type: "session_context",
+        context: {
+          userId: "u1",
+          username: "Morgan",
+          role: "owner",
+          currentSessionPrefix: "00000000",
+          connectionId: "c1",
+          officeVoice: { voiceInput: "google", voiceOutput },
+        },
+      }),
+    );
+  await office("google");
+  await act(async () => {
+    seeded({
+      type: "user_admin_updated",
+      user: { ...(MORGAN_NOTIFIED as object), voiceOutput: "openai" },
+    } as never);
+  });
+  expect(rows(block("voice001")!)).toEqual({
+    voiceInput: { current: "google", requested: "browser" },
+    voiceOutput: { current: "openai", requested: "null" },
+  });
+  const back = block("voice001")!.querySelector(
+    '[data-ask-action-key="voiceOutput"]',
+  )!.textContent!;
+  // It says neither the raw value nor an engine as the thing asked for.
+  expect([
+    back.includes("null"),
+    back.includes(en["integrations.voice.browser"]),
+  ]).toEqual([false, false]);
+  view.unmount();
+});
+
 it("a member-view card shows the room's view level now and the level after the step, and marks a change that stops the room's notifications or turns them on", async () => {
   const { view, block, apply } = await mountSettings();
   const views = ["set00003", "set00004", "set00005", "set00006", "set00007"];

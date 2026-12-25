@@ -96,9 +96,14 @@ const SELF_TABS: readonly IntegrationsTab[] = [
 ];
 // The tabs with a personal card and no office card: a member's own setting,
 // which an owner can also set for a member (task 7a3b4114).
-const MEMBER_TABS: readonly IntegrationsTab[] = ["voice", "pager"];
+const MEMBER_TABS: readonly IntegrationsTab[] = ["pager"];
 // The tabs that carry the office and personal cards.
-const CARD_TABS: readonly IntegrationsTab[] = ["mcp", "secrets", "variables"];
+const CARD_TABS: readonly IntegrationsTab[] = [
+  "mcp",
+  "secrets",
+  "variables",
+  "voice",
+];
 
 // The area of the routes each tab calls; null for none (API tokens) or for
 // owners only (GitHub issues: an owner has no pack).
@@ -376,7 +381,7 @@ function IntegrationsPage({
       onPick={pick}
       gone={goneMember}
       onClickCapture={actOn(personal)}
-      agentScope={!MEMBER_TABS.includes(tab)}
+      agentScope={tab !== "voice" && !MEMBER_TABS.includes(tab)}
     >
       {personal.kind === "self" && <ChangedForYou tab={tab} items={changes} />}
       {section(personal)}
@@ -546,9 +551,15 @@ function IntegrationsPage({
                 icon={BuildingIcon}
                 title={t("integrations.office")}
                 sub={
-                  role === "owner"
-                    ? t("integrations.officeWho")
-                    : t("integrations.officeWhoMember")
+                  tab === "voice"
+                    ? t(
+                        role === "owner"
+                          ? "integrations.voice.officeWho"
+                          : "integrations.voice.officeWhoMember",
+                      )
+                    : role === "owner"
+                      ? t("integrations.officeWho")
+                      : t("integrations.officeWhoMember")
                 }
               />
               {section(office)}
@@ -556,7 +567,8 @@ function IntegrationsPage({
 
             {personalCard}
 
-            {applies}
+            {/* A voice setting counts at once. */}
+            {tab !== "voice" && applies}
           </>
         ) : null}
         {hasRequestSupport(tab) && <RequestSupport tab={tab} />}

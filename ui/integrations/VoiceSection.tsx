@@ -2,7 +2,9 @@
 // mic and read aloud use, saved on each change, what each engine costs, whether
 // calls are ready, and which variable holds the key of each engine in use. The status names the
 // variable and its source, never a value. On another member's card (an owner,
-// task 7a3b4114) it reads and saves that member's choices on their route.
+// task 7a3b4114) it reads and saves that member's choices on their route. On
+// the Office-wide card (task d1333d7b) it is the default for the members who
+// have not picked, from the office's keys; a member sees it, disabled.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { apiFetch } from "../api.ts";
@@ -13,6 +15,7 @@ import { canUse } from "../hooks/useCan.ts";
 import type {
   MemberVoiceReq,
   MemberVoiceRes,
+  OfficeVoiceRes,
   PreferencesReq,
 } from "../../shared/contract-shapes.ts";
 import type { EnvVariableSource } from "../../shared/types.ts";
@@ -23,10 +26,12 @@ import {
   VOICE_NAMES,
   VOICE_OUTPUTS,
   VOICE_PROVIDERS,
-  savedVoiceName,
+  changedVoice,
+  resolveVoice,
   voiceKeySourceUsable,
   voiceNameFor,
-  type VoiceInput,
+  type ResolvedVoice,
+  type VoiceChoice,
   type VoiceName,
   type VoiceOutput,
   type VoiceProvider,
@@ -41,7 +46,7 @@ import {
   useSavedMark,
   type SavedMarkState,
 } from "../components/SavedMark.tsx";
-import { hintText, input } from "./kit.tsx";
+import { errorText, hintText, input } from "./kit.tsx";
 import { basePath, isGone, type Target } from "./target.ts";
 
 type UsableKey =
@@ -58,16 +63,22 @@ const USABLE: Partial<Record<EnvVariableSource, UsableKey>> = {
 // Who carries a call: one engine, so the Calls row shows it with no choice.
 const CALL_PROVIDER = "google" satisfies VoiceProvider;
 
-type Prefs = {
-  voiceInput: VoiceInput;
-  voiceOutput: VoiceOutput;
-  voiceName: VoiceName;
-};
+// What the card's member picked, or the office's default; null for none.
+type Picks = { [K in keyof ResolvedVoice]: ResolvedVoice[K] | null };
+
+const picksOf = (choice: VoiceChoice | null): Picks => ({
+  voiceInput: choice?.voiceInput ?? null,
+  voiceOutput: choice?.voiceOutput ?? null,
+  voiceName: choice?.voiceName ?? null,
+});
+
+// The radio that follows the office default, beside the engines.
+const FOLLOW = "office";
 
 // onVariables switches the page to the Variables tab; without it the link
 // opens that tab's address. `target` is whose choices: the viewer's own (the
-// default) or, for an owner, another member's; onGone runs when that member
-// is no longer in the office. `forCalls` marks the Calls row, for a member who
+// default), the office's default or, for an owner, another member's; onGone
+// runs when that member is no longer in the office. `forCalls` marks the Calls row, for a member who
 // came from a chat's phone button.
 export function VoiceSection({
   onVariables,
@@ -81,21 +92,33 @@ export function VoiceSection({
   forCalls?: boolean;
 } = {}) {
   const { t, rich } = useI18n();
-  const { isMobile } = useAppState();
+  const { isMobile, sessionContext } = useAppState();
   const self = useSelfUser();
   const member = target?.kind === "member" ? target : null;
-  const path = member ? `${basePath(member)}/voice` : null;
-  // Another member's choices and key line, read from their route.
-  const [theirs, setTheirs] = useState<MemberVoiceRes | null>(null);
-  const record = member ? theirs : self;
-  const saved: Prefs = {
-    voiceInput: record?.voiceInput ?? "browser",
-    voiceOutput: record?.voiceOutput ?? "browser",
-    voiceName: savedVoiceName(record ?? {}),
-  };
+  const forOffice = target?.kind === "office";
+  const path =
+    target && target.kind !== "self" ? `${basePath(target)}/voice` : null;
+  // Another member's picks, or the office's default, read from their route.
+  const [theirs, setTheirs] = useState<{
+    picks: Picks;
+    office?: VoiceChoice;
+  } | null>(null);
+  // The office default that applies to the viewer: live, since an owner's
+  // change arrives over the socket. Until a route answers, its card draws this
+  // one, disabled, so the answer seldom moves anything.
+  const known = sessionContext?.officeVoice;
+  const saved = !path
+    ? picksOf(self)
+    : theirs
+      ? theirs.picks
+      : picksOf((forOffice && known) || null);
+  // The one that applies to the card's member.
+  const office = forOffice ? undefined : theirs ? theirs.office : known;
   // A change shows at once; the self record catches up over the socket.
-  const [pending, setPending] = useState<Partial<Prefs>>({});
-  const prefs = { ...saved, ...pending };
+  const [pending, setPending] = useState<Partial<Picks>>({});
+  const picks: Picks = { ...saved, ...pending };
+  // What is in use.
+  const prefs = resolveVoice(changedVoice({}, picks), office);
   // Each row's mark shows the result of that row's latest write.
   const micMark = useSavedMark();
   const readAloudMark = useSavedMark();
@@ -104,12 +127,12 @@ export function VoiceSection({
   const writes = useRef<{
     count: number;
     row: Record<"mic" | "readAloud", number>;
-    key: Partial<Record<keyof Prefs, number>>;
+    key: Partial<Record<keyof Picks, number>>;
   }>({ count: 0, row: { mic: 0, readAloud: 0 }, key: {} });
   // When the self record changes (this save landing, or a change from
   // another device), the keys it changed leave pending, so it shows here.
   const [seen, setSeen] = useState(saved);
-  const changedKeys = (Object.keys(saved) as (keyof Prefs)[]).filter(
+  const changedKeys = (Object.keys(saved) as (keyof Picks)[]).filter(
     (key) => saved[key] !== seen[key],
   );
   if (changedKeys.length > 0) {
@@ -125,18 +148,31 @@ export function VoiceSection({
   const [status, setStatus] = useState<VoiceStatusRes | "loading" | "unknown">(
     "loading",
   );
+  // A route that gave no answer: the card has nothing to show or to set.
+  const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
     let live = true;
     if (path) {
-      apiFetch<MemberVoiceRes>("GET", path)
+      apiFetch<MemberVoiceRes | OfficeVoiceRes>("GET", path)
         .then((res) => {
           if (!live) return;
-          setTheirs(res);
+          // An older server has no `picked`.
+          const picked = "picked" in res ? res.picked : undefined;
+          setTheirs({
+            picks: picked ?? {
+              voiceInput: res.voiceInput,
+              voiceOutput: res.voiceOutput,
+              voiceName: res.voiceName,
+            },
+            office: "office" in res ? res.office : undefined,
+          });
           setStatus(res.keys ? { keys: res.keys } : "unknown");
         })
         .catch((caught) => {
-          if (live && member && isGone(caught, member)) onGone?.();
+          if (!live) return;
+          if (member && isGone(caught, member)) onGone?.();
+          else setLoadFailed(true);
         });
     } else {
       apiFetch<VoiceStatusRes>("GET", "/api/voice")
@@ -150,14 +186,14 @@ export function VoiceSection({
     return () => {
       live = false;
     };
-    // The member's route is the whole input; onGone and member follow it.
+    // The route is the whole input; onGone and member follow it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
 
-  function save(change: MemberVoiceReq) {
+  function save(change: Partial<Picks>) {
     const row = "voiceInput" in change ? "mic" : "readAloud";
     const mark = row === "mic" ? micMark : readAloudMark;
-    const keys = Object.keys(change) as (keyof Prefs)[];
+    const keys = Object.keys(change) as (keyof Picks)[];
     const id = ++writes.current.count;
     writes.current.row[row] = id;
     for (const key of keys) writes.current.key[key] = id;
@@ -165,9 +201,12 @@ export function VoiceSection({
     mark.clear();
     const write = path
       ? apiFetch("PATCH", path, change satisfies MemberVoiceReq).then(() => {
-          // No socket event carries another member's record to this card:
-          // the saved choice is what this card just sent.
-          setTheirs((prev) => (prev ? { ...prev, ...change } : prev));
+          // No socket event carries another member's record, or the office's
+          // default itself, to this card: the saved choice is what this card
+          // just sent.
+          setTheirs(
+            (prev) => prev && { ...prev, picks: { ...prev.picks, ...change } },
+          );
         })
       : apiFetch(
           "PATCH",
@@ -193,6 +232,7 @@ export function VoiceSection({
     );
   }
 
+  const readOnly = forOffice && self?.role !== "owner";
   const memberName = member ? <Data>{member.username}</Data> : null;
   // The providers in use, each once.
   const engines = VOICE_PROVIDERS.filter(
@@ -221,6 +261,13 @@ export function VoiceSection({
         engine,
         member: memberName,
       });
+    if (forOffice)
+      return rich(
+        readOnly
+          ? "voice.keyMissing.askOwner"
+          : "integrations.voice.key.noneOffice",
+        { name, engine },
+      );
     return rich(
       canUse(self, "environment", "write")
         ? "integrations.voice.key.none"
@@ -278,7 +325,7 @@ export function VoiceSection({
     </p>
   );
   // The call route refuses a pack that gives voice below write.
-  const callsShown = !!member || canUse(self, "voice", "write");
+  const callsShown = path !== null || canUse(self, "voice", "write");
   // A call needs a usable key, whatever the other rows use.
   const calls =
     typeof status === "string"
@@ -286,10 +333,17 @@ export function VoiceSection({
       : voiceKeySourceUsable(status.keys[CALL_PROVIDER]?.source ?? null)
         ? "ready"
         : "key";
-  // Another member's choices show once read, so nothing is set on a guess.
-  const loading = !!member && !theirs;
+  // What a route holds shows once read, so nothing is set on a guess.
+  const loading = path !== null && !theirs;
+  const disabled = loading || readOnly;
+  // Each card's radios are a group of their own.
+  const nameOf = (key: keyof Picks) =>
+    forOffice ? `officeV${key.slice(1)}` : key;
   // The engine whose voices the select lists.
   const speaker = prefs.voiceOutput === "browser" ? null : prefs.voiceOutput;
+  // A member who follows the office gets its voice too: they pick an engine
+  // before a voice.
+  const followsVoice = !picks.voiceOutput && !!office?.voiceOutput;
   // It keeps its place on Browser, so a pick moves nothing.
   const voiceList = (
     <label
@@ -304,10 +358,18 @@ export function VoiceSection({
         <span style={hintText}>{t("integrations.voice.voiceName")}</span>
       )}
       <select
-        name={speaker ? "voiceName" : undefined}
+        name={speaker ? nameOf("voiceName") : undefined}
         aria-label={t("integrations.voice.voiceName")}
-        disabled={!speaker}
-        value={speaker ? voiceNameFor(speaker, prefs.voiceName) : ""}
+        disabled={!speaker || followsVoice || disabled}
+        value={
+          speaker
+            ? voiceNameFor(
+                speaker,
+                picks.voiceName ?? undefined,
+                office?.voiceName,
+              )
+            : ""
+        }
         onChange={(e) => save({ voiceName: e.target.value as VoiceName })}
         // One width for the names of every engine.
         style={{ ...input, width: 130, padding: "4px 8px" }}
@@ -331,29 +393,53 @@ export function VoiceSection({
     if (forCalls) callsRef.current?.scrollIntoView({ block: "nearest" });
   }, [forCalls]);
 
+  const cardId = forOffice ? "office-voice" : "voice";
+  if (loadFailed)
+    return (
+      <section data-integrations-card={cardId}>
+        <p role="alert" style={errorText}>
+          {t("integrations.voice.loadFailed")}
+        </p>
+      </section>
+    );
   return (
-    <section data-integrations-card="voice" inert={loading} aria-busy={loading}>
+    <section
+      data-integrations-card={cardId}
+      inert={loading}
+      aria-busy={loading}
+    >
       <Row label={t("integrations.voice.mic")} mark={micMark.state}>
         <Radios
-          name="voiceInput"
+          name={nameOf("voiceInput")}
           options={VOICE_INPUTS}
           cents={VOICE_CENTS_PER_MINUTE.mic}
-          value={prefs.voiceInput}
+          disabled={readOnly}
+          loading={loading}
+          office={office?.voiceInput}
+          value={picks.voiceInput}
           onChange={(voiceInput) => save({ voiceInput })}
         />
       </Row>
-      <MicNote recorded={prefs.voiceInput !== "browser"} />
+      {!forOffice && <MicNote recorded={prefs.voiceInput !== "browser"} />}
       <Row
         label={t("integrations.voice.readAloud")}
         mark={readAloudMark.state}
         aside={voiceList}
       >
         <Radios
-          name="voiceOutput"
+          name={nameOf("voiceOutput")}
           options={VOICE_OUTPUTS}
           cents={VOICE_CENTS_PER_MINUTE.readAloud}
-          value={prefs.voiceOutput}
-          onChange={(voiceOutput) => save({ voiceOutput })}
+          disabled={readOnly}
+          loading={loading}
+          office={office?.voiceOutput}
+          value={picks.voiceOutput}
+          onChange={(voiceOutput) =>
+            // Back to the office default: its voice comes with its engine.
+            save(
+              voiceOutput ? { voiceOutput } : { voiceOutput, voiceName: null },
+            )
+          }
         />
       </Row>
       {callsShown && (
@@ -407,7 +493,11 @@ export function VoiceSection({
         <p data-voice-note="where" style={{ ...hintText, margin: "6px 0 0" }}>
           {member
             ? rich("integrations.voice.whereTheirs", { member: memberName })
-            : t("integrations.voice.where")}
+            : t(
+                forOffice
+                  ? "integrations.voice.whereOffice"
+                  : "integrations.voice.where",
+              )}
         </p>
       )}
     </section>
@@ -477,7 +567,8 @@ function Row({
       aria-label={label}
       style={{
         display: "flex",
-        alignItems: "center",
+        // The label is on the first line of the choices.
+        alignItems: "baseline",
         flexWrap: "wrap",
         gap: "8px 16px",
         marginTop: 10,
@@ -499,6 +590,9 @@ function Radios<T extends VoiceOutput>({
   name,
   options,
   cents,
+  disabled,
+  loading,
+  office,
   value,
   onChange,
 }: {
@@ -506,35 +600,58 @@ function Radios<T extends VoiceOutput>({
   options: readonly T[];
   // What a minute costs; an engine not named here is free.
   cents: Partial<Record<VoiceOutput, number>>;
-  value: T;
-  onChange: (value: T) => void;
+  disabled: boolean;
+  loading: boolean;
+  // The office default that applies here: one more choice, for no pick.
+  office?: T;
+  // The pick; null follows the office default, or is the browser.
+  value: T | null;
+  onChange: (value: T | null) => void;
 }) {
   const { t } = useI18n();
-  const labelOf = (engine: VoiceOutput) => t(VOICE_ENGINE_LABEL[engine]);
+  const checked = value ?? (office ? FOLLOW : "browser");
+  const off = disabled || loading;
+  const radio = (choice: T | typeof FOLLOW, engine: VoiceOutput) => (
+    <label
+      key={choice}
+      style={{
+        display: "inline-flex",
+        // The row's label lines up with the text, not with the circle.
+        alignItems: "baseline",
+        gap: 5,
+        fontSize: 12.5,
+        cursor: off ? "default" : "pointer",
+        // A member can still read which choice the office made.
+        opacity: loading || (disabled && checked !== choice) ? 0.6 : undefined,
+      }}
+    >
+      <input
+        type="radio"
+        name={name}
+        value={choice}
+        checked={checked === choice}
+        disabled={off}
+        style={{ alignSelf: "center" }}
+        onChange={() => onChange(choice === FOLLOW ? null : choice)}
+      />
+      {choice === FOLLOW
+        ? t("integrations.voice.officeDefault", {
+            engine: t(VOICE_ENGINE_LABEL[engine]),
+          })
+        : t(VOICE_ENGINE_LABEL[engine])}
+      <Price engine={engine} cents={cents[engine]} />
+    </label>
+  );
+  // The office default has its own line, so the engines are in the same place
+  // on every card.
   return (
-    <span style={{ display: "inline-flex", flexWrap: "wrap", gap: "4px 14px" }}>
-      {options.map((option) => (
-        <label
-          key={option}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 5,
-            fontSize: 12.5,
-            cursor: "pointer",
-          }}
-        >
-          <input
-            type="radio"
-            name={name}
-            value={option}
-            checked={value === option}
-            onChange={() => onChange(option)}
-          />
-          {labelOf(option)}
-          <Price engine={option} cents={cents[option]} />
-        </label>
-      ))}
+    <span style={{ display: "inline-flex", flexDirection: "column", gap: 6 }}>
+      {office && radio(FOLLOW, office)}
+      <span
+        style={{ display: "inline-flex", flexWrap: "wrap", gap: "4px 14px" }}
+      >
+        {options.map((option) => radio(option, option))}
+      </span>
     </span>
   );
 }

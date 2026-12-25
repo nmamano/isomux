@@ -27,7 +27,7 @@ import {
   normalizeHexColor,
 } from "../shared/avatar.ts";
 import { parseMemberPack, samePack } from "../shared/pack-fit.ts";
-import { savedVoiceName } from "../shared/voice.ts";
+import { resolveVoice } from "../shared/voice.ts";
 import { parsePreferenceChange } from "./routes/handlers/preferences.ts";
 import type {
   MemberSettings,
@@ -38,7 +38,6 @@ import type {
   StepRunDeps,
 } from "./step-asks.ts";
 import {
-  allSet,
   firstRoute,
   invalid,
   isObject,
@@ -59,16 +58,25 @@ type S = FamilyStep<"members">;
 
 const VIEW_LISTS: readonly string[] = ["shown", "tucked", "notif", "push"];
 
-// The preferences as they apply: a record with no voice value has the
-// default, and no language or theme is null.
-function effectivePreferences(m: MemberSettings): Record<string, unknown> {
-  return {
+// Whether the preferences already apply: a voice value the member did not
+// pick is the office's or the default, and no language or theme is null. A
+// voice null asks for no pick of their own; a voice name of the other engine
+// counts once it is saved.
+function preferencesApply(set: object, m: MemberSettings): boolean {
+  const now: Record<string, unknown> = {
     language: m.language ?? null,
     theme: m.theme ?? null,
-    voiceInput: m.voiceInput ?? "browser",
-    voiceOutput: m.voiceOutput ?? "browser",
-    voiceName: savedVoiceName(m),
+    ...resolveVoice(m, m.officeVoice),
   };
+  return Object.entries(set).every(([key, value]) => {
+    if (key === "voiceName" && m.voiceName === value) return true;
+    if (
+      value === null &&
+      (key === "voiceInput" || key === "voiceOutput" || key === "voiceName")
+    )
+      return m[key] === undefined;
+    return now[key] === value;
+  });
 }
 
 // Whether the room is on the member's list now. A hidden room is not shown.
@@ -396,7 +404,7 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
       }
       case "member-preferences": {
         const member = deps.runs?.memberSettings(memberUserId);
-        return !!member && allSet(step.set, effectivePreferences(member));
+        return !!member && preferencesApply(step.set, member);
       }
       case "member-view": {
         const member = deps.runs?.memberSettings(memberUserId);

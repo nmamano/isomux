@@ -21,6 +21,8 @@ import type {
   PagerSettingsReq,
   MemberVoiceReq,
   MemberVoiceRes,
+  OfficeVoiceReq,
+  OfficeVoiceRes,
   MemberRecordingWordsRes,
   PagerSettingsRes,
   PagerTestRes,
@@ -152,6 +154,28 @@ export const MEMBER_ROUTES: readonly RouteDef[] = [
     // The same scoped pair as prefs.update: the subject's tabs get their
     // record, owners the admin copy.
     emits: ["user_admin_updated", "user_self_updated"],
+  }),
+  // The office's voice default (task d1333d7b), for the members who have not
+  // picked for themselves. Members read it, as the office variables' names;
+  // an owner, their API token or privileged agent changes it. The executor's
+  // audit row names the office. No events: the seam sends session_context
+  // again, as after an office variable.
+  defineRoute<void, OfficeVoiceRes>({
+    opId: "officeVoice.get",
+    method: "GET",
+    path: "/api/office/voice",
+    auth: cap("integration:manage", "integrationOfficeReader"),
+    tokenArea: { area: "voice", level: "read" },
+    emits: [],
+  }),
+  defineRoute<OfficeVoiceReq, NoContent>({
+    opId: "officeVoice.update",
+    audit: { owner: "executor", targets: selectedTargets({ fixed: "office" }) },
+    method: "PATCH",
+    path: "/api/office/voice",
+    auth: cap("integration:manage", "integrationOfficeOwner"),
+    tokenArea: { area: "voice", level: "write" },
+    emits: [],
   }),
   // Where the member's pages go (a Discord webhook). The secrets gate (task
   // 7a3b4114): the member or an office owner, by cookie, API token or

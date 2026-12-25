@@ -34,7 +34,11 @@ import {
   isRecordingWordList,
   recordingWordsProblem,
 } from "../shared/recording-redact.ts";
-import { isVoiceInput, isVoiceName, isVoiceOutput } from "../shared/voice.ts";
+import {
+  changedVoice,
+  voiceChoiceOf,
+  type VoiceChange,
+} from "../shared/voice.ts";
 import { atomicWriteFileSync } from "./persistence.ts";
 import {
   parseMemberPack,
@@ -136,21 +140,6 @@ function normalizeLanguage(value: unknown): SupportedLanguageCode | null {
 // reads as that.
 function themeOf(value: unknown): Pick<UserRecord, "theme"> {
   return isThemeId(value) ? { theme: value } : {};
-}
-
-// The voice preferences (task 4481e64b) are optional fields: absent means the
-// default (browser, and savedVoiceName), so a legacy record or an
-// unrecognized value simply leaves the field out.
-function voicePreferences(
-  value: Partial<Record<"voiceInput" | "voiceOutput" | "voiceName", unknown>>,
-): Pick<UserRecord, "voiceInput" | "voiceOutput" | "voiceName"> {
-  return {
-    ...(isVoiceInput(value.voiceInput) ? { voiceInput: value.voiceInput } : {}),
-    ...(isVoiceOutput(value.voiceOutput)
-      ? { voiceOutput: value.voiceOutput }
-      : {}),
-    ...(isVoiceName(value.voiceName) ? { voiceName: value.voiceName } : {}),
-  };
 }
 
 // The recording mode word list (task 6e08239a): absent means never saved
@@ -323,7 +312,7 @@ function load(): Record<string, UserRecord> {
         avatarVariant: normalizeAvatarVariant(value.avatarVariant),
         language: normalizeLanguage(value.language),
         ...themeOf(value.theme),
-        ...voicePreferences(value),
+        ...voiceChoiceOf(value),
         ...recordingWordsOf(value.recordingWords),
         ...inboxDismissedOf(value.inboxDismissed),
         ...inboxSeenOf(value.inboxSeen),
@@ -794,19 +783,17 @@ export function updateUserById(
       | "avatarVariant"
       | "language"
       | "theme"
-      | "voiceInput"
-      | "voiceOutput"
-      | "voiceName"
       | "recordingWords"
       | "inboxDismissed"
       | "inboxSeen"
       | "pinnedAgents"
       | "recentAgents"
     >
-  > & {
-    allowedRooms?: string[];
-    pack?: MemberPack | null;
-  },
+  > &
+    VoiceChange & {
+      allowedRooms?: string[];
+      pack?: MemberPack | null;
+    },
 ): { ok: true; user: UserRecord } | { ok: false; error: string } {
   load();
   const existing = users[id];
@@ -885,11 +872,7 @@ export function updateUserById(
         ? normalizeLanguage(changes.language)
         : existing.language,
     ...themeOf(changes.theme ?? existing.theme),
-    ...voicePreferences({
-      voiceInput: changes.voiceInput ?? existing.voiceInput,
-      voiceOutput: changes.voiceOutput ?? existing.voiceOutput,
-      voiceName: changes.voiceName ?? existing.voiceName,
-    }),
+    ...changedVoice(existing, changes),
     ...recordingWordsOf(changes.recordingWords ?? existing.recordingWords),
     ...inboxDismissedOf(changes.inboxDismissed ?? existing.inboxDismissed),
     ...inboxSeenOf(changes.inboxSeen ?? existing.inboxSeen),

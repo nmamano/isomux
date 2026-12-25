@@ -134,6 +134,8 @@ import {
   saveRecordTerminals,
   loadClaudeIsomuxLabel,
   loadLimitResume,
+  loadOfficeVoice,
+  saveOfficeVoice,
   saveLimitResume,
   saveClaudeIsomuxLabel,
   loadProcessIsolation,
@@ -359,6 +361,8 @@ import {
 import { discordHandlers } from "./routes/handlers/discord.ts";
 import { messagingHandlers } from "./routes/handlers/messaging.ts";
 import { voiceKeyForUserId, voiceKeyStatus } from "./voice-key.ts";
+import { changedVoice } from "../shared/voice.ts";
+import { officeVoiceForMember } from "./office-voice.ts";
 import { pushDevicesHandlers } from "./routes/handlers/push-devices.ts";
 import { agentReferenceHandlers } from "./routes/handlers/agent-reference.ts";
 import { appsHandlers } from "./routes/handlers/apps.ts";
@@ -999,6 +1003,8 @@ async function secretsChanged(): Promise<void> {
   try {
     await secretsRuntime.changed();
   } finally {
+    // A secret with a voice key's name takes the variable's place.
+    resendSessionContexts();
     await appSecrets.sync();
   }
 }
@@ -1760,6 +1766,7 @@ function sendSessionContext(ws: ServerWebSocket<OfficeWsData>): void {
           ws.data.session.userId,
         ),
         claudeFamilyModels: claudeFamilyModelsForUserId(ws.data.session.userId),
+        officeVoice: officeVoiceForMember(getUserById(ws.data.session.userId)),
       },
     }),
   );
@@ -6085,6 +6092,13 @@ function buildExecutorDeps(
       userById: (userId) => getUserById(userId) ?? null,
       officeName: () => agentManager.getOfficeSettings().name,
       keyStatus: voiceKeyStatus,
+      officeVoice: loadOfficeVoice,
+      officeVoiceFor: officeVoiceForMember,
+      applyOfficeVoice: (change) => {
+        saveOfficeVoice(changedVoice(loadOfficeVoice(), change));
+        resendSessionContexts();
+        stepsChanged();
+      },
     }),
   );
   const providerAccountsDeps: ProviderAccountsDeps = {

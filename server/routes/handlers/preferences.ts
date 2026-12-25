@@ -1,5 +1,6 @@
 // Personal-preference handlers (opIds prefs.update, memberVoice.get,
-// memberVoice.update, memberRecordingWords.get). The write path for the
+// memberVoice.update, memberRecordingWords.get, officeVoice.get,
+// officeVoice.update). The write path for the
 // settings that follow a member across devices: the reply language, the
 // theme, the voice settings (what the mic and read aloud use) and the
 // recording mode word list.
@@ -14,6 +15,9 @@
 // the voice selector"): the secrets gate, so the member or an office owner (and
 // their API token or privileged agent) reads and sets it. Both writes go
 // through one parser, so a bad body gets the same answer on either route.
+//
+// officeVoice.* is the office's voice default (task d1333d7b), for owners: it
+// applies to the members who have not picked for themselves.
 //
 // PATCH, not PUT: the body is a partial update whose absent fields are
 // PRESERVED, which is exactly what PATCH means and what the neighbouring
@@ -46,6 +50,7 @@ import {
   VOICE_PREFERENCE_KEYS,
   type MemberRecordingWordsRes,
   type MemberVoiceRes,
+  type OfficeVoiceRes,
   type PreferencesReq,
 } from "../../../shared/contract-shapes.ts";
 import type { UserRecord } from "../../../shared/types.ts";
@@ -55,7 +60,9 @@ import {
   isVoiceInput,
   isVoiceName,
   isVoiceOutput,
-  savedVoiceName,
+  resolveVoice,
+  type VoiceChange,
+  type VoiceChoice,
   type VoiceStatusRes,
 } from "../../../shared/voice.ts";
 import {
@@ -76,12 +83,25 @@ export interface PreferencesDeps {
     userId: string,
   ): Pick<
     UserRecord,
-    "voiceInput" | "voiceOutput" | "voiceName" | "recordingWords"
+    | "id"
+    | "role"
+    | "pack"
+    | "voiceInput"
+    | "voiceOutput"
+    | "voiceName"
+    | "recordingWords"
   > | null;
   // The office name, for the default recording mode word list.
   officeName(): string | null;
-  // Where the member's voice keys come from (server/voice-key.ts).
-  keyStatus(userId: string): VoiceStatusRes;
+  // Where the member's voice keys come from (server/voice-key.ts); null for
+  // the keys every member gets.
+  keyStatus(userId: string | null): VoiceStatusRes;
+  // The office's voice default, and its part that applies to one member
+  // (server/office-voice.ts).
+  officeVoice(): VoiceChoice;
+  officeVoiceFor(user: Pick<UserRecord, "id" | "role" | "pack">): VoiceChoice;
+  // Persists the default and sends it to every member.
+  applyOfficeVoice(change: VoiceChange): void;
 }
 
 // A preferences change, checked, or why it is refused.
@@ -174,29 +194,30 @@ export function parsePreferenceChange(
     }
     change.inboxDismissed = [...new Set(keys as string[])];
   }
+  // null: back to not picked.
   if ("voiceInput" in body) {
-    if (!isVoiceInput(body.voiceInput)) {
+    if (body.voiceInput !== null && !isVoiceInput(body.voiceInput)) {
       return refuse(
         "invalid_voice_input",
-        "voiceInput must be browser, google or openai",
+        "voiceInput must be browser, google, openai or null",
       );
     }
     change.voiceInput = body.voiceInput;
   }
   if ("voiceOutput" in body) {
-    if (!isVoiceOutput(body.voiceOutput)) {
+    if (body.voiceOutput !== null && !isVoiceOutput(body.voiceOutput)) {
       return refuse(
         "invalid_voice_output",
-        "voiceOutput must be browser, google or openai",
+        "voiceOutput must be browser, google, openai or null",
       );
     }
     change.voiceOutput = body.voiceOutput;
   }
   if ("voiceName" in body) {
-    if (!isVoiceName(body.voiceName)) {
+    if (body.voiceName !== null && !isVoiceName(body.voiceName)) {
       return refuse(
         "invalid_voice_name",
-        "voiceName must be a Google or an OpenAI voice",
+        "voiceName must be a Google or an OpenAI voice, or null",
       );
     }
     change.voiceName = body.voiceName;
@@ -223,10 +244,15 @@ export function preferencesHandlers(
       const member = subject(ctx);
       const user = member && deps.userById(member.userId);
       if (!member || !user) return fail(404, "not_found");
+      const office = deps.officeVoiceFor(user);
       const res: MemberVoiceRes = {
-        voiceInput: user.voiceInput ?? "browser",
-        voiceOutput: user.voiceOutput ?? "browser",
-        voiceName: savedVoiceName(user),
+        ...resolveVoice(user, office),
+        picked: {
+          voiceInput: user.voiceInput ?? null,
+          voiceOutput: user.voiceOutput ?? null,
+          voiceName: user.voiceName ?? null,
+        },
+        office,
         ...deps.keyStatus(member.userId),
       };
       return ok(res);
@@ -240,6 +266,34 @@ export function preferencesHandlers(
         words: user.recordingWords ?? defaultRecordingWords(deps.officeName()),
       };
       return ok(res);
+    },
+
+    "officeVoice.get": () => {
+      const office = deps.officeVoice();
+      const res: OfficeVoiceRes = {
+        voiceInput: office.voiceInput ?? "browser",
+        voiceOutput: office.voiceOutput ?? "browser",
+        voiceName: office.voiceName ?? null,
+        // The keys every member gets.
+        ...deps.keyStatus(null),
+      };
+      return ok(res);
+    },
+
+    "officeVoice.update": (ctx) => {
+      const parsed = parsePreferenceChange(
+        ctx.body ?? {},
+        VOICE_PREFERENCE_KEYS,
+      );
+      if (!parsed.ok) return fail(422, parsed.code, parsed.message);
+      const { voiceInput, voiceOutput, voiceName } = parsed.change;
+      // The browser is what a member has with no default: one state for both.
+      deps.applyOfficeVoice({
+        voiceInput: voiceInput === "browser" ? null : voiceInput,
+        voiceOutput: voiceOutput === "browser" ? null : voiceOutput,
+        voiceName,
+      });
+      return noContent();
     },
 
     "memberVoice.update": (ctx) => {

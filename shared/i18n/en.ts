@@ -1788,7 +1788,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.voice.googleFree":
     "With a free key, Google may read and use what it gets.",
   "integrations.voice.where":
-    "When you pick Google or OpenAI, the office server sends it your recordings or the replies you read aloud.",
+    "When Google or OpenAI is picked, the office server sends it your recordings or the replies you read aloud.",
   "integrations.voice.whereTheirs":
     "When Google or OpenAI is picked, the office server sends it {member}'s recordings or the replies they read aloud.",
   "integrations.voice.key.member": "{engine} uses {name} from your variables.",
@@ -1803,6 +1803,16 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "{engine} uses {name} from {member}'s variables.",
   "integrations.voice.key.noneTheirs":
     "Add {name} to {member}'s variables to use {engine}.",
+  "integrations.voice.officeDefault": "Office default: {engine}",
+  "integrations.voice.officeWho":
+    "The default for members who have not picked for themselves",
+  "integrations.voice.officeWhoMember":
+    "The default for members who have not picked for themselves. Only owners can change it.",
+  "integrations.voice.key.noneOffice":
+    "Add {name} to the office variables. Without it, {engine} works only for members with their own key.",
+  "integrations.voice.whereOffice":
+    "When Google or OpenAI is picked, the office server sends it members' recordings or the replies they read aloud.",
+  "integrations.voice.loadFailed": "Could not load the voice settings.",
   "integrations.voice.saveFailed": "The change was not saved.",
   "integrations.changes.signedOut": "{by} signed you out of {provider}",
   "integrations.changes.signedOutUnknown":
@@ -2748,6 +2758,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.instructionsMember":
     "Instructions of {member}, for all their agents",
   "asks.action.notSet": "Not set",
+  "asks.action.officeDefault": "Office default",
   "asks.action.alertsStop": "Its sound and push notifications stop too.",
   "asks.action.notifOn": "Its sound turns on too.",
   "asks.action.backupHolds":
@@ -5501,6 +5512,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.voice.speak": "Read text aloud",
   "apiCall.memberVoice.read": "Read voice settings",
   "apiCall.memberVoice.save": "Save voice settings",
+  "apiCall.officeVoice.read": "Read the office's voice default",
+  "apiCall.officeVoice.save": "Save the office's voice default",
   "push.test": "Test notification from Isomux.",
   "push.turnEnd.title": "{agent} finished",
   "push.settings.switch": "Notifications",

@@ -15,6 +15,7 @@ import { StateCtx, initialState, type AppState } from "../store.tsx";
 import { LanguageProvider } from "../i18n.tsx";
 import type { SupportedLanguageCode } from "../../shared/languages.ts";
 import type { SessionContext, UserRecord } from "../../shared/types.ts";
+import type { VoiceChoice } from "../../shared/voice.ts";
 import {
   API_TOKEN_AREAS,
   type ApiTokenAccess,
@@ -85,6 +86,15 @@ export function onLanguage(
       <LanguageProvider>{element}</LanguageProvider>
     </StateCtx.Provider>
   );
+}
+
+/**
+ * The office's voice default as it applies to the self user, for `over` of
+ * onLanguage or stateWithSelfUser.
+ */
+export function withOfficeVoice(officeVoice: VoiceChoice): Partial<AppState> {
+  const session = stateWithSelfUser(null).sessionContext!;
+  return { sessionContext: { ...session, officeVoice } };
 }
 
 /**

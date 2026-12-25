@@ -205,7 +205,8 @@ it("a pick while a clip is on its way changes neither where it went nor whom the
 });
 
 // The clip goes where the page says at the stop. The browser's recognizer
-// takes no clip, so there the engine of the press keeps it.
+// takes no clip, so there the engine of the press keeps it, and the recording
+// ends at the pick: the button now stands for the recognizer.
 it("a pick during the recording sends the clip to that engine, and one of the browser to the engine of the press", async () => {
   installBrowser({ speechRecognition: true });
   for (const [press, pick, sent] of [
@@ -218,8 +219,14 @@ it("a pick during the recording sends the clip to that engine, and one of the br
     const view = render(page(press));
     await clickMic(view);
     expect(FakeRecorder.instances.at(-1)!.state).toBe("recording");
-    await pickMic(pick);
     voice.replies.push(ok("spoken"));
+    await pickMic(pick);
+    await settle();
+    expect([press, pick, FakeRecorder.instances.at(-1)!.state]).toEqual([
+      press,
+      pick,
+      pick === "browser" ? "inactive" : "recording",
+    ]);
     // Ctrl+Space's release stops whatever runs.
     fireEvent.keyUp(window, { code: "Space", key: " " });
     await settle();

@@ -253,15 +253,12 @@ describe("prefs.update - value validation", () => {
     for (const body of [
       { voiceInput: "Google" },
       { voiceInput: "OpenAI" },
-      { voiceInput: null },
       { voiceInput: 1 },
       { voiceOutput: "Google" },
-      { voiceOutput: null },
       { voiceName: "robot" },
       { voiceName: "puck" },
       // OpenAI's older voices, which its live model lacks.
       { voiceName: "nova" },
-      { voiceName: null },
       // A bad field refuses the whole write.
       { language: "es", voiceInput: "gemini" },
       { voiceOutput: "google", voiceName: "robot" },

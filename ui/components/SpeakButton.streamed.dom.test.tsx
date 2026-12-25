@@ -11,7 +11,7 @@ setUpDomTestFile();
 
 const { act, fireEvent, render } = await import("@testing-library/react");
 const { SpeakButton } = await import("./SpeakButton.tsx");
-const { asMember, onLanguage, selfUserRecord } =
+const { asMember, onLanguage, selfUserRecord, withOfficeVoice } =
   await import("../test-support/language-fixture.tsx");
 const { setApiShim } = await import("../api.ts");
 const { createElement, Fragment } = await import("react");
@@ -79,6 +79,7 @@ class SpeakCall {
 let speakCalls: SpeakCall[] = [];
 let patches: unknown[] = [];
 let browserTexts: string[] = [];
+let browserCancels = 0;
 
 const failure = (status: number, code: string, extra = {}) =>
   Response.json({ error: { code, message: "x", ...extra } }, { status });
@@ -236,7 +237,7 @@ function install(opts: { speechSynthesis: boolean }) {
       ? {
           getVoices: () => [],
           speak: (u: { text: string }) => void browserTexts.push(u.text),
-          cancel() {},
+          cancel: () => void browserCancels++,
           addEventListener() {},
           removeEventListener() {},
         }
@@ -251,6 +252,7 @@ beforeEach(() => {
   patches = [];
   contexts = [];
   browserTexts = [];
+  browserCancels = 0;
   jest.useFakeTimers();
   setApiShim(async (method, path, body) => {
     if (method === "PATCH" && path === "/api/me/preferences")
@@ -295,12 +297,13 @@ const during = async (fn: () => void) => {
 
 // --- the page ---------------------------------------------------------------------
 
-// `member` (asMember) signs in a member instead of the owner.
+// `member` (asMember) signs in a member instead of the owner; with
+// withOfficeVoice as its state, the office has a default.
 function page(
   texts: string[],
   voiceOutput: VoiceOutput | undefined,
   voiceName?: VoiceName,
-  member?: ReturnType<typeof asMember>,
+  member?: Partial<ReturnType<typeof asMember>>,
 ) {
   const self = {
     ...selfUserRecord(null),
@@ -371,6 +374,78 @@ it("shows read aloud without speechSynthesis unless the member is on the browser
     }).toEqual({ voiceOutput, shown });
     view.unmount();
   }
+});
+
+// Task d1333d7b. Which of the two wins is shared/voice.test.ts.
+describe("the office's default", () => {
+  it("reads aloud for a member who has not picked, with the voice of its engine", async () => {
+    install({ speechSynthesis: true });
+    const office = {
+      state: withOfficeVoice({ voiceOutput: "openai", voiceName: "cedar" }),
+    };
+    for (const [own, name, sent] of [
+      [undefined, undefined, ["openai", "cedar"]],
+      // A name the member kept from another engine does not hide the office's.
+      [undefined, "Puck", ["openai", "cedar"]],
+      ["google", "Puck", ["google", "Puck"]],
+      ["browser", undefined, null],
+    ] as const) {
+      speakCalls = [];
+      browserTexts = [];
+      const view = render(page(["Hello."], own, name, office));
+      fireEvent.click(buttonOf(view.container));
+      await settle();
+      expect({
+        own,
+        name,
+        sent: speakCalls.map((c) => [c.provider, c.voice]),
+        browser: browserTexts.length,
+      }).toEqual({
+        own,
+        name,
+        sent: sent ? [[...sent]] : [],
+        browser: sent ? 0 : 1,
+      });
+      view.unmount();
+    }
+  });
+
+  // One change by an owner reaches a member who is listening. The button of
+  // the new engine cannot stop the sound of the old one.
+  it("a change of engine stops what is read aloud, from the browser, between engines and back", async () => {
+    install({ speechSynthesis: true });
+    const on = (voiceOutput?: VoiceOutput) =>
+      page(["Hello."], undefined, undefined, {
+        state: withOfficeVoice(voiceOutput ? { voiceOutput } : {}),
+      });
+    const view = render(on());
+    fireEvent.click(buttonOf(view.container));
+    expect(browserTexts).toHaveLength(1);
+    expect(isStopShown(buttonOf(view.container))).toBe(true);
+    const cancelled = browserCancels;
+    view.rerender(on("google"));
+    await settle();
+    expect(browserCancels).toBeGreaterThan(cancelled);
+    expect(isStopShown(buttonOf(view.container))).toBe(false);
+
+    for (const [i, next] of (["openai", undefined] as const).entries()) {
+      fireEvent.click(buttonOf(view.container));
+      await settle();
+      await during(() => speakCalls[i].start());
+      await during(() => speakCalls[i].send(seconds(2)));
+      expect(contexts[i].sources).toHaveLength(1);
+      view.rerender(on(next));
+      await settle();
+      expect({
+        next,
+        silent:
+          contexts[i].state === "closed" || contexts[i].sources[0].stopped,
+        aborted: speakCalls[i].signal?.aborted,
+        stop: isStopShown(buttonOf(view.container)),
+      }).toEqual({ next, silent: true, aborted: true, stop: false });
+    }
+    view.unmount();
+  });
 });
 
 describe("playing", () => {

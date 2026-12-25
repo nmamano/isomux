@@ -82,7 +82,7 @@ import { accessSummary, roomsSummary } from "../components/ApiTokensPane.tsx";
 import { SUPPORTED_LANGUAGES } from "../../shared/languages.ts";
 import { isThemeId } from "../../shared/theme-ids.ts";
 import { getThemeById } from "../themes.ts";
-import { isVoiceOutput, savedVoiceName } from "../../shared/voice.ts";
+import { isVoiceOutput, resolveVoice } from "../../shared/voice.ts";
 import { VOICE_ENGINE_LABEL } from "../voice-engines.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import { AREA_LABEL as PACK_AREA_LABEL } from "../components/AreaLevelsGrid.tsx";
@@ -952,21 +952,30 @@ export function AskActionBlock({
         return isThemeId(value)
           ? t(getThemeById(value).displayNameKey)
           : t("asks.action.notSet");
+      if (
+        value === null &&
+        (key === "voiceInput" || key === "voiceOutput" || key === "voiceName")
+      )
+        return t("asks.action.officeDefault");
       if (key === "voiceInput" || key === "voiceOutput")
         return t(VOICE_ENGINE_LABEL[isVoiceOutput(value) ? value : "browser"]);
       if (typeof value === "boolean")
         return t(value ? "asks.action.on" : "asks.action.off");
       return String(value);
     };
-    // The values as they apply: a record with no voice value has the
-    // default, and no theme is none picked.
+    // The values as they apply: a voice value the member did not pick is the
+    // office's or the default, and no theme is none picked. The office's is
+    // known for the viewer only.
     const now: Record<string, unknown> | null = self
       ? {
           language: self.language ?? null,
           theme: self.theme ?? null,
-          voiceInput: self.voiceInput ?? "browser",
-          voiceOutput: self.voiceOutput ?? "browser",
-          voiceName: savedVoiceName(self),
+          ...resolveVoice(
+            self,
+            self.id === sessionContext?.userId
+              ? sessionContext.officeVoice
+              : undefined,
+          ),
         }
       : null;
     return {

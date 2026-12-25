@@ -1596,6 +1596,43 @@ describe("a member-preferences ask at create", () => {
     );
   });
 
+  // Task d1333d7b: "done" is about what is in use, so a member who follows the
+  // office default has what it gives them, and can still pin the browser.
+  it("counts the office default as what the member has: its engine is step_done, the browser opens and pins, null goes back", async () => {
+    const o = await office();
+    const asker = await spawn(o, "Asker");
+    const owns = async (method: string, path: string, body: unknown) =>
+      expect((await asSession(o, o.morgan, method, path, body)).status).toBe(
+        204,
+      );
+    const STEP_DONE = { status: 409, code: "step_done" };
+    const google = prefsStep({ voiceInput: "google" });
+    const notPicked = prefsStep({ voiceInput: null });
+    expect(outcome(await ask(o, asker.id, notPicked))).toEqual(STEP_DONE);
+    // Opened while it still changes something; the owner's default does it.
+    const waits = await opened(o, asker.id, google);
+    await owns("PUT", "/api/office/env/GEMINI_VOICE_API_KEY", {
+      value: "fake-key",
+    });
+    expect(await askStatus(o, asker.id, waits.id)).toBe("open");
+    await owns("PATCH", "/api/office/voice", { voiceInput: "google" });
+    await closesDone(o, asker.id, waits.id);
+    expect(outcome(await ask(o, asker.id, google))).toEqual(STEP_DONE);
+    expect(prefsOf(o.morganId).voiceInput).toBe(undefined);
+
+    const browser = prefsStep({ voiceInput: "browser" });
+    const pin = await opened(o, asker.id, browser);
+    expect((await run(o, o.morgan, pin.id)).status).toBe(204);
+    await closesDone(o, asker.id, pin.id);
+    expect(prefsOf(o.morganId).voiceInput).toBe("browser");
+    expect(outcome(await ask(o, asker.id, browser))).toEqual(STEP_DONE);
+
+    const back = await opened(o, asker.id, notPicked);
+    expect((await run(o, o.morgan, back.id)).status).toBe(204);
+    await closesDone(o, asker.id, back.id);
+    expect(prefsOf(o.morganId).voiceInput).toBe(undefined);
+  });
+
   // The record keeps one voice name, of either engine (task 29f0c0b1).
   it("a voice of the engine that is not picked opens, and is step_done once it is theirs", async () => {
     const o = await office();

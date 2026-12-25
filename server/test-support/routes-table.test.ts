@@ -656,6 +656,9 @@ const SPEC_ROUTE_CONTRACT: Record<
     caps: ["integration:manage"],
     emits: ["user_admin_updated", "user_self_updated"],
   },
+  // The office's voice default, by an owner (task d1333d7b).
+  "officeVoice.get": { caps: ["integration:manage"], emits: [] },
+  "officeVoice.update": { caps: ["integration:manage"], emits: [] },
   "userEnv.get": { caps: ["user:env"], emits: [] },
   "userEnv.replace": { caps: ["user:env"], emits: [] },
   "userEnv.names": { caps: ["integration:manage"], emits: [] },
