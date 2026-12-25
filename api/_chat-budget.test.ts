@@ -36,7 +36,7 @@ const real = {
 };
 
 type ModelRequest = {
-  system: string;
+  system: { text: string; cache_control?: unknown }[];
   max_tokens: number;
   messages: { role: string; content: string }[];
 };
@@ -81,12 +81,25 @@ const TEXT = sse({
   type: "content_block_delta",
   delta: { type: "text_delta", text: "Hi." },
 });
-const started = (inputTokens: unknown) =>
+const startedWith = (inputUsage: object) =>
   sse({
     type: "message_start",
     // The API reports a first few output tokens here, not the final count.
-    message: { usage: { input_tokens: inputTokens, output_tokens: 1 } },
+    message: { usage: { ...inputUsage, output_tokens: 1 } },
   });
+/** The input as the API splits it: input_tokens leaves out the cache. */
+const inputUsage = (
+  input: unknown,
+  cacheWrite: unknown,
+  cacheRead: unknown,
+) => ({
+  input_tokens: input,
+  cache_creation_input_tokens: cacheWrite,
+  cache_read_input_tokens: cacheRead,
+});
+/** An answer that used no cache. */
+const started = (inputTokens: unknown) =>
+  startedWith(inputUsage(inputTokens, 0, 0));
 const ended = (outputTokens: unknown, stopReason = "end_turn") =>
   sse({
     type: "message_delta",
@@ -162,16 +175,32 @@ function cost(inputTokens: number, outputTokens: number): number {
   );
 }
 
-/** No text costs more than one token for each of its UTF-8 bytes. */
-function maxInputTokens(request: ModelRequest): number {
-  return [request.system, ...request.messages.map((m) => m.content)].reduce(
-    (sum, text) => sum + new TextEncoder().encode(text).length,
-    0,
+function cacheCost(writeTokens: number, readTokens: number): number {
+  return (
+    (writeTokens * CHAT_MODEL.cacheWriteUsdPerMTok +
+      readTokens * CHAT_MODEL.cacheReadUsdPerMTok) /
+    1_000_000
   );
 }
 
+/**
+ * No text costs more than one token for each of its UTF-8 bytes, and the text
+ * marked for the cache costs the most when this request writes it.
+ */
+function maxInputCost(request: ModelRequest): number {
+  expect(request.system, "the system prompt in blocks").toBeArray();
+  const bytes = (texts: string[]) =>
+    texts.reduce((sum, text) => sum + new TextEncoder().encode(text).length, 0);
+  const texts = (marked: boolean) =>
+    request.system
+      .filter((block) => Boolean(block.cache_control) === marked)
+      .map((block) => block.text);
+  const plain = [...texts(false), ...request.messages.map((m) => m.content)];
+  return cacheCost(bytes(texts(true)), 0) + cost(bytes(plain), 0);
+}
+
 const maxCost = (request: ModelRequest) =>
-  cost(maxInputTokens(request), request.max_tokens);
+  maxInputCost(request) + cost(0, request.max_tokens);
 
 /** Whether a request that costs nothing fits under this ceiling now. */
 async function fits(usdPerDay: number): Promise<boolean> {
@@ -288,8 +317,9 @@ describe("what a reply counts against the ceiling", () => {
     expect(res.status).toBe(200);
     expect(modelRequests).toHaveLength(1);
     const [request] = modelRequests;
-    expect(request.system).toContain("頁");
-    await expectSpent(maxCost(request));
+    const spent = maxCost(request);
+    expect(request.system.map((block) => block.text).join("")).toContain("頁");
+    await expectSpent(spent);
     await res.body!.cancel();
   });
 
@@ -297,6 +327,24 @@ describe("what a reply counts against the ceiling", () => {
     upstream = answers(started(12_345), TEXT, ended(200), ended(678));
     await askAndRead();
     await expectSpent(cost(12_345, 678));
+  });
+
+  it("counts the cache writes and reads that input_tokens leaves out, each at its price", async () => {
+    let spent = 0;
+    for (const [write, read] of [
+      [13_000, 0],
+      [0, 13_000],
+      [4_000, 9_000],
+    ]) {
+      upstream = answers(
+        startedWith(inputUsage(300, write, read)),
+        TEXT,
+        ended(678),
+      );
+      await askAndRead();
+      spent += cost(300, 678) + cacheCost(write, read);
+      await expectSpent(spent);
+    }
   });
 
   it("counts the usage of an answer the model declined", async () => {
@@ -391,6 +439,25 @@ describe("what a reply counts against the ceiling", () => {
     await askAndRead();
     spent += cost(12_345, modelRequests.pop()!.max_tokens);
     await expectSpent(spent);
+  });
+
+  // The three counts split one total, so two of them can say 0 for text that
+  // only the third one counts.
+  it("keeps the hold of the whole input when one of its three counts is missing or bad", async () => {
+    const good = inputUsage(300, 0, 0);
+    let spent = 0;
+    for (const name of Object.keys(good)) {
+      for (const bad of [undefined, null, "12", -5]) {
+        upstream = answers(
+          startedWith({ ...good, [name]: bad }),
+          TEXT,
+          ended(678),
+        );
+        expect((await askAndRead()).status).toBe(200);
+        spent += maxInputCost(modelRequests.pop()!) + cost(0, 678);
+        await expectSpent(spent);
+      }
+    }
   });
 
   it("gives the rest of the hold back when the answer ends, not when the log has it", async () => {
