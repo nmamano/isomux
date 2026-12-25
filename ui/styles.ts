@@ -473,6 +473,18 @@ ${emitThemesCss()}
   @media (prefers-reduced-motion: reduce) {
     .os-user-status-dot[data-pulse] { animation: none; }
   }
+  /* The call bar (CallBar.tsx): the ring turns while the member is not heard,
+     and "Talk now" pops when it appears. */
+  .call-wait-ring { animation: topicSpin 0.9s linear infinite; }
+  .call-talk-now { animation: callTalkNow 0.45s ease-out; }
+  @keyframes callTalkNow {
+    0% { transform: scale(0.8); box-shadow: 0 0 0 0 var(--green); }
+    50% { transform: scale(1.08); }
+    100% { transform: scale(1); box-shadow: 0 0 0 10px transparent; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .call-wait-ring, .call-talk-now { animation: none; }
+  }
   .phone-sidebar .chat-sidebar-row { min-height: 44px; }
   /* Task 25c4f64b: the page rows above the room list and the Office row's
      sliders are 32 px, so the rows take a third of a phone screen, not half. */

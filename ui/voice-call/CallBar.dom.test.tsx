@@ -21,6 +21,7 @@ const {
   click,
   frame,
   google,
+  link,
   openChat,
   pass,
   peer,
@@ -34,6 +35,8 @@ setUpCalls();
 
 const stateLine = (c: HTMLElement) =>
   c.querySelector("[data-call-state]")?.textContent.trim() ?? "";
+const time = (c: HTMLElement) =>
+  c.querySelector("[data-call-timer]")?.textContent.trim() ?? null;
 
 it("says in each state what happens, in words of its own, and offers Stop only while the agent works", async () => {
   const { container } = await openChat();
@@ -66,6 +69,11 @@ it("says in each state what happens, in words of its own, and offers Stop only w
   await click(barButton(container, "stop"));
   expect(world.aborts).toBe(1);
 
+  await link("disconnected");
+  see("reconnecting", ["mute", "hang-up"]);
+  await link("connected");
+  see("working", ["mute", "stop", "hang-up"]);
+
   world.loud.voice = LOUD;
   await pass(300);
   see("speaking", ["mute", "stop", "hang-up"]);
@@ -91,7 +99,81 @@ it("says in each state what happens, in words of its own, and offers Stop only w
   see("noWords", ["mute", "hang-up"]);
 
   expect([...lines.values()].every(Boolean)).toBe(true);
-  expect(new Set(lines.values()).size).toBe(6);
+  expect(new Set(lines.values()).size).toBe(7);
+});
+
+it("shows how long the call is live: not before, on over a reconnect, and from 0:00 in the next call", async () => {
+  const { container } = await openChat();
+  const seen = () => ({ state: barState(container), time: time(container) });
+  const answered = Promise.withResolvers<Response>();
+  const { answer } = world;
+  world.answer = () => answered.promise as unknown as Response;
+  await click(callButton(container));
+  await pass(3_000);
+  expect(seen()).toEqual({ state: "connecting", time: null });
+  world.answer = answer;
+  answered.resolve(answer());
+  await pass(100);
+  expect(seen()).toEqual({ state: "listening", time: "0:00" });
+  await pass(5_400);
+  expect(seen()).toEqual({ state: "listening", time: "0:05" });
+  await link("disconnected");
+  await pass(2_000);
+  expect(seen()).toEqual({ state: "reconnecting", time: "0:07" });
+  await link("connected");
+  await pass(60_000, 1_000);
+  expect(seen()).toEqual({ state: "listening", time: "1:07" });
+
+  await click(barButton(container, "hang-up"));
+  await call(container);
+  expect(seen()).toEqual({ state: "listening", time: "0:00" });
+  // A broken link can also be the end.
+  await link("disconnected");
+  await link("failed");
+  expect(bar(container)!.getAttribute("data-call-bar")).toBe("ended");
+  expect(time(container)).toBeNull();
+});
+
+// A live region that is new with its words can stay silent, and one with the
+// timer in it speaks each second.
+it("a screen reader hears each change of state from one region that stays, and never the time", async () => {
+  const { container } = await openChat();
+  const LIVE =
+    '[role="status"], [role="alert"], [aria-live="polite"], [aria-live="assertive"]';
+  const answered = Promise.withResolvers<Response>();
+  const { answer } = world;
+  world.answer = () => answered.promise as unknown as Response;
+  await click(callButton(container));
+  const first = bar(container)!.parentElement!.querySelector(LIVE)!;
+  first.setAttribute("data-test-first", "");
+  const see = (state: string, timer: boolean) => {
+    const regions = [...bar(container)!.parentElement!.querySelectorAll(LIVE)];
+    const line = container.querySelector("[data-call-state]")!;
+    expect({
+      state: barState(container),
+      timer: time(container) !== null,
+      // Of the regions that hold any part of the bar.
+      heard: regions
+        .filter((r) => r.contains(line) || bar(container)!.contains(r))
+        .map((r) => ({
+          first: r.hasAttribute("data-test-first"),
+          words: r.textContent.trim(),
+        })),
+    }).toEqual({
+      state,
+      timer,
+      heard: [{ first: true, words: stateLine(container) }],
+    });
+    expect(stateLine(container)).toBeTruthy();
+  };
+  see("connecting", false);
+  answered.resolve(answer());
+  await pass(1_500);
+  see("listening", true);
+  await link("disconnected");
+  see("reconnecting", true);
+  await link("connected");
+  see("listening", true);
 });
 
 it("Mute keeps the member's sound from Google, and a second press gives it back", async () => {
@@ -119,6 +201,13 @@ it("Mute keeps the member's sound from Google, and a second press gives it back"
   await click(mute());
   expect(seen()).toEqual({ pressed: "false", goesOut: true });
   expect(barState(container)).toBe("listening");
+
+  // The microphone does not open by itself when the connection is back.
+  await link("disconnected");
+  await click(mute());
+  await link("connected");
+  expect(seen()).toEqual({ pressed: "true", goesOut: false });
+  expect(barState(container)).toBe("muted");
 });
 
 it("Hang up closes the microphone, the sound and Google, and leaves no bar", async () => {

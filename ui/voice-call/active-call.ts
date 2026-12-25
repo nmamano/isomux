@@ -64,6 +64,11 @@ const CLOCK_SLACK_MS = 60_000;
 // the state for good.
 const REPLAY_WAIT_MS = 5_000;
 
+// The clock of the call: CallView.liveAt is a time on it.
+export function callClock(): number {
+  return performance.now();
+}
+
 let shown: ActiveCall | null = null;
 let running: Running | null = null;
 let page: CallPage | null = null;
@@ -158,7 +163,7 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
   mic.catch(() => {});
 
   const call = new VoiceCall({
-    now: () => performance.now(),
+    now: callClock,
     newId: randomId,
     async connect(events) {
       let stream: MediaStream;

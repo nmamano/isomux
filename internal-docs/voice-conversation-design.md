@@ -32,7 +32,7 @@ member's mic  <-- WebRTC, sound -->  Google (ears, mouth, the quick word)
 ## Google Live, as measured
 
 - Google opens its own data channel and sends its events there. The page's own channel only has to be in the offer. Listen on both, and send on the last one that opened.
-- Connection state `disconnected` can recover; `failed` and `closed` are the end.
+- Connection state `disconnected` can recover; `failed` and `closed` are the end. The member is not heard while it is `disconnected`, so the bar says not to talk yet.
 - Text sent while the member speaks gets lost, so an answer waits until neither side speaks.
 - Google bills the whole session again on each turn, so the page opens a new session after 4 exchanges and switches at a quiet moment.
 - Google sometimes leaves a turn of the voice open (no `output.audio.stop`): 3 of about 35 quick words. An answer sent into it is lost or comes out as nonsense. After 1.5 s with no sound, a new session takes over and tells the answer.

@@ -8,6 +8,7 @@
 import { useEffect, useState } from "react";
 import { useAppState, useDispatch } from "../store.tsx";
 import { useI18n } from "../i18n.tsx";
+import { elapsedClock } from "../elapsed-clock.ts";
 import { reloadBrowser } from "../reload-browser.ts";
 import { CopyButton } from "./CopyButton.tsx";
 import { DISCORD_URL, REPO_URL } from "../repo.ts";
@@ -62,7 +63,7 @@ function Dots() {
   );
 }
 
-// m:ss since the updater started, by this browser's clock. A box clock ahead
+// The time since the updater started, by this browser's clock. A box clock ahead
 // of it shows 0:00, never a negative time.
 function Elapsed({ started }: { started: number }) {
   const [now, setNow] = useState(() => Date.now());
@@ -70,11 +71,9 @@ function Elapsed({ started }: { started: number }) {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-  const total = Math.max(0, Math.floor((now - started) / 1000));
-  const seconds = String(total % 60).padStart(2, "0");
   return (
     <span style={{ fontVariantNumeric: "tabular-nums" }}>
-      {Math.floor(total / 60)}:{seconds}
+      {elapsedClock(now - started)}
     </span>
   );
 }

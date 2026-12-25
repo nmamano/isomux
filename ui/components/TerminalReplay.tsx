@@ -13,15 +13,11 @@ import {
   type ParsedTerminalRecording,
 } from "../../shared/terminal-recording.ts";
 import { DARK_THEME, LIGHT_THEME } from "../log-view/terminal-themes.ts";
+import { elapsedClock } from "../elapsed-clock.ts";
 import { dialogCancelBtn, dialogInput } from "./dialog-styles.ts";
 import { Portal } from "./Portal.tsx";
 
 const SPEEDS = [1, 2, 4, 8] as const;
-
-function clock(seconds: number): string {
-  const whole = Math.max(0, Math.floor(seconds));
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
-}
 
 export function TerminalReplay({
   recordingId,
@@ -278,7 +274,7 @@ export function TerminalReplay({
               ))}
             </select>
             <span style={{ fontVariantNumeric: "tabular-nums" }}>
-              {clock(position)} / {clock(duration)}
+              {elapsedClock(position * 1000)} / {elapsedClock(duration * 1000)}
             </span>
             {typist && (
               <span style={{ color: "var(--text-muted)" }}>

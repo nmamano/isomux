@@ -1,8 +1,15 @@
 // The bar of the call that runs (task d49f6630), over every view of the
-// office: who is on the line, what happens now, Mute, Stop work and Hang up.
+// office: who is on the line, how long, what happens now (first of all if the
+// member is heard), Mute, Stop work and Hang up.
 // After a call that ended by itself it says why, until the member closes it.
 
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import { GOOGLE_VOICE_KEY_NAME } from "../../shared/voice.ts";
 import { useAgentLog } from "../agent-log.ts";
@@ -12,6 +19,7 @@ import { MicIcon } from "../components/MicIcon.tsx";
 import { NoticeCloseButton } from "../components/NoticeCloseButton.tsx";
 import { PhoneIcon } from "../components/PhoneIcon.tsx";
 import { VoiceVariablesLink } from "../components/VoiceVariablesLink.tsx";
+import { elapsedClock } from "../elapsed-clock.ts";
 import { useCan } from "../hooks/useCan.ts";
 import { useI18n } from "../i18n.tsx";
 import { sendAbortDebounced } from "../log-view/abort.ts";
@@ -21,6 +29,7 @@ import { PHONE_TOP } from "../safe-area.ts";
 import { useAppState, useDispatch } from "../store.tsx";
 import {
   bindCallPage,
+  callClock,
   dismissCall,
   hangUp,
   muteCall,
@@ -35,10 +44,11 @@ import {
 } from "./call.ts";
 
 const STATE: Record<
-  CallView["activity"] | "connecting" | "muted",
+  CallView["activity"] | "connecting" | "reconnecting" | "muted",
   PlainMessageKey
 > = {
   connecting: "call.state.connecting",
+  reconnecting: "call.state.reconnecting",
   muted: "call.state.muted",
   listening: "call.state.listening",
   working: "call.state.working",
@@ -91,7 +101,7 @@ export function CallBar({
   const ended = view.end !== null;
   return (
     <div
-      role={ended ? "alert" : "status"}
+      role={ended ? "alert" : undefined}
       data-call-bar={ended ? "ended" : view.phase}
       style={{
         position: "fixed",
@@ -107,7 +117,7 @@ export function CallBar({
         // break in their own space, so no button falls onto a second row.
         alignItems: "center",
         justifyContent: "center",
-        gap: 8,
+        gap: isMobile ? 6 : 8,
         width: "max-content",
         maxWidth: "calc(100vw - 16px)",
         boxSizing: "border-box",
@@ -150,51 +160,66 @@ function LiveCall({
   const { t } = useI18n();
   const { view } = call;
   const live = view.phase === "live";
+  // Also while it reconnects: the microphone opens again by itself.
+  const mutable = view.liveAt !== null;
   // Nobody hears the member: "Talk now" would be false.
   const muted = live && view.muted && view.activity === "listening";
-  const shown = !live ? "connecting" : muted ? "muted" : view.activity;
-  const warn = view.activity === "prompt" || view.activity === "noWords";
+  const shown = !live
+    ? view.phase === "reconnecting"
+      ? "reconnecting"
+      : "connecting"
+    : muted
+      ? "muted"
+      : view.activity;
+  const time = view.liveAt !== null && (
+    <CallTimer since={view.liveAt} isMobile={isMobile} />
+  );
   return (
     <>
-      <button
-        type="button"
-        data-call-agent=""
-        onClick={onOpen}
-        style={{
-          padding: "4px 10px",
-          borderRadius: 999,
-          border: secondaryBorder,
-          background: secondaryFill,
-          color: "inherit",
-          font: "inherit",
-          fontWeight: 600,
-          cursor: "pointer",
-          flexShrink: 8,
-          minWidth: 56,
-          maxWidth: isMobile ? "30vw" : 200,
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          whiteSpace: "nowrap",
-        }}
-      >
-        <span {...noTranslate()}>{call.agentName}</span>
-      </button>
       <span
-        data-call-state={shown}
         style={{
-          minWidth: 0,
-          lineHeight: 1.2,
-          color:
-            !live || muted
-              ? "var(--text-muted)"
-              : warn
-                ? "var(--orange-text)"
-                : "var(--green-text)",
+          display: "grid",
+          flexShrink: 1000,
+          minWidth: 58,
+          maxWidth: isMobile ? "30vw" : 200,
         }}
       >
-        {t(STATE[shown])}
+        <button
+          type="button"
+          data-call-agent=""
+          onClick={onOpen}
+          style={{
+            gridArea: "1 / 1",
+            minWidth: 0,
+            minHeight: isMobile ? 36 : undefined,
+            padding: !isMobile ? "4px 10px" : time ? "2px 8px 14px" : "2px 8px",
+            borderRadius: 999,
+            border: secondaryBorder,
+            background: secondaryFill,
+            color: "inherit",
+            font: "inherit",
+            fontWeight: 600,
+            cursor: "pointer",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
+        >
+          <span {...noTranslate()}>{call.agentName}</span>
+        </button>
+        {isMobile && time}
       </span>
-      {live && (
+      {/* The only part that a screen reader reads out by itself. It stays for
+          the whole call, and the chip in it is new with each state. */}
+      <span
+        role="status"
+        data-call-state={shown}
+        style={{ minWidth: 0, lineHeight: 1.2, display: "inline-flex" }}
+      >
+        <StateChip key={shown} state={shown} isMobile={isMobile} />
+      </span>
+      {!isMobile && time}
+      {mutable && (
         <BarButton
           action="mute"
           isMobile={isMobile}
@@ -222,6 +247,126 @@ function LiveCall({
         onClick={hangUp}
       />
     </>
+  );
+}
+
+function StateChip({
+  state,
+  isMobile,
+}: {
+  state: keyof typeof STATE;
+  isMobile: boolean;
+}) {
+  const { t } = useI18n();
+  const waits = state === "connecting" || state === "reconnecting";
+  const talk = state === "listening";
+  const words = t(STATE[state]);
+  if (!waits && !talk)
+    return (
+      <span
+        style={{
+          color:
+            state === "muted"
+              ? "var(--text-muted)"
+              : state === "prompt" || state === "noWords"
+                ? "var(--orange-text)"
+                : "var(--green-text)",
+        }}
+      >
+        {words}
+      </span>
+    );
+  return (
+    <span
+      className={talk ? "call-talk-now" : undefined}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: isMobile ? 5 : 6,
+        padding: isMobile ? "2px 8px" : "3px 10px",
+        borderRadius: 16,
+        // Two lines of it are not higher than the buttons.
+        fontSize: isMobile ? 13 : undefined,
+        fontWeight: 600,
+        textWrap: "balance",
+        whiteSpace: talk ? "nowrap" : undefined,
+        // The text colour of a theme reads well on its surface, and so does the
+        // surface's colour on it.
+        color: talk ? "var(--bg-surface-solid)" : "var(--orange-text)",
+        background: talk ? "var(--green-text)" : "var(--orange-bg)",
+      }}
+    >
+      {talk ? <MicIcon /> : <WaitRing />}
+      {/* On a phone, two short lines leave room for the agent's name. */}
+      <span style={{ maxWidth: isMobile && waits ? "8.5em" : undefined }}>
+        {words}
+      </span>
+    </span>
+  );
+}
+
+function WaitRing() {
+  return (
+    <svg
+      className="call-wait-ring"
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.5"
+      strokeLinecap="round"
+      aria-hidden="true"
+      style={{ flexShrink: 0 }}
+    >
+      <circle cx="8" cy="8" r="6.5" opacity="0.25" />
+      <path d="M8 1.5a6.5 6.5 0 0 1 6.5 6.5" />
+    </svg>
+  );
+}
+
+// On a phone it lies on the agent's button, under the name, so it takes no
+// width of its own. It is not a part of the button: a screen reader would read
+// the button again each second.
+function CallTimer({ since, isMobile }: { since: number; isMobile: boolean }) {
+  const [now, setNow] = useState(callClock);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    // At each whole second of the call.
+    const wait = () => {
+      timer = setTimeout(
+        () => {
+          setNow(callClock());
+          wait();
+        },
+        1000 - ((callClock() - since) % 1000),
+      );
+    };
+    wait();
+    return () => clearTimeout(timer);
+  }, [since]);
+  return (
+    <span
+      role="timer"
+      data-call-timer=""
+      style={{
+        color: "var(--text-muted)",
+        fontVariantNumeric: "tabular-nums",
+        whiteSpace: "nowrap",
+        ...(isMobile
+          ? {
+              gridArea: "1 / 1",
+              placeSelf: "end center",
+              paddingBottom: 4,
+              fontSize: 11,
+              lineHeight: 1,
+              pointerEvents: "none",
+            }
+          : { flexShrink: 0 }),
+      }}
+    >
+      {elapsedClock(now - since)}
+    </span>
   );
 }
 

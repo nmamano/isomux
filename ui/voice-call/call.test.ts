@@ -1741,14 +1741,17 @@ describe("a new session in a running call", () => {
       await d.start();
       d.connects[0].voice.events.onReplace();
       await d.run(300);
+      const { liveAt } = d.call.view;
+      expect(liveAt).toBeNumber();
       d.connects[0].voice.events.onLost();
       await d.run(1_000);
-      expect(d.call.view.phase).toBe("live");
+      // Nobody hears the member until the next one opens.
+      expect(d.call.view).toMatchObject({ phase: "reconnecting", liveAt });
       if (opens) await d.connects[1].open();
       else await d.connects[1].fail(new Error("no"));
       await d.run(2_000);
       if (opens) {
-        expect(d.call.view.phase).toBe("live");
+        expect(d.call.view).toMatchObject({ phase: "live", liveAt });
         expect(d.connects[1].voice.activated).toBe(1);
         await d.ask("Are you still there");
       } else {
@@ -1775,6 +1778,82 @@ it("the words of a turn that a lost session cut off still go, when the next sess
   expect(d.voice).toBe(d.connects[1].voice);
   await d.run(SENT_MS);
   expect(d.texts()).toEqual(["Buy milk and"]);
+});
+
+// The link of a session breaks and can come back by itself.
+describe("the link to the voice", () => {
+  const down = { phase: "reconnecting" } as const;
+  const up = { phase: "live" } as const;
+
+  it("shows reconnecting while it is down, and the call keeps the time it went live", async () => {
+    const d = desk({ hold: 1 });
+    await d.start();
+    await d.run(700);
+    expect(d.call.view).toMatchObject({ phase: "connecting", liveAt: null });
+    await d.connects[0].open();
+    const liveAt = d.now();
+    expect(d.call.view).toMatchObject({ ...up, liveAt });
+    for (let i = 0; i < 2; i++) {
+      d.voice.events.onLink(false);
+      await d.run(1_000);
+      expect(d.call.view).toMatchObject({ ...down, liveAt });
+      d.voice.events.onLink(true);
+      await d.run(1_000);
+      expect(d.call.view).toMatchObject({ ...up, liveAt });
+    }
+  });
+
+  it("is still connecting when it goes down before the call was ever live", async () => {
+    const d = desk({ hold: 1 });
+    await d.start();
+    d.connects[0].voice.events.onLink(false);
+    await d.connects[0].open();
+    await d.run(500);
+    expect(d.call.view).toMatchObject({ phase: "connecting", liveAt: null });
+    d.connects[0].voice.events.onLink(true);
+    const liveAt = d.now();
+    await d.run(TICK_MS);
+    expect(d.call.view).toMatchObject({ ...up, liveAt });
+  });
+
+  it("counts only for the session that the member talks to, also when it broke before that", async () => {
+    const d = desk({ holdLater: true });
+    await d.start();
+    const [old] = d.connects;
+    old.voice.events.onReplace();
+    await d.run(300);
+    const next = d.connects[1].voice.events;
+    next.onLink(false);
+    await d.run(300);
+    expect(d.call.view).toMatchObject(up);
+
+    old.voice.events.onLost();
+    await d.connects[1].open();
+    await d.run(300);
+    expect(d.connects[1].voice.activated).toBe(1);
+    expect(d.call.view).toMatchObject(down);
+    next.onLink(true);
+    await d.run(300);
+    expect(d.call.view).toMatchObject(up);
+    old.voice.events.onLink(false);
+    await d.run(300);
+    expect(d.call.view).toMatchObject(up);
+  });
+
+  // Two sessions overlap: the member is heard the whole time.
+  it("shows no reconnecting when a planned session takes over", async () => {
+    const d = desk({ holdLater: true });
+    await d.start();
+    const phases = new Set<string>();
+    const see = () => void phases.add(d.call.view.phase);
+    d.voice.events.onReplace();
+    await d.run(1_000, see);
+    await d.connects[1].open();
+    await d.run(3_000, see);
+    see();
+    expect(d.connects[1].voice.activated).toBe(1);
+    expect([...phases]).toEqual(["live"]);
+  });
 });
 
 describe("a message that the office refuses", () => {

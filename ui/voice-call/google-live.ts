@@ -233,6 +233,8 @@ export async function connectGoogleLive(
       attach(pc.createDataChannel("events"));
       // "disconnected" can recover.
       pc.addEventListener("connectionstatechange", () => {
+        if (pc.connectionState === "disconnected") events.onLink(false);
+        if (pc.connectionState === "connected") events.onLink(true);
         if (pc.connectionState !== "failed" && pc.connectionState !== "closed")
           return;
         clearTimeout(timer);

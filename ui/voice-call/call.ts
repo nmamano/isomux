@@ -79,8 +79,12 @@ export class CallStartError extends Error {
 }
 
 export interface CallView {
-  // live: "Talk now" was shown.
-  phase: "connecting" | "live" | "ended";
+  // live: "Talk now" was shown. reconnecting: after that, the member is not
+  // heard until the connection is back or a new session takes over.
+  phase: "connecting" | "live" | "reconnecting" | "ended";
+  // When the call was first live, on the clock of deps.now(). A reconnect does
+  // not change it.
+  liveAt: number | null;
   // What the bar says while live. prompt: the agent waits for an OK on the
   // screen. noWords: sound goes in and no words come back, also from a second
   // session.
@@ -117,6 +121,8 @@ export interface VoiceSessionEvents {
   // A turn of the voice begins and ends. cut: the member spoke over it; a
   // "closed" can follow.
   onVoiceTurn(state: "open" | "closed" | "cut"): void;
+  // The connection is broken and can come back, or is back.
+  onLink(up: boolean): void;
   // The provider asks for a new connection.
   onReplace(): void;
   // The connection ended for good.
@@ -242,6 +248,8 @@ interface Line {
   // The provider asked for a new connection, or no words come back.
   replace: boolean;
   lost: boolean;
+  // Its connection is broken and can come back.
+  linkDown: boolean;
   // It was given something to say since the member's last words.
   told: boolean;
 }
@@ -283,6 +291,7 @@ const HANDOFF_NOTE = /^systemEntries\.(autoHandoff|settingHandoff)\.writing/;
 export class VoiceCall {
   view: CallView = {
     phase: "connecting",
+    liveAt: null,
     activity: "listening",
     working: false,
     muted: false,
@@ -503,15 +512,21 @@ export class VoiceCall {
           : this.working
             ? "working"
             : "listening";
-    const phase = this.active ? "live" : "connecting";
-    const { view } = this;
+    const { view, active } = this;
+    const heard = active !== null && !active.lost && !active.linkDown;
+    const liveAt = view.liveAt ?? (heard ? now : null);
+    const phase = heard
+      ? "live"
+      : liveAt === null
+        ? "connecting"
+        : "reconnecting";
     if (
       view.phase === phase &&
       view.activity === activity &&
       view.working === this.working
     )
       return;
-    this.view = { ...view, phase, activity, working: this.working };
+    this.view = { ...view, phase, liveAt, activity, working: this.working };
     this.deps.onChange();
   }
 
@@ -524,6 +539,7 @@ export class VoiceCall {
       answers: 0,
       replace: false,
       lost: false,
+      linkDown: false,
       told: false,
     };
     this.opening = line;
@@ -539,6 +555,10 @@ export class VoiceCall {
       onWords: heard((text) => this.hearsTurn(text)),
       onVoiceWords: heard((text, done) => this.voiceSays(text, done)),
       onVoiceTurn: heard((state) => this.voiceTurn(state)),
+      onLink: (up) => {
+        line.linkDown = !up;
+        this.show();
+      },
       onReplace: () => {
         line.replace = true;
         if (line === this.active && !this.ended) this.openNext();
@@ -546,6 +566,7 @@ export class VoiceCall {
       onLost: () => {
         line.lost = true;
         if (line === this.active && !this.ended) this.activeLost();
+        this.show();
       },
     };
     this.deps.connect(events).then(

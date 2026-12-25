@@ -527,6 +527,18 @@ export async function google(event: object): Promise<void> {
   await settle();
 }
 
+/** The browser reports this state of the connection to Google. */
+export async function link(
+  state: "connected" | "disconnected" | "failed",
+): Promise<void> {
+  const connection = peer();
+  connection.connectionState = state;
+  act(() => {
+    connection.dispatchEvent(new Event("connectionstatechange"));
+  });
+  await settle();
+}
+
 let turns = 0;
 /** A turn of the member, as Google writes it down, and time for it to go. */
 export async function say(words: string): Promise<void> {
