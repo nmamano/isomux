@@ -196,19 +196,14 @@ const notes = (c: HTMLElement) =>
     .sort();
 
 // Nil, 2026-12-24: "the instructions for specific voice providers should only
-// appear when selecting that option". The free-key note is about calls too,
-// which are always on Google.
-it("shows a note only for the option that its row uses", async () => {
+// appear when selecting that option". The other notes stand under the card, for
+// both tabs: IntegrationsView.voice-tabs.dom.test.tsx.
+it("shows the mic's note for the mic that is picked, and no other note", async () => {
   for (const [prefs, shown] of [
-    [{}, ["google-free", "mic-browser"]],
-    [ON.openai, ["google-free", "mic-recorded", "where"]],
-    [{ voiceInput: "google" }, ["google-free", "mic-recorded", "where"]],
-    [{ voiceOutput: "openai" }, ["google-free", "mic-browser", "where"]],
-    [ON.google, ["google-free", "google-limit", "mic-browser", "where"]],
-    [
-      { voiceInput: "openai", voiceOutput: "google" },
-      ["google-free", "google-limit", "mic-recorded", "where"],
-    ],
+    [{}, ["mic-browser"]],
+    [ON.openai, ["mic-recorded"]],
+    [{ voiceInput: "google" }, ["mic-recorded"]],
+    [ON.google, ["mic-browser"]],
   ] as const) {
     const saved = render(page(prefs));
     await settle();
@@ -543,7 +538,7 @@ it("links to Variables with environment read, and sends a member without environ
 // AGENTS.md "UI rules" (task ea76bd44): a value inside a sentence is Data -
 // the variable's name and the member's name, on the member's own card and on
 // another member's. Sorted, so a translation may move them.
-it("shows the variable and the member named in the key and where lines as data", async () => {
+it("shows the variable and the member named in the key line as data", async () => {
   const dataIn = (el: Element) => dataChips(el).sort();
   const linesFor = async (
     source: string | null,
@@ -577,7 +572,7 @@ it("shows the variable and the member named in the key and where lines as data",
     await settle();
     const section = view.container.querySelector("[data-integrations-card]")!;
     const key = keyLine(view.container, "google")!;
-    // The card's other lines (the "where" line): its Data outside the key line.
+    // The Data outside the key line.
     const rest = dataChips(section, { except: "[data-key-source]" }).sort();
     const row = { source: source ?? "none", key: dataIn(key), rest };
     view.unmount();
@@ -603,25 +598,22 @@ it("shows the variable and the member named in the key and where lines as data",
     key: [KEY],
     rest: [],
   });
-  // Another member's card: their name too, in the key line and the where line.
+  // Another member's card: their name too.
   for (const source of ["member_variable", null])
     expect(await linesFor(source, { member: true })).toEqual({
       source: source ?? "none",
       key: [KEY, "Stephen"],
-      rest: ["Stephen"],
+      rest: [],
     });
 });
 
 // Task 49d3a134: a call needs a Google key that the server can use, and
 // nothing of the other rows.
 it("Calls says whether its key is there, whatever the mic and read aloud use", async () => {
-  // The row with no key line and no note: the engine, the price, the state.
+  // The row with no key line: the engine, the price, the state.
   const row = (c: HTMLElement) => {
     const copy = callsRow(c)!.cloneNode(true) as HTMLElement;
-    for (const el of copy.querySelectorAll(
-      "[data-key-engine], [data-voice-note]",
-    ))
-      el.remove();
+    for (const el of copy.querySelectorAll("[data-key-engine]")) el.remove();
     return copy.textContent.trim();
   };
   const texts: Record<string, Set<string>> = {};
@@ -665,7 +657,7 @@ it("Calls says whether its key is there, whatever the mic and read aloud use", a
 
 // The call route refuses a pack without voice at write, and there is no phone
 // button. The mic and read aloud still need the key.
-it("a pack that cannot call has no Calls row, and Google's lines only where a row uses Google", async () => {
+it("a pack that cannot call has no Calls row, and Google's key line only where a row uses Google", async () => {
   for (const voice of ["write", "read", undefined] as const)
     for (const prefs of [{}, ON.google]) {
       const member = asMember("write");
@@ -685,13 +677,11 @@ it("a pack that cannot call has no Calls row, and Google's lines only where a ro
         calls: callsRow(view.container) !== null,
         key: view.container.querySelectorAll('[data-key-engine="google"]')
           .length,
-        free: notes(view.container).includes("google-free"),
       }).toEqual({
         voice,
         prefs,
         calls: voice === "write",
         key: google ? 1 : 0,
-        free: google,
       });
       view.unmount();
     }

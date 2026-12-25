@@ -3,7 +3,7 @@
 // selector"), and the member's own "changed for you" list.
 //
 // Pins: the two tabs show the member card with the picker, and only Voice an
-// office card;
+// office one (its two tabs: IntegrationsView.voice-tabs.dom.test.tsx);
 // a picked member's tab reads and writes that member's route, never the
 // owner's own; their Pager shows no push devices (those stay the member's
 // own); the viewer's own card lists the changes others made for them, each on

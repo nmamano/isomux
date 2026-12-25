@@ -3,10 +3,17 @@
 // calls are ready, and which variable holds the key of each engine in use. The status names the
 // variable and its source, never a value. On another member's card (an owner,
 // task 7a3b4114) it reads and saves that member's choices on their route. On
-// the Office-wide card (task d1333d7b) it is the default for the members who
-// have not picked, from the office's keys; a member sees it, disabled.
+// the Office-wide tab (task d1333d7b) it is the default for the members who
+// have not picked, from the office's keys; a member sees it, disabled. The
+// notes for both tabs stand under them (VoiceTabsCard.tsx).
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { apiFetch } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { useAppState } from "../store.tsx";
@@ -75,21 +82,27 @@ const picksOf = (choice: VoiceChoice | null): Picks => ({
 // The radio that follows the office default, beside the engines.
 const FOLLOW = "office";
 
+// The engines in use on a card.
+export type VoiceUse = Pick<ResolvedVoice, "voiceInput" | "voiceOutput">;
+
 // onVariables switches the page to the Variables tab; without it the link
 // opens that tab's address. `target` is whose choices: the viewer's own (the
 // default), the office's default or, for an owner, another member's; onGone
-// runs when that member is no longer in the office. `forCalls` marks the Calls row, for a member who
-// came from a chat's phone button.
+// runs when that member is no longer in the office. `forCalls` marks the Calls
+// row, for a member who came from a chat's phone button. onUse gets the engines
+// in use, or null when the card shows none; pass a stable one.
 export function VoiceSection({
   onVariables,
   target,
   onGone,
   forCalls,
+  onUse,
 }: {
   onVariables?: () => void;
   target?: Target;
   onGone?: () => void;
   forCalls?: boolean;
+  onUse?: (use: VoiceUse | null) => void;
 } = {}) {
   const { t, rich } = useI18n();
   const { isMobile, sessionContext } = useAppState();
@@ -278,8 +291,9 @@ export function VoiceSection({
   // A member whose permission pack hides the Variables tab gets no link to it
   // (task 93191798). An owner on another member's card has no pack.
   const variablesShown = canUse(self, "environment", "read");
-  const keyRow = (provider: VoiceProvider, marginTop: number) =>
-    status === "unknown" && !variablesShown ? null : (
+  const keyRow = (provider: VoiceProvider, marginTop: number) => {
+    if (status === "unknown" && !variablesShown) return null;
+    const line = (
       <p
         key={provider}
         data-key-engine={provider}
@@ -288,19 +302,32 @@ export function VoiceSection({
             ? undefined
             : (status.keys[provider]?.source ?? "none")
         }
-        // At phone width the line takes two rows once the status is there:
-        // their height is kept from the start, with the link on the second
-        // one, so nothing moves.
         style={{
           ...hintText,
-          margin: `${marginTop}px 0 0`,
-          minHeight: isMobile ? "2.9em" : undefined,
+          ...(forOffice
+            ? {
+                margin: 0,
+                gridArea: "1 / 1",
+                display: "flex",
+                flexDirection: "column",
+              }
+            : {
+                margin: `${marginTop}px 0 0`,
+                // At phone width the line takes two rows once the status is
+                // there: their height is kept from the start, with the link
+                // on the second one, so nothing moves.
+                minHeight: isMobile ? "2.9em" : undefined,
+              }),
         }}
       >
-        {keyLine(provider)}
+        {forOffice ? (
+          <span style={{ flex: 1 }}>{keyLine(provider)}</span>
+        ) : (
+          keyLine(provider)
+        )}
         {variablesShown && (
           <>
-            {isMobile && status === "loading" ? <br /> : " "}
+            {!forOffice && (isMobile && status === "loading" ? <br /> : " ")}
             <a
               href="/integrations/variables"
               onClick={(e) => {
@@ -311,6 +338,7 @@ export function VoiceSection({
               style={{
                 color: "var(--accent-text)",
                 whiteSpace: "nowrap",
+                alignSelf: "flex-start",
               }}
             >
               {t("voice.openVariables")}
@@ -319,11 +347,38 @@ export function VoiceSection({
         )}
       </p>
     );
-  const googleFree = (
-    <p data-voice-note="google-free" style={{ ...hintText, margin: "4px 0 0" }}>
-      {t("integrations.voice.googleFree")}
-    </p>
-  );
+    if (!forOffice) return line;
+    // The office's longest sentence lies unseen in the line's cell, with the
+    // link under it, so the answer moves nothing at any width.
+    return (
+      <div
+        key={provider}
+        style={{ display: "grid", margin: `${marginTop}px 0 0` }}
+      >
+        {line}
+        <p
+          aria-hidden
+          style={{
+            ...hintText,
+            margin: 0,
+            gridArea: "1 / 1",
+            visibility: "hidden",
+          }}
+        >
+          {rich("integrations.voice.key.noneOffice", {
+            name: <Data>{VOICE_KEY_NAMES[provider][0]}</Data>,
+            engine: t(VOICE_ENGINE_LABEL[provider]),
+          })}
+          {variablesShown && (
+            <>
+              <br />
+              {t("voice.openVariables")}
+            </>
+          )}
+        </p>
+      </div>
+    );
+  };
   // The call route refuses a pack that gives voice below write.
   const callsShown = path !== null || canUse(self, "voice", "write");
   // A call needs a usable key, whatever the other rows use.
@@ -386,6 +441,13 @@ export function VoiceSection({
       </select>
     </label>
   );
+  // Before the paint, so the notes under the card come with it.
+  const { voiceInput, voiceOutput } = prefs;
+  useLayoutEffect(() => {
+    if (!onUse || loadFailed) return;
+    onUse({ voiceInput, voiceOutput });
+    return () => onUse(null);
+  }, [onUse, loadFailed, voiceInput, voiceOutput]);
   // The phone button's door: its row is the last one, so it can be off the
   // screen. Centered, it stays in view when a line above it wraps on load.
   const callsRef = useRef<HTMLDivElement>(null);
@@ -475,32 +537,11 @@ export function VoiceSection({
             )}
           </Row>
           {keyRow(CALL_PROVIDER, 4)}
-          {googleFree}
         </div>
       )}
       {engines
         .filter((provider) => !(callsShown && provider === CALL_PROVIDER))
         .map((provider) => keyRow(provider, 14))}
-      {!callsShown && engines.includes("google") && googleFree}
-      {prefs.voiceOutput === "google" && (
-        <p
-          data-voice-note="google-limit"
-          style={{ ...hintText, margin: "6px 0 0" }}
-        >
-          {t("integrations.voice.googleLimit")}
-        </p>
-      )}
-      {engines.length > 0 && (
-        <p data-voice-note="where" style={{ ...hintText, margin: "6px 0 0" }}>
-          {member
-            ? rich("integrations.voice.whereTheirs", { member: memberName })
-            : t(
-                forOffice
-                  ? "integrations.voice.whereOffice"
-                  : "integrations.voice.where",
-              )}
-        </p>
-      )}
     </section>
   );
 }

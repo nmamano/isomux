@@ -1,7 +1,7 @@
 // The office's voice default on the Integrations Voice tab (task d1333d7b): the
-// Office-wide card, which an owner sets and a member sees disabled, and the
-// "Office default" choice that a personal or a member's card gets where a
-// default applies. The rest of the card is VoiceSection.dom.test.tsx; what the
+// Office-wide panel, which an owner sets and a member sees disabled, and the
+// "Office default" choice that a personal or a member's panel gets where a
+// default applies. The rest of a panel is VoiceSection.dom.test.tsx; what the
 // server keeps and sends is server/test-support/routes-office-voice.test.ts.
 import { afterAll, beforeEach, describe, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
@@ -198,11 +198,6 @@ describe("the Office-wide card", () => {
 
   // Nothing here is about the reader's own mic or their own key.
   it("Calls and the key lines are about the office's keys, in the office's words", async () => {
-    const own = await show("self", { voiceOutput: "google" });
-    const where = (view: View) =>
-      view.container.querySelector('[data-voice-note="where"]')!.textContent;
-    const ownWhere = where(own);
-    own.unmount();
     const lines: Record<string, string> = {};
     for (const [who, over, state] of [
       ["owner", {}, {}],
@@ -237,7 +232,6 @@ describe("the Office-wide card", () => {
           named: [GOOGLE_KEY],
         });
         lines[`${who} ${source}`] = line[0].textContent;
-        expect(where(view)).not.toBe(ownWhere);
         view.unmount();
       }
     // With no key an owner adds it, and a member asks an owner.
@@ -288,7 +282,7 @@ describe("the office default on a member's own card", () => {
     }
   });
 
-  it("names the engine and its price, and the notes and key lines are the ones of that engine", async () => {
+  it("names the engine and its price, and the key lines are the ones of that engine", async () => {
     const view = await show("self", {}, withOfficeVoice(OFFICE_BOTH));
     for (const [name, engine, cents] of [
       ["voiceInput", "openai", VOICE_CENTS_PER_MINUTE.mic.openai],
@@ -306,9 +300,6 @@ describe("the office default on a member's own card", () => {
         .map((el) => el.getAttribute("data-key-engine"))
         .sort(),
     ).toEqual(["google", "openai"]);
-    expect(
-      view.container.querySelector('[data-voice-note="google-limit"]') !== null,
-    ).toBe(true);
     view.unmount();
   });
 

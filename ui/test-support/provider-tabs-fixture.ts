@@ -1,6 +1,7 @@
-// Shared by the tests of the Model providers card with its Office-wide and
-// Personal tabs (task 92c30c31): wires, the page on a live store (the cards
-// read the accounts from it), and what the tabs show. Import it with
+// Shared by the tests of the cards with Office-wide and Personal tabs (Model
+// providers, task 92c30c31; Voice, task 6b3e5565): what the tabs show, and for
+// Model providers the wires and the page on a live store (the cards read the
+// accounts from it). Import it with
 // `await import(...)` after setUpDomTestFile(), like every DOM module.
 
 import { act, render } from "@testing-library/react";
@@ -48,6 +49,21 @@ export const openTab = (view: View) =>
     .filter((el) => el.getAttribute("aria-selected") === "true")
     .map((el) => el.getAttribute("data-scope-tab"));
 export const reachable = (el: Element) => !el.closest("[inert]");
+// The panels a member can reach, and whether the other one is out of sight
+// while it keeps its place in the page.
+export const panels = (view: View) => {
+  const of = (scope: Scope) => {
+    const inert = card(view, scope).closest<HTMLElement>("[inert]");
+    return inert === null
+      ? "shown"
+      : inert.style.visibility === "hidden" &&
+          inert.style.display !== "none" &&
+          !inert.hidden
+        ? "held"
+        : `inert, visibility ${inert.style.visibility || "unset"}`;
+  };
+  return { office: of("office"), personal: of("personal") };
+};
 
 // The line of a tab: which of the shown member's agents run on it.
 const line = (view: View, scope: Scope) => {

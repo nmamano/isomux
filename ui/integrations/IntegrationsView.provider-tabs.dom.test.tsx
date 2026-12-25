@@ -17,7 +17,7 @@ const { IntegrationsFake } =
 const { act, fireEvent } = await import("@testing-library/react");
 const { MEMBER, OWNER, card, click, pick, tab } =
   await import("../test-support/integrations-page-fixture.ts");
-const { inUse, lines, mount, openTab, out, reachable, scopeTab, wire } =
+const { inUse, lines, mount, openTab, out, panels, reachable, scopeTab, wire } =
   await import("../test-support/provider-tabs-fixture.ts");
 afterAll(() => setApiShim(null));
 
@@ -53,21 +53,6 @@ function serve(owner: boolean) {
 }
 beforeEach(() => serve(true));
 
-// The panels a member can reach, and whether the other one is out of sight
-// while it keeps its place in the page.
-const panels = (view: View) => {
-  const of = (scope: Scope) => {
-    const inert = card(view, scope).closest<HTMLElement>("[inert]");
-    return inert === null
-      ? "shown"
-      : inert.style.visibility === "hidden" &&
-          inert.style.display !== "none" &&
-          !inert.hidden
-        ? "held"
-        : `inert, visibility ${inert.style.visibility || "unset"}`;
-  };
-  return { office: of("office"), personal: of("personal") };
-};
 const plain = (state: string) => ({ state, works: null, broken: null });
 describe("which tab is open", () => {
   it("an owner starts on Office-wide and a member on Personal, with the other panel out of reach in its place", async () => {

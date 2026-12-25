@@ -1635,9 +1635,7 @@ export const zh: Catalog = {
   "integrations.voice.googleFree":
     "使用免费密钥时，Google 可能会读取并使用收到的内容。",
   "integrations.voice.where":
-    "选择 Google 或 OpenAI 后，办公室服务器会把你的录音或你朗读的回复发送给它。",
-  "integrations.voice.whereTheirs":
-    "选择 Google 或 OpenAI 后，办公室服务器会把 {member} 的录音或朗读的回复发送给它。",
+    "选择 Google 或 OpenAI 后，办公室服务器会把录音或朗读的回复发送给它。",
   "integrations.voice.key.member": "{engine} 使用你的变量中的 {name}。",
   "integrations.voice.key.office": "{engine} 使用办公室变量中的 {name}。",
   "integrations.voice.key.server": "{engine} 使用服务器环境中的 {name}。",
@@ -1650,8 +1648,6 @@ export const zh: Catalog = {
     "适用于尚未自行选择的成员。只有所有者可以更改。",
   "integrations.voice.key.noneOffice":
     "请将 {name} 添加到办公室变量。否则，{engine} 仅对拥有自己密钥的成员可用。",
-  "integrations.voice.whereOffice":
-    "选择 Google 或 OpenAI 后，办公室服务器会将成员的录音或他们朗读的回复发送给它。",
   "integrations.voice.loadFailed": "无法加载语音设置。",
   "integrations.voice.saveFailed": "更改未保存。",
   "integrations.voice.key.theirs": "{engine} 使用 {member} 的变量中的 {name}。",

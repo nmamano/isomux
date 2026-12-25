@@ -1790,9 +1790,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.voice.googleFree":
     "With a free key, Google may read and use what it gets.",
   "integrations.voice.where":
-    "When Google or OpenAI is picked, the office server sends it your recordings or the replies you read aloud.",
-  "integrations.voice.whereTheirs":
-    "When Google or OpenAI is picked, the office server sends it {member}'s recordings or the replies they read aloud.",
+    "When Google or OpenAI is picked, the office server sends it the recordings or the replies read aloud.",
   "integrations.voice.key.member": "{engine} uses {name} from your variables.",
   "integrations.voice.key.office":
     "{engine} uses {name} from the office variables.",
@@ -1812,8 +1810,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The default for members who have not picked for themselves. Only owners can change it.",
   "integrations.voice.key.noneOffice":
     "Add {name} to the office variables. Without it, {engine} works only for members with their own key.",
-  "integrations.voice.whereOffice":
-    "When Google or OpenAI is picked, the office server sends it members' recordings or the replies they read aloud.",
   "integrations.voice.loadFailed": "Could not load the voice settings.",
   "integrations.voice.saveFailed": "The change was not saved.",
   "integrations.changes.signedOut": "{by} signed you out of {provider}",

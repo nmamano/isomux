@@ -1,10 +1,11 @@
 // The Integrations page (task 911c9bbb, design A of the mocks): what agents
 // can use, and how the office reaches the viewer. A sidebar like Settings'
 // (task db800fd8) lists the tabs: model providers, MCP servers, secrets,
-// variables, voice, browser, GitHub issues, pager and API tokens. The first
-// four show the office-wide ones, then the personal ones; model providers has
-// them on two tabs of one card (ProviderTabsCard.tsx). Browser pairs only the
-// viewer's own Chrome (task f2d5cf9f moved it here from Settings); Pager and
+// variables, voice, browser, GitHub issues, pager and API tokens. MCP servers,
+// secrets and variables show the office-wide ones, then the personal ones;
+// model providers and voice have them on two tabs of one card
+// (ScopeTabsCard.tsx). Browser pairs only the viewer's own Chrome (task
+// f2d5cf9f moved it here from Settings); Pager and
 // API tokens are the viewer's own too (they moved here from Settings in task
 // db800fd8), so they need a session and never follow the member picker. GitHub
 // issues links a room to a repo and shows only to an owner (it moved here from
@@ -38,7 +39,7 @@ import { MemberUsageCard } from "../components/MemberUsageCard.tsx";
 import { McpSection, SignInNotice } from "./McpSection.tsx";
 import { SecretsSection } from "./SecretsSection.tsx";
 import { VariablesSection } from "./VariablesSection.tsx";
-import { VoiceSection } from "./VoiceSection.tsx";
+import { VoiceTabsCard } from "./VoiceTabsCard.tsx";
 import { WhatsAppSection } from "./WhatsAppSection.tsx";
 import { DiscordSection } from "./DiscordSection.tsx";
 import { TelegramSection } from "./TelegramSection.tsx";
@@ -98,12 +99,7 @@ const SELF_TABS: readonly IntegrationsTab[] = [
 // which an owner can also set for a member (task 7a3b4114).
 const MEMBER_TABS: readonly IntegrationsTab[] = ["pager"];
 // The tabs that carry the office and personal cards.
-const CARD_TABS: readonly IntegrationsTab[] = [
-  "mcp",
-  "secrets",
-  "variables",
-  "voice",
-];
+const CARD_TABS: readonly IntegrationsTab[] = ["mcp", "secrets", "variables"];
 
 // The area of the routes each tab calls; null for none (API tokens) or for
 // owners only (GitHub issues: an owner has no pack).
@@ -340,16 +336,6 @@ function IntegrationsPage({
             onGone={memberGone}
           />
         );
-      case "voice":
-        return (
-          <VoiceSection
-            key={key}
-            target={target}
-            onGone={memberGone}
-            onVariables={() => setTab("variables")}
-            forCalls={initial?.forCalls && target.kind === "self"}
-          />
-        );
       case "pager":
         // The pager is per signed-in member: its card waits for the session.
         return sessionContext ? (
@@ -361,6 +347,7 @@ function IntegrationsPage({
         ) : null;
       // These tabs draw their panes on the page below.
       case "providers":
+      case "voice":
       case "browser":
       case "computer":
       case "github":
@@ -381,7 +368,7 @@ function IntegrationsPage({
       onPick={pick}
       gone={goneMember}
       onClickCapture={actOn(personal)}
-      agentScope={tab !== "voice" && !MEMBER_TABS.includes(tab)}
+      agentScope={!MEMBER_TABS.includes(tab)}
     >
       {personal.kind === "self" && <ChangedForYou tab={tab} items={changes} />}
       {section(personal)}
@@ -499,8 +486,8 @@ function IntegrationsPage({
         ) : tab === "api-tokens" ? (
           sessionContext && <ApiTokensPane />
         ) : tab === "messaging" ? (
-          // The viewer's own phone and bots, on a Personal card as on
-          // Voice: never another member's, so the card has no picker.
+          // The viewer's own phone and bots, on a Personal card: never
+          // another member's, so the card has no picker.
           sessionContext && (
             <PersonalCard
               target={selfTarget}
@@ -540,6 +527,18 @@ function IntegrationsPage({
             <MemberUsageCard style={card} readOnly={role !== "owner"} />
             {applies}
           </>
+        ) : tab === "voice" ? (
+          <VoiceTabsCard
+            target={personal}
+            role={role}
+            others={otherNames}
+            onPick={pick}
+            gone={goneMember}
+            onGone={memberGone}
+            changes={changes}
+            onVariables={() => setTab("variables")}
+            forCalls={initial?.forCalls}
+          />
         ) : CARD_TABS.includes(tab) ? (
           <>
             <section
@@ -551,15 +550,9 @@ function IntegrationsPage({
                 icon={BuildingIcon}
                 title={t("integrations.office")}
                 sub={
-                  tab === "voice"
-                    ? t(
-                        role === "owner"
-                          ? "integrations.voice.officeWho"
-                          : "integrations.voice.officeWhoMember",
-                      )
-                    : role === "owner"
-                      ? t("integrations.officeWho")
-                      : t("integrations.officeWhoMember")
+                  role === "owner"
+                    ? t("integrations.officeWho")
+                    : t("integrations.officeWhoMember")
                 }
               />
               {section(office)}
@@ -567,8 +560,7 @@ function IntegrationsPage({
 
             {personalCard}
 
-            {/* A voice setting counts at once. */}
-            {tab !== "voice" && applies}
+            {applies}
           </>
         ) : null}
         {hasRequestSupport(tab) && <RequestSupport tab={tab} />}
@@ -667,7 +659,7 @@ function PersonalCard({
   gone: string | null;
   onClickCapture: (e: MouseEvent) => void;
   // The line on which agents use these items; the member's own settings
-  // (Voice, Pager) have none.
+  // (Pager) have none.
   agentScope: boolean;
   children: ReactNode;
 }) {

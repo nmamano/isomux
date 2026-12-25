@@ -78,7 +78,8 @@ export function SavedMark({ state }: { state: SavedMarkState }): ReactElement {
       style={{
         fontSize: 11,
         whiteSpace: error ? "normal" : "nowrap",
-        visibility: state.kind === "idle" ? "hidden" : "visible",
+        // Never "visible": that shows through a parent held out of sight.
+        visibility: state.kind === "idle" ? "hidden" : undefined,
         color: error ? "var(--red-text)" : "var(--green-text)",
       }}
     >

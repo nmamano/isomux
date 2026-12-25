@@ -1838,9 +1838,7 @@ Coses que pots fer per ell:
   "integrations.voice.googleFree":
     "Amb una clau gratuïta, Google pot llegir i fer servir el que rep.",
   "integrations.voice.where":
-    "Si es tria Google o OpenAI, el servidor de l'oficina li envia les teves gravacions o les respostes que llegeixes en veu alta.",
-  "integrations.voice.whereTheirs":
-    "Si es tria Google o OpenAI, el servidor de l'oficina li envia les gravacions de {member} o les respostes que llegeix en veu alta.",
+    "Si es tria Google o OpenAI, el servidor de l'oficina li envia les gravacions o les respostes que es llegeixen en veu alta.",
   "integrations.voice.key.member":
     "{engine} fa servir {name} de les teves variables.",
   "integrations.voice.key.office":
@@ -1857,8 +1855,6 @@ Coses que pots fer per ell:
     "El predeterminat per a qui no ha triat pel seu compte. Només els propietaris el poden canviar.",
   "integrations.voice.key.noneOffice":
     "Afegeix {name} a les variables de l'oficina. Sense aquesta variable, {engine} només funciona per als membres amb la seva pròpia clau.",
-  "integrations.voice.whereOffice":
-    "Si es tria Google o OpenAI, el servidor de l'oficina li envia les gravacions dels membres o les respostes que llegeixen en veu alta.",
   "integrations.voice.loadFailed":
     "No s'ha pogut carregar la configuració de veu.",
   "integrations.voice.saveFailed": "El canvi no s'ha desat.",

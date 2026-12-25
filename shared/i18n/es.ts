@@ -1835,9 +1835,7 @@ Cosas que puedes hacer por él:
   "integrations.voice.googleFree":
     "Con una clave gratuita, Google puede leer y usar lo que recibe.",
   "integrations.voice.where":
-    "Si se elige Google u OpenAI, el servidor de la oficina le envía tus grabaciones o las respuestas que lees en voz alta.",
-  "integrations.voice.whereTheirs":
-    "Si se elige Google u OpenAI, el servidor de la oficina le envía las grabaciones de {member} o las respuestas que lee en voz alta.",
+    "Si se elige Google u OpenAI, el servidor de la oficina le envía las grabaciones o las respuestas que se leen en voz alta.",
   "integrations.voice.key.member": "{engine} usa {name} de tus variables.",
   "integrations.voice.key.office":
     "{engine} usa {name} de las variables de la oficina.",
@@ -1853,8 +1851,6 @@ Cosas que puedes hacer por él:
     "Lo predeterminado para quien no ha elegido por su cuenta. Solo los propietarios pueden cambiarlo.",
   "integrations.voice.key.noneOffice":
     "Añade {name} a las variables de la oficina. Sin ella, {engine} solo funciona para los miembros con su propia clave.",
-  "integrations.voice.whereOffice":
-    "Si se elige Google u OpenAI, el servidor de la oficina le envía las grabaciones de los miembros o las respuestas que leen en voz alta.",
   "integrations.voice.loadFailed": "No se pudo cargar la configuración de voz.",
   "integrations.voice.saveFailed": "El cambio no se guardó.",
   "integrations.voice.key.theirs":
