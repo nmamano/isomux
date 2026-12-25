@@ -599,6 +599,7 @@ describe("a screenshot of a member's agent", () => {
     return createAgentAffordances({
       agents,
       addLogEntry: () => undefined,
+      agentLogs: () => [],
       prepareEnqueue: async () => {},
       enqueueMessage: (() => {}) as never,
       runBrowserAction: async () =>

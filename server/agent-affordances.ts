@@ -85,6 +85,9 @@ const TERMINAL_COMMAND_ERRORS: Record<
   control_byte: "command must not contain control characters other than Tab",
 };
 
+const END_CALL_MESSAGE =
+  "The call ends when the text you write after this has been read to them, so say goodbye now. If they say more before that, the call stays open: end it again if they still want to. If they only say goodbye back, end it again and write nothing after it.";
+
 export type AskReadFileCopy =
   | { ok: true; attachment: Attachment }
   | { ok: false; kind: "io_error"; path: string; message: string }
@@ -169,6 +172,8 @@ export interface AgentAffordancesDeps {
     >,
     opts?: { durable?: boolean; open?: boolean },
   ) => unknown;
+  // The entries of the agent's current conversation.
+  agentLogs: (agentId: string) => readonly LogEntry[];
   prepareEnqueue: (agentId: string) => Promise<void>;
   enqueueMessage: ReturnType<typeof createMessageQueue>["enqueueMessage"];
   // The manager's browser action, with its default when none is paired.
@@ -181,6 +186,7 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
   const {
     agents,
     addLogEntry,
+    agentLogs,
     prepareEnqueue,
     enqueueMessage,
     runBrowserAction,
@@ -383,6 +389,36 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
       { open: opts?.open },
     );
     return { ok: true };
+  }
+
+  // The agent ends a member's voice call with it (task c34d333c). The office
+  // does not see a call: the member's page has it, and hangs up when it reads
+  // this entry (ui/voice-call/call.ts). So the check is only that the agent has
+  // words of a call in this conversation.
+  function emitAgentEndCall(
+    agentId: string,
+  ):
+    | { ok: true; message: string }
+    | { ok: false; status: number; code: string; error: string } {
+    if (!agents.has(agentId))
+      return {
+        ok: false,
+        status: 404,
+        code: "not_found",
+        error: "agent not found",
+      };
+    const onCall = agentLogs(agentId).some(
+      (entry) => entry.kind === "user_message" && entry.metadata?.call === true,
+    );
+    if (!onCall)
+      return {
+        ok: false,
+        status: 409,
+        code: "no_call",
+        error: "No member spoke to you on a call in this conversation.",
+      };
+    addLogEntry(agentId, "system", msg("systemEntries.callEnding"));
+    return { ok: true, message: END_CALL_MESSAGE };
   }
 
   // A secret request's outcome: the system entry that records it (it also
@@ -869,6 +905,7 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
     tokenUserIdFor,
     emitAgentEditRequest,
     emitAgentTerminalCommand,
+    emitAgentEndCall,
     emitAgentSecretRequestSettled,
     emitAgentSudoRequestReport,
     emitAgentAskRunReport,

@@ -36,6 +36,7 @@ import type {
   AffordanceEditFileReq,
   AffordanceDiffReq,
   AffordanceTerminalCmdReq,
+  AffordanceEndCallResp,
   AffordancePreviewUrlReq,
   AffordanceBrowserReq,
   AffordanceBrowserResp,
@@ -91,6 +92,11 @@ export interface AgentAffordanceDeps {
     command: string,
     opts?: { open?: boolean },
   ): AffordanceResult;
+  emitAgentEndCall(
+    agentId: string,
+  ):
+    | { ok: true; message: string }
+    | { ok: false; status: number; code: string; error: string };
   // `identity` is the calling agent's own: it decides which apps the capture
   // may open (see preview-capture.ts appGrant).
   emitAgentPreviewUrl(
@@ -192,6 +198,13 @@ export function agentAffordanceHandlers(
         }),
         "terminal_command_failed",
       );
+    },
+
+    "agents.endCall": (ctx) => {
+      const r = deps.emitAgentEndCall(ctx.params.id);
+      return r.ok
+        ? ok({ ok: true, message: r.message } satisfies AffordanceEndCallResp)
+        : fail(r.status as HandlerErrorStatus, r.code, r.error);
     },
 
     "agents.previewUrl": async (ctx) => {

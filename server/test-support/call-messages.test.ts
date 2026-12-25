@@ -863,3 +863,72 @@ describe("POST /api/agents/:id/call", () => {
     expect(google[0].key).toBe("key-of-mia");
   });
 });
+
+// The agent ends the call with a route of its own (task c34d333c). The page
+// that holds the call hangs up when it reads the entry (ui/voice-call/call.ts).
+describe("the agent ends the call", () => {
+  const endCall = (o: Office, id: string) =>
+    call(o.srv, "POST", `/api/agents/${id}/end-call`, {
+      bearer: getAgentTokenRaw(id)!,
+    });
+  const isEnding = (e: LogEntry) =>
+    e.kind === "system" &&
+    (e.message ?? []).some(
+      (part) =>
+        typeof part === "object" && part.key === "systemEntries.callEnding",
+    );
+  const endings = (o: Office, id: string) =>
+    o.srv.agentManager.getAgentLogs(id).filter(isEnding);
+
+  it("with one entry in the chat, and only in a conversation that holds words of a call", async () => {
+    const o = await office();
+    const agent = await o.spawn("Asker");
+    const other = await o.spawn("Other");
+    const socket = await o.srv.connectWs(o.owner.rawSessionId);
+    const refused = async (id: string, when: string) => {
+      const r = await endCall(o, id);
+      expect({ when, status: r.status, code: r.code }).toEqual({
+        when,
+        status: 409,
+        code: "no_call",
+      });
+      expect(endings(o, id)).toEqual([]);
+    };
+    await refused(agent.id, "an empty chat");
+    await send(o, agent.id, { text: "typed words" });
+    (await running(o, agent.id, "typed words")).completeTurn();
+    await idle(o, agent.id);
+    await refused(agent.id, "typed words only");
+
+    await say(o, agent.id, "Okay, end the call");
+    const session = await running(o, agent.id, "end the call");
+    const done = await endCall(o, agent.id);
+    expect(done).toMatchObject({ status: 200, body: { ok: true } });
+    // It tells the agent when the call ends.
+    expect((done.body as { message: string }).message).toMatch(/\S/);
+    const [entry, ...more] = endings(o, agent.id);
+    expect(more).toEqual([]);
+    // The page of the call gets it over the socket.
+    await waitUntil(
+      () =>
+        socket.messages.some((m) => {
+          const f = m as { type?: string; entry?: LogEntry };
+          return f.type === "log_entry" && f.entry?.id === entry.id;
+        }),
+      "the entry on the socket",
+    );
+    await refused(other.id, "a call with another agent");
+
+    session.completeTurn();
+    await idle(o, agent.id);
+    const cleared = await call(
+      o.srv,
+      "POST",
+      `/api/agents/${agent.id}/new-conversation`,
+      { rawSessionId: o.owner.rawSessionId },
+      { json: {} },
+    );
+    expect(cleared.status).toBeLessThan(300);
+    await refused(agent.id, "a new conversation");
+  });
+});

@@ -1045,6 +1045,7 @@ export function createAgentManager(deps: ManagerDeps) {
     tokenUserIdFor,
     emitAgentEditRequest,
     emitAgentTerminalCommand,
+    emitAgentEndCall,
     emitAgentSecretRequestSettled,
     emitAgentSudoRequestReport,
     emitAgentAskRunReport,
@@ -1060,6 +1061,7 @@ export function createAgentManager(deps: ManagerDeps) {
   } = createAgentAffordances({
     agents,
     addLogEntry,
+    agentLogs: getAgentLogs,
     prepareEnqueue,
     enqueueMessage,
     runBrowserAction,
@@ -11893,6 +11895,7 @@ export function createAgentManager(deps: ManagerDeps) {
     agentMcpServers,
     emitAgentEditRequest,
     emitAgentTerminalCommand,
+    emitAgentEndCall,
     emitAgentSecretRequestSettled,
     emitAgentSudoRequestReport,
     emitAgentAskRunReport,

@@ -269,6 +269,7 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ["POST", "/api/agents/*/diff", "apiCall.agents.showDiff"],
   ["POST", "/api/agents/*/edit-file", "apiCall.agents.offerFile"],
   ["POST", "/api/agents/*/terminal-command", "apiCall.agents.suggestCommand"],
+  ["POST", "/api/agents/*/end-call", "apiCall.agents.endCall"],
   ["POST", "/api/agents/*/secret-requests", "apiCall.agents.requestSecret"],
   ["POST", "/api/agents/*/sudo-requests", "apiCall.agents.requestSudo"],
   ["GET", "/api/agents/*/context", "apiCall.agents.context"],

@@ -823,6 +823,8 @@ async function call(
 const FIXED_TOOLS = [
   "list_agents",
   "send_message",
+  // Its own voice call (task c34d333c): these agents have no shell for the route.
+  "end_call",
   "get_task",
   "list_tasks",
   "claim_task",
@@ -942,6 +944,26 @@ describe("/mcp for an agent below Standard", () => {
       expect({ extra, isError: res.isError }).toEqual({ extra, isError: true });
     }
     expect((await asMember(o, "GET", "/api/asks")).body).toHaveLength(1);
+  });
+
+  it("ends a member's voice call with it, and gets the route's refusal when there is none", async () => {
+    const o = await office();
+    const agent = await spawn(o, "Triage");
+    expect((await setAccess(o, agent.id, { access: "office" })).status).toBe(
+      200,
+    );
+    const client = await connect(o, tokenOf(agent.id));
+    const none = await call(client, "end_call", {});
+    expect(none.isError).toBe(true);
+    expect(JSON.stringify(none.content)).toContain("no_call");
+    const said = await asMember(o, "POST", `/api/agents/${agent.id}/messages`, {
+      text: "Okay, end the call",
+      call: true,
+    });
+    expect(said.status).toBe(200);
+    expect(
+      toolJson<{ ok: boolean }>(await call(client, "end_call", {})),
+    ).toMatchObject({ ok: true });
   });
 
   // A contact's agent is usually below Standard: it reads its own row's chat

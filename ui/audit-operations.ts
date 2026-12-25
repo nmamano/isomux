@@ -29,6 +29,7 @@ export const AUDIT_OPERATIONS = [
   "agents.editAsk",
   "agents.editFile",
   "agents.editMessage",
+  "agents.endCall",
   "agents.handoff",
   "agents.kill",
   "agents.move",

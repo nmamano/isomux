@@ -657,6 +657,7 @@ describe("routes/agent-affordances REST: authz", () => {
       ["edit-file", { path: "x" }],
       ["diff", {}],
       ["terminal-command", { command: "ls" }],
+      ["end-call", {}],
       ["preview-url", { url: "http://127.0.0.1:3000/" }],
       ["browser", { action: "snapshot" }],
     ] as const) {

@@ -1962,6 +1962,500 @@ describe("the end of a call", () => {
   });
 });
 
+// The agent ends the call with a route (agents.endCall), which leaves one entry
+// in the chat. The page finds it in the turn, reads the turn's text out and
+// hangs up.
+describe("the agent ends the call", () => {
+  const BYE = "Goodbye, talk to you soon.";
+  const MORE = "Wait, one more thing";
+  const ending = () => system("systemEntries.callEnding");
+  const endCall = () => [tool(), ending(), result()];
+  type Desk = ReturnType<typeof desk>;
+  const isLive = (d: Desk) =>
+    expect(d.call.view).toMatchObject({ phase: "live", end: null });
+  const isOver = (d: Desk) => {
+    expect(d.call.view).toMatchObject({
+      phase: "ended",
+      end: { kind: "hungUp" },
+    });
+    expect(d.connects.map((c) => c.voice.ended)).toEqual(
+      d.connects.map(() => 1),
+    );
+  };
+  // Long enough for a call that is over to end.
+  const OVER_MS = VOICE_QUIET_MS + 300;
+  // Longer than anything that the end can wait for.
+  const LONG_MS = 12_000;
+
+  // The member asks for the end, and the agent does it with these words. They
+  // are given to read, with no sound yet.
+  async function goodbye(d: Desk, ...rest: Entry[]) {
+    const before = d.readings.length;
+    const id = await d.ask("Okay, end the call");
+    await d.turn(user({ clientMessageId: id }), ...endCall(), ...rest);
+    expect(d.readings).toHaveLength(before + 1);
+  }
+  // What a call that goes on must still be able to do.
+  async function endsAfterAll(d: Desk) {
+    isLive(d);
+    await goodbye(d, text(BYE));
+    expect(d.reading.text).toBe(BYE);
+    await d.tells();
+    await d.run(OVER_MS);
+    isOver(d);
+  }
+  // The next turn answers the member's words, and the call goes on.
+  async function goesOn(d: Desk, id: string) {
+    await d.turn(user({ clientMessageId: id }), text("Go on."));
+    expect(d.reading.text).toEndWith("Go on.");
+    await d.tells();
+    await d.run(LONG_MS);
+    await endsAfterAll(d);
+  }
+
+  it("when its goodbye was read to the end, and not before", async () => {
+    const d = desk();
+    await d.start();
+    await goodbye(d, text(BYE));
+    await d.run(3_000);
+    isLive(d);
+    await d.plays(BYE.length);
+    isLive(d);
+    // The last sound is still on its way to the ear.
+    await d.tells(TICK_MS);
+    await d.run(VOICE_QUIET_MS - 200);
+    isLive(d);
+    await d.run(OVER_MS);
+    isOver(d);
+    expect(d.said()).toEqual([BYE]);
+  });
+
+  it("also when it starts on something else meanwhile", async () => {
+    const d = desk();
+    await d.start();
+    await goodbye(d, text(BYE));
+    d.entry(user({ username: "Mia", clientMessageId: "x" }));
+    d.agent(true);
+    d.entry(tool());
+    await d.tells();
+    await d.run(OVER_MS);
+    isOver(d);
+  });
+
+  it("after an answer that it wrote before it ended the call, read once", async () => {
+    const answer = "Milk is on the list. Goodbye.";
+    for (const longTurn of [false, true]) {
+      const d = desk();
+      await d.start();
+      const id = await d.ask("Add milk and end the call");
+      d.entry(user({ clientMessageId: id }));
+      d.agent(true);
+      d.entry(text(answer));
+      // The newest text of a long turn is read before its end.
+      if (longTurn) {
+        await d.run(UPDATE_AFTER_MS + 2_000);
+        await d.tells();
+        await d.run(OVER_MS);
+        isLive(d);
+      }
+      for (const e of endCall()) d.entry(e);
+      d.agent(false);
+      if (!longTurn) {
+        await d.run(SAID_MS);
+        isLive(d);
+        await d.tells();
+      }
+      await d.run(TURN_SETTLE_MS + OVER_MS);
+      expect({ longTurn, said: d.said() }).toEqual({
+        longTurn,
+        said: [answer],
+      });
+      isOver(d);
+    }
+  });
+
+  it("not when the tool call after its answer did something else", async () => {
+    const d = desk();
+    await d.start();
+    const id = await d.ask("Add milk");
+    await d.turn(
+      user({ clientMessageId: id }),
+      text("I add milk to the list."),
+      tool(),
+      system("systemEntries.other"),
+      result(),
+    );
+    expect(d.said()).toEqual([lineOf("failed")]);
+    await d.tells();
+    await d.run(LONG_MS);
+    await endsAfterAll(d);
+  });
+
+  // No line that something went wrong, and no tone: nothing is to come.
+  it("as soon as the member is done when the turn has nothing to read", async () => {
+    for (const rest of [[], [text(NO_UPDATE)]]) {
+      const d = desk();
+      await d.start();
+      await d.speak("Okay, end the call");
+      const quietSince = d.now();
+      await d.run(SENT_MS);
+      d.entry(user({ clientMessageId: d.sent[0].id }));
+      d.agent(true);
+      for (const e of [...endCall(), ...rest]) d.entry(e);
+      d.agent(false);
+      // They can pause inside a sentence.
+      await d.run(quietSince + MEMBER_DONE_MS - 2 * TICK_MS - d.now());
+      isLive(d);
+      await d.run(500);
+      isOver(d);
+      expect([d.said(), d.tones]).toEqual([[], []]);
+    }
+  });
+
+  // The member asked for the end, and hears that something else went wrong.
+  it("after the office's line when the turn failed", async () => {
+    const d = desk();
+    await d.start();
+    await goodbye(d, error());
+    expect(d.reading.text).toBe(lineOf("failed"));
+    isLive(d);
+    await d.tells();
+    await d.run(OVER_MS);
+    isOver(d);
+  });
+
+  it("after the line about the rest when the goodbye breaks off", async () => {
+    const d = desk();
+    await d.start();
+    await goodbye(d, text(BYE));
+    await d.plays(9);
+    d.reading.end(false);
+    await d.run(LONG_MS);
+    isLive(d);
+    expect(d.reading.text).toBe(lineOf("rest"));
+    await d.tells();
+    await d.run(OVER_MS);
+    isOver(d);
+  });
+
+  it("also when no voice can read the goodbye", async () => {
+    const d = desk();
+    await d.start();
+    await goodbye(d, text(BYE));
+    d.reading.end(false);
+    await d.run(OVER_MS);
+    isOver(d);
+    expect(d.said()).toEqual([BYE]);
+  });
+
+  it.each([
+    ["the voice itself", "talk to you"],
+    ["no words", ""],
+  ])("after a goodbye that waited for %s in the mic", async (_what, words) => {
+    const d = desk();
+    await d.start();
+    await goodbye(d, text(BYE));
+    const { reading, voice } = d;
+    await d.plays("Goodbye, talk to you".length);
+    d.begins();
+    await d.run(5_000, () => voice.events.onSound());
+    expect(reading.paused).toBe(true);
+    isLive(d);
+    voice.events.onWords(words);
+    await d.tells();
+    isLive(d);
+    await d.run(MEMBER_DONE_MS + OVER_MS);
+    isOver(d);
+    expect(d.texts()).toEqual(["Okay, end the call"]);
+    expect(d.said()).toEqual([BYE]);
+  });
+
+  // The agent ends the call, and has not read these words. The next turn, or
+  // the rest of this one, answers them. The call goes on until the agent ends
+  // it again.
+  const unread: [string, (d: Desk) => Promise<string>][] = [
+    [
+      "said just before it",
+      async (d) => {
+        const id = await d.ask(MORE);
+        for (const e of [...endCall(), text(BYE)]) d.entry(e);
+        d.agent(false);
+        return id;
+      },
+    ],
+    [
+      "said after it",
+      async (d) => {
+        for (const e of endCall()) d.entry(e);
+        const id = await d.ask(MORE);
+        d.entry(text(BYE));
+        d.agent(false);
+        return id;
+      },
+    ],
+    [
+      "said as the turn ends, and not sent yet",
+      async (d) => {
+        for (const e of [...endCall(), text(BYE)]) d.entry(e);
+        await d.speak(MORE);
+        d.agent(false);
+        await d.run(SENT_MS);
+        return d.sent.at(-1)!.id;
+      },
+    ],
+    [
+      "typed after it",
+      async (d) => {
+        for (const e of endCall()) d.entry(e);
+        d.call.typed("typed");
+        d.entry(text(BYE));
+        d.agent(false);
+        return "typed";
+      },
+    ],
+  ];
+  it.each(unread)(
+    "not when it has words to read in its next turn: %s",
+    async (_, more) => {
+      const d = desk();
+      await d.start();
+      const id = await d.ask("Okay, end the call");
+      d.entry(user({ clientMessageId: id }));
+      d.agent(true);
+      await goesOn(d, await more(d));
+    },
+  );
+
+  it("not when the same turn goes on with newer words of the member", async () => {
+    const d = desk();
+    await d.start();
+    const id = await d.ask("Okay, end the call");
+    d.entry(user({ clientMessageId: id }));
+    d.agent(true);
+    for (const e of endCall()) d.entry(e);
+    const next = await d.ask(MORE);
+    d.entry(user({ clientMessageId: next }));
+    d.entry(text("Go on."));
+    d.agent(false);
+    await d.run(SAID_MS);
+    await d.tells();
+    await d.run(LONG_MS);
+    expect(d.said()).toEqual(["Go on."]);
+    await endsAfterAll(d);
+  });
+
+  const overIt: [string, (d: Desk) => Promise<string>][] = [
+    ["before its first sound", (d) => d.ask(MORE)],
+    [
+      "over it",
+      async (d) => {
+        await d.plays(9);
+        return d.ask(MORE);
+      },
+    ],
+    [
+      "just after it",
+      async (d) => {
+        await d.tells();
+        await d.run(300);
+        return d.ask(MORE);
+      },
+    ],
+    [
+      "just after it, written down late",
+      async (d) => {
+        await d.tells();
+        await d.run(300);
+        await d.sound(1_500);
+        d.voice.events.onWords(MORE);
+        await d.run(SENT_MS);
+        return d.sent.at(-1)!.id;
+      },
+    ],
+    [
+      "typed over it",
+      async (d) => {
+        await d.plays(9);
+        d.call.typed("typed");
+        await d.tells();
+        return "typed";
+      },
+    ],
+  ];
+  it.each(overIt)(
+    "not when the member adds something to the goodbye: %s",
+    async (_, more) => {
+      const d = desk();
+      await d.start();
+      await goodbye(d, text(BYE));
+      await goesOn(d, await more(d));
+    },
+  );
+
+  // The provider can leave a turn of the member open. The words are on the
+  // page, and no agent has them.
+  it.each(["after the goodbye", "over it"])(
+    "not while words of the member are heard and their turn has no end: %s",
+    async (when) => {
+      const d = desk();
+      await d.start();
+      await goodbye(d, text(BYE));
+      if (when === "over it") await d.plays(9);
+      else {
+        await d.tells();
+        await d.run(300);
+      }
+      const { events } = d.voice;
+      events.onSound();
+      events.onHearing("Wait, one more");
+      // By then the goodbye no longer waits for them.
+      await d.run(4_500);
+      if (when === "over it") await d.tells();
+      await d.run(LONG_MS);
+      isLive(d);
+      events.onWords(MORE);
+      await d.run(SENT_MS);
+      expect(d.texts().at(-1)).toBe(MORE);
+      await goesOn(d, d.sent.at(-1)!.id);
+    },
+  );
+
+  // The member says goodbye too. The agent ends the call again, with no text.
+  it("with nothing more said when it ends the call again after the member's own goodbye", async () => {
+    const d = desk();
+    await d.start();
+    await goodbye(d, text(BYE));
+    await d.tells();
+    await d.run(300);
+    const id = await d.ask("Bye bye");
+    isLive(d);
+    await d.turn(user({ clientMessageId: id }), ...endCall());
+    expect(d.said()).toEqual([BYE]);
+    isOver(d);
+  });
+
+  it("not from a turn of another person, one that the member stopped, or one from before the call", async () => {
+    const other = user({ username: "Mia", clientMessageId: "x" });
+    const stop = system("systemEntries.interrupted");
+    const rows: [string, (d: Desk) => Promise<void>][] = [
+      ["another person", (d) => d.turn(other, ...endCall(), text(BYE))],
+      [
+        "stopped",
+        async (d) => {
+          const id = await d.ask("Okay, end the call");
+          await d.turn(user({ clientMessageId: id }), ...endCall(), stop);
+        },
+      ],
+      [
+        "before the call",
+        async (d) => {
+          for (const e of [...endCall(), text(BYE)]) d.entry(e);
+          d.agent(false);
+          await d.run(SAID_MS);
+        },
+      ],
+    ];
+    for (const [row, turn] of rows) {
+      const d = desk();
+      await d.start({ working: row === "before the call", prompt: false });
+      await turn(d);
+      await d.run(LONG_MS);
+      expect({ row, said: d.said() }).toEqual({ row, said: [] });
+      await endsAfterAll(d);
+    }
+  });
+
+  // The new session came at the last exchange that the old one may hold.
+  it("in the session that it has, when a new one waits to take over", async () => {
+    const d = desk();
+    await d.start();
+    for (const word of NUMBERS.slice(0, EXCHANGES_PER_SESSION - 1))
+      await d.exchange(word, `The answer to ${word}`);
+    await goodbye(d, text(BYE));
+    await d.tells();
+    await d.run(OVER_MS);
+    isOver(d);
+    expect(d.connects.map((c) => c.voice.activated)).toEqual([1, 0]);
+  });
+
+  it("when a new session took over in the goodbye, unless the old one cut the member's words off", async () => {
+    for (const words of ["", "Wait, one more"]) {
+      const d = desk({ holdLater: true });
+      await d.start();
+      await goodbye(d, text(BYE));
+      const { events } = d.voice;
+      events.onReplace();
+      await d.connects[1].open();
+      await d.plays(9);
+      if (words) {
+        d.begins();
+        events.onHearing(words);
+      }
+      events.onLost();
+      isLive(d);
+      if (words) {
+        await d.run(SENT_MS);
+        expect(d.texts().at(-1)).toBe(words);
+        await goesOn(d, d.sent.at(-1)!.id);
+      } else {
+        await d.tells();
+        await d.run(OVER_MS);
+        isOver(d);
+        expect(d.said()).toEqual([BYE]);
+      }
+    }
+  });
+
+  // The member asked for the end, so a reason on the bar is noise, unless
+  // something of the call is lost.
+  it("as asked when the connection goes after the goodbye, and as a lost connection before that", async () => {
+    const lost = async (before: (d: Desk) => Promise<void>) => {
+      const d = desk();
+      await d.start();
+      await before(d);
+      isLive(d);
+      d.voice.events.onLost();
+      await microtasks();
+      expect(d.call.view.phase).toBe("ended");
+      return d;
+    };
+    isOver(
+      await lost(async (d) => {
+        await goodbye(d, text(BYE));
+        await d.tells();
+      }),
+    );
+
+    const connection = { kind: "connection" } as const;
+    const inIt = await lost(async (d) => {
+      await goodbye(d, text(BYE));
+      await d.plays(9);
+    });
+    expect(inIt.call.view.end).toEqual(connection);
+    expect(inIt.readings.at(-1)!.stopped).toBe(true);
+
+    // The goodbye waits until the member is done.
+    const early = await lost(async (d) => {
+      const id = await d.ask("Okay, end the call");
+      d.entry(user({ clientMessageId: id }));
+      d.agent(true);
+      for (const e of [...endCall(), text(BYE)]) d.entry(e);
+      d.agent(false);
+      await d.run(TURN_SETTLE_MS + 200);
+    });
+    expect(early.said()).toEqual([]);
+    expect(early.call.view.end).toEqual(connection);
+
+    const words = await lost(async (d) => {
+      await goodbye(d, text(BYE));
+      await d.tells();
+      d.voice.events.onHearing("Wait, one more");
+    });
+    expect(words.call.view.end).toEqual(connection);
+    expect(words.texts().at(-1)).toBe("Wait, one more");
+  });
+});
+
 it("the bar says who does what", async () => {
   const d = desk();
   await d.start();

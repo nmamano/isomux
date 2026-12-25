@@ -2662,6 +2662,7 @@ export const zh: Catalog = {
   "apiCall.agents.offerFileDetail": "提供在编辑器中打开文件的选项",
   "apiCall.agents.suggestCommand": "建议终端命令",
   "apiCall.agents.suggestCommandDetail": "建议终端命令",
+  "apiCall.agents.endCall": "结束通话",
   "apiCall.agents.requestSecret": "请求密钥",
   "apiCall.agents.requestSudo": "请求以 root 身份运行命令",
   "apiCall.agents.context": "检查上下文用量",
@@ -4263,6 +4264,7 @@ export const zh: Catalog = {
     "回复 `{replySpec}` 以选择允许的范围，例如 `{index} {example}`。",
   "choices.permission.denyByMessage":
     "也可以输入其他消息，以该消息作为拒绝理由。",
+  "systemEntries.callEnding": "正在结束通话。",
   "systemEntries.handedOff": "已交接到新会话。",
   "systemEntries.handoff.failed": "交接未完成。此对话继续。",
   "systemEntries.handoff.canceled": "交接已取消。",

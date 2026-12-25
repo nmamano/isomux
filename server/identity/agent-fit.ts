@@ -70,6 +70,8 @@ export const AGENT_WRITE_FIT_TABLE: Readonly<Record<string, AgentWriteFit>> = {
   "agents.cancelQueued": ID,
   // :id is the sender; an agent cancels only its own (scheduledMessagesOwner).
   "agents.cancelScheduledMessage": ID,
+  // :id is the caller itself (agentParamMustEqualTokenAgent).
+  "agents.endCall": ID,
   "agents.sendNow": ID,
   "agents.newConversation": ID,
   "agents.handoff": ID,

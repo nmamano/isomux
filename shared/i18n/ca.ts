@@ -3001,6 +3001,7 @@ Coses que pots fer per ell:
   "apiCall.agents.offerFileDetail": "Oferir un fitxer a l'editor",
   "apiCall.agents.suggestCommand": "Suggerir una ordre de terminal",
   "apiCall.agents.suggestCommandDetail": "Suggerir una ordre de terminal",
+  "apiCall.agents.endCall": "Finalitzar la trucada",
   "apiCall.agents.requestSecret": "Demanar un secret",
   "apiCall.agents.requestSudo": "Demanar executar una ordre com a root",
   "apiCall.agents.context": "Consultar l'ús del context",
@@ -4779,6 +4780,7 @@ Coses que pots fer per ell:
     "Respon `{replySpec}` per triar fins on ho permets, per exemple `{index} {example}`.",
   "choices.permission.denyByMessage":
     "O escriu qualsevol altre missatge per denegar-ho amb aquest motiu.",
+  "systemEntries.callEnding": "S'està finalitzant la trucada.",
   "systemEntries.handedOff": "Traspassat a una sessió nova.",
   "systemEntries.handoff.failed":
     "El traspàs no s'ha completat. Aquesta conversa continua.",

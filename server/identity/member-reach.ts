@@ -197,6 +197,7 @@ export const REACH_TABLE: Readonly<Record<string, ReachRule>> = {
   "agents.diff": SELF_CALL,
   "agents.editFile": SELF_CALL,
   "agents.terminalCommand": SELF_CALL,
+  "agents.endCall": SELF_CALL,
   "agents.secretRequest": SELF_CALL,
   "agents.sudoRequest": SELF_CALL,
   "agents.createAsk": SELF_CALL,

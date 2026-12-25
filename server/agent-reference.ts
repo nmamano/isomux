@@ -167,6 +167,7 @@ export const AGENT_ROUTE_REFERENCE_TOPICS: Readonly<
   "agents.diff": "chat-affordances",
   "agents.editFile": "chat-affordances",
   "agents.terminalCommand": "chat-affordances",
+  "agents.endCall": "chat-affordances",
   "agents.previewUrl": "chat-affordances",
   "agents.browser": "browser",
   "agents.computer": "computer",

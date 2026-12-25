@@ -4531,6 +4531,7 @@ function buildExecutorDeps(
         agentManager.emitAgentEditRequest(agentId, path, opts),
       emitAgentTerminalCommand: (agentId, command, opts) =>
         agentManager.emitAgentTerminalCommand(agentId, command, opts),
+      emitAgentEndCall: (agentId) => agentManager.emitAgentEndCall(agentId),
       emitAgentPreviewUrl: (agentId, body, identity) =>
         agentManager.emitAgentPreviewUrl(agentId, body, (url, expiresAt) =>
           previewAppGrant(url, expiresAt, {

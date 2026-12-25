@@ -3002,6 +3002,7 @@ Cosas que puedes hacer por él:
   "apiCall.agents.offerFileDetail": "Ofrecer un archivo en el editor",
   "apiCall.agents.suggestCommand": "Sugerir un comando de terminal",
   "apiCall.agents.suggestCommandDetail": "Sugerir un comando de terminal",
+  "apiCall.agents.endCall": "Finalizar la llamada",
   "apiCall.agents.requestSecret": "Pedir un secreto",
   "apiCall.agents.requestSudo": "Pedir ejecutar un comando como root",
   "apiCall.agents.context": "Consultar el uso del contexto",
@@ -4777,6 +4778,7 @@ Cosas que puedes hacer por él:
     "Responde `{replySpec}` para elegir cuánto permites, por ejemplo `{index} {example}`.",
   "choices.permission.denyByMessage":
     "O escribe cualquier otro mensaje para denegar con ese motivo.",
+  "systemEntries.callEnding": "Finalizando la llamada.",
   "systemEntries.handedOff": "Traspasado a una sesión nueva.",
   "systemEntries.handoff.failed":
     "El traspaso no se completó. Esta conversación continúa.",

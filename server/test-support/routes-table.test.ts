@@ -262,6 +262,7 @@ const SPEC_ROUTE_CONTRACT: Record<
   "agents.diff": { caps: ["self:affordance"], emits: ["log_entry"] },
   "agents.editFile": { caps: ["self:affordance"], emits: ["log_entry"] },
   "agents.terminalCommand": { caps: ["self:affordance"], emits: ["log_entry"] },
+  "agents.endCall": { caps: ["self:affordance"], emits: ["log_entry"] },
   "agents.secretRequest": {
     caps: ["self:affordance"],
     emits: ["ask_upserted"],

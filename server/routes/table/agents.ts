@@ -33,6 +33,7 @@ import type {
   AffordanceEditFileReq,
   AffordanceDiffReq,
   AffordanceTerminalCmdReq,
+  AffordanceEndCallResp,
   AffordancePreviewUrlReq,
   AffordancePreviewUrlResp,
   AffordanceBrowserReq,
@@ -584,6 +585,17 @@ export const AGENT_ROUTES: readonly RouteDef[] = [
     path: "/api/agents/:id/terminal-command",
     auth: cap("self:affordance", "agentParamMustEqualTokenAgent"),
     tokenArea: { area: "files", level: "write" },
+    emits: ["log_entry"],
+  }),
+  // The agent ends a member's voice call with it (task c34d333c). The page
+  // that holds the call reads the log entry.
+  defineRoute<void, AffordanceEndCallResp>({
+    opId: "agents.endCall",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/agents/:id/end-call",
+    auth: cap("self:affordance", "agentParamMustEqualTokenAgent"),
+    tokenArea: { area: "agents", level: "write" },
     emits: ["log_entry"],
   }),
   // The member runs a command the agent's tool call was refused (task

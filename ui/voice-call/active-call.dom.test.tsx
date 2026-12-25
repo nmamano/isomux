@@ -10,8 +10,10 @@ setUpDomTestFile();
 const {
   AGENT_ID,
   OTHER_ID,
+  READ_MS,
   agentIs,
   answer,
+  bar,
   barButton,
   barState,
   call,
@@ -169,6 +171,45 @@ it("tells the answer of a turn that ended while the page was offline", async () 
   expect(told()).toEqual(["Two eggs."]);
   expect(barState(container)).toBe("listening");
 });
+
+// The agent ended the call (agents.endCall): the entry comes live, or after a
+// gap, when the agent's state comes before it.
+it.each(["live", "after a reconnect"])(
+  "the bar closes when the agent ended the call and its goodbye was read: %s",
+  async (way) => {
+    const { container } = await openChat();
+    await call(container);
+    await say("Okay, end the call.");
+    const [{ clientMessageId }] = world.sent;
+    await frame(
+      entryOf("user_message", "words", { metadata: { clientMessageId } }),
+      agentIs("thinking"),
+    );
+    const rest = [
+      entryOf("system", "line", {
+        message: [{ key: "systemEntries.callEnding" }],
+      }),
+      entryOf("text", "Goodbye."),
+    ];
+    if (way === "live") await frame(...rest, agentIs("waiting_for_response"));
+    else {
+      await frame(fullState({ state: "waiting_for_response" }));
+      await pass(1_000);
+      await frame(...rest, {
+        type: "log_open_done",
+        agentId: AGENT_ID,
+        requestId: "r1",
+      });
+    }
+    while (barState(container) !== "speaking") await pass(100);
+    expect(told()).toEqual(["Goodbye."]);
+    expect(bar(container)?.getAttribute("data-call-bar")).toBe("live");
+    await pass(READ_MS + 1_500);
+    // No reason stays on the bar, as after Hang up.
+    expect(bar(container)).toBeNull();
+    expect(world.tracks.every((track) => track.stopped)).toBe(true);
+  },
+);
 
 it("words that the office refuses twice go behind the draft, and a line says so", async () => {
   const { container } = await openChat();

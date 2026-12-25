@@ -309,6 +309,23 @@ function buildServer(
       `/api/agents/${encodeURIComponent(identity.agentId ?? "")}/asks`,
     );
 
+  // The agent ends a member's voice call with it (task c34d333c).
+  if (asAgent) {
+    const endCall = `/api/agents/${encodeURIComponent(identity.agentId ?? "")}/end-call`;
+    if (mayCall(["POST", endCall]))
+      server.registerTool(
+        "end_call",
+        {
+          description:
+            "End a member's voice call with you, when they say that it is over. Then say goodbye: the call ends when that is read to them.",
+        },
+        async () => {
+          const res = await call("POST", endCall);
+          return res.status === 200 ? json(res.body) : routeError(res);
+        },
+      );
+  }
+
   // A reply to a messaging contact (task d03a61d8): an agent's own, as an
   // ask. Listed for
   // every agent that may open asks; the route refuses a row it does not have,

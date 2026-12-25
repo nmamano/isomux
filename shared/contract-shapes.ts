@@ -485,6 +485,12 @@ export interface AffordanceTerminalCmdReq {
   open?: boolean;
 }
 
+// POST /api/agents/:id/end-call. `message` tells the agent when the call ends.
+export interface AffordanceEndCallResp {
+  ok: true;
+  message: string;
+}
+
 export interface AffordancePreviewUrlReq {
   /** http(s) URL to screenshot. */
   url: string;

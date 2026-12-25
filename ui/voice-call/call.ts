@@ -193,6 +193,9 @@ interface Turn {
   // The ids of the updates that the voice has said.
   said: Set<string>;
   noUpdate: boolean;
+  // The agent ended the call in it (agents.endCall), and has read no words of
+  // the member since.
+  ends: boolean;
   error: boolean;
   interrupted: boolean;
   // When the turn went quiet; null while it runs or waits for an answer.
@@ -210,6 +213,7 @@ function newTurn(before = false): Turn {
     newest: null,
     said: new Set(),
     noUpdate: false,
+    ends: false,
     error: false,
     interrupted: false,
     endedAt: null,
@@ -277,6 +281,7 @@ function endAtWord(text: string, end: number): string {
 }
 
 const INTERRUPTED = /^systemEntries\.interrupted/;
+const CALL_ENDING = /^systemEntries\.callEnding$/;
 // Before the turn in which the agent writes the note for its next session.
 const HANDOFF_NOTE = /^systemEntries\.(autoHandoff|settingHandoff)\.writing/;
 
@@ -342,6 +347,9 @@ export class VoiceCall {
   private workingSince = -Infinity;
   private prompt = false;
   private turn = newTurn();
+  // The agent ended the call: it is over when all is read out, unless the
+  // member says more before that.
+  private ending = false;
 
   // The last sign of life from anyone.
   private livelyAt = 0;
@@ -367,6 +375,10 @@ export class VoiceCall {
     this.retrySend(now);
     this.settleTurn(now);
     if (this.active) {
+      if (this.isOver(now)) {
+        this.finish({ kind: "hungUp" });
+        return;
+      }
       this.checkWords(now);
       this.speak(now);
       this.sayHeard(now);
@@ -416,6 +428,7 @@ export class VoiceCall {
       const id = entry.metadata?.clientMessageId;
       if (typeof id === "string" && this.mine.has(id)) {
         this.turn.mine = true;
+        this.turn.ends = false;
         this.turn.ids.push(id);
       } else this.turn.others = true;
       return;
@@ -427,6 +440,7 @@ export class VoiceCall {
     }
     const turn = this.turn;
     if (isSystemEntry(entry, INTERRUPTED)) turn.interrupted = true;
+    if (isSystemEntry(entry, CALL_ENDING)) turn.ends = true;
     switch (entry.kind) {
       case "text":
         if (isNoUpdateReply(entry)) turn.noUpdate = true;
@@ -451,6 +465,7 @@ export class VoiceCall {
 
   typed(clientMessageId: string): void {
     this.mine.add(clientMessageId);
+    this.ending = false;
     this.livelyAt = this.deps.now();
     this.unanswered.set(clientMessageId, this.livelyAt);
   }
@@ -473,7 +488,11 @@ export class VoiceCall {
 
   private finish(end: CallEnd): void {
     if (this.ended) return;
-    if (this.keepHearing()) this.cutTelling();
+    const kept = this.keepHearing();
+    // The member asked for the end and heard all: no reason to show.
+    if (end.kind === "connection" && this.ending && this.allRead())
+      end = { kind: "hungUp" };
+    if (kept) this.cutTelling();
     this.telling?.reading?.stop();
     this.telling = null;
     this.view = {
@@ -626,8 +645,7 @@ export class VoiceCall {
       this.memberDone(now) &&
       this.voiceQuiet(now) &&
       this.words.length === 0 &&
-      !this.waiting() &&
-      !this.telling
+      this.allRead()
     );
   }
 
@@ -673,6 +691,7 @@ export class VoiceCall {
     this.cutTelling();
     this.heardAt = this.wordsAt = this.livelyAt = now;
     this.words.push(words);
+    this.ending = false;
     if (!this.toned) this.toneDue = true;
   }
 
@@ -685,6 +704,7 @@ export class VoiceCall {
     if (!hearing || this.isEcho(hearing, turnBegan!)) return false;
     this.wordsAt = this.deps.now();
     this.words.push(hearing);
+    this.ending = false;
     return true;
   }
 
@@ -873,6 +893,22 @@ export class VoiceCall {
           text.slice(-MAX_HEARD_CHARS).replace(/^\S{0,30}\s+/, "");
   }
 
+  private allRead(): boolean {
+    return !this.telling && !this.waiting();
+  }
+
+  // The agent ended the call, and the member heard its last words.
+  private isOver(now: number): boolean {
+    return (
+      this.ending &&
+      this.allRead() &&
+      this.voiceQuiet(now) &&
+      this.memberDone(now) &&
+      // Words with no end of the turn yet.
+      !this.memberWaits()
+    );
+  }
+
   private voiceQuiet(now: number): boolean {
     return now - this.voiceAt >= VOICE_QUIET_MS;
   }
@@ -1016,11 +1052,18 @@ export class VoiceCall {
     // Nothing is read out after it, so the next words get their own tone.
     if (turn.mine && turn.noUpdate && !turn.interrupted) this.toned = false;
     if (!readable || turn.interrupted) return;
+    // Words that this turn did not answer go to the agent first.
+    if (turn.ends && !this.memberWaits()) this.ending = true;
     if (turn.error) {
       this.lineWaits("failed");
       return;
     }
-    const left = turn.texts.filter(({ id }) => !turn.said.has(id));
+    // An answer from before the tool call that ended the call is its last one.
+    const texts =
+      turn.ends && turn.texts.length === 0 && turn.newest
+        ? [turn.newest]
+        : turn.texts;
+    const left = texts.filter(({ id }) => !turn.said.has(id));
     if (left.length > 0) {
       const text = this.cut(
         this.deps.speakable(left.map((t) => t.text).join("\n\n")),
@@ -1029,8 +1072,17 @@ export class VoiceCall {
       else this.lineWaits("onScreen");
       return;
     }
-    if (turn.mine && !turn.noUpdate && turn.texts.length === 0)
+    if (turn.mine && !turn.noUpdate && !turn.ends && turn.texts.length === 0)
       this.lineWaits("failed");
+  }
+
+  // The member said or typed something that the agent has not answered.
+  private memberWaits(): boolean {
+    return (
+      this.words.length > 0 ||
+      this.unanswered.size > 0 ||
+      (this.hearing !== "" && !this.isEcho(this.hearing, this.turnBegan!))
+    );
   }
 
   private answerWaits(text: string, line = false): void {

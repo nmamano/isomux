@@ -197,6 +197,7 @@ const APP_REFUSED_OPIDS = [
   "agents.diff",
   "agents.editFile",
   "agents.terminalCommand",
+  "agents.endCall",
   "agents.secretRequest",
   "agents.sudoRequest",
   "agents.createAsk",
