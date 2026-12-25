@@ -2119,7 +2119,7 @@ describe("a session of the agent that changes in the call", () => {
   describe("with a handoff that the member typed while the agent worked", () => {
     // The office writes this line, and the note's turn comes with none.
     const waiting = () => [
-      user({ username: "Ann" }),
+      user({ username: "Ann", starts: "nothing" }),
       system("commands.handoff.waiting"),
     ];
 
@@ -2189,6 +2189,217 @@ describe("a session of the agent that changes in the call", () => {
         await goesOn(d);
       }
     });
+  });
+});
+
+// A typed command is a message that waits for its answer until the chat shows
+// it. metadata.starts says what its entry starts.
+describe("a command that is typed in a call", () => {
+  const BRIEF = "Goal: the shopping list";
+  const HELLO = "I'm back on the call with you.";
+  const OWN = "The build is done.";
+  const FAILED = lineOf("failed");
+  type Desk = ReturnType<typeof desk>;
+  type Starts = LogEntryMetadata["starts"];
+
+  // The office takes a command that this page sent.
+  function types(d: Desk, starts?: Starts, id = "command") {
+    d.call.typed(id);
+    d.entry(user({ clientMessageId: id, starts }));
+  }
+  // Somebody else's turn, or one of the agent's own, says this.
+  const others = (d: Desk, words: string) =>
+    d.turn(user({ username: "Mia" }), text(words));
+  const agents = (d: Desk, words: string) => d.turn(null, text(words));
+  // The note's turn runs and ends, and the next session says its first words.
+  async function handsOff(d: Desk) {
+    d.agent(true);
+    d.entry(text(BRIEF));
+    await d.run(UPDATE_AFTER_MS + 2_000);
+    d.agent(false);
+    d.call.chatCleared();
+    await d.run(SAID_MS);
+    await d.turn(
+      user({ sender_agent_id: "agent-1", handoff: true }),
+      text(HELLO),
+    );
+  }
+
+  it("does not hold back the answer of the turn that runs, and that answer is still told", async () => {
+    const d = desk();
+    await d.start();
+    const id = await d.ask("What is left");
+    d.entry(user({ clientMessageId: id }));
+    d.agent(true);
+    types(d, "nothing");
+    // Another member's command does not make it their turn either.
+    d.entry(user({ username: "Mia", starts: "nothing" }));
+    d.entry(text("Milk."));
+    d.agent(false);
+    await d.run(SAID_MS);
+    expect(d.said()).toEqual(["Milk."]);
+  });
+
+  it("leaves an older question of the member waiting for its answer", async () => {
+    const d = desk();
+    await d.start();
+    const first = await d.ask("What is left");
+    d.entry(user({ clientMessageId: first }));
+    d.agent(true);
+    const second = await d.ask("And bread");
+    types(d, "nothing");
+    d.entry(text("Milk."));
+    d.agent(false);
+    await d.run(SAID_MS);
+    // The newer answer is still to come, so both are told as one.
+    expect(d.said()).toEqual([]);
+    await d.turn(user({ clientMessageId: second }), text("Bread too."));
+    expect(d.said()).toEqual(["Milk. Bread too."]);
+  });
+
+  it("makes no turn the member's: not the one that runs, and not the next one", async () => {
+    const running = desk();
+    await running.start();
+    running.entry(user({ username: "Mia" }));
+    running.agent(true);
+    types(running, "nothing");
+    running.entry(text("Not for you."));
+    running.agent(false);
+    await running.run(JOIN_WAIT_MS + SAID_MS);
+    expect(running.said()).toEqual([]);
+    await running.exchange("What is left", "Two eggs.");
+
+    // Nothing went wrong either, and the agent's own turns are still told.
+    for (const who of ["me", "Mia"])
+      for (const own of [false, true]) {
+        const d = desk();
+        await d.start();
+        if (who === "me") types(d, "nothing");
+        else d.entry(user({ username: who, starts: "nothing" }));
+        await d.run(JOIN_WAIT_MS + SAID_MS);
+        if (own) await agents(d, OWN);
+        else await others(d, "Not for you.");
+        expect({ who, own, said: d.said() }).toEqual({
+          who,
+          own,
+          said: own ? [OWN] : [],
+        });
+      }
+  });
+
+  it("does not end a turn whose last text is still to come", async () => {
+    const d = desk();
+    await d.start();
+    const id = await d.ask("What is left");
+    d.entry(user({ clientMessageId: id }));
+    d.agent(true);
+    d.agent(false);
+    types(d, "nothing");
+    d.entry(text("Milk."));
+    await d.run(SAID_MS);
+    expect(d.said()).toEqual(["Milk."]);
+  });
+
+  it("does not keep the call open that the agent ends in the same turn", async () => {
+    const d = desk();
+    await d.start();
+    const id = await d.ask("Bye");
+    d.entry(user({ clientMessageId: id }));
+    d.agent(true);
+    types(d, "nothing");
+    d.entry(system("systemEntries.callEnding"));
+    d.entry(text("Goodbye."));
+    d.agent(false);
+    await d.run(SAID_MS);
+    await d.tells();
+    await d.run(SAID_MS);
+    expect(d.call.view).toMatchObject({
+      phase: "ended",
+      end: { kind: "hungUp" },
+    });
+  });
+
+  it("/handoff in a turn: its answer is told with no wait, and the note after it is not", async () => {
+    const d = desk();
+    await d.start();
+    const id = await d.ask("What is left");
+    d.entry(user({ clientMessageId: id }));
+    d.agent(true);
+    types(d, "nothing");
+    d.entry(system("commands.handoff.waiting"));
+    d.entry(text("Milk."));
+    d.agent(false);
+    await d.run(SAID_MS);
+    expect(d.said()).toEqual(["Milk."]);
+    await d.tells();
+    await handsOff(d);
+    expect(d.said()).toEqual(["Milk.", HELLO]);
+  });
+
+  // The office waits for a stopped turn to end after the page saw it stop.
+  it("/handoff just after a stop: the note is not told, and the next session is", async () => {
+    const d = desk();
+    await d.start();
+    const id = await d.ask("What is left");
+    await d.turn(
+      user({ clientMessageId: id }),
+      system("systemEntries.interrupted"),
+    );
+    types(d, "nothing");
+    d.entry(system("commands.handoff.waiting"));
+    await handsOff(d);
+    expect(d.said()).toEqual([HELLO]);
+  });
+
+  it("/handoff to an idle agent, by this member or another: the note is not told, and the next session is with no wait", async () => {
+    for (const who of ["me", "Mia"])
+      for (const pause of [0, SAID_MS]) {
+        const d = desk();
+        await d.start();
+        const id = await d.ask("What is left");
+        d.entry(user({ clientMessageId: id }));
+        d.agent(true);
+        d.entry(text("Milk."));
+        d.agent(false);
+        await d.run(pause);
+        if (who === "me") types(d, "handoffNote");
+        else d.entry(user({ username: who, starts: "handoffNote" }));
+        await d.run(SAID_MS);
+        await d.tells();
+        await handsOff(d);
+        expect({ who, pause, said: d.said() }).toEqual({
+          who,
+          pause,
+          said: ["Milk.", HELLO],
+        });
+      }
+  });
+
+  it("of the engine: its text and its failure are told, and an end with nothing to say is no failure", async () => {
+    const rows: [string, Entry[], string[]][] = [
+      ["no text", [], []],
+      ["only tools", [tool(), result()], []],
+      ["a text", [text("Compacted.")], ["Compacted."]],
+      ["an error", [error()], [FAILED]],
+    ];
+    for (const [what, entries, said] of rows) {
+      const d = desk();
+      await d.start();
+      d.call.typed("command");
+      await d.turn(
+        user({ clientMessageId: "command", starts: "engineCommand" }),
+        ...entries,
+      );
+      expect({ what, said: d.said() }).toEqual({ what, said });
+      if (said.length > 0) await d.tells();
+      // An ordinary message after it still says that it failed.
+      d.call.typed("next");
+      await d.turn(user({ clientMessageId: "next" }));
+      expect({ what, last: d.said().slice(said.length) }).toEqual({
+        what,
+        last: [FAILED],
+      });
+    }
   });
 });
 

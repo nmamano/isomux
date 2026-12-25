@@ -411,6 +411,50 @@ describe("structured choice interactions", () => {
     expect(remaining[0].id).not.toBe(firstId);
   });
 
+  // What each entry tells the page of a call: command-entry-starts.test.ts.
+  it("a cronjob picker and its pick start nothing, and the turn that runs goes on", async () => {
+    server = await startTestServer({ fakeBackend: parkingBackend() });
+    const owner = await server.seedOwner("Morgan");
+    server.cronjobManager.addCronjob({
+      name: "Night report",
+      schedule: { type: "interval", minutes: 60 },
+      prompt: "report",
+      cwd: server.workDir,
+      agentType: "claude",
+      modelFamily: "opus",
+      effort: "medium",
+      permissionMode: "bypassPermissions",
+      username: owner.username,
+      userId: null,
+    });
+    const room = server.agentManager.getRooms()[0];
+    const { id } = await spawnAgent(server, "Picker", room.id);
+    const send = (text: string, clientMessageId: string) =>
+      sendHuman(server!, owner.rawSessionId, id, text, { clientMessageId });
+    const now = () => [
+      stateOf(server!, id),
+      agentOf(server!, id).pendingPrompt,
+    ];
+    await send("work", "work");
+    await waitUntil(() => stateOf(server!, id) === "thinking");
+    await send("/isomux-cronjob-system-prompt", "opens");
+    await waitUntil(() => agentOf(server!, id).pendingPrompt === "cronjob");
+    expect(now()).toEqual(["thinking", "cronjob"]);
+    await send("1", "picks");
+    const shown = () =>
+      server!.agentManager
+        .getAgentLogs(id)
+        .filter((e) => e.kind === "user_message")
+        .map((e) => [e.metadata?.clientMessageId, e.metadata?.starts]);
+    await waitUntil(() => shown().length === 3);
+    expect(shown()).toEqual([
+      ["work", undefined],
+      ["opens", "nothing"],
+      ["picks", "nothing"],
+    ]);
+    expect(now()).toEqual(["thinking", null]);
+  });
+
   it("does not open a prompt marker when the selected cronjob was deleted", async () => {
     server = await startTestServer({ fakeBackend: parkingBackend() });
     const owner = await server.seedOwner("Morgan");

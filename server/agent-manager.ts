@@ -57,6 +57,7 @@ import type {
   BackgroundTask,
   EffortLevel,
   LogEntry,
+  LogEntryMetadata,
   OfficeSettings,
   ProviderAccountWire,
   ProviderAccountProvider,
@@ -7096,6 +7097,16 @@ export function createAgentManager(deps: ManagerDeps) {
       addLogEntry,
       emitEphemeralLog,
       updateState,
+      commandAnswered: (agentId) => {
+        const managed = agents.get(agentId);
+        if (
+          managed &&
+          managed.info.state !== "thinking" &&
+          managed.info.state !== "tool_executing" &&
+          managed.sessionManager.pendingTurn === null
+        )
+          updateState(agentId, "waiting_for_response");
+      },
       updateAgent: (agentId, changes) =>
         officeState.updateAgent(agentId, changes),
       beginTurn,
@@ -7918,8 +7929,7 @@ export function createAgentManager(deps: ManagerDeps) {
       }
       return true;
     } catch (err) {
-      if (!echoEarly)
-        addLogEntry(agentId, "user_message", text, userMeta, attachments);
+      if (!echoEarly) addUnstartedEntry(agentId, text, userMeta, attachments);
       addLogEntry(
         agentId,
         "error",
@@ -7930,6 +7940,23 @@ export function createAgentManager(deps: ManagerDeps) {
       updateState(agentId, "error");
       return false;
     }
+  }
+
+  // A member's message that no turn answers, because none could start and
+  // beginTurn did not run. A page must not wait for that turn.
+  function addUnstartedEntry(
+    agentId: string,
+    text: string,
+    meta: Record<string, unknown> | undefined,
+    attachments?: Attachment[],
+  ): void {
+    addLogEntry(
+      agentId,
+      "user_message",
+      text,
+      { ...meta, starts: "nothing" },
+      attachments,
+    );
   }
 
   // onAccepted reports the moment the server takes durable responsibility for
@@ -8111,6 +8138,8 @@ export function createAgentManager(deps: ManagerDeps) {
             ...extraMeta,
           }
         : buildUserMeta(username, device, call, callHeard);
+    // For an answer to a prompt or a picker.
+    const answerMeta: LogEntryMetadata = { ...userMeta, starts: "nothing" };
     const promptGone = {
       ok: false,
       status: 409,
@@ -8360,8 +8389,7 @@ export function createAgentManager(deps: ManagerDeps) {
       modelUnset(managed) &&
       !(await fillUnsetModel(agentId, managed))
     ) {
-      if (!echoEarly)
-        addLogEntry(agentId, "user_message", text, userMeta, attachments);
+      if (!echoEarly) addUnstartedEntry(agentId, text, userMeta, attachments);
       accept();
       return;
     }
@@ -8445,16 +8473,20 @@ export function createAgentManager(deps: ManagerDeps) {
         settleChoiceInteraction(managed, interaction, value);
       }
       clearPermissionPrompt(agentId, managed);
+      const session = managed.sessionManager.session;
       if (clickedPermissionChoice === null) {
         emitEphemeralLog(
           agentId,
           "user_message",
           text,
-          buildUserMeta(username, device),
+          // With no session the send is refused below: the entry must not say
+          // that the message landed.
+          session
+            ? answerMeta
+            : { ...buildUserMeta(username, device), starts: "nothing" },
         );
       }
       const trimmed = (clickedPermissionChoice ?? text).trim();
-      const session = managed.sessionManager.session;
       if (!session) {
         recordPermissionOutcome(
           agentId,
@@ -8602,7 +8634,7 @@ export function createAgentManager(deps: ManagerDeps) {
         (session) => session.sessionId === claimedChoice.value,
       );
       if (picked) {
-        emitEphemeralLog(agentId, "user_message", text, userMeta);
+        emitEphemeralLog(agentId, "user_message", text, answerMeta);
         accept();
         managed.pendingResumeSessions = [];
         persistCurrentSessionTopic(agentId, managed);
@@ -8728,7 +8760,7 @@ export function createAgentManager(deps: ManagerDeps) {
         (modelFamily) => modelFamily === claimedChoice.value,
       );
       if (picked) {
-        emitEphemeralLog(agentId, "user_message", text, userMeta);
+        emitEphemeralLog(agentId, "user_message", text, answerMeta);
         accept();
         const label = familyDisplayLabel(
           picked,
@@ -8817,7 +8849,7 @@ export function createAgentManager(deps: ManagerDeps) {
         (effort) => effort.level === claimedChoice.value,
       );
       if (selectedEffort) {
-        emitEphemeralLog(agentId, "user_message", text, userMeta);
+        emitEphemeralLog(agentId, "user_message", text, answerMeta);
         accept();
         const picked = {
           level: validateEffort(
@@ -8899,6 +8931,7 @@ export function createAgentManager(deps: ManagerDeps) {
           text,
           username,
           device,
+          clientMessageId,
           undefined,
           opts.limits,
         );
@@ -8926,6 +8959,7 @@ export function createAgentManager(deps: ManagerDeps) {
         text,
         username,
         device,
+        clientMessageId,
         attachments,
         opts.limits,
       );
@@ -8941,6 +8975,7 @@ export function createAgentManager(deps: ManagerDeps) {
           sender: userSender,
           text,
           native: true,
+          ...(clientMessageId ? { memberAttemptId: clientMessageId } : {}),
         });
         if (!result.ok) {
           addLogEntry(
@@ -8974,8 +9009,7 @@ export function createAgentManager(deps: ManagerDeps) {
       modelUnset(managed) &&
       !(await fillUnsetModel(agentId, managed))
     ) {
-      if (!echoEarly)
-        addLogEntry(agentId, "user_message", text, userMeta, attachments);
+      if (!echoEarly) addUnstartedEntry(agentId, text, userMeta, attachments);
       accept();
       return;
     }
@@ -9012,7 +9046,7 @@ export function createAgentManager(deps: ManagerDeps) {
           agentId,
           "user_message",
           text,
-          userMeta,
+          nativeCommand ? { ...userMeta, starts: "engineCommand" } : userMeta,
           attachments,
           undefined,
           { durable: !isSlash },

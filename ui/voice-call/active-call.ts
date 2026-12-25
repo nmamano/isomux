@@ -241,12 +241,15 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
     call.tick();
   }, TICK_MS);
   // Typed messages of this page belong to the call too.
-  const noted = new Set(outboxFor(agentId).map(({ id }) => id));
+  const noted = new Map(
+    outboxFor(agentId).map(({ id, status }) => [id, status]),
+  );
   const stopTyped = onAttempts(() => {
-    for (const { id } of outboxFor(agentId)) {
-      if (noted.has(id)) continue;
-      noted.add(id);
-      call.typed(id);
+    for (const { id, status } of outboxFor(agentId)) {
+      if (noted.get(id) === status) continue;
+      noted.set(id, status);
+      if (status === "failed") call.typedFailed(id);
+      else call.typed(id);
     }
   });
   window.addEventListener("pagehide", leave);

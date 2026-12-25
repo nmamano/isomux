@@ -5,6 +5,7 @@ import type {
   AgentState,
   AgentBackendType,
   LogEntry,
+  LogEntryMetadata,
   OfficeSettings,
   QueuedMessage,
   RoomWire,
@@ -88,6 +89,7 @@ import {
 } from "./internal-types.ts";
 import { runAgentTurn } from "./agent-turn.ts";
 import { handlerRoute } from "./command-areas.ts";
+import { officeAnsweredMeta } from "./command-echo.ts";
 import type { DirectSend } from "./message-queue.ts";
 import { openSend, queueGoesFirst, type UntakenSend } from "./untaken-send.ts";
 import type { SessionPluginReload } from "./backends/types.ts";
@@ -107,6 +109,8 @@ type HandlerFn = (
   rawText: string,
   username?: string,
   device?: string,
+  // The clientMessageId of the send.
+  attemptId?: string,
   // The files sent with the command. Only a command whose CommandConfig has
   // `attachments: true` gets any.
   attachments?: Attachment[],
@@ -281,6 +285,9 @@ interface HandlerDeps {
     extra?: Partial<Pick<LogEntry, "diff" | "file">>,
   ) => void;
   updateState: (agentId: string, state: AgentState) => void;
+  // The office answered a command: the agent waits for the member, unless it
+  // is in a turn. A command never makes a working agent look at rest.
+  commandAnswered: (agentId: string) => void;
   updateAgent: (agentId: string, changes: Partial<AgentInfo>) => OfficeEvent[];
   beginTurn: (
     agentId: string,
@@ -320,6 +327,7 @@ interface HandlerDeps {
     agentId: string,
     rawText: string,
     request: ManualHandoffRequest,
+    attemptId?: string,
   ) => void;
   persistAll: () => void;
   // A skill turn whose session ended or changed before the backend took it
@@ -436,8 +444,9 @@ interface HandlerDeps {
       sender: QueuedMessage["sender"];
       text: string;
       sdkText?: string;
+      native?: boolean;
       attachments?: Attachment[];
-      clientMessageId?: string;
+      memberAttemptId?: string;
     },
   ) => EnqueueResult;
 }
@@ -456,8 +465,16 @@ function turnRunning(managed: ManagedAgent): boolean {
 
 export function createCommandHandling(deps: HandlerDeps) {
   const commandHandlers: Record<string, HandlerFn> = {
-    async clear(agentId, _managed, _args, rawText, username, device) {
-      const userMeta = buildMeta(username, device);
+    async clear(
+      agentId,
+      _managed,
+      _args,
+      rawText,
+      username,
+      device,
+      attemptId,
+    ) {
+      const userMeta = officeAnsweredMeta(username, device, attemptId);
       deps.emitEphemeralLog(agentId, "user_message", rawText, userMeta);
       // The same reset as POST new-conversation: the agent goes dormant until
       // the next message, and the queue goes to the fresh session.
@@ -474,18 +491,39 @@ export function createCommandHandling(deps: HandlerDeps) {
       return true;
     },
 
-    async handoff(agentId, _managed, args, rawText, username, device) {
+    async handoff(
+      agentId,
+      _managed,
+      args,
+      rawText,
+      username,
+      device,
+      attemptId,
+    ) {
       const note = args.join(" ");
-      deps.requestHandoff(agentId, rawText, {
-        ...(username ? { username } : {}),
-        ...(device ? { device } : {}),
-        ...(note ? { note } : {}),
-      });
+      deps.requestHandoff(
+        agentId,
+        rawText,
+        {
+          ...(username ? { username } : {}),
+          ...(device ? { device } : {}),
+          ...(note ? { note } : {}),
+        },
+        attemptId,
+      );
       return true;
     },
 
-    async context(agentId, managed, _args, rawText, username, device) {
-      const userMeta = buildMeta(username, device);
+    async context(
+      agentId,
+      managed,
+      _args,
+      rawText,
+      username,
+      device,
+      attemptId,
+    ) {
+      const userMeta = officeAnsweredMeta(username, device, attemptId);
       deps.addLogEntry(agentId, "user_message", rawText, userMeta);
       const headerLines = (u: {
         model: string;
@@ -644,8 +682,8 @@ export function createCommandHandling(deps: HandlerDeps) {
       return true;
     },
 
-    async help(agentId, managed, _args, rawText, username, device) {
-      const userMeta = buildMeta(username, device);
+    async help(agentId, managed, _args, rawText, username, device, attemptId) {
+      const userMeta = officeAnsweredMeta(username, device, attemptId);
       deps.addLogEntry(agentId, "user_message", rawText, userMeta);
 
       // The Receptionist pointer and the docs link lead: anything conceptual is
@@ -687,17 +725,25 @@ export function createCommandHandling(deps: HandlerDeps) {
         helpContent: renderLogText(english, body),
         helpContentMessage: body,
       });
-      deps.updateState(agentId, "waiting_for_response");
+      deps.commandAnswered(agentId);
       return true;
     },
 
-    async resume(agentId, managed, _args, rawText, username, device) {
-      const userMeta = buildMeta(username, device);
+    async resume(
+      agentId,
+      managed,
+      _args,
+      rawText,
+      username,
+      device,
+      attemptId,
+    ) {
+      const userMeta = officeAnsweredMeta(username, device, attemptId);
       deps.emitEphemeralLog(agentId, "user_message", rawText, userMeta);
       const sessions = listAgentSessions(agentId);
       if (sessions.length === 0) {
         deps.emitEphemeralLog(agentId, "system", msg("commands.resume.none"));
-        deps.updateState(agentId, "waiting_for_response");
+        deps.commandAnswered(agentId);
         return true;
       }
       const lines: LogText[] = [[msg("commands.resume.header"), "\n"]];
@@ -742,7 +788,7 @@ export function createCommandHandling(deps: HandlerDeps) {
           "system",
           msg("commands.resume.noOthers"),
         );
-        deps.updateState(agentId, "waiting_for_response");
+        deps.commandAnswered(agentId);
         return true;
       }
       const instruction = choiceInstruction("resume");
@@ -774,12 +820,12 @@ export function createCommandHandling(deps: HandlerDeps) {
           };
         }),
       );
-      deps.updateState(agentId, "waiting_for_response");
+      deps.commandAnswered(agentId);
       return true;
     },
 
-    async model(agentId, managed, _args, rawText, username, device) {
-      const userMeta = buildMeta(username, device);
+    async model(agentId, managed, _args, rawText, username, device, attemptId) {
+      const userMeta = officeAnsweredMeta(username, device, attemptId);
       deps.emitEphemeralLog(agentId, "user_message", rawText, userMeta);
       if (managed.info.agentType === "opencode") {
         deps.emitEphemeralLog(
@@ -787,7 +833,7 @@ export function createCommandHandling(deps: HandlerDeps) {
           "system",
           msg("commands.model.openCodeUnsupported"),
         );
-        deps.updateState(agentId, "waiting_for_response");
+        deps.commandAnswered(agentId);
         return true;
       }
       const models = managed.info.claudeFamilyModels;
@@ -814,12 +860,20 @@ export function createCommandHandling(deps: HandlerDeps) {
         instruction,
         choices,
       );
-      deps.updateState(agentId, "waiting_for_response");
+      deps.commandAnswered(agentId);
       return true;
     },
 
-    async effort(agentId, managed, _args, rawText, username, device) {
-      const userMeta = buildMeta(username, device);
+    async effort(
+      agentId,
+      managed,
+      _args,
+      rawText,
+      username,
+      device,
+      attemptId,
+    ) {
+      const userMeta = officeAnsweredMeta(username, device, attemptId);
       deps.emitEphemeralLog(agentId, "user_message", rawText, userMeta);
       if (managed.info.agentType === "opencode") {
         deps.emitEphemeralLog(
@@ -827,7 +881,7 @@ export function createCommandHandling(deps: HandlerDeps) {
           "system",
           msg("commands.effort.openCodeSettings"),
         );
-        deps.updateState(agentId, "waiting_for_response");
+        deps.commandAnswered(agentId);
         return true;
       }
       // Backend/model-filtered list. The structured interaction carries each
@@ -848,7 +902,7 @@ export function createCommandHandling(deps: HandlerDeps) {
           "system",
           msg("commands.effort.unsupported", { model }),
         );
-        deps.updateState(agentId, "waiting_for_response");
+        deps.commandAnswered(agentId);
         return true;
       }
       const lines: LogText[] = [
@@ -877,7 +931,7 @@ export function createCommandHandling(deps: HandlerDeps) {
         instruction,
         choices,
       );
-      deps.updateState(agentId, "waiting_for_response");
+      deps.commandAnswered(agentId);
       return true;
     },
 
@@ -886,12 +940,20 @@ export function createCommandHandling(deps: HandlerDeps) {
     // Without one, the next Claude process loads plugins fresh, so only the
     // menu is rebuilt. OpenCode loads plugins and config once per server, so
     // a member who edits one asks for a new server.
-    async reloadPlugins(agentId, managed, _args, rawText, username, device) {
+    async reloadPlugins(
+      agentId,
+      managed,
+      _args,
+      rawText,
+      username,
+      device,
+      attemptId,
+    ) {
       deps.emitEphemeralLog(
         agentId,
         "user_message",
         rawText,
-        buildMeta(username, device),
+        officeAnsweredMeta(username, device, attemptId),
       );
       const engine = managed.info.agentType;
       const session = managed.sessionManager.session;
@@ -992,9 +1054,10 @@ export function createCommandHandling(deps: HandlerDeps) {
       rawText,
       username,
       device,
+      attemptId,
       attachments,
     ) {
-      const userMeta = buildMeta(username, device);
+      const userMeta = officeAnsweredMeta(username, device, attemptId);
       const text = rawText.replace(/^\s*\/\S+/, "").trim();
       const files = attachments?.length ? attachments : undefined;
       // Files are input as text is: they turn plan mode on and go in a turn.
@@ -1041,14 +1104,22 @@ export function createCommandHandling(deps: HandlerDeps) {
         rawText,
         "systemEntries.genericError",
         { kind: "user", username, device },
-        files,
+        { attachments: files, attemptId },
       );
       return true;
     },
 
     // `/rename <text>` sets the topic. Bare, it labels the conversation
     // again, as Claude Code's /rename does.
-    async rename(agentId, managed, _args, rawText, username, device) {
+    async rename(
+      agentId,
+      managed,
+      _args,
+      rawText,
+      username,
+      device,
+      attemptId,
+    ) {
       const text = rawText.replace(/^\s*\/\S+/, "").trim();
       // Read before the echo below, which does not count.
       const hasSource = (deps.logCache.get(agentId) ?? []).some(isTopicSource);
@@ -1056,7 +1127,7 @@ export function createCommandHandling(deps: HandlerDeps) {
         agentId,
         "user_message",
         rawText,
-        buildMeta(username, device),
+        officeAnsweredMeta(username, device, attemptId),
       );
       if (text) {
         deps.setTopic(agentId, text);
@@ -1091,10 +1162,11 @@ export function createCommandHandling(deps: HandlerDeps) {
       rawText,
       username,
       device,
+      attemptId,
       _attachments,
       limits,
     ) {
-      const userMeta = buildMeta(username, device);
+      const userMeta = officeAnsweredMeta(username, device, attemptId);
       deps.addLogEntry(agentId, "user_message", rawText, userMeta);
 
       // The answer stays in this chat: only rooms the sender and every reader
@@ -1181,7 +1253,7 @@ export function createCommandHandling(deps: HandlerDeps) {
       lines.push(msg("commands.isomuxAllHands.footer"));
 
       deps.addLogEntry(agentId, "system", joinLogText(lines, "\n"));
-      deps.updateState(agentId, "waiting_for_response");
+      deps.commandAnswered(agentId);
       return true;
     },
 
@@ -1192,8 +1264,9 @@ export function createCommandHandling(deps: HandlerDeps) {
       rawText,
       username,
       device,
+      attemptId,
     ) {
-      const userMeta = buildMeta(username, device);
+      const userMeta = officeAnsweredMeta(username, device, attemptId);
       deps.addLogEntry(agentId, "user_message", rawText, userMeta);
       deps.addLogEntry(
         agentId,
@@ -1201,7 +1274,7 @@ export function createCommandHandling(deps: HandlerDeps) {
         msg("commands.isomuxSystemPrompt.header"),
         { systemPrompt: true },
       );
-      deps.updateState(agentId, "waiting_for_response");
+      deps.commandAnswered(agentId);
       return true;
     },
 
@@ -1212,10 +1285,11 @@ export function createCommandHandling(deps: HandlerDeps) {
       rawText,
       username,
       device,
+      attemptId,
       _attachments,
       limits,
     ) {
-      const userMeta = buildMeta(username, device);
+      const userMeta = officeAnsweredMeta(username, device, attemptId);
       deps.addLogEntry(agentId, "user_message", rawText, userMeta);
 
       const query = args.join(" ").trim();
@@ -1267,7 +1341,7 @@ export function createCommandHandling(deps: HandlerDeps) {
             "system",
             msg("commands.isomuxCronjobSystemPrompt.noSchedules"),
           );
-          deps.updateState(agentId, "waiting_for_response");
+          deps.commandAnswered(agentId);
           return true;
         }
         const instruction = choiceInstruction("cronjob");
@@ -1292,7 +1366,7 @@ export function createCommandHandling(deps: HandlerDeps) {
             label: cronjob.name,
           })),
         );
-        deps.updateState(agentId, "waiting_for_response");
+        deps.commandAnswered(agentId);
         return true;
       }
 
@@ -1315,7 +1389,7 @@ export function createCommandHandling(deps: HandlerDeps) {
             msg("commands.isomuxCronjobSystemPrompt.noMatch", { query }),
           );
         }
-        deps.updateState(agentId, "waiting_for_response");
+        deps.commandAnswered(agentId);
         return true;
       }
 
@@ -1326,12 +1400,20 @@ export function createCommandHandling(deps: HandlerDeps) {
         systemPrompt: true,
         cronjobId: target.id,
       });
-      deps.updateState(agentId, "waiting_for_response");
+      deps.commandAnswered(agentId);
       return true;
     },
 
-    async isomuxEdit(agentId, managed, args, rawText, username, device) {
-      const userMeta = buildMeta(username, device);
+    async isomuxEdit(
+      agentId,
+      managed,
+      args,
+      rawText,
+      username,
+      device,
+      attemptId,
+    ) {
+      const userMeta = officeAnsweredMeta(username, device, attemptId);
       deps.addLogEntry(agentId, "user_message", rawText, userMeta);
 
       const rawPath = args[0];
@@ -1344,7 +1426,7 @@ export function createCommandHandling(deps: HandlerDeps) {
             cwd: managed.info.cwd,
           }),
         );
-        deps.updateState(agentId, "waiting_for_response");
+        deps.commandAnswered(agentId);
         return true;
       }
       // As the host of the agent's manager (member-os-user-design 1.4).
@@ -1360,7 +1442,7 @@ export function createCommandHandling(deps: HandlerDeps) {
           "system",
           msg("commands.isomuxEdit.emptyPath"),
         );
-        deps.updateState(agentId, "waiting_for_response");
+        deps.commandAnswered(agentId);
         return true;
       }
       const probe = await openEditorFile(resolved.path, host);
@@ -1418,12 +1500,20 @@ export function createCommandHandling(deps: HandlerDeps) {
           },
         );
       }
-      deps.updateState(agentId, "waiting_for_response");
+      deps.commandAnswered(agentId);
       return true;
     },
 
-    async isomuxDiff(agentId, managed, args, rawText, username, device) {
-      const userMeta = buildMeta(username, device);
+    async isomuxDiff(
+      agentId,
+      managed,
+      args,
+      rawText,
+      username,
+      device,
+      attemptId,
+    ) {
+      const userMeta = officeAnsweredMeta(username, device, attemptId);
       deps.addLogEntry(agentId, "user_message", rawText, userMeta);
 
       // git runs the repo's config hooks: the diff runs as the manager's
@@ -1471,12 +1561,12 @@ export function createCommandHandling(deps: HandlerDeps) {
           );
           break;
       }
-      deps.updateState(agentId, "waiting_for_response");
+      deps.commandAnswered(agentId);
       return true;
     },
 
-    async login(agentId, managed, _args, rawText, username, device) {
-      const userMeta = buildMeta(username, device);
+    async login(agentId, managed, _args, rawText, username, device, attemptId) {
+      const userMeta = officeAnsweredMeta(username, device, attemptId);
       deps.emitEphemeralLog(agentId, "user_message", rawText, userMeta);
       // Reuses the same backend-dispatched text + cards an auth-error
       // would surface - single source of truth for "how does this agent
@@ -1484,20 +1574,28 @@ export function createCommandHandling(deps: HandlerDeps) {
       // text when already authed; Claude emits its
       // /login walkthrough with a `claude` terminal card.
       deps.emitLoginInstructionsFor(agentId, managed, username);
-      deps.updateState(agentId, "waiting_for_response");
+      deps.commandAnswered(agentId);
       return true;
     },
 
-    async logout(agentId, managed, _args, rawText, username, device) {
-      const userMeta = buildMeta(username, device);
+    async logout(
+      agentId,
+      managed,
+      _args,
+      rawText,
+      username,
+      device,
+      attemptId,
+    ) {
+      const userMeta = officeAnsweredMeta(username, device, attemptId);
       deps.emitEphemeralLog(agentId, "user_message", rawText, userMeta);
       await deps.emitLogoutAffordanceFor(agentId, managed, username);
-      deps.updateState(agentId, "waiting_for_response");
+      deps.commandAnswered(agentId);
       return true;
     },
 
-    async usage(agentId, managed, _args, rawText, username, device) {
-      const userMeta = buildMeta(username, device);
+    async usage(agentId, managed, _args, rawText, username, device, attemptId) {
+      const userMeta = officeAnsweredMeta(username, device, attemptId);
       deps.addLogEntry(agentId, "user_message", rawText, userMeta);
       deps.addLogEntry(
         agentId,
@@ -1515,12 +1613,20 @@ export function createCommandHandling(deps: HandlerDeps) {
           "\n",
         ),
       );
-      deps.updateState(agentId, "waiting_for_response");
+      deps.commandAnswered(agentId);
       return true;
     },
 
-    async isomuxUsage(agentId, _managed, _args, rawText, username, device) {
-      const userMeta = buildMeta(username, device);
+    async isomuxUsage(
+      agentId,
+      _managed,
+      _args,
+      rawText,
+      username,
+      device,
+      attemptId,
+    ) {
+      const userMeta = officeAnsweredMeta(username, device, attemptId);
       deps.addLogEntry(agentId, "user_message", rawText, userMeta);
       const user = getUserByName(username);
       deps.addLogEntry(
@@ -1535,12 +1641,20 @@ export function createCommandHandling(deps: HandlerDeps) {
           usageAudienceForUser(user),
         ),
       );
-      deps.updateState(agentId, "waiting_for_response");
+      deps.commandAnswered(agentId);
       return true;
     },
 
-    async isomuxStorage(agentId, _managed, _args, rawText, username, device) {
-      const userMeta = buildMeta(username, device);
+    async isomuxStorage(
+      agentId,
+      _managed,
+      _args,
+      rawText,
+      username,
+      device,
+      attemptId,
+    ) {
+      const userMeta = officeAnsweredMeta(username, device, attemptId);
       deps.addLogEntry(agentId, "user_message", rawText, userMeta);
       // Same gate as GET /api/storage/usage: office:read, which every human
       // has and a plain agent token does not. An invocation that did not come
@@ -1553,7 +1667,7 @@ export function createCommandHandling(deps: HandlerDeps) {
           "system",
           msg("commands.isomuxStorage.forbidden"),
         );
-        deps.updateState(agentId, "waiting_for_response");
+        deps.commandAnswered(agentId);
         return true;
       }
       // Shares the route's memoized measurement (30s), so running the command
@@ -1586,7 +1700,7 @@ export function createCommandHandling(deps: HandlerDeps) {
           { agentLabel },
         ),
       );
-      deps.updateState(agentId, "waiting_for_response");
+      deps.commandAnswered(agentId);
       return true;
     },
   };
@@ -1606,7 +1720,7 @@ export function createCommandHandling(deps: HandlerDeps) {
     args: string[],
     rawText: string,
     sender: CommandSender,
-    attachments?: Attachment[],
+    opts?: { attachments?: Attachment[]; attemptId?: string },
   ): Promise<CommandTurnOutcome> {
     const userArgs = args.join(" ");
     // An OpenCode agent has no bearer token: the skill's office calls go out
@@ -1623,7 +1737,7 @@ export function createCommandHandling(deps: HandlerDeps) {
       rawText,
       "commands.skill.error",
       sender,
-      attachments,
+      opts,
     );
   }
 
@@ -1639,7 +1753,8 @@ export function createCommandHandling(deps: HandlerDeps) {
 
   // Runs `fullPrompt` as a turn on behalf of a command, logged as the
   // command `sender` typed or sent. `native`: the engine expands `rawText`
-  // itself, so it goes alone, as typed.
+  // itself, so it goes alone, as typed. `attemptId`: the clientMessageId of the
+  // member's send.
   async function runCommandTurn(
     agentId: string,
     managed: ManagedAgent,
@@ -1647,8 +1762,15 @@ export function createCommandHandling(deps: HandlerDeps) {
     rawText: string,
     errorKey: "commands.skill.error" | "systemEntries.genericError",
     sender: CommandSender,
-    attachments?: Attachment[],
-    native = false,
+    {
+      attachments,
+      native = false,
+      attemptId,
+    }: {
+      attachments?: Attachment[];
+      native?: boolean;
+      attemptId?: string;
+    } = {},
   ): Promise<CommandTurnOutcome> {
     const username = sender.kind === "user" ? sender.username : undefined;
     const device = sender.kind === "user" ? sender.device : undefined;
@@ -1670,6 +1792,7 @@ export function createCommandHandling(deps: HandlerDeps) {
         text: rawText,
         ...(native ? { native: true } : { sdkText: fullPrompt }),
         ...(files ? { attachments: files } : {}),
+        ...(attemptId ? { memberAttemptId: attemptId } : {}),
       });
       if (!result.ok) {
         deps.addLogEntry(
@@ -1689,7 +1812,10 @@ export function createCommandHandling(deps: HandlerDeps) {
       return { kind: "queued", messageId: result.messageId ?? "" };
     }
 
-    const echoMeta = senderLogMeta(sender);
+    const echoMeta: LogEntryMetadata = {
+      ...senderLogMeta(sender),
+      ...(attemptId ? { clientMessageId: attemptId } : {}),
+    };
     const accountCheck = deps.alignAccount(agentId, managed);
     if (accountCheck) await accountCheck;
     // The model before the wake below. With none, the command is kept in the
@@ -1700,7 +1826,13 @@ export function createCommandHandling(deps: HandlerDeps) {
       deps.modelUnset(managed) &&
       !(await deps.fillUnsetModel(agentId, managed))
     ) {
-      deps.addLogEntry(agentId, "user_message", rawText, echoMeta ?? {}, files);
+      deps.addLogEntry(
+        agentId,
+        "user_message",
+        rawText,
+        { ...echoMeta, starts: "nothing" },
+        files,
+      );
       return { kind: "ran" };
     }
     // A swap holds the slot (a /resume pick, an edit): the skill runs on what
@@ -1731,9 +1863,9 @@ export function createCommandHandling(deps: HandlerDeps) {
     // sdkText captures the expanded prompt the SDK actually receives so editMessage
     // can match this log entry against the SDK session (content alone is the slash
     // command and won't match).
-    const userMeta: Record<string, unknown> = native
-      ? { ...(echoMeta ?? {}) }
-      : { ...(echoMeta ?? {}), sdkText: fullPrompt };
+    const userMeta: LogEntryMetadata = native
+      ? { ...echoMeta, starts: "engineCommand" }
+      : { ...echoMeta, sdkText: fullPrompt };
     deps.addLogEntry(agentId, "user_message", rawText, userMeta, files);
     // A native command goes as typed: the engine expands it only at the start
     // of the message. An agent's command reads as the queue would deliver it
@@ -1765,6 +1897,7 @@ export function createCommandHandling(deps: HandlerDeps) {
         text: rawText,
         ...(native ? { native: true } : { sdkText: fullPrompt }),
         ...(files ? { attachments: files } : {}),
+        ...(attemptId ? { memberAttemptId: attemptId } : {}),
         sender,
       };
       if (deps.requeueSwappedSend(agentId, err, direct, send))
@@ -1870,10 +2003,11 @@ export function createCommandHandling(deps: HandlerDeps) {
     rawText: string,
     username?: string,
     device?: string,
+    attemptId?: string,
     attachments?: Attachment[],
     limits?: ApiTokenLimits,
   ): Promise<SlashCommandResult> {
-    const userMeta = buildMeta(username, device);
+    const userMeta = officeAnsweredMeta(username, device, attemptId);
     const cfg: CommandConfig | undefined = commands[cmd];
     const files = attachments?.length ? attachments : undefined;
 
@@ -1923,6 +2057,7 @@ export function createCommandHandling(deps: HandlerDeps) {
           rawText,
           username,
           device,
+          attemptId,
           files,
           limits,
         );
@@ -1935,7 +2070,7 @@ export function createCommandHandling(deps: HandlerDeps) {
           args,
           rawText,
           { kind: "user", username, device },
-          files,
+          { attachments: files, attemptId },
         );
         return true;
       case "native":
@@ -2059,8 +2194,7 @@ export function createCommandHandling(deps: HandlerDeps) {
           text,
           "systemEntries.genericError",
           sender,
-          undefined,
-          true,
+          { native: true },
         );
         break;
     }

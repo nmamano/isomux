@@ -52,7 +52,7 @@ describe("/isomux-all-hands", () => {
           parts = Array.isArray(content) ? content : [content];
         }
       },
-      updateState: () => {},
+      commandAnswered: () => {},
     } as unknown as Parameters<typeof createCommandHandling>[0];
     const { commandHandlers } = createCommandHandling(deps);
     await commandHandlers.isomuxAllHands(

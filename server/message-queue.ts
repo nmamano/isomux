@@ -479,6 +479,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       // The member's outbox attempt this entry delivers.
       if (m.clientMessageId)
         meta = { ...(meta ?? {}), clientMessageId: m.clientMessageId };
+      if (m.native) meta = { ...(meta ?? {}), starts: "engineCommand" };
       if (extraMeta) meta = { ...(meta ?? {}), ...extraMeta };
       // The chat already shows a direct send that a swap cut and that was
       // queued again.

@@ -193,6 +193,8 @@ interface Turn {
   // The ids of the updates that the voice has said.
   said: Set<string>;
   noUpdate: boolean;
+  // A command of the engine: an end with no text is no failure.
+  engineCommand: boolean;
   // The agent ended the call in it (agents.endCall), and has read no words of
   // the member since.
   ends: boolean;
@@ -213,6 +215,7 @@ function newTurn(before = false): Turn {
     newest: null,
     said: new Set(),
     noUpdate: false,
+    engineCommand: false,
     ends: false,
     error: false,
     interrupted: false,
@@ -429,11 +432,18 @@ export class VoiceCall {
     // A subagent's steps are not the agent's own.
     if (entry.metadata?.subagent) return;
     if (entry.kind === "user_message") {
+      const { clientMessageId: id, starts } = entry.metadata ?? {};
+      const mine = typeof id === "string" && this.mine.has(id);
+      if (mine && (starts === "nothing" || starts === "handoffNote"))
+        this.unanswered.delete(id);
+      // No turn: the one that runs goes on as it was.
+      if (starts === "nothing") return;
       // The next turn's message can come before its first state change.
       if (this.turn.endedAt !== null) this.finishTurn();
-      const id = entry.metadata?.clientMessageId;
-      if (typeof id === "string" && this.mine.has(id)) {
+      if (starts === "handoffNote") this.turn.others = true;
+      else if (mine) {
         this.turn.mine = true;
+        this.turn.engineCommand = starts === "engineCommand";
         this.turn.ends = false;
         this.turn.ids.push(id);
       } else if (!entry.metadata?.handoff) this.turn.others = true;
@@ -445,7 +455,13 @@ export class VoiceCall {
       this.turn.others = true;
       return;
     }
-    if (isSystemEntry(entry, HANDOFF_WAITS)) this.noteNext = true;
+    if (isSystemEntry(entry, HANDOFF_WAITS)) {
+      // After a stop the office still waits for the turn whose end the page
+      // saw: the next work is the note's, in the turn that is open here.
+      if (this.turn.endedAt === null && !this.working && !this.prompt)
+        this.turn.others = true;
+      else this.noteNext = true;
+    }
     if (isSystemEntry(entry, HANDOFF_CANCELED)) this.noteNext = false;
     const turn = this.turn;
     if (isSystemEntry(entry, INTERRUPTED)) turn.interrupted = true;
@@ -486,6 +502,12 @@ export class VoiceCall {
     this.ending = false;
     this.livelyAt = this.deps.now();
     this.unanswered.set(clientMessageId, this.livelyAt);
+  }
+
+  // The office did not take it, or the page does not know. The member can send
+  // it again.
+  typedFailed(clientMessageId: string): void {
+    this.unanswered.delete(clientMessageId);
   }
 
   setMuted(muted: boolean): void {
@@ -1095,7 +1117,13 @@ export class VoiceCall {
       else this.lineWaits("onScreen");
       return;
     }
-    if (turn.mine && !turn.noUpdate && !turn.ends && turn.texts.length === 0)
+    if (
+      turn.mine &&
+      !turn.noUpdate &&
+      !turn.engineCommand &&
+      !turn.ends &&
+      turn.texts.length === 0
+    )
       this.lineWaits("failed");
   }
 

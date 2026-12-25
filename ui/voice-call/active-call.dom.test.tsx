@@ -277,6 +277,39 @@ it("words that the office refuses twice go behind the draft, and a line says so"
   expect(told()).toEqual([translatorFor("en").t("call.say.notSent")]);
 });
 
+// The answer to newer words is told together with the one before it. A typed
+// message that the office refused gets no answer, so nothing waits for it. It
+// is the member's own again when they send it again.
+it("an answer does not wait for a typed message that the office refused", async () => {
+  const { container } = await openChat();
+  await call(container);
+  await say("What is left?");
+  const [{ clientMessageId }] = world.sent;
+  await frame(
+    entryOf("user_message", "words", { metadata: { clientMessageId } }),
+    agentIs("thinking"),
+  );
+  world.refuse = 1;
+  const box = container.querySelector("textarea")!;
+  fireEvent.change(box, { target: { value: "And bread?" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await pass(200);
+  expect(world.sent).toHaveLength(2);
+  await frame(entryOf("text", "Two eggs."), agentIs("waiting_for_response"));
+  await pass(3_000);
+  expect(told()).toEqual(["Two eggs."]);
+
+  await click(container.querySelector("[data-outbox-action='resend']")!);
+  await pass(200);
+  expect(world.sent.map((m) => m.clientMessageId)).toEqual([
+    clientMessageId,
+    world.sent[1].clientMessageId,
+    world.sent[1].clientMessageId,
+  ]);
+  await answer(world.sent[2].clientMessageId, "And bread.");
+  expect(told()).toEqual(["Two eggs.", "And bread."]);
+});
+
 it("the chime of the agent on the phone is silent, and comes back after the call", async () => {
   hidden = true;
   const { container } = await openChat({

@@ -168,7 +168,19 @@ export type LogEntryMetadata = Record<string, unknown> & {
   openCodeFreeLimit?: true;
   // The sign-in cards that notice shows the agent's owner.
   providerLogins?: ("claude" | "codex")[];
+  starts?: UserEntryStarts;
 };
+
+// metadata.starts of a user_message entry whose turn is not an ordinary answer
+// to it. A call (ui/voice-call/call.ts) reads it.
+export type UserEntryStarts =
+  // The office took it itself: a command it answers, an answer to a prompt or
+  // a picker. The running turn, if any, goes on as it was.
+  | "nothing"
+  // /handoff typed while the agent is idle: the next turn writes the note.
+  | "handoffNote"
+  // A command that the engine runs. Its turn may end with no text.
+  | "engineCommand";
 
 export interface LogEntry {
   id: string;

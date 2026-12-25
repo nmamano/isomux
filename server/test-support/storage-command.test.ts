@@ -83,7 +83,7 @@ function harness(opts: { usage?: StorageUsage } = {}) {
     addLogEntry: (_agentId: string, kind: string, content: LogText) => {
       logged.push({ kind, content });
     },
-    updateState: () => {},
+    commandAnswered: () => {},
     getStorageUsage: () => {
       measurements++;
       return opts.usage ?? usageFixture();

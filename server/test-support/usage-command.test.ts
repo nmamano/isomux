@@ -11,14 +11,14 @@ describe("/usage", () => {
   ] as const) {
     it(`gives ${agentType} the matching usage pointer without terminal cards`, async () => {
       const entries: { kind: string; content: LogText }[] = [];
-      const updateState = mock(() => {});
+      const commandAnswered = mock(() => {});
       const deps = {
         agents: new Map(),
         getRooms: () => [],
         addLogEntry: (_id: string, kind: string, content: LogText) => {
           entries.push({ kind, content });
         },
-        updateState,
+        commandAnswered,
       } as unknown as Parameters<typeof createCommandHandling>[0];
       const { commandHandlers } = createCommandHandling(deps);
       const managed = { info: { agentType } } as ManagedAgent;
@@ -43,10 +43,7 @@ describe("/usage", () => {
       expect(keys).toContain(pointer);
       expect(keys).toContain("commands.usage.office");
       expect(keys).not.toContain(absent);
-      expect(updateState).toHaveBeenCalledWith(
-        "usage-agent",
-        "waiting_for_response",
-      );
+      expect(commandAnswered).toHaveBeenCalledWith("usage-agent");
     });
   }
 });

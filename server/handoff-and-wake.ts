@@ -10,6 +10,7 @@ import type {
   LogEntry,
   QueuedMessage,
 } from "../shared/types.ts";
+import { officeAnsweredMeta } from "./command-echo.ts";
 import { errMessage } from "../shared/errors.ts";
 import { formatPrefix } from "../shared/identity.ts";
 import {
@@ -211,12 +212,15 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     agentId: string,
     rawText: string,
     request: ManualHandoffRequest,
+    attemptId?: string,
   ): void {
     const managed = agents.get(agentId);
     if (!managed) return;
-    const userMeta: Record<string, unknown> = {};
-    if (request.username) userMeta.username = request.username;
-    if (request.device) userMeta.device = request.device;
+    const userMeta = officeAnsweredMeta(
+      request.username,
+      request.device,
+      attemptId,
+    );
     const refuse = (line: LogMessage) => {
       emitEphemeralLog(agentId, "user_message", rawText, userMeta);
       emitEphemeralLog(agentId, "system", line);
@@ -248,19 +252,21 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
       claimAutoResume(agentId, managed, null);
       return;
     }
-    // The echo pairs with the prompt the brief turn sends, for edit-fork.
+    const busy =
+      state === "thinking" ||
+      state === "tool_executing" ||
+      managed.sessionManager.pendingTurn !== null;
+    // The echo pairs with the prompt the brief turn sends, for edit-fork. In a
+    // turn, the line below says that the note comes after it.
     addLogEntry(agentId, "user_message", rawText, {
       ...userMeta,
+      ...(busy ? {} : { starts: "handoffNote" }),
       sdkText: manualBriefText(request),
     });
     // The capture at the brief turn passes over this echo.
     const echoEntryId = lastLogEntryId(agentId);
     // An armed automatic handoff with no brief yet gives way, as it does to
     // an agent's own handoff call.
-    const busy =
-      state === "thinking" ||
-      state === "tool_executing" ||
-      managed.sessionManager.pendingTurn !== null;
     managed.autoHandoffPhase = {
       briefStarted: false,
       kind: "manual",
