@@ -797,6 +797,34 @@ it("a stored openai sends nothing, and offers the Google and the browser voices"
   ]);
 });
 
+it("the line under the button scrolls into view, unless the button itself is out of view", async () => {
+  install({ speechSynthesis: true });
+  const scrolled: Element[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (this: Element) {
+    scrolled.push(this);
+  };
+  try {
+    for (const [top, scrolls] of [
+      [window.innerHeight - 40, true],
+      [-200, false],
+      [window.innerHeight + 200, false],
+    ] as const) {
+      scrolled.length = 0;
+      const view = render(page(["Hello."], "openai"));
+      const button = buttonOf(view.container);
+      button.closest<HTMLElement>("[data-chat-export]")!.getBoundingClientRect =
+        () => new DOMRect(0, top, 24, 24);
+      fireEvent.click(button);
+      await settle();
+      expect(scrolled).toEqual(scrolls ? [view.getByRole("alert")] : []);
+      view.unmount();
+    }
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+});
+
 // Recording mode (task 6e08239a): a demo video records the sound too, so
 // read aloud speaks the stand-ins, on Google and on the browser voices.
 it("speaks the stand-ins while recording mode is on", async () => {

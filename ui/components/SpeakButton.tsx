@@ -349,6 +349,15 @@ function EndedSpeakButton({
   );
 }
 
+// The line opens under the button, which for the last reply is below the
+// visible part of the chat. A failure can come long after the click, so a
+// member who has scrolled away from the button stays where they are.
+function showAlert(alert: HTMLElement | null): void {
+  const control = alert?.parentElement?.getBoundingClientRect();
+  if (control && control.bottom > 0 && control.top < window.innerHeight)
+    alert?.scrollIntoView?.({ block: "nearest" });
+}
+
 // Speak or Stop, with a line under it.
 function SpeakControl({
   size,
@@ -386,6 +395,7 @@ function SpeakControl({
       </span>
       {alert && (
         <span
+          ref={showAlert}
           role="alert"
           style={{
             position: "absolute",
