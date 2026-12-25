@@ -15,6 +15,7 @@ setUpDomTestFile();
 const { recordRawStyles, rawStyle } =
   await import("./test-support/raw-style.ts");
 recordRawStyles();
+const { resolveVars } = await import("./test-support/css-vars.ts");
 const { act, fireEvent } = await import("@testing-library/react");
 const { CHAT_PANEL_WIDTH, CHAT_PANEL_RIGHT } =
   await import("./AppWidgetPage.tsx");
@@ -99,9 +100,12 @@ it("keeps the Inbox's content clear of the open panel on a desktop and gives the
 // with given values for the two: px, calc, max and min only, so a box in
 // any other unit (dvh, %) fails here.
 function cssPx(value: string, vars: { inset: number; banner: number }): number {
-  const text = value
+  const text = resolveVars(value, {
+    "--banner-h": `${vars.banner}px`,
+    // The demo's box starts under the banner, which takes the status bar.
+    ...(vars.banner ? { "--phone-top": "0px" } : {}),
+  })
     .replace(/env\(\s*safe-area-inset-top\s*(,[^()]*)?\)/g, `${vars.inset}px`)
-    .replace(/var\(\s*--banner-h\s*(,[^()]*)?\)/g, `${vars.banner}px`)
     .replace(/(-?\d*\.?\d+)px/g, "$1")
     .replace(/\bcalc\(/g, "(")
     .replace(/\bmax\(/g, "Math.max(")

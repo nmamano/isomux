@@ -81,7 +81,6 @@ import type {
   WebhookDryRunReq,
   WebhookUpdateReq,
   AccessSettings,
-  AccountUsageRowWire,
   EnterpriseViewRes,
   FloorNameRes,
   MemberOsUserWire,
@@ -153,6 +152,10 @@ import {
   type GhostVariant,
 } from "../shared/avatar.ts";
 import { shimEmit } from "./ws.ts";
+import {
+  demoAccountUsageRows,
+  demoSubscriptionUsage,
+} from "./demo-account-usage.ts";
 import { demoSecretsRoute } from "./demo-secrets.ts";
 import { demoMcpServerRows, demoMcpServersRoute } from "./demo-mcp-servers.ts";
 import { nextVariableNotes } from "../shared/connection-notes.ts";
@@ -1048,14 +1051,11 @@ const DEMO_BACKEND_DEFAULTS: Record<
     permissionMode: AgentInfo["permissionMode"];
     capabilities: AgentCapabilities;
     codexSandbox?: AgentInfo["codexSandbox"];
-    // Claude reports a subscription allowance; the other backends do not.
-    subscription: boolean;
   }
 > = {
   claude: {
     permissionMode: NEW_AGENT_PERMISSION_MODE.claude,
     capabilities: DEFAULT_AGENT_CAPABILITIES,
-    subscription: true,
   },
   codex: {
     permissionMode: "on-request",
@@ -1071,7 +1071,6 @@ const DEMO_BACKEND_DEFAULTS: Record<
       limitResume: true,
     },
     codexSandbox: "danger-full-access",
-    subscription: false,
   },
   opencode: {
     permissionMode: "bypassPermissions",
@@ -1086,7 +1085,6 @@ const DEMO_BACKEND_DEFAULTS: Record<
       autoHandoff: true,
       limitResume: false,
     },
-    subscription: false,
   },
 };
 
@@ -1866,38 +1864,6 @@ function demoResearchers(): typeof OFFICE_CHARACTERS {
   });
 }
 
-// Plan-allowance reading for the demo's agents. Account-scoped in the real
-// server - every agent signed in to the same account reports the same figure -
-// so the demo hands the identical object to all of them rather than inventing a
-// per-agent number. Stamped at seed time so the popover's "resets in ..."
-// countdown ticks down realistically while someone is looking at it.
-function demoSubscriptionUsage(): AgentInfo["subscriptionUsage"] {
-  const now = Date.now();
-  return {
-    plan: "max",
-    windows: [
-      {
-        label: "5-hour",
-        shortLabel: "5h",
-        durationMins: 5 * 60,
-        usedPercent: 41,
-        resetsAtMs: now + 2.25 * 3600_000,
-      },
-      {
-        label: "Weekly",
-        shortLabel: "WK",
-        durationMins: 7 * 24 * 60,
-        usedPercent: 27,
-        resetsAtMs: now + 4.1 * 86400_000,
-      },
-    ],
-    primaryIndex: 0,
-    shownIndexes: [0, 1],
-    sampledAtMs: now,
-    observedAtMs: now,
-  };
-}
-
 // Context fullness for the demo's agents. Unlike the plan allowance above this
 // is per-CONVERSATION, so a single shared figure would read as obviously fake -
 // the spread below is keyed on desk to give the office a plausible mix of fresh
@@ -1966,7 +1932,7 @@ function seedOffice() {
       queue: [],
       sessionSwapping: false,
       turnMemberIds: [],
-      subscriptionUsage: backend.subscription ? demoSubscriptionUsage() : null,
+      subscriptionUsage: demoSubscriptionUsage(char.agentType),
       // Both sign-ins, so the demo shows the office tint beside the plain bars.
       signIn: char.desk % 2 === 0 ? "individual" : "office",
       contextUsage: demoContextUsage(char.desk, char.modelFamily),
@@ -4877,103 +4843,6 @@ function demoApiKeyRefused(key: unknown): boolean {
   );
 }
 
-// The owners' account usage card (task 3e70b6d4): the office sign-ins and
-// Marco's own Claude account, read a moment ago.
-function demoAccountUsageRows(): AccountUsageRowWire[] {
-  const now = Date.now();
-  const day = 24 * 60 * 60 * 1000;
-  const week = (used: number, resetIn: number) => ({
-    label: "Weekly",
-    shortLabel: "WK",
-    usedPercent: used,
-    resetsAtMs: now + resetIn,
-  });
-  const fiveHour = (used: number) => ({
-    label: "5-hour",
-    shortLabel: "5h",
-    usedPercent: used,
-    resetsAtMs: now + 2 * 60 * 60 * 1000,
-  });
-  const observedAtMs = now - 20_000;
-  return [
-    {
-      id: "demo-office-claude",
-      provider: "claude",
-      owners: [{ kind: "office" }],
-      accountLabel: "office@example.com",
-      identity: "demo-office-claude",
-      members: ["Maya"],
-      state: "usage",
-      plan: "Max",
-      windows: [
-        week(41, 3 * day),
-        fiveHour(18),
-        {
-          label: "Weekly (Fable)",
-          shortLabel: "WK",
-          usedPercent: 63,
-          resetsAtMs: now + 3 * day,
-          modelFamily: "fable",
-        },
-      ],
-      weeklyIndex: 0,
-      observedAtMs,
-    },
-    {
-      id: "demo-marco-claude",
-      provider: "claude",
-      owners: [{ kind: "member", username: "Marco" }],
-      accountLabel: "marco@example.com",
-      identity: "demo-marco-claude",
-      members: ["Marco"],
-      state: "usage",
-      plan: "Pro",
-      windows: [week(12, 5 * day), fiveHour(4)],
-      weeklyIndex: 0,
-      observedAtMs,
-    },
-    {
-      id: "demo-office-codex",
-      provider: "codex",
-      owners: [{ kind: "office" }],
-      accountLabel: "office@example.com",
-      identity: "demo-office-codex",
-      members: [],
-      state: "usage",
-      plan: "Plus",
-      windows: [week(70, 2 * day), fiveHour(35)],
-      weeklyIndex: 0,
-      observedAtMs,
-    },
-    {
-      id: "demo-lena-claude",
-      provider: "claude",
-      owners: [{ kind: "member", username: "Lena" }],
-      accountLabel: "lena@example.com",
-      identity: "demo-lena-claude",
-      members: ["Lena"],
-      state: "usage",
-      plan: "Max",
-      windows: [week(88, 2.5 * day), fiveHour(60)],
-      weeklyIndex: 0,
-      observedAtMs,
-    },
-    {
-      id: "demo-omar-claude",
-      provider: "claude",
-      owners: [{ kind: "member", username: "Omar" }],
-      accountLabel: null,
-      identity: null,
-      members: ["Omar"],
-      state: "no_limit",
-      plan: null,
-      windows: [],
-      weeklyIndex: null,
-      observedAtMs: null,
-    },
-  ];
-}
-
 function demoProviderAccounts(): ProviderAccountWire[] {
   const pairs = [
     ["codex", "office"],
@@ -5949,6 +5818,12 @@ export async function demoApi(
         throw new ApiError(409, "spawn_failed", "Could not spawn the agent.");
       }
       emitEvents(result.events);
+      emitEvents(
+        state.updateAgent(result.agent.id, {
+          signIn: "office",
+          subscriptionUsage: demoSubscriptionUsage(b.agentType ?? "claude"),
+        }),
+      );
       shimEmit({
         type: "log_entry",
         entry: makeLogEntry(

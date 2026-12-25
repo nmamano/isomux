@@ -2,11 +2,7 @@
 // office is a demo and links to the public site. Embed mode has no banner.
 import { useLayoutEffect, useRef } from "react";
 import { useI18n } from "./i18n.tsx";
-import {
-  enterpriseUrl,
-  hostedUrl,
-  landingUrl,
-} from "../shared/i18n/site-url.ts";
+import { landingUrl } from "../shared/i18n/site-url.ts";
 
 const isMobile =
   /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
@@ -16,14 +12,15 @@ const LINK_STYLE = {
   color: "var(--green-text)",
   textDecoration: "none",
   fontWeight: 600,
+  whiteSpace: "nowrap",
 } as const;
 
-const SEPARATOR = " \u00b7 ";
-
-// The banner wraps to two lines on a phone and in longer languages, so its
-// height is measured, not assumed: the app sits below whatever it takes.
+// The banner can take two lines on a phone, so its height is measured, not
+// assumed: the app sits below whatever it takes. It takes the top of the screen
+// from the office's phone top bar (ui/safe-area.ts), so it keeps the status
+// bar's space and is opaque.
 export function DemoBanner({ onHeight }: { onHeight: (px: number) => void }) {
-  const { t, language } = useI18n();
+  const { rich, language } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -34,6 +31,11 @@ export function DemoBanner({ onHeight }: { onHeight: (px: number) => void }) {
     observer.observe(el);
     return () => observer.disconnect();
   }, [onHeight]);
+  const site = (
+    <a href={landingUrl(language)} style={LINK_STYLE}>
+      isomux.com
+    </a>
+  );
   return (
     <div
       ref={ref}
@@ -43,34 +45,20 @@ export function DemoBanner({ onHeight }: { onHeight: (px: number) => void }) {
         left: 0,
         right: 0,
         zIndex: 9999,
-        display: "flex",
-        flexWrap: "wrap",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: "2px 8px",
-        padding: "6px 16px",
-        background: "var(--bg-surface)",
+        padding: "calc(6px + env(safe-area-inset-top, 0px)) 16px 6px",
+        textAlign: "center",
+        textWrap: "balance",
+        background: "var(--bg-surface-solid)",
         borderBottom: "1px solid var(--border-light)",
         fontSize: 13,
+        // Fixed, so the web font does not change the height when it loads.
+        lineHeight: "16px",
         color: "var(--text-dim)",
       }}
     >
-      <span>{isMobile ? t("demo.banner.short") : t("demo.banner.long")}</span>
-      {/* One group, so a wrap moves the links together and never leaves a
-          lone separator at a line start. */}
-      <span style={{ whiteSpace: "nowrap" }}>
-        <a href={landingUrl(language)} style={LINK_STYLE}>
-          isomux.com
-        </a>
-        {SEPARATOR}
-        <a href={hostedUrl(language)} style={LINK_STYLE}>
-          {t("demo.banner.hosted")}
-        </a>
-        {SEPARATOR}
-        <a href={enterpriseUrl(language)} style={LINK_STYLE}>
-          {t("demo.banner.enterprise")}
-        </a>
-      </span>
+      {isMobile
+        ? rich("demo.banner.short", { site })
+        : rich("demo.banner.long", { site })}
     </div>
   );
 }

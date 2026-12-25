@@ -5573,12 +5573,9 @@ Cosas que puedes hacer por él:
   "preAuth.signOutBlocked.heading": "Cierre de sesión bloqueado",
   "preAuth.signOutBlocked.lastOwnerSession":
     "Cierre de sesión rechazado: esta es la última sesión activa de un propietario de la oficina. Crea otra invitación para ti y acéptala en otro dispositivo antes de volver a intentarlo.",
-  "demo.banner.short":
-    "Esto es una demo. Para conectar agentes reales de Claude, Codex y OpenCode:",
+  "demo.banner.short": "Esto es una demo. Consigue tu propia oficina en {site}",
   "demo.banner.long":
-    "Esta es una oficina de demostración. Para conectar agentes reales de Claude, Codex y OpenCode:",
-  "demo.banner.hosted": "Hosted",
-  "demo.banner.enterprise": "Empresas",
+    "Esta es una oficina de demostración. Consigue la tuya, con Claude, Codex y otros, en {site}",
   "demo.overview.click": "Haz clic en una sala para abrirla",
   "demo.overview.tap": "Toca una sala para abrirla",
   "demo.reply":

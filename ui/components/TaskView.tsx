@@ -1370,7 +1370,9 @@ export function TaskView({
           alignItems: isMobile ? "stretch" : "center",
           justifyContent: "space-between",
           padding: isMobile ? "4px 12px 6px" : "0 20px",
-          paddingTop: isMobile ? PHONE_TOP : undefined,
+          // At least 9 px: the row stays in the middle of the 44 px where
+          // PHONE_TOP is 0 (the demo).
+          paddingTop: isMobile ? `max(9px, ${PHONE_TOP})` : undefined,
           gap: isMobile ? 6 : 0,
           minHeight: 44,
           background: "var(--bg-hud)",
