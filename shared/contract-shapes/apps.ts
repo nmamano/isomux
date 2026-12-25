@@ -122,6 +122,10 @@ export type AppErrorCode =
   // The app moves into or out of its sandbox (server/app-isolation.ts). HTTP
   // 409: try again in a minute.
   | "app_changing"
+  // The app is part of a move to another OS user: the agent that made it
+  // moves, or the OS user of its owner is switched on or off
+  // (server/agent-host-work.ts). HTTP 409: try again when the move has ended.
+  | "move_in_progress"
   // The refusals of publish and unpublish (server/app-public.ts), all HTTP
   // 409. The name is now another app; the office has no address that anyone
   // can open; the app does not run; the sandbox refused the app, or the app

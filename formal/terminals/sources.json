@@ -15,12 +15,13 @@
     {
       "path": "server/terminal.ts",
       "symbols": {
-        "openTerminal": "00bf80d36336539337231a8ce952ca33eb4e204dec13713a4d2d78839c7af9d1",
+        "openTerminal": "b3edc83d009cbe4de82c33cda021f468049c16ccfa198248eb403f05dac746b1",
         "terminalInput": "987e0814a4d551cca5227d7f86866285a9c1192224b773116fac31a590010ca9",
         "readTerminal": "0c2c338629b3f7d7dc107ad8adb6991f4fbf88f9af9bd07bf8aefb26db160726",
         "closeTerminal": "1e01a1ebe926066ab80979406d07d2d0f18a8f1293235053b01639447e66e573",
         "restartTerminal": "99961d338c99d1d0f049b7ba7bc2e144f43911b21c561f3fbd72430ea867fa4c",
-        "killSidecar": "737c52f69bda7d96f987f8148e7ee5403da91fa94b29105e2464b4c297b457cd"
+        "killSidecar": "737c52f69bda7d96f987f8148e7ee5403da91fa94b29105e2464b4c297b457cd",
+        "endTerminal": "1704ef262456449803f1d920e8dd0b83ebbf24e319a3ebd7b781537ea1a33417"
       }
     },
     {
@@ -97,14 +98,16 @@
     {
       "path": "server/agent-host-move.ts",
       "symbols": {
-        "moveAgentHost": "5851a3dcff72ef36c8c29086566af336ad29c423deff7f41f2a38c36253183d3"
+        "moveAgentHost": "ff7abcacaac8bfb43a1d2d7cca9bf5a61d254882e0c1f88cfa2551ed84c1f261"
       }
     },
     {
       "path": "server/agent-manager.ts",
       "symbols": {
-        "createAgentManager.endAgentForMove": "0d3b838b5563254e5986287a5d39e703dbf3484cd1429767895ea51e95b6b7f7",
-        "createAgentManager.setManager": "f6f81af486126998bf7a21608f44d6e44b88be4f24f46546bc74611d3afbf382"
+        "createAgentManager.endAgentForMove": "556b9802965f29b8e45a7fd6bd3572252036f0e18d4211328efeaa625cc46ba4",
+        "createAgentManager.setManager": "2145ffdb11997e45489ff18b6e2c82f08570abb7b499b8d789141dbe97805b72",
+        "createAgentManager.holdAgentForMove": "fd2849bc493f6ac85a57f7d19d66ff6db9bb1c8ff31a830c67ea332de83a5c79",
+        "createAgentManager.endHostWork": "68b7d8e5175751f4c98003f07f801daed98c39e65eb8f26d7bec2681e843ce48"
       }
     },
     {
@@ -138,6 +141,13 @@
         "forceExpireSocketsForSession": "0aee2c087f90c693e46720c08dcab830fb58041359ac131b9cf74e6c7d4e0d83",
         "validateByHash": "d26a5f7fe86947c7182c2d949a23d1ea2cc0c04dee809fa9896ce017a4cf6c19",
         "evictSessionsForUserId": "6884705f5b7ebb147905f2982529746eb8b1953d612a47fed230bb47f21acac5"
+      }
+    },
+    {
+      "path": "server/agent-host-work.ts",
+      "symbols": {
+        "setAgentMovePhase": "549e296b61561e7c6c9dfefd7f3f8a31fc2fe658dc53965bf1f8609a626f5057",
+        "createAgentHostWork": "c97f04bf33664ed6ad6c7ca1fb03f1e87fde7332744833c50825e4557eac3c12"
       }
     }
   ]

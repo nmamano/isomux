@@ -635,6 +635,8 @@ VARIABLES
     agentRoom,  \* [Agents -> Rooms]: the room, or a killed agent's last room
     manager,    \* [Agents -> Members]
     alive,      \* [Agents -> BOOLEAN]
+    move,       \* [Agents -> [to: Members \cup {"none"}, held: BOOLEAN]]: the
+                \* running move to another host, and whether it holds the agent
     term,       \* [Agents -> [open, rec: BOOLEAN, host]]: the one PTY of an agent
     recSetting, \* the office setting Record terminals
     recorded,   \* a recording exists
@@ -650,10 +652,14 @@ VARIABLES
     steps
 
 vars == <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom, manager,
-          alive, term, recSetting, recorded, panel, told, store, share, watch,
-          proposal, line, bad, steps>>
+          alive, move, term, recSetting, recorded, panel, told, store, share,
+          watch, proposal, line, bad, steps>>
 
-HostOf(a) == IF manager[a] \in Iso THEN manager[a] ELSE "office"
+HostFor(m) == IF m \in Iso THEN m ELSE "office"
+HostOf(a) == HostFor(manager[a])
+\* agentMoveRunning (agent-host-work.ts).
+Moving(a) == move[a].to # "none"
+NoMove == [to |-> "none", held |-> FALSE]
 PackOf(m) == IF role[m] = "owner" THEN "none" ELSE pack[m]
 Granted(m, r) == role[m] = "owner" \/ r \in rooms[m]
 Own(m, a) == manager[a] = m
@@ -756,6 +762,7 @@ Init ==
     /\ agentRoom = [a \in Agents |-> IF a = A THEN R1 ELSE R2]
     /\ manager = [a \in Agents |-> IF a = A THEN M ELSE V]
     /\ alive = [a \in Agents |-> TRUE]
+    /\ move = [a \in Agents |-> NoMove]
     /\ term = [a \in Agents |-> [open |-> FALSE, rec |-> FALSE, host |-> "office"]]
     /\ recSetting = FALSE
     /\ recorded = FALSE
@@ -788,14 +795,14 @@ SignIn(m) ==
     /\ sock' = [sock EXCEPT ![m] = TRUE]
     /\ UNCHANGED <<role, live, rooms, pack, roomOpen, agentRoom, manager, alive,
                    term, recSetting, recorded, panel, told, store, share, watch,
-                   proposal, line, bad>>
+                   proposal, line, bad, move>>
 
 \* Client side: the tab closes its socket; the session stays.
 SocketClose(m) ==
     /\ sock[m]
     /\ CloseSock({m})
     /\ UNCHANGED <<role, live, rooms, pack, sess, roomOpen, agentRoom, manager,
-                   alive, term, recSetting, recorded, store, share, line, bad>>
+                   alive, term, recSetting, recorded, store, share, line, bad, move>>
 
 \* Device sign-out or an admin revoke (auth.ts revokeSession*,
 \* forceExpireSocketsForSession: session_expired, then close).
@@ -805,7 +812,7 @@ Revoke(m) ==
     /\ IF Bug("revokeKeepsSocket") THEN UNCHANGED <<sock, panel, told, watch, proposal>>
        ELSE CloseSock({m})
     /\ UNCHANGED <<role, live, rooms, pack, roomOpen, agentRoom, manager, alive,
-                   term, recSetting, recorded, store, share, line, bad>>
+                   term, recSetting, recorded, store, share, line, bad, move>>
 
 \* A session passes its limit: nobody is told; validateByHash closes the
 \* socket at its next frame (the per-message recheck, office-front-door.ts).
@@ -814,49 +821,51 @@ Expire(m) ==
     /\ sess' = [sess EXCEPT ![m] = "expired"]
     /\ UNCHANGED <<role, live, rooms, pack, sock, roomOpen, agentRoom, manager,
                    alive, term, recSetting, recorded, panel, told, store, share,
-                   watch, proposal, line, bad>>
+                   watch, proposal, line, bad, move>>
 
 SetRooms(m, r) ==
     /\ live[m] /\ m # O
     /\ rooms' = [rooms EXCEPT ![m] = IF r \in rooms[m] THEN rooms[m] \ {r} ELSE rooms[m] \cup {r}]
     /\ UNCHANGED <<role, live, pack, sess, sock, roomOpen, agentRoom, manager,
                    alive, term, recSetting, recorded, panel, told, store, share,
-                   watch, proposal, line, bad>>
+                   watch, proposal, line, bad, move>>
 
 SetPack(m, p) ==
     /\ live[m] /\ role[m] = "member" /\ pack[m] # p
     /\ pack' = [pack EXCEPT ![m] = p]
     /\ UNCHANGED <<role, live, rooms, sess, sock, roomOpen, agentRoom, manager,
                    alive, term, recSetting, recorded, panel, told, store, share,
-                   watch, proposal, line, bad>>
+                   watch, proposal, line, bad, move>>
 
 Demote ==
     /\ live[M] /\ role[M] = "owner"
     /\ role' = [role EXCEPT ![M] = "member"]
     /\ UNCHANGED <<live, rooms, pack, sess, sock, roomOpen, agentRoom, manager,
                    alive, term, recSetting, recorded, panel, told, store, share,
-                   watch, proposal, line, bad>>
+                   watch, proposal, line, bad, move>>
 
 SetRecording ==
     /\ recSetting' = ~recSetting
     /\ Step
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
                    manager, alive, term, recorded, panel, told, store, share,
-                   watch, proposal, line, bad>>
+                   watch, proposal, line, bad, move>>
 
 \* users.delete (office-users-routes.ts): refused for a member with an OS
 \* user (member_os_user); the live and killed agents pass to the heir O
-\* (transferAgentManager, same office host: the terminal stays); the record
-\* goes; evictSessionsForUserId closes the sockets.
+\* (transferAgentManager, same office host: the terminal stays; refused for
+\* an agent that moves); the record goes; evictSessionsForUserId closes the
+\* sockets.
 RemoveMember(m) ==
     /\ live[m] /\ m # O /\ m \notin Iso
     /\ live' = [live EXCEPT ![m] = FALSE]
-    /\ manager' = [a \in Agents |-> IF manager[a] = m THEN O ELSE manager[a]]
+    /\ manager' = [a \in Agents |-> IF manager[a] = m /\ ~Moving(a)
+                                    THEN O ELSE manager[a]]
     /\ sess' = [sess EXCEPT ![m] = IF Bug("removeKeepsSession") THEN sess[m] ELSE "none"]
     /\ IF Bug("removeKeepsSession") THEN UNCHANGED <<sock, panel, told, watch, proposal>>
        ELSE CloseSock({m})
     /\ UNCHANGED <<role, rooms, pack, roomOpen, agentRoom, alive, term, recSetting,
-                   recorded, store, share, line, bad>>
+                   recorded, store, share, line, bad, move>>
 
 (* ---- Agents ---- *)
 
@@ -865,42 +874,85 @@ MoveRoom(a, r) ==
     /\ agentRoom' = [agentRoom EXCEPT ![a] = r]
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, manager, alive,
                    term, recSetting, recorded, panel, told, store, share, watch,
-                   proposal, line, bad>>
+                   proposal, line, bad, move>>
 
-\* setManager: a change of host runs moveAgentHost, which ends the terminal
-\* (endAgentForMove) and removes the agent's copies from the old member's
-\* share (agent-host-move.ts removeShareFiles); the same host keeps the
-\* terminal, marked envStale.
+\* setManager on one host keeps the terminal, marked envStale. A change of
+\* host is moveAgentHost: MoveStart, MoveHold, then MoveEnd or MoveFail.
 SetManager(a, n) ==
-    /\ alive[a] /\ live[n] /\ manager[a] # n
+    /\ alive[a] /\ live[n] /\ manager[a] # n /\ ~Moving(a)
+    /\ HostOf(a) = HostFor(n)
+    /\ manager' = [manager EXCEPT ![a] = n]
+    /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom, alive,
+                   term, recSetting, recorded, panel, told, store, share, watch,
+                   proposal, line, bad, move>>
+
+\* The isolated members a move claims (claimMemberMoves): one move at a time
+\* for each.
+Claims(old, new) == {old, new} \cap Iso
+
+\* From here no terminal starts for the agent (setAgentMovePhase).
+MoveStart(a, n) ==
+    /\ alive[a] /\ live[n] /\ ~Moving(a) /\ HostOf(a) # HostFor(n)
+    /\ \A x \in Agents : Moving(x) =>
+          Claims(manager[x], move[x].to) \cap Claims(manager[a], n) = {}
+    /\ move' = [move EXCEPT ![a] = [to |-> n, held |-> FALSE]]
+    /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
+                   manager, alive, term, recSetting, recorded, panel, told, store,
+                   share, watch, proposal, line, bad>>
+
+\* holdAgentForMove ends the terminal and waits for its exit; the files move
+\* after it.
+MoveHold(a) ==
+    /\ Moving(a) /\ ~move[a].held
+    /\ move' = [move EXCEPT ![a].held = TRUE]
+    /\ IF Bug("moveKeepsPty") THEN UNCHANGED <<term, line>>
+       ELSE /\ term' = [term EXCEPT ![a].open = FALSE]
+            /\ line' = [line EXCEPT ![a] = "none"]
+    /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
+                   manager, alive, recSetting, recorded, panel, told, store, share,
+                   watch, proposal, bad>>
+
+\* setManager with a host change ends a terminal in the same step as the new
+\* manager. The agent's copies go from the old member's share
+\* (agent-host-move.ts removeShareFiles).
+MoveEnd(a) ==
+    /\ move[a].held
     /\ LET old == HostOf(a)
-           new == IF n \in Iso THEN n ELSE "office"
-           moved == old # new
-       IN /\ manager' = [manager EXCEPT ![a] = n]
-          /\ term' = IF moved /\ ~Bug("moveKeepsPty")
-                     THEN [term EXCEPT ![a].open = FALSE] ELSE term
-          /\ share' = IF moved /\ old # "office" /\ ~Bug("moveKeepsShare")
+       IN /\ manager' = [manager EXCEPT ![a] = move[a].to]
+          /\ term' = IF Bug("moveKeepsPty") THEN term
+                     ELSE [term EXCEPT ![a].open = FALSE]
+          /\ share' = IF old # "office" /\ ~Bug("moveKeepsShare")
                       THEN [share EXCEPT ![old] = share[old] \ {a}] ELSE share
-          /\ line' = IF moved THEN [line EXCEPT ![a] = "none"] ELSE line
+          /\ line' = [line EXCEPT ![a] = "none"]
+    /\ move' = [move EXCEPT ![a] = NoMove]
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom, alive,
                    recSetting, recorded, panel, told, store, watch, proposal, bad>>
 
-\* kill: killSidecar ends the terminal; the files stay for a revive.
+\* The hold or the files failed: the agent stays with its manager.
+MoveFail(a) ==
+    /\ Moving(a)
+    /\ move' = [move EXCEPT ![a] = NoMove]
+    /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
+                   manager, alive, term, recSetting, recorded, panel, told, store,
+                   share, watch, proposal, line, bad>>
+
+\* kill: killSidecar ends the terminal; the files stay for a revive. Refused
+\* during a move (move_in_progress).
 Kill(a) ==
-    /\ alive[a]
+    /\ alive[a] /\ ~Moving(a)
     /\ alive' = [alive EXCEPT ![a] = FALSE]
     /\ term' = IF Bug("killKeepsPty") THEN term ELSE [term EXCEPT ![a].open = FALSE]
     /\ line' = [line EXCEPT ![a] = "none"]
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
                    manager, recSetting, recorded, panel, told, store, share,
-                   watch, proposal, bad>>
+                   watch, proposal, bad, move>>
 
 Revive(a) ==
     /\ ~alive[a] /\ roomOpen[agentRoom[a]] /\ live[manager[a]]
     /\ alive' = [alive EXCEPT ![a] = TRUE]
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
                    manager, term, recSetting, recorded, panel, told, store, share,
-                   watch, proposal, line, bad>>
+                   watch, proposal, line, bad, move>>
 
 \* A room closes only with no live agent in it; a killed agent keeps it as
 \* its last room.
@@ -909,7 +961,7 @@ CloseRoom ==
     /\ roomOpen' = [roomOpen EXCEPT ![R2] = FALSE]
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, agentRoom, manager, alive,
                    term, recSetting, recorded, panel, told, store, share, watch,
-                   proposal, line, bad>>
+                   proposal, line, bad, move>>
 
 (* ---- Terminals ---- *)
 
@@ -919,8 +971,11 @@ FrameDrop(m) ==
     /\ sock[m] /\ sess[m] # "live" /\ ~Bug("noSessionRecheck")
     /\ CloseSock({m})
     /\ UNCHANGED <<role, live, rooms, pack, sess, roomOpen, agentRoom, manager,
-                   alive, term, recSetting, recorded, store, share, line, bad>>
+                   alive, term, recSetting, recorded, store, share, line, bad, move>>
 FrameIn(m) == sock[m] /\ (sess[m] = "live" \/ Bug("noSessionRecheck"))
+
+\* openTerminal starts nothing while the agent moves (assertMayStart).
+MayStart(a) == ~Moving(a) \/ Bug("moveOpensTerm")
 
 \* terminal_open: openTerminal starts a PTY on the host of the agent's
 \* manager, or joins the running one; the backlog goes to the opener only
@@ -930,6 +985,7 @@ TermOpen(m, a) ==
     /\ \/ TermGate(m, a)
        \/ Bug("noFrameRecheck") /\ a \in panel[m]
        \/ Bug("replayNoReach") /\ FanoutGate(m, a)
+    /\ term[a].open \/ MayStart(a)
     /\ LET fresh == ~term[a].open
            rec == IF fresh THEN recSetting ELSE term[a].rec
        IN /\ term' = IF fresh
@@ -946,7 +1002,7 @@ TermOpen(m, a) ==
           /\ bad' = bad \cup Flag2(~MayType(m, a), "replay")
     /\ Step
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
-                   manager, alive, recSetting, store, share, watch, proposal, line>>
+                   manager, alive, recSetting, store, share, watch, proposal, line, move>>
 
 \* terminal_input (k = "type" or "enter"), terminal_close, terminal_restart:
 \* each frame passes the gate again.
@@ -971,6 +1027,8 @@ TermFrame(m, a, k) ==
               /\ line' = [line EXCEPT ![a] = "none"]
               /\ UNCHANGED <<told, recorded>>
          [] k = "restart" ->
+              \* A restart during a move closes the terminal and starts none.
+              /\ MayStart(a)
               /\ term' = [term EXCEPT ![a] = [open |-> TRUE, rec |-> recSetting,
                                              host |-> HostOf(a)]]
               /\ line' = [line EXCEPT ![a] = "none"]
@@ -981,7 +1039,7 @@ TermFrame(m, a, k) ==
                             THEN told[n] \cup {a} ELSE told[n] \ {a}]
     /\ Step
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
-                   manager, alive, recSetting, panel, store, share, watch, proposal>>
+                   manager, alive, recSetting, panel, store, share, watch, proposal, move>>
 
 \* The PTY prints: the fanout sends the chunk to every socket it reaches.
 Output(a) ==
@@ -991,7 +1049,7 @@ Output(a) ==
     /\ Step
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
                    manager, alive, term, recSetting, recorded, panel, told, store,
-                   share, watch, proposal, line>>
+                   share, watch, proposal, line, move>>
 
 \* The shell exits on its own.
 TermExit(a) ==
@@ -1001,7 +1059,7 @@ TermExit(a) ==
     /\ Step
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
                    manager, alive, recSetting, recorded, panel, told, store, share,
-                   watch, proposal, bad>>
+                   watch, proposal, bad, move>>
 
 \* GET /api/agents/:id/terminal.
 ReadTerm(c, a) ==
@@ -1010,7 +1068,7 @@ ReadTerm(c, a) ==
     /\ Step
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
                    manager, alive, term, recSetting, recorded, panel, told, store,
-                   share, watch, proposal, line>>
+                   share, watch, proposal, line, move>>
 
 \* GET /api/terminal-recordings/:id.
 ReadRecording(c) ==
@@ -1019,7 +1077,7 @@ ReadRecording(c) ==
     /\ Step
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
                    manager, alive, term, recSetting, recorded, panel, told, store,
-                   share, watch, proposal, line>>
+                   share, watch, proposal, line, move>>
 
 \* POST /api/agents/:id/terminal-command, by caller c for agent a (the route
 \* lets an agent name only itself): the card goes to every socket the
@@ -1034,7 +1092,7 @@ Propose(c, a) ==
     /\ Step
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
                    manager, alive, term, recSetting, recorded, panel, told, store,
-                   share, watch, line>>
+                   share, watch, line, move>>
 
 \* The client of m types the card's command into the agent's PTY, through
 \* m's socket and the frame gate, with no Enter (commandInputBytes). ctrl:
@@ -1058,7 +1116,7 @@ TypeProposal(m, a, ctrl) ==
     /\ Step
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
                    manager, alive, term, recSetting, recorded, panel, told, store,
-                   share, watch>>
+                   share, watch, move>>
 
 (* ---- Files ---- *)
 
@@ -1073,7 +1131,7 @@ Upload(c, a, door) ==
     /\ Step
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
                    manager, alive, term, recSetting, recorded, panel, told, share,
-                   watch, proposal, line>>
+                   watch, proposal, line, move>>
 
 \* POST /api/agents/:id/read-file, by caller c for agent a (its own id
 \* only): a credential store path is refused (403 credential_path); any
@@ -1087,7 +1145,7 @@ ShowFile(c, a, kind) ==
     /\ Step
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
                    manager, alive, term, recSetting, recorded, panel, told, share,
-                   watch, proposal, line>>
+                   watch, proposal, line, move>>
 
 \* A message with the files reaches the agent: for a member's agent the
 \* office copies them to <share of the manager>/files/<agent>
@@ -1100,7 +1158,7 @@ Deliver(a) ==
     /\ Step
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
                    manager, alive, term, recSetting, recorded, panel, told, store,
-                   watch, proposal, line, bad>>
+                   watch, proposal, line, bad, move>>
 
 \* GET /api/files/:id/:filename or /api/agents/:id/files/:filename.
 GetFile(c, a, door) ==
@@ -1109,7 +1167,7 @@ GetFile(c, a, door) ==
     /\ Step
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
                    manager, alive, term, recSetting, recorded, panel, told, store,
-                   share, watch, proposal, line>>
+                   share, watch, proposal, line, move>>
 
 (* ---- Editor ---- *)
 
@@ -1123,7 +1181,7 @@ EditorOpen(m, a) ==
     /\ Step
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
                    manager, alive, term, recSetting, recorded, panel, told, store,
-                   share, proposal, line>>
+                   share, proposal, line, move>>
 
 \* PUT /api/agents/:id/file.
 EditorSave(c, a) ==
@@ -1132,14 +1190,14 @@ EditorSave(c, a) ==
     /\ Step
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
                    manager, alive, term, recSetting, recorded, panel, told, store,
-                   share, watch, proposal, line>>
+                   share, watch, proposal, line, move>>
 
 EditorClose(m, a) ==
     /\ a \in watch[m]
     /\ watch' = [watch EXCEPT ![m] = watch[m] \ {a}]
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
                    manager, alive, term, recSetting, recorded, panel, told, store,
-                   share, proposal, line, bad, steps>>
+                   share, proposal, line, bad, steps, move>>
 
 \* The watch's poll sees a change: editor_external_change (path, mtime) to
 \* the socket, through the pack filter of officeSend.
@@ -1152,7 +1210,7 @@ WatchPush(m, a) ==
     /\ Step
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
                    manager, alive, term, recSetting, recorded, panel, told, store,
-                   share, watch, proposal, line>>
+                   share, watch, proposal, line, move>>
 
 AdminNext ==
     \/ \E m \in Members : SignIn(m) \/ SocketClose(m) \/ Revoke(m) \/ Expire(m)
@@ -1162,7 +1220,7 @@ AdminNext ==
     \/ Demote \/ CloseRoom
     \/ \E a \in Agents : Kill(a) \/ Revive(a)
     \/ \E a \in Agents, r \in Rooms : MoveRoom(a, r)
-    \/ \E a \in Agents, n \in Members : SetManager(a, n)
+    \/ \E a \in Agents, n \in Members : SetManager(a, n) \/ MoveStart(a, n)
 
 TermNext ==
     \/ SetRecording
@@ -1183,9 +1241,10 @@ EditorNext ==
     \/ \E m \in Members, a \in Agents : EditorOpen(m, a) \/ EditorClose(m, a) \/ WatchPush(m, a)
     \/ \E c \in Callers, a \in Agents : EditorSave(c, a)
 
-\* Admin steps count toward MaxSteps too.
+\* Admin steps count toward MaxSteps too. Of a move, only its start does.
 Next ==
     \/ AdminNext /\ Step
+    \/ \E a \in Agents : (MoveHold(a) \/ MoveEnd(a) \/ MoveFail(a)) /\ UNCHANGED steps
     \/ "term" \in Groups /\ TermNext
     \/ "files" \in Groups /\ FilesNext
     \/ "editor" \in Groups /\ EditorNext
@@ -1202,6 +1261,7 @@ TypeOK ==
     /\ sess \in [Members -> {"none", "live", "expired"}]
     /\ sock \in [Members -> BOOLEAN]
     /\ term \in [Agents -> [open : BOOLEAN, rec : BOOLEAN, host : Members \cup {"office"}]]
+    /\ move \in [Agents -> [to : Members \cup {"none"}, held : BOOLEAN]]
     /\ store \in [Agents -> SUBSET {"up", "shown"}]
     /\ share \in [Members -> SUBSET Agents]
     /\ line \in [Agents -> Agents \cup {"none"}]
@@ -1229,6 +1289,9 @@ RemovedNoTerminal ==
         sess[m] = "none" /\ ~sock[m] /\ panel[m] = {} /\ watch[m] = {}
 TermOnManagerHost ==
     \A a \in Agents : term[a].open => alive[a] /\ term[a].host = HostOf(a)
+\* While the files of an agent move, no terminal of it runs.
+HeldNoTerminal ==
+    \A a \in Agents : move[a].held => ~term[a].open
 \* A chat file goes only to an identity the room rule names; a share copy
 \* sits only with the agent's manager, who reaches the room or manages the
 \* agent.
@@ -1281,6 +1344,11 @@ W_ReadTermSelf == ~\E x \in Agents :
     term[x].open /\ CallerLive(c) /\ RouteAllows(c, x, "termRead")
 W_Proposal == ~\E a \in Agents : line[a] # "none"
 W_HostMoveCloses == ~\E a \in Agents : alive[a] /\ term[a].open /\ manager[a] \in Iso
+\* A member who may open the terminal, while the move holds the agent.
+W_MoveRefuses == ~\E m \in Members, a \in Agents :
+    move[a].held /\ FrameIn(m) /\ TermGate(m, a)
+\* A terminal runs when a move starts.
+W_MoveEndsTerm == ~\E a \in Agents : Moving(a) /\ ~move[a].held /\ term[a].open
 W_SameHostKeeps == ~\E a \in Agents : term[a].open /\ manager[a] = O
 \* A demoted owner's next frame on a panel it opened is refused.
 W_DemotedFrame == ~\E a \in Agents :

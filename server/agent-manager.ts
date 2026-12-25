@@ -9,7 +9,12 @@ import {
   type FlushRun,
 } from "./queue-flush.ts";
 import { noteLoopActivity } from "./event-loop-stall.ts";
-import { hostFor, hostForEnv, onMemberConnected } from "./member-hosts.ts";
+import {
+  hostFor,
+  hostForEnv,
+  memberHostConnected,
+  onMemberConnected,
+} from "./member-hosts.ts";
 import { agentStoreDir, sessionStoreDir } from "./engine-session-store.ts";
 import { keepOnHost, prepareOnHost } from "./engine-session-host.ts";
 import {
@@ -205,7 +210,21 @@ import { sessionIsolationForm } from "./process-isolation-state.ts";
 import { agentMakesSchedules } from "./cron-agent-limits.ts";
 import { memoryStore, type MemoryScopeRef } from "./memory-store.ts";
 import { randomOutfit } from "../shared/outfit-options.ts";
-import { officeAgentHost, type AgentHost } from "./agent-host.ts";
+import {
+  officeAgentHost,
+  type AgentChild,
+  type AgentHost,
+} from "./agent-host.ts";
+import {
+  AgentMovingError,
+  agentMovePhase,
+  createAgentHostWork,
+  memberSwitchRunning,
+  notEnded,
+  setAgentMovePhase,
+  setMemberSwitchPhase,
+} from "./agent-host-work.ts";
+import { RUNNER_KILL_GRACE_MS } from "./agent-runner/frames.ts";
 import { usageAccountKey } from "./usage-account.ts";
 import type { BrowserResult } from "./browser-actions.ts";
 import type { ComputerActResult } from "./computer-service.ts";
@@ -243,6 +262,7 @@ import {
   restartTerminal as restartTerminalImpl,
   terminalStatus as terminalStatusImpl,
   killSidecar,
+  endTerminal,
   terminalEnv,
   type TerminalDeps,
 } from "./terminal.ts";
@@ -1035,6 +1055,10 @@ export function createAgentManager(deps: ManagerDeps) {
     },
     settleClock: () => deathClock,
   });
+  // What runs for each agent on its host (agent-host-work.ts).
+  const hostWork = createAgentHostWork(
+    (agentId) => agents.get(agentId)?.info.userId,
+  );
   // The office MCP servers of each agent and the chat affordances
   // (server/agent-affordances.ts). Built right after the message queue, its
   // last dep, before the factories below that take its functions.
@@ -1067,6 +1091,7 @@ export function createAgentManager(deps: ManagerDeps) {
     enqueueMessage,
     runBrowserAction,
     runComputerAction,
+    hostWork,
   });
   // Rooms and desks, the manifest, agents.json and agent-history.json, and the
   // killed-agent roster (server/office-persistence.ts). Built as early as its
@@ -1327,6 +1352,8 @@ export function createAgentManager(deps: ManagerDeps) {
   // Shared by every SessionManager instance (server/session-manager.ts): the
   // manager-side collaborators the lifecycle operations call. Same lines as
   // before the extraction, reached through this object.
+  // The sessions a move closed before a swap installed them.
+  const movedAway = new WeakSet<BackendSession>();
   const sessionManagerDeps: SessionManagerDeps<ManagedAgent> = {
     updateAgent: (agentId, changes) =>
       officeState.updateAgent(agentId, changes),
@@ -1335,6 +1362,8 @@ export function createAgentManager(deps: ManagerDeps) {
     createSession,
     builtOnCurrentToken: (managed, session) =>
       sessionTokens.get(session) === getAgentTokenRaw(managed.info.id),
+    mayInstall: (managed, session) =>
+      hostWork.sessionMayStart(managed.info.id) && !movedAway.has(session),
     processNormalizedEvent,
     addLogEntry,
     writeUnlessServerStop,
@@ -3322,6 +3351,18 @@ export function createAgentManager(deps: ManagerDeps) {
     updateState(agentId, "waiting_for_response");
   }
 
+  // The desk after a session could not start: "error". A start that a move of
+  // the agent refused is no failure: the agent runs as before, after the move.
+  function sessionStartFailed(agentId: string, err: unknown): void {
+    if (!(err instanceof AgentMovingError)) {
+      updateState(agentId, "error");
+      return;
+    }
+    const state = agents.get(agentId)?.info.state;
+    if (state === "thinking" || state === "tool_executing")
+      updateState(agentId, "waiting_for_response");
+  }
+
   // A rejected turn, in the catch of the caller that owns it (sendMessage,
   // flushQueue, the auto-handoff brief and the command turn of a skill or
   // `/plan <text>`), after that caller handled its own session swaps. One
@@ -3717,7 +3758,13 @@ export function createAgentManager(deps: ManagerDeps) {
     try {
       target ??= oneShotTarget(managed);
       // A signed-out engine cannot label: skip it instead of failing the call.
-      if (await agentIsKnownUnauthenticated(managed, target)) return;
+      const signIn = target;
+      if (
+        await hostWork.run(agentId, "the topic", () =>
+          agentIsKnownUnauthenticated(managed, signIn),
+        )
+      )
+        return;
       if (!current()) return;
 
       // Build context: first user message + last 5 user messages. The
@@ -3753,7 +3800,9 @@ export function createAgentManager(deps: ManagerDeps) {
       const topicSystemPrompt = `You are a labelling tool. You receive a snippet of a conversation between a user and an AI assistant and you output a short topic label that summarizes what the conversation is about. You are NOT the assistant in the conversation, you do NOT have access to any files or systems mentioned, and you must NOT attempt to do the task. You only label.`;
       const prompt = `<conversation>\n${context}\n</conversation>\n\nOutput ONLY a topic label, max 8 words. No quotes, no trailing punctuation.`;
 
-      const text = await runOneShot(managed, prompt, topicSystemPrompt, target);
+      const text = await hostWork.run(agentId, "the topic", (signal) =>
+        runOneShot(managed, prompt, topicSystemPrompt, signIn, signal),
+      );
       if (!current()) return;
       managed.topicBackoff = null;
       const topic = text.trim().slice(0, 80);
@@ -3765,6 +3814,8 @@ export function createAgentManager(deps: ManagerDeps) {
       const chatSessionId = managed.sessionManager.chatSessionId;
       if (chatSessionId) persistSessionTopic(agentId, chatSessionId, topic);
     } catch (err) {
+      // No failure: a later message asks again.
+      if (err instanceof AgentMovingError) return;
       if (err instanceof OpenCodeFreeLimitError) {
         managed.openCodeFreeLimitAt = limitResumeClock.now();
         openCodeFreeLimit.record();
@@ -3846,6 +3897,7 @@ export function createAgentManager(deps: ManagerDeps) {
     prompt: string,
     systemPrompt: string,
     target: OneShotTarget,
+    signal: AbortSignal,
   ): Promise<string> {
     const { userId, agentType } = managed.info;
     await prepareOfficeLogin(userId, agentType, target.account || null);
@@ -3861,6 +3913,7 @@ export function createAgentManager(deps: ManagerDeps) {
       systemPrompt,
       env: target.env,
       access: agentAccessOf(managed.info),
+      signal,
       ...(managed.info.agentType === "opencode"
         ? {
             environmentKey: environmentSourceKeyForUserId(managed.info.userId),
@@ -3924,10 +3977,24 @@ export function createAgentManager(deps: ManagerDeps) {
     summarize: async (agentId, prompt) => {
       const managed = agents.get(agentId);
       if (!managed) return null;
-      const target = oneShotTarget(managed);
-      // A signed-out engine cannot summarize: skip instead of failing.
-      if (await agentIsKnownUnauthenticated(managed, target)) return null;
-      return runOneShot(managed, prompt.prompt, prompt.systemPrompt, target);
+      try {
+        return await hostWork.run(agentId, "a summary", async (signal) => {
+          const target = oneShotTarget(managed);
+          // A signed-out engine cannot summarize: skip instead of failing.
+          if (await agentIsKnownUnauthenticated(managed, target)) return null;
+          return runOneShot(
+            managed,
+            prompt.prompt,
+            prompt.systemPrompt,
+            target,
+            signal,
+          );
+        });
+      } catch (err) {
+        // Skipped too: a later trigger writes it.
+        if (err instanceof AgentMovingError) return null;
+        throw err;
+      }
     },
     isAuthError: (agentId, message) => {
       const managed = agents.get(agentId);
@@ -5183,7 +5250,8 @@ export function createAgentManager(deps: ManagerDeps) {
   // and webhooks (transferAgentManager). `username` is the member's current
   // name. Returns the updated AgentInfo, or null for a killed/unknown agent.
   // "other_host" when the new manager's agents run as another OS user
-  // (member-os-user-design.md 2.4) and no `hostChange` is given: nothing
+  // (member-os-user-design.md 2.4), or the OS user of either manager is
+  // switched now, and no `hostChange` is given: nothing
   // changes. A host move (agent-host-move.ts) passes one after the agent's
   // files moved: its hooks write the pins around the fields, and the agent
   // gets the folder it names.
@@ -5215,9 +5283,26 @@ export function createAgentManager(deps: ManagerDeps) {
         throw new Error(
           `the host change of ${agentId} names another manager change`,
         );
+      const { judged } = hostChange;
+      if (
+        judged.cwd !== managed.info.cwd ||
+        judged.agentType !== managed.info.agentType
+      )
+        throw new Error(
+          `the folder or the engine of ${managed.info.name} changed during the move`,
+        );
+      // Its old host must run nothing for it any more (holdAgentForMove).
+      const alive = hostWork.alive(agentId);
+      if (alive.length > 0) throw new Error(notEnded(alive));
       // The pins of a move to the office; a throw changes nothing.
       hostChange.beforeFields();
-    } else if (!sameAgentHost(managed.info.userId, userId)) return "other_host";
+    } else if (
+      !sameAgentHost(managed.info.userId, userId) ||
+      // The host of one of them is about to change.
+      memberSwitchRunning(managed.info.userId) ||
+      memberSwitchRunning(userId)
+    )
+      return "other_host";
     const previousManager = managed.info.manager ?? null;
     stampAgentSessions(
       agentId,
@@ -5237,6 +5322,12 @@ export function createAgentManager(deps: ManagerDeps) {
         emit(event);
     } finally {
       hostChangeAllowed = null;
+    }
+    if (hostChange) {
+      // In the same step as the fields: no shell of the old host stays, and
+      // from here new work starts on the new one.
+      endTerminal(managed, terminalDeps);
+      if (agentMovePhase(agentId)) setAgentMovePhase(agentId, "arrived");
     }
     // The pins of a move to a member: a stop before them leaves pins that
     // their host ignores.
@@ -5795,24 +5886,90 @@ export function createAgentManager(deps: ManagerDeps) {
 
   // The move of a member's files to their own OS user
   // (server/member-user-admin.ts, go-on). holdMember holds each agent's
-  // queue, cuts a running turn, ends each process (and its background work)
-  // and stops the member's OpenCode servers; it resolves once all have
-  // ended. New messages queue. releaseMember lets each queue flush, and the
+  // queue, cuts a running turn, ends everything that runs for it
+  // (agent-host-work.ts) and stops the member's OpenCode servers; it resolves
+  // once all have ended, and rejects when something does not end. New
+  // messages queue, and nothing starts for their agents, also for one that
+  // becomes theirs meanwhile. releaseMember lets each queue flush, and the
   // next turn resumes on the member's host.
   const memberMoveHolds = new Map<string, Map<string, symbol>>();
   async function holdMember(userId: string): Promise<void> {
-    const holds = memberMoveHolds.get(userId) ?? new Map<string, symbol>();
-    memberMoveHolds.set(userId, holds);
-    const ends: Promise<unknown>[] = [];
-    for (const [agentId, managed] of agents) {
-      if (managed.info.userId !== userId) continue;
-      if (!holds.has(agentId))
-        holds.set(agentId, holdQueue(managed, "member-move"));
-      ends.push(endAgentForMove(agentId, managed));
+    setMemberSwitchPhase(userId, "moving");
+    if (!memberMoveHolds.has(userId)) memberMoveHolds.set(userId, new Map());
+    for (;;) {
+      const theirs = [...agents].filter(
+        ([, managed]) => managed.info.userId === userId,
+      );
+      for (const [, managed] of theirs) holdForMemberSwitch(managed);
+      const killed = hostWork
+        .agentsWithWorkOf(userId)
+        .filter((agentId) => !agents.has(agentId));
+      if (
+        killed.length === 0 &&
+        theirs.every(([, managed]) => nothingRunsFor(managed))
+      )
+        break;
+      // Each to its end, also after one failed: the caller releases them.
+      const named = (name: string, end: Promise<void>) =>
+        end.catch((err: unknown) => {
+          throw new Error(`${name}: ${errMessage(err)}`, { cause: err });
+        });
+      const ends = await Promise.allSettled([
+        ...theirs.map(([agentId, managed]) =>
+          named(managed.info.name, endHostWork(agentId, managed)),
+        ),
+        ...killed.map((agentId) =>
+          named("a killed agent", hostWork.endAll(agentId)),
+        ),
+      ]);
+      const failed = ends.flatMap((end) =>
+        end.status === "rejected" ? [errMessage(end.reason)] : [],
+      );
+      if (failed.length > 0) throw new Error(failed.join("; "));
     }
-    await Promise.all(ends);
+    setMemberSwitchPhase(userId, "held");
     const key = profileKeyForOwner(userId);
-    await stopOpenCodeServers([key, openCodeProfileKey(key, "chat")]);
+    try {
+      await stopOpenCodeServers([key, openCodeProfileKey(key, "chat")]);
+    } catch (err) {
+      // A runner that is gone cannot stop them, and a disable that gives up
+      // the member's files must still work.
+      if (!hasMemberOsUser(userId) || memberHostConnected(userId)) throw err;
+      console.error(
+        `[member-move] ${userId}: the OpenCode servers were not stopped:`,
+        errMessage(err),
+      );
+    }
+  }
+
+  // The queue hold of an agent whose manager's OS user is switched now.
+  function holdForMemberSwitch(managed: ManagedAgent): void {
+    const { id, userId } = managed.info;
+    const holds = userId ? memberMoveHolds.get(userId) : undefined;
+    if (holds && !holds.has(id))
+      holds.set(id, holdQueue(managed, "member-move"));
+  }
+
+  function nothingRunsFor(managed: ManagedAgent): boolean {
+    return (
+      !managed.ptySidecar &&
+      !managed.sessionManager.swapping &&
+      !managed.sessionManager.session &&
+      hostWork.alive(managed.info.id).length === 0
+    );
+  }
+
+  // Ends everything that runs for the agent on its host, also what a swap
+  // that waited for its turn started meanwhile. Rejects when something does
+  // not end.
+  async function endHostWork(
+    agentId: string,
+    managed: ManagedAgent,
+  ): Promise<void> {
+    do {
+      await endAgentForMove(agentId, managed);
+      await hostWork.endAll(agentId);
+    } while (agents.get(agentId) === managed && !nothingRunsFor(managed));
   }
 
   async function endProcessForMove(
@@ -5824,12 +5981,19 @@ export function createAgentManager(deps: ManagerDeps) {
       !isQueueIdleState(managed.info.state)
     )
       await abort(agentId, { stop: false });
+    // A swap that runs has no session yet, and installs one at its end.
+    await managed.sessionManager.swapSettled();
+    await releaseForMove(managed);
+  }
+
+  async function releaseForMove(managed: ManagedAgent): Promise<void> {
     if (!managed.sessionManager.session) return;
     const reason = prepareRelease(managed, "env");
     await managed.sessionManager.closeAndDrainSession(managed, { reason });
   }
 
   function releaseMember(userId: string): void {
+    setMemberSwitchPhase(userId, null);
     const holds = memberMoveHolds.get(userId);
     if (!holds) return;
     memberMoveHolds.delete(userId);
@@ -5843,18 +6007,23 @@ export function createAgentManager(deps: ManagerDeps) {
 
   // The per-agent part of holdMember, for a host move of one agent
   // (agent-host-move.ts): the queue held (its own map, by agent id), the
-  // turn cut, its processes, background work and terminal ended. New
-  // messages queue until releaseAgentMove.
+  // turn cut, and everything that runs for it on its host ended
+  // (agent-host-work.ts). Rejects when something does not end. New messages
+  // queue until releaseAgentMove, and once this resolves no session starts.
   const agentMoveHolds = new Map<string, symbol>();
   async function holdAgentForMove(agentId: string): Promise<void> {
     const managed = agents.get(agentId);
     if (!managed) throw new Error(`no agent ${agentId}`);
     if (!agentMoveHolds.has(agentId))
       agentMoveHolds.set(agentId, holdQueue(managed, "member-move"));
-    await endAgentForMove(agentId, managed);
+    await endHostWork(agentId, managed);
+    if (agents.get(agentId) !== managed)
+      throw new Error(`${managed.info.name} was removed during the move`);
+    if (agentMovePhase(agentId)) setAgentMovePhase(agentId, "held");
   }
 
   function releaseAgentMove(agentId: string): void {
+    setAgentMovePhase(agentId, null);
     const hold = agentMoveHolds.get(agentId);
     if (!hold) return;
     agentMoveHolds.delete(agentId);
@@ -5872,13 +6041,7 @@ export function createAgentManager(deps: ManagerDeps) {
     agentId: string,
     managed: ManagedAgent,
   ): Promise<void> {
-    const shell = managed.ptySidecar;
-    if (shell) {
-      closeTerminal(agentId);
-      try {
-        shell.kill();
-      } catch {}
-    }
+    endTerminal(managed, terminalDeps);
     await endProcessForMove(agentId, managed);
     // Never rejects; a runner that does not answer ends it by its time bound.
     await engineSessionKeeps.get(agentId);
@@ -6570,6 +6733,7 @@ export function createAgentManager(deps: ManagerDeps) {
     managed: ManagedAgent,
     resumeSessionId?: string,
   ): BackendSession {
+    hostWork.assertSessionMayStart(managed.info.id);
     noteLoopActivity(
       "session",
       `${managed.info.id} ${managed.info.agentType} ${resumeSessionId ? "resume" : "new"}`,
@@ -6790,7 +6954,25 @@ export function createAgentManager(deps: ManagerDeps) {
       ? backend.resumeSession(resumeSessionId, sessionOpts)
       : backend.createSession(sessionOpts);
     sessionTokens.set(bound, getAgentTokenRaw(agentId));
-    return bound;
+    const session = bound;
+    hostWork.track(agentId, {
+      what: "the agent's engine",
+      done: session.processEnded(),
+      end: () => {
+        if (managed.sessionManager.session === session) {
+          releaseForMove(managed).catch((err: unknown) =>
+            console.error(
+              `[agent-move] ${agentId}: closing its session:`,
+              errMessage(err),
+            ),
+          );
+          return;
+        }
+        movedAway.add(session);
+        session.close();
+      },
+    });
+    return session;
   }
 
   async function spawn(
@@ -7018,6 +7200,7 @@ export function createAgentManager(deps: ManagerDeps) {
       savedBackgroundTasks: null,
     };
     agents.set(id, managed);
+    holdForMemberSwitch(managed);
     refreshMemberSkills(id);
     // Mint the agent's bearer token before the first createSession (deferred to
     // the first message now) reads it via buildSessionEnv. Revoked in kill()
@@ -7087,6 +7270,7 @@ export function createAgentManager(deps: ManagerDeps) {
   const { handleSlashCommand, runCommand: runCommandOn } =
     createCommandHandling({
       agents,
+      hostWork,
       getRooms: () => officeState.rooms,
       roomById,
       canAccessRoom: deps.canAccess ?? (() => false),
@@ -7408,7 +7592,7 @@ export function createAgentManager(deps: ManagerDeps) {
               error: errorText(err),
             }),
           );
-          updateState(agentId, "error");
+          sessionStartFailed(agentId, err);
           return;
         }
       }
@@ -7937,7 +8121,7 @@ export function createAgentManager(deps: ManagerDeps) {
           error: errorText(err),
         }),
       );
-      updateState(agentId, "error");
+      sessionStartFailed(agentId, err);
       return false;
     }
   }
@@ -8737,7 +8921,7 @@ export function createAgentManager(deps: ManagerDeps) {
               error: errorText(err),
             }),
           );
-          updateState(agentId, "error");
+          sessionStartFailed(agentId, err);
         } finally {
           if (hold) releaseQueueHold(agentId, managed, hold);
         }
@@ -8804,6 +8988,10 @@ export function createAgentManager(deps: ManagerDeps) {
             );
           } catch (err) {
             managed.settingsNotice = priorNotice;
+            if (err instanceof AgentMovingError) {
+              emitEphemeralLog(agentId, "error", errorText(err));
+              return;
+            }
             throw err;
           }
           for (const event of officeState.updateAgent(agentId, {
@@ -8894,6 +9082,10 @@ export function createAgentManager(deps: ManagerDeps) {
             );
           } catch (err) {
             managed.settingsNotice = priorNotice;
+            if (err instanceof AgentMovingError) {
+              emitEphemeralLog(agentId, "error", errorText(err));
+              return;
+            }
             throw err;
           }
           for (const event of officeState.updateAgent(agentId, {
@@ -9440,7 +9632,7 @@ export function createAgentManager(deps: ManagerDeps) {
                 error: errorText(err),
               }),
             );
-            updateState(agentId, "error");
+            sessionStartFailed(agentId, err);
             return {
               ok: false,
               status: 500,
@@ -9600,7 +9792,7 @@ export function createAgentManager(deps: ManagerDeps) {
           error: errorText(err),
         }),
       );
-      updateState(agentId, "error");
+      sessionStartFailed(agentId, err);
       // A refused denial AND a failed replacement means neither route ended the
       // prompt: the backend may still be inside canUseTool. Same honest 500 the
       // no-pendingTurn branch returns, for the same reason.
@@ -9777,6 +9969,10 @@ export function createAgentManager(deps: ManagerDeps) {
     const oldConsumer = managed.sessionManager.kill(managed);
     // Remove from the map so the consumer's outer `agents.has(agentId)` guard exits.
     agents.delete(agentId);
+    // Its terminal, command runs and calls on its host.
+    hostWork.endCurrent(agentId).catch((err: unknown) => {
+      console.error(`[kill] ${agentId}:`, errMessage(err));
+    });
     forgetMemberProjectSkills(agentId);
     forgetHeardFrom(agentId);
     dropLimitResume(agentId, managed);
@@ -10040,6 +10236,13 @@ export function createAgentManager(deps: ManagerDeps) {
     // An agent its manager's agent ceiling would hold below what its engine
     // runs: refused, so it never comes back above the ceiling.
     const userId = resolveAgentUserId(persisted);
+    // Its session could not start before the move ends: refused here, with
+    // that reason.
+    if (memberSwitchRunning(userId))
+      return {
+        ok: false,
+        error: `${entry.name} cannot come back now: its manager's agents are moving to another OS user. Try again when the move has ended.`,
+      };
     const clamp = memberCeilingClamp({
       ...persisted,
       roomId,
@@ -10820,7 +11023,8 @@ export function createAgentManager(deps: ManagerDeps) {
     sessionId: string,
   ): Promise<void> {
     const backend = getBackend(managed.info.agentType);
-    if (!backend.recoverStoredSession) return;
+    const recover = backend.recoverStoredSession?.bind(backend);
+    if (!recover) return;
     try {
       const owned =
         sessionId === managed.sessionManager.sessionId ||
@@ -10838,14 +11042,16 @@ export function createAgentManager(deps: ManagerDeps) {
         }) !== "missing"
       )
         return;
-      const recovered = await backend.recoverStoredSession(sessionId, {
-        cwd: managed.info.cwd,
-        env,
-        environmentKey,
-        environmentRevision: sessionEnvironmentRevision(managed),
-        mcpServers: agentMcpServers(managed.info.userId),
-        ...openCodeSkillInput(managed.info.agentType, managed.info.userId),
-      });
+      const recovered = await hostWork.run(agentId, "a resume", () =>
+        recover(sessionId, {
+          cwd: managed.info.cwd,
+          env,
+          environmentKey,
+          environmentRevision: sessionEnvironmentRevision(managed),
+          mcpServers: agentMcpServers(managed.info.userId),
+          ...openCodeSkillInput(managed.info.agentType, managed.info.userId),
+        }),
+      );
       console.log(
         `[resume] agent ${agentId}: stored ${managed.info.agentType} session ${sessionId} is missing; ${recovered ? "brought it back from other storage" : "no other storage holds it"}`,
       );
@@ -10904,7 +11110,7 @@ export function createAgentManager(deps: ManagerDeps) {
         "error",
         msg("systemEntries.flushStartFailed", { error: errorText(err) }),
       );
-      updateState(agentId, "error");
+      sessionStartFailed(agentId, err);
     }
   }
 
@@ -10931,6 +11137,8 @@ export function createAgentManager(deps: ManagerDeps) {
     const hold = switchedSession ? holdQueue(managed) : null;
 
     try {
+      // Before the folder and the engine below change.
+      hostWork.assertSessionMayStart(agentId);
       // cwd is a property of the session: restore the cwd this session ran in
       // before spawning (transactional - rolled back below if the resume fails).
       const { prevCwd, switched, storedCwdInvalid } = applySessionCwdForResume(
@@ -11043,7 +11251,7 @@ export function createAgentManager(deps: ManagerDeps) {
           error: errorText(err),
         }),
       );
-      updateState(agentId, "error");
+      sessionStartFailed(agentId, err);
     } finally {
       if (hold) releaseQueueHold(agentId, managed, hold);
     }
@@ -11192,10 +11400,12 @@ export function createAgentManager(deps: ManagerDeps) {
         environmentRevision: sessionEnvironmentRevision(managed),
         ...openCodeSkillInput(managed.info.agentType, managed.info.userId),
       };
-      const backendMessages = await backend.getSessionMessages(
-        oldSessionId,
-        managed.info.cwd,
-        sessionAccess,
+      const backendMessages = await hostWork.run(agentId, "an edit", () =>
+        backend.getSessionMessages(
+          oldSessionId,
+          managed.info.cwd,
+          sessionAccess,
+        ),
       );
       // Only the user messages of this backend session and its fork ancestry
       // count: the chat can still show entries of an earlier conversation
@@ -11278,10 +11488,12 @@ export function createAgentManager(deps: ManagerDeps) {
       //    "fresh", first-message edits on backends without empty-history fork
       //    support - Claude). Codex always returns "fork" (thread/fork
       //    preserves the parent even for first-message edits).
-      const forkResult = await backend.forkSessionBeforeMessage(
-        oldSessionId,
-        location.kind === "found" ? backendMessages[targetIdx].uuid : null,
-        sessionAccess,
+      const forkResult = await hostWork.run(agentId, "an edit", () =>
+        backend.forkSessionBeforeMessage(
+          oldSessionId,
+          location.kind === "found" ? backendMessages[targetIdx].uuid : null,
+          sessionAccess,
+        ),
       );
       const isFreshSession = forkResult.kind === "fresh";
       const newSessionId =
@@ -11532,7 +11744,7 @@ export function createAgentManager(deps: ManagerDeps) {
         return;
       }
       failEdit(branchFailed);
-      updateState(agentId, "error");
+      sessionStartFailed(agentId, err);
     } finally {
       if (send) closeSend(agentId, managed, send);
       // Every exit before the edited turn began (a failed history read or
@@ -11574,6 +11786,7 @@ export function createAgentManager(deps: ManagerDeps) {
   }
 
   const terminalDeps: TerminalDeps = {
+    hostWork,
     // The terminal starts from the agent host's environment (the member's
     // own host for an isolated member), so a split office never copies the
     // server's own environment into the shell.
@@ -11595,15 +11808,37 @@ export function createAgentManager(deps: ManagerDeps) {
   ): Promise<{ done: Promise<AskRunResult> }> {
     const managed = agents.get(agentId);
     if (!managed) throw new Error("no such agent");
+    hostWork.assertMayStart(agentId);
     const { shell, env } = terminalEnv(managed, terminalDeps);
     const host = hostFor(managed.info.userId);
-    return startAskRun({
+    let child: AgentChild | null = null;
+    let ended = false;
+    // No await before the track: startAskRun spawns in this step.
+    const run = startAskRun({
       command,
       cwd: managed.info.cwd,
       env: { ...env, TERM: "dumb" },
       shell,
-      spawn: (argv, options) => host.spawnChild(argv, options),
+      spawn: (argv, options) => (child = host.spawnChild(argv, options)),
     });
+    hostWork.track(agentId, {
+      what: "a command run",
+      done: run
+        .then(({ done }) => done)
+        .catch(() => {})
+        .then(async () => {
+          if (!ended) return;
+          // The rest of its group, when the command itself ended first. A
+          // runner ends that after the exit, within its own grace.
+          child?.signalGroup("SIGKILL");
+          if (host.kind === "runner") await Bun.sleep(RUNNER_KILL_GRACE_MS);
+        }),
+      end: (force) => {
+        ended = true;
+        child?.signalGroup(force ? "SIGKILL" : "SIGTERM");
+      },
+    });
+    return run;
   }
 
   function getTerminalBuffer(agentId: string): string | null {

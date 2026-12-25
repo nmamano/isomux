@@ -20,6 +20,8 @@ import {
 } from "./member-user-skills.ts";
 import { SKILL_NAME } from "./project-skill-scan.ts";
 import { hostFor } from "./member-hosts.ts";
+import { agentDiff } from "./agent-diff.ts";
+import type { AgentHostWork } from "./agent-host-work.ts";
 import type { ApiTokenLimits } from "../shared/api-token-limits.ts";
 import { ENGINE_NAMES, ordinaryRooms } from "../shared/types.ts";
 import { isTopicSource, sessionResumeLabel } from "../shared/session-label.ts";
@@ -259,6 +261,8 @@ export type RunCommandResult =
 interface HandlerDeps {
   // State accessors are live references, read at call time.
   agents: Map<string, ManagedAgent>;
+  // What runs for an agent on its host (agent-host-work.ts).
+  hostWork?: Pick<AgentHostWork, "run">;
   getRooms: () => RoomWire[];
   // roomId is the room authority; this gives the room object.
   roomById: (roomId: string) => RoomWire | undefined;
@@ -1518,9 +1522,8 @@ export function createCommandHandling(deps: HandlerDeps) {
 
       // git runs the repo's config hooks: the diff runs as the manager's
       // OS user (an isolated member's own host).
-      const result = await hostFor(managed.info.userId).isomuxDiff({
+      const result = await agentDiff(deps.hostWork, managed.info, {
         dir: args[0],
-        agentCwd: managed.info.cwd,
       });
       switch (result.kind) {
         case "bad_dir":

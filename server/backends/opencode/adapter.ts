@@ -225,6 +225,7 @@ class OpenCodeServerSession implements BackendSession {
   private readonly events: NormalizedEvent[] = [];
   private wake: (() => void) | null = null;
   private ended = false;
+  private readonly closing = Promise.withResolvers<void>();
   private readonly transport: OpenCodeTransport;
   private readonly agentId: string;
   private readonly leaveServer: () => void;
@@ -404,9 +405,14 @@ class OpenCodeServerSession implements BackendSession {
     return this.transport.canAbortInPlace();
   }
 
+  processEnded(): Promise<void> {
+    return this.closing.promise;
+  }
+
   close(): void {
     if (this.ended) return;
     this.ended = true;
+    this.closing.resolve();
     this.leaveServer();
     this.transport.close();
     const wake = this.wake;
@@ -897,7 +903,10 @@ export function createOpenCodeBackend(
       const dir = below ? dirs.limited : dirs.plain;
       if (below) await makeEmptyFolder(dir, host);
       else await host.fs.mkdir(dir, 0o777);
+      const { signal } = opts;
+      signal?.throwIfAborted();
       const models = await discoverOpenCodeModels(supervisor, dir);
+      signal?.throwIfAborted();
       // Topic text must use the same selection as a live session. Never pick
       // a default or another discovered model when that selection is missing.
       const selected = models.find((model) => model.id === opts.modelFamily);
@@ -937,6 +946,13 @@ export function createOpenCodeBackend(
       );
       const timeoutError = new Error("OpenCode one-shot prompt timed out.");
       let timeout: ReturnType<typeof setTimeout> | undefined;
+      const stopped = Promise.withResolvers<never>();
+      stopped.promise.catch(() => {});
+      const stop = () => {
+        void session.abort().catch(() => {});
+        stopped.reject(new Error("The OpenCode one-shot was stopped."));
+      };
+      signal?.addEventListener("abort", stop, { once: true });
       try {
         const completion = (async () => {
           let text = "";
@@ -987,8 +1003,10 @@ export function createOpenCodeBackend(
               reject(timeoutError);
             }, options.oneShotTimeoutMs ?? ONE_SHOT_TIMEOUT_MS);
           }),
+          stopped.promise,
         ]);
       } finally {
+        signal?.removeEventListener("abort", stop);
         if (timeout) clearTimeout(timeout);
         await Promise.race([
           session.deleteStoredSession().catch(() => undefined),

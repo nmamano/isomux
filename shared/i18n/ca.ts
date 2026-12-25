@@ -4803,6 +4803,8 @@ Coses que pots fer per ell:
     "Aquestes aplicacions es queden amb el responsable anterior, perquè les seves carpetes no es poden fer servir amb el nou responsable: {apps}.",
   "systemEntries.hostMove.failed":
     "El canvi de responsable ha fallat, i no ha canviat res: {reason}",
+  "systemEntries.hostMove.moving":
+    "L'agent s'està movent a un altre usuari del sistema. Torna-ho a provar quan acabi.",
   "systemEntries.hostMove.left.one":
     "{count} conversa no s'ha mogut amb l'agent: {reason}.",
   "systemEntries.hostMove.left.other":

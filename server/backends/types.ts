@@ -670,6 +670,14 @@ export interface BackendSession {
   // Close the session and release resources. Idempotent. Must unblock any
   // parked `stream()` generator.
   close(): void;
+
+  // Resolves when the session is closed and nothing of it runs any more,
+  // also for a session that was never installed. Never rejects.
+  // - Claude: the CLI process exited (or its start failed).
+  // - Codex: the App Server's process group ended, or close() came before
+  //   its start.
+  // - OpenCode: close(). Its server is the member's, shared by their agents.
+  processEnded(): Promise<void>;
 }
 
 export interface ModelOption {
@@ -705,6 +713,9 @@ export interface OneShotOptions {
   // The stop of the agent the one-shot runs for. Below standard the backend
   // confines the one-shot like the agent's session. Absent: standard.
   access?: AgentAccess;
+  // Abort ends the request and the process behind it; oneShotPrompt rejects
+  // once that process ended.
+  signal?: AbortSignal;
 }
 
 export interface ListModelsOptions {

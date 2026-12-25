@@ -12,6 +12,7 @@ import {
 import type { Identity } from "../../identity/index.ts";
 import type { CommandRunRefusal } from "../../identity/member-reach.ts";
 import type { AskRunResult } from "../../ask-command-runner.ts";
+import { AgentMovingError } from "../../agent-host-work.ts";
 import type { LogEntry } from "../../../shared/types.ts";
 import { userCapabilities } from "../../policy/capabilities.ts";
 
@@ -78,7 +79,8 @@ type Done = {
 function rig(
   opts: {
     refusal?: CommandRunRefusal | null;
-    startFails?: boolean;
+    // What the next start rejects with; a test clears it to let one start.
+    startFails?: Error;
   } = {},
 ) {
   const started: Array<{ agentId: string; command: string }> = [];
@@ -95,7 +97,7 @@ function rig(
     logEntries: (agentId) => (agentId === "a1" ? log : null),
     start: async (agentId, command) => {
       started.push({ agentId, command });
-      if (opts.startFails) throw new Error("spawn ENOENT");
+      if (opts.startFails) throw opts.startFails;
       return {
         done: new Promise<AskRunResult>((resolve, reject) =>
           runs.push({ resolve, reject }),
@@ -239,12 +241,23 @@ describe("a refused command run from its card", () => {
   });
 
   it("a start that fails answers 500 and holds nothing", async () => {
-    const t = rig({ startFails: true });
+    const t = rig({ startFails: new Error("spawn ENOENT") });
     const body = { toolUseId: "toolu-1", command: "rm -rf ./build" };
     expect(await t.outcome(t.run(body))).toBe("500 run_failed");
     expect(await t.outcome(t.run(body))).toBe("500 run_failed");
     expect(t.started.length).toBe(2);
     expect(t.reports.length).toBe(0);
+  });
+
+  it("answers a start refused for an agent that moves with 409, and runs it on the next try", async () => {
+    const opts: Parameters<typeof rig>[0] = {
+      startFails: new AgentMovingError(),
+    };
+    const t = rig(opts);
+    const body = { toolUseId: "toolu-1", command: "rm -rf ./build" };
+    expect(await t.outcome(t.run(body))).toBe("409 move_in_progress");
+    delete opts.startFails;
+    expect(await t.outcome(t.run(body))).toBe("json 202");
   });
 
   it("at the end, writes the done run to the agent's chat and tells the agent the command, how it ended and the output", async () => {

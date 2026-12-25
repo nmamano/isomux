@@ -94,6 +94,11 @@ import {
   type Identity,
 } from "../../identity/index.ts";
 import { noteAuditTarget } from "../../audit-context.ts";
+import {
+  agentHostChanging,
+  APP_MOVING,
+  appMoving,
+} from "../../agent-host-work.ts";
 import { scrubText } from "../../secret-proxy/scrub.ts";
 import { appReloadRequestedAt, requestAppReload } from "../../app-revision.ts";
 import type { AppRecord } from "../../../shared/types.ts";
@@ -224,7 +229,10 @@ export interface AppsDeps {
     identity: Identity,
     ownerUserId: string | null,
     agentId: string,
-  ): { id: string; name: string } | "invalid_id" | "unavailable";
+  ):
+    | { id: string; name: string; userId: string | null }
+    | "invalid_id"
+    | "unavailable";
   // Token-derived attribution, shared with the task board: createdBy is the
   // caller's display identity (agent name, or the human's name), username the
   // token's owning user.
@@ -447,6 +455,7 @@ const STATUS_BY_CODE: Record<AppErrorCode, HandlerErrorStatus> = {
   registry_corrupt: 500,
   persist_failed: 500,
   app_changing: 409,
+  move_in_progress: 409,
   app_changed: 409,
   no_public_address: 409,
   app_not_running: 409,
@@ -475,6 +484,12 @@ function refuseChanging(name: string) {
         "the app is moving into or out of its sandbox; try again in a minute",
       )
     : null;
+}
+
+// While the app is part of a move to another host, no request changes or
+// starts it (server/agent-host-work.ts).
+function refuseMoving(record: Parameters<typeof appMoving>[0]) {
+  return appMoving(record) ? fail(409, "move_in_progress", APP_MOVING) : null;
 }
 
 // A JSON body names a file; it holds one short path, so 16 KB is generous.
@@ -816,6 +831,12 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
       const owner = deps.ownerAppsRefusal?.(ctx.identity.userId) ?? null;
       if (owner)
         return fail(STATUS_BY_CODE[owner.code], owner.code, owner.message);
+      const maker: { createdByAgentId?: string } =
+        ctx.identity.scope === "agent" && ctx.identity.agentId
+          ? { createdByAgentId: ctx.identity.agentId }
+          : {};
+      const moving = refuseMoving({ ...maker, userId: ctx.identity.userId });
+      if (moving) return moving;
       const body = (ctx.body ?? {}) as Partial<AppRegisterReq>;
       if (typeof body.name !== "string") {
         return fail(400, "invalid_name", "name is required");
@@ -847,6 +868,19 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
       if (isFolderFailure(folderErr)) return fail(500, folderErr.failure);
       if (folderErr) return fail(422, FOLDER_NOT_ALLOWED, folderErr);
 
+      // Again after the awaits above. An agent's move can also have ended by
+      // now, and then its app is not this request's owner's.
+      const movingNow = refuseMoving({
+        ...maker,
+        userId: ctx.identity.userId,
+      });
+      if (movingNow) return movingNow;
+      if (maker.createdByAgentId) {
+        const again = ctx.authorizeAgain?.();
+        if (again && "refusal" in again) return again.refusal;
+        if (again && again.identity.userId !== ctx.identity.userId)
+          return fail(409, "move_in_progress", APP_MOVING);
+      }
       const { createdBy, username } = deps.attributionFor(ctx.identity);
       try {
         const record = deps.register({
@@ -859,9 +893,7 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
           userId: ctx.identity.userId,
           username: username ?? null,
           createdBy,
-          ...(ctx.identity.scope === "agent" && ctx.identity.agentId
-            ? { createdByAgentId: ctx.identity.agentId }
-            : {}),
+          ...maker,
         });
         // The token BEFORE the install, so the unit's first start already has
         // it: a process's environment is fixed at exec, so an app started
@@ -931,7 +963,7 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
       try {
         const before = deps.get(ctx.params.name);
         if (!before) return fail(404, "not_found");
-        const changing = refuseChanging(before.name);
+        const changing = refuseChanging(before.name) ?? refuseMoving(before);
         if (changing) return changing;
 
         // The immutable fields. PRESENCE is what triggers the check, not type:
@@ -1049,8 +1081,23 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
               "createdByAgentId must name a live agent the caller and app owner can access",
             );
           }
-          creator = resolved;
+          creator = { id: resolved.id, name: resolved.name };
         }
+        // The agent that gets the app must not change its host either.
+        const refuseMovingCreator = () => {
+          if (!creator) return null;
+          const now = deps.resolveCreator(
+            ctx.identity,
+            before.userId,
+            creator.id,
+          );
+          return typeof now === "object" &&
+            agentHostChanging(now.id, now.userId)
+            ? fail(409, "move_in_progress", APP_MOVING)
+            : null;
+        };
+        const movingCreator = refuseMovingCreator();
+        if (movingCreator) return movingCreator;
         // Only a human sets the privileged flag, so an app must not be a way
         // around it: an agent caller that is not privileged (an app counts as
         // its owner agent) may not point an app at a privileged agent, nor
@@ -1117,13 +1164,18 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
         }
         // The checks above await: a write in the gap is what this update
         // changes, so the compare below reads the record again, and the
-        // privileged guard runs again on it. An owner never moves to another
-        // host (3d), so the folder check holds.
+        // privileged guard runs again on it.
         const prior = cwd !== undefined ? deps.get(before.name) : before;
         if (!prior) return fail(404, "not_found");
+        // The folder was checked for the owner of before.
+        if (prior.userId !== before.userId)
+          return fail(409, "move_in_progress", APP_MOVING);
         const refusedPrior = privilegedRefusal(prior);
         if (refusedPrior) return refusedPrior;
-        const changingNow = refuseChanging(prior.name);
+        const changingNow =
+          refuseChanging(prior.name) ??
+          refuseMoving(prior) ??
+          refuseMovingCreator();
         if (changingNow) return changingNow;
         // Before the write: the record must not name a folder that the app's
         // sandbox refuses.
@@ -1281,14 +1333,19 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
         return fail(400, "invalid_request", "createdAt is the app's createdAt");
       const refused = refuseUnsupportedHost(deps);
       if (refused) return refused;
+      const moving = refuseMoving(deps.get(ctx.params.name) ?? {});
+      if (moving) return moving;
       const atWrite = authorizeAtWrite(ctx);
       const answer = await switchPublic(ctx.params.name, (apps) =>
         apps.publish(ctx.params.name, createdAt, atWrite.stillAllowed),
       );
       return atWrite.refusal() ?? answer;
     },
-    // No refusal comes before the switch: nothing may keep an app public.
+    // Only a move that the app is part of refuses it: the switch starts the app
+    // again out of its sandbox. No other refusal comes before the switch:
+    // nothing may keep an app public.
     "apps.unpublish": (ctx) =>
+      refuseMoving(deps.get(ctx.params.name) ?? {}) ??
       switchPublic(ctx.params.name, (apps) =>
         apps.unpublish(ctx.params.name, announceNow),
       ),
@@ -1512,7 +1569,10 @@ function actionHandler(
       let record = deps.get(ctx.params.name);
       if (!record) return fail(404, "not_found");
       const changing =
-        after.shouldRun === undefined ? null : refuseChanging(record.name);
+        after.shouldRun === undefined
+          ? null
+          : (refuseChanging(record.name) ??
+            (after.shouldRun ? refuseMoving(record) : null));
       if (changing) return changing;
       // A throw here escapes to renderRegistryError, so nothing is announced -
       // a verb that failed changed nothing to tell anyone about.

@@ -66,6 +66,7 @@ import {
   lockedAppSupervisor,
 } from "./locked-member-apps.ts";
 import { restartAppsAfterLock, type LockdownApps } from "./lockdown.ts";
+import { APP_MOVING, appMoving } from "./agent-host-work.ts";
 import { lockdownApps as lockdownAppsOver } from "./lockdown-apps.ts";
 import { defaultAppSupervisor } from "./app-supervisor-default.ts";
 import { appSupervisor, appHostingUnsupported } from "./office-managers.ts";
@@ -117,11 +118,14 @@ function appMayRun(app: {
   return inState === null;
 }
 
-// Refuses to run app `name` when its owner's pack has no apps write, or when
-// its folder is inside the office state.
+// Refuses to run app `name` while it is part of a move to another host, when
+// its owner's pack has no apps write, or when its folder is inside
+// the office state.
 export function refuseAppThatMayNotRun(name: string): void {
   const app = appRegistry.get(name);
   if (!app) return;
+  if (appMoving(app))
+    throw new AppSupervisorError("move_in_progress", APP_MOVING);
   if (appOwnerGone(app.userId))
     throw new AppSupervisorError(
       "owner_gone",
@@ -217,7 +221,8 @@ function reconcileMemberApps(userId: string, appSecrets: AppSecrets): void {
   if (appHostingUnsupported() !== null) return;
   appsWaitLogged.delete(userId);
   appSupervisor.forget(userId);
-  const theirs = (app: AppRecord) => app.userId === userId;
+  // An app that is part of a move is the move's to stop and to start.
+  const theirs = (app: AppRecord) => app.userId === userId && !appMoving(app);
   if (!appRegistry.list().some(theirs)) return;
   const noUnit = appsWithoutUnitAtBoot(theirs);
   // First: the pass after it stops an app that may not run in a sandbox now.
@@ -232,7 +237,10 @@ function reconcileMemberApps(userId: string, appSecrets: AppSecrets): void {
   stopAppsThatMayNotRun(theirs);
   restartAppsWithLostLaunchers(failedApps);
   startWantedAppsAtBoot(noUnit);
-  startAppsAfterLock((name) => appRegistry.get(name)?.userId === userId);
+  startAppsAfterLock((name) => {
+    const app = appRegistry.get(name);
+    return !!app && theirs(app);
+  });
   seedAppRunIntent(settled);
 }
 

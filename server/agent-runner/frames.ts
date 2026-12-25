@@ -122,6 +122,10 @@ export type RunnerRequest =
   // bundle). Answered with "exiting" before the listener closes.
   | { op: "exit" };
 
+// After the server's connection closes, or the child exits, its process group
+// gets SIGTERM, and SIGKILL if it is still there after this delay.
+export const RUNNER_KILL_GRACE_MS = 5000;
+
 // The largest file a readText returns. The server holds the whole file, and
 // the agent user controls it. The client counts the bytes too: a runner
 // reply is member data.

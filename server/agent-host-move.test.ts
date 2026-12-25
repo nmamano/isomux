@@ -26,12 +26,14 @@ import {
   type AgentHostChange,
   type AgentHostMoveResult,
 } from "./agent-host-move.ts";
+import { agentMovePhase, setAgentMovePhase } from "./agent-host-work.ts";
 import type { AgentHost } from "./agent-host.ts";
 import type { CeilingClamp } from "./member-ceiling.ts";
 import type { CwdProblem } from "./cwd-utils.ts";
 import type { MemberMovePlan, PinChange, StagedMove } from "./member-move.ts";
 import type { MoveOutResult } from "./member-move-out.ts";
 import type { MoveLeft } from "./member-move-left.ts";
+import type { JudgedApp } from "./app-owner-move.ts";
 import { createMember, deleteUserById } from "./users.ts";
 import type { AgentInfo, AppRecord } from "../shared/types.ts";
 
@@ -63,6 +65,7 @@ beforeEach(() => {
 afterEach(() => {
   setAgentHostMoveDeps(null);
   setAgentHostMoveWiring(null);
+  setAgentMovePhase(AGENT, null);
   for (const id of created.splice(0)) deleteUserById(id);
 });
 
@@ -83,7 +86,10 @@ interface Options {
   // The apps of those that were public when they left.
   public?: string[];
   fail?: Partial<
-    Record<"stageIn" | "transferOut" | "setAccess" | "pins" | "vanish", boolean>
+    Record<
+      "stageIn" | "transferOut" | "setAccess" | "pins" | "vanish" | "cleanUp",
+      boolean
+    >
   >;
   // What stageIn and transferOut leave behind (task 0410d3d9).
   leftIn?: MoveLeft[];
@@ -106,7 +112,10 @@ function world(o: Options) {
   const claims: string[][] = [];
   const planInTrees: string[][] = [];
   const planOutNames: string[][] = [];
-  const kept: string[][] = [];
+  const made: JudgedApp[][] = [];
+  // Whether the move still marked the agent, at each folder check and at
+  // each release.
+  const marked: { at: "folder" | "release"; moving: boolean }[] = [];
   const grants: { access?: string }[] = [];
   let outGiven: MoveOutResult | null = null;
   let outSeen: MoveOutResult | null = null;
@@ -146,6 +155,7 @@ function world(o: Options) {
     },
     releaseAgent: () => {
       events.push("release");
+      marked.push({ at: "release", moving: agentMovePhase(AGENT) !== null });
     },
     setManager: async (_id, toUserId, _manager, _by, change) => {
       events.push("setManager");
@@ -159,9 +169,9 @@ function world(o: Options) {
     },
     agentApps: (_id, fromUserId) =>
       apps.filter((app) => app.userId === fromUserId),
-    transferMade: (_id, _from, _to, keepApps) => {
+    transferMade: (_id, _from, _to, judged) => {
       events.push("transferMade");
-      kept.push([...keepApps].sort());
+      made.push([...judged]);
     },
     systemLine: (_id, text) => {
       lines.push(text);
@@ -235,6 +245,7 @@ function world(o: Options) {
         },
         deleteOfficeCopies: () => {
           events.push("office copies deleted");
+          if (fail.cleanUp) throw new Error("stand-in clean-up failed");
         },
       } satisfies StagedMove;
     },
@@ -283,10 +294,12 @@ function world(o: Options) {
           .join(",")}`,
       );
     },
-    cwdProblem: async (cwd, userId) =>
-      problems.has(`${userId}:${cwd}`)
+    cwdProblem: async (cwd, userId) => {
+      marked.push({ at: "folder", moving: agentMovePhase(AGENT) !== null });
+      return problems.has(`${userId}:${cwd}`)
         ? ({ kind: "inaccessible", path: cwd } satisfies CwdProblem)
-        : null,
+        : null;
+    },
     ownerUids: (path) => (o.owners ? o.owners(path) : [0, OFFICE_UID]),
     osUid: (userId) => uids[userId],
     agentHome: (userId) => `/home/of-${userId}`,
@@ -308,7 +321,8 @@ function world(o: Options) {
     busy,
     planInTrees,
     planOutNames,
-    kept,
+    made,
+    marked,
     grants,
     out: () => ({ given: outGiven, seen: outSeen }),
     move: () => moveAgentHost(AGENT, o.to(), "Owner"),
@@ -356,6 +370,7 @@ const app = (name: string, userId: string, cwd: string): AppRecord =>
     userId,
     username: "x",
     createdBy: "Mover",
+    createdAt: 7,
     createdByAgentId: AGENT,
   }) as unknown as AppRecord;
 
@@ -482,6 +497,38 @@ describe("a refusal changes nothing and holds nothing", () => {
     expect(agentHostMoving(AGENT)).toBe(false);
     // One files-in only: the second move did not reach the files.
     expect(w.events.filter((e) => e.startsWith("stageIn"))).toHaveLength(1);
+  });
+});
+
+describe("the mark of a move", () => {
+  // What the mark refuses is read by the agent's work, the routes and the
+  // apps (agent-host-work-routes.test.ts). Here: from when until when.
+  it("is there before the first folder is judged and gone when the agent is released", async () => {
+    const rows: { label: string; fail?: Options["fail"] }[] = [
+      { label: "moved" },
+      { label: "the files fail", fail: { stageIn: true } },
+      { label: "the agent is gone", fail: { vanish: true } },
+      { label: "a step after the fields throws", fail: { cleanUp: true } },
+    ];
+    for (const { label, fail } of rows) {
+      const w = world({
+        from: () => zoe,
+        to: () => alice,
+        fail,
+        apps: () => [app("made-app", zoe, "/srv/made-app")],
+      });
+      await w.move().catch(() => {});
+      const folders = w.marked.filter((m) => m.at === "folder");
+      const releases = w.marked.filter((m) => m.at === "release");
+      expect([label, folders.length, releases.length]).toEqual([label, 2, 1]);
+      expect([label, folders.every((m) => m.moving)]).toEqual([label, true]);
+      expect([label, releases[0].moving]).toEqual([label, false]);
+      expect([label, agentHostMoving(AGENT), [...w.busy]]).toEqual([
+        label,
+        false,
+        [],
+      ]);
+    }
   });
 });
 
@@ -937,7 +984,9 @@ describe("the folder", () => {
     expect(w.events).toContain(`appsLeave ${alice} app-ok`);
     expect(w.events).toContain(`appsArrive ${zoe} app-ok`);
     expect(w.planOutNames).toEqual([["app-ok"]]);
-    expect(w.kept).toEqual([["app-hers"]]);
+    expect(w.made).toEqual([
+      [{ name: "app-ok", createdAt: 7, cwd: "/srv/app-ok" }],
+    ]);
     expect(w.changes[0].appsStayed).toEqual(["app-hers"]);
   });
 
@@ -974,7 +1023,9 @@ describe("the folder", () => {
     expect(r.ok).toBe(true);
     expect(w.events).toContain(`appsLeave ${zoe} app-ok`);
     expect(w.planInTrees).toEqual([["app-ok"]]);
-    expect(w.kept).toEqual([["app-office"]]);
+    expect(w.made).toEqual([
+      [{ name: "app-ok", createdAt: 7, cwd: "/srv/app-ok" }],
+    ]);
     expect(w.changes[0].appsStayed).toEqual(["app-office"]);
   });
 });

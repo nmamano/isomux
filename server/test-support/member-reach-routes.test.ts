@@ -721,11 +721,37 @@ describe("a manager change between hosts", () => {
       beforeFields: () => void seen.push(am.getAgent(id)!.userId),
       afterFields: () => void seen.push(am.getAgent(id)!.userId),
       cwd: { from, to: home },
+      judged: { cwd: from, agentType: "claude" },
       appsStayed: [],
       ...over,
     });
-    // A throw in the hook before the fields leaves them as they were.
     const before = stateOf(o, id);
+    // An agent that is not as the move judged it does not cross, and no
+    // hook ran.
+    for (const judged of [
+      { cwd: `${from}-other`, agentType: "claude" as const },
+      { cwd: from, agentType: "codex" as const },
+    ]) {
+      const crossed = await am
+        .setManager(
+          id,
+          o.alice.id,
+          o.alice.username,
+          "test",
+          change({ judged }),
+        )
+        .then(
+          () => "returned",
+          () => "threw",
+        );
+      expect([judged, crossed, stateOf(o, id), seen]).toEqual([
+        judged,
+        "threw",
+        before,
+        [],
+      ]);
+    }
+    // A throw in the hook before the fields leaves them as they were.
     const threw = await am
       .setManager(
         id,

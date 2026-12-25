@@ -216,6 +216,10 @@ export interface SessionManagerDeps<H extends SessionHost> {
   // built before it stale: it has the old stop's tools and a revoked token.
   // Absent: every session counts as current.
   builtOnCurrentToken?: (host: H, session: BackendSession) => boolean;
+  // Whether `session` may be installed. False: the agent moves to another
+  // host (agent-host-work.ts); the session is closed instead.
+  // Absent: every session may.
+  mayInstall?: (host: H, session: BackendSession) => boolean;
   // The per-event work: state derivation, log entries, usage refresh, and the
   // turn_completed / error-event settle of pendingTurn (through this object).
   processNormalizedEvent: (agentId: string, ev: NormalizedEvent) => void;
@@ -595,16 +599,17 @@ export class SessionManager<H extends SessionHost = SessionHost> {
   }
 
   // Install a freshly-created session and spawn its consumer. Only into a
-  // released slot: a live process, a swap that holds the slot and a killed
-  // agent refuse it, and the passed session is closed so no process outlives
+  // released slot: a live process, a swap that holds the slot, a killed
+  // agent and an agent that moves (mayInstall) refuse it, and the passed session is closed so no process outlives
   // the refusal. Returns whether it installed.
   installSession(host: H, session: BackendSession): boolean {
-    if (this.current.kind !== "released") {
+    const mayInstall = this.deps.mayInstall?.(host, session) ?? true;
+    if (this.current.kind !== "released" || !mayInstall) {
       try {
         session.close();
       } catch {}
       this.deps.logger.warn(
-        `Agent ${this.agentId}: did not install a new session because the agent is ${this.current.kind}; closed the new session.`,
+        `Agent ${this.agentId}: did not install a new session because the agent is ${mayInstall ? this.current.kind : "moving to another host"}; closed the new session.`,
       );
       return false;
     }
@@ -1125,13 +1130,19 @@ export class SessionManager<H extends SessionHost = SessionHost> {
   }
   // The replacement to install after the drain: `built`, or a new one when the
   // token changed during the drain (builtOnCurrentToken). Null when the
-  // rebuild throws: the agent stays without a session, and its next message
-  // starts one on the current token.
+  // rebuild throws, or when it may not be installed: the agent stays without a
+  // session, and its next message starts one on the current token.
   private currentReplacement(
     host: H,
     built: BackendSession,
     rebuild: () => BackendSession,
   ): BackendSession | null {
+    if (!(this.deps.mayInstall?.(host, built) ?? true)) {
+      try {
+        built.close();
+      } catch {}
+      return null;
+    }
     if (this.deps.builtOnCurrentToken?.(host, built) ?? true) return built;
     try {
       built.close();

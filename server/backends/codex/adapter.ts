@@ -343,6 +343,16 @@ export const codexBackend: Backend = {
       ...(opts.officeAuth ? { officeAuth: opts.officeAuth } : {}),
       ...(below ? codexBelowStandardLaunch(opts.env) : {}),
     });
+    const { signal } = opts;
+    // A close fails the open request, and the wait for the turn has none.
+    const stopped = Promise.withResolvers<never>();
+    stopped.promise.catch(() => {});
+    const stop = () => {
+      stopped.reject(new Error("The Codex one-shot was stopped."));
+      void client.close();
+    };
+    if (signal?.aborted) stop();
+    else signal?.addEventListener("abort", stop, { once: true });
     try {
       await client.start();
       await client.initialize({
@@ -451,7 +461,7 @@ export const codexBackend: Backend = {
         input: [{ type: "text", text: prompt, text_elements: [] }],
         ...(sandboxPolicy ? { sandboxPolicy } : {}),
       });
-      await done;
+      await Promise.race([done, stopped.promise]);
       // Best-effort archive; ignore errors.
       try {
         await client.request("thread/archive", { threadId });
@@ -459,7 +469,10 @@ export const codexBackend: Backend = {
       if (failure) throw failure as Error;
       return result;
     } finally {
+      signal?.removeEventListener("abort", stop);
       await client.close();
+      // The caller counts the call as running until its process is gone.
+      if (signal) await client.processEnded?.();
     }
   },
 

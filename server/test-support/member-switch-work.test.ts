@@ -1,0 +1,698 @@
+// The work of a member's agents while the member's own OS user is switched on
+// or off (server/member-user-admin.ts; server/agent-host-work.ts;
+// internal-docs/member-os-user-design.md 2.2 to 2.4), through the real verbs,
+// server, routes, sockets and agent manager. The move of one agent is in
+// agent-host-work-routes.test.ts.
+//
+// Stand-ins: the processes of the two hosts (host-work-stand-ins.ts), the
+// engine (FakeBackend), the copy of the files, and the stop of the member's
+// apps, which waits until the test lets it go on: what a test sees there is
+// the state after the hold and before the host changes.
+//
+// The rule: from the start of the switch no work starts for an agent of the
+// member, and what ran before has ENDED when the switch goes on. A switch
+// that fails leaves the agents as they were.
+import { afterEach, describe, expect, it } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  memberSwitchRunning,
+  setHostWorkLimitsForTests,
+} from "../agent-host-work.ts";
+import {
+  officeIsolationHost,
+  setIsolationHost,
+} from "../app-isolation-host.ts";
+import { getAgentTokenRaw } from "../identity/tokens.ts";
+import { appsLeave } from "../member-app-move.ts";
+import {
+  connectMemberHost,
+  forgetMemberHost,
+  hostForEnv,
+} from "../member-hosts.ts";
+import { forgetMemberOsUser, memberOsUserState } from "../member-os-users.ts";
+import {
+  handleMemberUserAdmin,
+  setMemberUserAdminDeps,
+  type MemberUserAdminDeps,
+} from "../member-user-admin.ts";
+import { switchAppIsolation } from "../office-apps.ts";
+import { getUserById, getUserByName } from "../users.ts";
+import type { AgentInfo, AppRecord, AskEntry } from "../../shared/types.ts";
+import { anySandbox } from "./app-host-test-kit.ts";
+import { FakeBackend, type FakeBackendConfig } from "./fake-backend.ts";
+import {
+  startTestServer,
+  type SeededIdentity,
+  type TestServer,
+  type TestSocket,
+} from "./harness.ts";
+import {
+  answered,
+  call,
+  equipHost,
+  MOVING,
+  until,
+  type Auth,
+  type Run,
+  type Shell,
+} from "./host-work-stand-ins.ts";
+import { isolateMember, type IsolatedMember } from "./member-host-fixture.ts";
+
+// "off, files kept": disable with keepFiles, which stops no app.
+const SWITCHES = ["on", "off", "off, files kept"] as const;
+type Switch = (typeof SWITCHES)[number];
+
+let server: TestServer | null = null;
+let iso: IsolatedMember | null = null;
+// Lets every wait of a test go on, so no request outlives it.
+const unblock: (() => void)[] = [];
+// The verbs that run: they use the deps to their end.
+const verbs = new Set<Promise<unknown>>();
+const folders: string[] = [];
+
+async function closeWorld(): Promise<void> {
+  for (const go of unblock.splice(0)) go();
+  await Promise.allSettled(verbs);
+  await server?.stop();
+  server = null;
+  setMemberUserAdminDeps(null);
+  iso?.dispose();
+  iso = null;
+}
+
+afterEach(async () => {
+  setHostWorkLimitsForTests(null);
+  await closeWorld();
+  for (const dir of folders.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
+
+const newFolder = () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "switch-work-")));
+  folders.push(dir);
+  return dir;
+};
+
+interface WorldOptions {
+  session?: FakeBackendConfig["session"];
+  // How the terminals that start end.
+  stubborn?: "until forced" | "always";
+  // The member whose OS user is switched: Alice, a member, or the owner.
+  switched?: "alice" | "owner";
+}
+
+async function world(kind: Switch, o: WorldOptions = {}) {
+  server = await startTestServer({
+    fakeBackend: new FakeBackend({
+      storedSessionState: "durable",
+      session: {
+        onSend: (_text, _attachments, session) =>
+          session.completeTurn({ text: "ok" }),
+        ...o.session,
+      },
+    }),
+  });
+  const srv = server;
+  const am = srv.agentManager;
+  const [room] = am.getRooms();
+  const person = async (seeded: SeededIdentity) => ({
+    id: getUserByName(seeded.username)!.id,
+    username: seeded.username,
+    auth: { rawSessionId: seeded.rawSessionId } satisfies Auth,
+  });
+  const owner = await person(await srv.seedOwner("SwitchOlga"));
+  const inRoom = async (name: string) => {
+    const one = await person(await srv.seedMember(name));
+    const access = await call(
+      srv,
+      "PUT",
+      `/api/users/${one.username}/access`,
+      owner.auth,
+      { allowedRooms: [room.id] },
+    );
+    expect(access.status).toBe(200);
+    return one;
+  };
+  const alice = await inRoom("SwitchAlice");
+  const switched = o.switched === "owner" ? owner : alice;
+  iso = await isolateMember(switched.id);
+  const { office, member } = iso;
+  if (kind === "on") {
+    // Their runner is up, and nothing is recorded yet.
+    forgetMemberHost(switched.id);
+    forgetMemberOsUser(switched.id);
+  }
+  const shells: Shell[] = [];
+  const runs: Run[] = [];
+  const list = { shells, runs, stubborn: o.stubborn };
+  equipHost(office.host, "office", list);
+  equipHost(member.host, "member", list);
+
+  const spawn = async (name: string, manager = switched) => {
+    const made = (await am.spawn(
+      name,
+      newFolder(),
+      "default",
+      undefined,
+      undefined,
+      room.id,
+      undefined,
+      undefined,
+      undefined,
+      manager.username,
+      "claude",
+      undefined,
+      manager.id,
+    )) as AgentInfo | null;
+    if (!made) throw new Error(`${name} did not spawn`);
+    return made.id;
+  };
+  const id = await spawn("Hers");
+
+  // The stop of the apps, right after the hold.
+  let leaving = false;
+  const left = Promise.withResolvers<void>();
+  unblock.push(() => left.resolve());
+  const uid = process.getuid!();
+  const deps = (over: Partial<MemberUserAdminDeps> = {}) =>
+    setMemberUserAdminDeps({
+      support: { ok: true, shape: "installer" },
+      officeUid: uid + 1,
+      lookupUser: () => ({ uid, gid: 4242, groups: [4242] }),
+      connect: connectMemberHost,
+      connectWaitMs: 2_000,
+      connectPollMs: 20,
+      planMove: (userId) => ({ userId, trees: [], codex: [], claude: [] }),
+      planMoveOut: (userId) => ({ userId, sources: [], personal: [] }),
+      transferOut: async () => ({
+        pins: [],
+        left: [],
+        undo: () => {},
+        removeMemberCopy: async () => {},
+        done: () => {},
+      }),
+      applyPins: () => {},
+      appsLeave: async () => {
+        leaving = true;
+        await left.promise;
+        return [];
+      },
+      appsArrive: () => {},
+      ...over,
+    });
+  deps();
+  const verb = async (name: string, body: Record<string, unknown>) => {
+    const running = handleMemberUserAdmin(`/admin/member-user/${name}`, body);
+    verbs.add(running);
+    const res = await running.finally(() => verbs.delete(running));
+    return {
+      status: res.status,
+      body: (await res.json()) as Record<string, unknown>,
+    };
+  };
+  const goOn = (userId: string) =>
+    verb("go-on", { member: userId, osUser: "isomux-test-member", uid });
+
+  const [oldHost, newHost] =
+    kind === "on"
+      ? (["office", "member"] as const)
+      : (["member", "office"] as const);
+  const sessionsOf = (agentId: string) =>
+    srv.fakeBackend.sessions.filter((s) => s.opts.agentId === agentId);
+  const recordKind = () => memberOsUserState(switched.id).kind;
+  const kindBefore = recordKind();
+  const socket = await srv.connectWs(owner.auth.rawSessionId);
+  return {
+    srv,
+    am,
+    id,
+    room,
+    owner,
+    alice,
+    switched,
+    inRoom,
+    spawn,
+    shells,
+    runs,
+    deps,
+    goOn,
+    socket,
+    oldHost,
+    newHost,
+    recordKind,
+    kindBefore,
+    leaving: () => leaving,
+    appsLeft: () => left.resolve(),
+    held: () => until(() => leaving, "the hold ended"),
+    switchOver: () =>
+      kind === "on"
+        ? goOn(switched.id)
+        : verb("disable", {
+            member: switched.id,
+            ...(kind === "off" ? {} : { keepFiles: true }),
+          }),
+    // What runs on the host that the agents leave.
+    alive: () => [
+      ...shells
+        .filter((s) => s.alive && s.where === oldHost)
+        .map(() => "shell"),
+      ...runs.filter((r) => r.alive && r.where === oldHost).map(() => "run"),
+      ...srv.fakeBackend.sessions
+        .filter(
+          (s) =>
+            s.processRunning &&
+            // A killed agent was theirs.
+            (am.getAgent(s.opts.agentId)?.userId ?? switched.id) ===
+              switched.id &&
+            (hostForEnv(s.opts.env).member === undefined) ===
+              (oldHost === "office"),
+        )
+        .map(() => "session"),
+    ],
+    sessionsOf,
+    // Queued for the agent, and answered.
+    say: async (text: string, agentId = id) => {
+      am.enqueueMessage(agentId, {
+        sender: { kind: "user", username: owner.username },
+        text,
+      });
+      await until(
+        () =>
+          sessionsOf(agentId)
+            .flatMap((s) => s.sent)
+            .some((m) => m.text.includes(text)) &&
+          am.getAgent(agentId)!.state === "waiting_for_response",
+        `the agent answered ${text}`,
+      );
+    },
+    ask: async (command: string) => {
+      const opened = await call(
+        srv,
+        "POST",
+        `/api/agents/${id}/asks`,
+        { bearer: getAgentTokenRaw(id)! },
+        { text: "Run it?", commands: [command], member: switched.username },
+      );
+      expect(opened.status).toBe(201);
+      const askId = (opened.body as AskEntry).id;
+      return () =>
+        call(srv, "POST", `/api/asks/${askId}/run`, switched.auth, {
+          command,
+        });
+    },
+  };
+}
+type World = Awaited<ReturnType<typeof world>>;
+
+const exits = (ws: TestSocket, agentId: string) =>
+  (ws.messages as { type: string; agentId?: string }[]).filter(
+    (m) => m.type === "terminal_exit" && m.agentId === agentId,
+  ).length;
+
+async function refusedTerminal(w: World, agentId: string): Promise<void> {
+  for (const type of ["terminal_open", "terminal_restart"]) {
+    const seen = exits(w.socket, agentId);
+    w.socket.send({ type, agentId });
+    await until(
+      () => exits(w.socket, agentId) > seen,
+      `the panel hears that ${type} started nothing`,
+    );
+  }
+}
+
+async function expectTerminalOn(
+  w: World,
+  where: "office" | "member",
+  agentId = w.id,
+): Promise<void> {
+  const before = w.shells.length;
+  w.socket.send({ type: "terminal_open", agentId });
+  w.socket.send({ type: "terminal_input", agentId, data: "typed\r" });
+  await until(
+    () => w.shells[before]?.typed.length > 0,
+    "a new terminal got the input",
+  );
+  expect([w.shells.length - before, w.shells[before].where]).toEqual([
+    1,
+    where,
+  ]);
+}
+
+describe("while a member's own OS user is switched", () => {
+  for (const kind of ["on", "off"] as const)
+    it(`${kind}: nothing starts for their agents and nothing changes them; then work starts on the new host`, async () => {
+      const w = await world(kind);
+      const other = await w.inRoom("SwitchBob");
+      const others = await w.spawn("Others", w.owner);
+      const killed = await w.spawn("Killed");
+      await w.say("BEFORE-THE-KILL", killed);
+      const talk = w.am.getCurrentSessionId(killed)!;
+      await w.am.kill(killed);
+      const revive = () =>
+        call(w.srv, "POST", `/api/agents/${killed}/revive`, w.owner.auth, {
+          roomId: w.room.id,
+          desk: 7,
+        });
+      await w.say("FIRST");
+      const first = w.am.getCurrentSessionId(w.id)!;
+      await w.am.newConversation(w.id);
+      await w.say("SECOND");
+      const tap = await w.ask("make check");
+      const bearer = { bearer: getAgentTokenRaw(w.id)! };
+      const app = (name: string) => ({
+        name,
+        command: "bun run serve.ts",
+        cwd: w.am.getAgent(w.id)!.cwd,
+        memoryMb: 256,
+        cpus: 0.5,
+      });
+      const made = await call(
+        w.srv,
+        "POST",
+        "/api/apps",
+        bearer,
+        app("her-app"),
+      );
+      expect(made.status).toBe(201);
+      const { createdAt } = made.body as AppRecord;
+      expect(
+        (await call(w.srv, "POST", "/api/apps", w.owner.auth, app("his-app")))
+          .status,
+      ).toBe(201);
+      const supervised = () =>
+        w.srv.appSupervisor.calls.filter((c) => /-app$/.test(c));
+
+      const over = w.switchOver();
+      await w.held();
+      expect(w.alive()).toEqual([]);
+      const sessions = w.srv.fakeBackend.sessions.length;
+      const calls = supervised();
+      // An agent that becomes hers now.
+      const joined = await w.spawn("Joined");
+      for (const agentId of [w.id, joined]) await refusedTerminal(w, agentId);
+      w.am.enqueueMessage(joined, {
+        sender: { kind: "user", username: w.owner.username },
+        text: "HELLO-JOINED",
+      });
+      const lines = w.am.getAgentLogs(w.id).length;
+      expect(
+        (
+          await call(
+            w.srv,
+            "POST",
+            `/api/agents/${w.id}/resume`,
+            w.alice.auth,
+            {
+              sessionId: first,
+            },
+          )
+        ).status,
+      ).toBe(204);
+      await until(
+        () => w.am.getAgentLogs(w.id).length > lines,
+        "the chat says that the conversation did not open",
+      );
+      expect(w.am.getAgent(w.id)!.state).not.toBe("error");
+      const agent = `/api/agents/${w.id}`;
+      const refused: [string, string, Auth, unknown?][] = [
+        ["PATCH", agent, w.alice.auth, { cwd: newFolder() }],
+        ["DELETE", agent, w.alice.auth],
+        ["PUT", `${agent}/privileged`, w.owner.auth, { privileged: true }],
+        ["PUT", `${agent}/manager`, w.owner.auth, { userId: other.id }],
+        [
+          "PUT",
+          `/api/agents/${others}/manager`,
+          w.owner.auth,
+          { userId: w.alice.id },
+        ],
+        ["DELETE", `/api/users/${w.alice.username}`, w.owner.auth],
+        ["POST", "/api/apps", bearer, app("late-app")],
+        ["POST", "/api/apps", w.alice.auth, app("late-app")],
+        ["PATCH", "/api/apps/her-app", w.alice.auth, { command: "sleep 1" }],
+        ["POST", "/api/apps/her-app/start", w.alice.auth],
+        ["POST", "/api/apps/her-app/restart", w.alice.auth],
+        ["POST", "/api/apps/her-app/publish", w.owner.auth, { createdAt }],
+        ["POST", "/api/apps/her-app/unpublish", w.owner.auth],
+        [
+          "PATCH",
+          "/api/apps/his-app",
+          w.owner.auth,
+          { createdByAgentId: w.id },
+        ],
+      ];
+      expect(answered(await tap())).toEqual(MOVING);
+      for (const [method, path, auth, body] of refused)
+        expect([
+          method,
+          path,
+          ...answered(await call(w.srv, method, path, auth, body)),
+        ]).toEqual([method, path, ...MOVING]);
+      // Its conversation could not start now, and would be lost.
+      expect((await revive()).status).toBeGreaterThanOrEqual(400);
+      expect(w.am.getAgent(killed)).toBeUndefined();
+      expect(supervised()).toEqual(calls);
+      // Another member's agent works meanwhile.
+      await w.say("HELLO-OTHERS", others);
+      expect([w.shells.length, w.runs.length]).toEqual([0, 0]);
+      expect(w.srv.fakeBackend.sessions.length).toBe(sessions + 1);
+      expect(w.sessionsOf(joined)).toEqual([]);
+
+      w.appsLeft();
+      expect((await over).body).toMatchObject({ ok: true });
+      expect([w.recordKind(), w.alive()]).toEqual([
+        kind === "on" ? "isolated" : "none",
+        [],
+      ]);
+      expect([
+        w.am.getAgent(w.id)!.userId,
+        w.am.getAgent(others)!.userId,
+      ]).toEqual([w.alice.id, w.owner.id]);
+      await expectTerminalOn(w, w.newHost);
+      await until(
+        () =>
+          w
+            .sessionsOf(joined)
+            .flatMap((s) => s.sent)
+            .some((m) => m.text.includes("HELLO-JOINED")),
+        "the waiting message is delivered",
+      );
+      expect(
+        w.sessionsOf(joined).map((s) => !!hostForEnv(s.opts.env).member),
+      ).toEqual([w.newHost === "member"]);
+      expect((await revive()).status).toBe(200);
+      expect(w.am.getCurrentSessionId(killed)).toBe(talk);
+      await w.say("AFTER-THE-REVIVE", killed);
+      expect(w.am.getCurrentSessionId(killed)).toBe(talk);
+      expect(
+        (await call(w.srv, "POST", "/api/apps/her-app/unpublish", w.owner.auth))
+          .status,
+      ).toBe(200);
+    }, 30_000);
+
+  for (const kind of SWITCHES) {
+    it(`${kind}: goes on only when the terminal, the Run and the engine of their agents have ended`, async () => {
+      setHostWorkLimitsForTests({ forceAfterMs: 200 });
+      const w = await world(kind, {
+        stubborn: "until forced",
+        session: { processOutlivesStream: true },
+      });
+      await w.say("HELLO");
+      const [engine] = w.sessionsOf(w.id);
+      w.socket.send({ type: "terminal_open", agentId: w.id });
+      await until(() => w.shells.length === 1, "the terminal started");
+      expect((await (await w.ask("sleep 600"))()).status).toBe(202);
+      expect(w.alive().sort()).toEqual(["run", "session", "shell"]);
+
+      const over = w.switchOver();
+      await until(
+        () => w.alive().length === 1,
+        "the terminal and the Run ended",
+      );
+      await Bun.sleep(50);
+      // The engine runs still: nothing changed yet.
+      expect([w.alive(), w.leaving(), w.recordKind()]).toEqual([
+        ["session"],
+        false,
+        w.kindBefore,
+      ]);
+      w.socket.send({ type: "terminal_input", agentId: w.id, data: "late\r" });
+      engine.endProcess();
+      w.appsLeft();
+      expect((await over).body).toMatchObject({ ok: true });
+      expect([w.alive(), w.shells[0].typed]).toEqual([[], []]);
+      await expectTerminalOn(w, w.newHost);
+    }, 30_000);
+
+    it(`${kind}: fails when something does not end, also of a killed agent, and their agents work as before`, async () => {
+      setHostWorkLimitsForTests({ forceAfterMs: 20, failAfterMs: 150 });
+      for (const whose of ["live", "killed"]) {
+        const w = await world(kind, { stubborn: "always" });
+        const stuck = whose === "live" ? w.id : await w.spawn("Killed");
+        w.socket.send({ type: "terminal_open", agentId: stuck });
+        await until(() => w.shells.length === 1, "the terminal started");
+        if (whose === "killed") await w.am.kill(stuck);
+        const { body } = await w.switchOver();
+        expect([whose, body.ok, w.leaving(), w.recordKind()]).toEqual([
+          whose,
+          false,
+          false,
+          w.kindBefore,
+        ]);
+        expect(String(body.reason)).toContain("the terminal");
+        await expectTerminalOn(w, w.oldHost);
+        await w.say("STILL-HERE");
+        await closeWorld();
+      }
+    }, 30_000);
+  }
+
+  for (const [kind, step] of [
+    ["on", "connect"],
+    ["off", "appsArrive"],
+  ] as const)
+    it(`${kind}: a throw at ${step} leaves none of their agents held`, async () => {
+      const w = await world(kind);
+      w.deps({
+        appsLeave: async () => [],
+        [step]: () => {
+          throw new Error(`${step} threw`);
+        },
+      });
+      await expect(w.switchOver()).rejects.toThrow(`${step} threw`);
+      expect(memberSwitchRunning(w.alice.id)).toBe(false);
+      // The switch on can run again; the switch off was done.
+      if (kind === "on") {
+        w.deps({ appsLeave: async () => [] });
+        expect((await w.switchOver()).body).toMatchObject({ ok: true });
+      }
+      await expectTerminalOn(w, w.newHost);
+      await w.say("AFTER");
+    }, 30_000);
+});
+
+it("a switch stops at an app that moves into its sandbox, and starts nothing", async () => {
+  const w = await world("on");
+  const made = await call(
+    w.srv,
+    "POST",
+    "/api/apps",
+    { bearer: getAgentTokenRaw(w.id)! },
+    {
+      name: "busy-app",
+      command: "bun run serve.ts",
+      cwd: w.am.getAgent(w.id)!.cwd,
+      memoryMb: 256,
+      cpus: 0.5,
+    },
+  );
+  expect(made.status).toBe(201);
+  const probe = Promise.withResolvers<string | null>();
+  unblock.push(() => probe.resolve("the test ended"));
+  const isolation = officeIsolationHost();
+  anySandbox(w.srv);
+  setIsolationHost({ ...officeIsolationHost()!, probe: () => probe.promise });
+  try {
+    // All but the reads.
+    const calls = () =>
+      w.srv.appSupervisor.calls.filter((c) => /^(?!states:).*-app$/.test(c));
+    const before = calls();
+    // What publish does first.
+    const sandboxed = switchAppIsolation("busy-app", true);
+    w.deps({ appsLeave });
+    const { body } = await w.switchOver();
+    expect([body.ok, w.recordKind()]).toEqual([false, "none"]);
+    expect(String(body.reason)).toContain("busy-app");
+    expect(calls()).toEqual(before);
+    probe.resolve("no sandbox here");
+    expect((await sandboxed).ok).toBe(false);
+    await expectTerminalOn(w, "office");
+  } finally {
+    if (isolation) setIsolationHost(isolation);
+  }
+}, 30_000);
+
+it("a killed agent's Run ends with all of its processes", async () => {
+  setHostWorkLimitsForTests({ forceAfterMs: 20 });
+  const w = await world("on");
+  expect((await (await w.ask("sleep 600"))()).status).toBe(202);
+  expect(w.alive()).toEqual(["run"]);
+  expect(
+    (await call(w.srv, "DELETE", `/api/agents/${w.id}`, w.alice.auth)).status,
+  ).toBe(204);
+  await until(() => w.alive().length === 0, "the Run ended");
+}, 30_000);
+
+// The oldest owner gets a removed member's agents.
+describe("the removal of a member", () => {
+  it("is refused while the OS user of the owner who gets their agents is switched", async () => {
+    const w = await world("on", { switched: "owner" });
+    const bobs = await w.spawn("Bobs", w.alice);
+    const remove = () =>
+      call(w.srv, "DELETE", `/api/users/${w.alice.username}`, w.owner.auth);
+    const over = w.switchOver();
+    await w.held();
+    expect(answered(await remove())).toEqual(MOVING);
+    expect(w.am.getAgent(bobs)!.userId).toBe(w.alice.id);
+    w.appsLeft();
+    expect((await over).body).toMatchObject({ ok: true });
+  }, 30_000);
+
+  it("lets no switch of either one start until it ended", async () => {
+    const w = await world("on", { session: { hangOnClose: true } });
+    w.am._testSetConsumerDrainTimeout(20_000);
+    await w.say("HELLO");
+    const removed = call(
+      w.srv,
+      "DELETE",
+      `/api/users/${w.alice.username}`,
+      w.owner.auth,
+    );
+    const [engine] = w.sessionsOf(w.id);
+    // The enabling condition: the removal waits for the agent's engine.
+    await until(() => engine.closed, "the removal closed the engine");
+    for (const { id } of [w.alice, w.owner]) {
+      const { status, body } = await w.goOn(id);
+      expect([status, body.error]).toEqual(MOVING);
+    }
+    // Every session of the agent hangs at its close.
+    const end = setInterval(() => {
+      for (const s of w.sessionsOf(w.id)) if (s.closed) s.endStream();
+    }, 5);
+    unblock.push(() => clearInterval(end));
+    expect((await removed).status).toBe(204);
+    expect([getUserById(w.alice.id), w.am.getAgent(w.id)!.userId]).toEqual([
+      undefined,
+      w.owner.id,
+    ]);
+    unblock.push(() => {
+      forgetMemberHost(w.owner.id);
+      forgetMemberOsUser(w.owner.id);
+    });
+    const freed = w.goOn(w.owner.id);
+    w.appsLeft();
+    expect((await freed).body).toMatchObject({ ok: true });
+  }, 30_000);
+
+  it("stops when an agent cannot pass, and leaves the member with it", async () => {
+    // The owner has their own OS user, and its runner is not connected.
+    const w = await world("off", { switched: "owner" });
+    const hers = await w.spawn("Hers2", w.alice);
+    forgetMemberHost(w.owner.id);
+    expect(
+      answered(
+        await call(
+          w.srv,
+          "DELETE",
+          `/api/users/${w.alice.username}`,
+          w.owner.auth,
+        ),
+      ),
+    ).toEqual([409, "member_os_user"]);
+    expect([getUserById(w.alice.id)?.id, w.am.getAgent(hers)!.userId]).toEqual([
+      w.alice.id,
+      w.alice.id,
+    ]);
+  }, 30_000);
+});

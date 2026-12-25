@@ -92,6 +92,10 @@ export interface FakeSessionConfig {
   // whose stream never terminates after close (the bounded-drain scenarios);
   // releasable so swap-race tests can unblock the drain mid-test.
   hangOnClose?: boolean;
+  // When true, the process lives on after the stream ended: processEnded()
+  // stays open until the test calls endProcess(). Default: the process ends
+  // with its stream (so with hangOnClose, at endStream()).
+  processOutlivesStream?: boolean;
   // When set, the session implements BackendSession.reloadSkills() (like
   // Codex): each call counts in reloadSkillsCount and runs this hook first.
   onReloadSkills?: (session: FakeSession) => void;
@@ -152,6 +156,10 @@ export class FakeSession implements BackendSession {
   private readonly onSend?: FakeSessionConfig["onSend"];
   private readonly manualSend: boolean;
   private readonly hangOnClose: boolean;
+  private readonly processOutlivesStream: boolean;
+  // Whether the session's process runs, for the test to read.
+  processRunning = true;
+  private readonly processEnd = Promise.withResolvers<void>();
   private readonly planModeError?: Error;
   private sendWaiters: {
     resolve: (receipt?: SendReceipt) => void;
@@ -173,6 +181,7 @@ export class FakeSession implements BackendSession {
     this.onSend = cfg.onSend;
     this.manualSend = cfg.manualSend ?? false;
     this.hangOnClose = cfg.hangOnClose ?? false;
+    this.processOutlivesStream = cfg.processOutlivesStream ?? false;
     this.planModeError = cfg.planModeError;
     this.inputIds = cfg.inputIds ?? false;
     const settle = cfg.settleInputs;
@@ -250,14 +259,14 @@ export class FakeSession implements BackendSession {
   endStream(): void {
     if (this.ended) return;
     this.ended = true;
-    this.wake();
+    this.streamOver();
   }
 
   failStream(err: Error): void {
     if (this.ended) return;
     this.streamError = err;
     this.ended = true;
-    this.wake();
+    this.streamOver();
   }
 
   // Settle all parked manualSend sends successfully (in call order), or with
@@ -371,6 +380,22 @@ export class FakeSession implements BackendSession {
     return v ?? { kind: "unknown" };
   }
 
+  processEnded(): Promise<void> {
+    return this.processEnd.promise;
+  }
+
+  // The process exits (processOutlivesStream sessions; else the end of the
+  // stream calls it).
+  endProcess(): void {
+    this.processRunning = false;
+    this.processEnd.resolve();
+  }
+
+  private streamOver(): void {
+    this.wake();
+    if (!this.processOutlivesStream) this.endProcess();
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
@@ -380,8 +405,7 @@ export class FakeSession implements BackendSession {
       // endStream() explicitly.
       return;
     }
-    this.ended = true;
-    this.wake();
+    this.endStream();
   }
 }
 

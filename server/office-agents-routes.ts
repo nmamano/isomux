@@ -65,6 +65,7 @@ import type { RouteHandler } from "./routes/executor.ts";
 import { agentsHandlers } from "./routes/handlers/agents.ts";
 import { listUsers } from "./users.ts";
 import type { ManagerTransferResult } from "./agent-host-move.ts";
+import { agentHostChanging } from "./agent-host-work.ts";
 
 // What the agents routes read from server/isomux-office.ts.
 export interface AgentsRoutesDeps extends Pick<
@@ -608,6 +609,8 @@ export function createAgentsRoutes(
       return result;
     },
     edit: async (agentId, changes, changedBy) => {
+      const managerNow = () => agentManager.getAgent(agentId)?.userId;
+      const managerBefore = managerNow();
       // Version guard FIRST, before any field validation - a
       // stale writer is told to re-read before hearing about a bad cwd. Only
       // blob-bearing edits carry a version (the handler enforces presence);
@@ -836,6 +839,14 @@ export function createAgentsRoutes(
             changes = { ...changes, effort: checked.effort };
         }
       }
+      // Again after the awaits above, in the same step as the write: the
+      // folder and the engine belong to the host the checks asked.
+      if (
+        (changes.cwd !== undefined || changes.agentType !== undefined) &&
+        (agentHostChanging(agentId, managerNow()) ||
+          managerNow() !== managerBefore)
+      )
+        return { ok: false, reason: "move_in_progress" };
       if (changes.cwd) saveRecentCwd(changes.cwd);
       try {
         // AgentEdit.customInstructions is string|null|undefined (the

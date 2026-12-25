@@ -10,7 +10,13 @@ import {
   readMemberUserCandidates,
 } from "./member-os-user-view.ts";
 import type { MemberOsUserRun } from "./member-os-user-run.ts";
-import { memberUsersSupport, takenOsUserNames } from "./member-user-admin.ts";
+import {
+  claimMemberMoves,
+  memberUserCallRunning,
+  memberUsersSupport,
+  releaseMemberMoves,
+  takenOsUserNames,
+} from "./member-user-admin.ts";
 import type {
   MemberRestoreMoved,
   MemberRestoreRes,
@@ -71,7 +77,7 @@ import {
   type RemovedMember,
 } from "./removed-members.ts";
 import type { HandlerErrorStatus, RouteHandler } from "./routes/executor.ts";
-import { usersHandlers } from "./routes/handlers/users.ts";
+import { usersHandlers, type UsersDeps } from "./routes/handlers/users.ts";
 import { removeManagedUserEnv } from "./user-env.ts";
 import {
   createMember,
@@ -210,6 +216,31 @@ function archivedConnectionsOf(
 const OWNER_REMOVAL_LOCKOUT_REASON =
   "No other office owner is signed in, so no owner could sign in again from " +
   "a browser. Have another owner sign in first, then retry.";
+
+// The removal with no change of host around it: refused while one runs for
+// the member or for the owner who gets their agents, and none starts for
+// either until it ended.
+function withNoSwitch(remove: UsersDeps["delete"]): UsersDeps["delete"] {
+  return async (input) => {
+    const target = getUser(input.username);
+    if (!target) return remove(input);
+    const heir = heirOwnerFor(target.id);
+    const both = heir ? [target.id, heir.id] : [target.id];
+    if (memberUserCallRunning(target.id) || !claimMemberMoves([], both))
+      return {
+        ok: false,
+        status: 409,
+        code: "move_in_progress",
+        error:
+          "The files of this member's agents, or of the owner who gets them, are moving. Try again when the move has ended.",
+      };
+    try {
+      return await remove(input);
+    } finally {
+      releaseMemberMoves([], both);
+    }
+  };
+}
 
 // The owner who gets a deleted member's agents: the oldest office owner
 // other than the member (Nil, 2026-10-20). Ties go by id.
@@ -1022,7 +1053,7 @@ export function createUsersRoutes(
       if (pack !== undefined) afterMemberPackSaved(result.user.id);
       return { ok: true, user: result.user };
     },
-    delete: async ({ username, actor, stillAllowed }) => {
+    delete: withNoSwitch(async ({ username, actor, stillAllowed }) => {
       const target = getUser(username);
       const appAudienceBefore = target
         ? snapshotAppVisibility(
@@ -1096,7 +1127,15 @@ export function createUsersRoutes(
         turnOffMemberRecords(target.id, hookIds);
         for (const agent of agentManager.getAllAgents())
           if (agent.userId === target.id) {
-            await transferAgentManager(agent.id, heir.id, actor);
+            const moved = await transferAgentManager(agent.id, heir.id, actor);
+            // The agent stays the member's, so the member stays.
+            if (isHostMoveRefusal(moved))
+              return {
+                ok: false as const,
+                status: moved.status,
+                code: moved.code,
+                error: moved.reason,
+              };
             passed.agentIds.push(agent.id);
           }
         passed.killedAgentIds = agentManager.reassignKilledAgents(target.id, {
@@ -1231,7 +1270,7 @@ export function createUsersRoutes(
       }
       announceAppAudienceChanges(appAudienceBefore);
       return refusal ?? { ok: true };
-    },
+    }),
     removedList: () => listRemovedMembers().map(removedMemberWire),
     restore: async ({ id, agents, actor, stillAllowed }) => {
       const member = getRemovedMember(id);

@@ -7,6 +7,10 @@ import { randomUUID } from "node:crypto";
 import { claudeSessionStore } from "./claude/session-store.ts";
 import { withAgentSpawn } from "./claude/agent-spawn.ts";
 import {
+  watchClaudeProcess,
+  type ClaudeProcessWatch,
+} from "./claude/process-watch.ts";
+import {
   claudeSessionKeyStep,
   type ClaudeKeyStep,
 } from "./claude/engine-env.ts";
@@ -278,6 +282,9 @@ export interface SdkConversation {
   reloadPlugins?(): Promise<SessionPluginReload>;
   /** The process's commands and skills (Query.initializationResult). */
   listCommands?(): Promise<CommandRow[]>;
+  /** Resolves when the CLI exited or its start failed. Absent (a stand-in
+   *  with no process): the end of messages() is the end. */
+  readonly processEnded?: Promise<void>;
 }
 
 export interface SdkOneShotOptions {
@@ -289,6 +296,8 @@ export interface SdkOneShotOptions {
   systemPrompt?: string;
   settings?: Options["settings"];
   env?: { [key: string]: string | undefined };
+  // OneShotOptions.signal.
+  signal?: AbortSignal;
 }
 
 // Backend-native memory is off in every isomux launch: isomux memory is the
@@ -887,6 +896,25 @@ function claudeSessionFiles(
   };
 }
 
+// The conversation with its process's end: messages() tells the watch when
+// the stream is over.
+function withProcess(
+  conversation: SdkConversation,
+  process: ClaudeProcessWatch,
+): SdkConversation {
+  return {
+    ...conversation,
+    async *messages() {
+      try {
+        yield* conversation.messages();
+      } finally {
+        process.queryEnded();
+      }
+    },
+    processEnded: process.ended,
+  };
+}
+
 export const realV1SdkClient: SdkClient = {
   createSession(opts, mcp) {
     const input = makePushableInput<SDKUserMessage>();
@@ -894,49 +922,79 @@ export const realV1SdkClient: SdkClient = {
     // (see wrapV1Query.close); the SDK otherwise owns the child and exposes no
     // pid to kill.
     const abortController = new AbortController();
+    const process = watchClaudeProcess();
     const q = query({
       prompt: input.iterable,
-      options: withAgentSpawn(
-        { ...sessionOptsToV1(opts), abortController },
-        {
-          ...{ session: { owner: opts.owner }, isolate: opts.isolate },
-          claudeKeys: opts.claudeKeys,
-        },
+      options: process.watch(
+        withAgentSpawn(
+          { ...sessionOptsToV1(opts), abortController },
+          {
+            ...{ session: { owner: opts.owner }, isolate: opts.isolate },
+            claudeKeys: opts.claudeKeys,
+          },
+        ),
       ),
     });
-    return wrapV1Query(q, input, abortController, registerMcpServers(q, mcp));
+    return withProcess(
+      wrapV1Query(q, input, abortController, registerMcpServers(q, mcp)),
+      process,
+    );
   },
   resumeSession(sessionId, opts, mcp) {
     const input = makePushableInput<SDKUserMessage>();
     const abortController = new AbortController();
+    const process = watchClaudeProcess();
     const q = query({
       prompt: input.iterable,
-      options: withAgentSpawn(
-        { ...sessionOptsToV1(opts, sessionId), abortController },
-        {
-          ...{ session: { owner: opts.owner }, isolate: opts.isolate },
-          prepare: opts.prepare,
-          costState: opts.costState,
-          onRestoredCost: opts.onRestoredCost,
-          claudeKeys: opts.claudeKeys,
-        },
+      options: process.watch(
+        withAgentSpawn(
+          { ...sessionOptsToV1(opts, sessionId), abortController },
+          {
+            ...{ session: { owner: opts.owner }, isolate: opts.isolate },
+            prepare: opts.prepare,
+            costState: opts.costState,
+            onRestoredCost: opts.onRestoredCost,
+            claudeKeys: opts.claudeKeys,
+          },
+        ),
       ),
     });
-    return wrapV1Query(q, input, abortController, registerMcpServers(q, mcp));
+    return withProcess(
+      wrapV1Query(q, input, abortController, registerMcpServers(q, mcp)),
+      process,
+    );
   },
-  async oneShotPrompt({ prompt, isolate, ...opts }) {
+  async oneShotPrompt({ prompt, isolate, signal, ...opts }) {
+    signal?.throwIfAborted();
+    const abortController = new AbortController();
+    const process = watchClaudeProcess();
     const q = query({
       prompt,
-      options: withAgentSpawn(oneShotQueryOptions(opts), {
-        ...{ session: {}, isolate },
-      }),
+      options: process.watch(
+        withAgentSpawn(
+          { ...oneShotQueryOptions(opts), abortController },
+          { ...{ session: {}, isolate } },
+        ),
+      ),
     });
+    const stop = () => {
+      abortController.abort();
+      process.stop();
+    };
+    signal?.addEventListener("abort", stop, { once: true });
     let result: SDKResultMessage | null = null;
-    for await (const msg of q) {
-      if (msg.type === "result") {
-        result = msg;
-        break;
+    try {
+      for await (const msg of q) {
+        if (msg.type === "result") {
+          result = msg;
+          break;
+        }
       }
+    } finally {
+      process.queryEnded();
+      // The caller counts the call as running until its process is gone.
+      if (signal) await process.ended;
+      signal?.removeEventListener("abort", stop);
     }
     return oneShotResultText(result);
   },
@@ -1024,6 +1082,7 @@ export class ClaudeSession implements BackendSession {
       suggestions?: PermissionUpdate[];
     }
   >();
+  private readonly streamEnd = Promise.withResolvers<void>();
   private readonly bypassPermissions: boolean;
   // The mode the session leaves plan mode to on /plan. Approving ExitPlanMode
   // needs no help: the CLI itself returns to the mode it was in before plan.
@@ -1191,6 +1250,7 @@ export class ClaudeSession implements BackendSession {
     } finally {
       this.flushHeldLimitEvents();
       this.ended = true;
+      this.streamEnd.resolve();
       this.wake();
     }
   }
@@ -1458,6 +1518,10 @@ export class ClaudeSession implements BackendSession {
     if (!this.conversation.listCommands)
       throw new Error("This Claude SDK cannot list commands.");
     return this.conversation.listCommands();
+  }
+
+  processEnded(): Promise<void> {
+    return this.conversation.processEnded ?? this.streamEnd.promise;
   }
 
   close(): void {
@@ -1983,6 +2047,7 @@ export function createClaudeBackend(
         settings: claudeLaunchSettings(env),
         env: claudeLaunchEnv(env, isomuxLabel()),
         ...(opts.isolation === "session" ? { isolate: true } : {}),
+        ...(opts.signal ? { signal: opts.signal } : {}),
       });
     },
 

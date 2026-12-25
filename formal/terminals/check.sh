@@ -134,6 +134,7 @@ witnesses=(
   TermBase:W_ReadTermApi TermBase:W_ReadTermPacked TermBase:W_ReadTermSelf
   TermBase:W_Proposal TermBase:W_AppRecording
   TermBase:W_HostMoveCloses TermBase:W_SameHostKeeps
+  TermBase:W_MoveRefuses TermBase:W_MoveEndsTerm
   TermBase:W_DemotedFrame TermBase:W_ExpiredSock TermBase:W_Removed
   FilesBase:W_FileLive FilesBase:W_FileKilled FilesBase:W_FileGone
   FilesBase:W_Shown FilesBase:W_Uploaded FilesBase:W_Shared
@@ -152,6 +153,7 @@ mutants=(
   'revokeKeepsSocket:"revokeKeepsSocket":TermBase:TermOutputOnlyRoom'
   'removeKeepsSession:"removeKeepsSession":TermBase:RemovedNoTerminal'
   'moveKeepsPty:"moveKeepsPty":TermBase:TermOnManagerHost'
+  'moveOpensTerm:"moveOpensTerm":TermBase:HeldNoTerminal'
   'killKeepsPty:"killKeepsPty":TermBase:TermOnManagerHost'
   'proposalOtherPty:"proposalOtherPty":TermBase:ProposalOwnPty'
   'panelEnter:"panelEnter":TermBase:ProposalOwnPty'

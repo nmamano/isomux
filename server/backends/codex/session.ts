@@ -273,6 +273,7 @@ const CODEX_ROLLOUT_NOT_FOUND = "no rollout found for thread id ";
 
 export class CodexSession implements BackendSession {
   private client: CodexTransport;
+  private readonly closing = Promise.withResolvers<void>();
   private threadId: string | null = null;
   private activeTurnId: string | null = null;
   // Steer ids sent with turn/steer that codex has not recorded yet.
@@ -1344,6 +1345,10 @@ export class CodexSession implements BackendSession {
     );
   }
 
+  processEnded(): Promise<void> {
+    return this.client.processEnded?.() ?? this.closing.promise;
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
@@ -1365,6 +1370,7 @@ export class CodexSession implements BackendSession {
     );
     // Fire-and-forget close on the client; subprocess exit handler tidies up.
     void this.client.close();
+    this.closing.resolve();
     this.markEnded();
   }
 

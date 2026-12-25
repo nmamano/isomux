@@ -1,6 +1,6 @@
 // The apps an agent made when its manager changes (task cf032293): each app
-// the agent made that the old manager owns moves to the new manager, except
-// those in keepApps (a host move whose new host must not run them). A member
+// the agent made that the old manager owns moves to the new manager. A host
+// move names the apps that move (JudgedApp); any other app stays. A member
 // removal and restore move apps the same way (moveApps, task cfcb76f8). A moved
 // app reads only its new owner's personal secrets, so its grants leave the
 // old manager's secrets. The ids go to the manager change's audit row.
@@ -31,23 +31,34 @@ export interface AppOwnerMove {
   released: { app: string; names: string[] }[];
 }
 
+// An app whose folder a host move judged for the new host. It moves only as
+// it was then: the same registration, in the same folder.
+export type JudgedApp = Pick<AppRecord, "name" | "createdAt" | "cwd">;
+
 export function moveAgentApps(
   deps: AppOwnerMoveDeps,
   input: {
     agentId: string;
     from: string | null;
     to: { id: string; name: string };
-    keepApps: ReadonlySet<string>;
+    // The only apps that may move; null: every one (a change on one host).
+    only: readonly JudgedApp[] | null;
   },
 ): AppOwnerMove {
-  const { agentId, from, to, keepApps } = input;
+  const { agentId, from, to, only } = input;
   const candidates = deps
     .listApps()
     .filter(
       (app) =>
         app.createdByAgentId === agentId &&
         app.userId === from &&
-        !keepApps.has(app.name),
+        (only === null ||
+          only.some(
+            (judged) =>
+              judged.name === app.name &&
+              judged.createdAt === app.createdAt &&
+              judged.cwd === app.cwd,
+          )),
     );
   return moveApps(deps, { apps: candidates, from, to });
 }

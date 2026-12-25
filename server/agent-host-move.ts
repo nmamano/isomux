@@ -8,6 +8,7 @@
 import { lstatSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { AgentHost } from "./agent-host.ts";
+import { agentMoveRunning, setAgentMovePhase } from "./agent-host-work.ts";
 import { agentCwdProblem, agentHome } from "./agent-folder.ts";
 import {
   appsArrive,
@@ -17,6 +18,7 @@ import {
   OFFICE_APP_DATA_ROOT,
   type LeftApp,
 } from "./member-app-move.ts";
+import type { JudgedApp } from "./app-owner-move.ts";
 import type { CeilingClamp } from "./member-ceiling.ts";
 import {
   hostFor,
@@ -69,6 +71,9 @@ export interface AgentHostChange {
   // The folder the agent gets, when the move changed it (the notice names
   // the old one).
   cwd: { from: string; to: string } | null;
+  // The agent as the move judged it. setManager throws before the first
+  // write when the live agent has another folder or engine.
+  judged: { cwd: string; agentType: AgentInfo["agentType"] };
   // The apps that stay with the old manager (the folder rule), for the
   // notice.
   appsStayed: string[];
@@ -80,8 +85,9 @@ export interface AgentHostMoveWiring {
   // The ceiling clamp for the new manager (memberCeiling.clampFor); pure.
   clampFor: (agent: AgentInfo, toUserId: string) => CeilingClamp;
   setAccess: (agentId: string, grant: AgentAccessGrant) => Promise<unknown>;
-  // The per-agent hold: the queue, the turn, its processes, background
-  // work and terminal. Resolves once they have ended.
+  // The per-agent hold: the queue, the turn, and everything that runs for
+  // the agent on its host. Resolves once all of it has ended; rejects when
+  // something does not end.
   holdAgent: (agentId: string) => Promise<void>;
   releaseAgent: (agentId: string) => void;
   setManager: (
@@ -95,12 +101,13 @@ export interface AgentHostMoveWiring {
   // change moves).
   agentApps: (agentId: string, fromUserId: string | null) => AppRecord[];
   // The office part of a manager change after the agent's own: the apps,
-  // schedules and webhooks to the new manager (apps in `keepApps` stay).
+  // schedules and webhooks to the new manager. Of the apps, only `apps`
+  // move; any other app the agent made stays with the old manager.
   transferMade: (
     agentId: string,
     fromUserId: string | null,
     toUserId: string,
-    keepApps: ReadonlySet<string>,
+    apps: readonly JudgedApp[],
   ) => void;
   // The chat line of a failed move, with its reason (the request may have
   // been cut, so the chat tells it too).
@@ -118,8 +125,10 @@ export interface AgentHostMoveDeps {
   memberHost: (userId: string) => AgentHost | undefined;
   // The go-on/disable busy set (member-user-admin.ts): false when one of
   // them is busy, and then nothing is claimed.
-  claimMembers: (userIds: string[]) => boolean;
-  releaseMembers: (userIds: string[]) => void;
+  // `involved`: the old and the new manager whose agents run on the
+  // office's host. They are not claimed, but no go-on of theirs may run.
+  claimMembers: (userIds: string[], involved: string[]) => boolean;
+  releaseMembers: (userIds: string[], involved: string[]) => void;
   planIn: (
     agent: MemberMoveAgent,
     fromUserId: string | null,
@@ -259,13 +268,10 @@ export function setAgentHostMoveDeps(
   deps = over ? { ...DEFAULT_DEPS, ...over } : DEFAULT_DEPS;
 }
 
-// The agents whose host move runs.
-const moving = new Set<string>();
-
 // True while a host move of the agent runs: its folder, engine, access and
 // a kill are refused (409 move_in_progress).
 export function agentHostMoving(agentId: string): boolean {
-  return moving.has(agentId);
+  return agentMoveRunning(agentId);
 }
 
 function refused(
@@ -307,7 +313,7 @@ export async function moveAgentHost(
   if (!w) throw new Error("the agent host move is not wired");
   const agent = w.getAgent(agentId);
   if (!agent) return refused(404, "agent_not_found", "Agent not found");
-  if (moving.has(agentId))
+  if (agentHostMoving(agentId))
     return refused(
       409,
       "move_in_progress",
@@ -345,13 +351,19 @@ export async function moveAgentHost(
     ...(from && fromIsolated ? [from] : []),
     ...(toIsolated ? [toUserId] : []),
   ];
-  if (!deps.claimMembers(claimed))
+  const involved = [
+    ...(from && !fromIsolated ? [from] : []),
+    ...(toIsolated ? [] : [toUserId]),
+  ];
+  if (!deps.claimMembers(claimed, involved))
     return refused(
       409,
       "move_in_progress",
       "The files of the old or the new manager are moving. Try again later.",
     );
-  moving.add(agentId);
+  // Before the first await below: the folder and the apps are judged with
+  // nothing new starting for the agent.
+  setAgentMovePhase(agentId, "moving");
   try {
     return await move(w, {
       agent,
@@ -363,8 +375,15 @@ export async function moveAgentHost(
       toHost,
     });
   } finally {
-    moving.delete(agentId);
-    deps.releaseMembers(claimed);
+    // Whatever happened: the agent starts its work again, on the host of the
+    // manager it has now. releaseAgent delivers the queue, which waits for
+    // the end of the move.
+    setAgentMovePhase(agentId, null);
+    try {
+      w.releaseAgent(agentId);
+    } finally {
+      deps.releaseMembers(claimed, involved);
+    }
   }
 }
 
@@ -395,11 +414,14 @@ async function move(
   const cwd = cwdFits ? null : { from: agent.cwd, to: deps.agentHome(to.id) };
   const apps = w.agentApps(agentId, from);
   const movingApps: string[] = [];
+  const judged: JudgedApp[] = [];
   const stayed: string[] = [];
-  for (const app of apps)
-    ((await folderFits(app.cwd, from, to.id)) ? movingApps : stayed).push(
-      app.name,
-    );
+  for (const { name, createdAt, cwd: folder } of apps) {
+    if (await folderFits(folder, from, to.id)) {
+      movingApps.push(name);
+      judged.push({ name, createdAt, cwd: folder });
+    } else stayed.push(name);
+  }
   stayed.sort();
 
   let left: LeftApp[] = [];
@@ -425,7 +447,6 @@ async function move(
       }
     }
   };
-  let held = false;
   // The grant before the clamp, given back when the move fails after it.
   const grantBefore = accessGrantOf(agent);
   let clamped = false;
@@ -455,13 +476,10 @@ async function move(
     try {
       w.systemLine(agentId, reason);
     } catch {}
-    if (held) w.releaseAgent(agentId);
     return { ok: false, status: 500, code: "host_move_failed", reason };
   };
 
   try {
-    // A hold that throws part way may have taken the queue: release it too.
-    held = true;
     await w.holdAgent(agentId);
     if (movingApps.length > 0) left = await deps.appsLeave(from, movingApps);
     const appTrees = movingApps.map((name) => ({
@@ -505,6 +523,7 @@ async function move(
         }
       },
       cwd,
+      judged: { cwd: agent.cwd, agentType: agent.agentType },
       appsStayed: stayed,
     };
     const info = await w.setManager(
@@ -543,7 +562,7 @@ async function move(
     } catch {}
   }
   try {
-    w.transferMade(agentId, from, to.id, new Set(stayed));
+    w.transferMade(agentId, from, to.id, judged);
   } catch (error) {
     deps.log(
       `[agent-move] ${agentId}: what it made did not move: ${(error as Error).message}`,
@@ -576,7 +595,6 @@ async function move(
       );
     }
   }
-  w.releaseAgent(agentId);
   const after = w.getAgent(agentId);
   return after
     ? { ok: true, agent: after }

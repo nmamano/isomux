@@ -7,6 +7,7 @@
 
 import { fail, ok, type RouteHandler } from "../executor.ts";
 import type { Identity } from "../../identity/index.ts";
+import { AgentMovingError } from "../../agent-host-work.ts";
 import {
   deniedRunLine,
   deniedRunNotice,
@@ -115,6 +116,8 @@ export function deniedCommandRunHandlers(
       started = await deps.start(agentId, command);
     } catch (err) {
       running.delete(key);
+      if (err instanceof AgentMovingError)
+        return fail(409, "move_in_progress", err.message);
       console.error(
         `[denied-run] ${agentId}: the command could not start:`,
         err,

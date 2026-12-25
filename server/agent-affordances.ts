@@ -4,6 +4,8 @@
 // (server/agent-manager.ts), which wires it.
 import { agentShare, copyToMemberShare } from "./member-share-files.ts";
 import { hostFor } from "./member-hosts.ts";
+import { agentDiff } from "./agent-diff.ts";
+import { AgentMovingError, type AgentHostWork } from "./agent-host-work.ts";
 import { constants } from "fs";
 import { open } from "fs/promises";
 import { HostFileReadError, openHostFileRange } from "./agent-file-read.ts";
@@ -178,6 +180,8 @@ export interface AgentAffordancesDeps {
   enqueueMessage: ReturnType<typeof createMessageQueue>["enqueueMessage"];
   // The manager's browser action, with its default when none is paired.
   runBrowserAction: NonNullable<ManagerDeps["runBrowserAction"]>;
+  // What runs for an agent on its host (agent-host-work.ts).
+  hostWork?: Pick<AgentHostWork, "run">;
   // Defaults to "no computer" (tests that build affordances without it).
   runComputerAction?: ManagerDeps["runComputerAction"];
 }
@@ -714,9 +718,24 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
     // An isolated member's agent captures as the member, through the host
     // of its manager; every other agent as the office user.
     const memberHost = memberFolderHost(managed.info.userId);
-    const result = memberHost
-      ? await capturePreviewOnHost(body, memberHost, { appGrant })
-      : await capturePreview(body, { appGrant });
+    const capture = () =>
+      memberHost
+        ? capturePreviewOnHost(body, memberHost, { appGrant })
+        : capturePreview(body, { appGrant });
+    let result: Awaited<ReturnType<typeof capture>>;
+    try {
+      result = deps.hostWork
+        ? await deps.hostWork.run(agentId, "a screenshot", capture)
+        : await capture();
+    } catch (err) {
+      if (!(err instanceof AgentMovingError)) throw err;
+      return {
+        ok: false,
+        status: 409,
+        code: "move_in_progress",
+        error: err.message,
+      };
+    }
     if (!result.ok) return result;
     const saved = saveScreenshot(agentId, result.png, result.filename);
     if (!saved) return SAVE_FAILED;
@@ -840,9 +859,8 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
   ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
     const managed = agents.get(agentId);
     if (!managed) return { ok: false, status: 404, error: "agent not found" };
-    const result = await hostFor(managed.info.userId).isomuxDiff({
+    const result = await agentDiff(deps.hostWork, managed.info, {
       dir,
-      agentCwd: managed.info.cwd,
       commit,
     });
     switch (result.kind) {

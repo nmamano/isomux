@@ -98,8 +98,9 @@ export interface MemberUserAdminDeps {
   // the info verb's userName is the first free name.
   takenOsUserNames: (memberId: string) => Promise<string[] | null>;
   // The file move (server/member-move.ts). holdMember resolves once every
-  // process of the member's agents has ended; their messages queue until
-  // releaseMember.
+  // process of the member's agents has ended, and rejects when one does not
+  // end. Until releaseMember their messages queue and nothing starts for
+  // them (server/agent-host-work.ts).
   holdMember: (userId: string) => Promise<void>;
   releaseMember: (userId: string) => void;
   memberAgents: (userId: string) => MemberMoveAgent[];
@@ -560,8 +561,24 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
     // keepFiles: the owner gives up the member's files in their home (their
     // runner cannot run). A broken record has no runner to move them.
     if (request.keepFiles === true || state.kind === "broken") {
-      forgetMemberHost(user.id);
-      forgetMemberOsUser(user.id);
+      goingOn.add(user.id);
+      if (osUserName !== null) busyOsUsers.add(osUserName);
+      try {
+        // What still runs for the member's agents there ends first.
+        try {
+          await holdAgents(user.id);
+        } catch (error) {
+          return json(200, {
+            ok: false,
+            ready: false,
+            reason: `cannot stop the member's agents: ${(error as Error).message}`,
+          });
+        }
+        forgetMemberHost(user.id);
+        forgetMemberOsUser(user.id);
+      } finally {
+        endCall(user.id, osUserName);
+      }
       return json(200, { ok: true, kept: true, ...stays() });
     }
     if (!memberHostConnected(user.id))
@@ -581,8 +598,7 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
         ? json(answer.status, { ...body, ...extra })
         : answer;
     } finally {
-      goingOn.delete(user.id);
-      if (osUserName !== null) busyOsUsers.delete(osUserName);
+      endCall(user.id, osUserName);
     }
   }
 
@@ -667,7 +683,11 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
   // admin who thinks the first hung, or another member on the same user)
   // would hold again and clear the first one's staging in the shared agent
   // space.
-  if (goingOn.has(user.id) || busyOsUsers.has(osUser.name))
+  if (
+    goingOn.has(user.id) ||
+    officeAgentMoves.has(user.id) ||
+    busyOsUsers.has(osUser.name)
+  )
     return refusal(
       409,
       "move_in_progress",
@@ -692,8 +712,31 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
         : {},
     );
   } finally {
-    goingOn.delete(user.id);
-    busyOsUsers.delete(osUser.name);
+    endCall(user.id, osUser.name);
+  }
+}
+
+// The members whose agents a call holds now.
+const held = new Set<string>();
+
+async function holdAgents(userId: string): Promise<void> {
+  held.add(userId);
+  await deps.holdMember(userId);
+}
+
+function releaseAgents(userId: string): void {
+  if (held.delete(userId)) deps.releaseMember(userId);
+}
+
+// The end of a go-on, a disable or a place job, also after a throw: no
+// agent of the member stays held.
+function endCall(userId: string, osUserName: string | null): void {
+  clearMemberMoving(userId);
+  try {
+    releaseAgents(userId);
+  } finally {
+    goingOn.delete(userId);
+    if (osUserName !== null) busyOsUsers.delete(osUserName);
   }
 }
 
@@ -702,6 +745,9 @@ const goingOn = new Set<string>();
 // The OS users those calls hold (task 12c796b2): members on one OS user
 // share its agent space, whose staging folders each move clears.
 const busyOsUsers = new Set<string>();
+// The members on the office's host with an agent that moves to or from
+// another host now, and how many.
+const officeAgentMoves = new Map<string, number>();
 // The OS user each agent host move claimed for a member.
 const claimedOsUserOf = new Map<string, string>();
 
@@ -714,18 +760,27 @@ function recordedOsUserName(userId: string): string | null {
 // for another member on their OS user (an office move waits).
 export function memberUserCallRunning(userId: string): boolean {
   const name = recordedOsUserName(userId);
-  return goingOn.has(userId) || (name !== null && busyOsUsers.has(name));
+  return (
+    goingOn.has(userId) ||
+    officeAgentMoves.has(userId) ||
+    (name !== null && busyOsUsers.has(name))
+  );
 }
 
 // A host move of an agent (agent-host-move.ts) claims each member it
 // touches that has an OS user, and their OS users, so no go-on, disable or
 // other agent move of that member or of another member on the same OS user
-// runs meanwhile (they share the runner's staging). False, and nothing
-// claimed, when one of them is busy.
-export function claimMemberMoves(userIds: string[]): boolean {
+// runs meanwhile (they share the runner's staging). `involved`: the members
+// whose agents run on the office's host. Their agents' moves run side by
+// side, but no go-on of theirs. False, and nothing claimed, when one of them
+// is busy.
+export function claimMemberMoves(
+  userIds: string[],
+  involved: string[] = [],
+): boolean {
   const names = userIds.map(recordedOsUserName);
   if (
-    userIds.some((id) => goingOn.has(id)) ||
+    [...userIds, ...involved].some((id) => goingOn.has(id)) ||
     names.some((name) => name !== null && busyOsUsers.has(name))
   )
     return false;
@@ -737,10 +792,20 @@ export function claimMemberMoves(userIds: string[]): boolean {
       claimedOsUserOf.set(id, name);
     }
   });
+  for (const id of involved)
+    officeAgentMoves.set(id, (officeAgentMoves.get(id) ?? 0) + 1);
   return true;
 }
 
-export function releaseMemberMoves(userIds: string[]): void {
+export function releaseMemberMoves(
+  userIds: string[],
+  involved: string[] = [],
+): void {
+  for (const id of involved) {
+    const left = (officeAgentMoves.get(id) ?? 1) - 1;
+    if (left > 0) officeAgentMoves.set(id, left);
+    else officeAgentMoves.delete(id);
+  }
   for (const id of userIds) {
     goingOn.delete(id);
     const name = claimedOsUserOf.get(id);
@@ -768,9 +833,9 @@ const privateAppWarnings = (left: readonly LeftApp[]): string[] => {
 // record and the member's copy.
 async function disableMove(userId: string): Promise<Response> {
   try {
-    await deps.holdMember(userId);
+    await holdAgents(userId);
   } catch (error) {
-    deps.releaseMember(userId);
+    releaseAgents(userId);
     return json(200, {
       ok: false,
       ready: false,
@@ -781,7 +846,7 @@ async function disableMove(userId: string): Promise<Response> {
   try {
     left = await deps.appsLeave(userId);
   } catch (error) {
-    deps.releaseMember(userId);
+    releaseAgents(userId);
     return json(200, {
       ok: false,
       ready: false,
@@ -792,7 +857,7 @@ async function disableMove(userId: string): Promise<Response> {
     clearMemberMoving(userId);
     // Back on the member's host.
     deps.appsArrive(userId, left);
-    deps.releaseMember(userId);
+    releaseAgents(userId);
     return json(200, {
       ok: false,
       ready: false,
@@ -825,7 +890,7 @@ async function disableMove(userId: string): Promise<Response> {
   clearMemberMoving(userId);
   // On the office's host now.
   deps.appsArrive(userId, left);
-  deps.releaseMember(userId);
+  releaseAgents(userId);
   moved.done();
   const behind = moved.left ?? [];
   const warnings = [
@@ -894,7 +959,7 @@ function startPlace(
     )
     .finally(() => {
       placeJobs.delete(userId);
-      goingOn.delete(userId);
+      endCall(userId, null);
     });
   return json(200, {
     ok: true,
@@ -916,9 +981,9 @@ async function runPlace(
   job: { placed: number; total: number },
 ): Promise<MovedInOutcome> {
   try {
-    await deps.holdMember(userId);
+    await holdAgents(userId);
   } catch (error) {
-    deps.releaseMember(userId);
+    releaseAgents(userId);
     return {
       failed: `cannot stop the member's agents: ${(error as Error).message}`,
       kept: false,
@@ -928,7 +993,7 @@ async function runPlace(
   try {
     left = await deps.appsLeave(userId);
   } catch (error) {
-    deps.releaseMember(userId);
+    releaseAgents(userId);
     return { failed: (error as Error).message, kept: false };
   }
   markMemberMoving(userId);
@@ -944,7 +1009,7 @@ async function runPlace(
       left2.push(`cannot start their apps: ${(error as Error).message}`);
     }
     try {
-      deps.releaseMember(userId);
+      releaseAgents(userId);
     } catch (error) {
       left2.push(`cannot release their agents: ${(error as Error).message}`);
     }
@@ -1083,9 +1148,9 @@ async function goOn(
   oldOrigin: MemberOsUserOrigin,
 ): Promise<Response> {
   try {
-    await deps.holdMember(userId);
+    await holdAgents(userId);
   } catch (error) {
-    deps.releaseMember(userId);
+    releaseAgents(userId);
     return notTaken(
       userId,
       `cannot stop the member's agents: ${(error as Error).message}`,
@@ -1095,7 +1160,7 @@ async function goOn(
   try {
     plan = deps.planMove(userId, deps.memberAgents(userId));
   } catch (error) {
-    deps.releaseMember(userId);
+    releaseAgents(userId);
     return notTaken(
       userId,
       `cannot plan the file move: ${(error as Error).message}`,
@@ -1105,18 +1170,10 @@ async function goOn(
   try {
     left = await deps.appsLeave(userId);
   } catch (error) {
-    deps.releaseMember(userId);
+    releaseAgents(userId);
     return notTaken(userId, (error as Error).message);
   }
   markMemberMoving(userId);
-  // The record says the files move until they have: an office that stops
-  // before then keeps the member not ready until enable runs again.
-  recordMemberOsUser(
-    userId,
-    { name: osUser.name, uid: osUser.uid },
-    { moving: true, ...origin },
-  );
-  forgetMemberCodeVerdicts(osUser.uid);
   let staged: StagedMove | null = null;
   const fail = async (reason: string): Promise<Response> => {
     if (staged)
@@ -1145,9 +1202,21 @@ async function goOn(
     clearMemberMoving(userId);
     // Back on the host they left.
     deps.appsArrive(userId, left);
-    deps.releaseMember(userId);
+    releaseAgents(userId);
     return notTaken(userId, reasonWithPrivateApps(reason, left));
   };
+  // The record says the files move until they have: an office that stops
+  // before then keeps the member not ready until enable runs again.
+  try {
+    recordMemberOsUser(
+      userId,
+      { name: osUser.name, uid: osUser.uid },
+      { moving: true, ...origin },
+    );
+  } catch (error) {
+    return fail(`cannot record the OS user: ${(error as Error).message}`);
+  }
+  forgetMemberCodeVerdicts(osUser.uid);
   const end = Date.now() + deps.connectWaitMs;
   let connected = false;
   for (;;) {
@@ -1200,7 +1269,7 @@ async function goOn(
   clearMemberMoving(userId);
   // On the member's own host now; their data has moved.
   deps.appsArrive(userId, left);
-  deps.releaseMember(userId);
+  releaseAgents(userId);
   if (marked)
     return notTaken(
       userId,

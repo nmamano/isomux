@@ -43,6 +43,9 @@ export interface CodexTransport {
     handler: (code: number | null, signal: NodeJS.Signals | null) => void,
   ): () => void;
   close(): Promise<void>;
+  // Resolves when the client is closed and nothing of its App Server runs.
+  // Absent on a stand-in with no process.
+  processEnded?(): Promise<void>;
 }
 
 // What the parts of a CodexSession (rate limits, background work) read of it

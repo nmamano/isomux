@@ -1,7 +1,8 @@
 // The apps an agent made when its manager changes (task cf032293). The
 // properties:
-// - each app the agent made that the old manager owns moves, except those a
-//   host move keeps; apps of other agents and of a third member stay;
+// - each app the agent made that the old manager owns moves; a host move
+//   names the ones that do, and each moves only as it was judged; apps of
+//   other agents and of a third member stay;
 // - only an app whose record names the new manager afterwards loses its
 //   grants, in the old manager's secrets only, so an update that fails or
 //   does nothing leaves that app with the old manager and its secrets;
@@ -79,7 +80,7 @@ function world(
 const names = (apps: { name: string }[]) => apps.map((a) => a.name).sort();
 
 describe("moveAgentApps", () => {
-  it("moves the agent's apps the old manager owns, except kept ones, and releases only the moved apps' grants in the old manager's secrets", () => {
+  it("moves the agent's apps the old manager owns that are named, and releases only the moved apps' grants in the old manager's secrets", () => {
     const w = world(
       [
         record("feed", 1),
@@ -97,7 +98,13 @@ describe("moveAgentApps", () => {
       agentId: AGENT,
       from: ALICE,
       to: BEA,
-      keepApps: new Set(["kept"]),
+      only: [
+        { name: "feed", createdAt: 1, cwd: "/srv/app" },
+        { name: "hook", createdAt: 2, cwd: "/srv/app" },
+        // Named, and still not this change's to move.
+        { name: "theirs", createdAt: 4, cwd: "/srv/app" },
+        { name: "cleos", createdAt: 5, cwd: "/srv/app" },
+      ],
     });
 
     expect(names(result.moved)).toEqual(["feed", "hook"]);
@@ -121,6 +128,33 @@ describe("moveAgentApps", () => {
     );
   });
 
+  it("moves a named app only as it was judged: the same registration in the same folder", () => {
+    const w = world([
+      record("same", 1),
+      record("again", 7),
+      record("elsewhere", 3, { cwd: "/home/alice/app" }),
+      record("late", 4),
+    ]);
+    const result = moveAgentApps(w.deps, {
+      agentId: AGENT,
+      from: ALICE,
+      to: BEA,
+      only: [
+        { name: "same", createdAt: 1, cwd: "/srv/app" },
+        { name: "again", createdAt: 2, cwd: "/srv/app" },
+        { name: "elsewhere", createdAt: 3, cwd: "/srv/app" },
+      ],
+    });
+    expect(names(result.moved)).toEqual(["same"]);
+    expect(["same", "again", "elsewhere", "late"].map(w.ownerOf)).toEqual([
+      "u-bea",
+      ALICE,
+      ALICE,
+      ALICE,
+    ]);
+    expect(w.released.map((r) => r.grant.name)).toEqual(["same"]);
+  });
+
   it("releases nothing for an app whose update threw or changed nothing; the others still move and release", () => {
     const w = world(
       [record("first", 1), record("broken", 2), record("idle", 3)],
@@ -132,7 +166,7 @@ describe("moveAgentApps", () => {
       agentId: AGENT,
       from: ALICE,
       to: BEA,
-      keepApps: new Set(),
+      only: null,
     });
 
     // The move reached the first app, and not the other two.
@@ -162,7 +196,7 @@ describe("moveAgentApps", () => {
       agentId: AGENT,
       from: null,
       to: BEA,
-      keepApps: new Set(),
+      only: null,
     });
     expect(names(result.moved)).toEqual(["loose"]);
     expect(["loose", "alices"].map(w.ownerOf)).toEqual(["u-bea", ALICE]);
@@ -176,7 +210,7 @@ describe("moveAgentApps", () => {
       agentId: AGENT,
       from: ALICE,
       to: BEA,
-      keepApps: new Set(),
+      only: null,
     });
     expect(names(result.moved)).toEqual(["feed"]);
     expect(w.ownerOf("feed")).toBe("u-bea");

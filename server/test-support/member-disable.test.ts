@@ -3,8 +3,8 @@
 // b94dfd25). The member is isolated and connected through the real connect
 // (member-host-fixture.ts); each step of the move is a recording dep. The
 // properties: the refusals come before any hold (not isolated, not
-// connected, a move in progress); keepFiles forgets the member with no
-// move; a disable holds, plans and moves after the hold, writes the pins
+// connected, a move in progress); keepFiles holds and forgets the member with
+// no move; a disable holds, plans and moves after the hold, writes the pins
 // after the files, removes the member's copy after the pins, and forgets the
 // record last; a failure at any step keeps the record and the member's copy,
 // undoes the office's side once it was written, and releases.
@@ -202,12 +202,19 @@ describe("disable", () => {
     expect(memberOsUserState(alice).kind).toBe("isolated");
   });
 
-  it("with keepFiles, forgets the member with no move, even when not connected", async () => {
-    moveDeps();
+  it("with keepFiles, holds and then forgets the member with no move, even when not connected", async () => {
+    moveDeps(undefined, true);
     forgetMemberHost(alice);
-    const answer = await disable({ keepFiles: true });
-    expect(answer.body).toEqual({ ok: true, kept: true });
-    expect(steps).toEqual([]);
+    const disabled = disable({ keepFiles: true });
+    for (let i = 0; i < 200 && !steps.includes("hold"); i++) await Bun.sleep(1);
+    await Bun.sleep(5);
+    expect([steps, memberOsUserState(alice).kind]).toEqual([
+      ["hold"],
+      "isolated",
+    ]);
+    for (const release of holds.splice(0)) release();
+    expect((await disabled).body).toEqual({ ok: true, kept: true });
+    expect(steps).toEqual(["hold", "held", "release"]);
     expect(memberOsUserState(alice).kind).toBe("none");
   });
 

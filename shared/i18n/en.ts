@@ -4677,6 +4677,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "These apps stay with the previous manager, because their folders cannot be used under the new manager: {apps}.",
   "systemEntries.hostMove.failed":
     "The manager change failed, and nothing changed: {reason}",
+  "systemEntries.hostMove.moving":
+    "The agent is moving to another OS user. Try again when the move has ended.",
   "systemEntries.hostMove.left.one":
     "{count} conversation did not move with the agent: {reason}.",
   "systemEntries.hostMove.left.other":

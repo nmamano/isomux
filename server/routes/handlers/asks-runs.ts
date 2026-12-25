@@ -16,6 +16,7 @@ import { RUN_NOT_YOURS } from "../../identity/member-reach.ts";
 import type { AskCommandRun } from "../../../shared/types.ts";
 import { isPolicyFailure } from "../../policy/schedules.ts";
 import { AsksUnavailableError } from "../../ask-persistence.ts";
+import { AgentMovingError } from "../../agent-host-work.ts";
 import { askVisibleToChecked } from "../../ask-audience.ts";
 import type { AsksDeps } from "./asks.ts";
 import type { AskHandlerContext } from "./asks-context.ts";
@@ -193,6 +194,8 @@ export function askRuns(
         );
       }
       if (err instanceof AsksUnavailableError) throw err;
+      if (err instanceof AgentMovingError)
+        return fail(409, "move_in_progress", err.message);
       console.error(`[asks] ${entry.id}: the command could not start:`, err);
       return fail(500, "run_failed", "The command could not start.");
     }

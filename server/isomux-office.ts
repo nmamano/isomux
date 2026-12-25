@@ -53,6 +53,7 @@ import {
   moveAgentApps,
   moveApps,
   type AppOwnerMove,
+  type JudgedApp,
 } from "./app-owner-move.ts";
 import { type ExtensionWsData } from "./browser-extension-service";
 import { type ComputerWsData } from "./computer-service";
@@ -803,6 +804,7 @@ import {
   setAgentHostMoveWiring,
   type ManagerTransferResult,
 } from "./agent-host-move.ts";
+import { memberSwitchRunning } from "./agent-host-work.ts";
 import { moveLeftReason } from "./member-move-left.ts";
 import { identityFromSession } from "./identity/session.ts";
 
@@ -3154,6 +3156,14 @@ async function transferAgentManager(
     };
   const from = before.userId;
   if (from === toUserId) return before;
+  if (memberSwitchRunning(from) || memberSwitchRunning(toUserId))
+    return {
+      ok: false,
+      status: 409,
+      code: "move_in_progress",
+      reason:
+        "The files of the old or the new manager are moving. Try again later.",
+    };
   if (!sameAgentHost(from, toUserId)) {
     const moved = await moveAgentHost(agentId, toUserId, changedBy);
     return moved.ok ? moved.agent : moved;
@@ -3194,7 +3204,7 @@ async function transferAgentManager(
       code: "member_os_user",
       reason: `${before.name} runs as another OS user than this member's agents now; try again`,
     };
-  made.transfer(to, new Set());
+  made.transfer(to, null);
   return agentManager.getAgent(agentId) ?? info;
 }
 
@@ -3237,10 +3247,10 @@ function wireAgentHostMove(): void {
           (app) =>
             app.createdByAgentId === agentId && app.userId === fromUserId,
         ),
-    transferMade: (agentId, fromUserId, toUserId, keepApps) => {
+    transferMade: (agentId, fromUserId, toUserId, apps) => {
       const to = getUserById(toUserId);
       if (!to) return;
-      madeRecordsMove(agentId, fromUserId).transfer(to, keepApps);
+      madeRecordsMove(agentId, fromUserId).transfer(to, apps);
     },
     systemLine: (agentId, reason) =>
       agentManager.addSystemNote(
@@ -3291,8 +3301,8 @@ function moveAppsBetween(
 // The apps, schedules and webhooks the agent made that its old manager
 // `from` still owns: a record the agent made that a third member owns now
 // is that member's and stays. Snapshot before the manager change, transfer
-// after it. Apps named in `keepApps` stay with `from` (a host move whose
-// new host must not run them).
+// after it. `only`: the apps a host move judged for the new host; any other
+// app stays with `from`. Null: every app moves (a change on one host).
 function madeRecordsMove(agentId: string, from: string | null) {
   const made = (record: { createdByAgentId?: string; userId: string | null }) =>
     record.createdByAgentId === agentId && record.userId === from;
@@ -3301,7 +3311,7 @@ function madeRecordsMove(agentId: string, from: string | null) {
   return {
     transfer(
       to: { id: string; name: string },
-      keepApps: ReadonlySet<string>,
+      only: readonly JudgedApp[] | null,
     ): void {
       // Each moved app and each secret it lost is a target of the manager
       // change's audit row.
@@ -3315,7 +3325,7 @@ function madeRecordsMove(agentId: string, from: string | null) {
               secretStore.releaseApp(userId, grant),
             noteTarget: noteAuditTarget,
           },
-          { agentId, from, to, keepApps },
+          { agentId, from, to, only },
         );
       } catch (err) {
         console.error(`[manager] the apps of ${agentId} did not move:`, err);
@@ -4134,7 +4144,11 @@ function buildExecutorDeps(
           !buildLiveGuardDeps().hasRoomAccess(identity, target.roomId)
         )
           return "unavailable";
-        return { id: target.id, name: target.name };
+        return {
+          id: target.id,
+          name: target.name,
+          userId: target.userId ?? null,
+        };
       },
       // The token and its environment file, written together. A failure to
       // write the file takes the hash back, so an app either has a usable

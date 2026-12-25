@@ -59,6 +59,7 @@ import {
   FRAME_STDERR,
   FRAME_STDIN,
   FRAME_STDOUT,
+  RUNNER_KILL_GRACE_MS,
   RUNNER_READ_MAX,
   type ClientControl,
   type Frame,
@@ -161,9 +162,6 @@ const ENTRY_DIR = join(import.meta.dir, "entries");
 export { RUNNER_READ_MAX };
 let readMax = RUNNER_READ_MAX;
 
-// After the server's connection closes, the process group gets SIGTERM, and
-// SIGKILL if it is still there after this delay.
-const KILL_GRACE_MS = 5000;
 // Pause a child's output while this much is queued for the server.
 const HIGH_WATER_BYTES = 4 * 1024 * 1024;
 
@@ -881,7 +879,7 @@ function stopGroup(
 export function startRunner(options: RunnerOptions): { stop(): void } {
   const readPeerUid =
     options.readPeerUid ?? ((fd) => readPeerCredentials(fd)?.uid ?? null);
-  const graceMs = options.killGraceMs ?? KILL_GRACE_MS;
+  const graceMs = options.killGraceMs ?? RUNNER_KILL_GRACE_MS;
   const pollMs = options.groupPollMs ?? 50;
   readMax = options.readMax ?? RUNNER_READ_MAX;
   const open = new Set<RunnerSocket>();

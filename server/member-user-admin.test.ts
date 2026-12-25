@@ -1166,6 +1166,38 @@ describe("go-on moves the member's files", () => {
     releaseMemberMoves([alice]);
   });
 
+  it("refuses the go-on of a member whose agent moves to or from another host, until the last such move ended", async () => {
+    const alice = member("Alice");
+    const bob = member("Bob");
+    moveDeps(alice);
+    // Alice has no OS user: moves of two of her agents run side by side.
+    expect(claimMemberMoves([], [alice])).toBe(true);
+    expect(claimMemberMoves([bob], [alice])).toBe(true);
+    try {
+      for (const left of [2, 1]) {
+        const { status, body } = await goOn(alice);
+        expect([left, status, body.error, steps]).toEqual([
+          left,
+          409,
+          "move_in_progress",
+          [],
+        ]);
+        releaseMemberMoves(left === 2 ? [bob] : [], [alice]);
+      }
+    } finally {
+      releaseMemberMoves([bob]);
+    }
+    const first = goOn(alice);
+    for (let i = 0; i < 200 && !steps.includes("hold"); i++) await Bun.sleep(1);
+    expect(steps).toEqual(["hold"]);
+    // The other way: her go-on refuses such a move, and it claims nobody.
+    expect(claimMemberMoves([bob], [alice])).toBe(false);
+    expect(claimMemberMoves([bob])).toBe(true);
+    releaseMemberMoves([bob]);
+    releaseHold();
+    expect((await first).body).toMatchObject({ ok: true, ready: true });
+  });
+
   it("holds nothing when go-on refuses (another OS user, a mismatched record)", async () => {
     const alice = member("Alice");
     const bob = member("Bob");

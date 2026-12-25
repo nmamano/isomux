@@ -3,6 +3,7 @@ import { hostFor } from "./member-hosts.ts";
 import { recordAudit } from "./audit-store.ts";
 import type { ManagedAgent } from "./internal-types.ts";
 import type { AgentHost } from "./agent-host.ts";
+import type { AgentHostWork } from "./agent-host-work.ts";
 import { startTerminalRecording } from "./terminal-recorder.ts";
 
 const MAX_PTY_BUFFER = 100_000;
@@ -35,6 +36,9 @@ export interface TerminalDeps {
   host?: AgentHost;
   // The office setting "Record terminals", read at each terminal start.
   recordTerminals?: () => boolean;
+  // Refuses a start while the agent moves to another host, and lets that
+  // move end the terminal (agent-host-work.ts).
+  hostWork?: Pick<AgentHostWork, "assertMayStart" | "track">;
 }
 
 function sidecarSend(managed: ManagedAgent, msg: Record<string, unknown>) {
@@ -112,6 +116,7 @@ export function openTerminal(
 
   let env: { shell: string; env: Record<string, string> };
   try {
+    deps.hostWork?.assertMayStart(agentId);
     env = terminalEnv(managed, deps);
   } catch (error) {
     console.warn(`[terminal] cannot open PTY for ${agentId}:`, error);
@@ -130,6 +135,15 @@ export function openTerminal(
   const sidecar = host.spawnPipe(argv);
 
   managed.ptySidecar = sidecar;
+  deps.hostWork?.track(agentId, {
+    what: "the terminal",
+    done: sidecar.exited,
+    end: (force) => {
+      if (managed.ptySidecar === sidecar) endTerminal(managed, deps);
+      else sidecar.kill();
+      if (force) sidecar.kill("SIGKILL");
+    },
+  });
   // A new terminal starts with the current environment.
   managed.ptyEnvStale = false;
   // The setting applies at the start: a running session keeps its state.
@@ -317,6 +331,24 @@ export function closeTerminal(
   managed.ptySidecar = null;
   managed.ptyBuffer = "";
   endSession(managed);
+}
+
+// Ends the agent's terminal for a move or a manager change: from here its
+// output and input go nowhere, and the panels hear that it ended.
+export function endTerminal(
+  managed: ManagedAgent,
+  deps: Pick<TerminalDeps, "emit">,
+): void {
+  const sidecar = managed.ptySidecar;
+  if (!sidecar) return;
+  sidecarSend(managed, { type: "kill" });
+  managed.ptySidecar = null;
+  managed.ptyBuffer = "";
+  endSession(managed);
+  try {
+    sidecar.kill();
+  } catch {}
+  deps.emit({ type: "terminal_exit", agentId: managed.info.id, exitCode: 0 });
 }
 
 export function restartTerminal(

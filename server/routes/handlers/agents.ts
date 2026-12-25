@@ -134,10 +134,10 @@ import {
 } from "../../identity/agent-fit.ts";
 import { resolveAgentCwd } from "../../agent-folder.ts";
 import {
-  agentHostMoving,
   isHostMoveRefusal,
   type ManagerTransferResult,
 } from "../../agent-host-move.ts";
+import { agentHostChanging } from "../../agent-host-work.ts";
 
 // Discriminated results for the response-driven trio: the index closures own the
 // compound logic (validateCwd / saveRecentCwd / spawn null-disambiguation) and
@@ -193,7 +193,10 @@ export type EditResult =
   // The customInstructions blob changed since the caller's read: carries the
   // CURRENT version so the caller can re-read and
   // retry. Mapped to 409 version_conflict.
-  | { ok: false; reason: "version_conflict"; version: string };
+  | { ok: false; reason: "version_conflict"; version: string }
+  // A move to another host started while the edit's folder or engine was
+  // checked: nothing changed. HTTP 409.
+  | { ok: false; reason: "move_in_progress" };
 // revive delegates to the core, which already returns this discriminated shape.
 export type ReviveResult =
   | { ok: true; agent: AgentInfo }
@@ -410,22 +413,27 @@ function malformedAgentFields(b: Record<string, unknown>): boolean {
 const NO_FOLDER_MESSAGE =
   "Your permission pack does not let you set a folder. Your agents work in their room's folder.";
 
-// While the agent moves to another OS user (agent-host-move.ts), what
-// would change the files or the setup the move planned is refused.
-function movingRefusal(agentId: string) {
-  return agentHostMoving(agentId)
-    ? fail(
-        409,
-        "move_in_progress",
-        "This agent is moving to another OS user. Try again after the manager change.",
-      )
+// While the agent moves to another OS user, by its own move or with its
+// manager (agent-host-work.ts), what would change the files or the setup the
+// move planned is refused.
+function movingRefusal(deps: Pick<AgentsDeps, "getAgent">, agentId: string) {
+  return agentHostChanging(agentId, deps.getAgent(agentId)?.userId)
+    ? movingFailure()
     : null;
+}
+
+function movingFailure() {
+  return fail(
+    409,
+    "move_in_progress",
+    "This agent is moving to another OS user. Try again when the move has ended.",
+  );
 }
 
 export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
   return {
     "agents.kill": async (ctx) => {
-      const moving = movingRefusal(ctx.params.id);
+      const moving = movingRefusal(deps, ctx.params.id);
       if (moving) return moving;
       await deps.kill(ctx.params.id);
       return noContent();
@@ -467,6 +475,7 @@ export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
       if (r.ok) return ok(instructionsRes(r.agent.customInstructions));
       if (r.reason === "version_conflict")
         return instructionsConflict(r.version);
+      if (r.reason === "move_in_progress") return movingFailure();
       return fail(
         r.reason === "agent_not_found" ? 404 : 400,
         r.reason,
@@ -837,7 +846,7 @@ export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
       } = b as EditAgentReq & AgentEdit;
       const changes: AgentEdit = fields;
       if (changes.cwd !== undefined || changes.agentType !== undefined) {
-        const moving = movingRefusal(ctx.params.id);
+        const moving = movingRefusal(deps, ctx.params.id);
         if (moving) return moving;
       }
       // A member with a permission pack changes no agent's folder.
@@ -878,6 +887,7 @@ export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
             { version: r.version },
           );
         }
+        if (r.reason === "move_in_progress") return movingFailure();
         if (isFolderFailureCode(r.reason)) return fail(500, r.reason);
         const status =
           r.reason === "invalid_cwd"
@@ -921,7 +931,7 @@ export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
     },
 
     "agents.setPrivileged": async (ctx) => {
-      const moving = movingRefusal(ctx.params.id);
+      const moving = movingRefusal(deps, ctx.params.id);
       if (moving) return moving;
       // The route is double-gated (agent:privilege cap + userScope guard), so by
       // here the caller is a USER with access to :id. Shape-check the body and
@@ -944,7 +954,7 @@ export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
     "agents.setAccess": async (ctx) => {
       // Double-gated like agents.setPrivileged. The body is {access}; a pack
       // is refused, not dropped: the stop alone sets the token limits.
-      const moving = movingRefusal(ctx.params.id);
+      const moving = movingRefusal(deps, ctx.params.id);
       if (moving) return moving;
       const body = ctx.body;
       if (typeof body === "object" && body !== null && "pack" in body)

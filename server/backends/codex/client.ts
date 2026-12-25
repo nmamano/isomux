@@ -248,6 +248,8 @@ export class JsonRpcLiteClient {
   private releaseLaunchGate: (() => void) | null = null;
   // Set while start() waits for another launch to open the home.
   private wakeLaunchWaiter: (() => void) | null = null;
+  // The child exited, could not start, or never will.
+  private readonly childOver = Promise.withResolvers<void>();
   // The card key initialize() signs in with; set by start().
   private providerKey: string | null = null;
   // The office access token this app-server holds (officeAuth).
@@ -403,6 +405,13 @@ export class JsonRpcLiteClient {
       this.starting = false;
     }
 
+    child.once("exit", () => this.childOver.resolve());
+    // After a start that failed (no exit).
+    child.once("close", () => this.childOver.resolve());
+    child.once("error", () => {
+      if (child.pid === undefined) this.childOver.resolve();
+    });
+
     child.stdout.setEncoding("utf8");
     child.stderr?.setEncoding("utf8");
 
@@ -553,6 +562,8 @@ export class JsonRpcLiteClient {
       this.killed = true;
       void this.endGroup();
     }
+    // A closed client starts no child any more (start()).
+    if (!this.child) this.childOver.resolve();
     this.closed = true;
     this.wakeLaunchWaiter?.();
     this.releaseLaunchGate?.();
@@ -886,6 +897,20 @@ export class JsonRpcLiteClient {
   }
   pid(): number | undefined {
     return this.child?.pid;
+  }
+
+  /**
+   * Resolves when the App Server's process group has ended, or once the
+   * client was closed before it started one. Unlike endGroup, it has no time
+   * bound. On a runner the group is another OS user's, so there it is the
+   * launcher's exit, reported once the native codex closed their output.
+   */
+  async processEnded(): Promise<void> {
+    await this.childOver.promise;
+    const pid = this.child?.pid;
+    if (this.onRunner || pid === undefined) return;
+    await this.endGroup();
+    while (localGroupAlive(pid)) await Bun.sleep(GROUP_POLL_MS);
   }
 
   /**
