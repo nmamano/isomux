@@ -155,6 +155,8 @@
   .site-footer .footer-columns {
     justify-content: space-between;
     gap: 20px 8px;
+    /* Three groups side by side fit with larger text too. */
+    font-size: min(0.85rem, 3.8vw);
   }
 }
 /* Three groups do not fit in every language. */
@@ -162,5 +164,6 @@
   .site-footer .footer-columns {
     display: grid;
     grid-template-columns: repeat(2, auto);
+    font-size: inherit;
   }
 }
