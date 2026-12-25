@@ -819,8 +819,9 @@
       #get-started {
         max-width: 1100px;
       }
+      /* The quotes stand as far from the clips as from the buttons above. */
       #features {
-        padding-top: 16px;
+        padding-top: 76px;
       }
       #get-started {
         padding-bottom: 0;
@@ -855,6 +856,16 @@
 
       #whole-office {
         max-width: 1100px;
+      }
+      /* The button belongs to the office above it: the shadow in the picture
+         is the space between them. */
+      @media not all and (max-width: 700px) {
+        #whole-office {
+          padding-bottom: 0;
+        }
+        #closing {
+          padding-top: 0;
+        }
       }
       /* Chinese breaks only after a comma or at a <wbr>, not inside a word. */
       .hero h1,
@@ -1167,6 +1178,9 @@
       /* One quote per screen: the words in the middle of the longest quote's
          height, the author below, and the arrows on the author's line. */
       @media (max-width: 860px) {
+        #features {
+          padding-top: 44px;
+        }
         .quote-box {
           --author-lines: 2;
         }
