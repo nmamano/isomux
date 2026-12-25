@@ -3,7 +3,7 @@
 //
 // Checkout is the only place a customer's chosen office name arrives, and the
 // design refuses a name that is not a DNS label or that shadows a hostname we
-// serve centrally. Both are pure syntax rules and both are here.
+// serve centrally. Both are pure syntax rules, in ../office-name.ts.
 //
 // Cross-account UNIQUENESS is deliberately not here: it needs a durable
 // reservation taken at signup, and signup is slice 4's web app. Nothing in this
@@ -16,6 +16,7 @@
 // subscription, never from a session or a success_url.
 
 import type { FormValue, StripeClient } from "./client.ts";
+import { validateOfficeName } from "../office-name.ts";
 import { createOwnedCustomer } from "./test-clock.ts";
 import {
   META_ACCOUNT,
@@ -24,89 +25,6 @@ import {
   META_REINSTATEMENT,
   META_OFFICE_NAME,
 } from "./metadata.ts";
-
-/**
- * Names we serve centrally, so a customer's office may not take them.
- *
- * The design's list plus the obvious operational neighbours. It is a plain
- * constant rather than configuration: a name that shadows our own hostnames is
- * wrong on every deployment, not just this one.
- */
-const RESERVED_OFFICE_NAMES = new Set([
-  "admin",
-  "api",
-  "apps",
-  "assets",
-  "auth",
-  "billing",
-  "blog",
-  "cdn",
-  "cloud",
-  "dashboard",
-  "dev",
-  "docs",
-  "ftp",
-  "help",
-  "imap",
-  "isomux",
-  "localhost",
-  "login",
-  "mail",
-  "ns1",
-  "ns2",
-  "smtp",
-  "staging",
-  "static",
-  "status",
-  "support",
-  "test",
-  "webhook",
-  "webhooks",
-  "www",
-]);
-
-export type NameVerdict = { ok: true } | { ok: false; reason: string };
-
-/**
- * A customer's office name: a DNS label, and not one of ours.
- *
- * Strict on purpose. The name becomes a hostname, a certificate subject and the
- * origin of every link and cookie the customer holds, and the design makes it
- * immutable after provisioning - so a name that merely "mostly works" is a
- * problem nobody can fix later.
- */
-export function validateOfficeName(raw: string): NameVerdict {
-  if (raw !== raw.toLowerCase()) {
-    return { ok: false, reason: "an office name must be lower case" };
-  }
-  if (raw.length < 1 || raw.length > 63) {
-    return {
-      ok: false,
-      reason: "an office name must be 1 to 63 characters (it is one DNS label)",
-    };
-  }
-  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(raw)) {
-    return {
-      ok: false,
-      reason:
-        "an office name may hold only a-z, 0-9 and hyphens, and must start and " +
-        "end with a letter or digit",
-    };
-  }
-  if (raw.startsWith("xn--")) {
-    return {
-      ok: false,
-      reason: "an office name may not start with xn-- (reserved for punycode)",
-    };
-  }
-  if (RESERVED_OFFICE_NAMES.has(raw)) {
-    return {
-      ok: false,
-      reason: `"${raw}" is a hostname we serve centrally, so an office cannot take it`,
-    };
-  }
-  return { ok: true };
-}
 
 // --------------------------------------------------------- verified discounts
 

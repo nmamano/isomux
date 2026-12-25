@@ -2625,9 +2625,10 @@ hand when they get in the way.
 ### What this slice does NOT do
 
 - No web app and no sign-in - both arrived in slice 4a (below), which is also
-  where a name became unique across accounts. `validateOfficeName` still
-  enforces only the DNS-label syntax and the reserved-name refusal, which are
-  pure Checkout-boundary rules; nothing in this section, and nothing in the
+  where a name became unique across accounts. `validateOfficeName`
+  (`office-name.ts`, which the signup form also runs in the browser) enforces
+  only the DNS-label syntax and the reserved-name refusal, which are pure
+  Checkout-boundary rules; nothing in this section, and nothing in the
   metadata it writes, makes a name unique.
 - No resume from suspension - it arrived later (see "Resume, and the box that
   must never be resumed", below): when Stripe reports the subscription healthy

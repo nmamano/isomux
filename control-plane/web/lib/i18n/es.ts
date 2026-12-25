@@ -47,6 +47,7 @@ export const es: Catalog = {
   "signIn.emailSubmit": "Enviarme un enlace por correo",
   "signIn.emailSent":
     "Hemos enviado un enlace de inicio de sesión a {email}. Funciona una vez, durante {minutes} minutos.",
+  "signIn.emailAnother": "Usar otro correo",
   "signIn.emailInvalid": "Escribe una dirección de correo electrónico.",
   "signIn.emailUnavailable":
     "El inicio de sesión por correo no funciona por un problema nuestro. Inténtalo más tarde o escribe a {support}.",
@@ -175,7 +176,9 @@ export const es: Catalog = {
   "policy.notice":
     "Antes de pagar, revisa <terms>Terms of Service</terms>, <privacy>Privacy Policy</privacy> y <refund>Refund Policy</refund>.",
 
-  "plan.priceLine": "{amount} por {period}",
+  "plan.priceLine": "{amount}/{period}",
+  "plan.amount.usd": "{amount}\u00a0USD",
+  "plan.amount.eur": "{amount}\u00a0€",
   "plan.period.month": "mes",
   "plan.nameAndPrice": "{plan}, {price}",
 
@@ -495,6 +498,18 @@ export const es: Catalog = {
   "refusals.reinstatementSubscriptionNotFound":
     "No hemos encontrado esa suscripción.",
   "refusals.reinstatementAlreadyReinstated": "Esta oficina ya está reactivada.",
+  "refusals.signupNameEmpty": "Escribe un nombre para tu oficina.",
+  "refusals.signupNameTooLong": "Usa 63 caracteres como máximo.",
+  "refusals.signupNameCharacters": "Usa solo letras (a-z), números y guiones.",
+  "refusals.signupNamePunycode": "Un nombre no puede empezar por xn--.",
+  "refusals.signupNameReserved": "Este nombre está reservado. Elige otro.",
+  "refusals.signupNameTaken": "Este nombre ya está en uso. Elige otro.",
+  "refusals.signupHeldCheckout":
+    "Ya has empezado esta oficina con otro plan u otro código promocional. Completa ese pago desde Tus oficinas.",
+  "refusals.signupUnpaidOffice":
+    "Tienes una oficina sin pagar. Completa primero ese pago desde Tus oficinas.",
+  "refusals.signupOfficeLimit":
+    "Ahora mismo no podemos aceptar oficinas nuevas. Inténtalo más tarde.",
   "errors.rateLimited":
     "Demasiados intentos desde tu red. Vuelve a intentarlo en unos minutos.",
   // ------------------------------------------------------------- enterprise

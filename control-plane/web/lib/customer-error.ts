@@ -111,11 +111,11 @@ export function customerFailure(
  * Make an explicitly safe refusal a complete, capitalized sentence.
  *
  * THE REFUSAL ITSELF IS NOT TRANSLATED HERE. A refusal from the control plane's
- * tables (cancel.ts, reinstatement.ts) goes out with its code beside it, and the
- * office page words the code in the reader's language (refusalText in
- * components/office-view.tsx), so this sentence is only its fallback. A refusal
- * with no code (a rejected office name, a coupon the provider would not verify)
- * is English prose with no id to key on, and reads as this. The wrapper's own
+ * tables (cancel.ts, reinstatement.ts, signup.ts) goes out with its code beside
+ * it, and the page words the code in the reader's language (refusalText in
+ * lib/i18n/refusal-text.ts), so this sentence is only its fallback. A refusal
+ * with no code (a coupon the provider would not verify) is English prose with
+ * no id to key on, and reads as this. The wrapper's own
  * punctuation is what this adds, and it is the same in every language.
  * `language` is here for the one branch that produces copy of our own: an empty
  * refusal, which becomes an opaque failure sentence.
@@ -136,18 +136,15 @@ export function safeCustomerReason(
       context,
       deps,
     );
-  const capitalized = /^[a-z]/.test(trimmed)
-    ? trimmed[0].toUpperCase() + trimmed.slice(1)
-    : /^[A-Z]/.test(trimmed)
-      ? trimmed
-      : `Request refused: ${trimmed}`;
+  // A sentence that starts with a quoted name stays as it is.
+  const capitalized = trimmed[0].toUpperCase() + trimmed.slice(1);
   return /[.!?]$/.test(capitalized) ? capitalized : `${capitalized}.`;
 }
 
 /**
  * What the customer reads for a refusal. Its source's `kind` decides: a
  * "customer" refusal shows its own sentence and goes out with its code, so the
- * office page can word it in the reader's language; any other is the opaque
+ * page can word it in the reader's language; any other is the opaque
  * failure sentence with a reference, and carries no code.
  */
 export function refusedResult(

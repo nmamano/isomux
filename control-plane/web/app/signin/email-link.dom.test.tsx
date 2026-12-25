@@ -296,6 +296,49 @@ describe("the sign-in page", () => {
     expect(find("email-link-status")?.textContent?.trim()).toBeTruthy();
   });
 
+  // A person can see only after the send that the address is wrong.
+  test.each(["hosted", "enterprise"] as const)(
+    "on the %s page, the sent address can be corrected and sent again",
+    async (product) => {
+      serve({
+        [PROVIDERS]: providers("google", "email-link"),
+        [REQUEST]: () => new Response("", { status: 200 }),
+      });
+      await render(createElement(SignInForm, { product }));
+      const send = () =>
+        click(
+          find("email-link-form")!.querySelector(
+            'button[type="submit"]',
+          ) as HTMLElement,
+        );
+      const address = () => find("email-link-address") as HTMLInputElement;
+      await type(address(), "user@protn.me");
+      await send();
+      expect(find("email-link-address")?.tagName ?? null).toBeNull();
+
+      expect(find("email-link-change")?.tagName ?? null).toBe("BUTTON");
+      await click(find("email-link-change")!);
+      expect(address().value).toBe("user@protn.me");
+      expect(document.activeElement === address()).toBe(true);
+      expect(find("email-link-status")?.tagName ?? null).toBeNull();
+
+      await type(address(), "user@proton.me");
+      await send();
+      const posted = calls
+        .filter((c) => c.url === REQUEST)
+        .map((c) => JSON.parse(c.body ?? "null") as Record<string, unknown>);
+      expect(posted.map((body) => [body.email, body.product])).toEqual(
+        ["user@protn.me", "user@proton.me"].map((email) => [
+          email,
+          product === "enterprise" ? "enterprise" : undefined,
+        ]),
+      );
+      expect(find("email-link-status")?.textContent).toContain(
+        "user@proton.me",
+      );
+    },
+  );
+
   test("a refusal is shown as the server worded it, and the form stays", async () => {
     const sentence = "server-worded refusal 7c1e";
     serve({
@@ -833,9 +876,13 @@ describe("a plan chosen on the Hosted page", () => {
       for (const text of words) expect(text.trim()).not.toBe("");
       seen.push(words);
     }
-    // Four languages, four wordings of each.
-    for (const index of [0, 1, 2, 3])
-      expect(new Set(seen.map((words) => words[index])).size).toBe(4);
+    // Four languages, four wordings of each; the plan line has one price form
+    // for Spanish and Catalan.
+    expect(
+      [0, 1, 2, 3].map(
+        (index) => new Set(seen.map((words) => words[index])).size,
+      ),
+    ).toEqual([4, 4, 3, 4]);
   });
 
   test("the developer sign-in returns to the form with the plan", async () => {

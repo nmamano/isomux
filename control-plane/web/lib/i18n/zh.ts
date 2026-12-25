@@ -32,6 +32,7 @@ export const zh: Catalog = {
   "signIn.emailSubmit": "通过邮件发送登录链接",
   "signIn.emailSent":
     "我们已向 {email} 发送登录链接。该链接只能使用一次，{minutes} 分钟内有效。",
+  "signIn.emailAnother": "使用其他邮箱",
   "signIn.emailInvalid": "请输入一个电子邮箱地址。",
   "signIn.emailUnavailable":
     "由于我们这边的问题，邮件登录暂时无法使用。请稍后再试，或写信至 {support}。",
@@ -135,7 +136,9 @@ export const zh: Catalog = {
   "signup.refusedError": "无法继续注册。请重新加载页面后重试。",
   "policy.notice":
     "付款前，请阅读 <terms>Terms of Service</terms>、<privacy>Privacy Policy</privacy> 和 <refund>Refund Policy</refund>。",
-  "plan.priceLine": "每{period} {amount}",
+  "plan.priceLine": "{amount}/{period}",
+  "plan.amount.usd": "{amount}\u00a0USD",
+  "plan.amount.eur": "€{amount}",
   "plan.period.month": "月",
   "plan.nameAndPrice": "{plan}，{price}",
   "steps.labelWaitingForPayment": "正在等待付款",
@@ -398,6 +401,17 @@ export const zh: Catalog = {
   "refusals.reinstatementOfficeNotFound": "找不到该办公室。",
   "refusals.reinstatementSubscriptionNotFound": "找不到该订阅。",
   "refusals.reinstatementAlreadyReinstated": "此办公室已恢复。",
+  "refusals.signupNameEmpty": "请输入办公室名称。",
+  "refusals.signupNameTooLong": "最多使用 63 个字符。",
+  "refusals.signupNameCharacters": "只能使用字母（a-z）、数字和连字符。",
+  "refusals.signupNamePunycode": "名称不能以 xn-- 开头。",
+  "refusals.signupNameReserved": "此名称为保留名称。请换一个。",
+  "refusals.signupNameTaken": "此名称已被使用。请换一个。",
+  "refusals.signupHeldCheckout":
+    "你已使用其他套餐或优惠码开始设置此办公室。请从“你的办公室”完成该付款。",
+  "refusals.signupUnpaidOffice":
+    "你有一间办公室尚未付款。请先从“你的办公室”完成该付款。",
+  "refusals.signupOfficeLimit": "目前无法接受新的办公室。请稍后重试。",
   "errors.rateLimited": "来自你所在网络的尝试次数过多。请几分钟后重试。",
   // ------------------------------------------------------------- enterprise
   "nav.enterprise": "企业",

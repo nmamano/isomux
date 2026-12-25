@@ -109,7 +109,10 @@ async function submitSignup(
     page.waitForURL((url) => url.pathname !== "/signup", {
       timeout: 60_000,
     }),
-    page.waitForSelector('[data-testid="signup-error"]', { timeout: 60_000 }),
+    page.waitForSelector(
+      '[data-testid="signup-error"], [data-testid="office-name-error"]',
+      { timeout: 60_000 },
+    ),
   ]).catch(() => {});
   await page.waitForLoadState("domcontentloaded").catch(() => {});
   return (await request).postData() ?? "";
@@ -118,6 +121,46 @@ async function submitSignup(
 async function errorCopy(page: Page): Promise<string> {
   const node = await page.$('[data-testid="signup-error"]');
   return node ? ((await node.textContent()) ?? "").trim() : "";
+}
+
+async function nameProblem(page: Page): Promise<string> {
+  const node = await page.$('[data-testid="office-name-error"]');
+  return node ? ((await node.textContent()) ?? "").trim() : "";
+}
+
+/** A name the form itself refuses: what the field says, whether the form was
+ * sent, and whether the field is in view below the top bar. The click is a
+ * real one from inside the field, so it fails if the page moves under it. */
+async function refusedName(
+  page: Page,
+  name: string,
+): Promise<{ shown: string; sent: boolean; inView: boolean }> {
+  await page.goto(`${BASE}/signup?another=1`);
+  await page.waitForSelector('[data-testid="signup-submit"]:not([disabled])');
+  let sent = false;
+  const onRequest = (request: { url(): string }): void => {
+    if (request.url() === `${BASE}/api/signup`) sent = true;
+  };
+  page.on("request", onRequest);
+  await page.fill('[data-testid="office-name"]', name);
+  await page.click('[data-testid="signup-submit"]');
+  await page
+    .waitForSelector('[data-testid="office-name-error"]', { timeout: 10_000 })
+    .catch(() => {});
+  await page.waitForTimeout(300);
+  page.off("request", onRequest);
+  const inView = await page.evaluate(() => {
+    const field = document.querySelector('[data-testid="office-name"]');
+    const bar = document.querySelector(".topbar");
+    if (!field || !bar) return false;
+    const box = field.getBoundingClientRect();
+    return (
+      document.activeElement === field &&
+      box.top >= bar.getBoundingClientRect().bottom &&
+      box.bottom <= window.innerHeight
+    );
+  });
+  return { shown: await nameProblem(page), sent, inView };
 }
 
 async function main(): Promise<void> {
@@ -265,8 +308,14 @@ async function main(): Promise<void> {
         "We could not continue signup. Reload the page and try again.",
     );
 
-    // ---- the three refusals, with their actual copy
-    const firstRequest = await submitSignup(page, "Not A Label");
+    // ---- the refusals, with their actual copy
+    // Without a price the server refuses at the button; with one, the form
+    // has no promotional code of this name.
+    const firstRequest = await submitSignup(page, "My Office", "NO-SUCH-CODE");
+    check(
+      "the form sends the name in its valid form",
+      firstRequest.includes("my-office") && !firstRequest.includes("My Office"),
+    );
     const refusalBox = await page
       .locator('[data-testid="signup-error"]')
       .boundingBox();
@@ -285,25 +334,31 @@ async function main(): Promise<void> {
       !/ssh-ed25519|OPENSSH|customerSshKey/.test(firstRequest) &&
         (await page.$(".server-key-box")) === null,
     );
-    say(`refusal (bad label): ${await errorCopy(page)}`);
-    check("a bad label is refused", (await errorCopy(page)).length > 0);
+    say(`refusal (at the button): ${await errorCopy(page)}`);
 
-    await submitSignup(page, "admin");
-    say(`refusal (reserved): ${await errorCopy(page)}`);
-    check(
-      "a reserved name is refused",
-      (await errorCopy(page)).includes("centrally"),
-    );
+    for (const [label, name] of [
+      ["no Latin letters", "你好"],
+      ["reserved", "admin"],
+    ]) {
+      const { shown, sent, inView } = await refusedName(page, name);
+      say(`refusal (${label}): ${shown}`);
+      check(
+        `a name (${label}) is refused at its field, in view, with no request`,
+        shown !== "" && !sent && inView,
+        `sent=${sent} inView=${inView}`,
+      );
+    }
 
     if (stripeLegs) {
       // A name another account holds is decided by the INSERT, so it can only
       // be reported by a deployment that is able to reserve at all. Without a
       // price configured, signup stops earlier and honestly says so.
       await submitSignup(page, "taken");
-      say(`refusal (taken): ${await errorCopy(page)}`);
+      say(`refusal (taken): ${await nameProblem(page)}`);
       check(
-        "another account's name is refused",
-        (await errorCopy(page)).includes("taken"),
+        "another account's name is refused at its field",
+        (await nameProblem(page)).includes("taken") &&
+          (await errorCopy(page)) === "",
       );
     } else {
       say(

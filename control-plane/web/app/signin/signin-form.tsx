@@ -301,7 +301,8 @@ function GoogleLogo() {
   );
 }
 
-/** The address field, and then the sentence that says where the link went. */
+/** The address field, and then the sentence that says where the link went, with
+ * the way back for a wrong address. */
 function EmailLinkRequest({
   t,
   product,
@@ -318,6 +319,8 @@ function EmailLinkRequest({
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // True once the person came back to correct the address.
+  const [correcting, setCorrecting] = useState(false);
 
   async function request() {
     setBusy(true);
@@ -360,6 +363,18 @@ function EmailLinkRequest({
             minutes: SIGNIN_LINK_TTL_MS / 60_000,
           })}
         </p>
+        {/* The first link stays valid: only its reader can use it. */}
+        <button
+          className="btn-block"
+          type="button"
+          data-testid="email-link-change"
+          onClick={() => {
+            setCorrecting(true);
+            setSentTo(null);
+          }}
+        >
+          {t("signIn.emailAnother")}
+        </button>
       </div>
     );
   }
@@ -380,6 +395,7 @@ function EmailLinkRequest({
             type="email"
             autoComplete="email"
             required
+            autoFocus={correcting}
             disabled={!ready}
             data-testid="email-link-address"
             value={email}

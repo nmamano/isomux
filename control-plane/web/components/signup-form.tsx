@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { OfficeAddressPreview } from "./office-address-preview";
+import { OfficeAddressPreview, useOfficeName } from "./office-address-preview";
+import { isOfficeNameCode } from "../../office-name";
 import type { CustomerPrice } from "../../plans";
 import { customerPriceLine } from "./plan-copy";
 import { PolicyNotice } from "./policy-notice";
 import type { SupportedLanguageCode } from "../lib/i18n/languages";
+import { refusalText } from "../lib/i18n/refusal-text";
 import { signupSourceFields } from "../lib/signup-source";
 import { trackSignupStep } from "../lib/analytics";
 import { webTranslatorFor } from "../lib/i18n/rich";
@@ -14,6 +16,7 @@ import { checkedPlan, signupStartQuery } from "../lib/signup-start";
 type SignupResponse = {
   ok: boolean;
   checkoutUrl?: string;
+  code?: string;
   reason?: string;
 };
 
@@ -23,13 +26,16 @@ type SignupResponse = {
  * Two kinds of failure reach this box. One is ours, and it belongs to a catalog
  * key: state that outlives a render must hold the key rather than finished text,
  * or a language change would leave the sentence behind. The other arrived from
- * the server already worded for this request, and there is nothing left to look
- * up.
+ * the server: its code picks our words, and the server's sentence is what shows
+ * when there is no code or no words for it.
+ *
+ * A problem with the office name is not here: it shows at the name field.
  */
 type FormErrorKey = "signup.checkoutError" | "signup.refusedError";
 
 type FormError =
-  { kind: "key"; key: FormErrorKey } | { kind: "text"; text: string };
+  | { kind: "key"; key: FormErrorKey }
+  | { kind: "text"; text: string; code?: string };
 
 const asError = (key: FormErrorKey): FormError => ({ kind: "key", key });
 
@@ -64,18 +70,33 @@ export function SignupForm({
   );
   const [submitting, setSubmitting] = useState(false);
   const errorRef = useRef<HTMLParagraphElement | null>(null);
-  const { t } = webTranslatorFor(language);
+  const nameCardRef = useRef<HTMLElement | null>(null);
+  const officeName = useOfficeName(initialName);
+  const i18n = webTranslatorFor(language);
+  const { t } = i18n;
 
   useEffect(() => {
     if (error) errorRef.current?.scrollIntoView({ block: "nearest" });
   }, [error]);
 
+  /** The name card is at the top of a long form, and the button at its end. */
+  function goToName(): void {
+    officeName.inputRef.current?.focus({ preventScroll: true });
+    nameCardRef.current?.scrollIntoView({ block: "nearest" });
+  }
+
   async function submit(
     event: React.FormEvent<HTMLFormElement>,
   ): Promise<void> {
     event.preventDefault();
-    setSubmitting(true);
     setError(null);
+    // Before the form is read: this puts the finished name in the field.
+    const name = officeName.finish("submit");
+    if (name === null) {
+      goToName();
+      return;
+    }
+    setSubmitting(true);
     const form = new FormData(event.currentTarget);
     for (const [name, value] of signupSourceFields()) form.set(name, value);
     try {
@@ -102,8 +123,10 @@ export function SignupForm({
         // A refusal can be plain text or empty, including at the trust boundary.
       }
       if (!response.ok || !result?.ok || !result.checkoutUrl) {
-        // A refusal the server worded for this request is used as delivered;
-        // only our own two fallbacks are catalog keys.
+        if (isOfficeNameCode(result?.code)) {
+          if (officeName.refuse(name, result.code)) goToName();
+          return;
+        }
         const relayed =
           result?.reason ??
           (response.status >= 400 && response.status < 500
@@ -111,7 +134,7 @@ export function SignupForm({
             : null);
         setError(
           relayed
-            ? { kind: "text", text: relayed }
+            ? { kind: "text", text: relayed, code: result?.code }
             : asError(
                 response.status >= 400 && response.status < 500
                   ? "signup.refusedError"
@@ -139,11 +162,11 @@ export function SignupForm({
       {/* Two numbered cards. Each card's own label or legend is its title,
           and the number is drawn by a CSS counter, so no digit enters the
           page's text. */}
-      <section className="card signup-step">
+      <section ref={nameCardRef} className="card signup-step">
         <OfficeAddressPreview
           language={language}
-          initialName={initialName}
           domain={domain}
+          field={officeName}
         />
       </section>
       <section className="card signup-step">
@@ -187,7 +210,9 @@ export function SignupForm({
             data-testid="signup-error"
             role="alert"
           >
-            {error.kind === "key" ? t(error.key) : error.text}
+            {error.kind === "key"
+              ? t(error.key)
+              : refusalText(i18n, "signup", error.code, error.text)}
           </p>
         )}
         <div className="action">

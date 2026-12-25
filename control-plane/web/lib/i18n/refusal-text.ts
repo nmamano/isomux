@@ -19,7 +19,7 @@ export function derivedKey(
 
 /** The control-plane table a refusal code comes from. Codes repeat across
  * tables with different words, so the table is part of the key. */
-export type RefusalTable = "request" | "cancel" | "reinstatement";
+export type RefusalTable = "request" | "cancel" | "reinstatement" | "signup";
 
 /**
  * The catalog text for a refusal `code`, or the English the server sent.

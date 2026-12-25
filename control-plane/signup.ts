@@ -36,7 +36,7 @@ import {
   type AccountRow,
 } from "./stripe/billing-store.ts";
 import type { OpenCheckoutArgs } from "./stripe/checkout.ts";
-import { validateOfficeName } from "./stripe/checkout.ts";
+import { validateOfficeName, type OfficeNameCode } from "./office-name.ts";
 import { ACCESS_WINDOW_MS } from "./access-window-policy.ts";
 import { planById, type Plan } from "./plans.ts";
 import type { Refusal } from "./refusal.ts";
@@ -99,12 +99,18 @@ class UnpaidReservationHeld extends Error {
 
 function admissionOutcome(err: unknown): SignupOutcome {
   if (err === NEW_OFFICE_LIMIT) {
-    return { ok: false, kind: "customer", reason: NEW_OFFICE_LIMIT_REASON };
+    return {
+      ok: false,
+      kind: "customer",
+      code: "office_limit",
+      reason: NEW_OFFICE_LIMIT_REASON,
+    };
   }
   if (err instanceof UnpaidReservationHeld) {
     return {
       ok: false,
       kind: "customer",
+      code: "unpaid_office",
       reason:
         `complete payment for "${err.officeName}" before you set up ` +
         `another office`,
@@ -625,7 +631,14 @@ export interface SignupDeps {
   newId?: () => string;
 }
 
-export type SignupValidation = { ok: true; plan: Plan } | Refusal;
+/** The code beside a signup refusal; the form words it in the reader's
+ * language (refusals.signup* in web/lib/i18n). */
+export type SignupRefusalCode =
+  OfficeNameCode | "held_checkout" | "unpaid_office" | "office_limit";
+
+export type SignupRefusal = Refusal & { code?: SignupRefusalCode };
+
+export type SignupValidation = { ok: true; plan: Plan } | SignupRefusal;
 
 /**
  * Everything that can be decided about a signup without touching anything.
@@ -648,7 +661,12 @@ export function validateSignup(req: {
     };
   const verdict = validateOfficeName(req.officeName);
   if (!verdict.ok)
-    return { ok: false, kind: "customer", reason: verdict.reason };
+    return {
+      ok: false,
+      kind: "customer",
+      code: verdict.code,
+      reason: verdict.reason,
+    };
   return { ok: true, plan };
 }
 
@@ -662,7 +680,7 @@ export type SignupOutcome =
        * inputs; nothing was written. */
       reused: boolean;
     }
-  | Refusal;
+  | SignupRefusal;
 
 /**
  * Give a dead reservation's name to a new signup. The row keeps its name and
@@ -860,6 +878,7 @@ export async function reserveOffice(
           return {
             ok: false,
             kind: "customer",
+            code: "name_taken",
             reason: `"${req.officeName}" is taken`,
           };
         }
@@ -870,6 +889,7 @@ export async function reserveOffice(
           return {
             ok: false,
             kind: "customer",
+            code: "held_checkout",
             reason:
               `"${req.officeName}" is already reserved on the ` +
               `${held.plan} plan; finish or abandon that checkout before ` +
@@ -880,6 +900,7 @@ export async function reserveOffice(
           return {
             ok: false,
             kind: "customer",
+            code: "held_checkout",
             reason:
               `"${req.officeName}" is already reserved ` +
               (held.coupon_id
