@@ -340,14 +340,12 @@
          shape of the picture and is no higher than the window, so all six
          rooms are in the first screen; the room names are shares of its
          width, and the words follow it (--hero-w). */
-      .hero,
-      .hero-line {
+      .hero {
         --hero-fit: max(900px, 100svh * 1440 / 728);
         --hero-w: min(100vw, var(--hero-fit));
-        text-align: center;
-      }
-      .hero {
         position: relative;
+        margin-bottom: 8px;
+        text-align: center;
       }
       .hero-office {
         display: block;
@@ -516,28 +514,41 @@
       .step-up svg:lang(zh) {
         margin-left: -0.35em;
       }
-      /* Between the office and the cards. */
       .hero-line {
-        padding: 16px 20px 0;
         font-size: max(1.1rem, var(--hero-w) * 18.4 / 1440);
         color: var(--text-dim);
         text-wrap: balance;
       }
-      /* The rooms are too small to stand behind the words: they go under
-         them. */
+      /* The rooms are too small to stand behind the words: they go between
+         the headline and the line under it. */
       @media (max-width: 900px) {
+        .hero {
+          display: flex;
+          flex-direction: column;
+          margin-bottom: 0;
+        }
         .hero-office {
           width: auto;
-          margin-top: 24px;
+          margin: 10px 0 0;
         }
         .hero-office::after {
           display: none;
         }
         .hero-text {
-          position: static;
-          transform: none;
-          width: auto;
+          display: contents;
+        }
+        .hero-head {
           padding: 24px 20px 0;
+        }
+        .hero:not(:has(.live)) .hero-head {
+          will-change: transform;
+        }
+        .hero-line {
+          order: 1;
+          padding: 16px 20px 0;
+        }
+        #get-started {
+          padding-top: 20px;
         }
         .hero-brand {
           font-size: 1.625rem;
@@ -800,7 +811,6 @@
         padding-top: 16px;
       }
       #get-started {
-        padding-top: 20px;
         padding-bottom: 0;
         scroll-margin-top: 20vh;
       }
@@ -1246,36 +1256,41 @@
     <!-- Hero -->
     <div class="hero">
       <div class="hero-text">
-        <div class="hero-brand">
-          <svg aria-hidden="true" viewBox="0 0 32 32">
-            <polygon points="2,10 16,18 16,30 2,22" fill="#209050" />
-            <polygon points="30,10 16,18 16,30 30,22" fill="#186840" />
-            <polygon points="16,8 24,12.5 16,17 8,12.5" fill="#0d1117" />
-            <text
-              x="16"
-              y="14.5"
-              text-anchor="middle"
-              font-size="6"
-              font-family="monospace"
-              font-weight="bold"
-              fill="#E6F5EC"
-            >
-              &gt;_
-            </text>
-            <polygon points="16,2 2,10 8,12.5 16,8" fill="#3AC874" />
-            <polygon points="16,2 30,10 24,12.5 16,8" fill="#4BE88A" />
-            <polygon points="2,10 16,18 16,17 8,12.5" fill="#30B76A" />
-            <polygon points="30,10 16,18 16,17 24,12.5" fill="#41D57E" />
-          </svg>
-          Isomux
+        <div class="hero-head">
+          <div class="hero-brand">
+            <svg aria-hidden="true" viewBox="0 0 32 32">
+              <polygon points="2,10 16,18 16,30 2,22" fill="#209050" />
+              <polygon points="30,10 16,18 16,30 30,22" fill="#186840" />
+              <polygon points="16,8 24,12.5 16,17 8,12.5" fill="#0d1117" />
+              <text
+                x="16"
+                y="14.5"
+                text-anchor="middle"
+                font-size="6"
+                font-family="monospace"
+                font-weight="bold"
+                fill="#E6F5EC"
+              >
+                &gt;_
+              </text>
+              <polygon points="16,2 2,10 8,12.5 16,8" fill="#3AC874" />
+              <polygon points="16,2 30,10 24,12.5 16,8" fill="#4BE88A" />
+              <polygon points="2,10 16,18 16,17 8,12.5" fill="#30B76A" />
+              <polygon points="30,10 16,18 16,17 24,12.5" fill="#41D57E" />
+            </svg>
+            Isomux
+          </div>
+          <h1>
+            Una oficina llena de agentes espera a su CEO.
+            <a class="step-up" href="/demo?lang=es"
+              >Da el paso.<svg viewBox="0 0 20 14" aria-hidden="true">
+                <path d="M0 7h18M11.5 .8 17.7 7l-6.2 6.2" /></svg
+            ></a>
+          </h1>
         </div>
-        <h1>
-          Una oficina llena de agentes espera a su CEO.
-          <a class="step-up" href="/demo?lang=es"
-            >Da el paso.<svg viewBox="0 0 20 14" aria-hidden="true">
-              <path d="M0 7h18M11.5 .8 17.7 7l-6.2 6.2" /></svg
-          ></a>
-        </h1>
+        <p class="hero-line">
+          Trae a tu equipo. Personas y agentes trabajan codo con codo.
+        </p>
       </div>
       <a
         class="hero-office"
@@ -1320,9 +1335,6 @@
         })();
       </script>
     </div>
-    <p class="hero-line">
-      Trae a tu equipo. Personas y agentes trabajan codo con codo.
-    </p>
 
     <section id="get-started">
       <nav class="ways" aria-label="Formas de usar Isomux">
