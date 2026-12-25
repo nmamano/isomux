@@ -4951,12 +4951,9 @@ export const zh: Catalog = {
   "preAuth.signOutBlocked.heading": "退出登录被阻止",
   "preAuth.signOutBlocked.lastOwnerSession":
     "退出登录被拒绝：这是最后一个活动的办公室所有者会话。请先为自己生成另一个邀请，在其他设备上接受后再重试。",
-  "demo.banner.short":
-    "这是演示。要连接真实的 Claude、Codex 和 OpenCode 智能体：",
+  "demo.banner.short": "这是演示。到 {site} 搭建你自己的办公室",
   "demo.banner.long":
-    "这是演示办公室。要连接真实的 Claude、Codex 和 OpenCode 智能体：",
-  "demo.banner.hosted": "托管",
-  "demo.banner.enterprise": "企业",
+    "这是演示办公室。到 {site} 搭建你自己的办公室，可用 Claude、Codex 等智能体",
   "demo.overview.click": "点击房间即可打开",
   "demo.overview.tap": "轻点房间即可打开",
   "demo.reply":

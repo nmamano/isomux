@@ -243,7 +243,8 @@ function ExpandedEditor({
           // Starts below the connection banner when one is showing, the way
           // the full-page views do - covering it would hide "reconnecting…"
           // from someone typing into a field whose save is about to fail.
-          top: "var(--banner-h, 0px)",
+          // On a phone, the padding below counts it.
+          top: isMobile ? 0 : "var(--banner-h, 0px)",
           left: 0,
           right: 0,
           bottom: 0,
@@ -253,7 +254,7 @@ function ExpandedEditor({
           display: "flex",
           flexDirection: "column",
           padding: isMobile
-            ? `${PHONE_TOP} 0 0`
+            ? `max(${PHONE_TOP}, var(--banner-h, 0px)) 0 0`
             : "env(safe-area-inset-top, 0px) 0 0",
         }}
       >

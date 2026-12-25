@@ -2,6 +2,7 @@ import { describe, expect, it, jest } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
+  AccountUsageRowWire,
   BackupStatusWire,
   StorageUsageWire,
   UsageBucketWire,
@@ -603,6 +604,62 @@ describe("demo fixture data", () => {
     })) as { agent: { permissionMode: string; agentType: string } };
     expect(claude.agent.agentType).toBe("claude");
     expect(claude.agent.permissionMode).toBe("bypassPermissions");
+  });
+
+  // Claude and Codex report a plan allowance, OpenCode does not. A visitor
+  // reads the 5h and WK bars in an agent's header and the same two numbers on
+  // the engine's office account in the usage card (task 8fdbc022).
+  it("gives every Claude and Codex agent, also a new one, its office account's 5h and WK usage", async () => {
+    const { rows } = (await demoApi("GET", "/api/office/account-usage")) as {
+      rows: AccountUsageRowWire[];
+    };
+    const account = (engine: string) => {
+      const row = rows.find(
+        (r) =>
+          r.provider === engine && r.owners.some((o) => o.kind === "office"),
+      );
+      return ["5h", "WK"].map((tag) => {
+        const window = row?.windows.find(
+          (w) => w.shortLabel === tag && !w.modelFamily,
+        );
+        return `${tag} ${window?.usedPercent}%`;
+      });
+    };
+    // The bars the header draws: the windows at shownIndexes.
+    const bars = (agent: AgentInfo) => {
+      const usage = agent.subscriptionUsage;
+      return (usage?.shownIndexes ?? []).map((i) => {
+        const window = usage!.windows[i];
+        return `${window.shortLabel} ${window.usedPercent}%`;
+      });
+    };
+    const { room } = (await demoApi("POST", "/api/rooms", {
+      name: "Usage bars",
+    })) as { room: { id: string } };
+    const spawned: AgentInfo[] = [];
+    for (const [desk, agentType] of ["claude", "codex", "opencode"].entries()) {
+      const { agent } = (await demoApi("POST", "/api/agents", {
+        name: `New ${agentType}`,
+        cwd: "~/scratch",
+        desk,
+        roomId: room.id,
+        agentType,
+      })) as { agent: AgentInfo };
+      spawned.push(agent);
+    }
+    const seeded = demoSnapshot().agents.filter(
+      (agent) => agent.roomId !== room.id,
+    );
+    for (const engine of ["claude", "codex", "opencode"]) {
+      const expected = engine === "opencode" ? [] : account(engine);
+      const agents = [...seeded, ...spawned].filter(
+        (agent) => agent.agentType === engine,
+      );
+      expect(agents.length).toBeGreaterThan(1);
+      expect(
+        agents.map((agent) => ({ name: agent.name, bars: bars(agent) })),
+      ).toEqual(agents.map((agent) => ({ name: agent.name, bars: expected })));
+    }
   });
 
   // The spawn dialog sends PUT /access after the spawn for a Privileged

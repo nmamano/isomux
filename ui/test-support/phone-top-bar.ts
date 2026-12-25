@@ -13,6 +13,7 @@
 
 import { expect } from "bun:test";
 import { THEMES } from "../themes.ts";
+import { resolveVars } from "./css-vars.ts";
 import { rawStyle } from "./raw-style.ts";
 
 type Shown = { baseElement: HTMLElement };
@@ -22,18 +23,18 @@ export const bars = (view: Shown) => [
 ];
 
 // A CSS length expression as px, for a given top inset. The top inset is
-// `inset`; every other env() is 0; a var() is its fallback or 0; a length in
-// a unit other than px is a fixed stand-in, the same in every evaluation, so
-// two evaluations differ only by what the top inset adds.
-function evalPx(value: string, inset: number): number {
-  let text = value.trim();
-  for (let i = 0; i < 4; i++)
-    text = text
-      .replace(/env\(\s*safe-area-inset-top\s*(,[^()]*)?\)/g, `${inset}px`)
-      .replace(/env\([^()]*\)/g, "0px")
-      .replace(/var\(\s*--[\w-]+\s*,\s*([^()]*)\)/g, "$1")
-      .replace(/var\(\s*--[\w-]+\s*\)/g, "0px");
-  text = text
+// `inset`; every other env() is 0; a var() is its value in `vars`, else its
+// fallback or 0; a length in a unit other than px is a fixed stand-in, the
+// same in every evaluation, so two evaluations differ only by what the top
+// inset adds.
+function evalPx(
+  value: string,
+  inset: number,
+  vars: Record<string, string> = {},
+): number {
+  const text = resolveVars(value.trim(), vars)
+    .replace(/env\(\s*safe-area-inset-top\s*(,[^()]*)?\)/g, `${inset}px`)
+    .replace(/env\([^()]*\)/g, "0px")
     .replace(/(-?\d*\.?\d+)px\b/g, "$1")
     .replace(
       /(-?\d*\.?\d+)(%|d?vh|s?vh|l?vh|vw|vmin|vmax|em|rem)/g,
@@ -112,6 +113,22 @@ function rawInsetUses(view: Shown, barHeight: number): string[] {
         (part) =>
           part.includes("safe-area-inset-top") &&
           evalPx(part, 0) !== evalPx(part, barHeight),
+      ),
+    )
+    .map(({ where, prop, value }) => `${where} ${prop}: ${value}`);
+}
+
+// What the site demo sets on the box under its banner (ui/demo-entry.tsx): the
+// banner takes the top of the screen, so nothing in the box pads for it.
+const DEMO_BOX = { "--phone-top": "0px" };
+
+// A use that leaves an empty band under the demo's banner (task 8fdbc022):
+// some part of it still grows with the inset in the demo's box.
+function demoGaps(view: Shown): string[] {
+  return insetUses(view)
+    .filter(({ value }) =>
+      parts(value).some(
+        (part) => evalPx(part, 0, DEMO_BOX) !== evalPx(part, 59, DEMO_BOX),
       ),
     )
     .map(({ where, prop, value }) => `${where} ${prop}: ${value}`);
@@ -236,5 +253,13 @@ export function checkBar(view: Shown, page: string): number {
 
   // Nothing on the page starts under the bar.
   expect({ page, raw: rawInsetUses(view, height) }).toEqual({ page, raw: [] });
+
+  // In the site demo, the banner is the bar: this one has no height, and no
+  // view keeps a band for the status bar under the banner.
+  expect({ page, demoBar: evalPx(style("height"), 0, DEMO_BOX) }).toEqual({
+    page,
+    demoBar: 0,
+  });
+  expect({ page, demoGaps: demoGaps(view) }).toEqual({ page, demoGaps: [] });
   return height;
 }

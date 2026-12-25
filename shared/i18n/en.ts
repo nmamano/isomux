@@ -5423,12 +5423,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "preAuth.signOutBlocked.heading": "Sign out blocked",
   "preAuth.signOutBlocked.lastOwnerSession":
     "Sign out refused: this is the last active office-owner session. Mint an additional invite for yourself and accept it on another device first, then retry.",
-  "demo.banner.short":
-    "This is a demo. To connect real Claude, Codex, and OpenCode agents:",
+  "demo.banner.short": "This is a demo. Get your own office at {site}",
   "demo.banner.long":
-    "This is a demo office. To connect real Claude, Codex, and OpenCode agents:",
-  "demo.banner.hosted": "Hosted",
-  "demo.banner.enterprise": "Enterprise",
+    "This is a demo office. Get your own, with Claude, Codex, and others, at {site}",
   "demo.overview.click": "Click a room to open it",
   "demo.overview.tap": "Tap a room to open it",
   "demo.reply":

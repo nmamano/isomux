@@ -78,7 +78,7 @@ localStorage.setItem("isomux-username", DEMO_USERNAME);
 seedDemoHeldLayouts();
 
 // The one-line height, used until the first measurement.
-const DEMO_BANNER_HEIGHT = 33;
+const DEMO_BANNER_HEIGHT = 29;
 
 const features = embedOverview
   ? { ...HERO_FEATURES, overviewFirst: true }
@@ -121,6 +121,9 @@ function DemoApp() {
       <DemoBanner onHeight={setBannerHeight} />
       <div
         style={{
+          // The banner has the status bar's space, so the views in this box
+          // keep none (ui/safe-area.ts). An overlay in <body> is not in it.
+          ["--phone-top" as string]: "0px",
           position: "fixed",
           top: bannerHeight,
           left: 0,
