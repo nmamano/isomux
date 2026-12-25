@@ -280,7 +280,12 @@ function VoiceNotice({ voice }: { voice: "browser" | "none" }) {
     <div
       role="alert"
       data-call-voice={voice}
-      style={{ textAlign: "center", color: "var(--text-muted)" }}
+      style={{
+        textAlign: "center",
+        // With the browser's voice the call still works. With none, the member
+        // hears nothing.
+        color: voice === "browser" ? "var(--orange-text)" : "var(--red-text)",
+      }}
     >
       {t(voice === "browser" ? "call.voice.browser" : "call.voice.none")}
     </div>
