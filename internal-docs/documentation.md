@@ -35,7 +35,7 @@ Keep these consistent across all surfaces below.
   - `.quotes` - what users say, word for word and with their permission.
   - `<section id="features">` - a silent clip per headline feature (`site/features/`), a link to `/docs`.
   - `<section id="whole-office">` - the building, live on a wide screen, a picture of four rooms up to 700 px.
-  - `<section id="get-started">` - the `.ways` cards (Self-hosted, Hosted, Enterprise), the Star on GitHub and Discord buttons. **Must stay in lockstep with the line under the README headline (section 1).** The Self-hosted card links to the local setup guide (`/docs/hosting-local`, from `docs/hosting/local.md`); the landing has no setup steps of its own (Nil, 2026-11-10).
+  - `<section id="get-started">` - the `.ways` cards (Self-hosted, Hosted, Enterprise), the Star on GitHub and Discord buttons. **Must stay in lockstep with the line under the README headline (section 1).** Each card has two sentences: its text, and a short one for phones in `data-short`; change both. The Self-hosted card links to the local setup guide (`/docs/hosting-local`, from `docs/hosting/local.md`); the landing has no setup steps of its own (Nil, 2026-11-10).
   - The pictures in `site/hero/` are screenshots of the demo: when the demo's rooms or the hero change, take them again with `scripts/landing-stills.mjs`.
   - Write the address of a picture or clip in full, also in a script or a `data-` attribute: `site-host/version-assets.ts` puts the version in it.
 - **Update when:** headline features change. Always update this file, the README and the two translated copies in the same commit so they don't drift.
