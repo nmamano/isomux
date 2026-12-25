@@ -124,19 +124,21 @@ await new Promise(() => {});
     return { supervisor, attempts, explain };
   }
 
-  it("starts on a new port when another process took the one it picked, up to 3 times", async () => {
+  // One planted loss: the other retries stay free for a port that another
+  // process really takes during the test. The next test pins the count.
+  it("starts on a new port when another process took the one it picked", async () => {
     const { supervisor, attempts, explain } = await portTakenBinary(
       await root(),
-      3,
+      1,
     );
     const lease = await supervisor.acquire().catch(async (error: unknown) => {
       throw await explain(error);
     });
     const ports = await attempts();
     // MUTANT: no retry, so a lost race fails the turn.
-    expect(ports).toHaveLength(4);
+    expect(ports.length).toBeGreaterThanOrEqual(2);
     for (const port of ports) expect(port).toBeGreaterThan(0);
-    expect(new URL(lease.baseUrl).port).toBe(String(ports[3]));
+    expect(new URL(lease.baseUrl).port).toBe(String(ports.at(-1)));
     lease.release();
   }, 20_000);
 
@@ -172,10 +174,9 @@ import { spawn } from "node:child_process";
 const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
 const marker = ${JSON.stringify(marker)};
 if (!existsSync(marker)) {
-  appendFileSync(marker, \`first:\${process.pid}\\n\`);
   const parentPid = process.pid;
   const child = spawn(process.execPath, ["-e", \`
-    import { readFileSync } from "node:fs";
+    import { appendFileSync, readFileSync } from "node:fs";
     const parentPid = \${parentPid};
     const server = Bun.serve({ hostname: "127.0.0.1", port: \${port}, async fetch() {
       process.kill(parentPid, "SIGKILL");
@@ -187,9 +188,14 @@ if (!existsSync(marker)) {
       void server.stop().then(() => process.exit(0));
       return response;
     }});
+    // Only a server that has the port counts as the first launch.
+    appendFileSync(${JSON.stringify(marker)}, "first:" + parentPid + "\\\\n");
     await new Promise(() => {});
-  \`], { detached: true, stdio: ["ignore", "inherit", "ignore"] });
+  \`], { detached: true, stdio: ["ignore", "inherit", "inherit"] });
   child.unref();
+  // It exits before this process only when another process took the port: its
+  // stderr names the port, and the start retries.
+  child.on("exit", () => process.exit(1));
   // Alive until the grandchild's SIGKILL: a pending await alone is not (bun 1.5).
   setInterval(() => {}, 1 << 30);
   await new Promise(() => {});
