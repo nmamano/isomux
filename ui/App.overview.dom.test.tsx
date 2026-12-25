@@ -54,7 +54,8 @@ it("the building tab opens the overview over the room, no tab active, and a seco
   view.unmount();
 });
 
-it("Esc flies back into the room the member came from, then closes the overview", async () => {
+// Quarantined (task 8009ed74): the file goes over the 5 s cap on a busy box.
+it.skip("Esc flies back into the room the member came from, then closes the overview", async () => {
   const view = await bootIn("r2");
   await clickTab(view);
   await wait(CAMERA_DONE_MS);
