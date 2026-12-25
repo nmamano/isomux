@@ -245,8 +245,7 @@ export const en = {
     "We could not confirm that the key was saved. Try again in a moment; the key you downloaded stays the same.",
   "serverKey.deadline":
     "Do this before {date}. After that, nobody can add a key or open this office.",
-  "serverKey.installing":
-    "Your key is saved. When it is on your server, you can get your owner invite.",
+  "serverKey.installing": "Your key is saved.",
   "serverKey.installed": "Your key is on your server.",
   "serverKey.foreign":
     "A key for this office was already saved from another page. Only the key file from that page works. If you downloaded a key file from this page, delete it.",

@@ -192,8 +192,7 @@ export const zh: Catalog = {
     "无法确认密钥是否已保存。请稍后重试；你下载的密钥不会改变。",
   "serverKey.deadline":
     "请在 {date} 之前完成。此后将无法添加密钥，也无法打开此办公室。",
-  "serverKey.installing":
-    "密钥已保存。密钥添加到服务器后，你就可以获取所有者邀请。",
+  "serverKey.installing": "密钥已保存。",
   "serverKey.installed": "密钥已在你的服务器上。",
   "serverKey.foreign":
     "已有另一个页面为此办公室保存了密钥。只有那个页面的密钥文件有效。如果你从本页面下载过密钥文件，请将其删除。",

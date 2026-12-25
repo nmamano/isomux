@@ -12,6 +12,8 @@ import { webTranslatorFor } from "../lib/i18n/rich";
 export function ServerKeyBox({
   language,
   privateKey,
+  taken,
+  onTaken,
   saved,
   onSavedChange,
   onCopyFailed,
@@ -19,6 +21,9 @@ export function ServerKeyBox({
   language: SupportedLanguageCode;
   /** Null until the browser has made the key. */
   privateKey: string | null;
+  /** The customer has downloaded, copied or shown this key. */
+  taken: boolean;
+  onTaken: () => void;
   saved: boolean;
   onSavedChange: (saved: boolean) => void;
   onCopyFailed: () => void;
@@ -39,6 +44,7 @@ export function ServerKeyBox({
     if (!privateKey) return;
     try {
       await navigator.clipboard.writeText(privateKey);
+      onTaken();
       setCopied(true);
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
       copiedTimer.current = setTimeout(() => {
@@ -63,6 +69,7 @@ export function ServerKeyBox({
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 0);
+    onTaken();
   }
 
   return (
@@ -87,7 +94,10 @@ export function ServerKeyBox({
         <button
           className="key-reveal"
           type="button"
-          onClick={() => setRevealed((current) => !current)}
+          onClick={() => {
+            setRevealed((current) => !current);
+            onTaken();
+          }}
           disabled={!privateKey}
         >
           {revealed ? t("signup.keyHide") : t("signup.keyReveal")}
@@ -104,7 +114,9 @@ export function ServerKeyBox({
           type="checkbox"
           checked={saved}
           onChange={(event) => onSavedChange(event.target.checked)}
-          disabled={!privateKey}
+          disabled={!privateKey || !taken}
+          // Without it, Firefox keeps the box active after a reload.
+          autoComplete="off"
         />{" "}
         {t("signup.keySaved")}
       </label>

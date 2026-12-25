@@ -240,8 +240,7 @@ export const ca: Catalog = {
     "No hem pogut confirmar que la clau s'hagi desat. Torna-ho a provar d'aquí a un moment; la clau que vas descarregar continua sent la mateixa.",
   "serverKey.deadline":
     "Fes-ho abans del {date}. Després, ningú podrà afegir una clau ni obrir aquesta oficina.",
-  "serverKey.installing":
-    "La teva clau està desada. Quan sigui al teu servidor, podràs aconseguir la teva invitació de propietari.",
+  "serverKey.installing": "La teva clau està desada.",
   "serverKey.installed": "La teva clau és al teu servidor.",
   "serverKey.foreign":
     "Ja es va desar una clau per a aquesta oficina des d'una altra pàgina. Només funciona el fitxer de clau d'aquella pàgina. Si vas descarregar un fitxer de clau des d'aquesta pàgina, esborra'l.",

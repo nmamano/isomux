@@ -20,6 +20,10 @@ type CardError =
 /** Whose key the office has, as far as this page knows. */
 type Owner = "unknown" | "this-page" | "another-page";
 
+/** What the customer has done with this page's key. A reload makes a new key,
+ * so "I saved it" stays off until they have taken this one. */
+type KeyStep = "untaken" | "taken" | "confirmed";
+
 /**
  * The office page's step for the server administrator key.
  *
@@ -43,7 +47,7 @@ export function ServerKeyCard({
   const i18n = webTranslatorFor(language);
   const { t, rich } = i18n;
   const [pair, setPair] = useState<ServerAdministratorKey | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [keyStep, setKeyStep] = useState<KeyStep>("untaken");
   const [sending, setSending] = useState(false);
   /** A send that got no clear answer: the key may be saved. */
   const [unsure, setUnsure] = useState(false);
@@ -52,7 +56,7 @@ export function ServerKeyCard({
   const making = useRef(false);
 
   const { state } = serverKey;
-  const taken = state === "installing" || state === "installed";
+  const officeHasKey = state === "installing" || state === "installed";
 
   useEffect(() => {
     if (state !== "needed" || making.current) return;
@@ -113,7 +117,8 @@ export function ServerKeyCard({
   // landed. The same key again is safe, and its answer says so. Each poll
   // brings a new view, so an unanswered question is asked again.
   useEffect(() => {
-    if (!taken || !pair || !unsure || sending || owner !== "unknown") return;
+    if (!officeHasKey || !pair || !unsure || sending || owner !== "unknown")
+      return;
     void Promise.resolve().then(() => send(pair));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverKey]);
@@ -122,7 +127,11 @@ export function ServerKeyCard({
 
   const foreign =
     owner === "another-page" ||
-    (taken && owner === "unknown" && pair !== null && !unsure && !sending);
+    (officeHasKey &&
+      owner === "unknown" &&
+      pair !== null &&
+      !unsure &&
+      !sending);
   const shown =
     state === "needed" && owner !== "unknown" ? "installing" : state;
   // The date format the rest of the office page uses.
@@ -154,8 +163,12 @@ export function ServerKeyCard({
           <ServerKeyBox
             language={language}
             privateKey={pair?.privateKey ?? null}
-            saved={saved}
-            onSavedChange={setSaved}
+            taken={keyStep !== "untaken"}
+            onTaken={() =>
+              setKeyStep((step) => (step === "untaken" ? "taken" : step))
+            }
+            saved={keyStep === "confirmed"}
+            onSavedChange={(saved) => setKeyStep(saved ? "confirmed" : "taken")}
             onCopyFailed={() =>
               setError({ kind: "key", key: "signup.clipboardError" })
             }
@@ -176,7 +189,10 @@ export function ServerKeyCard({
               className="btn-primary"
               type="button"
               data-testid="server-key-save"
-              disabled={!pair || !saved || sending}
+              disabled={!pair || keyStep !== "confirmed" || sending}
+              // Without it, Firefox keeps the button active after a reload. A
+              // spread, because React's button type does not have it.
+              {...{ autoComplete: "off" }}
               onClick={() => pair && void send(pair)}
             >
               {t(sending ? "serverKey.saving" : "serverKey.save")}

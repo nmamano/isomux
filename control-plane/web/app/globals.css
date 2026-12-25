@@ -982,10 +982,14 @@ main .btn-primary:hover:not(:disabled) {
   min-height: 44px;
   margin-top: 6px;
   padding-right: 12px;
-  color: var(--text-dim);
+  color: var(--text);
   font-size: 0.9rem;
   font-weight: 600;
   cursor: pointer;
+}
+.server-key-box .key-confirm:has(input:disabled) {
+  color: var(--text-dim);
+  cursor: default;
 }
 .server-key-box .key-confirm input {
   width: 18px;

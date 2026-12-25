@@ -9,7 +9,15 @@
 // rest of the suite shares this process and needs Bun's own globals. Every
 // module that touches the DOM is loaded after registration.
 
-import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import type { ServerKeyView } from "../../customer-key-state";
 
@@ -153,11 +161,12 @@ async function reveal(): Promise<string> {
 
 const saveButton = () => byId("server-key-save") as HTMLButtonElement;
 
+const confirmBox = () =>
+  container.querySelector(".key-confirm input") as HTMLInputElement;
+
+/** Needs a key that the customer has downloaded, copied or shown. */
 async function confirmAndSave(): Promise<void> {
-  const confirm = container.querySelector(
-    ".key-confirm input",
-  ) as HTMLInputElement;
-  if (!confirm.checked) await click(confirm);
+  if (!confirmBox().checked) await click(confirmBox());
   await click(saveButton());
 }
 
@@ -273,6 +282,71 @@ describe("the private key", () => {
   });
 });
 
+// Each visit makes a new key, so a file from an earlier visit does not work.
+// The customer can say "I saved it" only after they took this visit's key.
+describe("the confirmation waits until the customer takes this visit's key", () => {
+  let refuseCopy = false;
+  let stubs: { mockRestore: () => void }[] = [];
+  beforeEach(() => {
+    refuseCopy = false;
+    stubs = [
+      spyOn(navigator.clipboard, "writeText").mockImplementation(async () => {
+        if (refuseCopy) throw new Error("denied");
+      }),
+      spyOn(URL, "createObjectURL").mockImplementation(
+        () => "blob:https://storefront.example.com/key",
+      ),
+      spyOn(URL, "revokeObjectURL").mockImplementation(() => {}),
+    ];
+  });
+  afterEach(() => {
+    for (const stub of stubs) stub.mockRestore();
+  });
+
+  const gate = () => ({
+    canConfirm: !confirmBox().disabled,
+    confirmed: confirmBox().checked,
+    canSave: !saveButton().disabled,
+  });
+  const CLOSED = { canConfirm: false, confirmed: false, canSave: false };
+  const OPEN = { canConfirm: true, confirmed: false, canSave: false };
+  const CONFIRMED = { canConfirm: true, confirmed: true, canSave: true };
+
+  // A second click on Show hides the key again.
+  test.each([".key-download", ".key-copy", ".key-reveal"])(
+    "%s opens it for this visit only, and a second click changes nothing",
+    async (name) => {
+      await showWithKey();
+      expect(gate()).toEqual(CLOSED);
+      await click(button(name));
+      expect(gate()).toEqual(OPEN);
+      await click(confirmBox());
+      expect(gate()).toEqual(CONFIRMED);
+      await click(button(name));
+      expect(gate()).toEqual(CONFIRMED);
+
+      await click(confirmBox());
+      expect(gate()).toEqual(OPEN);
+      await click(confirmBox());
+      expect(gate()).toEqual(CONFIRMED);
+
+      await closePage();
+      await showWithKey();
+      expect(gate()).toEqual(CLOSED);
+    },
+  );
+
+  test("a refused copy leaves it closed, and showing the key then opens it", async () => {
+    await showWithKey();
+    refuseCopy = true;
+    await click(button(".key-copy"));
+    expect(tag("server-key-error")).not.toBeNull();
+    expect(gate()).toEqual(CLOSED);
+    await reveal();
+    expect(gate()).toEqual(OPEN);
+  });
+});
+
 describe("one pair per page", () => {
   test.each([
     ["a request that never arrives", lost],
@@ -310,6 +384,7 @@ describe("a key saved on another page", () => {
 
   test("a refused save says that this page's file does not work", async () => {
     await showWithKey();
+    await reveal();
     answer = refused("key_already_saved");
     await confirmAndSave();
     expect(posts.length).toBe(1);
@@ -342,6 +417,7 @@ describe("a key saved on another page", () => {
       }
     };
     await showWithKey();
+    await reveal();
     await confirmAndSave();
     expect(onSaved).toBe(1);
     await quiet();
@@ -358,6 +434,7 @@ describe("a key saved on another page", () => {
     "after a lost answer the page asks again whose key it is: %s",
     async (_name, second, foreign) => {
       await showWithKey();
+      await reveal();
       answer = lost;
       await confirmAndSave();
       answer = second;
@@ -375,6 +452,7 @@ describe("a key saved on another page", () => {
 
   test("a poll that arrives before the answer to our own save is not another page's key", async () => {
     await showWithKey();
+    await reveal();
     let release = (_response: Response): void => {};
     answer = () =>
       new Promise<Response>((resolve) => {
@@ -393,12 +471,13 @@ describe("a key saved on another page", () => {
   });
 });
 
-test("the pair survives a payment that fails and comes back, so a file downloaded before still works", async () => {
+test("the pair survives a payment that fails and comes back, so a file downloaded before still works and can be confirmed", async () => {
   await showWithKey();
   const before = await reveal();
   await show({ state: "none", deadline: null });
   expect(cardState()).toBeNull();
   await show(NEEDED);
+  expect(confirmBox().disabled).toBe(false);
   if (!privateKeyBox()) await reveal();
   expect(privateKeyBox()!.value === before).toBe(true);
 });

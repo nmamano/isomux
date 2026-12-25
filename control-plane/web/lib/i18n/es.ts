@@ -241,8 +241,7 @@ export const es: Catalog = {
     "No hemos podido confirmar que la clave se haya guardado. Vuelve a intentarlo en un momento; la clave que descargaste sigue siendo la misma.",
   "serverKey.deadline":
     "Hazlo antes del {date}. Después, nadie podrá añadir una clave ni abrir esta oficina.",
-  "serverKey.installing":
-    "Tu clave está guardada. Cuando esté en tu servidor, podrás conseguir tu invitación de propietario.",
+  "serverKey.installing": "Tu clave está guardada.",
   "serverKey.installed": "Tu clave está en tu servidor.",
   "serverKey.foreign":
     "Ya se guardó una clave para esta oficina desde otra página. Solo funciona el archivo de clave de esa página. Si descargaste un archivo de clave desde esta página, bórralo.",
