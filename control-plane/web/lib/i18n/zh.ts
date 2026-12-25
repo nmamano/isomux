@@ -13,7 +13,7 @@ export const zh: Catalog = {
   "home.ended": "已删除",
   "home.poweredOff": "已关机",
   "home.viewOffice": "查看办公室",
-  "home.setUpAnother": "设置另一个办公室",
+  "home.newOffice": "新建办公室",
   "home.noOffice": "还没有办公室。<link>设置一个</link>。",
   "nav.offices": "办公室",
   "nav.menu": "菜单",

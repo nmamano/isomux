@@ -63,7 +63,7 @@ export function Dashboard({
 }) {
   return (
     <main data-testid="dashboard">
-      <div className="page-head">
+      <div className="page-head offices-head">
         {/* The English splits at MORE THAN ONE, which is not where
             Intl.PluralRules splits: an account with no office reads "Your
             office" today, and a plural pair picked by tn() would move it to
@@ -78,7 +78,17 @@ export function Dashboard({
         </h1>
         {offices.length > 0 && (
           <Link className="btn btn-primary btn-add" href="/signup?another=1">
-            {i18n.t("home.setUpAnother")}
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="3"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M12 4v16M4 12h16" />
+            </svg>
+            {i18n.t("home.newOffice")}
           </Link>
         )}
       </div>

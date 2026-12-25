@@ -421,8 +421,7 @@ main h1 + h2 {
   padding-top: 0;
 }
 
-/* The title row of a page: the heading, a status chip beside it, and the
-   page's one main action at the far end. */
+/* The title row of a page: the heading and what belongs beside it. */
 .page-head {
   display: flex;
   flex-wrap: wrap;
@@ -433,13 +432,22 @@ main h1 + h2 {
 .page-head h1 {
   margin: 0;
 }
-.page-head > .btn {
-  margin-left: auto;
+/* The office list's heading and its New office button. In one row the heading
+   takes the free space, so the button ends at the cards' right edge. When a
+   language does not fit, the button wraps and grows to the cards' width. */
+.offices-head h1 {
+  flex: 9999 1 auto;
+  padding-bottom: 0;
 }
-.btn-add::before {
-  content: "+";
-  margin-right: 6px;
-  font-size: 1.1em;
+.offices-head > .btn-add {
+  flex: 1 0 auto;
+  gap: 8px;
+  height: 40px;
+}
+.btn-add svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
 }
 main h3 {
   font-size: 1.05rem;
@@ -1214,8 +1222,8 @@ main .auth-or {
   .office-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .page-head > .btn {
-    margin-left: 0;
+  .offices-head > .btn-add {
+    height: 44px;
   }
   main.auth-page {
     padding-top: 24px;

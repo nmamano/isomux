@@ -491,8 +491,7 @@ async function main(): Promise<void> {
     );
     check(
       "the multi-office dashboard offers another signup",
-      dashboardText.includes("Set up another office") &&
-        dashboardLinks.includes("/signup?another=1"),
+      dashboardLinks.includes("/signup?another=1"),
     );
     const response = await page.goto(`${BASE}/office/${officeName}`, {
       waitUntil: "domcontentloaded",
