@@ -40,16 +40,22 @@ const stateLine = (c: HTMLElement) =>
 const time = (c: HTMLElement) =>
   c.querySelector("[data-call-timer]")?.textContent.trim() ?? null;
 
-it("says in each state what happens, in words of its own, and offers Stop only while the agent works", async () => {
+it("says in each state what happens, in words of its own, beside the same three buttons, where one that can do nothing is disabled", async () => {
   const { container } = await openChat();
   const lines = new Map<string, string>();
-  const see = (state: string, buttons: string[]) => {
+  const see = (state: string, usable: string[]) => {
+    const buttons = [
+      ...bar(container)!.querySelectorAll<HTMLButtonElement>(
+        "[data-call-action]",
+      ),
+    ];
     expect({
       state: barState(container),
-      buttons: ["mute", "stop", "hang-up"].filter(
-        (action) => barButton(container, action) !== null,
-      ),
-    }).toEqual({ state, buttons });
+      buttons: buttons.map((b) => b.dataset.callAction),
+      usable: buttons
+        .filter((b) => !b.disabled)
+        .map((b) => b.dataset.callAction),
+    }).toEqual({ state, buttons: ["stop", "mute", "hang-up"], usable });
     expect(bar(container)!.textContent).toContain(AGENT_NAME);
     lines.set(state, stateLine(container));
   };
@@ -65,7 +71,7 @@ it("says in each state what happens, in words of its own, and offers Stop only w
   see("listening", ["mute", "hang-up"]);
 
   await frame(agentIs("thinking"));
-  see("working", ["mute", "stop", "hang-up"]);
+  see("working", ["stop", "mute", "hang-up"]);
   // A second stop within 2 s counts as the same press (ui/log-view/abort.ts).
   await pass(2_000);
   await click(barButton(container, "stop"));
@@ -74,7 +80,7 @@ it("says in each state what happens, in words of its own, and offers Stop only w
   await link("disconnected");
   see("reconnecting", ["mute", "hang-up"]);
   await link("connected");
-  see("working", ["mute", "stop", "hang-up"]);
+  see("working", ["stop", "mute", "hang-up"]);
 
   // The agent works on while its last answer is read out.
   await frame(
@@ -83,9 +89,9 @@ it("says in each state what happens, in words of its own, and offers Stop only w
     agentIs("thinking"),
   );
   await pass(500);
-  see("speaking", ["mute", "stop", "hang-up"]);
+  see("speaking", ["stop", "mute", "hang-up"]);
   await pass(READ_MS + 1_000);
-  see("working", ["mute", "stop", "hang-up"]);
+  see("working", ["stop", "mute", "hang-up"]);
 
   await frame(agentIs("waiting_for_response", { kind: "permission" }));
   see("prompt", ["mute", "hang-up"]);
