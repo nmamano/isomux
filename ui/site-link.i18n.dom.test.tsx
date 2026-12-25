@@ -12,7 +12,7 @@
 // The expected URLs remain literal because they are the navigation protocol;
 // deriving them from landingUrl would let the implementation approve itself.
 
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
 import { translatorFor } from "../shared/i18n/translate.ts";
 import type { SupportedLanguageCode } from "../shared/languages.ts";
@@ -22,6 +22,9 @@ setUpDomTestFile();
 const { act, render } = await import("@testing-library/react");
 const { Walls } = await import("./office/Floor.tsx");
 const { onLanguage } = await import("./test-support/language-fixture.tsx");
+const { asDevice, IPHONE_HOME_SCREEN } =
+  await import("./test-support/ios-home-screen.ts");
+const { FLOOR_BROWSER_STORAGE_KEY } = await import("./elevator-panel-store.ts");
 
 const originalOpen = window.open;
 afterEach(() => {
@@ -97,5 +100,30 @@ describe("the office's link to the public site", () => {
   it("opens the Chinese landing for a member on Chinese", () => {
     expect(openedBy("zh", "on")).toEqual(["https://isomux.com/zh"]);
     expect(openedBy("zh", "off")).toEqual(["https://isomux.com/zh"]);
+  });
+
+  // The iPhone Home Screen app opens a window.open page in an in-app view, not
+  // in the member's browser (task 7800e38b).
+  it("goes to the member's browser from the iPhone Home Screen app", () => {
+    const assigned: string[] = [];
+    const assign = spyOn(window.location, "assign").mockImplementation(
+      (url: string | URL) => void assigned.push(String(url)),
+    );
+    const undo = asDevice(IPHONE_HOME_SCREEN);
+    localStorage.setItem(FLOOR_BROWSER_STORAGE_KEY, "safari");
+    try {
+      const windows = [...openedBy("en", "on"), ...openedBy("en", "off")];
+      expect({ assigned, windows }).toEqual({
+        assigned: [
+          "x-safari-https://isomux.com",
+          "x-safari-https://isomux.com",
+        ],
+        windows: [],
+      });
+    } finally {
+      localStorage.removeItem(FLOOR_BROWSER_STORAGE_KEY);
+      undo();
+      assign.mockRestore();
+    }
   });
 });

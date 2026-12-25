@@ -19,6 +19,7 @@ import {
 } from "../shared/floors.ts";
 import { RECORDING_STORAGE_KEY, isRecording } from "./recording-mode.ts";
 import type { FloorBrowser } from "./safari-link.ts";
+import { resetBetweenTestFiles } from "./test-file-resets.ts";
 
 export const PANEL_STORAGE_KEY = "isomux-elevator-panel";
 export const PANEL_NAMES_STORAGE_KEY = "isomux-elevator-names";
@@ -35,11 +36,14 @@ function storageGet(storage: Storage, key: string): string | null {
   }
 }
 
-function storageSet(storage: Storage, key: string, value: string): void {
+// False when nothing was kept (full or blocked storage): the panel then lives
+// until the next load only.
+function storageSet(storage: Storage, key: string, value: string): boolean {
   try {
     storage.setItem(key, value);
+    return true;
   } catch {
-    // Full or blocked storage: the panel lives until the next load only.
+    return false;
   }
 }
 
@@ -257,14 +261,31 @@ export function markUnanswered(
   }));
 }
 
-// The browser the elevator's rides open in from the iOS Home Screen app
-// (ui/safari-link.ts). Safari unless the member chose Chrome.
-export function readFloorBrowser(): FloorBrowser {
-  return storageGet(localStorage, FLOOR_BROWSER_STORAGE_KEY) === "chrome"
-    ? "chrome"
-    : "safari";
+// The browser that outside links and the elevator's rides open in from the iOS
+// Home Screen app (ui/open-in-browser.ts), or null until the member chose one
+// on this device.
+export function readFloorBrowser(): FloorBrowser | null {
+  if (refusedBrowser !== null) return refusedBrowser;
+  const stored = storageGet(localStorage, FLOOR_BROWSER_STORAGE_KEY);
+  return stored === "chrome" || stored === "safari" ? stored : null;
 }
 
+// A choice that storage refused. It holds until the next load, over an older
+// stored one, and ends with the next choice that storage keeps.
+let refusedBrowser: FloorBrowser | null = null;
+const browserListeners = new Set<() => void>();
+
 export function saveFloorBrowser(browser: FloorBrowser): void {
-  storageSet(localStorage, FLOOR_BROWSER_STORAGE_KEY, browser);
+  const kept = storageSet(localStorage, FLOOR_BROWSER_STORAGE_KEY, browser);
+  refusedBrowser = kept ? null : browser;
+  for (const listener of browserListeners) listener();
 }
+
+export function subscribeFloorBrowser(listener: () => void): () => void {
+  browserListeners.add(listener);
+  return () => void browserListeners.delete(listener);
+}
+
+resetBetweenTestFiles(() => {
+  refusedBrowser = null;
+});

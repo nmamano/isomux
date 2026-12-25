@@ -1,7 +1,9 @@
 // An outside link in chat leaves the iPhone Home Screen app for the member's
 // browser (task d4ccffb7): iOS opens such a link from a Home Screen web app in
-// an in-app view, not in the member's browser. The browser is the elevator's
-// choice of Safari or Chrome (ui/elevator-panel-store.ts), read at the click.
+// an in-app view, not in the member's browser. The browser is the member's
+// choice of Safari or Chrome (ui/elevator-panel-store.ts), read at the click;
+// here it is made. The first tap, which asks for it, is in
+// ui/open-in-browser.dom.test.tsx.
 // The office's own links stay in the window, which holds the session.
 //
 // Pins, through the real renderers: chat text (Markdown, its raw HTML and its
@@ -27,7 +29,7 @@ const { OutsideLinkButton } = await import("./OutsideLink.tsx");
 const { saveFloorBrowser, FLOOR_BROWSER_STORAGE_KEY } =
   await import("../elevator-panel-store.ts");
 const { onLanguage } = await import("../test-support/language-fixture.tsx");
-const { asDevice, IPHONE_HOME_SCREEN } =
+const { asDevice, IPHONE_HOME_SCREEN, leavePage } =
   await import("../test-support/ios-home-screen.ts");
 
 const OUT = "https://parking.example/book?day=3";
@@ -51,10 +53,11 @@ beforeEach(() => {
   assign = spyOn(window.location, "assign").mockImplementation(
     (url: string | URL) => void assigned.push(String(url)),
   );
-  localStorage.removeItem(FLOOR_BROWSER_STORAGE_KEY);
+  localStorage.setItem(FLOOR_BROWSER_STORAGE_KEY, "safari");
   undoDevice = asDevice(IPHONE_HOME_SCREEN);
 });
 afterEach(() => {
+  leavePage();
   undoDevice();
   assign.mockRestore();
   window.removeEventListener("click", recordNavigation);
@@ -90,7 +93,7 @@ const CHAT = [
 ].join("\n\n");
 
 describe("ChatLinksToBrowser", () => {
-  it("opens an agent's outside link in Safari by default, not in the window", () => {
+  it("opens an agent's outside link in the chosen browser, not in the window", () => {
     const view = mount(<Markdown content={CHAT} />);
     fireEvent.click(linkTo(view.container, OUT));
     expect(assigned).toEqual(["x-safari-" + OUT]);
@@ -98,7 +101,7 @@ describe("ChatLinksToBrowser", () => {
     view.unmount();
   });
 
-  it("uses the browser the member chose in the elevator, read at the click", () => {
+  it("uses the choice at the click, not at the mount", () => {
     const view = mount(<Markdown content={CHAT} />);
     const link = linkTo(view.container, OUT);
     saveFloorBrowser("chrome");

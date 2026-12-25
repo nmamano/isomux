@@ -20,12 +20,10 @@ import {
   commitPanel,
   hideLocked,
   markUnanswered,
-  readFloorBrowser,
   readNames,
   readPanel,
   rememberName,
   rideFragment,
-  saveFloorBrowser,
   type PanelName,
 } from "../elevator-panel-store.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
@@ -34,16 +32,12 @@ import {
   secondaryBorder,
   secondaryFill,
 } from "./dialog-styles.ts";
+import { BrowserChoice } from "./BrowserChoice.tsx";
 import { isConfirmArmed, useConfirmStep } from "../hooks/useConfirmStep.ts";
 import { isTouchPrimary } from "../touch-primary.ts";
 import { useVisibleArea } from "../visible-area.ts";
-import {
-  floorBrowserApplies,
-  floorHref,
-  readSafariEnv,
-  type FloorBrowser,
-  type SafariEnv,
-} from "../safari-link.ts";
+import { openInBrowser } from "../open-in-browser.ts";
+import { readSafariEnv, type SafariEnv } from "../safari-link.ts";
 import { PHONE_TOP } from "../safe-area.ts";
 
 // The lobby elevator: one button per office on this browser's panel
@@ -70,12 +64,6 @@ const ERROR_KEYS: Record<string, PlainMessageKey> = {
   too_many_floors: "lobby.elevator.error.full",
   invalid_request: "lobby.elevator.error.invalid",
 };
-
-// Brand names, the same in every language.
-const BROWSERS: readonly { id: FloorBrowser; name: string }[] = [
-  { id: "safari", name: "Safari" },
-  { id: "chrome", name: "Chrome" },
-];
 
 // Name lookups one open dialog has in flight; the server refuses more.
 const MAX_NAME_ASKS = 4;
@@ -107,12 +95,6 @@ export function ElevatorDialog({
   const allButtons = panelButtons(panel, here, floors);
   const slots = markUnanswered(hideLocked(allButtons, names), names, settled);
   const waiting = slots.some((slot) => slot.waiting);
-  // From the iOS Home Screen app a ride leaves for the member's browser,
-  // which holds their sign-in to the other office.
-  const choosesBrowser = floorBrowserApplies(env);
-  const [browser, setBrowser] = useState<FloorBrowser>(() =>
-    readFloorBrowser(),
-  );
   const [address, setAddress] = useState("");
   const [errorKey, setErrorKey] = useState<PlainMessageKey | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -194,13 +176,11 @@ export function ElevatorDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [othersKey]);
 
+  // From the iOS Home Screen app a ride leaves for the member's browser,
+  // which holds their sign-in to the other office.
   function ride(url: string) {
-    openFloor(floorHref(`${url}/#${rideFragment(here, floors)}`, env, browser));
-  }
-
-  function chooseBrowser(next: FloorBrowser) {
-    setBrowser(next);
-    saveFloorBrowser(next);
+    const target = `${url}/#${rideFragment(here, floors)}`;
+    if (!openInBrowser(target, { env, go: openFloor })) openFloor(target);
   }
 
   function removePersonal(url: string) {
@@ -367,58 +347,7 @@ export function ElevatorDialog({
           )}
         </div>
 
-        {choosesBrowser && (
-          <div
-            role="group"
-            aria-labelledby="elevator-browser-label"
-            data-floor-browser
-            style={{
-              display: "flex",
-              alignItems: "center",
-              flexWrap: "wrap",
-              gap: 8,
-              marginTop: 14,
-            }}
-          >
-            <span
-              id="elevator-browser-label"
-              style={{
-                fontSize: 11,
-                fontWeight: 600,
-                color: "var(--text-muted)",
-              }}
-            >
-              {t("lobby.elevator.browserLabel")}
-            </span>
-            {BROWSERS.map(({ id, name }) => {
-              const chosen = browser === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  data-floor-browser-option={id}
-                  aria-pressed={chosen ? "true" : "false"}
-                  onClick={() => chooseBrowser(id)}
-                  {...noTranslate()}
-                  style={{
-                    padding: "5px 12px",
-                    borderRadius: 8,
-                    border: chosen
-                      ? "1px solid var(--accent-text)"
-                      : secondaryBorder,
-                    background: chosen ? "var(--accent-text)" : secondaryFill,
-                    color: chosen ? "var(--bg-base)" : "var(--text-dim)",
-                    fontSize: 12,
-                    fontWeight: chosen ? 600 : 400,
-                    cursor: "pointer",
-                  }}
-                >
-                  {name}
-                </button>
-              );
-            })}
-          </div>
-        )}
+        <BrowserChoice env={env} style={{ marginTop: 14 }} />
 
         <label
           htmlFor="elevator-address"

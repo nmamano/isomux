@@ -4,16 +4,17 @@
 // Mac, has no version (null) but still counts as iOS, so its Home Screen app
 // gets the Safari rewrite; a Mac's "Mac OS X 10_15_7" is never read as iOS 10.
 //
-// browserHrefForClick (task d4ccffb7): which clicks on a link send it from the
-// Home Screen app to the member's browser. It reads the link's element, so it
-// is tested here, in the DOM file.
+// outsideUrlForClick (tasks d4ccffb7 and 7800e38b): which clicks on a link
+// leave the Home Screen app for the member's browser, and the address they
+// take there. It reads the link's element, so it is tested here, in the DOM
+// file.
 
 import { describe, expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
 
 setUpDomTestFile();
 
-const { browserHrefForClick, readSafariEnv } = await import("./safari-link.ts");
+const { outsideUrlForClick, readSafariEnv } = await import("./safari-link.ts");
 const { asDevice, IPHONE_17, IPHONE_HOME_SCREEN } =
   await import("./test-support/ios-home-screen.ts");
 
@@ -74,7 +75,7 @@ for (const [label, device, env] of [
 // link is on the office's host.
 const OFFICE = "localhost";
 const HOME_SCREEN = { ios: true, standalone: true, iosMajor: 17 } as const;
-type Click = Parameters<typeof browserHrefForClick>[0];
+type Click = Parameters<typeof outsideUrlForClick>[0];
 
 function plainClick(target: EventTarget | null): Click {
   return {
@@ -103,45 +104,59 @@ const chatLink = (href: string) => fragment(`<a data-t href="${href}">x</a>`);
 
 const OUT = "https://parking.example/book?day=3&x=%20#spot";
 
-describe("browserHrefForClick", () => {
-  it("sends an outside chat link to the chosen browser, path, query and fragment kept", () => {
-    const link = chatLink(OUT);
-    expect(
-      browserHrefForClick(plainClick(link), HOME_SCREEN, "safari", OFFICE),
-    ).toBe("x-safari-" + OUT);
-    expect(
-      browserHrefForClick(plainClick(link), HOME_SCREEN, "chrome", OFFICE),
-    ).toBe("googlechromes://parking.example/book?day=3&x=%20#spot");
-    const http = chatLink("http://parking.example:8080/a");
-    expect(
-      browserHrefForClick(plainClick(http), HOME_SCREEN, "safari", OFFICE),
-    ).toBe("x-safari-http://parking.example:8080/a");
-    expect(
-      browserHrefForClick(plainClick(http), HOME_SCREEN, "chrome", OFFICE),
-    ).toBe("googlechrome://parking.example:8080/a");
+const outside = (el: EventTarget | null, over: Partial<Click> = {}) =>
+  outsideUrlForClick({ ...plainClick(el), ...over }, HOME_SCREEN, OFFICE);
+
+describe("outsideUrlForClick", () => {
+  it("gives an outside chat link's address, path, query and fragment kept", () => {
+    for (const href of [OUT, "http://parking.example:8080/a"])
+      expect(outside(chatLink(href))).toBe(href);
   });
 
   it("decides from the link around the click target", () => {
     const inner = fragment(`<a href="${OUT}"><b><i data-t>book</i></b></a>`);
-    expect(
-      browserHrefForClick(plainClick(inner), HOME_SCREEN, "safari", OFFICE),
-    ).toBe("x-safari-" + OUT);
+    expect(outside(inner)).toBe(OUT);
   });
 
-  it("takes the links of chat text, the members chat and an ask's site button, and no other", () => {
-    for (const marker of ["data-chat-link", "data-ask-outside-link"]) {
-      const link = fragment(`<a data-t ${marker} href="${OUT}">x</a>`, false);
-      expect([
-        marker,
-        browserHrefForClick(plainClick(link), HOME_SCREEN, "safari", OFFICE),
-      ]).toEqual([marker, "x-safari-" + OUT]);
+  it("takes marked links and links to a new tab, and no other link outside chat text", () => {
+    for (const attribute of [
+      "data-chat-link",
+      "data-ask-outside-link",
+      'target="_blank"',
+    ]) {
+      const link = fragment(
+        `<a data-t ${attribute} href="${OUT}">x</a>`,
+        false,
+      );
+      expect([attribute, outside(link)]).toEqual([attribute, OUT]);
     }
-    // A link in the rest of the office (Settings, a sign-in, a checkout):
-    // its return needs the window's session.
-    const elsewhere = fragment(`<a data-t href="${OUT}">x</a>`, false);
-    expect(
-      browserHrefForClick(plainClick(elsewhere), HOME_SCREEN, "safari", OFFICE),
-    ).toBeNull();
+    // A link that leaves in this window (a sign-in, a checkout): its return
+    // needs the window's session.
+    const sameWindow = fragment(`<a data-t href="${OUT}">x</a>`, false);
+    expect(outside(sameWindow)).toBeNull();
+  });
+
+  // The lobby's star jar is a link inside the SVG scene. In a browser its
+  // `href` property is an object, not the address.
+  it("takes a link drawn in SVG", () => {
+    const shape = fragment(
+      `<svg><a href="${OUT}" target="_blank"><rect data-t /></a></svg>`,
+      false,
+    );
+    expect(outside(shape)).toBe(OUT);
+  });
+
+  // An app's address can be on a host the office does not know as its own: the
+  // short node name of a tailnet office, or the public address while the
+  // member uses another one.
+  it("leaves a link to an app in the window, on any host", () => {
+    for (const href of ["http://box:21000/", "https://office.example/hello"]) {
+      const link = fragment(
+        `<a data-t data-app-link target="_blank" href="${href}">x</a>`,
+        false,
+      );
+      expect([href, outside(link)]).toEqual([href, null]);
+    }
   });
 
   it("keeps the office's own links and its apps' links in the window", () => {
@@ -154,104 +169,51 @@ describe("browserHrefForClick", () => {
       "https://hello.localhost/",
       "https://HELLO.LOCALHOST/x",
     ])
-      expect([
-        href,
-        browserHrefForClick(
-          plainClick(chatLink(href)),
-          HOME_SCREEN,
-          "chrome",
-          OFFICE,
-        ),
-      ]).toEqual([href, null]);
+      expect([href, outside(chatLink(href))]).toEqual([href, null]);
   });
 
   it("sends a host that only ends with the office's name to the browser", () => {
     // Not a child of the office: no dot before the office's name.
     const href = "https://notlocalhost/x";
-    expect(
-      browserHrefForClick(
-        plainClick(chatLink(href)),
-        HOME_SCREEN,
-        "safari",
-        OFFICE,
-      ),
-    ).toBe("x-safari-" + href);
+    expect(outside(chatLink(href))).toBe(href);
   });
 
   it("leaves a link that is not a web address alone", () => {
     for (const href of ["mailto:someone@example.com", "tel:+15550100"])
-      expect([
-        href,
-        browserHrefForClick(
-          plainClick(chatLink(href)),
-          HOME_SCREEN,
-          "safari",
-          OFFICE,
-        ),
-      ]).toEqual([href, null]);
-    const noHref = fragment("<a data-t>anchor</a>");
-    expect(
-      browserHrefForClick(plainClick(noHref), HOME_SCREEN, "safari", OFFICE),
-    ).toBeNull();
+      expect([href, outside(chatLink(href))]).toEqual([href, null]);
+    expect(outside(fragment("<a data-t>anchor</a>"))).toBeNull();
   });
 
   it("acts only in the Home Screen app on iOS 17 or later", () => {
-    const link = chatLink(OUT);
+    const click = plainClick(chatLink(OUT));
     for (const env of [
       { ...HOME_SCREEN, standalone: false },
       { ...HOME_SCREEN, ios: false },
       { ...HOME_SCREEN, iosMajor: 16 },
     ])
-      expect([
+      expect([env, outsideUrlForClick(click, env, OFFICE)]).toEqual([
         env,
-        browserHrefForClick(plainClick(link), env, "chrome", OFFICE),
-      ]).toEqual([env, null]);
+        null,
+      ]);
     // iPadOS reports a Mac and no version: it counts.
     expect(
-      browserHrefForClick(
-        plainClick(link),
-        { ...HOME_SCREEN, iosMajor: null },
-        "safari",
-        OFFICE,
-      ),
-    ).toBe("x-safari-" + OUT);
+      outsideUrlForClick(click, { ...HOME_SCREEN, iosMajor: null }, OFFICE),
+    ).toBe(OUT);
   });
 
   it("keeps the default for a click with a modifier, another button, or one already taken", () => {
     const link = chatLink(OUT);
-    expect(
-      browserHrefForClick(plainClick(link), HOME_SCREEN, "safari", OFFICE),
-    ).not.toBeNull();
-    for (const key of ["ctrlKey", "metaKey", "shiftKey", "altKey"] as const)
-      expect([
-        key,
-        browserHrefForClick(
-          { ...plainClick(link), [key]: true },
-          HOME_SCREEN,
-          "safari",
-          OFFICE,
-        ),
-      ]).toEqual([key, null]);
-    for (const button of [1, 2])
-      expect([
-        button,
-        browserHrefForClick(
-          { ...plainClick(link), button },
-          HOME_SCREEN,
-          "safari",
-          OFFICE,
-        ),
-      ]).toEqual([button, null]);
-    expect(
-      browserHrefForClick(
-        { ...plainClick(link), defaultPrevented: true },
-        HOME_SCREEN,
-        "safari",
-        OFFICE,
-      ),
-    ).toBeNull();
-    expect(
-      browserHrefForClick(plainClick(null), HOME_SCREEN, "safari", OFFICE),
-    ).toBeNull();
+    expect(outside(link)).toBe(OUT);
+    for (const over of [
+      { ctrlKey: true },
+      { metaKey: true },
+      { shiftKey: true },
+      { altKey: true },
+      { button: 1 },
+      { button: 2 },
+      { defaultPrevented: true },
+    ])
+      expect([over, outside(link, over)]).toEqual([over, null]);
+    expect(outside(null)).toBeNull();
   });
 });

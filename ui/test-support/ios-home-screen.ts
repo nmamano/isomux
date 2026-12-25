@@ -35,6 +35,28 @@ export function asDevice(device: DeviceNavigator): () => void {
   };
 }
 
+// The page goes hidden, as when iOS shows another app, and `back` brings it on
+// screen again. A test that opened a link in Chrome ends with leavePage(), so
+// that the wait for Chrome (ui/open-in-browser.ts) ends with it.
+export function leavePage(back = true): void {
+  const show = (state: "hidden" | "visible") => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: state,
+    });
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: state === "hidden",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  show("hidden");
+  if (!back) return;
+  show("visible");
+  Reflect.deleteProperty(document, "visibilityState");
+  Reflect.deleteProperty(document, "hidden");
+}
+
 // The iOS share sheet and the file fetch behind a Home Screen download
 // (ui/home-screen-download.ts). Every fetch answers with `body` under
 // `contentType`; every share is recorded and resolves. Call it after

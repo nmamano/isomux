@@ -2,8 +2,10 @@ import { afterAll, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
 setUpDomTestFile();
-const { act, render } = await import("@testing-library/react");
+const { act, fireEvent, render } = await import("@testing-library/react");
 const { AppsView } = await import("./AppsView.tsx");
+const { ChatLinksToBrowser } =
+  await import("../log-view/chat-link-browser.tsx");
 const { setApiShim } = await import("../api.ts");
 const { onLanguage } = await import("../test-support/language-fixture.tsx");
 const { asDevice, IPHONE_HOME_SCREEN } =
@@ -63,15 +65,28 @@ it("prints each preferred address and opens it from the name and address links",
 
 // Safari does not hold the member's session (task 79beacd9), so the iPhone
 // Home Screen office opens every app with the plain link, in the window where
-// the member is signed in.
-it("keeps every app link as it is in the iPhone Home Screen office", async () => {
+// the member is signed in. An outside link asks for a browser there (task
+// 7800e38b); an app's link does not, although `short` and `skills` are on
+// hosts the office does not know as its own.
+it("keeps every app link in the window in the iPhone Home Screen office", async () => {
   const undo = asDevice(IPHONE_HOME_SCREEN);
+  const followed: string[] = [];
+  const record = (e: Event) => {
+    const link = (e.target as Element).closest("a");
+    if (!e.defaultPrevented) followed.push(link?.getAttribute("href") ?? "");
+    e.preventDefault();
+  };
+  window.addEventListener("click", record);
   try {
     const view = render(
-      onLanguage("en", <AppsView onClose={() => {}} />, {
-        apps,
-        appsLoaded: true,
-      }),
+      onLanguage(
+        "en",
+        <>
+          <ChatLinksToBrowser />
+          <AppsView onClose={() => {}} />
+        </>,
+        { apps, appsLoaded: true },
+      ),
     );
     await act(async () => {});
     const expected = [
@@ -81,16 +96,19 @@ it("keeps every app link as it is in the iPhone Home Screen office", async () =>
     ];
     apps.forEach((app, index) => {
       const row = view.container.querySelector(`[data-app-row="${app.name}"]`)!;
-      const address = Array.from(row.querySelectorAll("a")).find(
-        (link) => link.textContent === expected[index],
-      );
-      expect(address?.getAttribute("href")).toBe(expected[index]);
-      expect(
-        view.getByRole("link", { name: app.name }).getAttribute("href"),
-      ).toBe(expected[index]);
+      const links = [...row.querySelectorAll("a")];
+      // The picture, the name and the address.
+      expect([app.name, links.length]).toEqual([app.name, 3]);
+      followed.length = 0;
+      for (const link of links) fireEvent.click(link);
+      expect(followed).toEqual(links.map(() => expected[index]));
     });
+    expect(
+      document.body.querySelector("[data-open-links-sheet]") === null,
+    ).toBe(true);
     view.unmount();
   } finally {
+    window.removeEventListener("click", record);
     undo();
   }
 });

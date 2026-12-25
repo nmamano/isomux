@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { getDevice, setDevice } from "../device-settings.ts";
 import { hint as hintStyle } from "./access-shared.tsx";
+import { BrowserChoice } from "./BrowserChoice.tsx";
 import { OfficeInstallEntry } from "./OfficeInstallNotice.tsx";
 import { useI18n } from "../i18n.tsx";
 import { dialogLabel, dialogInput, dialogHint } from "./dialog-styles.ts";
@@ -8,9 +9,11 @@ import { useUnsavedChangesPrompt } from "./UnsavedChangesPrompt.tsx";
 import { SettingsFormLayout, SettingsSaveFooter } from "./SettingsItemPage.tsx";
 
 // Settings > You > This device: the settings of this browser alone, kept in
-// its localStorage (the device label), plus Install as app. Your other
-// settings live on the server and follow you.
+// its localStorage (the device label and, in the iPhone Home Screen app, the
+// browser for outside links), plus Install as app. Your other settings live on
+// the server and follow you.
 //
+// The browser choice saves at the tap, so it has no part in the dirty state.
 // The label is dirty-capable, so this pane registers into the settings page's
 // closeRef. Without that a sidebar click would drop a typed-but-unsaved label
 // with no discard prompt.
@@ -79,6 +82,7 @@ export function DevicePane({
             if (e.key === "Enter") handleSave();
           }}
         />
+        <BrowserChoice labelAbove style={{ marginTop: 16 }} />
         <OfficeInstallEntry onOpenNewDevice={onOpenNewDevice} />
       </div>
     </SettingsFormLayout>

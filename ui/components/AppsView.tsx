@@ -468,6 +468,7 @@ function AppThumbnail({
     const label = appLinkLabel(t, app);
     return (
       <a
+        data-app-link=""
         href={href}
         target="_blank"
         rel="noreferrer"
@@ -764,6 +765,7 @@ function AppActionsMenu({
                 )}
                 {action === "install" && installHref ? (
                   <a
+                    data-app-link=""
                     href={installHref}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -1257,6 +1259,7 @@ export function AppsView({
             }}
           >
             <a
+              data-app-link=""
               href={linkHref}
               target="_blank"
               rel="noreferrer"
@@ -1308,6 +1311,7 @@ export function AppsView({
             )}
           </div>
           <a
+            data-app-link=""
             href={linkHref}
             target="_blank"
             rel="noreferrer"

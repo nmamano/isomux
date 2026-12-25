@@ -394,8 +394,6 @@ Cosas que puedes hacer por él:
   "lobby.elevator.here": "Estás aquí",
   "lobby.elevator.removeMine": "Quitar {name} de tu ascensor",
   "lobby.elevator.addLabel": "Añadir una planta",
-  "lobby.elevator.browserLabel":
-    "Las plantas y los enlaces del chat se abren en",
   "lobby.elevator.add": "Añadir",
   "lobby.elevator.adding": "Comprobando…",
   "lobby.elevator.remove": "Quitar {name}",
@@ -460,6 +458,9 @@ Cosas que puedes hacer por él:
   "common.saving": "Guardando…",
   "common.saved": "Guardado",
   "common.cancel": "Cancelar",
+  "links.openIn": "Abrir enlaces en",
+  "links.chromeDidNotOpen": "Chrome no se ha abierto.",
+  "links.changeLater": "Puedes cambiarlo en {settings} → {you} → {device}.",
   "common.close": "Cerrar",
   "common.loading": "Cargando…",
   "common.loadingMemory": "Cargando la memoria…",

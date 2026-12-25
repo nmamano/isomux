@@ -44,6 +44,7 @@ import {
 import { noTranslate } from "../no-translate.ts";
 import { useI18n } from "../i18n.tsx";
 import { landingUrl } from "../../shared/i18n/site-url.ts";
+import { openInBrowser } from "../open-in-browser.ts";
 import { TextBar } from "./lobby/placeholder.tsx";
 import { useSceneClock } from "./scene-clock.ts";
 
@@ -1651,7 +1652,10 @@ export function Walls({
         <NeonSign
           color={neon}
           title={t("office.openWebsite")}
-          onOpen={() => window.open(landingUrl(language), "_blank")}
+          onOpen={() => {
+            const url = landingUrl(language);
+            if (!openInBrowser(url)) window.open(url, "_blank");
+          }}
         />
       )}
       {/* The room's name on a plate. It opens the room's settings, where the

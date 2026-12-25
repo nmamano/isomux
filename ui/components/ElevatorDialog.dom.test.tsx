@@ -45,11 +45,16 @@ const { ElevatorDialog } = await import("./ElevatorDialog.tsx");
 const { onLanguage } = await import("../test-support/language-fixture.tsx");
 const { setApiShim, ApiError } = await import("../api.ts");
 const { normaliseFloorUrl } = await import("../../shared/floors.ts");
-const { createElement } = await import("react");
+const { createElement, Fragment } = await import("react");
+const { ChatLinksToBrowser } =
+  await import("../log-view/chat-link-browser.tsx");
+const { leavePage } = await import("../test-support/ios-home-screen.ts");
+const { blockStorage } = await import("../test-support/block-storage.ts");
 const {
   commitPanel,
   readPanel,
   rememberName,
+  saveFloorBrowser,
   PANEL_RECHECK_MS,
   PANEL_NAMES_STORAGE_KEY,
   FLOOR_BROWSER_STORAGE_KEY,
@@ -104,8 +109,18 @@ function open(
     openFloor: (url: string) => opened.push(url),
     ...(env ? { env } : {}),
   };
+  // The page draws the sheet that asks for a browser beside the dialog.
   const withFloors = (list: Floor[]) =>
-    onLanguage(null, createElement(ElevatorDialog, props), { floors: list });
+    onLanguage(
+      null,
+      createElement(
+        Fragment,
+        null,
+        createElement(ChatLinksToBrowser),
+        createElement(ElevatorDialog, props),
+      ),
+      { floors: list },
+    );
   const view = render(withFloors(floors));
   const rows = () =>
     [
@@ -423,27 +438,6 @@ function expectBlank(row: HTMLElement) {
 }
 const HOUR_MS = 60 * 60 * 1000;
 
-// Storage that throws on one key only. happy-dom's Storage copies a bound
-// method onto the instance at its first use, so a patch on the prototype is
-// not seen after that: patch the instance.
-function blockStorage(blockedKey: string, method: "getItem" | "setItem") {
-  const original = localStorage[method] as (...a: string[]) => unknown;
-  const calls: string[] = [];
-  const define = (value: unknown) =>
-    Object.defineProperty(localStorage, method, {
-      configurable: true,
-      writable: true,
-      value,
-    });
-  define((key: string, ...rest: string[]) => {
-    if (key === blockedKey) {
-      calls.push(key);
-      throw new DOMException("blocked", "SecurityError");
-    }
-    return original(key, ...rest);
-  });
-  return { calls, restore: () => define(original) };
-}
 const lockedRefusal = () =>
   new ApiError(422, "office_locked", "the office is locked");
 
@@ -1206,10 +1200,20 @@ describe("ElevatorDialog on a phone", () => {
 // Screen app a ride leaves for Safari (x-safari-https://) or, by the saved
 // choice, Chrome (googlechromes://, googlechrome:// for http). The choice is
 // a group with data-floor-browser; its buttons carry
-// data-floor-browser-option="safari" and "chrome".
+// data-floor-browser-option="safari" and "chrome". With no choice yet, a ride
+// asks for it on the sheet of ui/open-in-browser.dom.test.tsx (task 7800e38b).
 describe("ElevatorDialog floor browser", () => {
   const HOME_SCREEN: SafariEnv = { ios: true, standalone: true, iosMajor: 17 };
 
+  // Ends the wait for Chrome that a ride started.
+  afterEach(() => act(() => leavePage()));
+
+  const sheet = () =>
+    document.body.querySelector<HTMLElement>("[data-open-links-sheet]");
+  const pressed = (view: { container: HTMLElement }) =>
+    [...group(view)!.querySelectorAll('[aria-pressed="true"]')].map((o) =>
+      o.getAttribute("data-floor-browser-option"),
+    );
   const group = (view: { container: HTMLElement }) =>
     view.container.querySelector("[data-floor-browser]") as HTMLElement | null;
   const option = (view: { container: HTMLElement }, b: string) =>
@@ -1237,12 +1241,41 @@ describe("ElevatorDialog floor browser", () => {
     expect(readPanelFragment(back.hash)?.from).toBe(OWN);
   }
 
-  it("opens a floor in Safari from the Home Screen app by default", async () => {
+  it("asks for the browser on a ride with no choice, and goes on in the one picked", async () => {
+    const d = open([named, unnamed], undefined, HOME_SCREEN);
+    expect(pressed(d.view)).toEqual([]);
+    await rideTo(d, named.url);
+    expect(d.opened).toEqual([]);
+    expect(sheet() !== null).toBe(true);
+    await act(async () => {
+      fireEvent.click(
+        sheet()!.querySelector('[data-floor-browser-option="chrome"]')!,
+      );
+    });
+    expect([d.opened.length, sheet() === null]).toEqual([1, true]);
+    expectRide(d.opened[0], "googlechromes://", named.url);
+    expect(pressed(d.view)).toEqual(["chrome"]);
+    expectRide(await rideTo(d, unnamed.url), "googlechrome://", unnamed.url);
+    expect(sheet() === null).toBe(true);
+    d.view.unmount();
+  });
+
+  it("Escape on the question closes it and keeps the dialog; the next Escape closes the dialog", async () => {
     const d = open([named], undefined, HOME_SCREEN);
-    expect(group(d.view)).not.toBeNull();
-    expect(option(d.view, "safari").getAttribute("aria-pressed")).toBe("true");
-    expect(option(d.view, "chrome").getAttribute("aria-pressed")).toBe("false");
-    expectRide(await rideTo(d, named.url), "x-safari-https://", named.url);
+    await rideTo(d, named.url);
+    expect(sheet() !== null).toBe(true);
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: "Escape" });
+    });
+    expect([sheet() === null, d.closes(), d.opened.length]).toEqual([
+      true,
+      0,
+      0,
+    ]);
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: "Escape" });
+    });
+    expect(d.closes()).toBe(1);
     d.view.unmount();
   });
 
@@ -1263,7 +1296,7 @@ describe("ElevatorDialog floor browser", () => {
       "true",
     );
     expectRide(await rideTo(again, named.url), "googlechromes://", named.url);
-    // And back: Safari is a choice too, not only the default.
+    // And back.
     await act(async () => {
       fireEvent.click(option(again.view, "safari"));
     });
@@ -1281,29 +1314,23 @@ describe("ElevatorDialog floor browser", () => {
     d.view.unmount();
   });
 
-  it("reads an unknown stored value as Safari", async () => {
-    localStorage.setItem(FLOOR_BROWSER_STORAGE_KEY, "firefox");
-    const d = open([named], undefined, HOME_SCREEN);
-    expect(option(d.view, "safari").getAttribute("aria-pressed")).toBe("true");
-    expectRide(await rideTo(d, named.url), "x-safari-https://", named.url);
-    d.view.unmount();
-  });
-
   // Blocked storage throws on the choice's key only, so the panel keeps
   // working and the test pins the choice's own fallback.
   const blockChoiceStorage = (method: "getItem" | "setItem") =>
     blockStorage(FLOOR_BROWSER_STORAGE_KEY, method);
 
-  it("reads as Safari when storage throws on the read", async () => {
+  it("shows no choice, and asks on a ride, when storage throws on the read", async () => {
     localStorage.setItem(FLOOR_BROWSER_STORAGE_KEY, "chrome");
     const blocked = blockChoiceStorage("getItem");
     try {
       const d = open([named], undefined, HOME_SCREEN);
       expect(blocked.calls.length).toBeGreaterThan(0);
-      expect(option(d.view, "safari").getAttribute("aria-pressed")).toBe(
-        "true",
-      );
-      expectRide(await rideTo(d, named.url), "x-safari-https://", named.url);
+      expect(pressed(d.view)).toEqual([]);
+      await rideTo(d, named.url);
+      expect([d.opened.length, sheet() !== null]).toEqual([0, true]);
+      await act(async () => {
+        fireEvent.click(sheet()!.querySelector("[data-open-links-close]")!);
+      });
       d.view.unmount();
     } finally {
       blocked.restore();
@@ -1324,6 +1351,8 @@ describe("ElevatorDialog floor browser", () => {
       blocked.restore();
     }
     expect(localStorage.getItem(FLOOR_BROWSER_STORAGE_KEY)).toBeNull();
+    // A saved choice drops the one held in memory.
+    saveFloorBrowser("safari");
   });
 
   it("shows no choice and opens the plain address off the Home Screen app, on iOS 16, and off iOS, whatever is saved", async () => {
