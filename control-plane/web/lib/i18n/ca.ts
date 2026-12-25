@@ -45,6 +45,7 @@ export const ca: Catalog = {
   "signIn.emailSubmit": "Envia'm un enllaç per correu",
   "signIn.emailSent":
     "Hem enviat un enllaç d'inici de sessió a {email}. Funciona una vegada, durant {minutes} minuts.",
+  "signIn.emailAnother": "Fes servir un altre correu",
   "signIn.emailInvalid": "Escriu una adreça de correu electrònic.",
   "signIn.emailUnavailable":
     "L'inici de sessió per correu no funciona per un problema nostre. Torna-ho a provar més tard o escriu a {support}.",
@@ -173,7 +174,9 @@ export const ca: Catalog = {
   "policy.notice":
     "Abans de pagar, revisa <terms>Terms of Service</terms>, <privacy>Privacy Policy</privacy> i <refund>Refund Policy</refund>.",
 
-  "plan.priceLine": "{amount} per {period}",
+  "plan.priceLine": "{amount}/{period}",
+  "plan.amount.usd": "{amount}\u00a0USD",
+  "plan.amount.eur": "{amount}\u00a0€",
   "plan.period.month": "mes",
   "plan.nameAndPrice": "{plan}, {price}",
 
@@ -496,6 +499,19 @@ export const ca: Catalog = {
     "No hem trobat aquesta subscripció.",
   "refusals.reinstatementAlreadyReinstated":
     "Aquesta oficina ja està reactivada.",
+  "refusals.signupNameEmpty": "Escriu un nom per a la teva oficina.",
+  "refusals.signupNameTooLong": "Fes servir 63 caràcters com a màxim.",
+  "refusals.signupNameCharacters":
+    "Fes servir només lletres (a-z), números i guions.",
+  "refusals.signupNamePunycode": "Un nom no pot començar per xn--.",
+  "refusals.signupNameReserved": "Aquest nom està reservat. Tria'n un altre.",
+  "refusals.signupNameTaken": "Aquest nom ja està en ús. Tria'n un altre.",
+  "refusals.signupHeldCheckout":
+    "Ja has començat aquesta oficina amb un altre pla o un altre codi promocional. Completa aquell pagament des de Les teves oficines.",
+  "refusals.signupUnpaidOffice":
+    "Tens una oficina sense pagar. Completa primer aquell pagament des de Les teves oficines.",
+  "refusals.signupOfficeLimit":
+    "Ara mateix no podem acceptar oficines noves. Torna-ho a provar més tard.",
   "errors.rateLimited":
     "Massa intents des de la teva xarxa. Torna-ho a provar d'aquí a uns minuts.",
   // ------------------------------------------------------------- enterprise

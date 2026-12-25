@@ -120,7 +120,7 @@ test("the plan card shows the price in the currency the office pays", () => {
   };
   const shows = (currency: "USD" | "EUR" | null) => {
     const text = tierText(currency);
-    return [currency, text.includes("$9.00"), text.includes("€8.00")];
+    return [currency, text.includes("$9/"), text.includes("€8/")];
   };
   expect(shows("USD")).toEqual(["USD", true, false]);
   expect(shows("EUR")).toEqual(["EUR", false, true]);

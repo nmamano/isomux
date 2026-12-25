@@ -49,6 +49,7 @@ export const en = {
   "signIn.emailSubmit": "Email me a sign-in link",
   "signIn.emailSent":
     "We sent a sign-in link to {email}. It works once, for {minutes} minutes.",
+  "signIn.emailAnother": "Use another email",
   "signIn.emailInvalid": "Enter one email address.",
   "signIn.emailUnavailable":
     "Email sign-in is down on our side. Try again later, or write to {support}.",
@@ -178,7 +179,9 @@ export const en = {
     "Before you pay, review the <terms>Terms of Service</terms>, <privacy>Privacy Policy</privacy>, and <refund>Refund Policy</refund>.",
 
   // ------------------------------------------------------------- plan price
-  "plan.priceLine": "{amount} per {period}",
+  "plan.priceLine": "{amount}/{period}",
+  "plan.amount.usd": "${amount}",
+  "plan.amount.eur": "€{amount}",
   "plan.period.month": "month",
   "plan.nameAndPrice": "{plan}, {price}",
 
@@ -503,6 +506,19 @@ export const en = {
     "We could not find that subscription.",
   "refusals.reinstatementAlreadyReinstated":
     "This office is already reinstated.",
+  "refusals.signupNameEmpty": "Enter a name for your office.",
+  "refusals.signupNameTooLong": "Use 63 characters or fewer.",
+  "refusals.signupNameCharacters":
+    "Use only letters (a-z), digits and hyphens.",
+  "refusals.signupNamePunycode": "A name cannot start with xn--.",
+  "refusals.signupNameReserved": "This name is reserved. Choose another one.",
+  "refusals.signupNameTaken": "This name is taken. Choose another one.",
+  "refusals.signupHeldCheckout":
+    "You already started this office with another plan or promotional code. Complete that payment from Your offices.",
+  "refusals.signupUnpaidOffice":
+    "You have an office that is not paid yet. Complete that payment from Your offices first.",
+  "refusals.signupOfficeLimit":
+    "We cannot accept new offices right now. Try again later.",
 
   // The refusal of lib/rate-limit.server.ts, past a per-address quota.
   "errors.rateLimited":

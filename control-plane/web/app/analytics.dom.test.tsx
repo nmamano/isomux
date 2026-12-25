@@ -357,9 +357,9 @@ describe("sign-in", () => {
 });
 
 describe("signup", () => {
-  async function renderSignup(): Promise<void> {
+  async function renderSignup(params: { name?: string } = {}): Promise<void> {
     at("/signup");
-    const page = await SignupPage({ searchParams: Promise.resolve({}) });
+    const page = await SignupPage({ searchParams: Promise.resolve(params) });
     await render(page);
   }
 
@@ -379,7 +379,8 @@ describe("signup", () => {
       queuedAtLeave.push(steps());
     });
     try {
-      await renderSignup();
+      // The form sends nothing without a name.
+      await renderSignup({ name: "acme" });
       await submit(find(".signup-steps"));
       // The enabling condition: the refusal is on screen.
       expect(find('[data-testid="signup-error"]').getAttribute("role")).toBe(

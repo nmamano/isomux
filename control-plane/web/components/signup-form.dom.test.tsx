@@ -1,11 +1,22 @@
-// What the signup form posts.
+// What the signup form posts, and what its name field does with the text a
+// person types: the rule itself is in office-name.test.ts.
 //
 // happy-dom is registered in this file's body and removed when it ends: the
 // rest of the suite shares this process and needs Bun's own globals. Every
 // module that touches the DOM is loaded after registration.
 
-import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import type { PlainMessageKey } from "../lib/i18n/translate";
+import type { SupportedLanguageCode as Language } from "../lib/i18n/languages";
 
 GlobalRegistrator.register({ url: "https://storefront.example.com/signup" });
 (
@@ -13,10 +24,12 @@ GlobalRegistrator.register({ url: "https://storefront.example.com/signup" });
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
 const { act, createElement } = await import("react");
-const { createRoot } = await import("react-dom/client");
+const { createRoot, hydrateRoot } = await import("react-dom/client");
+const { renderToString } = await import("react-dom/server");
 const { SignupForm } = await import("./signup-form");
 const { captureSignupSource, SIGNUP_SOURCE_TTL_MS } =
   await import("../lib/signup-source");
+const { translatorFor } = await import("../lib/i18n/translate");
 
 const realFetch = globalThis.fetch;
 afterAll(async () => {
@@ -33,6 +46,11 @@ interface Post {
 let posts: Post[] = [];
 
 // Every request is refused, so the form stays on the page.
+const REFUSED: Record<string, unknown> = { ok: false, reason: "refused" };
+let answer: () => Response | Promise<Response> = () => refusal(REFUSED);
+function refusal(body: Record<string, unknown>): Response {
+  return Response.json(body, { status: 400 });
+}
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   posts.push({
     url:
@@ -45,7 +63,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     headers: [...new Headers(init?.headers).entries()],
     body: init?.body as FormData,
   });
-  return Response.json({ ok: false, reason: "refused" }, { status: 400 });
+  return answer();
 }) as typeof fetch;
 
 let container: HTMLElement;
@@ -56,6 +74,7 @@ afterEach(async () => {
   root = null;
   container?.remove();
   posts = [];
+  answer = () => refusal(REFUSED);
 });
 
 async function settle(): Promise<void> {
@@ -64,32 +83,37 @@ async function settle(): Promise<void> {
   });
 }
 
-async function render(): Promise<void> {
+type FormProps = Parameters<typeof SignupForm>[0];
+
+function form(over: Partial<FormProps> = {}) {
+  return createElement(SignupForm, {
+    language: "en",
+    domain: "test.isomux.app",
+    initialName: "acme",
+    plans: [
+      {
+        id: "office",
+        label: "Entry",
+        specification: "4 vCPU",
+        customerPrice: null,
+      },
+      {
+        id: "poweruser",
+        label: "Poweruser",
+        specification: "8 vCPU",
+        customerPrice: null,
+      },
+    ],
+    ...over,
+  });
+}
+
+async function render(over: Partial<FormProps> = {}): Promise<void> {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
   await act(async () => {
-    root!.render(
-      createElement(SignupForm, {
-        language: "en",
-        domain: "test.isomux.app",
-        initialName: "acme",
-        plans: [
-          {
-            id: "office",
-            label: "Entry",
-            specification: "4 vCPU",
-            customerPrice: null,
-          },
-          {
-            id: "poweruser",
-            label: "Poweruser",
-            specification: "8 vCPU",
-            customerPrice: null,
-          },
-        ],
-      }),
-    );
+    root!.render(form(over));
   });
 }
 
@@ -202,4 +226,280 @@ test("after the session ended, the form goes to the sign-in page for the selecte
       url.searchParams.get("plan"),
     ]),
   ).toEqual([["https://storefront.example.com", "/signin", "poweruser"]]);
+});
+
+const nameField = () =>
+  button('[data-testid="office-name"]') as unknown as HTMLInputElement;
+const submit = () => click(button('[data-testid="signup-submit"]'));
+
+/** The text of the element with this test id, or null when there is none. */
+function textOf(testId: string): string | null {
+  return (
+    container.querySelector(`[data-testid="${testId}"]`)?.textContent?.trim() ??
+    null
+  );
+}
+const problem = () => textOf("office-name-error");
+
+/** Puts text in the field the way a browser does before its input event. */
+function put(text: string, caret = text.length): void {
+  const field = nameField();
+  // The prototype's setter, not the element's: React tracks the value it last
+  // wrote on the element, and an assignment there reads as no change.
+  Reflect.set(Object.getPrototypeOf(field) as object, "value", text, field);
+  field.setSelectionRange(caret, caret);
+}
+
+/** One edit: the field holds `text` and the caret stands at `caret`. */
+async function edit(
+  text: string,
+  { caret = text.length, isComposing = false } = {},
+): Promise<void> {
+  await act(async () => {
+    put(text, caret);
+    nameField().dispatchEvent(
+      new InputEvent("input", { bubbles: true, isComposing }),
+    );
+  });
+}
+
+/** `text` key by key, each one at the end of what the field then holds. */
+async function typeKeys(text: string): Promise<void> {
+  for (const key of text) await edit(nameField().value + key);
+}
+
+async function fire(type: string, init: KeyboardEventInit = {}): Promise<void> {
+  await act(async () => {
+    const event = type.startsWith("key")
+      ? new KeyboardEvent(type, { bubbles: true, ...init })
+      : new Event(type, { bubbles: true });
+    nameField().dispatchEvent(event);
+  });
+}
+
+/** Input composition: a Chinese or Japanese keyboard, and most phone ones. */
+async function compose(text: string): Promise<void> {
+  await fire("compositionstart");
+  await edit(text, { isComposing: true });
+}
+
+async function leave(): Promise<void> {
+  await act(async () => {
+    nameField().focus();
+    nameField().blur();
+  });
+}
+
+test("the name turns into a valid one key by key, and the form posts it", async () => {
+  await render({ initialName: "" });
+  await typeKeys("My Café");
+  expect(nameField().value).toBe("my-cafe");
+  expect(textOf("office-address-preview")).toContain("my-cafe.test.isomux.app");
+  expect(problem()).toBeNull();
+  await submit();
+  expect(posts.map((post) => post.body.get("officeName"))).toEqual(["my-cafe"]);
+});
+
+test("a name from the address is shown as the name it stands for", async () => {
+  await render({ initialName: "My Office" });
+  expect(nameField().value).toBe("my-office");
+  expect(textOf("office-address-preview")).toContain(
+    "my-office.test.isomux.app",
+  );
+});
+
+test("the caret stays after the text typed in the middle", async () => {
+  await render({ initialName: "myoffice" });
+  await edit("my office", { caret: 3 });
+  expect([nameField().value, nameField().selectionStart]).toEqual([
+    "my-office",
+    3,
+  ]);
+  // One typed character becomes two.
+  await edit("myß-office", { caret: 3 });
+  expect([nameField().value, nameField().selectionStart]).toEqual([
+    "myss-office",
+    4,
+  ]);
+});
+
+test("composed text is left alone until the composition ends", async () => {
+  await render({ initialName: "" });
+  await compose("Caf\u00e9 B");
+  expect(nameField().value).toBe("Caf\u00e9 B");
+  await fire("compositionend");
+  expect(nameField().value).toBe("cafe-b");
+
+  await compose("\u4f60\u597d");
+  expect([nameField().value, problem()]).toEqual(["\u4f60\u597d", null]);
+  await fire("compositionend");
+  // The text stays, so the person sees what the rule is about.
+  expect(nameField().value).toBe("\u4f60\u597d");
+  expect(problem()).toBe(
+    translatorFor("en").t("refusals.signupNameCharacters"),
+  );
+  // It has no address to show.
+  expect(textOf("office-address-preview")).toBeNull();
+});
+
+test("a reserved name is judged when the person leaves the field, and an edit clears it", async () => {
+  await render({ initialName: "" });
+  await typeKeys("support");
+  expect(problem()).toBeNull();
+  await leave();
+  expect(problem()).toBe(translatorFor("en").t("refusals.signupNameReserved"));
+  // A screen reader hears the problem with the field.
+  const field = nameField();
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  const described = field.getAttribute("aria-describedby") ?? "";
+  expect(document.getElementById(described)?.textContent?.trim()).toBe(
+    problem()!,
+  );
+  await typeKeys("s");
+  expect([nameField().value, problem()]).toEqual(["supports", null]);
+  expect(nameField().getAttribute("aria-invalid")).not.toBe("true");
+});
+
+test("leaving the field takes the hyphen off the end, and an empty field is no problem yet", async () => {
+  await render({ initialName: "" });
+  await leave();
+  expect(problem()).toBeNull();
+  // A phone keyboard adds a space after a word.
+  await typeKeys("office ");
+  expect(nameField().value).toBe("office-");
+  await leave();
+  expect([nameField().value, problem()]).toEqual(["office", null]);
+});
+
+// The card with the name is at the top of a long form on a phone, and the
+// button is at its end.
+describe("a name problem at the button goes to the name field", () => {
+  let scrolled: Element[] = [];
+  const scroll = spyOn(Element.prototype, "scrollIntoView");
+  beforeEach(() => {
+    scrolled = [];
+    scroll.mockImplementation(function (this: Element) {
+      scrolled.push(this);
+    });
+  });
+  afterAll(() => scroll.mockRestore());
+
+  function expectAtField(language: Language, key: PlainMessageKey): void {
+    expect(problem()).toBe(translatorFor(language).t(key));
+    expect(textOf("signup-error")).toBeNull();
+    expect(document.activeElement === nameField()).toBe(true);
+    expect(scrolled.some((element) => element.contains(nameField()))).toBe(
+      true,
+    );
+  }
+
+  test.each([
+    ["", "refusals.signupNameEmpty"],
+    ["support", "refusals.signupNameReserved"],
+    ["\u4f60\u597d", "refusals.signupNameCharacters"],
+    ["a".repeat(64), "refusals.signupNameTooLong"],
+    ["xn--acme", "refusals.signupNamePunycode"],
+  ] as const)("%p is not sent", async (name, key) => {
+    await render({ language: "es", initialName: "" });
+    if (name) await edit(name);
+    await submit();
+    expectAtField("es", key);
+    expect(posts).toEqual([]);
+    // The corrected name goes out.
+    await edit("acme");
+    await submit();
+    expect(posts.map((post) => post.body.get("officeName"))).toEqual(["acme"]);
+  });
+
+  test("a taken name is refused at the field, in the reader's language, until it is edited", async () => {
+    answer = () =>
+      refusal({ ok: false, code: "name_taken", reason: '"acme" is taken.' });
+    await render({ language: "es" });
+    await submit();
+    expect(posts).toHaveLength(1);
+    expectAtField("es", "refusals.signupNameTaken");
+    await edit("acme2");
+    expect(problem()).toBeNull();
+    expect(textOf("office-address-preview")).toContain("acme2.test.isomux.app");
+  });
+
+  test("a refusal of a name the person already changed is not shown at the new one", async () => {
+    let refuse = (_: Response) => {};
+    answer = () =>
+      new Promise<Response>((resolve) => {
+        refuse = resolve;
+      });
+    await render();
+    await submit();
+    expect(posts).toHaveLength(1);
+    await edit("acme2");
+    await act(async () =>
+      refuse(refusal({ ok: false, code: "name_taken", reason: "taken" })),
+    );
+    await settle();
+    expect(button('[data-testid="signup-submit"]').disabled).toBe(false);
+    expect([nameField().value, problem(), textOf("signup-error")]).toEqual([
+      "acme2",
+      null,
+      null,
+    ]);
+    // Nothing to show there, so the person is not moved to the field either.
+    expect(document.activeElement === nameField()).toBe(false);
+  });
+
+  test.each([
+    ["held_checkout", translatorFor("es").t("refusals.signupHeldCheckout")],
+    ["unpaid_office", translatorFor("es").t("refusals.signupUnpaidOffice")],
+    ["office_limit", translatorFor("es").t("refusals.signupOfficeLimit")],
+    // Without words of ours, the server's own sentence.
+    ["a_later_code", "Server sentence 5d0c."],
+    [undefined, "Server sentence 5d0c."],
+  ])("a refusal with the code %p stays at the button", async (code, shown) => {
+    answer = () =>
+      refusal({ ok: false, code, reason: "Server sentence 5d0c." });
+    await render({ language: "es" });
+    await submit();
+    expect(posts).toHaveLength(1);
+    expect([textOf("signup-error"), problem()]).toEqual([shown, null]);
+    expect(document.activeElement === nameField()).toBe(false);
+  });
+});
+
+test("the button judges the text in the field: before a blur, and in a composition that never ends", async () => {
+  await render({ initialName: "" });
+  await typeKeys("office ");
+  await submit();
+  await compose("My Office");
+  await submit();
+  expect(posts.map((post) => post.body.get("officeName"))).toEqual([
+    "office",
+    "my-office",
+  ]);
+  await compose("\u4f60\u597d");
+  await submit();
+  expect(posts).toHaveLength(2);
+  expect(problem()).toBe(
+    translatorFor("en").t("refusals.signupNameCharacters"),
+  );
+});
+
+// The page is server-rendered: on a slow phone a person types before the
+// script runs, and no event of that reaches it.
+test("a name typed before the page is live counts", async () => {
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  container.innerHTML = renderToString(form({ initialName: "" }));
+  put("My Office");
+  await act(async () => {
+    root = hydrateRoot(container, form({ initialName: "" }));
+  });
+  await settle();
+  expect(textOf("office-address-preview")).toContain(
+    "my-office.test.isomux.app",
+  );
+  expect(problem()).toBeNull();
+  await submit();
+  expect(posts.map((post) => post.body.get("officeName"))).toEqual([
+    "my-office",
+  ]);
 });

@@ -1,12 +1,11 @@
-// Checkout: the comped branch, the name rules, and the order a checkout is
-// opened in.
+// Checkout: the comped branch and the order a checkout is opened in. The name
+// rule is in office-name.test.ts.
 
 import { describe, expect, test } from "bun:test";
 import { StripeClient, formEncode, type FetchLike } from "./client.ts";
 import {
   CheckoutCreationError,
   checkoutParams,
-  validateOfficeName,
   verifyFullDiscount,
   openCheckout,
   type FullDiscount,
@@ -269,36 +268,6 @@ describe("verifying a coupon before trusting it", () => {
       "co_full",
     );
     expect(verdict).toMatchObject({ ok: false, retryable: true });
-  });
-});
-
-describe("office names", () => {
-  test("a plain label is accepted", async () => {
-    for (const name of ["acme", "a", "acme-corp", "acme2", "a1-b2-c3"]) {
-      expect(validateOfficeName(name)).toEqual({ ok: true });
-    }
-  });
-
-  test("anything that is not one DNS label is refused", async () => {
-    for (const name of [
-      "",
-      "-acme",
-      "acme-",
-      "ACME",
-      "acme corp",
-      "acme.corp",
-      "acme_corp",
-      "a".repeat(64),
-      "xn--acme",
-    ]) {
-      expect(validateOfficeName(name).ok).toBe(false);
-    }
-  });
-
-  test("hostnames we serve centrally are refused", async () => {
-    for (const name of ["www", "api", "admin", "cloud", "apps", "mail"]) {
-      expect(validateOfficeName(name).ok).toBe(false);
-    }
   });
 });
 

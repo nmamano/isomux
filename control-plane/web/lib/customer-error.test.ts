@@ -109,11 +109,10 @@ describe("customer payment failures", () => {
     expect(
       safeCustomerReason("en", "we do not recognise this account", CONTEXT),
     ).toBe("We do not recognise this account.");
-    // A refusal that starts with neither letter case gets a lead-in, not a
-    // changed first character.
-    const quoted = safeCustomerReason("en", '"acme" is taken', CONTEXT);
-    expect(quoted).toMatch(/^\p{Lu}/u);
-    expect(quoted.endsWith('"acme" is taken.')).toBe(true);
+    // A refusal that starts with a quoted name goes out with nothing before it.
+    expect(safeCustomerReason("en", '"acme" is taken', CONTEXT)).toBe(
+      '"acme" is taken.',
+    );
   });
 
   test("makes an empty safe refusal opaque and traceable, and logs who it happened to", () => {

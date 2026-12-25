@@ -128,8 +128,8 @@ describe("the office list", () => {
     ).not.toBeNull();
     // Each card shows what its subscription pays, in that currency alone.
     const cases = [
-      ["acme", "acme.isomux.app", "Entry", "4 vCPU", "€8.00", "$", "done"],
-      ["lab", "lab.isomux.app", "Poweruser", "8 vCPU", "$19.00", "€", "active"],
+      ["acme", "acme.isomux.app", "Entry", "4 vCPU", "€8/", "$", "done"],
+      ["lab", "lab.isomux.app", "Poweruser", "8 vCPU", "$19/", "€", "active"],
     ] as const;
     for (const [name, hostname, label, spec, paid, other, state] of cases) {
       const text = card(box, name).textContent ?? "";

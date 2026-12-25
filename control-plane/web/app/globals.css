@@ -1215,6 +1215,33 @@ main .auth-or {
   font-size: 0.8rem;
   font-weight: 600;
 }
+/* The top bar stays over the page, so a scroll to a card stops below it. */
+.signup-step {
+  scroll-margin-block: calc(var(--topbar-height) + 16px) 16px;
+}
+/* The address line and the name's problem share one place, as tall as the
+   taller of the two. */
+.office-address {
+  display: grid;
+}
+.office-address > p {
+  grid-area: 1 / 1;
+  min-width: 0;
+  margin-bottom: 0;
+  overflow-wrap: anywhere;
+}
+.office-address > .note[aria-hidden="true"] {
+  visibility: hidden;
+}
+main .office-address > .field-problem {
+  color: var(--danger);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.form input[aria-invalid="true"],
+.form input[aria-invalid="true"]:focus {
+  border-color: var(--danger);
+}
 .signup-step fieldset {
   margin-bottom: 14px;
 }

@@ -170,53 +170,33 @@ describe("the sign-up page", () => {
 
   // Nil, 2026-11-07: dollars everywhere. A customer who pays reads the one
   // amount they pay (a euro subscriber keeps the euro price); before Checkout
-  // (this form) a reader sees the dollar price alone.
-  test("formats the price for the reader, in the currency they pay", () => {
-    const price = plans[0].customerPrice;
-    for (const language of ["en", "es", "ca", "zh"] as const) {
-      const format = (currency: "USD" | "EUR") =>
-        new Intl.NumberFormat(language, { style: "currency", currency }).format(
-          price.amounts[currency],
+  // (this form) a reader sees the dollar price alone. The dollar forms are the
+  // Hosted page's own in each language, so the literals are the contract.
+  test.each([
+    ["en", "$9/month", "€8/month", "$9.50/month", "€8.25/month"],
+    ["es", "9 USD/mes", "8 €/mes", "9,50 USD/mes", "8,25 €/mes"],
+    ["ca", "9 USD/mes", "8 €/mes", "9,50 USD/mes", "8,25 €/mes"],
+    ["zh", "9 USD/月", "€8/月", "9.50 USD/月", "€8.25/月"],
+  ] as const)(
+    "%s: the price has the Hosted page's form, in the currency the reader pays",
+    (language, usd, eur, usdCents, eurCents) => {
+      const lines = (USD: number, EUR: number) =>
+        (["USD", "EUR", null] as const).map((currency) =>
+          customerPriceLine(
+            language,
+            { amounts: { USD, EUR }, billingPeriod: "month" },
+            currency,
+          ),
         );
-      const shows = (line: string | null) => [
-        language,
-        line?.includes(format("USD")) ?? null,
-        line?.includes(format("EUR")) ?? null,
-      ];
-      expect(shows(customerPriceLine(language, price, "USD"))).toEqual([
-        language,
-        true,
-        false,
-      ]);
-      expect(shows(customerPriceLine(language, price, "EUR"))).toEqual([
-        language,
-        false,
-        true,
-      ]);
-      expect(shows(customerPriceLine(language, price, null))).toEqual([
-        language,
-        true,
-        false,
-      ]);
-      // The list price is the dollar line itself, with nothing added.
-      expect([language, customerPriceLine(language, price, null)]).toEqual([
-        language,
-        customerPriceLine(language, price, "USD"),
-      ]);
-      if (language !== "en")
-        for (const currency of ["USD", "EUR", null] as const)
-          expect([
-            language,
-            currency,
-            customerPriceLine(language, price, currency),
-          ]).not.toEqual([
-            language,
-            currency,
-            customerPriceLine("en", price, currency),
-          ]);
-    }
-    expect(customerPriceLine("en", null, "USD")).toBeNull();
-  });
+      // An amount never parts from its unit at the end of a line.
+      const kept = (line: string) => line.replaceAll(" ", "\u00a0");
+      expect(lines(9, 8)).toEqual([usd, eur, usd].map(kept));
+      expect(lines(9.5, 8.25)).toEqual(
+        [usdCents, eurCents, usdCents].map(kept),
+      );
+      expect(customerPriceLine(language, null, "USD")).toBeNull();
+    },
+  );
 
   test("the policy notice keeps the English document names in every language", () => {
     expect(policyNames.length).toBe(3);

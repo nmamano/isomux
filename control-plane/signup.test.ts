@@ -194,19 +194,13 @@ describe("refusals that never reach the database", () => {
     expect(await store.listInstances()).toEqual([]);
   });
 
-  test("a bad label is refused with the validator's own words", async () => {
+  test.each([
+    ["Not A Label", "name_characters"],
+    ["admin", "name_reserved"],
+  ])("the name %p is refused as %s", async (officeName, code) => {
     const store = await tempStore();
-    const out = await signup(store, { officeName: "Not A Label" });
-    expect(out.ok).toBe(false);
-    if (!out.ok) expect(out.reason).toContain("lower case");
-    expect(await store.listInstances()).toEqual([]);
-  });
-
-  test("a reserved name is refused", async () => {
-    const store = await tempStore();
-    const out = await signup(store, { officeName: "admin" });
-    expect(out.ok).toBe(false);
-    if (!out.ok) expect(out.reason).toContain("hostname we serve centrally");
+    const out = await signup(store, { officeName });
+    expect(out).toMatchObject({ ok: false, kind: "customer", code });
     expect(await store.listInstances()).toEqual([]);
   });
 });
@@ -263,7 +257,11 @@ describe("the reservation", () => {
       email: "next@example.com",
       officeName: "next",
     });
-    expect(refused).toMatchObject({ ok: false, kind: "customer" });
+    expect(refused).toMatchObject({
+      ok: false,
+      kind: "customer",
+      code: "office_limit",
+    });
     expect(await reservationByName(store, "next")).toBeNull();
     expect(await store.listInstances()).toHaveLength(1);
     expect(
@@ -433,7 +431,7 @@ describe("retry identity does not come from the clock or the request", () => {
     const first = await signup(store);
     if (!first.ok) throw new Error("signup failed");
     const second = await signup(store, { plan: "poweruser" });
-    expect(second.ok).toBe(false);
+    expect(second).toMatchObject({ ok: false, code: "held_checkout" });
     if (!second.ok) expect(second.reason).toContain("already reserved on the");
   });
 
@@ -442,7 +440,7 @@ describe("retry identity does not come from the clock or the request", () => {
     const first = await signup(store, { couponId: "COMP100" });
     if (!first.ok) throw new Error("signup failed");
     const second = await signup(store, { couponId: "OTHER" });
-    expect(second.ok).toBe(false);
+    expect(second).toMatchObject({ ok: false, code: "held_checkout" });
     if (!second.ok) expect(second.reason).toContain("with the code COMP100");
     const third = await signup(store);
     expect(third.ok).toBe(false);
@@ -1139,7 +1137,11 @@ describe("one live unpaid reservation per account", () => {
     if (!first.ok) throw new Error("signup failed");
 
     const refused = await signup(store, { officeName: "bravo" });
-    expect(refused).toMatchObject({ ok: false, kind: "customer" });
+    expect(refused).toMatchObject({
+      ok: false,
+      kind: "customer",
+      code: "unpaid_office",
+    });
     // It names the office whose checkout the customer can finish.
     if (!refused.ok) expect(refused.reason).toContain("alpha");
     expect(await reservationByName(store, "bravo")).toBeNull();
@@ -1396,8 +1398,10 @@ describe("the web facade shows a reservation refusal by its kind", () => {
     if (direct.ok) return;
 
     const { result, logged } = await viaFacade(store, other.id, "acme");
+    // The code tells the form to show the refusal at the name field.
     expect(result).toEqual({
       ok: false,
+      code: "name_taken",
       reason: safeCustomerReason("en", direct.reason, { accountId: other.id }),
     });
     expect(logged.filter((l) => l.includes("customer-error"))).toEqual([]);
