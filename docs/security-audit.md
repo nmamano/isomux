@@ -145,7 +145,7 @@ The other models in `formal/` check reliability (turns, usage accounting, OpenCo
 
 **Not verified.** Prompt injection (only the system prompt stops it), what a shell does (section 3.2), the safety hooks, the UI and the browser, the engines' own tool limits, and the box beyond the assumptions above. No outside party has audited Isomux or its models.
 
-### 1.8 Questions IT asks
+### 1.8 Common IT questions
 
 **Encryption.** In transit: HTTPS with TLS from Caddy or your load balancer, and HSTS (section 4.2). At rest: the encryption of your disk or volume; Isomux does not encrypt files itself (section 1.3).
 

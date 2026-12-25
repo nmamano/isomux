@@ -7,11 +7,21 @@
     <title>Isomux for Enterprise</title>
     <meta
       name="description"
-      content="Why a company uses Isomux, where it can run, the commercial license for organizations of more than 10 people, its price and terms, and how to start."
+      content="One office where your whole company works with digital coworkers, on your own infrastructure, with IT in control."
     />
 
     <link rel="icon" href="/favicon.png" sizes="192x192" type="image/png" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://isomux.com/enterprise" />
+    <meta property="og:title" content="Isomux for Enterprise" />
+    <meta
+      property="og:description"
+      content="One office where your whole company works with digital coworkers, on your own infrastructure, with IT in control."
+    />
+    <meta property="og:image" content="https://isomux.com/link-preview.jpg" />
+    <meta property="og:site_name" content="Isomux" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta
       name="theme-color"
       content="#0d1117"
@@ -23,12 +33,6 @@
       media="(prefers-color-scheme: light)"
     />
 
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&family=Inter:wght@400;500;600&display=swap"
-      rel="stylesheet"
-    />
     <script>
       (function () {
         try {
@@ -46,12 +50,32 @@
     </script>
     <link rel="stylesheet" href="/footer.css" />
     <style>
+      @font-face {
+        font-family: "Space Grotesk";
+        font-weight: 600 700;
+        font-display: block;
+        src: url(/fonts/space-grotesk.woff2) format("woff2");
+      }
+      @font-face {
+        font-family: "Inter";
+        font-weight: 400 700;
+        font-display: block;
+        src: url(/demo/assets/fonts/inter/inter-normal-latin.woff2)
+          format("woff2");
+      }
+
       * {
         margin: 0;
         padding: 0;
         box-sizing: border-box;
       }
+      /* The top bar covers the top of the page: a jump stops below it. */
+      html {
+        scroll-padding-top: 60px;
+      }
 
+      /* The palette and the cards are kept identical
+         to site/hosted.html. */
       :root {
         --bg: #0a0e16;
         --bg-surface: #161b22;
@@ -59,8 +83,9 @@
         --text: #f0f3f6;
         --text-dim: #bcc5d0;
         --accent: #50b86c;
+        --accent-hover: #3da85a;
         --border: #30363d;
-        --max-width: 760px;
+        --max-width: 1100px;
         color-scheme: dark;
       }
 
@@ -72,6 +97,7 @@
           --text: #1a2030;
           --text-dim: #5a6a80;
           --accent: #16803f;
+          --accent-hover: #116932;
           --border: #d8dde6;
           color-scheme: light;
         }
@@ -84,6 +110,7 @@
         --text: #f0f3f6;
         --text-dim: #bcc5d0;
         --accent: #50b86c;
+        --accent-hover: #3da85a;
         --border: #30363d;
         color-scheme: dark;
       }
@@ -94,15 +121,17 @@
         --text: #1a2030;
         --text-dim: #5a6a80;
         --accent: #16803f;
+        --accent-hover: #116932;
         --border: #d8dde6;
         color-scheme: light;
       }
 
+      /* In the top bar, which stays in view. */
       .theme-toggle {
-        position: absolute;
-        top: 16px;
+        position: fixed;
+        top: 8px;
         right: 16px;
-        z-index: 90;
+        z-index: 91;
         width: 38px;
         height: 38px;
         border-radius: 50%;
@@ -138,7 +167,7 @@
           sans-serif;
         background: var(--bg);
         color: var(--text);
-        line-height: 1.65;
+        line-height: 1.6;
       }
 
       a {
@@ -156,15 +185,21 @@
           "Space Grotesk",
           -apple-system,
           sans-serif;
-        letter-spacing: -0.01em;
       }
 
+      /* ---- Top bar ---- */
       .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 90;
         display: flex;
         align-items: center;
         justify-content: space-between;
+        height: 54px;
         /* Right: room for the theme button. */
-        padding: 16px 70px 0 24px;
+        padding: 0 66px 0 24px;
+        border-bottom: 1px solid var(--border);
+        background: var(--bg);
       }
       .brand {
         display: inline-flex;
@@ -184,135 +219,274 @@
         width: 1.2em;
         height: 1.2em;
       }
-      @media (max-width: 700px) {
-        .topbar {
-          padding-left: 16px;
-        }
-      }
-      main {
+
+      /* ---- Hero ---- */
+      .hero {
         max-width: var(--max-width);
         margin: 0 auto;
-        padding: 24px 24px 8px;
+        padding: 20px 24px 12px;
+        text-align: center;
       }
-
-      h1 {
-        font-size: 2rem;
-        font-weight: 700;
-        margin-bottom: 20px;
+      .hero h1 {
+        margin-bottom: 14px;
+        font-size: 2.7rem;
+        line-height: 1.15;
+        letter-spacing: -0.02em;
       }
-
-      .pitch {
-        display: block;
-        width: 100%;
-        height: auto;
-        aspect-ratio: 16 / 9;
-        margin-bottom: 20px;
-        border: 1px solid var(--border);
-        border-radius: 8px;
-        background: #0d1117;
-      }
-
-      .lead {
-        font-size: 1.1rem;
-        margin-bottom: 12px;
-      }
-
-      h2 {
-        font-size: 1.4rem;
-        font-weight: 700;
-        margin-top: 40px;
-        margin-bottom: 12px;
-      }
-
-      h3 {
-        font-size: 1.05rem;
-        font-weight: 600;
-        margin-top: 20px;
-        margin-bottom: 6px;
-      }
-
-      p,
-      ul,
-      ol {
-        margin-bottom: 12px;
-      }
-
-      section p,
-      section li {
+      .hero .tagline {
         color: var(--text-dim);
+        font-size: 1.15rem;
+        text-wrap: balance;
       }
-      section strong {
-        color: var(--text);
-        font-weight: 600;
-      }
-
-      ul,
-      ol {
-        padding-left: 20px;
-      }
-
-      .diagram {
-        display: block;
-        width: 100%;
-        height: auto;
-        margin: 12px auto 8px;
-        border: 1px solid var(--border);
-        border-radius: 8px;
-      }
-      .diagram-narrow {
-        width: 70%;
-      }
-      .diagram-light {
-        display: none;
-      }
-      @media (prefers-color-scheme: light) {
-        .diagram-light {
-          display: block;
-        }
-        .diagram-dark {
-          display: none;
-        }
-      }
-      :root[data-theme-mode="dark"] .diagram-light,
-      :root[data-theme-mode="light"] .diagram-dark {
-        display: none;
-      }
-      :root[data-theme-mode="dark"] .diagram-dark,
-      :root[data-theme-mode="light"] .diagram-light {
-        display: block;
-      }
-      li {
-        margin-bottom: 6px;
-      }
-      /* The way to the storefront. The fill is site/index.html's .btn-primary:
-         white on #16803f is 5.01:1 in both modes. */
-      .cta {
-        margin: 20px 0 8px;
-      }
-      .btn-license {
+      .btn {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        height: 44px;
-        padding: 0 22px;
-        border: none;
         border-radius: 8px;
-        background: #16803f;
-        color: #fff;
-        font-size: 1rem;
+        font-size: 0.9rem;
         font-weight: 600;
+        cursor: pointer;
+        border: none;
         transition: background 0.15s;
       }
-      .btn-license:hover {
-        background: #116932;
+
+      .btn-secondary {
+        height: 36px;
+        padding: 0 14px;
+        border: 1px solid var(--border);
+        background: var(--bg-surface);
+        color: var(--text);
+      }
+      .btn-secondary:hover {
+        border-color: var(--accent);
+        background: var(--bg-card);
         text-decoration: none;
       }
 
-      /* The contact form. */
+      /* A picture for each theme: the shown one is the only one that loads. */
+      .in-light {
+        display: none !important;
+      }
+      @media (prefers-color-scheme: light) {
+        :root:not([data-theme-mode="dark"]) .in-light {
+          display: block !important;
+        }
+        :root:not([data-theme-mode="dark"]) .in-dark {
+          display: none !important;
+        }
+      }
+      :root[data-theme-mode="light"] .in-light {
+        display: block !important;
+      }
+      :root[data-theme-mode="light"] .in-dark {
+        display: none !important;
+      }
+
+      /* ---- Sections ---- */
+      section {
+        max-width: var(--max-width);
+        margin: 0 auto;
+        padding: 44px 24px;
+      }
+      section h2 {
+        margin-bottom: 10px;
+        text-align: center;
+        text-wrap: balance;
+        font-size: 2.1rem;
+        line-height: 1.2;
+        letter-spacing: -0.02em;
+      }
+      .section-intro {
+        max-width: 720px;
+        margin: 0 auto;
+        color: var(--text-dim);
+        font-size: 1.1rem;
+        text-align: center;
+        text-wrap: balance;
+      }
+
+      /* ---- Cards: the look of the landing's .way ---- */
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 24px;
+        margin-top: 28px;
+        list-style: none;
+      }
+      .grid > * {
+        padding: 20px 22px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--bg-surface);
+        color: var(--text-dim);
+        font-size: 1rem;
+        line-height: 1.45;
+      }
+      .grid h3 {
+        margin-bottom: 8px;
+        color: var(--text);
+        font-family: inherit;
+        font-size: 1.2rem;
+        line-height: 1.3;
+      }
+      .steps {
+        counter-reset: step;
+      }
+      .steps li {
+        counter-increment: step;
+      }
+      .steps h3::before {
+        content: counter(step);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        margin-bottom: 12px;
+        border-radius: 50%;
+        background: #16803f;
+        color: #fff;
+        font-size: 0.95rem;
+      }
+      /* ---- This page only ---- */
+      .hero h1 {
+        text-wrap: balance;
+      }
+      .btn-primary {
+        height: 44px;
+        padding: 0 22px;
+        background: #16803f;
+        color: #fff;
+        font-size: 1rem;
+      }
+      .btn-primary:hover {
+        background: #116932;
+        text-decoration: none;
+      }
+      .cta {
+        margin-top: 18px;
+      }
+      .grid .cta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 16px;
+      }
+      .cta .btn-secondary {
+        height: 44px;
+        font-size: 1rem;
+      }
+      .pitch {
+        display: block;
+        width: 100%;
+        max-width: 860px;
+        height: auto;
+        aspect-ratio: 16 / 9;
+        margin: 20px auto 0;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: #0d1117;
+      }
+      .diagram {
+        display: block;
+        width: 100%;
+        max-width: 900px;
+        height: auto;
+        margin: 28px auto 0;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+      }
+      .dance {
+        display: none;
+      }
+      .after {
+        margin-top: 24px;
+      }
+      .grid p + p {
+        margin-top: 8px;
+      }
+
+      /* The price card and what the license includes. */
+      .price h3 + p {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: 4px 14px;
+        color: var(--text);
+        font-size: 1rem;
+      }
+      .price b {
+        display: block;
+        color: var(--accent);
+        font:
+          700 2.1rem/1.15 "Space Grotesk",
+          sans-serif;
+        letter-spacing: -0.02em;
+      }
+      .included ul {
+        list-style: none;
+      }
+      .included li {
+        padding-left: 1.5em;
+        text-indent: -1.5em;
+      }
+      .included li + li {
+        margin-top: 6px;
+      }
+      .included li::before {
+        content: "\2713";
+        display: inline-block;
+        width: 1.5em;
+        color: var(--accent);
+        font-weight: 700;
+        text-indent: 0;
+      }
+      /* One box with a row for each term. */
+      .terms {
+        margin-top: 24px;
+        overflow: hidden;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--bg-surface);
+        color: var(--text-dim);
+      }
+      .terms details + details {
+        border-top: 1px solid var(--border);
+      }
+      .terms p {
+        max-width: 768px;
+        padding: 0 22px 16px;
+      }
+      .terms summary {
+        padding: 12px 22px;
+        color: var(--text);
+        font-weight: 600;
+        cursor: pointer;
+        list-style: none;
+      }
+      .terms summary::-webkit-details-marker {
+        display: none;
+      }
+      /* \25B8 and \25BE, not \25B6: iOS draws that one as an emoji. */
+      .terms summary::before {
+        content: "\25B8  ";
+        color: var(--accent);
+      }
+      .terms details[open] summary::before {
+        content: "\25BE  ";
+      }
+      .terms summary:hover {
+        color: var(--accent);
+      }
+
+      /* ---- Contact form ---- */
+      #contact {
+        max-width: 768px;
+      }
       .contact-form {
         display: grid;
         gap: 14px;
-        margin: 16px 0 12px;
+        margin: 20px 0 12px;
       }
       .contact-form label {
         display: grid;
@@ -373,21 +547,109 @@
         margin: 0;
       }
       .contact-note {
+        color: var(--text-dim);
         font-size: 0.9rem;
       }
 
-      @media (max-width: 640px) {
-        main {
-          padding: 20px 16px 8px;
+      /* ---- Responsive ---- */
+      @media (max-width: 700px) {
+        .topbar {
+          height: 50px;
+          padding-left: 16px;
         }
-        h1 {
-          font-size: 1.6rem;
+        .theme-toggle {
+          top: 6px;
         }
-        .diagram-narrow {
-          width: 100%;
+        .hero {
+          padding: 16px 16px 0;
+        }
+        .hero h1 {
+          margin-bottom: 6px;
+          font-size: 1.85rem;
+        }
+        /* Two lines from 360px. */
+        .hero .tagline {
+          font-size: min(1rem, 4.15vw);
+          line-height: 1.5;
+        }
+        section {
+          padding: 20px 16px;
+        }
+        section h2 {
+          margin-bottom: 6px;
+          font-size: min(1.65rem, 7vw);
+        }
+        .section-intro {
+          font-size: 1rem;
+          line-height: 1.5;
+        }
+        /* The diagram's words are too small here. */
+        #why .diagram {
+          display: none !important;
+        }
+        .dance {
+          display: block;
+          margin: 14px 0 0 1.4em;
+          color: var(--text-dim);
+          font-size: 1rem;
+        }
+        .dance li + li {
+          margin-top: 4px;
+        }
+        .after {
+          margin-top: 14px;
         }
         .contact-row {
           grid-template-columns: 1fr;
+        }
+        .terms {
+          margin-top: 8px;
+        }
+        .terms summary {
+          padding: 12px 14px;
+        }
+        .terms p {
+          padding: 0 14px 14px;
+        }
+        .grid,
+        .steps {
+          grid-template-columns: 1fr;
+          gap: 8px;
+          margin-top: 14px;
+        }
+        .grid > * {
+          padding: 12px 14px;
+          font-size: 0.92rem;
+        }
+        .grid h3 {
+          margin-bottom: 4px;
+          font-size: 1.1rem;
+        }
+        .steps h3 {
+          display: flex;
+          align-items: center;
+          gap: 9px;
+        }
+        .steps h3::before {
+          flex: none;
+          width: 24px;
+          height: 24px;
+          margin: 0;
+          font-size: 0.85rem;
+        }
+      }
+      /* The name and the button stay on one line from 320px, also
+         with larger text. */
+      @media (max-width: 480px) {
+        .topbar .brand {
+          gap: 7px;
+          font-size: min(1.35rem, 3.7vw);
+          white-space: nowrap;
+        }
+        .topbar .btn {
+          padding: 0 9px;
+          font-size: min(0.82rem, 3.3vw);
+          white-space: nowrap;
         }
       }
     </style>
@@ -415,200 +677,274 @@
           <polygon points="2,10 16,18 16,17 8,12.5" fill="#30B76A" />
           <polygon points="30,10 16,18 16,17 24,12.5" fill="#41D57E" />
         </svg>
-        Isomux
+        Isomux for Enterprise
       </a>
+      <a class="btn btn-secondary" href="https://cloud.isomux.com/enterprise"
+        >Get a license</a
+      >
     </header>
 
     <main>
-      <h1>Isomux for Enterprise</h1>
-
-      <video
-        class="pitch"
-        src="/enterprise-pitch.mp4"
-        poster="/enterprise-pitch.jpg"
-        controls
-        preload="none"
-        playsinline
-      ></video>
-      <script>
-        // The Spanish and Catalan pages link here with ?lang=es or ?lang=ca:
-        // their readers get the Spanish cut of the video.
-        (function () {
-          var lang = new URLSearchParams(location.search).get("lang");
-          if (lang !== "es" && lang !== "ca") return;
-          var video = document.querySelector("video.pitch");
-          video.poster = "/enterprise-pitch-es.jpg";
-          video.src = "/enterprise-pitch-es.mp4";
-        })();
-      </script>
-
-      <p class="lead">
-        Isomux for Enterprise runs on your company's own infrastructure, under a
-        commercial license, with IT in full control.
-      </p>
-      <p class="cta">
-        <a class="btn-license" href="https://cloud.isomux.com/enterprise"
-          >Get a license</a
-        >
-      </p>
+      <div class="hero">
+        <h1>Isomux for Enterprise</h1>
+        <p class="tagline">
+          On your own infrastructure, under a commercial license, with IT in
+          full control.
+        </p>
+        <video
+          class="pitch"
+          src="/enterprise-pitch.mp4"
+          poster="/enterprise-pitch.jpg"
+          controls
+          preload="none"
+          playsinline
+          aria-label="Isomux for Enterprise, the pitch"
+        ></video>
+        <script>
+          // The Spanish and Catalan pages link here with ?lang=es or ?lang=ca:
+          // their readers get the Spanish cut of the video.
+          (function () {
+            var lang = new URLSearchParams(location.search).get("lang");
+            if (lang !== "es" && lang !== "ca") return;
+            var video = document.querySelector("video.pitch");
+            video.poster = "/enterprise-pitch-es.jpg";
+            video.src = "/enterprise-pitch-es.mp4";
+          })();
+        </script>
+        <p class="cta">
+          <a class="btn btn-primary" href="https://cloud.isomux.com/enterprise"
+            >Get a license</a
+          >
+        </p>
+      </div>
 
       <section id="why">
-        <h2>Why</h2>
-        <p>
+        <h2>For your employees</h2>
+        <p class="section-intro">
           Isomux brings AI agents to
           <a href="/blog/isomux-enterprise">non-technical employees</a>, without
-          the usual friction:
+          the usual friction.
         </p>
-        <ul>
-          <li>IT sets it up once; everyone else joins with an invite link.</li>
-          <li>A web UI on any device, nothing like a terminal.</li>
-          <li>Agents act like coworkers, which everyone is used to.</li>
-          <li>
-            A built-in app store for the apps agents build: Isomux handles the
-            hosting and access.
-          </li>
-          <li>
-            Fully multiplayer, so IT can step into the same agent chat when
-            someone gets stuck.
-          </li>
-        </ul>
+        <div class="grid">
+          <div>
+            <h3>Join with a link</h3>
+            <p>
+              IT sets it up once; everyone else joins with an invite link. It is
+              a web UI on any device, nothing like a terminal.
+            </p>
+          </div>
+          <div>
+            <h3>Agents act like coworkers</h3>
+            <p>
+              Each agent has a name, a desk and a job. People and agents work
+              side by side.
+            </p>
+          </div>
+          <div>
+            <h3>Help in the same chat</h3>
+            <p>
+              When someone gets stuck, IT can step into the same agent chat.
+            </p>
+          </div>
+          <div>
+            <h3>A built-in app store</h3>
+            <p>
+              Ask for an app and your whole team gets it. Isomux handles the
+              hosting and access.
+            </p>
+          </div>
+        </div>
         <img
-          class="diagram diagram-light"
-          src="/enterprise-normies.svg"
+          class="diagram in-light"
+          src="/enterprise-colleagues.svg"
           width="1000"
           height="420"
-          alt="Engineers and normies sit outside a box labelled Isomux, which runs in your infra with the harnesses you choose. Inside are two panels: Agents with shared conversations, such as Report Maker on Claude Code and Data Visualizer on Codex, and Apps with clean links, such as churn-dashboard at exampleoffice.com/churn. Numbered arrows follow the 3-step dance: 1, engineers set up the agents; 2, normies chat with the agents; 3, engineers step in when normies get stuck. The agents register the apps they build, and normies open the app link with the same login."
+          loading="lazy"
+          alt="Engineers and colleagues sit outside a box labelled Isomux, which runs in your infra with the harnesses you choose. Inside are two panels: Agents with shared conversations, such as Report Maker on Claude Code and Data Visualizer on Codex, and Apps with clean links, such as churn-dashboard at exampleoffice.com/churn. Numbered arrows: 1, engineers set up the agents; 2, colleagues chat with the agents; 3, engineers step in when someone gets stuck. The agents register the apps they build, and colleagues open the app link with the same login."
         />
         <img
-          class="diagram diagram-dark"
-          src="/enterprise-normies-dark.svg"
+          class="diagram in-dark"
+          src="/enterprise-colleagues-dark.svg"
           width="1000"
           height="420"
-          alt="Engineers and normies sit outside a box labelled Isomux, which runs in your infra with the harnesses you choose. Inside are two panels: Agents with shared conversations, such as Report Maker on Claude Code and Data Visualizer on Codex, and Apps with clean links, such as churn-dashboard at exampleoffice.com/churn. Numbered arrows follow the 3-step dance: 1, engineers set up the agents; 2, normies chat with the agents; 3, engineers step in when normies get stuck. The agents register the apps they build, and normies open the app link with the same login."
+          loading="lazy"
+          alt="Engineers and colleagues sit outside a box labelled Isomux, which runs in your infra with the harnesses you choose. Inside are two panels: Agents with shared conversations, such as Report Maker on Claude Code and Data Visualizer on Codex, and Apps with clean links, such as churn-dashboard at exampleoffice.com/churn. Numbered arrows: 1, engineers set up the agents; 2, colleagues chat with the agents; 3, engineers step in when someone gets stuck. The agents register the apps they build, and colleagues open the app link with the same login."
         />
-        <p>
-          A room of agents, with integrations and apps, can take over a business
-          process and run it while the agents check each other's work. One
-          process at a time,
+        <ol class="dance">
+          <li>Engineers set up the agents.</li>
+          <li>Colleagues chat with the agents.</li>
+          <li>Engineers step in when someone gets stuck.</li>
+        </ol>
+        <p class="section-intro after">
+          A room of agents can take over a business process and run it, while
+          the agents check each other's work. One process at a time,
           <a href="/blog/isomux-crews">your company becomes AI native</a>.
         </p>
-        <img
-          class="diagram diagram-light diagram-narrow"
-          src="/enterprise-crew-loop.svg"
-          width="954"
-          height="598"
-          alt="A four-node loop. Humans chat with the crew and get replies and pages back; humans click in the just-in-time app and see its dashboard. The crew writes the app's implementation and the app sends the crew alerts. Both the crew and the app take actions on the business systems, which send data back to both, and webhooks to the crew."
-        />
-        <img
-          class="diagram diagram-dark diagram-narrow"
-          src="/enterprise-crew-loop-dark.svg"
-          width="954"
-          height="598"
-          alt="A four-node loop. Humans chat with the crew and get replies and pages back; humans click in the just-in-time app and see its dashboard. The crew writes the app's implementation and the app sends the crew alerts. Both the crew and the app take actions on the business systems, which send data back to both, and webhooks to the crew."
-        />
       </section>
 
       <section id="options">
-        <h2>Options</h2>
-        <p>
-          <strong>Deployment.</strong> Run it on your own cloud or hardware. The
-          office and its data stay on your servers, and Isomux LLC has no access
-          to them. See the <a href="/docs/hosting">setup guides</a> for common
-          deployments like <a href="/docs/hosting-kubernetes">Kubernetes</a>,
-          and the
-          <a href="/docs/hosting-reference#how-much-memory-an-office-needs"
-            >sizing guide</a
-          >.
-        </p>
-        <p>
-          <strong>License.</strong> Isomux is source-available under the
-          <a
-            href="https://github.com/nmamano/isomux/blob/main/LICENSE"
-            target="_blank"
-            rel="noopener"
-            >Business Source License 1.1</a
-          >. It is free for organizations of up to 10 people, and free to try
-          and test at any size. An organization of more than 10 people that runs
-          Isomux in production needs a
-          <a href="#pricing">commercial license</a> from Isomux LLC. It includes
-          24/7 support, setup help, hours of Isomux engineering time each month,
-          and priority for your feature requests.
-        </p>
+        <h2>For your IT team</h2>
+        <div class="grid">
+          <div>
+            <h3>Your servers</h3>
+            <p>
+              Run it on your own cloud or hardware. The office and its data stay
+              on your servers, and Isomux LLC has no access to them.
+            </p>
+            <p>
+              <a href="/docs/hosting">Setup guides</a> &middot;
+              <a href="/docs/hosting-kubernetes">Kubernetes</a> &middot;
+              <a href="/docs/hosting-reference#how-much-memory-an-office-needs"
+                >Sizing</a
+              >
+            </p>
+          </div>
+          <div>
+            <h3>Your model accounts</h3>
+            <p>
+              Connect your company's own model accounts, like Amazon Bedrock or
+              Google Vertex AI. We never step between you and your model
+              providers.
+            </p>
+            <p>
+              <a href="/docs/llm-providers">Set up a provider</a>
+            </p>
+          </div>
+          <div>
+            <h3>Fine-grained permissions</h3>
+            <p>
+              Choose, for each person, which areas of the office they can use
+              and how much their agents may do. The audit log records who
+              changed what through Isomux.
+            </p>
+            <p>
+              <a href="/docs/access-and-invites#limit-a-member"
+                >Set permissions</a
+              >
+            </p>
+          </div>
+          <div>
+            <h3>Formal verification</h3>
+            <p>
+              A math proof of who can access what. The proofs, the source code
+              and our own security audit are public.
+            </p>
+            <p>
+              <a href="/docs/security-audit#17-what-is-formally-verified"
+                >What the proofs cover</a
+              >
+              &middot;
+              <a href="/docs/security-audit#18-common-it-questions"
+                >Common IT questions</a
+              >
+            </p>
+          </div>
+        </div>
       </section>
 
       <section id="pricing">
         <h2>Price and terms</h2>
-        <p>
-          <strong>Pricing.</strong> $25 per seat per month, or $20 paid yearly,
-          minimum 10 seats. Unlimited agents and devices per seat; model usage
-          is on your own account. The first month is free, and setup help is
-          included. For volume pricing or dedicated support,
-          <a href="#contact">contact us</a>.
+        <p class="section-intro">
+          Isomux is
+          <a
+            href="https://github.com/nmamano/isomux/blob/main/LICENSE"
+            target="_blank"
+            rel="noopener"
+            >source-available</a
+          >: free for organizations of up to 10 people, and free to try and test
+          at any size. An organization of more than 10 people that runs it in
+          production needs a commercial license from Isomux LLC.
         </p>
-        <p>
-          <strong>Seats.</strong> You pay for one seat per member across all
-          your Isomux offices. Remove a member and invite someone else at any
-          time, at no cost.
-        </p>
-        <p>
-          <strong>Support.</strong> An AI support agent answers email 24/7:
-          within 15 minutes for a critical issue, and within 1 hour for
-          everything else. An Isomux engineer works on a critical issue within 1
-          hour, 24/7, and answers everything else within 4 business hours
-          (Monday to Friday, 8am to 6pm US Central time).
-        </p>
-        <p>
-          <strong>Engineering time.</strong> Up to 49 seats: 2 hours a month,
-          and 10 hours of setup help. 50 seats or more: 4 hours a month, and 20
-          hours of setup help. Setup help is for the first 60 days. More time
-          costs $250 an hour. Time on a bug or an outage caused by Isomux never
-          counts against these hours.
-        </p>
-        <p>
-          <strong>Agreement.</strong> Read the
-          <a href="/isomux-sample-agreement.pdf">sample agreement</a> (PDF).
-        </p>
-        <p class="cta">
-          <a class="btn-license" href="https://cloud.isomux.com/enterprise"
-            >Get a license</a
-          >
-        </p>
+        <div class="grid">
+          <div class="price">
+            <h3>What you pay</h3>
+            <p>
+              <span><b>$25</b> per seat/month</span>
+              <span>or</span>
+              <span><b>$20</b> per seat/month, paid yearly</span>
+            </p>
+            <p>
+              Minimum 10 seats. Model usage is on your own account. For volume
+              pricing or dedicated support, <a href="#contact">contact us</a>.
+            </p>
+            <p class="cta">
+              <a
+                class="btn btn-primary"
+                href="https://cloud.isomux.com/enterprise"
+                >Get a license</a
+              >
+              <a class="btn btn-secondary" href="/isomux-sample-agreement.pdf"
+                >Read the sample agreement</a
+              >
+            </p>
+          </div>
+          <div class="included">
+            <h3>Included in the license</h3>
+            <ul>
+              <li>First month free</li>
+              <li>Setup help in the first 60 days</li>
+              <li>24/7 support</li>
+              <li>Isomux engineering time each month</li>
+              <li>Priority for your feature requests</li>
+              <li>Unlimited agents and devices per seat</li>
+            </ul>
+          </div>
+        </div>
+        <div class="terms">
+          <details>
+            <summary>How seats work</summary>
+            <p>
+              You pay for one seat per member across all your Isomux offices.
+              Remove a member and invite someone else at any time, at no cost.
+            </p>
+          </details>
+          <details>
+            <summary>Support response times</summary>
+            <p>
+              An AI support agent answers email 24/7: within 15 minutes for a
+              critical issue, and within 1 hour for everything else. An Isomux
+              engineer works on a critical issue within 1 hour, 24/7, and
+              answers everything else within 4 business hours (Monday to Friday,
+              8am to 6pm US Central time).
+            </p>
+          </details>
+          <details>
+            <summary>Setup help and engineering hours</summary>
+            <p>
+              Up to 49 seats: 2 hours a month, and 10 hours of setup help. 50
+              seats or more: 4 hours a month, and 20 hours of setup help. Setup
+              help is for the first 60 days. More time costs $250 an hour. Time
+              on a bug or an outage caused by Isomux never counts against these
+              hours.
+            </p>
+          </details>
+        </div>
       </section>
 
       <section id="start">
         <h2>How to start</h2>
-        <ol>
+        <ol class="grid steps">
           <li>
-            <strong>Try it.</strong> Evaluation is free at any company size. Run
-            an office on your laptop (ask an agent to set it up) or follow a
-            <a href="/docs/hosting">setup guide</a>.
+            <h3>Try it</h3>
+            <p>
+              Evaluation is free at any company size. Run an office on your
+              laptop (ask an agent to set it up) or follow a
+              <a href="/docs/hosting">setup guide</a>.
+            </p>
           </li>
           <li>
-            <strong>Reach out.</strong> Use the
-            <a href="#contact">contact form</a>, write to
-            <a href="mailto:llc@isomux.com">llc@isomux.com</a>, or to Nil on
-            <a href="https://x.com/Nil053" target="_blank" rel="noopener">X</a>
-            and
-            <a
-              href="https://linkedin.com/in/nilmamano"
-              target="_blank"
-              rel="noopener"
-              >LinkedIn</a
-            >, or ask in
-            <a
-              href="https://discord.gg/FrjEYyNvYs"
-              target="_blank"
-              rel="noopener"
-              >Discord</a
-            >. As of September 2026, we are running a pilot with a YC-backed
-            healthcare company.
+            <h3>Get a license</h3>
+            <p>
+              <a href="https://cloud.isomux.com/enterprise">Sign up</a>, or
+              <a href="#contact">talk to us</a> first. The first month is free.
+            </p>
           </li>
         </ol>
       </section>
 
       <section id="contact">
         <h2>Contact us</h2>
-        <p>Ask about pricing, a pilot or setup.</p>
+        <p class="section-intro">Ask about pricing, a pilot or setup.</p>
         <form
           class="contact-form"
           id="contact-form"
@@ -651,7 +987,7 @@
             /></label>
           </div>
           <div id="contact-turnstile"></div>
-          <button type="submit" class="btn-license" disabled>Send</button>
+          <button type="submit" class="btn btn-primary" disabled>Send</button>
           <p
             class="contact-status"
             id="contact-status"
@@ -663,7 +999,25 @@
           We use these details only to answer you (<a href="/hosted-privacy"
             >privacy policy</a
           >). You can also write to
-          <a href="mailto:llc@isomux.com">llc@isomux.com</a>.
+          <a href="mailto:llc@isomux.com">llc@isomux.com</a>, or to Nil on
+          <a href="https://x.com/Nil053" target="_blank" rel="noopener">X</a>
+          and
+          <a
+            href="https://linkedin.com/in/nilmamano"
+            target="_blank"
+            rel="noopener"
+            >LinkedIn</a
+          >, or ask in
+          <a href="https://discord.gg/FrjEYyNvYs" target="_blank" rel="noopener"
+            >Discord</a
+          >
+          or on
+          <a
+            href="https://www.reddit.com/r/isomux/"
+            target="_blank"
+            rel="noopener"
+            >Reddit</a
+          >.
         </p>
       </section>
     </main>
