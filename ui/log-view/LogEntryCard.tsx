@@ -24,6 +24,7 @@ import { SystemMessage } from "./SystemMessage.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { useI18n, type UiTranslator } from "../i18n.tsx";
 import type { Translator } from "../../shared/i18n/translate.ts";
+import { PhoneIcon } from "../components/PhoneIcon.tsx";
 import { SpeakButton } from "../components/SpeakButton.tsx";
 import { InlineMarkdown } from "../members-chat/InlineMarkdown.tsx";
 import { SystemPromptButton } from "../components/SystemPromptButton.tsx";
@@ -657,6 +658,28 @@ export function SenderDevice({ device }: { device?: string }) {
   );
 }
 
+// Marks a message that was said on a call with the agent.
+function CallMark() {
+  const { t } = useI18n();
+  const label = t("call.mark");
+  return (
+    <span
+      data-call-mark=""
+      role="img"
+      aria-label={label}
+      title={label}
+      style={{
+        display: "inline-flex",
+        marginLeft: 6,
+        verticalAlign: "middle",
+        color: "var(--text-muted)",
+      }}
+    >
+      <PhoneIcon size={12} />
+    </span>
+  );
+}
+
 // A messaging contact's chip: the row's name and the app's display name. An
 // app this release does not know (a later release queued it) shows the name
 // alone, never the raw id.
@@ -844,6 +867,7 @@ export const LogEntryCard = memo(function LogEntryCard({
           beforeContent={
             ask ? <AskLink ask={ask} isMobile={isMobile} /> : undefined
           }
+          onCall={entry.metadata?.call === true}
           renderedContent={
             tasks && onOpenTask ? (
               <PlainTaskText
@@ -865,12 +889,28 @@ export const LogEntryCard = memo(function LogEntryCard({
           }
           attachments={entry.attachments}
           agentId={entry.agentId}
-          canEdit={canEdit && fromHuman && !ask}
+          canEdit={
+            canEdit &&
+            fromHuman &&
+            !ask &&
+            // Read inside a running turn: the engine has no message of its
+            // own to edit.
+            entry.metadata?.delivery !== "tool_boundary"
+          }
           onEdit={onStartEdit ? () => onStartEdit(entry.id) : undefined}
           timestamp={entry.timestamp}
         />
       );
-      if (!isEditing) return sent;
+      const said = entry.metadata?.callSaid;
+      if (!isEditing)
+        return typeof said === "string" && said ? (
+          <>
+            {sent}
+            <CallSaid text={said} />
+          </>
+        ) : (
+          sent
+        );
       // The editor stays mounted in the export view, so the draft is kept.
       return (
         <>
@@ -1437,6 +1477,7 @@ export function UserMessage({
   isMobile,
   username,
   device,
+  onCall = false,
   fromNonHuman,
   outgoing,
   collapsible = false,
@@ -1464,6 +1505,8 @@ export function UserMessage({
   username?: string;
   // The device part of a member's label, shown after the name in its own case.
   device?: string;
+  // Said on a call with the agent.
+  onCall?: boolean;
   // Sender is not a person: another agent, or one of this agent's apps. Drives
   // the muted/dashed/italic treatment that keeps a non-human message from
   // reading like the member.
@@ -1592,6 +1635,7 @@ export function UserMessage({
               so recording mode's member rule finds it. */}
           {username ?? t("common.you")}
           <SenderDevice device={device} />
+          {onCall && <CallMark />}
         </div>
       )}
       {beforeContent}
@@ -2047,6 +2091,29 @@ function AssistantText({
         )}
       </BubbleCorner>
       <Markdown content={content} tasks={tasks} onOpenTask={onOpenTask} />
+    </div>
+  );
+}
+
+// What the voice of a call said by itself right after the member's words, such
+// as "Let me see.": the chat then matches what they heard.
+function CallSaid({ text }: { text: string }) {
+  return (
+    <div
+      {...noTranslate()}
+      data-call-said=""
+      style={{
+        margin: "8px 0",
+        padding: "10px 14px",
+        borderRadius: 10,
+        background: "var(--bg-subtle)",
+      }}
+    >
+      {/* The size of the agent's answers; the text itself is plain. */}
+      <div className="md-content">
+        {text}
+        <CallMark />
+      </div>
     </div>
   );
 }

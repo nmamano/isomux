@@ -1,0 +1,516 @@
+// A call with an agent in the page (task d49f6630), for DOM tests: the real
+// store, composer and call bar, over a fake Google. FakePeer is the browser's
+// WebRTC connection, and google() sends an event of Google's down its data
+// channel. The clock is bun's fake one and moves only in pass(). A test loads
+// this module with `await import(...)` after setUpDomTestFile().
+
+import { afterAll, afterEach, beforeEach, expect, jest } from "bun:test";
+import { act, fireEvent, render } from "@testing-library/react";
+import { createElement } from "react";
+import { LogView } from "../log-view/LogView.tsx";
+import { _resetOutboxForTests } from "../log-view/outbox.ts";
+import { selfUserRecord } from "./language-fixture.tsx";
+import { stubGlobal } from "./dom.ts";
+import { StoreProvider, useAppState } from "../store.tsx";
+import { LanguageProvider } from "../i18n.tsx";
+import { ApiError, setApiShim } from "../api.ts";
+import { connect, setShim, shimEmit } from "../ws.ts";
+import { runTestFileResets } from "../test-file-resets.ts";
+import { CallBar } from "../voice-call/CallBar.tsx";
+
+type AgentInfo = import("../../shared/types.ts").AgentInfo;
+type LogEntry = import("../../shared/types.ts").LogEntry;
+type ServerMessage = import("../../shared/types.ts").ServerMessage;
+type UserRecord = import("../../shared/types.ts").UserRecord;
+
+export const AGENT_ID = "a-call";
+export const AGENT_NAME = "Zanzibar";
+export const OTHER_ID = "a-other";
+
+function agentRecord(id: string, over: Partial<AgentInfo> = {}): AgentInfo {
+  return {
+    id,
+    name: id === AGENT_ID ? AGENT_NAME : "Other",
+    desk: 0,
+    roomId: "r1",
+    cwd: "/tmp",
+    state: "idle",
+    agentType: "claude",
+    modelFamily: "opus",
+    topic: null,
+    userId: "u1",
+    username: "Tester",
+    queue: [],
+    pendingPrompt: null,
+    contextUsage: null,
+    capabilities: {},
+    turnMemberIds: ["u1"],
+    outfit: {
+      color: "#4A90D9",
+      hair: "#222",
+      hairStyle: "short",
+      skin: "#FFD5B8",
+      beard: "none",
+      accessory: "none",
+      hat: "none",
+    },
+    ...over,
+  } as unknown as AgentInfo;
+}
+
+// --- the browser ------------------------------------------------------------
+
+class FakeTrack {
+  kind = "audio";
+  enabled = true;
+  stopped = false;
+  constructor(readonly source: "member" | "voice") {}
+  clone() {
+    const copy = new FakeTrack(this.source);
+    world.tracks.push(copy);
+    return copy;
+  }
+  stop() {
+    this.stopped = true;
+  }
+}
+
+class FakeStream {
+  constructor(private readonly tracks: FakeTrack[] = []) {}
+  getTracks() {
+    return this.tracks;
+  }
+  getAudioTracks() {
+    return this.tracks;
+  }
+}
+
+class FakeChannel extends EventTarget {
+  binaryType = "blob";
+  readyState = "connecting";
+  sent: { event_type: string; content?: { text: string }[] }[] = [];
+  open() {
+    this.readyState = "open";
+    this.dispatchEvent(new Event("open"));
+  }
+  send(data: string) {
+    this.sent.push(JSON.parse(data));
+  }
+}
+
+export class FakePeer extends EventTarget {
+  iceGatheringState = "complete";
+  connectionState = "new";
+  localDescription: { type: string; sdp: string } | null = null;
+  // The track that goes to Google.
+  outgoing: FakeTrack | null = null;
+  // Google sends its events on a channel that it opens itself, and takes text
+  // only there. The page's own channel opens too, and leads nowhere.
+  readonly events = new FakeChannel();
+  private readonly own = new FakeChannel();
+  constructor() {
+    super();
+    world.peers.push(this);
+  }
+  addTrack(track: FakeTrack) {
+    this.outgoing = track;
+  }
+  createDataChannel() {
+    return this.own;
+  }
+  async createOffer() {
+    return { type: "offer", sdp: "v=0 offer" };
+  }
+  async setLocalDescription(description: { type: string; sdp: string }) {
+    this.localDescription = description;
+  }
+  async setRemoteDescription({ sdp }: { sdp: string }) {
+    // As Firefox: an address with no foundation is dropped, so nothing opens.
+    if (!/^a=candidate:\S/m.test(sdp)) return;
+    this.connectionState = "connected";
+    const voice = new FakeStream([new FakeTrack("voice")]);
+    this.dispatchEvent(Object.assign(new Event("track"), { streams: [voice] }));
+    this.dispatchEvent(
+      Object.assign(new Event("datachannel"), { channel: this.events }),
+    );
+    this.own.open();
+    this.events.open();
+  }
+  close() {
+    this.connectionState = "closed";
+  }
+}
+
+class FakeAudio {
+  autoplay = false;
+  srcObject: unknown = null;
+  play() {
+    return Promise.resolve();
+  }
+}
+
+const node = () => ({
+  connect<T>(next: T): T {
+    return next;
+  },
+  disconnect() {},
+});
+const param = () => ({
+  value: 0,
+  setValueAtTime() {},
+  linearRampToValueAtTime() {},
+  exponentialRampToValueAtTime() {},
+});
+
+class FakeAudioContext {
+  state = "running";
+  currentTime = 0;
+  destination = node();
+  constructor() {
+    world.audio.push(this);
+  }
+  async resume() {}
+  async suspend() {}
+  async close() {
+    this.state = "closed";
+  }
+  // The loudness that the test set for this side.
+  createMediaStreamSource(stream: FakeStream) {
+    const [track] = stream.getAudioTracks();
+    return {
+      ...node(),
+      connect(analyser: { level: () => number }) {
+        analyser.level = () => (track.enabled ? world.loud[track.source] : 0);
+      },
+    };
+  }
+  createAnalyser() {
+    return {
+      fftSize: 0,
+      level: () => 0,
+      getFloatTimeDomainData(samples: Float32Array) {
+        samples.fill(this.level());
+      },
+    };
+  }
+  // The turn-end chime (ui/notification-sound.ts).
+  createOscillator() {
+    world.chimes++;
+    return Object.assign(new EventTarget(), node(), {
+      frequency: param(),
+      type: "sine",
+      start() {},
+      stop() {},
+    });
+  }
+  createGain() {
+    return { ...node(), gain: param() };
+  }
+}
+
+// Google's answer: its addresses have no foundation.
+const googleAnswer = () =>
+  Response.json({
+    answerSdp:
+      "v=0\r\na=candidate: 1 udp 2113932031 192.0.2.7 3478 typ host\r\n",
+  });
+
+interface Sent {
+  text: string;
+  clientMessageId: string;
+  call?: boolean;
+}
+
+function freshWorld() {
+  return {
+    peers: [] as FakePeer[],
+    tracks: [] as FakeTrack[],
+    audio: [] as FakeAudioContext[],
+    chimes: 0,
+    // RMS of each side now.
+    loud: { member: 0, voice: 0 },
+    // Null: the member allows the microphone.
+    micError: null as string | null,
+    // When set, the browser's question for the microphone is open until then.
+    micAsks: null as Promise<void> | null,
+    // The answer of agents.call.
+    answer: googleAnswer,
+    offers: [] as { url: string; body: unknown }[],
+    sent: [] as Sent[],
+    // How many of the next messages the office refuses.
+    refuse: 0,
+    aborts: 0,
+    opened: [] as string[],
+  };
+}
+
+export const world = freshWorld();
+
+export const LOUD = 0.3;
+
+const realImmediate = setImmediate;
+async function settle() {
+  for (let i = 0; i < 4; i++)
+    await act(async () => {
+      await new Promise<void>((resolve) => realImmediate(() => resolve()));
+    });
+}
+
+// The clock goes on, in steps that the call's own timers keep up with.
+export async function pass(ms: number, step = 100): Promise<void> {
+  await act(async () => {
+    for (let t = 0; t < ms; t += step) {
+      jest.advanceTimersByTime(step);
+      // Enough for a message to go, and for its answer to come.
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    }
+  });
+}
+
+/** Puts the stand-ins in the browser. Call it once, in the test file's body. */
+export function setUpCalls(): void {
+  stubGlobal("RTCPeerConnection", FakePeer);
+  stubGlobal("MediaStream", FakeStream);
+  stubGlobal("Audio", FakeAudio);
+  // The composer's mic shows only where the browser can record.
+  stubGlobal("MediaRecorder", { isTypeSupported: () => true });
+  stubGlobal("AudioContext", FakeAudioContext);
+  stubGlobal("isSecureContext", true);
+  stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    world.offers.push({ url, body: JSON.parse(String(init?.body)) });
+    return world.answer();
+  });
+  beforeEach(() => {
+    runTestFileResets();
+    _resetOutboxForTests();
+    localStorage.clear();
+    Object.assign(world, freshWorld());
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: async () => {
+          await world.micAsks;
+          if (world.micError)
+            throw Object.assign(new Error("x"), { name: world.micError });
+          const track = new FakeTrack("member");
+          world.tracks.push(track);
+          return new FakeStream([track]);
+        },
+      },
+    });
+    setApiShim(async (method, path, body) => {
+      if (method === "POST" && path === `/api/agents/${AGENT_ID}/messages`) {
+        world.sent.push(body as Sent);
+        if (world.refuse > 0) {
+          world.refuse--;
+          throw new ApiError(503, "down", "down");
+        }
+      }
+      if (method === "POST" && path === `/api/agents/${AGENT_ID}/abort`)
+        world.aborts++;
+      return {};
+    });
+    setShim(() => {});
+    jest.useFakeTimers();
+  });
+  afterEach(() => jest.useRealTimers());
+  afterAll(() => {
+    setApiShim(null);
+    setShim(
+      () => {},
+      () => {},
+    );
+    connect(
+      () => {},
+      () => {},
+    );
+  });
+}
+
+// --- the page ---------------------------------------------------------------
+
+function Chat({ agentId }: { agentId: string }) {
+  const { agents, logs } = useAppState();
+  const agent = agents.find(({ id }) => id === agentId);
+  if (!agent) return null;
+  return createElement(LogView, {
+    agent,
+    logs: logs.get(agentId) ?? [],
+    onBack() {},
+    onEditAgent() {},
+  });
+}
+
+const page = (agentId: string) =>
+  createElement(
+    StoreProvider,
+    null,
+    createElement(
+      LanguageProvider,
+      null,
+      createElement(CallBar, {
+        onOpenAgent: (id: string) => void world.opened.push(id),
+      }),
+      createElement(Chat, { key: agentId, agentId }),
+    ),
+  );
+
+export async function frame(...msgs: ServerMessage[]): Promise<void> {
+  act(() => {
+    for (const msg of msgs) shimEmit(msg);
+  });
+  await settle();
+}
+
+// The socket (re)connected: the agents as they are now.
+export const fullState = (over: Partial<AgentInfo> = {}): ServerMessage =>
+  ({
+    type: "full_state",
+    agents: [agentRecord(AGENT_ID, over), agentRecord(OTHER_ID)],
+    rooms: [{ id: "r1", name: "Room", prompt: null, canCloseWhenEmpty: false }],
+    office: { name: "Office", prompt: null },
+    recentCwds: [],
+    killedAgents: [],
+    interactions: [],
+  }) as unknown as ServerMessage;
+
+/** The agent's chat and the call bar, for a member with this voice setting. */
+export async function openChat(
+  prefs: Partial<UserRecord> = { voiceInput: "google" },
+  over: Partial<AgentInfo> = {},
+) {
+  const view = render(page(AGENT_ID));
+  const user = { ...selfUserRecord(null), ...prefs };
+  await frame(
+    {
+      type: "session_context",
+      context: {
+        userId: user.id,
+        username: user.name,
+        role: user.role,
+        currentSessionPrefix: "s",
+        connectionId: "c1",
+      },
+    },
+    fullState(over),
+    { type: "user_self_updated", user },
+  );
+  return {
+    ...view,
+    openOther: async () => {
+      view.rerender(page(OTHER_ID));
+      await settle();
+    },
+  };
+}
+
+export const callButton = (c: HTMLElement) =>
+  c.querySelector<HTMLButtonElement>("[data-call-start]");
+export const bar = (c: HTMLElement) =>
+  c.querySelector<HTMLElement>("[data-call-bar]");
+export const barState = (c: HTMLElement) =>
+  c.querySelector("[data-call-state]")?.getAttribute("data-call-state") ?? null;
+export const barButton = (c: HTMLElement, action: string) =>
+  c.querySelector<HTMLButtonElement>(`[data-call-action="${action}"]`);
+
+export async function click(element: HTMLElement | null): Promise<void> {
+  if (!element) throw new Error("nothing to click");
+  fireEvent.click(element);
+  await settle();
+}
+
+/** Presses the call button and waits until the bar says that it is live. */
+export async function call(c: HTMLElement): Promise<void> {
+  await click(callButton(c));
+  expect(bar(c)?.getAttribute("data-call-bar")).toBe("live");
+}
+
+// --- Google -----------------------------------------------------------------
+
+// The connection that the member talks on now.
+export function peer(): FakePeer {
+  const last = world.peers.at(-1);
+  if (!last) throw new Error("no connection to Google");
+  return last;
+}
+
+/** An event of Google's, as it comes: JSON in bytes. */
+export async function google(event: object): Promise<void> {
+  const data = new TextEncoder().encode(JSON.stringify(event)).buffer;
+  act(() => {
+    peer().events.dispatchEvent(new MessageEvent("message", { data }));
+  });
+  await settle();
+}
+
+let turns = 0;
+/** A turn of the member, as Google writes it down, and time for it to go. */
+export async function say(words: string): Promise<void> {
+  const transcript_id = `tr_${++turns}`;
+  await google({
+    transcript_id,
+    source: "user",
+    event_type: "output.transcript.start",
+  });
+  await google({
+    transcript_id,
+    text: words,
+    transcription_type: "final",
+    event_type: "output.transcript.delta",
+  });
+  await google({ transcript_id, event_type: "output.transcript.stop" });
+  await pass(1_500);
+}
+
+/** What the voice was given to tell, in order. Its instructions wait for the
+ *  mark (server/voice-google-live.ts), so a text without it stands out. */
+export const told = (): string[] =>
+  world.peers
+    .flatMap(({ events }) => events.sent)
+    .filter(({ event_type }) => event_type === "input")
+    .map(({ content }) => {
+      const [, mark, text] = /^(ANSWER: )?(.*)$/s.exec(content![0].text)!;
+      return mark ? text : `(no mark) ${text}`;
+    });
+
+// --- the agent --------------------------------------------------------------
+
+let entries = 0;
+export function entryOf(
+  kind: LogEntry["kind"],
+  content: string,
+  over: Partial<LogEntry> = {},
+): ServerMessage & { type: "log_entry" } {
+  return {
+    type: "log_entry",
+    entry: {
+      id: `call-e${++entries}`,
+      agentId: AGENT_ID,
+      timestamp: Date.now(),
+      kind,
+      content,
+      ...over,
+    },
+  };
+}
+
+export const agentIs = (state: string, pendingPrompt?: object | null) =>
+  ({
+    type: "agent_updated",
+    agentId: AGENT_ID,
+    changes: {
+      state,
+      ...(pendingPrompt === undefined ? {} : { pendingPrompt }),
+    },
+  }) as unknown as ServerMessage;
+
+/** The office shows the message with this id, and the agent answers it. */
+export async function answer(id: string, words: string): Promise<void> {
+  await frame(
+    entryOf("user_message", "words", { metadata: { clientMessageId: id } }),
+    agentIs("thinking"),
+    entryOf("text", words),
+    agentIs("waiting_for_response"),
+  );
+  await pass(2_500);
+}

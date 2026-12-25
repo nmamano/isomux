@@ -13,7 +13,7 @@ import {
   type SupportedLanguageCode,
 } from "../../shared/languages.ts";
 import { useI18n } from "../i18n.tsx";
-import { currentRedactor } from "../recording-mode.ts";
+import { hasWords, spokenText, stripMarkdown } from "../spoken-text.ts";
 import { useSelfUser } from "../hooks/useSelfUser.ts";
 import {
   useStreamedSpeech,
@@ -98,40 +98,9 @@ const STOP_ICON = (
   </svg>
 );
 
-// What is read aloud: the text as the screen shows it, so recording mode's
-// stand-ins are spoken in place of what they hide.
-function spokenText(getText: () => string): string {
-  const text = stripMarkdown(getText());
-  return currentRedactor()?.(text) ?? text;
-}
-
-// A reply that is only code or images leaves punctuation at most ("." between
-// two removed blocks): nothing to read aloud, so Speak is disabled.
-function hasWords(text: string): boolean {
-  return /[\p{L}\p{N}]/u.test(text);
-}
-
 // The redactor never empties a text, so the markdown alone decides.
 function useNothingToSpeak(getText: () => string): boolean {
   return useMemo(() => !hasWords(stripMarkdown(getText())), [getText]);
-}
-
-/** Strip markdown syntax to get plain text for speech */
-function stripMarkdown(md: string): string {
-  return md
-    .replace(/```[\s\S]*?```/g, "")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/!\[.*?\]\(.*?\)/g, "")
-    .replace(/\[([^\]]*)\]\(.*?\)/g, "$1")
-    .replace(/(\*{1,3}|_{1,3})(.*?)\1/g, "$2")
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/^>\s+/gm, "")
-    .replace(/^[-*_]{3,}\s*$/gm, "")
-    .replace(/^[\s]*[-*+]\s+/gm, "")
-    .replace(/^[\s]*\d+\.\s+/gm, "")
-    .replace(/\n{2,}/g, ". ")
-    .replace(/\n/g, " ")
-    .trim();
 }
 
 /** "es-ES" -> "es". Voices are matched on the language, not the region: a
@@ -242,8 +211,8 @@ function BrowserSpeakButton({
     }
     if (noVoiceForLanguage) return;
 
-    const text = spokenText(getText);
-    if (!hasWords(text)) return;
+    const text = spokenText(getText());
+    if (!text) return;
 
     const utterance = new SpeechSynthesisUtterance(text);
     // Set the language even when we picked a voice: it is what the browser
@@ -321,8 +290,8 @@ function StreamedSpeakButton({
           speech.stop();
           return;
         }
-        const text = spokenText(getText);
-        if (hasWords(text)) speech.speak(text, voice);
+        const text = spokenText(getText());
+        if (text) speech.speak(text, voice);
       }}
       alert={
         error && (

@@ -31,6 +31,8 @@ const {
   usableKey,
 } = await import("../test-support/openai-voice-fixture.tsx");
 
+const { claimMic, releaseMic } = await import("../mic-claim.ts");
+
 type AppState = import("../store.tsx").AppState;
 type AgentInfo = import("../../shared/types.ts").AgentInfo;
 type AskEntry = import("../../shared/types.ts").AskEntry;
@@ -164,6 +166,21 @@ it("shows a mic on each card when this browser has one, and none when it has not
   expect(fieldOf(hidden, "q1") !== null).toBe(true);
   expect(micOf(card(hidden, "q1"))).toBeNull();
   hidden.unmount();
+});
+
+// A call with an agent holds the mic of the page (task d49f6630): a press on
+// this one would do nothing.
+it("shows no mic on a card while a call has it, and brings it back after", () => {
+  installRecognition(Recognition);
+  const view = inbox([ask("a1", "a1", 1)]);
+  const shown = () => micOf(card(view, "a1")) !== null;
+  const call = () => {};
+  expect(shown()).toBe(true);
+  act(() => claimMic(call, { hold: true }));
+  expect(shown()).toBe(false);
+  act(() => releaseMic(call));
+  expect(shown()).toBe(true);
+  view.unmount();
 });
 
 it("dictates over an untouched default, and after a typed draft", () => {

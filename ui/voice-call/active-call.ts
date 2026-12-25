@@ -1,0 +1,358 @@
+// The call that runs on this page (task d49f6630): one at a time, for the
+// whole page, so it goes on while the member opens other views. It connects
+// ui/voice-call/call.ts to the mic, the voice, the office's frames and the
+// message route. A reload or an app's own page is another document: the call
+// ends there.
+
+import { useSyncExternalStore } from "react";
+import { localTimeZone } from "../../shared/time-zone.ts";
+import type { AgentInfo, LogEntry, ServerMessage } from "../../shared/types.ts";
+import type { SendMessageReq } from "../../shared/contract-shapes.ts";
+import type { AgentCallReq, AgentCallRes } from "../../shared/voice.ts";
+import { apiFetch } from "../api.ts";
+import { getDevice } from "../device-settings.ts";
+import { stopReadAloud } from "../hooks/useStreamedSpeech.ts";
+import { claimMic, releaseMic } from "../mic-claim.ts";
+import { micProblemOf } from "../mic-permission.ts";
+import { onAttempts, outboxFor } from "../log-view/outbox.ts";
+import { randomId } from "../random-id.ts";
+import { resetBetweenTestFiles } from "../test-file-resets.ts";
+import { voiceFailureOf } from "../voice-errors.ts";
+import { spokenText } from "../spoken-text.ts";
+import { isWorkingState } from "../store-state.ts";
+import {
+  CallStartError,
+  TICK_MS,
+  VoiceCall,
+  type CallView,
+  type OfficeLine,
+} from "./call.ts";
+import { connectGoogleLive } from "./google-live.ts";
+
+export interface ActiveCall {
+  agentId: string;
+  agentName: string;
+  view: CallView;
+}
+
+// What the call needs from the page's React side. CallBar keeps it current.
+export interface CallPage {
+  line(kind: OfficeLine): string;
+  appendDraft(agentId: string, text: string): void;
+}
+
+type AgentStatus = { working: boolean; prompt: boolean };
+
+interface Running {
+  agentId: string;
+  call: VoiceCall;
+  // Entries from before this moment (server time) are from before the call.
+  since: number;
+  // The entries that the chat showed at the press.
+  known: ReadonlySet<string>;
+  status: AgentStatus;
+  // After a reconnect the agent's state comes before the entries that the page
+  // missed. It waits for them here.
+  held: { timer: ReturnType<typeof setTimeout> } | null;
+  release(): void;
+}
+
+// How far the clocks of the server and this device may differ. It counts only
+// when the chat shows no entry to take the server's time from.
+const CLOCK_SLACK_MS = 60_000;
+// Replayed entries come within a second or two; a lost answer must not hold
+// the state for good.
+const REPLAY_WAIT_MS = 5_000;
+
+let shown: ActiveCall | null = null;
+let running: Running | null = null;
+let page: CallPage | null = null;
+const listeners = new Set<() => void>();
+
+function show(next: ActiveCall | null): void {
+  shown = next;
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function useActiveCall(): ActiveCall | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => shown,
+    () => null,
+  );
+}
+
+// The agent on the phone now, for the turn-end chime and the mic buttons.
+export function calledAgentId(): string | null {
+  return running?.agentId ?? null;
+}
+
+export function bindCallPage(next: CallPage | null): void {
+  page = next;
+}
+
+// The browser parts a call needs. The page's own mic setting decides the rest
+// (callsAvailable in ui/voice-call/CallButton.tsx).
+export function browserCanCall(): boolean {
+  return (
+    window.isSecureContext &&
+    typeof RTCPeerConnection !== "undefined" &&
+    Boolean(navigator.mediaDevices)
+  );
+}
+
+function statusOf(
+  agent: Pick<AgentInfo, "state" | "pendingPrompt">,
+): AgentStatus {
+  return {
+    working: isWorkingState(agent.state),
+    prompt: Boolean(agent.pendingPrompt),
+  };
+}
+
+async function answerOf(agentId: string, offerSdp: string): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/call`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ offerSdp } satisfies AgentCallReq),
+      credentials: "same-origin",
+    });
+  } catch {
+    throw new CallStartError({ kind: "voice", failure: "failed" });
+  }
+  if (!res.ok)
+    throw new CallStartError({
+      kind: "voice",
+      failure: await voiceFailureOf(res),
+    });
+  return ((await res.json()) as AgentCallRes).answerSdp;
+}
+
+// Call inside the press: the browser asks for the mic, and a phone lets the
+// page play sound, only there.
+export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
+  if (running) return;
+  const agentId = agent.id;
+  stopReadAloud();
+  const leave = () => call.hangUp();
+  claimMic(leave, { hold: true });
+  const audio = new AudioContext();
+  void audio.resume().catch(() => {});
+  const out = new Audio();
+  out.autoplay = true;
+  const mic = navigator.mediaDevices.getUserMedia({
+    audio: {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+  });
+  // connect() below reads the failure.
+  mic.catch(() => {});
+
+  const call = new VoiceCall({
+    now: () => performance.now(),
+    newId: randomId,
+    async connect(events) {
+      let stream: MediaStream;
+      try {
+        stream = await mic;
+      } catch (error) {
+        throw new CallStartError({
+          kind: "mic",
+          problem: await micProblemOf((error as Error).name),
+        });
+      }
+      // The member hung up while the browser asked.
+      if (call.view.phase === "ended")
+        throw new CallStartError({ kind: "hungUp" });
+      return connectGoogleLive(
+        {
+          mic: stream,
+          out,
+          audio,
+          answer: (offerSdp) => answerOf(agentId, offerSdp),
+        },
+        events,
+      );
+    },
+    send: async (text, clientMessageId, callHeard, callSaid) => {
+      await apiFetch(
+        "POST",
+        `/api/agents/${encodeURIComponent(agentId)}/messages`,
+        {
+          text,
+          clientMessageId,
+          call: true,
+          callHeard,
+          callSaid,
+          device: getDevice() || undefined,
+          timeZone: localTimeZone(),
+        } satisfies SendMessageReq,
+        // The last words of a call that a reload ended.
+        { keepalive: true },
+      );
+    },
+    draft: (text) => page?.appendDraft(agentId, text),
+    speakable: spokenText,
+    line: (kind) => page?.line(kind) ?? "",
+    onChange() {
+      const { view } = call;
+      if (view.phase === "ended") mine.release();
+      // The member ended it: nothing to tell.
+      show(
+        view.end?.kind === "hungUp"
+          ? null
+          : { agentId, agentName: agent.name, view },
+      );
+    },
+  });
+
+  const ticks = setInterval(() => call.tick(), TICK_MS);
+  // Typed messages of this page belong to the call too.
+  const noted = new Set(outboxFor(agentId).map(({ id }) => id));
+  const stopTyped = onAttempts(() => {
+    for (const { id } of outboxFor(agentId)) {
+      if (noted.has(id)) continue;
+      noted.add(id);
+      call.typed(id);
+    }
+  });
+  window.addEventListener("pagehide", leave);
+  const screen = keepScreenOn();
+  const mine: Running = {
+    agentId,
+    call,
+    since: log.at(-1)?.timestamp ?? Date.now() - CLOCK_SLACK_MS,
+    known: new Set(log.map(({ id }) => id)),
+    status: statusOf(agent),
+    held: null,
+    release() {
+      if (running !== mine) return;
+      running = null;
+      clearInterval(ticks);
+      if (mine.held) clearTimeout(mine.held.timer);
+      stopTyped();
+      window.removeEventListener("pagehide", leave);
+      screen.release();
+      releaseMic(leave);
+      mic.then(
+        (stream) => {
+          for (const track of stream.getTracks()) track.stop();
+        },
+        () => {},
+      );
+      out.srcObject = null;
+      void audio.close().catch(() => {});
+    },
+  };
+  running = mine;
+  call.start(mine.status);
+  show({ agentId, agentName: agent.name, view: call.view });
+}
+
+export function hangUp(): void {
+  running?.call.hangUp();
+}
+
+export function muteCall(muted: boolean): void {
+  running?.call.setMuted(muted);
+}
+
+// Takes the reason of an ended call off the bar.
+export function dismissCall(): void {
+  if (!running) show(null);
+}
+
+// Every frame of the office socket, before the store reads it
+// (ui/store.tsx).
+export function noteCallFrame(msg: ServerMessage): void {
+  const mine = running;
+  if (!mine) return;
+  switch (msg.type) {
+    case "log_entry":
+      if (
+        msg.entry.agentId === mine.agentId &&
+        msg.entry.timestamp >= mine.since &&
+        !mine.known.has(msg.entry.id)
+      )
+        mine.call.entry(msg.entry);
+      break;
+    case "agent_updated": {
+      if (msg.agentId !== mine.agentId) break;
+      const { state, pendingPrompt } = msg.changes;
+      if (state !== undefined) mine.status.working = isWorkingState(state);
+      if (pendingPrompt !== undefined)
+        mine.status.prompt = pendingPrompt !== null;
+      if (!mine.held) mine.call.agentChanged({ ...mine.status });
+      break;
+    }
+    case "full_state": {
+      const agent = msg.agents.find(({ id }) => id === mine.agentId);
+      if (!agent) {
+        mine.call.hangUp();
+        break;
+      }
+      mine.status = statusOf(agent);
+      if (mine.held) clearTimeout(mine.held.timer);
+      mine.held = { timer: setTimeout(() => caughtUp(mine), REPLAY_WAIT_MS) };
+      break;
+    }
+    case "log_open_done":
+      // Not the read of a past session.
+      if (msg.agentId === mine.agentId && !msg.sessionId) caughtUp(mine);
+      break;
+    case "agent_removed":
+      if (msg.agentId === mine.agentId) mine.call.hangUp();
+      break;
+  }
+}
+
+function caughtUp(mine: Running): void {
+  if (!mine.held) return;
+  clearTimeout(mine.held.timer);
+  mine.held = null;
+  mine.call.agentChanged({ ...mine.status });
+}
+
+// A phone that turns its screen off ends the call. The browser drops the lock
+// when the page is hidden.
+function keepScreenOn(): { release(): void } {
+  let lock: WakeLockSentinel | null = null;
+  let done = false;
+  const ask = () => {
+    if (document.visibilityState !== "visible" || !navigator.wakeLock) return;
+    navigator.wakeLock.request("screen").then(
+      (next) => {
+        if (done) void next.release();
+        else lock = next;
+      },
+      // A low battery, for example. The call works without it.
+      () => {},
+    );
+  };
+  ask();
+  document.addEventListener("visibilitychange", ask);
+  return {
+    release() {
+      done = true;
+      document.removeEventListener("visibilitychange", ask);
+      void lock?.release().catch(() => {});
+    },
+  };
+}
+
+resetBetweenTestFiles(() => {
+  running?.release();
+  running = null;
+  shown = null;
+  page = null;
+  listeners.clear();
+});

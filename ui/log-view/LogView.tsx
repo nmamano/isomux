@@ -51,6 +51,7 @@ import {
   JUMP_SIZE,
 } from "./chat-cite-box.ts";
 import { citeModeHere } from "./cite-mode.ts";
+import { CallButton } from "../voice-call/CallButton.tsx";
 import { sendAbortDebounced } from "./abort.ts";
 import { ChoiceInteractionCard } from "./ChoiceInteractionCard.tsx";
 import { QueueChips } from "./QueueChips.tsx";
@@ -1535,6 +1536,7 @@ export function LogView({
                     }}
                   />
                 </div>
+                {!reading && <CallButton agent={agent} log={logs} />}
                 <ComposerMic voice={voice} />
                 {isMobile &&
                   (isBusy &&

@@ -1787,6 +1787,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.voice.google": "Google",
   "integrations.voice.free": "free",
   "integrations.voice.price": "{cents}¢ a minute",
+  "integrations.voice.calls":
+    "A call with an agent costs about {cents}¢ a minute with Google.",
   "integrations.voice.googleLimit":
     "A new paid Google key reads about 100 replies a day.",
   "integrations.voice.googleFree":
@@ -3460,6 +3462,28 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "voice.speak.failed": "Read aloud failed.",
   "voice.speak.openaiEnded":
     "OpenAI is ending its read-aloud voices. Pick another voice. The OpenAI mic keeps working.",
+  "call.start": "Call {name}",
+  "call.hangUp": "Hang up",
+  "call.mute": "Mute",
+  "call.unmute": "Unmute",
+  "call.stopWork": "Stop work",
+  "call.state.connecting": "Connecting",
+  "call.state.listening": "Talk now",
+  "call.state.muted": "Muted",
+  "call.state.working": "Working",
+  "call.state.speaking": "Speaking",
+  "call.state.prompt": "Answer on the screen",
+  "call.state.noWords": "Google hears no words",
+  "call.ended.silence": "The call ended after {minutes} minutes of silence.",
+  "call.ended.connection": "The call lost its connection.",
+  "call.ended.failed": "The call did not start.",
+  "call.ended.keyMissing": "Add {name} to call agents.",
+  "call.say.failed": "Something went wrong. It is on the screen.",
+  "call.say.onScreen": "The answer is on the screen.",
+  "call.say.prompt": "I need your OK on the screen.",
+  "call.say.notSent":
+    "Your last words did not arrive. They are in the message box.",
+  "call.mark": "Said on a call",
   "panels.resizer.label": "Resize side panel",
   "panels.terminal.ready": "Ready",
   "panels.terminal.busy": "Busy: {process}",

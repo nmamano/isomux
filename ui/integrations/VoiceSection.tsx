@@ -72,7 +72,7 @@ export function VoiceSection({
   target?: Target;
   onGone?: () => void;
 } = {}) {
-  const { t, rich } = useI18n();
+  const { t, rich, language } = useI18n();
   const { isMobile } = useAppState();
   const self = useSelfUser();
   const member = target?.kind === "member" ? target : null;
@@ -271,6 +271,13 @@ export function VoiceSection({
           </label>
         )}
       </Row>
+      {engines.includes("google") && (
+        <p data-voice-note="calls" style={{ ...hintText, margin: "10px 0 0" }}>
+          {t("integrations.voice.calls", {
+            cents: formatNumber(language, VOICE_CENTS_PER_MINUTE.call.google),
+          })}
+        </p>
+      )}
       {prefs.voiceOutput === "openai" && (
         <p data-voice-ended style={{ ...hintText, margin: "6px 0 0" }}>
           {t("voice.speak.openaiEnded")}

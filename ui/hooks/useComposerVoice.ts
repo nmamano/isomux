@@ -34,6 +34,7 @@ import {
   setRecognizerAllowed,
   type MicProblem,
 } from "../mic-permission.ts";
+import { claimMic, micIsHeld, releaseMic, useMicIsHeld } from "../mic-claim.ts";
 import { voiceInputErrorMessage } from "../voice-input-error.ts";
 import { useI18n } from "../i18n.tsx";
 import { recordingProvider, type VoiceInput } from "../../shared/voice.ts";
@@ -85,10 +86,6 @@ export interface ComposerVoice {
 // The browser's mic. asking: our own question for the mic is open.
 type BrowserMic = "idle" | "asking" | "listening";
 
-// The stop of the mic that runs now. One mic at a time on the page: a start
-// stops the other composer's or ask card's mic, which keeps its words.
-let activeStop: (() => void) | null = null;
-
 export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   const i18n = useI18n();
   const optsRef = useRef(opts);
@@ -115,7 +112,10 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
       ? pickRecorderMimeType((type) => MediaRecorder.isTypeSupported(type))
       : null;
   const recording = recordingProvider(voiceInput) !== null;
+  // A call has the mic.
+  const held = useMicIsHeld();
   const micShown =
+    !held &&
     self !== null &&
     micAvailable({
       speechRecognition: Boolean(SpeechRecognition),
@@ -161,20 +161,17 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   // every render. It reaches the latest stop through the ref.
   const stopFromOther = useCallback(() => stopRef.current(), []);
 
-  function claimMic() {
-    if (activeStop && activeStop !== stopFromOther) activeStop();
-    activeStop = stopFromOther;
-  }
-
   function start() {
+    // The latest state: a press can come before the button goes.
+    if (micIsHeld()) return;
     if (recording) {
       if (recorded.state !== "recording" && recorded.state !== "transcribing")
-        claimMic();
+        claimMic(stopFromOther);
       recorded.start();
       return;
     }
     if (browserMicRef.current !== "idle" || !SpeechRecognition) return;
-    claimMic();
+    claimMic(stopFromOther);
     setError(null);
     const press = ++pressRef.current;
     if (!recognizerNeedsGrant()) {
@@ -359,7 +356,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     () => () => {
       pressRef.current++;
       recognitionRef.current?.stop();
-      if (activeStop === stopFromOther) activeStop = null;
+      releaseMic(stopFromOther);
     },
     [stopFromOther],
   );

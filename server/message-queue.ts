@@ -82,6 +82,8 @@ export interface DirectSend {
   attachments?: Attachment[];
   ask?: AskRef;
   sender: QueuedMessage["sender"];
+  // QueuedMessage.clientMessageId.
+  memberAttemptId?: string;
 }
 
 export interface MessageQueueDeps {
@@ -98,6 +100,9 @@ export interface MessageQueueDeps {
   buildUserMeta: (
     username?: string,
     device?: string,
+    call?: boolean,
+    callHeard?: string,
+    callSaid?: string,
   ) => Record<string, unknown> | undefined;
   getCurrentSessionId: (agentId: string) => string | null;
   // The zone the agent's session runs in (task 2f7ee072), for the times the
@@ -198,7 +203,13 @@ export function createMessageQueue(deps: MessageQueueDeps) {
   ): Record<string, unknown> | undefined {
     switch (sender.kind) {
       case "user":
-        return buildUserMeta(sender.username, sender.device);
+        return buildUserMeta(
+          sender.username,
+          sender.device,
+          sender.call,
+          sender.callHeard,
+          sender.callSaid,
+        );
       case "agent":
         return {
           sender_agent_id: sender.agentId,
@@ -326,6 +337,8 @@ export function createMessageQueue(deps: MessageQueueDeps) {
           username: sender.username,
           device: sender.device,
           timeZone: sender.timeZone,
+          call: sender.call,
+          callHeard: sender.callHeard,
         });
       case "agent":
         return `${formatAgentSenderPrefix(
@@ -551,7 +564,10 @@ export function createMessageQueue(deps: MessageQueueDeps) {
   // message (edit/fork map onto those).
   function boundaryEligible(m: QueuedMessage): boolean {
     return (
-      m.sender.kind !== "user" &&
+      // A member's words only when they were spoken into their own running
+      // call turn: never into a turn of someone else.
+      (m.sender.kind !== "user" ||
+        (m.sender.call === true && m.steer === true)) &&
       !m.sdkText &&
       !m.handoff &&
       !m.limitResume &&
@@ -1246,7 +1262,10 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     // that picks flush-vs-queue below, in the same synchronous block as the
     // queue push, so the receiver cannot go idle (and swallow the message into
     // an ordinary flush) between the enqueue and the interrupt.
-    opts?: { steer?: boolean },
+    // callWords: a member's spoken words for their own running call turn. They
+    // take the next tool boundary, or wait for the turn's end; they never
+    // interrupt.
+    opts?: { steer?: boolean; callWords?: boolean },
   ): EnqueueResult {
     const managed = agents.get(agentId);
     if (!managed) return { ok: false, error: "agent not found", status: 404 };
@@ -1324,7 +1343,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     // state read as the rest of this call, and marked on the item itself so a
     // cancelled item takes its steer with it.
     const boundarySteer =
-      opts?.steer === true &&
+      (opts?.steer === true || opts?.callWords === true) &&
       queuedDuringBusyTurn &&
       !inMultiStepFlow(managed) &&
       !managed.autoHandoffPhase &&
@@ -1386,6 +1405,8 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     emitQueueUpdate(agentId, managed);
     // A new message retries a queue kept after a backend failure.
     releaseBackendHold(agentId, managed);
+
+    if (boundarySteer && opts?.callWords) pushBoundarySteer(agentId);
 
     const steerRequested = opts?.steer === true;
 

@@ -420,6 +420,7 @@ export const AGENT_ROUTE_REFERENCE_EXEMPTIONS: Readonly<
   "voice.status": "Human voice-settings status route.",
   "voice.transcribe": "Human composer mic transport route.",
   "voice.speak": "Human read-aloud transport route.",
+  "agents.call": "Human voice-call transport route.",
 } as const;
 
 const topicNames = Object.keys(AGENT_REFERENCE_TOPICS) as AgentReferenceTopic[];

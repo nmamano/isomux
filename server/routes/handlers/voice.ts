@@ -59,7 +59,7 @@ function usableKey(
   return deps.keyFor(ctx.identity.userId, provider)?.key ?? null;
 }
 
-const keyMissing = (name: VoiceKeyName) =>
+export const keyMissing = (name: VoiceKeyName) =>
   fail(
     409,
     "voice_key_missing",
@@ -67,7 +67,7 @@ const keyMissing = (name: VoiceKeyName) =>
   );
 
 // Google's failure on the wire, in the shape of callOpenAI's.
-function googleFailed({
+export function googleFailed({
   failure,
   status,
 }: Extract<SpeakGoogleResult, { ok: false }>) {

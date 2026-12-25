@@ -395,6 +395,23 @@ export interface SendMessageReq {
   // their existing paths. Present on an AGENT-scope call → 400 (agents pass
   // `steer` below instead).
   sendNow?: boolean;
+  // USER branch, a member's own session only: the words were spoken on a call
+  // with the agent (task d49f6630). The message is only text: never a command,
+  // never the answer to a prompt or a picker, and it waits behind an open
+  // prompt. A running turn that holds only this member's call messages takes
+  // it: interrupted when it has run no tool, else at its next step. Present on
+  // any other call → 400 call_not_supported.
+  call?: boolean;
+  // With `call: true` only (else 400 call_not_supported): the member spoke
+  // over the agent's answer, and these are about the last words of it that
+  // they heard. "" when they heard almost nothing. At most
+  // MAX_CALL_HEARD_CHARS (shared/voice.ts).
+  callHeard?: string;
+  // With `call: true` only (else 400 call_not_supported): the quick word that
+  // the voice said by itself after these words, such as "Let me see." The chat
+  // shows it under the message; the agent does not read it. At most
+  // MAX_CALL_SAID_CHARS (shared/voice.ts).
+  callSaid?: string;
   // AGENT branch only: interrupt the receiver's in-flight turn
   // so this message lands now instead of after it. Enqueue and interrupt happen
   // in one request, decided against the same state read - the two-call

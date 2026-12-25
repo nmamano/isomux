@@ -225,6 +225,7 @@ const APP_REFUSED_OPIDS = [
   "agents.editMessage",
   "agents.respondInteraction",
   "agents.sendNow",
+  "agents.call",
   "membersChat.page",
   "membersChat.post",
   "membersChat.pin",

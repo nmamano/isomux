@@ -381,6 +381,28 @@ describe("a pending prompt of the office's agent", () => {
     expect(pending(o)).toHaveLength(0);
   });
 
+  // Task d49f6630: her words on a call never answer a prompt, so they are not
+  // refused either: they wait behind it.
+  it("lets Alice's words on a call wait behind it", async () => {
+    const o = await office();
+    await openPicker(o);
+    const said = await call(
+      o.srv,
+      "POST",
+      `/api/agents/${o.officeAgent.id}/messages`,
+      o.alice.auth,
+      { text: "1", call: true },
+    );
+    expect(said.status).toBe(200);
+    expect(pending(o)).toHaveLength(1);
+    expect(
+      o.srv.agentManager
+        .getAllAgents()
+        .find((a) => a.id === o.officeAgent.id)!
+        .queue?.map((m) => m.text),
+    ).toEqual(["1"]);
+  });
+
   // A2. Alice's API token takes the api branch of the send. MUTANT: that
   // branch without promptAnswerRefused (dies on the 409).
   it("is not answered by a message from Alice's API token", async () => {

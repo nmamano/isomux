@@ -71,6 +71,7 @@ import { useRouteAskPrefetch } from "./route-ask-data.ts";
 import { ConnectionBanner } from "./components/ConnectionBanner.tsx";
 import { UpdateOverlay } from "./components/UpdateOverlay.tsx";
 import { UiBuildNotice } from "./components/UiBuildNotice.tsx";
+import { CallBar } from "./voice-call/CallBar.tsx";
 import { PhoneTopBar } from "./components/PhoneTopBar.tsx";
 import { CSS, OFFICE_PAGE_CSS } from "./styles.ts";
 import {
@@ -2062,6 +2063,9 @@ export function App({ routing = true }: { routing?: boolean }) {
                 <UpdateOverlay />
                 <UiBuildNotice />
                 <PhoneTopBar isMobile={isMobile && !features.embed} />
+                <CallBar
+                  onOpenAgent={(id) => leaveThen(() => openAgentChatAs(id))}
+                />
                 {sidebarView ? (
                   <div
                     data-chat-shell=""

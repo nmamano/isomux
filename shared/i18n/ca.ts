@@ -1834,6 +1834,8 @@ Coses que pots fer per ell:
   "integrations.voice.google": "Google",
   "integrations.voice.free": "gratis",
   "integrations.voice.price": "{cents} ¢ per minut",
+  "integrations.voice.calls":
+    "Una trucada amb un agent costa uns {cents} ¢ per minut amb Google.",
   "integrations.voice.googleLimit":
     "Una clau de Google de pagament nova llegeix unes 100 respostes al dia.",
   "integrations.voice.googleFree":
@@ -3583,6 +3585,29 @@ Coses que pots fer per ell:
   "voice.speak.failed": "La lectura en veu alta ha fallat.",
   "voice.speak.openaiEnded":
     "OpenAI retirarà les seves veus de lectura en veu alta. Tria una altra veu. El micròfon amb OpenAI continua funcionant.",
+  "call.start": "Truca a {name}",
+  "call.hangUp": "Penja",
+  "call.mute": "Silencia",
+  "call.unmute": "Activa el micròfon",
+  "call.stopWork": "Atura la feina",
+  "call.state.connecting": "S'està connectant",
+  "call.state.listening": "Parla ara",
+  "call.state.muted": "Silenciat",
+  "call.state.working": "Treballant",
+  "call.state.speaking": "Parlant",
+  "call.state.prompt": "Respon a la pantalla",
+  "call.state.noWords": "Google no sent paraules",
+  "call.ended.silence":
+    "La trucada ha acabat després de {minutes} minuts de silenci.",
+  "call.ended.connection": "La trucada ha perdut la connexió.",
+  "call.ended.failed": "La trucada no s'ha iniciat.",
+  "call.ended.keyMissing": "Afegeix {name} per trucar a agents.",
+  "call.say.failed": "Alguna cosa ha fallat. És a la pantalla.",
+  "call.say.onScreen": "La resposta és a la pantalla.",
+  "call.say.prompt": "Necessito el teu vistiplau a la pantalla.",
+  "call.say.notSent":
+    "Les teves últimes paraules no han arribat. Són al quadre de missatge.",
+  "call.mark": "Dit en una trucada",
   "panels.resizer.label": "Canvia l'amplada del plafó lateral",
   "panels.terminal.ready": "Llesta",
   "panels.terminal.busy": "Ocupada: {process}",

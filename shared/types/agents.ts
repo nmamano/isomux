@@ -181,7 +181,17 @@ export interface QueuedMessage {
   sender:
     // timeZone: the sending device's zone when it differed from the zone of
     // the agent's session at the send (task 2f7ee072).
-    | { kind: "user"; username?: string; device?: string; timeZone?: string }
+    // call: spoken on a call with the agent (SendMessageReq.call), with
+    // callHeard and callSaid from the same request.
+    | {
+        kind: "user";
+        username?: string;
+        device?: string;
+        timeZone?: string;
+        call?: true;
+        callHeard?: string;
+        callSaid?: string;
+      }
     | { kind: "agent"; agentId: string; agentName: string; roomName: string }
     | { kind: "cronjob"; cronjobId: string; cronjobName: string }
     // A registered app messaging an agent (POST /api/app/message).
@@ -239,11 +249,14 @@ export interface QueuedMessage {
   // Accepted through an agent's "steer":true while the receiver was running a
   // turn. On a backend with tool-boundary delivery it lets the next main-thread
   // tool batch deliver the queue inside that turn. Lives and dies with the item.
+  // Also on a member's words spoken on a call while their own call turn, which
+  // ran a tool, was running.
   steer?: boolean;
   // Set when a send-now aborted the receiver's running turn to deliver this
   // item. The flush then names the cause, so the receiver does not read the
   // cut tool call's "rejected by the user" text as a human decision.
-  interruptCause?: "agent_steer" | "member_send_now";
+  // call_words: spoken words that cut a call turn before it ran a tool.
+  interruptCause?: "agent_steer" | "member_send_now" | "call_words";
   // Set when a conversation change (/clear, new-conversation, engine switch,
   // resume to another session, edit-fork) carried this message to the next
   // session. The flush then tells the receiver it was written for the

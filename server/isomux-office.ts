@@ -350,6 +350,8 @@ import { setOnMemberEmailsChanged } from "./mail/member-emails.ts";
 import { unknownEmailCardKeyOf } from "./unknown-email-key.ts";
 import { integrationChangesHandlers } from "./routes/handlers/integration-changes.ts";
 import { voiceHandlers } from "./routes/handlers/voice.ts";
+import { voiceCallHandlers } from "./routes/handlers/voice-call.ts";
+import { DEFAULT_VOICE_NAME } from "../shared/voice.ts";
 import { whatsappHandlers } from "./routes/handlers/whatsapp.ts";
 import {
   telegramConnectFailure,
@@ -3955,6 +3957,16 @@ function buildExecutorDeps(
       fetch: (input, init) => fetch(input, init),
     }),
   );
+  register(
+    voiceCallHandlers({
+      keyFor: voiceKeyForUserId,
+      fetch: (input, init) => fetch(input, init),
+      agentName: (agentId) =>
+        agentManager.getAgentDisplay(agentId)?.name ?? null,
+      voiceNameOf: (userId) =>
+        getUserById(userId)?.voiceName ?? DEFAULT_VOICE_NAME,
+    }),
+  );
 
   register(
     whatsappHandlers({
@@ -5626,6 +5638,9 @@ function buildExecutorDeps(
         limits,
         refusePromptAnswer,
         deviceTimeZone,
+        call,
+        callHeard,
+        callSaid,
       ) =>
         sendMemberMessage(agentId, text, username, device, attachments, {
           sendNow,
@@ -5633,6 +5648,9 @@ function buildExecutorDeps(
           limits,
           refusePromptAnswer,
           deviceTimeZone,
+          call,
+          callHeard,
+          callSaid,
         }),
       noteUserTimeZone: (userId, timeZone) => noteZone(userId, timeZone),
       promptAnswerRefusal: (identity, agentId, how) =>

@@ -5,21 +5,45 @@
 
 import { messagingAppName } from "./messaging.ts";
 
+// After the label of a message that was spoken on a call (task d49f6630).
+export const CALL_NOTE =
+  "[Spoken on a call: words can be misheard, and your answer is read aloud. For something hard to undo, or that goes outside the office, wait for a typed or clicked OK, never a spoken one. At the end of your turn, the text after your last tool call is read to them: put all they need in it, and do not repeat an answer from an earlier turn.]";
+
+// SendMessageReq.callHeard: what the member heard of an answer that they
+// spoke over. The words can come from a page the agent read, so they are data:
+// one line, quoted, and never a label.
+export function callHeardNote(heard: string): string {
+  const quote = defuseSenderLabels(
+    heard.replace(/[\s\p{C}\p{Zl}\p{Zp}]+/gu, " ").trim(),
+  );
+  return quote
+    ? `[They spoke over the reading of your answer. They heard about up to: ${JSON.stringify(quote)}, and nothing after it.]`
+    : "[They spoke over the reading of your answer, and heard almost nothing of it.]";
+}
+
 // `timeZone`: the sending device's zone, given only when it differs from the
 // zone the agent's session runs in (task 2f7ee072).
 export function formatPrefix({
   username,
   device,
   timeZone,
+  call,
+  callHeard,
 }: {
   username?: string | null;
   device?: string | null;
   timeZone?: string | null;
+  // Spoken on a call: adds CALL_NOTE.
+  call?: boolean;
+  // With `call` only (callHeardNote).
+  callHeard?: string;
 }): string {
   if (!username) return "";
   const extra = [device, timeZone].filter(Boolean).join(", ");
-  if (!extra) return defuseFileMentions(`[${username}] `);
-  return defuseFileMentions(`[${username} (${extra})] `);
+  const label = extra ? `[${username} (${extra})] ` : `[${username}] `;
+  if (!call) return defuseFileMentions(label);
+  const heard = callHeard === undefined ? "" : `${callHeardNote(callHeard)} `;
+  return defuseFileMentions(`${label}${CALL_NOTE} ${heard}`);
 }
 
 export function formatIdentity({

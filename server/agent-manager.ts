@@ -777,6 +777,10 @@ export const BACKEND_STOP_NOTE =
   "[Isomux: Isomux stopped your previous turn. Any rejection or interruption text at the end of that turn came from that stop, not from an office member. A tool call cut short may have done partial work: check its effects before you continue.]";
 export const MEMBER_INTERRUPT_NOTE =
   "[Isomux: a member interrupted your turn to deliver this. A tool call cut short may have done partial work: check its effects before you continue.]";
+// The member spoke on while the turn that had their first words had run no
+// tool (a call, task d49f6630).
+export const CALL_WORDS_NOTE =
+  "[Isomux: these words came while you worked on the message before, and stopped that turn. Its answer was not read out: answer that message too.]";
 // Messages a conversation change carried to the next session (QueuedMessage.
 // carried) were written for the context before it.
 export const CARRIED_NOTE_ONE =
@@ -893,11 +897,18 @@ export function createAgentManager(deps: ManagerDeps) {
   function buildUserMeta(
     username?: string,
     device?: string,
+    call?: boolean,
+    callHeard?: string,
+    callSaid?: string,
   ): Record<string, unknown> | undefined {
-    if (!username && !device) return undefined;
+    if (!username && !device && !call) return undefined;
     const meta: Record<string, unknown> = {};
     if (username) meta.username = username;
     if (device) meta.device = device;
+    if (call) meta.call = true;
+    // An edit finds the message by the label that the agent got.
+    if (call && callHeard !== undefined) meta.callHeard = callHeard;
+    if (call && callSaid) meta.callSaid = callSaid;
     return meta;
   }
 
@@ -2678,7 +2689,11 @@ export function createAgentManager(deps: ManagerDeps) {
   // stamp must land before the state event. Every place that begins a new turn
   // (flushQueue, sendMessage echo paths, editMessage, executeSkill) goes
   // through here.
-  function beginTurn(agentId: string, opts: { memberIds: string[] }) {
+  function beginTurn(
+    agentId: string,
+    // callFrom: TurnFlags.callFrom.
+    opts: { memberIds: string[]; callFrom: string | null },
+  ) {
     const managed = agents.get(agentId);
     if (!managed) return;
     stopConnectorRereads(agentId);
@@ -2692,6 +2707,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // A turn's flags belong to it: one that ended with no turn_completed
     // (a stream that died after a usage limit stop) leaves nothing behind.
     managed.turnFlags = freshTurnFlags();
+    managed.turnFlags.callFrom = opts.callFrom;
     const current = managed.info.turnMemberIds;
     if (
       current.length !== opts.memberIds.length ||
@@ -4429,6 +4445,7 @@ export function createAgentManager(deps: ManagerDeps) {
             startedAt: Date.now(),
             subagent: !!ev.subagent,
           });
+          managed.turnFlags.toolRan = true;
         }
         // The brief is the text after the brief turn's last own tool call.
         if (managed?.autoHandoffCapture && !ev.subagent)
@@ -7449,14 +7466,20 @@ export function createAgentManager(deps: ManagerDeps) {
       if (capped.length > 0) {
         const tokenAtGate = managed.sessionManager.turnCancelToken;
         const sessionAtGate = managed.sessionManager.session;
+        const queuedAtGate = new Set(managed.messageQueue);
         const admission = await memberUsageCap().admit(
           managed.billingAccount ?? null,
         );
         // A Stop or a swap during the read: the flush goes again once this
-        // one ends, as after a cancelled send below.
+        // one ends, as after a cancelled send below. So it does when more
+        // words of a call came: one turn takes all of them.
         if (
           managed.sessionManager.turnCancelToken !== tokenAtGate ||
-          managed.sessionManager.session !== sessionAtGate
+          managed.sessionManager.session !== sessionAtGate ||
+          managed.messageQueue.some(
+            (m) =>
+              m.sender.kind === "user" && m.sender.call && !queuedAtGate.has(m),
+          )
         ) {
           run.rerun = true;
           return;
@@ -7508,7 +7531,13 @@ export function createAgentManager(deps: ManagerDeps) {
         promptParts.push(MEMBER_INTERRUPT_NOTE);
       } else if (causes.has("agent_steer")) {
         promptParts.push(AGENT_INTERRUPT_NOTE);
-      } else if (busyCount > 0) {
+      } else if (causes.has("call_words")) {
+        promptParts.push(CALL_WORDS_NOTE);
+      } else if (
+        busyCount > 0 &&
+        // On a call each answer is read to the member (CALL_NOTE).
+        !noteItems.every((m) => m.sender.kind === "user" && m.sender.call)
+      ) {
         const note =
           busyCount === 1
             ? `[Note: this message was queued while you were processing your previous turn - the sender had not seen your most recent reply when they sent it.]`
@@ -7928,6 +7957,12 @@ export function createAgentManager(deps: ManagerDeps) {
       // The sending device's zone (task 2f7ee072): named in the member label
       // when it differs from the zone the agent's session runs in.
       deviceTimeZone?: string;
+      // Spoken on a call with the agent (SendMessageReq.call): only text, as
+      // an ask reply is.
+      call?: boolean;
+      // SendMessageReq.callHeard and callSaid.
+      callHeard?: string;
+      callSaid?: string;
     },
   ) {
     if (!agents.has(agentId)) {
@@ -7981,6 +8016,9 @@ export function createAgentManager(deps: ManagerDeps) {
         limits: opts?.limits,
         clientMessageId: opts?.clientMessageId,
         deviceTimeZone: opts?.deviceTimeZone,
+        call: opts?.call,
+        callHeard: opts?.callHeard,
+        callSaid: opts?.callSaid,
         accept: () => settle({ ok: true }),
         refuse: settle,
         claim: (managed) => (claimed.send = openSend(managed)),
@@ -8022,6 +8060,9 @@ export function createAgentManager(deps: ManagerDeps) {
       limits?: ApiTokenLimits;
       clientMessageId?: string;
       deviceTimeZone?: string;
+      call?: boolean;
+      callHeard?: string;
+      callSaid?: string;
       accept: () => void;
       refuse: (result: Exclude<UserSendAcceptance, { ok: true }>) => void;
       // The message claims the agent for a turn of its own.
@@ -8029,6 +8070,13 @@ export function createAgentManager(deps: ManagerDeps) {
     },
   ) {
     const { accept, refuse, ask, clientMessageId } = opts;
+    const call = opts.call === true;
+    const callHeard = call ? opts.callHeard : undefined;
+    const callSaid = call ? opts.callSaid : undefined;
+    const callFrom = call ? (username ?? null) : null;
+    // Never a command, and never the answer to a prompt or a picker: it waits
+    // behind an open one.
+    const onlyText = Boolean(ask) || call;
     // The member label names the device's zone when the agent's session runs
     // in another one (task 2f7ee072).
     const sendingZone = validTimeZone(opts.deviceTimeZone);
@@ -8042,6 +8090,9 @@ export function createAgentManager(deps: ManagerDeps) {
       username,
       device,
       ...(timeZone ? { timeZone } : {}),
+      ...(call ? { call } : {}),
+      ...(callHeard !== undefined ? { callHeard } : {}),
+      ...(callSaid ? { callSaid } : {}),
     };
     // The chat entries of this send name its outbox attempt, so the client
     // drops the Sending row in the same render that shows the message.
@@ -8051,8 +8102,12 @@ export function createAgentManager(deps: ManagerDeps) {
     };
     const userMeta =
       Object.keys(extraMeta).length > 0
-        ? { ...(buildUserMeta(username, device) ?? {}), ...extraMeta }
-        : buildUserMeta(username, device);
+        ? {
+            ...(buildUserMeta(username, device, call, callHeard, callSaid) ??
+              {}),
+            ...extraMeta,
+          }
+        : buildUserMeta(username, device, call, callHeard, callSaid);
     const promptGone = {
       ok: false,
       status: 409,
@@ -8083,7 +8138,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // token's sets refusePromptAnswer) answers no prompt either. An ask
     // answer waits behind the prompt instead.
     if (
-      (opts.refusePromptAnswer || (!ask && isRepliesOnlyDevice(device))) &&
+      (opts.refusePromptAnswer || (!onlyText && isRepliesOnlyDevice(device))) &&
       awaitsMemberAnswer(managed)
     ) {
       refuse({
@@ -8107,7 +8162,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // A sender whose limits lack the area of a command, or of the open
     // picker's command, is refused before anything runs or settles: the
     // picker stays open for someone who may answer it.
-    if (!opts.claimedChoice && !ask && !asData) {
+    if (!opts.claimedChoice && !onlyText && !asData) {
       const area =
         interactionAreaRefused(opts.limits, managed.pendingInteraction?.kind) ??
         slashCommandAreaRefused(opts.limits, text);
@@ -8118,7 +8173,7 @@ export function createAgentManager(deps: ManagerDeps) {
     }
     const claimedChoice =
       opts?.claimedChoice ??
-      (ask || asData ? null : claimTypedChoiceInteraction(managed, text));
+      (onlyText || asData ? null : claimTypedChoiceInteraction(managed, text));
 
     // Route through queue when busy. Multi-step pending flows (permission /
     // resume / model / effort) need the existing path because the user's reply
@@ -8126,7 +8181,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // /new etc. can preempt rather than queue.
     // An ask reply is the member's answer, typed in a field that is
     // not the composer: "/clear" there is text, not a command.
-    const isSlash = !ask && !asData && text.startsWith("/");
+    const isSlash = !onlyText && !asData && text.startsWith("/");
     // A new message retries a queue kept after a backend failure. The release
     // starts that flush before this message is handled, so the queue goes
     // first, and this message waits behind it (queueGoesFirst).
@@ -8144,17 +8199,32 @@ export function createAgentManager(deps: ManagerDeps) {
     const busy = queueGoesFirst(managed) || managed.sessionManager.swapSwitches;
     // An ask reply also waits behind a pending prompt: the flush that
     // follows the prompt delivers it, so it is never read as the answer.
-    const queueIt = ask
+    const queueIt = onlyText
       ? busy || inMultiStepFlow(managed)
       : busy && !claimedChoice && !inMultiStepFlow(managed) && !isSlash;
+    // The member's own call turn runs. When it has done no work yet, new words
+    // interrupt it: a pause cut one sentence in two. Else they go into it at
+    // its next step.
+    const ownCallTurn =
+      call &&
+      turnRunning &&
+      !!username &&
+      // Not a turn that the engine started by itself.
+      managed.turnStartedAt !== 0 &&
+      managed.turnFlags.callFrom === username;
+    const continues = ownCallTurn && !managed.turnFlags.toolRan;
     if (queueIt) {
-      const result = enqueueMessage(agentId, {
-        sender: userSender,
-        text,
-        attachments,
-        ...(ask ? { ask } : {}),
-        ...(clientMessageId ? { memberAttemptId: clientMessageId } : {}),
-      });
+      const result = enqueueMessage(
+        agentId,
+        {
+          sender: userSender,
+          text,
+          attachments,
+          ...(ask ? { ask } : {}),
+          ...(clientMessageId ? { memberAttemptId: clientMessageId } : {}),
+        },
+        { callWords: ownCallTurn && !continues },
+      );
       if (!result.ok) {
         addLogEntry(
           agentId,
@@ -8169,7 +8239,7 @@ export function createAgentManager(deps: ManagerDeps) {
           code: result.error,
           message: result.error,
         });
-      } else if (opts.sendNow && turnRunning) {
+      } else if ((opts.sendNow || continues) && turnRunning) {
         // Ctrl/Cmd+Enter "deliver now": the message just landed in the queue,
         // so trigger the same abort+flush the /send-now endpoint runs. The
         // flag is read ONLY inside this branch, so its guards (busy, no
@@ -8179,7 +8249,7 @@ export function createAgentManager(deps: ManagerDeps) {
         // Only when a turn was running before the enqueue. sendNow also waits
         // while a handoff's brief turn runs, including one the enqueue above
         // started.
-        void sendNow(agentId, "member_send_now");
+        void sendNow(agentId, opts.sendNow ? "member_send_now" : "call_words");
       }
       if (result.ok) accept();
       return;
@@ -8235,7 +8305,7 @@ export function createAgentManager(deps: ManagerDeps) {
       // (Isomux PM ruling, task 51de8814).
       accept();
       send = opts.claim(managed);
-      beginTurn(agentId, { memberIds: memberIdsOf(username) });
+      beginTurn(agentId, { memberIds: memberIdsOf(username), callFrom });
       maybeFillTopic(agentId, managed);
     }
     // If an abort is mid-handoff, wait for it to install the replacement session.
@@ -8303,7 +8373,13 @@ export function createAgentManager(deps: ManagerDeps) {
       requeueSwappedSend(
         agentId,
         cut,
-        { sender: userSender, text, attachments, ask },
+        {
+          sender: userSender,
+          text,
+          attachments,
+          ask,
+          memberAttemptId: clientMessageId,
+        },
         send,
       );
       return;
@@ -8943,7 +9019,7 @@ export function createAgentManager(deps: ManagerDeps) {
         return;
       }
       accept();
-      beginTurn(agentId, { memberIds: memberIdsOf(username) });
+      beginTurn(agentId, { memberIds: memberIdsOf(username), callFrom });
 
       maybeFillTopic(agentId, managed);
     }
@@ -8953,7 +9029,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // of the message, so the member prefix would turn it into plain text.
     const prefix = nativeCommand
       ? ""
-      : `${formatPrefix({ username, device, timeZone })}${ask ? askReplyNote(ask, managed.sessionManager.sessionId) : ""}`;
+      : `${formatPrefix({ username, device, timeZone, call, callHeard })}${ask ? askReplyNote(ask, managed.sessionManager.sessionId) : ""}`;
     // A replies-only token's text is data: no label lines, no file mentions.
     const body = asData ? defuseFileMentions(defuseSenderLabels(text)) : text;
     const prefixedText = prefix ? `${prefix}${body}` : body;
@@ -8963,6 +9039,7 @@ export function createAgentManager(deps: ManagerDeps) {
       native: nativeCommand,
       attachments,
       ask,
+      memberAttemptId: clientMessageId,
     };
     try {
       await runAgentTurn({
@@ -8982,6 +9059,9 @@ export function createAgentManager(deps: ManagerDeps) {
             text,
             ...(nativeCommand ? { native: true } : {}),
             ...(ask ? { ask } : {}),
+            // The chat can show it a second time, and the member's page must
+            // know it as its own message.
+            ...(clientMessageId ? { clientMessageId } : {}),
             attachments,
             queuedAt: Date.now(),
           },

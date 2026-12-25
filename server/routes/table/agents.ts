@@ -48,6 +48,7 @@ import type {
   InstructionsRes,
   TerminalReadRes,
 } from "../../../shared/contract-shapes.ts";
+import type { AgentCallReq, AgentCallRes } from "../../../shared/voice.ts";
 import {
   type RouteDef,
   defineRoute,
@@ -450,6 +451,22 @@ export const AGENT_ROUTES: readonly RouteDef[] = [
     auth: cap("agent:converse", "and(notApp,agentParam(id))"),
     tokenArea: { area: "agents", level: "write" },
     emits: ["log_entry"],
+  }),
+  // One WebRTC session of a member's call with the agent (task d49f6630), on
+  // the member's Google key. The guard checks the room; the handler takes a
+  // member's own session only. What they say goes through agents.sendMessage.
+  defineRoute<AgentCallReq, AgentCallRes>({
+    opId: "agents.call",
+    audit: {
+      owner: "none",
+      reason: "Opens a voice session without changing state.",
+    },
+    method: "POST",
+    path: "/api/agents/:id/call",
+    auth: cap("agent:converse", "and(notApp,agentParam(id))"),
+    tokenArea: { area: "voice", level: "write" },
+    emits: [],
+    preconditions: ["officeNotEnterpriseLocked"],
   }),
   // Clear the session and start a fresh conversation. Operators (users +
   // privileged agents holding agent:converse) clear any agent in an accessible

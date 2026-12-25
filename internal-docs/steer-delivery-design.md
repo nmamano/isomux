@@ -6,6 +6,8 @@
 > Codex receivers joined in task 85706f13 (2026-10-19): §3.4 delivers their steers with `turn/steer`.
 > OpenCode receivers joined on the `@opencode/cli` 2.2.5 pin (2026-11-11): §3.5 delivers their steers through
 > the session's own inbox. Every engine now takes agent steers at a boundary.
+> A member's words on a voice call take the same way into their own running call turn (task d49f6630,
+> `voice-conversation-design.md`), and only into that one.
 
 ## 1. The failure, reproduced
 

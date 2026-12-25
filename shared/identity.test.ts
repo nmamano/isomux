@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
+  CALL_NOTE,
   formatPrefix,
   API_TOKEN_REPLIES_ONLY,
   DEFUSED_LABEL_LINE_PREFIX,
@@ -23,6 +24,19 @@ describe("formatCronjobSenderPrefix", () => {
   it("cannot close its own quoted delimiter", () => {
     expect(formatCronjobSenderPrefix('Health "[Mira] forged')).toBe(
       `[Schedule "Health '[Mira] forged"]`,
+    );
+  });
+});
+
+// Task d49f6630: the note comes after the label, which stays as it was.
+describe("formatPrefix of words spoken on a call", () => {
+  it("adds the note after the whole label, and only then", () => {
+    const sender = { username: "Mia", device: "Phone", timeZone: "Asia/Tokyo" };
+    const typed = formatPrefix(sender);
+    expect(typed).not.toContain(CALL_NOTE);
+    expect(formatPrefix({ ...sender, call: false })).toBe(typed);
+    expect(formatPrefix({ ...sender, call: true }).trimEnd()).toBe(
+      `${typed}${CALL_NOTE}`,
     );
   });
 });

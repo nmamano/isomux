@@ -314,7 +314,14 @@ export function acknowledgeAttempts(ids: readonly string[]): void {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+// Runs after each change of the attempts. Returns the unsubscriber.
+export function onAttempts(listener: () => void): () => void {
+  return subscribe(listener);
 }
 
 export function outboxFor(agentId: string): OutboxAttempt[] {

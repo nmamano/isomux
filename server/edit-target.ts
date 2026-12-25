@@ -20,7 +20,9 @@ export function editLogUserText(entry: LogEntry): string {
   const device = entry.metadata?.device as string | undefined;
   const sdkText =
     (entry.metadata?.sdkText as string | undefined) ?? entry.content;
-  return `${formatPrefix({ username, device })}${sdkText}`;
+  const call = entry.metadata?.call === true;
+  const callHeard = entry.metadata?.callHeard as string | undefined;
+  return `${formatPrefix({ username, device, call, callHeard })}${sdkText}`;
 }
 
 export interface EditLogUser {

@@ -508,7 +508,11 @@ function reduceAction(state: AppState, action: Action): AppState {
             turnEndMembers(prevAgent, action.changes.state).includes(selfId);
           if (mine) {
             const roomId = prevAgent.roomId;
-            soundTrigger = { seq: state.soundTrigger.seq + 1, roomId };
+            soundTrigger = {
+              seq: state.soundTrigger.seq + 1,
+              roomId,
+              agentId: action.agentId,
+            };
             if (state.focusedAgentId !== action.agentId)
               needsAttention.add(action.agentId);
           }

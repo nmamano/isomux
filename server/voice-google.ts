@@ -9,7 +9,7 @@ import {
   type VoiceName,
 } from "../shared/voice.ts";
 
-const GOOGLE_INTERACTIONS =
+export const GOOGLE_INTERACTIONS =
   "https://generativelanguage.googleapis.com/v1beta/interactions";
 const FIRST_AUDIO_MS = 20_000;
 const STALL_MS = 15_000;
@@ -44,7 +44,7 @@ export type SpeakGoogleResult =
 
 // What ends a reading early. The text goes into the server log through Bun
 // when it ends a response body, so it never holds Google's words.
-class SpeechError extends Error {
+export class SpeechError extends Error {
   constructor(
     readonly failure: SpeechFailure,
     readonly status?: number,
@@ -238,7 +238,7 @@ function isQuotaCode(code: unknown): boolean {
 // Google's refusal, from the HTTP status and the machine-readable reason only:
 // its message can hold the key. On a streamed request the error comes in an
 // array.
-async function refusalOf(res: Response): Promise<SpeechError> {
+export async function refusalOf(res: Response): Promise<SpeechError> {
   const { status } = res;
   let reasons: unknown[] = [];
   try {

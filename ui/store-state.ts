@@ -198,7 +198,7 @@ export interface AppState {
   // seq increments when any agent finishes work (for sound regardless of focus);
   // roomId is the id of the room the triggering agent was in, used to filter
   // per-room notification preferences. null if the room couldn't be resolved.
-  soundTrigger: { seq: number; roomId: string | null };
+  soundTrigger: { seq: number; roomId: string | null; agentId?: string };
   drafts: Map<string, string>; // agentId → unsent chat input
   // agentId → the attachments of that unsent draft (draft-attachments.ts).
   draftAttachments: Map<string, DraftAttachment[]>;

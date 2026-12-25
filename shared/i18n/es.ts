@@ -1833,6 +1833,8 @@ Cosas que puedes hacer por él:
   "integrations.voice.google": "Google",
   "integrations.voice.free": "gratis",
   "integrations.voice.price": "{cents} ¢ por minuto",
+  "integrations.voice.calls":
+    "Una llamada con un agente cuesta unos {cents} ¢ por minuto con Google.",
   "integrations.voice.googleLimit":
     "Una clave de Google de pago nueva lee unas 100 respuestas al día.",
   "integrations.voice.googleFree":
@@ -3588,6 +3590,29 @@ Cosas que puedes hacer por él:
   "voice.speak.failed": "La lectura en voz alta falló.",
   "voice.speak.openaiEnded":
     "OpenAI va a retirar sus voces de lectura en voz alta. Elige otra voz. El micrófono con OpenAI sigue funcionando.",
+  "call.start": "Llamar a {name}",
+  "call.hangUp": "Colgar",
+  "call.mute": "Silenciar",
+  "call.unmute": "Activar micrófono",
+  "call.stopWork": "Detener trabajo",
+  "call.state.connecting": "Conectando",
+  "call.state.listening": "Habla ahora",
+  "call.state.muted": "Silenciado",
+  "call.state.working": "Trabajando",
+  "call.state.speaking": "Hablando",
+  "call.state.prompt": "Responde en la pantalla",
+  "call.state.noWords": "Google no oye palabras",
+  "call.ended.silence":
+    "La llamada terminó tras {minutes} minutos de silencio.",
+  "call.ended.connection": "La llamada perdió la conexión.",
+  "call.ended.failed": "La llamada no se inició.",
+  "call.ended.keyMissing": "Añade {name} para llamar a agentes.",
+  "call.say.failed": "Algo ha fallado. Está en la pantalla.",
+  "call.say.onScreen": "La respuesta está en la pantalla.",
+  "call.say.prompt": "Necesito tu visto bueno en la pantalla.",
+  "call.say.notSent":
+    "Tus últimas palabras no han llegado. Están en el cuadro de mensaje.",
+  "call.mark": "Dicho en una llamada",
   "panels.resizer.label": "Cambiar el ancho del panel lateral",
   "panels.terminal.ready": "Lista",
   "panels.terminal.busy": "Ocupada: {process}",

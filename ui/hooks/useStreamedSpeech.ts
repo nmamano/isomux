@@ -35,6 +35,12 @@ interface Playback {
 
 let current: Playback | null = null;
 
+// Ends what is read aloud on this page, by Google or by the browser.
+export function stopReadAloud(): void {
+  current?.stop();
+  if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
+}
+
 // An iPhone on silent mutes a page's sound, except in a "playback" session.
 function setAudioSession(type: "playback" | "auto") {
   const { audioSession } = navigator as {

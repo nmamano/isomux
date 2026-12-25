@@ -560,6 +560,29 @@ describe("the messaging rule for a member with a pack", () => {
   // An agent reaches every room of its manager: the member's own agent
   // reaches all of the member's rooms, so a token with fewer rooms fits it
   // no more.
+  // Task d49f6630: what is said on a call is text, so it needs no area of a
+  // command.
+  it("a command that the pack does not allow is refused when typed, and goes as words when said on a call", async () => {
+    const o = await office();
+    const agent = await spawn(o, "Helper", "Casey");
+    await lower(o, agent, "office");
+    const { office: _none, ...areas } =
+      MEMBER_PACK_PRESETS.workWithAgents.areas;
+    await packCasey(o, { ...MEMBER_PACK_PRESETS.workWithAgents, areas });
+    const text = "/isomux-usage";
+    const post = (body: object) =>
+      asCasey(o, "POST", `/api/agents/${agent.id}/messages`, body);
+    expect(errorOf(await post({ text }))).toMatchObject({
+      code: "forbidden",
+      area: "office",
+    });
+    expect((await post({ text, call: true })).status).toBe(200);
+    await waitUntil(
+      () => sentTexts(o, agent.id).some((t) => t.endsWith(text)),
+      "the words reached the agent",
+    );
+  });
+
   it("a member's token with rooms reaches only agents inside both its rooms and the member's", async () => {
     const o = await office();
     const other = o.srv.agentManager.createRoom("Other");

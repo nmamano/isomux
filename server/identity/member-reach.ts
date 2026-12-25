@@ -151,6 +151,9 @@ export const REACH_TABLE: Readonly<Record<string, ReachRule>> = {
   "agents.cancelScheduledMessage": MESSAGE,
   "agents.cancelQueued": MESSAGE,
   "agents.sendNow": MESSAGE,
+  "agents.call": open(
+    "opens a voice session with a provider on the actor's own key; what is said reaches the agent through agents.sendMessage",
+  ),
   "agents.newConversation": MESSAGE,
   "agents.handoff": MESSAGE,
   // The same as a member typing the command in the chat (/messages).

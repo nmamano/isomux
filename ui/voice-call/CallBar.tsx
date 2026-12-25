@@ -1,0 +1,356 @@
+// The bar of the call that runs (task d49f6630), over every view of the
+// office: who is on the line, what happens now, Mute, Stop work and Hang up.
+// After a call that ended by itself it says why, until the member closes it.
+
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
+import { GOOGLE_VOICE_KEY_NAME } from "../../shared/voice.ts";
+import { useAgentLog } from "../agent-log.ts";
+import { Data } from "../components/Data.tsx";
+import { secondaryBorder, secondaryFill } from "../components/dialog-styles.ts";
+import { MicIcon } from "../components/MicIcon.tsx";
+import { NoticeCloseButton } from "../components/NoticeCloseButton.tsx";
+import { PhoneIcon } from "../components/PhoneIcon.tsx";
+import { VoiceVariablesLink } from "../components/VoiceVariablesLink.tsx";
+import { useCan } from "../hooks/useCan.ts";
+import { useI18n } from "../i18n.tsx";
+import { sendAbortDebounced } from "../log-view/abort.ts";
+import { micProblemMessage } from "../mic-permission.ts";
+import { noTranslate } from "../no-translate.ts";
+import { PHONE_TOP } from "../safe-area.ts";
+import { useAppState, useDispatch } from "../store.tsx";
+import {
+  bindCallPage,
+  dismissCall,
+  hangUp,
+  muteCall,
+  useActiveCall,
+  type ActiveCall,
+} from "./active-call.ts";
+import {
+  SILENCE_ENDS_MS,
+  type CallEnd,
+  type CallView,
+  type OfficeLine,
+} from "./call.ts";
+
+const STATE: Record<
+  CallView["activity"] | "connecting" | "muted",
+  PlainMessageKey
+> = {
+  connecting: "call.state.connecting",
+  muted: "call.state.muted",
+  listening: "call.state.listening",
+  working: "call.state.working",
+  speaking: "call.state.speaking",
+  prompt: "call.state.prompt",
+  noWords: "call.state.noWords",
+};
+
+// What the voice says for the office.
+const SAY: Record<OfficeLine, PlainMessageKey> = {
+  failed: "call.say.failed",
+  onScreen: "call.say.onScreen",
+  prompt: "call.say.prompt",
+  notSent: "call.say.notSent",
+};
+
+export function CallBar({
+  onOpenAgent,
+}: {
+  onOpenAgent: (agentId: string) => void;
+}) {
+  const call = useActiveCall();
+  const { t } = useI18n();
+  const dispatch = useDispatch();
+  const { drafts, isMobile } = useAppState();
+  const draftsRef = useRef(drafts);
+  useLayoutEffect(() => {
+    draftsRef.current = drafts;
+  });
+  useLayoutEffect(() => {
+    bindCallPage({
+      line: (kind) => t(SAY[kind]),
+      appendDraft(agentId, text) {
+        const draft = draftsRef.current.get(agentId) ?? "";
+        dispatch({
+          type: "set_draft",
+          agentId,
+          text: draft.trim() ? `${draft.trimEnd()} ${text}` : text,
+        });
+      },
+    });
+    return () => bindCallPage(null);
+  }, [t, dispatch]);
+  // The agent's entries keep coming after a reconnect, also when its chat is
+  // not on screen.
+  useAgentLog(call && call.view.phase !== "ended" ? call.agentId : null);
+  if (!call) return null;
+
+  const { view } = call;
+  const ended = view.end !== null;
+  return (
+    <div
+      role={ended ? "alert" : "status"}
+      data-call-bar={ended ? "ended" : view.phase}
+      style={{
+        position: "fixed",
+        // Under the header of a chat.
+        top: isMobile
+          ? `calc(${PHONE_TOP} + 52px)`
+          : "calc(env(safe-area-inset-top, 0px) + 56px)",
+        left: "50%",
+        transform: "translateX(-50%)",
+        zIndex: 8800,
+        display: "flex",
+        // One row: on a phone the name gets shorter first, and long words
+        // break in their own space, so no button falls onto a second row.
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 8,
+        width: "max-content",
+        maxWidth: "calc(100vw - 16px)",
+        boxSizing: "border-box",
+        padding: ended ? "6px 8px 6px 14px" : "6px 8px",
+        borderRadius: 22,
+        background: "var(--bg-surface-solid)",
+        border: "1px solid var(--border-medium)",
+        boxShadow: "0 4px 16px rgba(0,0,0,0.25)",
+        color: "var(--text-primary)",
+        fontSize: isMobile ? 14 : 12,
+      }}
+    >
+      {view.end ? (
+        <>
+          <span style={{ minWidth: 0, color: "var(--red-text)" }}>
+            <EndReason end={view.end} />
+          </span>
+          <NoticeCloseButton onClick={dismissCall} />
+        </>
+      ) : (
+        <LiveCall
+          call={call}
+          isMobile={isMobile}
+          onOpen={() => onOpenAgent(call.agentId)}
+        />
+      )}
+    </div>
+  );
+}
+
+function LiveCall({
+  call,
+  isMobile,
+  onOpen,
+}: {
+  call: ActiveCall;
+  isMobile: boolean;
+  onOpen: () => void;
+}) {
+  const { t } = useI18n();
+  const { view } = call;
+  const live = view.phase === "live";
+  // Nobody hears the member: "Talk now" would be false.
+  const muted = live && view.muted && view.activity === "listening";
+  const shown = !live ? "connecting" : muted ? "muted" : view.activity;
+  const warn = view.activity === "prompt" || view.activity === "noWords";
+  return (
+    <>
+      <button
+        type="button"
+        data-call-agent=""
+        onClick={onOpen}
+        style={{
+          padding: "4px 10px",
+          borderRadius: 999,
+          border: secondaryBorder,
+          background: secondaryFill,
+          color: "inherit",
+          font: "inherit",
+          fontWeight: 600,
+          cursor: "pointer",
+          flexShrink: 8,
+          minWidth: 56,
+          maxWidth: isMobile ? "30vw" : 200,
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+          whiteSpace: "nowrap",
+        }}
+      >
+        <span {...noTranslate()}>{call.agentName}</span>
+      </button>
+      <span
+        data-call-state={shown}
+        style={{
+          minWidth: 0,
+          lineHeight: 1.2,
+          color:
+            !live || muted
+              ? "var(--text-muted)"
+              : warn
+                ? "var(--orange-text)"
+                : "var(--green-text)",
+        }}
+      >
+        {t(STATE[shown])}
+      </span>
+      {live && (
+        <BarButton
+          action="mute"
+          isMobile={isMobile}
+          pressed={view.muted}
+          label={t(view.muted ? "call.unmute" : "call.mute")}
+          icon={<MuteIcon muted={view.muted} />}
+          onClick={() => muteCall(!view.muted)}
+        />
+      )}
+      {live && view.working && (
+        <BarButton
+          action="stop"
+          isMobile={isMobile}
+          label={t("call.stopWork")}
+          icon={<StopIcon />}
+          onClick={() => sendAbortDebounced(call.agentId)}
+        />
+      )}
+      <BarButton
+        action="hang-up"
+        isMobile={isMobile}
+        danger
+        label={t("call.hangUp")}
+        icon={<HangUpIcon />}
+        onClick={hangUp}
+      />
+    </>
+  );
+}
+
+// Words on a desktop; on a phone an icon, so the bar stays one row.
+function BarButton({
+  action,
+  isMobile,
+  pressed,
+  danger,
+  label,
+  icon,
+  onClick,
+}: {
+  action: string;
+  isMobile: boolean;
+  pressed?: boolean;
+  danger?: boolean;
+  label: string;
+  icon: ReactNode;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-call-action={action}
+      aria-pressed={pressed}
+      aria-label={isMobile ? label : undefined}
+      onClick={onClick}
+      style={{
+        ...(isMobile
+          ? { width: 40, height: 36, padding: 0 }
+          : { padding: "4px 10px" }),
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+        borderRadius: 999,
+        border: danger ? "1px solid var(--red)" : secondaryBorder,
+        background: danger ? "var(--red-bg)" : secondaryFill,
+        color: danger ? "var(--red-text)" : "var(--text-secondary)",
+        font: "inherit",
+        fontWeight: 600,
+        whiteSpace: "nowrap",
+        cursor: "pointer",
+      }}
+    >
+      {isMobile ? icon : label}
+    </button>
+  );
+}
+
+function MuteIcon({ muted }: { muted: boolean }) {
+  return (
+    <span style={{ position: "relative", display: "inline-flex" }}>
+      <MicIcon />
+      {muted && (
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          stroke="var(--red)"
+          strokeWidth="3"
+          strokeLinecap="round"
+          aria-hidden="true"
+          style={{ position: "absolute", inset: 0 }}
+        >
+          <line x1="3" y1="3" x2="21" y2="21" />
+        </svg>
+      )}
+    </span>
+  );
+}
+
+function StopIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="3" y="3" width="10" height="10" rx="1.5" fill="currentColor" />
+    </svg>
+  );
+}
+
+function HangUpIcon() {
+  return (
+    <span style={{ display: "inline-flex", transform: "rotate(135deg)" }}>
+      <PhoneIcon />
+    </span>
+  );
+}
+
+function EndReason({ end }: { end: CallEnd }) {
+  const { t, rich } = useI18n();
+  // A member whose permission pack cannot add variables asks an owner.
+  const canAddKey = useCan("environment", "write");
+  switch (end.kind) {
+    case "hungUp":
+      return null;
+    case "silence":
+      return t("call.ended.silence", { minutes: SILENCE_ENDS_MS / 60_000 });
+    case "connection":
+      return t("call.ended.connection");
+    case "mic":
+      return t(micProblemMessage(end.problem));
+    case "voice":
+      switch (end.failure) {
+        case "keyMissing": {
+          const name = <Data>{GOOGLE_VOICE_KEY_NAME}</Data>;
+          return (
+            <>
+              {canAddKey
+                ? rich("call.ended.keyMissing", { name })
+                : rich("voice.keyMissing.askOwner", {
+                    name,
+                    engine: "Google",
+                  })}{" "}
+              <VoiceVariablesLink />
+            </>
+          );
+        }
+        case "keyRejected":
+          return (
+            <>
+              {t("voice.keyRejected", { engine: "Google" })}{" "}
+              <VoiceVariablesLink />
+            </>
+          );
+        case "quotaReached":
+          return t("voice.googleQuotaReached");
+        default:
+          return t("call.ended.failed");
+      }
+  }
+}

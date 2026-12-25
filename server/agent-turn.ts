@@ -90,7 +90,10 @@ export interface RunAgentTurnOpts {
 // module-private state. Rather than re-export and pull this module into a cycle,
 // we wire them in once at boot.
 type AgentTurnDeps = {
-  beginTurn: (agentId: string, opts: { memberIds: string[] }) => void;
+  beginTurn: (
+    agentId: string,
+    opts: { memberIds: string[]; callFrom: string | null },
+  ) => void;
   createTurnDeferred: (managed: ManagedAgent) => Promise<void>;
   /** The display name of the agent's engine when it is known to be signed
    *  out, else null. See BackendSignedOutError. */
@@ -126,6 +129,16 @@ export function configureAgentTurn(d: AgentTurnDeps): void {
   deps = d;
 }
 
+// The member of a batch that holds only their spoken words, else null.
+function callSpeakerOf(items: QueuedMessage[] | undefined): string | null {
+  const speakers = new Set(
+    (items ?? []).map(({ sender }) =>
+      sender.kind === "user" && sender.call ? sender.username : undefined,
+    ),
+  );
+  return speakers.size === 1 ? ([...speakers][0] ?? null) : null;
+}
+
 /** Owns the entire send-and-await-turn lifecycle.
  *  Throws through whatever the underlying turn threw so callers' catch
  *  blocks continue to handle SessionSwappedError / BackendNotConfiguredError
@@ -153,7 +166,10 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
   // sendMessage's existing early-echo beginTurn at the top of the function
   // remains harmless when runAgentTurn re-enters from the bottom of the
   // same call.
-  deps.beginTurn(agentId, { memberIds });
+  deps.beginTurn(agentId, {
+    memberIds,
+    callFrom: callSpeakerOf(opts.resend),
+  });
   setTurnStarter(managed, opts.starter);
   noteLoopActivity("turn", `${agentId} ${managed.info.agentType}`);
 

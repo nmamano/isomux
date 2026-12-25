@@ -28,6 +28,10 @@
 
 import { ATTACHMENT_NOT_ALLOWED } from "../../../shared/agent-access.ts";
 import {
+  MAX_CALL_HEARD_CHARS,
+  MAX_CALL_SAID_CHARS,
+} from "../../../shared/voice.ts";
+import {
   decisionRefusal,
   fail,
   type HandlerErrorStatus,
@@ -181,6 +185,12 @@ export interface ConversationDeps {
     refusePromptAnswer: boolean,
     // The member's own session: the zone its device reported (task 2f7ee072).
     deviceTimeZone?: string,
+    // Spoken on a call with the agent (task d49f6630).
+    call?: boolean,
+    // With `call`: what they heard of an answer that they spoke over.
+    callHeard?: string,
+    // With `call`: the quick word of the voice after them.
+    callSaid?: string,
   ): Promise<UserSendAcceptance>;
   // Stores the zone a member's own session reported (users.ts
   // noteUserTimeZone) and sends their record to their sessions on a change.
@@ -387,6 +397,18 @@ function malformedSendFields(b: Record<string, unknown>): boolean {
   if (b.deliverAt !== undefined && typeof b.deliverAt !== "string") return true;
   if (b.sendNow !== undefined && typeof b.sendNow !== "boolean") return true;
   if (b.steer !== undefined && typeof b.steer !== "boolean") return true;
+  if (b.call !== undefined && typeof b.call !== "boolean") return true;
+  if (
+    b.callHeard !== undefined &&
+    (typeof b.callHeard !== "string" ||
+      b.callHeard.length > MAX_CALL_HEARD_CHARS)
+  )
+    return true;
+  if (
+    b.callSaid !== undefined &&
+    (typeof b.callSaid !== "string" || b.callSaid.length > MAX_CALL_SAID_CHARS)
+  )
+    return true;
   return false;
 }
 
@@ -445,7 +467,7 @@ export function conversationHandlers(
         return fail(
           422,
           "invalid_request",
-          "device, timeZone, clientMessageId, and deliverAt must be strings; attachments must be an array of {filename, originalName, mediaType} strings plus a nonnegative integer size; sendNow and steer must be booleans",
+          "device, timeZone, clientMessageId, and deliverAt must be strings; attachments must be an array of {filename, originalName, mediaType} strings plus a nonnegative integer size; sendNow, steer and call must be booleans; callHeard and callSaid must be short strings",
         );
       }
       // An attachment the receiver's access stop cannot take, from any
@@ -497,6 +519,19 @@ export function conversationHandlers(
           ctx.identity.scope === "agent"
             ? "sendNow is only supported for user senders; agents pass steer:true instead."
             : "sendNow is only supported for user senders.",
+        );
+      }
+      // Only a member's own session speaks on a call.
+      if (
+        (b.call !== undefined &&
+          (ctx.identity.scope !== "user" || !ctx.identity.userId)) ||
+        ((b.callHeard !== undefined || b.callSaid !== undefined) &&
+          b.call !== true)
+      ) {
+        return fail(
+          400,
+          "call_not_supported",
+          "call is only supported for a member's own session.",
         );
       }
       // steer is the mirror image: AGENT-branch only. A user with the same
@@ -735,11 +770,16 @@ export function conversationHandlers(
         b.sendNow === true,
         b.clientMessageId,
         ctx.identity.apiTokenLimits,
-        deps.promptAnswerRefusal(ctx.identity, ctx.params.id, {
-          viaMcp: false,
-          textIsData: false,
-        }),
+        // A call message is never read as an answer, so it is not refused.
+        b.call !== true &&
+          deps.promptAnswerRefusal(ctx.identity, ctx.params.id, {
+            viaMcp: false,
+            textIsData: false,
+          }),
         deviceTimeZone,
+        b.call === true,
+        b.callHeard,
+        b.callSaid,
       );
       if (!r.ok) return refusal(ctx.identity, r);
       // Only a member's own session counts for Recent: not their agents,

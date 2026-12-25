@@ -166,6 +166,8 @@ export const VOICE_SPEAK_MODEL = "gemini-3.8-flash-lite-tts";
 export const VOICE_CENTS_PER_MINUTE = {
   readAloud: { google: 1.8 },
   mic: { google: 0.32, openai: 0.45 },
+  // A call with an agent, at a normal pace (gemini-live-1).
+  call: { google: 2 },
 } as const;
 
 // The most one speech request may weigh (speechWeight). Google stops a request
@@ -192,4 +194,24 @@ export const SPEECH_CONTENT_TYPE = `audio/pcm;rate=${SPEECH_SAMPLE_RATE};channel
 export interface VoiceSpeakReq {
   text: string;
   voice?: VoiceName;
+}
+
+// A call with an agent (task d49f6630): the browser's sound goes to Google over
+// WebRTC, and the office server does the handshake with the member's key.
+export const GOOGLE_CALL_MODEL = "gemini-live-1";
+
+// A browser's offer for one audio track and one data channel is about 3 KB.
+export const MAX_OFFER_SDP_CHARS = 64 * 1024;
+
+// SendMessageReq.callHeard.
+export const MAX_CALL_HEARD_CHARS = 200;
+// SendMessageReq.callSaid.
+export const MAX_CALL_SAID_CHARS = 200;
+
+// POST /api/agents/:id/call (agents.call).
+export interface AgentCallReq {
+  offerSdp: string;
+}
+export interface AgentCallRes {
+  answerSdp: string;
 }

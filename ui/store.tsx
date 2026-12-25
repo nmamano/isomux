@@ -27,6 +27,7 @@ import type { UserView } from "./user-merge.ts";
 import { connect, disconnect, socketGeneration } from "./ws.ts";
 import { acknowledgeAttempts, acknowledgedSendIds } from "./log-view/outbox.ts";
 import { apiFetch } from "./api.ts";
+import { calledAgentId, noteCallFrame } from "./voice-call/active-call.ts";
 import { type Features, PRODUCTION_FEATURES } from "../shared/features.ts";
 import { anyRoomSounds } from "../shared/notif-rooms.ts";
 import { createNotificationSound } from "./notification-sound.ts";
@@ -122,6 +123,7 @@ export function StoreProvider({
       // Before the dispatch: a held answer flushed as its card unmounts
       // must see that the ask closed.
       if (msg.type === "ask_removed") closedAsks.add(msg.id);
+      noteCallFrame(msg);
       // In the same task as the dispatch, so React renders both in one
       // commit: the Sending row goes as the message shows.
       acknowledgeAttempts(acknowledgedSendIds(msg));
@@ -233,6 +235,8 @@ export function StoreProvider({
     if (
       state.soundTrigger.seq > prevSoundTriggerSeq.current &&
       document.hidden &&
+      // On a call, the agent says its answer.
+      state.soundTrigger.agentId !== calledAgentId() &&
       // The lobby never sounds (shared/notif-rooms.ts).
       shouldNotifyRoom(state.soundTrigger.roomId, myNotifRooms(state.users))
     ) {

@@ -231,6 +231,9 @@ const SPEC_ROUTE_CONTRACT: Record<
     emits: [],
   },
   "agents.sendNow": { caps: ["agent:converse"], emits: ["log_entry"] },
+  // A voice call with the agent (task d49f6630): its handler takes a member's
+  // own session only.
+  "agents.call": { caps: ["agent:converse"], emits: [] },
   // newConversation: a USER or a PRIVILEGED agent clears via converse rights; an
   // ORDINARY agent clears ONLY itself via self:affordance. conversationReset
   // scopes the agent branch (privileged → room access; ordinary → self).
@@ -1154,6 +1157,8 @@ const SPEC_PRECONDITIONS: Record<string, RoutePrecondition[]> = {
   // caller's request puts text into an agent's conversation or starts an
   // agent turn. Webhooks, schedules firing and queued messages stay out.
   "agents.editMessage": ["officeNotEnterpriseLocked"],
+  // Its words would all be refused, and the member pays for the call.
+  "agents.call": ["officeNotEnterpriseLocked"],
   "agents.handoff": ["officeNotEnterpriseLocked"],
   "agents.runCommand": ["officeNotEnterpriseLocked"],
   "apps.sendMessage": ["officeNotEnterpriseLocked"],

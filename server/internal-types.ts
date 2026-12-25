@@ -134,6 +134,11 @@ export interface TurnFlags {
   // An isolated member's folder was checked after this turn failed
   // (member-folder-hint.ts): once per turn.
   folderChecked: boolean;
+  // The member whose spoken words alone started this turn (a call with the
+  // agent, task d49f6630), and whether it ran a tool: their next words
+  // interrupt it while no tool ran.
+  callFrom: string | null;
+  toolRan: boolean;
   // A usage limit stopped this turn (usage_limit_stop, any engine, with or
   // without a reset time). A failed turn's recovery skips it.
   limitStopped: boolean;
@@ -146,6 +151,8 @@ export function freshTurnFlags(): TurnFlags {
     limitStopFallback: false,
     freeLimitNotice: false,
     folderChecked: false,
+    callFrom: null,
+    toolRan: false,
     limitStopped: false,
   };
 }

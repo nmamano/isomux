@@ -691,6 +691,7 @@ describe("personal API tokens", () => {
       ],
       [{ text: "x", sendNow: true }, "send_now_not_supported"],
       [{ text: "x", steer: true }, "steer_not_supported"],
+      [{ text: "x", call: true }, "call_not_supported"],
       [
         { text: "x", deliverAt: "2027-01-01T00:00:00Z" },
         "deliver_at_not_supported",

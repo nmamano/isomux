@@ -282,7 +282,10 @@ interface HandlerDeps {
   ) => void;
   updateState: (agentId: string, state: AgentState) => void;
   updateAgent: (agentId: string, changes: Partial<AgentInfo>) => OfficeEvent[];
-  beginTurn: (agentId: string, opts: { memberIds: string[] }) => void;
+  beginTurn: (
+    agentId: string,
+    opts: { memberIds: string[]; callFrom: string | null },
+  ) => void;
   openChoiceInteraction: (
     agentId: string,
     kind: AgentChoiceInteractionKind,

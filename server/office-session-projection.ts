@@ -906,6 +906,9 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
       refusePromptAnswer?: boolean;
       limits?: ApiTokenLimits;
       deviceTimeZone?: string;
+      call?: boolean;
+      callHeard?: string;
+      callSaid?: string;
     } = {},
   ): Promise<UserSendAcceptance> {
     return new Promise((resolve) => {

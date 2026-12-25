@@ -177,16 +177,17 @@ it("shows one key line for each engine in use, in the order of the choices, and 
 });
 
 // The limit is on readings only. What a free key costs in privacy is about
-// the recordings and the replies alike.
+// the recordings and the replies alike. Either row on Google brings the call
+// button, so both say what a call costs.
 it("says what a Google key brings only for the rows on Google", async () => {
   for (const [prefs, notes] of [
     [{}, []],
     [ON.openai, []],
-    [{ voiceInput: "google" }, ["google-free"]],
-    [ON.google, ["google-free", "google-limit"]],
+    [{ voiceInput: "google" }, ["calls", "google-free"]],
+    [ON.google, ["calls", "google-free", "google-limit"]],
     [
       { voiceInput: "google", voiceOutput: "google" },
-      ["google-free", "google-limit"],
+      ["calls", "google-free", "google-limit"],
     ],
   ] as const) {
     const view = render(page(prefs));
@@ -197,6 +198,11 @@ it("says what a Google key brings only for the rows on Google", async () => {
       notes: shown.map((el) => el.getAttribute("data-voice-note")).sort(),
     }).toEqual({ prefs, notes: [...notes] });
     for (const note of shown) expect(note.textContent.trim()).toBeTruthy();
+    const calls = shown.find((el) => el.matches('[data-voice-note="calls"]'));
+    if (calls)
+      expect(calls.textContent).toContain(
+        String(VOICE_CENTS_PER_MINUTE.call.google),
+      );
     view.unmount();
   }
 });
