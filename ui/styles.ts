@@ -478,9 +478,9 @@ ${emitThemesCss()}
   .call-wait-ring { animation: topicSpin 0.9s linear infinite; }
   .call-talk-now { animation: callTalkNow 0.45s ease-out; }
   @keyframes callTalkNow {
-    0% { transform: scale(0.8); box-shadow: 0 0 0 0 var(--green); }
+    0% { transform: scale(0.8); }
     50% { transform: scale(1.08); }
-    100% { transform: scale(1); box-shadow: 0 0 0 10px transparent; }
+    100% { transform: scale(1); }
   }
   @media (prefers-reduced-motion: reduce) {
     .call-wait-ring, .call-talk-now { animation: none; }
