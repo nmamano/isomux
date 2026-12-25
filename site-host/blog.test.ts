@@ -1,7 +1,8 @@
 // isomux.com/blog shows the Isomux posts of nilmamano.com's feed. The feed is
 // HTML from another server, and the pages allow inline scripts, so the
 // sanitizer is the only thing between a post and the visitor's browser. The
-// tests go through the site's request handler, with a local server as the feed.
+// tests go through the site's request handler, with a local server as
+// nilmamano.com: its feed and the covers of its posts.
 import {
   afterAll,
   beforeAll,
@@ -9,6 +10,7 @@ import {
   describe,
   expect,
   it,
+  spyOn,
 } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -105,6 +107,11 @@ const xml = (body: string | Uint8Array<ArrayBuffer>, headers = {}) =>
 let feedServer: ReturnType<typeof Bun.serve>;
 let answer: (request: Request) => Response;
 let feedRequests = 0;
+/** What the server answers for a cover, by its path; 404 for any other. */
+const covers = new Map<
+  string,
+  (request: Request) => Response | Promise<Response>
+>();
 let dir = "";
 
 beforeAll(() => {
@@ -112,6 +119,11 @@ beforeAll(() => {
     port: 0,
     hostname: "127.0.0.1",
     fetch(request) {
+      const { pathname } = new URL(request.url);
+      if (!pathname.endsWith(".xml"))
+        return (
+          covers.get(pathname)?.(request) ?? new Response(null, { status: 404 })
+        );
       feedRequests++;
       return answer(request);
     },
@@ -129,6 +141,7 @@ let copyFile = "";
 beforeEach(() => {
   answer = () => new Response("no feed set", { status: 500 });
   feedRequests = 0;
+  covers.clear();
   copyFile = join(dir, `copy-${++copies}.xml`);
 });
 
@@ -138,6 +151,7 @@ async function boot(over: { copyFile?: string; feedUrl?: string } = {}) {
     page: TEMPLATE,
     copyFile,
     feedUrl: new URL("/rss.xml", feedServer.url).href,
+    coverOrigin: feedServer.url.origin,
     ...over,
   });
   const handle = await createSiteHandler({ root: REPO, routes: ROUTES, blog });
@@ -413,6 +427,254 @@ describe("the blog's answers", () => {
         ORIGIN,
       ),
     ).toBe(false);
+  });
+});
+
+describe("the covers on the list", () => {
+  const PREVIEW = readFileSync(join(REPO, "site/link-preview.jpg"));
+  /** A picture of this size. The tests tell pictures apart by their shape. */
+  const picture = (width: number, height: number) =>
+    new Bun.Image(PREVIEW).resize(width, height).png().bytes();
+  let wide: Uint8Array;
+  let flat: Uint8Array;
+  beforeAll(async () => {
+    wide = await picture(1200, 600);
+    flat = await picture(1200, 400);
+  });
+
+  const address = (slug: string) => `/blog/${slug}/cover.png`;
+  const withCover = (item: Item): Item => ({
+    ...item,
+    cover: SOURCE + address(item.slug),
+  });
+  /** A file as nilmamano.com sends it: it answers 304 to its own ETag. */
+  const file = (bytes: Uint8Array) => (request: Request) => {
+    const etag = `W/"${Bun.hash(bytes).toString(16)}"`;
+    return request.headers.get("if-none-match") === etag
+      ? new Response(null, { status: 304, headers: { ETag: etag } })
+      : new Response(Buffer.from(bytes), {
+          headers: { "Content-Type": "image/png", ETag: etag },
+        });
+  };
+
+  type Site = Awaited<ReturnType<typeof boot>>;
+  /** The address of the picture in each entry of the list, by slug. */
+  async function pictures(site: Site) {
+    const page = await pageOf(await site.get("/blog"));
+    return Object.fromEntries(
+      [...page.querySelectorAll("ul.post-list > li")].map((li) => [
+        li.querySelector("h2 > a")!.getAttribute("href")!.split("/").at(-1)!,
+        li.querySelector("img")?.getAttribute("src") ?? null,
+      ]),
+    );
+  }
+  /** Which picture the site serves at this address of a list. */
+  async function shape(site: Site, src: string | null) {
+    if (src === null) return null;
+    const response = await site.get(src);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/webp");
+    const { format, width, height } = await new Bun.Image(
+      await response.bytes(),
+    ).metadata();
+    expect(format).toBe("webp");
+    // Small: the cover itself is 1200 wide.
+    expect(width).toBeLessThanOrEqual(720);
+    const ratio = width / height;
+    return Math.abs(ratio - 2) < 0.02
+      ? "wide"
+      : Math.abs(ratio - 3) < 0.02
+        ? "flat"
+        : `${width}x${height}`;
+  }
+
+  it("come small and from this site, with their size, and an entry has one link with or without one", async () => {
+    covers.set(address("alpha"), file(wide));
+    const site = await siteWith([
+      withCover(ALPHA),
+      BETA,
+      post("gamma", { cover: "https://evil.example/cover.png" }),
+    ]);
+    const page = await pageOf(await site.get("/blog"));
+    const entries = [...page.querySelectorAll("ul.post-list > li")];
+    expect(entries).toHaveLength(3);
+    for (const entry of entries)
+      expect(entry.querySelectorAll("a, button, [tabindex]")).toHaveLength(1);
+
+    const images = [...page.querySelectorAll("main img")];
+    expect(images).toHaveLength(1);
+    // The title says what the picture shows: a screen reader skips it.
+    expect(images[0].getAttribute("alt")).toBe("");
+    // The browser keeps its place before it loads.
+    for (const side of ["width", "height"])
+      expect(Number(images[0].getAttribute(side))).toBeGreaterThan(0);
+
+    const shown = await pictures(site);
+    expect(shown).toEqual({
+      alpha: expect.stringMatching(/^\/blog\/covers\/alpha\.webp\?v=\w+$/),
+      "beta-2": null,
+      gamma: null,
+    });
+    expect(await shape(site, shown.alpha)).toBe("wide");
+  });
+
+  it("are kept for a year only at the address of their content, and answer HEAD, a matching ETag and other methods", async () => {
+    covers.set(address("alpha"), file(wide));
+    const site = await siteWith([withCover(ALPHA), BETA]);
+    const src = (await pictures(site)).alpha!;
+    const plain = src.split("?")[0];
+    const year = "public, max-age=31536000, immutable";
+    const etag = (await site.get(src)).headers.get("etag")!;
+    expect(etag).toMatch(/^"[^"]+"$/);
+    for (const [path, cache] of [
+      [src, year],
+      [plain, FRESH],
+      [`${plain}?v=000000000000`, FRESH],
+    ]) {
+      const got = await site.get(path);
+      expect({
+        path,
+        status: got.status,
+        cache: got.headers.get("cache-control"),
+      }).toEqual({ path, status: 200, cache });
+      const same = await site.get(path, { headers: { "If-None-Match": etag } });
+      expect({
+        path,
+        status: same.status,
+        cache: same.headers.get("cache-control"),
+      }).toEqual({ path, status: 304, cache });
+    }
+    const head = await site.get(src, { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect((await head.bytes()).length).toBe(0);
+    expect((await site.get(src, { method: "POST", body: "x" })).status).toBe(
+      405,
+    );
+    for (const slug of ["beta-2", "nothing"])
+      expect((await site.get(`/blog/covers/${slug}.webp`)).status).toBe(404);
+  });
+
+  // Each answer holds or leads to a picture that would show without its fault.
+  const BAD: [string, () => Promise<Response>][] = [
+    [
+      "an error status",
+      async () => new Response(Buffer.from(wide), { status: 500 }),
+    ],
+    [
+      "a partial answer (206)",
+      async () => new Response(Buffer.from(wide), { status: 206 }),
+    ],
+    [
+      "a redirect",
+      async () =>
+        new Response(null, { status: 302, headers: { Location: "/good.png" } }),
+    ],
+    ["a file that is no picture", async () => new Response("<html></html>")],
+    [
+      "a file of more than 10 MB",
+      async () =>
+        new Response(Buffer.concat([wide, Buffer.alloc(10 * 1024 * 1024)])),
+    ],
+    [
+      "a picture of more than 8 million pixels",
+      async () => new Response(Buffer.from(await picture(4200, 2100))),
+    ],
+  ];
+
+  it.each(BAD)(
+    "%s in the place of one leaves only that picture out, until a refresh gets it",
+    async (_, bad) => {
+      // The newest post has it, so the site reads it first.
+      covers.set(address("beta-2"), bad);
+      covers.set("/good.png", file(wide));
+      covers.set(address("alpha"), file(flat));
+      const site = await siteWith([withCover(ALPHA), withCover(BETA)]);
+      const shown = await pictures(site);
+      expect(shown["beta-2"]).toBeNull();
+      expect(await shape(site, shown.alpha)).toBe("flat");
+      expect((await site.get("/blog/beta-2")).status).toBe(200);
+
+      // The feed is the same one.
+      covers.set(address("beta-2"), file(wide));
+      expect(await site.refresh()).toBe(true);
+      const later = await pictures(site);
+      expect(await shape(site, later["beta-2"])).toBe("wide");
+      expect(later.alpha).toBe(shown.alpha);
+    },
+  );
+
+  it("stay while a new one cannot be read, and the next refresh gets it", async () => {
+    covers.set(address("alpha"), file(wide));
+    const site = await siteWith([withCover(ALPHA), BETA]);
+    const old = (await pictures(site)).alpha;
+
+    covers.set(address("alpha"), () => new Response(null, { status: 503 }));
+    // Twice: the site still has the old one after the first failure.
+    for (const title of ["First edit", "Second edit"]) {
+      const edited = { ...withCover(ALPHA), title };
+      answer = () => xml(feedXml([edited, BETA]));
+      expect(await site.refresh()).toBe(true);
+      expect(await (await site.get("/blog")).text()).toContain(title);
+      expect((await pictures(site)).alpha).toBe(old);
+      expect(await shape(site, old)).toBe("wide");
+    }
+
+    covers.set(address("alpha"), file(flat));
+    expect(await site.refresh()).toBe(true);
+    const { alpha } = await pictures(site);
+    expect(alpha).not.toBe(old);
+    expect(await shape(site, alpha)).toBe("flat");
+  });
+
+  it("do not hold back the posts while they load", async () => {
+    const asked = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    covers.set(address("alpha"), async (request) => {
+      asked.resolve();
+      await release.promise;
+      return file(wide)(request);
+    });
+    answer = () => xml(feedXml([withCover(ALPHA), BETA]));
+    const site = await boot();
+    const refreshed = site.refresh();
+    try {
+      const first = asked.promise.then(() => "a cover is asked for");
+      expect(await Promise.race([first, refreshed])).toBe(
+        "a cover is asked for",
+      );
+      expect((await site.get("/blog/alpha")).status).toBe(200);
+      expect(await pictures(site)).toEqual({ alpha: null, "beta-2": null });
+    } finally {
+      release.resolve();
+    }
+    expect(await refreshed).toBe(true);
+    expect(await shape(site, (await pictures(site)).alpha)).toBe("wide");
+  });
+
+  it("load when the one before them never ends", async () => {
+    // A tenth of each real limit, so that the test does not wait for seconds.
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    const limits = spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+      timeout(ms / 10),
+    );
+    try {
+      covers.set(
+        address("beta-2"),
+        () =>
+          new Response(
+            new ReadableStream({
+              start: (stream) => stream.enqueue(wide.slice(0, 1000)),
+            }),
+          ),
+      );
+      covers.set(address("alpha"), file(flat));
+      const site = await siteWith([withCover(ALPHA), withCover(BETA)]);
+      const shown = await pictures(site);
+      expect(shown["beta-2"]).toBeNull();
+      expect(await shape(site, shown.alpha)).toBe("flat");
+    } finally {
+      limits.mockRestore();
+    }
   });
 });
 
@@ -765,6 +1027,20 @@ describe("a post's HTML", () => {
       `<pre><code class="language-tla">a\n  b</code></pre><code class="topbar">c</code>`,
       `<pre><code class="language-tla">a\n  b</code></pre><code>c</code>`,
     ],
+    ...[
+      ["a language the site does not know", `permit(principal);`, "cedar"],
+      ["an element in it", `return <strong>1</strong>;`, "typescript"],
+      ["an entity the site does not read", `return "a&hellip;";`, "typescript"],
+    ].map(([what, code, language]): [string, string, string] => [
+      `a code block with ${what} stays plain`,
+      `<pre><code class="language-${language}">${code}</code></pre>`,
+      `<pre><code class="language-${language}">${code}</code></pre>`,
+    ]),
+    [
+      "code with no language, and code in a sentence, stay plain",
+      `<pre><code>return 1;</code></pre><p>a <code class="language-typescript">return 1;</code></p>`,
+      `<pre><code>return 1;</code></pre><p>a <code class="language-typescript">return 1;</code></p>`,
+    ],
     [
       "a table and a numbered list keep their shape",
       `<table><thead><tr><th colspan="2" align="right">h</th></tr></thead><tbody><tr><td rowspan="2">a</td><td>b</td></tr></tbody></table><ol start="3"><li>c</li></ol>`,
@@ -817,6 +1093,92 @@ describe("a post's HTML", () => {
     expect(body.querySelectorAll("img[src]")).toHaveLength(0);
     expect(body.querySelectorAll("p")).toHaveLength(2);
   });
+
+  // [language, the code, the text of some of its parts by their kind]
+  const COLOURED: [string, string, Record<string, string>][] = [
+    [
+      "tla",
+      `---- MODULE Read ----
+EXTENDS Naturals
+(* A (* nested *) note. *)
+Init == /\\ x = <<1, "a & b">> \\* the start
+Next == \\E t \\in Tokens : x' = [x EXCEPT ![t] = TRUE] \\/ x < 2`,
+      {
+        keyword: "EXTENDS",
+        comment: "(* A (* nested *) note. *)",
+        string: `"a & b"`,
+        number: "1",
+      },
+    ],
+    [
+      "typescript",
+      `// <b>no</b> &lt;
+const page = "</code></pre><script>alert(1)</script>";`,
+      {
+        keyword: "const",
+        comment: "// <b>no</b> &lt;",
+        string: `"</code></pre><script>alert(1)</script>"`,
+      },
+    ],
+    ["bash", `# a note\ncd "$HOME" && ls`, { comment: "# a note" }],
+  ];
+
+  it.each(COLOURED)(
+    "a block of %s gets colours and keeps its text",
+    async (language, code, parts) => {
+      // remark writes "<" and "&" as numbers.
+      const raw = code.replaceAll("&", "&#x26;").replaceAll("<", "&#x3C;");
+      const { body, text } = await render(
+        `<pre><code class="language-${language}">${raw}</code></pre>`,
+      );
+      expect(repairs(rawBody(text))).toEqual([]);
+      expect(body.children).toHaveLength(1);
+      const block = body.querySelector("pre > code")!;
+      expect(block.getAttribute("class")).toBe(`language-${language}`);
+      expect(block.textContent).toBe(code);
+      for (const [kind, part] of Object.entries(parts))
+        expect(
+          [...block.querySelectorAll(`.hljs-${kind}`)].map(
+            (span) => span.textContent,
+          ),
+        ).toContain(part);
+      for (const element of block.querySelectorAll("*")) {
+        expect(element.tagName).toBe("SPAN");
+        expect(element.getAttributeNames()).toEqual(["class"]);
+      }
+    },
+  );
+
+  // An iPhone draws the character as an emoji.
+  it.each([
+    ["alone", ""],
+    ["a text mark", "\u{fe0e}"],
+    ["an emoji mark", "\u{fe0f}"],
+  ])(
+    "the arrow back from a footnote (%s) is a drawing, and the same character in the text stays",
+    async (_, mark) => {
+      const back = (n: string, after: string) =>
+        `<a href="${SOURCE}/blog/alpha#user-content-fnref-one${n}" data-footnote-backref="" aria-label="Back to reference 1${n}" class="data-footnote-backref">\u21a9${mark}${after}</a>`;
+      const { body } = await render(
+        `<p>Press \u21a9${mark} <a href="https://a.example/">\u21a9${mark}</a></p><p id="note">${back("", "")} ${back("-2", "<sup>2</sup>")}</p>`,
+      );
+      expect(body.querySelector("p")!.textContent).toBe(
+        `Press \u21a9${mark} \u21a9${mark}`,
+      );
+      const links = [...body.querySelectorAll("#note a")];
+      expect(links.map((a) => a.textContent)).toEqual(["", "2"]);
+      expect(links.map((a) => a.getAttribute("aria-label"))).toEqual([
+        "Back to reference 1",
+        "Back to reference 1-2",
+      ]);
+      const drawings = body.querySelectorAll("svg");
+      expect(drawings).toHaveLength(2);
+      for (const [i, svg] of [...drawings].entries()) {
+        expect(svg.closest("a")).toBe(links[i]);
+        expect(svg.getAttribute("aria-hidden")).toBe("true");
+      }
+    },
+  );
 
   // The feed names each in-page anchor by the post's full address.
   const FOOTNOTES = `<h2 id="the-gap">The gap</h2>
@@ -933,6 +1295,15 @@ describe("links between posts, and the blog's own feed and sitemap", () => {
     const links = LINKS.map(([, , inFeed]) => `<a href="${inFeed}">x</a>`);
     expect(fragment(field(items[1], "content:encoded"))).toEqual(
       fragment(`${links.join("")}<img src="${PIC}" alt="a ]]&gt; b">`),
+    );
+  });
+
+  it("the feed has the characters and the plain code of a post: a reader has none of the site's styles", async () => {
+    const html = `<pre><code class="language-typescript">return 1;</code></pre><p><a href="https://a.example/" data-footnote-backref="" aria-label="Back">\u21a9</a></p>`;
+    const site = await siteWith([{ ...ALPHA, html }]);
+    const feed = await (await site.get("/blog/rss.xml")).text();
+    expect(fragment(field(feed, "content:encoded"))).toEqual(
+      fragment(html.replace(' data-footnote-backref=""', "")),
     );
   });
 

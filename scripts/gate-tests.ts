@@ -109,6 +109,8 @@ export const WHOLE_TREE_TESTS: Record<string, string[]> = {
     "server/agent-reference/*.md",
   ],
   "server/test-support/system-prompt.test.ts": ["server/agent-reference/*.md"],
+  // The site's server loads the functions and the middleware by name.
+  "site-host/image-inputs.test.ts": ["api/*.ts", "middleware.ts"],
   // The memories pin check reads every source file of the folder.
   "server/backends/codex/session-bootstrap.test.ts": [
     "server/backends/codex/*.ts",
