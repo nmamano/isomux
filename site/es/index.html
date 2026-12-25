@@ -340,12 +340,14 @@
          shape of the picture and is no higher than the window, so all six
          rooms are in the first screen; the room names are shares of its
          width, and the words follow it (--hero-w). */
-      .hero {
+      .hero,
+      .hero-line {
         --hero-fit: max(900px, 100svh * 1440 / 728);
         --hero-w: min(100vw, var(--hero-fit));
-        position: relative;
-        margin-bottom: 8px;
         text-align: center;
+      }
+      .hero {
+        position: relative;
       }
       .hero-office {
         display: block;
@@ -514,7 +516,9 @@
       .step-up svg:lang(zh) {
         margin-left: -0.35em;
       }
-      .hero-text p {
+      /* Between the office and the cards. */
+      .hero-line {
+        padding: 16px 20px 0;
         font-size: max(1.1rem, var(--hero-w) * 18.4 / 1440);
         color: var(--text-dim);
         text-wrap: balance;
@@ -708,7 +712,12 @@
         outline: 2px solid var(--accent);
         outline-offset: 9px;
       }
+      /* The words end right above the author, and all authors are on one
+         line. */
       .quotes blockquote {
+        display: grid;
+        flex: 1;
+        align-content: end;
         color: var(--text);
         text-wrap: pretty;
       }
@@ -791,6 +800,7 @@
         padding-top: 16px;
       }
       #get-started {
+        padding-top: 20px;
         padding-bottom: 0;
         scroll-margin-top: 20vh;
       }
@@ -1042,8 +1052,6 @@
           padding-right: 0;
         }
         .quotes blockquote {
-          display: grid;
-          flex: 1;
           align-content: center;
           max-width: 32em;
           text-align: center;
@@ -1268,7 +1276,6 @@
               <path d="M0 7h18M11.5 .8 17.7 7l-6.2 6.2" /></svg
           ></a>
         </h1>
-        <p>Trae a tu equipo. Personas y agentes trabajan codo con codo.</p>
       </div>
       <a
         class="hero-office"
@@ -1313,6 +1320,9 @@
         })();
       </script>
     </div>
+    <p class="hero-line">
+      Trae a tu equipo. Personas y agentes trabajan codo con codo.
+    </p>
 
     <section id="get-started">
       <nav class="ways" aria-label="Formas de usar Isomux">
