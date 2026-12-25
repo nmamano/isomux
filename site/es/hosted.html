@@ -604,9 +604,8 @@
         .whole-office {
           margin: 10px -16px 0;
         }
-        /* The landing's name signs. The top row's right end is on the upper left
-           edge of its room, the bottom row's left end on the lower right one.
-           They scale with the picture. */
+        /* The landing's name signs. Each one's right end is on the upper left
+           edge of its room. They scale with the picture. */
         .whole-office .room-names {
           position: absolute;
           inset: 0;
@@ -629,16 +628,11 @@
           font-weight: 650;
           white-space: nowrap;
         }
-        .room-names span:nth-child(2) {
+        .room-names span:nth-child(2n) {
           left: 66.1%;
         }
         .room-names span:nth-child(n + 3) {
-          left: 32.3%;
-          top: 93.4%;
-          transform: translate(0, -50%);
-        }
-        .room-names span:nth-child(4) {
-          left: 81.4%;
+          top: 55.3%;
         }
         section {
           padding: 20px 16px;

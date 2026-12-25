@@ -1227,6 +1227,9 @@
         .hero-brand {
           margin-bottom: 8px;
         }
+        .hero h1 {
+          font-size: 1.7rem;
+        }
         .hero-office {
           aspect-ratio: 390 / 296;
           /* The picture is empty above and below the building. */
@@ -1276,7 +1279,8 @@
         .more {
           font-size: 0.92rem;
         }
-        /* Each hangs from its room's corner, like the hero's room signs. */
+        /* Each goes over the upper left edge of its room, like the top row of
+           the hero's room signs. */
         .room-names {
           display: block;
           font-size: calc(100cqw * 11.5 / 390);
@@ -1288,16 +1292,11 @@
           padding: 0 0.6em;
           transform: translate(-100%, -50%);
         }
-        .room-names span:nth-child(n + 3) {
-          left: 32.3%;
-          top: 93.4%;
-          transform: translate(0, -50%);
-        }
-        .room-names span:nth-child(2) {
+        .room-names span:nth-child(2n) {
           left: 66.1%;
         }
-        .room-names span:nth-child(4) {
-          left: 81.4%;
+        .room-names span:nth-child(n + 3) {
+          top: 55.3%;
         }
       }
       /* The two longest titles take two lines. */
