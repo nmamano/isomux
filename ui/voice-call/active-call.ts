@@ -309,6 +309,11 @@ export function noteCallFrame(msg: ServerMessage): void {
       )
         mine.call.entry(msg.entry);
       break;
+    case "clear_logs":
+      // rollback: the same session's chat comes back after a failed edit.
+      if (msg.agentId === mine.agentId && !msg.rollback)
+        mine.call.chatCleared();
+      break;
     case "agent_updated": {
       if (msg.agentId !== mine.agentId) break;
       const { state, pendingPrompt } = msg.changes;

@@ -172,6 +172,57 @@ it("tells the answer of a turn that ended while the page was offline", async () 
   expect(barState(container)).toBe("listening");
 });
 
+// An empty chat cuts the agent's turn. The chat of another agent does not, and
+// neither does the old chat that comes back after an edit that failed.
+it("the call goes on with the agent's next session, and only the agent's own new chat cuts its turn", async () => {
+  const { container } = await openChat();
+  await call(container);
+  const failed = translatorFor("en").t("call.say.failed");
+  const asks = async (words: string) => {
+    await say(words);
+    const { clientMessageId } = world.sent.at(-1)!;
+    await frame(
+      entryOf("user_message", "words", { metadata: { clientMessageId } }),
+      agentIs("thinking"),
+      entryOf("tool_call", "Bash"),
+    );
+  };
+
+  await asks("Hand yourself off.");
+  await frame({ type: "clear_logs", agentId: AGENT_ID }, agentIs("idle"));
+  await pass(2_500);
+  expect(told()).toEqual([]);
+  await frame(
+    entryOf("user_message", "note", {
+      metadata: { sender_agent_id: AGENT_ID, handoff: true },
+    }),
+    agentIs("thinking"),
+    entryOf("text", "I am back."),
+    agentIs("waiting_for_response"),
+  );
+  await pass(5_000);
+  expect(told()).toEqual(["I am back."]);
+
+  await asks("What is left?");
+  await frame(
+    { type: "clear_logs", agentId: OTHER_ID },
+    agentIs("waiting_for_response"),
+  );
+  await pass(5_000);
+  expect(told()).toEqual(["I am back.", failed]);
+
+  // Another member's edit, which fails.
+  await frame(
+    entryOf("user_message", "words", { metadata: { username: "Mia" } }),
+    agentIs("thinking"),
+    { type: "clear_logs", agentId: AGENT_ID, rollback: true },
+    entryOf("error", "boom"),
+    agentIs("waiting_for_response"),
+  );
+  await pass(5_000);
+  expect(told()).toEqual(["I am back.", failed]);
+});
+
 // The agent ended the call (agents.endCall): the entry comes live, or after a
 // gap, when the agent's state comes before it.
 it.each(["live", "after a reconnect"])(

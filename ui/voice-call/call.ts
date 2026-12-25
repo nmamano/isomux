@@ -284,6 +284,10 @@ const INTERRUPTED = /^systemEntries\.interrupted/;
 const CALL_ENDING = /^systemEntries\.callEnding$/;
 // Before the turn in which the agent writes the note for its next session.
 const HANDOFF_NOTE = /^systemEntries\.(autoHandoff|settingHandoff)\.writing/;
+// A member typed /handoff while the agent works: the note's turn comes after
+// this one, with no line of its own.
+const HANDOFF_WAITS = /^commands\.handoff\.waiting$/;
+const HANDOFF_CANCELED = /^systemEntries\.handoff\.canceled$/;
 
 export class VoiceCall {
   view: CallView = {
@@ -347,6 +351,8 @@ export class VoiceCall {
   private workingSince = -Infinity;
   private prompt = false;
   private turn = newTurn();
+  // The turn after this one is the note of a handoff that waits.
+  private noteNext = false;
   // The agent ended the call: it is over when all is read out, unless the
   // member says more before that.
   private ending = false;
@@ -430,7 +436,8 @@ export class VoiceCall {
         this.turn.mine = true;
         this.turn.ends = false;
         this.turn.ids.push(id);
-      } else this.turn.others = true;
+      } else if (!entry.metadata?.handoff) this.turn.others = true;
+      // Else it is the agent's own note, which starts its new session.
       return;
     }
     if (isSystemEntry(entry, HANDOFF_NOTE)) {
@@ -438,6 +445,8 @@ export class VoiceCall {
       this.turn.others = true;
       return;
     }
+    if (isSystemEntry(entry, HANDOFF_WAITS)) this.noteNext = true;
+    if (isSystemEntry(entry, HANDOFF_CANCELED)) this.noteNext = false;
     const turn = this.turn;
     if (isSystemEntry(entry, INTERRUPTED)) turn.interrupted = true;
     if (isSystemEntry(entry, CALL_ENDING)) turn.ends = true;
@@ -461,6 +470,15 @@ export class VoiceCall {
         turn.error = true;
         break;
     }
+  }
+
+  // The office emptied the agent's chat: a handoff, a clear, or a past session
+  // that a member opened. It does this while the turn still runs, and before
+  // the new session's first entry.
+  chatCleared(): void {
+    if (this.ended) return;
+    this.noteNext = false;
+    this.finishTurn(this.turn.endedAt === null);
   }
 
   typed(clientMessageId: string): void {
@@ -1044,17 +1062,22 @@ export class VoiceCall {
     if (endedAt !== null && now - endedAt >= TURN_SETTLE_MS) this.finishTurn();
   }
 
-  private finishTurn(): void {
+  // cut: the agent's session changed while the turn ran, so its end never
+  // comes. That is no failure, and only a goodbye is still told.
+  private finishTurn(cut = false): void {
     const turn = this.turn;
     const readable = this.readable();
     this.turn = newTurn();
+    this.turn.others = this.noteNext;
+    this.noteNext = false;
     this.answered(turn.ids);
     // Nothing is read out after it, so the next words get their own tone.
-    if (turn.mine && turn.noUpdate && !turn.interrupted) this.toned = false;
-    if (!readable || turn.interrupted) return;
+    if (turn.mine && (turn.noUpdate || cut) && !turn.interrupted)
+      this.toned = false;
+    if (!readable || turn.interrupted || (cut && !turn.ends)) return;
     // Words that this turn did not answer go to the agent first.
     if (turn.ends && !this.memberWaits()) this.ending = true;
-    if (turn.error) {
+    if (turn.error && !cut) {
       this.lineWaits("failed");
       return;
     }

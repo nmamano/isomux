@@ -1962,6 +1962,236 @@ describe("the end of a call", () => {
   });
 });
 
+// Each change of the agent's session first empties the chat, while the turn
+// that caused it may still run (resetChat in server/agent-manager.ts).
+describe("a session of the agent that changes in the call", () => {
+  const HELLO = "I'm back on the call with you.";
+  const OWN = "The build is done.";
+  const BRIEF = "Goal: the shopping list";
+  const FAILED = lineOf("failed");
+  // The agent's note to its next session.
+  const note = () => user({ sender_agent_id: "agent-1", handoff: true });
+  type Desk = ReturnType<typeof desk>;
+
+  // The turn that runs is cut, and the new session's chat begins.
+  function changes(d: Desk, line?: string) {
+    d.call.chatCleared();
+    d.agent(false);
+    if (line) d.entry(system(line));
+  }
+  // The member asks, and the agent works on it.
+  async function works(d: Desk, ...entries: Entry[]) {
+    const id = await d.ask("Hand yourself off");
+    d.entry(user({ clientMessageId: id }));
+    d.agent(true);
+    for (const e of entries) d.entry(e);
+  }
+  // The voice still reads what comes later.
+  async function goesOn(d: Desk) {
+    if (d.readings.at(-1)?.over === false) await d.tells();
+    await d.exchange("And eggs", "Eggs too");
+    await d.turn(null, text(OWN));
+    expect(d.reading.text).toBe(OWN);
+  }
+
+  it("is heard from its first answer on when the agent hands itself off, and nothing went wrong", async () => {
+    // The note can come at once or after a while, and before or after the
+    // agent works.
+    for (const pause of [0, SAID_MS])
+      for (const noteFirst of [true, false]) {
+        const d = desk();
+        await d.start();
+        await works(d, text("I hand off now."), tool());
+        changes(d, "systemEntries.handedOff");
+        await d.run(pause);
+        if (noteFirst) d.entry(note());
+        d.agent(true);
+        if (!noteFirst) d.entry(note());
+        await d.run(3_000);
+        d.entry(text(HELLO));
+        d.agent(false);
+        await d.run(SAID_MS);
+        expect({ pause, noteFirst, said: d.said() }).toEqual({
+          pause,
+          noteFirst,
+          said: [HELLO],
+        });
+        await goesOn(d);
+      }
+  });
+
+  it("tells of its first turn what the agent's own turns tell, and an answer to other people only when the member's words are in it", async () => {
+    const other = user({ sender_agent_id: "a-2" });
+    const mine = user({ clientMessageId: "typed" });
+    const rows: [string, Entry[], string[]][] = [
+      ["an error", [error()], [FAILED]],
+      ["no text", [tool(), result()], []],
+      ["no update", [text(NO_UPDATE)], []],
+      ["another agent's message", [other, text(HELLO)], []],
+      ["the member's too", [other, mine, text(HELLO)], [HELLO]],
+    ];
+    for (const [what, rest, said] of rows) {
+      const d = desk();
+      await d.start();
+      await works(d, tool());
+      d.call.typed("typed");
+      changes(d, "systemEntries.handedOff");
+      await d.turn(note(), ...rest);
+      await d.run(JOIN_WAIT_MS);
+      expect({ what, said: d.said() }).toEqual({ what, said });
+      await goesOn(d);
+    }
+  });
+
+  it("answers the member's words that started an automatic handoff", async () => {
+    const d = desk();
+    await d.start();
+    const id = await d.ask("What is left");
+    await d.turn(
+      system("systemEntries.autoHandoff.writingTokens"),
+      text(BRIEF),
+    );
+    changes(d, "systemEntries.autoHandoff.doneTokens");
+    d.entry(note());
+    await d.turn(user({ clientMessageId: id }), text("Two eggs."));
+    expect(d.said()).toEqual(["Two eggs."]);
+    await goesOn(d);
+  });
+
+  it("is heard after a change of the agent's settings, but not the cut answer or the note", async () => {
+    const d = desk();
+    await d.start();
+    await works(d, tool(), result(), text("Eggs are"));
+    changes(d);
+    await d.turn(system("systemEntries.settingHandoff.writing"), text(BRIEF));
+    changes(d, "systemEntries.handedOff");
+    await d.turn(note(), text(HELLO));
+    expect(d.said()).toEqual([HELLO]);
+    await goesOn(d);
+  });
+
+  it("says nothing by itself after a clear, and the member's next words get their tone and their answer", async () => {
+    const cuts: Entry[][] = [
+      [],
+      [tool()],
+      [tool(), result(), text("Eggs are")],
+      [error()],
+    ];
+    for (const [cut, entries] of cuts.entries()) {
+      const d = desk();
+      await d.start();
+      await works(d, ...entries);
+      await d.run(SAID_MS);
+      const before = d.tones.length;
+      changes(d);
+      await d.run(SAID_MS);
+      expect({ cut, before, said: d.said() }).toEqual({
+        cut,
+        before: 1,
+        said: [],
+      });
+      await d.ask("What is left");
+      await d.run(SAID_MS);
+      expect({ cut, tones: d.tones.length }).toEqual({ cut, tones: 2 });
+      await goesOn(d);
+    }
+  });
+
+  it("does not take away what a turn told that had just ended", async () => {
+    const rows: [string, Entry[], string][] = [
+      ["an answer", [text("Milk.")], "Milk."],
+      ["an error", [error()], FAILED],
+      ["no text", [tool(), result()], FAILED],
+    ];
+    for (const [what, entries, line] of rows) {
+      const d = desk();
+      await d.start();
+      await works(d, ...entries);
+      d.agent(false);
+      await d.run(TURN_SETTLE_MS - 100);
+      d.call.chatCleared();
+      await d.run(SAID_MS);
+      expect({ what, said: d.said() }).toEqual({ what, said: [line] });
+      await goesOn(d);
+    }
+  });
+
+  describe("with a handoff that the member typed while the agent worked", () => {
+    // The office writes this line, and the note's turn comes with none.
+    const waiting = () => [
+      user({ username: "Ann" }),
+      system("commands.handoff.waiting"),
+    ];
+
+    it("is heard, and so is the answer before it, but not the note between them", async () => {
+      for (const pause of [0, SAID_MS]) {
+        const d = desk();
+        await d.start();
+        await works(d, ...waiting(), tool(), result(), text("Milk."));
+        d.agent(false);
+        await d.run(pause);
+        d.agent(true);
+        d.entry(text(BRIEF));
+        await d.run(SAID_MS);
+        await d.tells();
+        // Long enough for an update during the turn, too.
+        await d.run(UPDATE_AFTER_MS + 2_000);
+        d.agent(false);
+        await d.run(SAID_MS);
+        expect({ pause, said: d.said() }).toEqual({ pause, said: ["Milk."] });
+        changes(d, "systemEntries.handedOff");
+        await d.turn(note(), text(HELLO));
+        expect({ pause, last: d.said().slice(1) }).toEqual({
+          pause,
+          last: [HELLO],
+        });
+        await goesOn(d);
+      }
+    });
+
+    it("tells the agent's own next turn when the handoff does not come", async () => {
+      const rows: [string, (d: Desk) => void][] = [
+        [
+          "canceled",
+          (d) => {
+            d.entry(system("systemEntries.handoff.canceled"));
+            d.entry(system("systemEntries.interrupted"));
+            d.agent(false);
+          },
+        ],
+        [
+          "failed",
+          (d) => {
+            d.agent(false);
+            d.agent(true);
+            d.entry(error());
+            d.entry(system("systemEntries.handoff.failed"));
+            d.agent(false);
+          },
+        ],
+        ["cleared", (d) => changes(d)],
+        [
+          "cleared just after the turn",
+          (d) => {
+            d.agent(false);
+            d.call.chatCleared();
+          },
+        ],
+      ];
+      for (const [how, stop] of rows) {
+        const d = desk();
+        await d.start();
+        await works(d, ...waiting(), text(NO_UPDATE));
+        stop(d);
+        await d.run(SAID_MS);
+        await d.turn(null, text(OWN));
+        expect({ how, said: d.said() }).toEqual({ how, said: [OWN] });
+        await goesOn(d);
+      }
+    });
+  });
+});
+
 // The agent ends the call with a route (agents.endCall), which leaves one entry
 // in the chat. The page finds it in the turn, reads the turn's text out and
 // hangs up.
@@ -2362,6 +2592,38 @@ describe("the agent ends the call", () => {
       await d.run(LONG_MS);
       expect({ row, said: d.said() }).toEqual({ row, said: [] });
       await endsAfterAll(d);
+    }
+  });
+
+  it("also when it changes its session in the same turn, after its goodbye if there is one", async () => {
+    const rows: [Entry[], string[]][] = [
+      [[text(BYE), ...endCall(), tool()], [BYE]],
+      [[...endCall(), tool()], []],
+      [[text(BYE), ...endCall(), error()], [BYE]],
+    ];
+    for (const [entries, said] of rows) {
+      const d = desk();
+      await d.start();
+      const id = await d.ask("End the call and hand yourself off");
+      d.entry(user({ clientMessageId: id }));
+      d.agent(true);
+      for (const e of entries) d.entry(e);
+      isLive(d);
+      d.call.chatCleared();
+      d.agent(false);
+      d.entry(system("systemEntries.handedOff"));
+      // The new session works on something else meanwhile.
+      d.entry(user({ sender_agent_id: "agent-1", handoff: true }));
+      d.agent(true);
+      d.entry(tool());
+      if (said.length > 0) {
+        await d.run(SAID_MS);
+        isLive(d);
+        await d.tells();
+      }
+      await d.run(SAID_MS);
+      expect(d.said()).toEqual(said);
+      isOver(d);
     }
   });
 
