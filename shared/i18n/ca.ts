@@ -107,8 +107,6 @@ export const ca: Catalog = {
   "browser.title": "Ús del navegador",
   "browser.intro":
     "Permet que els agents naveguin, llegeixin pàgines i emplenin formularis al teu Chrome d’escriptori amb les sessions iniciades.",
-  "browser.chromeHelp":
-    "Els agents utilitzen Chrome als ordinadors que vinculis. Instal·la i vincula l’extensió a cadascun.",
   "browser.setup": "Configura Chrome",
   "browser.extract": "Extreu el ZIP.",
   "browser.extensions":
@@ -139,8 +137,9 @@ export const ca: Catalog = {
     "Chrome instal·la la versió més nova des de Chrome Web Store tot sol.",
   "browser.storeInstall": "Instal·la des de Chrome Web Store",
   "browser.storeMove":
-    "La vas instal·lar abans des del ZIP? Instal·la-la des de la botiga i vincula-la; després treu la còpia antiga a chrome://extensions i desvincula-la a sota.",
-  "browser.developerInstall": "Instal·la des del ZIP",
+    "La vas instal·lar abans des del ZIP? Instal·la-la des de la botiga i vincula-la; després treu la còpia antiga a {address} i desvincula-la a sota.",
+  "browser.developerInstall":
+    "No pots fer servir la botiga? Instal·la des d’un ZIP",
   "browser.developerFinish":
     "Després fixa-la i vincula-la, com als passos de dalt.",
   "browser.storeSteps": "Després vincula-la i treu aquesta còpia.",
@@ -159,7 +158,7 @@ export const ca: Catalog = {
   "browser.install":
     "Extreu el ZIP. A Chrome d’escriptori, obre chrome://extensions, activa el mode de desenvolupador, selecciona Carrega una extensió desempaquetada i tria la carpeta extreta. Fixa Isomux Browser a la barra d’eines.",
   "browser.permission":
-    "Chrome avisa «Llegeix l’historial de navegació». L’extensió fa servir aquest permís per vincular les finestres obertes pels llocs amb la pestanya del seu agent; no recull l’historial.",
+    "Chrome avisa «Llegeix l’historial de navegació». L’extensió no el recull.",
   "browser.generate": "Crea un codi de vinculació",
   "browser.replace": "Substitueix la vinculació",
   "browser.name": "Nom del navegador",
@@ -1601,8 +1600,6 @@ Coses que pots fer per ell:
     "{host} demana iniciar sessió amb OAuth, que Isomux encara no admet.",
   "settings.connections.test.requestFailed": "No s'ha pogut fer la prova.",
   "common.integrations": "Integracions",
-  "integrations.ownerIntro":
-    "Configura el que poden fer servir els agents, per a l'oficina i per a cada membre.",
   "integrations.memberIntro":
     "Els propietaris configuren el que fan servir els agents. Pots afegir-hi el teu per als agents que inicies.",
   "integrations.tabs.providers": "Proveïdors de models",

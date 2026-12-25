@@ -105,8 +105,6 @@ export const es: Catalog = {
   "browser.title": "Uso del navegador",
   "browser.intro":
     "Permite que los agentes naveguen, lean páginas y rellenen formularios en tu Chrome de escritorio con tus sesiones iniciadas.",
-  "browser.chromeHelp":
-    "Los agentes usan Chrome en los ordenadores que vincules. Instala y vincula la extensión en cada uno.",
   "browser.setup": "Configurar Chrome",
   "browser.extract": "Extrae el ZIP.",
   "browser.extensions":
@@ -137,8 +135,8 @@ export const es: Catalog = {
     "Chrome instala la versión más reciente desde Chrome Web Store por sí solo.",
   "browser.storeInstall": "Instalar desde Chrome Web Store",
   "browser.storeMove":
-    "¿La instalaste antes desde el ZIP? Instálala desde la tienda y vincúlala; después quita la copia antigua en chrome://extensions y desvincúlala abajo.",
-  "browser.developerInstall": "Instalar desde el ZIP",
+    "¿La instalaste antes desde el ZIP? Instálala desde la tienda y vincúlala; después quita la copia antigua en {address} y desvincúlala abajo.",
+  "browser.developerInstall": "¿No puedes usar la tienda? Instala desde un ZIP",
   "browser.developerFinish":
     "Después fíjala y vincúlala, como en los pasos de arriba.",
   "browser.storeSteps": "Después vincúlala y quita esta copia.",
@@ -158,7 +156,7 @@ export const es: Catalog = {
   "browser.install":
     "Extrae el ZIP. En Chrome de escritorio, abre chrome://extensions, activa el modo de desarrollador, selecciona Cargar descomprimida y elige la carpeta extraída. Fija Isomux Browser en la barra de herramientas.",
   "browser.permission":
-    "Chrome avisa «Leer tu historial de navegación». La extensión usa este permiso para vincular las ventanas abiertas por los sitios con la pestaña de su agente; no recopila el historial.",
+    "Chrome avisa «Leer tu historial de navegación». La extensión no lo recopila.",
   "browser.generate": "Crear código de vinculación",
   "browser.replace": "Reemplazar vinculación",
   "browser.name": "Nombre del navegador",
@@ -1604,8 +1602,6 @@ Cosas que puedes hacer por él:
     "{host} pide iniciar sesión con OAuth, que Isomux aún no admite.",
   "settings.connections.test.requestFailed": "No se pudo hacer la prueba.",
   "common.integrations": "Integraciones",
-  "integrations.ownerIntro":
-    "Configura lo que pueden usar los agentes, para la oficina y para cada miembro.",
   "integrations.memberIntro":
     "Los propietarios configuran lo que usan los agentes. Puedes añadir lo tuyo para los agentes que inicias.",
   "integrations.tabs.providers": "Proveedores de modelos",

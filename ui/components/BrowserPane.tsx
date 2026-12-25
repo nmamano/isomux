@@ -38,6 +38,12 @@ const primaryLink = {
   display: "inline-block",
   textDecoration: "none",
 };
+// The ZIP download beside the store install, which is the main way.
+const secondaryLink = {
+  ...filledSecondaryBtn,
+  display: "inline-block",
+  textDecoration: "none",
+};
 // A row of the browsers list is as tall as its Unpair button, so the loading
 // row and the first answer take the same space (the loading rule).
 const ROW_MIN_HEIGHT = 32;
@@ -177,13 +183,16 @@ export function BrowserPane() {
   const filesInPlace =
     reloadable.length > 0 &&
     outdated.every((b) => reloadable.some((r) => r.id === b.id));
-  // The ZIP install: the only steps without a store listing, the developer
-  // install with one.
+  const historyNote = (
+    <p style={{ ...hint, margin: "4px 0 0" }}>{t("browser.permission")}</p>
+  );
+  // The ZIP install: the only steps without a store listing, folded under the
+  // store's with one.
   const zipSteps = (
     <>
       <li>
         <a
-          style={primaryLink}
+          style={storeUrl ? secondaryLink : primaryLink}
           href={EXTENSION_ZIP}
           download={EXTENSION_ZIP_NAME}
           onClick={downloadExtension}
@@ -213,7 +222,10 @@ export function BrowserPane() {
           ),
         })}
       </li>
-      <li>{t("browser.load")}</li>
+      <li>
+        {t("browser.load")}
+        {!storeUrl && historyNote}
+      </li>
     </>
   );
   return (
@@ -223,7 +235,6 @@ export function BrowserPane() {
       style={{ fontSize: 12, lineHeight: 1.6 }}
     >
       {error && <p role="alert">{t("browser.failed")}</p>}
-      <p style={hint}>{t("browser.chromeHelp")}</p>
       {agentsWrite && (
         <div style={{ ...cardStyle, marginTop: 16 }}>
           <h4 style={{ ...sectionHeader, marginBottom: 8 }}>
@@ -241,19 +252,26 @@ export function BrowserPane() {
                   >
                     {t("browser.storeInstall")}
                   </a>
+                  {historyNote}
                 </li>
                 <li>{t("browser.pin")}</li>
                 <li>{t("browser.finish")}</li>
                 <li>{t("browser.offerHelp")}</li>
               </ol>
-              <p style={{ ...hint, marginTop: 16 }}>{t("browser.storeMove")}</p>
-              <h4 style={{ ...sectionHeader, margin: "16px 0 8px" }}>
-                {t("browser.developerInstall")}
-              </h4>
-              <ol style={stepList}>
-                {zipSteps}
-                <li>{t("browser.developerFinish")}</li>
-              </ol>
+              <details style={{ marginTop: 16 }}>
+                <summary style={{ cursor: "pointer" }}>
+                  {t("browser.developerInstall")}
+                </summary>
+                <ol style={{ ...stepList, marginTop: 8 }}>
+                  {zipSteps}
+                  <li>{t("browser.developerFinish")}</li>
+                </ol>
+                <p style={{ ...hint, marginTop: 16, marginBottom: 0 }}>
+                  {rich("browser.storeMove", {
+                    address: <Data>{EXTENSIONS_PAGE}</Data>,
+                  })}
+                </p>
+              </details>
             </>
           ) : (
             <ol style={stepList}>
@@ -263,9 +281,6 @@ export function BrowserPane() {
               <li>{t("browser.offerHelp")}</li>
             </ol>
           )}
-          <p style={{ ...hint, marginTop: 16, marginBottom: 0 }}>
-            {t("browser.permission")}
-          </p>
         </div>
       )}
       <div style={{ ...cardStyle, marginTop: 16 }}>

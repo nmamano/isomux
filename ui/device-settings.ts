@@ -984,6 +984,25 @@ export function setSkillsLayout(layout: SkillsLayout): void {
   setHeldLayout(KEY_SKILLS_LAYOUT, { ...layout, groups });
 }
 
+// Integrations: whether the page showed the member's line above a tab's intro.
+// A first visit holds an owner's page, without it.
+const KEY_INTEGRATIONS_LAYOUT = "isomux-integrations-layout";
+
+export type IntegrationsLayout = { memberLine: boolean };
+
+export function getIntegrationsLayout(): IntegrationsLayout {
+  return getHeldLayout(
+    KEY_INTEGRATIONS_LAYOUT,
+    ({ memberLine }) =>
+      typeof memberLine === "boolean" ? { memberLine } : null,
+    { memberLine: false },
+  );
+}
+
+export function setIntegrationsLayout(layout: IntegrationsLayout): void {
+  setHeldLayout(KEY_INTEGRATIONS_LAYOUT, layout);
+}
+
 // Integrations → Pager: whether a webhook was saved (its row is taller than
 // the "not set" line).
 const KEY_PAGER_LAYOUT = "isomux-pager-layout";

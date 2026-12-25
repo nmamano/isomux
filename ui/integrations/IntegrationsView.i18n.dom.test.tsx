@@ -25,7 +25,7 @@ new IntegrationsFake({ username: "Tester", owner: true }, ["Tester"]).install();
 const ANCHOR = {
   tabProviders: translationsFor("integrations.tabs.providers"),
   tabMcp: translationsFor("integrations.tabs.mcp"),
-  ownerIntro: translationsFor("integrations.ownerIntro"),
+  tabIntro: translationsFor("integrations.tabIntro.providers"),
   office: translationsFor("integrations.office"),
   status: translationsFor("settings.signIn.unavailable"),
   honesty: translationsFor("integrations.secretsHonesty"),
@@ -62,7 +62,7 @@ describe("the Integrations page", () => {
     await act(async () => {});
     for (const anchor of [
       ANCHOR.tabProviders,
-      ANCHOR.ownerIntro,
+      ANCHOR.tabIntro,
       ANCHOR.office,
       ANCHOR.status,
     ])

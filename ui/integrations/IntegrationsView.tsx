@@ -54,7 +54,12 @@ import { Btn, card, hintText } from "./kit.tsx";
 import { Data } from "../components/Data.tsx";
 import { targetKey, type Role, type Target } from "./target.ts";
 import { BuildingIcon, PersonIcon } from "../components/NavIcons.tsx";
-import { getIntegrationsTab, setIntegrationsTab } from "../device-settings.ts";
+import {
+  getIntegrationsLayout,
+  getIntegrationsTab,
+  setIntegrationsLayout,
+  setIntegrationsTab,
+} from "../device-settings.ts";
 import { BrowserPane } from "../components/BrowserPane.tsx";
 import { ComputerPane } from "../components/ComputerPane.tsx";
 import { PagerSettingsPane } from "../components/PagerSettingsPane.tsx";
@@ -148,6 +153,17 @@ function IntegrationsPage({
   const { t } = useI18n();
   const role: Role = sessionContext?.role === "owner" ? "owner" : "member";
   const self = sessionContext?.username ?? "";
+  // The member's line above a tab's intro. Until the session says who is
+  // viewing, the page holds what it showed last, so the cards do not move.
+  const [heldLayout] = useState(getIntegrationsLayout);
+  const sessionRole = sessionContext?.role;
+  const memberLine = sessionRole
+    ? sessionRole !== "owner"
+    : heldLayout.memberLine;
+  useEffect(() => {
+    if (sessionRole)
+      setIntegrationsLayout({ memberLine: sessionRole !== "owner" });
+  }, [sessionRole]);
 
   // Shared with the server, which checks an ask's link to a tab. Pager and
   // API tokens show only with a session, GitHub issues only to an owner, and
@@ -421,11 +437,11 @@ function IntegrationsPage({
       >
         {intro !== null && (
           <>
-            <p style={{ ...hintText, margin: "0 0 16px" }}>
-              {role === "owner"
-                ? t("integrations.ownerIntro")
-                : t("integrations.memberIntro")}
-            </p>
+            {memberLine && tab !== "browser" && (
+              <p style={{ ...hintText, margin: "0 0 16px" }}>
+                {t("integrations.memberIntro")}
+              </p>
+            )}
             <p style={{ ...hintText, margin: "0 0 16px" }}>
               {t(intro)}
               {tab === "secrets" && (

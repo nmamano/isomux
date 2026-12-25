@@ -119,8 +119,6 @@ export const en = {
   "browser.title": "Browser Use",
   "browser.intro":
     "Let agents browse, read pages, and fill forms in your desktop Chrome using your existing logins.",
-  "browser.chromeHelp":
-    "Agents use Chrome on the computers you pair. Install and pair the extension on each one.",
   "browser.setup": "Set up Chrome",
   "browser.extract": "Extract the ZIP.",
   "browser.extensions": "Open {address} in Chrome and enable Developer mode.",
@@ -148,8 +146,8 @@ export const en = {
     "Chrome installs the newer version from the Chrome Web Store by itself.",
   "browser.storeInstall": "Install from the Chrome Web Store",
   "browser.storeMove":
-    "Installed from the ZIP before? Install from the store and pair it, then remove the old copy in chrome://extensions and unpair it below.",
-  "browser.developerInstall": "Install from the ZIP",
+    "Installed from the ZIP before? Install from the store and pair it, then remove the old copy in {address} and unpair it below.",
+  "browser.developerInstall": "Can't use the store? Install from a ZIP",
   "browser.developerFinish": "Then pin it and pair it, as in the steps above.",
   "browser.storeSteps": "Then pair it and remove this copy.",
   "browser.storeStepsPaired":
@@ -166,7 +164,7 @@ export const en = {
   "browser.install":
     "Extract the ZIP. In desktop Chrome, open chrome://extensions, enable Developer mode, select Load unpacked and choose the extracted folder. Pin Isomux Browser in the toolbar.",
   "browser.permission":
-    "Chrome warns “Read your browsing history”. The extension uses this permission to bind site-opened popups to their agent’s tab; it does not collect browsing history.",
+    "Chrome warns “Read your browsing history”. The extension does not collect it.",
   "browser.generate": "Create pairing code",
   "browser.replace": "Replace pairing",
   "browser.name": "Browser name",
@@ -1564,8 +1562,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.connections.test.requestFailed": "Could not run the test.",
 
   "common.integrations": "Integrations",
-  "integrations.ownerIntro":
-    "Set up what agents can use, for the office and for each member.",
   "integrations.memberIntro":
     "Owners set up what agents use. You can add your own for the agents you start.",
   "integrations.tabs.providers": "Model providers",

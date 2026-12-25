@@ -235,8 +235,10 @@ office release by one review, so this notice can show for days.
 
 `CHROME_WEB_STORE_URL` in `shared/browser-extension-protocol.ts` is the
 listing. While it is not null, status and `ready` carry `storeUrl`. The
-pane's setup starts with the store install and keeps the ZIP steps under
-"Install from the ZIP", with the move from a ZIP install: install from the store, pair it, remove the old copy and unpair it.
+pane's setup then shows the store install, and a closed fold under it holds
+the ZIP steps and the move from a ZIP install: install from the store, pair
+it, remove the old copy and unpair it. Without a listing the ZIP steps are the
+only ones and show open.
 Pairing is bound to the Origin, so a store install is a new browser. The
 popup of an unpacked install links the listing; before a `ready`, it has
 only the built-in constant. `validStoreUrl` checks the constant and the

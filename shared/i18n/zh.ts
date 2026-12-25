@@ -99,8 +99,6 @@ export const zh: Catalog = {
   "browser.title": "浏览器使用",
   "browser.intro":
     "让代理使用桌面 Chrome 中现有的登录状态浏览、读取页面和填写表单。",
-  "browser.chromeHelp":
-    "智能体使用你配对的电脑上的 Chrome。请在每台电脑上安装并配对扩展。",
   "browser.setup": "设置 Chrome",
   "browser.extract": "解压 ZIP 文件。",
   "browser.extensions": "在 Chrome 中打开 {address} 并启用开发者模式。",
@@ -127,8 +125,8 @@ export const zh: Catalog = {
   "browser.updateStore": "Chrome 会自动从 Chrome 应用商店安装新版本。",
   "browser.storeInstall": "从 Chrome 应用商店安装",
   "browser.storeMove":
-    "之前从 ZIP 安装过？请从商店安装并配对，然后在 chrome://extensions 中移除旧副本，并在下方解除其配对。",
-  "browser.developerInstall": "从 ZIP 安装",
+    "之前从 ZIP 安装过？请从商店安装并配对，然后在 {address} 中移除旧副本，并在下方解除其配对。",
+  "browser.developerInstall": "无法使用应用商店？从 ZIP 安装",
   "browser.developerFinish": "然后按上面的步骤固定并配对。",
   "browser.storeSteps": "然后配对它，并移除此副本。",
   "browser.storeStepsPaired": "然后配对它，在此处选择解除配对，并移除此副本。",
@@ -144,7 +142,7 @@ export const zh: Catalog = {
   "browser.install":
     "解压 ZIP。在桌面 Chrome 中打开 chrome://extensions，启用开发者模式，选择“加载已解压的扩展程序”，然后选择解压后的文件夹。将 Isomux Browser 固定到工具栏。",
   "browser.permission":
-    "Chrome 会提示“读取您的浏览记录”。扩展使用此权限将网站打开的弹出窗口关联到相应代理的标签页；扩展不收集浏览记录。",
+    "Chrome 会提示“读取您的浏览记录”。扩展不会收集这些记录。",
   "browser.generate": "创建配对码",
   "browser.replace": "替换配对",
   "browser.name": "浏览器名称",
@@ -1425,7 +1423,6 @@ export const zh: Catalog = {
     "{host} 要求 OAuth 登录，Isomux 目前还不支持。",
   "settings.connections.test.requestFailed": "无法运行测试。",
   "common.integrations": "集成",
-  "integrations.ownerIntro": "为办公室和每位成员设置智能体可以使用的内容。",
   "integrations.memberIntro":
     "所有者设置智能体使用的内容。你可以为自己启动的智能体添加自己的内容。",
   "integrations.tabs.providers": "模型提供商",

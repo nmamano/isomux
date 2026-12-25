@@ -539,11 +539,15 @@ test("an out-of-date store browser gets no download and no Reload; an unpacked o
   ).toEqual([true]);
 });
 
-// Task 328ef745: with a store listing, the setup starts with the store
-// install; the ZIP download stays, after it, as the developer install.
-test("with a store listing the setup links it before the ZIP download; without one it has no store link", async () => {
+// Tasks 328ef745, 8d8c95f0: the setup offers one way at a time. With a store
+// listing that is the store install, with the only primary button, and the ZIP
+// steps wait in a closed fold with the move from an old ZIP install. Without
+// one the ZIP steps are the only way, so they are open and primary. Chrome's
+// history warning is explained once, in the step where Chrome shows it.
+test("the setup shows the store install with the ZIP steps folded, or the ZIP steps alone without a listing", async () => {
   const listing =
     "https://chromewebstore.google.com/detail/isomux-browser/abcdefghijklmnopabcdefghijklmnop";
+  const { t } = translatorFor("en");
   const status = {
     paired: false,
     online: false,
@@ -551,25 +555,63 @@ test("with a store listing the setup links it before the ZIP download; without o
     version: "0.7.0",
     browsers: [],
   };
-  for (const storeUrl of [listing, undefined]) {
+  const setup = async (storeUrl?: string) => {
     setApiShim(async () => ({ ...status, ...(storeUrl ? { storeUrl } : {}) }));
     const view = render(<BrowserPane />);
+    unmountLoad = view.unmount;
     await act(async () => {});
-    const store = view.container.querySelectorAll(`a[href="${listing}"]`);
-    const zip = view.container.querySelector(
+    const zips = view.container.querySelectorAll<HTMLAnchorElement>(
       'a[href="/api/me/browser/extension.zip"]',
     );
-    expect([storeUrl, store.length]).toEqual([storeUrl, storeUrl ? 1 : 0]);
-    expect(zip).not.toBeNull();
-    if (storeUrl) {
-      expect(
-        store[0].compareDocumentPosition(zip!) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-      expect((store[0] as HTMLAnchorElement).target).toBe("_blank");
-    }
-    view.unmount();
-  }
+    expect(zips.length).toBe(1);
+    const card = zips[0]!.closest("h4 ~ *")!.parentElement!;
+    const notes = [...card.querySelectorAll("li")].filter((li) =>
+      li.textContent.includes(t("browser.permission")),
+    );
+    return {
+      card,
+      zip: zips[0]!,
+      stores: card.querySelectorAll<HTMLAnchorElement>(`a[href="${listing}"]`),
+      folds: card.querySelectorAll("details"),
+      notes,
+      // The note shows once in the card, in a step.
+      noteCount: card.textContent.split(t("browser.permission")).length - 1,
+    };
+  };
+
+  const withStore = await setup(listing);
+  expect(withStore.stores.length).toBe(1);
+  const store = withStore.stores[0]!;
+  expect(store.target).toBe("_blank");
+  expect(withStore.folds.length).toBe(1);
+  const fold = withStore.folds[0]!;
+  expect(fold.open).toBe(false);
+  expect(fold.contains(withStore.zip)).toBe(true);
+  expect(fold.contains(store)).toBe(false);
+  // The line that opens the fold is not empty, and holds no step.
+  const summary = fold.querySelector("summary");
+  expect(summary?.textContent ?? "").not.toBe("");
+  expect(summary!.contains(withStore.zip)).toBe(false);
+  // The move from an old ZIP install is in the fold, its address a value.
+  expect(dataChips(fold)).toEqual([
+    "chrome://extensions",
+    "chrome://extensions",
+  ]);
+  expect(textOutsideData(fold)).not.toContain("chrome://");
+  // One primary button: the store install.
+  const primary = store.style.color;
+  expect(primary).not.toBe("");
+  expect(withStore.zip.style.color).not.toBe(primary);
+  expect([withStore.noteCount, withStore.notes.length]).toEqual([1, 1]);
+  expect(withStore.notes[0]!.contains(store)).toBe(true);
+  unmountLoad?.();
+
+  const zipOnly = await setup();
+  expect(zipOnly.stores.length).toBe(0);
+  expect(zipOnly.folds.length).toBe(0);
+  expect(zipOnly.zip.style.color).toBe(primary);
+  expect([zipOnly.noteCount, zipOnly.notes.length]).toEqual([1, 1]);
+  expect(zipOnly.notes[0]!.textContent).toContain(t("browser.load"));
 });
 
 // The loading rule (AGENTS.md "UI rules", task 0198446d): the page keeps its
@@ -617,6 +659,7 @@ function loadShape(view: ReturnType<typeof render>) {
     headings: view.container.querySelectorAll("h4").length,
     paragraphs: view.container.querySelectorAll("p:not([role=alert])").length,
     steps: view.container.querySelectorAll("ol > li").length,
+    folds: view.container.querySelectorAll("details:not([open])").length,
     download: view.container.querySelectorAll(
       'a[href="/api/me/browser/extension.zip"]',
     ).length,
@@ -648,10 +691,12 @@ test("the page draws its cards while the status loads and keeps them when it arr
   expect(status.gets()).toBe(1);
   const loading = loadShape(view);
   expect(loading).toEqual({
-    // The setup card, its ZIP steps and the connection card.
-    headings: 3,
+    // The setup card and the connection card.
+    headings: 2,
     paragraphs: loading.paragraphs,
     steps: loading.steps,
+    // The ZIP steps, folded while the status loads too.
+    folds: 1,
     download: 1,
     office: 1,
     name: 1,
@@ -676,9 +721,10 @@ test("a failed status read keeps the cards, the one row and a disabled Generate 
   expect(view.queryAllByRole("alert")).toHaveLength(1);
   const failed = loadShape(view);
   expect(failed).toEqual({
-    headings: 3,
+    headings: 2,
     paragraphs: failed.paragraphs,
     steps: failed.steps,
+    folds: 1,
     download: 1,
     office: 1,
     name: 1,
