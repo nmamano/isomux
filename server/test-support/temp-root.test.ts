@@ -18,6 +18,7 @@ import {
   chmodSync,
   existsSync,
   linkSync,
+  lutimesSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -165,6 +166,13 @@ function lockedFolder(root: string): { dir: string; lock: () => void } {
       chmodSync(dir, 0o500);
     },
   };
+}
+
+// Make the folder, file or link itself this old. Call it after the writes into
+// a folder: each new entry renews the folder's time.
+function setAge(path: string, minutes: number): void {
+  const time = new Date(Date.now() - minutes * 60_000);
+  lutimesSync(path, time, time);
 }
 
 function namePid(root: string): number {
@@ -432,14 +440,48 @@ describe.skipIf(!linux)("sweepStaleTestTempRoots: which folders", () => {
       join(keep.nameDeadFreePort, "owner"),
       `${live} port ${freePort()}`,
     );
-    // Control in the same sweep: a dead run with no owner record (killed
-    // between mkdtemp and the record) is removed.
+    // Old, so it is not their age that keeps them.
+    for (const dir of Object.values(keep)) setAge(dir, 60);
+    // Control in the same sweep: the same age and no record, with a dead pid.
     const control = join(base, `isomux-run-${dead}-ctrl02`);
     mkdirSync(control);
+    setAge(control, 60);
     const result = sweepStaleTestTempRoots(base);
     expect(result.removed).toEqual([control]);
     for (const dir of Object.values(keep))
       expect(existsSync(dir), dir).toBe(true);
+  });
+
+  // A run writes its owner record a moment after it makes the folder. A sweep
+  // in another PID namespace that looks in between sees no record and a pid
+  // that reads as gone (task 924af9da).
+  it("keeps a young folder without a readable owner record although its pid is gone here, and removes an old one", async () => {
+    const base = scratchDir();
+    const dead = await deadPid();
+    // What a run has written when the sweep looks, or a damaged record.
+    const shapes: Record<string, Record<string, string>> = {
+      empty: {},
+      stmp0: { "socket.tmp": "12345" },
+      sockt: { socket: "12345" },
+      owntm: { socket: "12345", "owner.tmp": `${dead} port 23000` },
+      partl: { owner: `${dead} po` },
+      port0: { owner: `${dead} port 0` },
+    };
+    function folders(tag: string, minutes: number): string[] {
+      return Object.entries(shapes).map(([shape, files]) => {
+        const root = join(base, `isomux-run-${dead}-${shape}${tag}`);
+        mkdirSync(root);
+        for (const [name, text] of Object.entries(files))
+          writeFileSync(join(root, name), text);
+        setAge(root, minutes);
+        return root;
+      });
+    }
+    const young = [...folders("N", 0), ...folders("M", 1)];
+    const old = folders("H", 60);
+    const result = sweepStaleTestTempRoots(base);
+    expect([...result.removed].sort()).toEqual([...old].sort());
+    for (const root of young) expect(existsSync(root), root).toBe(true);
   });
 
   it("leaves names that are not run folders, plain files and symlinks", async () => {
@@ -463,6 +505,9 @@ describe.skipIf(!linux)("sweepStaleTestTempRoots: which folders", () => {
     symlinkSync(outside, link);
     const control = join(base, `isomux-run-${dead}-ctrl03`);
     mkdirSync(control);
+    // Old, so it is not their age that keeps them.
+    for (const path of [...foreign, file, link, outside, control])
+      setAge(path, 60);
     const result = sweepStaleTestTempRoots(base);
     expect(result.removed).toEqual([control]);
     for (const dir of foreign) expect(existsSync(dir), dir).toBe(true);

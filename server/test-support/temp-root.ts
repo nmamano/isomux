@@ -27,6 +27,9 @@ export type SweepResult = { removed: string[]; killed: number[] };
 const RUN_PREFIX = "isomux-run-";
 const RUN_NAME = /^isomux-run-(\d+)-[A-Za-z0-9]{6}$/;
 const linux = process.platform === "linux";
+// How long a folder without an owner record counts as a run that is starting.
+// A run writes its record in milliseconds; a slow or frozen box takes longer.
+const RECORD_GRACE_MS = 10 * 60_000;
 
 // The fields of /proc/<pid>/stat after the command name, which can itself
 // hold spaces and parentheses. Index 0 is the state, 1 the parent pid, 19 the
@@ -171,18 +174,21 @@ export function createTestTempRoot(base: string, sentinelPort: number): string {
 // the sentinel socket: the name's pid may belong to another PID namespace,
 // where it reads as gone or as another process. With the socket's inode the
 // run lives while that socket listens on its port; without it, or when
-// /proc/net/tcp cannot be read, while some socket holds the port. A record that
-// names another pid is not ours to judge, and a missing or partial one may be
-// mid-write, so both count as alive while the name's pid lives. An older
-// record decides by the pid, and a pid that a new process took over reads as
-// gone through the start time.
+// /proc/net/tcp cannot be read, while some socket holds the port. A missing or
+// partial record may be mid-write by a run in another PID namespace, so it is
+// stale only when the name's pid is gone and the folder is past the grace. A
+// record that names another pid is not ours to judge and counts as alive. An
+// older record decides by the pid, and a pid that a new process took over reads
+// as gone through the start time.
 function isStale(
   root: string,
   namePid: number,
+  mtimeMs: number,
   listeners: () => Listener[] | null,
 ): boolean {
   const owner = readOwner(root);
-  if (owner === null) return !pidAlive(namePid);
+  if (owner === null)
+    return !pidAlive(namePid) && Date.now() - mtimeMs > RECORD_GRACE_MS;
   if (owner.pid !== namePid) return false;
   if ("port" in owner) {
     const inode = readSocketInode(root);
@@ -297,7 +303,8 @@ export function sweepStaleTestTempRoots(base: string): SweepResult {
       const stat = lstatSync(root);
       if (!stat.isDirectory() || (uid !== undefined && stat.uid !== uid))
         continue;
-      if (isStale(root, Number(match[1]), readListeners)) stale.push(root);
+      if (isStale(root, Number(match[1]), stat.mtimeMs, readListeners))
+        stale.push(root);
     } catch {
       // gone since the readdir
     }
