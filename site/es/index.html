@@ -434,30 +434,31 @@
         font-size: 9px;
         line-height: 1.45;
       }
-      /* Each lies on the middle of its room's outer left edge, the upper one or
-         the lower one, and scales with the picture. */
+      /* Each goes over an outer edge of its room by the same small corner,
+         whatever its length: the top row's right end has a fixed place on the
+         upper left edge, and the bottom row's left end on the lower right one.
+         They scale with the picture. */
       .room-signs {
         font-size: calc(100cqw * 17 / 1440);
         line-height: 1.6;
       }
       .room-signs span {
-        --tilt: 26.57deg;
-        top: 90.4%;
+        --column: 0;
+        left: calc(11.46% + var(--column) * 33.2%);
+        top: 7.3%;
         border-radius: 4px;
-        transform: translate(-50%, -50%) skewY(var(--tilt));
+        transform: translate(-100%, -50%);
       }
-      .room-signs span:nth-child(-n + 3) {
-        --tilt: -26.57deg;
-        top: 9.3%;
-      }
-      .room-signs span:nth-child(3n + 1) {
-        left: 8.75%;
+      .room-signs span:nth-child(n + 4) {
+        left: calc(22.4% + var(--column) * 33.2%);
+        top: 92.5%;
+        transform: translate(0, -50%);
       }
       .room-signs span:nth-child(3n + 2) {
-        left: 41.95%;
+        --column: 1;
       }
       .room-signs span:nth-child(3n) {
-        left: 75.2%;
+        --column: 2;
       }
       /* Layers of their own until the scene is live: its arrival does not
          redraw the text. */
