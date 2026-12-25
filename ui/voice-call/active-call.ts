@@ -96,8 +96,8 @@ export function bindCallPage(next: CallPage | null): void {
   page = next;
 }
 
-// The browser parts a call needs. The page's own mic setting decides the rest
-// (callsAvailable in ui/voice-call/CallButton.tsx).
+// The browser parts a call needs. The member's voice settings decide the rest
+// (useCallAccess in ui/voice-call/CallButton.tsx).
 export function browserCanCall(): boolean {
   return (
     window.isSecureContext &&

@@ -101,6 +101,36 @@ describe("Voice and Pager for a member", () => {
     expect(radio(personal(view), "voiceInput", "openai").checked).toBe(true);
   });
 
+  // The phone button's door (task 997aa51e): the line is about the viewer's
+  // own calls.
+  it("Voice says what a call needs on the viewer's own card only, for as long as the page is open", async () => {
+    const line = (view: View) =>
+      personal(view)
+        .querySelector("[data-voice-calls]")
+        ?.getAttribute("data-voice-calls") ?? null;
+    const view = await open(undefined, {
+      request: { tab: "voice", forCalls: true },
+    });
+    expect(selectedTab(view)).toBe("voice");
+    expect(line(view)).toBe("both");
+    await pick(view, "Stephen");
+    expect(personal(view).getAttribute("data-integrations-member")).toBe(
+      "Stephen",
+    );
+    expect(line(view)).toBeNull();
+    await pick(view, "");
+    expect(line(view)).toBe("both");
+    await tab(view, "variables");
+    await tab(view, "voice");
+    expect(line(view)).toBe("both");
+    view.unmount();
+
+    // Any other door to the tab.
+    const other = await open(undefined, { request: { tab: "voice" } });
+    expect(selectedTab(other)).toBe("voice");
+    expect(line(other)).toBeNull();
+  });
+
   it("Voice's Variables link opens the same member's Variables", async () => {
     fake.voices.set("stephen", { voiceOutput: "google" });
     const view = await open();

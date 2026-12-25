@@ -880,7 +880,8 @@ export function App({ routing = true }: { routing?: boolean }) {
         return;
       }
       pageState[link.page].clear();
-      if (link.tab) setIntegrationsRequest({ tab: link.tab });
+      if (link.tab)
+        setIntegrationsRequest({ tab: link.tab, forCalls: link.forCalls });
       if (link.askId) setAskFocus(link.askId);
       if (link.onlyAgent) setAskAgentFilter(link.onlyAgent);
       changePages({ type: "open", page: link.page });

@@ -1511,7 +1511,7 @@ export function LogView({
                                   : "Ctrl+",
                               })
                           : isMobile
-                            ? i18n.t("logView.composer.typeShort")
+                            ? i18n.t("logView.composer.typePhone")
                             : i18n.t("logView.composer.type")
                     }
                     autoFocus={!touchPrimary}
@@ -1536,7 +1536,17 @@ export function LogView({
                     }}
                   />
                 </div>
-                {!reading && <CallButton agent={agent} log={logs} />}
+                {!reading && (
+                  <CallButton
+                    agent={agent}
+                    log={logs}
+                    // On a phone a draft needs the width.
+                    hidden={
+                      isMobile &&
+                      (input.trim() !== "" || stagedAttachments.length > 0)
+                    }
+                  />
+                )}
                 <ComposerMic voice={voice} />
                 {isMobile &&
                   (isBusy &&

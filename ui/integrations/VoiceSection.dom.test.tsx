@@ -71,9 +71,10 @@ function page(
   over: Partial<UserRecord> = {},
   state: Partial<import("../store.tsx").AppState> = {},
   language: "es" | "ca" | null = null,
+  props: { forCalls?: boolean } = {},
 ) {
   const self = { ...selfUserRecord(language), ...over };
-  return onLanguage(language, createElement(VoiceSection), {
+  return onLanguage(language, createElement(VoiceSection, props as never), {
     users: new Map([[self.name.toLowerCase(), self]]),
     ...state,
   });
@@ -560,4 +561,85 @@ it("shows the variable and the member named in the key and where lines as data",
       key: [KEY, "Stephen"],
       rest: ["Stephen"],
     });
+});
+
+// Task 997aa51e: a member who came from the phone button reads, first on the
+// card, what a call still needs.
+const callsLine = (c: HTMLElement) =>
+  c.querySelector<HTMLElement>("[data-voice-calls]");
+const needs = (c: HTMLElement) => {
+  const line = callsLine(c);
+  return line && [line.getAttribute("data-voice-calls"), ...dataChips(line)];
+};
+const forCalls = async (over: Partial<UserRecord> = {}) => {
+  const view = render(page(over, {}, null, { forCalls: true }));
+  await settle();
+  return view;
+};
+
+it("says first what a call still needs: Google, the variable, both or nothing", async () => {
+  const usable = { source: "office_variable", name: GENERAL_KEY.google };
+  const secret = { source: "member_secret", name: GENERAL_KEY.google };
+  const texts = new Set<string>();
+  for (const [prefs, key, expected] of [
+    [{}, null, ["both", VOICE_KEY.google]],
+    [ON.openai, null, ["both", VOICE_KEY.google]],
+    [{}, usable, ["google"]],
+    [ON.google, null, ["key", VOICE_KEY.google]],
+    [{ voiceInput: "google" }, null, ["key", VOICE_KEY.google]],
+    [ON.google, usable, ["ready"]],
+    // A secret cannot reach Google. The line names the variable that the key
+    // line under the choices names.
+    [ON.google, secret, ["key", GENERAL_KEY.google]],
+    [{}, secret, ["both", GENERAL_KEY.google]],
+  ] as const) {
+    keys.openai = { source: "member_variable", name: VOICE_KEY.openai };
+    keys.google = key;
+    const view = await forCalls(prefs);
+    expect({ prefs, key, needs: needs(view.container) }).toEqual({
+      prefs,
+      key,
+      needs: [...expected],
+    });
+    const line = callsLine(view.container)!;
+    expect(line.parentElement!.firstElementChild).toBe(line);
+    texts.add(line.textContent.replace(GENERAL_KEY.google, VOICE_KEY.google));
+    view.unmount();
+  }
+  expect(texts.size).toBe(4);
+});
+
+it("the line follows a pick at once, before the save lands", async () => {
+  held = [];
+  const missing = await forCalls();
+  fireEvent.click(radio(missing.container, "voiceOutput", "google"));
+  expect(needs(missing.container)).toEqual(["key", VOICE_KEY.google]);
+  missing.unmount();
+  keys.google = { source: "member_variable", name: VOICE_KEY.google };
+  const there = await forCalls();
+  fireEvent.click(radio(there.container, "voiceInput", "google"));
+  expect(needs(there.container)).toEqual(["ready"]);
+  there.unmount();
+});
+
+it("the line claims nothing about a key that it does not know", async () => {
+  const failed = () => Promise.reject(new ApiError(503, "x", "down"));
+  const loading = () => new Promise(() => {});
+  for (const [name, read, prefs, expected] of [
+    ["loading", loading, {}, ["loading"]],
+    ["loading, Google", loading, ON.google, ["loading"]],
+    ["failed", failed, {}, ["google"]],
+    ["failed, Google", failed, ON.google, null],
+  ] as const) {
+    statusRead = read();
+    const view = await forCalls(prefs);
+    expect({ name, needs: needs(view.container) }).toEqual({
+      name,
+      needs: expected && [...expected],
+    });
+    expect(
+      !!callsLine(view.container)?.querySelector("[data-loading-dots]"),
+    ).toBe(name.startsWith("loading"));
+    view.unmount();
+  }
 });

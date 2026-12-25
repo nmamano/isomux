@@ -73,6 +73,13 @@ ${emitThemesCss()}
   select option, select optgroup { background: var(--bg-base); color: var(--text-primary); }
   /* The browser default is a fixed grey; the floor text colour holds 4.5:1 in every theme. */
   ::placeholder { color: var(--text-hint); opacity: 1; }
+  /* On the narrowest phones the call button leaves the composer's hint less
+     than a word of room. */
+  @media (max-width: 359px) {
+    [data-chat-input-row]:has([data-call-start]) textarea::placeholder {
+      color: transparent;
+    }
+  }
 
   /* Markdown content styles */
   /* Reply content can carry raw HTML with inline styles (task 1b92a224).

@@ -83,6 +83,8 @@ export type IntegrationsRequest = {
   signIn?: string;
   // The tab to open on, for a door that names one.
   tab?: IntegrationsTab;
+  // The Voice tab says what a call still needs (the phone button's door).
+  forCalls?: true;
 };
 
 export type { IntegrationsTab };
@@ -340,6 +342,7 @@ function IntegrationsPage({
             target={target}
             onGone={memberGone}
             onVariables={() => setTab("variables")}
+            forCalls={initial?.forCalls && target.kind === "self"}
           />
         );
       case "pager":

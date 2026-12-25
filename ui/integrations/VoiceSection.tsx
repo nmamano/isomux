@@ -24,6 +24,7 @@ import {
   VOICE_NAMES,
   VOICE_OUTPUT_CHOICES,
   VOICE_PROVIDERS,
+  voiceKeySourceUsable,
   type VoiceInput,
   type VoiceName,
   type VoiceOutput,
@@ -53,6 +54,13 @@ const USABLE: Partial<Record<EnvVariableSource, UsableKey>> = {
   server: "integrations.voice.key.server",
 };
 
+const CALLS_NEED = {
+  both: "integrations.voice.callsNeed.both",
+  google: "integrations.voice.callsNeed.google",
+  key: "integrations.voice.callsNeed.key",
+  ready: "integrations.voice.callsReady",
+} as const;
+
 type Prefs = {
   voiceInput: VoiceInput;
   voiceOutput: VoiceOutput;
@@ -62,15 +70,18 @@ type Prefs = {
 // onVariables switches the page to the Variables tab; without it the link
 // opens that tab's address. `target` is whose choices: the viewer's own (the
 // default) or, for an owner, another member's; onGone runs when that member
-// is no longer in the office.
+// is no longer in the office. `forCalls` adds the line that says what a call
+// still needs, for a member who came from a chat's phone button.
 export function VoiceSection({
   onVariables,
   target,
   onGone,
+  forCalls,
 }: {
   onVariables?: () => void;
   target?: Target;
   onGone?: () => void;
+  forCalls?: boolean;
 } = {}) {
   const { t, rich, language } = useI18n();
   const { isMobile } = useAppState();
@@ -225,11 +236,45 @@ export function VoiceSection({
   // (task 93191798). An owner on another member's card has no pack.
   const variablesShown = canUse(self, "environment", "read");
   const keyLines = status === "unknown" && !variablesShown ? [] : engines;
+  const googleKey =
+    typeof status === "string" ? null : (status.keys.google ?? null);
+  // What a call still needs. A failed read says nothing about a key.
+  const callsNeed = ():
+    "loading" | "both" | "google" | "key" | "ready" | null => {
+    if (status === "loading") return "loading";
+    const picked = engines.includes("google");
+    if (status === "unknown") return picked ? null : "google";
+    if (voiceKeySourceUsable(googleKey?.source ?? null))
+      return picked ? "ready" : "google";
+    return picked ? "key" : "both";
+  };
+  const calls = forCalls ? callsNeed() : null;
   // Another member's choices show once read, so nothing is set on a guess.
   const loading = !!member && !theirs;
 
   return (
     <section data-integrations-card="voice" inert={loading} aria-busy={loading}>
+      {calls && (
+        <p
+          data-voice-calls={calls}
+          style={{
+            margin: "0 0 14px",
+            fontSize: 12.5,
+            lineHeight: 1.45,
+            color: "var(--text-primary)",
+            // Two rows on a phone, kept like the key line's.
+            minHeight: isMobile ? "2.9em" : undefined,
+          }}
+        >
+          {calls === "loading" ? (
+            <LoadingDots />
+          ) : (
+            rich(CALLS_NEED[calls], {
+              name: <Data>{googleKey?.name ?? VOICE_KEY_NAMES.google[0]}</Data>,
+            })
+          )}
+        </p>
+      )}
       <Row label={t("integrations.voice.mic")} mark={micMark.state}>
         <Radios
           name="voiceInput"

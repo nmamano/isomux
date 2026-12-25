@@ -1783,6 +1783,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.voice.price": "{cents}¢ a minute",
   "integrations.voice.calls":
     "A call with an agent costs about {cents}¢ a minute with Google.",
+  "integrations.voice.callsNeed.both":
+    "Calls need Google for the mic or read aloud, and the variable {name}.",
+  "integrations.voice.callsNeed.google":
+    "Calls need Google for the mic or read aloud.",
+  "integrations.voice.callsNeed.key": "Calls need the variable {name}.",
+  "integrations.voice.callsReady": "You can call agents now.",
   "integrations.voice.googleLimit":
     "A new paid Google key reads about 100 replies a day.",
   "integrations.voice.googleFree":
@@ -3393,6 +3399,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "logView.sessionReadBack": "Back to the current conversation",
   "logView.sessionReadFailed": "Could not load this conversation.",
   "logView.composer.type": "Type a message or / for commands...",
+  "logView.composer.typePhone": "Message",
   "logView.composer.typeShort": "Type a message...",
   "logView.composer.queueShort": "Type to queue...",
   "logView.composer.queueLong":
@@ -3457,6 +3464,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "voice.speak.openaiEnded":
     "OpenAI is ending its read-aloud voices. Pick another voice. The OpenAI mic keeps working.",
   "call.start": "Call {name}",
+  "call.setUp": "Set up voice calls",
   "call.hangUp": "Hang up",
   "call.mute": "Mute",
   "call.unmute": "Unmute",

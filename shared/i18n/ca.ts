@@ -1831,6 +1831,13 @@ Coses que pots fer per ell:
   "integrations.voice.price": "{cents} ¢ per minut",
   "integrations.voice.calls":
     "Una trucada amb un agent costa uns {cents} ¢ per minut amb Google.",
+  "integrations.voice.callsNeed.both":
+    "Les trucades requereixen Google (micròfon o lectura) i {name}.",
+  "integrations.voice.callsNeed.google":
+    "Les trucades requereixen Google (micròfon o lectura).",
+  "integrations.voice.callsNeed.key":
+    "Les trucades requereixen la variable {name}.",
+  "integrations.voice.callsReady": "Ja pots trucar a agents.",
   "integrations.voice.googleLimit":
     "Una clau de Google de pagament nova llegeix unes 100 respostes al dia.",
   "integrations.voice.googleFree":
@@ -3514,6 +3521,7 @@ Coses que pots fer per ell:
   "logView.sessionReadBack": "Torna a la conversa actual",
   "logView.sessionReadFailed": "No s'ha pogut carregar aquesta conversa.",
   "logView.composer.type": "Escriu un missatge o / per a les ordres...",
+  "logView.composer.typePhone": "Missatge",
   "logView.composer.typeShort": "Escriu un missatge...",
   "logView.composer.queueShort": "Escriu per posar en cua...",
   "logView.composer.queueLong":
@@ -3581,6 +3589,7 @@ Coses que pots fer per ell:
   "voice.speak.openaiEnded":
     "OpenAI retirarà les seves veus de lectura en veu alta. Tria una altra veu. El micròfon amb OpenAI continua funcionant.",
   "call.start": "Truca a {name}",
+  "call.setUp": "Configura les trucades de veu",
   "call.hangUp": "Penja",
   "call.mute": "Silencia",
   "call.unmute": "Activa el micròfon",

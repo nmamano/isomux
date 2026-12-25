@@ -1829,6 +1829,13 @@ Cosas que puedes hacer por él:
   "integrations.voice.price": "{cents} ¢ por minuto",
   "integrations.voice.calls":
     "Una llamada con un agente cuesta unos {cents} ¢ por minuto con Google.",
+  "integrations.voice.callsNeed.both":
+    "Las llamadas requieren Google (micrófono o lectura) y {name}.",
+  "integrations.voice.callsNeed.google":
+    "Las llamadas requieren Google (micrófono o lectura).",
+  "integrations.voice.callsNeed.key":
+    "Las llamadas requieren la variable {name}.",
+  "integrations.voice.callsReady": "Ya puedes llamar a agentes.",
   "integrations.voice.googleLimit":
     "Una clave de Google de pago nueva lee unas 100 respuestas al día.",
   "integrations.voice.googleFree":
@@ -3519,6 +3526,7 @@ Cosas que puedes hacer por él:
   "logView.sessionReadBack": "Volver a la conversación actual",
   "logView.sessionReadFailed": "No se pudo cargar esta conversación.",
   "logView.composer.type": "Escribe un mensaje o / para los comandos...",
+  "logView.composer.typePhone": "Mensaje",
   "logView.composer.typeShort": "Escribe un mensaje...",
   "logView.composer.queueShort": "Escribe para poner en cola...",
   "logView.composer.queueLong":
@@ -3585,6 +3593,7 @@ Cosas que puedes hacer por él:
   "voice.speak.openaiEnded":
     "OpenAI va a retirar sus voces de lectura en voz alta. Elige otra voz. El micrófono con OpenAI sigue funcionando.",
   "call.start": "Llamar a {name}",
+  "call.setUp": "Configurar llamadas de voz",
   "call.hangUp": "Colgar",
   "call.mute": "Silenciar",
   "call.unmute": "Activar micrófono",

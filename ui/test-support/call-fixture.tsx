@@ -6,12 +6,20 @@
 
 import { afterAll, afterEach, beforeEach, expect, jest } from "bun:test";
 import { act, fireEvent, render } from "@testing-library/react";
-import { createElement } from "react";
+import { createElement, useEffect } from "react";
 import { LogView } from "../log-view/LogView.tsx";
 import { _resetOutboxForTests } from "../log-view/outbox.ts";
 import { selfUserRecord } from "./language-fixture.tsx";
 import { stubGlobal } from "./dom.ts";
-import { StoreProvider, useAppState } from "../store.tsx";
+import {
+  FeaturesProvider,
+  StoreProvider,
+  initialState,
+  useAppState,
+  useDispatch,
+} from "../store.tsx";
+import { OfficeLinkOpener } from "../office-link.tsx";
+import { PRODUCTION_FEATURES } from "../../shared/features.ts";
 import { LanguageProvider } from "../i18n.tsx";
 import { ApiError, setApiShim } from "../api.ts";
 import { connect, setShim, shimEmit } from "../ws.ts";
@@ -22,6 +30,7 @@ type AgentInfo = import("../../shared/types.ts").AgentInfo;
 type LogEntry = import("../../shared/types.ts").LogEntry;
 type ServerMessage = import("../../shared/types.ts").ServerMessage;
 type UserRecord = import("../../shared/types.ts").UserRecord;
+type OfficeLink = import("../../shared/office-links.ts").OfficeLink;
 
 export const AGENT_ID = "a-call";
 export const AGENT_NAME = "Zanzibar";
@@ -215,6 +224,14 @@ const googleAnswer = () =>
       "v=0\r\na=candidate: 1 udp 2113932031 192.0.2.7 3478 typ host\r\n",
   });
 
+/** GET /api/voice with this Google key, or with none; OpenAI always has one. */
+export const googleKey = (key: { source: string; name?: string } | null) => ({
+  keys: {
+    openai: { source: "member_variable", name: "OPENAI_VOICE_API_KEY" },
+    google: key && { name: "GEMINI_VOICE_API_KEY", ...key },
+  },
+});
+
 interface Sent {
   text: string;
   clientMessageId: string;
@@ -241,6 +258,11 @@ function freshWorld() {
     refuse: 0,
     aborts: 0,
     opened: [] as string[],
+    // The answer of GET /api/voice.
+    voiceStatus: async (): Promise<unknown> =>
+      googleKey({ source: "member_variable" }),
+    // The office pages that the chat opened.
+    links: [] as OfficeLink[],
   };
 }
 
@@ -308,6 +330,7 @@ export function setUpCalls(): void {
       }
       if (method === "POST" && path === `/api/agents/${AGENT_ID}/abort`)
         world.aborts++;
+      if (method === "GET" && path === "/api/voice") return world.voiceStatus();
       return {};
     });
     setShim(() => {});
@@ -329,8 +352,14 @@ export function setUpCalls(): void {
 
 // --- the page ---------------------------------------------------------------
 
+let dispatch: ReturnType<typeof useDispatch> = () => {};
+
 function Chat({ agentId }: { agentId: string }) {
   const { agents, logs } = useAppState();
+  const storeDispatch = useDispatch();
+  useEffect(() => {
+    dispatch = storeDispatch;
+  }, [storeDispatch]);
   const agent = agents.find(({ id }) => id === agentId);
   if (!agent) return null;
   return createElement(LogView, {
@@ -341,19 +370,44 @@ function Chat({ agentId }: { agentId: string }) {
   });
 }
 
-const page = (agentId: string) =>
-  createElement(
-    StoreProvider,
-    null,
-    createElement(
-      LanguageProvider,
-      null,
-      createElement(CallBar, {
-        onOpenAgent: (id: string) => void world.opened.push(id),
-      }),
-      createElement(Chat, { key: agentId, agentId }),
+interface Office {
+  // False: the demo, with no agents behind it.
+  llmConnected?: boolean;
+  // False: nothing here opens an office page.
+  linksOpen?: boolean;
+  // False: the member's own record has not come yet.
+  selfKnown?: boolean;
+  // The composer at phone width.
+  phone?: boolean;
+}
+
+const page = (
+  agentId: string,
+  { llmConnected = true, linksOpen = true }: Office,
+) =>
+  createElement(FeaturesProvider, {
+    features: { ...PRODUCTION_FEATURES, llmConnected },
+    children: createElement(
+      OfficeLinkOpener.Provider,
+      {
+        value: linksOpen
+          ? (link: OfficeLink) => void world.links.push(link)
+          : null,
+      },
+      createElement(
+        StoreProvider,
+        null,
+        createElement(
+          LanguageProvider,
+          null,
+          createElement(CallBar, {
+            onOpenAgent: (id: string) => void world.opened.push(id),
+          }),
+          createElement(Chat, { key: agentId, agentId }),
+        ),
+      ),
     ),
-  );
+  });
 
 export async function frame(...msgs: ServerMessage[]): Promise<void> {
   act(() => {
@@ -378,8 +432,13 @@ export const fullState = (over: Partial<AgentInfo> = {}): ServerMessage =>
 export async function openChat(
   prefs: Partial<UserRecord> = { voiceInput: "google" },
   over: Partial<AgentInfo> = {},
+  office: Office = {},
 ) {
-  const view = render(page(AGENT_ID));
+  // The store reads the width once, at import.
+  const was = initialState.isMobile;
+  initialState.isMobile = office.phone === true;
+  const view = render(page(AGENT_ID, office));
+  initialState.isMobile = was;
   const user = { ...selfUserRecord(null), ...prefs };
   await frame(
     {
@@ -393,12 +452,37 @@ export async function openChat(
       },
     },
     fullState(over),
-    { type: "user_self_updated", user },
+    ...(office.selfKnown === false
+      ? []
+      : [{ type: "user_self_updated", user } as const]),
   );
   return {
     ...view,
+    // The member changes this voice setting, here or on another device.
+    pick: (next: Partial<UserRecord>) =>
+      frame({ type: "user_self_updated", user: { ...user, ...next } }),
+    // What the member has typed and attached, not sent yet.
+    draft: async (text: string, files: readonly string[] = []) => {
+      act(() => {
+        dispatch({ type: "set_draft", agentId: AGENT_ID, text });
+        dispatch({ type: "clear_draft_attachments", agentId: AGENT_ID });
+        dispatch({
+          type: "add_draft_attachments",
+          agentId: AGENT_ID,
+          items: files.map((name) => ({
+            id: name,
+            filename: name,
+            originalName: name,
+            mediaType: "text/plain",
+            size: 3,
+            uploading: false,
+          })),
+        });
+      });
+      await settle();
+    },
     openOther: async () => {
-      view.rerender(page(OTHER_ID));
+      view.rerender(page(OTHER_ID, office));
       await settle();
     },
   };

@@ -1627,6 +1627,11 @@ export const zh: Catalog = {
   "integrations.voice.price": "每分钟 {cents} 美分",
   "integrations.voice.calls":
     "使用 Google 与智能体通话，每分钟约 {cents} 美分。",
+  "integrations.voice.callsNeed.both":
+    "通话需要将麦克风或朗读设为 Google，并添加变量 {name}。",
+  "integrations.voice.callsNeed.google": "通话需要将麦克风或朗读设为 Google。",
+  "integrations.voice.callsNeed.key": "通话需要变量 {name}。",
+  "integrations.voice.callsReady": "现在可以呼叫智能体了。",
   "integrations.voice.googleLimit":
     "新的 Google 付费密钥每天大约可以朗读 100 条回复。",
   "integrations.voice.googleFree":
@@ -3124,8 +3129,9 @@ export const zh: Catalog = {
   "logView.sessionReadBack": "返回当前对话",
   "logView.sessionReadFailed": "无法加载此对话。",
   "logView.composer.type": "输入消息，或输入 / 查看命令…",
+  "logView.composer.typePhone": "消息",
   "logView.composer.typeShort": "输入消息…",
-  "logView.composer.queueShort": "输入消息以加入队列…",
+  "logView.composer.queueShort": "输入以加入队列…",
   "logView.composer.queueLong":
     "输入消息以加入队列，当前轮次结束后发送 · 按 {modifier}Enter 立即发送",
   "logView.composer.editing": "正在编辑上方消息…",
@@ -3187,6 +3193,7 @@ export const zh: Catalog = {
   "voice.speak.openaiEnded":
     "OpenAI 即将停用其朗读语音。请选择其他语音。OpenAI 麦克风仍可使用。",
   "call.start": "呼叫 {name}",
+  "call.setUp": "设置语音通话",
   "call.hangUp": "挂断",
   "call.mute": "静音",
   "call.unmute": "取消静音",
