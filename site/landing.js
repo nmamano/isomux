@@ -314,12 +314,20 @@ function startTurn(turn) {
       old.remove();
     }, 700);
   }
+  // A visitor who comes back to the page sees the same word for a full wait.
+  let inView = false;
+  function wait() {
+    clearInterval(timer);
+    if (inView && !document.hidden)
+      timer = setInterval(change, Number(turn.dataset.every) || 2500);
+  }
+  document.addEventListener("visibilitychange", wait);
+  window.addEventListener("focus", wait);
   new IntersectionObserver(
     function (entries) {
-      clearInterval(timer);
-      if (!entries[entries.length - 1].isIntersecting) return;
-      if (!roll) build();
-      timer = setInterval(change, Number(turn.dataset.every) || 2500);
+      inView = entries[entries.length - 1].isIntersecting;
+      if (inView && !roll) build();
+      wait();
     },
     { threshold: 1 },
   ).observe(turn.parentElement);
