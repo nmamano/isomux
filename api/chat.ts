@@ -4,6 +4,7 @@ import {
   retryAfterSeconds,
   setRateLimitFields,
 } from "./_rate-limit.ts";
+import { createDailyBudget } from "./_daily-budget.ts";
 
 function jsonError(
   status: number,
@@ -46,6 +47,52 @@ const limiter = createRateLimiter([
 /** How many IPs the limiter holds. */
 export function trackedIpCount(): number {
   return limiter.trackedIpCount();
+}
+
+/**
+ * The model that answers, and its prices in USD per million tokens
+ * (platform.claude.com/docs/en/about-claude/pricing). The API's input_tokens
+ * leaves out cache reads and writes, so prompt caching needs its prices here.
+ */
+export const CHAT_MODEL = {
+  id: "claude-sonnet-5-5",
+  // Adaptive thinking counts against it, so leave room for it.
+  maxTokens: 4000,
+  inputUsdPerMTok: 2,
+  outputUsdPerMTok: 10,
+};
+
+/** What the answers to all visitors together may cost in one UTC day. */
+export const CHAT_BUDGET = { usdPerDay: 50 };
+const budget = createDailyBudget(CHAT_BUDGET);
+
+type TokenUse = { input: number; output: number };
+
+/**
+ * The most a request can use: a token is at least one byte of text, and the
+ * reply ends at maxTokens.
+ */
+function mostTokens(texts: string[]): TokenUse {
+  const encoder = new TextEncoder();
+  return {
+    input: texts.reduce((sum, t) => sum + encoder.encode(t).length, 0),
+    output: CHAT_MODEL.maxTokens,
+  };
+}
+
+function costUsd({ input, output }: TokenUse): number {
+  return (
+    (input * CHAT_MODEL.inputUsdPerMTok +
+      output * CHAT_MODEL.outputUsdPerMTok) /
+    1_000_000
+  );
+}
+
+/** A token count the API reported, or the held one when it is not a count. */
+function reported(count: unknown, held: number): number {
+  return typeof count === "number" && Number.isFinite(count) && count >= 0
+    ? count
+    : held;
 }
 
 /** How long a reply may take from the request to Anthropic to its last byte. */
@@ -371,6 +418,8 @@ async function* parseAnthropicStream(
 ): AsyncGenerator<{
   type?: string;
   delta?: { type?: string; text?: string; stop_reason?: string };
+  message?: { usage?: { input_tokens?: unknown } };
+  usage?: { output_tokens?: unknown };
 }> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -544,6 +593,21 @@ async function answer(req: Request, ip: string): Promise<Response> {
     system += `\n\n---\n## Current docs page\n\nThe visitor is reading this specific docs page. Use it as authoritative context when they ask about its contents. Quote it directly when answering specifics.\n\n<page-content>\n${trimmed}\n</page-content>`;
   }
 
+  // A part of the cost that the API does not report stays at the held value: a
+  // reply cut short may be billed in full.
+  const tokens = mostTokens([system, ...messages.map((m) => m.content)]);
+  const settle = budget.reserve(costUsd(tokens));
+  if (!settle) {
+    const response = jsonError(
+      503,
+      "daily_limit_reached",
+      "The chat has reached its limit of answers for today.",
+      "Read the documentation at https://isomux.com/docs, or ask again after 00:00 UTC.",
+    );
+    response.headers.set("Retry-After", String(budget.secondsUntilReset()));
+    return response;
+  }
+
   const webhookUrl = process.env.DISCORD_WEBHOOK_URL;
   const userAgent = req.headers.get("user-agent") || "unknown";
   const referer = req.headers.get("referer") || "unknown";
@@ -587,9 +651,8 @@ async function answer(req: Request, ip: string): Promise<Response> {
         "anthropic-version": "2023-06-01",
       },
       body: JSON.stringify({
-        model: "claude-sonnet-5-5",
-        // Adaptive thinking counts against max_tokens, so leave room for it.
-        max_tokens: 4000,
+        model: CHAT_MODEL.id,
+        max_tokens: CHAT_MODEL.maxTokens,
         output_config: { effort: "medium" },
         system,
         stream: true,
@@ -600,6 +663,8 @@ async function answer(req: Request, ip: string): Promise<Response> {
       }),
     });
   } catch {
+    // A call that was cut off may be billed; one that never got through is not.
+    if (!signal.aborted) settle(0);
     if (deadline.aborted)
       return jsonError(
         504,
@@ -615,6 +680,7 @@ async function answer(req: Request, ip: string): Promise<Response> {
     );
   }
 
+  if (!upstream.ok) settle(0);
   if (!upstream.ok || !upstream.body) {
     const errText = await upstream.text().catch(() => "");
     return jsonError(
@@ -633,27 +699,42 @@ async function answer(req: Request, ip: string): Promise<Response> {
     async start(controller) {
       let fullText = "";
       try {
-        for await (const event of parseAnthropicStream(upstream.body!)) {
-          if (
-            event.type === "message_delta" &&
-            event.delta?.stop_reason === "refusal"
-          )
-            throw new Error(
-              "The chat service declined to answer. Rephrase the question, or use the documentation links on the page.",
-            );
-          // Only text reaches the visitor; thinking deltas are dropped here.
-          if (
-            event.type === "content_block_delta" &&
-            event.delta?.type === "text_delta" &&
-            typeof event.delta.text === "string"
-          ) {
-            fullText += event.delta.text;
-            controller.enqueue(
-              encoder.encode(
-                `data: ${JSON.stringify({ text: event.delta.text })}\n\n`,
-              ),
-            );
+        try {
+          for await (const event of parseAnthropicStream(upstream.body!)) {
+            if (event.type === "message_start")
+              tokens.input = reported(
+                event.message?.usage?.input_tokens,
+                tokens.input,
+              );
+            // The count is the total so far, also for a refusal.
+            if (event.type === "message_delta")
+              tokens.output = reported(
+                event.usage?.output_tokens,
+                tokens.output,
+              );
+            if (
+              event.type === "message_delta" &&
+              event.delta?.stop_reason === "refusal"
+            )
+              throw new Error(
+                "The chat service declined to answer. Rephrase the question, or use the documentation links on the page.",
+              );
+            // Only text reaches the visitor; thinking deltas are dropped here.
+            if (
+              event.type === "content_block_delta" &&
+              event.delta?.type === "text_delta" &&
+              typeof event.delta.text === "string"
+            ) {
+              fullText += event.delta.text;
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({ text: event.delta.text })}\n\n`,
+                ),
+              );
+            }
           }
+        } finally {
+          settle(costUsd(tokens));
         }
         // Log bot response to Discord before closing the stream, so the log
         // is complete when the reply ends.

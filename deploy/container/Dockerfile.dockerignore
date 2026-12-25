@@ -10,6 +10,7 @@
 !skills/**
 !api/chat.ts
 !api/_rate-limit.ts
+!api/_daily-budget.ts
 !site/screenshot.png
 !scripts/build.sh
 !scripts/publish-ui-dist.ts

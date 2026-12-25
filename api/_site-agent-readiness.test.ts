@@ -517,9 +517,12 @@ describe("isomux.com agent readiness", () => {
       const names = Object.keys(resolved.headers ?? {});
       expect(names, status).toContain("RateLimit");
       expect(names, status).toContain("RateLimit-Policy");
-      if (status === "429") expect(names).toContain("Retry-After");
+      if (status === "429" || status === "503")
+        expect(names, status).toContain("Retry-After");
     }
+    // Over the visitor's own limit, and over the whole site's daily one.
     expect(Object.keys(responses)).toContain("429");
+    expect(Object.keys(responses)).toContain("503");
   });
 
   it("rewrites cross-document Markdown links to canonical docs URLs", () => {

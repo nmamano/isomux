@@ -17,7 +17,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import chatHandler from "../api/chat.ts";
+import chatHandler, { CHAT_BUDGET } from "../api/chat.ts";
 import { SITE_LANGUAGE_PATH } from "../shared/i18n/site-url.ts";
 import { SUPPORTED_LANGUAGES } from "../shared/languages.ts";
 import { setUpDomTestFile } from "../ui/test-support/dom.ts";
@@ -252,6 +252,77 @@ describe("the failure the widget shows", () => {
     // The enabling condition: both answers were the handler's 502.
     expect(statuses).toEqual([502, 502]);
     expect(credit).not.toBe(other);
+  });
+});
+
+// Past the site's daily ceiling, api/chat.ts refuses every visitor. The widget
+// says so in the page's language, points to the docs, and stays usable. The
+// refusal here is the real handler's.
+describe("the chat widget past the site's daily limit", () => {
+  const usdPerDay = CHAT_BUDGET.usdPerDay;
+  const webhook = process.env.DISCORD_WEBHOOK_URL;
+  let nextIp = 0;
+  beforeEach(() => {
+    delete process.env.DISCORD_WEBHOOK_URL;
+  });
+  afterEach(() => {
+    CHAT_BUDGET.usdPerDay = usdPerDay;
+    if (webhook !== undefined) process.env.DISCORD_WEBHOOK_URL = webhook;
+  });
+
+  it("points to the docs in the page's language, and answers again when the limit allows it", async () => {
+    const notes: string[] = [];
+    for (const lang of LANGUAGES) {
+      document.body.innerHTML = '<div id="chat-widget"></div>';
+      const sent: unknown[] = [];
+      const statuses: number[] = [];
+      globalThis.fetch = (async (url: string, init: RequestInit) => {
+        if (String(url) !== "/api/chat")
+          return new Response(
+            `data: ${JSON.stringify({ type: "content_block_delta", delta: { type: "text_delta", text: "An answer." } })}\n\n`,
+          );
+        sent.push(JSON.parse(String(init.body)).messages);
+        const headers = new Headers(init.headers);
+        headers.set("x-forwarded-for", `198.51.100.${++nextIp}`);
+        const res = await chatHandler(
+          new Request("https://isomux.com/api/chat", { ...init, headers }),
+        );
+        statuses.push(res.status);
+        return res;
+      }) as unknown as typeof fetch;
+      const bots = () => document.querySelectorAll(".chat-msg-bot");
+      const say = async (text: string, replies: number) => {
+        (window as ChatWindow).__chatSend(text);
+        for (let i = 0; i < 100 && bots().length < replies; i++)
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        // The answer is whole when the widget takes the next message.
+        const button = document.querySelector<HTMLButtonElement>(".chat-send")!;
+        for (let i = 0; i < 100 && button.disabled; i++)
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(bots().length, lang).toBe(replies);
+        expect(button.disabled, lang).toBe(false);
+      };
+
+      runOn(lang, CHATBOT);
+      (window as ChatWindow).__chatOpen();
+      CHAT_BUDGET.usdPerDay = 0;
+      await say("first", 1);
+      expect(statuses, lang).toEqual([503]);
+      const links = [...bots()[0].querySelectorAll("a")];
+      expect(
+        links.map((a) => a.getAttribute("href")),
+        lang,
+      ).toEqual(["https://isomux.com/docs"]);
+      notes.push(bots()[0].textContent ?? "");
+
+      CHAT_BUDGET.usdPerDay = usdPerDay;
+      await say("second", 2);
+      expect(statuses, lang).toEqual([503, 200]);
+      expect(bots()[1].textContent, lang).toBe("An answer.");
+      // Neither the note nor the question it answered goes to the model.
+      expect(sent[1], lang).toEqual([{ role: "user", content: "second" }]);
+    }
+    expect(new Set(notes).size).toBe(LANGUAGES.length);
   });
 });
 

@@ -79,6 +79,8 @@
       close: "Close",
       placeholder: "Type a message...",
       powered: "Powered by Claude",
+      dailyLimit:
+        "I've reached my limit of answers for today. You can find most answers in the [docs](https://isomux.com/docs).",
       noCredits: "The chatbot has run out of credits. Please try again later!",
       failed: "Something went wrong. Please try again.",
     },
@@ -103,6 +105,8 @@
       close: "Cerrar",
       placeholder: "Escribe un mensaje...",
       powered: "Funciona con Claude",
+      dailyLimit:
+        "He llegado a mi límite de respuestas por hoy. Encontrarás casi todas las respuestas en la [documentación](https://isomux.com/docs).",
       noCredits: "El chatbot se ha quedado sin crédito. ¡Inténtalo más tarde!",
       failed: "Algo ha ido mal. Inténtalo otra vez.",
     },
@@ -127,6 +131,8 @@
       close: "关闭",
       placeholder: "输入消息…",
       powered: "由 Claude 提供支持",
+      dailyLimit:
+        "我今天的回答次数已达上限。大多数答案都可以在[文档](https://isomux.com/docs)中找到。",
       noCredits: "聊天机器人的额度已用完。请稍后重试！",
       failed: "出现错误。请重试。",
     },
@@ -151,6 +157,8 @@
       close: "Tanca",
       placeholder: "Escriu un missatge...",
       powered: "Funciona amb Claude",
+      dailyLimit:
+        "He arribat al meu límit de respostes per avui. Trobaràs gairebé totes les respostes a la [documentació](https://isomux.com/docs).",
       noCredits:
         "El chatbot s'ha quedat sense crèdit. Torna-ho a provar més tard!",
       failed: "Alguna cosa ha anat malament. Torna-ho a provar.",
@@ -389,7 +397,10 @@
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error?.message || err.error || "Request failed");
+        throw Object.assign(
+          new Error(err.error?.message || err.error || "Request failed"),
+          { code: err.error?.code },
+        );
       }
 
       const reader = res.body.getReader();
@@ -431,9 +442,11 @@
       setState("idle");
     } catch (err) {
       const errorText =
-        err.message?.includes("credit") || err.message?.includes("balance")
-          ? L.noCredits
-          : L.failed;
+        err.code === "daily_limit_reached"
+          ? L.dailyLimit
+          : err.message?.includes("credit") || err.message?.includes("balance")
+            ? L.noCredits
+            : L.failed;
       followEnd(() => {
         setState("idle");
         addMessage({ role: "assistant", content: errorText, error: true });
