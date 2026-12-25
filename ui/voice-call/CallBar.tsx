@@ -59,8 +59,15 @@ const STATE: Record<
   noWords: "call.state.noWords",
 };
 
+// On a phone: the space between the parts of the bar, and a button's width.
+const PHONE_GAP = 6;
+const PHONE_BUTTON = 40;
+
 type BarState = keyof typeof STATE;
 const STATES = Object.keys(STATE) as BarState[];
+
+// The widest time that the bar keeps room for.
+const LONG_CALL = elapsedClock(3_600_000);
 
 // What is read out for the office.
 const SAY: Record<OfficeLine, PlainMessageKey> = {
@@ -132,10 +139,8 @@ export function CallBar({
         width: "max-content",
         maxWidth: "calc(100vw - 16px)",
         boxSizing: "border-box",
-        padding: ended ? "6px 8px 6px 14px" : 0,
-        borderRadius: 10,
-        // Its parts go from edge to edge.
-        overflow: "hidden",
+        padding: ended ? "6px 8px 6px 14px" : "6px 8px",
+        borderRadius: 22,
         background: "var(--bg-surface-solid)",
         border: "1px solid var(--border-medium)",
         boxShadow: "0 4px 16px rgba(0,0,0,0.25)",
@@ -148,11 +153,10 @@ export function CallBar({
           display: "flex",
           // One row: on a phone the name gets shorter first, and long words
           // break in their own space, so no button falls onto a second row.
+          alignItems: "center",
           justifyContent: "center",
+          gap: isMobile ? PHONE_GAP : 8,
           minWidth: 0,
-          ...(ended
-            ? { alignItems: "center", gap: 8 }
-            : { minHeight: isMobile ? 44 : 38 }),
         }}
       >
         {view.end ? (
@@ -200,7 +204,9 @@ function LiveCall({
     : muted
       ? "muted"
       : view.activity;
-  const time = view.liveAt !== null && <CallTimer since={view.liveAt} />;
+  const time = view.liveAt !== null && (
+    <CallTimer since={view.liveAt} isMobile={isMobile} />
+  );
   const stop = { isMobile, label: t("call.stopWork"), icon: <StopIcon /> };
   const muteRoom = (["call.mute", "call.unmute"] as const).map((label) => (
     <BarButton isMobile={isMobile} label={t(label)} icon={<MicIcon />} />
@@ -210,9 +216,15 @@ function LiveCall({
       <span
         style={{
           display: "grid",
-          flexShrink: 1000,
-          minWidth: 62,
-          maxWidth: isMobile ? "30vw" : 200,
+          ...(isMobile
+            ? // As wide as Mute and Hang up together, so "Talk now" is in the
+              // middle of the bar. Less on a phone under 360px, which needs the
+              // width for the state.
+              {
+                flexShrink: 0,
+                width: `clamp(58px, 100vw - 274px, ${2 * PHONE_BUTTON + PHONE_GAP}px)`,
+              }
+            : { flexShrink: 1000, minWidth: 58, maxWidth: 200 }),
         }}
       >
         <button
@@ -220,23 +232,36 @@ function LiveCall({
           data-call-agent=""
           onClick={onOpen}
           style={{
-            ...SEGMENT,
             gridArea: "1 / 1",
             minWidth: 0,
-            padding: time ? "0 10px 14px" : "0 10px",
+            minHeight: isMobile ? 36 : undefined,
+            padding: !isMobile ? "4px 10px" : time ? "2px 8px 14px" : "2px 8px",
+            borderRadius: 999,
+            border: secondaryBorder,
+            background: secondaryFill,
             color: "inherit",
+            font: "inherit",
+            fontWeight: 600,
+            cursor: "pointer",
             overflow: "hidden",
             textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
           }}
         >
           <span {...noTranslate()}>{call.agentName}</span>
         </button>
-        {time}
+        {isMobile && time}
       </span>
+      {!isMobile && (
+        <RoomFor sizes={[<span style={TIME_STYLE}>{LONG_CALL}</span>]}>
+          {time}
+        </RoomFor>
+      )}
       <RoomFor
         sizes={STATES.map((state) => (
           <StateRow
-            words={<StateWords state={state} isMobile={isMobile} still />}
+            isMobile={isMobile}
+            chip={<StateChip state={state} isMobile={isMobile} still />}
             // The agent works in these, so Stop shows beside them.
             stop={
               (state === "working" || state === "speaking") && (
@@ -248,11 +273,16 @@ function LiveCall({
         ))}
       >
         <StateRow
-          words={
+          isMobile={isMobile}
+          chip={
             // The only part that a screen reader reads out by itself. It stays
-            // for the whole call, and the words in it are new with each state.
-            <span role="status" data-call-state={shown}>
-              <StateWords key={shown} state={shown} isMobile={isMobile} />
+            // for the whole call, and the chip in it is new with each state.
+            <span
+              role="status"
+              data-call-state={shown}
+              style={{ minWidth: 0, display: "inline-flex" }}
+            >
+              <StateChip key={shown} state={shown} isMobile={isMobile} />
             </span>
           }
           stop={
@@ -314,6 +344,7 @@ function RoomFor({
       style={{
         display: "grid",
         gridTemplateColumns: "minmax(0, max-content)",
+        alignItems: "center",
         minWidth: 0,
       }}
     >
@@ -334,28 +365,36 @@ function RoomFor({
 // The state in the middle of all the width that the buttons leave, and the
 // buttons always at the end.
 function StateRow({
-  words,
+  isMobile,
+  chip,
   stop,
   mute,
 }: {
-  words: ReactNode;
+  isMobile: boolean;
+  chip: ReactNode;
   stop: ReactNode;
   mute: ReactNode;
 }) {
   return (
-    <span style={{ flex: 1, minWidth: 0, display: "flex" }}>
+    <span
+      style={{
+        flex: 1,
+        minWidth: 0,
+        display: "flex",
+        alignItems: "center",
+        gap: isMobile ? PHONE_GAP : 8,
+      }}
+    >
       <span
         style={{
           flex: 1,
           minWidth: 0,
-          display: "grid",
-          placeContent: "center",
-          padding: "0 12px",
+          display: "flex",
+          justifyContent: "center",
           lineHeight: 1.2,
-          textAlign: "center",
         }}
       >
-        {words}
+        {chip}
       </span>
       {stop}
       {mute}
@@ -371,7 +410,6 @@ function VoiceNotice({ voice }: { voice: "browser" | "none" }) {
       role="alert"
       data-call-voice={voice}
       style={{
-        padding: "4px 10px 6px",
         textAlign: "center",
         // With the browser's voice the call still works. With none, the member
         // hears nothing.
@@ -383,7 +421,7 @@ function VoiceNotice({ voice }: { voice: "browser" | "none" }) {
   );
 }
 
-function StateWords({
+function StateChip({
   state,
   isMobile,
   still,
@@ -396,25 +434,47 @@ function StateWords({
   const { t } = useI18n();
   const waits = state === "connecting" || state === "reconnecting";
   const talk = state === "listening";
+  const words = t(STATE[state]);
+  if (!waits && !talk)
+    return (
+      <span
+        style={{
+          textAlign: "center",
+          // Green only when the member can talk.
+          color:
+            state === "prompt" || state === "noWords"
+              ? "var(--orange-text)"
+              : "var(--text-secondary)",
+        }}
+      >
+        {words}
+      </span>
+    );
   return (
     <span
       className={talk && !still ? "call-talk-now" : undefined}
       style={{
-        display: "inline-block",
-        // On a phone, two short lines leave room for the agent's name.
-        maxWidth: isMobile && waits ? "10em" : undefined,
-        fontWeight: waits || talk ? 700 : undefined,
+        display: "inline-flex",
+        alignItems: "center",
+        gap: isMobile ? 5 : 6,
+        padding: isMobile ? "2px 8px" : "3px 10px",
+        borderRadius: 16,
+        // Two lines of it are not higher than the buttons.
+        fontSize: isMobile ? 13 : undefined,
+        fontWeight: 600,
         textWrap: "balance",
-        // Green only when the member can talk.
-        color: talk
-          ? "var(--green-text)"
-          : waits || state === "prompt" || state === "noWords"
-            ? "var(--orange-text)"
-            : "var(--text-secondary)",
+        whiteSpace: talk ? "nowrap" : undefined,
+        // The text colour of a theme reads well on its surface, and so does the
+        // surface's colour on it.
+        color: talk ? "var(--bg-surface-solid)" : "var(--orange-text)",
+        background: talk ? "var(--green-text)" : "var(--orange-bg)",
       }}
     >
-      {waits && <WaitRing still={still} />}
-      {t(STATE[state])}
+      {talk ? <MicIcon /> : <WaitRing still={still} />}
+      {/* On a phone, two short lines leave room for the agent's name. */}
+      <span style={{ maxWidth: isMobile && waits ? "8.5em" : undefined }}>
+        {words}
+      </span>
     </span>
   );
 }
@@ -423,15 +483,15 @@ function WaitRing({ still }: { still?: boolean }) {
   return (
     <svg
       className={still ? undefined : "call-wait-ring"}
-      width="12"
-      height="12"
+      width="14"
+      height="14"
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
       strokeWidth="2.5"
       strokeLinecap="round"
       aria-hidden="true"
-      style={{ verticalAlign: "-0.15em", marginRight: 6 }}
+      style={{ flexShrink: 0 }}
     >
       <circle cx="8" cy="8" r="6.5" opacity="0.25" />
       <path d="M8 1.5a6.5 6.5 0 0 1 6.5 6.5" />
@@ -439,9 +499,16 @@ function WaitRing({ still }: { still?: boolean }) {
   );
 }
 
-// It lies on the agent's button, under the name. It is not a part of the
-// button: a screen reader would read the button again each second.
-function CallTimer({ since }: { since: number }) {
+const TIME_STYLE = {
+  color: "var(--text-muted)",
+  fontVariantNumeric: "tabular-nums",
+  whiteSpace: "nowrap",
+} as const;
+
+// On a phone it lies on the agent's button, under the name, so it takes no
+// width of its own. It is not a part of the button: a screen reader would read
+// the button again each second.
+function CallTimer({ since, isMobile }: { since: number; isMobile: boolean }) {
   const [now, setNow] = useState(callClock);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
@@ -463,35 +530,21 @@ function CallTimer({ since }: { since: number }) {
       role="timer"
       data-call-timer=""
       style={{
-        gridArea: "1 / 1",
-        placeSelf: "end center",
-        paddingBottom: 6,
-        color: "var(--text-muted)",
-        fontSize: 11,
-        fontVariantNumeric: "tabular-nums",
-        lineHeight: 1,
-        whiteSpace: "nowrap",
-        pointerEvents: "none",
+        ...TIME_STYLE,
+        ...(isMobile && {
+          gridArea: "1 / 1",
+          placeSelf: "end center",
+          paddingBottom: 4,
+          fontSize: 11,
+          lineHeight: 1,
+          pointerEvents: "none",
+        }),
       }}
     >
       {elapsedClock(now - since)}
     </span>
   );
 }
-
-// A button of the bar is a part of it, as high as the bar. Only buttons have a
-// fill, so the state does not look like one.
-const SEGMENT = {
-  border: "none",
-  borderRadius: 0,
-  // The bar cuts off what lies outside it.
-  outlineOffset: -2,
-  background: secondaryFill,
-  font: "inherit",
-  fontWeight: 600,
-  whiteSpace: "nowrap",
-  cursor: "pointer",
-} as const;
 
 // Words on a desktop; on a phone an icon, so the bar stays one row.
 function BarButton({
@@ -523,16 +576,22 @@ function BarButton({
       aria-label={isMobile ? label : undefined}
       onClick={onClick}
       style={{
-        ...SEGMENT,
-        ...(isMobile ? { width: 46, padding: 0 } : { padding: "0 12px" }),
+        ...(isMobile
+          ? { width: PHONE_BUTTON, height: 36, padding: 0 }
+          : { padding: "4px 10px" }),
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
         flexGrow: fill ? 1 : undefined,
         flexShrink: 0,
-        borderLeft: secondaryBorder,
-        ...(danger && { background: "var(--red-bg)" }),
+        borderRadius: 999,
+        border: danger ? "1px solid var(--red)" : secondaryBorder,
+        background: danger ? "var(--red-bg)" : secondaryFill,
         color: danger ? "var(--red-text)" : "var(--text-secondary)",
+        font: "inherit",
+        fontWeight: 600,
+        whiteSpace: "nowrap",
+        cursor: "pointer",
       }}
     >
       {isMobile ? icon : label}
