@@ -77,19 +77,31 @@ function getKeptThemeId(): ThemeId | null {
   return kept ? getThemeById(kept).id : null;
 }
 
-export function ThemeProvider({ children }: { children: ReactNode }) {
+// `embedded`: the office is a part of another page, which has only a dark and a
+// light look. It shows the plain theme of that look, and the kept theme stays
+// the visitor's own.
+export function ThemeProvider({
+  children,
+  embedded = false,
+}: {
+  children: ReactNode;
+  embedded?: boolean;
+}) {
   const [state, dispatch] = useReducer(themeReducer, null, () =>
     initialThemeState(getKeptThemeId(), getSystemThemeId()),
   );
   const { picked, save } = state;
-  const resolved: Theme = getThemeById(state.shown);
+  const own = getThemeById(state.shown);
+  const resolved: Theme = embedded ? getThemeById(own.mode) : own;
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", resolved.id);
     document.documentElement.setAttribute("data-theme-mode", resolved.mode);
-    if (picked) localStorage.setItem(KEPT_KEY, resolved.id);
-    // A refused first pick goes back to following the system.
-    else localStorage.removeItem(KEPT_KEY);
+    if (!embedded) {
+      if (picked) localStorage.setItem(KEPT_KEY, resolved.id);
+      // A refused first pick goes back to following the system.
+      else localStorage.removeItem(KEPT_KEY);
+    }
     const color = resolved.vars["--bg-base"];
     let meta = document.querySelector<HTMLMetaElement>(
       'meta[name="theme-color"]',
@@ -100,7 +112,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       document.head.appendChild(meta);
     }
     meta.content = color;
-  }, [resolved, picked]);
+  }, [resolved, picked, embedded]);
 
   // One PATCH per seq. The state holds a second pick until this one lands.
   const seq = save.kind === "saving" ? save.seq : null;
@@ -132,9 +144,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   // Cross-window sync. Fires when another window on the same origin writes
   // to our localStorage key - covers the landing's theme toggle updating
-  // the embedded /demo iframe (this is where isomux.com/demo renders), and
-  // the reverse (clicking the wall moon inside the demo updates the
-  // landing's palette). It saves nothing: that window's pick is its own.
+  // the offices embedded in it. It saves nothing: that window's pick is its
+  // own.
   useEffect(() => {
     if (typeof window === "undefined") return;
     function onStorage(e: StorageEvent) {
