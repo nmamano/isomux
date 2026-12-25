@@ -75,6 +75,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 let container: HTMLElement;
 let root: ReturnType<typeof createRoot> | null = null;
 let onSaved = 0;
+let officeName = "acme";
 
 async function closePage(): Promise<void> {
   await act(async () => root?.unmount());
@@ -86,6 +87,7 @@ afterEach(async () => {
   await closePage();
   posts = [];
   onSaved = 0;
+  officeName = "acme";
   answer = saved;
 });
 
@@ -112,6 +114,7 @@ async function show(serverKey: ServerKeyView): Promise<void> {
       createElement(ServerKeyCard, {
         language: "en",
         instanceId: "inst-1",
+        officeName,
         serverKey,
         onSaved: () => {
           onSaved++;
@@ -250,6 +253,35 @@ describe("the private key", () => {
       created.mockRestore();
       revoked.mockRestore();
     }
+  });
+
+  // A customer with two offices must tell the two files apart.
+  test("the file name starts with the office's name", async () => {
+    const names: string[] = [];
+    const stubs = [
+      spyOn(URL, "createObjectURL").mockImplementation(
+        () => "blob:https://storefront.example.com/key",
+      ),
+      spyOn(URL, "revokeObjectURL").mockImplementation(() => {}),
+      spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+        this: HTMLAnchorElement,
+      ) {
+        names.push(this.download);
+      }),
+    ];
+    try {
+      for (const name of ["acme", "north-2"]) {
+        officeName = name;
+        await showWithKey();
+        await click(button(".key-download"));
+        await closePage();
+      }
+    } finally {
+      for (const stub of stubs) stub.mockRestore();
+    }
+    expect(names.length).toBe(2);
+    expect(names[0]).toMatch(/^acme-[a-z-]+$/);
+    expect(names[1]).toMatch(/^north-2-[a-z-]+$/);
   });
 
   test("the save waits for the customer's confirmation, and sends the public line and no part of the private key", async () => {

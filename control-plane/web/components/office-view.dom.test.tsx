@@ -611,6 +611,147 @@ describe("the server administrator key on the office page", () => {
   });
 });
 
+// THE SETUP TIME (task a0c19552). A reload makes a new key, so the page may say
+// "you can close this page" only once the office has the customer's key.
+describe("the setup-time note", () => {
+  const building: ProgressView = {
+    ...liveView,
+    serviceState: "provisioning",
+    ready: false,
+    handoff: {
+      ...liveView.handoff,
+      canMint: false,
+      invite: { state: "none", operationId: null, mintedAt: null },
+    },
+  };
+  const withKey = (
+    state: ProgressView["serverKey"]["state"],
+  ): ProgressView => ({
+    ...building,
+    serverKey: {
+      state,
+      deadline: state === "needed" ? Date.UTC(2027, 0, 11) : null,
+    },
+  });
+  const show = async (view: ProgressView): Promise<HTMLElement> => {
+    await act(async () => root?.unmount());
+    box?.remove();
+    box = document.createElement("div");
+    document.body.append(box);
+    root = createRoot(box);
+    await act(async () => {
+      root!.render(
+        createElement(OfficeView, {
+          language: "en",
+          initial: view,
+          instanceId: view.instanceId,
+        }),
+      );
+    });
+    return box;
+  };
+  const find = (page: HTMLElement, testId: string) =>
+    page.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+  const step = (page: HTMLElement): string | null =>
+    find(page, "setup-time")?.getAttribute("data-setup-step") ?? null;
+
+  test.each([
+    ["needed", "needs-key"],
+    ["installing", "can-close"],
+    ["installed", "can-close"],
+    ["none", null],
+    ["missed", null],
+  ] as const)("key %s: %p", async (state, expected) => {
+    const page = await show(withKey(state));
+    // The enabling condition: the page follows a build.
+    expect(find(page, "steps") !== null).toBe(true);
+    expect(step(page)).toBe(expected);
+  });
+
+  // On a phone the key card fills the first screen, and the note says what to
+  // do before the customer leaves.
+  test("comes between the page head and the key card", async () => {
+    const page = await show(withKey("needed"));
+    const note = find(page, "setup-time");
+    expect(note?.tagName ?? null).not.toBeNull();
+    const follows = (a: HTMLElement, b: HTMLElement): boolean =>
+      (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(follows(find(page, "office-header")!, note!)).toBe(true);
+    expect(follows(note!, find(page, "server-key")!)).toBe(true);
+  });
+
+  // Each row differs in one fact from an office that has the note.
+  test.each<[string, Partial<ProgressView>]>([
+    ["ready", { ready: true, serviceState: "live" }],
+    ["powered off", { serviceState: "suspended" }],
+    ["ended", { ended: true, serviceState: "deprovisioned" }],
+    [
+      "delayed, with an attention text that says so",
+      {
+        attention: [
+          {
+            reasonClass: "inactivity_deadline",
+            severity: "warning",
+            summary: "A step is slow.",
+            acknowledged: false,
+            raisedAt: 0,
+          },
+        ],
+      },
+    ],
+    [
+      "left without a subscription, which ended during the build",
+      {
+        subscription: {
+          ...liveView.subscription!,
+          status: "canceled",
+          endedAt: 1,
+        },
+      },
+    ],
+  ])("is not there when the office is %s", async (_name, change) => {
+    expect(step(await show(withKey("installed")))).toBe("can-close");
+    const page = await show({ ...withKey("installed"), ...change });
+    expect(find(page, "office-header") !== null).toBe(true);
+    expect(find(page, "setup-time")?.tagName ?? null).toBeNull();
+  });
+
+  // The progress poll fails in this file, so the view still says "needed"
+  // after the save: the page must believe the answer to the save.
+  test("changes as soon as the key is saved, before the next poll", async () => {
+    Object.defineProperty(window, "isSecureContext", {
+      value: true,
+      configurable: true,
+    });
+    try {
+      answers["/api/server-key"] = () => Response.json({ ok: true });
+      const page = await show(withKey("needed"));
+      const press = async (selector: string) => {
+        await act(async () => {
+          page.querySelector<HTMLElement>(selector)!.click();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+      };
+      const reveal = () =>
+        page.querySelector<HTMLButtonElement>(".key-reveal")!;
+      for (let i = 0; i < 100 && reveal().disabled; i++)
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+      expect(reveal().disabled).toBe(false);
+      await press(".key-reveal");
+      await press(".key-confirm input");
+      // Taken and confirmed is not saved: a reload now still loses this key.
+      expect(step(page)).toBe("needs-key");
+      await press('[data-testid="server-key-save"]');
+      expect(clicked).toEqual(["/api/server-key"]);
+      expect(step(page)).toBe("can-close");
+    } finally {
+      delete (globalThis as { isSecureContext?: boolean }).isSecureContext;
+    }
+  });
+});
+
 // THE CARD AND PAYMENT BUTTON (task 87e0251d). A Hosted customer updates the
 // card and pays the open invoice on Stripe's portal: the page asks the route
 // for a session and goes to its URL. It is there while the subscription has

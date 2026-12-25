@@ -191,6 +191,11 @@ export function SignupForm({
               </label>
             ))}
           </div>
+          {plans.some((plan) => plan.customerPrice) && (
+            <p className="note" data-testid="tax-note">
+              {t("signup.taxNote")}
+            </p>
+          )}
           <span className="note">{t("signup.planChangeNote")}</span>
         </fieldset>
         <p>

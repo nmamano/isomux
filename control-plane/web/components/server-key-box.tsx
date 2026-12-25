@@ -11,6 +11,7 @@ import { webTranslatorFor } from "../lib/i18n/rich";
  */
 export function ServerKeyBox({
   language,
+  officeName,
   privateKey,
   taken,
   onTaken,
@@ -19,6 +20,8 @@ export function ServerKeyBox({
   onCopyFailed,
 }: {
   language: SupportedLanguageCode;
+  /** Starts the name of the key file. */
+  officeName: string;
   /** Null until the browser has made the key. */
   privateKey: string | null;
   /** The customer has downloaded, copied or shown this key. */
@@ -64,7 +67,7 @@ export function ServerKeyBox({
     );
     const link = document.createElement("a");
     link.href = url;
-    link.download = "isomux-server-administrator-key";
+    link.download = `${officeName}-isomux-administrator-key`;
     document.body.append(link);
     link.click();
     link.remove();

@@ -115,6 +115,7 @@ export const zh: Catalog = {
   "signup.addressPreview":
     "办公室地址将为 <name>{hostname}</name>。设置后无法更改。",
   "signup.choosePlan": "选择办公室",
+  "signup.taxNote": "付款时可能会加收税费，价格也可能以你的货币显示。",
   "signup.planChangeNote": "目前尚不支持在注册后更改套餐。",
   "signup.couponLabel": "优惠码（可选）",
   "signup.couponHint": "如果收到了优惠码，请在此输入。",
@@ -181,6 +182,10 @@ export const zh: Catalog = {
   "office.paymentOver":
     "此办公室的付款页面已过期。<link>重新设置办公室</link>。",
   "office.openOffice": "打开办公室",
+  "office.setupTime.addKey":
+    "设置通常需要约 10 分钟。关闭此页面前，请先添加你的密钥。",
+  "office.setupTime.canClose":
+    "设置通常需要约 10 分钟。你可以关闭此页面，到时再回来获取邀请。",
   "office.progressHeading": "进度",
   "office.otherWorkHeading": "此办公室的其他工作",
   "office.gettingInHeading": "进入办公室",
@@ -239,7 +244,7 @@ export const zh: Catalog = {
   "office.signIn.pending": "邀请准备好后，登录链接将显示在此处。",
   "office.handoff.heading": "确认可以访问办公室，再移除我们的访问权限",
   "office.handoff.warning":
-    "请先在此浏览器中打开办公室，再继续。移除后，Hosted Isomux Provisioning 无法再创建所有者邀请。",
+    "<strong>请先打开办公室并登录。</strong>如果在此之前移除我们的访问权限，你可能会无法进入办公室，因为我们无法再为你创建邀请。",
   "office.handoff.confirm": "点击确认办公室已在此浏览器中打开。",
   "office.handoff.inviteRequired": "请先获取所有者邀请并打开办公室，再确认。",
   "office.handoff.remove": "移除 Hosted Isomux Provisioning 访问权限",

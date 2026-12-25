@@ -321,15 +321,6 @@ function stringField(
   return allowed.includes(raw) ? raw : null;
 }
 
-function countField(
-  evidence: Record<string, unknown>,
-  key: string,
-): number | null {
-  const raw = evidence[key];
-  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) return null;
-  return Math.floor(raw);
-}
-
 function trueField(evidence: Record<string, unknown>, key: string): boolean {
   return evidence[key] === true;
 }
@@ -383,11 +374,6 @@ function detailFor(
       if (trueField(evidence, "skipped")) return "No SSH key was supplied";
       if (trueField(evidence, "installed")) return "Your SSH key is installed";
       return null;
-    case "wait_for_ssh": {
-      if (op.status === "succeeded") return null;
-      const probes = countField(evidence, "probes");
-      return probes && probes > 0 ? `${probes} attempts so far` : null;
-    }
     case "run_installer": {
       if (op.status === "succeeded") return null;
       const marker = stringField(evidence, "step", MARKER);

@@ -431,6 +431,34 @@ function confirmCallout(
   ) : null;
 }
 
+/** What the setup-time note says: null while no setup runs, and with an
+ * attention item, whose text says that a step takes longer. The page makes the
+ * key, and a reload makes another one, so closing it is safe only after the
+ * key is saved. */
+function setupTimeStep(
+  view: ProgressView,
+  keySaved: boolean,
+): "needs-key" | "can-close" | null {
+  if (
+    view.ready ||
+    view.ended ||
+    view.serviceState === "suspended" ||
+    view.attention.length > 0 ||
+    !view.subscription ||
+    view.subscription.endedAt !== null
+  )
+    return null;
+  switch (view.serverKey.state) {
+    case "needed":
+      return keySaved ? "can-close" : "needs-key";
+    case "installing":
+    case "installed":
+      return "can-close";
+    default:
+      return null;
+  }
+}
+
 export function OfficeView({
   language,
   initial,
@@ -488,6 +516,7 @@ export function OfficeView({
     elapsedMs: null,
   };
   const progressSteps = [paymentStep, ...view.steps];
+  const setupTime = setupTimeStep(view, keySaved);
 
   // FAST WHILE SOMETHING THE CUSTOMER ASKED FOR IS IN FLIGHT, not only while
   // the office is being built. An invite takes a few seconds to mint, and a
@@ -950,7 +979,11 @@ export function OfficeView({
             <li data-testid="handoff-nag">
               <h3>{i18n.t("office.handoff.heading")}</h3>
               <div className="callout">
-                <p>{i18n.t("office.handoff.warning")}</p>
+                <p>
+                  {i18n.rich("office.handoff.warning", {
+                    strong: (chunk) => <strong>{chunk}</strong>,
+                  })}
+                </p>
                 <label className="handoff-confirm">
                   <input
                     type="checkbox"
@@ -1119,10 +1152,21 @@ export function OfficeView({
         </section>
       )}
 
+      {setupTime && (
+        <p data-testid="setup-time" data-setup-step={setupTime}>
+          {i18n.t(
+            setupTime === "needs-key"
+              ? "office.setupTime.addKey"
+              : "office.setupTime.canClose",
+          )}
+        </p>
+      )}
+
       {showServerKey && (
         <ServerKeyCard
           language={language}
           instanceId={instanceId}
+          officeName={view.officeName}
           serverKey={view.serverKey}
           onSaved={() => setKeySaved(true)}
         />

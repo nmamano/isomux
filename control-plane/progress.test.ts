@@ -539,20 +539,25 @@ describe("evidence never reaches the browser raw", () => {
       finished.steps.find((s) => s.kind === "wait_for_ssh")?.detail,
     ).toBeNull();
 
-    await store.sqlRun(
-      "update operations set status = 'failed' where instance_id = $1 and kind in ('run_installer', 'wait_for_ssh')",
-      [id],
-    );
-    const failed = (await projectionFor(store, {
-      accountId: account.id,
-      instanceId: id,
-    }))!;
-    expect(failed.steps.find((s) => s.kind === "run_installer")?.detail).toBe(
-      "step: install-services",
-    );
-    expect(failed.steps.find((s) => s.kind === "wait_for_ssh")?.detail).toBe(
-      "4 attempts so far",
-    );
+    // The count of tries to reach the server is for the operator: no status
+    // shows it.
+    for (const status of ["running", "failed"]) {
+      await store.sqlRun(
+        "update operations set status = $1 where instance_id = $2 and kind in ('run_installer', 'wait_for_ssh')",
+        [status, id],
+      );
+      const view = (await projectionFor(store, {
+        accountId: account.id,
+        instanceId: id,
+      }))!;
+      const detail = (kind: string) =>
+        view.steps.find((s) => s.kind === kind)?.detail;
+      expect([status, detail("run_installer")]).toEqual([
+        status,
+        "step: install-services",
+      ]);
+      expect([status, detail("wait_for_ssh")]).toEqual([status, null]);
+    }
   });
 });
 
