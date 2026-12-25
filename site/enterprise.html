@@ -373,8 +373,10 @@
         margin-top: 16px;
       }
       .cta .btn-secondary {
-        height: 44px;
+        height: auto;
+        min-height: 44px;
         font-size: 1rem;
+        line-height: 1.3;
       }
       .pitch {
         display: block;
@@ -406,14 +408,18 @@
         margin-top: 8px;
       }
 
-      /* The price card and what the license includes. */
+      /* The price card and what the license includes. The two prices stay on
+         one line: the text shrinks with the card. */
+      .price {
+        container-type: inline-size;
+      }
       .price h3 + p {
         display: flex;
-        flex-wrap: wrap;
-        align-items: flex-end;
-        gap: 4px 14px;
+        align-items: center;
+        gap: min(14px, 3.5cqi);
         color: var(--text);
-        font-size: 1rem;
+        font-size: min(1rem, 4.3cqi);
+        white-space: nowrap;
       }
       .price b {
         display: block;
@@ -441,26 +447,20 @@
         font-weight: 700;
         text-indent: 0;
       }
-      /* One box with a row for each term. */
+      /* The terms in folds: quiet lines under the cards. */
       .terms {
-        margin-top: 24px;
-        overflow: hidden;
-        border: 1px solid var(--border);
-        border-radius: 12px;
-        background: var(--bg-surface);
+        margin-top: 20px;
+        padding: 0 22px;
         color: var(--text-dim);
-      }
-      .terms details + details {
-        border-top: 1px solid var(--border);
+        font-size: 0.95rem;
       }
       .terms p {
         max-width: 768px;
-        padding: 0 22px 16px;
+        padding: 2px 0 10px 1.3em;
       }
       .terms summary {
-        padding: 12px 22px;
-        color: var(--text);
-        font-weight: 600;
+        padding: 5px 0 5px 1.3em;
+        text-indent: -1.3em;
         cursor: pointer;
         list-style: none;
       }
@@ -469,14 +469,23 @@
       }
       /* \25B8 and \25BE, not \25B6: iOS draws that one as an emoji. */
       .terms summary::before {
-        content: "\25B8  ";
-        color: var(--accent);
+        content: "\25B8";
+        display: inline-block;
+        width: 1.3em;
+        text-indent: 0;
       }
       .terms details[open] summary::before {
-        content: "\25BE  ";
+        content: "\25BE";
       }
-      .terms summary:hover {
-        color: var(--accent);
+      .terms summary:hover,
+      .terms details[open] summary {
+        color: var(--text);
+      }
+      .source {
+        margin-top: 24px;
+        color: var(--text-dim);
+        font-size: 0.95rem;
+        text-align: center;
       }
 
       /* ---- Contact form ---- */
@@ -603,13 +612,11 @@
           grid-template-columns: 1fr;
         }
         .terms {
-          margin-top: 8px;
+          margin-top: 10px;
+          padding: 0 14px;
         }
-        .terms summary {
-          padding: 12px 14px;
-        }
-        .terms p {
-          padding: 0 14px 14px;
+        .source {
+          margin-top: 14px;
         }
         .grid,
         .steps {
@@ -776,8 +783,8 @@
           <li>Engineers step in when someone gets stuck.</li>
         </ol>
         <p class="section-intro after">
-          A room of agents can take over a business process and run it, while
-          the agents check each other's work. One process at a time,
+          A crew of agents can take over a business process, check each other's
+          work, and bring escalations to your Inbox. One process at a time,
           <a href="/blog/isomux-crews">your company becomes AI native</a>.
         </p>
       </section>
@@ -802,9 +809,8 @@
           <div>
             <h3>Your model accounts</h3>
             <p>
-              Connect your company's own model accounts, like Amazon Bedrock or
-              Google Vertex AI. We never step between you and your model
-              providers.
+              Connect your company's own providers, like Amazon Bedrock or
+              Google Vertex AI.
             </p>
             <p>
               <a href="/docs/llm-providers">Set up a provider</a>
@@ -845,15 +851,8 @@
       <section id="pricing">
         <h2>Price and terms</h2>
         <p class="section-intro">
-          Isomux is
-          <a
-            href="https://github.com/nmamano/isomux/blob/main/LICENSE"
-            target="_blank"
-            rel="noopener"
-            >source-available</a
-          >: free for organizations of up to 10 people, and free to try and test
-          at any size. An organization of more than 10 people that runs it in
-          production needs a commercial license from Isomux LLC.
+          Free for organizations of up to 10 people, and free to try and test at
+          any size.
         </p>
         <div class="grid">
           <div class="price">
@@ -919,6 +918,15 @@
             </p>
           </details>
         </div>
+        <p class="source">
+          Isomux is
+          <a
+            href="https://github.com/nmamano/isomux/blob/main/LICENSE"
+            target="_blank"
+            rel="noopener"
+            >source-available</a
+          >.
+        </p>
       </section>
 
       <section id="start">
