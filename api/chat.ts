@@ -52,13 +52,16 @@ export function trackedIpCount(): number {
 /**
  * The model that answers, and its prices in USD per million tokens
  * (platform.claude.com/docs/en/about-claude/pricing). The API's input_tokens
- * leaves out cache reads and writes, so prompt caching needs its prices here.
+ * leaves out cache reads and writes: they have counts of their own.
  */
 export const CHAT_MODEL = {
   id: "claude-sonnet-5-5",
   // Adaptive thinking counts against it, so leave room for it.
   maxTokens: 4000,
   inputUsdPerMTok: 2,
+  // The 5-minute cache.
+  cacheWriteUsdPerMTok: 2.5,
+  cacheReadUsdPerMTok: 0.1,
   outputUsdPerMTok: 10,
 };
 
@@ -66,33 +69,55 @@ export const CHAT_MODEL = {
 export const CHAT_BUDGET = { usdPerDay: 50 };
 const budget = createDailyBudget(CHAT_BUDGET);
 
-type TokenUse = { input: number; output: number };
+/** `input` leaves out the cached tokens, as the API's input_tokens does. */
+type InputUse = { input: number; cacheWrite: number; cacheRead: number };
+type TokenUse = InputUse & { output: number };
 
 /**
- * The most a request can use: a token is at least one byte of text, and the
- * reply ends at maxTokens.
+ * The most a request can cost: a token is at least one byte of text, the cached
+ * text is written (the dearest input), and the reply ends at maxTokens.
  */
-function mostTokens(texts: string[]): TokenUse {
-  const encoder = new TextEncoder();
+function mostTokens(cached: string, uncached: string[]): TokenUse {
+  const bytes = (text: string) => new TextEncoder().encode(text).length;
   return {
-    input: texts.reduce((sum, t) => sum + encoder.encode(t).length, 0),
+    input: uncached.reduce((sum, text) => sum + bytes(text), 0),
+    cacheWrite: bytes(cached),
+    cacheRead: 0,
     output: CHAT_MODEL.maxTokens,
   };
 }
 
-function costUsd({ input, output }: TokenUse): number {
+function costUsd(tokens: TokenUse): number {
   return (
-    (input * CHAT_MODEL.inputUsdPerMTok +
-      output * CHAT_MODEL.outputUsdPerMTok) /
+    (tokens.input * CHAT_MODEL.inputUsdPerMTok +
+      tokens.cacheWrite * CHAT_MODEL.cacheWriteUsdPerMTok +
+      tokens.cacheRead * CHAT_MODEL.cacheReadUsdPerMTok +
+      tokens.output * CHAT_MODEL.outputUsdPerMTok) /
     1_000_000
   );
 }
 
-/** A token count the API reported, or the held one when it is not a count. */
-function reported(count: unknown, held: number): number {
-  return typeof count === "number" && Number.isFinite(count) && count >= 0
-    ? count
-    : held;
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+type ReportedInput = {
+  input_tokens?: unknown;
+  cache_creation_input_tokens?: unknown;
+  cache_read_input_tokens?: unknown;
+};
+
+/**
+ * The input the API reported. Its three counts split one total, so without one
+ * of them the other two say too little: null.
+ */
+function reportedInput(usage: ReportedInput | undefined): InputUse | null {
+  const input = usage?.input_tokens;
+  const cacheWrite = usage?.cache_creation_input_tokens;
+  const cacheRead = usage?.cache_read_input_tokens;
+  return isCount(input) && isCount(cacheWrite) && isCount(cacheRead)
+    ? { input, cacheWrite, cacheRead }
+    : null;
 }
 
 /** How long a reply may take from the request to Anthropic to its last byte. */
@@ -352,15 +377,24 @@ Hosted customers sign in at the Hosted Isomux dashboard and open their office fr
 export const SYSTEM_PROMPT = `${SITE_VOICE}
 ${ISOMUX_KNOWLEDGE}`;
 
-export function buildSystemPrompt(
-  page: unknown,
-  hasPageContext = false,
-): string {
+/**
+ * What the page adds after the shared prompt. It stays out of the cached block,
+ * so all pages read one cache entry.
+ */
+function pagePrompt(page: unknown, pageContext: unknown): string {
+  // Docs pages embed their markdown and pass it through. Cap at 20k chars so a
+  // runaway page can't blow the system-prompt budget.
+  const docs =
+    typeof pageContext === "string" && pageContext.trim()
+      ? `\n\n---\n## Current docs page\n\nThe visitor is reading this specific docs page. Use it as authoritative context when they ask about its contents. Quote it directly when answering specifics.\n\n<page-content>\n${pageContext.slice(0, 20_000)}\n</page-content>`
+      : "";
   if (page === "hosted") {
-    return `${SYSTEM_PROMPT}\n\nThe visitor is interested in Hosted Isomux. Answer for someone who wants a managed Isomux office.`;
+    return `\n\nThe visitor is interested in Hosted Isomux. Answer for someone who wants a managed Isomux office.${docs}`;
   }
-  if (hasPageContext) return SYSTEM_PROMPT;
-  return `${SYSTEM_PROMPT}\n\nAnswer for the Isomux option that fits the visitor's question. Do not assume they are self-hosting.`;
+  return (
+    docs ||
+    "\n\nAnswer for the Isomux option that fits the visitor's question. Do not assume they are self-hosting."
+  );
 }
 
 // --- Discord log ---
@@ -418,7 +452,7 @@ async function* parseAnthropicStream(
 ): AsyncGenerator<{
   type?: string;
   delta?: { type?: string; text?: string; stop_reason?: string };
-  message?: { usage?: { input_tokens?: unknown } };
+  message?: { usage?: ReportedInput };
   usage?: { output_tokens?: unknown };
 }> {
   const reader = body.getReader();
@@ -583,19 +617,14 @@ async function answer(req: Request, ip: string): Promise<Response> {
     );
   }
 
-  // Per-page context: docs pages embed their markdown and pass it through.
-  // Cap at 20k chars so a runaway page can't blow the system-prompt budget.
-  const hasPageContext =
-    typeof pageContext === "string" && Boolean(pageContext.trim());
-  let system = buildSystemPrompt(page, hasPageContext);
-  if (hasPageContext) {
-    const trimmed = pageContext.slice(0, 20_000);
-    system += `\n\n---\n## Current docs page\n\nThe visitor is reading this specific docs page. Use it as authoritative context when they ask about its contents. Quote it directly when answering specifics.\n\n<page-content>\n${trimmed}\n</page-content>`;
-  }
+  const pageText = pagePrompt(page, pageContext);
 
   // A part of the cost that the API does not report stays at the held value: a
   // reply cut short may be billed in full.
-  const tokens = mostTokens([system, ...messages.map((m) => m.content)]);
+  const tokens = mostTokens(SYSTEM_PROMPT, [
+    pageText,
+    ...messages.map((m) => m.content),
+  ]);
   const settle = budget.reserve(costUsd(tokens));
   if (!settle) {
     const response = jsonError(
@@ -654,7 +683,15 @@ async function answer(req: Request, ip: string): Promise<Response> {
         model: CHAT_MODEL.id,
         max_tokens: CHAT_MODEL.maxTokens,
         output_config: { effort: "medium" },
-        system,
+        system: [
+          {
+            type: "text",
+            text: SYSTEM_PROMPT,
+            // Kept for 5 minutes, and each read starts them again.
+            cache_control: { type: "ephemeral" },
+          },
+          { type: "text", text: pageText },
+        ],
         stream: true,
         messages: messages.map((m: { role: string; content: string }) => ({
           role: m.role,
@@ -702,16 +739,13 @@ async function answer(req: Request, ip: string): Promise<Response> {
         try {
           for await (const event of parseAnthropicStream(upstream.body!)) {
             if (event.type === "message_start")
-              tokens.input = reported(
-                event.message?.usage?.input_tokens,
-                tokens.input,
-              );
+              Object.assign(tokens, reportedInput(event.message?.usage));
             // The count is the total so far, also for a refusal.
-            if (event.type === "message_delta")
-              tokens.output = reported(
-                event.usage?.output_tokens,
-                tokens.output,
-              );
+            if (
+              event.type === "message_delta" &&
+              isCount(event.usage?.output_tokens)
+            )
+              tokens.output = event.usage.output_tokens;
             if (
               event.type === "message_delta" &&
               event.delta?.stop_reason === "refusal"
