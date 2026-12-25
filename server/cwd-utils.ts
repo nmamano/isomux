@@ -14,8 +14,10 @@ import {
 import { errMessage, errCode } from "../shared/errors.ts";
 import {
   claudeProjectDirIn,
+  claudeTranscriptPath,
   moveSessionFilesBetween,
 } from "./claude-session-files.ts";
+import { isSafeId } from "./safe-id.ts";
 
 // Resolve ~ in paths
 export function resolveCwd(cwd: string): string {
@@ -59,7 +61,10 @@ export function claudeSessionFileExists(
   env?: { [key: string]: string | undefined },
 ): boolean {
   refuseMemberEnv(env, "claudeSessionFileExists");
-  return existsSync(join(claudeProjectDir(cwd, env), `${sessionId}.jsonl`));
+  return (
+    isSafeId(sessionId) &&
+    existsSync(claudeTranscriptPath(claudeProjectDir(cwd, env), sessionId))
+  );
 }
 
 // Either env: an isolated member's transcript is looked up by their host.
@@ -69,8 +74,9 @@ export async function claudeSessionFileExistsOnHost(
   env?: { [key: string]: string | undefined },
 ): Promise<boolean> {
   if (!isMemberEnv(env)) return claudeSessionFileExists(cwd, sessionId, env);
+  if (!isSafeId(sessionId)) return false;
   return hostForEnv(env).fs.exists(
-    join(claudeProjectDir(cwd, env), `${sessionId}.jsonl`),
+    claudeTranscriptPath(claudeProjectDir(cwd, env), sessionId),
   );
 }
 
@@ -95,7 +101,8 @@ export function claudeSessionInterruptedByShutdown(
   sessionId: string,
   env?: { [key: string]: string | undefined },
 ): boolean {
-  const path = join(claudeProjectDir(cwd, env), `${sessionId}.jsonl`);
+  if (!isSafeId(sessionId)) return false;
+  const path = claudeTranscriptPath(claudeProjectDir(cwd, env), sessionId);
   let tail: string;
   try {
     const { size } = statSync(path);
@@ -145,7 +152,8 @@ const CLAUDE_SESSION_EMPTY_MAX_BYTES = 64 * 1024;
 // and no line has a string uuid. Everything else is "durable", an absent
 // file included: the path here is a computed one, and a miss there must not
 // drop a real conversation. A file over the size limit is "durable" without
-// a read, so a long transcript costs one stat.
+// a read, so a long transcript costs one stat. An id that is no safe file name
+// is "empty": no session has it.
 //
 // Known gap: a process killed after the send was accepted but before the CLI
 // created the file leaves no file, which reads as "durable"; its resume
@@ -156,7 +164,8 @@ export function claudeStoredSessionState(
   env?: { [key: string]: string | undefined },
 ): "empty" | "durable" {
   refuseMemberEnv(env, "claudeStoredSessionState");
-  const path = join(claudeProjectDir(cwd, env), `${sessionId}.jsonl`);
+  if (!isSafeId(sessionId)) return "empty";
+  const path = claudeTranscriptPath(claudeProjectDir(cwd, env), sessionId);
   let text: string;
   try {
     const size = statSync(path).size;
@@ -512,6 +521,7 @@ export function diagnoseProcessExit(
   ) {
     return msg("systemEntries.claudeSession.missingAfterExit", {
       session: sessionId.slice(0, 8),
+      // Only the text of the message: a throw here would hide the exit.
       paths: join(claudeProjectDir(cwd, env), `${sessionId}.jsonl`),
     });
   }

@@ -5,6 +5,7 @@
 import { existsSync, mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { errMessage } from "../shared/errors.ts";
+import { isSafeId, requireSafeId } from "./safe-id.ts";
 
 export interface SessionFilesMove {
   ok: boolean;
@@ -17,6 +18,15 @@ export function claudeProjectDirIn(configDir: string, cwd: string): string {
   return join(configDir, "projects", cwd.replace(/[^a-zA-Z0-9-]/g, "-"));
 }
 
+// The transcript of a session in its project folder. Throws for an id that is
+// no safe file name.
+export function claudeTranscriptPath(
+  projectDir: string,
+  sessionId: string,
+): string {
+  return join(projectDir, `${requireSafeId(sessionId)}.jsonl`);
+}
+
 // Rename the session's files from oldDir to newDir; a file already at the
 // destination stays. `moved` says whether a rename happened (a caller
 // reverses a partial move).
@@ -25,10 +35,12 @@ export function moveSessionFilesBetween(
   oldDir: string,
   newDir: string,
 ): SessionFilesMove {
+  if (!isSafeId(sessionId))
+    return { ok: false, moved: false, error: "The session id is not valid" };
   if (oldDir === newDir || !existsSync(oldDir))
     return { ok: true, moved: false };
-  const oldJsonl = join(oldDir, `${sessionId}.jsonl`);
-  const newJsonl = join(newDir, `${sessionId}.jsonl`);
+  const oldJsonl = claudeTranscriptPath(oldDir, sessionId);
+  const newJsonl = claudeTranscriptPath(newDir, sessionId);
   const oldSib = join(oldDir, sessionId);
   const newSib = join(newDir, sessionId);
   const moveJsonl = existsSync(oldJsonl) && !existsSync(newJsonl);

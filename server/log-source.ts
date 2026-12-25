@@ -24,7 +24,8 @@ import { existsSync } from "fs";
 import { readdir, stat } from "fs/promises";
 import type { LogEntry } from "../shared/types.ts";
 import { jsonlLineValues } from "./jsonl-line.ts";
-import { isSafeId, type LogSource, type SessionMeta } from "./log-search.ts";
+import type { LogSource, SessionMeta } from "./log-search.ts";
+import { isSafeId } from "./safe-id.ts";
 import { PRE_SESSION_LOG_ID } from "../shared/contract-shapes.ts";
 import {
   preSessionLogPath,

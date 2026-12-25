@@ -9,6 +9,7 @@
 //       <runId>/
 //         sessions.json                fork lineage + per-session usage (same shape as agent)
 //         <sessionId>.jsonl            append-only log
+import { requireSafeId } from "./safe-id.ts";
 import {
   applySplitWrite,
   type PersistedSplit,
@@ -185,7 +186,7 @@ function sessionLogFile(
   runId: string,
   sessionId: string,
 ): string {
-  return join(runDir(jobId, runId), `${sessionId}.jsonl`);
+  return join(runDir(jobId, runId), `${requireSafeId(sessionId)}.jsonl`);
 }
 
 export function loadRuns(jobId: string): CronjobRun[] {

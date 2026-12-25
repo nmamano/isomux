@@ -26,7 +26,6 @@
 
 import { ok, fail, type RouteHandler } from "../executor.ts";
 import {
-  isSafeId,
   parseLogQuery,
   type LogQuery,
   type RetrieveResult,
@@ -34,6 +33,7 @@ import {
   type SessionIndexOptions,
   type SessionIndexResult,
 } from "../../log-search.ts";
+import { isSafeId } from "../../safe-id.ts";
 import type { PendingPromptKind } from "../../../shared/types.ts";
 import type { LogInFlightTurn } from "../../../shared/contract-shapes.ts";
 

@@ -4,7 +4,6 @@ import {
   type SessionFilesPrepare,
 } from "../engine-session-store.ts";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
 import { claudeSessionStore } from "./claude/session-store.ts";
 import { withAgentSpawn } from "./claude/agent-spawn.ts";
 import {
@@ -152,6 +151,8 @@ import {
   claudeStoredSessionState,
   claudeTranscriptRestoredCostUSD,
 } from "../cwd-utils.ts";
+import { claudeTranscriptPath } from "../claude-session-files.ts";
+import { isSafeId, requireSafeId } from "../safe-id.ts";
 import type { CostStateRead } from "../agent-runner/frames.ts";
 import { CLAUDE_NATIVE_BIN } from "../engine-binaries.ts";
 import {
@@ -874,6 +875,7 @@ function claudeSessionFiles(
   sessionId: string,
   opts: { cwd: string; env?: { [key: string]: string | undefined } },
 ): SessionFiles {
+  requireSafeId(sessionId);
   return {
     root: claudeProjectDir(opts.cwd, opts.env),
     entries: [
@@ -1816,7 +1818,7 @@ export function createClaudeBackend(
       // on the agent's host, after the step, before the CLI starts. A
       // runner answers it in its spawn reply, before the CLI's output.
       const costState: CostStateRead = {
-        path: join(files.root, `${sessionId}.jsonl`),
+        path: claudeTranscriptPath(files.root, sessionId),
         sessionId,
       };
       if (hostForEnv(opts.env).kind === "runner") {
@@ -1856,6 +1858,8 @@ export function createClaudeBackend(
     // stored conversation is gone or empty, and treats a signed-out member
     // Codex as an office one".
     inspectStoredSession(sessionId, opts): StoredSessionState {
+      // No session has such an id, for either user.
+      if (!isSafeId(sessionId)) return "empty";
       if (isMemberEnv(opts.env)) return "durable";
       return claudeStoredSessionState(opts.cwd, sessionId, opts.env);
     },

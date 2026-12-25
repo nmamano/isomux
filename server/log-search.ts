@@ -25,6 +25,7 @@
 
 import type { LogEntry } from "../shared/types.ts";
 import { jsonlLineValues } from "./jsonl-line.ts";
+import { isSafeId } from "./safe-id.ts";
 import { storedSummary, storedTopic } from "./stored-session-text.ts";
 // The response shapes are the WIRE contract, so they live in shared/ next to
 // every other route shape; this module only implements them.
@@ -370,19 +371,6 @@ export function parseLogQuery(query: URLSearchParams): LogQuery | QueryError {
 
 function isTruthyFlag(raw: string | null): boolean {
   return raw === "1" || raw === "true" || raw === "yes";
-}
-
-// Ids that index into the log tree are validated to this shape BEFORE any path
-// is built from them, so no caller-supplied string can walk out of the log
-// directory via `..` or an absolute path.
-export function isSafeId(id: string): boolean {
-  if (id.length === 0 || id.length > 128) return false;
-  // "." and ".." pass the character class below but name directories. They are
-  // caught later anyway (an id must also appear in the agent's own session
-  // list), but rejecting them here means no reader has to reconstruct that
-  // argument to convince themselves a path cannot escape.
-  if (id === "." || id === "..") return false;
-  return /^[A-Za-z0-9._-]+$/.test(id);
 }
 
 // Compile a caller-supplied pattern, or null when it does not compile.

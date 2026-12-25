@@ -24,7 +24,7 @@ import {
   writeSync,
 } from "fs";
 import { constants as zlibConstants, gunzipSync, gzip } from "zlib";
-import { isSafeId } from "./log-search.ts";
+import { isSafeId, requireSafeId } from "./safe-id.ts";
 import { PRE_SESSION_LOG_ID } from "../shared/contract-shapes.ts";
 
 export const TRANSCRIPT_SUFFIX = ".jsonl";
@@ -59,11 +59,12 @@ export function sessionIdOfTranscript(
 }
 
 // The file that holds the session: the .jsonl when it exists, else the .gz,
-// else null.
+// else null. Null too for an id that is no safe file name.
 export function resolveTranscript(
   agentDir: string,
   sessionId: string,
 ): TranscriptFile | null {
+  if (!isSafeId(sessionId)) return null;
   const plain = join(agentDir, sessionId + TRANSCRIPT_SUFFIX);
   if (existsSync(plain)) return { path: plain, compressed: false };
   const packed = join(agentDir, sessionId + COMPRESSED_TRANSCRIPT_SUFFIX);
@@ -162,6 +163,7 @@ function writeDurably(
 // nothing when the .jsonl exists or there is no .gz. Throws when it fails, and
 // then leaves the .gz in place and no .jsonl.
 export function inflateTranscript(agentDir: string, sessionId: string): void {
+  requireSafeId(sessionId);
   const plain = join(agentDir, sessionId + TRANSCRIPT_SUFFIX);
   const packed = join(agentDir, sessionId + COMPRESSED_TRANSCRIPT_SUFFIX);
   if (existsSync(plain) || !existsSync(packed)) return;
@@ -181,6 +183,7 @@ export async function gzipTranscript(
   agentDir: string,
   sessionId: string,
 ): Promise<GzippedTranscript> {
+  requireSafeId(sessionId);
   const plain = join(agentDir, sessionId + TRANSCRIPT_SUFFIX);
   const { size, mtimeMs } = statSync(plain);
   const data = readFileSync(plain);
@@ -199,6 +202,7 @@ export function commitCompressed(
   source: { size: number; mtimeMs: number },
   gz: Buffer,
 ): { bytesBefore: number; bytesAfter: number } | null {
+  requireSafeId(sessionId);
   const plain = join(agentDir, sessionId + TRANSCRIPT_SUFFIX);
   const packed = join(agentDir, sessionId + COMPRESSED_TRANSCRIPT_SUFFIX);
   const now = statSync(plain);

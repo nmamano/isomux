@@ -1,10 +1,10 @@
 import { msg } from "../../../shared/i18n/log-message.ts";
 import { LocalizedError } from "../../localized-error.ts";
-import { join } from "node:path";
 import type {
   SessionStore,
   SessionStoreEntry,
 } from "@anthropic-ai/claude-agent-sdk";
+import { claudeTranscriptPath } from "../../claude-session-files.ts";
 import { claudeProjectDir } from "../../cwd-utils.ts";
 import { hostForEnv } from "../../member-hosts.ts";
 
@@ -27,7 +27,7 @@ export function claudeSessionStore(
         throw new LocalizedError(msg("systemEntries.claudeSession.invalid"));
       try {
         const text = await host.fs.readText(
-          join(projectDir, `${sessionId}.jsonl`),
+          claudeTranscriptPath(projectDir, sessionId),
         );
         return text
           .split("\n")
@@ -49,7 +49,7 @@ export function claudeSessionStore(
         throw new LocalizedError(msg("systemEntries.claudeSession.invalid"));
       }
       await host.fs.writeText(
-        join(projectDir, `${key.sessionId}.jsonl`),
+        claudeTranscriptPath(projectDir, key.sessionId),
         entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n",
         { exclusive: true, mode: 0o600 },
       );

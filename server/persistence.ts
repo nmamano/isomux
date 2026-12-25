@@ -68,6 +68,7 @@ import {
   MAX_UPLOAD_BYTES,
 } from "../shared/types.ts";
 import { errMessage } from "../shared/errors.ts";
+import { isSafeId, requireSafeId } from "./safe-id.ts";
 import { normalizePublicOrigin } from "../shared/public-origin.ts";
 import { sessionMessagePreview } from "../shared/session-label.ts";
 import {
@@ -195,6 +196,7 @@ export function appendLogOrThrow(
   // must never reach disk - guarded here as defense-in-depth so future callers
   // can't accidentally persist one by going through appendLog directly.
   if (entry.ephemeral) return;
+  requireSafeId(sessionId);
   entry = prepareLogEntry(entry);
   const agentDir = join(LOGS_DIR, agentId);
   mkdirSync(agentDir, { recursive: true });
@@ -395,13 +397,16 @@ export function readSessionsMap(agentId: string): SessionsMap {
 }
 
 // For a plan that must see every session (a member or agent move): the
-// strict read, with an error that names the agent.
+// strict read, with an error that names the agent. The plan makes file paths
+// of the keys, so it gets no key that is no safe file name.
 export function readSessionsMapOf(agent: {
   id: string;
   name: string;
 }): SessionsMap {
   try {
-    return readSessionsMap(agent.id);
+    return Object.fromEntries(
+      Object.entries(readSessionsMap(agent.id)).filter(([id]) => isSafeId(id)),
+    );
   } catch (err) {
     throw new Error(
       `cannot read the conversations of ${agent.name}: ${errMessage(err)}`,
@@ -1099,6 +1104,12 @@ export function listAgentSessions(agentId: string): {
   } catch {
     return [];
   }
+}
+
+// Whether listAgentSessions lists the session: the agent's log folder holds
+// its transcript, in either form.
+export function agentHasSession(agentId: string, sessionId: string): boolean {
+  return resolveTranscript(join(LOGS_DIR, agentId), sessionId) !== null;
 }
 
 // List every agent id that has a log directory on disk. Killed agents stay

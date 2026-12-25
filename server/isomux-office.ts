@@ -5926,6 +5926,8 @@ function buildExecutorDeps(
       resume: (agentId, sessionId) => {
         void agentManager.resume(agentId, sessionId).catch(() => {});
       },
+      hasSession: (agentId, sessionId) =>
+        agentManager.hasSession(agentId, sessionId),
       listSessions: (agentId) => ({
         sessions: agentManager.listSessions(agentId),
         currentSessionId: agentManager.getCurrentSessionId(agentId),

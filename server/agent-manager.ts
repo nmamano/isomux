@@ -112,6 +112,7 @@ import {
   loadSessionsMap,
   loadAgents,
   listAgentSessions,
+  agentHasSession,
   persistSessionTopic,
   persistSessionSummary,
   loadSessionSummaryState,
@@ -1779,6 +1780,15 @@ export function createAgentManager(deps: ManagerDeps) {
 
   function getCurrentSessionId(agentId: string): string | null {
     return agents.get(agentId)?.sessionManager.sessionId ?? null;
+  }
+
+  // Whether a member can pick the session: one that listSessions gives, or
+  // the current one, which has no transcript before its first line.
+  function hasSession(agentId: string, sessionId: string): boolean {
+    return (
+      sessionId === getCurrentSessionId(agentId) ||
+      agentHasSession(agentId, sessionId)
+    );
   }
 
   // Resolve a stable roomId to its GLOBAL index in officeState.rooms
@@ -6373,10 +6383,10 @@ export function createAgentManager(deps: ManagerDeps) {
     env: { [key: string]: string | undefined } | undefined,
   ): Promise<void> {
     const backend = getBackend(managed.info.agentType);
-    const files = backend.sessionFiles?.(sessionId, { cwd, env });
-    if (!files) return;
-    const host = hostForEnv(env);
     try {
+      const files = backend.sessionFiles?.(sessionId, { cwd, env });
+      if (!files) return;
+      const host = hostForEnv(env);
       await prepareOnHost(host, {
         ...files,
         store: sessionStoreDir(host.agentRoot(), agentId, sessionId),
@@ -6399,20 +6409,19 @@ export function createAgentManager(deps: ManagerDeps) {
     const env = managed.launchedSkillEnv;
     const backend = getBackend(managed.info.agentType);
     if (!sessionId || !env || !backend.sessionFiles) return;
-    const files = backend.sessionFiles(sessionId, {
-      cwd: managed.info.cwd,
-      env,
-    });
-    if (!files) return;
-    const host = hostForEnv(env);
-    const input = {
-      ...files,
-      agentStore: agentStoreDir(host.agentRoot(), agentId),
-      sessionId,
-    };
+    const { cwd } = managed.info;
     const previous = engineSessionKeeps.get(agentId) ?? Promise.resolve();
     const next = previous
-      .then(() => keepOnHost(host, input))
+      .then(async () => {
+        const files = backend.sessionFiles?.(sessionId, { cwd, env });
+        if (!files) return;
+        const host = hostForEnv(env);
+        await keepOnHost(host, {
+          ...files,
+          agentStore: agentStoreDir(host.agentRoot(), agentId),
+          sessionId,
+        });
+      })
       .then(
         () => engineSessionKeepFailed.delete(agentId),
         (err: unknown) => {
@@ -11830,6 +11839,7 @@ export function createAgentManager(deps: ManagerDeps) {
     askAnswerReached,
     getAgentCommands,
     listSessions,
+    hasSession,
     getCurrentSessionId,
     getAgentDisplay,
     editAgent,

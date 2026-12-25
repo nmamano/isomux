@@ -8,12 +8,13 @@
 // resume, a file the engine lost is linked back and every file of the
 // session is touched, so the engine's sweep does not delete it again.
 //
-// No imports beyond node: the agent runner and the member runtime bundle run
+// Imports only node and leaf modules: the agent runner and the member runtime bundle run
 // this file as the agent user or the member (entries engine-session-keep and
 // engine-session-prepare, and the runner's spawn handler).
 
 import * as nodeFs from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
+import { requireSafeId } from "./safe-id.ts";
 
 // The folder under an agent root that holds every agent's store.
 export const ENGINE_SESSIONS_DIR = "engine-sessions";
@@ -81,7 +82,7 @@ export function sessionStoreDir(
   agentId: string,
   sessionId: string,
 ): string {
-  return join(agentStoreDir(agentRoot, agentId), sessionId);
+  return join(agentStoreDir(agentRoot, agentId), requireSafeId(sessionId));
 }
 
 const errnoOf = (err: unknown): string | undefined =>
@@ -172,7 +173,7 @@ export function keepSessionFiles(
   input: KeepInput,
   fs: StoreFs = nodeFs,
 ): KeepResult {
-  const store = join(input.agentStore, input.sessionId);
+  const store = join(input.agentStore, requireSafeId(input.sessionId));
   const result: KeepResult = { kept: 0 };
   for (const name of sessionFileNames(input.root, input.entries, fs)) {
     const src = join(input.root, name);
@@ -395,6 +396,7 @@ export function putBackSession(
   root: string,
   dir: string,
 ): boolean {
+  requireSafeId(sessionId);
   let at = root;
   for (const part of relative(root, dir).split(sep).filter(Boolean)) {
     at = join(at, part);

@@ -16,11 +16,21 @@ import {
   getAgentTokenRaw,
 } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
-import { readFileSync, rmSync } from "fs";
+import {
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "fs";
+import { tmpdir } from "os";
 import type { ApiTokenCreateRes } from "../../shared/contract-shapes.ts";
 import { join } from "path";
 import { FakeBackend, type FakeSession } from "./fake-backend.ts";
 import { blockAtomicFileReplacement } from "./temp-state.ts";
+import { claudeProjectDir } from "../cwd-utils.ts";
+import { buildOfficeEnv } from "../env-loader.ts";
+import { commitCompressed, gzipTranscript } from "../transcript-files.ts";
 import { formatCronjobSenderPrefix } from "../../shared/identity.ts";
 
 describe("conversation REST", () => {
@@ -218,21 +228,264 @@ describe("conversation REST", () => {
       }
     });
 
-    it("resume -> 204; no sessionId -> 422", async () => {
+    const stateOf = (srv: TestServer, agentId: string) =>
+      srv.agentManager.getAllAgents().find((a) => a.id === agentId)?.state;
+
+    // The transcript Claude Code keeps of a session: a resume needs it.
+    function claudeKeeps(srv: TestServer, sessionId: string): void {
+      const dir = claudeProjectDir(srv.workDir, buildOfficeEnv());
+      if (!dir.startsWith(tmpdir()))
+        throw new Error(`not a test folder: ${dir}`);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, `${sessionId}.jsonl`), "{}\n");
+    }
+
+    // One message to the agent, sent and answered: its conversation holds the
+    // text and its transcript is on disk.
+    async function talk(
+      srv: TestServer,
+      rawSessionId: string,
+      agentId: string,
+      text: string,
+    ): Promise<void> {
+      const sent = await req(srv, "POST", `/api/agents/${agentId}/messages`, {
+        rawSessionId,
+        body: { text },
+      });
+      expect(sent.status).toBe(200);
+      const deadline = Date.now() + 3000;
+      for (;;) {
+        const state = stateOf(srv, agentId);
+        const shown = JSON.stringify(srv.agentManager.getAgentLogs(agentId));
+        if (state === "waiting_for_response" && shown.includes(text)) return;
+        if (Date.now() > deadline)
+          throw new Error(`no answered "${text}" in the chat: ${state}`);
+        await Bun.sleep(5);
+      }
+    }
+
+    async function currentSession(
+      srv: TestServer,
+      rawSessionId: string,
+      agentId: string,
+    ): Promise<string> {
+      const res = await req(srv, "GET", `/api/agents/${agentId}/sessions`, {
+        rawSessionId,
+      });
+      const id = (res.body as { currentSessionId: string | null })
+        .currentSessionId;
+      if (!id) throw new Error(`${agentId} has no current session`);
+      return id;
+    }
+
+    // An accepted resume ended: on the session, or in an error.
+    async function onSession(
+      srv: TestServer,
+      agentId: string,
+      sessionId: string,
+    ): Promise<void> {
+      const deadline = Date.now() + 3000;
+      while (srv.agentManager.getCurrentSessionId(agentId) !== sessionId) {
+        if (stateOf(srv, agentId) === "error") return;
+        if (Date.now() > deadline) throw new Error(`not on ${sessionId}`);
+        await Bun.sleep(5);
+      }
+    }
+
+    const resume = (
+      srv: TestServer,
+      rawSessionId: string,
+      agentId: string,
+      body: unknown,
+    ) =>
+      req(srv, "POST", `/api/agents/${agentId}/resume`, { rawSessionId, body });
+
+    it("resume with an id that is no session of the agent -> 404, and its conversation goes on", async () => {
       const srv = await startTestServer();
       server = srv;
       const owner = await srv.seedOwner("Morgan");
+      const val = await srv.seedMember("Val");
+      const mia = await srv.seedMember("Mia");
+      const r1 = srv.agentManager.getRooms()[0].id;
+      const r2 = srv.agentManager.createRoom("Second")!;
+      const access = await req(
+        srv,
+        "PUT",
+        `/api/users/${mia.username}/access`,
+        {
+          rawSessionId: owner.rawSessionId,
+          body: { allowedRooms: [r1] },
+        },
+      );
+      expect(access.status).toBeLessThan(300);
+      const x = await spawnAt(srv, "X", r1);
+      const y = await spawnAt(srv, "Y", r2);
+      await talk(srv, mia.rawSessionId, x.id, "text of X");
+      await talk(srv, owner.rawSessionId, y.id, "text of Y");
+      const xSession = await currentSession(srv, mia.rawSessionId, x.id);
+      const ySession = await currentSession(srv, owner.rawSessionId, y.id);
+      claudeKeeps(srv, xSession);
+      claudeKeeps(srv, ySession);
+      const posted = await req(srv, "POST", `/api/users/${val.username}/chat`, {
+        rawSessionId: owner.rawSessionId,
+        body: { text: "text for Val" },
+      });
+      expect(posted.status).toBe(201);
+      const pairs = join(srv.stateRoot, "member-dms");
+      const pair = readdirSync(pairs)[0];
+      const month = readdirSync(join(pairs, pair)).find((f) =>
+        f.endsWith(".jsonl"),
+      )!;
+      const files = [
+        join(pairs, pair, month),
+        join(srv.stateRoot, "logs", y.id, `${ySession}.jsonl`),
+      ];
+      const read = () => files.map((f) => readFileSync(f, "utf8"));
+      const before = read();
+      expect(before[0]).toContain("text for Val");
+      expect(before[1]).toContain("text of Y");
+
+      const ids = [
+        "no-such-session",
+        ySession,
+        ...files.map(
+          (file) => "../".repeat(20) + file.slice(1, -".jsonl".length),
+        ),
+      ];
+      const seen: unknown[] = [];
+      for (const [n, sessionId] of ids.entries()) {
+        const res = await resume(srv, mia.rawSessionId, x.id, { sessionId });
+        // A resume that was accepted ends before the next turn.
+        if (res.status === 204) await onSession(srv, x.id, sessionId);
+        await talk(srv, mia.rawSessionId, x.id, `next ${n}`);
+        const sock = await srv.connectWs(mia.rawSessionId);
+        await sock.waitFor("log_replay_complete");
+        const told = JSON.stringify(sock.messages);
+        sock.close();
+        seen.push({
+          sessionId,
+          status: res.status,
+          code: (res.body as { error?: { code: string } } | null)?.error?.code,
+          session: await currentSession(srv, mia.rawSessionId, x.id),
+          told: ["text of X", `next ${n}`, "text of Y", "text for Val"].filter(
+            (text) => told.includes(text),
+          ),
+        });
+      }
+      expect(seen).toEqual(
+        ids.map((sessionId, n) => ({
+          sessionId,
+          status: 404,
+          code: "not_found",
+          session: xSession,
+          told: ["text of X", `next ${n}`],
+        })),
+      );
+      expect(read()).toEqual(before);
+      expect(srv.fakeBackend.resumeSessionCount).toBe(0);
+    });
+
+    // Every session that GET /sessions lists can be resumed, in each form that
+    // an agent collects over time, and so can the current one.
+    it("resume with a session of the agent -> 204 and its chat; no sessionId -> 422", async () => {
+      const recovered: string[] = [];
+      const fakeBackend: FakeBackend = Object.assign(
+        new FakeBackend({
+          session: {
+            onSend: (_text, _attachments, session) =>
+              session.completeTurn({ text: "done" }),
+          },
+        }),
+        {
+          recoverStoredSession: async (sessionId: string) => {
+            recovered.push(sessionId);
+            fakeBackend.setStoredSessionState(sessionId, "durable");
+            fakeBackend.setSessionResumableError(sessionId, null);
+            return true;
+          },
+        },
+      );
+      const srv = await startTestServer({ fakeBackend });
+      server = srv;
+      const { rawSessionId } = await srv.seedOwner("Morgan");
       const r1 = srv.agentManager.getRooms()[0].id;
       const x = await spawnAt(srv, "X", r1);
-      const res = await req(srv, "POST", `/api/agents/${x.id}/resume`, {
-        rawSessionId: owner.rawSessionId,
-        body: { sessionId: "some-session" },
+      const agent = () =>
+        srv.agentManager.getAllAgents().find((a) => a.id === x.id)!;
+      const names = ["packed", "unlisted", "otherEngine", "missing", "last"];
+      const ids: Record<string, string> = {};
+      for (const name of names) {
+        if (name !== names[0]) {
+          const cleared = await req(
+            srv,
+            "POST",
+            `/api/agents/${x.id}/new-conversation`,
+            {
+              rawSessionId,
+              body: name === "missing" ? { agentType: "codex" } : {},
+            },
+          );
+          expect(cleared.status).toBe(204);
+        }
+        await talk(srv, rawSessionId, x.id, `text of ${name}`);
+        ids[name] = await currentSession(srv, rawSessionId, x.id);
+        claudeKeeps(srv, ids[name]);
+      }
+      expect(agent().agentType).toBe("codex");
+
+      const dir = join(srv.stateRoot, "logs", x.id);
+      const { source, gz } = await gzipTranscript(dir, ids.packed);
+      expect(commitCompressed(dir, ids.packed, source, gz)).not.toBeNull();
+      const mapPath = join(dir, "sessions.json");
+      const map = JSON.parse(readFileSync(mapPath, "utf8"));
+      expect(map[ids.unlisted]).toBeDefined();
+      delete map[ids.unlisted];
+      writeFileSync(mapPath, JSON.stringify(map));
+      expect(map[ids.otherEngine].agentType).toBe("claude");
+      fakeBackend.setStoredSessionState(ids.missing, "missing");
+      fakeBackend.setSessionResumableError(ids.missing, "not stored here");
+
+      const killed = await req(srv, "DELETE", `/api/agents/${x.id}`, {
+        rawSessionId,
       });
-      expect(res.status).toBe(204);
-      const missing = await req(srv, "POST", `/api/agents/${x.id}/resume`, {
-        rawSessionId: owner.rawSessionId,
-        body: {},
+      expect(killed.status).toBeLessThan(300);
+      const revived = await req(srv, "POST", `/api/agents/${x.id}/revive`, {
+        rawSessionId,
+        body: { roomId: r1, desk: 0 },
       });
+      expect(revived.status).toBeLessThan(300);
+
+      const listed = await req(srv, "GET", `/api/agents/${x.id}/sessions`, {
+        rawSessionId,
+      });
+      const { sessions } = listed.body as { sessions: SessionInfo[] };
+      expect(sessions.map((s) => s.sessionId).sort()).toEqual(
+        Object.values(ids).sort(),
+      );
+      for (const name of names) {
+        const back = await resume(srv, rawSessionId, x.id, {
+          sessionId: ids[name],
+        });
+        expect([name, back.status]).toEqual([name, 204]);
+        await onSession(srv, x.id, ids[name]);
+        await talk(srv, rawSessionId, x.id, `after ${name}`);
+        const shown = JSON.stringify(srv.agentManager.getAgentLogs(x.id));
+        expect([
+          name,
+          names.filter((n) => shown.includes(`text of ${n}`)),
+        ]).toEqual([name, [name]]);
+        if (name === "otherEngine") expect(agent().agentType).toBe("claude");
+      }
+      expect(recovered).toEqual([ids.missing]);
+
+      // The current session is the agent's own also with no transcript file.
+      rmSync(join(dir, `${ids.last}.jsonl`));
+      const again = await resume(srv, rawSessionId, x.id, {
+        sessionId: ids.last,
+      });
+      expect(again.status).toBe(204);
+
+      const missing = await resume(srv, rawSessionId, x.id, {});
       expect(missing.status).toBe(422);
     });
   });

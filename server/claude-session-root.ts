@@ -112,6 +112,7 @@ function missing(sessionId: string, cwd: string, roots: string[]): never {
   throw new LocalizedError(
     msg("systemEntries.claudeSession.missing", {
       session: sessionId.slice(0, 8),
+      // Only the text of the message: a throw here would hide the error.
       paths: roots
         .map((root) =>
           join(
