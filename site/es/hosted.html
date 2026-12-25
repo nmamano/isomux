@@ -105,6 +105,10 @@
         padding: 0;
         box-sizing: border-box;
       }
+      /* The top bar covers the top of the page: a jump stops below it. */
+      html {
+        scroll-padding-top: 60px;
+      }
 
       /* Palette and theme blocks are kept identical to site/index.html so the
          two pages stay in sync under every theme. */
@@ -158,11 +162,12 @@
         color-scheme: light;
       }
 
+      /* In the top bar, which stays in view. */
       .theme-toggle {
-        position: absolute;
-        top: 16px;
+        position: fixed;
+        top: 8px;
         right: 16px;
-        z-index: 90;
+        z-index: 91;
         width: 38px;
         height: 38px;
         border-radius: 50%;
@@ -220,11 +225,17 @@
 
       /* ---- Top bar ---- */
       .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 90;
         display: flex;
         align-items: center;
         justify-content: space-between;
+        height: 54px;
         /* Right: room for the theme button. */
-        padding: 16px 70px 0 24px;
+        padding: 0 66px 0 24px;
+        border-bottom: 1px solid var(--border);
+        background: var(--bg);
       }
       .brand {
         display: inline-flex;
@@ -276,21 +287,7 @@
         border-radius: 0.3em;
         color: var(--accent);
       }
-      .hero-links {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: center;
-        gap: 8px 24px;
-        margin-top: 20px;
-      }
-      .hero-links a:not(.btn) {
-        padding: 9px 0;
-        color: var(--text);
-        font-weight: 600;
-      }
-
-      /* The buttons, the live office and its pictures are kept identical to
+      /* The button, the live office and its pictures are kept identical to
          site/index.html. */
       .btn {
         display: inline-flex;
@@ -304,24 +301,6 @@
         transition: background 0.15s;
       }
 
-      /* A fill of its own in both modes: white on #16803f is 5.01:1, and on
-         the dark-mode accent green it fails AA (2.50:1). */
-      .btn-primary {
-        height: 36px;
-        padding: 0 20px;
-        background: #16803f;
-        color: #fff;
-      }
-      .btn-primary:hover {
-        background: #116932;
-        text-decoration: none;
-      }
-
-      .btn-large {
-        height: 44px;
-        padding: 0 22px;
-        font-size: 1rem;
-      }
       .btn-secondary {
         height: 36px;
         padding: 0 14px;
@@ -466,19 +445,67 @@
         max-width: 760px;
         margin-inline: auto;
       }
-      .plans h3 {
+      /* The whole card is the link. */
+      .plan {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        column-gap: 16px;
+        position: relative;
+        transition:
+          background 0.15s,
+          border-color 0.15s,
+          box-shadow 0.15s;
+      }
+      .plan:hover {
+        text-decoration: none;
+      }
+      .plan h3 {
         display: flex;
         flex-wrap: wrap;
         justify-content: space-between;
         gap: 0 12px;
       }
+      .plan p {
+        grid-area: 2 / 1;
+      }
+      .plan > b {
+        grid-area: 1 / 2 / 3;
+        align-self: center;
+        color: var(--accent);
+        font:
+          600 1.25rem/1 "Space Grotesk",
+          sans-serif;
+        transition: transform 0.15s;
+      }
       .price {
         color: var(--accent);
         white-space: nowrap;
       }
-      .plans-cta {
-        margin-top: 24px;
-        text-align: center;
+      @media (min-width: 701px) {
+        .plan:focus-visible {
+          outline: none;
+          border-color: var(--accent);
+          box-shadow: 0 4px 20px
+            color-mix(in srgb, var(--accent) 22%, transparent);
+        }
+      }
+      /* Not on a touch screen: a tap would leave the look. */
+      @media (hover: hover) {
+        .plan:hover > b {
+          transform: translateX(3px);
+        }
+      }
+      @media (hover: hover) and (min-width: 701px) {
+        .plan:hover {
+          border-color: var(--accent);
+          box-shadow: 0 4px 20px
+            color-mix(in srgb, var(--accent) 22%, transparent);
+        }
+      }
+      @media (hover: hover) and (max-width: 700px) {
+        .plan:hover {
+          background: color-mix(in srgb, var(--accent) 9%, var(--bg-surface));
+        }
       }
 
       /* ---- Questions ---- */
@@ -496,8 +523,8 @@
         color: var(--text-dim);
         font-size: 1rem;
       }
-      /* The access answer folds: closed, it shows the first ~2 lines with an
-         ellipsis, and the disclosure wedge sits on the answer itself. */
+      /* The access answer folds: closed, it stops after the provider's name with
+         an ellipsis and a "read more" button, at every width. */
       .faq summary {
         cursor: pointer;
         list-style: none;
@@ -507,17 +534,28 @@
       }
       /* Inline wedge at the start of the answer. \25B8/\25BE, not \25B6:
          iOS emoji-renders the latter. */
-      .faq summary span::before {
+      .faq summary > span::before {
         content: "\25B8  ";
       }
-      .faq details[open] summary span::before {
+      .faq details[open] summary > span::before {
         content: "\25BE  ";
       }
-      .faq details:not([open]) summary span {
-        display: -webkit-box;
-        -webkit-line-clamp: 2;
-        -webkit-box-orient: vertical;
-        overflow: hidden;
+      .faq details:not([open]) .rest,
+      .faq details[open] .more {
+        display: none;
+      }
+      .faq .more b {
+        padding: 0.15em 0.6em;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--bg-card);
+        color: var(--accent);
+        font-size: 0.92em;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .faq summary:hover .more b {
+        border-color: var(--accent);
       }
       .faq details p {
         margin-top: 10px;
@@ -544,51 +582,80 @@
       }
       @media (max-width: 700px) {
         .topbar {
+          height: 50px;
           padding-left: 16px;
         }
+        .theme-toggle {
+          top: 6px;
+        }
         .hero {
-          padding: 24px 16px 0;
+          padding: 16px 16px 0;
         }
         .hero h1 {
-          font-size: 1.95rem;
+          margin-bottom: 6px;
+          font-size: 1.85rem;
         }
+        /* Two lines from 360px. */
         .hero .tagline {
-          font-size: 1.1rem;
+          font-size: min(1rem, 4.15vw);
+          line-height: 1.5;
         }
         /* From edge to edge; the picture's four rooms get their names. */
         .whole-office {
-          margin-inline: -16px;
+          margin: 10px -16px 0;
         }
+        /* The landing's name signs. The top row's right end is on the upper left
+           edge of its room, the bottom row's left end on the lower right one.
+           They scale with the picture. */
         .whole-office .room-names {
           position: absolute;
           inset: 0;
           z-index: 3;
-          display: grid;
-          grid-template: repeat(2, 1fr) / repeat(2, 1fr);
-          padding: calc(100cqw * 6 / 390);
-          text-align: left;
-          font:
-            700 calc(100cqw * 16 / 390) / 1.1 "Space Grotesk",
-            sans-serif;
-          color: var(--text);
-          text-shadow:
-            0 0 4px var(--bg),
-            0 0 10px var(--bg);
+          display: block;
+          font-size: calc(100cqw * 11.5 / 390);
+          line-height: 1.5;
         }
-        .whole-office span:nth-child(n + 3) {
-          align-self: end;
+        .room-names span {
+          position: absolute;
+          left: 17%;
+          top: 7%;
+          transform: translate(-100%, -50%);
+          padding: 0 0.6em;
+          border: 1px solid #8f8576;
+          border-radius: 3px;
+          background: #fbf7ef;
+          box-shadow: 1px 2px 0 rgba(0, 0, 0, 0.28);
+          color: #3b352d;
+          font-weight: 650;
+          white-space: nowrap;
+        }
+        .room-names span:nth-child(2) {
+          left: 66.1%;
+        }
+        .room-names span:nth-child(n + 3) {
+          left: 32.3%;
+          top: 93.4%;
+          transform: translate(0, -50%);
+        }
+        .room-names span:nth-child(4) {
+          left: 81.4%;
         }
         section {
-          padding: 32px 16px;
+          padding: 20px 16px;
         }
         section h2 {
+          margin-bottom: 6px;
           font-size: min(1.65rem, 7vw);
+        }
+        .section-intro {
+          font-size: 1rem;
+          line-height: 1.5;
         }
         .grid,
         .steps {
           grid-template-columns: 1fr;
           gap: 8px;
-          margin-top: 20px;
+          margin-top: 14px;
         }
         .grid > * {
           padding: 12px 14px;
@@ -597,6 +664,36 @@
         .grid h3 {
           margin-bottom: 4px;
           font-size: 1.1rem;
+        }
+        /* One box, as the landing's cards. Its colour shows in the gap: the line
+           between the plans. */
+        .plans {
+          gap: 1px;
+          overflow: hidden;
+          border: 1px solid var(--border);
+          border-radius: 12px;
+          background: var(--border);
+        }
+        .plan {
+          column-gap: 12px;
+          border: 0;
+          border-radius: 0;
+        }
+        .plan:focus-visible {
+          outline: none;
+        }
+        .plan:focus-visible::before {
+          content: "";
+          position: absolute;
+          inset: 3px;
+          border: 2px solid var(--accent);
+          border-radius: 8px;
+        }
+        .faq h3 {
+          margin-top: 18px;
+        }
+        .legal-note {
+          padding: 0 16px 12px;
         }
         .steps h3 {
           display: flex;
@@ -609,6 +706,13 @@
           height: 24px;
           margin: 0;
           font-size: 0.85rem;
+        }
+      }
+      /* The longest "Sign in" keeps off the logo. */
+      @media (max-width: 350px) {
+        .topbar .btn {
+          padding: 0 9px;
+          font-size: 0.82rem;
         }
       }
     </style>
@@ -638,7 +742,9 @@
         </svg>
         Isomux
       </a>
-      <a class="btn btn-secondary" href="https://cloud.isomux.com?lang=es"
+      <a
+        class="btn btn-secondary"
+        href="https://cloud.isomux.com/signin?lang=es"
         >Iniciar sesión</a
       >
     </header>
@@ -651,10 +757,6 @@
         <span class="address"><span>tu nombre</span>.isomux.app</span>, en tu
         propio servidor privado.
       </p>
-      <div class="hero-links">
-        <a class="btn btn-primary btn-large" href="#plans">Ver planes</a>
-        <a href="/demo?lang=es">Ver la demo</a>
-      </div>
       <!-- The landing's whole office: a picture, then the live demo
            (site/landing.js). -->
       <a
@@ -698,6 +800,41 @@
         </div>
       </a>
     </div>
+
+    <!-- Plans -->
+    <section id="plans">
+      <h2>Planes</h2>
+      <p class="section-intro">
+        Los planes cubren solo el servidor: los agentes funcionan con tus
+        propias suscripciones.
+      </p>
+      <!-- Prices are also shown on https://www.everydev.ai/tools/isomux: when
+           they change, send the correction there (Suggest an edit). -->
+      <div class="grid plans">
+        <a
+          class="plan"
+          href="https://cloud.isomux.com/signin?plan=office&amp;lang=es"
+        >
+          <h3>Entry <span class="price">9 USD/mes</span></h3>
+          <p>
+            4 vCPU, 8 GB de RAM, 100 GB de SSD; para una oficina personal o un
+            equipo pequeño.
+          </p>
+          <b aria-hidden="true">&rarr;</b>
+        </a>
+        <a
+          class="plan"
+          href="https://cloud.isomux.com/signin?plan=poweruser&amp;lang=es"
+        >
+          <h3>Poweruser <span class="price">19 USD/mes</span></h3>
+          <p>
+            8 vCPU, 24 GB de RAM, 300 GB de SSD; para cargas que piden mucha
+            memoria.
+          </p>
+          <b aria-hidden="true">&rarr;</b>
+        </a>
+      </div>
+    </section>
 
     <!-- How it works -->
     <section id="how">
@@ -782,40 +919,6 @@
       </div>
     </section>
 
-    <!-- Plans -->
-    <section id="plans">
-      <h2>Planes</h2>
-      <p class="section-intro">
-        Los planes cubren solo el servidor: los agentes funcionan con tus
-        propias suscripciones.
-      </p>
-      <!-- Prices are also shown on https://www.everydev.ai/tools/isomux: when
-           they change, send the correction there (Suggest an edit). -->
-      <div class="grid plans">
-        <div>
-          <h3>Entry <span class="price">9 USD/mes</span></h3>
-          <p>
-            4 vCPU, 8 GB de RAM, 100 GB de SSD; para una oficina personal o un
-            equipo pequeño.
-          </p>
-        </div>
-        <div>
-          <h3>Poweruser <span class="price">19 USD/mes</span></h3>
-          <p>
-            8 vCPU, 24 GB de RAM, 300 GB de SSD; para cargas que piden mucha
-            memoria.
-          </p>
-        </div>
-      </div>
-      <p class="plans-cta">
-        <a
-          class="btn btn-primary btn-large"
-          href="https://cloud.isomux.com?lang=es"
-          >Elige un plan</a
-        >
-      </p>
-    </section>
-
     <!-- FAQ -->
     <section id="faq" class="faq">
       <h2>Preguntas</h2>
@@ -870,12 +973,15 @@
             Alquilamos el VPS a proveedores asentados como
             <a href="https://contabo.com" target="_blank" rel="noopener"
               >Contabo</a
-            >, así que técnicamente tienen acceso, aunque sus propios términos
-            de privacidad les prohíben usarlo.
-            <strong>Nosotros solo entramos mientras lo montamos.</strong>
-            La primera vez que visitas la oficina se te pide pulsar un botón
-            para avisarnos; entonces borramos nuestra clave de acceso. A partir
-            de ahí solo entra la gente a la que invites.
+            ><span class="more">… <b>Leer más</b></span
+            ><span class="rest"
+              >, así que técnicamente tienen acceso, aunque sus propios términos
+              de privacidad les prohíben usarlo.
+              <strong>Nosotros solo entramos mientras lo montamos.</strong>
+              La primera vez que visitas la oficina se te pide pulsar un botón
+              para avisarnos; entonces borramos nuestra clave de acceso. A
+              partir de ahí solo entra la gente a la que invites.</span
+            >
           </span>
         </summary>
         <p>

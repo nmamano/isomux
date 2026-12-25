@@ -133,13 +133,34 @@
   outline-offset: -2px;
 }
 
+/* On a phone: the name and the language menu on one line, and the link groups
+   side by side below. */
 @media (max-width: 640px) {
   .site-footer {
     flex-direction: column;
-    padding: 24px 16px 32px;
+    align-items: stretch;
+    gap: 18px;
+    padding: 20px 16px 28px;
+    font-size: 0.85rem;
+  }
+  .site-footer .footer-brand {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .lang-switch .lang-menu {
+    left: auto;
+    right: 0;
   }
   .site-footer .footer-columns {
-    flex-direction: column;
-    gap: 22px;
+    justify-content: space-between;
+    gap: 20px 8px;
+  }
+}
+/* Three groups do not fit in every language. */
+@media (max-width: 350px) {
+  .site-footer .footer-columns {
+    display: grid;
+    grid-template-columns: repeat(2, auto);
   }
 }

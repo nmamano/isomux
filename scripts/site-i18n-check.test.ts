@@ -23,6 +23,7 @@ import { beforeAll, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { main as buildDocs } from "./build-docs.ts";
+import { PLANS } from "../control-plane/plans.ts";
 import { SITE_LANGUAGE_PATH } from "../shared/i18n/site-url.ts";
 import { SUPPORTED_LANGUAGES } from "../shared/languages.ts";
 
@@ -202,6 +203,31 @@ function switchItems(block: string): SwitchItem[] {
       current: a["aria-current"] === "page",
       text: m[2].trim(),
     };
+  });
+}
+
+type StorefrontLink = {
+  path: string;
+  query: Record<string, string>;
+  html: string;
+};
+
+/** Every link to cloud.isomux.com, with what the link holds. */
+function storefrontLinks(html: string): StorefrontLink[] {
+  return [
+    ...withoutComments(html).matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/g),
+  ].flatMap((m) => {
+    const href = attributesOf(m[1]).href ?? "";
+    if (!href.startsWith("https://cloud.isomux.com")) return [];
+    // In an attribute, "&" between two parameters is written "&amp;".
+    const url = new URL(href.replaceAll("&amp;", "&"));
+    return [
+      {
+        path: url.pathname,
+        query: Object.fromEntries(url.searchParams),
+        html: m[2],
+      },
+    ];
   });
 }
 
@@ -399,43 +425,37 @@ describe("public site in four languages", () => {
     });
 
     if (row.family === "hosted") {
-      it(`${name} carries its language to the storefront`, () => {
-        const cloudLinksOf = (page: Row) =>
-          tags(read(page), "a")
-            .map((a) => a.href)
-            .filter((href) => href?.startsWith("https://cloud.isomux.com"));
-        const english = PAGES.find(
-          (candidate) =>
-            candidate.lang === "en" && candidate.family === "hosted",
+      it(`${name} sells each plan at its own link and has one plain sign-in link, in its language`, () => {
+        const lang: Record<string, string> =
+          row.lang === "en" ? {} : { lang: row.lang };
+        const links = storefrontLinks(read(row));
+        const plans = links.filter(({ query }) => "plan" in query);
+        // The plan a card names, the price it shows and the plan it opens: a
+        // swapped id sells the other plan at the wrong price.
+        expect(
+          plans.map(({ path, query, html }) => {
+            const [price] = blocksOf(html, "span", "price");
+            return {
+              path,
+              query,
+              label: renderedText(
+                html.match(/<h3\b[^>]*>([\s\S]*?)<span\b/)?.[1] ?? "",
+              ),
+              usd: Number(price?.match(/\d+/)?.[0]),
+            };
+          }),
+        ).toEqual(
+          PLANS.map((plan) => ({
+            path: "/signin",
+            query: { plan: plan.id, ...lang },
+            label: plan.label,
+            usd: plan.customerPrice!.amounts.USD,
+          })),
         );
-        if (!english) throw new Error("missing English hosted page");
-        const cloudLinks = cloudLinksOf(row);
-        expect(cloudLinks.length).toBeGreaterThan(0);
-        expect(cloudLinks.length).toBe(cloudLinksOf(english).length);
-        for (const href of cloudLinks) {
-          const linked = new URL(href);
-          expect(linked.searchParams.get("lang")).toBe(
-            row.lang === "en" ? null : row.lang,
-          );
-        }
-      });
-    }
-
-    if (row.family === "hosted") {
-      it(`${name} says which language the legal pages are in`, () => {
-        const notes = blocksOf(read(row), "p", "legal-note");
-        expect(notes.length).toBe(1);
-        expect(renderedText(notes[0]).length).toBeGreaterThan(0);
-        if (row.lang !== "en") {
-          const english = PAGES.find(
-            (candidate) =>
-              candidate.lang === "en" && candidate.family === "hosted",
-          );
-          if (!english) throw new Error("missing English hosted page");
-          const englishNote = blocksOf(read(english), "p", "legal-note");
-          expect(englishNote.length).toBe(1);
-          expect(renderedText(notes[0])).not.toBe(renderedText(englishNote[0]));
-        }
+        const others = links.filter(({ query }) => !("plan" in query));
+        expect(others.map(({ path, query }) => ({ path, query }))).toEqual([
+          { path: "/signin", query: lang },
+        ]);
       });
     }
 
@@ -480,6 +500,22 @@ describe("public site in four languages", () => {
       });
     }
   }
+});
+
+describe("the note on the legal pages, which are in English only", () => {
+  it("is on each translated Hosted page, in its own words, and not on the English one", () => {
+    const notes = PAGES.filter(({ family }) => family === "hosted").flatMap(
+      (row) =>
+        blocksOf(read(row), "p", "legal-note").map((note) => ({
+          lang: row.lang,
+          text: renderedText(note),
+        })),
+    );
+    expect(notes.map(({ lang }) => lang).sort()).toEqual(["ca", "es", "zh"]);
+    for (const { lang, text } of notes) expect(text, lang).not.toBe("");
+    // A note copied from another language's page.
+    expect(new Set(notes.map(({ text }) => text)).size).toBe(notes.length);
+  });
 });
 
 describe("how the checker resolves a reference", () => {
