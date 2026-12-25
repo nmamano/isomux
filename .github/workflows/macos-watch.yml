@@ -1,0 +1,147 @@
+name: Watch macOS boot
+
+# Follows each "macOS boot" run, so that a red run and its mail mean that a
+# test failed. When GitHub has no free Mac, it gives up on the job after 15
+# minutes and the run is red although nothing was tested, also with
+# continue-on-error. So after 12 minutes this workflow cancels the run (a
+# cancelled run is not red) and starts it again, 2 times at most.
+#
+# It never cancels while a job runs or after one failed. The first attempt
+# that fails is red by itself. A later attempt was started by the workflow
+# token, which has no mailbox: there this workflow is red in its place.
+#
+# It holds a write token and also follows pull requests from forks. So it
+# checks out nothing, and run data reaches the script only through env.
+on:
+  workflow_run:
+    workflows: [macOS boot]
+    # Once per run, not for a restart: one watcher follows all attempts.
+    types: [requested]
+
+permissions:
+  actions: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    # The script ends itself before this: GitHub's own stop mails nobody.
+    timeout-minutes: 90
+
+    steps:
+      - name: Follow the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          max_attempts=3
+          mac_wait=$((12 * 60))
+          deadline=$(($(date +%s) + 80 * 60))
+          runs="repos/$GH_REPO/actions/runs/$RUN_ID"
+          attempt=1
+          errors=0
+          cancelled=no # this script cancelled this attempt
+          acted=no     # it cancelled or restarted the run at least once
+
+          link() { echo "https://github.com/$GH_REPO/actions/runs/$RUN_ID/attempts/$attempt"; }
+          done_ok() { echo "$1 $(link)"; exit 0; }
+          red() { echo "::error title=macOS boot::$1 $(link)"; exit 1; }
+          # Before the first cancel or restart, the run speaks for itself.
+          unclear() {
+            if [ "$acted" = yes ]; then red "$1"; fi
+            echo "::warning title=macOS boot::$1 $(link)"
+            exit 0
+          }
+          failed_read() {
+            errors=$((errors + 1))
+            if [ "$errors" -ge 10 ]; then unclear "GitHub's API does not answer."; fi
+          }
+
+          # Counts, in this order: all jobs; not completed; waiting for a Mac;
+          # passed; ran and failed; ran and was cancelled; ended with no Mac;
+          # then the time at which the oldest waiting job was created.
+          count='
+            def ran: (.runner_id // 0) != 0 or (.steps | length) > 0;
+            def open: .status != "completed";
+            def waits: open and .status != "in_progress" and (ran | not);
+            def passed: .conclusion == "success" or .conclusion == "skipped";
+            [.jobs[]] | [
+              length,
+              (map(select(open)) | length),
+              (map(select(waits)) | length),
+              (map(select(passed)) | length),
+              (map(select((open or passed | not) and ran and .conclusion != "cancelled")) | length),
+              (map(select((open or passed | not) and ran and .conclusion == "cancelled")) | length),
+              (map(select((open or passed | not) and (ran | not))) | length),
+              (map(select(waits) | .created_at | fromdateiso8601) | min // 0)
+            ] | map(tostring) | join(" ")'
+
+          first=yes
+          while true; do
+            if [ "$first" = no ]; then sleep 60; fi
+            first=no
+            now=$(date +%s)
+            if [ "$now" -ge "$deadline" ]; then unclear "The run did not end in 80 minutes."; fi
+
+            run=$(gh api "$runs" --jq '"\(.run_attempt) \(.status) \(.conclusion)"') || { failed_read; continue; }
+            read -r shown status conclusion <<<"$run"
+            if [ "$shown" -gt "$attempt" ]; then done_ok "Someone else started the run again."; fi
+            # After a restart, the API can still show the attempt before it.
+            if [ "$shown" -lt "$attempt" ]; then continue; fi
+            if [ "$status" = completed ]; then
+              case "$conclusion" in
+                success) done_ok "The run passed." ;;
+                cancelled) if [ "$cancelled" = no ]; then done_ok "Someone else cancelled the run."; fi ;;
+                failure) ;;
+                *) unclear "The run ended as $conclusion." ;;
+              esac
+            fi
+
+            jobs=$(gh api "$runs/attempts/$attempt/jobs" --jq "$count") || { failed_read; continue; }
+            read -r all open waiting passed failed cut no_mac oldest <<<"$jobs"
+
+            if [ "$status" != completed ]; then
+              errors=0
+              if [ "$waiting" -gt 0 ] && [ $((passed + waiting)) -eq "$all" ] && [ $((now - oldest)) -ge "$mac_wait" ]; then
+                echo "No free Mac for 12 minutes: attempt $attempt is cancelled."
+                cancelled=yes
+                acted=yes
+                gh run cancel "$RUN_ID" || echo "The cancel failed."
+              fi
+              continue
+            fi
+
+            # The job list can be behind the run.
+            if [ "$all" -eq 0 ] || [ "$open" -gt 0 ]; then continue; fi
+
+            # In a red run, a job that ran and was cancelled met its time limit.
+            if [ "$failed" -gt 0 ] ||
+              { [ "$conclusion" = failure ] && { [ "$cut" -gt 0 ] || [ "$no_mac" -eq 0 ]; }; }; then
+              if [ "$attempt" -eq 1 ] && [ "$conclusion" = failure ]; then
+                done_ok "A job failed on a Mac: the run is red."
+              fi
+              red "A job failed on a Mac."
+            fi
+            if [ $((cut + no_mac)) -eq 0 ]; then done_ok "Every job passed before the cancel."; fi
+
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              text="GitHub had no free Mac in $max_attempts attempts. This commit is not tested on every Mac."
+              echo "::warning title=macOS boot::$text $(link)"
+              echo "$text $(link)" >>"$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            # A restart would test an old commit when a newer run exists.
+            newest=$(gh api -X GET "repos/$GH_REPO/actions/workflows/macos.yml/runs" \
+              -f branch="$RUN_BRANCH" -f event="$RUN_EVENT" -f per_page=1 \
+              --jq '.workflow_runs[].id') || { failed_read; continue; }
+            if [ "$newest" != "$RUN_ID" ]; then done_ok "A newer run exists ($newest)."; fi
+
+            acted=yes
+            gh run rerun "$RUN_ID" --failed || red "No Mac was free, and the restart failed."
+            echo "Attempt $attempt got no Mac: the run starts again."
+            attempt=$((attempt + 1))
+            cancelled=no
+            errors=0
+          done

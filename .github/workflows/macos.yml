@@ -4,19 +4,46 @@ name: macOS boot
 # The local install guide supports macOS, and nothing else in CI runs there.
 # This job boots the office on real Macs (Apple silicon and Intel) the way the
 # guide does, and fails if it does not answer HTTP.
+#
+# A change to only the paths below starts no run: it is not macOS-specific, and
+# Macs are scarce. Keep the two lists the same.
+# GitHub reads no path filter for a tag, so each release gets a run.
+# macos-watch.yml follows each run and starts it again when a job got no Mac.
 on:
   push:
     branches:
       - main
+    tags:
+      - "v*"
+    paths-ignore:
+      - "site/**"
+      - "site-host/**"
+      - "docs/**"
+      - "internal-docs/**"
+      - "formal/**"
+      - "**/*.md"
   pull_request:
     types:
       - opened
       - reopened
       - synchronize
+    paths-ignore:
+      - "site/**"
+      - "site-host/**"
+      - "docs/**"
+      - "internal-docs/**"
+      - "formal/**"
+      - "**/*.md"
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# A new push cancels the run of the one before. A restarted run waits instead:
+# it must not cancel the run of a newer commit.
+concurrency:
+  group: macos-boot-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.run_attempt == 1 }}
 
 jobs:
   boot:
@@ -29,6 +56,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
 
+    # Each step that runs a command has its own limit. GitHub ends a job at its
+    # limit as cancelled, which sends no mail; a step at its limit fails.
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,11 +68,13 @@ jobs:
           bun-version-file: package.json
 
       - name: Install dependencies
+        timeout-minutes: 10
         run: bun install --frozen-lockfile
 
       # Agent turns need provider credentials, which CI does not have. Check
       # that the darwin builds of both agent CLIs installed and run.
       - name: Run the Claude and Codex CLIs
+        timeout-minutes: 10
         run: |
           arch=arm64
           if [ "$(uname -m)" = "x86_64" ]; then arch=x64; fi
@@ -54,13 +85,15 @@ jobs:
       # versions: bsdtar for backups, code signing for the compiled Codex
       # safety hook, the Chrome app bundle for previews, the Keychain for the
       # Claude sign-in check, and LOCAL_PEERCRED for the admin socket's caller
-      # check.
+      # check. In this and the next steps, --timeout is the limit for a test
+      # that sets none of its own: the Intel Macs need up to 7 s for some.
       - name: Run the tests for macOS-specific behavior
+        timeout-minutes: 10
         env:
           ISOMUX_TEST_MAC_KEYCHAIN: "1"
           ISOMUX_TEST_REAL_PREVIEW: "1"
         run: >-
-          bun test server/backup.test.ts
+          bun test --timeout 20000 server/backup.test.ts
           server/backends/codex/safety-hook.test.ts
           server/backends/codex/safety-hook-install.test.ts
           server/test-support/preview-capture.test.ts
@@ -72,20 +105,22 @@ jobs:
 
       # Codex lists a hook and reports its trust without a real login.
       - name: Check that Codex trusts the installed safety hook
+        timeout-minutes: 10
         run: |
           auth="$RUNNER_TEMP/codex-auth"
           mkdir -p "$auth"
           echo '{"OPENAI_API_KEY":"sk-isomux-ci-placeholder"}' > "$auth/auth.json"
-          ISOMUX_TEST_LIVE=1 ISOMUX_TEST_CODEX_AUTH_HOME="$auth" bun test server/backends/codex/safety-hook-install.live.test.ts
+          ISOMUX_TEST_LIVE=1 ISOMUX_TEST_CODEX_AUTH_HOME="$auth" bun test --timeout 20000 server/backends/codex/safety-hook-install.live.test.ts
 
       # OpenCode's authority broker and server supervisor use macOS system
       # calls here. The last file runs a real turn on the pinned OpenCode
       # server against a mock provider, so it needs no key.
       - name: Test OpenCode process identity, server lock and authority broker
+        timeout-minutes: 10
         env:
           ISOMUX_TEST_OPENCODE: "1"
         run: >-
-          bun test
+          bun test --timeout 20000
           server/backends/opencode/darwin-libsystem.test.ts
           server/backends/opencode/platform.test.ts
           server/backends/opencode/supervisor.lock.test.ts
@@ -95,6 +130,7 @@ jobs:
           server/backends/opencode/authority-broker.opencode.test.ts
 
       - name: Boot the office and check that it answers HTTP
+        timeout-minutes: 10
         env:
           ISOMUX_HOME: ${{ runner.temp }}/isomux-home
           PORT: "4000"
