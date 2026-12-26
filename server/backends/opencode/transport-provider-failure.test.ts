@@ -10,7 +10,11 @@ import {
 } from "./transport-failures.ts";
 import { fixtureTurn, modelRow, type FakeTurn } from "./fake-opencode-v2.ts";
 import { providerRefusal } from "../provider-text.ts";
-import { failingTurn } from "../../test-support/opencode-turn-edits.ts";
+import {
+  editedTurn,
+  failingTurn,
+  terminalIndex,
+} from "../../test-support/opencode-turn-edits.ts";
 import { setup, english, closeTransports } from "./transport-fixture.ts";
 
 afterEach(closeTransports);
@@ -25,6 +29,40 @@ describe("OpenCode 2 failures (T10)", () => {
     expect(english(end!.error!)).toContain(
       english(providerRefusal("provider", "probe bad request 500 tokens")),
     );
+  });
+
+  it("words the last failed step's error when the turn's end carries none", async () => {
+    const h = setup({
+      fake: {
+        turns: [
+          editedTurn("text-reasoning", (frames) => {
+            const end = frames[terminalIndex(frames)];
+            const { sessionID } = end.data;
+            return [
+              ...frames.slice(0, terminalIndex(frames)),
+              {
+                ...end,
+                type: "session.step.failed",
+                data: {
+                  sessionID,
+                  assistantMessageID: "msg_failed_step",
+                  error: {
+                    type: "provider.error",
+                    message: "provider says no",
+                    status: 422,
+                  },
+                },
+              },
+              { ...end, type: "session.execution.failed", data: { sessionID } },
+            ];
+          }),
+        ],
+      },
+    });
+    const { end } = await h.turn();
+    expect(end?.status).toBe("failed");
+    // MUTANT: only the end's own error counts, and the words are lost.
+    expect(english(end!.error!)).toContain("provider says no");
   });
 
   it("never reads the provider's response body", async () => {

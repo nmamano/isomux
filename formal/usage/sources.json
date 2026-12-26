@@ -72,7 +72,7 @@
     {
       "path": "server/backends/opencode/transport.ts",
       "symbols": {
-        "OpenCodeTransport.turnEmitter": "55e2c1dd52d88f6a2d16ba6fa0a186cf67c7e824a5f21f589ba43afcce97dd45"
+        "OpenCodeTransport.turnEmitter": "2e6ea86d849125521d86e3aa9c4249c914f418f33ec8bfa00dc42bcf780338f5"
       }
     },
     {

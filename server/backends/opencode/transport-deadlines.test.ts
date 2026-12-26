@@ -11,7 +11,7 @@ import {
   OPENCODE_SERVER_UNRESPONSIVE_FAILURE,
 } from "./transport-failures.ts";
 import { OPENCODE_FOLDER_SETUP_LIMIT_MS } from "./transport-session.ts";
-import { OPENCODE_TURN_PROGRESS_CHECK_MS } from "./transport.ts";
+import { OPENCODE_TURN_PROGRESS_CHECK_MS } from "./transport-turn-stream.ts";
 import {
   FAKE_SESSION,
   framesOf,

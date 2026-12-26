@@ -322,14 +322,17 @@ describe("OpenCode 2 event translation", () => {
             )!;
             return [
               ...frames.slice(0, end),
-              {
-                ...failed,
-                data: {
-                  ...failed.data,
-                  sessionID: frames[end].data.sessionID,
-                  cost: 0.5,
-                },
-              },
+              ...["msg_compact_1", "msg_compact_2", "msg_compact_2"].map(
+                (inputID) => ({
+                  ...failed,
+                  data: {
+                    ...failed.data,
+                    inputID,
+                    sessionID: frames[end].data.sessionID,
+                    cost: 0.5,
+                  },
+                }),
+              ),
               frames[end],
             ];
           }),
@@ -338,16 +341,18 @@ describe("OpenCode 2 event translation", () => {
       transport: { agent: "isomux-interactive-bypass" },
     });
     const { end } = await h.turn();
-    // Two steps of 9/4/3/2/0 and a failed compaction of 18/8/6/4/0.
+    // Two steps of 9/4/3/2/0 and two failed compactions of 18/8/6/4/0, the
+    // second one sent twice. MUTANT: one key for every compaction, so the
+    // second replaces the first.
     expect(end).toMatchObject({
       status: "completed",
       usage: {
-        inputTokens: 36,
-        outputTokens: 16,
-        cacheReadInputTokens: 8,
+        inputTokens: 54,
+        outputTokens: 24,
+        cacheReadInputTokens: 12,
         cacheCreationInputTokens: 0,
       },
-      cost: 0.5,
+      cost: 1,
       costMode: "turn",
       usageId: expect.stringMatching(/^[a-f0-9]{64}$/),
     });

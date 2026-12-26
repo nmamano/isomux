@@ -12,8 +12,9 @@ EXTENDS Naturals, Sequences, FiniteSets, TLC
 (* compares each one with the code.                                         *)
 (***************************************************************************)
 \* BEGIN CONFORMANCE
-\* server/backends/opencode/transport.ts RUN_START_FRAMES: the frames of a
-\* turn's session before its run does anything. Any other frame is an effect.
+\* server/backends/opencode/transport-turn-frames.ts RUN_START_FRAMES: the
+\* frames of a turn's session before its run does anything. Any other frame is
+\* an effect.
 RUN_START_FRAMES ==
     {"session.inbox.enqueued", "session.execution.started",
      "session.instructions.updated", "session.model.selected"}
@@ -42,7 +43,7 @@ TurnInputs == {"i1", "i2"}
 
 \* The frames of a run, one per kind the model tells apart. EnqueuedFrame
 \* stands for every frame of RUN_START_FRAMES; the transport reads any frame
-\* outside that set as an effect (consumeEvents).
+\* outside that set as an effect (TurnFrames.read).
 EnqueuedFrame == "session.inbox.enqueued"
 DeliveredFrame == "session.inbox.delivered"
 ActedFrame == "session.tool.called"

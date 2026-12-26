@@ -316,27 +316,33 @@ describe("OpenCode 2 permissions", () => {
     });
   });
 
-  it("answers a request the policy cannot read once under bypass, with the warning", async () => {
+  it("answers each request the policy cannot read once under bypass, with one warning for the turn", async () => {
     const h = setup({
       fake: {
         turns: [
           editedTurn("shell-allow", (frames) =>
-            frames.map((frame) =>
-              frame.type === "permission.asked"
-                ? { ...frame, data: { ...frame.data, resources: [] } }
-                : frame,
-            ),
+            frames.flatMap((frame) => {
+              if (frame.type !== "permission.asked") return [frame];
+              const data = { ...frame.data, resources: [] };
+              return [
+                { ...frame, data },
+                { ...frame, data: { ...data, id: "per_second" } },
+              ];
+            }),
           ),
         ],
       },
       transport: { agent: "isomux-interactive-bypass" },
     });
     const { events } = await h.turn();
-    expect(h.fake.replies.map((r) => r.body)).toEqual([{ decision: "once" }]);
-    expect(events).toContainEqual({
-      kind: "system_text",
-      text: SAFETY_WARNING,
-    });
+    expect(h.fake.replies.map((r) => r.body)).toEqual([
+      { decision: "once" },
+      { decision: "once" },
+    ]);
+    // MUTANT: the warning repeats at each request.
+    expect(kinds(events, "system_text")).toEqual([
+      { kind: "system_text", text: SAFETY_WARNING },
+    ]);
   });
 
   // Probe of 2026-10-25: a reject closes every open request of its session,

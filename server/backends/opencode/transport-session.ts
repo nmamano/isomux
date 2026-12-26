@@ -54,45 +54,43 @@ import type {
 export const OPENCODE_FOLDER_SETUP_LIMIT_MS = 3 * 60_000;
 
 // An agent's session on the shared OpenCode server: the lease, the requests and
-// their deadlines, the model list, and the calls outside a turn. A base class
-// and no collaborator: formal/opencode-retry lists consumeEvents by its text,
-// which calls these methods as its own.
+// their deadlines, the model list, and the calls outside a turn.
 export class OpenCodeSession {
-  protected readonly supervisor: OpenCodeSupervisor;
-  protected readonly cwd: string;
-  protected readonly model: string;
+  readonly supervisor: OpenCodeSupervisor;
+  readonly cwd: string;
+  readonly model: string;
   private readonly effort: string;
-  protected readonly systemPrompt: string | undefined;
+  readonly systemPrompt: string | undefined;
   private readonly agentToken: string | undefined;
-  protected readonly agentId: string | undefined;
+  readonly agentId: string | undefined;
   private readonly authorityBroker: OpenCodeAuthorityBroker;
-  protected readonly agent: string | undefined;
+  readonly agent: string | undefined;
   private readonly resumedSessionId?: string;
-  protected readonly contractShapeSink?: (shape: string) => void;
-  protected readonly eventStreamDeadlineMs: number;
-  protected readonly deadlineScheduler: OpenCodeDeadlineScheduler;
-  protected lease: OpenCodeLease | null = null;
+  readonly contractShapeSink?: (shape: string) => void;
+  readonly eventStreamDeadlineMs: number;
+  readonly deadlineScheduler: OpenCodeDeadlineScheduler;
+  lease: OpenCodeLease | null = null;
   private prefetchedCatalog: {
     serverKey: string;
     load: Promise<DiscoveredOpenCodeModel[]>;
   } | null = null;
-  protected sessionId: string | null = null;
+  sessionId: string | null = null;
   // The agent the session runs with, as far as this transport set it: the
   // create value, or the last switch. null for a resumed session, whose
   // stored agent can be another mode's (2.1.4's prompt has no agent field).
-  protected sessionAgent: string | null = null;
+  sessionAgent: string | null = null;
   private initializing: Promise<{
     sessionId: string;
     settle: () => void;
   }> | null = null;
-  protected stopPreStreamWait: (() => void) | null = null;
-  protected folderSetupNoticeShown = false;
+  stopPreStreamWait: (() => void) | null = null;
+  folderSetupNoticeShown = false;
   // A failed turn's session stop that is still in flight. The next prompt
   // waits on it, so that the late interrupt does not stop the next turn.
-  protected sessionStop: Promise<void> | null = null;
-  protected closed = false;
-  protected authorityBinding: OpenCodeAuthorityBinding | null = null;
-  protected readonly limited: OpenCodeLimitedSession | undefined;
+  sessionStop: Promise<void> | null = null;
+  closed = false;
+  authorityBinding: OpenCodeAuthorityBinding | null = null;
+  readonly limited: OpenCodeLimitedSession | undefined;
   private readonly prepare: (() => Promise<void>) | undefined;
 
   constructor(options: OpenCodeTransportOptions) {
@@ -125,7 +123,7 @@ export class OpenCodeSession {
   }
 
   // The rules a session of `agent` gets at create and at a switch.
-  protected sessionRules(agent: string): OpenCodeRule[] {
+  sessionRules(agent: string): OpenCodeRule[] {
     return this.limited ? this.limited.rules : openCodeAgentRules(agent);
   }
 
@@ -153,11 +151,11 @@ export class OpenCodeSession {
   }
 
   // The agent this transport's mode runs with: build for a normal session.
-  protected modeAgent(): string {
+  modeAgent(): string {
     return this.agent ?? "build";
   }
 
-  protected catalog(): Promise<DiscoveredOpenCodeModel[]> {
+  catalog(): Promise<DiscoveredOpenCodeModel[]> {
     if (!this.lease)
       return Promise.reject(
         new Error("OpenCode transport is not initialized."),
@@ -172,7 +170,7 @@ export class OpenCodeSession {
 
   // The variant for the chosen effort on the server that receives the
   // prompt, or the notice that this turn runs at the model's default effort.
-  protected async resolveEffort(): Promise<{
+  async resolveEffort(): Promise<{
     variant?: EffortLevel;
     notice?: string;
   }> {
@@ -218,7 +216,7 @@ export class OpenCodeSession {
   // gets back. A caller that waited for another one's initialization runs as
   // on an initialized transport: no hold outside a turn, and a turn takes its
   // own at beginTurn. A failed initialization ends its own hold.
-  protected async initialize(
+  async initialize(
     sink: EventSink,
     withinTurn = false,
     onStep?: (step: OpenCodeTurnStep) => void,
@@ -327,7 +325,7 @@ export class OpenCodeSession {
 
   // Waits up to the stream deadline for a failed turn's session stop. A
   // stop request to a server that froze must not hold the next turn.
-  protected async previousSessionStop(): Promise<void> {
+  async previousSessionStop(): Promise<void> {
     const stop = this.sessionStop;
     if (!stop) return;
     let timer: unknown;
@@ -354,7 +352,7 @@ export class OpenCodeSession {
 
   // Every item of a session, oldest first. T7: 2.1.4 refuses a cursor
   // together with an order, so later pages name the cursor only.
-  protected async readMessages(
+  async readMessages(
     sessionId: string,
     signal?: AbortSignal,
   ): Promise<unknown[]> {
@@ -404,9 +402,7 @@ export class OpenCodeSession {
   // Work outside a turn keeps the hold its acquire took until it ends, so a
   // pending server replacement waits for it. A transport that already has
   // its session took no new hold.
-  protected async outsideTurn<T>(
-    work: (sessionId: string) => Promise<T>,
-  ): Promise<T> {
+  async outsideTurn<T>(work: (sessionId: string) => Promise<T>): Promise<T> {
     const { sessionId, settle } = await this.initialize(() => undefined);
     try {
       return await work(sessionId);
@@ -418,16 +414,13 @@ export class OpenCodeSession {
   // A killed server resets its streams before the kernel reaps its process,
   // so the process check alone can still find it running (task e68394c4). A
   // server that refuses a new connection has stopped too.
-  protected async serverGone(
-    lease: OpenCodeLease,
-    pid: number,
-  ): Promise<boolean> {
+  async serverGone(lease: OpenCodeLease, pid: number): Promise<boolean> {
     if (lease.serverStopped(pid)) return true;
     if ((await this.probeServer(lease)) === "refused") return true;
     return lease.serverStopped(pid);
   }
 
-  protected errorContext(
+  errorContext(
     failure?: string,
     step?: OpenCodeTurnStep,
   ): OpenCodeErrorContext {
@@ -443,7 +436,7 @@ export class OpenCodeSession {
 
   // The turn stops waiting at the deadline; the shared load goes on. A slow
   // catalog is no sign of a frozen server, so the server is not marked.
-  protected async withinCatalogWait<T>(work: Promise<T>): Promise<T> {
+  async withinCatalogWait<T>(work: Promise<T>): Promise<T> {
     let timer: unknown;
     const expired = new Promise<never>((_resolve, reject) => {
       timer = this.deadlineScheduler.setTimeout(
@@ -459,7 +452,7 @@ export class OpenCodeSession {
   }
 
   // A pause on the deadline scheduler, ended early by the signal.
-  protected pause(ms: number, signal?: AbortSignal): Promise<void> {
+  pause(ms: number, signal?: AbortSignal): Promise<void> {
     return pauseFor(this.deadlineScheduler, ms, signal);
   }
 
@@ -468,7 +461,7 @@ export class OpenCodeSession {
   // At the bound, a server that answers health is setting up the folder: the
   // same request keeps waiting, up to the folder setup bound. The bounded
   // signal follows the turn's signal for the response lifetime.
-  protected async withinDeadline<T>(
+  async withinDeadline<T>(
     work: (signal: AbortSignal) => Promise<T>,
     options: { signal?: AbortSignal; notice?: EventSink } = {},
   ): Promise<T> {
@@ -545,9 +538,7 @@ export class OpenCodeSession {
   // One health request, bounded by the adoption health timeout on the
   // deadline scheduler. "refused" is a failed connection: a killed server
   // closes its listener with its streams.
-  protected async probeServer(
-    lease: OpenCodeLease,
-  ): Promise<OpenCodeServerProbe> {
+  async probeServer(lease: OpenCodeLease): Promise<OpenCodeServerProbe> {
     const probe = new AbortController();
     const timer = this.deadlineScheduler.setTimeout(
       () => probe.abort(),
@@ -567,10 +558,7 @@ export class OpenCodeSession {
     }
   }
 
-  protected async request(
-    path: string,
-    init: RequestInit = {},
-  ): Promise<Response> {
+  async request(path: string, init: RequestInit = {}): Promise<Response> {
     if (!this.lease) throw new Error("OpenCode transport is not initialized.");
     const url = new URL(path, this.lease.baseUrl);
     const response = await fetch(url, {

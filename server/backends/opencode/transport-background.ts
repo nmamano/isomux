@@ -14,14 +14,14 @@ import {
 import { StoppedSubagents } from "./stopped-subagents.ts";
 import { safeJournalName } from "./transport-failures.ts";
 import { handleOpenCodePermission } from "./transport-permissions.ts";
-import { OpenCodeSession } from "./transport-session.ts";
+import type { OpenTurn } from "./transport-open-turn.ts";
+import type { OpenCodeSession } from "./transport-session.ts";
 import type {
   EngineTurnInput,
   EventSink,
   OpenCodeTransportOptions,
   OpenedEventStream,
   ShellSweepScope,
-  TurnInput,
 } from "./transport-types.ts";
 
 // Between turns, how long the stream stays open after the last background
@@ -34,29 +34,19 @@ const OPENCODE_WATCH_RETRY_MS = 1_000;
 const OPENCODE_WATCH_RETRIES = 3;
 
 // The background work of an agent's session: the subagents, the shells, the
-// permission requests, and the stream between turns. A base class for the
-// reason that OpenCodeSession gives.
-export abstract class OpenCodeBackground extends OpenCodeSession {
+// permission requests, and the stream between turns.
+export class OpenCodeBackground {
   // What the last turn's "environment" step sent, for its subagents.
-  protected turnEnvironment: Record<string, string> | null = null;
-  protected readonly safetyCheck: OpenCodeEvaluate | undefined;
-  protected activeTurn = false;
-  protected promptSentAt = 0;
-  protected turnInput: TurnInput = {
-    id: null,
-    armed: false,
-    early: [],
-    rejected: false,
-    rejecting: [],
-  };
+  turnEnvironment: Record<string, string> | null = null;
+  readonly safetyCheck: OpenCodeEvaluate | undefined;
   // Open permission requests: request id -> OpenCode session id. OpenCode
   // runs the tool calls of one step in parallel, and each can ask at once.
-  protected pendingPermissions = new Map<string, string>();
+  pendingPermissions = new Map<string, string>();
   // The open turn's subagent sessions, nested ones included, and the ones of
   // earlier turns that still run in the background.
-  protected subagentSessions = new Set<string>();
+  subagentSessions = new Set<string>();
   // The adapter's sink, for what OpenCode does between turns.
-  protected sessionSink: EventSink | null = null;
+  sessionSink: EventSink | null = null;
   // The background work of the agent's session and its subagents, as the
   // desk lists it: agent:<child session>, command:<shell id>, job:<job id>.
   // Since 2.4.4 every subagent runs in the background, and the end of any of
@@ -67,52 +57,49 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
   private childJobs = new Map<string, string>();
   // A subagent's parent session: 2.6.6 lets a subagent start its own, and
   // the end of one wakes its parent (task d4f350f0).
-  protected childParents = new Map<string, string>();
+  childParents = new Map<string, string>();
   // A subagent's label by its entry's key, for when it runs again.
   private childLabels = new Map<string, string>();
   // Subagents on the list because the end of one of theirs wakes them, until
   // they start: the wait that takes one off when it does not.
-  protected childWakes = new Map<string, unknown>();
+  childWakes = new Map<string, unknown>();
   // Entries whose label is the fallback: no title or description yet.
   private fallbackLabels = new Set<string>();
-  protected readonly stoppedSubagents: StoppedSubagents;
+  readonly stoppedSubagents: StoppedSubagents;
   // A turn ended while subagents run on: its lease turn and its authority
   // binding stay until the last one ends, as on 2.2.7, where the child ran
   // inside the turn (releaseChildHold).
-  protected childHold = false;
+  childHold = false;
   private reportedBackground = "[]";
   // When background work last ended: its wake can still come.
-  protected backgroundEndedAt = 0;
+  backgroundEndedAt = 0;
   // The stream read between turns (watchBackground).
   private watcher: AbortController | null = null;
   // A turn of OpenCode's own, from the start of the execution Isomux did not
   // send to its end.
-  protected engineTurnRun: Promise<void> | null = null;
+  engineTurnRun: Promise<void> | null = null;
   // The shells the open turn's tools moved to the background, or that ended
   // with their tool. A stop does not remove them.
-  protected keptShells = new Set<string>();
-  // The open turn's sink, so a request that OpenCode closes outside a member
-  // answer can be withdrawn from the orchestrator.
-  protected turnSink: EventSink | null = null;
-  // Restarts the open turn's progress check after a member answer.
-  protected resumeProgressCheck: (() => void) | null = null;
+  keptShells = new Set<string>();
 
-  constructor(options: OpenCodeTransportOptions) {
-    super(options);
+  constructor(
+    options: OpenCodeTransportOptions,
+    private readonly session: OpenCodeSession,
+    private readonly turn: OpenTurn,
+    // Starts the turn of an execution that Isomux did not send.
+    private readonly startEngineTurn: (
+      sessionId: string,
+      opened: OpenedEventStream,
+      input: EngineTurnInput,
+    ) => void,
+  ) {
     this.stoppedSubagents = new StoppedSubagents(
-      (path, init) => this.request(path, init),
-      this.deadlineScheduler,
-      this.eventStreamDeadlineMs,
+      (path, init) => this.session.request(path, init),
+      this.session.deadlineScheduler,
+      this.session.eventStreamDeadlineMs,
     );
     this.safetyCheck = options.safetyCheck;
   }
-
-  // Starts the turn of an execution that Isomux did not send.
-  protected abstract startEngineTurn(
-    sessionId: string,
-    opened: OpenedEventStream,
-    input: EngineTurnInput,
-  ): void;
 
   async approve(approvalId: string, decision: ApprovalDecision): Promise<void> {
     const sessionId = this.pendingPermissions.get(approvalId);
@@ -126,7 +113,7 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
     // Out of the map while the reply is in flight, so an abort cannot answer
     // it a second time.
     this.pendingPermissions.delete(approvalId);
-    this.resumeProgressCheck?.();
+    this.turn.resumeProgressCheck?.();
     try {
       await this.replyPermission(
         sessionId,
@@ -140,7 +127,7 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
       if (asRecord(err).statusCode === 404) return;
       // OpenCode did not take the answer, so the request is still open,
       // unless its turn ended meanwhile.
-      if (this.activeTurn && this.ownsSession(sessionId))
+      if (this.turn.active && this.ownsSession(sessionId))
         this.pendingPermissions.set(approvalId, sessionId);
       throw err;
     }
@@ -149,15 +136,28 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
     if (decision.kind === "deny") this.forgetPermissions(sessionId);
   }
 
+  // A turn's stream is open: what the last turn left is cleared.
+  startTurn(): void {
+    // A subagent of an earlier turn that runs on in the background stays the
+    // agent's, and so does one that its end will wake.
+    const kept = new Set(
+      this.liveChildren().flatMap((child) => [child, ...this.parentsOf(child)]),
+    );
+    for (const session of this.subagentSessions)
+      if (!kept.has(session)) this.subagentSessions.delete(session);
+    this.keptShells.clear();
+    this.stoppedSubagents.forgetCuts();
+  }
+
   // Read when the turn stops, before the next turn clears its state.
-  protected shellSweepScope(): ShellSweepScope {
+  shellSweepScope(): ShellSweepScope {
     return {
       sessions: new Set([
-        ...(this.sessionId ? [this.sessionId] : []),
+        ...(this.session.sessionId ? [this.session.sessionId] : []),
         ...this.subagentSessions,
       ]),
       kept: new Set(this.keptShells),
-      since: this.promptSentAt,
+      since: this.turn.promptSentAt,
     };
   }
 
@@ -169,17 +169,19 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
   // OpenCode adds a shell to the list once its spawn returns; a spawn still
   // pending at the end of the busy period can add it after this read, and
   // no 2.1.4 signal orders the two. Errors are dropped, as for the stop.
-  protected async sweepLeakedShells(scope: ShellSweepScope): Promise<void> {
+  async sweepLeakedShells(scope: ShellSweepScope): Promise<void> {
     const bounded = new AbortController();
-    const timer = this.deadlineScheduler.setTimeout(
+    const timer = this.session.deadlineScheduler.setTimeout(
       () => bounded.abort(),
-      this.eventStreamDeadlineMs,
+      this.session.eventStreamDeadlineMs,
     );
     try {
       const rows = listData(
-        await this.request(folderPath("/api/shell", this.cwd), {
-          signal: bounded.signal,
-        }).then((response) => response.json()),
+        await this.session
+          .request(folderPath("/api/shell", this.session.cwd), {
+            signal: bounded.signal,
+          })
+          .then((response) => response.json()),
       ).map(asRecord);
       const leaked = rows.flatMap((row) => {
         const id = stringField(row, "id");
@@ -197,38 +199,44 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
       });
       await Promise.all(
         leaked.map((id) =>
-          this.request(
-            folderPath(`/api/shell/${encodeURIComponent(id)}`, this.cwd),
-            { method: "DELETE", signal: bounded.signal },
-          ).catch(() => undefined),
+          this.session
+            .request(
+              folderPath(
+                `/api/shell/${encodeURIComponent(id)}`,
+                this.session.cwd,
+              ),
+              { method: "DELETE", signal: bounded.signal },
+            )
+            .catch(() => undefined),
         ),
       );
     } catch {
       // The stop stands without the sweep. A server that stopped took its
       // shells with it.
     } finally {
-      this.deadlineScheduler.clearTimeout(timer);
+      this.session.deadlineScheduler.clearTimeout(timer);
     }
   }
 
   // A subagent session of the agent's that runs in the background.
-  protected liveChild(sessionId: string): boolean {
+  liveChild(sessionId: string): boolean {
     return (
-      sessionId !== this.sessionId && this.background.has(`agent:${sessionId}`)
+      sessionId !== this.session.sessionId &&
+      this.background.has(`agent:${sessionId}`)
     );
   }
 
-  protected liveChildren(): string[] {
+  liveChildren(): string[] {
     return [...this.background.keys()].flatMap((key) => childOf(key) ?? []);
   }
 
   // Background shells stay (task 1c6c1b25); their end shows as a turn of
   // OpenCode's own.
-  protected async stopChildren(children: string[]): Promise<void> {
-    if (children.length === 0 || !this.sessionId) return;
+  async stopChildren(children: string[]): Promise<void> {
+    if (children.length === 0 || !this.session.sessionId) return;
     const parents = children.flatMap((child) => this.parentsOf(child));
     await this.stoppedSubagents.stop(
-      this.sessionId,
+      this.session.sessionId,
       children,
       parents,
       this.childJobs,
@@ -237,7 +245,7 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
 
   // The live subagents, off the desk's list: a stop ends them, and no wake
   // is waited for.
-  protected takeLiveChildren(): string[] {
+  takeLiveChildren(): string[] {
     const children = this.liveChildren();
     this.stoppedSubagents.add(
       children.flatMap((child) => [child, ...this.parentsOf(child)]),
@@ -249,10 +257,14 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
   }
 
   // The subagents between a subagent and the agent's session, nearest first.
-  protected parentsOf(child: string): string[] {
+  parentsOf(child: string): string[] {
     const parents: string[] = [];
     let parent = this.childParents.get(child);
-    while (parent && parent !== this.sessionId && !parents.includes(parent)) {
+    while (
+      parent &&
+      parent !== this.session.sessionId &&
+      !parents.includes(parent)
+    ) {
       parents.push(parent);
       parent = this.childParents.get(parent);
     }
@@ -264,17 +276,17 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
   private releaseChildHold(): void {
     if (
       !this.childHold ||
-      this.activeTurn ||
+      this.turn.active ||
       this.engineTurnRun ||
       this.liveChildren().length > 0
     )
       return;
     this.childHold = false;
-    this.authorityBinding?.deactivate();
-    this.lease?.endTurn();
+    this.session.authorityBinding?.deactivate();
+    this.session.lease?.endTurn();
   }
 
-  protected addBackground(key: string, task: ReportedBackgroundTask): void {
+  addBackground(key: string, task: ReportedBackgroundTask): void {
     if (this.stoppedSubagents.has(childOf(key) ?? "")) return;
     const known = this.background.get(key);
     if (!task.label) task = { ...task, label: this.childLabels.get(key) ?? "" };
@@ -317,16 +329,16 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
     if (!this.background.has(`agent:${parent}`)) return;
     this.childWakes.set(
       parent,
-      this.deadlineScheduler.setTimeout(() => {
+      this.session.deadlineScheduler.setTimeout(() => {
         this.childWakes.delete(parent);
         this.endBackground(`agent:${parent}`);
       }, OPENCODE_WAKE_WAIT_MS),
     );
   }
 
-  protected clearChildWake(child: string | null): void {
+  clearChildWake(child: string | null): void {
     if (!child) return;
-    this.deadlineScheduler.clearTimeout(this.childWakes.get(child));
+    this.session.deadlineScheduler.clearTimeout(this.childWakes.get(child));
     this.childWakes.delete(child);
   }
 
@@ -340,7 +352,7 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
   }
 
   // A subagent session that runs: an adopted one, or one that runs again.
-  protected childRuns(sessionId: string, label = "", parent?: string): void {
+  childRuns(sessionId: string, label = "", parent?: string): void {
     if (parent) this.childParents.set(sessionId, parent);
     if (this.stoppedSubagents.has(sessionId)) return;
     this.adoptSubagent(sessionId);
@@ -355,7 +367,7 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
   // turns: a job's start or end (experimental.job.updated, owner =
   // sessionID), a subagent's run and its end, and the synthetic item that
   // reports an end to the agent's session.
-  protected trackBackground(type: string, data: Record<string, unknown>): void {
+  trackBackground(type: string, data: Record<string, unknown>): void {
     if (type === "experimental.job.updated") {
       const info = asRecord(data.info);
       const owner = stringField(info, "sessionID");
@@ -372,7 +384,7 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
     }
     const session = stringField(data, "sessionID");
     if (!session) return;
-    if (session !== this.sessionId) {
+    if (session !== this.session.sessionId) {
       if (
         type === "session.inbox.enqueued" &&
         this.stoppedSubagents.reopenedBy(session, data)
@@ -413,7 +425,7 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
       if (owner && owner !== child) {
         this.childParents.set(child, owner);
         // A listed job can name a parent whose own frames were lost.
-        if (owner !== this.sessionId) this.adoptSubagent(owner);
+        if (owner !== this.session.sessionId) this.adoptSubagent(owner);
       }
       if (info.status === "running" && !this.stoppedSubagents.has(child)) {
         this.childJobs.set(child, id);
@@ -450,7 +462,9 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
     signal: AbortSignal,
   ): Promise<void> {
     const read = (path: string): Promise<unknown> =>
-      this.request(path, { signal }).then((response) => response.json());
+      this.session
+        .request(path, { signal })
+        .then((response) => response.json());
     let rows: Record<string, unknown>[];
     let active: Record<string, unknown>;
     try {
@@ -495,21 +509,21 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
   // work's end updates the desk, and an execution of the agent's session
   // that Isomux did not send becomes a turn of OpenCode's own (task
   // be6635ff).
-  protected watchBackground(): void {
+  watchBackground(): void {
     if (
       this.watcher ||
-      this.closed ||
-      this.activeTurn ||
+      this.session.closed ||
+      this.turn.active ||
       this.engineTurnRun ||
-      !this.sessionId ||
-      !this.lease ||
+      !this.session.sessionId ||
+      !this.session.lease ||
       !this.sessionSink ||
       !this.backgroundWatched()
     )
       return;
     const controller = new AbortController();
     this.watcher = controller;
-    void this.runWatcher(this.sessionId, this.lease, controller)
+    void this.runWatcher(this.session.sessionId, this.session.lease, controller)
       .catch(() => undefined)
       .finally(() => {
         if (this.watcher === controller) this.watcher = null;
@@ -523,7 +537,7 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
     );
   }
 
-  protected stopWatcher(): void {
+  stopWatcher(): void {
     const watcher = this.watcher;
     this.watcher = null;
     watcher?.abort();
@@ -543,9 +557,9 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
     // Ends the read once nothing runs and the wake did not come in time.
     let waitTimer: unknown;
     const armWait = (): void => {
-      this.deadlineScheduler.clearTimeout(waitTimer);
+      this.session.deadlineScheduler.clearTimeout(waitTimer);
       if (signal.aborted || this.background.size > 0) return;
-      waitTimer = this.deadlineScheduler.setTimeout(
+      waitTimer = this.session.deadlineScheduler.setTimeout(
         () => {
           if (!this.backgroundWatched()) controller.abort();
           else armWait();
@@ -558,10 +572,10 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
     };
     let failures = 0;
     try {
-      while (!signal.aborted && !this.closed) {
+      while (!signal.aborted && !this.session.closed) {
         let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
         try {
-          const response = await this.request("/api/event", { signal });
+          const response = await this.session.request("/api/event", { signal });
           if (!response.body) throw new Error("No event stream body.");
           reader = response.body.getReader();
         } catch {
@@ -604,7 +618,7 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
                 ) {
                   // The turn takes the stream over where this read stopped.
                   if (this.watcher === controller) this.watcher = null;
-                  this.deadlineScheduler.clearTimeout(waitTimer);
+                  this.session.deadlineScheduler.clearTimeout(waitTimer);
                   this.startEngineTurn(
                     sessionId,
                     { reader, decoder, buffer, stop: controller },
@@ -630,7 +644,7 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
           }
           void reader.cancel().catch(() => undefined);
         }
-        if (signal.aborted || this.closed) return;
+        if (signal.aborted || this.session.closed) return;
         // The server is gone, and its background work with it.
         if (
           lease.serverStopped(lease.pid) ||
@@ -642,12 +656,12 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
           this.releaseChildHold();
           return;
         }
-        await this.pause(OPENCODE_WATCH_RETRY_MS, signal).catch(
-          () => undefined,
-        );
+        await this.session
+          .pause(OPENCODE_WATCH_RETRY_MS, signal)
+          .catch(() => undefined);
       }
     } finally {
-      this.deadlineScheduler.clearTimeout(waitTimer);
+      this.session.deadlineScheduler.clearTimeout(waitTimer);
     }
   }
 
@@ -668,7 +682,7 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
       return;
     }
     this.trackBackground(type, data);
-    if (!session || session === this.sessionId) return;
+    if (!session || session === this.session.sessionId) return;
     if (!this.subagentSessions.has(session)) return;
     if (type === "permission.replied") {
       const request = stringField(data, "requestID");
@@ -679,7 +693,7 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
     if (type !== "permission.asked") return;
     const id = stringField(data, "id");
     if (!id || this.pendingPermissions.has(id)) return;
-    this.contractShapeSink?.(`sse:${safeJournalName(frame.type)}`);
+    this.session.contractShapeSink?.(`sse:${safeJournalName(frame.type)}`);
     const handled = await handleOpenCodePermission(
       {
         id,
@@ -689,8 +703,8 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
         metadata: data.metadata,
       },
       {
-        cwd: this.cwd,
-        autoApprove: !!this.agent,
+        cwd: this.session.cwd,
+        autoApprove: !!this.session.agent,
         warningState,
         reply: (reply, message) =>
           this.replyPermission(session, id, reply, message),
@@ -703,7 +717,7 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
   }
 
   // A request only the member can answer: its card.
-  protected askMember(
+  askMember(
     id: string,
     sessionId: string,
     data: Record<string, unknown>,
@@ -730,7 +744,7 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
   // The turn's subagent sessions among the sessions of open requests: their
   // session.created frames were lost in a silence. A child names its parent;
   // the walk stops at a session the turn owns, at a root, or after 8 levels.
-  protected async adoptSubagents(
+  async adoptSubagents(
     requests: unknown[],
     read: (path: string) => Promise<unknown>,
   ): Promise<void> {
@@ -762,13 +776,13 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
     }
   }
 
-  protected async replyPermission(
+  async replyPermission(
     sessionId: string,
     id: string,
     reply: "once" | "reject",
     message?: string,
   ): Promise<void> {
-    const sent = this.request(
+    const sent = this.session.request(
       `/api/session/${encodeURIComponent(sessionId)}/permission/${encodeURIComponent(id)}/reply`,
       {
         method: "POST",
@@ -781,8 +795,12 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
     // A reject without a message of the turn's own session ends its busy
     // period (T3), once OpenCode took it. A 404 means another reject closed
     // the request, and that reject counts.
-    if (reply === "reject" && !message && sessionId === this.sessionId) {
-      const turn = this.turnInput;
+    if (
+      reply === "reject" &&
+      !message &&
+      sessionId === this.session.sessionId
+    ) {
+      const turn = this.turn.input;
       turn.rejecting.push(
         sent.then(
           () => {
@@ -799,30 +817,32 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
   // parent's environment (probe, 2026-10-25), so it gets the turn's. A child
   // shell command that runs before this PUT lands, or after it failed, runs
   // with the server's environment.
-  protected adoptSubagent(sessionId: string): void {
+  adoptSubagent(sessionId: string): void {
     if (this.subagentSessions.has(sessionId)) return;
     this.subagentSessions.add(sessionId);
     // Kept, not asked again: a wait here would give the child's first shell
     // commands the server's environment.
     if (!this.turnEnvironment) return;
-    void this.request(
-      `/api/session/${encodeURIComponent(sessionId)}/environment`,
-      {
+    void this.session
+      .request(`/api/session/${encodeURIComponent(sessionId)}/environment`, {
         method: "PUT",
         body: JSON.stringify({ variables: this.turnEnvironment }),
-      },
-    ).catch(() => undefined);
+      })
+      .catch(() => undefined);
   }
 
   // The agent's session or one of the open turn's subagent sessions.
-  protected ownsSession(sessionId: string): boolean {
-    return sessionId === this.sessionId || this.subagentSessions.has(sessionId);
+  ownsSession(sessionId: string): boolean {
+    return (
+      sessionId === this.session.sessionId ||
+      this.subagentSessions.has(sessionId)
+    );
   }
 
   // One reject per session is enough: OpenCode rejects the other open
   // requests of that session with it.
   // keepLive: the requests of subagents that run on in the background stay.
-  protected async rejectPendingPermission(keepLive = false): Promise<void> {
+  async rejectPendingPermission(keepLive = false): Promise<void> {
     const firstByOwner = new Map<string, string>();
     for (const [id, owner] of this.pendingPermissions)
       if (
@@ -843,7 +863,7 @@ export abstract class OpenCodeBackground extends OpenCodeSession {
     for (const [id, owner] of this.pendingPermissions) {
       if (owner !== sessionId) continue;
       this.pendingPermissions.delete(id);
-      this.turnSink?.({ kind: "approval_withdrawn", approvalId: id });
+      this.turn.sink?.({ kind: "approval_withdrawn", approvalId: id });
     }
   }
 }

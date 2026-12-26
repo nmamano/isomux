@@ -388,10 +388,12 @@ export function fakeOpenCode(options: FakeOptions = {}) {
   const playing: Promise<void>[] = [];
   const encoder = new TextEncoder();
   // Frames emitted while no stream is open are lost, as on /api/event.
-  const write = (text: string) => {
+  const write = (chunk: string | Uint8Array) => {
     for (const stream of streams) {
       try {
-        stream.enqueue(encoder.encode(text));
+        stream.enqueue(
+          typeof chunk === "string" ? encoder.encode(chunk) : chunk,
+        );
       } catch {
         streams.delete(stream);
       }
@@ -1050,6 +1052,8 @@ export function fakeOpenCode(options: FakeOptions = {}) {
     // Plays one more turn at the next prompt.
     queue: (turn: FakeTurn) => turns.push(turn),
     emit,
+    // One chunk as it is: several frames in one read, or part of a frame.
+    write,
     heartbeat: () => write(HEARTBEAT),
     openStreams: () => streams.size,
     // The stream breaks while the server still answers.

@@ -1,5 +1,5 @@
 // The tokens of an OpenCode step (session.step.ended and the compaction
-// frames of transport.ts).
+// frames that transport-turn-frames.ts reads).
 import type { NormalizedEvent, TokenUsage } from "../types.ts";
 import { asRecord, numberField } from "./records.ts";
 import type { OpenCodeContextBreakdown } from "./transport-types.ts";

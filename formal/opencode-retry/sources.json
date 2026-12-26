@@ -3,14 +3,52 @@
     {
       "path": "server/backends/opencode/transport.ts",
       "symbols": {
+        "OpenCodeTransport.cancelPendingInput": "ebd81c00f5a0ac0bb977e1222af0f28bc60b8c463c839fea33bf5ba8daf22cbe",
+        "OpenCodeTransport.clearLostInput": "593f6014c9bda9bea37e9c41c4e4aee1d95288c494099745ec3520e99152f8f8",
+        "OpenCodeTransport.serverLoss": "39b5ef40f9e81f89b39b15417d2c642004ef858c6c304fde1b956da0f58e0673",
+        "OpenCodeTransport.turnEmitter": "2e6ea86d849125521d86e3aa9c4249c914f418f33ec8bfa00dc42bcf780338f5"
+      }
+    },
+    {
+      "path": "server/backends/opencode/transport-open-turn.ts",
+      "symbols": {
+        "OpenTurn.abortRequested": "f40ee3fcf42dffc7058fa42182cf3e7eb57d6ae07f943964b3e32ef7baba69a2",
+        "OpenTurn.effect": "5737fac9a335d0bfa804520e7b37e53aa17d38b35120fdfb306794b4d965d6e7"
+      }
+    },
+    {
+      "path": "server/backends/opencode/transport-turn-frames.ts",
+      "symbols": {
         "RUN_START_FRAMES": "2f68a5f60a624727c098e55d91c7f50f50a2c0bdb065efa6e8c0585572113164",
-        "OpenCodeTransport.abortRequested": "a5bd3df5df2d829b0041f859370e9869f6be4722e282e230af351a96282fde4c",
-        "OpenCodeTransport.cancelPendingInput": "426cffd1ed20b62f3b0f4b6b0842c41fc9d0a8d9b753ccc25798d0b14f29df83",
-        "OpenCodeTransport.clearLostInput": "a6b3f661cc3b5889d274be05c96610c18c87a8d0983225d19d58fa56e13e6ced",
-        "OpenCodeTransport.consumeEvents": "71c2443b7779c0739b5fdeaedfbaf655e343cd911eee4863a64fbab13c454899",
-        "OpenCodeTransport.serverLoss": "88960cc56f9a4ed23610e1b531e998968c7e1c14c1110a3c7dc6dd1a52c3cacb",
-        "OpenCodeTransport.turnEffect": "0ae2333c174a50dc13f764ebc73bfdd0f0a24f5c73bde123fa0ae594808c9870",
-        "OpenCodeTransport.turnEmitter": "55e2c1dd52d88f6a2d16ba6fa0a186cf67c7e824a5f21f589ba43afcce97dd45"
+        "TurnFrames.delivered": "b471f82fc49f2a637c72b36d888ed4f2e5f37a0d0120279af6ae4ebe4d0e697d",
+        "TurnFrames.read": "cf6a2fbc2b743c6b9ff82109476c4471d345e9260362842f111969cf95703441",
+        "TurnFrames.readPlain": "239dcc1320222527291764755ed65045c708fab7c3da9230c5d4f229a456f849"
+      }
+    },
+    {
+      "path": "server/backends/opencode/transport-turn-stream.ts",
+      "symbols": {
+        "TurnStream.armDeadline": "8053ede9f76c456b14d110c95c87e38a34770c3abfcefe09c324a19be6910c53",
+        "TurnStream.checkProgress": "615ead6aa6138524fcf5634920e8b79a1558a5b48241bda59ff12ab17de6f0bd",
+        "TurnStream.decideEarly": "ad101776ebeb9c8fb12dbdb761b228f5d663aedcdafd1e5ee20a666b67758b0c",
+        "TurnStream.end": "fe542853c200e6c198ab258782acc7c5311e78e072751981a005a422e954012f",
+        "TurnStream.fail": "aa558717b1896c9ed5c4f4498a6222c92e5670a5c612eb4166cfab41096a2b79",
+        "TurnStream.failAlone": "5fa04400bf9356b65260c4b49ced308f49d4eb5808ec86617cc0bca2a954e478",
+        "TurnStream.failStream": "c5ebabb70d48e3ac12d6661395e0e695391b6d38b3be85115d394f53fe3c2543",
+        "TurnStream.recover": "4c6c1906ffcf33e46da3b41d552bf1510481cd25c1ca2929662c443981ed9c2c",
+        "TurnStream.recoverFromDrop": "dc8cb0c50802cd111f17e732d2cd0330637e4b81b1b1e2eada647cd4184c37ae",
+        "TurnStream.run": "16d701eb85e4146b88602ecca7e4d272f4b0bf54b0fb300f24858d1a53976538",
+        "TurnStream.serverGone": "38ade1eeebfba0c92686d62bb22e74cacbe49ba469c22f5fcb0858dd3f7ce61f",
+        "TurnStream.settle": "b1736aa81209858a0617410665473b2c192eb8c4b1a43dff9e3f13abde35c08d",
+        "TurnStream.start": "1a3fb38311f245a98c1c146542ca369bdbdcca5e1653bd816f45eef10c6594b5",
+        "TurnStream.unresponsive": "45ceea0b5f26e066af463f0ed1a09f170a22a2d75c01c3047e1608ed938de560",
+        "consumeEvents": "d83cfefface87dd0afbaab4c068aa6a29bf8901499f2cefa084afe8d3ebba175"
+      }
+    },
+    {
+      "path": "server/backends/opencode/transport-turn-end.ts",
+      "symbols": {
+        "endTurn": "86032e1bf45c18a82d189b73a81987275c1f40c281c4932251018a8c5b0d918e"
       }
     },
     {

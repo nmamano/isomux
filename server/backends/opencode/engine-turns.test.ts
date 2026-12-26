@@ -24,6 +24,7 @@ import {
   jobRow,
   jobUpdated,
   settleUntil,
+  sse,
   type FakeTurn,
   type Frame,
 } from "./fake-opencode-v2.ts";
@@ -354,6 +355,57 @@ describe("OpenCode turns of its own", () => {
       "text:The build passed.",
       "end:completed",
     ]);
+  });
+
+  // The read between turns stops at the execution's start and hands its
+  // stream over with what it already read.
+  it("takes the frames that came in one chunk with the wake's start", async () => {
+    const h = harness([startingTurn()]);
+    await h.session.send("start a helper");
+    h.jobs.running = [subagentJob(CHILD, "running")];
+    await afterOwnedTurn(h);
+    h.jobs.running = [];
+    h.fake.write(
+      [
+        jobUpdated(subagentJob(CHILD, "completed")),
+        ...wakeStart("inb_wake", "subagent"),
+        ...reply("msg_w", "Helper says 42."),
+        parent.succeeded(),
+      ]
+        .map(sse)
+        .join(""),
+    );
+    await until(() => h.completions().length === 2);
+    // MUTANT: the rest of the chunk is lost, or waits for a next one.
+    expect(shown(h.events).slice(2)).toEqual([
+      "start",
+      "text:Helper says 42.",
+      "end:completed",
+    ]);
+  });
+
+  it("ends a turn of its own that fails once, stops its session, and sends no prompt", async () => {
+    const h = harness([startingTurn()]);
+    await h.session.send("start a helper");
+    h.jobs.running = [subagentJob(CHILD, "running")];
+    await afterOwnedTurn(h);
+    h.jobs.running = [];
+    h.fake.emit(
+      jobUpdated(subagentJob(CHILD, "completed")),
+      ...wakeStart("inb_wake", "subagent"),
+      ...reply("msg_w", "Helper says"),
+      // A shutdown that Isomux did not cause.
+      parent.interrupted("shutdown"),
+    );
+    await until(() => stopped(h).has(SESSION));
+    // MUTANT: the failure reaches nobody, and the desk stays busy.
+    expect(shown(h.events).slice(2)).toEqual([
+      "start",
+      "text:Helper says",
+      "end:failed",
+    ]);
+    expect(stopped(h)).toEqual(new Set([SESSION]));
+    expect(h.fake.prompts()).toBe(1);
   });
 
   // The list follows frames, and a frame sent while no stream is open (the

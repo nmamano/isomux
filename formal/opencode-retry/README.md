@@ -1,6 +1,6 @@
 # The OpenCode retry-once rule in TLA+
 
-`RetryOnce.tla` is a model of one OpenCode turn when the shared server is lost under it (GitHub #87). The transport sends the prompt once more, to the replacement, only when the lost attempt did nothing yet. TLC checks that no turn acts twice, and that a turn which did nothing is not left failed. The model copies `send()`, `retry()`, `runAttempt()`, `serverLoss()`, `clearLostInput()` and `abort()` in `server/backends/opencode/transport.ts`, and `validateServerForTurn()` in `supervisor.ts`.
+`RetryOnce.tla` is a model of one OpenCode turn when the shared server is lost under it (GitHub #87). The transport sends the prompt once more, to the replacement, only when the lost attempt did nothing yet. TLC checks that no turn acts twice, and that a turn which did nothing is not left failed. The model copies `send()`, `retry()`, `runAttempt()`, `serverLoss()`, `clearLostInput()` and `abort()` in `server/backends/opencode/transport.ts`, the read of the turn's frames (`TurnFrames.read()` in `transport-turn-frames.ts`, `endTurn()` in `transport-turn-end.ts`) and the loss verdicts of its stream (`TurnStream` in `transport-turn-stream.ts`), and `validateServerForTurn()` in `supervisor.ts`.
 
 ## Run it
 

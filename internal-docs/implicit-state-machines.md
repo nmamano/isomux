@@ -83,7 +83,7 @@ Entries 19 and later are "leave" (below).
 20. Handoff phase (`autoHandoffPhase` union plus `handoffInProgress`, `autoHandoffPaused`/`Opened`/`Failures`/`Wait`): partly explicit; no bug found.
 21. Two-step prompts (`pendingResume`/`ModelPick`/`EffortPick` duplicate `pendingInteraction.kind`; `agent-manager.ts:2209-2230`): redundant storage, two writers; `openChoiceInteraction` does not clear `pendingPermission` (no sequence traced).
 22. Claude session (`ClaudeSession`, `backends/claude.ts:1017-1028`, `:1767`): plan mode is three fields (`reportedPlanMode`, `memberPlanMode`, `planModeReady`) written only inside the class (about 8 sites, `:1059-1099`); `ended`, `closed` and `stoppedThisTurn` each have one setter. No bug found.
-23. OpenCode transport turn (`transport.ts:554-604`): a `close()` during `beginTurn()` is not re-checked; unchecked, and abort is gated by `canAbortInPlace`.
+23. OpenCode transport turn (`transport.ts`, `send`): a `close()` during `beginTurn()` is not re-checked; unchecked, and abort is gated by `canAbortInPlace`.
 24. Restart-wake record and usage-limit resume (`handoff-and-wake.ts:347-644`): keyed timers that re-read state; inherit 1.
 25. Queued-message kind flags (`QueuedMessage`, 12 booleans): exclusion lists by hand in `message-queue.ts`, except the three kinds that continue a turn (`continuesTurn`, `queue-flush.ts`).
 26. Agent access `access`/`privileged` (`shared/types.ts:917-927`): kept in sync at the writers; spawn refuses privileged.
