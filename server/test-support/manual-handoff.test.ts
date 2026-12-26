@@ -19,6 +19,7 @@ import { STATE_ROOT } from "../config.ts";
 import { resetStateRoot } from "./temp-state.ts";
 import { createAgentManager } from "../agent-manager.ts";
 import { OfficeState } from "../../shared/office-state.ts";
+import { CHAT_ONLY_CLOSE, CHAT_ONLY_OPEN } from "../../shared/chat-only.ts";
 import { translatorForLanguage } from "../i18n.ts";
 import { FakeBackend, type FakeSession } from "./fake-backend.ts";
 import { createMember } from "../users.ts";
@@ -294,6 +295,19 @@ describe("/handoff on an idle agent", () => {
     const briefs = texts(old).filter(isManualBrief);
     expect(briefs).toHaveLength(1);
     expect(briefNote(briefs[0])).toBe(NOTE);
+  });
+
+  it("the brief reaches the fresh session with no chat-only mark", async () => {
+    const h = makeHarness();
+    h.brief.answer = (s) =>
+      s.completeTurn({
+        text: `${BRIEF} ${CHAT_ONLY_OPEN}LIST-TEXT${CHAT_ONLY_CLOSE}`,
+      });
+    const info = await spawn(h);
+    const old = await finishedTurn(h, info.id);
+    void h.mgr.sendMessage(info.id, "/handoff");
+    const [first] = (await freshSession(h, info.id, old)).sent;
+    expect(first.text).toContain(`${BRIEF} LIST-TEXT`);
   });
 
   it("a released agent resumes its conversation to write the brief", async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { splitChatOnly } from "./chat-only.ts";
 import {
   CALL_NOTE,
   formatPrefix,
@@ -38,6 +39,11 @@ describe("formatPrefix of words spoken on a call", () => {
     expect(formatPrefix({ ...sender, call: true }).trimEnd()).toBe(
       `${typed}${CALL_NOTE}`,
     );
+  });
+  // The note has the tags as plain text: built from the constants, it would go
+  // into the browser extension, which imports this file.
+  it("names the chat-only mark as the server reads it", () => {
+    expect(splitChatOnly(CALL_NOTE).metadata?.callText).toBeDefined();
   });
 });
 

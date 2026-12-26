@@ -173,6 +173,9 @@ export type LogEntryMetadata = Record<string, unknown> & {
   // agent was told that what a call had not yet read of its last answer is not
   // read (CALL_UNREAD_NOTE). So the call drops it.
   lastAnswerUnread?: true;
+  // On a text entry with a part that is chat only (shared/chat-only.ts): what
+  // a call reads in place of the content. "" when all of it is chat only.
+  callText?: string;
 };
 
 // metadata.starts of a user_message entry whose turn is not an ordinary answer

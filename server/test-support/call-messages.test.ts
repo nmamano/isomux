@@ -44,6 +44,8 @@ import {
   MEMBER_INTERRUPT_NOTE,
 } from "../agent-manager.ts";
 import { CALL_NOTE, formatPrefix } from "../../shared/identity.ts";
+import { CHAT_ONLY_CLOSE, CHAT_ONLY_OPEN } from "../../shared/chat-only.ts";
+import { loadLog } from "../persistence.ts";
 import { MAX_CALL_HEARD_CHARS, VOICE_KEY_NAMES } from "../../shared/voice.ts";
 import type { AgentInfo, LogEntry } from "../../shared/types.ts";
 
@@ -1013,5 +1015,45 @@ describe("the agent ends the call", () => {
     );
     expect(cleared.status).toBeLessThan(300);
     await refused(agent.id, "a new conversation");
+  });
+});
+
+// The mark goes at the one place where an engine's text becomes a chat entry
+// (task 392b4644), so what the chat, the log and the other agents get has none.
+// The rules of the mark: shared/chat-only.test.ts.
+describe("a chat-only part of the agent's answer", () => {
+  const texts = (o: Office, id: string) =>
+    o.srv.agentManager.getAgentLogs(id).filter((e) => e.kind === "text");
+
+  it("is in the stored entry with no mark, next to the text for the call, and no secret is in either", async () => {
+    const o = await office();
+    const agent = await o.spawn("Asker");
+    await say(o, agent.id, "What is on the list");
+    const session = await running(o, agent.id, "on the list");
+    const [inside, outside] = ["Q", "V"].map((c) => "sk-proj-" + c.repeat(24));
+    const before = texts(o, agent.id).length;
+    for (const reply of [
+      // Nothing to show: no entry.
+      `${CHAT_ONLY_OPEN}${CHAT_ONLY_CLOSE}`,
+      `The key ${outside} is old. ${CHAT_ONLY_OPEN}${inside}${CHAT_ONLY_CLOSE}`,
+      "No mark.",
+    ])
+      session.push({ kind: "assistant_text", text: reply });
+    session.completeTurn();
+    await idle(o, agent.id);
+
+    const entries = texts(o, agent.id).slice(before);
+    const masked = "sk-proj-...REDACTED";
+    expect(
+      entries.map(({ content, metadata }) => [
+        content.trim(),
+        metadata?.callText?.trim(),
+      ]),
+    ).toStrictEqual([
+      [`The key ${masked} is old. ${masked}`, `The key ${masked} is old.`],
+      ["No mark.", undefined],
+    ]);
+    const stored = loadLog(agent.id, session.sessionId);
+    expect(stored.filter((e) => e.kind === "text").slice(-2)).toEqual(entries);
   });
 });

@@ -95,6 +95,7 @@ import {
   isRepliesOnlyDevice,
   formatApiTokenName,
 } from "../shared/identity.ts";
+import { splitChatOnly } from "../shared/chat-only.ts";
 import { errMessage } from "../shared/errors.ts";
 import { isTopicSource } from "../shared/session-label.ts";
 import {
@@ -4172,13 +4173,10 @@ export function createAgentManager(deps: ManagerDeps) {
       engineBusy(eventManaged);
     if (eventManaged) trackEngineTurn(agentId, eventManaged, ev);
     const newState = deriveStateFromEvent(ev);
-    // Activity can arrive after its turn_completed boundary (observed from
-    // Codex command completions). Preserve the event below,
-    // but never let an event with no owning live turn put the agent back into
-    // a busy state. Apply this uniformly to every busy-state derivation:
-    // allowing a late assistant_text / thinking event to leave stale
-    // state="thinking" would make beginTurn's idempotency guard skip stamping
-    // the NEXT real turn's clock.
+    // Activity can arrive after its turn_completed boundary (Codex command
+    // completions). Keep the event below, but never let one with no owning
+    // live turn put the agent back into a busy state: a stale "thinking" would
+    // make beginTurn's idempotency guard skip stamping the NEXT turn's clock.
     // A turn the engine runs on its own counts as live on an engine that
     // declares such turns (Backend.engineTurns): it always ends with a
     // turn_completed. Elsewhere (late Codex activity) it does not.
@@ -4347,8 +4345,9 @@ export function createAgentManager(deps: ManagerDeps) {
       case "assistant_text": {
         const managed = agents.get(agentId);
         flushPendingFreshRecoveryNotice(agentId, managed);
-        addLogEntry(agentId, "text", ev.text);
-        managed?.autoHandoffCapture?.chunks.push(ev.text);
+        const { text, metadata } = splitChatOnly(ev.text);
+        if (text.trim()) addLogEntry(agentId, "text", text, metadata);
+        managed?.autoHandoffCapture?.chunks.push(text);
         break;
       }
       case "system_text": {

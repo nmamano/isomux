@@ -200,8 +200,14 @@ export function desk(
     },
     tone: () => void tones.push(now),
     draft: (words) => void drafts.push(words),
-    // As the Speak button: code goes, the words stay.
-    speakable: (words) => words.replaceAll(CODE, "").trim(),
+    // As spokenText (ui/spoken-text.ts): code goes, the words stay, and a blank
+    // line at the start is read as a stop.
+    speakable: (words) => {
+      const left = words.replaceAll(CODE, "");
+      return /[\p{L}\p{N}]/u.test(left)
+        ? left.replace(/^\n{2,}/, ". ").trim()
+        : "";
+    },
     line: lineOf,
     note: (event) => void noted.push(event),
     onChange: () => {

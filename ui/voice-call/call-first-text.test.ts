@@ -24,6 +24,11 @@ describe("the first text after the member's words", () => {
   // A text that can be read is given to read in this time.
   const SOON_MS = VOICE_QUIET_MS + 300;
   type Desk = ReturnType<typeof desk>;
+  // A text with a chat-only part, and what a call reads of it.
+  const marked = (content: string, callText: string): Entry => ({
+    ...text(content),
+    metadata: { callText },
+  });
 
   // The agent works on the member's words, and they are done speaking.
   async function works() {
@@ -88,6 +93,39 @@ describe("the first text after the member's words", () => {
         "words after code",
         [
           [[text(CODE)], []],
+          [[text(ANSWER)], [ANSWER]],
+        ],
+        [ANSWER],
+      ],
+      [
+        "an answer with a part that is chat only",
+        [[[marked(`${ANSWER} And https://a.example`, ANSWER)], [ANSWER]]],
+        [ANSWER],
+      ],
+      [
+        "the same after a tool",
+        [
+          [[text(LINE)], [LINE]],
+          [
+            [
+              tool(),
+              result(),
+              marked(`${ANSWER} And https://a.example`, ANSWER),
+            ],
+            [LINE],
+          ],
+        ],
+        [LINE, ANSWER],
+      ],
+      [
+        "only a chat-only part",
+        [[[marked("- milk", "")], []]],
+        [lineOf("onScreen")],
+      ],
+      [
+        "words after a text that is chat only",
+        [
+          [[marked("- milk", "")], []],
           [[text(ANSWER)], [ANSWER]],
         ],
         [ANSWER],

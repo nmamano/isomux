@@ -664,7 +664,8 @@ export class VoiceCall {
       case "text":
         if (isNoUpdateReply(entry)) turn.noUpdate = true;
         else if (entry.content.trim()) {
-          turn.newest = { id: entry.id, text: entry.content };
+          const text = entry.metadata?.callText ?? entry.content;
+          turn.newest = { id: entry.id, text };
           turn.texts.push(turn.newest);
           if (turn.first === "wanted") turn.first = "ready";
           turn.error = false;
@@ -1791,8 +1792,10 @@ export class VoiceCall {
 
   // "" when they hold nothing to read out.
   private spoken(texts: Turn["texts"]): string {
+    // With no gap for a text that is only code or chat only.
+    const readable = texts.filter(({ text }) => this.deps.speakable(text));
     return this.cut(
-      this.deps.speakable(texts.map(({ text }) => text).join("\n\n")),
+      this.deps.speakable(readable.map(({ text }) => text).join("\n\n")),
     );
   }
 
