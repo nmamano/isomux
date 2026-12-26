@@ -13,6 +13,7 @@ import {
   DISCORD_BACKOFF_FIRST_MS,
   DISCORD_BACKOFF_MAX_MS,
   DISCORD_FAILURE_WINDOW_MS,
+  DISCORD_GUILDS_PUSH_MS,
   DISCORD_MAX_FAILURES,
   DISCORD_RSS_LIMIT,
   DISCORD_RSS_SAMPLE_MS,
@@ -48,6 +49,8 @@ const V = "u-bob";
 const MINUTE = 60_000;
 const BOT = "1100000000000000001";
 const GUILD = "1200000000000000001";
+const GUILD2 = "1200000000000000002";
+const GUILD3 = "1200000000000000003";
 const CAT = "1300000000000000001";
 const GENERAL = "1300000000000000002";
 const LOOSE = "1300000000000000004";
@@ -309,6 +312,14 @@ const SEEN: DiscordGuildSeen = {
   ],
 };
 
+// Discord's list of one server.
+const listOf = (id: string): GatewayEvent => ({
+  ev: "guild",
+  guild: { ...SEEN, id },
+  botRoleIds: [],
+  threads: [],
+});
+
 describe("discord supervisor: connect", () => {
   it("checks the token, stores the bot, starts one child with only the allowed env, and sends the token in the start command only", async () => {
     const h = harness();
@@ -386,6 +397,7 @@ describe("discord supervisor: connect", () => {
     last(h.childrenOf("new-token")).emit({
       ev: "ready",
       user: { id: BOT, name: "Office Bot" },
+      guildIds: [GUILD],
     });
     await until(
       () => h.sup.list(U)[0].status.state === "connected",
@@ -400,7 +412,11 @@ describe("discord supervisor: a running child", () => {
   it("ready connects the bot and tells the inbound path; resumed connects it with no new session", async () => {
     const h = harness();
     const child = await connected(h);
-    child.emit({ ev: "ready", user: { id: BOT, name: "Office Bot" } });
+    child.emit({
+      ev: "ready",
+      user: { id: BOT, name: "Office Bot" },
+      guildIds: [GUILD],
+    });
     await until(
       () => h.sup.list(U)[0].status.state === "connected",
       "connected",
@@ -416,7 +432,11 @@ describe("discord supervisor: a running child", () => {
     const h = harness();
     const child = await connected(h);
     expect(h.sup.guilds(U, BOT)).toBeNull();
-    child.emit({ ev: "ready", user: { id: BOT, name: "Office Bot" } });
+    child.emit({
+      ev: "ready",
+      user: { id: BOT, name: "Office Bot" },
+      guildIds: [GUILD],
+    });
     child.emit({
       ev: "guild",
       guild: SEEN,
@@ -485,13 +505,135 @@ describe("discord supervisor: a running child", () => {
     expect(h.sup.guilds(U, BOT)).toEqual([]);
   });
 
+  // Task b917b72b: READY names the servers, and each list comes later. What a
+  // server is after each event is in formal/messaging/conformance.test.ts
+  // (SERVER_AT_SEND).
+  it("the server lists are not known while a named server is awaited and none came; one that came shows at once; a removal of the only one leaves an empty list", async () => {
+    const h = harness();
+    const child = await connected(h);
+    const lists = () => {
+      const [mine, any] = [h.sup.guilds(U, BOT), h.sup.guildsOfBot(BOT)];
+      expect(any).toEqual(mine);
+      return mine?.map((g) => g.id) ?? null;
+    };
+    const ready = (guildIds: string[]) =>
+      child.emit({
+        ev: "ready",
+        user: { id: BOT, name: "Office Bot" },
+        guildIds,
+      });
+    const awaited = (id: string) => {
+      const live = h.sup.view(U, BOT)!.awaiting(id);
+      expect(h.sup.guildAwaited(BOT, id)).toBe(live);
+      return live;
+    };
+    ready([GUILD, GUILD2]);
+    // Taken before the lists come: the view is live.
+    const early = h.sup.view(U, BOT)!;
+    expect([lists(), awaited(GUILD), awaited(GUILD2)]).toEqual([
+      null,
+      true,
+      true,
+    ]);
+    expect(awaited("1200000000000000099")).toBe(false);
+    expect(h.sup.guildAwaited("1100000000000000099", GUILD)).toBe(false);
+
+    child.emit(listOf(GUILD));
+    expect([lists(), awaited(GUILD), awaited(GUILD2)]).toEqual([
+      [GUILD],
+      false,
+      true,
+    ]);
+    expect(early.awaiting(GUILD)).toBe(false);
+
+    ready([]);
+    expect(lists()).toEqual([]);
+    ready([GUILD]);
+    expect(lists()).toBeNull();
+    child.emit({ ev: "guild-gone", guildId: GUILD });
+    expect(lists()).toEqual([]);
+  });
+
+  // The settings page reads the servers again at each push.
+  describe("the push for new and removed servers", () => {
+    async function online(guildIds: string[]) {
+      const h = harness();
+      const child = await connected(h);
+      child.emit({
+        ev: "ready",
+        user: { id: BOT, name: "Office Bot" },
+        guildIds,
+      });
+      await settle();
+      // The pushes since the last call.
+      const pushes = () => h.emits.splice(0).length;
+      pushes();
+      return { h, child, pushes };
+    }
+    // The longest time in which a push must go out.
+    const WAIT = DISCORD_GUILDS_PUSH_MS;
+
+    it("servers that come together make one push, also while another one is awaited; a later one makes its own", async () => {
+      const { h, child, pushes } = await online([GUILD, GUILD2, GUILD3]);
+      child.emit(listOf(GUILD));
+      await h.clock.advance(WAIT - 1);
+      child.emit(listOf(GUILD2));
+      expect(pushes()).toBe(0);
+      await h.clock.advance(1);
+      expect(h.emits.map((e) => [e.userId, e.bots[0].status])).toEqual([
+        [U, { state: "connected" }],
+      ]);
+      pushes();
+      await h.clock.advance(MINUTE);
+      expect(pushes()).toBe(0);
+      child.emit(listOf(GUILD3));
+      await h.clock.advance(WAIT);
+      expect(pushes()).toBe(1);
+    });
+
+    it("a removal makes one, of an awaited server too; a server that comes again after an outage makes none", async () => {
+      const { h, child, pushes } = await online([GUILD, GUILD2]);
+      child.emit({ ev: "guild-gone", guildId: GUILD2 });
+      await h.clock.advance(WAIT);
+      expect(pushes()).toBe(1);
+      child.emit(listOf(GUILD));
+      await h.clock.advance(WAIT);
+      expect(pushes()).toBe(1);
+      child.emit(listOf(GUILD));
+      await h.clock.advance(WAIT);
+      expect(pushes()).toBe(0);
+      child.emit({ ev: "guild-gone", guildId: GUILD });
+      await h.clock.advance(WAIT);
+      expect(pushes()).toBe(1);
+    });
+
+    for (const [what, stop] of [
+      ["a disconnect", (h: Harness) => h.sup.disconnect(U, BOT)],
+      ["a pause", async (h: Harness) => h.sup.pause(U)],
+      ["a shutdown", (h: Harness) => h.sup.shutdown()],
+    ] as const)
+      it(`${what} drops the push that waits`, async () => {
+        const { h, child, pushes } = await online([GUILD]);
+        child.emit(listOf(GUILD));
+        await stop(h);
+        await settle();
+        pushes();
+        await h.clock.advance(WAIT);
+        expect(pushes()).toBe(0);
+      });
+  });
+
   // Task 93e10bbb: a reply looks up a thread the gateway did not list.
   it("a thread added through the view places under its channel, as a listed one, until a thread-gone or a new session; an unknown server is a no-op", async () => {
     const OLD = "1300000000000000020";
     const OTHER_GUILD = "1200000000000000009";
     const h = harness();
     const child = await connected(h);
-    child.emit({ ev: "ready", user: { id: BOT, name: "Office Bot" } });
+    child.emit({
+      ev: "ready",
+      user: { id: BOT, name: "Office Bot" },
+      guildIds: [GUILD],
+    });
     child.emit({
       ev: "guild",
       guild: SEEN,
@@ -521,7 +663,11 @@ describe("discord supervisor: a running child", () => {
     expect(view.place(GUILD, OLD)).toBeNull();
 
     view.addThread(GUILD, OLD, GENERAL);
-    child.emit({ ev: "ready", user: { id: BOT, name: "Office Bot" } });
+    child.emit({
+      ev: "ready",
+      user: { id: BOT, name: "Office Bot" },
+      guildIds: [GUILD],
+    });
     child.emit({
       ev: "guild",
       guild: SEEN,
@@ -554,7 +700,11 @@ describe("discord supervisor: a running child", () => {
     const error = spyOn(console, "error").mockImplementation(() => {});
     try {
       child.emit(msg("1700000000000000001"));
-      child.emit({ ev: "ready", user: { id: BOT, name: "Office Bot" } });
+      child.emit({
+        ev: "ready",
+        user: { id: BOT, name: "Office Bot" },
+        guildIds: [GUILD],
+      });
       await settle();
     } finally {
       error.mockRestore();
@@ -599,6 +749,7 @@ describe("discord supervisor: failures", () => {
     last(h.childrenOf(TOKEN)).emit({
       ev: "ready",
       user: { id: BOT, name: "Office Bot" },
+      guildIds: [GUILD],
     });
     await until(() => h.sup.list(U)[0].status.state === "connected", "healed");
   });
@@ -968,7 +1119,11 @@ describe("discord supervisor: pages", () => {
     for (const kill of ["4004", "4014", "crash"] as const) {
       const h = harness();
       const child = await connected(h);
-      child.emit({ ev: "ready", user: { id: BOT, name: "Office Bot" } });
+      child.emit({
+        ev: "ready",
+        user: { id: BOT, name: "Office Bot" },
+        guildIds: [GUILD],
+      });
       // One failure: a restart, no page.
       child.exit(1);
       await h.clock.advance(DISCORD_BACKOFF_FIRST_MS);
@@ -1025,7 +1180,11 @@ describe("discord supervisor: pages", () => {
   it("tokenRefused: dead token_invalid, the child stops with no restart, one page; again, or a 4004 after it, raises no second", async () => {
     const h = harness();
     const child = await connected(h);
-    child.emit({ ev: "ready", user: { id: BOT, name: "Office Bot" } });
+    child.emit({
+      ev: "ready",
+      user: { id: BOT, name: "Office Bot" },
+      guildIds: [GUILD],
+    });
     h.sup.tokenRefused(U, BOT);
     await until(() => child.exited, "the child stopped");
     expect(h.sup.list(U)[0].status).toEqual({
@@ -1143,7 +1302,11 @@ describe("discord supervisor: a pause of the member", () => {
   const alive = (h: Harness) => h.spawns.filter((s) => !s.child.exited).length;
   const online = async (h: Harness) => {
     const child = last(h.childrenOf(TOKEN));
-    child.emit({ ev: "ready", user: { id: BOT, name: "Office Bot" } });
+    child.emit({
+      ev: "ready",
+      user: { id: BOT, name: "Office Bot" },
+      guildIds: [GUILD],
+    });
     await until(() => h.sup.view(U, BOT) !== null, "the view");
     return child;
   };

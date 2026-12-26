@@ -359,6 +359,7 @@ export function changeRig(app: ChangeApp) {
       agent: (id) => agents.get(id) ?? null,
       botIds: () => [BOT],
       guilds: () => GUILDS,
+      guildAwaited: () => false,
       isOfficeOwner: () => false,
       memberReachesAgentRoom: () => h.reaches,
       membersWithBots: () => [U],
@@ -377,6 +378,7 @@ export function changeRig(app: ChangeApp) {
       botUserId: BOT,
       botName: "Office Bot",
       token: "fake-token",
+      awaiting: () => false,
       roleIds: () => [],
       place(guildId, channelId) {
         const id = threads.get(channelId) ?? channelId;

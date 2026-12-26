@@ -179,7 +179,13 @@ export async function runGateway(io: GatewayIO): Promise<number> {
           log("gateway: ignored a resume URL that is not on Discord");
         botUserId = user.id;
         reconnects = 0;
-        emit({ ev: "ready", user: { id: user.id, name: user.username } });
+        emit({
+          ev: "ready",
+          user: { id: user.id, name: user.username },
+          guildIds: (Array.isArray(d.guilds) ? d.guilds : []).flatMap((g) =>
+            isObj(g) && isStr(g.id) ? [g.id] : [],
+          ),
+        });
         return;
       }
       case "RESUMED":

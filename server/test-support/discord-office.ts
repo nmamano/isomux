@@ -1,5 +1,6 @@
 // A Discord office for tests (task babd3421): the real supervisor, routes,
-// store and inbound path, wired as server/office-managers.ts wires them, over
+// store, inbound path and replies, wired as server/office-managers.ts wires
+// them, over
 // a fake clock, a fake gateway child and a fake Discord that keeps every
 // message (REST pages through it). An office can stop or crash, and a new one
 // opens on the same files.
@@ -24,8 +25,11 @@ import type {
   GatewayEvent,
 } from "../discord/protocol.ts";
 import type { DiscordMessagesPage, DiscordRest } from "../discord/rest.ts";
+import { createDiscordReplies } from "../discord/replies.ts";
 import { createDiscordRoutes } from "../discord/routes.ts";
 import {
+  discordMemberDir,
+  openDiscordSentRing,
   readBots,
   readCursors,
   writeBots,
@@ -37,6 +41,9 @@ import {
   type DiscordSupervisor,
   type GatewayChild,
 } from "../discord/supervisor.ts";
+import { createAskStore } from "../asks.ts";
+import { createPostedStore } from "../messaging/posted.ts";
+import { createSentIds } from "../messaging/sent-ids.ts";
 import { bootPolicy } from "../policy/core.ts";
 
 // At load, as the server does at boot: the first policy question compiles the
@@ -211,6 +218,21 @@ export function discordWorld(routes: DiscordRoute[] = [discordRoute()]) {
     // Company sign-in paused the member, now.
     paused: false,
     cursorsFail: false,
+    // What the bot posted, edited and deleted.
+    out: [] as string[],
+    // The channels looked up over REST. Discord knows the threads of
+    // `archived`, under GENERAL. duringLookup runs once, before its answer.
+    lookups: [] as string[],
+    archived: [] as string[],
+    duringLookup: null as (() => void) | null,
+    // The member's asks. They stay over a restart of the office.
+    asks: createAskStore({
+      persistence: {
+        load: () => ({ kind: "missing" }),
+        save: () => {},
+        quarantine: () => true,
+      },
+    }),
     cursors: () => readCursors(root, MEMBER, BOT),
     setRoutes: (rows: DiscordRoute[]) => writeDiscordRoutes(root, MEMBER, rows),
     // Somebody posts: Discord keeps it, and no gateway event goes out.
@@ -285,15 +307,35 @@ export function discordWorld(routes: DiscordRoute[] = [discordRoute()]) {
         }),
       );
     },
-    postMessage: async () => ({ ok: false, reason: "failed", error: "" }),
-    channel: async () => ({ ok: false, reason: "missing", error: "" }),
-    editMessage: async () => ({ ok: true }),
-    deleteMessage: async () => ({ ok: true }),
+    postMessage: async (_token, channelId, req) => {
+      w.out.push(`post ${channelId} ${req.content}`);
+      return { ok: true, id: `17000000000000000${String(w.out.length + 10)}` };
+    },
+    channel: async (_token, id) => {
+      w.lookups.push(id);
+      const during = w.duringLookup;
+      w.duringLookup = null;
+      during?.();
+      return w.archived.includes(id)
+        ? {
+            ok: true,
+            channel: { id, guildId: GUILD, parentId: GENERAL, isThread: true },
+          }
+        : { ok: false, reason: "missing", error: "" };
+    },
+    editMessage: async (_token, channelId, _id, content) => {
+      w.out.push(`edit ${channelId} ${content}`);
+      return { ok: true };
+    },
+    deleteMessage: async (_token, channelId) => {
+      w.out.push(`delete ${channelId}`);
+      return { ok: true };
+    },
     addReaction: async () => ({ ok: true }),
   };
 
   // gatewayUrl: a real gateway child connects there; else a fake child, driven
-  // with ready, guild, thread, live and say.
+  // with ready, guild, guildGone, thread, live and say.
   function openOffice(gatewayUrl?: string) {
     let child: FakeChild | null = null;
     // After a crash nothing of the old process reaches the files or the agent.
@@ -308,6 +350,7 @@ export function discordWorld(routes: DiscordRoute[] = [discordRoute()]) {
           : null,
       botIds: (userId) => readBots(root, userId).map((b) => b.id),
       guilds: (botId) => sup.guildsOfBot(botId),
+      guildAwaited: (botId, guildId) => sup.guildAwaited(botId, guildId),
       isOfficeOwner: () => false,
       memberReachesAgentRoom: () => true,
       membersWithBots: () => [MEMBER],
@@ -376,6 +419,35 @@ export function discordWorld(routes: DiscordRoute[] = [discordRoute()]) {
         onShutdown: () => inbound.flushAll(),
       },
     });
+    let nonces = 0;
+    const replies = createDiscordReplies({
+      routes: discordRoutes,
+      agent: (id) =>
+        id === AGENT && w.agentLives
+          ? { userId: MEMBER, name: "Helper" }
+          : null,
+      bot: (userId, botId) => sup.view(userId, botId),
+      rest,
+      asks: w.asks,
+      sent: createSentIds("discord", (userId) =>
+        openDiscordSentRing(root, userId),
+      ),
+      posted: createPostedStore({
+        app: "discord",
+        dir: (userId) => discordMemberDir(root, userId),
+        hasRoute: (userId, routeId) =>
+          discordRoutes.get(userId, routeId) !== null,
+      }),
+      tokenRefused: (userId, botId) => sup.tokenRefused(userId, botId),
+      // No case here sends files (replies-files.test.ts does).
+      probeFile: () => Promise.reject(new Error("no files in this rig")),
+      copyFile: () => Promise.reject(new Error("no files in this rig")),
+      filePath: () => {
+        throw new Error("no files in this rig");
+      },
+      now: clock.now,
+      newNonce: () => `nonce-${++nonces}`,
+    });
     void sup.boot();
     const emit = (event: GatewayEvent) => {
       if (!child) throw new Error("no fake gateway child");
@@ -384,8 +456,14 @@ export function discordWorld(routes: DiscordRoute[] = [discordRoute()]) {
     const o = {
       sup,
       emit,
-      // Discord's READY: a fresh session, no server known yet.
-      ready: () => emit({ ev: "ready", user: { id: BOT, name: "Office Bot" } }),
+      // Discord's READY: a fresh session, with the servers that the bot is in
+      // named and none of their lists here yet.
+      ready: (guildIds: string[] = [GUILD]) =>
+        emit({ ev: "ready", user: { id: BOT, name: "Office Bot" }, guildIds }),
+      // The bot left the server.
+      guildGone: () => emit({ ev: "guild-gone", guildId: GUILD }),
+      // The agent's replies and changes, and the member's answers.
+      replies,
       // Discord's GUILD_CREATE, with the active threads of GENERAL.
       guild: (threads: string[] = [], guild: DiscordGuildSeen = SERVER) =>
         emit({

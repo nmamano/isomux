@@ -47,6 +47,7 @@ function viewOf(userId: string): DiscordBotView {
     botUserId: BOT,
     botName: "Bot",
     token: `token-${BOT}`,
+    awaiting: () => false,
     roleIds: () => [],
     place: (guildId, channelId) =>
       guildId === GUILD && channelId === GENERAL

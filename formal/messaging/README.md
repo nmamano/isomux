@@ -12,6 +12,8 @@
 
 `MessageChange.tla` is a third, small model: an agent's edit or delete of a message it posted on its Discord or Telegram route. TLC checks that an agent changes only its own message, with the Send step only after its member's press, and as the card showed ([below](#the-message-change-model)).
 
+`DiscordServers.tla` is a fourth, small model: what the office knows of a Discord server over the bot's sessions. TLC checks that a member's Send closes the draft for its server only when the bot is not in that server ([below](#the-discord-servers-model)).
+
 The first model copies these parts of the code:
 
 - the reply and the answer of `server/messaging/replies.ts`, `server/whatsapp/replies.ts`, `server/discord/replies.ts` (with `placeOf`) and `server/telegram/replies.ts`;
@@ -30,7 +32,7 @@ formal/messaging/check.sh              # every model, witness, mutant, gap, limi
 formal/messaging/check.sh MRDraftsWa   # one model (a .cfg name)
 ```
 
-A cfg whose name starts with `TP` checks `TelegramPoll.tla`, `MC` checks `MessageChange.tla`, and `MR` checks `MessagingRoutes.tla`. It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS`, `TLC_HEAP` and `TLC_DISK_MB` work as in the other models. The whole run takes about 1 hour 45 minutes with 6 workers, by the load on the machine. CI does not run it. `conformance.test.ts` runs in the normal test suite.
+A cfg whose name starts with `TP` checks `TelegramPoll.tla`, `MC` checks `MessageChange.tla`, `DS` checks `DiscordServers.tla`, and `MR` checks `MessagingRoutes.tla`. It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS`, `TLC_HEAP` and `TLC_DISK_MB` work as in the other models. The whole run takes about 1 hour 45 minutes with 6 workers, by the load on the machine. CI does not run it. `conformance.test.ts` runs in the normal test suite.
 
 ## What the model holds
 
@@ -186,6 +188,28 @@ Each mutant takes one rule away: `noAuthor` (whose message it is), `noAsk`, `noC
 
 Limits: a change that has left goes through even if the route changes before it arrives, as a Send does (inFlight). The model has no cap, no text length, no change of the bot and no person who deletes the message in the app; `server/messaging/changes.test.ts` pins those.
 
+## The Discord servers model
+
+`DiscordServers.tla` copies `onEvent` of `server/discord/supervisor.ts` and the place check of a Send in `server/discord/replies.ts`. There is one server, one draft for it, and a live route: `MessagingRoutes.tla` has the route rules.
+
+- **Discord** names the bot's servers in READY, and sends the list of each one later. In an outage of the server the list does not come. The bot joins and leaves the server at any step. A drop hides that until a resume or the next READY.
+- **The office** holds one state for the server: no session, awaited (named, and no list yet), listed, or absent. A READY starts it anew, and a removal makes it absent.
+- **A Send** posts to a listed server, closes the draft for an absent one, and else answers as for a bot that is not connected, so the draft stays open. A thread that the office does not know is looked up first, and the state after the lookup decides.
+
+| Model    | Sends | Changes and sessions | Distinct states | Time |
+| -------- | ----- | -------------------- | --------------- | ---- |
+| `DSSend` | 3     | 5                    | 6,433           | 1 s  |
+
+| Property            | What it says                                                                                       |
+| ------------------- | -------------------------------------------------------------------------------------------------- |
+| `ClosedOnlyWhenOut` | A Send closes the draft for its server only when Discord's last word is that the bot is not in it. |
+| `OutIsRefused`      | After that word, a Send never answers that the bot is not connected.                               |
+| `PostedOnlyListed`  | A reply goes out only to a server whose list came in this session.                                 |
+
+The mutant `emptyList` is the fault that task b917b72b fixed: no server was known at READY, so a Send before the list closed the draft and said that the channel no longer goes to the agent. The other mutants: `awaitAll` (a server that READY does not name is awaited), `goneStaysAwaited` (a removal before the list changes nothing), `keptOverReady` (the state of the last session stays) and `noSecondLook` (the state before the lookup decides).
+
+Limits: while the connection is down, the office keeps what the session knew, so a Send for a server that the bot left or joined then is judged by Discord's last word. The model has no channels: a channel that is gone from a listed server is a refusal in `placeOf`.
+
 ## Limits
 
 - **inFlight.** A Send that has started goes out even if the route is removed, moved or killed before it reaches the wire. The WhatsApp bridge got its new allowlist after the send command; Discord does not check again. The member pressed Send in each case. `NoWireAfterChange` shows it.
@@ -209,7 +233,8 @@ Accepted: when an office owner is removed, the routes stay live between the agen
 - that the text that goes out is the prefix at Send time and the draft's text, and that a second Send after one went out sends nothing;
 - that a failed write of the sent ring after the send changes nothing for the member, the agent and the ask, in each app, and that a second Send then sends nothing more;
 - that another agent of the member cannot draft or send on the route;
-- `CATCH_UP` with the real supervisor, routes, store and inbound path, over a fake gateway child and fake REST answers.
+- `CATCH_UP` with the real supervisor, routes, store and inbound path, over a fake gateway child and fake REST answers;
+- `SERVER_AT_SEND` with the same office and the real `answer()`.
 
 `server/discord/catch-up.test.ts` pins the catch-up in detail, one case with the real gateway child.
 

@@ -194,6 +194,7 @@ function harness() {
     botUserId: BOT_USER,
     botName: "Office Bot",
     token: "fake-token",
+    awaiting: () => false,
     roleIds: () => [],
     place: (guildId, channelId) =>
       guildId === GUILD ? (PLACES[channelId] ?? null) : null,

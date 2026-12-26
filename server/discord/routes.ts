@@ -40,8 +40,12 @@ export interface DiscordRoutesDeps {
   ): { userId: string | null; access: AgentAccess; name: string } | null;
   // The member's own bot ids.
   botIds(userId: string): string[];
-  // The servers the bot is in now; null when it has not connected yet.
+  // The servers whose lists came; null when the bot has not connected yet, or
+  // when it waits for the first of them.
   guilds(botId: string): DiscordGuildSeen[] | null;
+  // Discord named the server at the session's start, and its list has not
+  // come yet, so guilds() does not have it.
+  guildAwaited(botId: string, guildId: string): boolean;
   isOfficeOwner(userId: string): boolean;
   // The member reaches the agent's room as its direct message to the agent
   // would (row 2's room check): a route acts with the member's reach.
@@ -189,12 +193,13 @@ export function discordRouteSettings(req: {
 }
 
 // Why the target is not a place of the scope's kind in a server the bot
-// sees, or null.
+// sees, or null. awaited: the server's list has not come yet.
 function targetProblem(
   guilds: DiscordGuildSeen[] | null,
+  awaited: boolean,
   req: { guildId: unknown; scope: DiscordRouteScope; targetId: unknown },
 ): string | null {
-  if (guilds === null) return "the bot is not connected yet";
+  if (guilds === null || awaited) return "the bot is not connected yet";
   const guild = guilds.find((g) => g.id === req.guildId);
   if (!guild) return "the bot is not in this server";
   if (req.scope === "server")
@@ -271,7 +276,10 @@ export function createDiscordRoutes(deps: DiscordRoutesDeps): DiscordRoutes {
         !deps.botIds(userId).includes(req.botId)
       )
         return refuse(400, "no such bot");
-      const where = targetProblem(deps.guilds(req.botId), req);
+      const awaited =
+        typeof req.guildId === "string" &&
+        deps.guildAwaited(req.botId, req.guildId);
+      const where = targetProblem(deps.guilds(req.botId), awaited, req);
       if (where) return refuse(400, where);
       const file = read(userId);
       if (

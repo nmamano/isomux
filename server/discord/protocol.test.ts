@@ -76,7 +76,11 @@ const MESSAGE: DiscordMessage = {
 };
 
 const EVENTS: GatewayEvent[] = [
-  { ev: "ready", user: { id: "123", name: "Office Bot" } },
+  {
+    ev: "ready",
+    user: { id: "123", name: "Office Bot" },
+    guildIds: ["1", "8"],
+  },
   { ev: "resumed" },
   {
     ev: "guild",
@@ -122,7 +126,9 @@ describe("parseGatewayEvent", () => {
       [],
       { ev: "nope" },
       { ev: "ready" },
-      { ev: "ready", user: { id: 5, name: "x" } },
+      { ev: "ready", user: { id: 5, name: "x" }, guildIds: [] },
+      { ev: "ready", user: { id: "5", name: "x" } },
+      { ev: "ready", user: { id: "5", name: "x" }, guildIds: [1] },
       { ev: "closed", code: "4014" },
       { ev: "log" },
       { ev: "thread", guildId: "1", id: "6" },

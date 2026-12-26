@@ -35,7 +35,7 @@
     {
       "path": "server/discord/replies.ts",
       "symbols": {
-        "createDiscordReplies": "d907f3adcaea4e8c0b24692e68101fe3792ae47cda9b748d46e3a595ddf5f7a3",
+        "createDiscordReplies": "8ede2c84bf9cead734d33af23b37e3595bf4fc2cc4ccd672cd2a5e7aaca6cbc4",
         "placeOf": "b8bbe4a9c60a05e1f462aead0594703941fdc2c52c5d90f6ebb2185015887a1e"
       }
     },
@@ -48,7 +48,7 @@
     {
       "path": "server/discord/routes.ts",
       "symbols": {
-        "createDiscordRoutes": "281c1f1df264da816a511bb0f1d9eb43f81a5a6fe0afd77557d3859a7f5747f0"
+        "createDiscordRoutes": "cc8152d58aab732cb6e2b53db0330742af165a0fd2b8d1b18a4d192f975ebbb5"
       }
     },
     {
@@ -150,7 +150,14 @@
       "path": "server/discord/supervisor.ts",
       "symbols": {
         "createDiscordSupervisor.removeRecord": "6019e3aaba7c44639b48f584069f2156c432de62c20ba91064d21b4123f8c034",
-        "createDiscordSupervisor.onEvent": "39bb1e9fbc4d2c5ca243f22ace55783c172e2669529c5e4323bd3d1035ee17b6"
+        "createDiscordSupervisor.onEvent": "602b75524b26a1cb5f748382d60d02e863c958b3f0a6b6268c697893f66379d9",
+        "createDiscordSupervisor.makeView": "6e8916d18c2454159f6daa3173e383031a810000b21d3dd818f3f1c841544d5a"
+      }
+    },
+    {
+      "path": "server/discord/gateway.ts",
+      "symbols": {
+        "runGateway.dispatch": "e18079532da141b8228feb14b232f01b46fad7d37572fdc6c875ae7732354b58"
       }
     },
     {

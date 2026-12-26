@@ -1242,6 +1242,8 @@ export function createManagers(
     botIds: (userId) => readBots(STATE_ROOT, userId).map((b) => b.id),
     // A bot is one member's: connect refuses it to a second.
     guilds: (botId) => discordSupervisor.guildsOfBot(botId),
+    guildAwaited: (botId, guildId) =>
+      discordSupervisor.guildAwaited(botId, guildId),
     isOfficeOwner: (userId) => getUserById(userId)?.role === "owner",
     memberReachesAgentRoom: (userId, agentId) =>
       deps.memberReachesAgentRoom(userId, agentId),

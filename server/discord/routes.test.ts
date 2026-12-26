@@ -73,6 +73,8 @@ function harness(stateRoot?: string) {
       [BOT2, SEEN],
       [BOB_BOT, SEEN],
     ]),
+    // The servers named at connect whose lists have not come, as "bot server".
+    awaited: new Set<string>(),
     // The office owners (an owner routes a place to any agent).
     owners: new Set<string>(),
     n: 0,
@@ -85,6 +87,7 @@ function harness(stateRoot?: string) {
     agent: (id) => h.agents.get(id) ?? null,
     botIds: (userId) => h.bots.get(userId) ?? [],
     guilds: (botId) => h.guilds.get(botId) ?? null,
+    guildAwaited: (botId, guildId) => h.awaited.has(`${botId} ${guildId}`),
     isOfficeOwner: (userId) => h.owners.has(userId),
     memberReachesAgentRoom: () => true,
     membersWithBots: () => [...h.bots.keys()],
@@ -241,6 +244,27 @@ describe("discord routes: adding", () => {
       targetId: GENERAL,
     });
     expect(h.routes.list(U)).toEqual([]);
+  });
+
+  // Task b917b72b: the bot is in that server, and its channels come later.
+  it("a server whose list has not come yet is refused as a bot that is not connected, not as a server the bot is not in", () => {
+    const h = harness();
+    const LATE = "1200000000000000098";
+    const errorOf = (req: DiscordRouteCreateReq) => {
+      const res = h.routes.create(U, req);
+      return res.ok ? null : `${res.status} ${res.error}`;
+    };
+    h.awaited.add(`${BOT} ${LATE}`);
+    h.guilds.set(BOT2, null);
+    const notConnected = errorOf({ ...general, botId: BOT2 });
+    const notIn = errorOf({ ...general, guildId: "1200000000000000099" });
+    expect(notConnected).not.toBeNull();
+    expect(notIn).not.toBe(notConnected);
+    expect(errorOf({ ...general, guildId: LATE })).toBe(notConnected);
+    // An id that is no string never counts as awaited.
+    expect(errorOf({ ...general, guildId: [LATE] as never })).toBe(notIn);
+    // The servers that came take routes meanwhile.
+    expect(h.routes.create(U, general).ok).toBe(true);
   });
 
   it("one route per bot, scope and target (409), and at most the cap per member", () => {

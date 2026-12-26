@@ -256,6 +256,7 @@ function routesHarness() {
     agent: () => ({ userId: U, access: "office", name: "Helper" }),
     botIds: () => [BOT, BOT2],
     guilds: () => SEEN,
+    guildAwaited: () => false,
     isOfficeOwner: () => false,
     memberReachesAgentRoom: () => true,
     membersWithBots: () => [U],

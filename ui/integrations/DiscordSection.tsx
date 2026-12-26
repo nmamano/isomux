@@ -8,7 +8,8 @@
 // A token lives only in the connect form's own state until its POST, and is
 // cleared after it whatever the answer: never in the store, the held layout
 // or a log. Each bot's servers and channels are read when the card first sees
-// the bot, when the bot becomes connected, and when the route form opens.
+// the bot, at each event while the bot is connected, and when the route form
+// opens.
 
 import { useEffect, useRef, useState } from "react";
 import { apiFetch, ApiError } from "../api.ts";
@@ -309,17 +310,25 @@ export function DiscordSection() {
   // Disconnect removes the bot and all its routes, with no Undo: it asks
   // first.
   const disconnectStep = useConfirmStep();
-  // The state each bot had when the card last looked: a read on a new bot
-  // and on a move to connected.
-  const seen = useRef(new Map<string, DiscordBotStatus["state"]>());
+  // The bots that the card has read the servers of, and per bot the number of
+  // its newest read: only that one's answer counts.
+  const reads = useRef(new Map<string, number>());
 
   const show = (next: DiscordBot[]) =>
     dispatch({ type: "discord_status", bots: next });
 
-  const readGuilds = (botId: string) =>
-    apiFetch<DiscordGuildSeen[]>("GET", `/api/discord/bots/${botId}/guilds`)
-      .then((list) => setGuilds((g) => ({ ...g, [botId]: list })))
-      .catch(() => setGuilds((g) => ({ ...g, [botId]: null })));
+  const readGuilds = (botId: string) => {
+    const read = (reads.current.get(botId) ?? 0) + 1;
+    reads.current.set(botId, read);
+    const take = (list: DiscordGuildSeen[] | null) => {
+      if (reads.current.get(botId) === read)
+        setGuilds((g) => ({ ...g, [botId]: list }));
+    };
+    return apiFetch<DiscordGuildSeen[]>(
+      "GET",
+      `/api/discord/bots/${botId}/guilds`,
+    ).then(take, () => take(null));
+  };
 
   const loadRoutes = () =>
     apiFetch<DiscordRoute[]>("GET", "/api/discord/routes")
@@ -341,17 +350,12 @@ export function DiscordSection() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A new bot, and each event of a connected one: the server sends one when
+  // the bot's servers come or go.
   useEffect(() => {
-    if (!bots) return;
-    for (const b of bots) {
-      const before = seen.current.get(b.id);
-      if (
-        before === undefined ||
-        (before !== "connected" && b.status.state === "connected")
-      )
+    for (const b of bots ?? [])
+      if (!reads.current.has(b.id) || b.status.state === "connected")
         void readGuilds(b.id);
-      seen.current.set(b.id, b.status.state);
-    }
   }, [bots]);
 
   // Each answer: the next load holds this many bots and routes.

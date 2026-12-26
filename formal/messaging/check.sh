@@ -5,7 +5,8 @@
 #   formal/messaging/check.sh MRDraftsWa   one model (a .cfg name in this folder)
 #
 # A cfg whose name starts with TP checks TelegramPoll.tla, MC checks
-# MessageChange.tla, MR checks MessagingRoutes.tla.
+# MessageChange.tla, DS checks DiscordServers.tla, MR checks
+# MessagingRoutes.tla.
 #
 # A model passes when TLC finds no violation. A witness, a mutant, a gap and
 # a limit pass when TLC reports the one property they name as violated:
@@ -59,6 +60,7 @@ module_of() {
     MR*) echo MessagingRoutes ;;
     TP*) echo TelegramPoll ;;
     MC*) echo MessageChange ;;
+    DS*) echo DiscordServers ;;
     *) echo "check.sh: no spec for $1" >&2; exit 2 ;;
   esac
 }
@@ -143,7 +145,7 @@ models=(MRInboundWa MRInboundDc MRCatchUpDc MRCatchUpRoutesDc MRCatchUpMembersDc
   MRDraftsWa MRDraftsDc MRDelegateDc MRRaceWa
   MRRaceDc MRMembersWa MRMembersDc MRMembersOwnerWa
   MRInboundTg MRDraftsTg MRDelegateTg MRRaceTg MRMembersTg
-  TPChange TPBatch MCCards MCNow)
+  TPChange TPBatch MCCards MCNow DSSend)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -177,6 +179,8 @@ witnesses=(
   MCCards:W_CardWithPending MCCards:W_MayHave MCCards:W_RefusedRoute
   MCCards:W_RefusedPlace MCCards:W_RefusedText MCCards:W_AppRefused
   MCCards:W_NotSaved MCCards:W_Restart
+  DSSend:W_Waited DSSend:W_SentAfterWait DSSend:W_Refused DSSend:W_LeftAwaited
+  DSSend:W_ReadyAgain DSSend:W_ChangedInLookup
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -260,6 +264,11 @@ mutants=(
   'noLock:"noLock":MCNow:ListIsTrue'
   'noMark:"noMark":MCCards:NotIsTrue'
   'refusedDropsAll:"refusedDropsAll":MCNow:ListIsTrue'
+  'emptyList:"emptyList":DSSend:ClosedOnlyWhenOut'
+  'noSecondLook:"noSecondLook":DSSend:ClosedOnlyWhenOut'
+  'awaitAll:"awaitAll":DSSend:OutIsRefused'
+  'goneStaysAwaited:"goneStaysAwaited":DSSend:OutIsRefused'
+  'keptOverReady:"keptOverReady":DSSend:PostedOnlyListed'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.

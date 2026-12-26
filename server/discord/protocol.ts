@@ -41,8 +41,10 @@ export interface DiscordThreadSeen {
 }
 
 export type GatewayEvent =
-  // A fresh session (IDENTIFY). The catch-up runs at each "guild" after it.
-  | { ev: "ready"; user: { id: string; name: string } }
+  // A fresh session (IDENTIFY). guildIds: every server the bot is in. The
+  // list of each one comes later as a "guild", where the catch-up runs; a
+  // server in an outage at Discord can take long.
+  | { ev: "ready"; user: { id: string; name: string }; guildIds: string[] }
   // A resumed session: Discord replays what was missed, no catch-up.
   | { ev: "resumed" }
   // botRoleIds: the bot's own managed roles there (a mention of one counts
@@ -194,10 +196,10 @@ export function parseGatewayEvent(line: string): GatewayEvent | null {
   if (!e) return null;
   switch (e.ev) {
     case "ready": {
-      const user = e.user;
-      return isObj(user) && isStr(user.id) && isStr(user.name)
-        ? { ev: "ready", user: { id: user.id, name: user.name } }
-        : null;
+      const { user, guildIds } = e;
+      if (!isObj(user) || !isStr(user.id) || !isStr(user.name)) return null;
+      if (!Array.isArray(guildIds) || !guildIds.every(isStr)) return null;
+      return { ev: "ready", user: { id: user.id, name: user.name }, guildIds };
     }
     case "resumed":
       return { ev: "resumed" };

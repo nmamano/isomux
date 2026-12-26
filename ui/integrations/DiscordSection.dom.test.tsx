@@ -93,6 +93,8 @@ let bots: DiscordBot[] = [];
 let routes: DiscordRoute[] = [];
 // Each bot's guilds; a bot with none here answers 404 (not connected yet).
 let guilds: Record<string, DiscordGuildSeen[]> = {};
+// Set, a guilds read waits here for its answer (null: the 404).
+let guildsHeld: ((seen: DiscordGuildSeen[] | null) => void)[] | null = null;
 let calls: { method: string; path: string; body: unknown }[] = [];
 let connectAnswer: (body: unknown) => Promise<unknown> = async () => bot(BOT);
 let routeAnswer: (body: unknown) => Promise<unknown> = async (body) => {
@@ -121,6 +123,7 @@ beforeEach(() => {
   bots = [];
   routes = [];
   guilds = {};
+  guildsHeld = null;
   calls = [];
   botsGate = null;
   botsFail = false;
@@ -139,7 +142,10 @@ beforeEach(() => {
       return connectAnswer(body);
     const guildsOf = /^\/api\/discord\/bots\/(\d+)\/guilds$/.exec(path);
     if (method === "GET" && guildsOf) {
-      const seen = guilds[guildsOf[1]];
+      const held = guildsHeld;
+      const seen = held
+        ? await new Promise<DiscordGuildSeen[] | null>((r) => held.push(r))
+        : guilds[guildsOf[1]];
       if (!seen) throw new ApiError(404, "not_found", "not connected");
       return seen;
     }
@@ -541,22 +547,50 @@ it("Delete removes one route with one DELETE", async () => {
   expect(s.q('[data-discord-route="d_2"]')).not.toBeNull();
 });
 
-it("reads each bot's guilds on mount, again when the bot becomes connected, and each time the route form opens", async () => {
+// The server lists come after the bot is connected, each with a push (task
+// b917b72b).
+it("reads each bot's guilds on mount, at each push of a connected bot, and each time the route form opens", async () => {
   bots = [bot(BOT, { state: "connecting" })];
+  routes = [route("d_1")];
   const s = await show();
   expect(guildReads(BOT)).toBe(1);
   // Still connecting: no new read.
   await s.push([bot(BOT, { state: "connecting" })]);
   expect(guildReads(BOT)).toBe(1);
+  // Connected, and no server list came yet.
+  await s.push([bot(BOT, { state: "connected" })]);
+  expect(guildReads(BOT)).toBe(2);
+  const place = () => s.q('[data-discord-route="d_1"]')?.textContent;
+  expect(place()).not.toContain("Isomux");
   guilds = { [BOT]: GUILDS };
   await s.push([bot(BOT, { state: "connected" })]);
-  expect(guildReads(BOT)).toBe(2);
-  // Connected again: not a change.
-  await s.push([bot(BOT, { state: "connected" })]);
-  expect(guildReads(BOT)).toBe(2);
+  expect(guildReads(BOT)).toBe(3);
+  expect(place()).toContain("Isomux");
   await s.click(addButtons(s).route[0]);
   expect(s.q("form[data-discord-route-form]")).not.toBeNull();
-  expect(guildReads(BOT)).toBe(3);
+  expect(guildReads(BOT)).toBe(4);
+});
+
+it("only the newest guilds read of a bot counts: an older answer that lands later, a list or a 404, changes nothing", async () => {
+  bots = [bot(BOT)];
+  routes = [route("d_1")];
+  guildsHeld = [];
+  const s = await show();
+  await s.push([bot(BOT)]);
+  await s.push([bot(BOT)]);
+  const [first, second, newest] = guildsHeld;
+  expect(guildsHeld).toHaveLength(3);
+  const land = async (
+    answer: typeof newest,
+    seen: DiscordGuildSeen[] | null,
+  ) => {
+    await act(async () => answer(seen));
+    await settle();
+    return s.q('[data-discord-route="d_1"]')?.textContent;
+  };
+  expect(await land(newest, GUILDS)).toContain("Isomux");
+  expect(await land(first, [GUILDS[1]])).toContain("Isomux");
+  expect(await land(second, null)).toContain("Isomux");
 });
 
 async function openAdd(s: Shown) {

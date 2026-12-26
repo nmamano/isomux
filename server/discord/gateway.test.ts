@@ -159,7 +159,11 @@ function start(heartbeatInterval?: number) {
 
 type Started = ReturnType<typeof start>;
 
-async function identified(s: Started, resumeUrl = s.gw.resumeUrl) {
+async function identified(
+  s: Started,
+  resumeUrl = s.gw.resumeUrl,
+  guilds: unknown = [{ id: GUILD, unavailable: true }],
+) {
   await until(
     () => s.gw.conns[0]?.received.some((p) => p.op === 2) ?? false,
     "IDENTIFY",
@@ -170,7 +174,7 @@ async function identified(s: Started, resumeUrl = s.gw.resumeUrl) {
     session_id: "session-1",
     resume_gateway_url: resumeUrl,
     user: { id: BOT, username: "Office Bot", bot: true },
-    guilds: [{ id: GUILD, unavailable: true }],
+    guilds,
   });
   await until(() => s.events.some((e) => e.ev === "ready"), "ready");
   return conn;
@@ -188,7 +192,11 @@ describe("discord gateway child", () => {
     expect(identify.intents).toBe(DISCORD_INTENTS);
     expect(DISCORD_INTENTS & (1 << 15)).toBeTruthy();
     expect(s.events.filter((e) => e.ev === "ready")).toEqual([
-      { ev: "ready", user: { id: BOT, name: "Office Bot" } },
+      {
+        ev: "ready",
+        user: { id: BOT, name: "Office Bot" },
+        guildIds: [GUILD],
+      },
     ]);
     await until(
       () => conn.received.filter((p) => p.op === 1).length >= 2,
@@ -198,6 +206,36 @@ describe("discord gateway child", () => {
       expect(line.endsWith("\n")).toBe(true);
       expect(line).not.toContain(TOKEN);
     }
+  });
+
+  it("ready names each server of READY by its id, in an outage or not; an entry with no id is left out, and READY with no list names none", async () => {
+    const OTHER = "1200000000000000002";
+    const named = async (guilds: unknown) => {
+      const s = start();
+      await identified(s, s.gw.resumeUrl, guilds);
+      return s.events.flatMap((e) => (e.ev === "ready" ? [e.guildIds] : []));
+    };
+    expect(
+      await named([
+        { id: GUILD, unavailable: true },
+        { unavailable: true },
+        "junk",
+        { id: 7 },
+        { id: OTHER, unavailable: false },
+      ]),
+    ).toEqual([[GUILD, OTHER]]);
+    expect(await named(null)).toEqual([[]]);
+  });
+
+  it("an outage of a server passes on nothing; a removal passes on that the server is gone", async () => {
+    const s = start();
+    const conn = await identified(s);
+    s.gw.dispatch(conn, "GUILD_DELETE", { id: GUILD, unavailable: true });
+    s.gw.dispatch(conn, "GUILD_DELETE", { id: "1200000000000000002" });
+    await until(() => s.events.some((e) => e.ev === "guild-gone"), "gone");
+    expect(s.events.filter((e) => e.ev === "guild-gone")).toEqual([
+      { ev: "guild-gone", guildId: "1200000000000000002" },
+    ]);
   });
 
   it("passes on a server with its text, forum and category channels and the bot's role, its threads, and messages", async () => {

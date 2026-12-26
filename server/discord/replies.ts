@@ -17,6 +17,9 @@
 // the route's server (task 93e10bbb); every check then runs on the route,
 // the agent and the bot as they are after the lookup. Discord reopens an
 // archived thread when the bot posts in it, unless it is locked.
+// After a connect Discord names the bot's servers first, and sends the channels
+// of each one later. Until then the bot counts as not connected for a route of
+// that server: a Send keeps the draft open (task b917b72b).
 // Files (task cf48e9d0): at most DISCORD_FILES_MAX paths and
 // DISCORD_FILES_MAX_BYTES together, taken as server/messaging/reply-files.ts
 // says, after the checks above and the send or draft cap. Then every check
@@ -402,6 +405,13 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
     now: () => deps.now(),
   });
 
+  // The view of the route's bot, or null while it cannot act there: it is not
+  // connected, or the channels of the route's server have not come yet.
+  function botFor(userId: string, route: DiscordRoute): DiscordBotView | null {
+    const view = deps.bot(userId, route.botId);
+    return view?.awaiting(route.guildId) ? null : view;
+  }
+
   // The body's fields once they passed their checks.
   interface ReplyFields {
     text: string;
@@ -487,7 +497,7 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
     const files = field.paths;
     const notAllowed = filesNotAllowed(agent, files);
     if (notAllowed) return refused(notAllowed);
-    const view = deps.bot(userId, route.botId);
+    const view = botFor(userId, route);
     if (!view)
       return refused({ ok: false, ...postError("not_linked", "message") });
     const fields = { text, channelId, replyTo, files };
@@ -524,17 +534,17 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
     gate: routeGate,
     routeName: (userId, routeId) => deps.routes.get(userId, routeId)?.name,
     bot: (_userId, route) => ({ botId: route.botId }),
-    live: (userId, route) => deps.bot(userId, route.botId) !== null,
+    live: (userId, route) => botFor(userId, route) !== null,
     room: textRoom,
     place(userId, route, message) {
-      const view = deps.bot(userId, route.botId);
+      const view = botFor(userId, route);
       const where = view && placeOf(deps, userId, route, view, message.place);
       return where?.ok
         ? `${JSON.stringify(route.name)}, in #${where.channelName}`
         : null;
     },
     async lookup(userId, route, message): Promise<ChangeFailure | null> {
-      const view = deps.bot(userId, route.botId);
+      const view = botFor(userId, route);
       if (!view || view.place(route.guildId, message.place)) return null;
       const learned = await learnThread(route, view, message.place);
       if (learned === "done" || learned === "missing") return null;
@@ -569,7 +579,7 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
     route: DiscordRoute,
     call: (token: string) => Promise<DiscordChangeResult>,
   ): Promise<ChangeEnd> {
-    const view = deps.bot(userId, route.botId);
+    const view = botFor(userId, route);
     if (!view) return { end: "not_linked" };
     const result = await call(view.token);
     if (!result.ok && result.reason === "unauthorized")
@@ -771,7 +781,7 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
         route.agentId === entry.agentId &&
         !route.dead
       ) {
-        const view = deps.bot(userId, route.botId);
+        const view = botFor(userId, route);
         if (view && !view.place(route.guildId, channelId)) {
           const learned = await learnThread(route, view, channelId);
           if (learned !== "done" && learned !== "missing") {
@@ -802,7 +812,7 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
         !deps.agent(entry.agentId)
       )
         return gone("that route no longer reaches you");
-      const view = deps.bot(userId, route.botId);
+      const view = botFor(userId, route);
       if (!view) return answerFailure("not_linked");
       const where = placeOf(deps, userId, route, view, channelId);
       if (!where.ok)

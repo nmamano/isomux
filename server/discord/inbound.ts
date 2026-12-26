@@ -80,6 +80,9 @@ export interface DiscordBotView {
   botUserId: string;
   botName: string;
   token: string;
+  // Discord named this server at the session's start, and its channels have
+  // not come yet: place() and the lists below know nothing of it.
+  awaiting(guildId: string): boolean;
   // The bot's managed roles in a guild.
   roleIds(guildId: string): string[];
   // Where a channel or thread sits: its channel (the parent for a thread),

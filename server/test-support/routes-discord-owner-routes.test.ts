@@ -70,6 +70,7 @@ function viewOf(userId: string, botId: string): DiscordBotView {
     botUserId: botId,
     botName: "Bot",
     token: `token-${botId}`,
+    awaiting: () => false,
     roleIds: () => [],
     place: (guildId, channelId) => {
       const c = channel(channelId);

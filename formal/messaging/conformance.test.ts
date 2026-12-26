@@ -1,5 +1,5 @@
-// The conformance blocks of MessagingRoutes.tla and TelegramPoll.tla against
-// the server.
+// The conformance blocks of MessagingRoutes.tla, TelegramPoll.tla and
+// DiscordServers.tla against the server.
 //
 // WHO_MAY is the model's table of which of the route member's own identities
 // may change a route (turn the Send step off, set the prefix, move it to
@@ -29,6 +29,10 @@
 //
 // CATCH_UP is driven through the real Discord supervisor, routes, store and
 // inbound path (server/test-support/discord-office.ts), one probe per event.
+//
+// SERVER_AT_SEND (DiscordServers.tla) is driven through the same real parts
+// and the real replies: a draft made before a restart of the office, the
+// gateway events of the row, then the member's Send.
 //
 // KEY_SCOPE (TelegramPoll.tla) is what the real updateKey makes of one chat
 // and message id that two bots report, per chat type.
@@ -87,6 +91,8 @@ import {
 import {
   GENERAL as CHANNEL,
   THREAD,
+  AGENT as RIG_AGENT,
+  discordRoute,
   discordWorld,
   settle,
   type DiscordOffice,
@@ -106,6 +112,9 @@ const SPEC = readFileSync(join(import.meta.dir, "MessagingRoutes.tla"), "utf8");
 const DEFS = parseConformanceBlock(SPEC);
 const POLL_DEFS = parseConformanceBlock(
   readFileSync(join(import.meta.dir, "TelegramPoll.tla"), "utf8"),
+);
+const SERVER_DEFS = parseConformanceBlock(
+  readFileSync(join(import.meta.dir, "DiscordServers.tla"), "utf8"),
 );
 
 function def(name: string, defs = DEFS) {
@@ -470,6 +479,7 @@ function viewOf(): DiscordBotView {
     botUserId: BOT,
     botName: "Office Bot",
     token: "fake-token",
+    awaiting: () => false,
     roleIds: () => [],
     place(guildId, channelId) {
       const c = guild(guildId)?.channels.find((x) => x.id === channelId);
@@ -500,6 +510,7 @@ function dcRig(): Rig {
     agent: (id) => agents.get(id) ?? null,
     botIds: (userId) => (userId === U ? [BOT] : []),
     guilds: () => GUILDS,
+    guildAwaited: () => false,
     isOfficeOwner: () => false,
     // Room reach is outside the model, as for WhatsApp.
     memberReachesAgentRoom: () => true,
@@ -1322,6 +1333,69 @@ describe("MessagingRoutes.tla CATCH_UP", () => {
       warn.mockRestore();
     }
     expect(rows("CATCH_UP")).toEqual(real.sort());
+  });
+});
+
+// --- SERVER_AT_SEND -----------------------------------------------------------
+
+describe("DiscordServers.tla SERVER_AT_SEND", () => {
+  // The gateway events of each row, in the session of a new office.
+  const EVENTS: Record<string, (o: DiscordOffice) => void> = {
+    noReady: () => {},
+    named: (o) => o.ready(),
+    notNamed: (o) => o.ready([]),
+    listed: (o) => (o.ready(), o.guild()),
+    // The gateway passes on nothing of an outage (gateway.test.ts).
+    listedOutage: (o) => (o.ready(), o.guild()),
+    listedRemoved: (o) => (o.ready(), o.guild(), o.guildGone()),
+    namedRemoved: (o) => (o.ready(), o.guildGone()),
+    namedReadyNotNamed: (o) => (o.ready(), o.ready([])),
+    listedReadyNamed: (o) => (o.ready(), o.guild(), o.ready()),
+    listedReadyNotNamed: (o) => (o.ready(), o.guild(), o.ready([])),
+  };
+
+  it("equals what a Send does after each row's events, in both directions", async () => {
+    const real: string[] = [];
+    for (const [events, happen] of Object.entries(EVENTS)) {
+      const w = discordWorld([discordRoute({ replyMode: "ask" })]);
+      try {
+        const before = w.open();
+        await before.connect();
+        const made = await before.replies.reply(RIG_AGENT, "d_general", {
+          text: "hi",
+        });
+        if (!made.ok || !("askId" in made)) throw new Error("no draft");
+        before.crash();
+        const o = w.open();
+        happen(o);
+        await settle();
+        let marks = 0;
+        const res = await o.replies.answer(
+          w.asks.get(made.askId)!,
+          { dismissed: false, text: "Send" },
+          () => void marks++,
+        );
+        const did =
+          res.kind === "fail"
+            ? res.code === "messaging_not_linked"
+              ? "wait"
+              : `? ${res.code}`
+            : res.kind === "deliver" && res.refusal
+              ? "refuse"
+              : "send";
+        real.push(`${events} ${did}`);
+        // Only a send marks the draft and posts.
+        const went = did === "send" ? 1 : 0;
+        expect({ events, marks, posts: w.out.length }).toEqual({
+          events,
+          marks: went,
+          posts: went,
+        });
+      } finally {
+        w.remove();
+      }
+    }
+    expect(rows("SERVER_AT_SEND", SERVER_DEFS)).toEqual(real.sort());
   });
 });
 

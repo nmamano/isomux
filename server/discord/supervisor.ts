@@ -61,6 +61,8 @@ export const DISCORD_GATEWAY_URL =
   "wss://gateway.discord.gg/?v=10&encoding=json";
 // How long a stop waits for the child's exit before it kills it.
 export const DISCORD_STOP_WAIT_MS = 5_000;
+// The status pushes for a bot's new and removed servers go out as one.
+export const DISCORD_GUILDS_PUSH_MS = 500;
 
 export interface GatewayChild {
   readonly pid: number;
@@ -160,11 +162,15 @@ export interface DiscordSupervisor {
   // The member was deleted: every bot stops and the directory goes.
   removeMember(userId: string): Promise<void>;
   shutdown(): Promise<void>;
-  // The servers and channels the bot saw in this session; null when the
-  // bot is not the member's or has not connected yet.
+  // The servers and channels the bot saw in this session. Null when the bot
+  // is not the member's or has not connected yet, and while no server's list
+  // came and one is awaited: [] says that the bot is in no server.
   guilds(userId: string, botId: string): DiscordGuildSeen[] | null;
   // The same for a bot whoever holds it (a bot is one member's).
   guildsOfBot(botId: string): DiscordGuildSeen[] | null;
+  // Discord named the server at the session's start, and its list has not
+  // come yet: the lists above do not have it.
+  guildAwaited(botId: string, guildId: string): boolean;
   // The live view of a bot for the inbound path.
   view(userId: string, botId: string): DiscordBotView | null;
   // The text with every stored token removed.
@@ -228,9 +234,28 @@ interface BotRecord {
   // Failure times within DISCORD_FAILURE_WINDOW_MS.
   failures: number[];
   // The servers of the current session; null before its first ready.
-  guilds: Map<string, GuildState> | null;
+  // "awaited": its ready named the server, and the server's list has not come.
+  guilds: Map<string, GuildState | "awaited"> | null;
+  // The status push that waits after a new or removed server.
+  guildsPush: unknown;
   botUserId: string;
   phase: BotPhase;
+}
+
+// A server whose list came in this session.
+function listedGuild(r: BotRecord, guildId: string): GuildState | undefined {
+  const g = r.guilds?.get(guildId);
+  return g === "awaited" ? undefined : g;
+}
+
+// Every such server; null before the session's ready, and while none came and
+// one is awaited.
+function seenGuilds(r: BotRecord): DiscordGuildSeen[] | null {
+  if (!r.guilds) return null;
+  const seen = [...r.guilds.values()].flatMap((g) =>
+    g === "awaited" ? [] : [g.guild],
+  );
+  return seen.length === 0 && r.guilds.size > 0 ? null : seen;
 }
 
 const recordKey = (userId: string, botId: string) => `${userId}\n${botId}`;
@@ -296,6 +321,20 @@ export function createDiscordSupervisor(
     emit(r.userId);
   }
 
+  // A server came or went: one push DISCORD_GUILDS_PUSH_MS after the first of
+  // them, for the pages that show the servers.
+  function pushGuilds(r: BotRecord): void {
+    r.guildsPush ??= clock.setTimeout(() => {
+      r.guildsPush = null;
+      emit(r.userId);
+    }, DISCORD_GUILDS_PUSH_MS);
+  }
+
+  function dropGuildsPush(r: BotRecord): void {
+    clock.clearTimeout(r.guildsPush);
+    r.guildsPush = null;
+  }
+
   // The bot goes dead for `reason`, with one page per dead state: a bot
   // that is dead for this reason already raises none.
   function die(r: BotRecord, reason: DiscordBotReason): void {
@@ -357,6 +396,7 @@ export function createDiscordSupervisor(
     };
     r.child = rec;
     r.guilds = null;
+    dropGuildsPush(r);
     child.onEvent((event) =>
       guard("a gateway event", () => onEvent(r, rec, event)),
     );
@@ -385,7 +425,8 @@ export function createDiscordSupervisor(
     switch (event.ev) {
       case "ready":
         r.botUserId = event.user.id;
-        r.guilds = new Map();
+        r.guilds = new Map(event.guildIds.map((id) => [id, "awaited"]));
+        dropGuildsPush(r);
         r.failures = [];
         if (event.user.name !== r.stored.name) {
           r.stored = { ...r.stored, name: event.user.name };
@@ -402,7 +443,7 @@ export function createDiscordSupervisor(
       case "guild": {
         if (!r.guilds) return;
         // After a server outage the session already has the server.
-        const had = r.guilds.get(event.guild.id);
+        const had = listedGuild(r, event.guild.id);
         const threads = had?.threads ?? new Map<string, string>();
         const known = had?.known ?? new Set<string>();
         for (const t of event.threads) {
@@ -415,16 +456,17 @@ export function createDiscordSupervisor(
           threads,
           known,
         });
+        if (!had) pushGuilds(r);
         hook("the catch-up", (h) =>
           h.onGuild(r.userId, r.stored.id, event.guild.id),
         );
         return;
       }
       case "guild-gone":
-        r.guilds?.delete(event.guildId);
+        if (r.guilds?.delete(event.guildId)) pushGuilds(r);
         return;
       case "channel": {
-        const g = r.guilds?.get(event.guildId);
+        const g = listedGuild(r, event.guildId);
         if (!g) return;
         const channels = g.guild.channels.filter(
           (c) => c.id !== event.channel.id,
@@ -436,7 +478,7 @@ export function createDiscordSupervisor(
         return;
       }
       case "channel-gone": {
-        const g = r.guilds?.get(event.guildId);
+        const g = listedGuild(r, event.guildId);
         if (!g) return;
         g.guild = {
           ...g.guild,
@@ -445,7 +487,7 @@ export function createDiscordSupervisor(
         return;
       }
       case "thread": {
-        const g = r.guilds?.get(event.guildId);
+        const g = listedGuild(r, event.guildId);
         if (!g) return;
         g.threads.set(event.id, event.parentId);
         const back = event.updated === true && !g.known.has(event.id);
@@ -457,7 +499,7 @@ export function createDiscordSupervisor(
         return;
       }
       case "thread-gone": {
-        const g = r.guilds?.get(event.guildId);
+        const g = listedGuild(r, event.guildId);
         g?.threads.delete(event.id);
         g?.known.delete(event.id);
         return;
@@ -530,6 +572,7 @@ export function createDiscordSupervisor(
   function stopChild(r: BotRecord): Promise<void> {
     clock.clearTimeout(r.restartTimer);
     r.restartTimer = null;
+    dropGuildsPush(r);
     const rec = r.child;
     if (!rec || rec.exited) return Promise.resolve();
     return new Promise<void>((resolve) => {
@@ -564,6 +607,7 @@ export function createDiscordSupervisor(
       restartTimer: null,
       failures: [],
       guilds: null,
+      guildsPush: null,
       botUserId: stored.id,
       phase: { kind: "running" },
     };
@@ -658,15 +702,16 @@ export function createDiscordSupervisor(
   }
 
   function makeView(r: BotRecord): DiscordBotView {
-    const guilds = () => r.guilds ?? new Map<string, GuildState>();
+    const listed = (guildId: string) => listedGuild(r, guildId);
     return {
       userId: r.userId,
       botUserId: r.botUserId,
       botName: r.stored.name,
       token: r.stored.token,
-      roleIds: (guildId) => guilds().get(guildId)?.roleIds ?? [],
+      awaiting: (guildId) => r.guilds?.get(guildId) === "awaited",
+      roleIds: (guildId) => listed(guildId)?.roleIds ?? [],
       place(guildId, channelId) {
-        const g = guilds().get(guildId);
+        const g = listed(guildId);
         if (!g) return null;
         const find = (id: string): DiscordChannelSeen | undefined =>
           g.guild.channels.find((c) => c.id === id);
@@ -681,15 +726,14 @@ export function createDiscordSupervisor(
           channelName: channel.name,
         };
       },
-      textChannels: (route) => textChannels(guilds().get(route.guildId), route),
-      threads: (guildId) => [...(guilds().get(guildId)?.threads.keys() ?? [])],
+      textChannels: (route) => textChannels(listed(route.guildId), route),
+      threads: (guildId) => [...(listed(guildId)?.threads.keys() ?? [])],
       addThread(guildId, threadId, parentId) {
-        guilds().get(guildId)?.threads.set(threadId, parentId);
+        listed(guildId)?.threads.set(threadId, parentId);
       },
       kindOf: (guildId, channelId) =>
-        guilds()
-          .get(guildId)
-          ?.guild.channels.find((c) => c.id === channelId)?.kind ?? null,
+        listed(guildId)?.guild.channels.find((c) => c.id === channelId)?.kind ??
+        null,
     };
   }
 
@@ -841,14 +885,18 @@ export function createDiscordSupervisor(
 
     guilds(userId, botId) {
       const r = bots.get(recordKey(userId, botId));
-      if (!r?.guilds) return null;
-      return [...r.guilds.values()].map((g) => g.guild);
+      return r ? seenGuilds(r) : null;
     },
 
     guildsOfBot(botId) {
       const r = [...bots.values()].find((b) => b.stored.id === botId);
-      return r?.guilds ? [...r.guilds.values()].map((g) => g.guild) : null;
+      return r ? seenGuilds(r) : null;
     },
+
+    guildAwaited: (botId, guildId) =>
+      [...bots.values()]
+        .find((b) => b.stored.id === botId)
+        ?.guilds?.get(guildId) === "awaited",
 
     view(userId, botId) {
       const r = bots.get(recordKey(userId, botId));

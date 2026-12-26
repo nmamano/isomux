@@ -105,6 +105,7 @@ function viewOf(): DiscordBotView {
     botUserId: BOT,
     botName: "Office Bot",
     token: "fake-token",
+    awaiting: () => false,
     roleIds: () => [],
     place(guildId, channelId) {
       const g = guild(guildId);
@@ -155,6 +156,7 @@ function harness() {
     agent: (id) => agents.get(id) ?? null,
     botIds: (userId) => (userId === U ? [BOT] : []),
     guilds: () => GUILDS,
+    guildAwaited: () => false,
     isOfficeOwner: () => false,
     memberReachesAgentRoom: () => true,
     membersWithBots: () => [],
