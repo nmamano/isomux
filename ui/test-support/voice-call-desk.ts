@@ -5,7 +5,11 @@
 import { expect } from "bun:test";
 import type { LogEntry, LogEntryMetadata } from "../../shared/types.ts";
 import type { LogPart } from "../../shared/i18n/log-message.ts";
-import type { CallEvent, CallEventName } from "../../shared/voice.ts";
+import type {
+  CallEvent,
+  CallEventName,
+  CallReason,
+} from "../../shared/voice.ts";
 import {
   MEMBER_DONE_MS,
   MEMBER_QUIET_MS,
@@ -84,6 +88,13 @@ interface Connect {
   fail(error: unknown): Promise<void>;
 }
 
+// The call asks the page for its sound and microphone back.
+interface Wake {
+  awayMs: number;
+  answer(how: CallReason<"woke">): Promise<void>;
+  fail(error: unknown): Promise<void>;
+}
+
 export type Entry = Pick<LogEntry, "kind" | "content"> & {
   metadata?: LogEntryMetadata;
   message?: LogEntry["message"];
@@ -108,9 +119,17 @@ export async function microtasks() {
 }
 
 // hold: how many of the first connects wait for open() or fail(). Later ones
-// open at once, unless holdLater.
-export function desk(opts: { hold?: number; holdLater?: boolean } = {}) {
+// open at once, unless holdLater. holdWakes: each wake waits for answer() or
+// fail(); without it the page is ready at once.
+export function desk(
+  opts: { hold?: number; holdLater?: boolean; holdWakes?: boolean } = {},
+) {
   let now = 5_000_000;
+  // How far the time of day is ahead of that clock.
+  let ahead = 0;
+  // How often the call turned the microphone off.
+  let micStops = 0;
+  const wakes: Wake[] = [];
   let ids = 0;
   let entries = 0;
   const connects: Connect[] = [];
@@ -127,6 +146,25 @@ export function desk(opts: { hold?: number; holdLater?: boolean } = {}) {
 
   const call = new VoiceCall({
     now: () => now,
+    wall: () => now + ahead,
+    wake: (awayMs) => {
+      const { promise, resolve, reject } =
+        Promise.withResolvers<CallReason<"woke">>();
+      wakes.push({
+        awayMs,
+        answer: async (how) => {
+          resolve(how);
+          await microtasks();
+        },
+        fail: async (why) => {
+          reject(why);
+          await microtasks();
+        },
+      });
+      if (!opts.holdWakes) resolve("ready");
+      return promise;
+    },
+    stopMic: () => void micStops++,
     newId: () => `m${++ids}`,
     connect: (events) => {
       const voice = new FakeSession(events);
@@ -179,6 +217,8 @@ export function desk(opts: { hold?: number; holdLater?: boolean } = {}) {
   const d = {
     call,
     connects,
+    wakes,
+    micStops: () => micStops,
     readings,
     tones,
     sent,
@@ -222,6 +262,26 @@ export function desk(opts: { hold?: number; holdLater?: boolean } = {}) {
         await microtasks();
         checkShown();
       }
+    },
+    // The phone sleeps: only the time of day goes on, and no code runs.
+    sleep(ms: number) {
+      ahead += ms;
+    },
+    // The page goes out of sight. pauses: on an iPhone.
+    hide(pauses = true) {
+      call.pageHidden(pauses);
+      checkShown();
+    },
+    async show() {
+      call.pageShown();
+      await microtasks();
+      checkShown();
+    },
+    // The press on Continue.
+    async press() {
+      call.resume();
+      await microtasks();
+      checkShown();
     },
     // Sound in the member's mic, with no words. Each session that is live by
     // then hears it.

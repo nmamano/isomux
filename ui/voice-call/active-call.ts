@@ -19,6 +19,7 @@ import { apiFetch } from "../api.ts";
 import { getDevice } from "../device-settings.ts";
 import { stopReadAloud } from "../hooks/useStreamedSpeech.ts";
 import { claimMic, releaseMic } from "../mic-claim.ts";
+import { isIos } from "../push-subscription.ts";
 import { micProblemOf } from "../mic-permission.ts";
 import { onAttempts, outboxFor } from "../log-view/outbox.ts";
 import { randomId } from "../random-id.ts";
@@ -33,6 +34,7 @@ import {
   type CallView,
   type OfficeLine,
 } from "./call.ts";
+import { createCallDevices } from "./call-devices.ts";
 import { callReporter } from "./call-report.ts";
 import { connectGoogleLive } from "./google-live.ts";
 import { callNoise } from "./mic-meter.ts";
@@ -66,6 +68,8 @@ interface Running {
   // After a reconnect the agent's state comes before the entries that the page
   // missed. It waits for them here.
   held: { timer: ReturnType<typeof setTimeout> } | null;
+  // The press on Continue.
+  goOn(): void;
   release(): void;
 }
 
@@ -187,10 +191,34 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
   stopReadAloud();
   const leave = () => call.hangUp();
   claimMic(leave, { hold: true });
-  const audio = new AudioContext();
-  void audio.resume().catch(() => {});
+  const devices = createCallDevices({
+    newAudio: () => new AudioContext(),
+    askMic: () =>
+      navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      }),
+    async micGranted() {
+      try {
+        const name = "microphone" as PermissionName;
+        const { state } = await navigator.permissions.query({ name });
+        return state === "granted";
+      } catch {
+        // A browser that cannot say.
+        return false;
+      }
+    },
+    micProblem: micProblemOf,
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  });
+  devices.open();
   const speaker = createSpeaker({
-    audio,
+    get audio() {
+      return devices.audio;
+    },
     now: callClock,
     fetch: (url, init) => fetch(url, init),
     speech: typeof speechSynthesis === "undefined" ? null : speechSynthesis,
@@ -198,15 +226,6 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
     locale: () => page?.locale() ?? navigator.language,
   });
   speaker.prime();
-  const mic = navigator.mediaDevices.getUserMedia({
-    audio: {
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-    },
-  });
-  // connect() below reads the failure.
-  mic.catch(() => {});
 
   const noise = callNoise();
   const callId = newCallId();
@@ -216,24 +235,19 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
   });
   const call = new VoiceCall({
     now: callClock,
+    wall: Date.now,
+    wake: (awayMs) => devices.wake(awayMs),
+    stopMic: () => devices.stopMic(),
     newId: randomId,
     async connect(events) {
-      let stream: MediaStream;
-      try {
-        stream = await mic;
-      } catch (error) {
-        throw new CallStartError({
-          kind: "mic",
-          problem: await micProblemOf((error as Error).name),
-        });
-      }
+      const mic = await devices.mic();
       // The member hung up while the browser asked.
       if (call.view.phase === "ended")
         throw new CallStartError({ kind: "hungUp" });
       return connectGoogleLive(
         {
-          mic: stream,
-          audio,
+          mic,
+          audio: devices.audio,
           noise,
           answer: (offerSdp) => answerOf(agentId, offerSdp),
         },
@@ -292,11 +306,14 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
     }
   });
   window.addEventListener("pagehide", leave);
-  const noteView = () =>
-    report.note({
-      name: "page",
-      reason: document.visibilityState === "visible" ? "shown" : "hidden",
-    });
+  const noteView = () => {
+    const shown = document.visibilityState === "visible";
+    report.note({ name: "page", reason: shown ? "shown" : "hidden" });
+    if (shown) call.pageShown();
+    // An iPhone stops a page soon after its screen locks, or behind another
+    // app. On other devices a call goes on there.
+    else call.pageHidden(isIos(navigator));
+  };
   document.addEventListener("visibilitychange", noteView);
   const screen = keepScreenOn();
   const mine: Running = {
@@ -306,6 +323,13 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
     known: new Set(log.map(({ id }) => id)),
     status: statusOf(agent),
     held: null,
+    goOn() {
+      if (call.view.phase !== "stopped") return;
+      stopReadAloud();
+      devices.open();
+      speaker.prime();
+      call.resume();
+    },
     release() {
       if (running !== mine) return;
       running = null;
@@ -317,14 +341,8 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
       report.close();
       screen.release();
       releaseMic(leave);
-      mic.then(
-        (stream) => {
-          for (const track of stream.getTracks()) track.stop();
-        },
-        () => {},
-      );
       speaker.close();
-      void audio.close().catch(() => {});
+      devices.release();
     },
   };
   running = mine;
@@ -334,6 +352,11 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
 
 export function hangUp(): void {
   running?.call.hangUp();
+}
+
+// Call inside the press, as startCall().
+export function goOnWithCall(): void {
+  running?.goOn();
 }
 
 export function muteCall(muted: boolean): void {
@@ -401,7 +424,7 @@ function caughtUp(mine: Running): void {
   mine.call.agentChanged({ ...mine.status });
 }
 
-// A phone that turns its screen off ends the call. The browser drops the lock
+// A phone that turns its screen off stops the call. The browser drops the lock
 // when the page is hidden.
 function keepScreenOn(): { release(): void } {
   let lock: WakeLockSentinel | null = null;

@@ -90,6 +90,7 @@ class FakeTrack {
   }
   stop() {
     this.stopped = true;
+    this.readyState = "ended";
   }
 }
 
@@ -305,6 +306,8 @@ function freshWorld() {
     micError: null as string | null,
     // When set, the browser's question for the microphone is open until then.
     micAsks: null as Promise<void> | null,
+    // How often the page asked for the microphone.
+    micAsked: 0,
     // The answer of agents.call.
     answer: googleAnswer,
     offers: [] as { url: string; body: unknown }[],
@@ -380,6 +383,7 @@ export function setUpCalls(): void {
       configurable: true,
       value: {
         getUserMedia: async () => {
+          world.micAsked++;
           await world.micAsks;
           if (world.micError)
             throw Object.assign(new Error("x"), { name: world.micError });

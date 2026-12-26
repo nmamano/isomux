@@ -17,6 +17,7 @@ member's mic   -- WebRTC, sound -->  Google's live model (ears only)
 - `ui/voice-call/call.ts`: the state machine, with no DOM and no provider. Its constants are the times and limits.
 - `ui/voice-call/google-live.ts`: the live session, which writes down what the member says. OpenAI becomes a second one.
 - `ui/voice-call/mic-meter.ts`: what the page measures of the microphone: sound over the noise, and whether it works at all.
+- `ui/voice-call/call-devices.ts`: the call's sound (`AudioContext`) and microphone, and how to get them back.
 - `ui/voice-call/call-report.ts`: sends the events of the call to the server log.
 - `ui/voice-call/speaker.ts`: reads a text out, and can hold it, go on and stop. When Google refuses or stays silent, the browser's own voice takes over for the rest of the call, and the bar says so.
 - `ui/voice-call/active-call.ts`: the call of the page, outside React, so it goes on in every view.
@@ -31,6 +32,9 @@ member's mic   -- WebRTC, sound -->  Google's live model (ears only)
 - **Sound over an answer with no sign from Google holds the answer** after `HOLD_AFTER_MS`. When the sound ends with the voice, it was the voice in the microphone, and the answer goes on. Else the session is replaced, and the answer goes on when the member is quiet, or after `HOLD_MAX_MS` in a loud room.
 - **A turn with no end does not block the call.** After `WORDS_LATE_MS` with no words and no sound, what was written of it goes to the agent, and the next turn holds the answer again.
 - **The bar says when the microphone does not work**: the phone muted or ended its track, or stopped the page's sound (`AudioContext`). No answer is read until it is back, so the member does not talk to nobody. Not when the member muted it.
+- **An iPhone's call stops while the page is out of sight, and comes back** (task daf8a779). The page cannot tell a locked screen from another app. At once the microphone gives no sound, and a reading stops. When the page is shown, it gets its sound and microphone back and always opens a new session: after a sleep, the state of the old connection proves nothing. Then it reads what came meanwhile, and what was being read, from the start of its sentence. It tries for `BACK_LIMIT_MS`, because the network comes back later than the screen.
+- **When that does not work, the call waits for a press on Continue**, with the microphone off. It also does so after `AUTO_BACK_MS` away: a page that was forgotten must not open the microphone by itself. The time away is the larger of two clocks, because `performance.now()` can stand while a phone sleeps.
+- **On other devices a call goes on out of sight.** Only when its connection breaks there, it comes back in the same way. On every device, a connection or a microphone track that breaks up to `JUST_BACK_MS` after the page is shown brings the call back too.
 - **The live model has no tools and no brief about the member.** The page itself sends every sentence to the agent. A tool to hand work over was worse: in 2 of 12 paused sentences the model promised something and handed nothing over.
 - **A call message is only text**, as an ask reply is: never a command, never the answer to a prompt or a picker. The server guards this.
 - **`CALL_NOTE`** tells the agent that words can be misheard, that it writes one short line before its first tool call, that its text is read word for word (so: a few spoken sentences, no lists), and that a spoken OK is not enough for something hard to undo. This is an instruction, not a lock.
@@ -56,9 +60,17 @@ member's mic   -- WebRTC, sound -->  Google's live model (ears only)
 - The meter takes a new noise for sound for about 9 s, until its level has learned it. So there is one level for the whole call.
 - When the sound stops in the middle of a word, Google ends the turn after 1 s.
 
+## The microphone and the sound on an iPhone
+
+From WebKit's source, 2026-12-26. Not tested on a phone.
+
+- With no press, `getUserMedia` gives the microphone again with no question only when it was in use less than 1 minute ago (`inactiveMediaCaptureStreamRepromptWithoutUserGestureIntervalInMinutes`), with a press 10 minutes. After that, iOS asks the member. So the page asks by itself only in the first minute, or when the site has the permission for good.
+- WebKit mutes the microphone of a hidden page on iOS by default (`interruptAudioOnPageVisibilityChangeEnabled`; Safari can override it). So `mic muted` right after `page hidden` in the log is normal.
+- `AudioContext` has the state `interrupted`. Others report that `resume()` can have no effect after it, and that the state can say `running` while the clock stands. So the page looks at the clock, and then takes a new context.
+
 ## A call in the server log
 
-`agents.callReport` writes a line such as `[voice] call 1a2b3c4d with agent-x: 0 start; 1.8 live; 9.5 turn; 12.1 words sent; 12.8 sent`. The numbers are seconds since the start of the call. The names and reasons are a closed set (`CALL_EVENTS` in `shared/voice.ts`), and the server refuses all else, so no words of the member or the agent get into the log. To read one: `turn` with no `words` is a turn whose end never came; `words echo` was taken for the voice itself; `replace deaf` had sound and no `turn`; `mic` and `page hidden` come from the phone. The line stops at `end`: a message that goes after it has no `sent`.
+`agents.callReport` writes a line such as `[voice] call 1a2b3c4d with agent-x: 0 start; 1.8 live; 9.5 turn; 12.1 words sent; 12.8 sent`. The numbers are seconds since the start of the call. The names and reasons are a closed set (`CALL_EVENTS` in `shared/voice.ts`), and the server refuses all else, so no words of the member or the agent get into the log. To read one: `turn` with no `words` is a turn whose end never came; `words echo` was taken for the voice itself; `replace deaf` had sound and no `turn`; `mic` and `page hidden` come from the phone; `back` is the start of a return, `woke` says what the page had to replace for it (`press`: it could not), and `stopped` waits for Continue. The line stops at `end`: a message that goes after it has no `sent`.
 
 ## Read aloud on a call, as measured (2026-12-25)
 
@@ -68,4 +80,4 @@ member's mic   -- WebRTC, sound -->  Google's live model (ears only)
 
 ## Not built
 
-The companion app, the iPhone Action Button, a locked phone, calls to a room, a second transcription for Catalan.
+The companion app, the iPhone Action Button, a call that goes on while the phone is locked, calls to a room, a second transcription for Catalan.

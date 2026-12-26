@@ -46,8 +46,9 @@ const TONE_LEVEL = 0.05;
 const TONE_SECONDS = 0.16;
 
 export interface SpeakerDeps {
-  // The one of the microphone's meter. The press started it.
-  audio: AudioContext;
+  // The one of the microphone's meter. The press started it. Each reading takes
+  // the one of its start: a phone can make the call get a new one.
+  readonly audio: AudioContext;
   now(): number;
   fetch(url: string, init: RequestInit): Promise<Response>;
   // Null where the browser has none.

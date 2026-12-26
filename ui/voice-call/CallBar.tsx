@@ -33,6 +33,7 @@ import {
   bindCallPage,
   callClock,
   dismissCall,
+  goOnWithCall,
   hangUp,
   muteCall,
   useActiveCall,
@@ -123,9 +124,10 @@ export function CallBar({
 
   const { view } = call;
   const ended = view.end !== null;
+  const stopped = view.phase === "stopped";
   return (
     <div
-      role={ended ? "alert" : undefined}
+      role={ended || stopped ? "alert" : undefined}
       data-call-bar={ended ? "ended" : view.phase}
       style={{
         position: "fixed",
@@ -140,7 +142,7 @@ export function CallBar({
         width: "max-content",
         maxWidth: "calc(100vw - 16px)",
         boxSizing: "border-box",
-        padding: ended ? "6px 8px 6px 14px" : "6px 8px",
+        padding: ended || stopped ? "6px 8px 6px 14px" : "6px 8px",
         borderRadius: 22,
         background: "var(--bg-surface-solid)",
         border: "1px solid var(--border-medium)",
@@ -167,6 +169,8 @@ export function CallBar({
             </span>
             <NoticeCloseButton onClick={dismissCall} />
           </>
+        ) : stopped ? (
+          <StoppedCall isMobile={isMobile} />
         ) : (
           <LiveCall
             call={call}
@@ -175,10 +179,50 @@ export function CallBar({
           />
         )}
       </div>
-      {!view.end && view.voice !== "own" && (
+      {!view.end && !stopped && view.voice !== "own" && (
         <VoiceNotice key={view.voice} voice={view.voice} />
       )}
     </div>
+  );
+}
+
+// It waits for the member: a phone gives sound and microphone only to a press.
+function StoppedCall({ isMobile }: { isMobile: boolean }) {
+  const { t } = useI18n();
+  return (
+    <>
+      <span
+        style={{
+          minWidth: 0,
+          marginRight: isMobile ? 4 : undefined,
+          color: "var(--orange-text)",
+        }}
+      >
+        {t("call.stopped")}
+      </span>
+      <BarButton
+        action="continue"
+        isMobile={isMobile}
+        main
+        label={t("common.continue")}
+        onClick={goOnWithCall}
+      />
+      <HangUpButton isMobile={isMobile} />
+    </>
+  );
+}
+
+function HangUpButton({ isMobile }: { isMobile: boolean }) {
+  const { t } = useI18n();
+  return (
+    <BarButton
+      action="hang-up"
+      isMobile={isMobile}
+      danger
+      label={t("call.hangUp")}
+      icon={<HangUpIcon />}
+      onClick={hangUp}
+    />
   );
 }
 
@@ -310,14 +354,7 @@ function LiveCall({
           onClick={() => muteCall(!view.muted)}
         />
       </RoomFor>
-      <BarButton
-        action="hang-up"
-        isMobile={isMobile}
-        danger
-        label={t("call.hangUp")}
-        icon={<HangUpIcon />}
-        onClick={hangUp}
-      />
+      <HangUpButton isMobile={isMobile} />
     </>
   );
 }
@@ -515,14 +552,15 @@ function CallTimer({ since, isMobile }: { since: number; isMobile: boolean }) {
   );
 }
 
-// Words on a desktop; on a phone an icon, so the bar stays one row. A pressed
-// button on a desktop is solid and has its icon too.
+// Words on a desktop; on a phone an icon, if it has one, so the bar stays one
+// row. A pressed button on a desktop is solid and has its icon too.
 function BarButton({
   action,
   isMobile,
   fill,
   disabled,
   pressed,
+  main,
   danger,
   label,
   icon,
@@ -535,24 +573,29 @@ function BarButton({
   fill?: boolean;
   disabled?: boolean;
   pressed?: boolean;
+  // The one that the call waits for.
+  main?: boolean;
   danger?: boolean;
   label: string;
-  icon: ReactNode;
+  icon?: ReactNode;
   onClick?: () => void;
 }) {
-  const solid = pressed && !isMobile;
+  const solid = main || (pressed && !isMobile);
+  const iconOnly = isMobile && icon !== undefined;
   return (
     <button
       type="button"
       data-call-action={action}
       aria-pressed={pressed}
-      aria-label={isMobile ? label : undefined}
+      aria-label={iconOnly ? label : undefined}
       disabled={disabled}
       onClick={onClick}
       style={{
-        ...(isMobile
+        ...(iconOnly
           ? { width: PHONE_BUTTON, height: 36, padding: 0 }
-          : { padding: "4px 10px" }),
+          : isMobile
+            ? { height: 36, padding: "0 14px" }
+            : { padding: "4px 10px" }),
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
@@ -583,7 +626,7 @@ function BarButton({
       }}
     >
       {(isMobile || solid) && icon}
-      {!isMobile && label}
+      {!iconOnly && label}
     </button>
   );
 }

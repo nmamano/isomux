@@ -3781,6 +3781,7 @@ Cosas que puedes hacer por él:
   "call.state.prompt": "Responde en la pantalla",
   "call.state.noWords": "Google no oye palabras",
   "call.state.noMic": "El micrófono no funciona",
+  "call.stopped": "La llamada se detuvo mientras Isomux no estaba en pantalla.",
   "call.ended.silence":
     "La llamada terminó tras {minutes} minutos de silencio.",
   "call.ended.connection": "La llamada perdió la conexión.",

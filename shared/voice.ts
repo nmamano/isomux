@@ -365,13 +365,19 @@ export const CALL_EVENTS = {
   // The loudest sound of the microphone in the last 30 s.
   level: ["zero", "low", "loud"],
   mute: ["on", "off"],
+  // The call comes back after the page was away; what the page did for its sound
+  // and microphone; and the call waits for the member's press.
+  back: [],
+  woke: ["ready", "newMic", "newSound", "newBoth", "press"],
+  stopped: [],
   googleError: ["limit", "auth", "server", "failed", "other"],
   // Google hears that the member begins; then what became of the words.
   turn: [],
   words: ["sent", "echo", "empty", "late"],
   noWords: [],
   read: [],
-  readEnd: ["whole", "broken"],
+  // aside: the page went away, and the rest is read later.
+  readEnd: ["whole", "broken", "aside"],
   // Why a reading waits, and why it goes on.
   hold: ["turn", "sound", "mic"],
   goOn: ["turn", "quiet", "limit", "mic"],
