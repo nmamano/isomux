@@ -4,10 +4,17 @@
 // same kind, or an id of no valid shape.
 
 import { afterAll, beforeAll, expect, it } from "bun:test";
-import { readFileSync, readdirSync, readlinkSync, statSync } from "node:fs";
+import {
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { join, relative } from "node:path";
 import { appRegistry } from "../app-registry.ts";
 import { OFFICE_DATABASE, officeAuditStore } from "../audit-store.ts";
+import { _test as codexHook } from "../backends/codex/safety-hook-install.ts";
 import { authorizeRoute } from "../routes/executor.ts";
 import { ALL_ROUTES, type RouteDef } from "../routes/table.ts";
 import {
@@ -131,9 +138,22 @@ export async function carolsItems(w: World): Promise<Theirs> {
   return items as Theirs;
 }
 
+// Two entries made in one tick of the kernel's file clock leave a folder with
+// one time stamp, so a listing is used again only when that stamp was older
+// than this before the folder was read.
+const SETTLED_MS = 50;
+
+// The entries of a folder; `link` is where a symbolic link points.
+interface Listing {
+  stamp: string;
+  settled: boolean;
+  entries: { name: string; kind: "dir" | "file" | "link"; link?: string }[];
+}
+
 // The state folder and the agents' work folder: each file's text, read again
 // only when it changed.
 export class State {
+  #listed = new Map<string, Listing>();
   #seen = new Map<string, { stamp: string; text: string; hers?: string[] }>();
   #last?: { files: Map<string, string>; changes: number; part: string };
   constructor(
@@ -145,22 +165,45 @@ export class State {
     readonly bobId: string,
   ) {}
 
+  // Its ctime, which no program sets back, changes with each entry that comes,
+  // goes or gets another name.
+  #list(dir: string): Listing["entries"] {
+    const s = statSync(dir, { bigint: true });
+    const stamp = `${s.ino}:${s.ctimeNs}`;
+    const known = this.#listed.get(dir);
+    if (known?.settled && known.stamp === stamp) return known.entries;
+    const settled = Date.now() - Number(s.ctimeMs) > SETTLED_MS;
+    const entries: Listing["entries"] = [];
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const { name } = entry;
+      if (entry.isDirectory()) entries.push({ name, kind: "dir" });
+      else if (entry.isSymbolicLink())
+        entries.push({
+          name,
+          kind: "link",
+          link: readlinkSync(join(dir, name)),
+        });
+      else if (entry.isFile()) entries.push({ name, kind: "file" });
+    }
+    this.#listed.set(dir, { stamp, settled, entries });
+    return entries;
+  }
+
   files(): Map<string, string> {
     const out = new Map<string, string>();
     const walk = (prefix: string, root: string, dir = root) => {
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      for (const entry of this.#list(dir)) {
         const path = join(dir, entry.name);
-        if (entry.isDirectory()) {
+        if (entry.kind === "dir") {
           walk(prefix, root, path);
           continue;
         }
         const rel = prefix + relative(root, path);
         if (rel.startsWith(OFFICE_DATABASE)) continue;
-        if (entry.isSymbolicLink()) {
-          out.set(rel, readlinkSync(path));
+        if (entry.link !== undefined) {
+          out.set(rel, entry.link);
           continue;
         }
-        if (!entry.isFile()) continue;
         let stamp: string;
         try {
           const s = statSync(path, { bigint: true });
@@ -712,6 +755,11 @@ export interface Office {
 }
 
 export async function openOffice(): Promise<Office> {
+  // A usage read starts Codex after its answer. In the process of a file that
+  // made it the hook's writer, that start puts the hook in the state folder
+  // during a later request.
+  const hookWriter = codexHook.isHookWriter();
+  codexHook.setHookWriter(false);
   const w = await openWorld();
   giveBots(w, w.bob);
   giveBots(w, w.carol);
@@ -762,6 +810,7 @@ export async function openOffice(): Promise<Office> {
     close: async () => {
       reads.restore();
       await w.close();
+      codexHook.setHookWriter(hookWriter);
     },
   };
 }
@@ -1209,7 +1258,18 @@ export async function walkRoute(
     for (const field of ids)
       if (!covered.has(field.name))
         problems.push(`no request of the row holds "${field.name}"`);
-  await clearBob(w, o.callers);
+  const ended = await clearBob(w, o.callers);
+  if (ended.length > 0) {
+    // Each request reads the whole state folder, so the logs of ended agents
+    // go. Some name an item of Carol's: her part is taken again without them.
+    const now = state.herPart();
+    if (now !== o.before)
+      problems.push(
+        `after the last request: Carol's part of the state changed: ${firstChange(o.before, now)}`,
+      );
+    for (const dir of ended) rmSync(dir, { recursive: true, force: true });
+    o.before = state.herPart();
+  }
   if (spec.reopen) {
     const next = await reopen(o);
     Object.assign(o, next);

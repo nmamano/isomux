@@ -89,8 +89,19 @@ beforeAll(async () => {
 
 let server: TestServer | null = null;
 let app: ReturnType<typeof Bun.serve> | null = null;
+const wallClock = Date.now;
+let ahead = 0;
+// Moves Date.now on, past the life of every proof the door holds. The clock
+// still runs: the limits and deadlines of the office read it too.
+function outliveProofs(): void {
+  ahead += DOOR_PROOF_MS + 50;
+  Date.now = () => wallClock() + ahead;
+}
+
 beforeEach(() => _testResetStrangerLimits());
 afterEach(async () => {
+  Date.now = wallClock;
+  ahead = 0;
   await app?.stop(true);
   app = null;
   await server?.stop();
@@ -749,8 +760,13 @@ describe("the app of an owner with their own OS user", () => {
     };
     fill(STRANGER_REQUESTS_PER_SECOND - 1);
     expect((await o.get()).status).toBe(200);
-    await Bun.sleep(DOOR_PROOF_MS + 50);
-    o.proof.answer = "hangs";
+    outliveProofs();
+    o.proof.answer = "held";
+    const { asks } = o.proof;
+    fill(0);
+    // The door holds no proof now: this one waits for a new one.
+    const waiting = o.get();
+    await o.asked(asks + 1);
     let quick: number | null = null;
     // A second may end between the fill and the request: fill again.
     for (let i = 0; i < 3 && quick !== 429; i++) {
@@ -761,13 +777,15 @@ describe("the app of an owner with their own OS user", () => {
       ]);
     }
     expect(quick).toBe(429);
+    o.letGo();
+    expect((await waiting).status).toBe(200);
   });
 
   // MUTANT: the relay and the door get the record from before the wait.
   it("a change while a stranger waits counts: private, an owner who is a member now, another app of that name", async () => {
     const o = await ownOffice();
     const during = async (change: () => unknown) => {
-      await Bun.sleep(DOOR_PROOF_MS + 50);
+      outliveProofs();
       rmSync(gate, { force: true });
       o.proof.answer = "held";
       o.proof.asks = 0;
@@ -822,7 +840,7 @@ describe("the app of an owner with their own OS user", () => {
     const ws = await wsConnect(o.srv.port, { host: appHost(o.label) });
     if (!ws.ok) throw new Error(`upgrade: ${ws.response.status}`);
     const recheck = async () => {
-      await Bun.sleep(DOOR_PROOF_MS + 50);
+      outliveProofs();
       const { asks } = o.proof;
       recheckOpenAppConnections();
       await o.asked(asks + 1);

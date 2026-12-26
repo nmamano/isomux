@@ -28,11 +28,14 @@ import {
   describe,
   it,
   expect,
+  afterAll,
   afterEach,
+  beforeAll,
   setDefaultTimeout,
   setSystemTime,
   spyOn,
 } from "bun:test";
+import { setClearDelayForTests } from "../restart-wake.ts";
 import {
   existsSync,
   mkdirSync,
@@ -62,6 +65,12 @@ setDefaultTimeout(20_000);
 
 let server: TestServer | null = null;
 const realClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
+
+// A failed turn's recovery comes this long after it. A case sends a message
+// before it.
+const CLEAR_DELAY_MS = 300;
+beforeAll(() => setClearDelayForTests(CLEAR_DELAY_MS));
+afterAll(() => setClearDelayForTests(null));
 
 afterEach(async () => {
   await server?.stop();
@@ -301,7 +310,7 @@ describe("queue reliability: pendingTurn attach + stream-end backstop (da065287 
     // The dead session pointer was released (dormant tracks session ===
     // null), and nothing was delivered: no replacement turn raced the dying
     // caller. Read at once: the failed turn's recovery waits
-    // RESTART_WAKE_CLEAR_DELAY_MS.
+    // CLEAR_DELAY_MS.
     expect(agentOf(srv, a.id).dormant).toBe(true);
     expect(deliveryCount(srv, a.id, "queued-later")).toBe(0);
     expect(queueOf(srv, a.id).length).toBe(1);
@@ -369,8 +378,8 @@ describe("queue reliability: pendingTurn attach + stream-end backstop (da065287 
     // race a queue flush into the revive turn's pre-send window (bogus
     // "Superseded by a new turn." flush error, two concurrent sends). The
     // revive waits behind the resent kickoff and the item already queued
-    // (task b94dfd25 2b-ii). The failed turn's own recovery, due a second
-    // after the stream end, finds the agent recovered and adds nothing.
+    // (task b94dfd25 2b-ii). The failed turn's own recovery, due
+    // CLEAR_DELAY_MS after the stream end, finds the agent recovered and adds nothing.
     server = await startTestServer({ fakeBackend: parkingBackend() });
     const { owner, a, s1, errors } = await streamEndMidTurn(server);
 

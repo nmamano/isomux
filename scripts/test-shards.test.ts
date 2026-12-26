@@ -19,7 +19,10 @@ import {
   SHARED_EXCLUDED,
   STALL_LINE,
   STALL_MARK,
+  WAITING_CPU_LIMIT,
+  WAITING_FILES,
   byCost,
+  deal,
   failed,
   parseCounts,
   plan,
@@ -30,6 +33,8 @@ import {
   stallLines,
   testFiles,
   total,
+  waitingCpuLines,
+  waitingPlaces,
   watchStalls,
   workerCount,
   type Stall,
@@ -500,7 +505,7 @@ it("plans the DOM processes first, then the docs group, then every other file al
   // that counted every file, not only the DOM files, gives other processes.
   const rest = [
     "a/x.test.ts",
-    "control-plane/a.test.ts",
+    "companion/a.test.ts",
     "ui/f0001_test.tsx",
     "z.test.ts",
   ];
@@ -781,3 +786,158 @@ it("lists every test file that rebuilds site/docs", () => {
   );
   expect(builders.sort()).toEqual([...DOCS_BUILD_FILES].sort());
 });
+
+const [WAIT_A, WAIT_B, WAIT_C] = Object.keys(WAITING_FILES);
+
+it("gives a waiting place only threads that the half for tests leaves free, two at most", () => {
+  const all = [1, 2, 4, 8, 16, 17, 18, 20, 28, 1_000];
+  expect(all.map((threads) => [threads, waitingPlaces(threads)])).toEqual([
+    [1, 0],
+    [2, 0],
+    [4, 0],
+    [8, 0],
+    [16, 0],
+    [17, 0],
+    [18, 1],
+    [20, 2],
+    [28, 2],
+    [1_000, 2],
+  ]);
+});
+
+it("each waiting file is there, names its reason and runs alone", () => {
+  const files = testFiles(".");
+  const alone = new Set(
+    plan(files, MAX_WORKERS)
+      .filter((process) => process.length === 1)
+      .flat(),
+  );
+  const rows = Object.entries(WAITING_FILES);
+  expect(rows.length).toBeGreaterThan(0);
+  expect(
+    rows
+      .filter(
+        ([file, reason]) =>
+          !files.includes(file) ||
+          !alone.has(file) ||
+          reason.trim() === "" ||
+          file in SHARED_EXCLUDED,
+      )
+      .map(([file]) => file),
+  ).toEqual([]);
+});
+
+// Every order in which the places can ask: a place that never gets a turn, or
+// that asks after the queue is empty, must not lose or repeat a process.
+it("runs each test file of the repository exactly once, at any number of threads", () => {
+  const files = testFiles(".");
+  for (const threads of [1, 4, 16, 28]) {
+    const workers = workerCount(threads);
+    const places = waitingPlaces(threads);
+    const queue = plan(files, workers);
+    const worker = Array<"worker">(workers).fill("worker");
+    const waiting = Array<"waiting">(places).fill("waiting");
+    const orders: ("worker" | "waiting")[][] = [
+      worker,
+      [...worker, ...waiting],
+      [...waiting, ...worker],
+      // The waiting places take all they can before the first worker asks.
+      [...Array.from({ length: queue.length }, () => waiting).flat(), "worker"],
+    ];
+    for (const [order, takers] of orders.entries()) {
+      const take = deal(queue, places);
+      const taken: string[][] = [];
+      const byWaiting: string[] = [];
+      let idle = false;
+      while (!idle) {
+        idle = true;
+        for (const taker of takers) {
+          const process = take(taker);
+          if (process === undefined) continue;
+          idle = false;
+          taken.push(process);
+          if (taker === "waiting") byWaiting.push(...process);
+        }
+      }
+      const ctx = { threads, order };
+      expect({ ...ctx, ran: taken.flat().sort() }).toEqual({
+        ...ctx,
+        ran: [...files].sort(),
+      });
+      expect({ ...ctx, n: taken.length }).toEqual({ ...ctx, n: queue.length });
+      expect({
+        ...ctx,
+        others: byWaiting.filter((file) => !(file in WAITING_FILES)),
+        some: byWaiting.length > 0,
+      }).toEqual({ ...ctx, others: [], some: takers.includes("waiting") });
+    }
+  }
+});
+
+it("a worker takes the waiting files last, and in queue order when there is no waiting place", () => {
+  const a = ["a.test.ts", "b.test.ts"];
+  const c = ["c.test.ts"];
+  const queue = [[WAIT_A], a, [WAIT_B], c, [WAIT_C]];
+  const drain = (take: ReturnType<typeof deal>) => {
+    const out: string[][] = [];
+    for (let next = take("worker"); next; next = take("worker")) out.push(next);
+    return out;
+  };
+  expect(drain(deal(queue, 0))).toEqual(queue);
+  const take = deal(queue, 2);
+  expect(take("waiting")).toEqual([WAIT_A]);
+  expect(drain(take)).toEqual([a, c, [WAIT_B], [WAIT_C]]);
+  expect(take("waiting")).toBeUndefined();
+});
+
+it("warns about a waiting file over the CPU limit, and about no other", () => {
+  const counts = { pass: 1, skip: 0, todo: 0, fail: 0, tests: 1, files: 1 };
+  const result = (file: string, cpuSeconds?: number) => ({
+    files: [file],
+    exitCode: 0,
+    seconds: 10,
+    cpuSeconds,
+    counts,
+  });
+  const at = WAITING_CPU_LIMIT * 10;
+  expect(
+    waitingCpuLines([
+      result(WAIT_A, at),
+      result(WAIT_B),
+      result("a.test.ts", 90),
+    ]),
+  ).toEqual([]);
+  const lines = waitingCpuLines([
+    result(WAIT_A, 1),
+    result(WAIT_B, at + 0.5),
+    result(WAIT_C, 90),
+  ]);
+  expect(lines.map((line) => line.startsWith("⚠"))).toEqual([true, true]);
+  expect(lines[0]).toContain(WAIT_B);
+  expect(lines[1]).toContain(WAIT_C);
+});
+
+// The burner's work is in children that it waits for, a fixed amount of it in
+// three at once, so a loaded box does not bring its share under the limit.
+it("measures the CPU of a waiting file with its children, and prints the warning", async () => {
+  const root = scratch();
+  const file = (path: string, body: string) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(
+      join(root, path),
+      `import { test } from "bun:test";\ntest("t", async () => {\n${body}\n}, 60_000);\n`,
+    );
+  };
+  const spin = "i=0; while [ $i -lt 500000 ]; do i=$((i+1)); done";
+  file(
+    WAIT_A,
+    `await Bun.spawn(["sh", "-c", ${JSON.stringify(`(${spin}) & (${spin}) & (${spin}) & wait`)}]).exited;`,
+  );
+  file(WAIT_B, "await Bun.sleep(1_500);");
+  const { code, counts, out } = await runner(root);
+  expect(code, out).toBe(0);
+  expect(counts).toMatchObject({ pass: 2, files: 2 });
+  const warned = out.split("\n").filter((line) => line.startsWith("⚠"));
+  expect(warned).toHaveLength(1);
+  expect(warned[0]).toContain(WAIT_A);
+}, 60_000);

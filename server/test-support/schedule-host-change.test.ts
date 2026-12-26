@@ -406,6 +406,7 @@ async function finishedRun(w: World, job: Cronjob) {
 for (const change of CHANGES)
   describe(`the schedules held by a change: ${change}`, () => {
     it("goes on only when each of their processes has ended, also of a deleted schedule, and each run says why it ended", async () => {
+      setHostWorkLimitsForTests({ runnerGraceMs: 20 });
       const w = await world(change, { processOutlivesStream: true });
       const live = w.add("Live session", { prompt: "STAY" });
       const again = w.add("Followed up");

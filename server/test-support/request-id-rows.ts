@@ -2435,46 +2435,19 @@ export const PUBLIC_WITH_ID: Record<string, string> = {
   "hooks.deliver": "routes-webhooks-rest.test.ts",
 };
 
-// The groups of routes (the first part of an opId) that each walk file takes.
-// routes-request-ids-members.test.ts takes every other group, a new one too.
-export const WALK_GROUPS = {
-  agents: ["agents", "chatFiles", "agentReference", "agentConnections"],
-  chats: [
-    "asks",
-    "membersChat",
-    "roomChat",
-    "memberDms",
-    "floors",
-    "rooms",
-    "view",
-    "browser",
-    "computer",
-    "secretRequests",
-    "sudoRequests",
-  ],
-  connections: [
-    "whatsapp",
-    "whatsappRoutes",
-    "messaging",
-    "telegram",
-    "telegramRoutes",
-    "discord",
-    "discordRoutes",
-    "userEnv",
-    "officeEnv",
-    "secrets",
-    "officeSecrets",
-    "mcpServers",
-    "officeMcpServers",
-    "mcpOAuth",
-    "integrationChanges",
-    "connections",
-    "memberConnections",
-    "providerAccounts",
-    "memberProviderAccounts",
-    "openCode",
-    "accountUsage",
-    "githubSync",
-  ],
-  apps: ["apps", "webhooks", "cron", "memory", "skills"],
-} as const satisfies Record<string, readonly string[]>;
+// The groups of routes (the first part of an opId) that
+// routes-request-ids-agents.test.ts and routes-request-ids-apps.test.ts walk.
+// routes-request-ids-others.test.ts takes every other group, a new one too.
+export const AGENT_GROUPS: readonly string[] = [
+  "agents",
+  "chatFiles",
+  "agentReference",
+  "agentConnections",
+];
+export const APP_GROUPS: readonly string[] = [
+  "apps",
+  "webhooks",
+  "cron",
+  "memory",
+  "skills",
+];

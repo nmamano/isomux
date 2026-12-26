@@ -40,6 +40,7 @@ function fake(rows: [number, ProcRow][]) {
       else if (signal === "SIGKILL") table.delete(pid);
     },
     ownSid: () => OWN,
+    sleep: () => Bun.sleep(0),
   });
   return { table, sent, onKill };
 }

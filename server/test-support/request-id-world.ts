@@ -348,8 +348,10 @@ export async function spawnFor(
 }
 
 // Ends the agents and apps of Bob's that no caller uses, once there are many:
-// a room holds about a hundred agents and the office a hundred apps.
-export async function clearBob(w: World, callers: Caller[]): Promise<void> {
+// a room holds about a hundred agents and the office a hundred apps. Returns the
+// log folders of the ended agents.
+export async function clearBob(w: World, callers: Caller[]): Promise<string[]> {
+  const logs: string[] = [];
   const kept = new Set(
     callers.flatMap(({ self }) => [
       self.agentId,
@@ -357,18 +359,20 @@ export async function clearBob(w: World, callers: Caller[]): Promise<void> {
       self.appName,
     ]),
   );
-  if (w.bobsApps.size > 40)
+  if (w.bobsApps.size > 15)
     for (const name of w.bobsApps) {
       if (kept.has(name)) continue;
       w.bobsApps.delete(name);
       await call(w, "DELETE", `/api/apps/${name}`, as(w.bob));
     }
-  if (w.bobsAgents.size > 40)
+  if (w.bobsAgents.size > 15)
     for (const id of w.bobsAgents) {
       if (kept.has(id)) continue;
       w.bobsAgents.delete(id);
       await w.srv.agentManager.kill(id);
+      logs.push(join(w.srv.stateRoot, "logs", id));
     }
+  return logs;
 }
 
 export async function until<T>(

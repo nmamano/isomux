@@ -46,6 +46,7 @@ import {
   startGlobals,
 } from "./start-globals.ts";
 import { runTestFileResets } from "../test-file-resets.ts";
+import "./style-text-memo.ts";
 
 type MatcherUtils = {
   printExpected(value: unknown): string;

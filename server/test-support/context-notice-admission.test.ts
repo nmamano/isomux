@@ -24,7 +24,7 @@ setDefaultTimeout(20_000);
 // The notice's bound on its wait for a sample (production: 500 ms). Large, so
 // a wait that starts only after the admission shows as a gap far above the
 // noise of a loaded runner.
-const SAMPLE_WAIT_MS = 1_000;
+const SAMPLE_WAIT_MS = 500;
 // A name no test makes a user: direct input from it is capped.
 const MEMBER = "Cap Member 459936c8";
 // Envelope marker of the context notice (a protocol value, not copy).

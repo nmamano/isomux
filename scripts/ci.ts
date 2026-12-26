@@ -18,7 +18,13 @@ import {
   readHeapReport,
   rssLines,
 } from "./heap-report";
-import { MAX_WORKERS, stallLines, workerCount } from "./test-shards";
+import {
+  MAX_WORKERS,
+  stallLines,
+  waitingCpuLinesIn,
+  waitingPlaces,
+  workerCount,
+} from "./test-shards";
 import { findProofTools } from "./policy-proof-tools";
 
 export type StageName =
@@ -483,19 +489,21 @@ export const BUN_TEST_BUDGET_S = 175;
 /**
  * The summary lines of the bun test stage's time against its budget, scaled
  * to `workers` test processes: the stage takes about the sum of its process
- * times over the worker count. A ⚠ line from HEAP_WARN_RATIO of the budget,
+ * times over the worker count, without the files that wait: those run in
+ * `places` beside the workers and do not change the budget. A ⚠ line from HEAP_WARN_RATIO of the budget,
  * so the warning comes before the budget is spent, and another one over it.
  * None for a skipped stage.
  */
 export function bunTestBudgetLines(
   result: StageResult,
   workers: number,
+  places = 0,
 ): string[] {
   if (result.status === "skipped") return [];
   const budget = (BUN_TEST_BUDGET_S * MAX_WORKERS) / workers;
   const percent = Math.floor((result.seconds / budget) * 100);
   const lines = [
-    `${"bun test time".padEnd(14)} ${result.seconds.toFixed(2)}s of ${Math.round(budget)}s budget at ${workers} processes (${percent}%)`,
+    `${"bun test time".padEnd(14)} ${result.seconds.toFixed(2)}s of ${Math.round(budget)}s budget at ${workers} processes${places > 0 ? ` and ${places} for files that wait` : ""} (${percent}%)`,
   ];
   if (result.seconds > budget)
     lines.push(
@@ -526,7 +534,11 @@ export function printSummary(
   console.log(`${"total".padEnd(14)} ${seconds.toFixed(2)}s`);
   for (const result of results)
     if (result.name === "bun test")
-      for (const line of bunTestBudgetLines(result, workerCount()))
+      for (const line of bunTestBudgetLines(
+        result,
+        workerCount(),
+        waitingPlaces(),
+      ))
         console.log(line);
   // The stage that ended last set the CI time; a skipped stage never does.
   let last: StageResult | undefined;
@@ -547,7 +559,8 @@ export function printSummary(
       } catch {
         // No log: nothing to lift.
       }
-      for (const line of stallLines(log)) console.log(line);
+      for (const line of [...stallLines(log), ...waitingCpuLinesIn(log)])
+        console.log(line);
     }
     const { heap, peakRss } = definition(result.name);
     if (peakRss !== undefined)

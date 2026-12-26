@@ -2,7 +2,7 @@
 // the failed step, the lease, and what the log and the member see. A silent
 // stream: transport-silence.test.ts. What the end of a turn cleans up:
 // transport-turn-end.test.ts.
-import { afterEach, expect, it, spyOn } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, it, spyOn } from "bun:test";
 import { join } from "node:path";
 import { createOpenCodeBackend } from "./adapter.ts";
 import {
@@ -15,6 +15,7 @@ import {
 import {
   FAKE_CWD,
   FAKE_PROFILE,
+  drivenClock,
   fakeOpenCode,
   fakeSupervisor,
   fakeToolEnvironment,
@@ -27,7 +28,7 @@ import type { NormalizedEvent } from "../types.ts";
 import { createAgentManager } from "../../agent-manager.ts";
 import { OfficeState } from "../../../shared/office-state.ts";
 import { STATE_ROOT } from "../../config.ts";
-import { RESTART_WAKE_CLEAR_DELAY_MS } from "../../restart-wake.ts";
+import { setClearDelayForTests } from "../../restart-wake.ts";
 
 const CANARY = "LOCAL_FAILURE_HEADER_SECRET_CANARY";
 const secretFailure = Object.assign(
@@ -36,6 +37,11 @@ const secretFailure = Object.assign(
 );
 
 const cleanups: (() => void | Promise<void>)[] = [];
+// The wait before a line or a recovery that a server stop would cancel.
+const CLEAR_DELAY_MS = 100;
+beforeAll(() => setClearDelayForTests(CLEAR_DELAY_MS));
+afterAll(() => setClearDelayForTests(null));
+
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
@@ -184,6 +190,9 @@ for (const [stage, context, name, statusCode, step] of stages) {
       model: "provider/model",
       systemPrompt: "system",
       toolEnvironment: async () => ({ PATH: "/usr/bin:/bin" }),
+      // No time passes: the catalog load that a 503 leaves waiting must not
+      // ask again during a later case.
+      deadlineScheduler: drivenClock().scheduler,
       safeErrorSink: (error, context) => {
         errors.push(error);
         steps.push(context?.step);
@@ -525,8 +534,8 @@ it("persists reader failure class, code and status in the agent log", async () =
     await settled.promise;
     const expected = OPENCODE_EVENT_STREAM_LOST_FAILURE;
     // A cut stream could be the server's stop: its line waits
-    // RESTART_WAKE_CLEAR_DELAY_MS for the stop to show (task 51c187f4).
-    const deadline = Date.now() + RESTART_WAKE_CLEAR_DELAY_MS + 2000;
+    // CLEAR_DELAY_MS for the stop to show (task 51c187f4).
+    const deadline = Date.now() + CLEAR_DELAY_MS + 2000;
     while (!streamed.includes(expected) && Date.now() < deadline)
       await Bun.sleep(20);
     expect(errors, "manager safe error sink").toEqual([

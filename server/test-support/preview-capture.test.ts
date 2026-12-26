@@ -264,15 +264,19 @@ describe("preview-capture: engine, pre-flight, and capture failures", () => {
     const r = await capturePreview(
       { url: "http://127.0.0.1:3000/" },
       // Long enough for sh to install its trap before the SIGTERM.
-      deps({ findBrowser: () => stubbornBrowser, deadlineMs: 250 }),
+      deps({
+        findBrowser: () => stubbornBrowser,
+        deadlineMs: 250,
+        killGraceMs: 500,
+      }),
     );
     expectFail(r, 500, "capture_timeout");
-    // SIGTERM at 250ms is ignored; SIGKILL lands after the 2s grace. The
+    // SIGTERM at 250ms is ignored; SIGKILL lands after the grace. The
     // documented bound is deadline + grace (+ scheduling slack). At least
     // the grace proves the trap held and the SIGKILL path ran.
     const elapsed = Date.now() - started;
-    expect(elapsed).toBeGreaterThanOrEqual(2_000);
-    expect(elapsed).toBeLessThan(4_000);
+    expect(elapsed).toBeGreaterThanOrEqual(750);
+    expect(elapsed).toBeLessThan(2_750);
     expect(tmpLeftovers()).toEqual([]);
   });
 });

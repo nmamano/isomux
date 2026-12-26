@@ -144,7 +144,11 @@ export class Programs {
           throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
       },
     };
-    setProcessSessionDepsForTests({ ...seen, ownSid: () => 4_999_999 });
+    setProcessSessionDepsForTests({
+      ...seen,
+      ownSid: () => 4_999_999,
+      sleep: () => Bun.sleep(1),
+    });
     setMarkedProcessDepsForTests({
       ...seen,
       // The environment of another OS user's process cannot be read.

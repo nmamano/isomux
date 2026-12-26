@@ -19,6 +19,7 @@ import {
   type AgentHost,
   type AgentProcess,
 } from "../../server/agent-host.ts";
+import { setWatchPollMsForTests } from "../../server/file-editor.ts";
 import type { AgentInfo } from "../../shared/types.ts";
 import {
   startTestServer,
@@ -41,7 +42,10 @@ type Msg = Record<string, unknown>;
 let server: TestServer | null = null;
 const realHost = officeAgentHost();
 
+const WATCH_POLL_MS = 50;
+
 afterEach(async () => {
+  setWatchPollMsForTests();
   setOfficeAgentHost(realHost);
   await server?.stop();
   server = null;
@@ -198,6 +202,7 @@ describe("Terminals.tla gap flags against a running office", () => {
   it(
     "WATCH_RECHECKS_ACCESS: an editor watch after the member's room access ends",
     async () => {
+      setWatchPollMsForTests(WATCH_POLL_MS);
       server = await startTestServer();
       const srv = server;
       const owner = await srv.seedOwner("Morgan");
@@ -271,11 +276,10 @@ describe("Terminals.tla gap flags against a running office", () => {
       utimesSync(file, later, later);
       const isChange = (m: Msg) =>
         m.type === "editor_external_change" && m.agentId === agent.id;
-      // The watch polls once a second.
       const ownerSaw = await next(ownerSock, isChange, 2500);
       expect(ownerSaw).not.toBeNull();
-      // Each watch has its own timer: give the member's one more period.
-      const memberSaw = await next(memberSock, isChange, 1200);
+      // Each watch has its own timer: give the member's ten more periods.
+      const memberSaw = await next(memberSock, isChange, 10 * WATCH_POLL_MS);
       const rechecks = memberSaw === null;
       expect(rechecks ? "T" : "F").toBe(flag("WATCH_RECHECKS_ACCESS"));
       ownerSock.close();

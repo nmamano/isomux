@@ -440,7 +440,7 @@ for (const direction of DIRECTIONS)
     }, 30_000);
 
     it("ends a Run with all of its processes before the copy, and the Run reports its end", async () => {
-      setHostWorkLimitsForTests({ forceAfterMs: 30 });
+      setHostWorkLimitsForTests({ forceAfterMs: 30, runnerGraceMs: 20 });
       const w = await world(direction);
       const ask = await w.ask("sleep 600");
       expect((await ask.tap()).status).toBe(202);

@@ -89,6 +89,8 @@ export interface PreviewCaptureDeps {
    * stubborn browser is reaped - never before the child is dead.
    */
   deadlineMs?: number;
+  /** Tests shorten KILL_GRACE_MS. */
+  killGraceMs?: number;
   /** Base dir for per-capture temp dirs. Default: os.tmpdir(). Tests inject
    * their own so "the temp dir was removed" is assertable without scanning
    * the shared system tmpdir. */
@@ -451,6 +453,7 @@ function runBrowser(
   args: string[],
   outPath: string,
   timeoutMs: number,
+  killGraceMs: number,
 ): Promise<BrowserRunOutcome> {
   return new Promise((resolve) => {
     const child = spawn(executable, args, {
@@ -519,7 +522,7 @@ function runBrowser(
           if (pollTimer) clearInterval(pollTimer);
           pollTimer = null;
           killGroup("SIGTERM");
-          graceTimer = setTimeout(() => killGroup("SIGKILL"), KILL_GRACE_MS);
+          graceTimer = setTimeout(() => killGroup("SIGKILL"), killGraceMs);
         })
         .catch(() => {
           polling = false;
@@ -532,7 +535,7 @@ function runBrowser(
       if (pollTimer) clearInterval(pollTimer);
       pollTimer = null;
       killGroup("SIGTERM");
-      graceTimer = setTimeout(() => killGroup("SIGKILL"), KILL_GRACE_MS);
+      graceTimer = setTimeout(() => killGroup("SIGKILL"), killGraceMs);
     }, timeoutMs);
 
     child.on("error", (err) => {
@@ -770,7 +773,13 @@ export async function capturePreview(
 
     const remaining = deadline - Date.now();
     if (remaining <= 0) return captureTimeout(deadlineMs, slowPreflightMs);
-    const outcome = await runBrowser(executable, args, outPath, remaining);
+    const outcome = await runBrowser(
+      executable,
+      args,
+      outPath,
+      remaining,
+      deps.killGraceMs ?? KILL_GRACE_MS,
+    );
     if (outcome.kind === "timeout")
       return captureTimeout(deadlineMs, slowPreflightMs);
     if (outcome.kind === "spawn_error") {

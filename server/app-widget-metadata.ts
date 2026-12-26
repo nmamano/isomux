@@ -48,8 +48,9 @@ function iconUrl(href: string, base: string, origin: string): string | null {
 // The app's metadata, or the fallback when the app gives no usable answer.
 export async function readWidgetMetadata(
   ctx: RelayContext,
+  timeoutMs?: number,
 ): Promise<WidgetMetadata> {
-  return (await fetchWidgetMetadata(ctx)) ?? fallback(ctx.app);
+  return (await fetchWidgetMetadata(ctx, timeoutMs)) ?? fallback(ctx.app);
 }
 
 // Called only after the wrapper's member/app access check. Fresh requests
@@ -59,13 +60,11 @@ export async function readWidgetMetadata(
 // status other than 200, a page that is not HTML or is too large.
 export async function fetchWidgetMetadata(
   ctx: RelayContext,
+  timeoutMs = WIDGET_METADATA_TIMEOUT_MS,
 ): Promise<WidgetMetadata | null> {
   const origin = `https://${ctx.host}`;
   const controller = new AbortController();
-  const timer = setTimeout(
-    () => controller.abort(),
-    WIDGET_METADATA_TIMEOUT_MS,
-  );
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   const request = (path: string) =>
     relayToApp(

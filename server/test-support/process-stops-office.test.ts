@@ -2,7 +2,15 @@
 // reports it to the chat, the agent and the run it belongs to (task fa5594a5).
 // The office host and a member's runner are stand-ins that report a stop when
 // the test says so; nothing here signals a process.
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "bun:test";
 import {
   localAgentHost,
   markedEnv,
@@ -17,7 +25,7 @@ import {
   type ProcessMarker,
   type ProcessStop,
 } from "../process-guard.ts";
-import { RESTART_WAKE_CLEAR_DELAY_MS } from "../restart-wake.ts";
+import { setClearDelayForTests } from "../restart-wake.ts";
 import { cronjobRunStreamId } from "../../shared/types/cronjobs.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import { startTestServer, type TestServer } from "./harness.ts";
@@ -30,6 +38,11 @@ const DEATH = "Claude Code process exited with code 137";
 let srv: TestServer;
 let tell: (stop: ProcessStop) => void;
 let iso: IsolatedMember | null = null;
+
+// The wait before a line or a recovery that a server stop would cancel.
+const CLEAR_DELAY_MS = 100;
+beforeAll(() => setClearDelayForTests(CLEAR_DELAY_MS));
+afterAll(() => setClearDelayForTests(null));
 
 beforeEach(async () => {
   tell = () => {
@@ -163,7 +176,7 @@ describe("a stop of an agent's session", () => {
     session.push({ kind: "error", message: DEATH });
     await waitUntil(() => stateOf(id) === "error", "the death");
     tell(stopOf(id));
-    await Bun.sleep(RESTART_WAKE_CLEAR_DELAY_MS + 200);
+    await Bun.sleep(CLEAR_DELAY_MS + 200);
     expect(guardLines(id)).toHaveLength(1);
     expect(errors(id)).toHaveLength(1);
   });

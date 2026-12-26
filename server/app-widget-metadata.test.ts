@@ -219,7 +219,7 @@ it("does not follow redirects or read a stopped app", async () => {
 });
 
 // Each limit returns the fallback and cancels the upstream stream. The
-// deadline case waits out the real two seconds once.
+// deadline case shortens the limit.
 for (const limit of ["bytes", "deadline"] as const) {
   it(`falls back and cancels the upstream stream at the ${limit} boundary`, async () => {
     let cancelled = false;
@@ -243,8 +243,10 @@ for (const limit of ["bytes", "deadline"] as const) {
       );
     });
     const start = Date.now();
-    expect(await readWidgetMetadata(ctx)).toEqual(fallback);
-    expect(Date.now() - start).toBeLessThan(3500);
+    expect(
+      await readWidgetMetadata(ctx, limit === "deadline" ? 300 : undefined),
+    ).toEqual(fallback);
+    expect(Date.now() - start).toBeLessThan(1800);
     for (let i = 0; i < 50 && !cancelled; i++) await Bun.sleep(10);
     expect(cancelled).toBe(true);
   });

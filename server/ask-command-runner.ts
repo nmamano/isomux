@@ -8,8 +8,7 @@ import { hostForEnv } from "./member-hosts.ts";
 import { Readable } from "node:stream";
 
 import type { AgentChild, AgentHost, SpawnChildOptions } from "./agent-host.ts";
-import type { HostWork } from "./agent-host-work.ts";
-import { RUNNER_KILL_GRACE_MS } from "./agent-runner/frames.ts";
+import { runnerGraceMs, type HostWork } from "./agent-host-work.ts";
 import { createOutputTail, superviseProcess } from "./command-supervisor.ts";
 import { sessionWork } from "./left-processes.ts";
 import { createRedactingTextStream } from "./log-redaction.ts";
@@ -155,7 +154,7 @@ export function startAskRunOn(
         // The rest of its group, when the command itself ended first. A
         // runner ends that after the exit, within its own grace.
         child?.signalGroup("SIGKILL");
-        if (host.kind === "runner") await Bun.sleep(RUNNER_KILL_GRACE_MS);
+        if (host.kind === "runner") await Bun.sleep(runnerGraceMs());
       }),
     endMain: (force) => {
       ended = true;

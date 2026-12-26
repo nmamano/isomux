@@ -2,14 +2,22 @@
 // "guard" operation and the stop in an exit frame, against a fake runner on a
 // real socket, and an old and a new runner. What a guard stops is
 // server/process-guard.test.ts.
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "bun:test";
 import { mkdtempSync, rmSync } from "fs";
 import { connect, createServer, type Server, type Socket } from "net";
 import { tmpdir } from "os";
 import { join } from "path";
 import type { ProcessStop } from "../process-guard.ts";
 import { waitFor } from "../test-support/process-markers.ts";
-import { RunnerAgentHost } from "./client.ts";
+import { RunnerAgentHost, setGuardRetryForTests } from "./client.ts";
 import {
   createFrameDecoder,
   encodeJson,
@@ -25,6 +33,11 @@ let runner: { stop(): void } | null = null;
 let unwatch: (() => void) | null = null;
 // Open connections of each operation, in order.
 let connections: { op: string; socket: Socket; open: boolean }[];
+
+// A new guard connection comes this long after the last one closed.
+const RETRY_MS = 100;
+beforeAll(() => setGuardRetryForTests(RETRY_MS));
+afterAll(() => setGuardRetryForTests(null));
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "process-stops-"));
@@ -162,8 +175,8 @@ describe("the office's watch of a runner's process stops", () => {
     watch(newHost());
     expect(await waitFor(() => guards().length === 1)).toBe(true);
     expect(await waitFor(() => !guards()[0].open)).toBe(true);
-    // Twice the time a new connection may take after a restart (above).
-    expect(await waitFor(() => guards().length > 1, 2_000)).toBe(false);
+    // The case above shows that a new connection comes after RETRY_MS.
+    expect(await waitFor(() => guards().length > 1, 5 * RETRY_MS)).toBe(false);
   });
 });
 

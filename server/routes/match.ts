@@ -29,6 +29,15 @@ function segmentsOf(path: string): string[] {
   return path.split("/").filter((s) => s.length > 0);
 }
 
+// The segments of each route path, split once: every request looks at every
+// route of its method.
+const routeSegments = new Map<string, string[]>();
+function segmentsOfRoute(path: string): string[] {
+  let segs = routeSegments.get(path);
+  if (!segs) routeSegments.set(path, (segs = segmentsOf(path)));
+  return segs;
+}
+
 // Lexicographically compare two equal-length kind vectors. Returns true when `a`
 // is strictly "more static" than `b` (smaller at the first differing position).
 function kindsLess(a: readonly number[], b: readonly number[]): boolean {
@@ -52,7 +61,7 @@ export function matchRoute(
 
   for (const route of routes) {
     if (route.method !== method) continue;
-    const segs = segmentsOf(route.path);
+    const segs = segmentsOfRoute(route.path);
     if (segs.length !== reqSegs.length) continue;
 
     const params: Record<string, string> = {};

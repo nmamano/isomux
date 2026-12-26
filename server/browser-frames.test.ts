@@ -710,7 +710,7 @@ test("a child frame whose count never answers is marked unread and the rest is r
       frame("Shell", [stalledFrame("editable")]),
       "snapshot",
       20_000,
-      1000,
+      300,
     ),
     2500,
   );

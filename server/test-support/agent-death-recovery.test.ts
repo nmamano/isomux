@@ -31,7 +31,7 @@
 // modelled as endStream() with no turn_completed, which is what a SIGTERM'd
 // subprocess looks like to the orchestrator.
 
-import { describe, it, expect, afterEach } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -47,13 +47,16 @@ import {
   type TestSocket,
 } from "./harness.ts";
 import { FakeBackend } from "./fake-backend.ts";
-import { RESTART_WAKE_CLEAR_DELAY_MS } from "../restart-wake.ts";
+import { setClearDelayForTests } from "../restart-wake.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import type { AgentInfo } from "../../shared/types.ts";
 import { formatZonedTime } from "../../shared/time-zone.ts";
 
 let server: TestServer | null = null;
 const realClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
+
+// The wait before a line or a recovery that a server stop would cancel.
+const CLEAR_DELAY_MS = 100;
 
 afterEach(async () => {
   await server?.stop();
@@ -87,12 +90,12 @@ function stubClaudeSession(srv: TestServer, cwd: string, sessionId: string) {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // A death a server stop could cause (a signal) writes its chat line after
-// RESTART_WAKE_CLEAR_DELAY_MS, unless the stop shows by then (task 51c187f4).
+// CLEAR_DELAY_MS, unless the stop shows by then (task 51c187f4).
 async function waitForErrorLine(srv: TestServer, agentId: string) {
   await waitUntil(
     () =>
       srv.agentManager.getAgentLogs(agentId).some((e) => e.kind === "error"),
-    RESTART_WAKE_CLEAR_DELAY_MS + 2000,
+    CLEAR_DELAY_MS + 2000,
     "error line written",
   );
 }
@@ -307,6 +310,10 @@ async function killBackendMidTurn(
 }
 
 describe("backend death: what the user is told (86678675, e8168c2a)", () => {
+  // Only here: the other cases act before the recovery.
+  beforeAll(() => setClearDelayForTests(CLEAR_DELAY_MS));
+  afterAll(() => setClearDelayForTests(null));
+
   it("explains a SIGTERM instead of pasting the exit code", async () => {
     server = await startTestServer({ fakeBackend: parkingBackend() });
     const owner = await server.seedOwner();

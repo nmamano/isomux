@@ -986,6 +986,12 @@ const DIFF_KINDS = new Set([
 // most while the runner does not answer.
 const GUARD_RETRY_MS = 1_000;
 const GUARD_RETRY_MAX_MS = 30_000;
+let firstGuardRetryMs = GUARD_RETRY_MS;
+
+// Tests shorten the first wait; null restores the default.
+export function setGuardRetryForTests(ms: number | null): void {
+  firstGuardRetryMs = ms ?? GUARD_RETRY_MS;
+}
 // A stop comes from the guard connection and from the exit frame, in any
 // order: the ids of the last ones that went out.
 const SEEN_STOPS = 200;
@@ -996,7 +1002,7 @@ class RunnerProcessStops {
   private readonly seen = new Set<string>();
   private stream: RunnerStream | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private retryMs = GUARD_RETRY_MS;
+  private retryMs = firstGuardRetryMs;
   // The runner predates the guard.
   private unsupported = false;
 
@@ -1054,7 +1060,7 @@ class RunnerProcessStops {
           if (this.unsupported || this.listeners.size === 0) return;
           // It answered for a while: the next one is a new start.
           if (performance.now() - openedAt > GUARD_RETRY_MAX_MS)
-            this.retryMs = GUARD_RETRY_MS;
+            this.retryMs = firstGuardRetryMs;
           this.timer = setTimeout(() => {
             this.timer = null;
             this.open();

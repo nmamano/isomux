@@ -25,7 +25,7 @@ import {
 } from "./test-support/password-frame-fixture";
 
 const origin = "chrome-extension://" + "a".repeat(32);
-const INPUT_MS = 1000;
+const INPUT_MS = 300;
 
 let dir: string;
 let service: BrowserExtensionService;

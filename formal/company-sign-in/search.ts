@@ -179,11 +179,17 @@ function assertPure(source: string, where: string) {
   }
 }
 
+// A state: for each let, the number of its value among the values that let has
+// had. Most steps change one or two lets, so only their values are written as
+// text, and each text is read back once.
+type State = number[];
+
 type Loaded = Record<string, (...args: unknown[]) => unknown> & {
-  __get(): string;
-  // Whether the saved text says the whole state.
-  __exact(state: string): boolean;
-  __set(state: string): void;
+  __get(): State;
+  // Whether the saved values say the whole state.
+  __exact(state: State): boolean;
+  __text(state: State): string;
+  __set(state: State): void;
   // Back to the state of the last __set.
   __back(): void;
   __changed(): boolean;
@@ -212,7 +218,9 @@ async function load(search: Search): Promise<{ model: Loaded; shape: Shape }> {
   );
   assertPure(decisions, "rules.ts");
   const shape = shapeOf(source);
-  const list = shape.state.join(", ");
+  const lets = shape.state;
+  const each = (text: (name: string, i: number) => string, between: string) =>
+    lets.map(text).join(between);
   const built = await Bun.build({
     entrypoints: [path],
     target: "bun",
@@ -223,23 +231,43 @@ async function load(search: Search): Promise<{ model: Loaded; shape: Shape }> {
           build.onLoad({ filter: /\.tla\.ts$/ }, () => ({
             loader: "ts",
             contents: `${source}
-export const __get = () => JSON.stringify([${list}]);
-export const __exact = (state: string) =>
-  Bun.deepEquals([${list}], JSON.parse(state), true);
 const __freeze = <T>(value: T): T => {
   if (typeof value === "object" && value !== null)
     Object.values(Object.freeze(value)).forEach(__freeze);
   return value;
 };
-let __was: unknown[] = [];
-export const __set = (state: string) => {
-  [${list}] = __freeze(JSON.parse(state));
-  __was = [${list}];
+const __numbers = [${each(() => "new Map<string, number>()", ", ")}];
+const __texts: string[][] = [${each(() => "[]", ", ")}];
+const __values: any[][] = [${each(() => "[]", ", ")}];
+const __number = (i: number, value: unknown): number => {
+  // As in a list, where JSON writes undefined as null.
+  const text = JSON.stringify(value) ?? "null";
+  let n = __numbers[i].get(text);
+  if (n === undefined) {
+    n = __texts[i].push(text) - 1;
+    __values[i].push(__freeze(JSON.parse(text)));
+    __numbers[i].set(text, n);
+  }
+  return n;
+};
+let __state: number[] = [];
+${each((_, i) => `let __was${i}: any = __numbers;`, "\n")}
+export const __get = () => [
+  ${each((v, i) => `${v} === __was${i} ? __state[${i}] : __number(${i}, ${v})`, ",\n  ")}
+];
+export const __exact = (state: number[]) =>
+  ${each((v, i) => `(${v} === __was${i} || Bun.deepEquals(${v}, __values[${i}][state[${i}]], true))`, " &&\n  ")};
+export const __text = (state: number[]) =>
+  "[" + state.map((n, i) => __texts[i][n]).join(",") + "]";
+export const __set = (state: number[]) => {
+  __state = state;
+  ${each((v, i) => `${v} = __was${i} = __values[${i}][state[${i}]];`, "\n  ")}
 };
 export const __back = () => {
-  [${list}] = __was as [${"any, ".repeat(shape.state.length)}];
+  ${each((v, i) => `${v} = __was${i};`, "\n  ")}
 };
-export const __changed = () => [${list}].some((v, i) => v !== __was[i]);
+export const __changed = () =>
+  ${each((v, i) => `${v} !== __was${i}`, " || ")};
 `,
           }));
           build.onLoad({ filter: /company-sign-in\/rules\.ts$/ }, () => ({
@@ -266,15 +294,16 @@ export async function runSearch(search: Search): Promise<SearchResult> {
     if (!shape.rules.includes(rule)) throw new Error(`no rule ${rule}`);
   const max = search.maxStates ?? 300_000;
   const steps = shape.steps.flatMap(([name, all]) =>
-    all.map((args) => ({ name, args })),
+    all.map((args) => ({ name, args, text: `${name}(${args.join(", ")})` })),
   );
   const taken: Record<string, number> = Object.fromEntries(
     shape.steps.map(([name]) => [name, 0]),
   );
   const broken: Record<string, string[]> = {};
   const start = model.__get();
-  // Each state, with the state and the step that first reached it.
-  const from = new Map<string, [string, string] | null>([[start, null]]);
+  // Each state by its numbers, with the state and the step that first reached
+  // it.
+  const from = new Map<string, [string, string] | null>([[start.join(), null]]);
   const pathTo = (state: string): string[] => {
     const path: string[] = [];
     for (let at = from.get(state); at; at = from.get(at[0]))
@@ -285,23 +314,29 @@ export async function runSearch(search: Search): Promise<SearchResult> {
     for (const rule of rules)
       if (!broken[rule] && model[rule]() !== true) broken[rule] = pathTo(state);
   };
-  check(start);
+  const keep = (state: State) => {
+    if (!search.first && !model.__exact(state))
+      throw new Error(`JSON does not keep this state: ${model.__text(state)}`);
+  };
+  keep(start);
+  check(start.join());
   let level = [start];
   while (level.length > 0) {
-    const next: string[] = [];
+    const next: State[] = [];
     for (const state of level) {
+      const before = state.join();
       model.__set(state);
-      for (const { name, args } of steps) {
+      for (const { name, args, text } of steps) {
         model[name](...args);
         if (!model.__changed()) continue;
         const after = model.__get();
-        if (after !== state) taken[name] += 1;
-        if (!from.has(after)) {
-          if (!search.first && !model.__exact(after))
-            throw new Error(`JSON does not keep this state: ${after}`);
-          from.set(after, [state, `${name}(${args.join(", ")})`]);
+        const key = after.join();
+        if (key !== before) taken[name] += 1;
+        if (!from.has(key)) {
+          keep(after);
+          from.set(key, [before, text]);
           next.push(after);
-          check(after);
+          check(key);
         }
         model.__back();
         if (search.first && Object.keys(broken).length > 0)

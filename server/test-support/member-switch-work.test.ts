@@ -514,7 +514,7 @@ describe("while a member's own OS user is switched", () => {
 
   for (const kind of SWITCHES) {
     it(`${kind}: goes on only when the terminal, the Run and the engine of their agents have ended`, async () => {
-      setHostWorkLimitsForTests({ forceAfterMs: 200 });
+      setHostWorkLimitsForTests({ forceAfterMs: 200, runnerGraceMs: 20 });
       const w = await world(kind, {
         stubborn: "until forced",
         session: { processOutlivesStream: true },

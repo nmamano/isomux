@@ -6,7 +6,8 @@
 // Seam: the real WS/HTTP harness with a FakeBackend, so the manager's state
 // machine, the persistence and the snapshot are the production ones. The
 // decision itself (nextFailure) has its own table in server/agent-failure.test.ts.
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
+import { setClearDelayForTests } from "../restart-wake.ts";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import {
@@ -20,6 +21,11 @@ import type { AgentFailure, AgentInfo } from "../../shared/types.ts";
 
 let server: TestServer | null = null;
 const realClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
+// The wait before a line or a recovery that a server stop would cancel.
+const CLEAR_DELAY_MS = 100;
+beforeAll(() => setClearDelayForTests(CLEAR_DELAY_MS));
+afterAll(() => setClearDelayForTests(null));
+
 afterEach(async () => {
   await server?.stop();
   server = null;

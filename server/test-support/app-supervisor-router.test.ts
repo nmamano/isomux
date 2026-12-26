@@ -17,7 +17,7 @@
 //   where the office's supervisor has the enabled bit (task 367596bc);
 // - an app that may not run is started by no verb, on either host, and its
 //   unit still follows its record (task 009f2031).
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -605,21 +605,33 @@ describe("a member's teardown on her host", () => {
     const runner = s.runner();
     const files = runner.appFiles("hello");
     runner.slowStopShows = 1_000;
-    const begin = Date.now();
-    const error = (() => {
-      try {
-        s.router.teardown("hello");
-        return null;
-      } catch (e) {
-        return e as AppSupervisorError;
-      }
-    })();
-    expect([error?.code, Date.now() - begin < 6_000]).toEqual([
-      "supervisor_failed",
-      true,
-    ]);
+    // Its waits between two reads take their time on the clock only.
+    let waited = 0;
+    const realNow = Date.now;
+    const now = spyOn(Date, "now").mockImplementation(() => realNow() + waited);
+    const wait = spyOn(Atomics, "wait").mockImplementation(((
+      _array: unknown,
+      _index: unknown,
+      _value: unknown,
+      ms: number,
+    ) => {
+      waited += ms;
+      return "timed-out";
+    }) as typeof Atomics.wait);
+    let error: AppSupervisorError | null = null;
+    try {
+      s.router.teardown("hello");
+    } catch (e) {
+      error = e as AppSupervisorError;
+    } finally {
+      now.mockRestore();
+      wait.mockRestore();
+    }
+    expect(error?.code).toBe("supervisor_failed");
+    expect(waited).toBeGreaterThan(0);
+    expect(waited).toBeLessThan(6_000);
     expect(runner.appFiles("hello")).toEqual(files);
-  }, 15_000);
+  });
 
   // MUTANT: teardown without the office's half (dies on the office's
   // calls).

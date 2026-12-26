@@ -22,7 +22,15 @@ import {
   stages,
 } from "./ci";
 import { HEAP_WARN_RATIO } from "./heap-report";
-import { MAX_WORKERS, STALL_LINE, stallLine, workerCount } from "./test-shards";
+import {
+  MAX_WORKERS,
+  STALL_LINE,
+  WAITING_FILES,
+  stallLine,
+  waitingCpuLines,
+  waitingPlaces,
+  workerCount,
+} from "./test-shards";
 
 const roots: string[] = [];
 const descendants: string[] = [];
@@ -953,6 +961,47 @@ describe("the bun test time budget", () => {
     );
   });
 
+  it("counts the waiting places beside the workers, and keeps the budget of the workers", () => {
+    const numbers = (places?: number) =>
+      bunTestBudgetLines(stage(100), MAX_WORKERS, places)[0].match(
+        /\d+(\.\d+)?/g,
+      )!;
+    expect(numbers(0)).toEqual(numbers());
+    // The same numbers and one more, the places.
+    const more = numbers(2);
+    for (const number of numbers(0)) more.splice(more.indexOf(number), 1);
+    expect(more).toEqual(["2"]);
+  });
+
+  // Isomux Main reads the summary, not the log of a green stage.
+  it("lifts the warning about a waiting file that uses CPU, and no other ⚠ line of the log", () => {
+    const root = mkdtempSync(join(tmpdir(), "isomux-ci-waiting-"));
+    roots.push(root);
+    const counts = { pass: 1, skip: 0, todo: 0, fail: 0, tests: 1, files: 1 };
+    const warned = waitingCpuLines([
+      {
+        files: [Object.keys(WAITING_FILES)[0]],
+        exitCode: 0,
+        seconds: 10,
+        cpuSeconds: 9,
+        counts,
+      },
+    ]);
+    expect(warned).toHaveLength(1);
+    const log = join(root, "bun-test.log");
+    writeFileSync(log, `(pass) t\n⚠ a test printed this\n${warned[0]}\n`);
+    const lines: string[] = [];
+    const log0 = console.log;
+    console.log = (...args: unknown[]) => void lines.push(args.join(" "));
+    try {
+      printSummary([{ ...stage(1), log }], 1, () => "/nonexistent/heap.json");
+    } finally {
+      console.log = log0;
+    }
+    const printed = lines.join("\n").split("\n");
+    expect(printed.filter((line) => line.startsWith("⚠"))).toEqual(warned);
+  });
+
   it("prints nothing for a skipped stage", () => {
     expect(bunTestBudgetLines(stage(0, "skipped"), MAX_WORKERS)).toHaveLength(
       0,
@@ -971,7 +1020,7 @@ describe("the bun test time budget", () => {
       console.log = log0;
     }
     const printed = lines.join("\n").split("\n");
-    const want = bunTestBudgetLines(result, workerCount());
+    const want = bunTestBudgetLines(result, workerCount(), waitingPlaces());
     expect(want).toHaveLength(2);
     for (const line of want) expect(printed).toContain(line);
     expect(ciVerdict([result]).failed).toHaveLength(0);

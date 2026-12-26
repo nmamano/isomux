@@ -12,7 +12,15 @@
 // A new route with a field that has no row turns this file red.
 
 import { beforeAll, describe, expect, it } from "bun:test";
-import { existsSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ALL_ROUTES, PUBLIC_ROUTES } from "../routes/table.ts";
 import {
@@ -22,7 +30,7 @@ import {
   PUBLIC_WITH_ID,
   REQUESTS,
 } from "./request-id-rows.ts";
-import { classKey, classOf } from "./request-id-walk.ts";
+import { State, classKey, classOf } from "./request-id-walk.ts";
 import {
   readRouteFields,
   type RequestField,
@@ -119,4 +127,41 @@ it("the public routes that take an id are the ones with a test of their own", ()
   expect(withId.map((route) => route.opId).sort()).toEqual(
     Object.keys(PUBLIC_WITH_ID).sort(),
   );
+});
+
+// The kernel stamps files with a clock of some milliseconds, so a folder that
+// changes right after it was read keeps its time stamp. A refused request that
+// makes a file is that fast.
+it("the walk sees a file that comes, moves or goes right after it read the folder", () => {
+  const root = mkdtempSync(join(tmpdir(), "isomux-walk-state-"));
+  try {
+    const state = new State({ "": root }, [], "bob");
+    const names = () => [...state.files().keys()].sort();
+    const missed: string[] = [];
+    for (let round = 0; round < 100; round++) {
+      const dir = `d${round}`;
+      mkdirSync(join(root, dir));
+      writeFileSync(join(root, dir, "a"), "a");
+      const steps: [string, () => void, string[]][] = [
+        ["the first", () => {}, ["a"]],
+        ["comes", () => writeFileSync(join(root, dir, "b"), "b"), ["a", "b"]],
+        [
+          "moves",
+          () => renameSync(join(root, dir, "b"), join(root, dir, "c")),
+          ["a", "c"],
+        ],
+        ["goes", () => rmSync(join(root, dir, "c")), ["a"]],
+      ];
+      for (const [step, change, want] of steps) {
+        change();
+        const got = names().join();
+        if (got !== want.map((name) => `${dir}/${name}`).join())
+          missed.push(`${dir} ${step}: ${got}`);
+      }
+      rmSync(join(root, dir), { recursive: true });
+    }
+    expect(missed).toEqual([]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

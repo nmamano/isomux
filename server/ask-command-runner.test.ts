@@ -5,14 +5,20 @@
 // a run ends (a background child does not hold it, the timeout stops the
 // whole process group).
 
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, describe, expect, it } from "bun:test";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 
+import type { AgentChild, AgentHost } from "./agent-host.ts";
+import { runnerGraceMs, setHostWorkLimitsForTests } from "./agent-host-work.ts";
+import { RUNNER_KILL_GRACE_MS } from "./agent-runner/frames.ts";
 import {
   ASK_RUN_OUTPUT_TAIL,
   startAskRun,
+  startAskRunOn,
   type AskRunOptions,
   type AskRunResult,
 } from "./ask-command-runner.ts";
@@ -205,5 +211,86 @@ describe("how a run ends", () => {
     });
     expect(result).toMatchObject({ timedOut: true, signal: "SIGKILL" });
     expect(Date.now() - t0).toBeLessThan(2000);
+  });
+});
+
+// A command with no process: a signal, or exit(), ends it.
+function standIn(kind: "local" | "runner") {
+  const child = Object.assign(new EventEmitter(), {
+    pid: undefined,
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    killed: false,
+    exitCode: null as number | null,
+    signalCode: null as NodeJS.Signals | null,
+    signals: [] as string[],
+    exit: () => {
+      if (child.exitCode !== null) return;
+      child.exitCode = 0;
+      child.stdout.end();
+      child.stderr.end();
+      child.emit("exit");
+    },
+    kill: () => true,
+    signalGroup: (signal: NodeJS.Signals) => {
+      child.signals.push(signal);
+      child.exit();
+    },
+  });
+  const host = {
+    kind,
+    spawnChild: () => {
+      queueMicrotask(() => child.emit("spawn"));
+      return child as unknown as AgentChild;
+    },
+  } as unknown as AgentHost;
+  return { child, host };
+}
+
+describe("a run that a host change ends", () => {
+  const GRACE_MS = 200;
+  afterEach(() => setHostWorkLimitsForTests(null));
+
+  // A runner ends the rest of the command's group within its own grace after
+  // the exit, so the files may be copied only after it.
+  for (const [name, kind, asked, waits] of [
+    [
+      "ended by it on a runner: waits out the runner's grace",
+      "runner",
+      true,
+      true,
+    ],
+    ["ended by itself on a runner: does not wait", "runner", false, false],
+    ["ended by it on the office's host: does not wait", "local", true, false],
+  ] as const)
+    it(name, async () => {
+      setHostWorkLimitsForTests({ runnerGraceMs: GRACE_MS });
+      const { child, host } = standIn(kind);
+      const { run: started, work } = startAskRunOn(host, "a Run", {
+        command: "true",
+        cwd: tmpdir(),
+        env: ENV,
+        shell: "/bin/sh",
+      });
+      const { done } = await started;
+      if (asked) work.end!(false);
+      else child.exit();
+      expect((await done).exitCode).toBe(0);
+      const at = performance.now();
+      const first = await Promise.race([
+        work.done.then(() => "ended"),
+        Bun.sleep(GRACE_MS / 2).then(() => "waits"),
+      ]);
+      expect(first).toBe(waits ? "waits" : "ended");
+      await work.done;
+      // A timer may fire a millisecond early.
+      if (waits) expect(performance.now() - at).toBeGreaterThan(GRACE_MS - 10);
+      // What the command left in its group is ended too.
+      expect(child.signals).toEqual(asked ? ["SIGTERM", "SIGKILL"] : []);
+    });
+
+  it("waits no shorter than a runner's own grace unless a test says so", () => {
+    expect(runnerGraceMs()).toBeGreaterThanOrEqual(RUNNER_KILL_GRACE_MS);
   });
 });

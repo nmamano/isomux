@@ -382,13 +382,9 @@ describe("the sync transport", () => {
   it("gives up on a listener that never answers within its bound", () => {
     const call = runnerSyncCall(silentSocket(), me());
     const begin = Date.now();
-    const r = call(
-      { op: "fs", call: "readText", path: "/x" },
-      undefined,
-      1_000,
-    );
+    const r = call({ op: "fs", call: "readText", path: "/x" }, undefined, 300);
     const took = Date.now() - begin;
-    expect([r, took >= 900, took < 3_000]).toEqual([null, true, true]);
+    expect([r, took >= 270, took < 2_300]).toEqual([null, true, true]);
   });
 
   it("gives null for a socket that is not there", () => {
@@ -539,9 +535,9 @@ describe("the sync transport", () => {
       const next = call(
         { op: "fs", call: "readText", path: file },
         undefined,
-        1_000,
+        300,
       );
-      expect(Date.now() - begin).toBeLessThan(2_500);
+      expect(Date.now() - begin).toBeLessThan(1_800);
       expect(next === null || next.stdout.toString() === "alive").toBe(true);
       expect(readBack(call, file)).toBe("alive");
     });

@@ -9,7 +9,16 @@
 // (Codex) keeps the desk idle: server/test-support/engine-turn-release.di.test.ts covers it.
 // FakeBackend only.
 
-import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  setSystemTime,
+} from "bun:test";
+import { setClearDelayForTests } from "../restart-wake.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { FakeBackend, type FakeSession } from "./fake-backend.ts";
@@ -205,6 +214,11 @@ function setup(opts: Parameters<typeof makeManager>[1] = {}, flag = true) {
   const mgr = makeManager(fake, opts);
   return { fake, mgr };
 }
+
+// The wait before a line or a recovery that a server stop would cancel.
+const CLEAR_DELAY_MS = 100;
+beforeAll(() => setClearDelayForTests(CLEAR_DELAY_MS));
+afterAll(() => setClearDelayForTests(null));
 
 afterEach(() => {
   setSystemTime();

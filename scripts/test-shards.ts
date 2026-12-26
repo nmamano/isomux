@@ -70,10 +70,97 @@ export function testFiles(root: string): string[] {
 }
 
 // Half the threads: a test process also runs the servers, shells and git
-// children of its tests.
+// children of its tests. Files that wait get places beside these
+// (waitingPlaces).
 export const MAX_WORKERS = 8;
 export function workerCount(threads = availableParallelism()): number {
   return Math.max(1, Math.min(MAX_WORKERS, Math.floor(threads / 2)));
+}
+
+// Files that mostly wait: for a retry, a grace or a deadline that they test.
+// In a worker's place such a file keeps a thread idle, so it runs in a place
+// beside the workers (waitingPlaces). Each runs alone, with the reason. The
+// runner warns about one that uses more CPU than WAITING_CPU_LIMIT.
+export const WAITING_FILES: Record<string, string> = {
+  "companion/core-keys.test.ts": "the pauses between keys",
+  "companion/core.test.ts": "the pause after a focus click",
+  "companion/driver-daemon.test.ts": "the driver's start",
+  "companion/lock.test.ts": "a held lock",
+  "companion/main-exit.test.ts": "the companion's exit delays",
+  "companion/mcp.test.ts": "late answers of the driver",
+  "companion/office.test.ts": "silent sockets",
+  "companion/prompt.test.ts": "open prompts",
+  "companion/tray.test.ts": "the tray helper's stop grace",
+  "companion/update.test.ts": "build checks",
+  "control-plane/owner-migrations.test.ts": "a lock timeout of Postgres",
+  "control-plane/wait-apt.test.ts": "apt lock polls",
+  "control-plane/wrapper.test.ts": "child process deadlines",
+  "deploy/install-apt-limits.test.ts": "apt download limits",
+  "deploy/install-bun.test.ts": "curl retries",
+  "deploy/install-github-retry.test.ts": "curl retries",
+  "scripts/ci.test.ts": "stage and retry limits",
+  "scripts/test-shards.test.ts": "a box stall",
+  "server/backends/codex/client-stop.test.ts": "stop graces",
+  "server/backends/codex/launch-gate.test.ts": "start limits",
+  "server/backends/opencode/nested-subagents.test.ts": "wake limits",
+  "server/browser-extension-session-navigation.test.ts": "navigation retries",
+  "server/browser-extension-session-timeouts.test.ts": "call timeouts",
+};
+/**
+ * The most CPU a waiting file uses, as a share of its time. A child that the
+ * file does not wait for is not counted (FileResult.cpuSeconds), so a file
+ * that starts a detached one does not belong in WAITING_FILES.
+ */
+export const WAITING_CPU_LIMIT = 0.6;
+const MAX_WAITING_PLACES = 2;
+
+/**
+ * The places for WAITING_FILES beside the workers: only threads that the half
+ * for tests leaves free, so a small machine gets none.
+ */
+export function waitingPlaces(threads = availableParallelism()): number {
+  const free = Math.floor(threads / 2) - workerCount(threads);
+  return Math.max(0, Math.min(MAX_WAITING_PLACES, free));
+}
+
+/**
+ * Deals the processes of `queue`, each once and in order. A waiting place
+ * takes only processes of WAITING_FILES. A worker takes the others first and
+ * then what the waiting places left; with no waiting place it takes the queue
+ * as it is.
+ */
+export function deal(
+  queue: string[][],
+  places: number,
+): (taker: "worker" | "waiting") => string[] | undefined {
+  const waits = (files: string[]) =>
+    places > 0 && files.every((file) => file in WAITING_FILES);
+  const waiting = queue.filter(waits);
+  const others = queue.filter((files) => !waits(files));
+  return (taker) =>
+    (taker === "worker" ? others.shift() : undefined) ?? waiting.shift();
+}
+
+/** A ⚠ line for each waiting file over WAITING_CPU_LIMIT. */
+export function waitingCpuLines(results: FileResult[]): string[] {
+  return results.flatMap(({ files, seconds, cpuSeconds = 0 }) =>
+    files
+      .filter(
+        (file) =>
+          file in WAITING_FILES && cpuSeconds > seconds * WAITING_CPU_LIMIT,
+      )
+      .map(
+        (file) =>
+          `⚠ waiting file ${file} used ${cpuSeconds.toFixed(1)}s of CPU in ${seconds.toFixed(1)}s, over ${WAITING_CPU_LIMIT * 100}%: remove it from WAITING_FILES in scripts/test-shards.ts`,
+      ),
+  );
+}
+
+/** The waitingCpuLines in a runner output. */
+export function waitingCpuLinesIn(output: string): string[] {
+  return output
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("⚠ waiting file "));
 }
 
 // The DOM files share a few processes: in a process of its own a DOM file
@@ -87,8 +174,10 @@ const DOM_FILE = /\.dom\.test\.[a-z]+$/;
 
 // Other files share processes by area. Most load one module graph for a few
 // fast tests: 8 files of server/test-support took 24.8 s in a process each and
-// 10.2 s in one (2026-12-16), and 474 files of the areas below them took 93 s
-// in a process each and 38 s shared (2026-12-22). A file's process comes from
+// 10.2 s in one (2026-12-16), and two processes of server used 39 s of CPU,
+// and 31 s as one (2026-12-26). The control-plane files are no area: most of
+// them wait for Postgres, and in three processes their 66 s became 90 s
+// (2026-12-26). A file's process comes from
 // a hash of its own path, so adding or removing a file changes no other file's
 // process mates, and a file that leaks into another shows on the merge that
 // put them together. The preload puts back the environment a file leaves for
@@ -107,7 +196,7 @@ export const SHARED_AREAS: {
   {
     name: "server",
     files: /^server\/(test-support\/)?[^/]+\.test\.ts$/,
-    processes: 48,
+    processes: 24,
   },
   { name: "server deep", files: /^server\/.+\.test\.ts$/, processes: 8 },
   { name: "ui", files: /^ui\/.+\.test\.tsx?$/, processes: 2 },
@@ -129,15 +218,9 @@ export const SHARED_PROCESS_ENV = "ISOMUX_TEST_SHARED_PROCESS";
  * behind it.
  */
 export const SHARED_EXCLUDED: Record<string, string> = {
-  "server/browser-extension-session-navigation.test.ts":
-    "slow: 6 s (2026-12-22)",
-  "server/browser-extension-session-timeouts.test.ts": "slow: 5 s (2026-12-22)",
   "server/container-app-supervisor.test.ts": "slow: 20 s (2026-12-22)",
   "server/office-move-in.test.ts": "slow: 7 s (2026-12-22)",
-  "server/backends/codex/client-stop.test.ts": "slow: 5 s (2026-12-22)",
-  "server/backends/codex/launch-gate.test.ts": "slow: 6 s (2026-12-22)",
   "server/backends/codex/safety-hook-install.test.ts": "slow: 7 s (2026-12-22)",
-  "server/backends/opencode/nested-subagents.test.ts": "slow: 7 s (2026-12-22)",
   "server/backends/opencode/supervisor-load.test.ts": "slow: 6 s (2026-12-22)",
   "server/backends/opencode/supervisor-migration.test.ts":
     "slow: 5 s (2026-12-22)",
@@ -171,7 +254,11 @@ export function sharedProcessOf(file: string): string | undefined {
 
 /** Whether a file runs in a shared process. */
 export function shared(file: string): boolean {
-  return areaOf(file) !== undefined && !(file in SHARED_EXCLUDED);
+  return (
+    areaOf(file) !== undefined &&
+    !(file in SHARED_EXCLUDED) &&
+    !(file in WAITING_FILES)
+  );
 }
 
 // These files rebuild site/docs (build-docs deletes the directory first),
@@ -187,11 +274,11 @@ export const DOCS_BUILD_FILES = [
 
 /**
  * DOM files per process, before the worker count caps the processes. Each
- * extra process costs about 11 s of cold start: eight processes took 158 s
- * together (the longest 24 s), five took 125 s (the longest 28 s), and the
- * largest held about 0.6 GB in both (2026-12-22).
+ * extra process costs about 11 s of cold start (eight against five,
+ * 2026-12-22). With 599 files, three processes took 211 s together, the
+ * longest 76 s, and the largest held about 0.7 GB (2026-12-26).
  */
-export const DOM_FILES_PER_PROCESS = 120;
+export const DOM_FILES_PER_PROCESS = 200;
 
 /**
  * The files of each process: the DOM processes, the docs group, the shared
@@ -266,6 +353,11 @@ export type FileResult = {
   files: string[];
   exitCode: number;
   seconds: number;
+  /**
+   * The CPU time of the process and of each child it waited for. A detached
+   * child is not in it.
+   */
+  cpuSeconds?: number;
   counts: Counts | undefined;
 };
 
@@ -425,14 +517,18 @@ async function runFiles(
   // One file for both streams keeps their order.
   const fd = openSync(log, "w");
   let exitCode: number;
+  let cpuSeconds: number | undefined;
   try {
-    exitCode = await Bun.spawn(["bun", "test", ...files.map((f) => `./${f}`)], {
+    const child = Bun.spawn(["bun", "test", ...files.map((f) => `./${f}`)], {
       stdout: fd,
       stderr: fd,
       env: files.some(shared)
         ? { ...process.env, [SHARED_PROCESS_ENV]: "1" }
         : process.env,
-    }).exited;
+    });
+    exitCode = await child.exited;
+    const cpu = child.resourceUsage()?.cpuTime.total;
+    if (cpu !== undefined) cpuSeconds = Number(cpu) / 1e6;
   } finally {
     closeSync(fd);
   }
@@ -441,6 +537,7 @@ async function runFiles(
     files,
     exitCode,
     seconds: (performance.now() - started) / 1_000,
+    cpuSeconds,
     counts: parseCounts(output),
     output,
     window: { startMono: started, endMono: performance.now() },
@@ -456,24 +553,26 @@ async function main(): Promise<void> {
     return;
   }
   const workers = workerCount();
+  const places = waitingPlaces();
   const queue = byCost(plan(files, workers), fileBytes);
   const logs = mkdtempSync(join(tmpdir(), "isomux-test-shards-"));
   const started = performance.now();
   console.log(
-    `${files.length} test files in ${queue.length} processes, ${workers} at a time`,
+    `${files.length} test files in ${queue.length} processes, ${workers} at a time${places > 0 ? ` and ${places} for files that wait` : ""}`,
   );
 
   const results: FileResult[] = [];
   const windows = new Map<FileResult, { startMono: number; endMono: number }>();
   const watch = recordStalls();
-  let next = 0;
+  const take = deal(queue, places);
   try {
     await Promise.all(
-      Array.from({ length: workers }, async (_, worker) => {
-        while (next < queue.length) {
+      Array.from({ length: workers + places }, async (_, place) => {
+        const taker = place < workers ? "worker" : "waiting";
+        for (let next = take(taker); next; next = take(taker)) {
           const { output, window, ...result } = await runFiles(
-            queue[next++],
-            join(logs, `${worker}.log`),
+            next,
+            join(logs, `${place}.log`),
           );
           // One write per process, so outputs never interleave.
           process.stdout.write(
@@ -508,6 +607,7 @@ async function main(): Promise<void> {
     `Ran ${sum.tests} tests across ${sum.files} files. [${seconds.toFixed(2)}s]`,
   );
   for (const stall of watch.stalls) console.log(stallLine(stall));
+  for (const line of waitingCpuLines(results)) console.log(line);
   if (red.length > 0) process.exitCode = 1;
 }
 

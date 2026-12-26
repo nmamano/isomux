@@ -19,6 +19,7 @@ import {
   it,
   expect,
   beforeEach,
+  afterAll,
   afterEach,
   setDefaultTimeout,
 } from "bun:test";
@@ -26,6 +27,7 @@ import {
 // Failure-path tests wait out real readiness timeouts (a few seconds each).
 setDefaultTimeout(60_000);
 import {
+  cpSync,
   mkdtempSync,
   rmSync,
   writeFileSync,
@@ -92,11 +94,94 @@ function statMode(path: string): number {
   return statSync(path).mode & 0o777;
 }
 
+const TAG = "v2026.7.20";
+
+// The release: c2, tagged on origin only, and the checkout back at c1.
+const release = (oldCommit: string) =>
+  `git add . && git commit -qm c2 && git tag -a ${TAG} -m ${TAG} && git push -q origin main --tags && git checkout -q --detach ${oldCommit} && git tag -d ${TAG} >/dev/null && git rev-parse main`;
+
+function writeRelease(repo: string): void {
+  writeFileSync(join(repo, "app.txt"), "new\n");
+  writeFileSync(join(repo, "scripts", "update.sh"), "# fake updater v-new\n");
+}
+
+// The repositories that each fixture copies: with c1 alone, and with the
+// release too. No case may write here: the end of the file checks it.
+interface Template {
+  dir: string;
+  oldCommit: string;
+  newCommit: string;
+  refs: Record<string, string>;
+}
+let template: Promise<Template> | null = null;
+
+// HEAD and every ref of the template's four repositories.
+function templateRefs(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const git of [
+    "c1/repo/.git",
+    "c1/origin.git",
+    "c2/repo/.git",
+    "c2/origin.git",
+  ]) {
+    for (const name of ["HEAD", "packed-refs"])
+      if (existsSync(join(dir, git, name)))
+        out[`${git} ${name}`] = readFileSync(join(dir, git, name), "utf8");
+    for (const ref of readdirSync(join(dir, git, "refs"), {
+      recursive: true,
+    })) {
+      const path = join(dir, git, "refs", String(ref));
+      if (statSync(path).isFile())
+        out[`${git} ${ref}`] = readFileSync(path, "utf8");
+    }
+  }
+  return out;
+}
+
+async function buildTemplate(): Promise<Template> {
+  const dir = mkdtempSync(join(tmpdir(), "isomux-update-template-"));
+  const c1 = join(dir, "c1");
+  const repo = join(c1, "repo");
+  mkdirSync(join(repo, "scripts"), { recursive: true });
+  writeFileSync(
+    join(repo, "package.json"),
+    JSON.stringify({ name: "fake", packageManager: "bun@1.3.11" }),
+  );
+  writeFileSync(join(repo, "app.txt"), "old\n");
+  writeFileSync(join(repo, "scripts", "update.sh"), "# fake updater v-old\n");
+  await sh(
+    repo,
+    "git init -q -b main && git config user.email t@t && git config user.name T && git add . && git commit -qm c1",
+  );
+  const oldCommit = await sh(repo, "git rev-parse HEAD");
+  await sh(c1, "git clone -q --bare repo origin.git");
+  await sh(repo, `git remote add origin ${join(c1, "origin.git")}`);
+  const c2 = join(dir, "c2");
+  copyRepos(c1, c2);
+  writeRelease(join(c2, "repo"));
+  const newCommit = await sh(join(c2, "repo"), release(oldCommit));
+  return { dir, oldCommit, newCommit, refs: templateRefs(dir) };
+}
+
+// Copies the checkout and its origin, and points the copy at its own origin.
+function copyRepos(from: string, to: string): void {
+  for (const name of ["repo", "origin.git"])
+    cpSync(join(from, name), join(to, name), { recursive: true });
+  const config = join(to, "repo", ".git", "config");
+  const before = readFileSync(config, "utf8");
+  const url = `url = ${join(from, "origin.git")}\n`;
+  if (before.split(url).length !== 2)
+    throw new Error(`the origin of ${from} is not in its config once`);
+  writeFileSync(
+    config,
+    before.replace(url, () => `url = ${join(to, "origin.git")}\n`),
+  );
+}
+
 // Build: origin bare repo with commit c1 (current install) and commit c2
 // tagged as a release; the installed checkout sits detached at c1 with the
 // release tag known only to origin (fetch must bring it).
 async function buildFixture(opts: {
-  tag?: string;
   newFiles?: Record<string, string>;
   readyAfterStarts?: number;
   failStarts?: number;
@@ -109,38 +194,20 @@ async function buildFixture(opts: {
 }): Promise<Fixture> {
   const base = mkdtempSync(join(tmpdir(), "isomux-update-test-"));
   const repo = join(base, "repo");
-  mkdirSync(repo);
-  await sh(repo, "git init -q -b main");
-  await sh(repo, "git config user.email t@t && git config user.name T");
-  writeFileSync(
-    join(repo, "package.json"),
-    JSON.stringify({ name: "fake", packageManager: "bun@1.3.11" }),
-  );
-  writeFileSync(join(repo, "app.txt"), "old\n");
-  mkdirSync(join(repo, "scripts"));
-  writeFileSync(join(repo, "scripts", "update.sh"), "# fake updater v-old\n");
-  await sh(repo, "git add . && git commit -qm c1");
-  const oldCommit = await sh(repo, "git rev-parse HEAD");
-
-  const origin = join(base, "origin.git");
-  await sh(base, "git clone -q --bare repo origin.git");
-  await sh(repo, `git remote add origin ${origin}`);
-
-  writeFileSync(join(repo, "app.txt"), "new\n");
-  writeFileSync(join(repo, "scripts", "update.sh"), "# fake updater v-new\n");
-  // @BASE@ in a file stands for the fixture directory, for a fake target
-  // installer the updater runs with `env -i` (it inherits no paths).
-  for (const [name, content] of Object.entries(opts.newFiles ?? {})) {
-    mkdirSync(dirname(join(repo, name)), { recursive: true });
-    writeFileSync(join(repo, name), content.replaceAll("@BASE@", base));
+  const shared = await (template ??= buildTemplate());
+  const { oldCommit } = shared;
+  let { newCommit } = shared;
+  copyRepos(join(shared.dir, opts.newFiles ? "c1" : "c2"), base);
+  if (opts.newFiles) {
+    writeRelease(repo);
+    // @BASE@ in a file stands for the fixture directory, for a fake target
+    // installer the updater runs with `env -i` (it inherits no paths).
+    for (const [name, content] of Object.entries(opts.newFiles)) {
+      mkdirSync(dirname(join(repo, name)), { recursive: true });
+      writeFileSync(join(repo, name), content.replaceAll("@BASE@", base));
+    }
+    newCommit = await sh(repo, release(oldCommit));
   }
-  await sh(repo, "git add . && git commit -qm c2");
-  const newCommit = await sh(repo, "git rev-parse HEAD");
-  const tag = opts.tag ?? "v2026.7.20";
-  await sh(repo, `git tag -a ${tag} -m "${tag}"`);
-  await sh(repo, "git push -q origin main --tags");
-  await sh(repo, `git checkout -q --detach ${oldCommit}`);
-  await sh(repo, `git tag -d ${tag}`);
 
   const stateRoot = join(base, "state", ".isomux");
   mkdirSync(stateRoot, { recursive: true });
@@ -363,8 +430,21 @@ async function runUpdate(
   return { code, out: `${out}\n${err}` };
 }
 
-async function head(): Promise<string> {
-  return await sh(fx.repo, "git rev-parse HEAD");
+// Makes update.sh's 2 s between two readiness polls short.
+function shortenSleeps(): void {
+  writeFileSync(
+    join(fx.base, "bin", "sleep"),
+    "#!/bin/sh\nexec /usr/bin/sleep 0.2\n",
+    { mode: 0o755 },
+  );
+}
+
+// The commit of the detached checkout.
+function head(): string {
+  const at = readFileSync(join(fx.repo, ".git", "HEAD"), "utf8").trim();
+  if (!/^[0-9a-f]{40}$/.test(at))
+    throw new Error(`the checkout is not at a commit: ${at}`);
+  return at;
 }
 
 function stubCalls(): string[] {
@@ -430,6 +510,14 @@ function disposeFixture(): void {
 
 afterEach(disposeFixture);
 
+afterAll(async () => {
+  if (!template) return;
+  const { dir, refs } = await template;
+  const now = templateRefs(dir);
+  rmSync(dir, { recursive: true, force: true });
+  expect(now).toEqual(refs);
+});
+
 describe("update.sh happy path", () => {
   beforeEach(async () => {
     fx = await buildFixture({});
@@ -439,7 +527,7 @@ describe("update.sh happy path", () => {
     const r = await runUpdate(["v2026.7.20"]);
     expect(r.out).toContain("updated");
     expect(r.code).toBe(0);
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
 
     // stop strictly before start; exactly one of each.
     const svcOps = stubCalls().filter((l) => / (stop|start) /.test(l));
@@ -575,10 +663,11 @@ describe("update.sh happy path", () => {
   it("waits for an office that answers after its first readiness poll", async () => {
     disposeFixture();
     fx = await buildFixture({ lateReadyPolls: 1 });
+    shortenSleeps();
     const r = await runUpdate(["v2026.7.20"]);
     expect(r.code).toBe(0);
     expect(status().result).toBe("ok");
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
   });
 
   it("runs on a conf with no snapshot or state keys", async () => {
@@ -606,7 +695,7 @@ exec /usr/bin/mktemp "$@"
     );
     const r = await runUpdate(["v2026.7.20"]);
     expect(r.code).toBe(0);
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
     expect(status().result).toBe("ok");
     expect(existsSync(progressPath())).toBe(false);
   });
@@ -668,7 +757,7 @@ exec /usr/bin/mktemp "$@"
     expect(status().message).toContain("stopped during build");
     // The stop runs the build phase's recovery: the old code is back on
     // disk, built, and the office that kept running it was never touched.
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(buildSteps()).toEqual([
       "install 1.3.11",
       "build 1.3.11",
@@ -976,7 +1065,7 @@ exec "$REAL_GIT" "$@"
     expect(retry.code).toBe(0);
     expect(status().result).toBe("ok");
     expect(loggedPhases(retry.out)).toContain("restart");
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
     expect(await tagCommit()).toBe(fx.newCommit);
     expect(readFileSync(join(fx.base, "service-state"), "utf8").trim()).toBe(
       "active",
@@ -1002,14 +1091,14 @@ describe("update.sh validation", () => {
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("CalVer");
     expect(stubCalls()).toEqual([]);
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
   });
 
   it("refuses an unknown tag, service untouched", async () => {
     const r = await runUpdate(["v2099.1.1"]);
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("not found at");
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(stubCalls().filter((l) => / (stop|start) /.test(l))).toEqual([]);
   });
 
@@ -1028,7 +1117,7 @@ describe("update.sh validation", () => {
     const r = await runUpdate(["v2026.7.30"]);
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("not found at");
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(stubCalls().filter((l) => / (stop|start) /.test(l))).toEqual([]);
   });
 
@@ -1043,7 +1132,7 @@ describe("update.sh validation", () => {
     const r = await runUpdate(["v2026.7.20", "--allow-downgrade"]);
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("not found at");
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
   });
 
   it("conf values are data, never code: an injection in REPO_URL is inert and refused", async () => {
@@ -1206,11 +1295,11 @@ describe("update.sh downgrade guard", () => {
     const refused = await runUpdate(["v2026.7.18"]);
     expect(refused.code).not.toBe(0);
     expect(refused.out).toContain("--allow-downgrade");
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
 
     const r = await runUpdate(["v2026.7.18", "--allow-downgrade"]);
     expect(r.code).toBe(0);
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
   });
 });
 
@@ -1275,13 +1364,16 @@ describe("update.sh root-side downgrade basis", () => {
     expect(await ancestry(fx.oldCommit)).toBe("ancestor");
   });
 
+  // A tamper can leave the checkout on a branch, so git says its commit.
+  const atCommit = () => sh(fx.repo, "git rev-parse HEAD");
+
   async function tamper(name: string): Promise<string> {
     await sh(fx.repo, TAMPERS[name]!);
     // The enabling condition: the checkout passes the clean check, and its
     // history no longer shows the older release.
     expect(await sh(fx.repo, "git status --porcelain")).toBe("");
     expect(await ancestry(fx.oldCommit)).toBe("not-ancestor");
-    return await head();
+    return await atCommit();
   }
 
   async function expectRefused(
@@ -1291,7 +1383,7 @@ describe("update.sh root-side downgrade basis", () => {
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("--allow-downgrade");
     expect(status().result).toBe("failed");
-    expect(await head()).toBe(headBefore);
+    expect(await atCommit()).toBe(headBefore);
     expect(readFileSync(join(fx.base, "installed-updater"), "utf8")).toBe(
       INSTALLED_UPDATER,
     );
@@ -1339,7 +1431,7 @@ describe("update.sh root-side downgrade basis", () => {
     await tamper("graft");
     const r = await runUpdate(["v2026.7.18", "--allow-downgrade"]);
     expect(r.code).toBe(0);
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(readRecord()).toBe("v2026.7.18");
   });
 
@@ -1360,14 +1452,14 @@ describe("update.sh root-side downgrade basis", () => {
 
     const failed = await runUpdate(["v2026.7.22"]);
     expect(failed.code).not.toBe(0);
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
     expect(
       await sh(fx.base, `git -C ${join(fx.statusDir, "trust.git")} tag -l`),
     ).toContain("v2026.7.22");
 
     const r = await runUpdate(["v2026.7.21"]);
     expect(r.code).toBe(0);
-    expect(await head()).toBe(c3);
+    expect(head()).toBe(c3);
     expect(readRecord()).toBe("v2026.7.21");
   });
 });
@@ -1404,7 +1496,7 @@ describe("update.sh failure ladders", () => {
     fx = await buildFixture({ newFiles: { BREAK_INSTALL: "1" } });
     const r = await runUpdate(["v2026.7.20"]);
     expect(r.code).not.toBe(0);
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(stubCalls().filter((l) => / (stop|start) /.test(l))).toEqual([]);
     // Recovery reinstalled AND rebuilt for the old commit (reviewer point:
     // ui/dist may already be dirty by then).
@@ -1423,7 +1515,7 @@ describe("update.sh failure ladders", () => {
     fx = await buildFixture({ newFiles: { BREAK_BUILD: "1" } });
     const r = await runUpdate(["v2026.7.20"]);
     expect(r.code).not.toBe(0);
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(stubCalls().filter((l) => / (stop|start) /.test(l))).toEqual([]);
     expect(status().result).toBe("failed");
     // The old code is back: no update is in flight.
@@ -1444,7 +1536,7 @@ describe("update.sh failure ladders", () => {
     const r = await runUpdate(["v2026.7.20"]);
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("rolled the code back");
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     // The old code was reinstalled and rebuilt before its start.
     const ops = stubCalls().filter(
       (l) => / (stop|start) /.test(l) || l.startsWith("bun"),
@@ -1651,7 +1743,7 @@ describe("update.sh side-by-side Bun", () => {
     const r = await runUpdate(["v2026.7.20"]);
     expect(r.code).not.toBe(0);
     expect(status().result).toBe("failed");
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(bunVersion()).toBe(OLD_BUN);
     // The target was built on the new Bun (the switch happened), and the
     // old code was reinstalled and rebuilt on its own Bun.
@@ -1671,7 +1763,7 @@ describe("update.sh side-by-side Bun", () => {
     const r = await runUpdate(["v2026.7.20"]);
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("rolled the code back");
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(bunVersion()).toBe(OLD_BUN);
     expect(buildSteps()).toEqual([
       `install ${PIN}`,
@@ -1695,7 +1787,7 @@ describe("update.sh side-by-side Bun", () => {
     expect(r.code).not.toBe(0);
     expect(status().result).toBe("failed");
     expect(bunModeLog()).toContain("ISOMUX_BUN_ONLY=1\n");
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(bunVersion()).toBe(OLD_BUN);
     expect(buildSteps()).toEqual([]);
     expect(readJournal()).toBeNull();
@@ -1754,7 +1846,7 @@ touch "@BASE@/bun-mode.log"
     const r = await runUpdate(["v2026.7.20"]);
     expect(r.code).toBe(0);
     expect(status().result).toBe("ok");
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
     expect(bunVersion()).toBe(PIN);
     expect(buildSteps().slice(before)).toEqual(["stop", "start"]);
   });
@@ -1870,7 +1962,7 @@ describe("update.sh on a locked office", () => {
       const refused = await runUpdate(["v2026.7.20"]);
       expect({
         refused: refused.code !== 0,
-        head: await head(),
+        head: head(),
         service: serviceCalls(),
         result: status().result,
       }).toEqual({
@@ -1882,7 +1974,7 @@ describe("update.sh on a locked office", () => {
       // The condition: the same update on the unlocked office lands.
       unlock();
       expect((await runUpdate(["v2026.7.20"])).code).toBe(0);
-      expect(await head()).toBe(fx.newCommit);
+      expect(head()).toBe(fx.newCommit);
     });
 
     it(`locked by ${name}: takes a release that has locked mode`, async () => {
@@ -1890,7 +1982,7 @@ describe("update.sh on a locked office", () => {
       lock();
       const r = await runUpdate(["v2026.7.20"]);
       expect(r.code).toBe(0);
-      expect(await head()).toBe(fx.newCommit);
+      expect(head()).toBe(fx.newCommit);
     });
   }
 
@@ -1904,7 +1996,7 @@ describe("update.sh on a locked office", () => {
     const refused = await runUpdate(["v2026.7.20"]);
     expect({
       refused: refused.code !== 0,
-      head: await head(),
+      head: head(),
       service: serviceCalls(),
     }).toEqual({ refused: true, head: fx.oldCommit, service: [] });
     // The condition: enabled, the same update lands.
@@ -2016,14 +2108,14 @@ describe("update.sh retry after a crash", () => {
       join(fx.base, "bun-gate"),
     );
     expect(bunVersion()).toBe(PIN);
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(readJournal()).toBe(`commit=${fx.oldCommit}\nbun=${OLD_BUN}\n`);
   });
 
   it("keeps the record while it runs", async () => {
     fx = await buildFixture({ newFiles: pinnedRelease() });
     await killDuringBuild("v2026.7.20");
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
     expect(bunVersion()).toBe(PIN);
     expect(readJournal()).toBe(`commit=${fx.oldCommit}\nbun=${OLD_BUN}\n`);
   });
@@ -2033,13 +2125,13 @@ describe("update.sh retry after a crash", () => {
     // repair (start the new code on the old node_modules, no rollback).
     fx = await buildFixture({ newFiles: pinnedRelease(), readyAfterStarts: 2 });
     await killDuringBuild("v2026.7.20");
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
     expect(bunVersion()).toBe(PIN);
     const before = buildSteps().length;
 
     const r = await runUpdate(["v2026.7.20"]);
     expect(r.code).not.toBe(0);
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(bunVersion()).toBe(OLD_BUN);
     expect(buildSteps().slice(before)).toEqual([
       `install ${PIN}`,
@@ -2062,13 +2154,13 @@ describe("update.sh retry after a crash", () => {
     // F1, new release good: the repair arm would report ok on a half install.
     fx = await buildFixture({ newFiles: pinnedRelease() });
     await killDuringBuild("v2026.7.20");
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
     const before = buildSteps().length;
 
     const r = await runUpdate(["v2026.7.20"]);
     expect(r.code).toBe(0);
     expect(status().result).toBe("ok");
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
     expect(buildSteps().slice(before)).toEqual([
       `install ${PIN}`,
       `build ${PIN}`,
@@ -2095,7 +2187,7 @@ describe("update.sh retry after a crash", () => {
     const r = await runUpdate(["v2026.7.20"]);
     expect(r.code).toBe(0);
     expect(status().result).toBe("ok");
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
     expect(await porcelain()).toBe("");
     expect(existsSync(join(fx.repo, ".git", "index.lock"))).toBe(false);
     expect(buildSteps()).toEqual([
@@ -2110,14 +2202,16 @@ describe("update.sh retry after a crash", () => {
   it("a retry finishes a checkout killed after the index was written but before HEAD moved", async () => {
     fx = await buildFixture({});
     writeJournal(`commit=${fx.oldCommit}\nbun=${OLD_BUN}\n`);
+    // A copied file has another inode and ctime than the copied index holds.
+    await sh(fx.repo, "git update-index -q --refresh");
     await sh(fx.repo, `git read-tree -m -u ${fx.oldCommit} ${fx.newCommit}`);
     writeFileSync(join(fx.repo, ".git", "HEAD.lock"), `${fx.newCommit}\n`);
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
 
     const r = await runUpdate(["v2026.7.20"]);
     expect(r.code).toBe(0);
     expect(status().result).toBe("ok");
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
     expect(await porcelain()).toBe("");
     expect(existsSync(join(fx.repo, ".git", "HEAD.lock"))).toBe(false);
     expect(readJournal()).toBeNull();
@@ -2129,7 +2223,7 @@ describe("update.sh retry after a crash", () => {
     // deleted them. Forcing the target alone would keep those files.
     fx = await buildFixture({});
     await killDuringBuild("v2026.7.20");
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
     writeFileSync(join(fx.repo, "app.txt"), "old\n");
     writeFileSync(join(fx.repo, "removed-by-target.txt"), "old only\n");
     writeFileSync(
@@ -2140,7 +2234,7 @@ describe("update.sh retry after a crash", () => {
     const r = await runUpdate(["v2026.7.20"]);
     expect(r.code).toBe(0);
     expect(status().result).toBe("ok");
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
     expect(readFileSync(join(fx.repo, "app.txt"), "utf8")).toBe("new\n");
     expect(await porcelain()).toBe("");
     expect(readJournal()).toBeNull();
@@ -2153,7 +2247,7 @@ describe("update.sh retry after a crash", () => {
     halfCheckout();
     const r = await runUpdate(["v2026.7.20"]);
     expect(r.code).toBe(0);
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
     expect(await porcelain()).toBe("");
   });
 
@@ -2164,7 +2258,7 @@ describe("update.sh retry after a crash", () => {
     expect(r.code).not.toBe(0);
     expect(status().phase).toBe("validate");
     expect(status().result).toBe("failed");
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(readFileSync(join(fx.repo, "app.txt"), "utf8")).toBe("new\n");
     expect(existsSync(join(fx.repo, "added.txt"))).toBe(true);
     expect(existsSync(join(fx.repo, ".git", "index.lock"))).toBe(true);
@@ -2192,7 +2286,7 @@ describe("update.sh retry after a crash", () => {
       const r = await runUpdate(["v2026.7.20"]);
       expect(r.code).not.toBe(0);
       expect(status().phase).toBe("validate");
-      expect(await head()).toBe(fx.oldCommit);
+      expect(head()).toBe(fx.oldCommit);
       expect(readFileSync(join(fx.repo, "app.txt"), "utf8")).toBe("new\n");
       expect(existsSync(join(fx.repo, "added.txt"))).toBe(true);
       expect(existsSync(join(fx.repo, ".git", "index.lock"))).toBe(true);
@@ -2217,7 +2311,7 @@ describe("update.sh retry after a crash", () => {
     expect(status().result).toBe("failed");
     expect(status().phase).toBe("deps");
     expect(status().message).not.toContain("readiness");
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(readFileSync(join(fx.repo, "app.txt"), "utf8")).toBe("old\n");
     expect(await porcelain()).toBe("");
     expect(bunVersion()).toBe(OLD_BUN);
@@ -2245,12 +2339,12 @@ describe("update.sh retry after a crash", () => {
     await sh(fx.base, `git -C origin.git tag v2026.7.19 ${fx.oldCommit}`);
     writeRecord("v2026.7.19\n");
     await killDuringBuild("v2026.7.20");
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
 
     const r = await runUpdate(["v2026.7.19"]);
     expect(r.code).toBe(0);
     expect(status().result).toBe("ok");
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(await porcelain()).toBe("");
     expect(serviceOps()).toEqual(["stop", "start"]);
     expect(readJournal()).toBeNull();
@@ -2271,7 +2365,7 @@ exit 1
     expect(r.code).not.toBe(0);
     expect(status().phase).toBe("deps");
     expect(bunVersion()).toBe(OLD_BUN);
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(serviceOps()).toEqual([]);
     expect(readJournal()).toBeNull();
   });
@@ -2285,7 +2379,7 @@ exit 1
     expect(r.code).not.toBe(0);
     expect(status().result).toBe("failed");
     expect(status().phase).toBe("build");
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(serviceOps()).toEqual(["stop", "start"]);
     expect(readJournal()).toBeNull();
   });
@@ -2379,7 +2473,7 @@ exit 0
     expect(r.code).not.toBe(0);
     expect(progress().phases?.at(-1)?.[0]).toBe("deps");
     expect(bunVersion()).toBe(OLD_BUN);
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(buildSteps()).toEqual([]);
     expect(readJournal()).toBeNull();
     expectStopMessage();
@@ -2397,7 +2491,7 @@ exit 0
       expect(r.sent).toHaveLength(1);
       expect(r.code).not.toBe(0);
       expect(progress().phases?.at(-1)?.[0]).toBe(phase);
-      expect(await head()).toBe(fx.oldCommit);
+      expect(head()).toBe(fx.oldCommit);
       expect(bunVersion()).toBe(OLD_BUN);
       expect(buildSteps()).toEqual([
         `install ${PIN}`,
@@ -2422,7 +2516,7 @@ exit 0
     const r = await runUpdate(["v2026.7.20"]);
     expect(r.code).not.toBe(0);
     expect(progress().phases?.at(-1)?.[0]).toBe("stop");
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(buildSteps()).toEqual([
       "install 1.3.11",
       "build 1.3.11",
@@ -2461,7 +2555,7 @@ exit 0
       expect(r.sent.at(-1)).toMatch(/^[A-Z]+ at bun install /);
       expect(r.signal).toBeNull();
       expect(r.code).toBe(1);
-      expect(await head()).toBe(fx.oldCommit);
+      expect(head()).toBe(fx.oldCommit);
       expect(buildSteps()).toEqual([
         "install 1.3.11",
         "build 1.3.11",
@@ -2482,7 +2576,7 @@ exit 0
     expect(r.sent).toHaveLength(1);
     expect(r.signal).toBeNull();
     expect(r.code).toBe(1);
-    expect(await head()).toBe(fx.oldCommit);
+    expect(head()).toBe(fx.oldCommit);
     expect(buildSteps()).toEqual([
       "install 1.3.11",
       "build 1.3.11",
@@ -2521,7 +2615,7 @@ exit 0
     expect(r.code).toBe(0);
     expect(status().result).toBe("ok");
     expect(progress().result).toBe("ok");
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
     expect(readFileSync(join(fx.base, "installed-updater"), "utf8")).toContain(
       "v-new",
     );
@@ -2638,7 +2732,7 @@ describe("update.sh status and records after a crash", () => {
       true,
     );
     expect(r.code).toBe(0);
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
     expect(status().result).toBe("ok");
     expect(progress().result).toBe("ok");
     // The final status names what was not refreshed.
@@ -2713,7 +2807,7 @@ describe("update.sh status and records after a crash", () => {
     const retry = await runUpdate(["v2026.7.20"]);
     expect(retry.code).toBe(0);
     expect(status().result).toBe("ok");
-    expect(await head()).toBe(fx.newCommit);
+    expect(head()).toBe(fx.newCommit);
     expect(readRecord()).toBe("v2026.7.20");
     expect(depsSynced()).toBe(fx.newCommit);
     expect(installedUpdater() ?? "").toContain("v-new");
@@ -2764,6 +2858,7 @@ describe("update.sh status and records after a crash", () => {
   it("an already-current office that answers late is waited for, not restarted", async () => {
     expect((await runUpdate(["v2026.7.20"])).code).toBe(0);
     setConf("READY_TIMEOUT_S", "8");
+    shortenSleeps();
     // lock_gate's probe takes one 503, the check's first probe the other.
     lateReady = 2;
     rmSync(fx.stubLog);

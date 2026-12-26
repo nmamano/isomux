@@ -11,6 +11,7 @@
 //   ended. The move ends all of it before it touches a file, and fails when
 //   something does not end.
 
+import { RUNNER_KILL_GRACE_MS } from "./agent-runner/frames.ts";
 import { LocalizedError } from "./localized-error.ts";
 import { msg } from "../shared/i18n/log-message.ts";
 
@@ -117,10 +118,18 @@ export interface HostWorkLimits {
   forceAfterMs: number;
   // endAll rejects after this: the move fails.
   failAfterMs: number;
+  // A runner's own grace, which the end of a Run waits out.
+  runnerGraceMs: number;
 }
 
-const LIMITS: HostWorkLimits = { forceAfterMs: 2_000, failAfterMs: 60_000 };
+const LIMITS: HostWorkLimits = {
+  forceAfterMs: 2_000,
+  failAfterMs: 60_000,
+  runnerGraceMs: RUNNER_KILL_GRACE_MS,
+};
 let limits = LIMITS;
+
+export const runnerGraceMs = (): number => limits.runnerGraceMs;
 
 // Tests shorten the limits; null restores the defaults.
 export function setHostWorkLimitsForTests(

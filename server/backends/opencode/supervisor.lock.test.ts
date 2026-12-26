@@ -241,7 +241,7 @@ describe.concurrent("an office stop during a server start", () => {
 
   // Health answers this long after the launch, so the signal lands while the
   // helper waits for it.
-  const HEALTH_DELAY_MS = 1_500;
+  const HEALTH_DELAY_MS = 500;
 
   async function slowHealthBinary(path: string) {
     const binary = join(path, "slow-health-opencode");

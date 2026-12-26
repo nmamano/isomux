@@ -6,7 +6,8 @@
 // replacer stands in for it, so a test can hold it open. The office's own
 // search, end to end: receptionist.test.ts.
 
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
+import { setClearDelayForTests } from "../restart-wake.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import { OfficeState } from "../../shared/office-state.ts";
 import {
@@ -41,6 +42,11 @@ async function waitUntil(pred: () => boolean, label: string, timeoutMs = 3000) {
 }
 
 const fakes: FakeBackend[] = [];
+// The wait before a line or a recovery that a server stop would cancel.
+const CLEAR_DELAY_MS = 100;
+beforeAll(() => setClearDelayForTests(CLEAR_DELAY_MS));
+afterAll(() => setClearDelayForTests(null));
+
 afterEach(() => {
   for (const fake of fakes.splice(0))
     for (const session of fake.sessions) session.close();
