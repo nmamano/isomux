@@ -12,6 +12,7 @@ import {
   DEFAULT_VOICE_NAMES,
   type AgentCallReq,
   type AgentCallRes,
+  type CallReportReq,
   type VoiceName,
 } from "../../shared/voice.ts";
 import { apiFetch } from "../api.ts";
@@ -32,7 +33,9 @@ import {
   type CallView,
   type OfficeLine,
 } from "./call.ts";
+import { callReporter } from "./call-report.ts";
 import { connectGoogleLive } from "./google-live.ts";
+import { callNoise } from "./mic-meter.ts";
 import { createSpeaker } from "./speaker.ts";
 
 export interface ActiveCall {
@@ -149,6 +152,33 @@ async function answerOf(agentId: string, offerSdp: string): Promise<string> {
   return ((await res.json()) as AgentCallRes).answerSdp;
 }
 
+// Sends a call's events to the server log. Rejects when it is worth another
+// try.
+async function postReport(
+  agentId: string,
+  report: CallReportReq,
+  last: boolean,
+): Promise<void> {
+  const res = await fetch(
+    `/api/agents/${encodeURIComponent(agentId)}/call-report`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(report),
+      credentials: "same-origin",
+      // The page can be going away.
+      keepalive: last,
+    },
+  );
+  if (res.status >= 500) throw new Error(`HTTP ${res.status}`);
+}
+
+function newCallId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(4)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
 // Call inside the press: the browser asks for the mic, and a phone lets the
 // page play sound, only there.
 export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
@@ -178,6 +208,12 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
   // connect() below reads the failure.
   mic.catch(() => {});
 
+  const noise = callNoise();
+  const callId = newCallId();
+  const report = callReporter({
+    now: callClock,
+    post: (events, last) => postReport(agentId, { callId, events }, last),
+  });
   const call = new VoiceCall({
     now: callClock,
     newId: randomId,
@@ -198,6 +234,7 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
         {
           mic: stream,
           audio,
+          noise,
           answer: (offerSdp) => answerOf(agentId, offerSdp),
         },
         events,
@@ -224,6 +261,7 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
     draft: (text) => page?.appendDraft(agentId, text),
     speakable: spokenText,
     line: (kind) => page?.line(kind) ?? "",
+    note: (event) => report.note(event),
     onChange() {
       const { view } = call;
       if (view.phase === "ended") mine.release();
@@ -239,6 +277,7 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
   const ticks = setInterval(() => {
     speaker.tick();
     call.tick();
+    report.tick();
   }, TICK_MS);
   // Typed messages of this page belong to the call too.
   const noted = new Map(
@@ -253,6 +292,12 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
     }
   });
   window.addEventListener("pagehide", leave);
+  const noteView = () =>
+    report.note({
+      name: "page",
+      reason: document.visibilityState === "visible" ? "shown" : "hidden",
+    });
+  document.addEventListener("visibilitychange", noteView);
   const screen = keepScreenOn();
   const mine: Running = {
     agentId,
@@ -268,6 +313,8 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
       if (mine.held) clearTimeout(mine.held.timer);
       stopTyped();
       window.removeEventListener("pagehide", leave);
+      document.removeEventListener("visibilitychange", noteView);
+      report.close();
       screen.release();
       releaseMic(leave);
       mic.then(

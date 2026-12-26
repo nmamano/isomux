@@ -11,10 +11,13 @@ import {
   MAX_CALL_HEARD_CHARS,
   MAX_SPEAK_WEIGHT,
   speechWeight,
+  type CallEvent,
+  type CallReason,
 } from "../../shared/voice.ts";
 import type { MicProblem } from "../mic-permission.ts";
 import type { VoiceFailureKind } from "../voice-errors.ts";
 import { repeatsVoice, wordsOf } from "./echo.ts";
+import type { MicState } from "./mic-meter.ts";
 
 // How often the page calls tick().
 export const TICK_MS = 100;
@@ -30,8 +33,29 @@ export const MEMBER_DONE_MS = 2_200;
 export const VOICE_QUIET_MS = 700;
 // Sound this long with no written words is noise, not the member.
 export const NOISE_AFTER_MS = 4_000;
-// Sound this long with no written words: the session is replaced, once.
-export const NO_WORDS_MS = 8_000;
+// Sound this long, pauses not counted, with no sign that the session hears it:
+// the session is replaced. The same again in the new one: the bar says so.
+export const NO_WORDS_MS = 5_000;
+// A shorter sound is a key or a tap, and counts for nothing.
+export const SOUND_RUN_MS = 300;
+// After this long without sound the count starts again.
+export const SOUND_FORGET_MS = 10_000;
+// A failed replacement is tried again after this, and one that is deaf too.
+export const REPLACE_RETRY_MS = 30_000;
+// A turn that began and then gave no words and no sound for this long is over.
+export const WORDS_LATE_MS = 3_000;
+// Sound this long over a reading, with no sign that the session hears it, holds
+// the reading.
+export const HOLD_AFTER_MS = 1_500;
+// Sound that is gone this soon after the hold can be the voice's own echo.
+export const ECHO_GONE_MS = 500;
+// After this many such holds the mic hears the voice: no more of them in the
+// call.
+export const ECHO_HOLDS = 3;
+// A hold for sound ends after this: the room is loud.
+export const HOLD_MAX_MS = 10_000;
+// The microphone does not work for this long: the bar says so.
+export const MIC_GONE_MS = 1_000;
 // During a turn, a text after the first one is said only after this much
 // silence.
 export const UPDATE_AFTER_MS = 20_000;
@@ -77,8 +101,9 @@ export interface CallView {
   liveAt: number | null;
   // What the bar says while live. prompt: the agent waits for an OK on the
   // screen. noWords: sound goes in and no words come back, also from a second
-  // session.
-  activity: "listening" | "working" | "speaking" | "prompt" | "noWords";
+  // session. noMic: the microphone gives no sound to the page.
+  activity:
+    "listening" | "working" | "speaking" | "prompt" | "noWords" | "noMic";
   // The agent works now, so Stop has something to stop.
   working: boolean;
   muted: boolean;
@@ -110,6 +135,12 @@ export interface VoiceSessionEvents {
   onReplace(): void;
   // The connection ended for good.
   onLost(): void;
+  // The microphone, on each change. A session that takes over with one that
+  // works says nothing.
+  onMic(state: MicState): void;
+  // Only for the report.
+  onLevel(level: CallReason<"level">): void;
+  onGoogleError(reason: CallReason<"googleError">): void;
 }
 
 // One text that is read out, word for word.
@@ -160,14 +191,12 @@ export interface CallDeps {
   // stand-ins. "" when nothing is left to say.
   speakable(text: string): string;
   line(kind: OfficeLine): string;
+  // For the server log.
+  note(event: CallEvent): void;
   // After each change of `view`.
   onChange(): void;
 }
 
-// A turn that began and then gave no words and no sound for this long is over.
-const WORDS_LATE_MS = 3_000;
-// A failed replacement is tried again after this.
-const REPLACE_RETRY_MS = 30_000;
 // A transcript is an echo only when it began while the voice sounded; a
 // longer one also when it began this soon after.
 const ECHO_TAIL_MS = 300;
@@ -176,6 +205,13 @@ const ECHO_TAIL_WORDS = 3;
 // many characters around it: a "yes" or "stop" can stand elsewhere in an answer.
 const ECHO_BEFORE_CHARS = 80;
 const ECHO_AFTER_CHARS = 40;
+// A shorter gap does not end a run of sound: speech has them between words.
+const RUN_GAP_MS = 200;
+// Nor does this one end the sound over a reading.
+const OVER_GAP_MS = 500;
+// The words of a long turn can come this long after the turn seems over: a
+// deaf session is not left before that.
+const LAST_WORDS_MS = 5_000;
 
 // What the agent's current turn holds so far.
 interface Turn {
@@ -242,6 +278,29 @@ interface Outgoing {
   retryAt: number | null;
 }
 
+// What the member says now, from the first sign of it at the provider to its
+// words.
+interface MemberTurn {
+  began: number;
+  // Where the reading was then.
+  place: Place | null;
+  // The words so far, without those of `taken`.
+  said: string;
+  // It gave nothing more for a while, since then. Its words can still come.
+  late: number | null;
+  // Words that already went on their way because it was late.
+  taken: string;
+}
+
+// Whether the session hears the member. replacing: it does not, and a new one
+// opens. replaced: the new one has not shown yet that it hears. noWords: that
+// one does not hear either, or did not open, and the bar says so.
+type Hearing = "ok" | "replacing" | "replaced" | "noWords";
+
+// Why a reading waits. sound: something sounds over it, with no sign that the
+// session hears it; maybeEcho: the same, and it can still be the voice itself.
+type Hold = "turn" | "maybeEcho" | "sound" | "mic";
+
 // What waits to be read in the place of a turn's end. line: of the office.
 interface Answer {
   text: string;
@@ -263,10 +322,12 @@ interface Telling {
   // Read while its turn ran.
   update: Update | null;
   reading: Reading | null;
-  // A turn of the member began, and is not judged yet.
-  paused: boolean;
-  // A turn in it was its own echo: the next ones do not pause it.
+  hold: { why: Hold; since: number } | null;
+  // A turn in it was its own echo: the next ones do not hold it, and no sound
+  // does.
   echoed: boolean;
+  // A sound over it was its own: no sound holds it again.
+  soundsOver: boolean;
 }
 
 // A place in a text that was read out.
@@ -281,8 +342,11 @@ interface Line {
   session: VoiceSession | null;
   // Turns of the member.
   exchanges: number;
-  // The provider asked for a new connection, or no words come back.
-  replace: boolean;
+  // Why it needs a successor.
+  replace: CallReason<"replace"> | null;
+  // It replaced another one and has not heard the member: when it asks for a
+  // successor, that one waits until then. It could fail as fast.
+  askFrom: number;
   lost: boolean;
   // Its connection is broken and can come back.
   linkDown: boolean;
@@ -306,6 +370,13 @@ function endAtWord(text: string, end: number): string {
   return end >= text.length || CJK.test(text)
     ? part.trim()
     : part.replace(/\S{0,30}$/, "").trim();
+}
+
+// The text after words that already went to the agent.
+function withoutStart(text: string, taken: string): string {
+  return taken && text.startsWith(taken)
+    ? text.slice(taken.length).trim()
+    : text;
 }
 
 const INTERRUPTED = /^systemEntries\.interrupted/;
@@ -337,18 +408,30 @@ export class VoiceCall {
   // or of the wait for words in it.
   private soundSince = -Infinity;
   private soundAt = -Infinity;
-  private turnBegan: number | null = null;
-  private hearing = "";
+  private memberTurn: MemberTurn | null = null;
   private heardAt = -Infinity;
   private wordsAt = -Infinity;
   private words: string[] = [];
-  private noWordsReplaced = false;
-  private noWords = false;
+
+  // Whether they are heard. unheardMs: the sound since the last sign of it, as
+  // the sum of its runs. run: the one that goes on, and how much of it is in
+  // the sum.
+  private hearing: Hearing = "ok";
+  private unheardMs = 0;
+  private run: { from: number; counted: number } | null = null;
+  private replacedAt = -Infinity;
+  // Sound over the reading, with no sign of hearing.
+  private overSince: number | null = null;
+  private echoHolds = 0;
+  // A hold came to its limit: sound holds nothing until the next sign.
+  private loudRoom = false;
+  private mic: { state: MicState; since: number } = {
+    state: "ok",
+    since: -Infinity,
+  };
 
   // When the member last spoke, or may have.
   private spokeAt = -Infinity;
-  // Where the reading was when the member's turn began.
-  private turnPlace: Place | null = null;
 
   // What is read out. voiceAt: when it last sounded; saidAt: when the last
   // reading began or ended.
@@ -398,6 +481,7 @@ export class VoiceCall {
     this.turn = newTurn(agent.working || agent.prompt);
     this.livelyAt = this.workingSince = this.deps.now();
     if (agent.prompt) this.lines.push(this.deps.line("prompt"));
+    this.deps.note({ name: "start" });
     this.open();
     this.show();
   }
@@ -406,7 +490,9 @@ export class VoiceCall {
     if (this.ended) return;
     const now = this.deps.now();
     this.trackSound(now);
-    this.settlePause(now);
+    this.settleMemberTurn(now);
+    this.holdForSound(now);
+    this.settleHold(now);
     this.flushWords(now);
     this.retrySend(now);
     this.settleTurn(now);
@@ -415,7 +501,7 @@ export class VoiceCall {
         this.finish({ kind: "hungUp" });
         return;
       }
-      this.checkWords(now);
+      this.checkHearing(now);
       this.speak(now);
       this.sayHeard(now);
       this.replaceSession(now);
@@ -554,8 +640,12 @@ export class VoiceCall {
   setMuted(muted: boolean): void {
     if (this.ended) return;
     this.view = { ...this.view, muted };
+    this.deps.note({ name: "mute", reason: muted ? "on" : "off" });
     this.active?.session!.setMuted(muted);
     this.soundAt = -Infinity;
+    this.run = this.overSince = null;
+    // They get as long to see that it works again.
+    this.mic.since = this.deps.now();
     this.deps.onChange();
   }
 
@@ -576,6 +666,7 @@ export class VoiceCall {
     if (kept) this.cutTelling();
     this.telling?.reading?.stop();
     this.telling = null;
+    this.deps.note({ name: "end", reason: end.kind });
     this.view = {
       ...this.view,
       phase: "ended",
@@ -595,18 +686,21 @@ export class VoiceCall {
   private show(): void {
     if (this.ended) return;
     const now = this.deps.now();
-    const activity = this.prompt
-      ? "prompt"
-      : now - this.voiceAt < VOICE_QUIET_MS
-        ? "speaking"
-        : this.noWords
-          ? "noWords"
-          : this.working
-            ? "working"
-            : "listening";
+    const activity = this.micGone(now)
+      ? "noMic"
+      : this.prompt
+        ? "prompt"
+        : now - this.voiceAt < VOICE_QUIET_MS
+          ? "speaking"
+          : this.hearing === "noWords"
+            ? "noWords"
+            : this.working
+              ? "working"
+              : "listening";
     const { view, active } = this;
     const heard = active !== null && !active.lost && !active.linkDown;
     const liveAt = view.liveAt ?? (heard ? now : null);
+    if (view.liveAt === null && heard) this.deps.note({ name: "live" });
     const phase = heard
       ? "live"
       : liveAt === null
@@ -628,7 +722,8 @@ export class VoiceCall {
     const line: Line = {
       session: null,
       exchanges: 0,
-      replace: false,
+      replace: null,
+      askFrom: -Infinity,
       lost: false,
       linkDown: false,
     };
@@ -644,12 +739,26 @@ export class VoiceCall {
       onHearing: heard((text) => this.hears(text)),
       onWords: heard((text) => this.hearsTurn(text)),
       onLink: (up) => {
+        if (line === this.active && !this.ended && line.linkDown === up)
+          this.deps.note({ name: "link", reason: up ? "up" : "down" });
         line.linkDown = !up;
         this.show();
       },
       onReplace: () => {
-        line.replace = true;
+        // The provider ends it soon, so no other reason takes this one's place.
+        line.replace = "asked";
         if (line === this.active && !this.ended) this.openNext();
+      },
+      onMic: heard((state) => {
+        this.mic = { state, since: this.deps.now() };
+        this.deps.note({ name: "mic", reason: state });
+      }),
+      onLevel: heard((level) =>
+        this.deps.note({ name: "level", reason: level }),
+      ),
+      // Also of a session that is not in use yet.
+      onGoogleError: (reason) => {
+        if (!this.ended) this.deps.note({ name: "googleError", reason });
       },
       onLost: () => {
         line.lost = true;
@@ -683,8 +792,19 @@ export class VoiceCall {
     if (this.keepHearing()) this.cutTelling();
     this.active = line;
     this.opening = null;
-    this.soundSince = this.soundAt = -Infinity;
-    if (!old) this.livelyAt = this.deps.now();
+    const now = this.deps.now();
+    // A sound that goes on is new to this session. One that nobody hears must
+    // still count as going on.
+    this.soundSince = now;
+    this.forgetSound();
+    this.replacedAt = now;
+    if (this.hearing === "replacing") this.hearing = "replaced";
+    // It tells when it has no sound from the microphone.
+    this.mic = { state: "ok", since: now };
+    if (old) {
+      this.deps.note({ name: "swap" });
+      line.askFrom = now + REPLACE_RETRY_MS;
+    } else this.livelyAt = now;
     line.session!.setMuted(this.view.muted);
     line.session!.activate();
     old?.session!.end();
@@ -693,31 +813,62 @@ export class VoiceCall {
   private openFailed(end: CallEnd): void {
     this.opening?.session?.end();
     this.opening = null;
-    if (!this.active) this.finish(end);
-    else if (this.active.lost) this.finish({ kind: "connection" });
-    else this.replaceNotBefore = this.deps.now() + REPLACE_RETRY_MS;
+    this.deps.note({ name: "openFailed" });
+    const { active } = this;
+    if (!active) this.finish(end);
+    else if (active.lost) this.finish({ kind: "connection" });
+    else {
+      this.replaceNotBefore = this.deps.now() + REPLACE_RETRY_MS;
+      // For a deaf one, new sound asks again.
+      if (active.replace === "deaf") active.replace = null;
+      if (this.hearing === "replacing") this.nobodyHears();
+    }
   }
 
   // A session that takes its place, if any, takes over at once.
   private activeLost(): void {
+    this.deps.note({ name: "lost" });
     if (!this.opening || this.opening.lost) this.finish({ kind: "connection" });
     else if (this.opening.session) this.activate(this.opening);
   }
 
   // The new session opens at once, and waits for a quiet moment to take over.
+  // In the place of a deaf one it does not wait: nothing is lost.
   private replaceSession(now: number): void {
-    const { active, opening } = this;
+    const { opening } = this;
+    const active = this.active!;
     if (opening?.session) {
       if (opening.lost) this.openFailed({ kind: "connection" });
-      else if (this.quiet(now)) this.activate(opening);
+      else if (!this.wordsCome(now) && (this.quiet(now) || this.isDeaf()))
+        this.activate(opening);
       return;
     }
-    if (active!.replace || active!.exchanges >= EXCHANGES_PER_SESSION)
-      this.openNext();
+    if (active.exchanges >= EXCHANGES_PER_SESSION)
+      active.replace ??= "exchanges";
+    if (active.replace) this.openNext();
   }
 
   private openNext(): void {
-    if (!this.opening && this.deps.now() >= this.replaceNotBefore) this.open();
+    const now = this.deps.now();
+    if (this.opening || now < this.replaceNotBefore) return;
+    const { replace, askFrom } = this.active!;
+    if (replace === "asked" && now < askFrom) return;
+    // A deaf one was noted when it was found.
+    if (replace && replace !== "deaf")
+      this.deps.note({ name: "replace", reason: replace });
+    this.open();
+  }
+
+  private isDeaf(): boolean {
+    return this.hearing === "replacing" || this.hearing === "noWords";
+  }
+
+  // The session can still give the words of a turn. They would go with it.
+  private wordsCome(now: number): boolean {
+    const turn = this.memberTurn;
+    return (
+      turn !== null && (turn.late === null || now - turn.late < LAST_WORDS_MS)
+    );
   }
 
   // Neither side speaks, and nothing waits to be sent or said.
@@ -740,35 +891,70 @@ export class VoiceCall {
     if (this.view.muted) return;
     const now = this.deps.now();
     if (now - this.soundAt >= MEMBER_QUIET_MS) this.soundSince = now;
+    if (now - this.soundAt >= SOUND_FORGET_MS) this.unheardMs = 0;
+    if (now - this.soundAt > RUN_GAP_MS) this.run = null;
     this.soundAt = now;
+    // The voice's own sound in the mic says nothing about the session.
+    if (now - this.voiceAt < VOICE_QUIET_MS) {
+      this.run = null;
+      return;
+    }
+    this.run ??= { from: now, counted: 0 };
+    const long = now - this.run.from;
+    if (long < SOUND_RUN_MS) return;
+    this.unheardMs += long - this.run.counted;
+    this.run.counted = long;
   }
 
+  private forgetSound(): void {
+    this.unheardMs = 0;
+    this.run = this.overSince = null;
+  }
+
+  // text: "" when the member begins.
   private hears(text: string): void {
     const now = this.deps.now();
-    this.beginsTurn(now);
-    this.hearing = text.trim();
+    const open = this.memberTurn;
+    // The next turn begins, and this one got no end.
+    if (text === "" && open?.said && open.late === null)
+      this.leaveTurn(open, now);
+    const turn = this.beginsTurn(now, text === "");
+    turn.said = withoutStart(text.trim(), turn.taken);
+    turn.late = null;
     this.heardAt = this.livelyAt = now;
-    if (this.hearing) this.wordsCame();
+    this.isHeard();
+    if (turn.said) this.soundSince = now;
   }
 
   private hearsTurn(text: string): void {
     const now = this.deps.now();
-    this.beginsTurn(now);
-    const began = this.turnBegan!;
-    this.turnBegan = null;
-    this.hearing = "";
-    this.wordsCame();
+    const turn = this.beginsTurn(now);
+    this.memberTurn = null;
+    this.isHeard();
+    this.soundSince = now;
     this.active!.exchanges += 1;
-    const words = text.trim();
+    turn.said = withoutStart(text.trim(), turn.taken);
+    this.takeWords(turn, turn.late === null ? "sent" : "late");
+  }
+
+  // The words of a turn go to the agent, unless they are the voice's own.
+  private takeWords(turn: MemberTurn, as: "sent" | "late"): void {
+    const now = this.deps.now();
+    const words = turn.said;
     if (!words) {
-      this.goOn();
+      if (!turn.taken) this.deps.note({ name: "words", reason: "empty" });
+      this.goOnAfterTurn();
       return;
     }
-    if (this.isEcho(words, began)) {
+    turn.said = "";
+    turn.taken = `${turn.taken} ${words}`.trim();
+    if (this.isEcho(words, turn)) {
+      this.deps.note({ name: "words", reason: "echo" });
       if (this.telling) this.telling.echoed = true;
-      this.goOn();
+      this.goOnAfterTurn();
       return;
     }
+    this.deps.note({ name: "words", reason: as });
     this.cutTelling();
     this.heardAt = this.wordsAt = this.livelyAt = now;
     this.words.push(words);
@@ -779,47 +965,68 @@ export class VoiceCall {
   // The session goes, and the member's turn has no end yet. True when words of
   // theirs are kept.
   private keepHearing(): boolean {
-    const { hearing, turnBegan } = this;
-    this.hearing = "";
-    this.turnBegan = null;
-    if (!hearing || this.isEcho(hearing, turnBegan!)) return false;
+    const turn = this.memberTurn;
+    this.memberTurn = null;
+    if (!turn?.said || this.isEcho(turn.said, turn)) return false;
+    this.deps.note({ name: "words", reason: "late" });
     this.wordsAt = this.deps.now();
-    this.words.push(hearing);
+    this.words.push(turn.said);
     this.ending = false;
     return true;
   }
 
-  // The turn began with the sound, before its first written word. What is read
-  // out waits at once, also before its first sound: whether the member speaks
-  // over it shows only when their words are there.
-  private beginsTurn(now: number): void {
-    if (this.turnBegan !== null) return;
-    this.turnBegan =
-      now - this.soundAt < MEMBER_QUIET_MS ? this.soundSince : now;
-    this.turnPlace = this.place();
-    const { telling } = this;
-    if (!telling || telling.paused || telling.echoed) return;
-    telling.paused = true;
-    telling.reading?.pause();
+  // The turn that goes on, or a new one: words that come late belong to the
+  // turn that began before them. A new one began with the sound, before its
+  // first written word. What is read out waits at once, also before its first
+  // sound: whether the member speaks over it shows only when their words are
+  // there.
+  private beginsTurn(now: number, anew = false): MemberTurn {
+    const open = this.memberTurn;
+    if (open && !(anew && open.late !== null)) return open;
+    const turn: MemberTurn = {
+      began: now - this.soundAt < MEMBER_QUIET_MS ? this.soundSince : now,
+      place: this.place(),
+      said: "",
+      late: null,
+      taken: "",
+    };
+    this.memberTurn = turn;
+    this.deps.note({ name: "turn" });
+    if (this.telling && !this.telling.echoed) this.hold("turn");
+    return turn;
   }
 
-  private wordsCame(): void {
-    this.soundSince = this.deps.now();
-    this.noWords = false;
-    this.noWordsReplaced = false;
+  // A turn that gave no words and no sound for a while. What it has goes now:
+  // its end may never come.
+  private settleMemberTurn(now: number): void {
+    const turn = this.memberTurn;
+    if (turn && turn.late === null && !this.turnGoesOn(now))
+      this.leaveTurn(turn, now);
   }
 
-  private isEcho(words: string, began: number): boolean {
-    const { turnPlace } = this;
-    if (!turnPlace) return false;
+  private leaveTurn(turn: MemberTurn, now: number): void {
+    turn.late = now;
+    if (turn.said) this.takeWords(turn, "late");
+  }
+
+  // The session hears the member.
+  private isHeard(): void {
+    this.hearing = "ok";
+    this.active!.askFrom = -Infinity;
+    this.loudRoom = false;
+    this.forgetSound();
+  }
+
+  private isEcho(words: string, { began, place: at }: MemberTurn): boolean {
+    if (!at) return false;
     const after = began - this.voiceAt;
     const tail = wordsOf(words).length >= ECHO_TAIL_WORDS ? ECHO_TAIL_MS : 0;
     if (after > tail) return false;
     const place = this.place();
-    const end = place?.text === turnPlace.text ? place.at : turnPlace.at;
+    const end = place?.text === at.text ? place.at : at.at;
     return repeatsVoice(words, [
-      turnPlace.text.slice(
-        Math.max(0, turnPlace.at - ECHO_BEFORE_CHARS),
+      at.text.slice(
+        Math.max(0, at.at - ECHO_BEFORE_CHARS),
         end + ECHO_AFTER_CHARS,
       ),
     ]);
@@ -828,7 +1035,7 @@ export class VoiceCall {
   // The words of a turn come a while after its sound.
   private turnGoesOn(now: number): boolean {
     return (
-      this.turnBegan !== null &&
+      this.memberTurn?.late === null &&
       now - Math.max(this.heardAt, this.soundAt) < WORDS_LATE_MS
     );
   }
@@ -858,19 +1065,49 @@ export class VoiceCall {
     if (this.memberSpeaks(now)) this.spokeAt = now;
   }
 
-  private checkWords(now: number): void {
+  // A session that hears gives a sign soon after the member begins, long before
+  // their words. Much sound with no sign: it is deaf.
+  private checkHearing(now: number): void {
     if (
-      now - this.soundAt >= MEMBER_QUIET_MS ||
-      now - this.soundSince < NO_WORDS_MS
+      this.turnGoesOn(now) ||
+      this.unheardMs < NO_WORDS_MS ||
+      now - this.soundAt >= SOUND_FORGET_MS
     )
       return;
-    if (this.noWordsReplaced) {
-      this.noWords = true;
-      return;
+    if (this.hearing === "ok") this.replaceDeaf();
+    else if (this.hearing === "replaced") this.nobodyHears();
+    else if (
+      this.hearing === "noWords" &&
+      now - this.replacedAt >= REPLACE_RETRY_MS
+    ) {
+      this.replacedAt = now;
+      this.replaceDeaf();
     }
-    this.noWordsReplaced = true;
-    this.soundSince = now;
-    this.active!.replace = true;
+  }
+
+  private replaceDeaf(): void {
+    if (this.hearing === "ok") this.hearing = "replacing";
+    this.forgetSound();
+    this.deps.note({ name: "replace", reason: "deaf" });
+    this.active!.replace ??= "deaf";
+    this.openNext();
+    // The last one that failed was a moment ago.
+    if (!this.opening && this.hearing === "replacing") this.nobodyHears();
+  }
+
+  private nobodyHears(): void {
+    this.hearing = "noWords";
+    this.forgetSound();
+    this.deps.note({ name: "noWords" });
+  }
+
+  // The member did not mute it, and it gives nothing for a while.
+  private micGone(now: number): boolean {
+    return (
+      this.mic.state !== "ok" &&
+      !this.view.muted &&
+      now - this.mic.since >= MIC_GONE_MS
+    );
   }
 
   private flushWords(now: number): void {
@@ -922,10 +1159,12 @@ export class VoiceCall {
       () => {
         this.sending = false;
         this.outgoing.shift();
+        this.deps.note({ name: "sent" });
         this.sendNext();
       },
       () => {
         this.sending = false;
+        this.deps.note({ name: "sendFailed" });
         if (next.tried) {
           this.outgoing.shift();
           this.unanswered.delete(next.id);
@@ -968,17 +1207,91 @@ export class VoiceCall {
     return telling && at > 0 ? { text: telling.text, at } : this.lastPlace;
   }
 
-  // The member's turn held no words, or an echo.
-  private goOn(): void {
+  private hold(why: Hold): void {
     const { telling } = this;
-    if (!telling?.paused) return;
-    telling.paused = false;
+    if (!telling) return;
+    const { hold } = telling;
+    if (!hold || why === "mic")
+      this.deps.note({
+        name: "hold",
+        reason: why === "maybeEcho" ? "sound" : why,
+      });
+    if (!hold) telling.reading?.pause();
+    telling.hold = { why, since: hold?.since ?? this.deps.now() };
+  }
+
+  private goOn(reason: CallReason<"goOn">): void {
+    const { telling } = this;
+    if (!telling?.hold) return;
+    telling.hold = null;
+    this.overSince = null;
+    this.deps.note({ name: "goOn", reason });
     telling.reading?.resume();
   }
 
-  // A turn with no end, no words and no sound does not hold it back for good.
-  private settlePause(now: number): void {
-    if (this.telling?.paused && !this.turnGoesOn(now)) this.goOn();
+  // The member's turn held no words, or an echo.
+  private goOnAfterTurn(): void {
+    if (this.telling?.hold?.why === "turn") this.goOn("turn");
+  }
+
+  // A session that hears the member gives a sign of it in half a second. Sound
+  // over a reading with no sign is the voice's own, a noise, or a member whom
+  // nobody hears. The hold shows which: the voice's own ends with it.
+  private holdForSound(now: number): void {
+    const { telling } = this;
+    if (
+      !telling?.reading?.sounding() ||
+      this.turnGoesOn(now) ||
+      now - this.soundAt >= OVER_GAP_MS
+    ) {
+      this.overSince = null;
+      return;
+    }
+    this.overSince ??= now;
+    if (
+      now - this.overSince >= HOLD_AFTER_MS &&
+      !telling.echoed &&
+      !telling.soundsOver &&
+      !this.loudRoom &&
+      this.echoHolds < ECHO_HOLDS
+    )
+      this.hold("maybeEcho");
+  }
+
+  private settleHold(now: number): void {
+    const { telling } = this;
+    if (telling && telling.hold?.why !== "mic" && this.micGone(now))
+      this.hold("mic");
+    if (!telling?.hold) return;
+    const { why, since } = telling.hold;
+    const quietFor = now - this.soundAt;
+    switch (why) {
+      case "turn":
+        // A turn with no end, no words and no sound does not hold it for good.
+        if (!this.turnGoesOn(now)) this.goOn("turn");
+        break;
+      case "mic":
+        if (!this.micGone(now) && this.memberDone(now)) this.goOn("mic");
+        break;
+      case "maybeEcho":
+        if (this.soundAt > since + ECHO_GONE_MS) {
+          this.hold("sound");
+          if (this.hearing === "ok") this.replaceDeaf();
+        } else if (now - since >= MEMBER_QUIET_MS) {
+          telling.soundsOver = true;
+          this.echoHolds += 1;
+          this.goOn("quiet");
+        }
+        break;
+      case "sound":
+        // Not memberDone(): that one takes a long sound for a noise.
+        if (quietFor >= MEMBER_DONE_MS) this.goOn("quiet");
+        else if (now - since >= HOLD_MAX_MS) {
+          this.loudRoom = true;
+          this.goOn("limit");
+        }
+        break;
+    }
   }
 
   // The member spoke over it.
@@ -987,6 +1300,7 @@ export class VoiceCall {
     if (!telling) return;
     const at = telling.reading?.position() ?? 0;
     this.telling = null;
+    this.deps.note({ name: "cut" });
     telling.reading?.stop();
     if (at === 0) {
       // Nothing of it was heard: it waits, for the newer answer too.
@@ -1058,7 +1372,8 @@ export class VoiceCall {
       this.telling ||
       this.words.length > 0 ||
       !this.memberDone(now) ||
-      !this.voiceQuiet(now)
+      !this.voiceQuiet(now) ||
+      this.micGone(now)
     )
       return;
     const line = this.lines.shift();
@@ -1096,10 +1411,12 @@ export class VoiceCall {
       line,
       update,
       reading: null,
-      paused: false,
+      hold: null,
       echoed: false,
+      soundsOver: false,
     };
     this.telling = telling;
+    this.deps.note({ name: "read" });
     this.toneDue = this.toned = false;
     this.saidAt = this.livelyAt = this.deps.now();
     telling.reading = this.deps.read(text, {
@@ -1116,6 +1433,7 @@ export class VoiceCall {
     const { text, line } = telling;
     const at = whole ? text.length : (telling.reading?.position() ?? 0);
     this.telling = null;
+    this.deps.note({ name: "readEnd", reason: whole ? "whole" : "broken" });
     this.saidAt = this.deps.now();
     if (at > 0) this.lastPlace = { text, at };
     if (!line) this.heardUpTo(text, at);
@@ -1129,6 +1447,7 @@ export class VoiceCall {
   private setVoice(voice: CallView["voice"]): void {
     if (this.ended || this.view.voice === voice) return;
     this.view = { ...this.view, voice };
+    if (voice !== "own") this.deps.note({ name: "voice", reason: voice });
     this.deps.onChange();
   }
 
@@ -1256,10 +1575,11 @@ export class VoiceCall {
 
   // The member said or typed something that the agent has not answered.
   private memberWaits(): boolean {
+    const turn = this.memberTurn;
     return (
       this.words.length > 0 ||
       this.unanswered.size > 0 ||
-      (this.hearing !== "" && !this.isEcho(this.hearing, this.turnBegan!))
+      Boolean(turn?.said && !this.isEcho(turn.said, turn))
     );
   }
 

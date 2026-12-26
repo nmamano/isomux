@@ -346,3 +346,58 @@ export interface AgentCallReq {
 export interface AgentCallRes {
   answerSdp: string;
 }
+
+// What the page tells the server log about a call (task cfa90da8). Each event
+// has one of these names and, where the list is not empty, one of its reasons.
+// The set is closed, so no word of a member and no part of an answer fits in.
+export const CALL_EVENTS = {
+  start: [],
+  live: [],
+  // A phone that locks its screen hides the page.
+  page: ["hidden", "shown"],
+  // A new session is asked for, takes over, or did not open.
+  replace: ["exchanges", "asked", "deaf"],
+  swap: [],
+  openFailed: [],
+  lost: [],
+  link: ["down", "up"],
+  mic: ["ok", "muted", "ended", "suspended"],
+  // The loudest sound of the microphone in the last 30 s.
+  level: ["zero", "low", "loud"],
+  mute: ["on", "off"],
+  googleError: ["limit", "auth", "server", "failed", "other"],
+  // Google hears that the member begins; then what became of the words.
+  turn: [],
+  words: ["sent", "echo", "empty", "late"],
+  noWords: [],
+  read: [],
+  readEnd: ["whole", "broken"],
+  // Why a reading waits, and why it goes on.
+  hold: ["turn", "sound", "mic"],
+  goOn: ["turn", "quiet", "limit", "mic"],
+  cut: [],
+  voice: ["browser", "none"],
+  // A message of the member at the office.
+  sent: [],
+  sendFailed: [],
+  end: ["hungUp", "silence", "connection", "voice", "mic"],
+} as const;
+export type CallEventName = keyof typeof CALL_EVENTS;
+export type CallReason<N extends CallEventName> =
+  (typeof CALL_EVENTS)[N][number];
+export type CallEvent = {
+  [N in CallEventName]: (typeof CALL_EVENTS)[N] extends readonly []
+    ? { name: N }
+    : { name: N; reason: CallReason<N> };
+}[CallEventName];
+// at: seconds since the start of the call.
+export type CallReportEvent = CallEvent & { at: number };
+
+// POST /api/agents/:id/call-report (agents.callReport).
+export interface CallReportReq {
+  // 8 hex characters, for all reports of one call.
+  callId: string;
+  events: CallReportEvent[];
+}
+export const MAX_CALL_REPORT_EVENTS = 100;
+export const MAX_CALL_REPORT_SECONDS = 24 * 60 * 60;

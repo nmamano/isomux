@@ -3564,6 +3564,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "call.state.speaking": "Speaking",
   "call.state.prompt": "Answer on the screen",
   "call.state.noWords": "Google hears no words",
+  "call.state.noMic": "Mic not working",
   "call.ended.silence": "The call ended after {minutes} minutes of silence.",
   "call.ended.connection": "The call lost its connection.",
   "call.ended.failed": "The call did not start.",

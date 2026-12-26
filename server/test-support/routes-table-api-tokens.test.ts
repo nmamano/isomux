@@ -52,8 +52,9 @@ const API_REACHABLE_OPIDS = [
   "agents.cancelQueued",
   "agents.readQueue",
   "agents.sendNow",
-  // By the guard; the handler refuses every token (call_not_supported).
+  // By the guard; the handlers refuse every token (call_not_supported).
   "agents.call",
+  "agents.callReport",
   "agents.newConversation",
   "agents.handoff",
   "agents.runCommand",

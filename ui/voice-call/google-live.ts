@@ -4,16 +4,13 @@
 // their written words come back on a data channel. The model talks too: its
 // sound is never played, because it speaks into a pause and makes things up.
 
+import type { CallReason } from "../../shared/voice.ts";
 import type { VoiceSession, VoiceSessionEvents } from "./call.ts";
+import { micMeter, type CallNoise, type MicState } from "./mic-meter.ts";
 
-const LEVEL_EVERY_MS = 50;
-// The loudness (RMS) that counts as speech, in a quiet room. In a loud one the
-// mic must be this many times over the noise.
-const MEMBER_LEVEL = 0.02;
-const OVER_NOISE = 3;
-// Per sample: the noise level doubles in about 3 s of sound with no pause.
-const NOISE_RISE = 1.012;
-const NOISE_START = 0.002;
+const POLL_MS = 50;
+// While the phone stops the sound, the page asks this often for it to go on.
+const RESUME_EVERY_MS = 1_000;
 const ICE_WAIT_MS = 1_500;
 const CONNECT_MS = 20_000;
 // Google needs the last message before the connection goes.
@@ -22,6 +19,7 @@ const CLOSE_AFTER_MS = 300;
 export interface GoogleLiveDeps {
   mic: MediaStream;
   audio: AudioContext;
+  noise: CallNoise;
   // agents.call: the offer's answer.
   answer(offerSdp: string): Promise<string>;
 }
@@ -32,6 +30,27 @@ interface GoogleLiveEvent {
   source?: string;
   transcription_type?: string;
   text?: string;
+  status?: string;
+  error?: { code?: string | number };
+}
+
+// The kind of Google's error. Its text can hold anything, so it stays out.
+function errorKind(code: unknown): CallReason<"googleError"> {
+  if (code === 429 || code === "RESOURCE_EXHAUSTED") return "limit";
+  if (
+    code === 401 ||
+    code === 403 ||
+    code === "UNAUTHENTICATED" ||
+    code === "PERMISSION_DENIED"
+  )
+    return "auth";
+  if (
+    (typeof code === "number" && code >= 500 && code < 600) ||
+    code === "INTERNAL" ||
+    code === "UNAVAILABLE"
+  )
+    return "server";
+  return "other";
 }
 
 // Google's events as the call reads them. A turn of the member comes in
@@ -39,7 +58,7 @@ interface GoogleLiveEvent {
 export function googleEventReader(
   events: Pick<
     VoiceSessionEvents,
-    "onHearing" | "onWords" | "onReplace" | "onLost"
+    "onHearing" | "onWords" | "onReplace" | "onLost" | "onGoogleError"
   >,
 ): (event: GoogleLiveEvent) => void {
   const turns = new Map<string, string>();
@@ -50,7 +69,8 @@ export function googleEventReader(
       case "output.transcript.start":
         if (event.source !== "user") break;
         turns.set(id, "");
-        // The words come only when the member has finished.
+        // The words come only when the member has finished. This comes 0.3 s
+        // after they begin, and not for a noise: Google hears them.
         events.onHearing("");
         break;
       case "output.transcript.delta":
@@ -65,6 +85,14 @@ export function googleEventReader(
         break;
       case "interaction.requires_reconnection":
         events.onReplace();
+        break;
+      case "interaction.status_update":
+        if (event.status !== "failed") break;
+        events.onGoogleError("failed");
+        events.onReplace();
+        break;
+      case "error":
+        events.onGoogleError(errorKind(event.error?.code));
         break;
       case "interaction.completed":
       case "interaction.cancelled":
@@ -115,7 +143,8 @@ export async function connectGoogleLive(
   events: VoiceSessionEvents,
 ): Promise<VoiceSession> {
   const { mic, audio } = deps;
-  const track = mic.getAudioTracks()[0].clone();
+  const source = mic.getAudioTracks()[0];
+  const track = source.clone();
   track.enabled = false;
   const pc = new RTCPeerConnection();
   let active = false;
@@ -142,13 +171,33 @@ export async function connectGoogleLive(
 
   function listen() {
     const member = (meter = loudnessOf(audio, new MediaStream([track])));
-    let noise = NOISE_START;
+    const poll = micMeter(deps.noise);
+    let state: MicState = "ok";
+    let askedAt = -Infinity;
     levels = setInterval(() => {
-      const loud = member.now();
-      noise = Math.min(Math.max(loud, NOISE_START), noise * NOISE_RISE);
-      if (!muted && loud > Math.max(MEMBER_LEVEL, noise * OVER_NOISE))
-        events.onSound();
-    }, LEVEL_EVERY_MS);
+      const now = performance.now();
+      const { mic, sound, level } = poll(
+        {
+          loud: member.now(),
+          track: {
+            muted: track.muted || source.muted,
+            readyState:
+              source.readyState === "live" ? track.readyState : "ended",
+          },
+          audio: audio.state,
+          memberMuted: muted,
+        },
+        now,
+      );
+      if (mic !== state) events.onMic((state = mic));
+      if (level) events.onLevel(level);
+      if (sound) events.onSound();
+      if (audio.state !== "running" && now - askedAt >= RESUME_EVERY_MS) {
+        askedAt = now;
+        // An iPhone refuses while a phone call has the sound.
+        void audio.resume().catch(() => {});
+      }
+    }, POLL_MS);
   }
 
   const read = googleEventReader({ ...events, onLost: lost });

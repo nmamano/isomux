@@ -12,6 +12,8 @@ import type { Identity } from "../../identity/index.ts";
 import type { VoiceKey } from "../../voice-key.ts";
 import {
   GOOGLE_CALL_MODEL,
+  MAX_CALL_REPORT_EVENTS,
+  MAX_CALL_REPORT_SECONDS,
   MAX_OFFER_SDP_CHARS,
   type VoiceProvider,
 } from "../../../shared/voice.ts";
@@ -100,7 +102,20 @@ function setup(
       }),
       ...extra,
     });
-  return { run, steps, keyCalls };
+  // The report goes nowhere but into the server's log.
+  const report = (body: unknown, extra: Partial<RouteHandlerContext> = {}) =>
+    handlers["agents.callReport"]({
+      identity: member,
+      params: { id: "agent-1" },
+      body,
+      rawBody: "",
+      query: new URLSearchParams(),
+      req: new Request("http://localhost/api/agents/agent-1/call-report", {
+        method: "POST",
+      }),
+      ...extra,
+    });
+  return { run, report, steps, keyCalls };
 }
 
 const lines: string[] = [];
@@ -124,38 +139,40 @@ function expectNoSecrets(result: unknown) {
     });
 }
 
+const base = { userId: "u-member", role: "member" } as const;
+// Everyone but a member in their own session.
+const others: Identity[] = [
+  {
+    ...base,
+    scope: "agent",
+    agentId: "agent-9",
+    capabilities: agentCapabilities(true),
+  },
+  {
+    ...base,
+    scope: "api",
+    apiTokenId: "pat-1",
+    apiTokenName: "Laptop",
+    capabilities: apiCapabilities(),
+  },
+  {
+    ...base,
+    scope: "cron-run",
+    cronjobId: "job-1",
+    runId: "run-1",
+    capabilities: runCapabilities(),
+  },
+  {
+    ...base,
+    scope: "app",
+    appName: "hello",
+    capabilities: appCapabilities(null),
+  },
+  { ...member, userId: null },
+];
+
 describe("agents.call: refusals before Google", () => {
   it("takes a member's own session only, whatever the body", async () => {
-    const base = { userId: "u-member", role: "member" } as const;
-    const others: Identity[] = [
-      {
-        ...base,
-        scope: "agent",
-        agentId: "agent-9",
-        capabilities: agentCapabilities(true),
-      },
-      {
-        ...base,
-        scope: "api",
-        apiTokenId: "pat-1",
-        apiTokenName: "Laptop",
-        capabilities: apiCapabilities(),
-      },
-      {
-        ...base,
-        scope: "cron-run",
-        cronjobId: "job-1",
-        runId: "run-1",
-        capabilities: runCapabilities(),
-      },
-      {
-        ...base,
-        scope: "app",
-        appName: "hello",
-        capabilities: appCapabilities(null),
-      },
-      { ...member, userId: null },
-    ];
     for (const identity of others)
       for (const body of [{ offerSdp: OFFER }, {}]) {
         const { run, steps, keyCalls } = setup();
@@ -341,5 +358,106 @@ describe("agents.call: the call at Google", () => {
       gone.abort();
       expect(await res).toMatchObject({ kind: "error", status: 502 });
     }
+  });
+});
+
+describe("agents.callReport", () => {
+  const start = { at: 0, name: "start" };
+  const good = { callId: "1a2b3c4d", events: [start] };
+  const event = (over: object) => ({
+    ...good,
+    events: [start, { at: 1, name: "turn", ...over }],
+  });
+
+  it("writes one line with the call, the agent, and each event with its time", async () => {
+    captureConsole();
+    const res = await setup().report({
+      callId: "1a2b3c4d",
+      events: [
+        start,
+        { at: 62.25, name: "hold", reason: "sound" },
+        { at: MAX_CALL_REPORT_SECONDS, name: "end", reason: "hungUp" },
+      ],
+    });
+    expect(res).toMatchObject({ kind: "json" });
+    expect(lines).toHaveLength(1);
+    const [line] = lines;
+    expect(line).not.toContain("\n");
+    // In this order.
+    const parts = ["1a2b3c4d", "agent-1", "start", "62.", "hold", "sound"];
+    parts.push(String(MAX_CALL_REPORT_SECONDS), "end", "hungUp");
+    let from = 0;
+    for (const part of parts) {
+      const at = line.indexOf(part, from);
+      expect({ part, line, found: at >= 0 }).toMatchObject({ found: true });
+      from = at + part.length;
+    }
+  });
+
+  it("takes as many events as the page sends at once", async () => {
+    captureConsole();
+    const events = Array(MAX_CALL_REPORT_EVENTS).fill(start);
+    expect(await setup().report({ ...good, events })).toMatchObject({
+      kind: "json",
+    });
+    expect(lines).toHaveLength(1);
+  });
+
+  it("takes a member's own session only, and an agent that is there", async () => {
+    captureConsole();
+    const { report } = setup();
+    for (const identity of others)
+      for (const body of [good, {}])
+        expect({
+          scope: identity.scope,
+          res: await report(body, { identity }),
+        }).toMatchObject({
+          scope: identity.scope,
+          res: { kind: "error", status: 403, code: "call_not_supported" },
+        });
+    expect(await report(good, { params: { id: "gone\nagent" } })).toMatchObject(
+      { kind: "error", status: 404 },
+    );
+    expect(lines).toEqual([]);
+  });
+
+  // A member's words could get in through any of them.
+  it.each<[string, unknown]>([
+    ["no body", undefined],
+    ["a list", [good]],
+    ["one more field", { ...good, words: "SECRET" }],
+    ["no call id", { events: [start] }],
+    ["another kind of call id", { ...good, callId: "SECRET words" }],
+    ["a call id with a line end", { ...good, callId: "1a2b3c4d\n" }],
+    ["no list of events", { ...good, events: "SECRET" }],
+    ["no event", { ...good, events: [] }],
+    [
+      "too many events",
+      { ...good, events: Array(MAX_CALL_REPORT_EVENTS + 1).fill(start) },
+    ],
+    ["an event that is no object", { ...good, events: [null] }],
+    ["an unknown name", event({ name: "SECRET" })],
+    ["a name of every object", event({ name: "constructor" })],
+    ["a name that is a list", event({ name: ["turn"] })],
+    ["an unknown reason", event({ name: "hold", reason: "SECRET" })],
+    ["another name's reason", event({ name: "hold", reason: "hungUp" })],
+    ["a missing reason", event({ name: "hold" })],
+    ["a reason where there is none", event({ reason: "SECRET" })],
+    ["one more field in an event", event({ text: "SECRET" })],
+    ["no time", event({ at: undefined })],
+    ["a time that is text", event({ at: "SECRET" })],
+    ["a time before the start", event({ at: -1 })],
+    ["a time that is no number", event({ at: Number.NaN })],
+    ["a time too late", event({ at: MAX_CALL_REPORT_SECONDS + 1 })],
+  ])("refuses the whole report and writes nothing: %s", async (_what, body) => {
+    captureConsole();
+    const res = await setup().report(body);
+    expect(res).toMatchObject({
+      kind: "error",
+      status: 422,
+      code: "invalid_request",
+    });
+    expect(JSON.stringify(res)).not.toContain("SECRET");
+    expect(lines).toEqual([]);
   });
 });

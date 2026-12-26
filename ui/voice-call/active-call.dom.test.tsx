@@ -28,6 +28,7 @@ const {
   told,
   world,
 } = await import("../test-support/call-fixture.tsx");
+const { REPORT_EVERY_MS } = await import("./call-report.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
 const { withOfficeVoice } =
   await import("../test-support/language-fixture.tsx");
@@ -42,8 +43,14 @@ Object.defineProperty(doc, "hidden", {
   configurable: true,
   get: () => hidden,
 });
+Object.defineProperty(doc, "visibilityState", {
+  configurable: true,
+  get: () => (hidden ? "hidden" : "visible"),
+});
 afterAll(() => {
-  delete (doc as { hidden?: boolean }).hidden;
+  const own = doc as { hidden?: boolean; visibilityState?: string };
+  delete own.hidden;
+  delete own.visibilityState;
 });
 
 it("spoken words go to the agent marked as a call, typed ones do not, and the answers to both are read out", async () => {
@@ -332,4 +339,66 @@ it("the chime of the agent on the phone is silent, and comes back after the call
     after: true,
   });
   hidden = false;
+});
+
+it("the server log gets the call in pieces, with one id, and the end of it at once", async () => {
+  const { container } = await openChat();
+  await call(container);
+  await pass(REPORT_EVERY_MS + 200);
+  expect(world.reports).toHaveLength(1);
+  // The member locks the phone.
+  hidden = true;
+  fireEvent(doc, new Event("visibilitychange"));
+  hidden = false;
+  fireEvent(doc, new Event("visibilitychange"));
+  await say("Buy milk");
+  await click(barButton(container, "hang-up"));
+  const names = world.reports.flatMap(({ events }) =>
+    events.map((e) => ("reason" in e ? `${e.name} ${e.reason}` : e.name)),
+  );
+  expect(names).toEqual([
+    "start",
+    "live",
+    "page hidden",
+    "page shown",
+    "turn",
+    "words sent",
+    "sent",
+    "end hungUp",
+  ]);
+  expect(JSON.stringify(world.reports)).not.toContain("milk");
+  const ids = new Set(world.reports.map(({ callId }) => callId));
+  expect(ids.size).toBe(1);
+  expect([...ids][0]).toMatch(/^[0-9a-f]{8}$/);
+  await pass(3 * REPORT_EVERY_MS);
+  expect(names).toHaveLength(8);
+
+  await call(container);
+  await click(barButton(container, "hang-up"));
+  expect(ids).not.toContain(world.reports.at(-1)!.callId);
+});
+
+// An iPhone stops the sound for a phone call or a locked screen.
+it("asks for the sound to go on while it is stopped, and no longer than the call", async () => {
+  const { container } = await openChat();
+  await call(container);
+  // The one of the call, not of the chime.
+  const contexts = world.audio.filter(({ state }) => state === "running");
+  await pass(2_000);
+  const before = world.resumes;
+  for (const audio of contexts) audio.state = "interrupted";
+  await pass(4_000);
+  expect(barState(container)).toBe("noMic");
+  const asked = world.resumes - before;
+  expect(asked).toBeGreaterThanOrEqual(3);
+  expect(asked).toBeLessThanOrEqual(5);
+  for (const audio of contexts) audio.state = "running";
+  await pass(1_000);
+  expect(barState(container)).toBe("listening");
+
+  for (const audio of contexts) audio.state = "interrupted";
+  await click(barButton(container, "hang-up"));
+  const after = world.resumes;
+  await pass(3_000);
+  expect(world.resumes).toBe(after);
 });

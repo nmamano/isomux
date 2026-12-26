@@ -1,6 +1,7 @@
 // A call with an agent (task d49f6630): what goes to the agent, what is read
 // out and when, when the live session is replaced and when the call ends. The
-// first text after the member's words has its own file, call-first-text.test.ts.
+// first text after the member's words has its own file, call-first-text.test.ts;
+// a session or a microphone that does not work has call-hearing.test.ts.
 
 import { describe, expect, it } from "bun:test";
 import type { LogEntryMetadata } from "../../shared/types.ts";
@@ -37,6 +38,7 @@ import {
   TURN_SETTLE_MS,
   UPDATE_AFTER_MS,
   VOICE_QUIET_MS,
+  WORDS_LATE_MS,
   WORDS_SETTLE_MS,
 } from "./call.ts";
 
@@ -355,11 +357,11 @@ describe("what is read out at the end of a turn", () => {
     d.agent(true);
     d.entry(text("Milk."));
     d.agent(false);
-    const { voice } = d;
-    const fan = () => voice.events.onSound();
-    await d.run(NOISE_AFTER_MS - 1_000, fan);
+    await d.sound(NOISE_AFTER_MS - 1_000);
     expect(d.said()).toEqual([]);
-    await d.run(MEMBER_DONE_MS + 1_000, fan);
+    // It can take the sound for a member whom the session does not hear, and
+    // try a new one first.
+    await d.sound(NO_WORDS_MS + MEMBER_DONE_MS + 1_500);
     expect(d.said()).toEqual(["Milk."]);
   });
 
@@ -825,14 +827,6 @@ describe("a member who speaks while an answer is read", () => {
     expect(reading.paused).toBe(true);
     await d.run(3_500);
     expect([reading.paused, reading.stopped]).toEqual([false, false]);
-  });
-
-  it("does not hold it with a noise that begins no turn", async () => {
-    const d = await answered();
-    const { voice, reading } = d;
-    reading.playing = true;
-    await d.run(3_000, () => voice.events.onSound());
-    expect(reading.pauses).toBe(0);
   });
 
   // The words come between the request for the sound and the sound.
@@ -1409,43 +1403,6 @@ describe("a new session in a running call", () => {
     await d.connects[2].open();
     await d.run(2_000);
     expect(d.voice).toBe(d.connects[2].voice);
-  });
-
-  it("comes once when sound goes in and no words come back; then the bar says so until words come", async () => {
-    const d = desk();
-    await d.start();
-    const noise = async (ms: number) => {
-      const { voice } = d;
-      await d.run(ms, () => voice.events.onSound());
-    };
-    await noise(NO_WORDS_MS - 1_000);
-    expect(d.connects).toHaveLength(1);
-    await noise(1_500);
-    await d.run(MEMBER_DONE_MS + 500);
-    expect(d.connects).toHaveLength(2);
-    expect(d.voice).toBe(d.connects[1].voice);
-    expect(d.call.view.activity).toBe("listening");
-
-    await noise(NO_WORDS_MS + 500);
-    expect(d.call.view.activity).toBe("noWords");
-    await d.run(2_000);
-    expect(d.connects).toHaveLength(2);
-    await d.ask("Can you hear me now");
-    expect(d.call.view.activity).toBe("listening");
-  });
-
-  it("does not come because the mic hears a long answer of the voice", async () => {
-    const d = desk();
-    await d.start();
-    await d.turn(null, text("A long story."));
-    const { voice, reading } = d;
-    reading.playing = true;
-    await d.run(2 * NO_WORDS_MS, () => voice.events.onSound());
-    expect(reading.pauses).toBe(0);
-    await d.tells();
-    await d.run(3_000);
-    expect(d.connects).toHaveLength(1);
-    expect(d.call.view.activity).toBe("listening");
   });
 
   it("takes over when the old one is lost meanwhile, and the call ends when it fails too", async () => {
@@ -2524,10 +2481,10 @@ describe("the agent ends the call", () => {
     },
   );
 
-  // The provider can leave a turn of the member open. The words are on the
-  // page, and no agent has them.
+  // The provider can leave a turn of the member open. The page does not wait
+  // for its end for good.
   it.each(["after the goodbye", "over it"])(
-    "not while words of the member are heard and their turn has no end: %s",
+    "not when words of the member are heard and their turn has no end: %s",
     async (when) => {
       const d = desk();
       await d.start();
@@ -2540,14 +2497,11 @@ describe("the agent ends the call", () => {
       const { events } = d.voice;
       events.onSound();
       events.onHearing("Wait, one more");
-      // By then the goodbye no longer waits for them.
-      await d.run(4_500);
-      if (when === "over it") await d.tells();
+      await d.run(WORDS_LATE_MS + SENT_MS);
+      expect(d.texts().at(-1)).toBe("Wait, one more");
+      expect(d.readings.at(-1)!.stopped).toBe(when === "over it");
       await d.run(LONG_MS);
       isLive(d);
-      events.onWords(MORE);
-      await d.run(SENT_MS);
-      expect(d.texts().at(-1)).toBe(MORE);
       await goesOn(d, d.sent.at(-1)!.id);
     },
   );

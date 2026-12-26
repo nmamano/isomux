@@ -30,7 +30,7 @@ const {
   setUpCalls,
   world,
 } = await import("../test-support/call-fixture.tsx");
-const { NO_WORDS_MS, SILENCE_ENDS_MS } = await import("./call.ts");
+const { MIC_GONE_MS, NO_WORDS_MS, SILENCE_ENDS_MS } = await import("./call.ts");
 const { micButton } = await import("../test-support/openai-voice-fixture.tsx");
 
 setUpCalls();
@@ -111,8 +111,14 @@ it("says in each state what happens, in words of its own, beside the same three 
   expect(world.peers).toHaveLength(2);
   see("noWords", ["mute", "hang-up"]);
 
+  // The phone takes the microphone away. The first track is the browser's own;
+  // each session has a copy.
+  world.tracks[0].muted = true;
+  await pass(MIC_GONE_MS + 500);
+  see("noMic", ["mute", "hang-up"]);
+
   expect([...lines.values()].every(Boolean)).toBe(true);
-  expect(new Set(lines.values()).size).toBe(7);
+  expect(new Set(lines.values()).size).toBe(8);
 });
 
 it("shows how long the call is live: not before, on over a reconnect, and from 0:00 in the next call", async () => {

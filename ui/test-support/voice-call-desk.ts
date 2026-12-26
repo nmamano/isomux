@@ -5,6 +5,7 @@
 import { expect } from "bun:test";
 import type { LogEntry, LogEntryMetadata } from "../../shared/types.ts";
 import type { LogPart } from "../../shared/i18n/log-message.ts";
+import type { CallEvent, CallEventName } from "../../shared/voice.ts";
 import {
   MEMBER_DONE_MS,
   MEMBER_QUIET_MS,
@@ -118,6 +119,8 @@ export function desk(opts: { hold?: number; holdLater?: boolean } = {}) {
   const tones: number[] = [];
   const sent: { text: string; id: string; at: number; heard?: string }[] = [];
   const drafts: string[] = [];
+  // What goes to the server log.
+  const noted: CallEvent[] = [];
   // What the office answers each send, in order; then it takes every one.
   const answers: (() => Promise<void>)[] = [];
   let shown: CallView | null = null;
@@ -162,6 +165,7 @@ export function desk(opts: { hold?: number; holdLater?: boolean } = {}) {
     // As the Speak button: code goes, the words stay.
     speakable: (words) => words.replaceAll(CODE, "").trim(),
     line: lineOf,
+    note: (event) => void noted.push(event),
     onChange: () => {
       shown = structuredClone(call.view);
     },
@@ -179,6 +183,12 @@ export function desk(opts: { hold?: number; holdLater?: boolean } = {}) {
     tones,
     sent,
     drafts,
+    noted,
+    // The notes with one of these names, as "name" or "name reason".
+    notes: (...names: CallEventName[]) =>
+      noted
+        .filter(({ name }) => names.includes(name))
+        .map((e) => ("reason" in e ? `${e.name} ${e.reason}` : e.name)),
     answers,
     now: () => now,
     texts: () => sent.map((m) => m.text),
@@ -213,10 +223,13 @@ export function desk(opts: { hold?: number; holdLater?: boolean } = {}) {
         checkShown();
       }
     },
-    // Sound in the member's mic, with no words.
-    sound(ms: number) {
-      const { voice } = d;
-      return d.run(ms, () => voice.events.onSound());
+    // Sound in the member's mic, with no words. Each session that is live by
+    // then hears it.
+    sound(ms: number, each?: () => void) {
+      return d.run(ms, () => {
+        d.voice.events.onSound();
+        each?.();
+      });
     },
     // The member begins to speak: sound, and no words yet.
     begins() {

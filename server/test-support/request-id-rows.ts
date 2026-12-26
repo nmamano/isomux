@@ -281,6 +281,7 @@ export const FIELDS: Record<string, FieldClass> = {
   targetRoomId: item("room"),
   "order[]": item("room"),
   "shown[]": item("room"),
+  callId: because("the page makes it up for one call; it is only logged"),
   "notifRooms[]": item("room"),
   "tucked[]": item("room"),
   "pushRooms[]": item("room"),
@@ -724,6 +725,13 @@ export const REQUESTS: Record<string, RequestRow> = {
       "api token": { status: 403, why: "only a member calls" },
     },
     body: () => ({ offerSdp: "v=0" }),
+  },
+  "agents.callReport": {
+    own: {
+      "privileged agent": { status: 403, why: "only a member calls" },
+      "api token": { status: 403, why: "only a member calls" },
+    },
+    body: () => ({ callId: "1a2b3c4d", events: [{ at: 0, name: "start" }] }),
   },
   "agents.newConversation": { body: () => ({}) },
   "agents.handoff": { body: () => text },

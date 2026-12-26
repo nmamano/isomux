@@ -57,6 +57,7 @@ const STATE: Record<
   speaking: "call.state.speaking",
   prompt: "call.state.prompt",
   noWords: "call.state.noWords",
+  noMic: "call.state.noMic",
 };
 
 // On a phone: the space between the parts of the bar, and a button's width.
@@ -430,7 +431,10 @@ function StateChip({
         textWrap: "balance",
         // Green only when the member can talk.
         color:
-          waits || state === "prompt" || state === "noWords"
+          waits ||
+          state === "prompt" ||
+          state === "noWords" ||
+          state === "noMic"
             ? "var(--orange-text)"
             : "var(--text-secondary)",
       }}

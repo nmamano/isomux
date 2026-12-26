@@ -3285,6 +3285,7 @@ export const zh: Catalog = {
   "call.state.speaking": "正在说话",
   "call.state.prompt": "请在屏幕上回答",
   "call.state.noWords": "Google 没有听到话语",
+  "call.state.noMic": "麦克风没有声音",
   "call.ended.silence": "静默 {minutes} 分钟后，通话已结束。",
   "call.ended.connection": "通话连接中断。",
   "call.ended.failed": "通话未能开始。",

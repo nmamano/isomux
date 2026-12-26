@@ -17,6 +17,7 @@ function read(events: GoogleEvent[]): unknown[][] {
     onWords: (text) => heard.push(["words", text]),
     onReplace: () => heard.push(["replace"]),
     onLost: () => heard.push(["lost"]),
+    onGoogleError: (reason) => heard.push(["error", reason]),
   });
   for (const event of events) reader(event);
   return heard;
@@ -154,4 +155,39 @@ it("gives each address of Google's answer a foundation of its own, and leaves th
   );
   // Chrome's own answers have one: nothing changes.
   expect(withFoundations(sdp([]))).toBe(sdp([]));
+});
+
+// From Google's documentation. Its words can hold anything, so they stay out.
+it("tells the kind of an error, and asks for a new session when this one failed", () => {
+  for (const [code, reason] of [
+    [429, "limit"],
+    ["RESOURCE_EXHAUSTED", "limit"],
+    [401, "auth"],
+    [403, "auth"],
+    ["UNAUTHENTICATED", "auth"],
+    ["PERMISSION_DENIED", "auth"],
+    [500, "server"],
+    [503, "server"],
+    ["INTERNAL", "server"],
+    ["UNAVAILABLE", "server"],
+    [400, "other"],
+    ["You said fridge", "other"],
+    [undefined, "other"],
+  ])
+    expect({
+      code,
+      heard: read([
+        {
+          event_type: "error",
+          error: { code, message: "You said fridge" } as GoogleEvent["error"],
+        },
+      ]),
+    }).toEqual({ code, heard: [["error", reason]] });
+  expect(read([{ event_type: "error" }])).toEqual([["error", "other"]]);
+  expect(
+    read([
+      { event_type: "interaction.status_update", status: "in_progress" },
+      { event_type: "interaction.status_update", status: "failed" },
+    ]),
+  ).toEqual([["error", "failed"], ["replace"]]);
 });

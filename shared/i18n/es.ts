@@ -3695,6 +3695,7 @@ Cosas que puedes hacer por él:
   "call.state.speaking": "Hablando",
   "call.state.prompt": "Responde en la pantalla",
   "call.state.noWords": "Google no oye palabras",
+  "call.state.noMic": "El micrófono no funciona",
   "call.ended.silence":
     "La llamada terminó tras {minutes} minutos de silencio.",
   "call.ended.connection": "La llamada perdió la conexión.",

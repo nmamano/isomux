@@ -16,6 +16,8 @@ member's mic   -- WebRTC, sound -->  Google's live model (ears only)
 - `server/voice-google-live.ts`, `server/routes/handlers/voice-call.ts`: `POST /api/agents/:id/call` creates the session (`store: false`), makes its one-time token and trades the WebRTC offer, with the member's key. Neither the key nor the token reaches the browser. The live model's instruction is here.
 - `ui/voice-call/call.ts`: the state machine, with no DOM and no provider. Its constants are the times and limits.
 - `ui/voice-call/google-live.ts`: the live session, which writes down what the member says. OpenAI becomes a second one.
+- `ui/voice-call/mic-meter.ts`: what the page measures of the microphone: sound over the noise, and whether it works at all.
+- `ui/voice-call/call-report.ts`: sends the events of the call to the server log.
 - `ui/voice-call/speaker.ts`: reads a text out, and can hold it, go on and stop. When Google refuses or stays silent, the browser's own voice takes over for the rest of the call, and the bar says so.
 - `ui/voice-call/active-call.ts`: the call of the page, outside React, so it goes on in every view.
 
@@ -25,6 +27,10 @@ member's mic   -- WebRTC, sound -->  Google's live model (ears only)
 - **Nothing sounds until the member has been quiet for `MEMBER_DONE_MS`**, because people pause for 1 to 2 s inside a paragraph. Their words go to the agent earlier, after about 1 s, so an answer comes no later.
 - **A soft tone says that they were heard**, once for each wait, when no answer is ready yet.
 - **Speaking over an answer holds it at once.** Real words end it. An echo, or a turn with no words, lets it go on.
+- **A session is deaf when there is sound and no sign from Google**, not when there are no words: the words of a long sentence come at its end. `output.transcript.start` is the sign. After `NO_WORDS_MS` of sound without it, a new session takes over as soon as it is open. When that one gives no sign either, the bar says so, and the page tries again every `REPLACE_RETRY_MS` while there is new sound. A new session that Google wants replaced before it heard the member waits as long.
+- **Sound over an answer with no sign from Google holds the answer** after `HOLD_AFTER_MS`. When the sound ends with the voice, it was the voice in the microphone, and the answer goes on. Else the session is replaced, and the answer goes on when the member is quiet, or after `HOLD_MAX_MS` in a loud room.
+- **A turn with no end does not block the call.** After `WORDS_LATE_MS` with no words and no sound, what was written of it goes to the agent, and the next turn holds the answer again.
+- **The bar says when the microphone does not work**: the phone muted or ended its track, or stopped the page's sound (`AudioContext`). No answer is read until it is back, so the member does not talk to nobody. Not when the member muted it.
 - **The live model has no tools and no brief about the member.** The page itself sends every sentence to the agent. A tool to hand work over was worse: in 2 of 12 paused sentences the model promised something and handed nothing over.
 - **A call message is only text**, as an ask reply is: never a command, never the answer to a prompt or a picker. The server guards this.
 - **`CALL_NOTE`** tells the agent that words can be misheard, that it writes one short line before its first tool call, that its text is read word for word (so: a few spoken sentences, no lists), and that a spoken OK is not enough for something hard to undo. This is an instruction, not a lock.
@@ -45,7 +51,14 @@ member's mic   -- WebRTC, sound -->  Google's live model (ears only)
 - Connection state `disconnected` can recover; `failed` and `closed` are the end. The member is not heard while it is `disconnected`, so the bar says not to talk yet.
 - Google bills the whole session again on each turn, so the page opens a new session after 4 exchanges and switches at a quiet moment.
 - `output.transcript.start` comes 0.15 to 0.3 s after the member begins, and their words about 1 s after they stop.
-- A session can stay deaf with no error. After 8 s of sound with no words, the page replaces it once, and then the bar says so.
+- A session can stay deaf with no error.
+- In 30 s of speech with no pause, the start came after 0.2 s and the first words after 31 s. Speech in the noise of a shower gave its start after 0.5 s; the noise alone gave none in 40 s. Voices in the background can keep one turn open for 20 s.
+- The meter takes a new noise for sound for about 9 s, until its level has learned it. So there is one level for the whole call.
+- When the sound stops in the middle of a word, Google ends the turn after 1 s.
+
+## A call in the server log
+
+`agents.callReport` writes a line such as `[voice] call 1a2b3c4d with agent-x: 0 start; 1.8 live; 9.5 turn; 12.1 words sent; 12.8 sent`. The numbers are seconds since the start of the call. The names and reasons are a closed set (`CALL_EVENTS` in `shared/voice.ts`), and the server refuses all else, so no words of the member or the agent get into the log. To read one: `turn` with no `words` is a turn whose end never came; `words echo` was taken for the voice itself; `replace deaf` had sound and no `turn`; `mic` and `page hidden` come from the phone. The line stops at `end`: a message that goes after it has no `sent`.
 
 ## Read aloud on a call, as measured (2026-12-25)
 

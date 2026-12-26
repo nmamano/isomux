@@ -22,7 +22,11 @@ import { OfficeLinkOpener } from "../office-link.tsx";
 import { PRODUCTION_FEATURES } from "../../shared/features.ts";
 import { LanguageProvider } from "../i18n.tsx";
 import { ApiError, setApiShim } from "../api.ts";
-import { SPEECH_SAMPLE_RATE, type VoiceSpeakReq } from "../../shared/voice.ts";
+import {
+  SPEECH_SAMPLE_RATE,
+  type CallReportReq,
+  type VoiceSpeakReq,
+} from "../../shared/voice.ts";
 import { connect, setShim, shimEmit } from "../ws.ts";
 import { runTestFileResets } from "../test-file-resets.ts";
 import { CallBar } from "../voice-call/CallBar.tsx";
@@ -36,6 +40,7 @@ type OfficeLink = import("../../shared/office-links.ts").OfficeLink;
 export const AGENT_ID = "a-call";
 export const AGENT_NAME = "Zanzibar";
 export const OTHER_ID = "a-other";
+const REPORT_URL = `/api/agents/${AGENT_ID}/call-report`;
 
 function agentRecord(id: string, over: Partial<AgentInfo> = {}): AgentInfo {
   return {
@@ -74,6 +79,9 @@ class FakeTrack {
   kind = "audio";
   enabled = true;
   stopped = false;
+  // The phone took it away for a while, or for good.
+  muted = false;
+  readyState = "live";
   constructor(readonly source: "member" | "voice") {}
   clone() {
     const copy = new FakeTrack(this.source);
@@ -183,7 +191,10 @@ class FakeAudioContext {
   get currentTime() {
     return (performance.now() - this.began) / 1_000;
   }
-  async resume() {}
+  async resume() {
+    world.resumes++;
+    if (this.state !== "running") throw new Error("not allowed now");
+  }
   async suspend() {}
   async close() {
     this.state = "closed";
@@ -283,6 +294,8 @@ function freshWorld() {
     peers: [] as FakePeer[],
     tracks: [] as FakeTrack[],
     audio: [] as FakeAudioContext[],
+    // How often the page asked for the sound to go on.
+    resumes: 0,
     chimes: 0,
     // What an <audio> element played.
     elements: [] as unknown[],
@@ -295,6 +308,8 @@ function freshWorld() {
     // The answer of agents.call.
     answer: googleAnswer,
     offers: [] as { url: string; body: unknown }[],
+    // What agents.callReport got.
+    reports: [] as CallReportReq[],
     // voice.speak: its answer, and what it was asked.
     read: readAloud as () => Response,
     readings: [] as VoiceSpeakReq[],
@@ -349,6 +364,10 @@ export function setUpCalls(): void {
       world.readings.push(body as VoiceSpeakReq);
       return world.read();
     }
+    if (url === REPORT_URL) {
+      world.reports.push(body as CallReportReq);
+      return Response.json({});
+    }
     world.offers.push({ url, body });
     return world.answer();
   });
@@ -380,6 +399,7 @@ export function setUpCalls(): void {
       }
       if (method === "POST" && path === `/api/agents/${AGENT_ID}/abort`)
         world.aborts++;
+      if (path === REPORT_URL) world.reports.push(body as CallReportReq);
       if (method === "GET" && path === "/api/voice") return world.voiceStatus();
       return {};
     });

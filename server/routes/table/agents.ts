@@ -49,7 +49,11 @@ import type {
   InstructionsRes,
   TerminalReadRes,
 } from "../../../shared/contract-shapes.ts";
-import type { AgentCallReq, AgentCallRes } from "../../../shared/voice.ts";
+import type {
+  AgentCallReq,
+  AgentCallRes,
+  CallReportReq,
+} from "../../../shared/voice.ts";
 import {
   type RouteDef,
   defineRoute,
@@ -466,6 +470,21 @@ export const AGENT_ROUTES: readonly RouteDef[] = [
     },
     method: "POST",
     path: "/api/agents/:id/call",
+    auth: cap("agent:converse", "and(notApp,agentParam(id))"),
+    tokenArea: { area: "voice", level: "write" },
+    emits: [],
+    preconditions: ["officeNotEnterpriseLocked"],
+  }),
+  // What happened in that call, for the server log (task cfa90da8): names from
+  // a closed set, and no words. Same callers as agents.call.
+  defineRoute<CallReportReq, Record<string, never>>({
+    opId: "agents.callReport",
+    audit: {
+      owner: "none",
+      reason: "Writes a line to the server log without changing state.",
+    },
+    method: "POST",
+    path: "/api/agents/:id/call-report",
     auth: cap("agent:converse", "and(notApp,agentParam(id))"),
     tokenArea: { area: "voice", level: "write" },
     emits: [],

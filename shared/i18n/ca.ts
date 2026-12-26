@@ -3694,6 +3694,7 @@ Coses que pots fer per ell:
   "call.state.speaking": "Parlant",
   "call.state.prompt": "Respon a la pantalla",
   "call.state.noWords": "Google no sent paraules",
+  "call.state.noMic": "El micròfon no funciona",
   "call.ended.silence":
     "La trucada ha acabat després de {minutes} minuts de silenci.",
   "call.ended.connection": "La trucada ha perdut la connexió.",
