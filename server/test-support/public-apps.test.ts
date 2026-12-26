@@ -66,9 +66,11 @@ import {
   officeIsolationHost,
   setIsolationHost,
 } from "../app-isolation-host.ts";
-import { appRegistrationKey } from "../app-lifecycle.ts";
+import {
+  appRegistrationKey,
+  recheckOpenAppConnections,
+} from "../app-lifecycle.ts";
 import { appRegistry } from "../app-registry.ts";
-import { recheckOpenAppSockets } from "../app-ws-relay.ts";
 import { forgetMemberOsUser, recordMemberOsUser } from "../member-os-users.ts";
 import {
   STRANGER_REQUESTS_PER_SECOND,
@@ -822,7 +824,7 @@ describe("the app of an owner with their own OS user", () => {
     const recheck = async () => {
       await Bun.sleep(DOOR_PROOF_MS + 50);
       const { asks } = o.proof;
-      recheckOpenAppSockets();
+      recheckOpenAppConnections();
       await o.asked(asks + 1);
     };
     await recheck();

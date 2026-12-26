@@ -59,7 +59,7 @@ import {
   type AppVisibilityFacts,
   viewerUserId,
 } from "./app-visibility.ts";
-import { recheckOpenAppSockets } from "./app-ws-relay.ts";
+import { recheckOpenAppConnections } from "./app-lifecycle.ts";
 import { buildPublicOrigin, type SessionLookup } from "./auth.ts";
 import {
   engineAccessRefusal,
@@ -1024,7 +1024,7 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     } catch (err) {
       console.error("[apps] could not announce a dependency change:", err);
     }
-    recheckOpenAppSockets();
+    recheckOpenAppConnections();
     extensionService?.revalidate();
   }
 

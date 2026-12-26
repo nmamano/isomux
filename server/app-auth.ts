@@ -671,6 +671,23 @@ export function validateAppSession(
   return { userId: office.userId, officeSessionHash: row.officeSessionHash };
 }
 
+// Whose live session this is, if that member may open the app now: the one
+// question of the gates and of every recheck of an open connection. It is about
+// the session, so a sign-out in one browser leaves the member's others alone.
+export function appSessionAccess(
+  rawCookie: string | null,
+  app: AppRecord,
+  canAccess: (app: AppRecord, userId: string) => boolean,
+): { userId: string; officeSessionHash: string } | null {
+  const session = validateAppSession(rawCookie, {
+    label: app.hostLabel,
+    hostGen: app.hostGen,
+    registrationGen: appRegistrationGeneration(app),
+    createdAt: app.createdAt,
+  });
+  return session && canAccess(app, session.userId) ? session : null;
+}
+
 // Server readiness is not proof that the browser kept its app cookie. The
 // framed refusal signal covers that case without exposing either credential.
 export function appSessionExpiresAt(
@@ -971,15 +988,7 @@ export function appHostWsAuthGate(
   ctx: AppHostContext,
 ): Response | null {
   const rawCookie = readAppCookie(req);
-  const session = validateAppSession(rawCookie, {
-    label: ctx.app.hostLabel,
-    hostGen: ctx.app.hostGen,
-    registrationGen: appRegistrationGeneration(ctx.app),
-    createdAt: ctx.app.createdAt,
-  });
-  if (session && ctx.canAccess(ctx.app, session.userId)) {
-    return null;
-  }
+  if (appSessionAccess(rawCookie, ctx.app, ctx.canAccess)) return null;
   return noAppSessionAnswer(req, {
     label: ctx.app.hostLabel,
     rawCookie,
@@ -988,30 +997,40 @@ export function appHostWsAuthGate(
 }
 
 export type AppHostGateResult =
-  { ok: true; member: AppMember | null } | { ok: false; response: Response };
+  | {
+      ok: true;
+      member: AppMember | null;
+      // The gate's question, asked again of the same session.
+      allowed: (app: AppRecord) => boolean;
+    }
+  | { ok: false; response: Response };
 
 export function appHostAuthGate(
   req: Request,
   ctx: AppHostContext & { memberName: (userId: string) => string | null },
 ): AppHostGateResult {
   const rawCookie = readAppCookie(req);
-  const session = validateAppSession(rawCookie, {
-    label: ctx.app.hostLabel,
-    hostGen: ctx.app.hostGen,
-    registrationGen: appRegistrationGeneration(ctx.app),
-    createdAt: ctx.app.createdAt,
-  });
-  if (session && ctx.canAccess(ctx.app, session.userId)) {
+  const session = appSessionAccess(rawCookie, ctx.app, ctx.canAccess);
+  if (session) {
     const name = ctx.memberName(session.userId);
     // Never relay an admitted member without the member headers: an app may
     // read their absence as "no member". canAccess already refuses a user
     // whose record is gone, so this only guards a future change to it.
     if (name !== null) {
-      return { ok: true, member: { id: session.userId, name } };
+      return {
+        ok: true,
+        member: { id: session.userId, name },
+        allowed: (app) =>
+          appSessionAccess(rawCookie, app, ctx.canAccess) !== null,
+      };
     }
   }
   if (previewSessionAllows(rawCookie, ctx.app)) {
-    return { ok: true, member: null };
+    return {
+      ok: true,
+      member: null,
+      allowed: (app) => previewSessionAllows(rawCookie, app),
+    };
   }
   return {
     ok: false,

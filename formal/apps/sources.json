@@ -6,21 +6,22 @@
         "invalidateAppRegistration": "b364fa171bee32c9887218e925fe080d445bd5b2825d54323cb22957eb497727",
         "handleAppMintRequest": "c7c8776edc4ca7d665c4ecd859ff99cfa711ca6e4705d9e844e91c70ebfb192d",
         "handleAppAuthRedeem": "88f4f62b23314e6cd2997228aa069c5a5a40885d2de1b19b5d8e73b593859e61",
-        "appHostAuthGate": "352d2924e0a681279f49a45cfc9d89682dd15b8afc8daec12f4852772c3ae417",
-        "appHostWsAuthGate": "3c4a18d29a3e60fb4f722784c96b3b5789ac61cfeecec4965ba2e5693fd09fe9"
+        "appHostAuthGate": "29e19e809144358673a8d049f0b393d6d6e8a440df1b69c20a38d5444563dd10",
+        "appHostWsAuthGate": "2bcc219c98ea32d0498055131d2a844c781b5c5db7f0486e31a307f8cba5ee78",
+        "appSessionAccess": "b14ea3c83ff50359d6eb751dfae2eb815382efa74fdab16359fdcfc338d67481"
       }
     },
     {
       "path": "server/routes/handlers/apps.ts",
       "symbols": {
-        "appsHandlers": "ec8b1d2d25ccd76efedbb2a1749c3f6c9e194ce19e230e1a889eb0f738fe30a0",
+        "appsHandlers": "519dc12fc04853eec6dd8771ff30e4fa943abb0d4de445a4265e7ad1b1365bcf",
         "appTargetRefusal": "64f865ad4a56cd61f3fa4e4de156cb65091511588ec49bb5810fd9f807b5ae4b"
       }
     },
     {
       "path": "server/isomux-office.ts",
       "symbols": {
-        "transferAgentManager": "8d92598dbe483f901083de1a6081e30f2f694d7f02c3db80441680c6243876f0",
+        "transferAgentManager": "8b53675f4760a5c70841fd4df01076df015b2445a18499b1d4ae4fb42c4bd088",
         "afterMemberPackSaved": "4d16a6540d86de893e9c5ee27e5433cb8f33f2a69767bc8445e97d8202b36705"
       }
     },
@@ -29,28 +30,28 @@
       "symbols": {
         "appsMayRunFor": "b93a579316d291192ed0cfad2d56dca765f9b85fdd92b6af53fdc295254d8314",
         "stopAppsThatMayNotRun": "994f7a4c94f88a38bfed81011e28fddc6d18d0b2a7733a829a759b07988c8108",
-        "refuseAppThatMayNotRun": "af2f8f03fc71679d9c3b9a43f88b293763f2f632b84ff63840829231d0250f55",
+        "refuseAppThatMayNotRun": "536b3e00a230cd51c74429d7dece4b52f84cb596e33a965d10bd04cf1fef046e",
         "switchAppIsolation": "0bf57d3955d41d773621a5a4cec6ed834fe4dc52ba235c08e273e5704a47e728",
-        "updateAppOwner": "9cea42cf75df597a99f287630de7b1e1c3156cfff68a32ee82f9e24fcab4f570"
+        "updateAppOwner": "0d4dff320f3ad5396661cf525f28762e6ac559d91ea54c3f2b033450d8976dbe"
       }
     },
     {
       "path": "server/agent-manager.ts",
       "symbols": {
         "createAgentManager.setAccess": "ea9b635878470fbd4765f549b824d3e77c2fd6500dc60d3a1a4d68ac4f742eb2",
-        "createAgentManager.setManager": "f6f81af486126998bf7a21608f44d6e44b88be4f24f46546bc74611d3afbf382"
+        "createAgentManager.setManager": "2145ffdb11997e45489ff18b6e2c82f08570abb7b499b8d789141dbe97805b72"
       }
     },
     {
       "path": "server/agent-host-move.ts",
       "symbols": {
-        "moveAgentHost": "5851a3dcff72ef36c8c29086566af336ad29c423deff7f41f2a38c36253183d3"
+        "moveAgentHost": "ff7abcacaac8bfb43a1d2d7cca9bf5a61d254882e0c1f88cfa2551ed84c1f261"
       }
     },
     {
       "path": "server/app-owner-move.ts",
       "symbols": {
-        "moveAgentApps": "5b9ed0c9c071343005ce77a97cc2ae471a100510a70467f4f130097180d7a99a"
+        "moveAgentApps": "e3d2fa49520c3fcb4f56bb98b8fd666e7d1ba8ad2ca9e81853d2baf783eaa9e0"
       }
     },
     {
@@ -63,7 +64,7 @@
       "path": "server/office-users-routes.ts",
       "symbols": {
         "heirOwnerFor": "5148944b339d563d496290ede0af4da82549bc143e20f57472f92b74cde7b372",
-        "passMemberRecordsToHeir": "3c678985586754e672384444d78ae620620b1cc0f2d09f25e0a7c7863716601d",
+        "passMemberRecordsToHeir": "be002a94b622d2cb711d91abd706c7197fa45bf1838370f663202b741bacf396",
         "createUsersRoutes.passMemberAppsToHeir": "9676cd4b91b905128c5f72c4497830eb89087e6e9c50b698254b479fc351669f"
       }
     },
@@ -77,7 +78,20 @@
     {
       "path": "server/app-ws-relay.ts",
       "symbols": {
-        "AppWsRelay.recheck": "4a631ddc3cbfb16a008e2c560d1532a1649caf2965cb8bed10b4a4bc7b23023a"
+        "AppWsRelay.recheck": "7d8ac6fc0e4860d37f5936db697310f72d76ee8b8c2efd3ba1e6a25329f47855",
+        "relayWsToApp": "314c1116aaed3aa22471db2a0c06f41d95fb873bf6a6814bd7b5d021e5ce99b2"
+      }
+    },
+    {
+      "path": "server/app-proxy.ts",
+      "symbols": {
+        "relayToApp": "68af899576910fa817842fded3ab4b366275f28ff237854902635b273e37ed27"
+      }
+    },
+    {
+      "path": "server/app-lifecycle.ts",
+      "symbols": {
+        "recheckOpenAppConnections": "3ca206c62e36f6dda122c81897741a36f9c5df95442603524522c83a8ffb75fb"
       }
     },
     {
@@ -104,7 +118,7 @@
     {
       "path": "server/app-public.ts",
       "symbols": {
-        "createAppPublic": "2ece8035858db4aa4e97f4886d8991d9c3aa9288723e7452449215b037afb311"
+        "createAppPublic": "de122c72ae76916674fabe3d700d1cf5a07fa81ca3d95774dc4b93ecc2209744"
       }
     },
     {
@@ -112,16 +126,16 @@
       "symbols": {
         "isIsolated": "369e0cca735b3787c595fddc99659a51d65b89ff6a03e53db169c5dc16b2617b",
         "setAppIsolated": "e8d985fbe65813e6ee3e60c3cb2cd25b0cbccde3692719aed11601e64016149c",
-        "switchApp": "951612740060a441e1c3202b00f1faacd8e67ff26baeb05781ca3a4d353e7f61",
+        "switchApp": "459cd41bcddaf989bb92e580aecc79ade6df5bacf5c795cf6dbfef66d3a8eaff",
         "watch": "029894ef874e79b30a6b17aff00708de6dedb3b1f4d5466489c83694c2e58df4",
         "isolationChanging": "376571c48950fa73cd6c557d47d321ee7add3053d46a2f7ba9a4b0be1346583f",
-        "reconcileAppIsolation": "da9df1c87b7ed91abd2b8a299ce57bd538e250e9ba68379db950ed406976600b"
+        "reconcileAppIsolation": "e70db531d96fddf09ad82a9d356219f5e0e73ff57c0ab94ff63394b9aacdf529"
       }
     },
     {
       "path": "server/app-hosts.ts",
       "symbols": {
-        "strangerAnswer": "8ee0da26b0e5995dbb4ae8647e04b315b66ad518e312a96c98fd5c7e1308342f"
+        "strangerAnswer": "3ead567405ff9a4544d8393f4f3be72f3e055daf939b4842d59eb1a9c042890d"
       }
     }
   ]

@@ -33,10 +33,7 @@
 import type { AppRecord } from "../shared/types.ts";
 import type { AppSupervisor } from "./app-supervisor.ts";
 import type { ServerWebSocket } from "bun";
-import {
-  appRegistry as productionRegistry,
-  appRegistrationGeneration,
-} from "./app-registry.ts";
+import { appRegistry as productionRegistry } from "./app-registry.ts";
 import type { AppRegistry } from "./app-registry.ts";
 import type { PublicDoor } from "./app-public.ts";
 import {
@@ -46,11 +43,7 @@ import {
   proveAppRunning,
   readProxySecret,
 } from "./app-proxy.ts";
-import {
-  originAllowed,
-  readAppCookie,
-  validateAppSession,
-} from "./app-auth.ts";
+import { appSessionAccess, originAllowed, readAppCookie } from "./app-auth.ts";
 import {
   APP_BUSY_BODY,
   AUTH_REQUIRED_BODY,
@@ -71,8 +64,12 @@ import {
 import { isTransmittableCloseCode, truncateCloseReason } from "./ws-frames.ts";
 import {
   appRegistrationKey,
+  listLiveApps,
+  liveRegistration,
+  watchAppAccess,
   watchAppRetirement,
   watchStrangers,
+  type AppLister,
 } from "./app-lifecycle.ts";
 import { logRelayFailure, takeStrangerPlace } from "./stranger-limits.ts";
 
@@ -98,15 +95,6 @@ export const APP_WS_MAX_SOCKETS_PER_APP = 32;
 // ours to set. Overclaiming a tidier number would be the kind of memory statement
 // that reads well and is wrong.
 export const APP_WS_BROWSER_BUFFER_MAX_BYTES = 512 * 1024;
-
-// How often a live socket re-proves it is still allowed to exist.
-//
-// A timer rather than a per-message check, deliberately: per-message would make
-// an idle socket immortal (a revoked session on a quiet connection would never
-// be noticed) and a busy one pay for the check thousands of times a second. The
-// HTTP relay revalidates per request because a request IS the unit there; here
-// the unit is a connection that can outlive any number of revocations.
-export const APP_WS_SESSION_RECHECK_MS = 30_000;
 
 // The largest `Sec-WebSocket-Protocol` offer this relay will parse.
 //
@@ -184,26 +172,6 @@ function permitKey(app: AppRecord): string {
 
 const perApp = new Map<string, number>();
 let totalOpen = 0;
-const openRelays = new Map<string, Set<AppWsRelay>>();
-
-export function recheckOpenAppSockets(): void {
-  for (const relays of openRelays.values()) {
-    for (const relay of relays) relay.recheck();
-  }
-}
-
-function trackRelay(key: string, relay: AppWsRelay): void {
-  const relays = openRelays.get(key) ?? new Set<AppWsRelay>();
-  relays.add(relay);
-  openRelays.set(key, relays);
-}
-
-function untrackRelay(key: string, relay: AppWsRelay): void {
-  const relays = openRelays.get(key);
-  if (!relays) return;
-  relays.delete(relay);
-  if (relays.size === 0) openRelays.delete(key);
-}
 
 interface SocketPermit {
   release(): void;
@@ -238,7 +206,6 @@ export function _testWsSocketsOpen(): { total: number; perApp: number } {
 }
 
 export function _testResetWsRelay(): void {
-  openRelays.clear();
   perApp.clear();
   totalOpen = 0;
 }
@@ -272,12 +239,10 @@ export interface AppWsRelayContext {
   // The member's display name, or null when the user record is gone.
   memberName: (userId: string) => string | null;
   // Test seams. Same shape as the HTTP relay's: a cap provable in three sockets
-  // rather than sixty-five, a revalidation observable in milliseconds, a dial
-  // that settles exactly when a test says.
+  // rather than sixty-five, a dial that settles exactly when a test says.
   maxPerApp?: number;
   maxTotal?: number;
   bufferMaxBytes?: number;
-  recheckMs?: number;
   upstreamLimits?: Partial<AppUpstreamLimits>;
   dial?: typeof dialAppUpstream;
   // Tests: the text of /proc/net/tcp and /proc/net/tcp6.
@@ -377,7 +342,6 @@ export class AppWsRelay {
   private buffer: Buffered[] = [];
   private bufferedBytes = 0;
   private recorded: UpstreamCloseEvent | null = null;
-  private recheckTimer: ReturnType<typeof setInterval> | null = null;
   // Shutdown has been INITIATED. Not the same thing as over: a close is a
   // handshake, and both legs can still be physically alive after this is set.
   private shuttingDown = false;
@@ -399,17 +363,13 @@ export class AppWsRelay {
     private readonly permit: SocketPermit,
     private readonly session: {
       // Whether the person behind the socket may still use the app: the
-      // question the gate asked, asked again by the revalidation timer.
+      // question the gate asked, asked again at each recheck.
       // A promise: no answer yet; ask again after it.
       allowed: (app: AppRecord) => boolean | Promise<void>;
-      label: string;
-      hostGen: number;
-      registrationGen: number;
-      createdAt: number;
+      app: AppRecord;
       registry: AppRegistry;
     },
     private readonly bufferMaxBytes: number,
-    private readonly recheckMs: number,
     private readonly onFinish: () => void = () => {},
   ) {}
 
@@ -501,9 +461,7 @@ export class AppWsRelay {
         { browser: endingFor(event), upstream: null },
         event.detail ?? "the app closed the socket",
       );
-      return;
     }
-    this.armRecheck();
   }
 
   browserMessage(data: string | Buffer): void {
@@ -631,14 +589,6 @@ export class AppWsRelay {
     }
   }
 
-  private armRecheck(): void {
-    if (this.recheckTimer !== null) return;
-    const timer = setInterval(() => this.recheck(), this.recheckMs);
-    // Nothing about a relayed socket should keep the office process alive.
-    (timer as unknown as { unref?: () => void }).unref?.();
-    this.recheckTimer = timer;
-  }
-
   // Is this socket still allowed to exist? Asked of the same two authorities the
   // handshake asked: the app session (which fails the moment the office session
   // behind it is revoked, expires, or its user is deleted; for a stranger, the
@@ -646,29 +596,17 @@ export class AppWsRelay {
   // (which fails when the app is deleted or its name re-registered into a new
   // generation). Fail-closed on a registry that cannot be read. `waited`: this
   // is the question after the wait for a new proof of the door.
-  recheck(waited = false): void {
+  recheck(list: AppLister = listLiveApps, waited = false): void {
     if (this.shuttingDown) return;
-    let liveApp: AppRecord | null = null;
-    try {
-      liveApp =
-        this.session.registry
-          .list()
-          .find(
-            (app) =>
-              app.hostLabel === this.session.label &&
-              app.hostGen === this.session.hostGen &&
-              appRegistrationGeneration(app) === this.session.registrationGen &&
-              app.createdAt === this.session.createdAt,
-          ) ?? null;
-    } catch (err) {
-      console.error("[app-ws-relay] registry unreadable; closing socket:", err);
-      liveApp = null;
-    }
+    const liveApp = liveRegistration(
+      list(this.session.registry),
+      this.session.app,
+    );
     const allowed = liveApp !== null && this.session.allowed(liveApp);
     if (allowed === true) return;
     // Asked again once, with the registry as it is then.
     if (allowed && !waited) {
-      void allowed.then(() => this.recheck(true));
+      void allowed.then(() => this.recheck(listLiveApps, true));
       return;
     }
     this.finish(
@@ -677,7 +615,7 @@ export class AppWsRelay {
     );
   }
 
-  // THE one exit. Releases the permit, stops the timer, drops the buffer, and
+  // THE one exit. Releases the permit, drops the buffer, and
   // ends both legs - once, from any state, whichever side got here first. A
   // relay whose permit can be released twice is a relay whose caps drift, so
   // "exactly once" is a property of this method rather than a rule each caller
@@ -691,8 +629,6 @@ export class AppWsRelay {
     this.shuttingDown = true;
     this.onFinish();
     this.state = "closed";
-    if (this.recheckTimer !== null) clearInterval(this.recheckTimer);
-    this.recheckTimer = null;
     this.buffer = [];
     this.bufferedBytes = 0;
     this.recorded = null;
@@ -767,33 +703,21 @@ function memberOfUpgrade(
 ):
   | {
       member: AppMember;
-      relayKey: string;
       allowed: (app: AppRecord) => boolean | Promise<void>;
     }
   | Response {
   const rawCookie = readAppCookie(req);
-  const binding = {
-    label: ctx.app.hostLabel,
-    hostGen: ctx.app.hostGen,
-    registrationGen: appRegistrationGeneration(ctx.app),
-    createdAt: ctx.app.createdAt,
-  };
-  const authenticated = validateAppSession(rawCookie, binding);
-  if (authenticated === null || !ctx.canAccess(ctx.app, authenticated.userId))
-    return neutral(401, AUTH_REQUIRED_BODY);
-  // The member is fixed for the socket's life; the revalidation timer closes
-  // it on lost access. No name, no relay, as in the HTTP gate.
+  const authenticated = appSessionAccess(rawCookie, ctx.app, ctx.canAccess);
+  if (authenticated === null) return neutral(401, AUTH_REQUIRED_BODY);
+  // The member is fixed for the socket's life; the recheck closes it on lost
+  // access. No name, no relay, as in the HTTP gate.
   const name = ctx.memberName(authenticated.userId);
   if (name === null) return neutral(401, AUTH_REQUIRED_BODY);
   return {
     member: { id: authenticated.userId, name },
-    relayKey: `${authenticated.userId}:${authenticated.officeSessionHash}`,
     // The raw cookie is held for the life of the socket. The browser holds it
     // too, and the office already holds its hash; nothing new is exposed.
-    allowed: (app) => {
-      const still = validateAppSession(rawCookie, binding);
-      return still !== null && ctx.canAccess(app, still.userId);
-    },
+    allowed: (app) => appSessionAccess(rawCookie, app, ctx.canAccess) !== null,
   };
 }
 
@@ -812,13 +736,12 @@ export async function relayWsToApp(
   // 1. Auth has already happened: the arm runs appHostWsAuthGate ahead of this,
   // in the same position the HTTP path runs its gate, and nothing reaches here
   // without a live app session. The cookie is read again for one reason - the
-  // revalidation timer has to ask the same question every thirty seconds. A
+  // recheck has to ask the same question for the life of the socket. A
   // stranger has no session: the door let them in, and is asked again instead.
   const { stranger } = ctx;
   const caller = stranger
     ? {
         member: null,
-        relayKey: "stranger",
         allowed: (app: AppRecord) => {
           const door = stranger.door(app);
           // Down may only mean that the last proof is old.
@@ -1031,26 +954,43 @@ export async function relayWsToApp(
     return neutral(502, APP_WS_PROTOCOL_MISMATCH_BODY);
   }
 
-  const relayKey = `${appRegistrationKey(ctx.app)}:${caller.relayKey}`;
+  let stopWatchingAccess = (): void => {};
   relay = new AppWsRelay(
     dial.connection,
     permit,
     {
       allowed: caller.allowed,
-      label: ctx.app.hostLabel,
-      hostGen: ctx.app.hostGen,
-      registrationGen: appRegistrationGeneration(ctx.app),
-      createdAt: ctx.app.createdAt,
+      app: ctx.app,
       registry: ctx.registry ?? productionRegistry,
     },
     bufferMaxBytes,
-    ctx.recheckMs ?? APP_WS_SESSION_RECHECK_MS,
     () => {
-      if (relay) untrackRelay(relayKey, relay);
+      stopWatchingAccess();
       stopWatching();
     },
   );
-  trackRelay(relayKey, relay);
+  const opened = relay;
+  stopWatchingAccess = watchAppAccess((list) => opened.recheck(list));
+
+  // A refusal from here on. An app that closed during the dial told nobody but
+  // `earlyClose`: the relay must hear it, or it waits for that close for ever
+  // and keeps the permit.
+  const refuse = (response: Response): Response => {
+    if (earlyClose !== null) opened.onUpstreamClose(earlyClose);
+    return response;
+  };
+
+  // The dial can take seconds, and a person who lost access in that time was
+  // not on the list yet. Ask again, before the browser gets a socket. For a
+  // stranger whose proof is old the answer comes later and closes the socket;
+  // an app made private refused them above.
+  relay.recheck();
+  if (!relay.isLive())
+    return refuse(
+      stranger
+        ? neutral(502, APP_UNREACHABLE_BODY)
+        : neutral(401, AUTH_REQUIRED_BODY),
+    );
 
   // Whatever arrived during the dial is handed over now, in order, before the
   // upgrade - so it lands in the relay's own pre-open buffer and reaches the
@@ -1070,7 +1010,7 @@ export async function relayWsToApp(
       },
       "the app sent more than the buffer ceiling before the upgrade",
     );
-    return neutral(503, APP_BUSY_BODY);
+    return refuse(neutral(503, APP_BUSY_BODY));
   }
   for (const message of early) relay.onUpstreamMessage(message);
   // A close that arrived during the dial is recorded, not acted on: the upgrade
@@ -1079,9 +1019,9 @@ export async function relayWsToApp(
   if (earlyClose !== null) relay.onUpstreamClose(earlyClose);
 
   // 8. THE SYNCHRONOUS RE-CHECK. Everything from the dial resolving to the
-  // upgrade call is ONE synchronous block - construction, the early-close
-  // handling, the replay, this check - so nothing can currently finish a relay
-  // in between and this guard catches nothing today. It stays anyway, because
+  // upgrade call is ONE synchronous block - construction, the access recheck,
+  // the early-close handling, the replay, this check - and the recheck has its
+  // own answer, so this guard catches nothing today. It stays anyway, because
   // the alternative is a rule that holds by accident: the moment an await, or a
   // runtime that hands over a transport differently, appears in this stretch, a
   // dead relay would silently be handed a 101. Stated rather than implied, so

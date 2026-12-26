@@ -13,7 +13,8 @@
 (* member-pack.ts                                                         *)
 (* (withMemberPack), routes/executor.ts authorizeRoute with route.cedar   *)
 (* and guard.cedar, app-auth.ts (mint, redeem, validateAppSession,        *)
-(* invalidateAppRegistration), app-ws-relay.ts (recheck), the PATCH guard *)
+(* invalidateAppRegistration), app-ws-relay.ts and app-proxy.ts (an open  *)
+(* connection and its recheck), the PATCH guard                            *)
 (* of routes/handlers/apps.ts, office-access-policy.ts canUserAccessApp,  *)
 (* office-apps.ts appsMayRunFor and the agent and member steps that       *)
 (* move apps (app-owner-move.ts, office-users-routes.ts delete). A public *)
@@ -558,7 +559,10 @@ VARIABLES
     downPending, \* moveMemberAgentsDown has not run since the pack
     patch,     \* a PATCH with a cwd between its guard and its write
     codes,     \* pending codes: [u, os, lg]; reg is a ghost
-    socks,     \* open sockets: [u, os, lg, reg, stale]
+    socks,     \* the members' connections that live longer than a step:
+               \* [u, os, lg, reg, stale, via, up]. via: "ws" or "http" (a
+               \* response that goes on, as an event stream); up: the app
+               \* has answered, so its data reaches the browser
     recheck,   \* a step that announces must recheck the sockets next
     \* Counters and ghost.
     n, restarts, rollbacks,
@@ -900,7 +904,7 @@ MoveRoom(x, r) ==
 \* setManager + transferAgentManager: the apps the agent made that its old
 \* manager owns move with it (moveAgentApps), then stopAppsThatMayNotRun.
 \* `keep`: a host move whose new host cannot use the app's folder keeps the
-\* app with the old manager (keepApps, agent-host-move.ts).
+\* app with the old manager (JudgedApp, agent-host-move.ts).
 SetManager(x, to) ==
     /\ Step /\ x = A /\ live[x] /\ to \in {O, V} /\ to # mgr[x] /\ memLive[to]
     /\ mgr' = [mgr EXCEPT ![x] = to]
@@ -1072,23 +1076,40 @@ Http(s) ==
                    osid, booted, old, downPending, patch, codes, socks, recheck,
                    restarts, rollbacks>>
 
-\* appHostWsAuthGate at the upgrade.
-OpenWs(s) ==
+\* A connection that lives longer than a step starts: appHostWsAuthGate at an
+\* upgrade, appHostAuthGate at a request. The office then waits for the app.
+Open(s, via) ==
     /\ Step /\ ~old /\ s \in rows /\ SessionOk(s)
     /\ socks' = socks \cup {[u |-> s.u, os |-> s.os, lg |-> s.lg, reg |-> s.reg,
-                             mintReg |-> s.mintReg, stale |-> FALSE]}
+                             mintReg |-> s.mintReg, stale |-> FALSE,
+                             via |-> via, up |-> FALSE]}
     /\ last' = NoEvent /\ Bump
     /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, recheck,
                    restarts, rollbacks>>
 
-\* A frame relayed on an open socket.
+\* The app answers (its handshake, or its headers): relayWsToApp and
+\* relayToApp ask the session again, then open the connection or refuse it
+\* (bug noAskAtOpen: the server before task deccd025).
+Connect(s) ==
+    /\ Step /\ s \in socks /\ ~s.up
+    /\ LET ok == SessionOk(s) \/ Bug("noAskAtOpen")
+       IN /\ socks' = (socks \ {s}) \cup
+                       (IF ok THEN {[s EXCEPT !.up = TRUE]} ELSE {})
+          /\ last' = [kind |-> "connect", ok |-> ok]
+    /\ Bump
+    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+                   lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
+                   osid, booted, old, downPending, patch, codes, recheck,
+                   restarts, rollbacks>>
+
+\* A frame relayed on an open socket, or a chunk of an open response.
 Frame(s) ==
-    /\ Step /\ s \in socks
+    /\ Step /\ s \in socks /\ s.up
     /\ last' = [kind |-> "frame", same |-> s.reg = reg /\ s.mintReg = reg,
                 access |-> AccessNow(s),
-                stale |-> s.stale]
+                stale |-> s.stale, via |-> s.via]
     /\ Bump
     /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
@@ -1100,14 +1121,20 @@ Frame(s) ==
 StrangerSockOk(s) ==
     ex /\ s.lg = lg /\ s.reg = reg /\ (DoorOpen \/ Bug("noDoorRecheck"))
 
-\* AppWsRelay.recheck on every open socket: after a step that announces
-\* (in the same turn), or on the 30 s timer.
+\* recheckOpenAppConnections: after a step that announces (in the same turn),
+\* or on the 30 s timer. An HTTP request is on the list from its start, a
+\* socket only once the app answered (then Connect asks). Bug noHttpRecheck:
+\* no HTTP request is on it (the server before task deccd025).
+Passed(s) ==
+    \/ s.via = "ws" /\ ~s.up
+    \/ s.via = "http" /\ Bug("noHttpRecheck")
+Ended == {s \in socks : ~SessionOk(s) /\ ~Passed(s)}
 Recheck ==
     /\ n < MaxSteps /\ ~SameTurn
-    /\ socks' = {s \in socks : SessionOk(s)}
+    /\ socks' = socks \ Ended
     /\ ssocks' = {s \in ssocks : StrangerSockOk(s)}
     /\ recheck' = FALSE
-    /\ last' = [kind |-> "recheck", closed |-> \E s \in socks : ~SessionOk(s),
+    /\ last' = [kind |-> "recheck", closed |-> {s.via : s \in {k \in Ended : k.up}},
                 strangers |-> \E s \in ssocks' : ~(DoorOpen /\ s.reg = reg)]
     /\ Bump
     /\ UNCHANGED <<pub, iso, unit, closed, sw, holds, offLost, swKept, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
@@ -1350,7 +1377,8 @@ BaseNext ==
     \/ \E u \in Members : Mint(u)
     \/ \E c \in codes : Redeem(c)
     \/ \E s \in rows : Http(s)
-    \/ \E s \in rows : OpenWs(s)
+    \/ \E s \in rows, via \in {"ws", "http"} : Open(s, via)
+    \/ \E s \in socks : Connect(s)
     \/ \E s \in socks : Frame(s)
     \/ Recheck
     \/ \E op \in AppOps : AppCall(op)
@@ -1415,12 +1443,13 @@ RelayOnlyWithAccess ==
 \* An app session starts only for a live office session.
 SessionRowsLive == last.kind = "redeem" => last.sessionLive
 
-\* A removed member has no office session and no open socket, and no app
-\* of theirs runs.
+\* A removed member has no office session and no open connection (a socket
+\* that still waits for the app is refused at Connect), and no app of theirs
+\* runs.
 KilledOrRemovedEnds ==
     ~recheck => \A u \in {M, V} : ~memLive[u] =>
         /\ ~olive[u]
-        /\ \A s \in socks : s.u # u
+        /\ \A s \in socks : s.u = u => s.via = "ws" /\ ~s.up
         /\ ~(ex /\ running /\ owner = u)
 
 \* A removed member owns no app: each passed to the heir, unless its pass
@@ -1475,10 +1504,14 @@ W_CallBase == ~(last.kind = "call" /\ last.ok /\ ~last.reach)
 W_PrivCall == ~(last.kind = "call" /\ last.ok /\ last.privReach /\ last.codeOk)
 W_Redeem == ~(last.kind = "redeem")
 W_Relay == ~(last.kind = "relay")
-W_Frame == ~(last.kind = "frame" /\ last.access)
+W_Frame == ~(last.kind = "frame" /\ last.access /\ last.via = "ws")
+W_HttpFrame == ~(last.kind = "frame" /\ last.access /\ last.via = "http")
+\* The ask after the app's answer refuses a connection.
+W_ConnectRefused == ~(last.kind = "connect" /\ ~last.ok)
 \* The expiry excuse of RelayOnlyWithAccess is reached.
 W_StaleFrame == ~(last.kind = "frame" /\ last.stale /\ ~last.access)
-W_RecheckCloses == ~(last.kind = "recheck" /\ last.closed)
+W_RecheckCloses == ~(last.kind = "recheck" /\ "ws" \in last.closed)
+W_RecheckEndsHttp == ~(last.kind = "recheck" /\ "http" \in last.closed)
 W_RolledBack == ~(rollbacks > 0 /\ ex /\ reg > 1 /\ ~old)
 W_HeirApp == ~(ex /\ owner = O)
 W_PreBootCall == ~(last.kind = "call" /\ ~last.booted)

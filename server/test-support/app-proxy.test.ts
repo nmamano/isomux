@@ -24,6 +24,7 @@ import {
 import {
   relayToApp,
   type AppMember,
+  type RelayContext,
   _testRelayInFlight,
   _testResetRelay,
   APP_RELAY_MAX_CONCURRENT_PER_APP,
@@ -33,18 +34,25 @@ import {
   APP_BUSY_BODY,
   APP_STOPPED_BODY,
   APP_UNREACHABLE_BODY,
+  AUTH_REQUIRED_BODY,
 } from "../app-host-responses.ts";
 import { createFakeAppSupervisor } from "./fake-app-supervisor.ts";
 import type { AppRuntime } from "../app-supervisor.ts";
 import type { AppRecord } from "../../shared/types.ts";
-import { _testSetAppRegistrationGeneration } from "../app-registry.ts";
+import {
+  _testSetAppRegistrationGeneration,
+  appRegistry,
+  type AppRegistry,
+} from "../app-registry.ts";
 import { buildPublicOrigin, officeSessionCookieNames } from "../auth.ts";
 import { appViewScript } from "../app-view-script.ts";
 import {
   _testResetAppLifecycles,
   appRegistrationKey,
   closeStrangers,
+  recheckOpenAppConnections,
   retireAppRegistration,
+  _testSetAppAccessRecheckMs,
 } from "../app-lifecycle.ts";
 import {
   STRANGER_HTTP_PER_APP,
@@ -246,6 +254,7 @@ function relay(
     proxySecret?: () => string;
     member?: AppMember | null;
     stranger?: boolean;
+    access?: RelayContext["access"];
     maxStrangerBody?: number;
     fetch?: typeof fetch;
     // The uid that runs the app; no socket on the box is then the app's.
@@ -284,6 +293,7 @@ function relay(
     maxTotal: opts.maxTotal,
     member: opts.member,
     stranger: opts.stranger,
+    access: opts.access,
     maxStrangerBody: opts.maxStrangerBody,
     proxySecret: opts.proxySecret ?? (() => `proxy-secret-${opts.app.name}`),
     fetch: opts.fetch,
@@ -1095,6 +1105,201 @@ describe("relay: concurrency permits", () => {
     );
     expect(ended).toBe("AbortError");
     await settlesTo(() => up!.aborted.includes("/sse"), true);
+  });
+});
+
+// The caller is asked again for as long as the request lives (task deccd025).
+// app-access-loss.test.ts has the ways to lose access, through the office.
+describe("relay: a member's access", () => {
+  // The registry the relay reads, and how often it was read.
+  function registry(apps: () => AppRecord[]) {
+    const state = { reads: 0 };
+    const list = () => (state.reads++, apps());
+    return { state, registry: { ...appRegistry, list } as AppRegistry };
+  }
+  const streamEnd = (reader: ReadableStreamDefaultReader<Uint8Array>) =>
+    (async () => {
+      while (!(await reader.read()).done);
+      return "finished";
+    })().catch((error: unknown) => (error as Error).name);
+
+  it("reads the registry once for a pass over every open response, and not at all for a request that is let through", async () => {
+    up = startUpstream();
+    const app = appRecord(up.port);
+    const { state, registry: reg } = registry(() => [app]);
+    let asked = 0;
+    const access = { allowed: () => (asked++, true), registry: reg };
+    const page = await relay(get("/plain"), { app, access });
+    expect(await page.text()).toBe("ok");
+    const readers = [];
+    for (let i = 0; i < 3; i++) {
+      const res = await relay(get("/sse"), { app, access });
+      readers.push(res.body!.getReader());
+      await readers[i]!.read();
+    }
+    // One ask for each, before its answer went out.
+    expect([asked, state.reads]).toEqual([4, 0]);
+    recheckOpenAppConnections();
+    expect([asked, state.reads]).toEqual([7, 1]);
+    for (const reader of readers)
+      expect((await reader.read()).done).toBe(false);
+    for (const reader of readers) await reader.cancel();
+    await settlesTo(_testRelayInFlight, NO_PERMITS);
+  });
+
+  // Nothing announces a session that only expires, so no pass runs here: the
+  // relay itself asks before it answers.
+  for (const [what, path, method] of [
+    ["a page", "/cookies", "GET"],
+    ["an answer with no body", "/204", "GET"],
+    ["a HEAD", "/head-gzip", "HEAD"],
+  ] as const)
+    it(`answers 401, with nothing of the app's, when the session ended before ${what} came`, async () => {
+      up = startUpstream();
+      const app = appRecord(up.port);
+      const errors = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const res = await relay(get(path, { method }), {
+          app,
+          access: { allowed: () => false, ...registry(() => [app]) },
+        });
+        expect({
+          seen: up.seen.map((r) => r.path),
+          status: res.status,
+          body: await res.text(),
+          cookies: res.headers.getSetCookie(),
+          encoding: res.headers.get("Content-Encoding"),
+        }).toEqual({
+          seen: [path],
+          status: 401,
+          body: AUTH_REQUIRED_BODY,
+          cookies: [],
+          encoding: null,
+        });
+        // The app did nothing wrong.
+        expect(errors.mock.calls.length).toBe(0);
+      } finally {
+        errors.mockRestore();
+      }
+      expect(_testRelayInFlight()).toEqual(NO_PERMITS);
+    });
+
+  it("ends an upload that is still running, at once", async () => {
+    let connections = 0;
+    const slow = createServer((socket) => {
+      connections++;
+      socket.on("data", () => {});
+      socket.on("error", () => {});
+      socket.on("close", () => connections--);
+    });
+    await new Promise<void>((done) => slow.listen(0, "127.0.0.1", done));
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const app = appRecord((slow.address() as { port: number }).port);
+      let allowed = true;
+      const answer = relay(
+        get("/upload", {
+          method: "POST",
+          body: new ReadableStream<Uint8Array>({
+            async pull(c) {
+              await Bun.sleep(10);
+              c.enqueue(new Uint8Array(1024));
+            },
+          }),
+        }),
+        { app, access: { allowed: () => allowed, ...registry(() => [app]) } },
+      );
+      await settlesTo(() => connections, 1);
+      recheckOpenAppConnections();
+      expect(_testRelayInFlight()).toEqual({ total: 1, perApp: 1 });
+      allowed = false;
+      recheckOpenAppConnections();
+      const outcome = await Promise.race([
+        answer.then(async (r) => [r.status, await r.text()]),
+        Bun.sleep(1000).then(() => "still waits for the app"),
+      ]);
+      expect(outcome).toEqual([401, AUTH_REQUIRED_BODY]);
+      await settlesTo(() => connections, 0);
+      expect(errors.mock.calls.length).toBe(0);
+      expect(_testRelayInFlight()).toEqual(NO_PERMITS);
+    } finally {
+      errors.mockRestore();
+      slow.close();
+    }
+  });
+
+  it("finds on its own timer a session that only expired, and gives each permit back once", async () => {
+    _testSetAppAccessRecheckMs(20);
+    up = startUpstream();
+    const app = appRecord(up.port);
+    let expired = false;
+    let announced = false;
+    const access = {
+      // As the office's session check: the first one to find it expired
+      // announces it, which starts a pass inside this one.
+      allowed: () => {
+        if (expired && !announced) {
+          announced = true;
+          recheckOpenAppConnections();
+        }
+        return !expired;
+      },
+      ...registry(() => [app]),
+    };
+    const member = { id: "m1", name: "Casey" };
+    const ends = [];
+    for (let i = 0; i < 2; i++) {
+      const res = await relay(get("/sse"), { app, access, member });
+      const reader = res.body!.getReader();
+      await reader.read();
+      ends.push(streamEnd(reader));
+    }
+    // Someone else's, over several ticks of the timer.
+    const other = await relay(get("/sse"), {
+      app,
+      access: { allowed: () => true, ...registry(() => [app]) },
+    });
+    const otherReader = other.body!.getReader();
+    await Bun.sleep(100);
+    expect(_testRelayInFlight()).toEqual({ total: 3, perApp: 3 });
+    expired = true;
+    expect(await Promise.all(ends)).toEqual(["AbortError", "AbortError"]);
+    expect(announced).toBe(true);
+    expect(_testRelayInFlight()).toEqual({ total: 1, perApp: 1 });
+    expect((await otherReader.read()).done).toBe(false);
+    await otherReader.cancel();
+  });
+
+  it("asks about the app's record as it is now, and lets nobody on when it cannot be read", async () => {
+    // The app went to another owner agent, whose room this member can open.
+    up = startUpstream();
+    const old = appRecord(up.port, { createdByAgentId: "old" });
+    const now = appRecord(up.port, { createdByAgentId: "now" });
+    let readable = true;
+    const { registry: reg } = registry(() => {
+      if (!readable) throw new Error("apps.json is corrupt");
+      return [now];
+    });
+    const res = await relay(get("/sse"), {
+      app: old,
+      access: {
+        allowed: (app) => app.createdByAgentId === "now",
+        registry: reg,
+      },
+    });
+    expect(res.status).toBe(200);
+    const reader = res.body!.getReader();
+    recheckOpenAppConnections();
+    expect((await reader.read()).done).toBe(false);
+    readable = false;
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      recheckOpenAppConnections();
+    } finally {
+      errors.mockRestore();
+    }
+    expect(_testRelayInFlight()).toEqual(NO_PERMITS);
+    expect(await streamEnd(reader)).toBe("AbortError");
   });
 });
 

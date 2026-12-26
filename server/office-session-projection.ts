@@ -25,7 +25,7 @@ import {
   type UserRecord,
 } from "../shared/types.ts";
 import { sendApiTokenMessage } from "./api-tokens.ts";
-import { recheckOpenAppSockets } from "./app-ws-relay.ts";
+import { recheckOpenAppConnections } from "./app-lifecycle.ts";
 import { type AskChange } from "./asks.ts";
 import {
   type AskAudienceDeps,
@@ -1184,7 +1184,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
           ws.close(ACCESS_CHANGED_CLOSE_CODE, "access changed");
         } catch {}
       }
-      recheckOpenAppSockets();
+      recheckOpenAppConnections();
       extensionService?.revalidate();
       return;
     }
@@ -1231,7 +1231,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
       sendTasksTo(ws);
       sendCronjobsTo(ws);
     }
-    recheckOpenAppSockets();
+    recheckOpenAppConnections();
     extensionService?.revalidate();
   }
 

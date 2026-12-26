@@ -530,6 +530,7 @@ function dispatchAppHostRequest(
       peer: deps.peer,
       member: gate.ok ? gate.member : null,
       stranger: !gate.ok,
+      access: gate.ok ? { allowed: gate.allowed, registry } : undefined,
       proxySecret: () => deps.proxySecretFor(to),
     });
   };

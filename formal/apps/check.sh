@@ -126,6 +126,7 @@ models=(AppsBase AppsPublic)
 witnesses=(
   AppsBase:W_CallOwnerReach AppsBase:W_CallBase AppsBase:W_PrivCall
   AppsBase:W_Redeem AppsBase:W_Relay AppsBase:W_Frame AppsBase:W_StaleFrame
+  AppsBase:W_HttpFrame AppsBase:W_ConnectRefused AppsBase:W_RecheckEndsHttp
   AppsBase:W_RecheckCloses AppsBase:W_RolledBack AppsBase:W_HeirApp
   AppsBase:W_PreBootCall AppsBase:W_MovedDown AppsBase:W_SliderCut
   AppsBase:W_PassedStopped AppsBase:W_PassThrew AppsBase:W_KeptApp
@@ -146,6 +147,9 @@ mutants=(
   'noGenCheck:"noGenCheck","noPurge":AppsBase:SessionOnlyThatApp'
   'noPurge:"noPurge":AppsBase:DeleteEnds'
   'noRecheckOnKill:"noRecheckOnKill":AppsBase:RelayOnlyWithAccess'
+  'noAskAtOpen:"noAskAtOpen":AppsBase:RelayOnlyWithAccess'
+  'noHttpRecheck:"noHttpRecheck":AppsBase:RelayOnlyWithAccess'
+  'noHttpRecheckRemoved:"noHttpRecheck":AppsBase:KilledOrRemovedEnds'
   'noEvict:"noEvict":AppsBase:KilledOrRemovedEnds'
   'noLiveCheck:"noLiveCheck":AppsBase:SessionRowsLive'
   'noMoveApps:"noMoveApps":AppsBase:RemovedOwnsNothing'

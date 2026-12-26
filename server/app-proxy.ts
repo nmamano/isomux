@@ -29,8 +29,12 @@ import type { AppRecord } from "../shared/types.ts";
 import { APP_PROXY_SECRET_HEADER } from "./app-proxy-secret.ts";
 import {
   appRegistrationKey,
+  listLiveApps,
+  liveRegistration,
+  watchAppAccess,
   watchAppRetirement,
   watchStrangers,
+  type AppLister,
 } from "./app-lifecycle.ts";
 import {
   STRANGER_BODY_MAX_BYTES,
@@ -38,6 +42,7 @@ import {
   logRelayFailure,
   takeStrangerPlace,
 } from "./stranger-limits.ts";
+import type { AppRegistry } from "./app-registry.ts";
 import type { AppRuntime, AppSupervisor } from "./app-supervisor.ts";
 import { createAppPortCheck } from "./app-port-owner.ts";
 import { anyMemberOsUser } from "./member-os-users.ts";
@@ -53,6 +58,7 @@ import {
   APP_STOPPED_BODY,
   APP_UNREACHABLE_BODY,
   APP_NOT_RELAYED_BODY,
+  AUTH_REQUIRED_BODY,
   neutral,
 } from "./app-host-responses.ts";
 
@@ -351,6 +357,10 @@ export interface RelayContext {
   // (app-public.ts). Never inferred from a missing member: the office's own
   // requests and a screenshot capture have none either.
   stranger?: boolean;
+  // Whether the caller whom the gate admitted may still use the app, asked for
+  // as long as the request lives. Absent for a stranger (watchStrangers ends
+  // theirs) and for the office's own requests.
+  access?: { allowed: (app: AppRecord) => boolean; registry: AppRegistry };
   // The app's proxy secret (app-proxy-secret.ts). Throws when it cannot be
   // computed; the relay then answers 502 rather than relay without it.
   proxySecret: () => string;
@@ -539,6 +549,19 @@ export async function relayToApp(
     return neutral(429, APP_BUSY_BODY);
   }
 
+  // The caller may lose access at any moment until the last byte: while the app
+  // still thinks, or in the middle of an event stream that never ends.
+  const { access } = ctx;
+  let accessLost = false;
+  const recheckAccess = (list: AppLister = listLiveApps): void => {
+    if (!access || ac.signal.aborted) return;
+    const live = liveRegistration(list(access.registry), ctx.app);
+    if (live !== null && access.allowed(live)) return;
+    accessLost = true;
+    cutOff("access lost");
+  };
+  const stopWatchingAccess = access ? watchAppAccess(recheckAccess) : null;
+
   // Everything below releases EXACTLY ONCE, on every path out: a rejected
   // fetch, a bodyless response, the end of the stream, an error in it, the
   // client hanging up, a stall, or a throw nobody expected.
@@ -565,11 +588,13 @@ export async function relayToApp(
     disarmStall = null;
     req.signal.removeEventListener("abort", onClientGone);
     stopWatching();
+    stopWatchingAccess?.();
     permit.release();
     place?.release();
   };
-  // No line for an end that the stranger or the switch caused.
+  // No line for an end that the caller, their lost access or the switch caused.
   const logFailure = (text: string, error: unknown): void => {
+    if (accessLost) return;
     if (ctx.stranger && (req.signal.aborted || bodyTooLarge || madePrivate))
       return;
     logRelayFailure(
@@ -578,10 +603,12 @@ export async function relayToApp(
       error,
     );
   };
-  const failed = (): Response =>
-    bodyTooLarge
+  const failed = (): Response => {
+    if (accessLost) return neutral(401, AUTH_REQUIRED_BODY);
+    return bodyTooLarge
       ? neutral(413, APP_BODY_TOO_LARGE_BODY)
       : neutral(502, APP_UNREACHABLE_BODY);
+  };
 
   try {
     const url = new URL(req.url);
@@ -641,10 +668,15 @@ export async function relayToApp(
       ttfbTimer = null;
     }
 
+    // A session that only expired during the wait told nobody. The live record
+    // is read only on a "no": the registry is a file, and this runs for every
+    // request.
+    if (access && !access.allowed(ctx.app)) recheckAccess();
+
     // The headers can arrive before the deadline and this line can run after
-    // it: the timer, a hang-up or a retirement then aborted a fetch that had
-    // already resolved, and its body is dead. Answer as for an abort a moment
-    // earlier, not with a 200 that carries nothing.
+    // it: the timer, a hang-up, a retirement or a lost access then aborted a
+    // fetch that had already resolved, and its body is dead. Answer as for an
+    // abort a moment earlier, not with a 200 that carries nothing.
     if (ac.signal.aborted) {
       logFailure("upstream request aborted after headers:", ac.signal.reason);
       upstream.body?.cancel().catch(() => {});

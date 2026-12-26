@@ -12,7 +12,7 @@
 // a test can play the part Bun would play. The alternative was faking the
 // upstream, which would have tested the fake.
 
-import { describe, it, expect, afterEach, spyOn } from "bun:test";
+import { describe, it, expect, afterEach, beforeAll, spyOn } from "bun:test";
 import type { ServerWebSocket } from "bun";
 import {
   anOfficeWithAnApp,
@@ -20,6 +20,7 @@ import {
   signIn,
   registerApp,
   grantMemberAppRoom,
+  startFlatOffice,
 } from "./app-host-test-kit.ts";
 import type { TestServer } from "./harness.ts";
 import { appRegistry } from "../app-registry.ts";
@@ -29,11 +30,15 @@ import {
   APP_BUSY_BODY,
   APP_UNREACHABLE_BODY,
   APP_WS_UPGRADE_FAILED_BODY,
+  AUTH_REQUIRED_BODY,
 } from "../app-host-responses.ts";
 import {
   appRegistrationKey,
   closeStrangers,
+  recheckOpenAppConnections,
   retireAppRegistration,
+  _testResetAppLifecycles,
+  _testSetAppAccessRecheckMs,
 } from "../app-lifecycle.ts";
 import type { PublicDoor } from "../app-public.ts";
 import {
@@ -48,11 +53,16 @@ import {
   APP_WS_MAX_PROTOCOL_HEADER_BYTES,
   parseOfferedProtocols,
   relayWsToApp,
-  recheckOpenAppSockets,
   _testResetWsRelay,
   _testWsSocketsOpen,
   type AppRelayWsData,
 } from "../app-ws-relay.ts";
+
+// The first boot of a process loads what every later one shares, and on a busy
+// box that alone took the first case's 5 s.
+beforeAll(async () => {
+  await (await startFlatOffice(() => {})).stop();
+}, 30_000);
 
 let server: TestServer | null = null;
 const stoppers: Array<() => void> = [];
@@ -67,6 +77,7 @@ afterEach(async () => {
   // this one's teardown being wrong.
   await Bun.sleep(50);
   _testResetWsRelay();
+  _testResetAppLifecycles();
   _testResetStrangerLimits();
 });
 
@@ -148,7 +159,7 @@ function startApp(name: string): {
 // counting through. A Bun app cannot do this: it answers a close immediately.
 function startSilentApp(
   name: string,
-  opts: { closeOnConnect?: boolean } = {},
+  opts: { closeOnConnect?: boolean; greeting?: string } = {},
 ): void {
   const record = appRegistry.get(name);
   if (!record) throw new Error(`no registered app ${name}`);
@@ -169,6 +180,10 @@ function startSilentApp(
             "latin1",
           ),
         ];
+        if (opts.greeting !== undefined) {
+          const text = Buffer.from(opts.greeting, "utf8");
+          parts.push(Buffer.from([0x81, text.length]), text);
+        }
         if (opts.closeOnConnect) {
           const payload = Buffer.concat([
             Buffer.from([0x0f, 0xa1]), // 4001
@@ -257,7 +272,6 @@ describe("app-ws relay: the socket caps", () => {
     let allowed = true;
     const result = await open(srv, "hello", cookie, {
       canAccess: () => allowed,
-      recheckMs: 60_000,
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -266,7 +280,7 @@ describe("app-ws relay: the socket caps", () => {
     // open and keeps relaying. The office runs this on every session and access
     // change, so a recheck that closed healthy sockets would cut every app
     // socket in the office on any member's room edit.
-    recheckOpenAppSockets();
+    recheckOpenAppConnections();
     relay.onUpstreamMessage({ kind: "text", text: "still here" });
     expect({ closes: browser.closes, sent: browser.sent }).toEqual({
       closes: [],
@@ -274,18 +288,18 @@ describe("app-ws relay: the socket caps", () => {
     });
     // The same call, with access gone, closes it.
     allowed = false;
-    recheckOpenAppSockets();
+    recheckOpenAppConnections();
     expect(browser.closes).toEqual([{ code: 1008, reason: "session ended" }]);
   });
 
   it("rechecks on its own timer, with no office event to prompt it", async () => {
     // An idle socket is otherwise immortal: nothing else asks whether it may
     // still exist when the revocation fires no event (an expiry, say).
+    _testSetAppAccessRecheckMs(20);
     const { srv, cookie } = await office();
     let allowed = true;
     const result = await open(srv, "hello", cookie, {
       canAccess: () => allowed,
-      recheckMs: 20,
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -294,6 +308,33 @@ describe("app-ws relay: the socket caps", () => {
     expect(result.opened.browser.closes).toEqual([
       { code: 1008, reason: "session ended" },
     ]);
+  });
+
+  it("stops that timer when the last socket has ended", async () => {
+    // A socket that stays on the list is held, and asked, until the restart.
+    const period = 20_007;
+    _testSetAppAccessRecheckMs(period);
+    const started = spyOn(globalThis, "setInterval");
+    const stopped = spyOn(globalThis, "clearInterval");
+    try {
+      const { srv, cookie } = await office();
+      const first = await open(srv, "hello", cookie, {});
+      const second = await open(srv, "hello", cookie, {});
+      if (!first.ok || !second.ok) throw new Error("a socket was refused");
+      const timers = started.mock.results.filter(
+        (_, i) => started.mock.calls[i]![1] === period,
+      );
+      expect(timers.length).toBe(1);
+      const isStopped = () =>
+        stopped.mock.calls.some(([timer]) => timer === timers[0]!.value);
+      first.opened.relay.browserClosed(1000, "done");
+      expect(isStopped()).toBe(false);
+      second.opened.relay.browserClosed(1000, "done");
+      expect(isStopped()).toBe(true);
+    } finally {
+      started.mockRestore();
+      stopped.mockRestore();
+    }
   });
 
   it("refuses past the per-app cap and frees the slot when a socket ends", async () => {
@@ -806,7 +847,7 @@ describe("app-ws relay: a diagnosed fault reaches BOTH ends the same way", () =>
     // hash. The timer is pushed out of the way, so the close proves the office
     // rechecks open sockets on the sign-out itself.
     const { srv, cookie, app, rawSessionId } = await office();
-    const result = await open(srv, "hello", cookie, { recheckMs: 60_000 });
+    const result = await open(srv, "hello", cookie, {});
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     await srv.http("/auth/logout", { method: "POST", rawSessionId });
@@ -886,6 +927,105 @@ describe("app-ws relay: the pure rules", () => {
   });
 });
 
+// Nobody is told of a session that expires, or of an app that stops, during the
+// dial, so the relay asks once more before the upgrade (task deccd025).
+describe("app-ws relay: access lost during the dial, with no event", () => {
+  const member = (now: boolean) => {
+    let settled = false;
+    return {
+      settle: () => void (settled = true),
+      seams: { canAccess: () => !settled || now },
+    };
+  };
+  // `proof`: whether the door asks for a new proof, and what it then says.
+  const stranger = (now: PublicDoor, proof?: PublicDoor) => {
+    let door: PublicDoor = "open";
+    return {
+      settle: () => void (door = now),
+      seams: {
+        canAccess: () => false,
+        stranger: {
+          door: () => door,
+          prove: () =>
+            proof === undefined
+              ? null
+              : Promise.resolve().then(() => void (door = proof)),
+        },
+      },
+    };
+  };
+  for (const [who, make, refusal] of [
+    ["a member with no access now", () => member(false), "401"],
+    ["a member", () => member(true), null],
+    ["a stranger at a shut door", () => stranger("closed"), "502"],
+    ["a stranger whose app stopped", () => stranger("down"), "502"],
+    // The dial can outlast a proof. That alone cuts nobody off.
+    ["a stranger with an old proof", () => stranger("down", "open"), null],
+  ] as const)
+    it(`${refusal ? `refuses ${who}` : `opens for ${who}`}`, async () => {
+      const { srv, cookie, app } = await office();
+      const { settle, seams } = make();
+      const result = await open(srv, "hello", cookie, {
+        ...seams,
+        dial: async (opts) => {
+          const dialled = await dialAppUpstream(opts);
+          settle();
+          return dialled;
+        },
+      });
+      if (refusal === null) {
+        if (!result.ok) throw new Error(`refused: ${result.response.status}`);
+        await Bun.sleep(5);
+        const { relay, browser } = result.opened;
+        relay.onUpstreamMessage({ kind: "text", text: "hi" });
+        expect([browser.closes, browser.sent]).toEqual([[], ["hi"]]);
+        return;
+      }
+      expect(
+        result.ok
+          ? "opened"
+          : [result.response.status, await result.response.text()],
+      ).toEqual(
+        refusal === "401"
+          ? [401, AUTH_REQUIRED_BODY]
+          : [502, APP_UNREACHABLE_BODY],
+      );
+      // The app's side ends too, and the place comes back.
+      await until(() => _testWsSocketsOpen().total === 0);
+      await until(() => app.closes.length === 1);
+      expect(_testStrangersInFlight("ws").total).toBe(0);
+    });
+
+  // The app's close shares the handshake's read, so it arrives before a relay
+  // exists to hear it. A refusal must still count the app's side as gone, or
+  // the place is held until the office restarts.
+  for (const [what, seams, status, body] of [
+    ["too much sent", { bufferMaxBytes: 4 }, 503, APP_BUSY_BODY],
+    ["access lost", {}, 401, AUTH_REQUIRED_BODY],
+  ] as const)
+    it(`gives the place back when the app had already closed (${what})`, async () => {
+      const { srv, cookie } = await office();
+      while (stoppers.length > 0) stoppers.pop()!();
+      startSilentApp("hello", { greeting: "welcome", closeOnConnect: true });
+      let settled = false;
+      const result = await open(srv, "hello", cookie, {
+        ...seams,
+        canAccess: () => status !== 401 || !settled,
+        dial: async (opts) => {
+          const dialled = await dialAppUpstream(opts);
+          settled = true;
+          return dialled;
+        },
+      });
+      expect(
+        result.ok
+          ? "opened"
+          : [result.response.status, await result.response.text()],
+      ).toEqual([status, body]);
+      await until(() => _testWsSocketsOpen().total === 0);
+    });
+});
+
 // Someone let in by the door of a public app (task 505d8d4f). There is no
 // session to ask again: the door is asked instead.
 describe("app-ws relay: a stranger", () => {
@@ -899,7 +1039,6 @@ describe("app-ws relay: a stranger", () => {
       let answer: PublicDoor = "open";
       const result = await open(srv, "hello", "", {
         stranger: { door: () => answer },
-        recheckMs: 60_000,
         // No session is asked: these would refuse one.
         canAccess: () => false,
         memberName: () => null,
@@ -907,11 +1046,11 @@ describe("app-ws relay: a stranger", () => {
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       const { relay, browser } = result.opened;
-      recheckOpenAppSockets();
+      recheckOpenAppConnections();
       relay.onUpstreamMessage({ kind: "text", text: "still here" });
       expect([browser.closes, browser.sent]).toEqual([[], ["still here"]]);
       answer = now;
-      recheckOpenAppSockets();
+      recheckOpenAppConnections();
       expect(browser.closes).toEqual(closedByOffice);
     });
 
@@ -938,12 +1077,11 @@ describe("app-ws relay: a stranger", () => {
                   };
                 }),
         },
-        recheckMs: 60_000,
       });
       if (!result.ok) throw new Error("the socket was refused");
       const { relay, browser } = result.opened;
       fresh = false;
-      recheckOpenAppSockets();
+      recheckOpenAppConnections();
       await Bun.sleep(5);
       expect(browser.closes).toEqual([]);
       settle();
@@ -963,12 +1101,11 @@ describe("app-ws relay: a stranger", () => {
         door: () => answer,
         prove: () => (asked++, answer === "open" ? null : Promise.resolve()),
       },
-      recheckMs: 60_000,
     });
     if (!result.ok) throw new Error("the socket was refused");
     answer = "closed";
     asked = 0;
-    recheckOpenAppSockets();
+    recheckOpenAppConnections();
     expect(result.opened.browser.closes).toEqual(closedByOffice);
     expect(asked).toBe(0);
   });

@@ -108,12 +108,15 @@ HTTP request applies it from the revalidated office session.
 already resolves rather than discard it as a boolean. Refusals do not reveal
 whether an app exists.
 
-WebSocket authorization runs only at upgrade today. Add an app-socket registry
-keyed by registration and office session/user. Any lifecycle transition that
-removes access closes affected open sockets; otherwise a game, terminal, or
-dashboard could keep streaming indefinitely. App deletion and office-session
-revocation use the same close path. Access loss therefore takes effect on HTTP
-at the next request and on sockets immediately.
+Open connections are on one list (`watchAppAccess`, `server/app-lifecycle.ts`):
+each HTTP request of a signed-in caller from its start, and each WebSocket from
+the app's answer. Any lifecycle transition that removes access calls
+`recheckOpenAppConnections`, which asks each connection's session again and ends
+the ones that lost access; otherwise a game, terminal, or dashboard could keep
+streaming indefinitely. A timer runs the same check every 30 seconds, for a
+session that only expired. Both relays also ask once more after the app
+answered, before the browser gets anything. Access loss therefore takes effect
+at once, on HTTP and on sockets.
 
 ### API and UI
 

@@ -387,10 +387,13 @@ import {
   appSessionExpiresAt,
   invalidateAppRegistration,
 } from "./app-auth.ts";
-import { retireAppRegistration } from "./app-lifecycle.ts";
+import {
+  recheckOpenAppConnections,
+  retireAppRegistration,
+} from "./app-lifecycle.ts";
 import { previewAppGrant } from "./app-preview-grant.ts";
 import { describePortHolders } from "./app-port-owner.ts";
-import { recheckOpenAppSockets, type AppRelayWsData } from "./app-ws-relay.ts";
+import type { AppRelayWsData } from "./app-ws-relay.ts";
 import { type AppSupervisor } from "./app-supervisor.ts";
 import { appTokens, setAppOwnerAgentResolver } from "./app-tokens.ts";
 import { appMessageLimiter } from "./app-message-limits.ts";
@@ -1294,7 +1297,7 @@ function registerBootHooks(): void {
   // You > Sign-in sessions table consistent on the same events.
   setOnSessionsChanged(() => {
     emitSessionsList();
-    recheckOpenAppSockets();
+    recheckOpenAppConnections();
     extensionService?.revalidate();
     stepsChanged();
   });
