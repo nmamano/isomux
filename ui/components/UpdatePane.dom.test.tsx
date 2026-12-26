@@ -622,6 +622,123 @@ describe("a restart is due", () => {
   });
 });
 
+// Task b0cf7085: Ubuntu asks for a restart of the whole Hosted server. The
+// button is in the customer's cloud.isomux.com account, so an owner gets the
+// way there, and the office's own restart notice stands back.
+describe("the server needs a restart", () => {
+  const both = { restartDue: true, serverRestartDue: true } as const;
+  const upToDate: Status = {
+    ...oldStatus,
+    updateAvailable: false,
+    current: { release: "v2026.9.8", version: "v2026.9.8" },
+  };
+  const commits: Status = {
+    mode: "commit",
+    updateAvailable: true,
+    current: { release: null, sha: "x".repeat(40) },
+    latest: null,
+    releaseStanding: "unknown",
+    mainAhead: 3,
+    checkedAt: 1_800_000_000_000,
+  };
+  const progress = (result: "requested" | "running" | "failed"): Status =>
+    ({
+      ...upToDate,
+      progress: {
+        attempt: result === "requested" ? null : "a".repeat(32),
+        phase: result === "requested" ? null : "build",
+        result,
+      },
+    }) as Status;
+
+  // The notices of the pane, and of the text its copy button gives.
+  async function read(status: Status, role: "owner" | "member") {
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (s: string) => void (copied = s) },
+    });
+    const { view } = fixture(status, role);
+    await act(async () => {});
+    const section = view.container.querySelector("[data-server-restart-due]");
+    const link = section?.querySelector("a");
+    const seen = {
+      pane: [
+        section && "server",
+        view.queryByText(t("settings.update.restartDue")) && "office",
+      ].filter(Boolean),
+      link: link
+        ? [
+            new URL(link.href).origin,
+            link.target,
+            link.rel.includes("noopener"),
+          ]
+        : null,
+      restartsHere:
+        view.queryByRole("button", {
+          name: t("settings.update.restartNow"),
+        }) !== null,
+    };
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: t("common.copy") }));
+    });
+    expect(copied).not.toBe("");
+    const text = [
+      copied.includes("cloud.isomux.com") && "server",
+      copied.includes("/api/office/restart") && "office",
+    ].filter(Boolean);
+    view.unmount();
+    return { ...seen, text };
+  }
+
+  const LINK = ["https://cloud.isomux.com", "_blank", true];
+
+  it.each([
+    ["up to date", upToDate],
+    ["a new release", oldStatus],
+    ["new commits", commits],
+    ["no finished check", { ...upToDate, checkedAt: undefined }],
+    ["after a failed update", progress("failed")],
+  ] as [string, Status][])(
+    "%s: an owner gets the link to the cloud account, and no office restart",
+    async (_name, status) => {
+      expect(await read({ ...status, ...both }, "owner")).toEqual({
+        pane: ["server"],
+        link: LINK,
+        restartsHere: false,
+        text: ["server"],
+      });
+      expect((await read(status, "owner")).pane).toEqual([]);
+    },
+  );
+
+  it("a member keeps the office's notice and never sees the server's", async () => {
+    expect(await read({ ...upToDate, ...both }, "member")).toEqual({
+      pane: ["office"],
+      link: null,
+      restartsHere: false,
+      text: ["office"],
+    });
+    for (const status of [oldStatus, commits])
+      expect(
+        await read({ ...status, serverRestartDue: true }, "member"),
+      ).toEqual({ pane: [], link: null, restartsHere: false, text: [] });
+  });
+
+  // The cloud account's restart is a hard reset: it would cut the update.
+  it.each(["requested", "running"] as const)(
+    "a %s update: no restart notice of either kind",
+    async (result) => {
+      expect(await read({ ...progress(result), ...both }, "owner")).toEqual({
+        pane: [],
+        link: null,
+        restartsHere: false,
+        text: [],
+      });
+    },
+  );
+});
+
 // Task 24605cc1: the owner asks for a release check now. The status arrives as
 // an update_status frame, so these go through the store.
 describe("the release check button", () => {

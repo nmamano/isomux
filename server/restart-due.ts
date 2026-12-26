@@ -5,7 +5,7 @@
 // own (deploy/install.sh configure_needrestart), so the Updates pane shows
 // this instead and the owner picks the time.
 
-import { readFileSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 
 // A maps line: address, perms, offset, device, inode, then the pathname,
 // which can hold spaces. The kernel marks a file that is gone from disk with
@@ -24,6 +24,16 @@ export function restartDueFromMaps(maps: string): boolean {
     if (SYSTEM_PATH.test(path.slice(0, -DELETED.length))) return true;
   }
   return false;
+}
+
+// Ubuntu's packages create this file when an installed update, such as a new
+// kernel, takes effect only after a restart of the whole server. /run is a
+// tmpfs, so that restart removes it.
+export const REBOOT_REQUIRED_PATH = "/var/run/reboot-required";
+
+/** True when Ubuntu asks for a restart of the server; false on any error. */
+export function readServerRestartDue(path = REBOOT_REQUIRED_PATH): boolean {
+  return existsSync(path);
 }
 
 /** Reads this process's maps; false where there is no procfs. */

@@ -7,6 +7,7 @@ import {
   type SupportedLanguageCode,
 } from "../../shared/languages.ts";
 import { CopyButton } from "./CopyButton.tsx";
+import { Data } from "./Data.tsx";
 import { UpdateOutcomeNotes } from "./UpdateOverlay.tsx";
 import { LoadingDots } from "./LoadingDots.tsx";
 import { Btn } from "../integrations/kit.tsx";
@@ -14,10 +15,13 @@ import { ApiError, apiFetch } from "../api.ts";
 import type { UpdateStatusWire } from "../../shared/types.ts";
 import {
   buildCommitNotice,
+  restartNotice,
   type CommitNotice,
 } from "../../shared/update-notice.ts";
 
 const REPO = "nmamano/isomux";
+const CLOUD_HOST = "cloud.isomux.com";
+const CLOUD = `https://${CLOUD_HOST}`;
 
 // Where an image deployment's owner learns to deploy a release
 // (UpdateApply "image"; the server picks the platform).
@@ -120,6 +124,7 @@ function buildReleasePlainText(s: ReleaseStatus): string {
 function buildUpToDatePlainText(
   s: UpdateStatusWire | null,
   outcome: { at: string; messages: string[] } | undefined,
+  restart: ReturnType<typeof restartNotice>,
 ): string {
   const checked = !s || (!s.checksOff && s.checkedAt !== undefined);
   const lines = [checked ? "Up to date" : "No release check has finished"];
@@ -127,7 +132,7 @@ function buildUpToDatePlainText(
     lines.push("", runningLine(s));
     if (s.latest) lines.push(latestLine(s.latest));
   }
-  if (s?.restartDue) {
+  if (restart === "office") {
     lines.push(
       "",
       "Restart due: a system update replaced files the office runs. The office loads them when it restarts (POST /api/office/restart, owner or owner's agent).",
@@ -142,6 +147,11 @@ function buildUpToDatePlainText(
   }
   return lines.join("\n");
 }
+
+// Follows any of the texts above when the server itself needs a restart.
+const SERVER_RESTART_PLAIN_TEXT = `
+
+Server restart due: Ubuntu installed updates that take effect only after a restart of the whole server. The holder of this office's ${CLOUD_HOST} account restarts it there: the office's page, "Restart my server". It interrupts every agent.`;
 
 const code: React.CSSProperties = {
   fontFamily: "'JetBrains Mono', monospace",
@@ -594,6 +604,38 @@ function RestartDue() {
   );
 }
 
+// Ubuntu asks for a restart of the whole server (Hosted only). Its button is
+// in the customer's cloud.isomux.com account: the office never restarts the
+// server.
+function ServerRestartDue() {
+  const { t, rich } = useI18n();
+  return (
+    <section data-server-restart-due="" style={{ marginTop: 28 }}>
+      <h3 className="agent-settings-group-title" style={{ margin: 0 }}>
+        {t("settings.update.serverRestart.title")}
+      </h3>
+      <p style={{ ...textStyle, margin: "12px 0 0" }}>
+        {rich("settings.update.serverRestart.text", {
+          host: <Data>{CLOUD_HOST}</Data>,
+          strong: (chunk) => <strong>{chunk}</strong>,
+        })}
+      </p>
+      <div
+        style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}
+      >
+        <a
+          href={CLOUD}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{ ...buttonStyle, textDecoration: "none" }}
+        >
+          {t("settings.update.serverRestart.open")}
+        </a>
+      </div>
+    </section>
+  );
+}
+
 // The copy button's size, and the height of the Refresh button beside it.
 const COPY_SIZE = 28;
 
@@ -716,14 +758,17 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
     updateInfo !== null &&
     (updateInfo.checksOff === true || updateInfo.checkedAt === undefined);
 
+  const restart = restartNotice(updateInfo, sessionContext?.role);
+
   const getText = useCallback(
     () =>
-      release
+      (release
         ? buildReleasePlainText(release)
         : notice
           ? buildCommitPlainText(notice)
-          : buildUpToDatePlainText(updateInfo, quietOutcome),
-    [release, notice, updateInfo, quietOutcome],
+          : buildUpToDatePlainText(updateInfo, quietOutcome, restart)) +
+      (restart === "server" ? SERVER_RESTART_PLAIN_TEXT : ""),
+    [release, notice, updateInfo, quietOutcome, restart],
   );
 
   return (
@@ -776,7 +821,7 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
         ) : commit && notice ? (
           <>
             <CommitBody status={commit} notice={notice} />
-            {commit.restartDue && <RestartDue />}
+            {restart === "office" && <RestartDue />}
             <div
               style={{
                 display: "flex",
@@ -799,7 +844,7 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
                 {t("settings.update.upToDate")}
               </p>
             )}
-            {updateInfo?.restartDue && <RestartDue />}
+            {restart === "office" && <RestartDue />}
             {quietOutcome && (
               <UpdateOutcomeNotes
                 title={t("settings.update.lastUpdate", {
@@ -810,6 +855,7 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
             )}
           </>
         )}
+        {restart === "server" && <ServerRestartDue />}
       </div>
     </div>
   );

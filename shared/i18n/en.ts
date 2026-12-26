@@ -972,6 +972,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.update.restartNow": "Restart now",
   "settings.update.restartNowBusy": "Restart now ({count} busy)",
   "settings.update.restarting": "Restarting…",
+  "settings.update.serverRestart.title": "Your server needs a restart",
+  "settings.update.serverRestart.text":
+    "Ubuntu installed updates that take effect only after a server restart. In this office's {host} account, open the office's page and select <strong>Restart my server</strong>. The restart interrupts every agent and takes a couple of minutes.",
+  "settings.update.serverRestart.open": "Open cloud.isomux.com",
 
   "update.screen.title": "Updating Isomux",
   "update.screen.prepare": "Preparing",
@@ -5453,6 +5457,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "updateNotice.title.mainAhead": "Newer Commits on main",
   "updateNotice.pill.restartDue": "restart due",
   "updateNotice.title.restartDue": "Restart Due",
+  "updateNotice.pill.serverRestartDue": "server restart due",
   "updateNotice.running": "commit {sha}",
   "updateNotice.identity.noLatest": "You're on {running}.",
   "updateNotice.identity.current": "You're on {running} (latest release).",

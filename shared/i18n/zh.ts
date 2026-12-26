@@ -886,6 +886,10 @@ export const zh: Catalog = {
   "settings.update.restartNow": "立即重启",
   "settings.update.restartNowBusy": "立即重启（{count} 个忙碌）",
   "settings.update.restarting": "正在重启…",
+  "settings.update.serverRestart.title": "你的服务器需要重启",
+  "settings.update.serverRestart.text":
+    "Ubuntu 安装的更新在服务器重启后才会生效。请在此办公室的 {host} 账户中打开办公室页面，然后选择<strong>重启我的服务器</strong>。重启会中断所有智能体，需要几分钟。",
+  "settings.update.serverRestart.open": "打开 cloud.isomux.com",
 
   "update.screen.title": "正在更新 Isomux",
   "update.screen.prepare": "正在准备",
@@ -4982,6 +4986,7 @@ export const zh: Catalog = {
   "updateNotice.title.mainAhead": "main 上有更新的提交",
   "updateNotice.pill.restartDue": "需要重启",
   "updateNotice.title.restartDue": "需要重启",
+  "updateNotice.pill.serverRestartDue": "服务器需要重启",
   "updateNotice.running": "提交 {sha}",
   "updateNotice.identity.noLatest": "当前使用 {running}。",
   "updateNotice.identity.current": "当前使用 {running}（最新版本）。",

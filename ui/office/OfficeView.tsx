@@ -66,7 +66,10 @@ import type { AgentInfo } from "../../shared/types.ts";
 import { DESK_COUNT, isBackSeat, hasBackRoom } from "../../shared/desks.ts";
 import { Vignette } from "./Vignette.tsx";
 import { BackRoomScreen } from "./back-room/BackRoomScreen.tsx";
-import { buildCommitNotice } from "../../shared/update-notice.ts";
+import {
+  buildCommitNotice,
+  restartNotice,
+} from "../../shared/update-notice.ts";
 import { askCounts, openAsks } from "../asks-sync.ts";
 import {
   OfficeInstallNotice,
@@ -186,10 +189,11 @@ export function OfficeView({
     answeredAsks,
     hasReceivedInitialState,
     asksLoaded,
+    sessionContext,
   } = useAppState();
-  // A package upgrade replaced a file the office runs (server/restart-due.ts).
-  // An available update wins the pill: it restarts the office too.
-  const restartDue = updateInfo?.restartDue === true;
+  // An available update wins the pill: it restarts the office too, and the
+  // Updates pane it opens also shows a due restart of the server.
+  const restart = restartNotice(updateInfo, sessionContext?.role);
   const askCountByAgent = useMemo(
     () => askCounts(openAsks(asks, answeredAsks)),
     [asks, answeredAsks],
@@ -510,7 +514,7 @@ export function OfficeView({
           dotHold={dotHold}
           actions={officeActions}
           updateAvailable={updateAvailable}
-          restartDue={restartDue}
+          restart={restart}
           onOpenUpdate={onOpenUpdate}
           onShowSidebar={onShowSidebar}
         />
@@ -606,12 +610,14 @@ export function OfficeView({
                   ))}
               </div>
             )}
-            {(updateAvailable || restartDue) && (
+            {(updateAvailable || restart) && (
               <span
                 onClick={onOpenUpdate}
                 title={
                   !updateAvailable
-                    ? t("updateNotice.title.restartDue")
+                    ? restart === "server"
+                      ? t("settings.update.serverRestart.title")
+                      : t("updateNotice.title.restartDue")
                     : updateInfo?.mode === "commit"
                       ? buildCommitNotice(i18n, updateInfo)?.notice
                       : t("updateNotice.title.newRelease")
@@ -638,7 +644,9 @@ export function OfficeView({
                   }}
                 />
                 {!updateAvailable
-                  ? t("updateNotice.pill.restartDue")
+                  ? restart === "server"
+                    ? t("updateNotice.pill.serverRestartDue")
+                    : t("updateNotice.pill.restartDue")
                   : updateInfo?.mode === "commit"
                     ? (buildCommitNotice(i18n, updateInfo)?.pill ??
                       t("updateNotice.pill.updateAvailable"))

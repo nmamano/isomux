@@ -23,6 +23,9 @@ export type UpdateStatusWire =
       // replaced on disk: the office runs the old copy until it restarts
       // (server/restart-due.ts). Absent: false.
       restartDue?: boolean;
+      // Hosted only: Ubuntu asks for a restart of the whole server
+      // (readServerRestartDue). Present only while it is due.
+      serverRestartDue?: true;
       // When the last completed release check ended, epoch ms. Absent: none
       // completed since the office started.
       checkedAt?: number;
@@ -48,6 +51,7 @@ export type UpdateStatusWire =
       updateAvailable: boolean;
       // As in commit mode.
       restartDue?: boolean;
+      serverRestartDue?: true;
       checkedAt?: number;
       checksOff?: true;
       // What this box runs: the exact release tag when pinned to one, else

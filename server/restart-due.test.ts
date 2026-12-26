@@ -4,7 +4,7 @@
 // a file under /usr or /lib* that the kernel marks " (deleted)". Zero LLM.
 
 import { describe, expect, it } from "bun:test";
-import { restartDueFromMaps } from "./restart-due.ts";
+import { readServerRestartDue, restartDueFromMaps } from "./restart-due.ts";
 
 // One maps line: address range, perms, offset, device, inode, then the
 // pathname column, padded the way the kernel pads it.
@@ -71,4 +71,15 @@ describe("restartDueFromMaps", () => {
       ]);
     }
   });
+});
+
+// The file itself, there or not: server/test-support/server-restart-due.test.ts.
+it("a path that cannot be read is no server restart, and no throw", () => {
+  // ENOTDIR and ENAMETOOLONG: neither is the plain "no such file".
+  for (const path of [
+    `${import.meta.path}/reboot-required`,
+    `/${"x".repeat(5000)}`,
+  ])
+    expect(readServerRestartDue(path)).toBe(false);
+  expect(readServerRestartDue(import.meta.path)).toBe(true);
 });

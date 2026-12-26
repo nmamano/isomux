@@ -6855,7 +6855,13 @@ function runBackgroundBoot(
     onUpdateChange((status) => {
       broadcast({ type: "update_status", ...status });
     });
-    startUpdateChecker();
+    startUpdateChecker({
+      hosted: () =>
+        isHostedAccess(
+          startOpts.installKind ?? INSTALL_KIND,
+          loadServerConfig().publicOrigin,
+        ),
+    });
   }
 
   agentManager.configureAgentTurnDeps();

@@ -983,6 +983,10 @@ Coses que pots fer per ell:
   "settings.update.restartNow": "Reinicia ara",
   "settings.update.restartNowBusy": "Reinicia ara ({count} ocupats)",
   "settings.update.restarting": "Reiniciant…",
+  "settings.update.serverRestart.title": "El teu servidor necessita un reinici",
+  "settings.update.serverRestart.text":
+    "Ubuntu ha instal·lat actualitzacions que només tenen efecte després de reiniciar el servidor. Al compte de {host} d'aquesta oficina, obre la pàgina de l'oficina i selecciona <strong>Reinicia el meu servidor</strong>. El reinici interromp tots els agents i triga un parell de minuts.",
+  "settings.update.serverRestart.open": "Obre cloud.isomux.com",
 
   "update.screen.title": "Actualitzant Isomux",
   "update.screen.prepare": "Preparant",
@@ -5605,6 +5609,7 @@ Coses que pots fer per ell:
   "updateNotice.title.mainAhead": "Hi ha commits més nous a main",
   "updateNotice.pill.restartDue": "reinici pendent",
   "updateNotice.title.restartDue": "Reinici pendent",
+  "updateNotice.pill.serverRestartDue": "reinici del servidor pendent",
   "updateNotice.running": "el commit {sha}",
   "updateNotice.identity.noLatest": "Estàs a {running}.",
   "updateNotice.identity.current": "Estàs a {running} (l'última versió).",

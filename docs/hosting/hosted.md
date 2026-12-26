@@ -74,6 +74,14 @@ pane and apply it. Finish active agent work first: the update restarts the
 office. Keep the pane open through the restart, then refresh when it offers.
 If the new version cannot start, the updater restores the previous code and state.
 
+## Restart the server
+
+Ubuntu installs its security updates by itself. Some take effect only after a
+restart of the server: the office header then tells the owners. Sign in to the
+[Hosted Isomux dashboard](https://cloud.isomux.com), open the office's page and
+select **Restart my server**. The restart interrupts every agent and takes a
+couple of minutes.
+
 <!-- include: backup -->
 
 For browser control and deployment boundaries, see the

@@ -39,7 +39,11 @@ const quiet: Status = {
   apply: { kind: "host" },
 };
 
-function office(status: Status, isMobile: boolean) {
+function office(
+  status: Status,
+  isMobile: boolean,
+  role: "owner" | "member" = "owner",
+) {
   let opened = 0;
   const noop = () => {};
   const view = render(
@@ -65,15 +69,34 @@ function office(status: Status, isMobile: boolean) {
         isMobile,
         updateAvailable: status.updateAvailable,
         updateInfo: status,
+        sessionContext: {
+          userId: role,
+          username: role,
+          role,
+          currentSessionPrefix: "session",
+          connectionId: "connection",
+        },
       },
     ),
   );
   return { view, opened: () => opened };
 }
 
+// Task b0cf7085: when the whole server needs a restart, only an owner reads
+// that, and it stands in for the office's notice. The other statuses of the
+// two: UpdatePane.dom.test.tsx.
+const serverToo: Status = {
+  ...quiet,
+  restartDue: true,
+  serverRestartDue: true,
+};
+
 describe("the restart-due notice in the office header", () => {
   it("on desktop, shows on its own and opens the Updates pane", async () => {
-    const { view, opened } = office({ ...quiet, restartDue: true }, false);
+    const { view, opened } = office(serverToo, false, "member");
+    expect(
+      view.queryByText(t("updateNotice.pill.serverRestartDue")),
+    ).toBeNull();
     const pill = view.getByText(t("updateNotice.pill.restartDue"));
     await act(async () => {
       fireEvent.click(pill);
@@ -83,13 +106,39 @@ describe("the restart-due notice in the office header", () => {
   });
 
   it("on a phone, shows its dot and opens the Updates pane", async () => {
-    const { view, opened } = office({ ...quiet, restartDue: true }, true);
+    const { view, opened } = office(serverToo, true, "member");
+    expect(
+      view.queryByTitle(t("settings.update.serverRestart.title")),
+    ).toBeNull();
     const dot = view.getByTitle(t("updateNotice.title.restartDue"));
     await act(async () => {
       fireEvent.click(dot);
     });
     expect(opened()).toBe(1);
     view.unmount();
+  });
+
+  it("tells an owner about the server instead, on desktop and on a phone", async () => {
+    const desk = office(serverToo, false, "owner");
+    expect(desk.view.queryByText(t("updateNotice.pill.restartDue"))).toBeNull();
+    await act(async () => {
+      fireEvent.click(
+        desk.view.getByText(t("updateNotice.pill.serverRestartDue")),
+      );
+    });
+    expect(desk.opened()).toBe(1);
+    desk.view.unmount();
+    const phone = office(serverToo, true, "owner");
+    expect(
+      phone.view.queryByTitle(t("updateNotice.title.restartDue")),
+    ).toBeNull();
+    await act(async () => {
+      fireEvent.click(
+        phone.view.getByTitle(t("settings.update.serverRestart.title")),
+      );
+    });
+    expect(phone.opened()).toBe(1);
+    phone.view.unmount();
   });
 
   it("is absent when no restart is due", () => {
@@ -103,24 +152,26 @@ describe("the restart-due notice in the office header", () => {
 
   it("gives way to an available update, on desktop and on a phone", () => {
     const both: Status = {
-      ...quiet,
+      ...serverToo,
       updateAvailable: true,
       latest: { tag: "v2026.9.9", publishedAt: null, url: null },
-      restartDue: true,
     };
     const desk = office(both, false);
     expect(
       desk.view.queryByText(t("updateNotice.pill.newRelease")),
     ).not.toBeNull();
-    expect(desk.view.queryByText(t("updateNotice.pill.restartDue"))).toBeNull();
+    for (const key of ["restartDue", "serverRestartDue"] as const)
+      expect(desk.view.queryByText(t(`updateNotice.pill.${key}`))).toBeNull();
     desk.view.unmount();
     const phone = office(both, true);
     expect(
       phone.view.queryByTitle(t("updateNotice.title.newRelease")),
     ).not.toBeNull();
-    expect(
-      phone.view.queryByTitle(t("updateNotice.title.restartDue")),
-    ).toBeNull();
+    for (const key of [
+      "updateNotice.title.restartDue",
+      "settings.update.serverRestart.title",
+    ] as const)
+      expect(phone.view.queryByTitle(t(key))).toBeNull();
     phone.view.unmount();
   });
 });

@@ -14,7 +14,7 @@
 // message. The translator arrives first (ruling 18); nothing here reads a
 // global.
 
-import type { UpdateStatusWire } from "./types.ts";
+import type { UpdateStatusWire, UserRole } from "./types.ts";
 import type { Translator } from "./i18n/translate.ts";
 
 type CommitStatus = Extract<UpdateStatusWire, { mode: "commit" }>;
@@ -26,6 +26,22 @@ export interface CommitNotice {
   title: string;
   // The compact notice paragraph.
   notice: string;
+}
+
+// The restart notice this reader sees. "server": the whole Hosted server, for
+// office owners only, because the button is in the customer's cloud.isomux.com
+// account; it stands in for "office", since that restart also loads the files
+// the office runs. None of it while an update is requested or runs: the
+// button resets the server, which would cut the update.
+export function restartNotice(
+  s: UpdateStatusWire | null,
+  role: UserRole | undefined,
+): "server" | "office" | null {
+  if (!s) return null;
+  const update = s.mode === "release" ? s.progress?.result : undefined;
+  if (update === "requested" || update === "running") return null;
+  if (s.serverRestartDue && role === "owner") return "server";
+  return s.restartDue ? "office" : null;
 }
 
 // Null when the status carries no notice (quiet states).
