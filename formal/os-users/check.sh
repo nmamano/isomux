@@ -8,6 +8,7 @@
 # breaks that invariant, so a change that fixes a finding or hides it fails
 # here until the spec and the .cfg change with it. Any other model passes
 # when TLC finds no violation. A witness passes when TLC reaches it.
+# A cfg whose name starts with Fd checks Folders.tla, any other MC.tla.
 #
 # Needs java 11 or newer. Fetches tla2tools.jar once into the cache folder and
 # checks its sha256. Env: TLC_WORKERS (default 4), TLC_HEAP (default 2g),
@@ -41,6 +42,14 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT TERM
 cp "$here"/*.tla "$work"/
 
+# module_of <cfg file>: the spec a cfg checks.
+module_of() {
+  case $(basename "$1") in
+    Fd* | W-W_Fd*) echo Folders ;;
+    *) echo MC ;;
+  esac
+}
+
 # tlc <cfg file> <log file>: runs TLC, echoes its exit code. Deadlock
 # checking is off: the model checks safety only, and a behaviour that has
 # spent its root commands may stop.
@@ -48,7 +57,7 @@ tlc() {
   local code=0
   (cd "$work" && java -Xmx"$heap" -XX:+UseParallelGC -Djava.io.tmpdir="$work" \
     -cp "$jar" tlc2.TLC -deadlock -workers "$workers" -metadir "$work/states-$RANDOM" \
-    -config "$1" MC.tla) >"$2" 2>&1 || code=$?
+    -config "$1" "$(module_of "$1")".tla) >"$2" 2>&1 || code=$?
   rm -rf "$work"/states-*
   echo "$code"
 }
@@ -94,7 +103,10 @@ declare -A witness_model=([W_EnableNew]=MCEnableNew [W_EnableReopen]=MCEnableReo
   [W_PrivateGroupRefused]=MCAdoptedSharedGroup [W_KillLoopScans]=MCCloseFixedLoop
   [W_ReopenRefused]=MCReopenOther [W_AppsStopRefused]=MCAppsShared
   [W_AppsCheckedShared]=MCAppsShared [W_AppsCheckedAdopted]=MCAppsAdopted
-  [W_AppsCheckedLast]=MCAppsReopen [W_AppsAfterReopen]=MCAppsReopen)
+  [W_AppsCheckedLast]=MCAppsReopen [W_AppsAfterReopen]=MCAppsReopen
+  [W_FdKeepsOwn]=FdCode [W_FdKeepsMember]=FdCode [W_FdAppStays]=FdCode
+  [W_FdKilledPassed]=FdCode [W_FdHeirIsolated]=FdHeir [W_FdGivenBack]=FdCode
+  [W_FdBrokenTakes]=FdBroken)
 
 # check_witness <witness>: its model (MCWitness if none above) with that
 # witness as its only invariant.
@@ -118,13 +130,18 @@ models=(MCCode MCOfficeMember MCShared MCEnableNew MCEnableReopen MCEnableExisti
   MCCloseAtomic MCCloseFixedLoop MCReopenOther MCReopenOtherNoCheck
   MCReopenProc MCReopenSignal MCRootGrant MCRootGrantLate MCAdoptedRoot MCAdoptedSharedGroup
   MCAdoptedSharedGroupNoCheck MCSharedGroupBroker MCBrokerNoPeer MCLockdown MCRescue MCRescueUnlockAll
-  MCAppsShared MCAppsSharedOld MCAppsSharedNoCheck MCAppsAdopted MCAppsAdoptedOld MCAppsReopen MCAppsReopenLeft)
+  MCAppsShared MCAppsSharedOld MCAppsSharedNoCheck MCAppsAdopted MCAppsAdoptedOld MCAppsReopen MCAppsReopenLeft
+  FdCode FdClosed FdAdopted FdShared FdHeir FdBroken FdOld FdOldTwoMoves FdRecords
+  FdBrokenOpen FdNoMove FdNoOneHost FdNoOff FdNoRevive FdNoHeir FdNoBack FdNoResume
+  FdLateUser FdDroppedTie)
 witnesses=(W_AgentRuns W_Fork W_FakeEnv W_BrokerOwn W_RuntimeLinked W_LinkOutlivesSource
   W_RunnerRefused W_NotReady W_CronFired W_SshLogin W_UserUnitFired
   W_DisableDone W_ReEnabled W_Removed W_RootCheckRefused W_KillLoopScans
   W_LockedStopped W_Unlocked W_EnableNew W_EnableReopen W_EnableExisting
   W_EnableResume W_PrivateGroupRefused W_ReopenRefused W_AppsStopRefused
-  W_AppsCheckedShared W_AppsCheckedAdopted W_AppsCheckedLast W_AppsAfterReopen)
+  W_AppsCheckedShared W_AppsCheckedAdopted W_AppsCheckedLast W_AppsAfterReopen
+  W_FdKeepsOwn W_FdKeepsMember W_FdAppStays W_FdKilledPassed W_FdHeirIsolated
+  W_FdGivenBack W_FdBrokenTakes)
 
 if [ $# -gt 0 ]; then
   for name in "$@"; do

@@ -4,6 +4,8 @@
 
 Split mode (the server on its own OS user, internal-docs/os-user-split-design.md) is off in this version: `server/split/start.ts` refuses `ISOMUX_AGENT_RUNNER` outside the test rig. It uses the same runner and peer check as a member runner, so the runner steps here cover it; its server-side checks are not modelled.
 
+`Folders.tla` is a small model of its own: which folder an agent, an app or a schedule may have when it runs as the office user (`server/office-folder-rule.ts`, design 2.3, 2.4 and 3.2), see [The folder models](#the-folder-models).
+
 ## Run it
 
 ```
@@ -89,7 +91,7 @@ Other assumptions:
 | `MCNoFence`                   | Mutant: the office reads a path an isolated agent names.                                                                                                       | Breaks `NoForeignRead`.                                                                                                                                 |
 | `MCLinkWritable`              | Mutant: the runtime links the code file, which a package manager can make world-writable later.                                                                | Breaks `NoForeignWrite`.                                                                                                                                |
 | `MCNoReach`                   | Mutant: an isolated member reaches an office-user agent.                                                                                                       | Breaks `NoForeignExec`.                                                                                                                                 |
-| `MCNoFolderRule`              | Mutant: a moved agent keeps a folder of the old member's user.                                                                                                 | Breaks `NoForeignExec`.                                                                                                                                 |
+| `MCNoFolderRule`              | Mutant: a moved agent keeps a folder of another member's user.                                                                                                 | Breaks `NoForeignExec`.                                                                                                                                 |
 | `MCRemoveWithRecord`          | Mutant: a member with an OS user can be removed.                                                                                                               | Breaks `RemovedRunsNothing`.                                                                                                                            |
 | `MCClose`                     | The code's disable: the account expires first, then `kill -1` as the user, then the crontab and `at` jobs (a process still alive could plant them again).      | Holds, also `RemovedRunsNothing`.                                                                                                                       |
 | `MCCloseAtomic`               | Mutant: the old disable (the processes end before the crontab, the `at` jobs and the expiry) with an atomic `pkill`.                                           | Breaks `DisableCloses` (H1 alone).                                                                                                                      |
@@ -141,6 +143,34 @@ Results, 4 TLC workers on a desktop box, 2026-12-19 (task fda8694b). A green mod
 The apps models (2026-12-26, task 0b07e33e), a few seconds each: `MCAppsShared` 2,112 distinct states, `MCAppsAdopted` 492, `MCAppsReopen` 7,060. The states of the other models did not change.
 
 Trace lengths of the red models: `MCFallback` 3, `MCRunnerNoPeer` 2, `MCEnvMisroute` 2, `MCKillAsOffice` 3, `MCNoFence` 2, `MCLinkWritable` 2, `MCHomeOxNoCheck` 2, `MCOfficeGroupNoCheck` 2, `MCNoReach` 2, `MCNoFolderRule` 2, `MCRemoveWithRecord` 2, `MCCloseAtomic` 14, `MCCloseFixedLoop` 19, `MCReopenOtherNoCheck` 25, `MCReopenProc` 26, `MCReopenSignal` 26, `MCRootGrantLate` 17, `MCAdoptedRoot` 5, `MCAdoptedSharedGroupNoCheck` 2, `MCBrokerNoPeer` 2, `MCLockdown` 7, `MCRescueUnlockAll` 14, `MCAppsSharedOld` 6, `MCAppsSharedNoCheck` 6, `MCAppsAdoptedOld` 10, `MCAppsReopenLeft` 25. Every witness is reachable.
+
+### The folder models
+
+`Folders.tla` has one agent and one app or schedule, which the agent made or not, the members `mA`, `mB` and the heir `mH`, and a folder that `mA`'s OS user owns. The steps are the manager change (between hosts and on one host), the enable and the disable of an OS user, the kill, the revive, the resume of an old conversation, the removal of a member to the heir, the restore, and a tie file that becomes unreadable. `NoForeignFolder`: nothing that runs as the office user has a folder of an OS user that another member runs as now, or ran as when no disable locks it (an adopted user). The rule reads the ties, as `foreignOsUids` does, and `Asks` lists the changes that ask it.
+
+| Model           | What changes                                                                                        | Expected                             |
+| --------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `FdCode`        | The code. Every host can enter the folder.                                                          | Holds.                               |
+| `FdClosed`      | Only the OS user itself can enter its folder.                                                       | Holds.                               |
+| `FdAdopted`     | `uA` is a person's user, which a disable does not lock.                                             | Holds.                               |
+| `FdShared`      | `mA` and `mB` on one user.                                                                          | Holds.                               |
+| `FdHeir`        | The heir can have an OS user too.                                                                   | Holds.                               |
+| `FdBroken`      | The tie file can become unreadable.                                                                 | Holds: each folder then goes.        |
+| `FdOld`         | Mutant: only the move between hosts asks, and it compares with the old manager's user alone.        | Breaks it.                           |
+| `FdOldTwoMoves` | Mutant: each change compares with the old manager's user alone, and no disable runs.                | Breaks it: `mA` to `mB` to the heir. |
+| `FdRecords`     | Mutant: the rule reads the members of today and not the ties.                                       | Breaks it.                           |
+| `FdBrokenOpen`  | Mutant: `FdAdopted`, and an unreadable tie file takes no folder.                                    | Breaks it.                           |
+| `FdNo<change>`  | Mutants: one change does not ask (`Move`, `OneHost`, `Off`, `Revive`, `Heir`, `Back`, `Resume`).    | Each breaks it.                      |
+| `FdLateUser`    | Known limit: a member gets an OS user while an agent of another member already works in its folder. | Breaks it (design 3.2).              |
+| `FdDroppedTie`  | Known limit: a new record of a shared user drops the member who left it from its tie.               | Breaks it (design 3.2).              |
+
+`FdNoHeir` has an adopted `uA`: a disable locks any other user, and a removed member gets no OS user before the restore, which gives the record back. The green models have 2,120 to 21,048 states and take a second each; the red traces are 2 to 7 states long.
+
+Witnesses: `W_FdKeepsOwn` (after a disable, the agent keeps a folder of its manager's own former user), `W_FdKeepsMember` (a move to a member keeps the folder), `W_FdAppStays`, `W_FdKilledPassed`, `W_FdHeirIsolated`, `W_FdGivenBack`, `W_FdBrokenTakes`.
+
+Left out: a folder that a person chooses by hand, a part of a path that the office cannot read, write access by ACL, a repair of the tie file (while it cannot be read, every change takes the folder, so nothing foreign passes in that time), and a stop of the server inside a step.
+
+### Attackers and other notes
 
 **Why one attacker is enough.** In most models `mA` and `mB` are alike (each on a user of its own, the same groups, the same guards), so `mA` as the attacker stands for both. The models that are not alike:
 

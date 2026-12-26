@@ -5122,7 +5122,19 @@ Coses que pots fer per ell:
   "systemEntries.hostMove.failed":
     "El canvi de responsable ha fallat, i no ha canviat res: {reason}",
   "systemEntries.hostMove.moving":
-    "L'agent s'està movent a un altre usuari del sistema. Torna-ho a provar quan acabi.",
+    "L'agent està canviant de responsable o d'usuari del sistema. Torna-ho a provar quan acabi.",
+  "systemEntries.officeFolder.foreign":
+    "Una part de {from} pertany a l'usuari del sistema d'un altre membre, així que l'agent ara treballa a {to}.",
+  "systemEntries.officeFolder.unchecked":
+    "Isomux no ha pogut comprovar a qui pertany {from}, així que l'agent ara treballa a {to}. Demana a un propietari de l'oficina que revisi els registres del servei d'Isomux.",
+  "systemEntries.officeFolder.madeOff":
+    "Una part de l'antiga carpeta d'aquestes aplicacions i programacions pertany a l'usuari del sistema d'un altre membre: {names}. Estan desactivades, i ara la seva carpeta és {to}. Revisa la carpeta i torna-les a activar.",
+  "systemEntries.officeFolder.madeOffUnchecked":
+    "Isomux no ha pogut comprovar a qui pertany l'antiga carpeta d'aquestes aplicacions i programacions: {names}. Estan desactivades, i ara la seva carpeta és {to}. Demana a un propietari de l'oficina que revisi els registres del servei d'Isomux. Revisa la carpeta i torna-les a activar.",
+  "systemEntries.officeFolder.reasonForeign":
+    "Una part d'ella pertany a l'usuari del sistema d'un altre membre.",
+  "systemEntries.officeFolder.reasonUnchecked":
+    "Isomux no ha pogut comprovar a qui pertany. Demana a un propietari de l'oficina que revisi els registres del servei d'Isomux.",
   "systemEntries.hostMove.left.one":
     "{count} conversa no s'ha mogut amb l'agent: {reason}.",
   "systemEntries.hostMove.left.other":
@@ -5610,9 +5622,9 @@ Coses que pots fer per ell:
   "systemEntries.scheduleRun.stoppedByPack":
     "Execució aturada: el paquet de permisos de {member} només permet programacions que envien un missatge a un agent.",
   "systemEntries.scheduleRun.hostMoving":
-    "Aquesta programació s'està movent a un altre usuari del sistema. Torna-ho a provar quan acabi.",
+    "Aquesta programació està canviant de propietari o d'usuari del sistema. Torna-ho a provar quan acabi.",
   "systemEntries.scheduleRun.oldHost":
-    "Aquesta execució no pot continuar, perquè es va executar com un altre usuari del sistema.",
+    "Aquesta execució no pot continuar, perquè ara la seva programació té un altre usuari del sistema o una altra carpeta.",
   "systemEntries.scheduleRun.jobDeleted":
     "Execució aturada: s'ha eliminat la programació.",
   "systemEntries.scheduleRun.sendFailed": "No s'ha pogut enviar: {error}",

@@ -185,7 +185,6 @@ import {
 } from "./agent-folder.ts";
 import { modelFamilyMismatchError } from "./agent-validators.ts";
 import type { Cronjob, CronjobTarget } from "../shared/types.ts";
-import type { ScheduleOf } from "./cronjob-host-hold.ts";
 import {
   LOBBY_ROOM_ID,
   cronjobRunStreamId,
@@ -829,7 +828,11 @@ import {
   type JudgedSchedules,
 } from "./agent-host-move.ts";
 import { memberSwitchRunning, runForMember } from "./agent-host-work.ts";
-import { wireAgentHostMove } from "./agent-host-move-wiring.ts";
+import {
+  cronjobMadeBy,
+  leavesOfficeFolder,
+  wireAgentHostMove,
+} from "./agent-host-move-wiring.ts";
 import { identityFromSession } from "./identity/session.ts";
 
 // Wired when this module loads, not in startServer: runOfficeMain connects the
@@ -3167,7 +3170,7 @@ async function transferAgentManager(
       ok: false,
       status: 409,
       code: "move_in_progress",
-      reason: `${before.name} is moving to another OS user. Try again after that manager change.`,
+      reason: `${before.name} is getting a new manager. Try again when that has ended.`,
     };
   const from = before.userId;
   if (from === toUserId) return before;
@@ -3179,7 +3182,7 @@ async function transferAgentManager(
       "The files of the old or the new manager are moving. Try again later.",
   };
   if (memberSwitchRunning(from) || memberSwitchRunning(toUserId)) return moving;
-  if (!sameAgentHost(from, toUserId)) {
+  if (!sameAgentHost(from, toUserId) || leavesOfficeFolder(before, toUserId)) {
     const moved = await moveAgentHost(agentId, toUserId, changedBy);
     return moved.ok ? moved.agent : moved;
   }
@@ -3222,6 +3225,15 @@ async function transferOnOneHost(
     if (moved === "engine_below_standard") return "cannot_move_down";
     if (!moved) return null;
   }
+  // A folder can become one that may not stay while a move down waits.
+  const now = agentManager.getAgent(agentId);
+  if (now && leavesOfficeFolder(now, to.id))
+    return {
+      ok: false,
+      status: 409,
+      code: "move_in_progress",
+      reason: `${before.name}, or something it made, must leave its folder now. Try again.`,
+    };
   const made = madeRecordsMove(agentId, from);
   const info = await agentManager.setManager(
     agentId,
@@ -3269,7 +3281,7 @@ function moveAppsBetween(
 // after it. `judged`: what a host move judged for the new host. An app it did
 // not judge stays with `from`; every schedule moves, and one whose folder does
 // not fit gets the agent's (moveCronjobsToHost). Null: all of them move as
-// they are (a change on one host).
+// they are (a change on one host where every folder stays).
 function madeRecordsMove(agentId: string, from: string | null) {
   const made = (record: { createdByAgentId?: string; userId: string | null }) =>
     record.createdByAgentId === agentId && record.userId === from;
@@ -3404,30 +3416,6 @@ function askNewManager(
   if (note.length > 0)
     agentManager.addSystemNote(agentId, joinLogText(note, " "));
 }
-
-// Whether `agentId` made the job. An old job has only the audit log's
-// cron.create row, matched on the time too: a deleted job's id can come back.
-function cronjobMadeBy(job: ScheduleOf, agentId: string): boolean {
-  if (job.createdByAgentId !== undefined)
-    return job.createdByAgentId === agentId;
-  try {
-    return (
-      officeAuditStore().list({
-        operation: "cron.create",
-        actorKind: "agent",
-        actorId: agentId,
-        targetId: job.id,
-        from: job.createdAt - CRON_AUDIT_MATCH_MS,
-        to: job.createdAt + CRON_AUDIT_MATCH_MS,
-        limit: 1,
-      }).items.length > 0
-    );
-  } catch (err) {
-    console.error("[manager] the audit log could not be read:", err);
-    return false;
-  }
-}
-const CRON_AUDIT_MATCH_MS = 10_000;
 
 function backupStatusWire(s: BackupStatus): BackupStatusWire {
   return {
@@ -7502,7 +7490,7 @@ export async function startServer(
   step("settleMemberSkillFolders", settleMemberSkillFolders);
   step("settleRemovedMembers", settleRemovedMembers);
   step("wireAgentHostMove", () =>
-    wireAgentHostMove({ memberCeiling, cronjobMadeBy, madeRecordsMove }),
+    wireAgentHostMove({ memberCeiling, madeRecordsMove, announceApp }),
   );
   // After the managers (the supervisor is assigned in createManagers) and
   // before the listener: an app's token should be settled before anything can

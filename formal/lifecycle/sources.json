@@ -4,9 +4,8 @@
       "path": "server/agent-manager.ts",
       "symbols": {
         "createAgentManager.kill": "14e4850070daa58c09540e6cfb6aa8e7c0d1e6c7804fce4537e78ae82b2fd56e",
-        "createAgentManager.revive": "6a5fd39eed747f8dc8aabc67587522227d2c45972e455b9d0bbb03b40f509b9f",
+        "createAgentManager.revive": "3a29a46169838c2331a5afa50788b43c0b3765dad28b3f6cdc7f7ea0857db3c4",
         "createAgentManager.reviveTarget": "616afb7e52d1496d73347997d3ddf9b0c592890448cccb3643e481939073bc24",
-        "createAgentManager.reviveFolder": "d87d11914e933108198be8cc160b17b7a96e76a180dbee467659f6ee66419b84",
         "createAgentManager.setManager": "680fbfa59f201f8162f897589a64ca76abc3a97fa5e4d085c09fe676878c9456",
         "createAgentManager.reassignKilledAgents": "777e826813d2c1625d4e0ae4cbc960e72cfd3e9cb936d5040cce3c902fb13742",
         "createAgentManager.setAccess": "ada5986afa408554c704ac082435b120f9773a28f4e04517ba57be84dce67c4b",
@@ -25,6 +24,12 @@
       }
     },
     {
+      "path": "server/agent-folder-change.ts",
+      "symbols": {
+        "reviveFolder": "6fdac75c99edccf4daf5c6f40037db9760b073e63aea6f0f9800436658dfa93d"
+      }
+    },
+    {
       "path": "server/agent-restore.ts",
       "symbols": {
         "createAgentRestore.clampedToCeiling": "37911b9226f721453a1d3e57768dd3b1f243caa1d655c0567208640089e91be7"
@@ -33,8 +38,8 @@
     {
       "path": "server/agent-host-move.ts",
       "symbols": {
-        "moveAgentHost": "7f47c51b4ccdb12f1dc098e4812ea467fe373ff1f5f747851ef904401607beca",
-        "move": "99ac05ca8551a2983bb94443e3ce07e68126379fcecb8e106b170ff0a0a1770a"
+        "moveAgentHost": "06d35ce9d956494267b239b47f6021311969598acd575bd47aeb03281970a367",
+        "move": "04414a95dae60e8fc667a4e1feca8631d28b9e826e2c6eb7e01702710a6880a0"
       }
     },
     {
@@ -136,8 +141,8 @@
     {
       "path": "server/isomux-office.ts",
       "symbols": {
-        "transferAgentManager": "71e077b9740b3d0609a2cc23b7b92ad02c9e5cbd44a370cbe9063a065ec7e220",
-        "transferOnOneHost": "0f030780859301eccac80df281a1cbc34a87e7506286d095de36cd53a0a89f7d",
+        "transferAgentManager": "1bb06e237807d806d514aae9ee15fadc36fbf69dcaf1ddb349fe4cf8e2ddf093",
+        "transferOnOneHost": "93f4e56b6ba4807ee3195b4d3d55979b25ba601f37853f12551d4a2509e94a7a",
         "madeRecordsMove": "8660dd74434b9374f79d83ad00f7b2abd6538b76026ff114cd8a6dfb6747e562",
         "registerBootHooks": "d52e89078eb12069a19aaefb81b7c87df583955f0a2bc9e2bc5e604b6faf03cc"
       }

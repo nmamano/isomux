@@ -41,6 +41,15 @@ import type { MemberMovePlan, PinChange, StagedMove } from "./member-move.ts";
 import type { MoveOutResult } from "./member-move-out.ts";
 import type { MoveLeft } from "./member-move-left.ts";
 import type { JudgedApp } from "./app-owner-move.ts";
+import { STATE_ROOT } from "./config.ts";
+import {
+  forgetMemberOsUser,
+  MEMBER_OS_UID_TIES_FILE,
+  memberOsUsersPath,
+  recordMemberOsUser,
+  reloadMemberOsUsers,
+} from "./member-os-users.ts";
+import { setFolderOwnersForTest } from "./office-folder-rule.ts";
 import { createMember, deleteUserById } from "./users.ts";
 import {
   agentAccessOf,
@@ -51,6 +60,8 @@ import {
 import type { AgentInfo, AppRecord, Cronjob } from "../shared/types.ts";
 
 const OFFICE_UID = 1000;
+const ALICE_UID = 2001;
+const BOB_UID = 2002;
 const AGENT = "agent-host-move-1";
 const CWD = "/srv/work/repo";
 
@@ -79,6 +90,10 @@ afterEach(() => {
   setAgentHostMoveDeps(null);
   setAgentHostMoveWiring(null);
   setAgentMovePhase(AGENT, null);
+  setFolderOwnersForTest(null);
+  fs.rmSync(memberOsUsersPath(), { force: true });
+  fs.rmSync(join(STATE_ROOT, MEMBER_OS_UID_TIES_FILE), { force: true });
+  reloadMemberOsUsers();
   for (const id of created.splice(0)) deleteUserById(id);
 });
 
@@ -99,6 +114,10 @@ interface Options {
   cwd?: string;
   // The owners of a path and its ancestors (default: root and the office).
   owners?: (path: string) => number[];
+  // A part of each path cannot be read.
+  stops?: boolean;
+  // Changes the records of the OS users before the move.
+  records?: () => void;
   // A folder that a member's host cannot enter: `${userId}:${path}`.
   problems?: () => string[];
   apps?: () => AppRecord[];
@@ -121,8 +140,17 @@ interface Options {
 }
 
 function world(o: Options) {
-  const uids: Record<string, number> = { [alice]: 2001, [bob]: 2002 };
-  const isolated = new Set([alice, bob]);
+  recordMemberOsUser(alice, { name: "os-alice", uid: ALICE_UID });
+  recordMemberOsUser(bob, { name: "os-bob", uid: BOB_UID });
+  o.records?.();
+  setFolderOwnersForTest(
+    o.realOwners
+      ? null
+      : (path) => ({
+          uids: o.owners ? o.owners(path) : [0, OFFICE_UID],
+          complete: !o.stops,
+        }),
+  );
   const connected = new Set(o.connected ? o.connected() : [alice, bob]);
   const busy = new Set(o.busy ? o.busy() : []);
   const problems = new Set(o.problems ? o.problems() : []);
@@ -228,7 +256,6 @@ function world(o: Options) {
     },
   });
   const deps: Partial<AgentHostMoveDeps> = {
-    hasOsUser: (userId) => !!userId && isolated.has(userId),
     memberHost: (userId) => (connected.has(userId) ? host(userId) : undefined),
     claimMembers: (ids) => {
       if (ids.some((id) => busy.has(id))) return false;
@@ -346,13 +373,6 @@ function world(o: Options) {
         ? ({ kind: "inaccessible", path: cwd } satisfies CwdProblem)
         : null;
     },
-    ...(o.realOwners
-      ? {}
-      : {
-          ownerUids: (path: string) =>
-            o.owners ? o.owners(path) : [0, OFFICE_UID],
-        }),
-    osUid: (userId) => uids[userId],
     agentHome: (userId) => `/home/of-${userId}`,
     removeShareFiles: (userId) => {
       events.push(`share files removed ${userId}`);
@@ -1093,9 +1113,9 @@ describe("the new manager's ceiling is judged when the agent goes over", () => {
 });
 
 describe("the folder", () => {
-  const ALICE_UID = 2001;
   // MUTANT: the rule as "inside the old member's home" (dies on the
-  // Alice-owned ancestor outside her home); the ownership rule on a move to
+  // Alice-owned ancestor outside her home); only the old manager's OS user
+  // counts (dies on Bob to the office); the ownership rule on a move to
   // a member too (dies on Alice->Bob); cwdProblem asked for the old manager
   // (dies on the problem rows).
   it("goes to the new manager's home when the new host cannot use it, and stays otherwise", async () => {
@@ -1105,6 +1125,8 @@ describe("the folder", () => {
       to: () => string;
       owners?: (path: string) => number[];
       problems?: () => string[];
+      stops?: boolean;
+      records?: () => void;
       reset: boolean;
     }[] = [
       {
@@ -1119,6 +1141,21 @@ describe("the folder", () => {
         from: () => alice,
         to: () => zoe,
         owners: () => [0, OFFICE_UID, ALICE_UID],
+        reset: true,
+      },
+      {
+        // The agent came to Bob from Alice and kept her folder.
+        label: "Bob to the office, a folder that Alice owns",
+        from: () => bob,
+        to: () => zoe,
+        owners: () => [0, ALICE_UID],
+        reset: true,
+      },
+      {
+        label: "to the office, a part of the path cannot be read",
+        from: () => bob,
+        to: () => zoe,
+        stops: true,
         reset: true,
       },
       {
@@ -1161,6 +1198,18 @@ describe("the folder", () => {
         problems: () => [`${bob}:${CWD}`],
         reset: true,
       },
+      {
+        // Last: she is gone after it.
+        label: "Bob to the office, the folder of Alice, who was removed",
+        from: () => bob,
+        to: () => zoe,
+        owners: () => [0, ALICE_UID],
+        records: () => {
+          forgetMemberOsUser(alice);
+          deleteUserById(alice);
+        },
+        reset: true,
+      },
     ];
     for (const row of rows) {
       const w = world({
@@ -1168,6 +1217,8 @@ describe("the folder", () => {
         to: row.to,
         owners: row.owners,
         problems: row.problems,
+        stops: row.stops,
+        records: row.records,
       });
       const r = await w.move();
       expect([row.label, r.ok]).toEqual([row.label, true]);
@@ -1179,23 +1230,23 @@ describe("the folder", () => {
     }
   });
 
-  // MUTANT: the moved apps not checked (dies: the Alice-owned app moves
-  // to the office).
+  // MUTANT: the moved apps not checked, or only against the old manager's OS
+  // user (dies: the Alice-owned app moves to the office).
   it("keeps with the old manager an app whose folder the new host must not use", async () => {
     const aliceHome = "/home/os-alice-app";
     const w = world({
-      from: () => alice,
+      from: () => bob,
       to: () => zoe,
       owners: (path) =>
         path.startsWith(aliceHome) ? [0, ALICE_UID] : [0, OFFICE_UID],
       apps: () => [
-        app("app-ok", alice, "/srv/app-ok"),
-        app("app-hers", alice, `${aliceHome}/app`),
+        app("app-ok", bob, "/srv/app-ok"),
+        app("app-hers", bob, `${aliceHome}/app`),
       ],
     });
     const r = await w.move();
     expect(r.ok).toBe(true);
-    expect(w.events).toContain(`appsLeave ${alice} app-ok`);
+    expect(w.events).toContain(`appsLeave ${bob} app-ok`);
     expect(w.events).toContain(`appsArrive ${zoe} app-ok`);
     expect(w.planOutNames).toEqual([["app-ok"]]);
     expect(w.made).toEqual([
@@ -1208,8 +1259,8 @@ describe("the folder", () => {
     const hers = "/home/os-alice-jobs";
     const rows = [
       {
-        label: "to the office, two folders are Alice's",
-        from: () => alice,
+        label: "Bob to the office, one folder is Alice's",
+        from: () => bob,
         to: () => zoe,
         owners: (path: string) =>
           path.startsWith(hers) ? [0, ALICE_UID] : [0, OFFICE_UID],
@@ -1274,7 +1325,7 @@ describe("the folder", () => {
   // The links are the office's own. One points to what is Alice's; the other
   // goes on through a link of hers to a folder of the office, and she can
   // point hers somewhere else.
-  it("refuses a link into or through what the old member owns, for the agent, an app and a schedule", async () => {
+  it("refuses a link into or through what a member's OS user owns, for the agent, an app and a schedule", async () => {
     const root = fs.realpathSync(
       fs.mkdtempSync(join(tmpdir(), "host-move-link-")),
     );

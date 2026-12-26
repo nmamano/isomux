@@ -114,7 +114,7 @@ CONSTANTS
     TrustedChecks,   \* trusted-checks.ts at go-on and at each connect
     PrivateGroupCheck, \* the member's primary group has no other user (check_existing_user, trusted checks)
     ReachRules,      \* member-reach.ts: no terminal on, spawn of, or folder of an office agent
-    FolderRule,      \* agent-host-move.ts: a folder the old member's user owns is not kept
+    FolderRule,      \* agent-host-move.ts: a folder another member's user owns is not kept
     RemovalGuard,    \* a member with an OS user cannot be removed
     ReopenOnlyRan,   \* reopen only for a member that ran on the user (its .members file, task 7db754d2)
     UnlockOnlyRecorded, \* unlock lingers only the users that lockdown recorded
@@ -518,8 +518,9 @@ OfficeReach(p) ==
     /\ UNCHANGED <<learned, wrote, signaled, planted, fake, seen>>
 
 \* agent-host-move.ts: an agent moves to an office-user manager; a folder
-\* that the old member's user owns becomes the new manager's home. Kept,
-\* its git hooks and project settings run as the office user.
+\* that another member's user owns becomes the new manager's home. Kept,
+\* its git hooks and project settings run as the office user. Folders.tla
+\* holds the rule itself: which members count, and which changes ask it.
 FolderMove(p) ==
     /\ ~FolderRule
     /\ mode[p.ctl] = "isolated"

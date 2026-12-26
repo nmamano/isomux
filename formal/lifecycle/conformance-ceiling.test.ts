@@ -187,7 +187,7 @@ function hostMove(opts: {
 }): void {
   setAgentHostMoveDeps({
     cwdProblem: async () => null,
-    ownerUids: () => [],
+    officeFolder: () => "fits",
     planOut: () => ({}) as never,
     transferOut: async () => {
       await opts.copying();

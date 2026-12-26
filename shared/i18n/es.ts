@@ -5121,7 +5121,19 @@ Cosas que puedes hacer por él:
   "systemEntries.hostMove.failed":
     "El cambio de responsable falló, y no cambió nada: {reason}",
   "systemEntries.hostMove.moving":
-    "El agente se está moviendo a otro usuario del sistema. Inténtalo de nuevo cuando termine.",
+    "El agente está cambiando de responsable o de usuario del sistema. Inténtalo de nuevo cuando termine.",
+  "systemEntries.officeFolder.foreign":
+    "Una parte de {from} pertenece al usuario del sistema de otro miembro, así que el agente ahora trabaja en {to}.",
+  "systemEntries.officeFolder.unchecked":
+    "Isomux no pudo comprobar a quién pertenece {from}, así que el agente ahora trabaja en {to}. Pide a un propietario de la oficina que revise los registros del servicio de Isomux.",
+  "systemEntries.officeFolder.madeOff":
+    "Una parte de la carpeta anterior de estas aplicaciones y programaciones pertenece al usuario del sistema de otro miembro: {names}. Están desactivadas, y ahora su carpeta es {to}. Revisa la carpeta y vuelve a activarlas.",
+  "systemEntries.officeFolder.madeOffUnchecked":
+    "Isomux no pudo comprobar a quién pertenece la carpeta anterior de estas aplicaciones y programaciones: {names}. Están desactivadas, y ahora su carpeta es {to}. Pide a un propietario de la oficina que revise los registros del servicio de Isomux. Revisa la carpeta y vuelve a activarlas.",
+  "systemEntries.officeFolder.reasonForeign":
+    "Una parte de ella pertenece al usuario del sistema de otro miembro.",
+  "systemEntries.officeFolder.reasonUnchecked":
+    "Isomux no pudo comprobar a quién pertenece. Pide a un propietario de la oficina que revise los registros del servicio de Isomux.",
   "systemEntries.hostMove.left.one":
     "{count} conversación no se movió con el agente: {reason}.",
   "systemEntries.hostMove.left.other":
@@ -5605,9 +5617,9 @@ Cosas que puedes hacer por él:
   "systemEntries.scheduleRun.stoppedByPack":
     "Ejecución detenida: el paquete de permisos de {member} solo permite programaciones que envían un mensaje a un agente.",
   "systemEntries.scheduleRun.hostMoving":
-    "Esta programación se está moviendo a otro usuario del sistema. Inténtalo de nuevo cuando termine.",
+    "Esta programación está cambiando de propietario o de usuario del sistema. Inténtalo de nuevo cuando termine.",
   "systemEntries.scheduleRun.oldHost":
-    "Esta ejecución no puede continuar, porque se ejecutó como otro usuario del sistema.",
+    "Esta ejecución no puede continuar, porque ahora su programación tiene otro usuario del sistema u otra carpeta.",
   "systemEntries.scheduleRun.jobDeleted":
     "Ejecución detenida: se eliminó la programación.",
   "systemEntries.scheduleRun.sendFailed": "No se pudo enviar: {error}",

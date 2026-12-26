@@ -207,11 +207,10 @@ async function world(
   const isTheirs = (path: string) =>
     path === theirs || path.startsWith(`${theirs}/`);
   setAgentHostMoveDeps({
-    // To the office: owned by the old member's OS user. To a member: their
-    // host cannot enter it.
-    osUid: () => 4242,
-    ownerUids: (path) =>
-      change === "agent to the office" && isTheirs(path) ? [4242, 0] : [0],
+    // To the office: a part of the path belongs to a member's OS user. To a
+    // member: their host cannot enter it.
+    officeFolder: (path) =>
+      change === "agent to the office" && isTheirs(path) ? "foreign" : "fits",
     cwdProblem: async (path) =>
       change === "agent to a member" && isTheirs(path)
         ? { kind: "inaccessible", path }

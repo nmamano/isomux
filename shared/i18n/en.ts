@@ -4990,7 +4990,19 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.hostMove.failed":
     "The manager change failed, and nothing changed: {reason}",
   "systemEntries.hostMove.moving":
-    "The agent is moving to another OS user. Try again when the move has ended.",
+    "The agent is getting a new manager or OS user. Try again when that has ended.",
+  "systemEntries.officeFolder.foreign":
+    "Another member's OS user owns a part of {from}, so the agent now works in {to}.",
+  "systemEntries.officeFolder.unchecked":
+    "Isomux could not check who owns {from}, so the agent now works in {to}. Ask an office owner to check the Isomux service logs.",
+  "systemEntries.officeFolder.madeOff":
+    "Another member's OS user owns a part of the old folder of these apps and schedules: {names}. They are off, and their folder is now {to}. Check the folder, then turn them on.",
+  "systemEntries.officeFolder.madeOffUnchecked":
+    "Isomux could not check who owns the old folder of these apps and schedules: {names}. They are off, and their folder is now {to}. Ask an office owner to check the Isomux service logs. Check the folder, then turn them on.",
+  "systemEntries.officeFolder.reasonForeign":
+    "Another member's OS user owns a part of it.",
+  "systemEntries.officeFolder.reasonUnchecked":
+    "Isomux could not check who owns it. Ask an office owner to check the Isomux service logs.",
   "systemEntries.hostMove.left.one":
     "{count} conversation did not move with the agent: {reason}.",
   "systemEntries.hostMove.left.other":
@@ -5454,9 +5466,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.scheduleRun.stoppedByPack":
     "Run stopped: {member}'s permission pack allows only schedules that message an agent.",
   "systemEntries.scheduleRun.hostMoving":
-    "This schedule is moving to another OS user. Try again when the move has ended.",
+    "This schedule is getting a new owner or OS user. Try again when that has ended.",
   "systemEntries.scheduleRun.oldHost":
-    "This run cannot continue, because it ran as another OS user.",
+    "This run cannot continue, because its schedule has another OS user or folder now.",
   "systemEntries.scheduleRun.jobDeleted":
     "Run stopped: the schedule was deleted.",
   "systemEntries.scheduleRun.sendFailed": "Failed to send: {error}",

@@ -4,9 +4,11 @@
 // member->office and member->member (through the office). The steps reuse
 // the file moves of enable and disable (member-move.ts, member-move-out.ts)
 // for this one agent's sessions and the data of the apps it made.
+// A change on the office's host comes here too when the agent, or an app or a
+// schedule it made, may not keep its folder there (office-folder-rule.ts):
+// the same hold, folders and records, but no file moves and its apps run on.
 
-import { lstatSync, readlinkSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { join } from "node:path";
 import type { AgentHost } from "./agent-host.ts";
 import { agentMoveRunning, setAgentMovePhase } from "./agent-host-work.ts";
 import { agentCwdProblem, agentHome } from "./agent-folder.ts";
@@ -44,6 +46,11 @@ import {
   type MoveOutResult,
 } from "./member-move-out.ts";
 import { hasMemberOsUser, memberOsUserState } from "./member-os-users.ts";
+import {
+  officeFolderVerdict,
+  takenVerdict,
+  type OfficeFolderVerdict,
+} from "./office-folder-rule.ts";
 import { removeMemberShareFiles } from "./member-share-files.ts";
 import { claimMemberMoves, releaseMemberMoves } from "./member-user-admin.ts";
 import { getUserById } from "./users.ts";
@@ -183,10 +190,8 @@ export interface AgentHostMoveDeps {
     cwd: string,
     userId: string | null,
   ) => Promise<CwdProblem | null>;
-  // The uids that own `path` and each folder and link on the way to it.
-  ownerUids: (path: string) => number[];
-  // The uid of a member's own OS user (their record), or undefined.
-  osUid: (userId: string) => number | undefined;
+  // The folder rule of the office user (office-folder-rule.ts).
+  officeFolder: (cwd: string, userId: string | null) => OfficeFolderVerdict;
   agentHome: (userId: string | null) => string;
   removeShareFiles: (userId: string, agentId: string) => void;
   refreshSkills: (agentId: string) => void;
@@ -238,38 +243,6 @@ export function setAgentHostMoveWiring(next: AgentHostMoveWiring | null): void {
   wiring = next;
 }
 
-// More links than this in one path is a loop.
-const MAX_LINKS = 40;
-
-// The owners of each folder and link on the way to `path`, through every
-// link; throws when one cannot be read (the folder rule then fails closed).
-function lstatOwners(path: string): number[] {
-  const uids = [lstatSync("/").uid];
-  const rest = resolve(path).split("/").filter(Boolean);
-  let at = "/";
-  let links = 0;
-  while (rest.length > 0) {
-    const name = rest.shift()!;
-    if (name === ".") continue;
-    if (name === "..") {
-      at = dirname(at);
-      continue;
-    }
-    const next = join(at, name);
-    const stat = lstatSync(next);
-    uids.push(stat.uid);
-    if (!stat.isSymbolicLink()) {
-      at = next;
-      continue;
-    }
-    if (++links > MAX_LINKS) throw new Error(`too many links in ${path}`);
-    const target = readlinkSync(next);
-    if (isAbsolute(target)) at = "/";
-    rest.unshift(...target.split("/").filter(Boolean));
-  }
-  return uids;
-}
-
 // The connected runner host of a member whose record is ready (not
 // moving, not unfinished, not malformed).
 function readyMemberHost(userId: string): AgentHost | undefined {
@@ -293,11 +266,7 @@ const DEFAULT_DEPS: AgentHostMoveDeps = {
   appsLeave: (userId, names) => appsLeave(userId, names),
   appsArrive,
   cwdProblem: agentCwdProblem,
-  ownerUids: lstatOwners,
-  osUid: (userId) => {
-    const state = memberOsUserState(userId);
-    return state.kind === "isolated" ? state.osUser.uid : undefined;
-  },
+  officeFolder: officeFolderVerdict,
   agentHome,
   removeShareFiles: (userId, agentId) => {
     const share = memberShareOf(userId);
@@ -329,28 +298,28 @@ function refused(
   return { ok: false, status, code, reason };
 }
 
-// Whether the agents of `toUserId` may use `cwd`, coming from `fromUserId`:
-// their host can enter it, and on the office's host no part of the path, also
-// behind a link, is owned by the old member's OS user (its owner can rename what is in it,
-// and their code would run as the office user, design 3.2). A move to a
-// member needs only the enter: write sharing between members is fine.
+// Whether the agents of `toUserId` may use `cwd`: their host can enter it,
+// and on the office's host it passes the rule of the office user
+// (office-folder-rule.ts). A move to a member needs only the enter: write
+// sharing between members is fine. `oneHost`: the agent worked on the office's
+// host before too, so a folder that it cannot read is no reason.
 async function folderFits(
   cwd: string,
-  fromUserId: string | null,
   toUserId: string,
+  oneHost: boolean,
 ): Promise<boolean> {
   try {
+    if (oneHost) return takenVerdict(deps.officeFolder(cwd, toUserId)) === null;
     if (await deps.cwdProblem(cwd, toUserId)) return false;
-    if (deps.hasOsUser(toUserId) || !fromUserId) return true;
-    const uid = deps.osUid(fromUserId);
-    if (uid === undefined) return true;
-    return !deps.ownerUids(cwd).includes(uid);
+    if (deps.hasOsUser(toUserId)) return true;
+    return deps.officeFolder(cwd, toUserId) === "fits";
   } catch {
     return false;
   }
 }
 
-// Move `agentId` to `toUserId`, whose agents run on another host.
+// Move `agentId` to `toUserId`, whose agents run on another host, or on the
+// office's host too when a folder may not stay.
 // The agent goes over at or below the new manager's agent ceiling of that
 // moment; a move that fails gives back only what its own move down took.
 export async function moveAgentHost(
@@ -366,7 +335,7 @@ export async function moveAgentHost(
     return refused(
       409,
       "move_in_progress",
-      `${agent.name} is moving to another OS user. Try again after that manager change.`,
+      `${agent.name} is getting a new manager. Try again when that has ended.`,
     );
   const to = getUserById(toUserId);
   if (!to) return refused(404, "unknown_member", "No member has this id");
@@ -450,6 +419,7 @@ async function move(
 ): Promise<AgentHostMoveResult> {
   const { agent, from, to, changedBy, fromHost, toHost } = input;
   const agentId = agent.id;
+  const oneHost = !fromHost && !toHost;
   const moveAgent = {
     id: agentId,
     name: agent.name,
@@ -457,14 +427,14 @@ async function move(
     cwd: agent.cwd,
   };
   // The folder, the apps and the schedules, by the new host's rule.
-  const cwdFits = await folderFits(agent.cwd, from, to.id);
+  const cwdFits = await folderFits(agent.cwd, to.id, oneHost);
   const cwd = cwdFits ? null : { from: agent.cwd, to: deps.agentHome(to.id) };
   const apps = w.agentApps(agentId, from);
   const movingApps: string[] = [];
   const judged: JudgedApp[] = [];
   const stayed: string[] = [];
   for (const { name, createdAt, cwd: folder } of apps) {
-    if (await folderFits(folder, from, to.id)) {
+    if (await folderFits(folder, to.id, oneHost)) {
       movingApps.push(name);
       judged.push({ name, createdAt, cwd: folder });
     } else stayed.push(name);
@@ -475,7 +445,7 @@ async function move(
     judgedSchedules.push({
       id,
       cwd: folder,
-      fits: await folderFits(folder, from, to.id),
+      fits: await folderFits(folder, to.id, oneHost),
     });
 
   let left: LeftApp[] = [];
@@ -537,7 +507,8 @@ async function move(
 
   try {
     await w.holdAgent(agentId);
-    if (movingApps.length > 0) left = await deps.appsLeave(from, movingApps);
+    if (movingApps.length > 0 && !oneHost)
+      left = await deps.appsLeave(from, movingApps);
     const appTrees = movingApps.map((name) => ({
       src: join(OFFICE_APP_DATA_ROOT, name),
       destParts: ["apps", "data", name],

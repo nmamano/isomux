@@ -74,7 +74,7 @@
     },
     {
       "path": "server/agent-host-move.ts",
-      "file": "795a3d14de10caa85414dcd6a0ecffd02154c819055d9c1a77e3548625ea04dd"
+      "file": "b74c2335a7941192278bb733e82b5182758a0c9a15c9964c47476d23e4820e00"
     },
     {
       "path": "server/member-move-out.ts",
@@ -132,7 +132,7 @@
     {
       "path": "server/member-user-admin.ts",
       "symbols": {
-        "handleVerb": "86d3f4472dce1562b4f28dd556a459e8ad01895ce7a7e3113171d9ddb744c163"
+        "handleVerb": "a293dd577df025bf8daa5edb39c451e9743ea66eb72f98ee5b9f1ff28274e6c3"
       }
     },
     {
@@ -140,6 +140,63 @@
       "symbols": {
         "appsGiveUp": "a21201025379602091155019d4a29c56d102ce5e89bc28078bc84411258c9d2a"
       }
+    },
+    {
+      "path": "server/office-folder-rule.ts",
+      "symbols": {
+        "officeFolderTaken": "15d8bbc75e77687fd50149e92e101a9d887bb34389fea93ae398ced76f0c9ea4",
+        "officeFolderVerdict": "51e70dcaaba38cd308d3da464a713b3995561a806fb03925d9e25b3caaf2be14"
+      }
+    },
+    {
+      "path": "server/member-os-users.ts",
+      "symbols": {
+        "foreignOsUids": "260fce4e0d8c27f5ce9368221d8de1d580dbb36018dd65b55c4a333520e1c6fa"
+      }
+    },
+    {
+      "path": "server/agent-folder-change.ts",
+      "symbols": {
+        "createAgentFolderChange.leaveFolder": "0c80e9dd5ed26eb26584f142565fd55248eb6e0e3e18f11fda6fa2c5cedd30c8",
+        "reviveFolder": "6fdac75c99edccf4daf5c6f40037db9760b073e63aea6f0f9800436658dfa93d"
+      }
+    },
+    {
+      "path": "server/agent-manager.ts",
+      "symbols": {
+        "createAgentManager.revive": "3a29a46169838c2331a5afa50788b43c0b3765dad28b3f6cdc7f7ea0857db3c4",
+        "createAgentManager.applySessionCwdForResume": "8ec3f4f1f4585725e4ba4d77f2807fb6a93776474c0d7b2a043452bc2178e3a8"
+      }
+    },
+    {
+      "path": "server/cronjob-manager.ts",
+      "symbols": {
+        "createCronjobManager.setCronjobOwner": "b526a2c5b68360e36829b8a98a211b4ca0e6f8f6db4f24151522cbe0e6eb9d04",
+        "createCronjobManager.leaveFolders": "068fef91a80213f255313e4e94a560396e9dd7ffabdb4bbda1a4032b04247145"
+      }
+    },
+    {
+      "path": "server/office-users-routes.ts",
+      "symbols": {
+        "createUsersRoutes.leaveTakenFolder": "86985a99acc06faff1cf88d1bb3748b36d048d9dc1159e3e41ee92dcb0fd0340",
+        "createUsersRoutes.passMemberAppsToHeir": "51bdbbd7b9a3932c49061f20b4f953cc2629bc946288a001b594f6c2f77aec99"
+      }
+    },
+    {
+      "path": "server/agent-host-move-wiring.ts",
+      "symbols": {
+        "leavesOfficeFolder": "f055a331fa2c802b4b7e91c02911d327dbd5afc0d345b99735432968b07cb15f"
+      }
+    },
+    {
+      "path": "server/isomux-office.ts",
+      "symbols": {
+        "transferAgentManager": "1bb06e237807d806d514aae9ee15fadc36fbf69dcaf1ddb349fe4cf8e2ddf093"
+      }
+    },
+    {
+      "path": "server/office-folder-leave.ts",
+      "file": "0ff6c1290b0438d75af383359f03201db863082452bd37dce981e957694b9218"
     }
   ]
 }

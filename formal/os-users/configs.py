@@ -85,3 +85,40 @@ for name, desc, over, inv in cfgs:
     lines.append('INVARIANTS ' + inv)
     open(f'{name}.cfg', 'w').write('\n'.join(lines) + '\n')
 
+# The folder models (Folders.tla). A red one breaks NoForeignFolder.
+ASKS = ['move', 'onehost', 'off', 'revive', 'heir', 'back', 'resume']
+def asks(*without):
+    return '{' + ', '.join(f'"{a}"' for a in ASKS if a not in without) + '}'
+fd = dict(Members='{"mA", "mB", "mH"}', Heir='"mH"', MemberUids='{"uA", "uB", "uH"}', InitUid='<- FdInitOwn',
+ MayOn='<- FdOnOwn', MayOff='{"mA", "mB", "mH"}', Adopted='{}', Open='{"uA", "uB", "uH", "O"}', InitFolder='"uA"',
+ Asks=asks(), Reads='"ties"', MayBreak='FALSE', FailClosed='TRUE')
+SHARED = dict(InitUid='<- FdInitShared', MayOn='<- FdOnSharedA')
+fds = [
+ ('FdCode', True, 'The code: mA and mB on their own users, a folder of uA that every host can enter.', {}),
+ ('FdClosed', True, 'As FdCode, but only the user itself can enter its folder.', dict(Open='{"O"}')),
+ ('FdAdopted', True, 'uA is a person\'s user, which a disable does not lock.', dict(Adopted='{"uA"}')),
+ ('FdShared', True, 'mA and mB on uA.', SHARED),
+ ('FdHeir', True, 'The heir can have an OS user too.', dict(MayOn='<- FdOnHeir')),
+ ('FdBroken', True, 'The tie file can become unreadable.', dict(MayBreak='TRUE')),
+ ('FdOld', False, 'Mutant: only the move asks, and it compares with the old manager\'s user alone.', dict(Asks='{"move"}', Reads='"old"')),
+ ('FdOldTwoMoves', False, 'Mutant: each change asks, and compares with the old manager\'s user alone; no disable runs.', dict(Reads='"old"', MayOff='{}')),
+ ('FdRecords', False, 'Mutant: the rule reads the members of today and not the ties.', dict(Reads='"records"')),
+ ('FdBrokenOpen', False, 'Mutant: FdAdopted, and an unreadable tie file takes no folder.', dict(Adopted='{"uA"}', MayBreak='TRUE', FailClosed='FALSE')),
+ ('FdNoMove', False, 'Mutant: the move between hosts does not ask.', dict(Asks=asks('move'))),
+ ('FdNoOneHost', False, 'Mutant: the manager change on one host does not ask.', dict(Asks=asks('onehost'))),
+ ('FdNoOff', False, 'Mutant: the disable does not ask.', dict(Asks=asks('off'))),
+ ('FdNoRevive', False, 'Mutant: the revive does not ask.', dict(Asks=asks('revive'))),
+ ('FdNoHeir', False, 'Mutant: FdAdopted, and a record that goes to the heir does not ask.', dict(Adopted='{"uA"}', Asks=asks('heir'))),
+ ('FdNoBack', False, 'Mutant: a record that a restore gives back does not ask.', dict(Asks=asks('back'), MayOn='<- FdOnHeir')),
+ ('FdNoResume', False, 'Mutant: the resume of an old conversation does not ask.', dict(Asks=asks('resume'))),
+ ('FdLateUser', False, 'Known limit: mB gets uB while an agent of mA already works in a folder of uB.', dict(InitUid='<- FdInitNone', InitFolder='"uB"')),
+ ('FdDroppedTie', False, 'Known limit: a new record of a shared user drops the member who left it from its tie.', dict(SHARED, MayOn='<- FdOnShared')),
+]
+for name, green, desc, over in fds:
+    c = dict(fd); c.update(over)
+    lines = [f'\\* {desc}'] + ([] if green else ['\\* EXPECT NoForeignFolder']) + ['SPECIFICATION Spec', 'CONSTANTS']
+    for k, v in c.items():
+        lines.append(f'    {k} {v}' if v.startswith('<-') else f'    {k} = {v}')
+    lines.append('INVARIANTS NoForeignFolder')
+    open(f'{name}.cfg', 'w').write('\n'.join(lines) + '\n')
+

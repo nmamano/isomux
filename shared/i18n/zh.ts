@@ -4570,7 +4570,19 @@ export const zh: Catalog = {
     "这些定时任务已停用，因为在新负责人下无法使用它们的文件夹：{schedules}。它们的文件夹现在是 {folder}。请检查后重新启用。",
   "systemEntries.hostMove.failed": "更换负责人失败，没有任何更改：{reason}",
   "systemEntries.hostMove.moving":
-    "智能体正在移动到另一个系统用户。请在移动结束后重试。",
+    "智能体正在更换负责人或系统用户。请在完成后重试。",
+  "systemEntries.officeFolder.foreign":
+    "{from} 的一部分属于另一位成员的系统用户，所以智能体现在在 {to} 中工作。",
+  "systemEntries.officeFolder.unchecked":
+    "Isomux 无法检查 {from} 属于谁，所以智能体现在在 {to} 中工作。请让办公室所有者查看 Isomux 服务日志。",
+  "systemEntries.officeFolder.madeOff":
+    "以下应用和定时任务原来的文件夹有一部分属于另一位成员的系统用户：{names}。它们已停用，文件夹现在是 {to}。请检查该文件夹，然后重新启用。",
+  "systemEntries.officeFolder.madeOffUnchecked":
+    "Isomux 无法检查以下应用和定时任务原来的文件夹属于谁：{names}。它们已停用，文件夹现在是 {to}。请让办公室所有者查看 Isomux 服务日志。请检查该文件夹，然后重新启用。",
+  "systemEntries.officeFolder.reasonForeign":
+    "它的一部分属于另一位成员的系统用户。",
+  "systemEntries.officeFolder.reasonUnchecked":
+    "Isomux 无法检查它属于谁。请让办公室所有者查看 Isomux 服务日志。",
   "systemEntries.hostMove.left.one":
     "{count} 个对话未随智能体一起移动：{reason}。",
   "systemEntries.hostMove.left.other":
@@ -4988,9 +5000,9 @@ export const zh: Catalog = {
   "systemEntries.scheduleRun.stoppedByPack":
     "运行已停止：{member} 的权限包只允许向智能体发送消息的计划。",
   "systemEntries.scheduleRun.hostMoving":
-    "此定时任务正在移动到另一个系统用户。请在移动结束后重试。",
+    "此定时任务正在更换所有者或系统用户。请在完成后重试。",
   "systemEntries.scheduleRun.oldHost":
-    "此运行无法继续，因为它是以另一个系统用户的身份运行的。",
+    "此运行无法继续，因为它的定时任务现在使用另一个系统用户或文件夹。",
   "systemEntries.scheduleRun.jobDeleted": "运行已停止：定时任务已删除。",
   "systemEntries.scheduleRun.sendFailed": "发送失败：{error}",
   "systemEntries.scheduleRun.commandStartFailed": "无法启动命令：{error}",

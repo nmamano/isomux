@@ -51,6 +51,8 @@ import {
 import { dropOAuthTokensOfScope } from "./mcp-oauth-tokens.ts";
 import { removeMemberSkillFolders } from "./member-skill-folder.ts";
 import { versionOf } from "./memory-store.ts";
+import { agentHome } from "./agent-folder.ts";
+import { officeFolderTaken } from "./office-folder-rule.ts";
 import type { createAccessPolicy } from "./office-access-policy.ts";
 import {
   agentManager,
@@ -587,6 +589,27 @@ export function createUsersRoutes(
     return () => afterMemberChange(written, { role }, written.user.name);
   });
 
+  // Before `app` goes to `newOwnerId` on the office's host: out of a folder
+  // that it may not keep there (office-folder-rule.ts), into the office user's
+  // home, stopped, with a unit that has the new folder. True when it may go
+  // over; false when it could not leave: the app then stays where it is.
+  function leaveTakenFolder(app: AppRecord, newOwnerId: string): boolean {
+    if (officeFolderTaken(app.cwd, newOwnerId) === null) return true;
+    try {
+      if (!appSupervisor.provablyNotRunning(app.name))
+        appSupervisor.stop(app.name);
+      // The unit first: a record with the home would hide a unit with the old
+      // folder from the next look.
+      const left = { cwd: agentHome(null), shouldRun: false };
+      appSupervisor.installStopped({ ...app, ...left });
+      appRegistry.update(app.name, left);
+      return true;
+    } catch (err) {
+      console.error(`[users] app ${app.name} did not leave its folder:`, err);
+      return false;
+    }
+  }
+
   // After the agent transfers, a deleted member's apps that did not move with
   // a live agent (an app of an agent killed before, one registered in the
   // browser) pass to the heir too, stopped (task cfcb76f8), as schedules and
@@ -610,6 +633,7 @@ export function createUsersRoutes(
       try {
         if (!appSupervisor.provablyNotRunning(app.name))
           appSupervisor.stop(app.name);
+        if (!leaveTakenFolder(app, heir.id)) continue;
         // The heir did not ask for it to run: a restore onto a new box does
         // not start it (app-run-intent.ts). Best effort: a failed write must
         // not keep the app from passing to the heir.
@@ -636,6 +660,7 @@ export function createUsersRoutes(
   // Restore (task 321e7b8e): what passed to the heir at the removal and the
   // heir still owns comes back to the member, as it is now; the rest stays
   // where it is. Schedules and webhooks come back turned off, as they passed.
+  // What may not keep its folder under the member gets the home and is off.
   async function giveBackFromHeir(
     member: RemovedMember,
     moveBack: boolean,
@@ -738,7 +763,15 @@ export function createUsersRoutes(
     try {
       for (const app of appRegistry.list())
         if (isPassedApp(app) && app.userId === userId) back.add(app.name);
-      for (const app of moveApps(passedApps, heirId, {
+      const coming = appRegistry
+        .list()
+        .filter(
+          (app) =>
+            isPassedApp(app) &&
+            app.userId === heirId &&
+            leaveTakenFolder(app, userId),
+        );
+      for (const app of moveApps(coming, heirId, {
         id: userId,
         name: member.user.name,
       }).moved)

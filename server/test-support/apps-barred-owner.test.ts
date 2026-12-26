@@ -360,8 +360,7 @@ describe("an agent moves to a manager on another host", () => {
       expect(stateIn(o.srv.appSupervisor, "bot-app")).toBe("running");
       expect((await setPack(o.srv, o.owner, pack)).status).toBe(200);
       setAgentHostMoveDeps({
-        osUid: () => 4242,
-        ownerUids: () => [0],
+        officeFolder: () => "fits",
         cwdProblem: async () => null,
         planIn: () => ({}) as MemberMovePlan,
         stageIn: async () => ({

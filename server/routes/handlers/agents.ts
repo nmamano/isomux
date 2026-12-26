@@ -444,7 +444,7 @@ function movingFailure() {
   return fail(
     409,
     "move_in_progress",
-    "This agent is moving to another OS user. Try again when the move has ended.",
+    "This agent is getting a new manager or OS user. Try again when that has ended.",
   );
 }
 

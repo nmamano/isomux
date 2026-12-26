@@ -48,6 +48,7 @@ import {
   recordMemberOsUser,
   type MemberOsUserOrigin,
 } from "./member-os-users.ts";
+import { leaveOfficeFolders, type LeftFolders } from "./office-folder-leave.ts";
 import {
   installMemberRuntime,
   memberSharePath,
@@ -131,6 +132,9 @@ export interface MemberUserAdminDeps {
     userId: string,
     stopped: readonly string[],
   ) => Promise<GivenUpApps>;
+  // After the record is gone, in the same step: what the member has leaves the
+  // folders that the office user may not use (office-folder-leave.ts).
+  leaveFolders: (userId: string) => Promise<LeftFolders>;
   // Slice 5c-2 (task 78733adf): a member who came with an office move. Her
   // go-on places her moved home through her new runner as a job (E6, D1-D9).
   movedIn: MovedInDeps;
@@ -239,6 +243,7 @@ const DEFAULT_DEPS: MemberUserAdminDeps = {
   appsLeave,
   appsArrive,
   appsGiveUp,
+  leaveFolders: leaveOfficeFolders,
   movedIn: {
     stageDir: (userId) => {
       try {
@@ -576,11 +581,26 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
           "moved_in",
           `${user.name} came with an office move and has no runner here; run enable, or disable with --delete-moved-home to delete their moved home`,
         );
-      forgetMemberHost(user.id);
-      forgetMemberOsUser(user.id);
-      placeOutcomes.delete(user.id);
-      deps.movedIn.removeStage(user.id);
-      return json(200, { ok: true, kept: true, movedHomeRemoved: true });
+      goingOn.add(user.id);
+      if (osUserName !== null) busyOsUsers.add(osUserName);
+      try {
+        const notHeld = await holdRefusal(user.id);
+        if (notHeld) return notHeld;
+        forgetMemberHost(user.id);
+        forgetMemberOsUser(user.id);
+        const folders = deps.leaveFolders(user.id);
+        placeOutcomes.delete(user.id);
+        const { warnings } = await folders;
+        deps.movedIn.removeStage(user.id);
+        return json(200, {
+          ok: true,
+          kept: true,
+          movedHomeRemoved: true,
+          ...(warnings.length > 0 ? { warnings } : {}),
+        });
+      } finally {
+        endCall(user.id, osUserName);
+      }
     }
     if (request.deleteMovedHome === true)
       return refusal(
@@ -598,15 +618,8 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
       if (osUserName !== null) busyOsUsers.add(osUserName);
       try {
         // What still runs for the member's agents there ends first.
-        try {
-          await holdAgents(user.id);
-        } catch (error) {
-          return json(200, {
-            ok: false,
-            ready: false,
-            reason: `cannot stop the member's agents: ${(error as Error).message}`,
-          });
-        }
+        const notHeld = await holdRefusal(user.id);
+        if (notHeld) return notHeld;
         const apps = await deps.appsGiveUp(user.id, appsStopped);
         if ("mayRun" in apps)
           return json(200, {
@@ -622,7 +635,11 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
           });
         forgetMemberHost(user.id);
         forgetMemberOsUser(user.id);
-        const warnings = privateAppWarnings(apps.left);
+        const folders = await deps.leaveFolders(user.id);
+        const warnings = [
+          ...privateAppWarnings(apps.left),
+          ...folders.warnings,
+        ];
         return json(200, {
           ok: true,
           kept: true,
@@ -780,6 +797,20 @@ async function holdAgents(userId: string): Promise<void> {
   await deps.holdMember(userId);
 }
 
+// holdAgents of a disable: null when they are held, else its answer.
+async function holdRefusal(userId: string): Promise<Response | null> {
+  try {
+    await holdAgents(userId);
+    return null;
+  } catch (error) {
+    return json(200, {
+      ok: false,
+      ready: false,
+      reason: `cannot stop the member's agents: ${(error as Error).message}`,
+    });
+  }
+}
+
 function releaseAgents(userId: string): void {
   const schedules = held.get(userId);
   if (!held.delete(userId)) return;
@@ -906,19 +937,16 @@ const privateAppWarnings = (left: readonly LeftApp[]): string[] => {
 // disable (design 2.3): hold the member's agents and schedules, tear their apps down on
 // their host, mark moving, read their files back through their runner and
 // write them into the office, write the pins, remove the member's copies,
-// forget the record, install the apps on the office's host and release. The
-// answer names what stayed in the member's home. A failure before the pins undoes the office's side and keeps the
+// forget the record, take what is in a folder that the office user may not use
+// out of it (office-folder-leave.ts), install the apps on the office's host and
+// release. The answer names what stayed in the member's home and what left its
+// folder. A failure before the pins undoes the office's side and keeps the
 // record and the member's copy.
 async function disableMove(userId: string): Promise<Response> {
-  try {
-    await holdAgents(userId);
-  } catch (error) {
+  const notHeld = await holdRefusal(userId);
+  if (notHeld) {
     releaseAgents(userId);
-    return json(200, {
-      ok: false,
-      ready: false,
-      reason: `cannot stop the member's agents: ${(error as Error).message}`,
-    });
+    return notHeld;
   }
   let left: LeftApp[];
   try {
@@ -965,15 +993,23 @@ async function disableMove(userId: string): Promise<Response> {
   await moved.removeMemberCopy();
   forgetMemberHost(userId);
   forgetMemberOsUser(userId);
+  const leaving = deps.leaveFolders(userId);
   clearMemberMoving(userId);
-  // On the office's host now.
-  deps.appsArrive(userId, left);
+  const folders = await leaving;
+  // On the office's host now. An app that left its folder stays off.
+  deps.appsArrive(
+    userId,
+    left.map((app) =>
+      folders.appsOff.includes(app.name) ? { ...app, running: false } : app,
+    ),
+  );
   releaseAgents(userId);
   moved.done();
   const behind = moved.left ?? [];
   const warnings = [
     ...moveLeftWarnings(behind, "member"),
     ...privateAppWarnings(left),
+    ...folders.warnings,
   ];
   return json(200, {
     ok: true,

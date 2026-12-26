@@ -178,7 +178,7 @@ async function world(direction: Direction, o: WorldOptions = {}) {
   const deps = (over: Partial<AgentHostMoveDeps> = {}) =>
     setAgentHostMoveDeps({
       cwdProblem: async () => null,
-      ownerUids: () => [],
+      officeFolder: () => "fits",
       planIn: () => ({}) as MemberMovePlan,
       planOut: () => ({}) as never,
       stageIn: async () => {

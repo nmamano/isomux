@@ -306,20 +306,36 @@ function tiesPath(): string {
   return join(STATE_ROOT, MEMBER_OS_UID_TIES_FILE);
 }
 
+// The tie file as read, its rows unchecked; throws when it cannot be read.
+function readTieRows(): Record<string, unknown> {
+  const loaded = readRecord(tiesPath());
+  if (loaded.kind === "broken") throw new Error(loaded.reason);
+  return loaded.kind === "ok" ? loaded.entries : {};
+}
+
+const TIE_UID = /^[1-9]\d*$/;
+
+// Every row of the tie file; throws on a row that readTies skips or trims.
+function strictTies(): Map<number, string[]> {
+  return new Map(
+    Object.entries(readTieRows()).map(([uid, value]) => {
+      const ids: unknown[] = Array.isArray(value) ? value : [value];
+      if (
+        !TIE_UID.test(uid) ||
+        ids.length === 0 ||
+        !ids.every((id) => typeof id === "string" && id !== "")
+      )
+        throw new Error(`${tiesPath()}: the row of ${uid} is malformed`);
+      return [Number(uid), ids as string[]];
+    }),
+  );
+}
+
 function readTies(): Record<string, string[]> {
-  let text: string;
-  try {
-    text = readFileSync(tiesPath(), "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw error;
-  }
-  const parsed: unknown = JSON.parse(text);
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
-    throw new Error(`${tiesPath()} is not a JSON object`);
+  const parsed = readTieRows();
   const ties: Record<string, string[]> = {};
   for (const [uid, value] of Object.entries(parsed)) {
-    if (!/^[1-9]\d*$/.test(uid)) continue;
+    if (!TIE_UID.test(uid)) continue;
     const ids = (Array.isArray(value) ? value : [value]).filter(
       (id): id is string => typeof id === "string" && id !== "",
     );
@@ -362,6 +378,17 @@ function writeTie(
   renameSync(temporary, path);
 }
 
+// The uids that the valid entries of the record name, with their members.
+function entryTies(entries: Record<string, unknown>): Map<number, string[]> {
+  const ties = new Map<number, string[]>();
+  for (const [userId, entry] of Object.entries(entries))
+    // Slice 5c-2: a moved-in entry's uid is the old box's; on this box it
+    // can be anyone's, so it ties nothing.
+    if (validOsUser(entry) && !movedInOf(entry).movedIn)
+      ties.set(entry.uid, [...(ties.get(entry.uid) ?? []), userId]);
+  return ties;
+}
+
 // Every uid tie, one row per (uid, member): the tie file, and the valid
 // entries of the record (the entries that name a uid win for it). A tie file
 // that cannot be read is logged, and the record's entries still count.
@@ -376,23 +403,42 @@ export function memberOsUidTies(): MemberUidTie[] {
     );
   }
   const loaded = load();
-  if (loaded.kind === "ok") {
-    const fromEntries = new Map<number, string[]>();
-    for (const [userId, entry] of Object.entries(loaded.entries))
-      // Slice 5c-2: a moved-in entry's uid is the old box's; on this box it
-      // can be anyone's, so it ties nothing.
-      if (validOsUser(entry) && !movedInOf(entry).movedIn)
-        fromEntries.set(entry.uid, [
-          ...(fromEntries.get(entry.uid) ?? []),
-          userId,
-        ]);
-    for (const [uid, userIds] of fromEntries) byUid.set(uid, userIds);
-  }
+  if (loaded.kind === "ok")
+    for (const [uid, userIds] of entryTies(loaded.entries))
+      byUid.set(uid, userIds);
   return [...byUid]
     .sort(([a], [b]) => a - b)
     .flatMap(([uid, userIds]) =>
       [...userIds].sort().map((userId) => ({ uid, userId })),
     );
+}
+
+// The uids tied to a member other than `userId`, now or before: the rows of
+// memberOsUidTies, without the uid of the office's own user. Strict, for the
+// folder rule (office-folder-rule.ts): it throws when the record or the tie
+// file cannot be read, and on a malformed entry or tie row, since a uid can
+// then be missing.
+export function foreignOsUids(userId: string | null): Set<number> {
+  const byUid = strictTies();
+  const loaded = load();
+  if (loaded.kind === "broken") throw new Error(loaded.reason);
+  if (loaded.kind === "ok") {
+    const malformed = Object.entries(loaded.entries).find(
+      ([, entry]) => !validOsUser(entry),
+    );
+    if (malformed)
+      throw new Error(
+        `${memberOsUsersPath()}: the OS user entry of ${malformed[0]} is malformed`,
+      );
+    for (const [uid, userIds] of entryTies(loaded.entries))
+      byUid.set(uid, userIds);
+  }
+  byUid.delete(process.getuid?.() ?? 0);
+  return new Set(
+    [...byUid]
+      .filter(([, userIds]) => userIds.some((id) => id !== userId))
+      .map(([uid]) => uid),
+  );
 }
 
 // The other members whose record names the OS user `name` (task 12c796b2:

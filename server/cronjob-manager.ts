@@ -107,6 +107,7 @@ import {
 import { officeAgentHost } from "./agent-host.ts";
 import { getBackend as defaultResolveBackend } from "./backends/index.ts";
 import { hasMemberOsUser, sameAgentHost } from "./member-os-users.ts";
+import { officeFolderTaken, type TakenFolder } from "./office-folder-rule.ts";
 import { assertMemberOpen } from "./member-removal.ts";
 import { sessionIsolationForm } from "./process-isolation-state.ts";
 import { memoryStore } from "./memory-store.ts";
@@ -189,6 +190,12 @@ export type { FireSlot };
 // assembled return object below. (See handoff note re: ReturnType vs a
 // hand-written interface.)
 export type CronjobManager = ReturnType<typeof createCronjobManager>;
+
+// A schedule after it left its folder, and why (CronjobManager.leaveFolders).
+interface LeftFolder {
+  job: Cronjob;
+  why: TakenFolder;
+}
 
 export function createCronjobManager(deps: CronjobManagerDeps) {
   const getBackend = deps.resolveBackend;
@@ -550,7 +557,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   // Give a job a new owner (an agent manager transfer, task 6a9deaba), or a
   // new name of its owner. An owner on another host (the heir of a removed
   // member, a restore) has no move that judged the folder: its runs end, it
-  // gets the owner's home, and it is off when it runs in a folder.
+  // gets the owner's home, and it is off when it runs in a folder. The same on
+  // one host for a folder that may not stay (office-folder-rule.ts).
   // Null when no job has that id.
   function setCronjobOwner(
     id: string,
@@ -562,7 +570,11 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     // A new name of the same owner is no new owner.
     if (cronjobs[idx].userId !== userId) assertMemberOpen(userId);
     let next: Cronjob;
-    if (sameAgentHost(cronjobs[idx].userId, userId))
+    if (
+      cronjobs[idx].userId === userId ||
+      (sameAgentHost(cronjobs[idx].userId, userId) &&
+        officeFolderTaken(cronjobs[idx].cwd, userId) === null)
+    )
       next = { ...cronjobs[idx], userId, username };
     else {
       const old = cronjobs[idx];
@@ -614,11 +626,34 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     return { moved: changes.map(({ next }) => next), turnedOff };
   }
 
-  // `job` of an owner on another host. `folder`: the folder it gets when it
-  // cannot keep its own.
+  // The schedules of `userId` whose folder the office user may not use
+  // (officeFolderTaken) get `to`, in one save; each one that runs in a folder
+  // is off. For a member whose OS user is off now. Answers the ones that
+  // changed.
+  function leaveFolders(userId: string, to: string): LeftFolder[] {
+    const changes: { prev: Cronjob; next: Cronjob; why: TakenFolder }[] = [];
+    const after = cronjobs.map((prev) => {
+      const why =
+        prev.userId === userId ? officeFolderTaken(prev.cwd, userId) : null;
+      if (why === null) return prev;
+      const owner = { id: userId, name: prev.username };
+      const next = onNewHost(prev, owner, to);
+      changes.push({ prev, next, why });
+      return next;
+    });
+    if (changes.length === 0) return [];
+    cronjobs = after;
+    saveCronjobs(cronjobs);
+    for (const { prev, next } of changes)
+      eventHandler({ type: "cronjob_updated", cronjob: next, previous: prev });
+    return changes.map(({ next, why }) => ({ job: next, why }));
+  }
+
+  // `job` of its new owner. `folder`: the folder it gets when it cannot keep
+  // its own. A new host or a new folder closes its earlier runs.
   function onNewHost(
     job: Cronjob,
-    to: { id: string; name: string },
+    to: { id: string; name: string | null },
     folder: string | null,
   ): Cronjob {
     // A hold keeps it: it is asked before the owner changes.
@@ -627,7 +662,10 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       ...job,
       userId: to.id,
       username: to.name,
-      hostChanges: (job.hostChanges ?? 0) + 1,
+      ...(!sameAgentHost(job.userId, to.id) ||
+      (folder !== null && folder !== job.cwd)
+        ? { hostChanges: (job.hostChanges ?? 0) + 1 }
+        : {}),
       ...(folder === null
         ? {}
         : { cwd: folder, enabled: job.enabled && !runsInFolder(job) }),
@@ -1971,6 +2009,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     updateCronjob,
     setCronjobOwner,
     moveCronjobsToHost,
+    leaveFolders,
     holdJobs,
     deleteCronjob,
     turnOffCronjob,

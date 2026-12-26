@@ -192,7 +192,6 @@ import {
   type SettingsNoticeCause,
 } from "./settings-notice.ts";
 import { join, resolve } from "path";
-import { homedir } from "os";
 import { STATE_ROOT } from "./config.ts";
 import { fileLogSource } from "./log-source.ts";
 import { TIERS } from "./log-search.ts";
@@ -307,6 +306,10 @@ import { spawnTreeFields } from "./spawn-agent-limits.ts";
 import { createHandoffAndWake } from "./handoff-and-wake.ts";
 import { createMessageQueue } from "./message-queue.ts";
 import { createOfficePersistence } from "./office-persistence.ts";
+import {
+  createAgentFolderChange,
+  reviveFolder,
+} from "./agent-folder-change.ts";
 import { createAgentRestore } from "./agent-restore.ts";
 import { createAgentAffordances } from "./agent-affordances.ts";
 import {
@@ -469,6 +472,7 @@ import {
   hasMemberOsUser,
   sameAgentHost,
 } from "./member-os-users.ts";
+import { officeFolderTaken } from "./office-folder-rule.ts";
 import {
   FOLDER_RULES_UNCHECKED,
   folderText,
@@ -910,7 +914,9 @@ export function createAgentManager(deps: ManagerDeps) {
   // name, so we look up the user by name on load and bake the id in. If no
   // user matches the snapshot (deleted, renamed, etc.), the agent runs unowned
   // (env selection returns no per-user env).
-  function resolveAgentUserId(p: PersistedAgent): string | null {
+  function resolveAgentUserId(
+    p: Pick<PersistedAgent, "userId" | "manager" | "name">,
+  ): string | null {
     if (typeof p.userId === "string" && p.userId) return p.userId;
     if (!p.manager) return null;
     const owner = getUserByName(p.manager);
@@ -1355,6 +1361,21 @@ export function createAgentManager(deps: ManagerDeps) {
     providerSkillSourceRoots: deps.providerSkillSourceRoots,
     bundledSkillsDir: deps.bundledSkillsDir,
   });
+  // An agent that may not keep its folder (server/agent-folder-change.ts).
+  const { leaveFolder, tellNewFolder, sessionFilesEnv } =
+    createAgentFolderChange({
+      agents,
+      officeState,
+      emit,
+      addLogEntry,
+      buildSessionEnv,
+      restoreEngineSession,
+      armSettingsNotice,
+      startInFolder: (agentId, from, to) =>
+        newConversation(agentId, undefined, undefined, {
+          setting: { change: { kind: "folder", from, to } },
+        }),
+    });
   // The agent token each backend session was built with. The token rotates on
   // every access, privilege or manager change, and the session's tools and
   // env are fixed when it is built, so a session built on an older token is
@@ -2309,15 +2330,7 @@ export function createAgentManager(deps: ManagerDeps) {
     const cwdChanging = !!validated.cwd && validated.cwd !== managed.info.cwd;
     const oldCwd = managed.info.cwd;
     const targetCwd = validated.cwd;
-    const cwdMoveEnv = cwdChanging
-      ? (() => {
-          try {
-            return buildSessionEnv(managed);
-          } catch {
-            return buildEnvForUserId(managed.info.userId);
-          }
-        })()
-      : undefined;
+    const cwdMoveEnv = cwdChanging ? sessionFilesEnv(managed) : undefined;
 
     // Snapshot of all editable fields, captured BEFORE the mutation lands.
     // Used to roll the full edit back if session recreate fails - matches the
@@ -10234,67 +10247,6 @@ export function createAgentManager(deps: ManagerDeps) {
     return { ok: true, entry, home, roomIdx, desk };
   }
 
-  // The folder a killed agent comes back in, and the session it resumes. A
-  // member's folder is checked through their host, so this can wait.
-  async function reviveFolder(
-    agentId: string,
-    entry: AgentHistoryEntry,
-    home: string,
-  ): Promise<{ cwd: string; resumeFromSession: string | null }> {
-    // 6. Resolve cwd; fall back to home if the saved path is gone or
-    // missing entirely (legacy entries).
-    const isolated = memberFolderHost(entry.userId) !== null;
-    let resolvedCwd: string = entry.cwd ?? home;
-    if (isolated) {
-      if (await agentCwdProblem(resolvedCwd, entry.userId)) {
-        console.warn(
-          `[revive] cwd "${resolvedCwd}" for ${entry.name} is invalid; falling back to ~`,
-        );
-        resolvedCwd = home;
-      }
-    } else
-      try {
-        validateCwd(resolvedCwd);
-      } catch {
-        console.warn(
-          `[revive] cwd "${resolvedCwd}" for ${entry.name} is invalid; falling back to ~`,
-        );
-        resolvedCwd = homedir();
-      }
-
-    // 7. Pick a resume session. Prefer the kill-time lastSessionId; for
-    // legacy entries (no stamp), use the most recent .jsonl on disk so the
-    // historical transcript can be surfaced. The fresh-fallback path in
-    // restoreOrReviveAgent handles the case where the SDK can't actually
-    // resume that session id.
-    let resumeFromSession: string | null = entry.lastSessionId ?? null;
-    if (!resumeFromSession) {
-      const sessions = listAgentSessions(agentId);
-      resumeFromSession = sessions[0]?.sessionId ?? null;
-    }
-
-    // cwd is a property of the session: if the resumed session recorded its own
-    // cwd, prefer it over the killed-agent history snapshot (resolved above) so
-    // the agent revives in the directory that session actually ran in. Keep the
-    // snapshot fallback when the stored cwd is gone/invalid.
-    if (resumeFromSession) {
-      const sessionCwd = getSessionCwd(agentId, resumeFromSession);
-      if (sessionCwd) {
-        if (isolated) {
-          if (!(await agentCwdProblem(sessionCwd, entry.userId)))
-            resolvedCwd = resolveAgentCwd(sessionCwd, entry.userId);
-        } else
-          try {
-            resolvedCwd = validateCwd(sessionCwd);
-          } catch {
-            // Stored session cwd unavailable - keep the step-6 fallback.
-          }
-      }
-    }
-
-    return { cwd: resolvedCwd, resumeFromSession };
-  }
-
   // Revive a previously-killed agent. Same id/outfit/config, rehydrated
   // from agent-history. Caller picks placement (target room + desk); the
   // original lastRoomId is used only as an ACL provenance check.
@@ -10310,7 +10262,7 @@ export function createAgentManager(deps: ManagerDeps) {
   ): Promise<{ ok: true; agent: AgentInfo } | ReviveRefusal> {
     const first = reviveTarget(agentId, roomId, requestedDesk);
     if (!first.ok) return first;
-    const { cwd: resolvedCwd, resumeFromSession } = await reviveFolder(
+    const { cwd: storedCwd, resumeFromSession } = await reviveFolder(
       agentId,
       first.entry,
       first.home,
@@ -10322,7 +10274,15 @@ export function createAgentManager(deps: ManagerDeps) {
     // from here to the join, so two revives started together see each other.
     const target = reviveTarget(agentId, roomId, requestedDesk, first);
     if (!target.ok) return target;
-    const { entry, roomIdx, desk } = target;
+    const { entry, home, roomIdx, desk } = target;
+    // Its member's own OS user can be off since the kill, and a new manager
+    // got it with no look at the folder.
+    const taken = officeFolderTaken(storedCwd, resolveAgentUserId(entry));
+    const resolvedCwd = taken ? home : storedCwd;
+    // A Codex or OpenCode conversation works in its old folder for good, so no
+    // session of it starts: it hands off to a new one below.
+    const startsOver =
+      taken !== null && backendSessionHasFixedCwd(entry.agentType ?? "claude");
 
     const persisted: PersistedAgent = {
       id: agentId,
@@ -10406,6 +10366,7 @@ export function createAgentManager(deps: ManagerDeps) {
       deskOverride: desk,
       emitAgentAdded: true,
       fallbackToFreshOnResumeFailure: true,
+      lazy: startsOver,
     });
 
     if (!installResult.sessionOk) {
@@ -10441,6 +10402,13 @@ export function createAgentManager(deps: ManagerDeps) {
       lastRoomId: entry.lastRoomId,
     });
     persistAll();
+    if (taken)
+      await tellNewFolder(agentId, managed, {
+        why: taken,
+        from: storedCwd,
+        to: resolvedCwd,
+        follows: !startsOver,
+      });
 
     return { ok: true, agent: managed.info };
   }
@@ -10989,12 +10957,18 @@ export function createAgentManager(deps: ManagerDeps) {
       );
       return { prevCwd, switched: false, storedCwdInvalid: true };
     }
-    // A folder the folder rules refuse fails the resume, unlike a missing
-    // one above, which resumes in the current folder: the conversation ran
-    // there, and the agent may no longer work there (task 329974fe).
-    const refusal = folderText(
-      sessionFolderRefusal(managed.info, resolvedStored),
-    );
+    // A folder the folder rules refuse, or one that the office user may not
+    // use (office-folder-rule.ts), fails the resume, unlike a missing one
+    // above, which resumes in the current folder: the conversation ran there,
+    // and the agent may no longer work there (task 329974fe).
+    const taken = officeFolderTaken(resolvedStored, managed.info.userId);
+    const refusal = taken
+      ? msg(
+          taken === "foreign"
+            ? "systemEntries.officeFolder.reasonForeign"
+            : "systemEntries.officeFolder.reasonUnchecked",
+        )
+      : folderText(sessionFolderRefusal(managed.info, resolvedStored));
     if (refusal)
       throw new LocalizedError(
         msg("systemEntries.resumeFolderNotAllowed", {
@@ -12170,6 +12144,7 @@ export function createAgentManager(deps: ManagerDeps) {
     releaseMember,
     memberAgents,
     holdAgentForMove,
+    leaveFolder,
     releaseAgentMove,
     refreshSkillMenu,
     memberSkillsConnected,
