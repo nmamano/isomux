@@ -6,6 +6,8 @@
 
 `Removal.tla` is a third one: the removal of a member step by step, with what the member, their agents and the owners write while it waits ([Removal](#removal)).
 
+`Ceiling.tla` is a fourth one: the access changes of one agent, which wait for each other, while a pack save or a manager change moves the ceiling ([Ceiling](#ceiling)).
+
 ## Run it
 
 ```
@@ -149,7 +151,31 @@ At most two writes wait at once (`MaxWaits`): 12,368,362 distinct states, 2.3 mi
 | `blindFinally`                                 | the removal's end leaves a restored member alone          | `OpenAgain`                    |
 | `restoreOpensFirst`                            | a restore opens the member only with their record         | `NoOrphan`                     |
 
+## Ceiling
+
+The access changes of an agent run one at a time: each one can stop a turn and restart the session, and the next one waits. A change is judged when it is asked for, and lands later. `Lifecycle.tla` takes an access change and a manager change as one step; `Ceiling.tla` gives one agent the queue of its changes: a member's change (`Request`), the move down after a pack save (`Save`), and a manager change to another member (`Begin`, then `Lap` until the agent fits the new ceiling), on one host or between two. A move between hosts can fail and give back the stop it took (`Fail`). `Land` is the turn of the first change in the queue.
+
+`JUDGED_AT_LANDING` lists what is judged at that turn; `conformance-ceiling.test.ts` drives the server for each entry.
+
+| Property           | Claim                                                                                                                                               |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AtCeiling`        | The agent is at or below its manager's ceiling, or the move down of a pack save, to a stop at or below that ceiling, waits.                         |
+| `AtCeilingAtRest`  | With no change waiting and no manager change under way, the agent is at or below its manager's ceiling.                                             |
+| `WithinLastChoice` | The agent is never above the stop a member last asked for: a move down raises no agent, and the undo of a failed move gives back only what it took. |
+
+The engine runs every stop, none below Standard, or all but Office, so a move down can meet "cannot". `Ceiling` bounds the requests, pack saves and manager changes to 4 (`MaxSteps`): 243,287 distinct states, 10 s with one worker. With a bound of 5 it holds too: 1,829,702 distinct states, 4 min with three workers. Its mutants:
+
+| Mutant                   | Judged when it was asked for                                | Fails              |
+| ------------------------ | ----------------------------------------------------------- | ------------------ |
+| `noCeilingAtTurn`        | the ceiling of an access change                             | `AtCeilingAtRest`  |
+| `noCeilingAtTurnWaiting` | the same                                                    | `AtCeiling`        |
+| `noStopAtTurn`           | whether a move down is still down                           | `WithinLastChoice` |
+| `noManagerCeiling`       | the new manager's ceiling                                   | `AtCeilingAtRest`  |
+| `noUndoCheck`            | what a failed move gives back: the stop at the move's start | `WithinLastChoice` |
+
 ## Findings
+
+An access change was judged only when it was asked for (task 0ea00f09). A change to Office and one to Standard waited, a pack with the ceiling Office was saved between them, and the agent landed at Standard, above the ceiling: the office refused its sessions until the next pack save or start. The same order had three more faults: a move down after a pack save raised an agent that its member had set lower in the meantime, a manager change landed an agent above a ceiling that went down during the change, and a failed move between hosts gave an agent more than the member's last choice. `JUDGED_AT_LANDING` is the fix, and each entry taken out puts one fault back.
 
 A removal passed what the member had, then waited, then deleted the record (task 8c96f4bc). What the member or a request of theirs made in that time stayed: a schedule that went on running, a webhook, an agent or an app with no owner, a bot token that each start used again. A late change could turn a schedule on after it passed to the heir, with the member's prompt. The gate is the fix; without it (`noGate`) `NoOrphan` and `NoLeftCredential` break.
 
@@ -190,10 +216,11 @@ Three runs must stay green (`holds`). `noAliveCheckAlone` on `Seats`: a live age
 
 ## Witnesses
 
-Each witness is a step that must be reachable; `check.sh` checks it as an invariant TLC must find violated: a revive, a revive that the ceiling moved below its kill-time stop, a revive by a privileged agent, a move down of a killed agent's twin, a killed agent passed to the heir, an id row whose killed holder's name a live agent has, a claim of a name row, a rename that carries the agent's task, a run of a live and of a killed maker's schedule, a run of a killed maker's schedule above its moved-down twin (`ScheduleStrict`), a manager change, a route delivery, a delivery after a demote and one through the owner bypass, a webhook delivery, an app call with the owner reach, a spawn by an agent, and a kill by a spawner without `agent:manage`. For `Seats`: a join, a join at another free desk than the first check found, and a refusal by each check.
+Each witness is a step that must be reachable; `check.sh` checks it as an invariant TLC must find violated: a revive, a revive that the ceiling moved below its kill-time stop, a revive by a privileged agent, a move down of a killed agent's twin, a killed agent passed to the heir, an id row whose killed holder's name a live agent has, a claim of a name row, a rename that carries the agent's task, a run of a live and of a killed maker's schedule, a run of a killed maker's schedule above its moved-down twin (`ScheduleStrict`), a manager change, a route delivery, a delivery after a demote and one through the owner bypass, a webhook delivery, an app call with the owner reach, a spawn by an agent, and a kill by a spawner without `agent:manage`. For `Seats`: a join, a join at another free desk than the first check found, and a refusal by each check. For `Ceiling`: a member's change that the ceiling lowered, a move down that found the agent lower, a raise that did not land because the engine cannot run at the ceiling, a manager change with a second lap, one refused after its own move down, and an undo that gave a stop back.
 
 ## Left out
 
+- In `Ceiling`: the folder rules' part of the ceiling (`server/member-ceiling.test.ts`), an agent that a restore or a start finds above the ceiling with an engine that cannot run there (it gets no session until an owner acts), and the stop of the running turn (the turns model).
 - In `Removal`: how a Discord bot replaces its token while the old connection stops (`server/discord/supervisor.test.ts`), a record whose pass to the heir throws, and which records an agent transfer takes along (`Lifecycle.tla`).
 - In `Seats`: a room grant the caller loses during the wait (the route checks the caller once, as for a spawn), a kill that waits for the end of the agent's session while the agent comes back (task 24e57d96). In `Seats`: that a revive falls back to the home when the folder is gone.
 - Folder rules and the folder and web stops (the tables hold them; the model moves agents between chat, office, standard and privileged), engines and sessions (the turns model), host moves between OS users (same host only), app sessions (the apps model), webhook signatures and secrets (the webhooks model), the content and the Send of messaging routes, backup and restore, scheduled messages (`docs/security-audit.md` states the killed-sender rule), and the spawn rate limit.

@@ -42,6 +42,12 @@ import type { MoveOutResult } from "./member-move-out.ts";
 import type { MoveLeft } from "./member-move-left.ts";
 import type { JudgedApp } from "./app-owner-move.ts";
 import { createMember, deleteUserById } from "./users.ts";
+import {
+  agentAccessOf,
+  grantAt,
+  stopIncludes,
+  type AgentAccess,
+} from "../shared/agent-access.ts";
 import type { AgentInfo, AppRecord, Cronjob } from "../shared/types.ts";
 
 const OFFICE_UID = 1000;
@@ -83,7 +89,13 @@ interface Options {
   connected?: () => string[];
   // Members already claimed by a go-on, a disable or another move.
   busy?: () => string[];
-  clamp?: CeilingClamp;
+  // What the new manager's ceiling does to the agent. A "move" holds until
+  // the agent is at or below its grant.
+  clamp?: CeilingClamp | ((agent: AgentInfo) => CeilingClamp);
+  // Runs inside a move down, before its turn (`landed`: after it), with the
+  // count of the moves down so far.
+  moving?: (agent: AgentInfo, count: number) => void;
+  landed?: (agent: AgentInfo, count: number) => void;
   cwd?: string;
   // The owners of a path and its ancestors (default: root and the office).
   owners?: (path: string) => number[];
@@ -97,7 +109,7 @@ interface Options {
   public?: string[];
   fail?: Partial<
     Record<
-      "stageIn" | "transferOut" | "setAccess" | "pins" | "vanish" | "cleanUp",
+      "stageIn" | "transferOut" | "moveDown" | "pins" | "vanish" | "cleanUp",
       boolean
     >
   >;
@@ -127,7 +139,8 @@ function world(o: Options) {
   // Whether the move still marked the agent, at each folder check and at
   // each release.
   const marked: { at: "folder" | "release"; moving: boolean }[] = [];
-  const grants: { access?: string }[] = [];
+  // The stops of every move down and access change, in order.
+  const grants: string[] = [];
   let outGiven: MoveOutResult | null = null;
   let outSeen: MoveOutResult | null = null;
   let gone = false;
@@ -153,13 +166,32 @@ function world(o: Options) {
   const fail = o.fail ?? {};
   setAgentHostMoveWiring({
     getAgent: (id) => (id === AGENT && !gone ? agent : undefined),
-    clampFor: () => o.clamp ?? { kind: "keep" },
+    clampFor: (judged) => {
+      const clamp = typeof o.clamp === "function" ? o.clamp(judged) : o.clamp;
+      if (!clamp) return { kind: "keep" };
+      return clamp.kind === "move" &&
+        stopIncludes(clamp.grant.access, agentAccessOf(judged))
+        ? { kind: "keep" }
+        : clamp;
+    },
     setAccess: async (_id, grant) => {
       events.push("setAccess");
-      if (fail.setAccess) throw new Error("stand-in access refused");
-      grants.push(grant as { access?: string });
-      (agent as { access: unknown }).access = grant;
+      grants.push(grant.access);
+      agent.access = grant.access;
       return agent;
+    },
+    moveAccessDown: async (_id, grant) => {
+      events.push("moveDown");
+      if (fail.moveDown) throw new Error("stand-in access refused");
+      grants.push(grant.access);
+      const count = grants.length;
+      await Promise.resolve();
+      o.moving?.(agent, count);
+      const at = agentAccessOf(agent);
+      const from = stopIncludes(grant.access, at) ? null : at;
+      if (from) agent.access = grant.access;
+      o.landed?.(agent, count);
+      return { agent, from };
     },
     holdAgent: async () => {
       events.push("hold");
@@ -369,6 +401,7 @@ const notOk = (r: AgentHostMoveResult) =>
 const EFFECTS = [
   "hold",
   "setAccess",
+  "moveDown",
   "planIn",
   "planOut",
   "transferOut",
@@ -455,7 +488,7 @@ describe("a refusal changes nothing and holds nothing", () => {
     const w = world({
       from: () => zoe,
       to: () => alice,
-      clamp: { kind: "cannot", grant: "standard" as never },
+      clamp: { kind: "cannot", grant: grantAt("office") },
     });
     const r = await w.move();
     expect(notOk(r)).toEqual({
@@ -598,13 +631,13 @@ describe("the members a move claims", () => {
 describe("office -> member", () => {
   // MUTANT: pins before the fields on a move to a member (dies on the
   // fields/pins order); the clamp before the files (dies on
-  // stageIn/setAccess); the release before the apps arrive (dies on
+  // stageIn/moveDown); the release before the apps arrive (dies on
   // appsArrive/release).
   it("holds, tears down, stages, clamps, writes the fields then the pins, installs, cleans up and releases, in that order", async () => {
     const w = world({
       from: () => zoe,
       to: () => alice,
-      clamp: { kind: "move", grant: "office" as never },
+      clamp: { kind: "move", grant: grantAt("office") },
       apps: () => [app("made-app", zoe, "/srv/made-app")],
     });
     const r = await w.move();
@@ -615,8 +648,8 @@ describe("office -> member", () => {
     inOrder(e, [
       ["hold", `appsLeave ${zoe} made-app`],
       [`appsLeave ${zoe} made-app`, `stageIn ${alice}`],
-      [`stageIn ${alice}`, "setAccess"],
-      ["setAccess", "setManager"],
+      [`stageIn ${alice}`, "moveDown"],
+      ["moveDown", "setManager"],
       ["fields", pins],
       ["fields", `appsArrive ${alice} made-app`],
       ["fields", "skills"],
@@ -760,8 +793,8 @@ describe("a conversation that did not move", () => {
       from: () => zoe,
       to: () => alice,
       leftIn: [stayed("/in")],
-      fail: { setAccess: true },
-      clamp: { kind: "move", grant: "office" as never },
+      fail: { moveDown: true },
+      clamp: { kind: "move", grant: grantAt("office") },
     });
     expect((await failed.move()).ok).toBe(false);
     expect(failed.events).toContain(`stageIn ${alice}`);
@@ -799,8 +832,8 @@ describe("a failure before the fields changes nothing", () => {
         label: "office->Alice, the clamp fails",
         from: () => zoe,
         to: () => alice,
-        fail: { setAccess: true },
-        clamp: { kind: "move", grant: "office" as never },
+        fail: { moveDown: true },
+        clamp: { kind: "move", grant: grantAt("office") },
         undo: "stage undo",
         text: "access refused",
       },
@@ -825,7 +858,7 @@ describe("a failure before the fields changes nothing", () => {
         from: () => alice,
         to: () => zoe,
         fail: { pins: true },
-        clamp: { kind: "move", grant: { access: "office" } as never },
+        clamp: { kind: "move", grant: grantAt("office") },
         undo: "out undo",
         text: "pin write",
         restored: true,
@@ -879,10 +912,7 @@ describe("a failure before the fields changes nothing", () => {
       expect([label, w.events.at(-1)]).toEqual([label, "release"]);
       expect([label, w.lines.length]).toEqual([label, 1]);
       if (row.restored)
-        expect([label, w.grants.map((g) => g.access)]).toEqual([
-          label,
-          ["office", "standard"],
-        ]);
+        expect([label, w.grants]).toEqual([label, ["office", "standard"]]);
       expect([label, [...w.busy]]).toEqual([label, []]);
       expect([label, agentHostMoving(AGENT)]).toEqual([label, false]);
     }
@@ -906,6 +936,160 @@ describe("a failure before the fields changes nothing", () => {
     expect(w.events).not.toContain("setManager");
     expect([...w.busy]).toEqual([]);
   });
+});
+
+// The new manager's pack can change while the files move and while a move down
+// waits for its turn, and a change the member asked for before the move can
+// land in that wait (task 0ea00f09, formal/lifecycle/Ceiling.tla).
+describe("the new manager's ceiling is judged when the agent goes over", () => {
+  // Alice's pack: `at` is its ceiling now.
+  const pack = (at: AgentAccess | null) => {
+    const now = { at, cannot: false, unknown: false };
+    const clamp = (agent: AgentInfo): CeilingClamp => {
+      if (!now.at || stopIncludes(now.at, agentAccessOf(agent)))
+        return { kind: "keep" };
+      if (now.unknown)
+        return { kind: "unknown", failure: "policy_facts_invalid" };
+      return {
+        kind: now.cannot ? "cannot" : "move",
+        grant: grantAt(now.at),
+      };
+    };
+    return { now, clamp };
+  };
+
+  // MUTANT: the clamp read once, at the start of the move.
+  it("moves the agent down for a pack saved while the files move", async () => {
+    const { now, clamp } = pack(null);
+    const w = world({
+      from: () => zoe,
+      to: () => alice,
+      clamp,
+      during: async () => {
+        now.at = "office";
+      },
+    });
+    expect((await w.move()).ok).toBe(true);
+    expect(w.grants).toEqual(["office"]);
+    expect({ manager: w.agent.userId, access: w.agent.access }).toEqual({
+      manager: alice,
+      access: "office",
+    });
+  });
+
+  // MUTANT: the clamp read once, after the files.
+  it("moves it down again for a pack saved while the first move down waits", async () => {
+    const { now, clamp } = pack("office");
+    const w = world({
+      from: () => zoe,
+      to: () => alice,
+      clamp,
+      landed: () => {
+        now.at = "chat";
+      },
+    });
+    expect((await w.move()).ok).toBe(true);
+    expect(w.grants).toEqual(["office", "chat"]);
+    expect({ manager: w.agent.userId, access: w.agent.access }).toEqual({
+      manager: alice,
+      access: "chat",
+    });
+  });
+
+  // MUTANT: a later "cannot" or "unknown" read as "keep" (dies: the manager
+  // is Alice).
+  for (const verdict of ["cannot", "unknown"] as const)
+    it(`puts everything back when a later look says "${verdict}"`, async () => {
+      const { now, clamp } = pack("office");
+      const w = world({
+        from: () => zoe,
+        to: () => alice,
+        clamp,
+        landed: () => {
+          now.at = "chat";
+          now[verdict] = true;
+        },
+      });
+      expect(notOk(await w.move())).toEqual({
+        ok: false,
+        status: 500,
+        code: "host_move_failed",
+      });
+      expect(w.events).toContain("stage undo");
+      expect(w.events).not.toContain("fields");
+      expect(w.grants).toEqual(["office", "standard"]);
+      expect({ manager: w.agent.userId, access: w.agent.access }).toEqual({
+        manager: zoe,
+        access: "standard",
+      });
+    });
+
+  // The undo gives back what the move itself took. MUTANTS: the stop of the
+  // start given back always (dies on both Chat rows); the stop before the
+  // last move down given back (dies on the two moves).
+  const undone: {
+    label: string;
+    options: () => Partial<Options>;
+    grants: string[];
+    access: AgentAccess;
+  }[] = [
+    {
+      label: "the stop before the first of two moves down",
+      options: () => {
+        const { now, clamp } = pack("office");
+        return {
+          clamp,
+          landed: () => {
+            now.at = "chat";
+          },
+        };
+      },
+      grants: ["office", "chat", "standard"],
+      access: "standard",
+    },
+    {
+      label: "nothing when a change to Chat landed before the move down's turn",
+      options: () => ({
+        clamp: pack("office").clamp,
+        moving: (agent) => {
+          agent.access = "chat";
+        },
+      }),
+      grants: ["office"],
+      access: "chat",
+    },
+    {
+      // The stop alone does not tell the two apart.
+      label: "nothing when that change asked for the ceiling's own stop",
+      options: () => ({
+        clamp: pack("chat").clamp,
+        moving: (agent) => {
+          agent.access = "chat";
+        },
+      }),
+      grants: ["chat"],
+      access: "chat",
+    },
+  ];
+  for (const row of undone)
+    it(`a failed move gives back ${row.label}`, async () => {
+      const w = world({
+        from: () => alice,
+        to: () => zoe,
+        fail: { pins: true },
+        ...row.options(),
+      });
+      expect(notOk(await w.move())).toEqual({
+        ok: false,
+        status: 500,
+        code: "host_move_failed",
+      });
+      expect(w.events).toContain("out undo");
+      expect({ grants: w.grants, access: w.agent.access }).toEqual({
+        grants: row.grants,
+        access: row.access,
+      });
+    });
 });
 
 describe("the folder", () => {

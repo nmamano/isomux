@@ -53,6 +53,7 @@ module_of() {
     Life*) echo Lifecycle ;;
     Seats*) echo Seats ;;
     Removal*) echo Removal ;;
+    Ceiling*) echo Ceiling ;;
     *) echo "check.sh: no spec for $1" >&2; exit 2 ;;
   esac
 }
@@ -137,7 +138,7 @@ expect() {
   fi
 }
 
-models=(LifeRevive LifeTasks LifeSched LifeRoutes LifeRoutesMembers LifeSpawn Seats Removal)
+models=(LifeRevive LifeTasks LifeSched LifeRoutes LifeRoutesMembers LifeSpawn Seats Removal Ceiling)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -158,6 +159,8 @@ witnesses=(
   Removal:W_RefusedUpdate Removal:W_RefusedUpdateOfAnother
   Removal:W_RefusedBot Removal:W_RefusedCred Removal:W_RefusedAfterDelete
   Removal:W_LandAfterRefuse
+  Ceiling:W_Lowered Ceiling:W_LeftAlone Ceiling:W_CannotStays
+  Ceiling:W_SecondLap Ceiling:W_LateRefuse Ceiling:W_Undo
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -204,6 +207,11 @@ mutants=(
   'noReopen:"noReopen":Removal:OpenAgain'
   'blindFinally:"blindFinally":Removal:OpenAgain'
   'restoreOpensFirst:"restoreOpensFirst":Removal:NoOrphan'
+  'noCeilingAtTurn:"ceiling":Ceiling:AtCeilingAtRest'
+  'noCeilingAtTurnWaiting:"ceiling":Ceiling:AtCeiling'
+  'noStopAtTurn:"stop":Ceiling:WithinLastChoice'
+  'noManagerCeiling:"manager":Ceiling:AtCeilingAtRest'
+  'noUndoCheck:"undo":Ceiling:WithinLastChoice'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.

@@ -43,6 +43,35 @@ export type CeilingClamp =
   | { kind: "cannot"; grant: AgentAccessGrant }
   | { kind: "unknown"; failure: FolderFailure["failure"] };
 
+// What a move down did (agent-manager.ts moveAccessDown): the agent, and the
+// stop it took the agent from; null when the agent was at or below the stop
+// already and stayed.
+export interface AccessMoveDown {
+  agent: AgentInfo;
+  from: AgentAccess | null;
+}
+
+// The stop an access change to `asked` lands `agent` at now, by what
+// `clampOf` answers for its manager's ceiling: `asked`, or where the ceiling
+// puts it. When its engine cannot run there, only a step down lands: null for
+// a raise.
+export function landingStop(
+  clampOf: (agent: CeilingAgent) => CeilingClamp,
+  agent: CeilingAgent,
+  asked: AgentAccess,
+): AgentAccess | null {
+  const clamp = clampOf({
+    ...agent,
+    access: asked,
+    privileged: asked === "privileged",
+  });
+  if (clamp.kind === "move") return clamp.grant.access;
+  if (clamp.kind === "cannot" && !stopIncludes(agentAccessOf(agent), asked))
+    return null;
+  // Also for "unknown", at or below the ceiling: the session gate refuses.
+  return asked;
+}
+
 export interface MemberCeilingDeps {
   getUserById: (id: string) => UserRecord | undefined;
   getAllAgents: () => AgentInfo[];

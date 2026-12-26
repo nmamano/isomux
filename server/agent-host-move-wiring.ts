@@ -44,8 +44,9 @@ export function wireAgentHostMove(office: OfficeParts): void {
         to?.role === "member" ? to.pack : undefined,
       );
     },
-    setAccess: async (agentId, grant) => {
-      const moved = await agentManager.setAccess(agentId, grant);
+    setAccess: (agentId, grant) => agentManager.setAccess(agentId, grant),
+    moveAccessDown: async (agentId, grant) => {
+      const moved = await agentManager.moveAccessDown(agentId, grant);
       if (moved === "engine_below_standard" || !moved)
         throw new Error(
           "the agent cannot run at the highest agent level of the new manager's permission pack",

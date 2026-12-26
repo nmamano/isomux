@@ -9,7 +9,13 @@
         "createAgentManager.reviveFolder": "d87d11914e933108198be8cc160b17b7a96e76a180dbee467659f6ee66419b84",
         "createAgentManager.setManager": "680fbfa59f201f8162f897589a64ca76abc3a97fa5e4d085c09fe676878c9456",
         "createAgentManager.reassignKilledAgents": "777e826813d2c1625d4e0ae4cbc960e72cfd3e9cb936d5040cce3c902fb13742",
-        "createAgentManager.setAccess": "ea9b635878470fbd4765f549b824d3e77c2fd6500dc60d3a1a4d68ac4f742eb2"
+        "createAgentManager.setAccess": "ada5986afa408554c704ac082435b120f9773a28f4e04517ba57be84dce67c4b",
+        "createAgentManager.setPrivileged": "8952b5d326e77e02c48a324e81ede6ba7e4a065a1e5bc90e2f7d2dd4951f5f79",
+        "createAgentManager.applyPrivileged": "2a69ac0ac3a0ccab04ea570f75b9ff6c6ac8099be3fb3bde16cc8767af321c81",
+        "createAgentManager.moveAccessDown": "cfe0ead7a2fb7020b99a70b75d9a50df911f68528258e74f891ccbf39fd04fc6",
+        "createAgentManager.changeAccess": "dc14809483042e7b1b303c3c05a3a4b911cced94fcf488419cfe85bd61ac1f51",
+        "createAgentManager.oneAccessChangeAtATime": "8cf9491d1705b76b6d04433d03eae444ef9dc2307996b8dde11c131dbff34a17",
+        "createAgentManager.applyAccess": "34cc3e203a32b614a747d2ef9a9b17893f8ce1218edb786d0b4bf3fcac52df8f"
       }
     },
     {
@@ -19,11 +25,19 @@
       }
     },
     {
+      "path": "server/agent-host-move.ts",
+      "symbols": {
+        "moveAgentHost": "7f47c51b4ccdb12f1dc098e4812ea467fe373ff1f5f747851ef904401607beca",
+        "move": "99ac05ca8551a2983bb94443e3ce07e68126379fcecb8e106b170ff0a0a1770a"
+      }
+    },
+    {
       "path": "server/member-ceiling.ts",
       "symbols": {
         "createMemberCeiling.clampFor": "e7cad9478ec8cdf9311742b629bce88c7036c8859cb676a66bd1374b76d1bccc",
         "createMemberCeiling.moveMemberAgentsDown": "263ee20497f96137611428df88d88d80058b2a63f8a781b110800e63f141debb",
-        "createMemberCeiling.moveAgentsDown": "de0df878c6286620bca71c0eb597080e64935e24fb2ffdd599b7acf9678ecbc6"
+        "createMemberCeiling.moveAgentsDown": "de0df878c6286620bca71c0eb597080e64935e24fb2ffdd599b7acf9678ecbc6",
+        "landingStop": "c771416fdb9b13a34590de64dd0836df2d9d7149aebd918619d40653d88bee64"
       }
     },
     {
@@ -117,7 +131,7 @@
       "path": "server/isomux-office.ts",
       "symbols": {
         "transferAgentManager": "71e077b9740b3d0609a2cc23b7b92ad02c9e5cbd44a370cbe9063a065ec7e220",
-        "transferOnOneHost": "0b3296b454c4d83fd1fd5af7d8bb8650c87f02272f2157aee9e49c3efcfc8c71",
+        "transferOnOneHost": "0f030780859301eccac80df281a1cbc34a87e7506286d095de36cd53a0a89f7d",
         "madeRecordsMove": "8660dd74434b9374f79d83ad00f7b2abd6538b76026ff114cd8a6dfb6747e562",
         "registerBootHooks": "d52e89078eb12069a19aaefb81b7c87df583955f0a2bc9e2bc5e604b6faf03cc"
       }
@@ -139,8 +153,8 @@
     {
       "path": "server/office-users-routes.ts",
       "symbols": {
-        "closedForRemoval": "9fdd4782235450acb700fad3501f1c61dc82ca0704d4f7daa795c9ebb5227c6e",
-        "heirOwnerFor": "07572c7afe65d24fb5f7e71b19e735b4cb34ae3f50cd441f19eb5a93804243ab"
+        "closedForRemoval": "a98934af14ac6aa76194d742fb0fbc3a74d720f3dd7435baa164853183028ef2",
+        "heirOwnerFor": "bc0a024c4601bea7ca6f391b83c97d383ef62e4e2043f4822201842054e81eed"
       }
     },
     {

@@ -452,7 +452,12 @@ import { FAILED_EDIT_TEXT_KEY } from "../shared/failed-edit.ts";
 import { createUserSendDedupe } from "./user-send-dedupe.ts";
 import type { RefusedFreeModelReplacer } from "./welcome-opencode-model.ts";
 import { memberPackOf } from "./identity/member-pack.ts";
-import type { CeilingAgent, CeilingClamp } from "./member-ceiling.ts";
+import {
+  landingStop,
+  type AccessMoveDown,
+  type CeilingAgent,
+  type CeilingClamp,
+} from "./member-ceiling.ts";
 import { agentStopRefusal, stopName } from "./identity/agent-fit.ts";
 import { managerRoomsOf } from "../shared/pack-fit.ts";
 import {
@@ -5045,9 +5050,7 @@ export function createAgentManager(deps: ManagerDeps) {
     agentId: string,
     privileged: boolean,
   ): Promise<AgentInfo | null | "below_standard"> {
-    return oneAccessChangeAtATime(agentId, () =>
-      applyPrivileged(agentId, privileged),
-    );
+    return changeAccess(agentId, () => applyPrivileged(agentId, privileged));
   }
 
   async function applyPrivileged(
@@ -5058,26 +5061,12 @@ export function createAgentManager(deps: ManagerDeps) {
     if (!managed) return null;
     if (belowStandard(agentAccessOf(managed.info))) return "below_standard";
     if ((managed.info.privileged ?? false) === privileged) return managed.info;
-    const access = privileged ? "privileged" : "standard";
-    for (const event of officeState.updateAgent(agentId, {
-      privileged,
-      access,
-    }))
-      emit(event);
-    deps.onAccessChanged?.();
-    // Re-mint REVOKES the old token, so a live agent MUST be swapped below or its
-    // in-flight token dies mid-turn.
-    mintAgentToken(agentId, tokenUserIdFor(managed.info), { access });
-    if (managed.sessionManager.session !== null) {
-      const sessionId = resumeIdOrDrop(agentId, managed);
-      await restartWithNotice(
-        managed,
-        sessionId,
-        "access",
-        restartCut(managed),
-      );
-    }
-    return managed.info;
+    const landed = await applyAccess(
+      agentId,
+      grantAt(privileged ? "privileged" : "standard"),
+    );
+    // Its engine cannot run at its manager's ceiling: a raise changes nothing.
+    return landed === "engine_below_standard" ? managed.info : landed;
   }
 
   // Move an agent to a stop on the access slider. Authorization is the
@@ -5092,13 +5081,47 @@ export function createAgentManager(deps: ManagerDeps) {
   // conversation keeps what the agent read at the higher stop. Idempotent: the
   // current stop and pack are a no-op. Refusal: "engine_below_standard" for an
   // engine without the stop's confinement yet.
+  //
+  // The changes of one agent wait for each other, so each is judged by the
+  // ceiling of the agent's manager when it lands (landingStop), not only when
+  // it was asked for (formal/lifecycle/Ceiling.tla).
   function setAccess(
     agentId: string,
     grant: AgentAccessGrant,
   ): Promise<AgentInfo | null | "engine_below_standard"> {
+    return changeAccess(agentId, () => applyAccess(agentId, grant));
+  }
+
+  // Move an agent down to a stop its manager's ceiling, or a new manager's,
+  // was judged to need. A change that was asked for before can land first: an
+  // agent at or below the stop by then stays where it is. Null for a killed or
+  // unknown agent; a string is a refusal code, as setAccess.
+  function moveAccessDown(
+    agentId: string,
+    grant: AgentAccessGrant,
+  ): Promise<AccessMoveDown | null | "engine_below_standard"> {
+    return changeAccess(agentId, async () => {
+      const managed = agents.get(agentId);
+      if (!managed) return null;
+      const from = agentAccessOf(managed.info);
+      if (stopIncludes(grant.access, from))
+        return { agent: managed.info, from: null };
+      const moved = await applyAccess(agentId, grant);
+      return moved && moved !== "engine_below_standard"
+        ? { agent: moved, from }
+        : moved;
+    });
+  }
+
+  // Runs an access change in its turn, and then ends its stop of the running
+  // turn (applyAccess).
+  function changeAccess<T>(
+    agentId: string,
+    change: () => Promise<T>,
+  ): Promise<T> {
     const sessions = agents.get(agentId)?.sessionManager;
     return oneAccessChangeAtATime(agentId, () =>
-      applyAccess(agentId, grant).finally(() => sessions?.endStopForSwap()),
+      change().finally(() => sessions?.endStopForSwap()),
     );
   }
 
@@ -5125,19 +5148,22 @@ export function createAgentManager(deps: ManagerDeps) {
   ): Promise<AgentInfo | null | "engine_below_standard"> {
     const managed = agents.get(agentId);
     if (!managed) return null;
-    if (
-      !engineRunsAccessHere(
-        managed.info.agentType,
-        grant.access,
-        managed.info.modelFamily || null,
-      )
-    )
-      return "engine_below_standard";
-    const current = accessGrantOf(managed.info);
+    // The stop the change lands at now; null when the engine cannot run there.
+    const landing = () => {
+      const { info } = managed;
+      const to = landingStop(memberCeilingClamp, info, grant.access);
+      return to !== null &&
+        engineRunsAccessHere(info.agentType, to, info.modelFamily || null)
+        ? to
+        : null;
+    };
+    let stop = landing();
+    if (stop === null) return "engine_below_standard";
+    const current = agentAccessOf(managed.info);
     // The stop decides the token limits: the same stop changes nothing.
-    if (current.access === grant.access) return managed.info;
+    if (current === stop) return managed.info;
     // A move down ends the running turn before the token rotates.
-    const down = !stopIncludes(grant.access, current.access);
+    const down = !stopIncludes(stop, current);
     // An engine that can stop the turn in place stops it here; for Claude the
     // swap below ends it. Not abort(): it can build a session on the old stop.
     const cut = restartCut(managed); // read before the stop ends the turn
@@ -5150,23 +5176,23 @@ export function createAgentManager(deps: ManagerDeps) {
       await managed.sessionManager.abortForSwap(session);
       // A kill during the abort revoked the token: do not mint a new one.
       if (agents.get(agentId) !== managed) return null;
+      // The ceiling or the model can have changed during the abort.
+      stop = landing();
+      if (stop === null) return "engine_below_standard";
+      if (current === stop) return managed.info;
     }
     // No await from here to the swap: the fields and the token change
     // together. A swap already draining builds its replacement again at
     // install, since the token it was built on is gone
     // (SessionManagerDeps.builtOnCurrentToken).
     for (const event of officeState.updateAgent(agentId, {
-      access: grant.access,
-      privileged: grant.access === "privileged",
+      access: stop,
+      privileged: stop === "privileged",
     }))
       emit(event);
     deps.onAccessChanged?.();
     // The stop decides the limits, whatever pack the caller passed.
-    mintAgentToken(
-      agentId,
-      tokenUserIdFor(managed.info),
-      grantAt(grant.access),
-    );
+    mintAgentToken(agentId, tokenUserIdFor(managed.info), grantAt(stop));
     if (managed.sessionManager.session !== null) {
       const sessionId = resumeIdOrDrop(agentId, managed);
       await restartWithNotice(managed, sessionId, "access", cut);
@@ -12134,6 +12160,7 @@ export function createAgentManager(deps: ManagerDeps) {
     editAgent,
     setPrivileged,
     setAccess,
+    moveAccessDown,
     setManager,
     reassignKilledAgents,
     renameManager,

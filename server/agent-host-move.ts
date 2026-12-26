@@ -19,7 +19,7 @@ import {
   type LeftApp,
 } from "./member-app-move.ts";
 import type { JudgedApp } from "./app-owner-move.ts";
-import type { CeilingClamp } from "./member-ceiling.ts";
+import type { AccessMoveDown, CeilingClamp } from "./member-ceiling.ts";
 import {
   hostFor,
   memberHostConnected,
@@ -49,7 +49,8 @@ import { claimMemberMoves, releaseMemberMoves } from "./member-user-admin.ts";
 import { getUserById } from "./users.ts";
 import type { CwdProblem } from "./cwd-utils.ts";
 import {
-  accessGrantOf,
+  grantAt,
+  type AgentAccess,
   type AgentAccessGrant,
 } from "../shared/agent-access.ts";
 import type { AgentInfo, AppRecord, Cronjob } from "../shared/types.ts";
@@ -99,6 +100,11 @@ export interface AgentHostMoveWiring {
   // The ceiling clamp for the new manager (memberCeiling.clampFor); pure.
   clampFor: (agent: AgentInfo, toUserId: string) => CeilingClamp;
   setAccess: (agentId: string, grant: AgentAccessGrant) => Promise<unknown>;
+  // Moves the agent down for the clamp; throws when it cannot.
+  moveAccessDown: (
+    agentId: string,
+    grant: AgentAccessGrant,
+  ) => Promise<AccessMoveDown>;
   // The per-agent hold: the queue, the turn, and everything that runs for
   // the agent on its host. Resolves once all of it has ended; rejects when
   // something does not end.
@@ -345,6 +351,8 @@ async function folderFits(
 }
 
 // Move `agentId` to `toUserId`, whose agents run on another host.
+// The agent goes over at or below the new manager's agent ceiling of that
+// moment; a move that fails gives back only what its own move down took.
 export async function moveAgentHost(
   agentId: string,
   toUserId: string,
@@ -363,7 +371,7 @@ export async function moveAgentHost(
   const to = getUserById(toUserId);
   if (!to) return refused(404, "unknown_member", "No member has this id");
   const from = agent.userId ?? null;
-  // Pure, before anything is held; applied after the files moved.
+  // Pure, before anything is held; judged again after the files moved.
   const clamp = w.clampFor(agent, toUserId);
   if (clamp.kind === "unknown")
     return {
@@ -373,11 +381,7 @@ export async function moveAgentHost(
       reason: FOLDER_RULES_UNCHECKED,
     };
   if (clamp.kind === "cannot")
-    return refused(
-      409,
-      "cannot_move_down",
-      `${agent.name} cannot run at the highest agent level of this member's permission pack with its engine and model. Change its engine or model first.`,
-    );
+    return refused(409, "cannot_move_down", cannotMoveDown(agent));
   const fromIsolated = !!from && deps.hasOsUser(from);
   const toIsolated = deps.hasOsUser(toUserId);
   const fromHost = from && fromIsolated ? deps.memberHost(from) : undefined;
@@ -411,7 +415,6 @@ export async function moveAgentHost(
       from,
       to: { id: to.id, name: to.name },
       changedBy,
-      clamp,
       fromHost,
       toHost,
     });
@@ -428,12 +431,15 @@ export async function moveAgentHost(
   }
 }
 
+function cannotMoveDown(agent: AgentInfo): string {
+  return `${agent.name} cannot run at the highest agent level of this member's permission pack with its engine and model. Change its engine or model first.`;
+}
+
 interface MoveInput {
   agent: AgentInfo;
   from: string | null;
   to: { id: string; name: string };
   changedBy: string;
-  clamp: CeilingClamp;
   fromHost: AgentHost | undefined;
   toHost: AgentHost | undefined;
 }
@@ -442,7 +448,7 @@ async function move(
   w: AgentHostMoveWiring,
   input: MoveInput,
 ): Promise<AgentHostMoveResult> {
-  const { agent, from, to, changedBy, clamp, fromHost, toHost } = input;
+  const { agent, from, to, changedBy, fromHost, toHost } = input;
   const agentId = agent.id;
   const moveAgent = {
     id: agentId,
@@ -495,18 +501,20 @@ async function move(
       }
     }
   };
-  // The grant before the clamp, given back when the move fails after it.
-  const grantBefore = accessGrantOf(agent);
-  let clamped = false;
+  // The stop that the first move down of this move took the agent from, given
+  // back when the move fails after it. Null when it took nothing: a lower stop
+  // that a member asked for before the move stays. No member's change lands
+  // behind it, since the access routes refuse during the move.
+  let tookFrom: AgentAccess | null = null;
   const fail = async (error: unknown): Promise<AgentHostMoveResult> => {
     const reason = reasonWithPrivateApps(
       (error as Error)?.message ?? String(error),
       left,
     );
     await undoFiles();
-    if (clamped && w.getAgent(agentId))
+    if (tookFrom && w.getAgent(agentId))
       await w
-        .setAccess(agentId, grantBefore)
+        .setAccess(agentId, grantAt(tookFrom))
         .catch((accessError: unknown) =>
           deps.log(
             `[agent-move] ${agentId}: its access was not given back: ${(accessError as Error).message}`,
@@ -544,11 +552,18 @@ async function move(
         : deps.planIn(moveAgent, from, to.id, appTrees);
       staged = await deps.stageIn(plan, toHost);
     }
-    if (!w.getAgent(agentId))
-      throw new Error(`${agent.name} was removed during the move`);
-    if (clamp.kind === "move") {
-      clamped = true;
-      await w.setAccess(agentId, clamp.grant);
+    // The new manager's pack and the agent can change while the files move and
+    // while a move down waits: both are read again until the agent fits, with
+    // no await from there to setManager.
+    for (;;) {
+      const now = w.getAgent(agentId);
+      if (!now) throw new Error(`${agent.name} was removed during the move`);
+      const clamp = w.clampFor(now, to.id);
+      if (clamp.kind === "keep") break;
+      if (clamp.kind === "unknown") throw new Error(FOLDER_RULES_UNCHECKED);
+      if (clamp.kind === "cannot") throw new Error(cannotMoveDown(now));
+      const moved = await w.moveAccessDown(agentId, clamp.grant);
+      tookFrom ??= moved.from;
     }
     const hostChange: AgentHostChange = {
       from,

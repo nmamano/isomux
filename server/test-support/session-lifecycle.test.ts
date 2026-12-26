@@ -1126,8 +1126,10 @@ describe("session lifecycle: a swap holds the slot", () => {
 
     humanSend(lane.mgr, agent.id, "hello-mid-drain");
     await sleep(100);
-    // The message does not start a process of its own.
+    // The message does not start a process of its own, and its turn claimed
+    // the busy state at once.
     expect(sessionsFor(lane.fake, agent.id).length).toBe(2);
+    expect(stateChanges(lane.events, agent.id, from)).toEqual(["thinking"]);
 
     old.endStream();
     await swap;
@@ -1139,9 +1141,11 @@ describe("session lifecycle: a swap holds the slot", () => {
     expect(replacement.closed).toBe(false);
     expect(deliveries(lane.fake, agent.id, "hello-mid-drain")).toBe(1);
     expect(agentOf(lane.mgr, agent.id).privileged).toBe(true);
-    // The message's turn claimed the busy state at once, and the swap's end
-    // did not release it before the send.
-    expect(stateChanges(lane.events, agent.id, from)).toEqual(["thinking"]);
+    // The swap's end did not release the busy state before the send. The
+    // turn's own start event may repeat "thinking" by now.
+    expect(
+      stateChanges(lane.events, agent.id, from).filter((s) => s !== "thinking"),
+    ).toEqual([]);
   });
 
   it("a skill run while a /resume pick drains runs once, on the picked conversation", async () => {

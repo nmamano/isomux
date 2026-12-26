@@ -1637,7 +1637,7 @@ const memberCeiling = createMemberCeiling({
     confinedFolderRefusal(agent, agent.cwd, folderRuleState(), {
       roomFolderOnly: true,
     }),
-  setAccess: (agentId, grant) => agentManager.setAccess(agentId, grant),
+  setAccess: (agentId, grant) => agentManager.moveAccessDown(agentId, grant),
 });
 
 // After a member's pack is saved: their agents move down to the ceiling,
@@ -3192,22 +3192,28 @@ async function transferOnOneHost(
 ): Promise<ManagerTransferResult> {
   const { id: agentId, userId: from } = before;
   // A member with a permission pack gets the agent at their agent ceiling: it
-  // moves down first, so it never runs above it under them.
-  const clamp = memberCeiling.clampFor(
-    before,
-    to.role === "member" ? to.pack : undefined,
-  );
-  // The folder rules made no choice: no manager change lands on it.
-  if (clamp.kind === "unknown")
-    return {
-      ok: false,
-      status: 500,
-      code: clamp.failure,
-      reason: FOLDER_RULES_UNCHECKED,
-    };
-  if (clamp.kind === "cannot") return "cannot_move_down";
-  if (clamp.kind === "move") {
-    const moved = await agentManager.setAccess(agentId, clamp.grant);
+  // moves down first, so it never runs above it under them. The pack and the
+  // agent can change while a move down waits, so they are read again until the
+  // agent fits, with no await from there to setManager.
+  for (;;) {
+    const agent = agentManager.getAgent(agentId);
+    if (!agent) return null;
+    const member = getUserById(to.id);
+    const clamp = memberCeiling.clampFor(
+      agent,
+      member?.role === "member" ? member.pack : undefined,
+    );
+    if (clamp.kind === "keep") break;
+    // The folder rules made no choice: no manager change lands on it.
+    if (clamp.kind === "unknown")
+      return {
+        ok: false,
+        status: 500,
+        code: clamp.failure,
+        reason: FOLDER_RULES_UNCHECKED,
+      };
+    if (clamp.kind === "cannot") return "cannot_move_down";
+    const moved = await agentManager.moveAccessDown(agentId, clamp.grant);
     if (moved === "engine_below_standard") return "cannot_move_down";
     if (!moved) return null;
   }
