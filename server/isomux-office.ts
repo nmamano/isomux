@@ -7820,10 +7820,9 @@ export async function runOfficeMain(): Promise<void> {
   bootStep("warmSafetyCheck", warmSafetyCheck);
   // The Codex hook build and trust probe take seconds, so the boot does not
   // wait for them: a Codex spawn that starts before they end waits for them.
-  // After the isolation probe, so the trust probe sees its result. Codex
-  // preflight is deliberately fail-open. Keep the office available; every
-  // later Codex spawn retries preparation and emits the loud safety warning
-  // if the artifact is still unavailable.
+  // After the isolation probe, so the trust probe sees its result. A failure
+  // here does not stop the boot: every later Codex spawn tries the
+  // preparation again, and is refused while it fails.
   bootStep("prepareCodexSafetyHookArtifact (start)", () => {
     void prepareCodexSafetyHookArtifact().catch((err) => {
       console.error("[codex safety] artifact unavailable at boot:", err);

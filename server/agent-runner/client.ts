@@ -60,6 +60,7 @@ import {
   type RunnerRequest,
 } from "./frames.ts";
 
+// CODEX_HOOK_TRUST_PROBE_TIMEOUT_MS (codex-trust-hash) must stay below it.
 const ENTRY_TIMEOUT_MS = 60_000;
 // The longest wait for one fs call. A 256 MiB readText over the local socket
 // takes seconds; a 20 MB readBytes well under one.

@@ -5,7 +5,12 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { JsonRpcLiteClient } from "./client.ts";
 
-export const CODEX_HOOK_TRUST_PROBE_TIMEOUT_MS = 10_000;
+// Bounds only a Codex that runs and never answers: one that exits rejects at
+// once. A healthy Codex can need over 10 s on a slow machine, and a missed
+// deadline refuses every Codex start. Below ENTRY_TIMEOUT_MS
+// (agent-runner/client.ts), so a probe in a runner entry ends first and gives
+// its own error.
+export const CODEX_HOOK_TRUST_PROBE_TIMEOUT_MS = 45_000;
 
 function withTrustProbeDeadline<T>(
   operation: Promise<T>,

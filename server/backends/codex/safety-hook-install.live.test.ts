@@ -27,6 +27,12 @@ const authHome = process.env.ISOMUX_TEST_CODEX_AUTH_HOME;
 const paidEnabled = process.env.ISOMUX_TEST_CODEX_SAFETY_PAID === "1";
 const model = process.env.ISOMUX_TEST_CODEX_MODEL ?? "gpt-6.2-sol";
 
+// As the office server: only the preparing process repairs the hook. At
+// module load, so that a test's cap does not compete with the trust probe's
+// own deadline. A skipped run starts no Codex.
+if ((enabled || paidEnabled) && authHome)
+  await prepareCodexSafetyHookArtifact();
+
 type Json = Record<string, any>;
 
 function initializeParams() {
@@ -122,8 +128,6 @@ describe.skipIf(!enabled || !authHome)(
             2,
           )}\n`,
         );
-        // As the office server: only the preparing process repairs the hook.
-        await prepareCodexSafetyHookArtifact();
         const installed = await ensureCodexSafetyHook(home);
         expect(installed.refusal).toBeUndefined();
         expect(installed.hookIdentity?.displayOrder).toBe(2);
@@ -217,7 +221,6 @@ describe.skipIf(!paidEnabled || !authHome)(
         const allEvents: JsonRpcNotification[] = [];
         try {
           const signIn = await prepareLiveCodexSignIn(home);
-          await prepareCodexSafetyHookArtifact();
           expect((await ensureCodexSafetyHook(home)).refusal).toBeUndefined();
 
           client = new JsonRpcLiteClient({
