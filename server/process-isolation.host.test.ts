@@ -420,8 +420,10 @@ ${end}
         done.then(() => true),
         Bun.sleep(2000).then(() => false),
       ]);
-      // The enabling condition: fd 3 was still held when the close came.
-      expect(pidsWith(`${marker}-holder`).length).toBe(1);
+      // The enabling condition: fd 3 was still held when the close came. Not a
+      // count of 1: the holder's loop forks, and a child shows the marker too
+      // until it execs sleep.
+      expect(pidsWith(`${marker}-holder`).length).toBeGreaterThan(0);
       expect(closed).toBe(true);
       expect(events.filter((event) => event !== "spawn")).toEqual([
         "exit:null:SIGTERM",
