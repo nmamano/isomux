@@ -140,8 +140,10 @@ function fakeBot(
           else signal?.addEventListener("abort", done, { once: true });
         });
       },
-      sendMessage: async () => ({ messageId: 1 }),
-      sendFiles: async () => ({ messageId: 1 }),
+      sendMessage: async () => ({ messageId: 1, messageIds: [1] }),
+      sendFiles: async () => ({ messageId: 1, messageIds: [1] }),
+      editMessage: async () => {},
+      deleteMessages: async () => {},
       answerCallbackQuery: async () => {},
       getFile: async (fileId) => ({
         file_id: fileId,
@@ -370,7 +372,7 @@ describe("telegram supervisor: connect", () => {
       fakeBot({
         sendMessage: async ({ text }) => {
           sent.push(text);
-          return { messageId: 9 };
+          return { messageId: 9, messageIds: [9] };
         },
       }),
     );
@@ -392,11 +394,11 @@ describe("telegram supervisor: connect", () => {
       fakeBot({
         sendMessage: async ({ text }) => {
           messages.push(text);
-          return { messageId: 9 };
+          return { messageId: 9, messageIds: [9] };
         },
         sendFiles: async (req) => {
           uploads.push(req);
-          return { messageId: 12 };
+          return { messageId: 12, messageIds: [12] };
         },
       }),
     );
@@ -416,7 +418,7 @@ describe("telegram supervisor: connect", () => {
         "77",
         files,
       ),
-    ).toEqual({ messageId: 12 });
+    ).toEqual({ messageId: 12, messageIds: [12], botId: "555" });
     expect(uploads).toEqual([
       { chat: ROUTE.chat, caption: "Office\ndone", replyTo: "77", files },
     ]);
@@ -424,6 +426,45 @@ describe("telegram supervisor: connect", () => {
     await h.supervisor.send("u1", ROUTE, "plain", undefined, []);
     expect(messages).toEqual(["plain"]);
     expect(uploads).toHaveLength(1);
+  });
+});
+
+// Task bf6e1771: a message id means another message to another bot.
+describe("telegram supervisor: a change of a sent message", () => {
+  test("goes out as the bot that sent the message, and is refused when that is not the member's bot now", async () => {
+    const changes: unknown[] = [];
+    const h = harness(
+      fakeBot({
+        editMessage: async (req) => void changes.push(req),
+        deleteMessages: async (req) => void changes.push(req),
+      }),
+    );
+    await h.supervisor.connect("u1", TOKEN_A);
+    const { botId } = await h.supervisor.send("u1", ROUTE, "hi");
+    expect(h.supervisor.botId("u1")).toBe(botId);
+    const route = { ...ROUTE, prefix: "Office" };
+    await h.supervisor.edit("u1", botId, route, "9", "new", false);
+    await h.supervisor.deleteMessages("u1", botId, route, ["9", "10"]);
+    const expected = [
+      expect.objectContaining({
+        chat: ROUTE.chat,
+        messageId: "9",
+        text: "Office\nnew",
+      }),
+      { chat: ROUTE.chat, messageIds: ["9", "10"] },
+    ];
+    expect(changes).toEqual(expected);
+    for (const run of [
+      () => h.supervisor.edit("u1", "777", route, "9", "new", false),
+      () => h.supervisor.deleteMessages("u1", "777", route, ["9"]),
+    ])
+      expect(
+        await run().then(
+          () => "went out",
+          () => "refused",
+        ),
+      ).toBe("refused");
+    expect(changes).toEqual(expected);
   });
 });
 
@@ -894,7 +935,7 @@ describe("telegram: a pause of the member", () => {
       },
       sendMessage: async () => {
         calls.sent += 1;
-        return { messageId: 1 };
+        return { messageId: 1, messageIds: [1] };
       },
       ...over,
     });

@@ -836,6 +836,8 @@ const FIXED_TOOLS = [
   "list_my_asks",
   "open_ask",
   "messaging_reply",
+  "messaging_edit",
+  "messaging_delete",
   "messaging_read",
   "messaging_routes",
   // The room chats (task 5b055cf3): no pin, upload, file or read-marker tool.
@@ -942,6 +944,18 @@ describe("/mcp for an agent below Standard", () => {
         ...extra,
       });
       expect({ extra, isError: res.isError }).toEqual({ extra, isError: true });
+    }
+    // An edit and a delete reach the row too, which has neither (task
+    // bf6e1771).
+    for (const [name, args] of [
+      ["messaging_edit", { routeId: "r1", messageId: "m1", text: "at 6" }],
+      ["messaging_delete", { routeId: "r1", messageId: "m1" }],
+    ] as const) {
+      const res = await call(client, name, args);
+      expect({ name, isError: res.isError }).toEqual({ name, isError: true });
+      expect(JSON.stringify(res.content)).toContain(
+        "messaging_edit_unsupported",
+      );
     }
     expect((await asMember(o, "GET", "/api/asks")).body).toHaveLength(1);
   });

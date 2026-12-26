@@ -221,6 +221,8 @@ function harness() {
     },
     postMessage: async () => ({ ok: false, reason: "failed", error: "" }),
     channel: async () => ({ ok: false, reason: "missing", error: "" }),
+    editMessage: async () => ({ ok: true }),
+    deleteMessage: async () => ({ ok: true }),
     addReaction: (token, channelId, messageId, emoji) => {
       h.reactions.push({ token, channelId, messageId, emoji });
       return h.react ? h.react() : Promise.resolve({ ok: true });

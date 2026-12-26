@@ -22,7 +22,8 @@ import {
   type TelegramRouteCreateReq,
   type TelegramRouteUpdateReq,
 } from "../../shared/telegram.ts";
-import { readRoutes, writeRoutes } from "./store.ts";
+import { removePosted } from "../messaging/posted.ts";
+import { readRoutes, telegramMemberDir, writeRoutes } from "./store.ts";
 
 export interface TelegramRoutesDeps {
   stateRoot: string;
@@ -248,6 +249,7 @@ export function createTelegramRoutes(deps: TelegramRoutesDeps): TelegramRoutes {
       const next = existing.filter((row) => row.id !== routeId);
       if (next.length === existing.length) return false;
       save(userId, next);
+      removePosted(telegramMemberDir(deps.stateRoot, userId), routeId);
       return true;
     },
 

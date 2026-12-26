@@ -279,7 +279,7 @@ describe("an upload of a reply's files reaches a real server", () => {
           },
         ],
       }),
-    ).toEqual({ messageId: 5 });
+    ).toEqual({ messageId: 5, messageIds: [5] });
     expect(seen.map((s) => s.path.split("/").pop())).toEqual(["sendDocument"]);
     expect(seen[0].form.get("caption")).toBe("Office\nthe office");
     await expectSized(seen[0], "document");

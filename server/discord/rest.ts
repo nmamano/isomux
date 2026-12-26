@@ -1,6 +1,7 @@
 // The Discord REST calls the server makes itself (task 7fd44c30): the token
 // check at connect, the catch-up reads, and (slice 2) a post as the bot,
-// with files (task cf48e9d0), and a reaction. Each call answers a result and
+// with files (task cf48e9d0), an edit or a delete of one (task bf6e1771), and
+// a reaction. Each call answers a result and
 // never throws; an error text passes through `redact` before it is returned,
 // so no token reaches a log.
 
@@ -57,11 +58,12 @@ export type DiscordChannelInfo =
   | { ok: false; reason: "missing"; error: string }
   | DiscordRestFailure;
 
-// A post or a reaction (slice 2). unauthorized: 401 (the token is refused).
+// A post, an edit, a delete or a reaction. unauthorized: 401 (the token is refused).
 // forbidden: 403 (no permission). not_found: 404 (the channel or message is
 // gone). rejected: another 4xx, for example an archived or locked thread.
 // rate_limited: 429 after the retries. failed: a 5xx or a body it cannot
-// read. unknown: a network error or a timeout, so the post may have gone out.
+// read. unknown: a network error or a timeout, so the write may have gone
+// through.
 export type DiscordWriteFailure = {
   ok: false;
   reason:
@@ -80,6 +82,7 @@ export type DiscordWriteFailure = {
 
 export type DiscordPostResult = { ok: true; id: string } | DiscordWriteFailure;
 export type DiscordReactResult = { ok: true } | DiscordWriteFailure;
+export type DiscordChangeResult = { ok: true } | DiscordWriteFailure;
 
 // A post as the bot: allowed_mentions parse [] and replied_user false, so it
 // pings nobody; the nonce with enforce_nonce, so a retry posts once within
@@ -103,6 +106,20 @@ export interface DiscordRest {
     channelId: string,
     req: DiscordPostReq,
   ): Promise<DiscordPostResult>;
+  // PATCH /channels/:channelId/messages/:messageId: the bot's own message
+  // gets a new text and pings nobody. Its files stay.
+  editMessage(
+    token: string,
+    channelId: string,
+    messageId: string,
+    content: string,
+  ): Promise<DiscordChangeResult>;
+  // DELETE /channels/:channelId/messages/:messageId.
+  deleteMessage(
+    token: string,
+    channelId: string,
+    messageId: string,
+  ): Promise<DiscordChangeResult>;
   // PUT /channels/:channelId/messages/:messageId/reactions/:emoji/@me.
   addReaction(
     token: string,
@@ -145,6 +162,9 @@ function postForm(post: object, files: DiscordPostFile[]): MultipartBody {
 
 // Discord's thread channel types: announcement, public and private threads.
 const THREAD_TYPES = new Set([10, 11, 12]);
+
+const messagePath = (channelId: string, messageId: string) =>
+  `/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(messageId)}`;
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -223,14 +243,14 @@ export function createDiscordRest(deps: DiscordRestDeps): DiscordRest {
     error: string,
   ): DiscordWriteFailure => ({ ok: false, reason, error: deps.redact(error) });
 
-  // One POST or PUT with the bot token, a 429 waited out at most
+  // One write with the bot token, a 429 waited out at most
   // DISCORD_RATE_LIMIT_RETRIES times with the same body. A thrown fetch is
   // unknown: the request may have reached Discord. The parsed body (undefined
   // when there is none), or a failure.
   // A FormData body is sent as it is: it sets its own multipart content type.
   async function write(
     token: string,
-    method: "POST" | "PUT",
+    method: "POST" | "PUT" | "PATCH" | "DELETE",
     path: string,
     payload?: { json: unknown } | { form: MultipartBody },
   ): Promise<{ ok: true; body: unknown } | DiscordWriteFailure> {
@@ -379,11 +399,34 @@ export function createDiscordRest(deps: DiscordRestDeps): DiscordRest {
       return { ok: true, id: res.body.id };
     },
 
+    // Discord reads the mentions of an edit again, so the setting that pings
+    // nobody goes with it. It keeps the files that the edit does not name.
+    async editMessage(token, channelId, messageId, content) {
+      const res = await write(
+        token,
+        "PATCH",
+        messagePath(channelId, messageId),
+        {
+          json: { content, allowed_mentions: { parse: [] } },
+        },
+      );
+      return res.ok ? { ok: true } : res;
+    },
+
+    async deleteMessage(token, channelId, messageId) {
+      const res = await write(
+        token,
+        "DELETE",
+        messagePath(channelId, messageId),
+      );
+      return res.ok ? { ok: true } : res;
+    },
+
     async addReaction(token, channelId, messageId, emoji) {
       const res = await write(
         token,
         "PUT",
-        `/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(messageId)}/reactions/${encodeURIComponent(emoji)}/@me`,
+        `${messagePath(channelId, messageId)}/reactions/${encodeURIComponent(emoji)}/@me`,
       );
       return res.ok ? { ok: true } : res;
     },

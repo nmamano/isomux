@@ -10,6 +10,8 @@
 
 `TelegramPoll.tla` is a second, small model: the Telegram poll loop, its read position and its seen list while a member changes the bot. TLC checks that the new bot's messages reach the agent, each one once ([below](#the-telegram-poll-model)).
 
+`MessageChange.tla` is a third, small model: an agent's edit or delete of a message it posted on its Discord or Telegram route. TLC checks that an agent changes only its own message, with the Send step only after its member's press, and as the card showed ([below](#the-message-change-model)).
+
 The first model copies these parts of the code:
 
 - the reply and the answer of `server/messaging/replies.ts`, `server/whatsapp/replies.ts`, `server/discord/replies.ts` (with `placeOf`) and `server/telegram/replies.ts`;
@@ -28,7 +30,7 @@ formal/messaging/check.sh              # every model, witness, mutant, gap, limi
 formal/messaging/check.sh MRDraftsWa   # one model (a .cfg name)
 ```
 
-A cfg whose name starts with `TP` checks `TelegramPoll.tla`, the others check `MessagingRoutes.tla`. It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS`, `TLC_HEAP` and `TLC_DISK_MB` work as in the other models. The whole run takes about 1 hour 45 minutes with 6 workers, by the load on the machine. CI does not run it. `conformance.test.ts` runs in the normal test suite.
+A cfg whose name starts with `TP` checks `TelegramPoll.tla`, `MC` checks `MessageChange.tla`, and `MR` checks `MessagingRoutes.tla`. It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS`, `TLC_HEAP` and `TLC_DISK_MB` work as in the other models. The whole run takes about 1 hour 45 minutes with 6 workers, by the load on the machine. CI does not run it. `conformance.test.ts` runs in the normal test suite.
 
 ## What the model holds
 
@@ -156,6 +158,33 @@ Limits:
 - An office restart during the last batch of a replaced bot, or a change to another bot right after the same bot was connected again, leaves that batch at Telegram with the old bot. It arrives when that bot is connected again within the time that Telegram keeps updates.
 - A disconnect deletes the position and the seen list. A bot connected again after it can repeat a message that Telegram still holds.
 - How Telegram numbers messages comes from its API documentation. The answer of the real Bot API to a position that is too high was not tried.
+
+## The message change model
+
+`MessageChange.tla` copies the flow of `server/messaging/changes.ts` for both apps, and the list of posted messages of `server/messaging/posted.ts`. There is one route. Agent a1 posted message m1 on it and agent a2 posted m2, each while the route was its own. How a post goes out is in `MessagingRoutes.tla`.
+
+- **The checks** run at the call and again at the press: the route is the agent's, live and not read only; the message is in the list as the agent's own; the route covers the message's chat (`home`). A press also needs the message to be as the card showed it. A place that needs a lookup in Discord is checked after it, so the model has one step for both.
+- **The list** saves an edit's new text as pending before the call. The app's answer then sets the text, takes the pending text back, or takes the message off the list. A write can fail. After no answer the text stays pending.
+- **The app** does the change, refuses it, or says that the message is gone. Its answer can get lost before or after it did the change.
+- **Around it** the route goes to another agent, changes its mode, dies or loses the chat, and the office restarts with changes on their way.
+
+| Model     | Cards | Tries | Route changes and restarts | Distinct states | Time |
+| --------- | ----- | ----- | -------------------------- | --------------- | ---- |
+| `MCCards` | 2     | 2     | 1                          | 89,190          | 1 s  |
+| `MCNow`   | 1     | 3     | 2                          | 396,603         | 3 s  |
+
+| Property      | What it says                                                                                         |
+| ------------- | ---------------------------------------------------------------------------------------------------- |
+| `OnlyOwn`     | An agent changes only a message that it posted.                                                      |
+| `OnLiveRoute` | A change leaves only on the agent's own live route that can answer, in a chat that the route covers. |
+| `AfterYes`    | With the Send step on, no change leaves without the member's press.                                  |
+| `AsShown`     | At the press, the message shows one of the texts on the card, or it is gone.                         |
+| `ListIsTrue`  | A message that is in the app and on the list shows the text of the list or a pending one.            |
+| `NotIsTrue`   | The agent reads "Not edited" or "Not deleted" after a no only when no press changed the message.     |
+
+Each mutant takes one rule away: `noAuthor` (whose message it is), `noAsk`, `noCheckAtPress`, `noPlaceCheck`, `noTextCheck`, `noWriteAhead`, `noLock` (one change of a message at a time), `noMark` (the "may have gone out" mark) and `refusedDropsAll` (a refused edit also forgets the text of an earlier edit with no answer).
+
+Limits: a change that has left goes through even if the route changes before it arrives, as a Send does (inFlight). The model has no cap, no text length, no change of the bot and no person who deletes the message in the app; `server/messaging/changes.test.ts` pins those.
 
 ## Limits
 

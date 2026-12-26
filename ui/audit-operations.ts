@@ -163,6 +163,8 @@ export const AUDIT_OPERATIONS = [
   "memberVoice.update",
   "memory.append",
   "memory.replace",
+  "messaging.delete",
+  "messaging.edit",
   "messaging.reply",
   "office.enterprise.setEnabled",
   "office.enterprise.setSecret",

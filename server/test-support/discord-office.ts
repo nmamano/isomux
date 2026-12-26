@@ -287,6 +287,8 @@ export function discordWorld(routes: DiscordRoute[] = [discordRoute()]) {
     },
     postMessage: async () => ({ ok: false, reason: "failed", error: "" }),
     channel: async () => ({ ok: false, reason: "missing", error: "" }),
+    editMessage: async () => ({ ok: true }),
+    deleteMessage: async () => ({ ok: true }),
     addReaction: async () => ({ ok: true }),
   };
 

@@ -19,6 +19,9 @@
 // try. With files the text is the caption of the last file: with the prefix
 // and its line break at most TELEGRAM_CAPTION_MAX_CHARS. They go out as
 // documents in one call, so a Send is still one try.
+//
+// An agent's edit or delete of its own message (task bf6e1771):
+// server/messaging/changes.ts, with Telegram's checks and calls from here.
 
 import { TELEGRAM_APP, type TelegramRoute } from "../../shared/telegram.ts";
 import type { AskEntry, Attachment } from "../../shared/types.ts";
@@ -30,11 +33,13 @@ import {
   notSentAnswer,
   refusalText,
   refusedSendAnswer,
+  sentOpening,
   taggedDraftAnswer,
   uncheckedAnswer,
   type MessagingAnswerResult,
   type SentEarlier,
   type MessagingAnswerInput,
+  type MessagingAppChanges,
   type MessagingAppReplies,
   type MessagingReplyFailure,
 } from "../messaging/replies.ts";
@@ -49,7 +54,10 @@ import {
   type ReplyFilesDeps,
   type ReplyFilesLimits,
 } from "../messaging/reply-files.ts";
-import type { TelegramApiError } from "./api.ts";
+import { createMessageChanges, type ChangeEnd } from "../messaging/changes.ts";
+import type { PostedStore } from "../messaging/posted.ts";
+import { createRouteLimits } from "../messaging/route-limits.ts";
+import { TelegramApiError } from "./api.ts";
 import type { TelegramRoutes } from "./routes.ts";
 import type { TelegramSupervisor } from "./supervisor.ts";
 
@@ -88,10 +96,15 @@ export interface TelegramRepliesDeps {
   } | null;
   // Whether the member's bot can send now: connected, not dead.
   botLive(userId: string): boolean;
-  supervisor: Pick<TelegramSupervisor, "send">;
+  supervisor: Pick<
+    TelegramSupervisor,
+    "send" | "edit" | "deleteMessages" | "botId"
+  >;
   asks: Pick<AskStore, "create" | "listForAgent">;
   // The ask ids whose reply went out, per member.
   sent: SentIds;
+  // The messages that agents posted.
+  posted: PostedStore;
   // A reply's files (server/messaging/reply-files.ts).
   probeFile: ReplyFilesDeps["probeFile"];
   copyFile: ReplyFilesDeps["copyFile"];
@@ -99,7 +112,7 @@ export interface TelegramRepliesDeps {
   now(): number;
 }
 
-export type TelegramReplies = MessagingAppReplies;
+export type TelegramReplies = MessagingAppReplies & MessagingAppChanges;
 
 const fail = (
   status: MessagingReplyFailure["status"],
@@ -123,6 +136,10 @@ const sentLength = (route: TelegramRoute, text: string) =>
 // The most a sent text may be: a message, or with files a caption.
 const maxSent = (withFiles: boolean) =>
   withFiles ? TELEGRAM_CAPTION_MAX_CHARS : TELEGRAM_REPLY_MAX_CHARS;
+
+// The most characters a text may have, with the route's prefix taken off.
+const textRoom = (route: TelegramRoute, withFiles: boolean) =>
+  maxSent(withFiles) - sentLength(route, "");
 
 function draftPrompt(routeName: string, text: string) {
   return `Telegram reply to ${JSON.stringify(routeName)}:\n\n${quoteDraft(text)}`;
@@ -184,6 +201,23 @@ function sendError(
   };
 }
 
+// How a failed edit or delete ended, by Telegram's words. A 5xx may have gone
+// through, as no answer. Another error than Telegram's comes before the call.
+function changeEnd(error: unknown): ChangeEnd {
+  if (!(error instanceof TelegramApiError)) return { end: "not_linked" };
+  const { kind, description } = error;
+  if (kind === "unauthorized" || kind === "rate_limited") return { end: kind };
+  if (kind === "network" || kind === "server") return { end: "unknown" };
+  if (/message to (edit|delete) not found/i.test(description))
+    return { end: "gone" };
+  return {
+    end: "refused",
+    why: /message can't be deleted/i.test(description)
+      ? "a bot can delete a message in the first 48 hours, and later only as an admin of the group"
+      : description.replace(/^(Bad Request|Forbidden): |\.+$/g, ""),
+  };
+}
+
 const notLinked = (what: "reply" | "message") => ({
   status: 502 as const,
   code: "messaging_not_linked",
@@ -199,8 +233,76 @@ export function createTelegramReplies(
   // One answer for every agent that is not the route's: no agent learns
   // which routes exist.
   const notFound = fail(404, "not_found", "no such route");
-  // The times of each route's recent sends, by member and route id.
-  const sends = new Map<string, number[]>();
+  const limits = createRouteLimits({
+    app: TELEGRAM_APP,
+    asks: deps.asks,
+    maxSends: TELEGRAM_SENDS_MAX,
+    windowMs: TELEGRAM_SENDS_WINDOW_MS,
+    maxDrafts: TELEGRAM_DRAFTS_PER_ROUTE_MAX,
+    now: () => deps.now(),
+  });
+
+  // The route when it is the agent's, live and not read only.
+  function routeGate(agentId: string, routeId: string) {
+    const agent = deps.agent(agentId);
+    const userId = deps.routes.rowMember(agentId, routeId);
+    const route = userId ? deps.routes.get(userId, routeId) : null;
+    if (!agent || !userId || !route || route.agentId !== agentId)
+      return notFound;
+    const problem = route.dead ?? deps.routes.check(userId, route);
+    // A failure of the policy core is a 500 with its code, never "dead".
+    if (isPolicyFailure(problem))
+      return fail(500, problem.failure, "Isomux could not check the route");
+    if (problem)
+      return fail(
+        409,
+        "messaging_route_dead",
+        "this route no longer delivers; the member must fix it on the Integrations page",
+      );
+    if (route.replyMode === "read")
+      return fail(
+        409,
+        "messaging_read_only",
+        "this route is read only: you cannot answer in Telegram",
+      );
+    return { ok: true as const, agent, userId, route };
+  }
+
+  const changes = createMessageChanges<TelegramRoute>({
+    app: TELEGRAM_APP,
+    name: "Telegram",
+    posted: deps.posted,
+    asks: deps.asks,
+    sent: deps.sent,
+    limits,
+    gate: routeGate,
+    routeName: (userId, routeId) => deps.routes.get(userId, routeId)?.name,
+    // A group that became a supergroup numbers its messages anew, so the
+    // chat must be the route's of now too.
+    bot(userId, route) {
+      const botId = deps.supervisor.botId(userId);
+      return botId === null ? null : { botId, place: route.chat };
+    },
+    live: (userId) => deps.botLive(userId),
+    room: textRoom,
+    place: (_userId, route) => JSON.stringify(route.name),
+    // The text of an album is the caption of its last file.
+    edit: (userId, route, message, text) =>
+      deps.supervisor
+        .edit(
+          userId,
+          message.botId,
+          route,
+          message.ids[message.ids.length - 1],
+          text,
+          message.files === true,
+        )
+        .then(() => ({ end: "done" }), changeEnd),
+    remove: (userId, route, message) =>
+      deps.supervisor
+        .deleteMessages(userId, message.botId, route, message.ids)
+        .then(() => ({ end: "done" }), changeEnd),
+  });
 
   return {
     async reply(agentId, routeId, body) {
@@ -216,33 +318,13 @@ export function createTelegramReplies(
             replyTo: string | undefined;
             paths: string[];
           } => {
-        const agent = deps.agent(agentId);
-        const userId = deps.routes.rowMember(agentId, routeId);
-        const route = userId ? deps.routes.get(userId, routeId) : null;
-        if (!agent || !userId || !route || route.agentId !== agentId)
-          return notFound;
-        const problem = route.dead ?? deps.routes.check(userId, route);
-        // A failure of the policy core is a 500 with its code, never "dead".
-        if (isPolicyFailure(problem))
-          return fail(500, problem.failure, "Isomux could not check the route");
-        if (problem)
-          return fail(
-            409,
-            "messaging_route_dead",
-            "this route no longer delivers; the member must fix it on the Integrations page",
-          );
-        if (route.replyMode === "read")
-          return fail(
-            409,
-            "messaging_read_only",
-            "this route is read only: you cannot answer in Telegram",
-          );
+        const gated = routeGate(agentId, routeId);
+        if (!gated.ok) return gated;
+        const { agent, userId, route } = gated;
         const { text, channelId, replyTo } = body;
         const field = replyFilesField(body.files, TELEGRAM_FILES);
         const paths = field.ok ? field.paths : [];
-        const room =
-          maxSent(paths.length > 0) -
-          (route.prefix ? route.prefix.length + 1 : 0);
+        const room = textRoom(route, paths.length > 0);
         if (
           typeof text !== "string" ||
           text.trim() === "" ||
@@ -288,43 +370,10 @@ export function createTelegramReplies(
       };
 
       // The cap of the route's mode, read now: a draft cap or a send cap.
-      const recentSends = (userId: string) => {
-        const key = `${userId}\n${routeId}`;
-        const now = deps.now();
-        const recent = (sends.get(key) ?? []).filter(
-          (t) => now - t < TELEGRAM_SENDS_WINDOW_MS,
-        );
-        sends.set(key, recent);
-        return recent;
-      };
-      const overCap = (
-        userId: string,
-        route: TelegramRoute,
-      ): MessagingReplyFailure | null => {
-        if (route.replyMode === "ask") {
-          const open = deps.asks
-            .listForAgent(agentId)
-            .filter(
-              (e) =>
-                e.messaging?.app === TELEGRAM_APP &&
-                e.messaging.routeId === routeId,
-            ).length;
-          return open >= TELEGRAM_DRAFTS_PER_ROUTE_MAX
-            ? fail(
-                429,
-                "too_many_drafts",
-                `at most ${TELEGRAM_DRAFTS_PER_ROUTE_MAX} replies to one route wait for the member`,
-              )
-            : null;
-        }
-        return recentSends(userId).length >= TELEGRAM_SENDS_MAX
-          ? fail(
-              429,
-              "too_many_sends",
-              `at most ${TELEGRAM_SENDS_MAX} messages to one route in ${TELEGRAM_SENDS_WINDOW_MS / 60_000} minutes; wait before you send again`,
-            )
-          : null;
-      };
+      const overCap = (userId: string, route: TelegramRoute) =>
+        route.replyMode === "ask"
+          ? limits.drafts(agentId, routeId)
+          : limits.sends(userId, routeId);
 
       let checked = gate();
       if (!checked.ok) return checked;
@@ -370,7 +419,7 @@ export function createTelegramReplies(
       }
 
       // A try counts: one that failed may still have gone out.
-      recentSends(userId).push(deps.now());
+      limits.count(userId, routeId);
       const files = readReplyCopies(deps.filePath, agentId, attachments);
       if (!files)
         return fail(
@@ -386,7 +435,18 @@ export function createTelegramReplies(
           replyTo,
           files.length > 0 ? files : undefined,
         );
-        return { ok: true, sent: true, messageId: String(sent.messageId) };
+        const ids = sent.messageIds.map(String);
+        deps.posted.add(userId, {
+          routeId,
+          agentId,
+          botId: sent.botId,
+          place: route.chat,
+          ids,
+          text,
+          ...(files.length > 0 ? { files: true } : {}),
+          at: deps.now(),
+        });
+        return { ok: true, sent: true, messageId: ids[0] };
       } catch (error) {
         return {
           ok: false,
@@ -394,6 +454,9 @@ export function createTelegramReplies(
         };
       }
     },
+
+    change: (agentId, routeId, change) =>
+      changes.change(agentId, routeId, change),
 
     async answer(
       entry: AskEntry,
@@ -403,6 +466,7 @@ export function createTelegramReplies(
       const draft = entry.messaging;
       const userId = entry.memberUserId;
       if (!draft || !userId) throw new Error("not a messaging reply draft");
+      if (draft.change) return changes.answer(entry, input, beforeSend);
       const route = deps.routes.get(userId, draft.routeId);
       const label = JSON.stringify(route?.name ?? "the route");
       // An earlier Send may have gone out (tasks 6f8bf5b4, 9bc398c2).
@@ -429,15 +493,18 @@ export function createTelegramReplies(
         return notSentAnswer("Telegram", label, input, earlier);
 
       const note = noteAfterFirstLine(input.text ?? "");
-      const sentText =
-        `Sent: your Telegram reply to ${label} went out.` +
+      // With the message id, when it is known, for an edit or a delete.
+      const sentText = (messageId: string | undefined) =>
+        sentOpening("Telegram", label, messageId) +
         (note ? ` The member added: ${note}` : "");
       // A reply that went out already: say so again.
       if (sentIds.has(key))
         return {
           kind: "deliver",
           outcome: "replied",
-          text: sentText,
+          text: sentText(
+            deps.posted.byAsk(userId, draft.routeId, entry.id)?.ids[0],
+          ),
           sent: true,
         };
 
@@ -504,8 +571,9 @@ export function createTelegramReplies(
       // After every check that can refuse; a throw stops the send (task
       // 9bc398c2).
       beforeSend();
+      let sent: Awaited<ReturnType<typeof deps.supervisor.send>>;
       try {
-        await deps.supervisor.send(
+        sent = await deps.supervisor.send(
           userId,
           route,
           draft.text,
@@ -522,10 +590,22 @@ export function createTelegramReplies(
         };
       }
       deps.sent.add(userId, [key]);
+      const ids = sent.messageIds.map(String);
+      deps.posted.add(userId, {
+        routeId: draft.routeId,
+        agentId: entry.agentId,
+        botId: sent.botId,
+        place: route.chat,
+        ids,
+        text: draft.text,
+        ...(files.length > 0 ? { files: true } : {}),
+        askId: entry.id,
+        at: deps.now(),
+      });
       return {
         kind: "deliver",
         outcome: "replied",
-        text: sentText,
+        text: sentText(ids[0]),
         sent: true,
       };
     },

@@ -587,6 +587,32 @@ describe("whatsapp replies: the member's answer", () => {
         true,
       );
   });
+
+  // MUTANT: a change draft read as a reply (dies on sends).
+  it("a draft of an edit or a delete, which this release cannot do on WhatsApp, never goes out as a new message: Send is 409", async () => {
+    const h = harness();
+    for (const [kind, text] of [
+      ["edit", "new words"],
+      ["delete", "gone"],
+    ] as const) {
+      const made = h.asks.create({
+        agentId: "agent-a",
+        memberUserId: U,
+        prompt: "Change the message to Mom?",
+        options: [WHATSAPP_SEND_OPTION, WHATSAPP_DONT_SEND_OPTION],
+        messaging: {
+          app: "whatsapp",
+          routeId: h.momId,
+          text,
+          change: { kind, messageId: "3EB0", oldText: "old" },
+        },
+      });
+      if (!made.ok) throw new Error(made.code);
+      const send = await h.replies.answer(made.entry, sendAnswer, () => {});
+      expect([kind, send.kind === "fail" && send.status]).toEqual([kind, 409]);
+    }
+    expect(h.sends).toEqual([]);
+  });
 });
 
 // The Send step is optional per row (task 70fae82c): on a row with

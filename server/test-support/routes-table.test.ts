@@ -640,6 +640,16 @@ const SPEC_ROUTE_CONTRACT: Record<
     caps: ["self:affordance"],
     emits: ["ask_upserted", "others_ask_upserted"],
   },
+  // A change of the agent's own message (task bf6e1771): as a reply, at once
+  // or as an ask. The handler refuses every other agent with 404.
+  "messaging.edit": {
+    caps: ["self:affordance"],
+    emits: ["ask_upserted", "others_ask_upserted"],
+  },
+  "messaging.delete": {
+    caps: ["self:affordance"],
+    emits: ["ask_upserted", "others_ask_upserted"],
+  },
   // The row's own agent reads its chat (task 682fd65a); the handler refuses
   // every other agent with 404.
   "messaging.read": { caps: ["self:affordance"], emits: [] },

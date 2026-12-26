@@ -22,6 +22,8 @@
 // says, after the checks above and the send or draft cap. Then every check
 // and the cap run again, with no wait before the draft or the count of the
 // try. A refused file uses no try.
+// An agent's edit or delete of its own message (task bf6e1771):
+// server/messaging/changes.ts, with Discord's checks and calls from here.
 
 import { isPolicyFailure } from "../policy/schedules.ts";
 import { uncheckedAnswer } from "../messaging/replies.ts";
@@ -41,17 +43,27 @@ import {
   quoteDraft,
   refusalText,
   refusedSendAnswer,
+  sentOpening,
   taggedDraftAnswer,
   type MessagingAnswerInput,
   type SentEarlier,
   type MessagingAnswerResult,
   type MessagingReplyFailure,
+  type MessagingAppChanges,
   type MessagingAppReplies,
   type MessagingReplyBody,
   type MessagingReplyResult,
 } from "../messaging/replies.ts";
+import {
+  createMessageChanges,
+  type ChangeEnd,
+  type ChangeFailure,
+} from "../messaging/changes.ts";
+import type { PostedStore } from "../messaging/posted.ts";
+import { createRouteLimits } from "../messaging/route-limits.ts";
 import type { DiscordBotView } from "./inbound.ts";
 import type {
+  DiscordChangeResult,
   DiscordRest,
   DiscordRestFailure,
   DiscordWriteFailure,
@@ -98,10 +110,15 @@ export interface DiscordRepliesDeps {
   } | null;
   // The bot's live view, or null when it is not connected.
   bot(userId: string, botId: string): DiscordBotView | null;
-  rest: Pick<DiscordRest, "postMessage" | "channel">;
+  rest: Pick<
+    DiscordRest,
+    "postMessage" | "channel" | "editMessage" | "deleteMessage"
+  >;
   asks: Pick<AskStore, "create" | "listForAgent">;
   // The ask ids whose reply went out, per member.
   sent: SentIds;
+  // The messages that agents posted.
+  posted: PostedStore;
   // A 401 on a post: the supervisor marks the bot dead and pages once.
   tokenRefused(userId: string, botId: string): void;
   // A reply's files (server/messaging/reply-files.ts).
@@ -121,7 +138,8 @@ export function nonceForAsk(askId: string): string {
     .slice(0, DISCORD_NONCE_MAX);
 }
 
-export interface DiscordReplies extends MessagingAppReplies {
+export interface DiscordReplies
+  extends MessagingAppReplies, MessagingAppChanges {
   reply(
     agentId: string,
     routeId: string,
@@ -150,6 +168,10 @@ const noteAfterFirstLine = (text: string) =>
 // The post as it goes out: the route's prefix, if any, then the text.
 const outgoing = (route: DiscordRoute, text: string) =>
   route.prefix ? `${route.prefix} ${text}` : text;
+
+// The most characters a text may have, with the route's prefix taken off.
+const textRoom = (route: DiscordRoute) =>
+  DISCORD_REPLY_MAX_CHARS - (route.prefix ? route.prefix.length + 1 : 0);
 
 // The draft as the member reads it: the text as a quote, which the card
 // draws as Discord will show it.
@@ -292,6 +314,29 @@ function lookupError(
   };
 }
 
+// How an edit or a delete ended. Codes 10008 and 10003: the message, or its
+// channel, is gone. A 404 with no code says neither, so the message stays on
+// the list. A 5xx may have gone through, as no answer.
+function changeEnd(result: DiscordChangeResult): ChangeEnd {
+  if (result.ok) return { end: "done" };
+  const { reason, code } = result;
+  if (code === 10008 || code === 10003) return { end: "gone" };
+  if (reason === "unauthorized" || reason === "rate_limited")
+    return { end: reason };
+  if (reason === "unknown" || reason === "failed") return { end: "unknown" };
+  return {
+    end: "refused",
+    why:
+      code === 50083
+        ? "the thread is archived. A new message in the thread reopens it"
+        : code === 160005
+          ? "the thread is locked"
+          : code === 50001 || code === 50013
+            ? "the bot may not do that there"
+            : result.error.replace(/^Discord /, "it ").trim(),
+  };
+}
+
 // channelId is not a channel the bot can see.
 const MISSING_CHANNEL =
   "the bot cannot see channelId: it does not exist, or the bot may not view it (a private thread needs the bot added)";
@@ -348,8 +393,14 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
   // One answer for every agent that is not the route's: no agent learns
   // which routes exist.
   const notFound = fail(404, "not_found", "no such route");
-  // The times of each route's recent posts, by member and route id.
-  const posts = new Map<string, number[]>();
+  const limits = createRouteLimits({
+    app: DISCORD_APP,
+    asks: deps.asks,
+    maxSends: DISCORD_SENDS_MAX,
+    windowMs: DISCORD_SENDS_WINDOW_MS,
+    maxDrafts: DISCORD_DRAFTS_PER_ROUTE_MAX,
+    now: () => deps.now(),
+  });
 
   // The body's fields once they passed their checks.
   interface ReplyFields {
@@ -357,6 +408,34 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
     channelId: string | undefined;
     replyTo: string | undefined;
     files: string[];
+  }
+
+  // The route when it is the agent's, live and not read only.
+  function routeGate(agentId: string, routeId: string) {
+    const agent = deps.agent(agentId);
+    // The route's member: the agent's manager, or an office owner who
+    // routed a place to it (task 386ec4d6).
+    const userId = deps.routes.rowMember(agentId, routeId);
+    const route = userId ? deps.routes.get(userId, routeId) : null;
+    if (!agent || !userId || !route || route.agentId !== agentId)
+      return notFound;
+    const problem = route.dead ?? deps.routes.check(userId, route);
+    // A failure of the policy core is a 500 with its code, never "dead".
+    if (isPolicyFailure(problem))
+      return fail(500, problem.failure, "Isomux could not check the route");
+    if (problem)
+      return fail(
+        409,
+        "messaging_route_dead",
+        "this route no longer delivers; the member must fix it on the Integrations page",
+      );
+    if (route.replyMode === "read")
+      return fail(
+        409,
+        "messaging_read_only",
+        "this route is read only: you cannot answer in Discord",
+      );
+    return { ok: true as const, agent, userId, route };
   }
 
   // The checks of reply() in order, up to the place. "place": every check
@@ -386,38 +465,11 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
       } {
     const refused = (failure: MessagingReplyFailure) =>
       ({ kind: "refused", failure }) as const;
-    const agent = deps.agent(agentId);
-    // The route's member: the agent's manager, or an office owner who
-    // routed a place to it (task 386ec4d6).
-    const userId = deps.routes.rowMember(agentId, routeId);
-    const route = userId ? deps.routes.get(userId, routeId) : null;
-    if (!agent || !userId || !route || route.agentId !== agentId)
-      return refused(notFound);
-    const problem = route.dead ?? deps.routes.check(userId, route);
-    // A failure of the policy core is a 500 with its code, never "dead".
-    if (isPolicyFailure(problem))
-      return refused(
-        fail(500, problem.failure, "Isomux could not check the route"),
-      );
-    if (problem)
-      return refused(
-        fail(
-          409,
-          "messaging_route_dead",
-          "this route no longer delivers; the member must fix it on the Integrations page",
-        ),
-      );
-    if (route.replyMode === "read")
-      return refused(
-        fail(
-          409,
-          "messaging_read_only",
-          "this route is read only: you cannot answer in Discord",
-        ),
-      );
+    const gated = routeGate(agentId, routeId);
+    if (!gated.ok) return refused(gated);
+    const { agent, userId, route } = gated;
     const { text, channelId, replyTo } = body;
-    const room =
-      DISCORD_REPLY_MAX_CHARS - (route.prefix ? route.prefix.length + 1 : 0);
+    const room = textRoom(route);
     if (typeof text !== "string" || text.trim() === "" || text.length > room)
       return refused(
         fail(400, "invalid_text", `text must be 1 to ${room} characters`),
@@ -462,6 +514,69 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
     return "done";
   }
 
+  const changes = createMessageChanges<DiscordRoute>({
+    app: DISCORD_APP,
+    name: "Discord",
+    posted: deps.posted,
+    asks: deps.asks,
+    sent: deps.sent,
+    limits,
+    gate: routeGate,
+    routeName: (userId, routeId) => deps.routes.get(userId, routeId)?.name,
+    bot: (_userId, route) => ({ botId: route.botId }),
+    live: (userId, route) => deps.bot(userId, route.botId) !== null,
+    room: textRoom,
+    place(userId, route, message) {
+      const view = deps.bot(userId, route.botId);
+      const where = view && placeOf(deps, userId, route, view, message.place);
+      return where?.ok
+        ? `${JSON.stringify(route.name)}, in #${where.channelName}`
+        : null;
+    },
+    async lookup(userId, route, message): Promise<ChangeFailure | null> {
+      const view = deps.bot(userId, route.botId);
+      if (!view || view.place(route.guildId, message.place)) return null;
+      const learned = await learnThread(route, view, message.place);
+      if (learned === "done" || learned === "missing") return null;
+      if (learned.reason === "unauthorized")
+        deps.tokenRefused(userId, route.botId);
+      return learned.reason === "failed"
+        ? {
+            end: "failed",
+            error:
+              "Isomux could not look up the message's thread on Discord, so nothing went out. Try again.",
+          }
+        : { end: learned.reason };
+    },
+    edit: (userId, route, message, text) =>
+      changeCall(userId, route, (token) =>
+        deps.rest.editMessage(
+          token,
+          message.place,
+          message.ids[0],
+          outgoing(route, text),
+        ),
+      ),
+    remove: (userId, route, message) =>
+      changeCall(userId, route, (token) =>
+        deps.rest.deleteMessage(token, message.place, message.ids[0]),
+      ),
+  });
+
+  // One edit or delete as the route's bot.
+  async function changeCall(
+    userId: string,
+    route: DiscordRoute,
+    call: (token: string) => Promise<DiscordChangeResult>,
+  ): Promise<ChangeEnd> {
+    const view = deps.bot(userId, route.botId);
+    if (!view) return { end: "not_linked" };
+    const result = await call(view.token);
+    if (!result.ok && result.reason === "unauthorized")
+      deps.tokenRefused(userId, route.botId);
+    return changeEnd(result);
+  }
+
   return {
     async reply(agentId, routeId, body) {
       let gate = replyGate(agentId, routeId, body);
@@ -495,41 +610,11 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
 
       // The cap of the route's mode, read now: a draft cap or a send cap.
       // A reply over it reads no file.
-      const key = `${gate.userId}\n${routeId}`;
-      const recentTries = () => {
-        const now = deps.now();
-        const recent = (posts.get(key) ?? []).filter(
-          (t) => now - t < DISCORD_SENDS_WINDOW_MS,
-        );
-        posts.set(key, recent);
-        return recent;
-      };
-      const overCap = (route: DiscordRoute): MessagingReplyFailure | null => {
-        if (route.replyMode === "ask") {
-          const open = deps.asks
-            .listForAgent(agentId)
-            .filter(
-              (e) =>
-                e.messaging?.app === DISCORD_APP &&
-                e.messaging.routeId === routeId,
-            ).length;
-          return open >= DISCORD_DRAFTS_PER_ROUTE_MAX
-            ? fail(
-                429,
-                "too_many_drafts",
-                `at most ${DISCORD_DRAFTS_PER_ROUTE_MAX} replies to one route wait for the member`,
-              )
-            : null;
-        }
-        return recentTries().length >= DISCORD_SENDS_MAX
-          ? fail(
-              429,
-              "too_many_sends",
-              `at most ${DISCORD_SENDS_MAX} messages to one route in ${DISCORD_SENDS_WINDOW_MS / 60_000} minutes; wait before you send again`,
-            )
-          : null;
-      };
-      const capped = overCap(gate.route);
+      const overCap = (userId: string, route: DiscordRoute) =>
+        route.replyMode === "ask"
+          ? limits.drafts(agentId, routeId)
+          : limits.sends(userId, routeId);
+      const capped = overCap(gate.userId, gate.route);
       if (capped) return capped;
 
       let attachments: Attachment[] = [];
@@ -550,7 +635,7 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
         if (again.kind === "refused") return again.failure;
         if (again.kind === "place") return fail(400, again.code, again.error);
         gate = again;
-        const cappedNow = overCap(gate.route);
+        const cappedNow = overCap(gate.userId, gate.route);
         if (cappedNow) return cappedNow;
       }
       const { userId, route, view, where } = gate;
@@ -580,7 +665,7 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
       }
 
       // A try counts: one that failed may still have gone out.
-      recentTries().push(deps.now());
+      limits.count(userId, routeId);
       const files = readReplyCopies(deps.filePath, agentId, attachments);
       if (!files)
         return fail(
@@ -602,13 +687,27 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
           ...postError(result.reason, "message", result.code, files.length > 0),
         };
       }
+      deps.posted.add(userId, {
+        routeId,
+        agentId,
+        botId: route.botId,
+        place: where.channelId,
+        ids: [result.id],
+        text,
+        ...(files.length > 0 ? { files: true } : {}),
+        at: deps.now(),
+      });
       return { ok: true, sent: true, messageId: result.id };
     },
+
+    change: (agentId, routeId, change) =>
+      changes.change(agentId, routeId, change),
 
     async answer(entry, input, beforeSend) {
       const draft = entry.messaging;
       const userId = entry.memberUserId;
       if (!draft || !userId) throw new Error("not a messaging reply draft");
+      if (draft.change) return changes.answer(entry, input, beforeSend);
       let route = deps.routes.get(userId, draft.routeId);
       const label = JSON.stringify(route?.name ?? "the route");
       // An earlier Send may have gone out (tasks 6f8bf5b4, 9bc398c2).
@@ -634,15 +733,18 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
         return notSentAnswer("Discord", label, input, earlier);
 
       const note = noteAfterFirstLine(input.text ?? "");
-      const sentText =
-        `Sent: your Discord reply to ${label} went out.` +
+      // With the message id, when it is known, for an edit or a delete.
+      const sentText = (messageId: string | undefined) =>
+        sentOpening("Discord", label, messageId) +
         (note ? ` The member added: ${note}` : "");
       // A reply that went out already: say so again.
       if (sentIds.has(sentAskKey(entry.id)))
         return {
           kind: "deliver",
           outcome: "replied",
-          text: sentText,
+          text: sentText(
+            deps.posted.byAsk(userId, draft.routeId, entry.id)?.ids[0],
+          ),
           sent: true,
         };
 
@@ -761,10 +863,21 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
         return answerFailure(result.reason, result.code, files.length > 0);
       }
       deps.sent.add(userId, [sentAskKey(entry.id)]);
+      deps.posted.add(userId, {
+        routeId: draft.routeId,
+        agentId: entry.agentId,
+        botId: route.botId,
+        place: where.channelId,
+        ids: [result.id],
+        text: draft.text,
+        ...(files.length > 0 ? { files: true } : {}),
+        askId: entry.id,
+        at: deps.now(),
+      });
       return {
         kind: "deliver",
         outcome: "replied",
-        text: sentText,
+        text: sentText(result.id),
         sent: true,
       };
     },

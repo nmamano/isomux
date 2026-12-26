@@ -64,7 +64,10 @@ import type {
 import type { DiscordBotView } from "../../server/discord/inbound.ts";
 import { createDiscordReplies } from "../../server/discord/replies.ts";
 import { createDiscordRoutes } from "../../server/discord/routes.ts";
-import { openDiscordSentRing } from "../../server/discord/store.ts";
+import {
+  discordMemberDir,
+  openDiscordSentRing,
+} from "../../server/discord/store.ts";
 import { createWhatsAppReplies } from "../../server/whatsapp/replies.ts";
 import { createWhatsAppRoutes } from "../../server/whatsapp/routes.ts";
 import { openIdRing, type IdRing } from "../../server/whatsapp/routes-store.ts";
@@ -78,6 +81,7 @@ import { createTelegramSupervisor } from "../../server/telegram/supervisor.ts";
 import {
   openSeenRing,
   SENT_FILE,
+  telegramMemberDir,
   writeBot,
 } from "../../server/telegram/store.ts";
 import {
@@ -96,6 +100,7 @@ import {
 } from "../guard-calls.ts";
 import { parseConformanceBlock, strings, stringSet } from "../tla-literal.ts";
 import { createSentIds } from "../../server/messaging/sent-ids.ts";
+import { createPostedStore } from "../../server/messaging/posted.ts";
 
 const SPEC = readFileSync(join(import.meta.dir, "MessagingRoutes.tla"), "utf8");
 const DEFS = parseConformanceBlock(SPEC);
@@ -269,6 +274,24 @@ const onDisk =
     };
   };
 
+// The office's list of posted messages; its writes fail on a full disk too.
+// They do not count in disk.failed, which is about the sent ring.
+const postedOnDisk = (
+  app: string,
+  disk: Rig["disk"],
+  dir: (userId: string) => string,
+  hasRoute: (userId: string, routeId: string) => boolean,
+) =>
+  createPostedStore({
+    app,
+    dir: (userId) => {
+      if (disk.full)
+        throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+      return dir(userId);
+    },
+    hasRoute,
+  });
+
 // What went out: the text and where (the chat, or the Discord channel), with
 // the dedup key the transport got (request id or nonce).
 interface Out {
@@ -315,7 +338,8 @@ interface Rig {
   asks: AskStore;
   // The replies as the asks handler gets them.
   replies: NonNullable<AsksDeps["messaging"]>;
-  // full: every write of the sent ring fails; failed counts them.
+  // full: every write of the sent ring fails (failed counts them), and every
+  // write of the list of posted messages.
   disk: { full: boolean; failed: number };
 }
 
@@ -502,8 +526,16 @@ function dcRig(): Rig {
         };
       },
       channel: async () => ({ ok: false, reason: "missing", error: "" }),
+      editMessage: async () => ({ ok: true }),
+      deleteMessage: async () => ({ ok: true }),
     },
     asks,
+    posted: postedOnDisk(
+      "discord",
+      disk,
+      (userId) => discordMemberDir(root, userId),
+      (userId, routeId) => routes.get(userId, routeId) !== null,
+    ),
     sent: createSentIds(
       "discord",
       onDisk(disk, (userId) => openDiscordSentRing(root, userId)),
@@ -609,13 +641,12 @@ function tgRig(): Rig {
   const events: string[] = [];
   // Only the Bot API is a fake: the supervisor's send (the prefix line) is
   // the real one, on the member's stored bot with no poll loop.
-  const api = {
-    sendMessage: async (req: { chat: string; text: string }) => {
-      out.push({ where: req.chat, text: req.text, key: "" });
-      events.push("send");
-      return { messageId: out.length };
-    },
-  } as unknown as TelegramApi;
+  const sendMessage: TelegramApi["sendMessage"] = async (req) => {
+    out.push({ where: req.chat, text: req.text, key: "" });
+    events.push("send");
+    return { messageId: out.length, messageIds: [out.length] };
+  };
+  const api = { sendMessage } as unknown as TelegramApi;
   writeBot(root, U, {
     id: "555",
     username: "office_bot",
@@ -650,6 +681,12 @@ function tgRig(): Rig {
     botLive: (userId) => supervisor.canSend(userId),
     supervisor,
     asks,
+    posted: postedOnDisk(
+      "telegram",
+      disk,
+      (userId) => telegramMemberDir(root, userId),
+      (userId, routeId) => routes.get(userId, routeId) !== null,
+    ),
     sent: createSentIds(
       "telegram",
       onDisk(disk, (userId) => openSeenRing(root, userId, SENT_FILE)),
@@ -1050,7 +1087,14 @@ describe("a failed write after the send (task e7402e43)", () => {
           failed: 0,
         });
         const bad = await throughHandler(app, true, answers);
-        expect(bad.seen).toEqual(good.seen);
+        // The message id is not compared: the list of posted messages is not
+        // on the full disk, so a second Send does not know it, and the agent
+        // cannot change that message.
+        const words = ({ told, ...seen }: typeof good.seen) => ({
+          ...seen,
+          told: told.map((text) => text.replace(/ \([^()]*\d+\)/, "")),
+        });
+        expect(words(bad.seen)).toEqual(words(good.seen));
         // The enabling condition: a write did fail.
         expect(bad.failed).toBeGreaterThan(0);
       });

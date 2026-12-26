@@ -142,7 +142,7 @@ describe("createTelegramApi", () => {
       text: "Which one?",
       replyTo: "41",
     });
-    expect(sent).toEqual({ messageId: 42 });
+    expect(sent).toEqual({ messageId: 42, messageIds: [42] });
     const body = calls[0]?.body as {
       chat_id: string;
       reply_parameters?: unknown;
@@ -153,6 +153,88 @@ describe("createTelegramApi", () => {
         ? JSON.parse(body.reply_parameters)
         : body.reply_parameters;
     expect(parameters).toMatchObject({ message_id: 41 });
+  });
+
+  // Task bf6e1771.
+  test("an edit changes the text with no link preview, or the caption; a text the message has already is no error", async () => {
+    const { fetch, calls } = fakeFetch((url) =>
+      url.endsWith("editMessageCaption")
+        ? json(400, {
+            ok: false,
+            error_code: 400,
+            description:
+              "Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message",
+          })
+        : json(200, { ok: true, result: { message_id: 42 } }),
+    );
+    const api = createTelegramApi(TOKEN, { fetch });
+    const chat = "-1001234567890";
+    await api.editMessage({ chat, messageId: "42", text: "see https://x.y" });
+    await api.editMessage({ chat, messageId: "43", text: "c", caption: true });
+    const base = `https://api.telegram.org/bot${TOKEN}`;
+    expect(calls).toEqual([
+      {
+        url: `${base}/editMessageText`,
+        body: {
+          chat_id: chat,
+          message_id: 42,
+          text: "see https://x.y",
+          link_preview_options: { is_disabled: true },
+        },
+      },
+      {
+        url: `${base}/editMessageCaption`,
+        body: { chat_id: chat, message_id: 43, caption: "c" },
+      },
+    ]);
+  });
+
+  test("an answer that is not JSON: a 5xx is a failure of the server, and after a 2xx a change may have gone through", async () => {
+    const change = (status: number) =>
+      createTelegramApi(TOKEN, {
+        fetch: fakeFetch(() => new Response("<html>", { status })).fetch,
+      });
+    const edit = { chat: "-100", messageId: "7", text: "x" };
+    const kinds = async (status: number) => [
+      await kindOf(() =>
+        change(status).sendMessage({ chat: "-100", text: "x" }),
+      ),
+      await kindOf(() => change(status).editMessage(edit)),
+      await kindOf(() => change(status).getMe()),
+    ];
+    expect(await kinds(502)).toEqual(["server", "server", "server"]);
+    expect(await kinds(200)).toEqual(["network", "network", "bad_request"]);
+    expect(await kinds(400)).toEqual(Array(3).fill("bad_request"));
+  });
+
+  test("a delete names every message in one request; a refusal of an edit or a delete is an error", async () => {
+    const { fetch, calls } = fakeFetch(() =>
+      json(200, { ok: true, result: true }),
+    );
+    await createTelegramApi(TOKEN, { fetch }).deleteMessages({
+      chat: "-100",
+      messageIds: ["7", "8"],
+    });
+    expect(calls).toEqual([
+      {
+        url: `https://api.telegram.org/bot${TOKEN}/deleteMessages`,
+        body: { chat_id: "-100", message_ids: [7, 8] },
+      },
+    ]);
+    const refusing = createTelegramApi(TOKEN, {
+      fetch: fakeFetch(() =>
+        json(400, {
+          ok: false,
+          error_code: 400,
+          description: "Bad Request: message can't be deleted",
+        }),
+      ).fetch,
+    });
+    for (const run of [
+      () => refusing.deleteMessages({ chat: "-100", messageIds: ["7"] }),
+      () => refusing.editMessage({ chat: "-100", messageId: "7", text: "x" }),
+    ])
+      expect(["resolved", "network", "other"]).not.toContain(await kindOf(run));
   });
 
   test("getFile without a path is a bug, not an empty file", async () => {

@@ -277,7 +277,7 @@ export function askHandlerContext(deps: AsksDeps) {
   const answerOnItsWay = (reader: AnswerOnItsWayReader = "agent") =>
     askBusyRefusal(reader);
 
-  const messagingDraft = (message = "Answer Send or Don't send.") =>
+  const messagingDraft = (message: string) =>
     fail(409, "messaging_draft", message);
 
   // Action steps in flight, so a second Apply (or a second browser) cannot

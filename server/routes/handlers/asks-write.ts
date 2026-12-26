@@ -663,7 +663,7 @@ export function askWrites(deps: AsksDeps, context: AskHandlerContext) {
     // A reply draft is fixed once the member can see it.
     if (prev.messaging)
       return messagingDraft(
-        "A reply draft cannot be edited. Delete it and draft a new one.",
+        "A draft cannot be edited. Delete it and draft a new one.",
       );
     if (prev.secret)
       return secretRequest(

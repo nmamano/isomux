@@ -4,7 +4,19 @@
       "path": "server/messaging/replies.ts",
       "symbols": {
         "taggedDraftAnswer": "bce6750c40d002744b03c5a413ac365d0cff32862d4b72e1ef79aaba6ec4ea53",
-        "createMessagingReplies": "7825d75900d0036a26181d6dc67a0908084da3ce527a86acaf2e601bf318909e"
+        "createMessagingReplies": "d675554178020eea99d2fc0616df2168c6954c7e7b321c69e69890554cb780f0"
+      }
+    },
+    {
+      "path": "server/messaging/changes.ts",
+      "symbols": {
+        "createMessageChanges": "a1990c7fbf7fbd164a3c21c9cd3100e1862db7ef35251f4a7cece7b34e11465c"
+      }
+    },
+    {
+      "path": "server/messaging/posted.ts",
+      "symbols": {
+        "createPostedStore": "d588bbb4dd700d4622cbe571ede719e8eb05cf016ae1ebf7fffec0643fa8e1de"
       }
     },
     {
@@ -16,14 +28,14 @@
     {
       "path": "server/whatsapp/replies.ts",
       "symbols": {
-        "createWhatsAppReplies": "d9ba27fb81a379980f0dd922ff3af3d088409d70e14e813b30f7272f3ae6f163",
+        "createWhatsAppReplies": "72af3ff12fa6d862868012ab8180ab17945bbc02ef7f6803a226eb1dfe889632",
         "isWhatsAppSendAnswer": "cd70fa717f2631e97d26cfd445d816db31939c0d63ac1b4f91ba509965cbb559"
       }
     },
     {
       "path": "server/discord/replies.ts",
       "symbols": {
-        "createDiscordReplies": "32949b2cce47d16dc90b58f0f14945d9bcbba48c3412cd868c112e82f9dec32d",
+        "createDiscordReplies": "d907f3adcaea4e8c0b24692e68101fe3792ae47cda9b748d46e3a595ddf5f7a3",
         "placeOf": "b8bbe4a9c60a05e1f462aead0594703941fdc2c52c5d90f6ebb2185015887a1e"
       }
     },
@@ -36,7 +48,7 @@
     {
       "path": "server/discord/routes.ts",
       "symbols": {
-        "createDiscordRoutes": "0cf0b7e40487cb8abc531b96225a7ad93c723a9cdd2cf9620bea3a9c8a51c31c"
+        "createDiscordRoutes": "281c1f1df264da816a511bb0f1d9eb43f81a5a6fe0afd77557d3859a7f5747f0"
       }
     },
     {
@@ -54,13 +66,13 @@
     {
       "path": "server/telegram/replies.ts",
       "symbols": {
-        "createTelegramReplies": "7d2490e780fdb4e36189db002f9a93fd6bc930798f3133a6329d8f596b468ce1"
+        "createTelegramReplies": "c77163c41b057cf925f6a419bf8e5924817f0913952fb6ed5dc6649100dadbc2"
       }
     },
     {
       "path": "server/telegram/routes.ts",
       "symbols": {
-        "createTelegramRoutes": "2d3b3a793c3a8211b87beaf96e0c9f6f7a498e1566d636112e76172c89d92c68"
+        "createTelegramRoutes": "43852694691f6f55ff560c4ee28cc229d039916030cee80dc8f0c72ea1d001f0"
       }
     },
     {
@@ -112,7 +124,7 @@
         "askAnswers.answerable": "28bf9a10b6b9981254d058bd7f33c18589a00e156233a187253b823623deb79a",
         "askAnswers.draftAnswerer": "3810d606f4cc3e236cf0d839b90ca87dc58f1660cba87099e86f758b63f0980a",
         "askAnswers.sendAnswer": "91bd6f2fbcf06e7dac7150e95cd3be1cc082df2d7f17921ed861e5a68cb16d48",
-        "askAnswers.answerDraft": "0aa81fc5e6ac02951580a7ccf5a452cebb93d74408bbc2ac8e13f42fd393c887"
+        "askAnswers.answerDraft": "3b602596fd5ec630d3ab0b507421c4ed37d3f183b691582c63712239ee0c4803"
       }
     },
     {

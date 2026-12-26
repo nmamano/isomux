@@ -507,7 +507,7 @@ describe("an agent's reply on a Telegram route", () => {
           sends.push(args);
           // Telegram takes a moment: a second Send can arrive meanwhile.
           await Bun.sleep(30);
-          return { messageId: 77 };
+          return { messageId: 77, messageIds: [77], botId: "555" };
         },
       ),
     );

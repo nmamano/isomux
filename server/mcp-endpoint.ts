@@ -362,6 +362,54 @@ function buildServer(
     );
   }
 
+  // An edit and a delete of a message it posted (task bf6e1771).
+  if (asAgent && mayCall(["PATCH", "/api/messaging/routes/_/messages/_"])) {
+    server.registerTool(
+      "messaging_edit",
+      {
+        description:
+          "Replace the text of a message you posted on a Discord or Telegram route. messageId is in the answer to your post. Its files stay. On a route with the Send step, the edit waits for your manager in their Inbox. After a 504 you can try again.",
+        inputSchema: {
+          routeId: z.string().min(1),
+          messageId: z.string().min(1),
+          text: z.string().min(1),
+        },
+      },
+      async ({ routeId, messageId, text }) => {
+        const res = await call(
+          "PATCH",
+          `/api/messaging/routes/${encodeURIComponent(routeId)}/messages/${encodeURIComponent(messageId)}`,
+          { text },
+        );
+        return res.status >= 200 && res.status < 300
+          ? json(res.body)
+          : routeError(res);
+      },
+    );
+  }
+  if (asAgent && mayCall(["DELETE", "/api/messaging/routes/_/messages/_"])) {
+    server.registerTool(
+      "messaging_delete",
+      {
+        description:
+          "Delete a message you posted on a Discord or Telegram route, with its files. messageId is in the answer to your post. On a route with the Send step, the delete waits for your manager in their Inbox. After a 504 you can try again.",
+        inputSchema: {
+          routeId: z.string().min(1),
+          messageId: z.string().min(1),
+        },
+      },
+      async ({ routeId, messageId }) => {
+        const res = await call(
+          "DELETE",
+          `/api/messaging/routes/${encodeURIComponent(routeId)}/messages/${encodeURIComponent(messageId)}`,
+        );
+        return res.status >= 200 && res.status < 300
+          ? json(res.body)
+          : routeError(res);
+      },
+    );
+  }
+
   // The agent's own routes and a WhatsApp route's chat (task 682fd65a).
   if (asAgent && mayCall(["GET", "/api/messaging/routes"])) {
     server.registerTool(

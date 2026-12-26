@@ -10,6 +10,7 @@ import { messagingHandlers } from "./messaging.ts";
 import type { HandlerResult, RouteHandlerContext } from "../executor.ts";
 import { type Identity } from "../../identity/index.ts";
 import type {
+  MessagingChangeResult,
   MessagingReadOutcome,
   MessagingReplyBody,
   MessagingReplyResult,
@@ -35,6 +36,9 @@ function rig(result: MessagingReplyResult) {
       reply: async (agentId, routeId, body) => {
         calls.push({ agentId, routeId, body });
         return result;
+      },
+      change: () => {
+        throw new Error("not a change");
       },
       read: () => {
         throw new Error("not a read");
@@ -119,6 +123,82 @@ describe("messaging.reply", () => {
   });
 });
 
+// An agent edits or deletes its own message (task bf6e1771).
+describe("messaging.edit and messaging.delete", () => {
+  function changeRig(result: MessagingChangeResult) {
+    const calls: unknown[][] = [];
+    const handlers = messagingHandlers({
+      replies: {
+        reply: () => {
+          throw new Error("not a reply");
+        },
+        change: async (...args) => {
+          calls.push(args);
+          return result;
+        },
+        read: () => {
+          throw new Error("not a read");
+        },
+        routes: () => {
+          throw new Error("not a list");
+        },
+      },
+    });
+    const run = (opId: "messaging.edit" | "messaging.delete", body?: unknown) =>
+      Promise.resolve(
+        handlers[opId]({
+          identity: agent,
+          agentId: agent.agentId,
+          params: { routeId: "d_00000001", messageId: "18" },
+          body,
+          rawBody: "",
+          query: new URLSearchParams(),
+          req: new Request("http://localhost/"),
+        } as RouteHandlerContext),
+      ) as Promise<HandlerResult>;
+    return { calls, run };
+  }
+
+  it("pass the message and the text on; done is 200, an ask 202, a refusal its status and code", async () => {
+    const done = changeRig({ ok: true, status: "edited", messageId: "18" });
+    expect(await done.run("messaging.edit", { text: "new", x: 1 })).toEqual({
+      kind: "json",
+      status: undefined,
+      body: { status: "edited", messageId: "18" },
+    });
+    await done.run("messaging.edit", undefined);
+    await done.run("messaging.delete");
+    expect(done.calls).toEqual([
+      ["agent-a", "d_00000001", { kind: "edit", messageId: "18", text: "new" }],
+      [
+        "agent-a",
+        "d_00000001",
+        { kind: "edit", messageId: "18", text: undefined },
+      ],
+      ["agent-a", "d_00000001", { kind: "delete", messageId: "18" }],
+    ]);
+    expect(
+      await changeRig({ ok: true, askId: "ask-1" }).run("messaging.delete"),
+    ).toEqual({
+      kind: "json",
+      status: 202,
+      body: { askId: "ask-1", status: "waiting_for_member" },
+    });
+    expect(
+      await changeRig({
+        ok: false,
+        status: 404,
+        code: "messaging_message_unknown",
+        error: "not yours",
+      }).run("messaging.delete"),
+    ).toMatchObject({
+      kind: "error",
+      status: 404,
+      code: "messaging_message_unknown",
+    });
+  });
+});
+
 // An agent reads its route (task 682fd65a).
 describe("messaging.read", () => {
   function readRig(result: MessagingReadOutcome) {
@@ -127,6 +207,9 @@ describe("messaging.read", () => {
       replies: {
         reply: () => {
           throw new Error("not a reply");
+        },
+        change: () => {
+          throw new Error("not a change");
         },
         read: (agentId, routeId, limit) => {
           calls.push({ agentId, routeId, limit });
@@ -198,6 +281,9 @@ describe("messaging.routes", () => {
       replies: {
         reply: () => {
           throw new Error("not a reply");
+        },
+        change: () => {
+          throw new Error("not a change");
         },
         read: () => {
           throw new Error("not a read");

@@ -5,6 +5,12 @@ import { type RequestRow, text } from "./row.ts";
 
 const NO_OTHER_NAME =
   "refused before the copy when it has a name that the request type does not";
+// The walk's agent has a WhatsApp route; a change on the other apps is in
+// ../messaging/changes.test.ts.
+const WHATSAPP_ROUTE = {
+  status: 400,
+  why: "a WhatsApp message is never changed; the route is read first",
+};
 
 export const CONNECTION_ROWS: Record<string, RequestRow> = {
   "browser.setAccess": {
@@ -57,6 +63,19 @@ export const CONNECTION_ROWS: Record<string, RequestRow> = {
   "messaging.reply": {
     alsoReads: { member: "refused", room: "refused" },
     body: () => text,
+  },
+  "messaging.edit": {
+    own: {
+      agent: WHATSAPP_ROUTE,
+      "privileged agent": WHATSAPP_ROUTE,
+    },
+    body: () => text,
+  },
+  "messaging.delete": {
+    own: {
+      agent: WHATSAPP_ROUTE,
+      "privileged agent": WHATSAPP_ROUTE,
+    },
   },
   "telegramRoutes.create": {
     theirs: { agentId: { status: 400, why: "the agent of another member" } },

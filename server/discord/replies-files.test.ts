@@ -48,6 +48,7 @@ import type { DiscordPostReq, DiscordPostResult } from "./rest.ts";
 import { createDiscordRoutes } from "./routes.ts";
 import { openDiscordSentRing } from "./store.ts";
 import { createSentIds } from "../messaging/sent-ids.ts";
+import { noPosted } from "../test-support/no-posted.ts";
 
 const U = "u-alice";
 const BOT = "1100000000000000001";
@@ -185,8 +186,11 @@ function harness() {
         );
       },
       channel: async () => ({ ok: false, reason: "missing", error: "" }),
+      editMessage: async () => ({ ok: true }),
+      deleteMessage: async () => ({ ok: true }),
     },
     asks,
+    posted: noPosted,
     sent: createSentIds("discord", (userId) =>
       openDiscordSentRing(root, userId),
     ),

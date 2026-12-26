@@ -4,8 +4,8 @@
 #   formal/messaging/check.sh            every model, witness, mutant, gap and limit
 #   formal/messaging/check.sh MRDraftsWa   one model (a .cfg name in this folder)
 #
-# A cfg whose name starts with TP checks TelegramPoll.tla, MR checks
-# MessagingRoutes.tla.
+# A cfg whose name starts with TP checks TelegramPoll.tla, MC checks
+# MessageChange.tla, MR checks MessagingRoutes.tla.
 #
 # A model passes when TLC finds no violation. A witness, a mutant, a gap and
 # a limit pass when TLC reports the one property they name as violated:
@@ -58,6 +58,7 @@ module_of() {
   case $(basename "$1") in
     MR*) echo MessagingRoutes ;;
     TP*) echo TelegramPoll ;;
+    MC*) echo MessageChange ;;
     *) echo "check.sh: no spec for $1" >&2; exit 2 ;;
   esac
 }
@@ -142,7 +143,7 @@ models=(MRInboundWa MRInboundDc MRCatchUpDc MRCatchUpRoutesDc MRCatchUpMembersDc
   MRDraftsWa MRDraftsDc MRDelegateDc MRRaceWa
   MRRaceDc MRMembersWa MRMembersDc MRMembersOwnerWa
   MRInboundTg MRDraftsTg MRDelegateTg MRRaceTg MRMembersTg
-  TPChange TPBatch)
+  TPChange TPBatch MCCards MCNow)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -172,6 +173,10 @@ witnesses=(
   TPChange:W_HandOver TPChange:W_OldBatch TPChange:W_LeftToNewLoop
   TPChange:W_SeenSince TPChange:W_SameBot TPChange:W_NewBotHeard
   TPChange:W_Restart TPChange:W_RestartInConnect
+  MCNow:W_Now MCCards:W_Pressed MCCards:W_Again MCCards:W_Edited MCCards:W_Deleted
+  MCCards:W_CardWithPending MCCards:W_MayHave MCCards:W_RefusedRoute
+  MCCards:W_RefusedPlace MCCards:W_RefusedText MCCards:W_AppRefused
+  MCCards:W_NotSaved MCCards:W_Restart
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -245,6 +250,16 @@ mutants=(
   'noSecondLook:"noSecondLook":TPChange:HeardOnce'
   'noDisconnectCheck:"noDisconnectCheck":TPChange:NothingAfterDisconnect'
   'retiredPolls:"retiredPolls":TPChange:OnePoll'
+  'noAuthor:"noAuthor":MCNow:OnlyOwn'
+  'noAsk:"noAsk":MCNow:AfterYes'
+  'noCheckAtPress:"noCheckAtPress":MCCards:OnLiveRoute'
+  'noPlaceCheck:"noPlaceCheck":MCCards:OnLiveRoute'
+  'noWriteAhead:"noWriteAhead":MCNow:ListIsTrue'
+  'noWriteAheadCard:"noWriteAhead":MCCards:AsShown'
+  'noTextCheck:"noTextCheck":MCCards:AsShown'
+  'noLock:"noLock":MCNow:ListIsTrue'
+  'noMark:"noMark":MCCards:NotIsTrue'
+  'refusedDropsAll:"refusedDropsAll":MCNow:ListIsTrue'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.

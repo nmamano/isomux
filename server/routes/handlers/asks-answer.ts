@@ -507,7 +507,7 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
   // nothing more; a mark left behind (or a store that cannot be read) waits
   // for the boot, so the member is not told to Send again.
   const sentNotTold = (
-    id: string,
+    { id, messaging, options }: AskEntry,
     status: HandlerErrorStatus,
     reason?: string,
   ): HandlerResult => {
@@ -523,11 +523,14 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
     return fail(
       status,
       "messaging_sent_not_told",
-      "Your reply went out, but the agent was not told." +
+      (messaging?.change ? "The change is done" : "Your reply went out") +
+        ", but the agent was not told." +
         (why ? ` ${why}` : "") +
-        (resend
-          ? " Press Send again to tell the agent. The reply will not go out twice."
-          : ""),
+        (!resend
+          ? ""
+          : messaging?.change
+            ? ` Press ${options?.[0] ?? "the button"} again to tell the agent. Nothing changes twice.`
+            : " Press Send again to tell the agent. The reply will not go out twice."),
     );
   };
 
@@ -611,11 +614,11 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
           `[asks] ${entry.id}: the reply went out, but the agent could not be told:`,
           err,
         );
-        return sentNotTold(entry.id, 500);
+        return sentNotTold(entry, 500);
       }
       if (!result.ok)
         return res.sent
-          ? sentNotTold(entry.id, result.status, result.message)
+          ? sentNotTold(entry, result.status, result.message)
           : fail(result.status, result.code, result.message);
       return res.refusal
         ? fail(res.refusal.status, res.refusal.code, res.refusal.error)
@@ -857,7 +860,10 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
     const checked = answerable(ctx, "none");
     if (!checked.ok) return checked.result;
     const { entry, device } = checked;
-    if (entry.messaging) return messagingDraft();
+    if (entry.messaging)
+      return messagingDraft(
+        `Answer ${(entry.options ?? []).join(" or ") || "the draft"}.`,
+      );
     if (entry.simplifyRequestedAt === undefined)
       return fail(
         409,

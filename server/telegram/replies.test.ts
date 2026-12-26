@@ -36,6 +36,7 @@ import {
 import { createTelegramRoutes } from "./routes.ts";
 import { SENT_FILE, openSeenRing, readRoutes } from "./store.ts";
 import { createSentIds } from "../messaging/sent-ids.ts";
+import { noPosted } from "../test-support/no-posted.ts";
 
 const U = "u-alice";
 const CHAT = "-1001234567890";
@@ -105,10 +106,15 @@ function harness() {
           h.sends.push({ route, text });
           const answer = h.answers.shift();
           if (answer) throw answer;
-          return { messageId: 40 + h.sends.length };
+          const messageId = 40 + h.sends.length;
+          return { messageId, messageIds: [messageId], botId: "555" };
         },
+        edit: async () => {},
+        deleteMessages: async () => {},
+        botId: () => "555",
       },
       asks,
+      posted: noPosted,
       sent: createSentIds("telegram", (userId) =>
         openSeenRing(root, userId, SENT_FILE),
       ),

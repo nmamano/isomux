@@ -96,7 +96,7 @@ describe("telegram api: sendFiles", () => {
       replyTo: "77",
       files: [files[0]],
     });
-    expect(sent).toEqual({ messageId: 51 });
+    expect(sent).toEqual({ messageId: 51, messageIds: [51] });
     expect(calls.map((c) => c.url)).toEqual([`${BASE}/sendDocument`]);
     const form = calls[0].form;
     expect(form.get("chat_id")).toBe("-100");
@@ -107,7 +107,7 @@ describe("telegram api: sendFiles", () => {
     });
   });
 
-  test("2 to 10 files are one sendMediaGroup of documents, in order, each its own part; the caption is on the last; the answer is the first id", async () => {
+  test("2 to 10 files are one sendMediaGroup of documents, in order, each its own part; the caption is on the last; the answer is the first id and every id", async () => {
     const { fetch, calls } = fakeFetch(() =>
       json(200, { ok: true, result: [message(61), message(62), message(63)] }),
     );
@@ -118,7 +118,7 @@ describe("telegram api: sendFiles", () => {
       replyTo: "77",
       files,
     });
-    expect(sent).toEqual({ messageId: 61 });
+    expect(sent).toEqual({ messageId: 61, messageIds: [61, 62, 63] });
     expect(calls.map((c) => c.url)).toEqual([`${BASE}/sendMediaGroup`]);
     const form = calls[0].form;
     expect(form.get("chat_id")).toBe("-100");
@@ -231,6 +231,6 @@ describe("telegram api: sendFiles", () => {
     expect(cut).toBe("network");
     expect(
       await api.sendFiles({ chat: "-100", caption: "hi", files: [files[0]] }),
-    ).toEqual({ messageId: 9 });
+    ).toEqual({ messageId: 9, messageIds: [9] });
   });
 });

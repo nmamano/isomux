@@ -6,14 +6,25 @@
 // LEAF over the executor and the replies.
 
 import { agentIdOf, fail, ok, type RouteHandler } from "../executor.ts";
-import type { MessagingRoutesApi } from "../../messaging/replies.ts";
+import type {
+  MessagingChangeResult,
+  MessagingRoutesApi,
+} from "../../messaging/replies.ts";
 
 export interface MessagingDeps {
-  replies: Pick<MessagingRoutesApi, "reply" | "read" | "routes">;
+  replies: Pick<MessagingRoutesApi, "reply" | "change" | "read" | "routes">;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
+
+// A change that waits for the member (202), or one that is done (200).
+const changed = (res: MessagingChangeResult) =>
+  !res.ok
+    ? fail(res.status, res.code, res.error)
+    : "askId" in res
+      ? ok({ askId: res.askId, status: "waiting_for_member" }, 202)
+      : ok({ status: res.status, messageId: res.messageId });
 
 export function messagingHandlers(
   deps: MessagingDeps,
@@ -62,5 +73,22 @@ export function messagingHandlers(
         });
       return ok({ askId: res.askId, status: "waiting_for_member" }, 202);
     },
+
+    "messaging.edit": async (ctx) =>
+      changed(
+        await deps.replies.change(agentIdOf(ctx), ctx.params.routeId, {
+          kind: "edit",
+          messageId: ctx.params.messageId,
+          text: isObject(ctx.body) ? ctx.body.text : undefined,
+        }),
+      ),
+
+    "messaging.delete": async (ctx) =>
+      changed(
+        await deps.replies.change(agentIdOf(ctx), ctx.params.routeId, {
+          kind: "delete",
+          messageId: ctx.params.messageId,
+        }),
+      ),
   };
 }

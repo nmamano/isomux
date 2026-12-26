@@ -500,9 +500,10 @@ export function createWhatsAppReplies(
       const draft = entry.messaging;
       const userId = entry.memberUserId;
       if (!draft || !userId) throw new Error("not a messaging reply draft");
-      // A draft that a later release made for another app: its route id is
-      // not a WhatsApp row, and this release cannot send it.
-      const known = draft.app === WHATSAPP_APP;
+      // A draft that a later release made for another app (its route id is
+      // not a WhatsApp row), or of a change to a message: this release cannot
+      // send it.
+      const known = draft.app === WHATSAPP_APP && !draft.change;
       const route = known ? deps.routes.get(userId, draft.routeId) : null;
       const label = JSON.stringify(route?.name ?? "the contact");
       // An earlier Send may have gone out (tasks 6f8bf5b4, 9bc398c2).

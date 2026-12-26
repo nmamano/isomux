@@ -3383,6 +3383,8 @@ Coses que pots fer per ell:
   "apiCall.webhooks.list": "Llistar els webhooks",
   "apiCall.webhooks.create": "Crear un webhook",
   "apiCall.messaging.reply": "Respondre en una app de missatgeria",
+  "apiCall.messaging.edit": "Editar un missatge d'una app de missatgeria",
+  "apiCall.messaging.delete": "Eliminar un missatge d'una app de missatgeria",
   "apiCall.messaging.read": "Llegir un xat d'una app de missatgeria",
   "apiCall.messaging.routes": "Veure rutes d'apps de missatgeria",
   "apiCall.messaging.discordList": "Llistar bots de Discord",

@@ -197,7 +197,12 @@ import {
   createTelegramRoutes,
   type TelegramRoutes,
 } from "./telegram/routes.ts";
-import { listBotMembers, openSeenRing, SENT_FILE } from "./telegram/store.ts";
+import {
+  listBotMembers,
+  openSeenRing,
+  SENT_FILE,
+  telegramMemberDir,
+} from "./telegram/store.ts";
 import {
   createTelegramReplies,
   type TelegramReplies,
@@ -206,6 +211,7 @@ import { TELEGRAM_APP } from "../shared/telegram.ts";
 import { createDiscordInbound } from "./discord/inbound.ts";
 import { DISCORD_API_BASE, createDiscordRest } from "./discord/rest.ts";
 import {
+  discordMemberDir,
   openDiscordSentRing,
   readBots,
   listDiscordMembers,
@@ -219,6 +225,7 @@ import {
   createMessagingReplies,
   type MessagingRoutesApi,
 } from "./messaging/replies.ts";
+import { createPostedStore } from "./messaging/posted.ts";
 import { createSentIds } from "./messaging/sent-ids.ts";
 import type { EmitContext } from "./events/emit.ts";
 import type { EventId, EventPayloads } from "./events/registry.ts";
@@ -1212,6 +1219,16 @@ export function createManagers(
     sleep: (ms) => Bun.sleep(ms),
     redact: (text) => discordSupervisor.redact(text),
   });
+  const discordPosted = createPostedStore({
+    app: "discord",
+    dir: (userId) => discordMemberDir(STATE_ROOT, userId),
+    hasRoute: (userId, routeId) => discordRoutes.get(userId, routeId) !== null,
+  });
+  const telegramPosted = createPostedStore({
+    app: "telegram",
+    dir: (userId) => telegramMemberDir(STATE_ROOT, userId),
+    hasRoute: (userId, routeId) => telegramRoutes.get(userId, routeId) !== null,
+  });
   discordRoutes = createDiscordRoutes({
     stateRoot: STATE_ROOT,
     now: () => Date.now(),
@@ -1310,6 +1327,7 @@ export function createManagers(
     sent: createSentIds("discord", (userId) =>
       openDiscordSentRing(STATE_ROOT, userId),
     ),
+    posted: discordPosted,
     tokenRefused: (userId, botId) =>
       discordSupervisor.tokenRefused(userId, botId),
     ...replyFiles,
@@ -1396,11 +1414,15 @@ export function createManagers(
     supervisor: {
       send: (userId, route, text, replyTo, files) =>
         telegramSupervisor.send(userId, route, text, replyTo, files),
+      edit: (...args) => telegramSupervisor.edit(...args),
+      deleteMessages: (...args) => telegramSupervisor.deleteMessages(...args),
+      botId: (userId) => telegramSupervisor.botId(userId),
     },
     asks: askStore,
     sent: createSentIds("telegram", (userId) =>
       openSeenRing(STATE_ROOT, userId, SENT_FILE),
     ),
+    posted: telegramPosted,
     ...replyFiles,
     now: () => Date.now(),
   });
@@ -1417,6 +1439,8 @@ export function createManagers(
     telegram: {
       reply: (agentId, routeId, body) =>
         telegramReplies.reply(agentId, routeId, body),
+      change: (agentId, routeId, change) =>
+        telegramReplies.change(agentId, routeId, change),
       answer: (entry, input, beforeSend) =>
         telegramReplies.answer(entry, input, beforeSend),
     },

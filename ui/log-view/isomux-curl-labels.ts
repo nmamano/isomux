@@ -320,6 +320,8 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ["POST", "/api/webhooks/*/dry-run", "apiCall.webhooks.dryRun"],
   ["POST", "/api/webhooks/*/secret", "apiCall.webhooks.rotateSecret"],
   ["POST", "/api/messaging/routes/*/messages", "apiCall.messaging.reply"],
+  ["PATCH", "/api/messaging/routes/*/messages/*", "apiCall.messaging.edit"],
+  ["DELETE", "/api/messaging/routes/*/messages/*", "apiCall.messaging.delete"],
   ["GET", "/api/messaging/routes/*/messages", "apiCall.messaging.read"],
   ["GET", "/api/messaging/routes", "apiCall.messaging.routes"],
   ["GET", "/api/discord", "apiCall.messaging.discordList"],

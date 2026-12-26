@@ -20,7 +20,12 @@
 // so Telegram gives the messages of the pause to the loop that starts after it.
 
 import type { Attachment } from "../../shared/types.ts";
-import type { TelegramApi, TelegramSendFile, TelegramUpdate } from "./api.ts";
+import type {
+  TelegramApi,
+  TelegramSendFile,
+  TelegramSent,
+  TelegramUpdate,
+} from "./api.ts";
 import { createTelegramApi } from "./api.ts";
 import { buildTelegramBlock } from "./block.ts";
 import { formatMessagingSenderPrefix } from "../../shared/identity.ts";
@@ -150,7 +155,26 @@ export interface TelegramSupervisor {
     text: string,
     replyTo?: string,
     files?: TelegramSendFile[],
-  ): Promise<{ messageId: number }>;
+  ): Promise<TelegramSent & { botId: string }>;
+  // The member's bot as it is now, or null.
+  botId(userId: string): string | null;
+  // Edits a message that the bot `botId` sent, with the route's prefix; of
+  // one with files, the caption. Rejects when that is not the bot now.
+  edit(
+    userId: string,
+    botId: string,
+    route: TelegramRoute,
+    messageId: string,
+    text: string,
+    caption: boolean,
+  ): Promise<void>;
+  // Deletes messages that the bot `botId` sent to the route's chat.
+  deleteMessages(
+    userId: string,
+    botId: string,
+    route: TelegramRoute,
+    messageIds: string[],
+  ): Promise<void>;
   shutdown(): Promise<void>;
 }
 
@@ -186,6 +210,25 @@ export function createTelegramSupervisor(
     const row = deps.routes(userId).find((r) => r.chat === chat) ?? null;
     return row && !row.dead && deps.check(userId, row) === null ? row : null;
   }
+
+  // The member's bot now and its API; throws when there is none to send with.
+  function liveApi(userId: string): { api: TelegramApi; botId: string } {
+    const member = isPaused(userId) ? undefined : records.get(userId)?.current;
+    if (member) return { api: member.api, botId: member.bot.id };
+    const bot = isPaused(userId) ? null : readBot(deps.stateRoot, userId);
+    if (!bot) throw new Error("telegram bot is not connected");
+    return { api: apiFor(bot.token), botId: bot.id };
+  }
+
+  // The API of the member's bot when it is the bot `botId`; throws when not.
+  function apiOf(userId: string, botId: string): TelegramApi {
+    const live = liveApi(userId);
+    if (live.botId !== botId) throw new Error("telegram bot was changed");
+    return live.api;
+  }
+
+  const withPrefix = (route: TelegramRoute, text: string) =>
+    route.prefix ? `${route.prefix}\n${text}` : text;
 
   // Ends a member's loop for a new bot or none; the open poll is aborted at
   // once. The loop stays in the record until its batch is done.
@@ -389,30 +432,44 @@ export function createTelegramSupervisor(
       return readChatsSeen(deps.stateRoot, userId);
     },
 
-    async send(userId, route, text, replyTo, files) {
-      if (isPaused(userId)) throw new Error("telegram bot is not connected");
-      const member = records.get(userId)?.current;
-      const api =
-        member?.api ??
-        (() => {
-          const bot = readBot(deps.stateRoot, userId);
-          return bot ? apiFor(bot.token) : null;
-        })();
-      if (!api) throw new Error("telegram bot is not connected");
-      const prefix = route.prefix ? `${route.prefix}\n` : "";
-      if (files && files.length > 0)
-        return api.sendFiles({
-          chat: route.chat,
-          caption: `${prefix}${text}`,
-          ...(replyTo ? { replyTo } : {}),
-          files,
-        });
-      return api.sendMessage({
+    botId: (userId) =>
+      records.get(userId)?.current.bot.id ??
+      readBot(deps.stateRoot, userId)?.id ??
+      null,
+
+    async edit(userId, botId, route, messageId, text, caption) {
+      await apiOf(userId, botId).editMessage({
         chat: route.chat,
-        text: `${prefix}${text}`,
-        ...(replyTo ? { replyTo } : {}),
-        disablePreview: true,
+        messageId,
+        text: withPrefix(route, text),
+        ...(caption ? { caption: true } : {}),
       });
+    },
+
+    async deleteMessages(userId, botId, route, messageIds) {
+      await apiOf(userId, botId).deleteMessages({
+        chat: route.chat,
+        messageIds,
+      });
+    },
+
+    async send(userId, route, text, replyTo, files) {
+      const { api, botId } = liveApi(userId);
+      const sent =
+        files && files.length > 0
+          ? await api.sendFiles({
+              chat: route.chat,
+              caption: withPrefix(route, text),
+              ...(replyTo ? { replyTo } : {}),
+              files,
+            })
+          : await api.sendMessage({
+              chat: route.chat,
+              text: withPrefix(route, text),
+              ...(replyTo ? { replyTo } : {}),
+              disablePreview: true,
+            });
+      return { ...sent, botId };
     },
 
     async shutdown() {

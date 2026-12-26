@@ -379,6 +379,64 @@ describe("discord rest: a post as the bot", () => {
   });
 });
 
+// Task bf6e1771.
+describe("discord rest: an edit and a delete of the bot's message", () => {
+  const MESSAGE = "1800000000000000001";
+  const url = `${BASE}/channels/${CHANNEL}/messages/${MESSAGE}`;
+
+  it("an edit PATCHes the new text and pings nobody; it names no files, so they stay", async () => {
+    const h = harness(() => json(200, { id: MESSAGE }));
+    expect(
+      await h.rest.editMessage(TOKEN, CHANNEL, MESSAGE, "hi @everyone"),
+    ).toEqual({ ok: true });
+    expect(h.calls).toEqual([{ method: "PATCH", url, auth: `Bot ${TOKEN}` }]);
+    const body = JSON.parse(h.bodies[0].body ?? "");
+    expect(body).toMatchObject({
+      content: "hi @everyone",
+      allowed_mentions: { parse: [] },
+    });
+    expect(body).not.toHaveProperty("attachments");
+    expect(h.bodies[0].type).toBe("application/json");
+  });
+
+  it("a delete is a DELETE with no body; its 204 is ok", async () => {
+    const h = harness(() => new Response(null, { status: 204 }));
+    expect(await h.rest.deleteMessage(TOKEN, CHANNEL, MESSAGE)).toEqual({
+      ok: true,
+    });
+    expect(h.calls).toEqual([{ method: "DELETE", url, auth: `Bot ${TOKEN}` }]);
+    expect(h.inits[0]?.body).toBeUndefined();
+  });
+
+  it("a refusal keeps its reason and Discord's code; a lost answer is unknown; a 429 is waited out and sent again", async () => {
+    for (const change of [
+      (rest: DiscordRest) => rest.editMessage(TOKEN, CHANNEL, MESSAGE, "x"),
+      (rest: DiscordRest) => rest.deleteMessage(TOKEN, CHANNEL, MESSAGE),
+    ]) {
+      expect(
+        await change(
+          harness(() => json(404, { code: 10008, message: "Unknown Message" }))
+            .rest,
+        ),
+      ).toMatchObject({ ok: false, reason: "not_found", code: 10008 });
+      expect(
+        await change(
+          harness(() => {
+            throw new Error("socket hang up");
+          }).rest,
+        ),
+      ).toMatchObject({ ok: false, reason: "unknown" });
+      const limited = harness((_call, n) =>
+        n === 1 ? json(429, { retry_after: 0.5 }) : json(200, { id: MESSAGE }),
+      );
+      expect(await change(limited.rest)).toEqual({ ok: true });
+      expect(limited.sleeps).toEqual([500]);
+      expect(limited.calls[1]).toEqual(limited.calls[0]);
+      expect(limited.bodies[1]).toEqual(limited.bodies[0]);
+    }
+  });
+});
+
 describe("discord rest: a reaction", () => {
   it("PUTs the emoji, URL-encoded, as the bot on the message; a 204 with no body is ok", async () => {
     const h = harness(() => new Response(null, { status: 204 }));

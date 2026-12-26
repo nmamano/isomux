@@ -49,6 +49,7 @@ describe("route table: plain-text form", () => {
       ],
       ["asks.reply", []],
       ["messaging.reply", ["channelId", "replyTo", "files"]],
+      ["messaging.edit", []],
       ["apiTokenInbox.send", []],
       [
         "asks.appCreate",

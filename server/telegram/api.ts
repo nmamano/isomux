@@ -1,5 +1,5 @@
-// The Bot API, as this server uses it: four calls, the file sends of a reply
-// (sendDocument, sendMediaGroup) and one file download.
+// The Bot API, as this server uses it: the poll, the sends of a reply with and
+// without files, the edit and the delete of one, and one file download.
 //
 // Everything goes through an injected `fetch`, so the tests never touch the
 // network and the transport's failure handling can be exercised exactly
@@ -96,6 +96,13 @@ export interface TelegramUpdate {
   edited_message?: TelegramMessage;
 }
 
+// messageId: the first message's id; messageIds: all of them (an album has a
+// message per file).
+export interface TelegramSent {
+  messageId: number;
+  messageIds: number[];
+}
+
 export interface TelegramApi {
   getMe(): Promise<TelegramUser>;
   // timeoutSeconds is the long-poll window: Telegram holds the request open.
@@ -110,16 +117,26 @@ export interface TelegramApi {
     // The message id this one answers, in the same chat.
     replyTo?: string;
     disablePreview?: boolean;
-  }): Promise<{ messageId: number }>;
+  }): Promise<TelegramSent>;
   // Files as documents in one call (task 7ba3ea5d): sendDocument for one,
   // sendMediaGroup for 2 to 10. The caption goes on the last file. Answers
-  // the first message's id.
+  // every message's id, in the order of the files.
   sendFiles(req: {
     chat: string;
     caption: string;
     replyTo?: string;
     files: TelegramSendFile[];
-  }): Promise<{ messageId: number }>;
+  }): Promise<TelegramSent>;
+  // editMessageText with no link preview, or with `caption`
+  // editMessageCaption. A message that has the text already is no error.
+  editMessage(req: {
+    chat: string;
+    messageId: string;
+    text: string;
+    caption?: boolean;
+  }): Promise<void>;
+  // deleteMessages: Telegram skips an id it does not find.
+  deleteMessages(req: { chat: string; messageIds: string[] }): Promise<void>;
   getFile(fileId: string): Promise<TelegramFileRef>;
   downloadFile(path: string): Promise<Uint8Array>;
 }
@@ -238,9 +255,16 @@ export function createTelegramApi(
     try {
       body = (await response.json()) as TelegramEnvelope<T>;
     } catch {
+      // Not Telegram's own words. After a 2xx to a call that changes a chat,
+      // the change may have gone through, as after no answer.
+      const { status } = response;
       throw new TelegramApiError(
-        "bad_request",
-        `${method}: answer was not JSON (http ${response.status})`,
+        status >= 500
+          ? "server"
+          : response.ok && !method.startsWith("get")
+            ? "network"
+            : "bad_request",
+        `${method}: answer was not JSON (http ${status})`,
       );
     }
     if (!response.ok || !body.ok) throw failure(response.status, body, token);
@@ -278,7 +302,7 @@ export function createTelegramApi(
       });
       if (!sent || typeof sent.message_id !== "number")
         throw new TelegramApiError("bad_request", "sendMessage: no message id");
-      return { messageId: sent.message_id };
+      return { messageId: sent.message_id, messageIds: [sent.message_id] };
     },
 
     sendFiles: async (req) => {
@@ -300,7 +324,7 @@ export function createTelegramApi(
             "bad_request",
             "sendDocument: no message id",
           );
-        return { messageId: sent.message_id };
+        return { messageId: sent.message_id, messageIds: [sent.message_id] };
       }
       // One part per file, named in the media list; the caption on the last.
       const last = req.files.length - 1;
@@ -327,13 +351,44 @@ export function createTelegramApi(
         },
         TELEGRAM_UPLOAD_TIMEOUT_MS,
       );
-      const first = Array.isArray(sent) ? sent[0] : undefined;
-      if (!first || typeof first.message_id !== "number")
+      const messageIds = (Array.isArray(sent) ? sent : [])
+        .map((m) => m?.message_id)
+        .filter((id) => typeof id === "number");
+      if (messageIds.length === 0)
         throw new TelegramApiError(
           "bad_request",
           "sendMediaGroup: no message id",
         );
-      return { messageId: first.message_id };
+      return { messageId: messageIds[0], messageIds };
+    },
+
+    editMessage: async ({ chat, messageId, text, caption }) => {
+      const message = { chat_id: chat, message_id: Number(messageId) };
+      try {
+        if (caption)
+          await call("editMessageCaption", { ...message, caption: text });
+        else
+          await call("editMessageText", {
+            ...message,
+            text,
+            link_preview_options: { is_disabled: true },
+          });
+      } catch (error) {
+        if (
+          error instanceof TelegramApiError &&
+          error.kind === "bad_request" &&
+          /message is not modified/i.test(error.description)
+        )
+          return;
+        throw error;
+      }
+    },
+
+    deleteMessages: async ({ chat, messageIds }) => {
+      await call("deleteMessages", {
+        chat_id: chat,
+        message_ids: messageIds.map(Number),
+      });
     },
 
     getFile: async (fileId) => {

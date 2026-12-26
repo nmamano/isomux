@@ -48,6 +48,7 @@ import {
 import { takePolicyEvents } from "../policy/policy-events.ts";
 import { openDiscordSentRing } from "./store.ts";
 import { createSentIds } from "../messaging/sent-ids.ts";
+import { noPosted } from "../test-support/no-posted.ts";
 
 const U = "u-alice";
 const V = "u-bob";
@@ -199,8 +200,11 @@ function harness() {
           );
         },
         channel: async () => ({ ok: false, reason: "missing", error: "" }),
+        editMessage: async () => ({ ok: true }),
+        deleteMessage: async () => ({ ok: true }),
       },
       asks,
+      posted: noPosted,
       sent: createSentIds("discord", (userId) =>
         openDiscordSentRing(root, userId),
       ),
@@ -1112,7 +1116,10 @@ describe("discord replies: a draft whose Send may have gone out", () => {
     ]);
     for (const r of [marked, plain, again])
       expect(r).toMatchObject({ kind: "deliver", outcome: "replied" });
-    const text = (r: typeof plain) => (r.kind === "deliver" ? r.text : null);
+    // Two drafts are two messages: the words are compared with the message id
+    // taken out (messaging/changes.test.ts covers the id).
+    const text = (r: typeof plain) =>
+      r.kind === "deliver" ? r.text.replace(/ \([^()]*\d{19}\)/, "") : null;
     expect(text(marked)).toBe(text(plain));
     expect(text(again)).toBe(text(plain));
   });

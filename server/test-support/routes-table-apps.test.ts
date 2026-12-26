@@ -218,6 +218,9 @@ const APP_REFUSED_OPIDS = [
   "pager.raise",
   // A WhatsApp reply speaks as the row's agent, to a contact (slice 2b).
   "messaging.reply",
+  // So does a change of a message the agent posted (task bf6e1771).
+  "messaging.edit",
+  "messaging.delete",
   // A chat's messages are the row's agent's to read (task 682fd65a).
   "messaging.read",
   "messaging.routes",

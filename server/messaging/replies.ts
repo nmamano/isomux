@@ -99,6 +99,16 @@ export function wentOutOpening(appName: string, label: string): string {
   return `Went out: the member pressed Send on your ${appName} reply to ${label} earlier.`;
 }
 
+// A Send that went out; messageId when it is known.
+export function sentOpening(
+  appName: string,
+  label: string,
+  messageId: string | undefined,
+): string {
+  const id = messageId === undefined ? "" : ` (messageId ${messageId})`;
+  return `Sent: your ${appName} reply to ${label} went out${id}.`;
+}
+
 // The agent's opening for a draft an earlier Send left out or maybe out.
 function earlierOpening(
   appName: string,
@@ -208,6 +218,26 @@ export interface MessagingReplyBody {
   files?: unknown;
 }
 
+// An edit or a delete of a message the agent posted on the route. `text` is
+// unchecked.
+export type MessagingChange =
+  | { kind: "edit"; messageId: string; text: unknown }
+  | { kind: "delete"; messageId: string };
+
+// A change that waits for the member (askId), or one that is done.
+export type MessagingChangeResult =
+  | { ok: true; askId: string }
+  | { ok: true; status: "edited" | "deleted"; messageId: string }
+  | MessagingReplyFailure;
+
+export interface MessagingAppChanges {
+  change(
+    agentId: string,
+    routeId: string,
+    change: MessagingChange,
+  ): Promise<MessagingChangeResult>;
+}
+
 export interface MessagingAppReplies {
   reply(
     agentId: string,
@@ -228,7 +258,8 @@ export interface MessagingAppReplies {
 export type MessagingReadOutcome =
   ({ ok: true } & MessagingReadResult) | MessagingReplyFailure;
 
-export interface MessagingRoutesApi extends MessagingAppReplies {
+export interface MessagingRoutesApi
+  extends MessagingAppReplies, MessagingAppChanges {
   // The agent's own live routes in every app, WhatsApp first.
   routes(agentId: string): MessagingRouteListed[];
   // limit is the raw query value, undefined when absent.
@@ -243,8 +274,8 @@ export interface MessagingRepliesDeps {
       limit: unknown,
     ): MessagingReadOutcome;
   };
-  discord: MessagingAppReplies;
-  telegram: MessagingAppReplies;
+  discord: MessagingAppReplies & MessagingAppChanges;
+  telegram: MessagingAppReplies & MessagingAppChanges;
   // The app of the route when it is the agent's own (same member, the
   // route's agent), else null.
   routeApp(
@@ -309,6 +340,20 @@ export function createMessagingReplies(
           error: "channelId and replyTo are for Discord routes only",
         };
       return deps.whatsapp.reply(agentId, routeId, body);
+    },
+
+    async change(agentId, routeId, change) {
+      const app = deps.routeApp(agentId, routeId);
+      if (app === null) return notFound;
+      if (app === "whatsapp")
+        return {
+          ok: false,
+          status: 400,
+          code: "messaging_edit_unsupported",
+          error:
+            "a WhatsApp message cannot be edited or deleted here: it went out from the member's number, so they can change it on their phone",
+        };
+      return deps[app].change(agentId, routeId, change);
     },
 
     // A draft carries its app. Discord and Telegram answer their own; every

@@ -1,6 +1,9 @@
 // WhatsApp, Telegram and Discord.
 
-import { MESSAGING_REPLY_PLAIN_TEXT_PARAMS } from "../../../shared/plain-text-form.ts";
+import {
+  MESSAGING_EDIT_PLAIN_TEXT_PARAMS,
+  MESSAGING_REPLY_PLAIN_TEXT_PARAMS,
+} from "../../../shared/plain-text-form.ts";
 import { selectedTargets } from "../audit.ts";
 import type {
   WhatsAppChatSeen,
@@ -11,6 +14,8 @@ import type {
   WhatsAppStatus,
 } from "../../../shared/whatsapp.ts";
 import type {
+  MessagingChangeAccepted,
+  MessagingEditReq,
   MessagingReplyAccepted,
   MessagingReadResult,
   MessagingReplyReq,
@@ -122,6 +127,33 @@ export const MESSAGING_APP_ROUTES: readonly RouteDef[] = [
     path: "/api/messaging/routes/:routeId/messages",
     auth: agentSelf(cap("self:affordance", "agentTokenSender")),
     plainText: { params: MESSAGING_REPLY_PLAIN_TEXT_PARAMS },
+    tokenArea: { area: "asks", level: "write" },
+    emits: ["ask_upserted", "others_ask_upserted"],
+  }),
+  // An agent edits or deletes a message it posted on its Discord or Telegram
+  // route: with the Send step, the member approves it first.
+  defineRoute<MessagingEditReq, MessagingChangeAccepted>({
+    opId: "messaging.edit",
+    audit: {
+      owner: "executor",
+      targets: selectedTargets({ result: ["askId"] }),
+    },
+    method: "PATCH",
+    path: "/api/messaging/routes/:routeId/messages/:messageId",
+    auth: agentSelf(cap("self:affordance", "agentTokenSender")),
+    plainText: { params: MESSAGING_EDIT_PLAIN_TEXT_PARAMS },
+    tokenArea: { area: "asks", level: "write" },
+    emits: ["ask_upserted", "others_ask_upserted"],
+  }),
+  defineRoute<void, MessagingChangeAccepted>({
+    opId: "messaging.delete",
+    audit: {
+      owner: "executor",
+      targets: selectedTargets({ result: ["askId"] }),
+    },
+    method: "DELETE",
+    path: "/api/messaging/routes/:routeId/messages/:messageId",
+    auth: agentSelf(cap("self:affordance", "agentTokenSender")),
     tokenArea: { area: "asks", level: "write" },
     emits: ["ask_upserted", "others_ask_upserted"],
   }),

@@ -96,6 +96,7 @@ describe("loading", () => {
     expect(store.get(made.entry.id)).toEqual(made.entry);
   });
 });
+const EDIT = { kind: "edit", messageId: "m1", oldText: "hi" };
 const OFFICE_SRC = { feature: "whatsapp", name: "WhatsApp" };
 const APP_SRC = { name: "uptime", createdAt: 7 };
 const RINGING = {
@@ -552,6 +553,36 @@ describe("the three shapes", () => {
         options: ["Send", "Don't send"],
         messaging: { ...DRAFT, mayHaveGoneOut: mark },
       },
+      loads,
+    ]),
+    // An edit or a delete of a posted message (task bf6e1771). A kind of a
+    // later release loads, as an app this release does not know: a downgrade
+    // must not move the asks file aside.
+    ...(
+      [
+        ["edit", EDIT, true],
+        ["edit with pending texts", { ...EDIT, oldPending: ["lost"] }, true],
+        ["delete", { ...EDIT, kind: "delete" }, true],
+        ["kind of a later release", { kind: "pin", at: 5 }, true],
+        ["change that is not an object", "edit", false],
+        ["change that is null", null, false],
+        ["change with no kind", { ...EDIT, kind: undefined }, false],
+        ["change with no message", { ...EDIT, messageId: undefined }, false],
+        ["change whose old text is a number", { ...EDIT, oldText: 5 }, false],
+        [
+          "change whose pending texts are no list",
+          { ...EDIT, oldPending: "lost" },
+          false,
+        ],
+        [
+          "change with a pending text that is a number",
+          { ...EDIT, oldPending: [5] },
+          false,
+        ],
+      ] as const
+    ).map(([label, change, loads]): [string, unknown, boolean] => [
+      `draft: ${label}`,
+      { ...BASE, memberUserId: "u1", messaging: { ...DRAFT, change } },
       loads,
     ]),
     [

@@ -9,16 +9,26 @@ import { describe, expect, it } from "bun:test";
 import type { AskEntry } from "../../shared/types.ts";
 import {
   createMessagingReplies,
+  type MessagingAppChanges,
   type MessagingAppReplies,
   type MessagingReadOutcome,
   type MessagingReplyBody,
 } from "./replies.ts";
 
-function fakeApp(name: string, calls: string[]): MessagingAppReplies {
+function fakeApp(
+  name: string,
+  calls: string[],
+): MessagingAppReplies & MessagingAppChanges {
   return {
     reply: async (agentId, routeId, body: MessagingReplyBody) => {
       calls.push(`${name}.reply ${agentId} ${routeId} ${JSON.stringify(body)}`);
       return { ok: true, sent: true };
+    },
+    change: async (agentId, routeId, change) => {
+      calls.push(
+        `${name}.change ${agentId} ${routeId} ${JSON.stringify(change)}`,
+      );
+      return { ok: true, status: "edited", messageId: change.messageId };
     },
     answer: async (entry) => {
       calls.push(`${name}.answer ${entry.id}`);
@@ -102,6 +112,27 @@ describe("messaging replies: the dispatch", () => {
       code: "not_found",
     });
     expect(calls.filter((c) => !c.startsWith("routeApp"))).toEqual([]);
+  });
+
+  // Task bf6e1771.
+  it("a change goes to the route's app as sent; a WhatsApp route has none, and a route that is not the caller's is the 404 first", async () => {
+    const { calls, replies } = harness();
+    const change = { kind: "edit", messageId: "5", text: "x" } as const;
+    const outcomeOf = async (agentId: string, routeId: string) => {
+      const r = await replies.change(agentId, routeId, change);
+      return r.ok ? "ok" : `${r.status} ${r.code}`;
+    };
+    expect(await outcomeOf("agent-a", "d_1")).toBe("ok");
+    expect(await outcomeOf("agent-a", "t_1")).toBe("ok");
+    expect(await outcomeOf("agent-a", "r_1")).toBe(
+      "400 messaging_edit_unsupported",
+    );
+    expect(await outcomeOf("agent-b", "r_1")).toBe("404 not_found");
+    expect(await outcomeOf("agent-b", "d_1")).toBe("404 not_found");
+    expect(calls.filter((c) => !c.startsWith("routeApp"))).toEqual([
+      `discord.change agent-a d_1 ${JSON.stringify(change)}`,
+      `telegram.change agent-a t_1 ${JSON.stringify(change)}`,
+    ]);
   });
 
   it("each app gets its own route's replies with the body as sent", async () => {

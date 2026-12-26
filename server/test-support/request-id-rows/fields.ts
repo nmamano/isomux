@@ -69,6 +69,10 @@ export const PATH_FIELDS: Record<string, FieldClass> = {
   "rooms chat/:id": item("roomMessage"),
   "users chat/:id": item("dmMessage"),
   "messages/:logEntryId": item("logEntry"),
+  "messages/:messageId": because(
+    "a message of the outside service, looked up among the ones the agent posted",
+    "../messaging/changes.test.ts",
+  ),
   "runs messages/:logEntryId": item("runLogEntry"),
   "whatsapp routes/:routeId": item("whatsappRoute"),
   "telegram routes/:routeId": item("telegramRoute"),

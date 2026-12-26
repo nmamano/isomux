@@ -33,6 +33,30 @@ export type MessagingReplyAccepted =
   | { askId: string; status: "waiting_for_member" }
   | { status: "sent"; messageId?: string };
 
+// An agent's edit of a message it posted on its route (PATCH
+// /api/messaging/routes/:routeId/messages/:messageId). A DELETE of the same
+// path has no body.
+export interface MessagingEditReq {
+  text: string;
+}
+
+// A change that waits for the member, or one that is done.
+export type MessagingChangeAccepted =
+  | { askId: string; status: "waiting_for_member" }
+  | { status: "edited" | "deleted"; messageId: string };
+
+// The change an ask waits for the member's yes on.
+export interface MessagingChangeDraft {
+  // "edit" or "delete". A later release may write another kind: it loads,
+  // and an approval of it is refused.
+  kind: string;
+  messageId: string;
+  // What the card showed as the message's text when it opened, and as the
+  // texts it may show instead (PostedMessage in server/messaging/posted.ts).
+  oldText: string;
+  oldPending?: string[];
+}
+
 // An agent's own live route (GET /api/messaging/routes): one a reply can
 // use.
 export interface MessagingRouteListed {

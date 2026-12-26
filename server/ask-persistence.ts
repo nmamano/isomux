@@ -262,6 +262,17 @@ function isAutomateRequest(v: unknown): boolean {
   );
 }
 
+// A change to a posted message that a draft waits on (task bf6e1771). A kind
+// that this release does not know loads, as an unknown app does.
+const isMessagingChange = (v: unknown) =>
+  isObject(v) &&
+  typeof v.kind === "string" &&
+  ((v.kind !== "edit" && v.kind !== "delete") ||
+    (typeof v.messageId === "string" &&
+      typeof v.oldText === "string" &&
+      (v.oldPending === undefined ||
+        isListOf(v.oldPending, (t) => typeof t === "string"))));
+
 const isOptString = (v: unknown) => v === undefined || typeof v === "string";
 
 // An answer's close as the mark keeps it (AskCloseInput).
@@ -492,7 +503,9 @@ export function isAskEntry(v: unknown): v is AskEntry {
       r.messaging.routeId !== "" &&
       typeof r.messaging.text === "string" &&
       (r.messaging.mayHaveGoneOut === undefined ||
-        r.messaging.mayHaveGoneOut === true)
+        r.messaging.mayHaveGoneOut === true) &&
+      (r.messaging.change === undefined ||
+        isMessagingChange(r.messaging.change))
     )
   )
     return false;

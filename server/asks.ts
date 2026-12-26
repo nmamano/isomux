@@ -18,6 +18,7 @@
 // LEAF: imports only shared types, ask-persistence.ts and the history's type.
 
 import { errMessage } from "../shared/errors.ts";
+import type { MessagingChangeDraft } from "../shared/messaging.ts";
 import type { AskHistory } from "./ask-history.ts";
 import {
   ASK_EDITABLE_KEYS,
@@ -200,8 +201,14 @@ export interface AskStore {
     sessionId?: string;
     step?: AskStep;
     app?: { name: string; createdAt: number };
-    // A reply draft to a messaging contact (task d03a61d8).
-    messaging?: { app: string; routeId: string; text: string };
+    // A reply draft to a messaging contact (task d03a61d8), or a change to a
+    // message there (task bf6e1771).
+    messaging?: {
+      app: string;
+      routeId: string;
+      text: string;
+      change?: MessagingChangeDraft;
+    };
     // A paged ask (task 74e8fc07): it rings for these members. `key` is the
     // source's dedupe key (openPaged).
     page?: { recipients: string[]; key?: string };

@@ -23,7 +23,9 @@ import {
   type DiscordRouteUpdateReq,
 } from "../../shared/discord.ts";
 import { WHATSAPP_PREFIX_MAX } from "../../shared/whatsapp.ts";
+import { removePosted } from "../messaging/posted.ts";
 import {
+  discordMemberDir,
   listDiscordMembers,
   readDiscordRoutes,
   writeDiscordRoutes,
@@ -338,6 +340,7 @@ export function createDiscordRoutes(deps: DiscordRoutesDeps): DiscordRoutes {
       const kept = file.filter((r) => r.id !== routeId);
       if (kept.length === file.length) return false;
       write(userId, kept);
+      removePosted(discordMemberDir(deps.stateRoot, userId), routeId);
       return true;
     },
 
@@ -446,7 +449,10 @@ export function createDiscordRoutes(deps: DiscordRoutesDeps): DiscordRoutes {
     removeBot(userId, botId) {
       const file = read(userId);
       const kept = file.filter((r) => r.botId !== botId);
-      if (kept.length !== file.length) write(userId, kept);
+      if (kept.length === file.length) return;
+      write(userId, kept);
+      const dir = discordMemberDir(deps.stateRoot, userId);
+      for (const r of file) if (r.botId === botId) removePosted(dir, r.id);
     },
   };
   return routes;

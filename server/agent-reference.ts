@@ -49,6 +49,8 @@ export const AGENT_REFERENCE_TOPICS = {
   "ask-commands": "The member runs your ask's command from the card",
   "messaging-apps":
     "Replies to the member's contacts in messaging apps, or reading a WhatsApp chat routed to you",
+  "message-changes":
+    "You edit or delete a message that you posted on Discord or Telegram",
   rescue:
     "The office may be under attack, or a member needs its content out: export or lock it. Also: restart it, or check for a new Isomux release",
   "browser-reads":
@@ -99,6 +101,7 @@ export const AGENT_REFERENCE_SUBPAGES: Readonly<
   "action-asks": "asks",
   "ask-commands": "asks",
   "messaging-apps": "messaging",
+  "message-changes": "messaging",
   rescue: "pager",
   "browser-reads": "browser",
   "ask-replies": "asks",
@@ -271,6 +274,8 @@ export const AGENT_ROUTE_REFERENCE_TOPICS: Readonly<
   "agents.sudoRequest": "sudo-requests",
   "asks.get": "asks-history",
   "messaging.reply": "messaging-apps",
+  "messaging.edit": "message-changes",
+  "messaging.delete": "message-changes",
   "messaging.read": "messaging-apps",
   "messaging.routes": "messaging-apps",
   "discord.list": "discord-setup",

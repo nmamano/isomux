@@ -17,7 +17,7 @@ import type {
   ApiTokenInboxSendReq,
   SendMessageReq,
 } from "./contract-shapes.ts";
-import type { MessagingReplyReq } from "./messaging.ts";
+import type { MessagingEditReq, MessagingReplyReq } from "./messaging.ts";
 
 // `single`: one value stays a string; only a repeat makes the list.
 export type PlainTextParamKind =
@@ -57,6 +57,9 @@ export const MESSAGING_REPLY_PLAIN_TEXT_PARAMS = {
   replyTo: "string",
   files: { list: "file" },
 } as const satisfies PlainTextParams<MessagingReplyReq>;
+// An edit of a message on a messaging route: the body is the new text.
+export const MESSAGING_EDIT_PLAIN_TEXT_PARAMS =
+  {} as const satisfies PlainTextParams<MessagingEditReq>;
 export const INBOX_PLAIN_TEXT_PARAMS =
   {} as const satisfies PlainTextParams<ApiTokenInboxSendReq>;
 // member= repeats for several members, and room=1 is the room (task

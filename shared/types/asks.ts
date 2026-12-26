@@ -5,6 +5,7 @@ import type { ActionStepRequest, InstructionsScope } from "../action-steps.ts";
 import type { ExchangeSpec, SecretForm } from "../secret-hosts.ts";
 import type { AppOsUserReach } from "./apps.ts";
 import type { Attachment, FilePayload } from "./chat.ts";
+import type { MessagingChangeDraft } from "../messaging.ts";
 import type { PagerDelivery } from "./pager.ts";
 import type { TaskPriority } from "./tasks.ts";
 
@@ -315,6 +316,9 @@ export interface AskEntry {
     channelId?: string;
     replyTo?: string;
     mayHaveGoneOut?: true;
+    // The ask is not a reply but an edit or a delete of the agent's own
+    // message (task bf6e1771): `text` is the new text, "" for a delete.
+    change?: MessagingChangeDraft;
   };
   // A paged ask (task 74e8fc07): an ask with an alarm. Fixed at create.
   page?: AskPage;
