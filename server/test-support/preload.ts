@@ -25,6 +25,7 @@ import {
   testTempBase,
 } from "./temp-root.ts";
 import { inheritedGitRepoEnv } from "./git-env.ts";
+import { dropOwnProcessMarker } from "../process-guard.ts";
 import { recordStartGlobals } from "../../ui/test-support/start-globals.ts";
 import {
   _testClearAgentManagerStops,
@@ -84,6 +85,11 @@ if (inheritedGit.length > 0) {
   );
   process.exit(1);
 }
+
+// A run from an agent's shell has the process marker of that agent's session.
+// Drop it, as an office does at its start: the environments that tests build
+// from process.env must not carry it.
+dropOwnProcessMarker();
 
 // Test processes must not race each other or the live office for app ports.
 // Each process claims one block by holding its sentinel socket. The kernel
