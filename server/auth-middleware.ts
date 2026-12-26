@@ -878,7 +878,7 @@ function renderConfirmEmailPage(
     : t("preAuth.confirmEmail.signInButton");
   const action = `<form method="POST" action="/auth/accept">
         <input type="hidden" name="token" value="${escapeAttr(token)}" />
-        <button type="submit" autofocus>${escapeHtml(button)}</button>
+        <button type="submit" class="primary" autofocus>${escapeHtml(button)}</button>
       </form>`;
   return htmlResponse(
     baseHtml(
@@ -1778,7 +1778,7 @@ function renderClaimPage(
         <label>${t("preAuth.claim.keyLabel")} <input name="key" type="password" required autocomplete="off" /></label>
         <p class="muted">${setupKeyHelpHtml(t, keyHelp)}</p>
         ${err}
-        <button type="submit">${t("common.continue")}</button>
+        <button type="submit" class="primary">${t("common.continue")}</button>
       </form>
     </main>
     <script>${SETUP_KEY_SCRIPT}</script>
@@ -1933,12 +1933,15 @@ const PREAUTH_EXTRA_CSS = `
     border: 1px solid rgba(217, 164, 65, 0.6);
   }
   .in-app p { margin: 0.25em 0; }
-  /* The filled button of the office's dialogs, in this page's colours. */
-  .primary, .in-app-copy {
+  /* The filled button of the office's dialogs, in this page's colours, and
+     the quiet one beside it. */
+  .primary, .in-app-copy, .quiet {
     border: none;
     border-radius: 8px;
     padding: 10px 16px;
     font-weight: 600;
+  }
+  .primary, .in-app-copy {
     background: #2a2418;
     color: #fbeed6;
   }
@@ -1963,11 +1966,15 @@ const PREAUTH_EXTRA_CSS = `
     border-radius: 6px;
     padding: 4px 12px;
     font-size: 0.9em;
+  }
+  .in-app-anyway, .quiet {
     background: rgba(110, 80, 36, 0.12);
     color: inherit;
   }
+  /* Room before the filled way that follows it. */
+  .quiet { margin-bottom: 12px; }
   @media (prefers-color-scheme: dark) {
-    .in-app-anyway { background: rgba(220, 190, 130, 0.14); }
+    .in-app-anyway, .quiet { background: rgba(220, 190, 130, 0.14); }
   }
 `;
 
@@ -2046,7 +2053,7 @@ function renderAcceptPage(
           <input type="hidden" name="token" value="${safeToken}" />
           <label>${t("common.displayName")} <input name="name" type="text"${focus} maxlength="64" required pattern="[\\p{L}\\p{N} ._'\\-]+" /></label>
           ${err}
-          ${inApp ? anyway : `<button type="submit">${t("common.continue")}</button>`}
+          ${inApp ? anyway : `<button type="submit" class="primary">${t("common.continue")}</button>`}
         </form>
       </main>
       `,
@@ -2078,7 +2085,7 @@ function renderAcceptPage(
       ${asksLanguage ? `<label>${t("settings.sidebar.language")} <select name="language">${SUPPORTED_LANGUAGES.map((l) => `<option value="${l.code}"${l.code === i18n.language ? " selected" : ""}>${l.label}</option>`).join("")}</select></label>` : ""}
       ${asksLanguage ? `<p class="muted">${t("preAuth.invite.changeLater")}</p>` : ""}
       ${err}
-        ${inApp ? anyway : `<button type="submit"${needsName ? "" : " autofocus"}>${t("preAuth.invite.accept")}</button>`}
+        ${inApp ? anyway : `<button type="submit" class="primary"${needsName ? "" : " autofocus"}>${t("preAuth.invite.accept")}</button>`}
       </form>
     </main>
     `,
@@ -2126,8 +2133,8 @@ const INVITE_ERROR_KEYS = {
 // browser with email sign-in live, the Home Screen line leads: the app there
 // has its own cookies and signs in with the email code. Then the wall's email
 // form while email sign-in is live, else ask an owner. A renewable expired
-// owner link keeps its renewal button. iPadOS Safari sends a Mac user agent,
-// so an iPad gets no Home Screen line.
+// owner link keeps its renewal button, quiet beside a way to sign in. iPadOS
+// Safari sends a Mac user agent, so an iPad gets no Home Screen line.
 function renderSpentLinkPage(
   i18n: Translator,
   kind: "expired" | "consumed",
@@ -2150,13 +2157,15 @@ function renderSpentLinkPage(
     iPhone && emailLive
       ? `<p data-home-screen-hint="">${escapeHtml(t("preAuth.spentLink.homeScreen"))}</p>`
       : "";
+  const company = companyLinkHtml(t, "/");
+  // One way leads: signing in here works at once, an owner's answer does not.
+  const renewClass = emailLive || company ? "quiet" : "primary";
   const renew = opts.renewToken
     ? `<form method="POST" action="/auth/invite-renewal">
       <input type="hidden" name="token" value="${escapeAttr(opts.renewToken)}" />
-      <button type="submit">${escapeHtml(t("preAuth.inviteError.askOwner"))}</button>
+      <button type="submit" class="${renewClass}">${escapeHtml(t("preAuth.inviteError.askOwner"))}</button>
     </form>`
     : "";
-  const company = companyLinkHtml(t, "/");
   const next = emailLive
     ? company + emailLinkFormHtml(t)
     : company

@@ -9,6 +9,7 @@ import { existsSync, statSync, writeFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { expectRejection } from "./expect-rejection.ts";
+import { submitLook } from "./preauth-buttons.ts";
 import { hasOwner } from "../users.ts";
 import { SETUP_KEY_ENV, setupKeyFile } from "../setup-key.ts";
 import { claimWithSetupKey } from "../auth-middleware.ts";
@@ -129,6 +130,7 @@ describe("the setup link", () => {
     const html = await form.text();
     expect(html).toContain('action="/auth/claim"');
     expect(html).toContain('name="key"');
+    expect(submitLook(html, "/auth/claim")).toBe("primary");
     await claim(server, withKey(server.setupKey()));
     const after = await server.http("/setup", { redirect: "manual" });
     expect(after.status).toBe(302);

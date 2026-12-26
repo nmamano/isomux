@@ -15,6 +15,7 @@ import {
   validateSession,
 } from "../auth.ts";
 import { mintMemberLink } from "./member-link.ts";
+import { submitLook } from "./preauth-buttons.ts";
 import { en } from "../../shared/i18n/en.ts";
 import { IOS_UA } from "../../ui/test-support/ios-browsers.ts";
 
@@ -104,6 +105,8 @@ function expectInAppPage(html: string, token: string) {
   expect(form).toContain(`name="token" value="${token}"`);
   const submit = /<button[^>]*type="submit"[^>]*>([^<]*)<\/button>/.exec(form);
   expect(submit?.[1]).toBe(label("preAuth.inApp.anyway"));
+  // Copy link is the filled button here, never the submit.
+  expect(submitLook(html, "/auth/accept")).toBe("in-app-anyway");
 }
 
 function expectBrowserPage(html: string) {
@@ -111,6 +114,7 @@ function expectBrowserPage(html: string) {
   expect(html).not.toContain("data-in-app-notice");
   expect(html).not.toContain("data-link=");
   expect(html).not.toContain(label("preAuth.inApp.anyway"));
+  expect(submitLook(html, "/auth/accept")).toBe("primary");
 }
 
 describe("the invite page in another app's browser", () => {
@@ -193,5 +197,10 @@ describe("the invite page in another app's browser", () => {
     expect(peekInvite(rawToken)).toMatchObject({ bootstrap: true });
     expectInAppPage(html, rawToken);
     expect(acceptForm(html)).toContain('name="name"');
+
+    // The same link in the member's own browser: Continue, filled.
+    const own = await (await getPage(rawToken, IOS_UA.safari)).text();
+    expect(own).not.toContain("data-in-app-notice");
+    expect(submitLook(own, "/auth/accept")).toBe("primary");
   });
 });

@@ -31,6 +31,7 @@ import {
   office,
   confirmedMember,
 } from "./email-sign-in-fixture.ts";
+import { submitLook } from "./preauth-buttons.ts";
 
 afterEach(resetEmailFixture);
 
@@ -125,11 +126,15 @@ describe("the sign-in card's links", () => {
 });
 
 describe("the confirm link's pages", () => {
-  it("the confirm page and the done page carry the confirm title", async () => {
+  it("the confirm page has the filled button, signed in or not; it and the done page carry the confirm title", async () => {
     const { srv, pia, token } = await piaWithLink();
-    const page = await srv.http(`/i/${token}`, { rawSessionId: pia.session });
-    expect(page.status).toBe(200);
-    expectConfirmTitle(await page.text());
+    for (const rawSessionId of [undefined, pia.session]) {
+      const page = await srv.http(`/i/${token}`, { rawSessionId });
+      expect(page.status).toBe(200);
+      const html = await page.text();
+      expectConfirmTitle(html);
+      expect(submitLook(html, "/auth/accept")).toBe("primary");
+    }
     const done = await acceptForm(srv, token, pia.session);
     expect(done.status).toBe(200);
     expectConfirmTitle(await done.text());

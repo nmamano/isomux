@@ -50,6 +50,7 @@ import {
   MIN,
   acceptForm,
   confirmedMember,
+  hasEmailForm,
   mailsTo,
   pendingMember,
   setEmail,
@@ -78,6 +79,8 @@ import {
   storedFiles,
   warmUp,
 } from "./company-sign-in-fixture.ts";
+import { mintExpiredLink } from "./member-link.ts";
+import { submitLook } from "./preauth-buttons.ts";
 import {
   installProviders,
   type OidcTestProvider,
@@ -444,6 +447,18 @@ describe("company sign-in: the callback", () => {
     ])
       expect([next, await landing(next)]).toEqual([next, "/"]);
   }, 20_000);
+
+  it("leads on an expired invite link: its button is filled, the renewal button beside it quiet", async () => {
+    const { srv } = await liveOffice();
+    const { rawToken } = await mintExpiredLink("Ines");
+    const res = await srv.http(`/i/${rawToken}`);
+    expect(res.status).toBe(410);
+    const html = await res.text();
+    expect(html).toMatch(/<a class="primary" href="\/auth\/company\?/);
+    // Company sign-in alone, not the email form, makes the other one quiet.
+    expect(hasEmailForm(html)).toBe(false);
+    expect(submitLook(html, "/auth/invite-renewal")).toBe("quiet");
+  });
 
   it("holds back a flood: 20 exchanges at once, 300 callbacks a minute", async () => {
     const { srv, p } = await withAnna();

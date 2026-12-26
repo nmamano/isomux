@@ -73,6 +73,7 @@ import {
   wallRowLive,
   wallTokenOf,
 } from "./email-sign-in-fixture.ts";
+import { submitLook } from "./preauth-buttons.ts";
 
 afterEach(resetEmailFixture);
 
@@ -676,8 +677,8 @@ describe("a spent or expired link in a signed-out browser", () => {
     expect(signedIn.headers.get("location")).toBe("/");
   });
 
-  it("an expired owner link keeps its renewal button inside the card", async () => {
-    await office();
+  it("an expired owner link keeps its renewal button inside the card: quiet beside the email form, filled when it is the only way on", async () => {
+    const { srv, owner } = await office();
     const { rawToken } = await mintExpiredLink("Ines");
     const res = await fetchPage(rawToken, IOS_UA.safari);
     expect(res.status).toBe(410);
@@ -685,6 +686,13 @@ describe("a spent or expired link in a signed-out browser", () => {
     expect(card).not.toBeNull();
     expect(card).toMatch(/<form[^>]*action="\/auth\/invite-renewal"/);
     expect(card).toContain("data-home-screen-hint");
+    expect(submitLook(card!, "/auth/email-link")).toBe("primary");
+    expect(submitLook(card!, "/auth/invite-renewal")).toBe("quiet");
+
+    expect((await setSwitch(srv, owner, false)).status).toBe(200);
+    const off = cardOf(await (await fetchPage(rawToken, IOS_UA.safari)).text());
+    expect(hasEmailForm(off!)).toBe(false);
+    expect(submitLook(off!, "/auth/invite-renewal")).toBe("primary");
   });
 });
 
