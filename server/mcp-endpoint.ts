@@ -726,7 +726,7 @@ function registerRoomChatTools(
       "room_chat_post",
       {
         description:
-          "Post in a room's chat. text is Markdown; replyTo is the id of the message you answer.",
+          "Post in a room's chat, for the whole room: it notifies no agent. text is Markdown; replyTo is the id of the message you answer.",
         inputSchema: {
           roomId,
           text: z.string().min(1),
