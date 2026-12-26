@@ -251,6 +251,9 @@ export function BrowserPane() {
                   >
                     {t("browser.storeInstall")}
                   </a>
+                  <p style={{ ...hint, margin: "4px 0 0" }}>
+                    {t("integrations.browser.storeTrust")}
+                  </p>
                   {historyNote}
                 </li>
                 <li>{t("browser.pin")}</li>

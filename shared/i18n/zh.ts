@@ -121,6 +121,8 @@ export const zh: Catalog = {
   "browser.download": "下载扩展 {version}",
   "browser.outdated": "{names} 中的扩展已过期。",
   "browser.storeInstall": "从 Chrome 应用商店安装",
+  "integrations.browser.storeTrust":
+    "Chrome 可能会提示“不信任”此扩展。对于新开发者，Chrome 会这样提示。请选择“继续安装”。",
   "browser.storeMove":
     "之前从 ZIP 安装过？请从商店安装并配对，然后在 {address} 中移除旧副本，并在下方解除其配对。",
   "browser.developerInstall": "无法使用应用商店？从 ZIP 安装",

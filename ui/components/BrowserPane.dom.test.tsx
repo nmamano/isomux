@@ -557,6 +557,8 @@ test("the setup shows the store install with the ZIP steps folded, or the ZIP st
       notes,
       // The note shows once in the card, in a step.
       noteCount: card.textContent.split(t("browser.permission")).length - 1,
+      trustCount:
+        card.textContent.split(t("integrations.browser.storeTrust")).length - 1,
     };
   };
 
@@ -585,6 +587,13 @@ test("the setup shows the store install with the ZIP steps folded, or the ZIP st
   expect(withStore.zip.style.color).not.toBe(primary);
   expect([withStore.noteCount, withStore.notes.length]).toEqual([1, 1]);
   expect(withStore.notes[0]!.contains(store)).toBe(true);
+  // Chrome's "not trusted" warning is about the store install: its line is in
+  // that step, between the button and the history note.
+  expect(withStore.trustCount).toBe(1);
+  const storeStep = withStore.notes[0]!.textContent;
+  const trustAt = storeStep.indexOf(t("integrations.browser.storeTrust"));
+  expect(trustAt).toBeGreaterThan(storeStep.indexOf(store.textContent));
+  expect(trustAt).toBeLessThan(storeStep.indexOf(t("browser.permission")));
   unmountLoad?.();
 
   const zipOnly = await setup();
@@ -592,6 +601,7 @@ test("the setup shows the store install with the ZIP steps folded, or the ZIP st
   expect(zipOnly.folds.length).toBe(0);
   expect(zipOnly.zip.style.color).toBe(primary);
   expect([zipOnly.noteCount, zipOnly.notes.length]).toEqual([1, 1]);
+  expect(zipOnly.trustCount).toBe(0);
   expect(zipOnly.notes[0]!.textContent).toContain(t("browser.load"));
 });
 

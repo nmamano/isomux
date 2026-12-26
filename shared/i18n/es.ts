@@ -130,6 +130,8 @@ export const es: Catalog = {
   "browser.download": "Descargar extensión {version}",
   "browser.outdated": "La extensión de {names} está desactualizada.",
   "browser.storeInstall": "Instalar desde Chrome Web Store",
+  "integrations.browser.storeTrust":
+    "Chrome puede avisar de que «no confía» en la extensión. Lo hace con los desarrolladores nuevos. Selecciona Continuar con la instalación.",
   "browser.storeMove":
     "¿La instalaste antes desde el ZIP? Instálala desde la tienda y vincúlala; después quita la copia antigua en {address} y desvincúlala abajo.",
   "browser.developerInstall": "¿No puedes usar la tienda? Instala desde un ZIP",

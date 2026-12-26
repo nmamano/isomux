@@ -141,6 +141,9 @@ export const en = {
   "browser.download": "Download extension {version}",
   "browser.outdated": "The extension in {names} is out of date.",
   "browser.storeInstall": "Install from the Chrome Web Store",
+  // Not browser.*: the extension bundles those keys, and this is only the pane's.
+  "integrations.browser.storeTrust":
+    'Chrome may say the extension is "not trusted". It says this for new developers. Select Continue to install.',
   "browser.storeMove":
     "Installed from the ZIP before? Install from the store and pair it, then remove the old copy in {address} and unpair it below.",
   "browser.developerInstall": "Can't use the store? Install from a ZIP",

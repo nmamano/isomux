@@ -132,6 +132,8 @@ export const ca: Catalog = {
   "browser.download": "Descarrega l’extensió {version}",
   "browser.outdated": "L’extensió de {names} no està actualitzada.",
   "browser.storeInstall": "Instal·la des de Chrome Web Store",
+  "integrations.browser.storeTrust":
+    "Chrome pot avisar que «no confia» en l’extensió. Ho fa amb els desenvolupadors nous. Selecciona Continua per instal·lar.",
   "browser.storeMove":
     "La vas instal·lar abans des del ZIP? Instal·la-la des de la botiga i vincula-la; després treu la còpia antiga a {address} i desvincula-la a sota.",
   "browser.developerInstall":
