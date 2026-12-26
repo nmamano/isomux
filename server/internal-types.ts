@@ -951,10 +951,15 @@ export type RunSendResult =
 // `groups`: one per accepted send, in send order. `inputId` is the send's
 // receipt id (BackendSession.settleInputs), null when the backend gave none
 // or the record predates ids.
+// `open`: the record's conversation is still the agent's. A conversation
+// change takes it out (closeUnsavedConversation), so a boot can tell a
+// cleared conversation from one that agents.json missed. Unset on a record
+// that an older server wrote.
 export interface UnsavedDelivery {
   sessionId: string | null;
   session: BackendSession | null;
   groups: UnsavedSend[];
+  open?: true;
 }
 
 // `unknown`: settleInputs could not tell for this group, so it is not sent

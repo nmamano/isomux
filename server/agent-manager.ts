@@ -1008,6 +1008,7 @@ export function createAgentManager(deps: ManagerDeps) {
     readPersistedQueueRecord,
     queueKeyDelivered,
     requeueUnsavedDelivery,
+    endUnsavedConversation,
     requeueSwappedSend,
     requeueDirectSend,
     closeSend,
@@ -1359,6 +1360,8 @@ export function createAgentManager(deps: ManagerDeps) {
       sessionTokens.get(session) === getAgentTokenRaw(managed.info.id),
     mayInstall: (managed, session) =>
       hostWork.sessionMayStart(managed.info.id) && !movedAway.has(session),
+    conversationEnds: (managed) =>
+      endUnsavedConversation(managed.info.id, managed),
     processNormalizedEvent,
     addLogEntry,
     writeUnlessServerStop,
@@ -4318,8 +4321,7 @@ export function createAgentManager(deps: ManagerDeps) {
             resetContextUsage(managed);
           }
           managed.sessionManager.adoptSessionId(sessionId);
-          if (bindUnsavedSessionId(managed, sessionId))
-            persistQueueState(agentId, managed);
+          const recordNamed = bindUnsavedSessionId(managed, sessionId);
           // Record the cwd this session was born in (source of truth for
           // per-session cwd). Idempotent: a fork already stamped its cwd via
           // persistSessionFork so this no-ops there; a plain fresh session
@@ -4370,6 +4372,8 @@ export function createAgentManager(deps: ManagerDeps) {
             // resolved session now so /resume uses the same label as the header.
             persistCurrentSessionTopic(agentId, managed);
           }
+          // The record first (server/unsaved-delivery.ts, `open`).
+          if (recordNamed) persistQueueState(agentId, managed);
           persistAll();
         }
         if (managed) recordInitConnectors(managed, ev);
@@ -10386,6 +10390,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // in memory only (disk keeps it), until the old session is closed below:
     // the idle transition in this reset must not flush it into that session.
     dropBackendHold(managed);
+    endUnsavedConversation(agentId, managed);
     const carried = carryQueue(agentId, managed);
     const heldQueue = managed.messageQueue.splice(0);
     // The automatic phase ends with the queue held aside: from here no flush
@@ -10488,11 +10493,8 @@ export function createAgentManager(deps: ManagerDeps) {
         });
       }
 
-      // Release-on-clear: a blank conversation holds NO subprocess. Instead of
-      // creating a fresh LIVE session here (the old replaceSession path, ~165MB
-      // for a conversation that may sit untouched), close the current session and
-      // leave the agent dormant; the next message wakes a fresh blank one via
-      // flushQueue's !session branch.
+      // Release-on-clear: a blank conversation holds NO subprocess. The next
+      // message wakes a fresh blank one via flushQueue's !session branch.
       //
       // ORDER IS LOAD-BEARING. Everything user-visible and every state reset
       // happens BEFORE the drain await, and NOTHING runs after it. A message that
@@ -10500,9 +10502,7 @@ export function createAgentManager(deps: ManagerDeps) {
       // (flushQueue sees session===null) - so (1) sessionId must already be null
       // and the topic/log state already blanked, or that wake would resume the
       // just-cleared thread; and (2) no post-drain write may run, or it would
-      // clobber the concurrent wake (e.g. stomp its waiting_for_response back to
-      // idle). This inverts the old structure, which did updateState/addLogEntry
-      // AFTER the session swap.
+      // clobber the concurrent wake (e.g. stomp its waiting_for_response).
       summarizeEndedSession(agentId, managed.sessionManager.sessionId);
       managed.sessionManager.adoptSessionId(null);
       managed.releasedBackgroundTasks = null;

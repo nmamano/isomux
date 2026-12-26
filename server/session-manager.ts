@@ -249,6 +249,9 @@ export interface SessionManagerDeps<H extends SessionHost> {
     sessionId: string | null,
   ) => LogText | null;
   authNeededThisTurn: (host: H) => boolean;
+  // A switching swap is about to leave the agent's conversation for another.
+  // Must not throw.
+  conversationEnds?: (host: H) => void;
   // Post-swap dead-turn normalization.
   updateState: (agentId: string, state: AgentState) => void;
   // Post-swap flush kick.
@@ -1043,7 +1046,10 @@ export class SessionManager<H extends SessionHost = SessionHost> {
     this.current = swap;
     // A swap that switches the conversation adopts it as it starts: a
     // rebuild that fails still resumes the pick at the next wake.
-    if (opts.adopt) this.conversationId = target;
+    if (opts.adopt) {
+      if (target !== this.conversationId) this.deps.conversationEnds?.(host);
+      this.conversationId = target;
+    }
     this.emitChanges({ sessionSwapping: true });
     // The teardown bumps the cancel token (covers concurrent pre-send turns)
     // and the slot goes dormant until the install; sessionSwapping covers

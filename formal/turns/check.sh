@@ -131,6 +131,7 @@ witnesses=(
   MCOpenCode:W_ServerRetry MCQueue:W_SendNowResent
   MCOpenCode:W_LateStop MCOpenCode:W_LateNow
   MCQueue:W_InPlaceResent
+  MCCrash:W_BootFromRecord MCCrash:W_BootNames MCQueue:W_ChangeBeforeReport
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>. The liveness mutants except
@@ -160,6 +161,10 @@ mutants=(
   'lateNoRecord:"lateNoRecord":MCOpenCode:NoLoss'
   'noUnsavedRecovery:"noUnsavedRecovery":MCLiveTriggers:EveryQueuedGetsTurn'
   'noRequeueRecovery:"noRequeueRecovery":MCLiveNoTell:EveryQueuedGetsTurn'
+  'bootIgnoresRecord:"bootIgnoresRecord":MCCrash:NoLoss'
+  'bootSendsNameless:"bootSendsNameless":MCCrash:NoDuplicate'
+  'changeKeepsOpen:"changeKeepsOpen":MCCrash:ClearedStaysCleared'
+  'changeKeepsNameless:"changeKeepsNameless":MCQueue:ClearedStaysCleared'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses. All
@@ -170,6 +175,7 @@ gaps=(
   cannotTell:MCLiveNoTell:EveryQueuedGetsTurn
   convChangeEnds:MCQueue:NoLoss
   stopEnds:MCQueue:NoLoss
+  neverReported:MCLive:EveryQueuedGetsTurn
 )
 
 if [ $# -gt 0 ]; then

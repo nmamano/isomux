@@ -59,6 +59,7 @@ import { engineTurnAwaited } from "./idle-release.ts";
 import {
   cleanedForReconcile,
   cleanedForSendAgain,
+  closeUnsavedConversation,
   unsavedItems,
   unsavedItemsToSendAgain,
   type PersistedUnsavedDelivery,
@@ -878,6 +879,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
                 inputId: g.inputId,
                 items: [...g.items],
               })),
+              ...(unsaved.open ? { open: true as const } : {}),
             },
           }
         : {}),
@@ -995,6 +997,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
           sessionId: u.sessionId,
           items,
           ...(groups ? { groups } : {}),
+          ...(u.open === true ? { open: true as const } : {}),
         };
       }
     }
@@ -1047,6 +1050,13 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     emitQueueUpdate(agentId, managed);
     persistQueueState(agentId, managed);
     return back.length;
+  }
+
+  // A conversation change: the record is closed on disk before agents.json
+  // gets the new conversation. When this write fails and the server restarts
+  // before the next write of the queue, the old conversation comes back.
+  function endUnsavedConversation(agentId: string, managed: ManagedAgent) {
+    if (closeUnsavedConversation(managed)) persistQueueState(agentId, managed);
   }
 
   // The record of the installed session, left by a turn that ended without
@@ -1603,6 +1613,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     readPersistedQueueRecord,
     queueKeyDelivered,
     requeueUnsavedDelivery,
+    endUnsavedConversation,
     requeueSwappedSend,
     requeueDirectSend,
     closeSend,

@@ -11,8 +11,14 @@
 // Lifetime: written when a send is accepted (runAgentTurn); cleared at every
 // turn end the process reports (turn_completed), except an interrupted one; a
 // Stop, which ends the turn on purpose, takes its own turn's send out;
-// replaced when a send goes to another session. Keyed by the session's id, so
-// a conversation change needs no clear of its own.
+// replaced when a send goes to another session.
+//
+// `open`: the record's conversation is still the agent's. The record gets the
+// session id before agents.json does, so after a stop between the two writes,
+// or a failed write of agents.json, the boot takes the conversation from an
+// open record (storedConversation). A conversation change closes the record
+// before agents.json is written (closeUnsavedConversation): a message the
+// member threw away does not come back.
 
 import type { QueuedMessage } from "../shared/types.ts";
 import type { NormalizedEvent } from "./backends/types.ts";
@@ -35,6 +41,34 @@ export interface PersistedUnsavedDelivery {
   sessionId: string | null;
   items: QueuedMessage[];
   groups?: UnsavedSend[];
+  open?: true;
+}
+
+// The conversation a boot restores: the stored session of agents.json
+// (`lastSessionId`), or the one an open record names, which agents.json
+// missed (its write failed, or the server stopped before it).
+export function storedConversation(
+  lastSessionId: string | null,
+  unsaved: PersistedUnsavedDelivery | null,
+): string | null {
+  return unsaved?.open && unsaved.sessionId !== null
+    ? unsaved.sessionId
+    : lastSessionId;
+}
+
+// A conversation change ends the record's conversation: a record with no id
+// goes, since nothing can resume it. A named one stays, closed: a /resume
+// back to its session still asks the engine. True when the record changed.
+export function closeUnsavedConversation(managed: ManagedAgent): boolean {
+  const current = managed.unsavedDelivery;
+  if (!current) return false;
+  if (current.sessionId === null) {
+    managed.unsavedDelivery = null;
+    return true;
+  }
+  if (!current.open) return false;
+  delete current.open;
+  return true;
 }
 
 // Every item of the record, in send order.
@@ -65,28 +99,30 @@ export function recordUnsavedDelivery(
     current.groups.push(group);
     if (current.sessionId === null) current.sessionId = sessionId;
     current.session = session;
+    current.open = true;
     return true;
   }
-  managed.unsavedDelivery = { sessionId, session, groups: [group] };
+  managed.unsavedDelivery = { sessionId, session, groups: [group], open: true };
   return true;
 }
 
-// The session that accepted a record with no id reported its id. True when
-// the record changed.
+// The installed session reported its id: the record it accepted takes it. A
+// named record of another process belongs to the conversation that the new id
+// ends. True when the record changed.
 export function bindUnsavedSessionId(
   managed: ManagedAgent,
   sessionId: string,
 ): boolean {
   const current = managed.unsavedDelivery;
+  if (!current || current.sessionId === sessionId) return false;
   if (
-    !current ||
-    current.sessionId !== null ||
-    current.session === null ||
-    current.session !== managed.sessionManager.session
-  )
-    return false;
-  current.sessionId = sessionId;
-  return true;
+    current.session !== null &&
+    current.session === managed.sessionManager.session
+  ) {
+    current.sessionId = sessionId;
+    return true;
+  }
+  return current.sessionId !== null && closeUnsavedConversation(managed);
 }
 
 // The engine took a send again under a new id: the group with receipt `from`

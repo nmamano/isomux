@@ -239,11 +239,12 @@ conversation found". Two parts close that:
   `"durable"` (an absent file too: the path is computed, so a miss must not
   drop a real conversation). The auto-resume policy drops an empty session.
 - The record keeps what the process accepted:
-  `ManagedAgent.unsavedDelivery`, stored as `unsaved: {sessionId, items}` in
+  `ManagedAgent.unsavedDelivery`, stored as `unsaved: {sessionId, items, open}` in
   the agent's record. runAgentTurn writes it at send-accept (in the drain's
   own store write); the system_init of a fresh session gives a record with no
-  id that session's id; every `turn_completed` clears it, except an
-  interrupted one, and a Stop takes its own turn's send out. Every
+  id that session's id, on disk just before agents.json gets it; every
+  `turn_completed` clears it, except an interrupted one, and a Stop takes its
+  own turn's send out. Every
   site that installs a session calls `resumeIdOrDrop`: on a drop, the
   dropped session's items go back to the head of the queue, with one chat
   line, in one store write (`requeueUnsavedDelivery`); with no session id, a
@@ -254,6 +255,16 @@ conversation found". Two parts close that:
   394d8430) instead of refusing it; a
   continue (limit resume, restart wake, office sign-in continue) sent to it
   is not queued, since its conversation is gone.
+- The two files can disagree after a restart: a write failed, or the server
+  stopped between them (task 3be3bafc). The record's `open` mark says that its
+  conversation is still the agent's: the boot restores the session an open
+  record names, whatever agents.json holds. A conversation change (a clear, a
+  handoff, an engine change, a /resume of another session, an edit) closes
+  the record on disk before agents.json changes, and removes one with no id,
+  so a message that the member threw away does not come back. A record with no
+  id beside a session to resume takes that session's id, and the reconcile
+  below asks the engine. A record without the mark (from an older server)
+  changes nothing at a boot.
 - While no process runs and the record holds messages (`resendWaits`), a
   member's message and a skill run go through the queue, behind the messages
   the wake sends again.

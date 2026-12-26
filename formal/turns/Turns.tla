@@ -27,6 +27,9 @@ CONSTANTS
     MaxMember,    \* member steps that cut a turn (Stop, settings, new conversation)
     MaxBg,        \* turns the engine starts on its own
     MaxCancel,    \* messages taken back by their sender
+    MaxLag,       \* failed writes of agents.json or message-queues.json as a
+                  \* session id is stored (a stop between the two writes
+                  \* leaves the same files)
     MaxForced,    \* session replacements by the watchdog (its 5 min cooldown)
     OpenCode,     \* TRUE: the engine is OpenCode (shared-server loss and retry)
     Tells,        \* TRUE: the engine names its inputs and answers settleInputs;
@@ -36,6 +39,8 @@ CONSTANTS
     KnownGaps     \* gaps the board tracks; a property excuses only these
 
 NoSid == "none"
+\* The session id of a record whose process did not report its id yet.
+Nameless == "nameless"
 
 VARIABLES
     \* Durable: the message-queue store (one write for queue and unsaved),
@@ -44,7 +49,13 @@ VARIABLES
     wakeQ,        \* a restart wake (restart-wake.ts) waits in the queue
     unsaved,      \* SUBSET Msgs: ManagedAgent.unsavedDelivery.items
     unsavedSid,   \* the session id of that record
-    resumeId,     \* sessionManager.sessionId: the session the next wake resumes
+    recOpen,      \* that record's conversation is still the agent's
+                  \* (UnsavedDelivery.open)
+    nameLag,      \* message-queues.json still holds that record with no name
+    diskId,       \* the agent's session id in agents.json (lastSessionId)
+    resumeId,     \* in memory, sessionManager.sessionId: the session the next
+                  \* wake resumes. NoSid while a fresh process has not reported
+                  \* its id (Report)
     conv,         \* [Sids -> SUBSET Msgs]: what the engine saved per session
     file,         \* [Sids -> {"none","empty","full"}]: the engine's file
     used,         \* the session ids handed out so far
@@ -88,7 +99,8 @@ VARIABLES
     failUsed,     \* failedTurnRecoveryUsed
     recoverDue,   \* recoverQueueAfterFailedTurn is scheduled
     \* Counters and ghosts.
-    crashes, fails, memberActs, bgTurns, cancels, forced,
+    crashes, fails, memberActs, bgTurns, cancels, forced, lags,
+    ended,      \* messages a conversation change ended with their conversation
     status,       \* [Msgs -> {"unsent","acked","cancelled"}]
     saves,        \* [Msgs -> Nat]: saves across every conversation
     dupWin,       \* [Msgs -> BOOLEAN]: a restart hit the accept window
@@ -108,7 +120,10 @@ engine == <<conv, file, used, proc, gone, turn, tool, toolDone, stalled,
             tbatch, tsaved, retried>>
 ghost == <<crashes, fails, memberActs, bgTurns, cancels, forced, status, saves, dupWin, gapLost,
            cutBy, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
-vars == <<office, engine, ghost>>
+\* Only Report, ConvChange and Restart write these; Quiet covers every other
+\* step.
+stored == <<recOpen, nameLag, diskId, lags, ended>>
+vars == <<office, engine, ghost, stored>>
 ghostButCut == <<crashes, fails, memberActs, bgTurns, cancels, forced,
                  status, saves, dupWin,
                  gapLost, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
@@ -163,11 +178,34 @@ FreshSids ==
         \/ x \notin used
         \/ /\ conv[x] = {} /\ x # proc
            /\ (x = unsavedSid => unsaved = {})
+           /\ x # diskId
            /\ (x = resumeId => Drops(x))}
 
 \* requeueUnsavedDelivery for a dropped session s: the record of s goes back
 \* to the queue.
 RequeueFor(s) == unsavedSid = s /\ unsaved # {} /\ ~Bug("noRequeueUnsaved")
+
+\* resumeIdOrDrop: the record goes back when its session is dropped, or when
+\* the agent has no session and the record's process never reported one.
+RequeueAt(s) ==
+    \/ Drops(s) /\ RequeueFor(s)
+    \/ s = NoSid /\ RequeueFor(Nameless)
+
+\* The live process reported its session id (system_init).
+Told == proc # NoSid /\ resumeId = proc
+\* The record is the live process's (its session object, or its id).
+Ours == proc # NoSid /\ (unsavedSid = proc \/ (unsavedSid = Nameless /\ ~Told))
+
+\* agents.json gets the id x. After the last restart nothing reads the file.
+Disk(x) == IF crashes < MaxCrash THEN x ELSE NoSid
+\* A step that stores no session id. Its write of the queue or the record
+\* also stores the record's name. OfficeDrain opens the record it writes
+\* (recordUnsavedDelivery); a record that is gone is not open.
+Quiet ==
+    /\ recOpen' = (unsaved' # {} /\ (recOpen \/ (fl = "accepted" /\ fl' = "await"
+                                               /\ unsaved' # unsaved)))
+    /\ UNCHANGED <<diskId, lags, ended>>
+    /\ nameLag' = (nameLag /\ UNCHANGED <<queue, unsaved, unsavedSid>>)
 
 \* The notice a cut tool call arms, by cause. a930bbf4: a release that cut
 \* a call used to read as a member's rejection.
@@ -198,6 +236,7 @@ SaveOf(s, ms) ==
 -----------------------------------------------------------------------------
 Init ==
     /\ queue = {} /\ wakeQ = FALSE /\ unsaved = {} /\ unsavedSid = NoSid
+    /\ recOpen = FALSE /\ nameLag = FALSE /\ diskId = NoSid /\ lags = 0 /\ ended = {}
     /\ resumeId = NoSid /\ conv = [s \in Sids |-> {}]
     /\ file = [s \in Sids |-> "none"] /\ used = {}
     /\ turnRec = FALSE /\ turnRecWake = FALSE
@@ -226,17 +265,15 @@ Arrive(m) ==
     /\ status' = [status EXCEPT ![m] = "acked"]
     /\ IF state = "error"
        THEN LET s == resumeId
-                back == IF Drops(s) /\ RequeueFor(s) THEN unsaved ELSE {}
+                back == IF RequeueAt(s) THEN unsaved ELSE {}
             IN
             /\ state' = "idle" /\ failUsed' = FALSE /\ recoverDue' = FALSE
             /\ proc' = NoSid /\ gone' = FALSE
             /\ queue' = queue \cup {m} \cup back
-            /\ IF Drops(s)
-               THEN /\ resumeId' = NoSid
-                    /\ IF RequeueFor(s)
-                       THEN unsaved' = {} /\ unsavedSid' = NoSid
-                       ELSE UNCHANGED <<unsaved, unsavedSid>>
-               ELSE UNCHANGED <<resumeId, unsaved, unsavedSid>>
+            /\ resumeId' = IF Drops(s) THEN NoSid ELSE s
+            /\ IF RequeueAt(s)
+               THEN unsaved' = {} /\ unsavedSid' = NoSid
+               ELSE UNCHANGED <<unsaved, unsavedSid>>
             /\ Request("idle", queue \cup {m} \cup back, wakeQ)
        ELSE /\ queue' = queue \cup {m}
             /\ UNCHANGED <<state, failUsed, recoverDue, proc, gone, resumeId,
@@ -295,15 +332,15 @@ FlushWait ==
                 fresh == s = NoSid \/ drop
                 rec == Tells /\ ~fresh /\ unsavedSid = s /\ unsaved # {}
                        /\ ~Bug("noReconcile")
-                q2 == IF drop /\ RequeueFor(s) THEN queue \cup unsaved
+                q2 == IF RequeueAt(s) THEN queue \cup unsaved
                       ELSE IF rec THEN queue \cup (unsaved \ conv[s]) ELSE queue
             IN /\ fresh => FreshSids # {}
                /\ LET n == IF fresh THEN CHOOSE x \in FreshSids : TRUE ELSE s
-                  IN /\ proc' = n /\ resumeId' = n
+                  IN /\ proc' = n /\ resumeId' = IF fresh THEN NoSid ELSE s
                      /\ used' = used \cup {n}
                      /\ gone' = (~fresh /\ conv[s] = {})
                /\ queue' = q2
-               /\ IF (drop /\ RequeueFor(s)) \/ rec
+               /\ IF RequeueAt(s) \/ rec
                   THEN unsaved' = {} /\ unsavedSid' = NoSid
                   ELSE UNCHANGED <<unsaved, unsavedSid>>
                \* a fresh conversation has no cut call to tell about
@@ -460,9 +497,9 @@ OfficeDrain ==
     /\ IF batch = {} \/ flCancel = "stop"
           \/ (flCancel = "now" /\ Bug("lateNoRecord"))
        THEN UNCHANGED <<unsaved, unsavedSid>>
-       ELSE IF unsavedSid = proc
+       ELSE IF Ours
        THEN /\ unsaved' = unsaved \cup batch /\ UNCHANGED unsavedSid
-       ELSE /\ unsaved' = batch /\ unsavedSid' = proc
+       ELSE /\ unsaved' = batch /\ unsavedSid' = IF Told THEN proc ELSE Nameless
     /\ UNCHANGED <<resumeId, turnRec, turnRecWake, state, swap, pending, waiter,
                    batch, rerun, flCancel, envStale, released, notice, failUsed,
                    recoverDue>>
@@ -495,6 +532,32 @@ Attach ==
 -----------------------------------------------------------------------------
 (* The engine *)
 
+\* system_init: the process reports its session id. The office stores it in
+\* the record (bindUnsavedSessionId, message-queues.json), then on the agent
+\* (persistAll, agents.json). Either write may fail. What the engine saved
+\* before the report counts from here: a conversation the office never heard
+\* of is not the agent's.
+Report ==
+  \E agentsOk, queueOk \in BOOLEAN :
+    /\ Atomic /\ proc # NoSid /\ resumeId = NoSid
+    /\ LET failed == (IF agentsOk THEN 0 ELSE 1) + (IF queueOk THEN 0 ELSE 1)
+       IN /\ failed > 0 => (crashes < MaxCrash /\ lags + failed <= MaxLag)
+          /\ lags' = lags + failed
+    /\ ~queueOk => unsavedSid = Nameless
+    /\ resumeId' = proc
+    /\ unsavedSid' = IF unsavedSid = Nameless THEN proc ELSE unsavedSid
+    /\ nameLag' = ~queueOk /\ UNCHANGED recOpen
+    /\ diskId' = IF agentsOk THEN Disk(proc) ELSE diskId
+    /\ IF tsaved THEN SaveOf(proc, tbatch) ELSE UNCHANGED <<conv, file, saves>>
+    /\ UNCHANGED <<queue, wakeQ, unsaved, turnRec, turnRecWake, state, swap,
+                   pending, waiter, fl, batch, rerun, flCancel, envStale,
+                   released, notice, failUsed, recoverDue>>
+    /\ UNCHANGED <<used, proc, gone, turn, tool, toolDone, stalled, tbatch,
+                   tsaved, retried>>
+    /\ UNCHANGED <<crashes, cancels, forced, fails, memberActs, bgTurns, status, dupWin,
+                   gapLost, cutBy, badRelease, badTell, wrongBlame, nowCut,
+                   sentCancelled, reqErr, ended>>
+
 \* An engine step the office handles as an event waits for the
 \* microtask checkpoint (Atomic). A file write does not.
 Live == proc # NoSid /\ ~stalled /\ Atomic
@@ -505,7 +568,7 @@ Writes == proc # NoSid /\ ~stalled
 \* before its API request (probe of 2026-12-03, README "Known gaps"), so
 \* its owned turn calls no tool before the save. OpenCode is not probed.
 ToolStart ==
-    /\ Live /\ turn # "none" /\ ~tool /\ ~toolDone /\ ~gone
+    /\ Live /\ Told /\ turn # "none" /\ ~tool /\ ~toolDone /\ ~gone
     /\ turn = "owned" => (tsaved \/ OpenCode)
     /\ tool' = TRUE
     /\ UNCHANGED <<conv, file, used, proc, gone, turn, toolDone, stalled,
@@ -523,7 +586,8 @@ ToolEnd ==
 \* writes it some time after it took the input.
 EngineSave ==
     /\ Writes /\ turn = "owned" /\ ~tsaved /\ ~gone
-    /\ SaveOf(proc, tbatch) /\ tsaved' = TRUE
+    /\ IF Told THEN SaveOf(proc, tbatch) ELSE UNCHANGED <<conv, file, saves>>
+    /\ tsaved' = TRUE
     /\ UNCHANGED <<used, proc, gone, turn, tool, toolDone, stalled, tbatch,
                    retried>>
     /\ UNCHANGED office
@@ -544,7 +608,7 @@ EngineMakeFile ==
 \* and updateState's trigger requests a flush. Messages in a record of this
 \* session that the engine never saved are lost here.
 TurnComplete ==
-    /\ Live /\ turn = "owned" /\ ~tool /\ ~gone
+    /\ Live /\ Told /\ turn = "owned" /\ ~tool /\ ~gone
     /\ IF tsaved THEN UNCHANGED <<conv, file, saves>> ELSE SaveOf(proc, tbatch)
     /\ KillTurn
     /\ pending' = FALSE /\ waiter' = FALSE
@@ -569,7 +633,7 @@ TurnComplete ==
 \* An error event: the deferred is rejected, the agent goes to error and
 \* the failed-turn recovery is scheduled. The unsaved record stays.
 TurnError ==
-    /\ Live /\ turn = "owned" /\ ~gone /\ fails < MaxFail
+    /\ Live /\ turn = "owned" /\ ~gone /\ fails < MaxFail /\ (tsaved => Told)
     /\ fails' = fails + 1
     /\ KillTurn
     /\ pending' = FALSE /\ waiter' = FALSE
@@ -822,25 +886,26 @@ ReplaceEnd ==
            fresh == s = NoSid \/ drop
        IN /\ fresh => FreshSids # {}
           /\ LET n == IF fresh THEN CHOOSE x \in FreshSids : TRUE ELSE s
-                 q2 == IF drop /\ RequeueFor(s) THEN queue \cup unsaved ELSE queue
+                 q2 == IF RequeueAt(s) THEN queue \cup unsaved ELSE queue
                  \* a settings edit takes the agent out of error and flushes
                  \* (editAgent); an access change keeps the error
                  st2 == IF state = "busy" /\ ~pending THEN "idle"
                         ELSE IF state = "error" /\ swap = "edit" THEN "idle"
                         ELSE state
-             IN /\ proc' = n /\ resumeId' = n /\ used' = used \cup {n}
+             IN /\ proc' = n /\ resumeId' = IF fresh THEN NoSid ELSE s
+                /\ used' = used \cup {n}
                 /\ gone' = (~fresh /\ conv[s] = {})
                 /\ file' = IF fresh THEN [file EXCEPT ![n] = "none"] ELSE file
                 /\ queue' = q2
-                /\ IF drop /\ RequeueFor(s)
+                /\ IF RequeueAt(s)
                    THEN unsaved' = {} /\ unsavedSid' = NoSid
                    ELSE UNCHANGED <<unsaved, unsavedSid>>
                 \* a drop that puts messages back in the queue of an errored
                 \* agent schedules the failed-turn recovery
                 \* (recoverRequeueInError)
-                /\ reqErr' = reqErr \cup (IF drop /\ RequeueFor(s) /\ st2 = "error"
+                /\ reqErr' = reqErr \cup (IF RequeueAt(s) /\ st2 = "error"
                                           THEN unsaved ELSE {})
-                /\ recoverDue' = (recoverDue \/ (drop /\ RequeueFor(s) /\ st2 = "error"
+                /\ recoverDue' = (recoverDue \/ (RequeueAt(s) /\ st2 = "error"
                                                  /\ ~Bug("noRequeueRecovery")))
                 /\ notice' = IF fresh THEN "none" ELSE notice
                 /\ cutBy' = IF fresh THEN "none" ELSE cutBy
@@ -911,12 +976,12 @@ WatchIdle ==
 \* reconcile sends again what the engine did not save. Earlier sends stay.
 AbortModes ==
     IF ~pending /\ turn # "engine" THEN {"none"}
-    ELSE IF turn = "engine" \/ stalled \/ gone \/ proc = NoSid THEN {"replace"}
+    ELSE IF turn = "engine" \/ stalled \/ gone \/ ~Told THEN {"replace"}
     ELSE {"inPlace", "replace"}
 
 Abort(stop) ==
   \E mode \in AbortModes,
-     save \in IF turn = "owned" /\ ~tsaved /\ proc # NoSid /\ ~gone
+     save \in IF turn = "owned" /\ ~tsaved /\ Told /\ ~gone
              THEN BOOLEAN ELSE {FALSE} :
     /\ Atomic /\ memberActs < MaxMember /\ swap = "none"
     /\ (turn # "none" \/ fl \in {"prep", "send"})
@@ -935,7 +1000,7 @@ Abort(stop) ==
     \* updateState's move to idle requests a flush
     /\ IF state = "busy" THEN Request("idle", queue, wakeQ)
        ELSE UNCHANGED <<fl, rerun>>
-    /\ LET ours == turn = "owned" /\ unsavedSid = proc
+    /\ LET ours == turn = "owned" /\ Ours
            drops == stop \/ Bug("sendNowDropsRecord")
            left == IF Bug("interruptClears") /\ mode = "inPlace"
                       /\ unsavedSid = proc THEN {}
@@ -966,6 +1031,19 @@ SendNow == Abort(FALSE)
 \* process took and did not save ends with the old conversation, by design
 \* (gap convChangeEnds).
 ConvChange ==
+  \E ok \in BOOLEAN :
+    \* the change's own write of agents.json may fail
+    /\ ~ok => (crashes < MaxCrash /\ lags < MaxLag /\ diskId # NoSid)
+    /\ lags' = lags + (IF ok THEN 0 ELSE 1)
+    /\ diskId' = IF ok THEN NoSid ELSE diskId
+    /\ ended' = ended \cup UnsavedOnly
+    \* closeUnsavedConversation, stored before agents.json: a record with no
+    \* name goes, a named one is no longer open
+    /\ LET goes == unsavedSid = Nameless /\ ~Bug("changeKeepsNameless")
+       IN /\ unsaved' = IF goes THEN {} ELSE unsaved
+          /\ unsavedSid' = IF goes THEN NoSid ELSE unsavedSid
+          /\ recOpen' = (recOpen /\ ~goes /\ Bug("changeKeepsOpen"))
+    /\ nameLag' = FALSE
     /\ Atomic /\ memberActs < MaxMember /\ swap = "none"
     /\ memberActs' = memberActs + 1
     /\ proc' = NoSid /\ gone' = FALSE /\ resumeId' = NoSid /\ KillTurn
@@ -976,7 +1054,7 @@ ConvChange ==
     /\ released' = "none"
     /\ gapLost' = gapLost \cup {<<m, "convChangeEnds">> : m \in UnsavedOnly}
     /\ Request("idle", queue, wakeQ)
-    /\ UNCHANGED <<queue, wakeQ, unsaved, unsavedSid, turnRec, turnRecWake,
+    /\ UNCHANGED <<queue, wakeQ, turnRec, turnRecWake,
                    swap, batch, envStale>>
     /\ UNCHANGED <<conv, file, used>>
     /\ UNCHANGED <<crashes, cancels, forced, fails, bgTurns, status, saves, dupWin,
@@ -1004,14 +1082,12 @@ Recover ==
        IN IF go /\ (queued \/ Drops(s))
           THEN /\ failUsed' = TRUE /\ state' = "idle"
                /\ proc' = NoSid /\ gone' = FALSE
-               /\ IF Drops(s)
-                  THEN /\ resumeId' = NoSid
-                       /\ IF RequeueFor(s)
-                          THEN /\ queue' = queue \cup unsaved
-                               /\ unsaved' = {} /\ unsavedSid' = NoSid
-                          ELSE UNCHANGED <<queue, unsaved, unsavedSid>>
-                  ELSE UNCHANGED <<resumeId, queue, unsaved, unsavedSid>>
-               /\ Request("idle", queue \cup (IF Drops(s) /\ RequeueFor(s)
+               /\ resumeId' = IF Drops(s) THEN NoSid ELSE s
+               /\ IF RequeueAt(s)
+                  THEN /\ queue' = queue \cup unsaved
+                       /\ unsaved' = {} /\ unsavedSid' = NoSid
+                  ELSE UNCHANGED <<queue, unsaved, unsavedSid>>
+               /\ Request("idle", queue \cup (IF RequeueAt(s)
                                               THEN unsaved ELSE {}), wakeQ)
           ELSE IF go
           THEN /\ proc' = s /\ gone' = (conv[s] = {})
@@ -1028,7 +1104,13 @@ Recover ==
                    flCancel, envStale, released, notice>>
     /\ UNCHANGED <<conv, file, used, turn, tool, toolDone, stalled, tbatch,
                    tsaved, retried>>
-    /\ UNCHANGED ghost
+    \* the neverReported gap: no session to ask
+    /\ gapLost' = IF state = "error" /\ queue = {} /\ ~wakeQ /\ unsavedSid = Nameless
+                  THEN gapLost \cup {<<m, "notAsked">> : m \in unsaved}
+                  ELSE gapLost
+    /\ UNCHANGED <<crashes, fails, memberActs, bgTurns, cancels, forced, status,
+                   saves, dupWin, cutBy, badRelease, badTell, wrongBlame, nowCut,
+                   sentCancelled, reqErr>>
 
 -----------------------------------------------------------------------------
 (* A server restart *)
@@ -1044,20 +1126,37 @@ Restart ==
     \* agent-restore.ts: a stored session that reads as empty is dropped at
     \* boot and its unsaved record goes back to the queue. planRestartWakes
     \* sends no wake to a conversation that is gone.
-    /\ LET drop == Drops(resumeId)
-           back == IF drop /\ RequeueFor(resumeId) THEN unsaved ELSE {}
-           q2 == queue \cup back
+    /\ LET rec == IF nameLag THEN Nameless ELSE unsavedSid
+           \* storedConversation: agents.json missed the session of an open
+           \* record
+           r == IF recOpen /\ rec \in Sids /\ ~Bug("bootIgnoresRecord")
+                THEN rec ELSE diskId
+           drop == Drops(r)
+           fresh == r = NoSid \/ drop
+           goes == /\ unsaved # {} /\ ~Bug("noRequeueUnsaved")
+                   /\ \/ rec = Nameless /\ (fresh \/ Bug("bootSendsNameless"))
+                      \/ drop /\ rec = r
+           \* a record with no name takes the id of the resumed session, so
+           \* the engine is asked about it
+           sid == IF goes THEN NoSid ELSE IF rec = Nameless THEN r ELSE rec
+           left == IF goes THEN {} ELSE unsaved
+           q2 == IF goes THEN queue \cup unsaved ELSE queue
            cut == turn # "none" /\ tool
-           wake == turnRec /\ ~turnRecWake /\ resumeId # NoSid /\ ~drop
+           wake == turnRec /\ ~turnRecWake /\ r # NoSid /\ ~drop
            wq == wakeQ \/ wake
+           asks == Tells /\ left # {} /\ ~drop /\ r # NoSid /\ sid = r
        IN /\ queue' = q2
-          /\ IF back # {} THEN unsaved' = {} /\ unsavedSid' = NoSid
-                         ELSE UNCHANGED <<unsaved, unsavedSid>>
-          /\ resumeId' = IF drop THEN NoSid ELSE resumeId
+          /\ unsaved' = left /\ unsavedSid' = sid
+          /\ resumeId' = IF drop THEN NoSid ELSE r
+          \* restoreAgents ends with a write of agents.json
+          /\ diskId' = IF crashes + 1 < MaxCrash /\ ~drop THEN r ELSE NoSid
+          \* a change whose own write failed: its conversation is back
+          /\ ended' = IF diskId # NoSid /\ diskId # resumeId THEN {} ELSE ended
           /\ cutBy' = IF cut THEN "boot" ELSE cutBy
           /\ notice' = IF cut \/ cutBy # "none" THEN "boot" ELSE "none"
           /\ wakeQ' = wq
-          /\ fl' = IF Wanted("idle", q2, wq) THEN "wait" ELSE "none"
+          /\ fl' = IF q2 # {} \/ wq \/ asks THEN "wait" ELSE "none"
+    /\ nameLag' = FALSE /\ recOpen' = (recOpen /\ unsaved' # {}) /\ UNCHANGED lags
     /\ turnRec' = FALSE /\ turnRecWake' = FALSE
     /\ state' = "idle" /\ proc' = NoSid /\ gone' = FALSE /\ swap' = "none"
     /\ KillTurn
@@ -1082,23 +1181,26 @@ EngineStep ==
 
 OutsideStep ==
     \/ \E m \in Msgs : Arrive(m) \/ Cancel(m)
-    \/ Settings \/ Stop \/ SendNow \/ ConvChange \/ EnvChange \/ Restart
+    \/ Settings \/ Stop \/ SendNow \/ EnvChange
 
-Next == OfficeStep \/ EngineStep \/ OutsideStep
+Next ==
+    \/ (OfficeStep \/ EngineStep \/ OutsideStep) /\ Quiet
+    \/ Report \/ ConvChange \/ Restart
 
 \* Fairness: the office's own steps, the engine's normal progress, and the
 \* engine's answer to a gone session. No fairness on arrivals, member
 \* steps, restarts, failures, stalls, deaths, tool starts or the engine's
 \* own turns.
 Fairness ==
-    /\ WF_vars(FlushWait) /\ WF_vars(FlushSend) /\ WF_vars(SendLost)
-    /\ WF_vars(SendRefused)
-    /\ WF_vars(OfficeDrain)
-    /\ WF_vars(FlushAwait) /\ WF_vars(ReplaceEnd) /\ WF_vars(Recover)
-    /\ WF_vars(WatchForced) /\ WF_vars(WatchBusy) /\ WF_vars(WatchIdle)
-    /\ WF_vars(EngineAccept) /\ WF_vars(EngineSave) /\ WF_vars(ToolEnd)
-    /\ WF_vars(TurnComplete)
-    /\ WF_vars(GoneFail) /\ WF_vars(EngineOwnEnd)
+    /\ WF_vars(FlushWait /\ Quiet) /\ WF_vars(FlushSend /\ Quiet) /\ WF_vars(SendLost /\ Quiet)
+    /\ WF_vars(SendRefused /\ Quiet)
+    /\ WF_vars(OfficeDrain /\ Quiet)
+    /\ WF_vars(FlushAwait /\ Quiet) /\ WF_vars(ReplaceEnd /\ Quiet) /\ WF_vars(Recover /\ Quiet)
+    /\ WF_vars(WatchForced /\ Quiet) /\ WF_vars(WatchBusy /\ Quiet) /\ WF_vars(WatchIdle /\ Quiet)
+    /\ WF_vars(EngineAccept /\ Quiet) /\ WF_vars(EngineSave /\ Quiet) /\ WF_vars(ToolEnd /\ Quiet)
+    /\ WF_vars(TurnComplete /\ Quiet)
+    /\ WF_vars(GoneFail /\ Quiet) /\ WF_vars(EngineOwnEnd /\ Quiet)
+    /\ WF_vars(Report)
 
 Spec == Init /\ [][Next]_vars
 LiveSpec == Spec /\ Fairness
@@ -1114,6 +1216,9 @@ TypeOK ==
     /\ turn \in {"none", "owned", "engine"}
     /\ fl \in {"none", "wait", "prep", "send", "accepted", "await"}
     /\ proc \in Sids \cup {NoSid} /\ resumeId \in Sids \cup {NoSid}
+    /\ unsavedSid \in Sids \cup {NoSid, Nameless}
+    /\ diskId \in Sids \cup {NoSid}
+    /\ (nameLag \/ recOpen => unsaved # {})
     \* only a send in flight outlives the process of a gone session
     /\ (gone /\ proc = NoSid) => fl = "send"
 
@@ -1130,6 +1235,10 @@ NoDuplicate ==
     \A m \in Msgs :
         \/ saves[m] <= 1
         \/ dupWin[m] /\ Gap("atLeastOnce")
+
+\* A message that a member threw away with its conversation does not come
+\* back, unless the change itself never reached the disk.
+ClearedStaysCleared == ended \cap queue = {}
 
 \* A release never closes a process that runs a turn or owes a turn end.
 ReleaseOnlyWhenQuiet == ~badRelease
@@ -1153,13 +1262,18 @@ NoIdleStall == ~(state = "idle" /\ queue # {} /\ fl = "none" /\ swap = "none")
 Safety ==
     /\ TypeOK /\ NoLoss /\ NoDuplicate /\ ReleaseOnlyWhenQuiet /\ CutTold
     /\ NoFalseBlame /\ AskNeverOrphaned /\ CancelHonest /\ NoIdleStall
+    /\ ClearedStaysCleared
 
 \* The cannotTell gap, as liveness: an engine that cannot tell what it
 \* saved leaves the record to the next turn end, and nothing wakes for it.
 \* A shape excuse on purpose: this shape is the gap's own definition.
+\* The neverReported gap: a turn failed before its process reported its
+\* session, so Recover had no session to ask, and the record waits in the
+\* errored agent for the next message.
 Unanswered(m) ==
-    /\ Gap("cannotTell") /\ ~Tells
     /\ m \in unsaved /\ m \notin tbatch /\ queue = {} /\ ~wakeQ
+    /\ \/ Gap("cannotTell") /\ ~Tells
+       \/ Gap("neverReported") /\ <<m, "notAsked">> \in gapLost /\ state = "error"
 
 \* Every accepted message is saved by the engine in the end, or taken back
 \* by its sender, or lost or left on a path KnownGaps names.
@@ -1221,6 +1335,16 @@ W_LateNow == [][~(fl = "accepted" /\ fl' = "await" /\ flCancel = "now"
                   /\ unsaved' # {})]_vars
 W_UnsavedRecovered == [][~(state = "error" /\ queue = {} /\ unsaved # {}
                            /\ state' = "idle" /\ queue' # {})]_vars
+\* A boot resumes the session of an open record that agents.json missed.
+W_BootFromRecord == [][~(crashes' > crashes /\ recOpen /\ unsavedSid \in Sids
+                         /\ diskId # unsavedSid /\ resumeId' = unsavedSid)]_vars
+\* A boot gives a record with no name the session it resumes.
+W_BootNames == [][~(crashes' > crashes /\ nameLag /\ unsaved' # {}
+                    /\ unsavedSid' = resumeId' /\ resumeId' # NoSid)]_vars
+\* A change ends a conversation whose process did not report its id yet.
+W_ChangeBeforeReport == [][~(memberActs' > memberActs /\ unsavedSid = Nameless
+                             /\ unsaved # {} /\ unsaved' = {} /\ queue' = queue
+                             /\ fl' # "accepted" /\ ended' # ended)]_vars
 W_CutTold == [][~(notice # "none" /\ fl = "send" /\ fl' = "accepted")]_vars
 \* The batch guard is not too wide: a message queued after the snapshot is
 \* taken back while the flush sends.

@@ -91,7 +91,7 @@ import {
   type UserSkillRoot,
 } from "./skills.ts";
 import { spawnTreeFields } from "./spawn-agent-limits.ts";
-import { unsettledUnsaved } from "./unsaved-delivery.ts";
+import { storedConversation, unsettledUnsaved } from "./unsaved-delivery.ts";
 import { nextFailure, persistedFailure } from "./agent-failure.ts";
 import type { createTaskStore } from "./task-store.ts";
 
@@ -258,7 +258,7 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
     // An agent above its manager's agent ceiling comes back at the ceiling, so
     // no session ever runs above it. One the engine cannot move keeps its stop
     // and gets no session (createSession).
-    const p = clampedToCeiling(
+    const clamped = clampedToCeiling(
       opts.persisted,
       agentType,
       userId,
@@ -267,6 +267,23 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
         officeState.rooms[0]?.id ??
         "",
     );
+    // The queue record of the previous run; a kill removes it, so a revive
+    // finds none. At a boot, an open unsaved record names the conversation
+    // that agents.json may have missed.
+    const persisted = readPersistedQueueRecord(clamped.id);
+    const p: PersistedAgent = opts.lazy
+      ? {
+          ...clamped,
+          lastSessionId: storedConversation(
+            clamped.lastSessionId,
+            persisted?.unsaved ?? null,
+          ),
+        }
+      : clamped;
+    if (p.lastSessionId !== clamped.lastSessionId)
+      console.log(
+        `[resume] agent ${p.id}: agents.json missed session ${p.lastSessionId}; its unsaved record names it`,
+      );
     const restoredCwd = p.cwd;
     // Canonicalize persisted values without making one malformed agent stop the
     // boot restore. Interactive spawn/edit applies the stricter mismatch guard.
@@ -527,16 +544,17 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
     // Re-seed the durable queue + dedupe window
     // persisted by the previous run so a restart doesn't drop queued messages
     // (delivery order preserved; expired dedupe keys dropped). restoreAgents
-    // kicks a flush for every non-empty replayed queue after the loop. A
-    // revived agent has no record (kill removes it), so this no-ops there.
-    const persisted = readPersistedQueueRecord(p.id);
+    // kicks a flush for every non-empty replayed queue after the loop.
     if (persisted) {
       managed.messageQueue = persisted.queue;
       managed.queueDedupe = persisted.dedupe;
-      // No process from before the restart is left to bind to.
+      // No process from before the restart is left to bind to. A record with
+      // no id beside a session to resume: the write of its id failed. It
+      // takes that session's id, so the engine is asked what it saved.
       if (persisted.unsaved)
         managed.unsavedDelivery = {
-          sessionId: persisted.unsaved.sessionId,
+          ...(persisted.unsaved.open ? { open: true as const } : {}),
+          sessionId: persisted.unsaved.sessionId ?? resumeSessionId,
           session: null,
           groups: persisted.unsaved.groups ?? [
             { inputId: null, items: persisted.unsaved.items },
