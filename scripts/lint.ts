@@ -11,10 +11,10 @@ const GIB = 1024 ** 3;
 // agents on a busy box. Peak RSS on the whole tree, 2026-11-12 (task
 // 6a872fe1): no threads 3.4 GiB, two 6.7 GiB, three 9.5 GiB (each thread
 // builds its own TypeScript program); a desktop `bun run ci` with no lint
-// threads took 5.65 GiB of available memory (2026-10-07). LINT_THREAD_BYTES is
-// a budget below a thread's real cost (about 3 GiB); the reserve carries the
-// margin and keeps the rest of CI and the machine clear of the threads: four
-// threads start only with 21 GiB available.
+// threads peaked at 8.1 GiB, its whole cgroup (task 2f5db5ea).
+// LINT_THREAD_BYTES is a budget below a thread's real cost (about 3 GiB); the
+// reserve carries the margin and keeps the rest of CI and the machine clear of
+// the threads: four threads start only with 21 GiB available.
 export const LINT_RESERVE_BYTES = 16 * GIB;
 export const LINT_THREAD_BYTES = 1.25 * GIB;
 export const MAX_LINT_THREADS = 4;
@@ -200,7 +200,7 @@ export async function runLint(
     report
       ? heapVerdict(code, report.read().slice(runStart), report.self)
       : code;
-  // The web app is linted by ci:web on a remote gate slot of about 3 GiB
+  // The web app is linted by ci:web on a remote gate slot of about 4 GiB
   // (scripts/ci-remote.sh), and each thread builds its own TypeScript program:
   // no threads there, whatever this machine has.
   const concurrency = target === "web" ? "off" : lintConcurrency(available);

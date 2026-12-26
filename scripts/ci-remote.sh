@@ -100,12 +100,16 @@ CI_RETRY_FOR=360
 CI_RETRY_EVERY=30
 REMOTE_ROOT=.cache/isomux-ci-remote
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
-# Gate runs at once on the remote. Each gets about 3 GiB (the tsc stage's
-# peakRss in scripts/ci.ts; tsc peaked at 1.25 GiB, its largest partition,
-# 2026-11-03, task 53a41bd9; `bun run ci:web` peaked at 1.79 GiB, its whole
-# cgroup, 2026-11-04, task 2cd2741a), and
-# the remote's memory must still hold a CI run beside them (task b3056d6c).
-GATE_SLOTS=2
+# Gate runs at once on the remote. One peaks at about 4 GiB, in its bun test
+# step (task 2f5db5ea).
+GATE_SLOTS=3
+# The slots after this many start only with GATE_MIN_AVAILABLE_GIB of memory
+# available (MemAvailable): the gate's 4 GiB and room for a CI run beside it.
+# A CI run whose lint has no threads peaks at about 8 GiB (task 2f5db5ea); lint
+# takes threads only when they fit (scripts/lint.ts). Gates that start together,
+# as after a CI run that held them all, read the memory before any uses it.
+GATE_FREE_SLOTS=2
+GATE_MIN_AVAILABLE_GIB=13
 # Seconds a gate run waits for a slot and for a CI run to end, together.
 GATE_WAIT=600
 GATE_RUN_LIMIT=20m
@@ -826,6 +830,14 @@ remote_main() {
   exit 1
 }
 
+# Whether the remote has the memory for one more gate run. No number read is
+# no memory.
+gate_memory_free() {
+  local kb
+  kb=$(awk '$1 == "MemAvailable:" { print $2 }' /proc/meminfo 2>/dev/null)
+  ((${kb:-0} >= GATE_MIN_AVAILABLE_GIB * 1024 * 1024))
+}
+
 # Takes a free gate slot, after any CI run ends: sets GATE_SLOT and keeps the
 # slot's lock on fd 8. Returns 1 when the wait passes GATE_WAIT seconds.
 take_gate_slot() {
@@ -838,6 +850,7 @@ take_gate_slot() {
       said_ci=1
     else
       for ((n = 1; n <= GATE_SLOTS; n++)); do
+        ((n <= GATE_FREE_SLOTS)) || gate_memory_free || break
         exec 8>"$root/gate-slot-$n"
         if flock -n 8; then
           GATE_SLOT=$n
@@ -845,7 +858,7 @@ take_gate_slot() {
         fi
         exec 8>&-
       done
-      [[ -n $said_slot ]] || say "  waiting for one of $GATE_SLOTS gate slots on $(hostname)"
+      [[ -n $said_slot ]] || say "  waiting for one of $GATE_SLOTS gate slots on $(hostname); slots after $GATE_FREE_SLOTS need $GATE_MIN_AVAILABLE_GIB GiB of available memory"
       said_slot=1
     fi
     if (($(date +%s) >= deadline)); then

@@ -10,6 +10,8 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
+  rmSync,
   writeFileSync,
 } from "fs";
 import { connect } from "net";
@@ -36,6 +38,8 @@ afterEach(removeDirs);
 // ephemeral port is not closed: another listener can take it before the
 // script checks it (task f5c01a27).
 const CLOSED_PORT = 9;
+
+const GIB_IN_KB = 1024 ** 2;
 
 /** How a TCP connect to 127.0.0.1:<port> ends: an error code, or neither. */
 function connectOutcome(port: number): Promise<string> {
@@ -93,6 +97,13 @@ type Remote = {
   /** The fixture directory: block-tsc and unblock live here. */
   dir: string;
   systemctlCalls(): string[];
+  /** The least available memory with which the third gate starts, in kB. */
+  minAvailableKb: number;
+  /**
+   * Sets the available memory the script reads, in kB; null leaves nothing to
+   * read. A new fixture has plenty.
+   */
+  setAvailable(kb: number | null): void;
   /** Docker's resources by kind ("containers/<name>") and their labels. */
   docker: string;
 };
@@ -371,6 +382,19 @@ exit 0`,
     if (patched === before)
       throw new Error("ci-remote.sh has no GATE_WAIT=<seconds>");
   }
+  // The memory of the box that runs this test must not decide it.
+  const meminfo = join(dir, "meminfo");
+  const setAvailable = (kb: number | null) => {
+    if (kb === null) return rmSync(meminfo);
+    // Renamed into place: a poll never reads a half-written file.
+    writeFileSync(
+      `${meminfo}.new`,
+      `MemTotal:       99999999 kB\nMemFree:            1024 kB\nMemAvailable:   ${kb} kB\nBuffers:            1024 kB\n`,
+    );
+    renameSync(`${meminfo}.new`, meminfo);
+  };
+  setAvailable(64 * GIB_IN_KB);
+  patched = patched.replaceAll("/proc/meminfo", meminfo);
   const script = join(dir, "ci-remote.sh");
   writeFileSync(script, patched);
 
@@ -492,6 +516,10 @@ exit 0`,
     dir,
     systemctlCalls: () =>
       read(join(dir, "systemctl.log")).split("\n").filter(Boolean),
+    get minAvailableKb() {
+      return Number(pinOf("GATE_MIN_AVAILABLE_GIB")) * GIB_IN_KB;
+    },
+    setAvailable,
     docker: dockerState,
   };
 }
@@ -739,6 +767,17 @@ async function holdCiLock(r: Remote): Promise<{ exited: Promise<number> }> {
   ]);
   await until(() => existsSync(held), "the CI lock");
   return { exited: proc.exited };
+}
+
+/** Gates that hold every slot, or `n` of them, in tsc until unblock appears. */
+async function fillSlots(
+  r: Remote,
+  n = 3,
+): Promise<Promise<{ status: number; out: string }>[]> {
+  writeFileSync(join(r.dir, "block-tsc"), "");
+  const gates = Array.from({ length: n }, () => r.gateAsync(runId(), []));
+  await until(() => count(r.bunCalls(), TSC) === n, `${n} gates in tsc`);
+  return gates;
 }
 
 describe("ci-remote --remote-gate, the remote half", () => {
@@ -995,36 +1034,70 @@ describe("ci-remote --remote-gate, the remote half", () => {
     expect(r.bunCalls()).toContain("test ./server/a.test.ts");
   }, 20_000);
 
-  it("runs two gates at once and holds a third until a slot frees", async () => {
+  it("runs three gates at once and holds a fourth until a slot frees", async () => {
     const r = await remote({});
-    writeFileSync(join(r.dir, "block-tsc"), "");
-    const first = [r.gateAsync(runId(), []), r.gateAsync(runId(), [])];
-    await until(() => count(r.bunCalls(), TSC) === 2, "two gates in tsc");
+    const running = await fillSlots(r);
     const id = runId();
-    const third = r.gateAsync(id, []);
-    await until(() => r.gateOut(id) !== "", "the third gate to wait");
-    // It waits, without a third slot: take_gate_slot opens a slot's lock
+    const fourth = r.gateAsync(id, []);
+    await until(() => r.gateOut(id) !== "", "the fourth gate to wait");
+    // It waits, without a fourth slot: take_gate_slot opens a slot's lock
     // file before the gate prints anything.
-    expect(existsSync(join(r.root, "gate-slot-2"))).toBe(true);
-    expect(existsSync(join(r.root, "gate-slot-3"))).toBe(false);
-    expect(count(r.bunCalls(), INSTALLS[0]!)).toBe(2);
+    expect(existsSync(join(r.root, "gate-slot-3"))).toBe(true);
+    expect(existsSync(join(r.root, "gate-slot-4"))).toBe(false);
+    expect(count(r.bunCalls(), INSTALLS[0]!)).toBe(3);
     writeFileSync(join(r.dir, "unblock"), "");
-    for (const res of await Promise.all([...first, third]))
+    for (const res of await Promise.all([...running, fourth]))
       expect(res.status, res.out).toBe(0);
-    expect(count(r.bunCalls(), TSC)).toBe(3);
+    expect(count(r.bunCalls(), TSC)).toBe(4);
   }, 20_000);
 
-  it.each(["both slots are taken", "CI holds its lock"])(
-    "gives no verdict, without running a step, when %s past GATE_WAIT",
-    async (busy) => {
-      const r = await remote({ gateWait: 0 });
-      let held: Promise<unknown>[] = [];
-      if (busy === "CI holds its lock") held = [(await holdCiLock(r)).exited];
-      else {
-        writeFileSync(join(r.dir, "block-tsc"), "");
-        held = [r.gateAsync(runId(), []), r.gateAsync(runId(), [])];
-        await until(() => count(r.bunCalls(), TSC) === 2, "two gates in tsc");
+  // The first two start whatever the memory, so a short memory costs only the
+  // third slot.
+  it.each(["the memory is enough", "one of the two ends"])(
+    "holds a third gate while the memory is too low, until %s",
+    async (then) => {
+      const r = await remote({});
+      r.setAvailable(r.minAvailableKb - 1);
+      const running = await fillSlots(r, 2);
+      const id = runId();
+      const third = r.gateAsync(id, []);
+      await until(() => r.gateOut(id) !== "", "the third gate to wait");
+      expect(existsSync(join(r.root, "gate-slot-3"))).toBe(false);
+      expect(count(r.bunCalls(), INSTALLS[0]!)).toBe(2);
+      if (then === "the memory is enough") {
+        r.setAvailable(r.minAvailableKb);
+        await until(() => count(r.bunCalls(), TSC) === 3, "the third in tsc");
       }
+      writeFileSync(join(r.dir, "unblock"), "");
+      for (const res of await Promise.all([...running, third]))
+        expect(res.status, res.out).toBe(0);
+      expect(count(r.bunCalls(), TSC)).toBe(3);
+    },
+    20_000,
+  );
+
+  it.each<[string, (r: Remote) => Promise<Promise<unknown>[]>]>([
+    ["every slot is taken", (r) => fillSlots(r)],
+    ["CI holds its lock", async (r) => [(await holdCiLock(r)).exited]],
+    [
+      "two gates run and the memory is too low",
+      (r) => {
+        r.setAvailable(r.minAvailableKb - 1);
+        return fillSlots(r, 2);
+      },
+    ],
+    [
+      "two gates run and the memory cannot be read",
+      (r) => {
+        r.setAvailable(null);
+        return fillSlots(r, 2);
+      },
+    ],
+  ])(
+    "gives no verdict, without running a step, when %s past GATE_WAIT",
+    async (_, block) => {
+      const r = await remote({ gateWait: 0 });
+      const held = await block(r);
       const before = r.bunCalls().length;
       const res = await r.gateAsync(runId(), []);
       expect(res.status, res.out).toBe(3);

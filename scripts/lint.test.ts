@@ -206,7 +206,7 @@ it("fails when the run after an exit 2 or a crash fails the same way, with no th
   expect(exit2After.lines).toHaveLength(3);
 });
 
-// ci:web lints the web app with it, on a remote gate slot of about 3 GiB
+// ci:web lints the web app with it, on a remote gate slot of about 4 GiB
 // (task 3a48aba3): threads stay off however much memory is free.
 it("lints the web app unthreaded, and once more after a crash or an exit 2", async () => {
   for (const code of [0, 1]) {

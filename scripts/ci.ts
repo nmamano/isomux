@@ -95,7 +95,7 @@ export const stages: Stage[] = [
     name: "tsc",
     // The native compiler (TS 7): no Node heap, so the summary reports the
     // peak RSS of its largest partition (scripts/typecheck.ts) against a
-    // remote gate slot (GATE_SLOTS in scripts/ci-remote.sh).
+    // budget that fits a remote gate slot (GATE_SLOTS in scripts/ci-remote.sh).
     command: ["bun", "run", "typecheck"],
     peakRss: 3 * 1024 ** 3,
   },
