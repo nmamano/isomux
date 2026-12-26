@@ -18,6 +18,7 @@ import {
   type LintTarget,
   LINT_RESERVE_BYTES,
   LINT_THREAD_BYTES,
+  LINT_TWO_THREADS_BYTES,
   MAX_LINT_THREADS,
   availableMemory,
   eslintCommand,
@@ -39,6 +40,8 @@ type Ending = { code: number; signal: string | null };
 
 /** Available memory that gives three lint threads. */
 const THREE_THREADS = LINT_RESERVE_BYTES + 3 * LINT_THREAD_BYTES;
+/** The most available memory that gives no lint threads. */
+const NO_THREADS = LINT_TWO_THREADS_BYTES - 1;
 
 /** Runs ESLint as a script of endings; a run past the script fails the test. */
 async function lintWith(
@@ -96,17 +99,26 @@ it("reads MemAvailable, not MemFree", () => {
   expect(availableMemory("MemTotal: 1 kB\nMemFree: 1 kB\n")).toBeUndefined();
 });
 
-it("adds a lint thread per budget above the reserve, from two to the cap", () => {
+// Two threads have a limit of their own, below the reserve and two budgets: a
+// normal CI run starts with less than that sum (task fb1018bd).
+it("takes two lint threads from their own limit, and more per budget above the reserve", () => {
   const above = (threads: number) =>
     LINT_RESERVE_BYTES + threads * LINT_THREAD_BYTES;
-  expect(lintConcurrency(undefined)).toBe("off");
-  expect(lintConcurrency(0)).toBe("off");
-  expect(lintConcurrency(above(2) - 1)).toBe("off");
-  expect(lintConcurrency(above(2))).toBe("2");
-  expect(lintConcurrency(above(3))).toBe("3");
-  expect(lintConcurrency(above(MAX_LINT_THREADS + 10))).toBe(
-    String(MAX_LINT_THREADS),
-  );
+  const cases: [number | undefined, string][] = [
+    [undefined, "off"],
+    [0, "off"],
+    [LINT_TWO_THREADS_BYTES - 1, "off"],
+    [LINT_TWO_THREADS_BYTES, "2"],
+    [above(2), "2"],
+    [above(3) - 1, "2"],
+    [above(3), "3"],
+    [above(4) - 1, "3"],
+    [above(4), "4"],
+    [above(MAX_LINT_THREADS + 10), String(MAX_LINT_THREADS)],
+  ];
+  expect(
+    cases.map(([available]) => [available, lintConcurrency(available)]),
+  ).toStrictEqual(cases);
 });
 
 it("reports a clean run, a finding or another error from one run", async () => {
@@ -138,7 +150,7 @@ it("runs ESLint once more with threads off after a crash", async () => {
   }
   const unthreaded = await lintWith(
     [crashes[0], { code: 0, signal: null }],
-    LINT_RESERVE_BYTES,
+    NO_THREADS,
   );
   expect(unthreaded.threads).toEqual(["off", "off"]);
   expect(unthreaded.code).toBe(0);
@@ -174,7 +186,7 @@ it("runs ESLint once more with threads off after an exit 2", async () => {
       { code: 2, signal: null },
       { code: 0, signal: null },
     ],
-    LINT_RESERVE_BYTES,
+    NO_THREADS,
   );
   expect(unthreaded.threads).toEqual(["off", "off"]);
   expect(unthreaded.code).toBe(0);
@@ -432,8 +444,8 @@ describe("the heap check", () => {
   // lint shows why (task 7c0af08b). The marker lint.ts writes is the channel.
   describe("the threads warning in the CI summary", () => {
     const GIB = 1024 ** 3;
-    /** The available memory threads need: the reserve and two threads. */
-    const NEED = LINT_RESERVE_BYTES + 2 * LINT_THREAD_BYTES;
+    /** The available memory threads need: the limit of two threads. */
+    const NEED = LINT_TWO_THREADS_BYTES;
     const clean: Script = {
       code: 0,
       signal: null,

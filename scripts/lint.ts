@@ -12,9 +12,18 @@ const GIB = 1024 ** 3;
 // 6a872fe1): no threads 3.4 GiB, two 6.7 GiB, three 9.5 GiB (each thread
 // builds its own TypeScript program); a desktop `bun run ci` with no lint
 // threads peaked at 8.1 GiB, its whole cgroup (task 2f5db5ea).
-// LINT_THREAD_BYTES is a budget below a thread's real cost (about 3 GiB); the
-// reserve carries the margin and keeps the rest of CI and the machine clear of
-// the threads: four threads start only with 21 GiB available.
+//
+// Two threads have their own limit. In one `bun run ci` with two threads,
+// beside two gate runs (task fb1018bd), available memory fell by 10.8 GiB:
+// 13.9 GiB when lint started, 3.1 GiB at the lowest, and CI's cgroup peaked at
+// 10.4 GiB. So a start at the limit leaves about 4 GiB, or about 2 GiB beside
+// two gate runs that have just started (the measured ones had almost reached
+// their peak). earlyoom's default acts only when both available memory and free
+// swap are below 10%, and free swap stayed at about 7 GiB.
+export const LINT_TWO_THREADS_BYTES = 15 * GIB;
+// Three and four threads: the reserve plus a budget for each thread. The budget
+// is below a thread's real cost (about 3 GiB); the reserve carries the margin,
+// so four threads start only with 21 GiB available.
 export const LINT_RESERVE_BYTES = 16 * GIB;
 export const LINT_THREAD_BYTES = 1.25 * GIB;
 export const MAX_LINT_THREADS = 4;
@@ -32,14 +41,15 @@ export function availableMemory(meminfo?: string): number | undefined {
   return match ? Number(match[1]) * 1024 : undefined;
 }
 
-/** ESLint threads for this much available memory: "off" below two. */
+/** ESLint threads for this much available memory: "off", or two to four. */
 export function lintConcurrency(available: number | undefined): string {
   if (available === undefined) return "off";
   const threads = Math.min(
     MAX_LINT_THREADS,
     Math.floor((available - LINT_RESERVE_BYTES) / LINT_THREAD_BYTES),
   );
-  return threads >= 2 ? String(threads) : "off";
+  if (threads > 2) return String(threads);
+  return available >= LINT_TWO_THREADS_BYTES ? "2" : "off";
 }
 
 /**
@@ -190,9 +200,7 @@ export async function runLint(
   // Markers go in only between ESLint runs, so no write races a heap's.
   let runStart = 0;
   const marked: EslintRun = async (threads) => {
-    report?.append(
-      runMarker(threads, available, LINT_RESERVE_BYTES + 2 * LINT_THREAD_BYTES),
-    );
+    report?.append(runMarker(threads, available, LINT_TWO_THREADS_BYTES));
     runStart = report?.read().length ?? 0;
     return run(threads);
   };
