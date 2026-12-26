@@ -162,6 +162,19 @@ describe("email sign-in: the office switch", () => {
     expect((await readSwitch(srv, owner)).body.enabled).toBe(false);
   });
 
+  it("a save with no boolean switch is refused and leaves the switch as it is", async () => {
+    const { srv, owner } = await office();
+    for (const body of [{}, { notifyUnknown: false }, { enabled: "false" }]) {
+      const r = await api(srv, "/api/email-sign-in", {
+        method: "PUT",
+        session: owner.rawSessionId,
+        body,
+      });
+      expect([body, r.status, code(r)]).toEqual([body, 422, "invalid_request"]);
+      expect((await readSwitch(srv, owner)).body.enabled).toBe(true);
+    }
+  });
+
   it("a member cannot turn it on", async () => {
     const { srv } = await office({ switchOn: false });
     const ana = await srv.seedMember("Ana");

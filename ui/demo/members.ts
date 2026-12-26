@@ -130,7 +130,6 @@ const DEMO_MAIL_RELAY: MailSettingsWire = {
 };
 let demoMailSettings: MailSettingsWire = { ...DEMO_MAIL_RELAY };
 let demoEmailSignIn = false;
-let demoNotifyUnknown = true;
 
 export function seedUsers() {
   const rooms = state.getState().rooms;
@@ -379,15 +378,11 @@ export function memberRoutes(call: DemoCall): unknown {
       if (enabled === true && blockers.length)
         throw new ApiError(409, blockers[0], "Set up mail first.");
       if (typeof enabled === "boolean") demoEmailSignIn = enabled;
-      const notify = (body as { notifyUnknown?: unknown } | undefined)
-        ?.notifyUnknown;
-      if (typeof notify === "boolean") demoNotifyUnknown = notify;
     }
     return {
       enabled: demoEmailSignIn,
       live: demoEmailSignIn && demoMailSettings.configured,
       blockers,
-      notifyUnknown: demoNotifyUnknown,
     } satisfies EmailSignInWire;
   }
   if (pathname === "/api/mail-settings") {

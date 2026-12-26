@@ -10,8 +10,8 @@
 //     owner the open card is for;
 //   - one card per address in 30 days; at most 5 addresses carded in 24
 //     hours, however many owners; a dropped address stores nothing; the
-//     setting off or a stopped server writes nothing; a bad seen file opens
-//     no card and is left as it is;
+//     switch off or a stopped server writes nothing; a bad seen file opens
+//     no card and is left as it is; no other setting turns the cards off;
 //   - a card closes when its owner dismisses it, when a member holds its
 //     address, or when its side entry is 30 days old; the side entry goes
 //     with the last card; boot drops what has no card;
@@ -43,6 +43,7 @@ import {
   sweepUnknownEmails,
   _testSetUnknownEmailClock,
 } from "../mail/unknown-email.ts";
+import { EMAIL_SIGN_IN_FILE } from "../mail/email-sign-in-settings.ts";
 import * as managers from "../office-managers.ts";
 import { BACKUP_EXCLUSIONS } from "../backup-exclusions.ts";
 import { MOVE_BOUND_UNITS } from "../office-move-scope.ts";
@@ -360,37 +361,23 @@ describe("unknown email: limits and what is stored", () => {
     expect((await openCards(srv, owner)).length).toBe(6);
   });
 
-  it("the setting off writes nothing and keeps open cards; it is stored and needs no precondition", async () => {
+  // Task 279389bf: the setting that turned the cards off is gone. An office
+  // that had it off keeps the field in its file.
+  it("an old file with the cards turned off loads: the switch stays on and the card comes", async () => {
     const { srv, owner } = await office();
-    expect((await readSwitch(srv, owner)).body.notifyUnknown).toBe(true);
-    await unknown("first@unlisted.example");
-    expect((await openCards(srv, owner)).length).toBe(1);
-
-    // Off with the switch off too: no precondition, and `enabled` stays.
-    expect((await setSwitch(srv, owner, false)).status).toBe(200);
-    const off = await api(srv, "/api/email-sign-in", {
-      method: "PUT",
-      session: owner.rawSessionId,
-      body: { notifyUnknown: false },
-    });
-    expect(off.status).toBe(200);
-    expect(off.body).toMatchObject({ enabled: false, notifyUnknown: false });
-    expect((await setSwitch(srv, owner, true)).status).toBe(200);
-    expect((await readSwitch(srv, owner)).body).toMatchObject({
-      enabled: true,
-      notifyUnknown: false,
-    });
-
-    const seen = readFileSync(UNKNOWN_EMAILS_FILE);
-    const side = sideStore();
-    await unknown(STRANGER);
-    expect(readFileSync(UNKNOWN_EMAILS_FILE).equals(seen)).toBe(true);
-    expect(sideStore()).toBe(side);
-    // The open card stays.
-    expect((await openCards(srv, owner)).length).toBe(1);
-
+    writeFileSync(
+      EMAIL_SIGN_IN_FILE,
+      JSON.stringify({ enabled: true, notifyUnknown: false }),
+      { mode: 0o600 },
+    );
     const restarted = await srv.restart();
-    expect((await readSwitch(restarted, owner)).body.notifyUnknown).toBe(false);
+    expect((await readSwitch(restarted, owner)).body).toEqual({
+      enabled: true,
+      live: true,
+      blockers: [],
+    });
+    await unknown(STRANGER);
+    expect((await openCards(restarted, owner)).length).toBe(1);
   });
 
   it("the switch off: no card, nothing written", async () => {

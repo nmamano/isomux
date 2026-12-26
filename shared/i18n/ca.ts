@@ -1259,10 +1259,8 @@ Coses que pots fer per ell:
     "El correu de prova va al teu correu d'inici de sessió, a <link>Tu → Inici de sessió</link>.",
   "settings.emailSignIn.title": "Inici de sessió per correu",
   "settings.emailSignIn.hint":
-    "Els membres escriuen el seu correu a la pàgina d'inici de sessió i reben un enllaç per correu.",
+    "Els membres escriuen el seu correu a la pàgina d'inici de sessió i reben un codi per correu.",
   "settings.emailSignIn.enable": "Habilita l'inici de sessió per correu",
-  "settings.emailSignIn.notifyUnknown":
-    "Avisa els propietaris dels correus desconeguts",
   "settings.emailSignIn.needsMail":
     "Per activar-lo, primer configura el correu (Configuració → Oficina → Correu).",
   "settings.emailSignIn.needsPublicUrl":

@@ -32,11 +32,11 @@ The invitee opens the link and is signed in. No installs, no accounts, no passwo
 
 ## Sign in by email
 
-A member with a sign-in email types it on the sign-in page, and the office mails them a code. They type the code on the same page, in the same browser or Home Screen app. It works once, for 15 minutes, and five wrong codes end it. An owner sets the email on the member's `Sign-in` page or in `New member`, and their own in `Settings` → `You` → `General`. A member who signed in before confirms the address first, from a link the office mails them. The link also signs them in.
+A member with a sign-in email types it on the sign-in page, and the office mails them a code. They type the code on the same page, in the same browser or Home Screen app. It works once, for 15 minutes, and five wrong codes end it. An owner sets the email on the member's `Sign-in` page or in `New member`, and their own in `Settings` → `You` → `Sign-in`. A member who signed in before confirms the address first, from a link the office mails them. The link also signs them in.
 
-To turn it on, set up mail in `Settings` → `Office` → `Mail` (on Hosted, the `Isomux mail relay` needs only a key from your office's page), confirm your own sign-in email in `Settings` → `You` → `General`, and turn on `Email sign-in` in `Settings` → `Office` → `Access`. It needs external access with a Public URL.
+To turn it on, set up mail in `Settings` → `Office` → `Mail` (on Hosted, the `Isomux mail relay` needs only a key from your office's page), confirm your own sign-in email in `Settings` → `You` → `Sign-in`, and turn on `Email sign-in` in `Settings` → `Office` → `Sign-in`. It needs external access with a Public URL.
 
-When someone types an email that no member has, each owner gets a card in their Inbox. Anyone can type any address, so the card proves nothing about who asked. `Create member` opens `New member` with that email. After you create the member, click `Email sign-in steps to <email>` on their `Sign-in` page to tell them where to sign in. If the person is already a member, pick them in `Add to member` instead: Settings opens on them with that email in their sign-in email field, and `Save` adds it. To stop these cards, turn off `Tell owners about unknown emails` under `Email sign-in`.
+When someone types an email that no member has, each owner gets a card in their Inbox. Anyone can type any address, so the card proves nothing about who asked. `Create member` opens `New member` with that email. After you create the member, click `Email sign-in steps to <email>` on their `Sign-in` page to tell them where to sign in. If the person is already a member, pick them in `Add to member` instead: Settings opens on them with that email in their sign-in email field, and `Save` adds it.
 
 ## Limit a member
 
@@ -93,13 +93,13 @@ In `Settings` → `Members` → `Removed members`, pick `Restore`. The member co
 
 Until you turn on external access, the office answers only on its own machine or through an SSH tunnel. To open it to other devices, first make the machine reachable: see the [private Tailscale](hosting-private.md), [Tailscale Funnel](hosting-funnel.md) and [own domain](hosting-domain.md) guides. Then:
 
-1. Open `Settings` → `Office` → `Access`.
+1. Open `Settings` → `Office` → `Address`.
 2. Turn on `Enable external access` and enter the `Public URL`, the address other devices open (for example `https://my-mac-mini.<your-tailnet>.ts.net`).
 3. Save. Copy the sign-in link that the pane shows. It expires after 1 hour.
 4. Restart Isomux: `systemctl --user restart isomux` for a user service, `sudo systemctl restart isomux` for a system one.
 5. Open the sign-in link at the new address.
 
-Hosted offices show their address in the `Access` pane, read-only. Isomux manages it.
+Hosted offices show their address in the `Address` pane, read-only. Isomux manages it.
 
 ## Locked out as owner
 

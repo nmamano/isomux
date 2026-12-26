@@ -80,10 +80,8 @@ const BLOCKER_MESSAGES: Record<EmailSignInBlocker, string> = {
 };
 
 function emailSignInWire(userId: string | null): EmailSignInWire {
-  const stored = loadEmailSignIn();
   return {
-    enabled: stored.enabled,
-    notifyUnknown: stored.notifyUnknown,
+    enabled: loadEmailSignIn().enabled,
     live: emailSignInLive(),
     blockers: userId ? emailSignInBlockers(userId) : ["own_email_unconfirmed"],
   };
@@ -333,28 +331,16 @@ export function memberEmailHandlers(
     // while one of its preconditions is missing; a turn-off always works.
     "emailSignIn.get": (ctx) => ok(emailSignInWire(ctx.identity.userId)),
 
-    // Each field is optional; a field left out keeps its stored value.
-    // Owners hear about unknown emails (notifyUnknown, part 4) needs no
-    // precondition.
     "emailSignIn.set": (ctx) => {
-      const body = isObject(ctx.body) ? ctx.body : {};
-      const { enabled, notifyUnknown } = body;
-      if (
-        (enabled !== undefined && typeof enabled !== "boolean") ||
-        (notifyUnknown !== undefined && typeof notifyUnknown !== "boolean") ||
-        (enabled === undefined && notifyUnknown === undefined)
-      )
-        return fail(422, "invalid_request");
-      if (enabled === true) {
+      const enabled = isObject(ctx.body) ? ctx.body.enabled : undefined;
+      if (typeof enabled !== "boolean") return fail(422, "invalid_request");
+      if (enabled) {
         const blocker = ctx.identity.userId
           ? emailSignInBlockers(ctx.identity.userId)[0]
           : "own_email_unconfirmed";
         if (blocker) return fail(409, blocker, BLOCKER_MESSAGES[blocker]);
       }
-      saveEmailSignIn({
-        ...(enabled !== undefined ? { enabled } : {}),
-        ...(notifyUnknown !== undefined ? { notifyUnknown } : {}),
-      });
+      saveEmailSignIn({ enabled });
       return ok(emailSignInWire(ctx.identity.userId));
     },
 

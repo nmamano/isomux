@@ -74,13 +74,9 @@ export interface EmailSignInWire {
   live: boolean;
   // What stops the caller from turning it on now (empty: nothing).
   blockers: EmailSignInBlockerWire[];
-  // Tell owners about unknown emails (part 4).
-  notifyUnknown: boolean;
 }
-// Each field is optional; a field left out keeps its stored value.
 export interface EmailSignInReq {
-  enabled?: boolean;
-  notifyUnknown?: boolean;
+  enabled: boolean;
 }
 // POST /api/users/:username/email/sign-in-link (part 4) - an office owner
 // mails a member who never signed in the office address, where they sign in

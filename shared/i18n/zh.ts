@@ -1122,9 +1122,8 @@ export const zh: Catalog = {
     "测试邮件会发送到你的登录邮箱，在<link>你 → 登录</link>中设置。",
   "settings.emailSignIn.title": "邮箱登录",
   "settings.emailSignIn.hint":
-    "成员在登录页输入邮箱，就会收到一封带登录链接的邮件。",
+    "成员在登录页输入邮箱，就会收到一封带验证码的邮件。",
   "settings.emailSignIn.enable": "启用邮箱登录",
-  "settings.emailSignIn.notifyUnknown": "有未知邮箱时通知所有者",
   "settings.emailSignIn.needsMail":
     "要开启，请先设置邮件（设置 → 办公室 → 邮件）。",
   "settings.emailSignIn.needsPublicUrl":

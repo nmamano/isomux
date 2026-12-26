@@ -39,7 +39,7 @@ import {
   unknownEmailPageKey,
 } from "../unknown-email-key.ts";
 import { MAIL_DIR, ensureMailDir, findMemberByEmail } from "./member-emails.ts";
-import { emailSignInLive, loadEmailSignIn } from "./email-sign-in-settings.ts";
+import { emailSignInLive } from "./email-sign-in-settings.ts";
 
 export const UNKNOWN_EMAIL_KEY_FILE = join(MAIL_DIR, "unknown-email-key");
 export const UNKNOWN_EMAILS_FILE = join(MAIL_DIR, "unknown-emails.json");
@@ -151,18 +151,18 @@ function hmacKey(): Buffer | null {
   }
 }
 
-// The deferred job's part for an address no member holds. In order: the
-// setting (off: nothing is written), stillCurrent, the 30-day check, the day
-// cap (a dropped address stores nothing), then the seen hash and the day
-// count, then the side entry under a new random key, then the owners' cards
-// (the hook). No await runs from the stillCurrent check to the last write.
-// Never throws.
+// The deferred job's part for an address no member holds. In order: email
+// sign-in is live (if not, nothing is written), stillCurrent, the 30-day
+// check, the day cap (a dropped address stores nothing), then the seen hash
+// and the day count, then the side entry under a new random key, then the
+// owners' cards (the hook). No await runs from the stillCurrent check to the
+// last write. Never throws.
 export function noteUnknownEmail(
   email: string,
   stillCurrent: () => boolean,
 ): void {
   try {
-    if (!loadEmailSignIn().notifyUnknown || !emailSignInLive()) return;
+    if (!emailSignInLive()) return;
     if (!stillCurrent()) return;
     const t = now();
     const state = readSeen();

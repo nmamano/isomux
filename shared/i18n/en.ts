@@ -1237,9 +1237,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The test mail goes to your sign-in email, in <link>You → Sign-in</link>.",
   "settings.emailSignIn.title": "Email sign-in",
   "settings.emailSignIn.hint":
-    "Members type their email on the sign-in page and get a sign-in link by mail.",
+    "Members type their email on the sign-in page and get a sign-in code by mail.",
   "settings.emailSignIn.enable": "Enable email sign-in",
-  "settings.emailSignIn.notifyUnknown": "Tell owners about unknown emails",
   "settings.emailSignIn.needsMail":
     "To turn it on, set up mail first (Settings → Office → Mail).",
   "settings.emailSignIn.needsPublicUrl":

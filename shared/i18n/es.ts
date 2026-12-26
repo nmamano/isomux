@@ -1262,10 +1262,8 @@ Cosas que puedes hacer por él:
     "El correo de prueba va a tu correo de inicio de sesión, en <link>Tú → Inicio de sesión</link>.",
   "settings.emailSignIn.title": "Inicio de sesión por correo",
   "settings.emailSignIn.hint":
-    "Los miembros escriben su correo en la página de inicio de sesión y reciben un enlace por correo.",
+    "Los miembros escriben su correo en la página de inicio de sesión y reciben un código por correo.",
   "settings.emailSignIn.enable": "Habilitar el inicio de sesión por correo",
-  "settings.emailSignIn.notifyUnknown":
-    "Avisar a los propietarios de correos desconocidos",
   "settings.emailSignIn.needsMail":
     "Para activarlo, primero configura el correo (Ajustes → Oficina → Correo).",
   "settings.emailSignIn.needsPublicUrl":
