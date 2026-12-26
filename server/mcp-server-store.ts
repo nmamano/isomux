@@ -303,6 +303,18 @@ export function createMcpServerStore(
       return read(scope).flatMap((s) => s.oauth?.ownedSecrets ?? []);
     },
 
+    // Each server with the secrets it uses: the one it names and the ones
+    // its sign-in owns. Throws when the file cannot be read.
+    secretsUsed(scope: SecretScope): { name: string; secrets: string[] }[] {
+      return read(scope).map((s) => ({
+        name: s.name,
+        secrets: [
+          ...(s.secret === null ? [] : [s.secret]),
+          ...(s.oauth?.ownedSecrets ?? []),
+        ],
+      }));
+    },
+
     // The member scopes that have a file, and the office.
     scopes(): SecretScope[] {
       let users: string[] = [];

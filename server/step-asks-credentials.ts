@@ -1,11 +1,13 @@
-// Action steps on a member's credentials: sign-in links, sessions and
-// API tokens. One family of server/step-asks.ts (STEP_FAMILY in
+// Action steps on credentials: sign-in links, sessions, API tokens and
+// secrets. One family of server/step-asks.ts (STEP_FAMILY in
 // server/step-asks-common.ts).
 
 import type { ActionStepRequest, AskStep } from "../shared/types.ts";
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
 import { parseApiTokenCreate } from "./routes/handlers/api-tokens.ts";
 import { normalizeEmail } from "../shared/member-email.ts";
+import { checkSecretName } from "../shared/secret-hosts.ts";
+import { SecretStoreUnreadableError } from "./secret-store.ts";
 import type {
   StepAskDeps,
   StepFailure,
@@ -18,7 +20,9 @@ import {
   invalid,
   nameRefusal,
   notAllowed,
+  stepScope,
   unknownMember,
+  unknownSecret,
   unknownSession,
   unknownToken,
   type CompleteInput,
@@ -27,6 +31,46 @@ import {
 } from "./step-asks-common.ts";
 
 type S = FamilyStep<"credentials">;
+type SecretStep = Extract<S, { kind: "secret-delete" }>;
+
+// The secret a step names now, or the answer when there is none or the file
+// cannot be read (secrets_unreadable, as the secrets routes answer).
+function secretNow(
+  runs: StepRunDeps,
+  step: Pick<SecretStep, "name" | "scope" | "ownerUserId">,
+): { ok: true; createdAt: number } | StepFailure {
+  const scope = stepScope(step);
+  try {
+    const secret = scope && runs.secret(scope, step.name);
+    return secret ? { ok: true, createdAt: secret.createdAt } : unknownSecret();
+  } catch (error) {
+    if (!(error instanceof SecretStoreUnreadableError)) throw error;
+    return {
+      ok: false,
+      status: 500,
+      code: "secrets_unreadable",
+      message: error.message,
+    };
+  }
+}
+
+// The Integrations page's delete of the secret: by the owner's name now, so a
+// rename after the create is safe. Null when that member is gone.
+function secretRoute(
+  runs: StepRunDeps,
+  step: Pick<SecretStep, "name" | "scope" | "ownerUserId">,
+): StepRoute | null {
+  const name = encodeURIComponent(step.name);
+  if (step.scope === "office")
+    return { method: "DELETE", path: `/api/office/secrets/${name}` };
+  const owner = step.ownerUserId ? runs.member(step.ownerUserId) : null;
+  return owner
+    ? {
+        method: "DELETE",
+        path: `/api/users/${encodeURIComponent(owner.name)}/secrets/${name}`,
+      }
+    : null;
+}
 
 // What the agent reads when the step is done. `target` names the agent or
 // member an action step changes.
@@ -54,6 +98,8 @@ function doneLine(step: S, target: string): LogMessage {
       return step.email === null
         ? msg("systemEntries.stepAsk.memberEmailRemoved", { member: target })
         : msg("systemEntries.stepAsk.memberEmailSet", { member: target });
+    case "secret-delete":
+      return msg("systemEntries.stepAsk.secretDeleted", { name: step.name });
   }
 }
 
@@ -126,6 +172,16 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
             .memberSessions(step.userId)
             .some((v) => v.prefix === step.sessionPrefix)
         );
+      // That secret is gone, also when one was made again under its name. A
+      // file that cannot be read throws, so the ask stays open.
+      case "secret-delete": {
+        const scope = stepScope(step);
+        return (
+          !!deps.runs &&
+          !!scope &&
+          deps.runs.secret(scope, step.name)?.createdAt !== step.secretCreatedAt
+        );
+      }
     }
   }
 
@@ -252,6 +308,55 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
         return {
           ok: true,
           step: { kind, tokenId: body.tokenId, userId: token.userId },
+        };
+      }
+      // Every refusal of the member comes before the lookup, so a create never
+      // tells the agent of one who may not delete a secret whether it exists.
+      // No answer repeats the name: it can be a value in the wrong field.
+      case "secret-delete": {
+        if (checkSecretName(body.name) !== null)
+          return invalid("step.name is a secret's name");
+        if (!deps.runs) return invalid("this office runs no action steps");
+        const personal = input.scope === "personal";
+        if (personal && !input.managerUserId)
+          return {
+            ok: false,
+            status: 409,
+            code: "no_manager",
+            message: "this agent has no manager, so it has no personal secrets",
+          };
+        const deny = () =>
+          notAllowed(
+            personal
+              ? "only the manager or an office owner can delete the manager's secret"
+              : "only an office owner can delete an office secret",
+          );
+        // Who may sign in to an MCP server of the scope is who may delete a
+        // secret of it: the same facts and the same rule of step.name.
+        const refused = nameRefusal(
+          {
+            kind: "mcp-sign-in",
+            scope: personal ? "personal" : "office",
+            memberUserId,
+            managerUserId: input.managerUserId,
+            isOfficeOwner,
+          },
+          deny,
+        );
+        if (refused) return refused;
+        const secret = {
+          name: body.name as string,
+          scope: personal ? ("personal" as const) : ("office" as const),
+          ...(personal ? { ownerUserId: input.managerUserId! } : {}),
+        };
+        const route = secretRoute(deps.runs, secret);
+        if (!route) return unknownMember();
+        if (deps.runs.authorizeAs(memberUserId, route)) return deny();
+        const now = secretNow(deps.runs, secret);
+        if (!now.ok) return now;
+        return {
+          ok: true,
+          step: { kind, ...secret, secretCreatedAt: now.createdAt },
         };
       }
     }
@@ -381,6 +486,14 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
           ],
         };
       }
+      case "secret-delete": {
+        if (!deps.runs) return invalid("this office runs no action steps");
+        const now = secretNow(deps.runs, step);
+        if (!now.ok) return now;
+        if (now.createdAt !== step.secretCreatedAt) return unknownSecret();
+        const route = secretRoute(deps.runs, step);
+        return route ? { ok: true, routes: [route] } : unknownMember();
+      }
     }
   }
 
@@ -496,6 +609,9 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
           ? unknownToken()
           : null;
       }
+      // Judged in complete, before its lookup.
+      case "secret-delete":
+        return null;
     }
   }
 

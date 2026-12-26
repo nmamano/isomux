@@ -444,6 +444,7 @@ import { probeOffice, type OfficeProbeOptions } from "./office-card.ts";
 import { createOfficeNameCache } from "./office-name-cache.ts";
 import { userEnvHandlers } from "./routes/handlers/user-env.ts";
 import { secretsHandlers } from "./routes/handlers/secrets.ts";
+import { secretUsers } from "./secret-users.ts";
 import { secretRequestHandlers } from "./routes/handlers/secret-requests.ts";
 import {
   createSecretRequests,
@@ -1015,6 +1016,8 @@ async function secretsChanged(): Promise<void> {
   try {
     await secretsRuntime.changed();
   } finally {
+    // First: it reads only the store, and what follows can throw.
+    stepsChanged();
     // A secret with a voice key's name takes the variable's place.
     resendSessionContexts();
     await appSecrets.sync();
@@ -3804,6 +3807,7 @@ function buildExecutorDeps(
       },
       browser: (userId, browserId) =>
         extensionService?.browserAccess(userId, browserId) ?? null,
+      secrets: secretStore,
       appSeenBy: (identity, app) => {
         const facts = appVisibilityFacts(app);
         return appListForm(facts, appViewerFacts(identity, facts)) !== null;
@@ -5078,6 +5082,10 @@ function buildExecutorDeps(
     secretsHandlers({
       store: mcpSources.secrets,
       onChanged: () => secretsChanged(),
+      usedBy: (scope) =>
+        secretUsers(scope, mcpSources.servers, githubLinks, (id) =>
+          Boolean(agentManager.roomById(id)),
+        ),
       appFor: (name) => {
         const record = appRegistry.get(name);
         return record
@@ -5250,6 +5258,7 @@ function buildExecutorDeps(
     secrets: mcpSources.secrets,
     fetch: connectionTestFetch,
     redirectUri: () => `${buildPublicOrigin().origin}/api/mcp-oauth/callback`,
+    secretsRemoved: stepsChanged,
   });
   register(
     mcpServersHandlers({

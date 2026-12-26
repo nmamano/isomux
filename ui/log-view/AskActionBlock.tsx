@@ -14,7 +14,8 @@
 // device (member-sessions), their unused links taken back
 // (sign-in-links-revoke), one session ended (session-revoke, task 43b67f3a),
 // a personal API token (api-token), a token revoked
-// (api-token-revoke) and the office's outside access (office-access). A link
+// (api-token-revoke), a secret deleted (secret-delete, task 07fddc2a) and the
+// office's outside access (office-access). A link
 // or token the Apply makes goes to the store's askResults, which outlive this
 // card: the ask closes as it is made, often before the Apply answers.
 // Part 5: a member's removal (member-remove), restore (member-restore) and
@@ -28,7 +29,7 @@
 // Task 8852553c: a member's sign-in link given another 3 days
 // (sign-in-link-extend) and a member's avatar (member-avatar).
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { useAppState, useDispatch, type AskResult } from "../store.tsx";
 import { updateScreen } from "../update-watch.ts";
@@ -54,6 +55,7 @@ import type {
   PrunePlanWire,
   PruneResultWire,
   RemovedMemberListRes,
+  SecretListRes,
 } from "../../shared/contract-shapes.ts";
 import { categoryLabel, sizeText } from "../components/StoragePane.tsx";
 import { formatSince } from "../components/access-shared.tsx";
@@ -140,6 +142,8 @@ export function actionButtonKey(step: ActionStepRequest): PlainMessageKey {
       return "asks.action.button.signInLinksRevoke";
     case "api-token-revoke":
       return "asks.action.button.apiTokenRevoke";
+    case "secret-delete":
+      return "asks.action.button.secretDelete";
     case "member-room":
       return step.grant
         ? "asks.action.button.roomGrant"
@@ -304,6 +308,14 @@ export function AskActionBlock({
       ? `/api/users/${encodeURIComponent(owner.name)}/api-tokens`
       : null;
   }
+  // The list of the secrets that a secret-delete step's secret is in.
+  function secretsPath(s: Step<"secret-delete">): string | null {
+    if (s.scope === "office") return "/api/office/secrets";
+    const owner = s.ownerUserId ? memberOf(users, s.ownerUserId) : undefined;
+    return owner
+      ? `/api/users/${encodeURIComponent(owner.name)}/secrets`
+      : null;
+  }
   // A browser-access step reads the viewer's browsers, so only the member
   // the ask is for reads them.
   const browserMember =
@@ -313,7 +325,7 @@ export function AskActionBlock({
   // The settings the state does not carry, read when the card shows: the
   // office settings (again on each office settings change), the backup
   // settings, the member's rooms, hidden ones included, the access settings,
-  // and the tokens of a token's owner.
+  // the tokens of a token's owner, and the secrets of a secret's scope.
   const read =
     step.kind === "office-settings"
       ? "/api/office/settings"
@@ -333,10 +345,14 @@ export function AskActionBlock({
                     ? "/api/storage/retention"
                     : step.kind === "app-public"
                       ? "/api/apps"
-                      : browserMember
-                        ? "/api/me/browser"
-                        : null;
+                      : step.kind === "secret-delete"
+                        ? secretsPath(step)
+                        : browserMember
+                          ? "/api/me/browser"
+                          : null;
   const [fetched, setFetched] = useState<unknown>(undefined);
+  // The path whose read last ended, answered or failed.
+  const [readEnded, setReadEnded] = useState<string | null>(null);
   // Counts up to read again: after a refused Apply of a browser-access step,
   // and while its browser has not told its setting.
   const [reads, setReads] = useState(0);
@@ -353,7 +369,9 @@ export function AskActionBlock({
       })
       .catch(() => {})
       .finally(() => {
-        if (live) setStale(false);
+        if (!live) return;
+        setStale(false);
+        setReadEnded(read);
       });
     return () => {
       live = false;
@@ -405,7 +423,7 @@ export function AskActionBlock({
   const [preview, setPreview] = useState<PrunePlanWire | null>(null);
   // Nil's UI rule (AGENTS.md, 2026-11-05): a destructive Apply asks again
   // before it runs, as the card has no Undo: a removal, a delete for good, a
-  // prune, a sign-out, a revoke, a room access taken away, an owner made a
+  // prune, a sign-out, a revoke, a secret, a room access taken away, an owner made a
   // member, an app opened to everyone, and an update (its restart cuts every turn, with no way back). A
   // prune's first click is its preview. The others run on the first click:
   // the card already shows what they change.
@@ -417,6 +435,7 @@ export function AskActionBlock({
     step.kind === "session-revoke" ||
     step.kind === "sign-in-links-revoke" ||
     step.kind === "api-token-revoke" ||
+    step.kind === "secret-delete" ||
     step.kind === "office-update" ||
     step.kind === "app-public" ||
     (step.kind === "member-room" && !step.grant) ||
@@ -1626,6 +1645,110 @@ export function AskActionBlock({
     };
   }
 
+  function secretDeleteView(s: Step<"secret-delete">): ActionView {
+    // Another member's secret names them.
+    const owner =
+      s.ownerUserId && s.ownerUserId !== memberUserId
+        ? (memberById(s.ownerUserId)?.name ?? s.ownerUserId)
+        : null;
+    const loading = read !== null && readEnded !== read;
+    const secret = (fetched as SecretListRes | undefined)?.secrets?.find(
+      (row) => row.name === s.name && row.createdAt === s.secretCreatedAt,
+    );
+    // The list said all of it: else the line never says that nothing uses it.
+    const known = !!secret?.usedBy;
+    const used = [
+      ...(secret?.apps ?? []).map((name) => ({
+        key: "asks.action.secretUser.app" as const,
+        name,
+      })),
+      ...(secret?.usedBy?.mcpServers ?? []).map((name) => ({
+        key: "asks.action.secretUser.mcpServer" as const,
+        name,
+      })),
+      ...(secret?.usedBy?.roomIds ?? [])
+        .map(
+          (id) =>
+            (
+              rooms.find((r) => r.id === id) ??
+              allRooms.find((r) => r.id === id)
+            )?.name ?? id,
+        )
+        .sort((a, b) => a.localeCompare(b, language))
+        .map((name) => ({
+          key: "asks.action.secretUser.room" as const,
+          name,
+        })),
+    ];
+    const usedList = new Intl.ListFormat(language, { type: "conjunction" })
+      .formatToParts(used.map((_, index) => String(index)))
+      .map((part, index) => {
+        if (part.type !== "element") return part.value;
+        const user = used[Number(part.value)];
+        return (
+          <Fragment key={index}>
+            {rich(user.key, { name: <Data>{user.name}</Data> })}
+          </Fragment>
+        );
+      });
+    return {
+      name: s.name,
+      requested: { value: "deleted", label: t("asks.action.secretDeleted") },
+      lines: [
+        (owner || s.scope === "office") && (
+          <div
+            key="owner"
+            data-ask-secret-owner={owner ? "member" : "office"}
+            style={{ fontSize: small }}
+          >
+            {owner
+              ? rich("asks.action.secretOwner", {
+                  member: <Data>{owner}</Data>,
+                })
+              : t("integrations.office")}
+          </div>
+        ),
+        <div key="hint" style={muted}>
+          {s.scope === "office"
+            ? t("asks.action.secretHint.office")
+            : owner
+              ? rich("asks.action.secretHint.member", {
+                  member: <Data>{owner}</Data>,
+                })
+              : t("asks.action.secretHint.self")}
+        </div>,
+        <div
+          key="used"
+          data-ask-secret-used-by={
+            loading ? "loading" : known ? "known" : "unread"
+          }
+          // On a phone the names often take two lines: the button keeps its
+          // place when they come.
+          style={{ fontSize: small, minHeight: isMobile ? "3em" : undefined }}
+        >
+          {loading
+            ? rich("asks.action.secretUsedBy", { users: <LoadingDots /> })
+            : used.length > 0
+              ? rich(
+                  known
+                    ? "asks.action.secretUsedBy"
+                    : "asks.action.secretUsedByPart",
+                  { users: usedList },
+                )
+              : t(
+                  known
+                    ? "asks.action.secretUnused"
+                    : "asks.action.secretUseUnread",
+                )}
+        </div>,
+      ],
+      marks: {},
+      gone: null,
+      // The member who confirms has seen what uses it.
+      waiting: loading,
+    };
+  }
+
   function officeAccessView(s: Step<"office-access">): ActionView {
     const now = fetched as AccessSettings | undefined;
     const address = (origin: string | null) =>
@@ -2170,6 +2293,8 @@ export function AskActionBlock({
         return browserAccessView(step);
       case "app-public":
         return appPublicView(step);
+      case "secret-delete":
+        return secretDeleteView(step);
     }
   })();
 

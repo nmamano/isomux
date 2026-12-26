@@ -235,6 +235,15 @@ export interface SecretWire {
   // Present on a secret of a restored member: its value was deleted at the
   // removal (task 321e7b8e), and nothing reads it until a new one is set.
   needsValue?: true;
+  // What else of the scope uses it (task 07fddc2a), in the full rows of the
+  // list only. Absent when it could not be read.
+  usedBy?: SecretUsedBy;
+}
+// The MCP servers that send the secret or keep their sign-in in it, and the
+// open rooms whose GitHub issues link reads it (an office secret only).
+export interface SecretUsedBy {
+  mcpServers: string[];
+  roomIds: string[];
 }
 export interface SecretListRes {
   secrets: SecretWire[];

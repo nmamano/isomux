@@ -20,7 +20,8 @@ import {
 
 export type StepNameRequest = Extract<PolicyRequest, { action: "step.name" }>;
 
-// The step kinds with a naming rule of their own.
+// The step kinds with a naming rule of their own. A secret-delete step is
+// judged as mcp-sign-in: the same scopes, the same facts, the same answer.
 export type StepNameKind =
   | "sign-in-link-extend"
   | "member-email"

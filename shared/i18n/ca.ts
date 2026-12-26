@@ -2843,6 +2843,7 @@ Coses que pots fer per ell:
   "asks.action.button.sessionRevoke": "Revoca la sessió",
   "asks.action.button.signInLinksRevoke": "Revoca els enllaços",
   "asks.action.button.apiTokenRevoke": "Revoca el token",
+  "asks.action.button.secretDelete": "Elimina el secret",
   "asks.action.button.roomGrant": "Dona accés",
   "asks.action.button.roomRemove": "Treu l'accés",
   "asks.action.button.makeOwner": "Fes-lo propietari",
@@ -2970,6 +2971,23 @@ Coses que pots fer per ell:
   "asks.action.tokenOwner": "És de {member}",
   "asks.action.tokenRevokeHint":
     "Els scripts que fan servir aquest token deixen de funcionar.",
+  "asks.action.secretDeleted": "Eliminat",
+  "asks.action.secretOwner": "És de {member}",
+  "asks.action.secretUsedBy": "El fan servir: {users}",
+  "asks.action.secretUsedByPart":
+    "El fan servir: {users}. No s'ha pogut comprovar si hi ha altres usos.",
+  "asks.action.secretUnused":
+    "No el fa servir cap app, servidor MCP ni enllaç a incidències de GitHub.",
+  "asks.action.secretUseUnread": "No s'ha pogut comprovar què el fa servir.",
+  "asks.action.secretUser.app": "{name} (app)",
+  "asks.action.secretUser.mcpServer": "{name} (servidor MCP)",
+  "asks.action.secretUser.room": "{name} (incidències de GitHub)",
+  "asks.action.secretHint.self":
+    "Els teus agents ja no el podran fer servir. Això no es pot desfer.",
+  "asks.action.secretHint.member":
+    "Els agents de {member} ja no el podran fer servir. Això no es pot desfer.",
+  "asks.action.secretHint.office":
+    "Els agents de l'oficina ja no el podran fer servir. Això no es pot desfer.",
   "asks.action.accessNoAddress": "Cap",
   "asks.action.accessRestart":
     "S'aplica quan reiniciïs Isomux. Aplicar no el reinicia.",
@@ -5017,6 +5035,7 @@ Coses que pots fer per ell:
     "Enllaços d'inici de sessió de {member} retirats.",
   "systemEntries.stepAsk.apiTokenMade": "Token d'API {name} creat.",
   "systemEntries.stepAsk.apiTokenRevoked": "Token d'API revocat.",
+  "systemEntries.stepAsk.secretDeleted": "Secret {name} eliminat.",
   "systemEntries.stepAsk.officeAccessSet": "Accés extern configurat.",
   "systemEntries.stepAsk.memberRemoved": "{member} eliminat.",
   "systemEntries.stepAsk.memberRestored": "{member} restaurat.",

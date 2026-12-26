@@ -45,6 +45,7 @@ import type {
   SecretCreateReq,
   SecretRotateReq,
   SecretUpdateReq,
+  SecretUsedBy,
   SecretWire,
 } from "../../../shared/contract-shapes.ts";
 import { callerIsIntegrationOwner, memberSubject } from "./member-subject.ts";
@@ -78,6 +79,9 @@ export interface SecretsDeps {
   appFor?: (
     name: string,
   ) => { name: string; createdAt: number; userId: string | null } | null;
+  // What else uses each secret of the scope, by the secret's name (task
+  // 07fddc2a). It throws when it cannot tell.
+  usedBy?: (scope: SecretScope) => (name: string) => SecretUsedBy;
 }
 
 const CREATE_KEYS: string[] = [
@@ -113,6 +117,23 @@ function bodyWith(
 // SecretWire later does not reach members.
 function officeSecretSummary(secret: SecretWire): OfficeSecretSummaryWire {
   return { name: secret.name, hosts: [...secret.hosts], note: secret.note };
+}
+
+// The rows with what uses each one, or as they are when that cannot be read:
+// a part of it would say that nothing else uses a secret.
+function withUsedBy(
+  deps: SecretsDeps,
+  scope: SecretScope,
+  secrets: SecretWire[],
+): SecretWire[] {
+  if (!deps.usedBy) return secrets;
+  try {
+    const usedBy = deps.usedBy(scope);
+    return secrets.map((s) => ({ ...s, usedBy: usedBy(s.name) }));
+  } catch {
+    console.error("[secrets] what uses the secrets could not be read");
+    return secrets;
+  }
 }
 
 const invalidRequest = () =>
@@ -279,7 +300,7 @@ function scopedHandlers(
         !callerIsIntegrationOwner(ctx, deps.isOfficeOwnerUserId)
       )
         return ok({ secrets: secrets.map(officeSecretSummary) });
-      return ok({ secrets });
+      return ok({ secrets: withUsedBy(deps, scope, secrets) });
     },
     reveal: (ctx) => {
       const scope = scopeOf(ctx);

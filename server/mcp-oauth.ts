@@ -45,6 +45,8 @@ export interface McpOAuthDeps {
   fetch: McpOAuthFetch;
   // The callback URL on the office's own origin.
   redirectUri: () => string;
+  // Secrets of a sign-in were deleted here, which no secrets route sees.
+  secretsRemoved?: () => void;
   now?: () => number;
   timeoutMs?: number;
 }
@@ -394,7 +396,9 @@ export function createMcpOAuth(deps: McpOAuthDeps) {
   }
 
   function removeOwnedSecrets(scope: SecretScope, names: string[]): void {
+    if (names.length === 0) return;
     for (const name of names) deps.secrets.remove(scope, name);
+    deps.secretsRemoved?.();
   }
 
   function readSecret(scope: SecretScope, name: string | null): string | null {

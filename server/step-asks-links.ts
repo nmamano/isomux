@@ -15,7 +15,6 @@ import {
 } from "../shared/browser-extension-protocol.ts";
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
 import { storeOutdated } from "./browser-extension-display.ts";
-import type { SecretScope } from "./secret-store.ts";
 import type {
   StepAskDeps,
   StepFailure,
@@ -26,6 +25,7 @@ import {
   allSet,
   invalid,
   isObject,
+  stepScope,
   nameRefusal,
   notAllowed,
   unknownMember,
@@ -37,14 +37,6 @@ import {
 type S = FamilyStep<"links">;
 
 const PROVIDER_LABELS = { claude: "Claude", codex: "Codex" } as const;
-
-// The secrets scope of an MCP sign-in step.
-function mcpScope(
-  step: Extract<AskStep, { kind: "mcp-sign-in" }>,
-): SecretScope | null {
-  if (step.scope === "office") return { kind: "office" };
-  return step.ownerUserId ? { kind: "user", userId: step.ownerUserId } : null;
-}
 
 // What the agent reads when the step is done. `target` names the agent or
 // member an action step changes.
@@ -97,7 +89,7 @@ export function createLinkSteps(deps: StepAskDeps): StepFamily<S> {
       case "provider-sign-in":
         return deps.providerConnected(memberUserId, step.provider, step.scope);
       case "mcp-sign-in": {
-        const scope = mcpScope(step);
+        const scope = stepScope(step);
         return !!scope && !!deps.mcpServer(scope, step.name)?.signedIn;
       }
       case "browser-pairing":
@@ -273,7 +265,7 @@ export function createLinkSteps(deps: StepAskDeps): StepFamily<S> {
   // sign-in names a server of the scope that signs in with OAuth.
   function afterComplete(step: S): StepFailure | null {
     if (step.kind === "mcp-sign-in") {
-      const scope = mcpScope(step);
+      const scope = stepScope(step);
       const server = scope ? deps.mcpServer(scope, step.name) : null;
       if (!server)
         return {

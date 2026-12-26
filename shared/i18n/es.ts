@@ -2840,6 +2840,7 @@ Cosas que puedes hacer por él:
   "asks.action.button.sessionRevoke": "Revocar la sesión",
   "asks.action.button.signInLinksRevoke": "Revocar los enlaces",
   "asks.action.button.apiTokenRevoke": "Revocar el token",
+  "asks.action.button.secretDelete": "Eliminar el secreto",
   "asks.action.button.roomGrant": "Dar acceso",
   "asks.action.button.roomRemove": "Quitar el acceso",
   "asks.action.button.makeOwner": "Hacer propietario",
@@ -2970,6 +2971,23 @@ Cosas que puedes hacer por él:
   "asks.action.tokenOwner": "Es de {member}",
   "asks.action.tokenRevokeHint":
     "Los scripts que usan este token dejan de funcionar.",
+  "asks.action.secretDeleted": "Eliminado",
+  "asks.action.secretOwner": "Es de {member}",
+  "asks.action.secretUsedBy": "Lo usan: {users}",
+  "asks.action.secretUsedByPart":
+    "Lo usan: {users}. No se pudo comprobar si hay otros usos.",
+  "asks.action.secretUnused":
+    "No lo usa ninguna app, servidor MCP ni enlace a incidencias de GitHub.",
+  "asks.action.secretUseUnread": "No se pudo comprobar qué lo usa.",
+  "asks.action.secretUser.app": "{name} (app)",
+  "asks.action.secretUser.mcpServer": "{name} (servidor MCP)",
+  "asks.action.secretUser.room": "{name} (incidencias de GitHub)",
+  "asks.action.secretHint.self":
+    "Tus agentes ya no podrán usarlo. Esto no se puede deshacer.",
+  "asks.action.secretHint.member":
+    "Los agentes de {member} ya no podrán usarlo. Esto no se puede deshacer.",
+  "asks.action.secretHint.office":
+    "Los agentes de la oficina ya no podrán usarlo. Esto no se puede deshacer.",
   "asks.action.accessNoAddress": "Ninguna",
   "asks.action.accessRestart":
     "Se aplica cuando reinicies Isomux. Aplicar no lo reinicia.",
@@ -5012,6 +5030,7 @@ Cosas que puedes hacer por él:
     "Enlaces de inicio de sesión de {member} retirados.",
   "systemEntries.stepAsk.apiTokenMade": "Token de API {name} creado.",
   "systemEntries.stepAsk.apiTokenRevoked": "Token de API revocado.",
+  "systemEntries.stepAsk.secretDeleted": "Secreto {name} eliminado.",
   "systemEntries.stepAsk.officeAccessSet": "Acceso externo configurado.",
   "systemEntries.stepAsk.memberRemoved": "{member} eliminado.",
   "systemEntries.stepAsk.memberRestored": "{member} restaurado.",

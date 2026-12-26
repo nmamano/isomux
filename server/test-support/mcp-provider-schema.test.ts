@@ -195,6 +195,7 @@ const STEP_KINDS = [
   "office-access",
   "office-settings",
   "office-update",
+  "secret-delete",
   "session-revoke",
   "sign-in-link",
   "sign-in-link-extend",

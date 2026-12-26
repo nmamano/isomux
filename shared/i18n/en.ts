@@ -2762,6 +2762,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.button.sessionRevoke": "Revoke session",
   "asks.action.button.signInLinksRevoke": "Revoke links",
   "asks.action.button.apiTokenRevoke": "Revoke token",
+  "asks.action.button.secretDelete": "Delete secret",
   "asks.action.button.roomGrant": "Give access",
   "asks.action.button.roomRemove": "Remove access",
   "asks.action.button.makeOwner": "Make owner",
@@ -2881,6 +2882,23 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.sessionTimes": "Last seen {lastSeen}. Created {created}.",
   "asks.action.tokenOwner": "Belongs to {member}",
   "asks.action.tokenRevokeHint": "Scripts that use this token stop working.",
+  "asks.action.secretDeleted": "Deleted",
+  "asks.action.secretOwner": "Belongs to {member}",
+  "asks.action.secretUsedBy": "Used by {users}",
+  "asks.action.secretUsedByPart":
+    "Used by {users}. Could not check for other uses.",
+  "asks.action.secretUnused":
+    "No app, MCP server or GitHub issues link uses it.",
+  "asks.action.secretUseUnread": "Could not check what uses it.",
+  "asks.action.secretUser.app": "{name} (app)",
+  "asks.action.secretUser.mcpServer": "{name} (MCP server)",
+  "asks.action.secretUser.room": "{name} (GitHub issues)",
+  "asks.action.secretHint.self":
+    "Your agents can no longer use it. This cannot be undone.",
+  "asks.action.secretHint.member":
+    "{member}'s agents can no longer use it. This cannot be undone.",
+  "asks.action.secretHint.office":
+    "Agents in this office can no longer use it. This cannot be undone.",
   "asks.action.accessNoAddress": "None",
   "asks.action.accessRestart":
     "Takes effect after you restart Isomux. Apply does not restart it.",
@@ -4873,6 +4891,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Sign-in links of {member} taken back.",
   "systemEntries.stepAsk.apiTokenMade": "API token {name} made.",
   "systemEntries.stepAsk.apiTokenRevoked": "API token revoked.",
+  "systemEntries.stepAsk.secretDeleted": "Secret {name} deleted.",
   "systemEntries.stepAsk.officeAccessSet": "External access set.",
   "systemEntries.stepAsk.memberRemoved": "{member} removed.",
   "systemEntries.stepAsk.memberRestored": "{member} restored.",

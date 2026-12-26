@@ -958,6 +958,13 @@ export const REQUESTS: Record<string, RequestRow> = {
         },
       },
       {
+        ...stepAsk(async (b) => ({
+          kind: "secret-delete",
+          name: await b.make("secret"),
+        })),
+        kinds: { "step.name": "secret" },
+      },
+      {
         build: async (b) => ({
           ...text,
           member: b.w.owner.name,

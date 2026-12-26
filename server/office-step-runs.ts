@@ -47,6 +47,7 @@ import {
 import { matchRoute } from "./routes/match.ts";
 import { API_ROUTES } from "./routes/table.ts";
 import type { StepRunDeps } from "./step-asks.ts";
+import type { SecretStore } from "./secret-store.ts";
 import { loadBackupSettings } from "./backup.ts";
 import { loadLogRetentionSettings } from "./storage-retention.ts";
 import { getUser, getUserById, wouldDeleteLeaveNoOwner } from "./users.ts";
@@ -123,6 +124,7 @@ export function officeStepRuns(deps: {
   osUserRunning: StepRunDeps["osUserRunning"];
   osUserNames: StepRunDeps["osUserNames"];
   browser: StepRunDeps["browser"];
+  secrets: Pick<SecretStore, "list">;
   // Whether the app is in the list that this identity gets.
   appSeenBy: (identity: Identity, app: AppRecord) => boolean;
 }): StepRunDeps {
@@ -293,6 +295,8 @@ export function officeStepRuns(deps: {
     },
     osUserNames: deps.osUserNames,
     browser: deps.browser,
+    secret: (scope, name) =>
+      deps.secrets.list(scope).find((row) => row.name === name) ?? null,
     app: (askingAgentId, name) => {
       const app = appRegistry.get(name);
       if (!app) return null;

@@ -318,6 +318,9 @@ export interface StepRunDeps {
     seen: boolean;
     refusal(): { code: string; message: string } | null;
   } | null;
+  // The secret of this name in the scope, or null when there is none. Throws
+  // SecretStoreUnreadableError: an unreadable file never reads as deleted.
+  secret(scope: SecretScope, name: string): { createdAt: number } | null;
   // Whether the member passes the route's own authorization, as from the
   // page: the refusal, or null. Runs nothing.
   authorizeAs(
@@ -437,6 +440,8 @@ const STEP_KEYS: Record<AskStep["kind"], readonly string[]> = {
   "member-os-user": ["kind", "username", "on", "osUser", "existing"],
   "browser-access": ["kind", "browserId", "set"],
   "app-public": ["kind", "name"],
+  // The server fills ownerUserId and secretCreatedAt (task 07fddc2a).
+  "secret-delete": ["kind", "name", "scope"],
 } satisfies Record<AskStep["kind"], readonly (keyof AskStepReq)[]>;
 
 // The longest a create waits for the clock to pass a stored stamp.

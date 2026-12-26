@@ -476,6 +476,7 @@ const BUTTON_CASES: Record<
     sets: false,
     steps: [step({ kind: "api-token-revoke" })],
   },
+  "secret-delete": { sets: false, steps: [step({ kind: "secret-delete" })] },
   "member-room": {
     sets: false,
     steps: [
@@ -521,7 +522,7 @@ it("a step that sets values keeps Apply; each step that makes or ends something 
   const setters = cases.filter((c) => c.sets).flatMap((c) => c.steps);
   const actions = cases.filter((c) => !c.sets).flatMap((c) => c.steps);
   // The enabling condition: both sides hold steps.
-  expect([setters.length, actions.length]).toEqual([14, 23]);
+  expect([setters.length, actions.length]).toEqual([14, 24]);
   expect(
     setters
       .filter((s) => actionButtonKey(s) !== "asks.action.apply")

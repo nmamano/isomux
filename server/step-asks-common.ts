@@ -6,6 +6,7 @@
 import type { ActionStepRequest, AskStep } from "../shared/types.ts";
 import type { LogMessage } from "../shared/i18n/log-message.ts";
 import type { PolicyFailure } from "./policy/core.ts";
+import type { SecretScope } from "./secret-store.ts";
 import { stepNameAllowed, type StepNameInput } from "./policy/step-asks.ts";
 import type {
   StepFailure,
@@ -56,6 +57,17 @@ export const isObject = (v: unknown): v is Record<string, unknown> =>
 export const allSet = (set: object, now: Record<string, unknown>): boolean =>
   Object.entries(set).every(([key, value]) => now[key] === value);
 
+// The integrations scope of a step that stores its own: the office's, or the
+// member's it names (null: a personal one with no owner, which nothing
+// stores).
+export function stepScope(step: {
+  scope: "personal" | "office";
+  ownerUserId?: string;
+}): SecretScope | null {
+  if (step.scope === "office") return { kind: "office" };
+  return step.ownerUserId ? { kind: "user", userId: step.ownerUserId } : null;
+}
+
 export const unknownMember = (): StepFailure => ({
   ok: false,
   status: 422,
@@ -95,6 +107,13 @@ export const unknownToken = (): StepFailure => ({
   status: 422,
   code: "unknown_token",
   message: "no live API token with this id that this member can revoke",
+});
+// Also a secret made again under the name since the create.
+export const unknownSecret = (): StepFailure => ({
+  ok: false,
+  status: 422,
+  code: "unknown_secret",
+  message: "no secret with this name in this scope",
 });
 export const ownerHasNoPack = (): StepFailure => ({
   ok: false,
@@ -147,6 +166,7 @@ export const STEP_FAMILY = {
   "session-revoke": "credentials",
   "api-token": "credentials",
   "api-token-revoke": "credentials",
+  "secret-delete": "credentials",
   "office-settings": "office",
   "backup-settings": "office",
   "office-access": "office",

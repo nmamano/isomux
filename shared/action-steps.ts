@@ -184,7 +184,18 @@ export type ActionStepRequest =
   // An app opened to anyone with its address (server/app-public.ts), as
   // POST /api/apps/:name/publish does it. The agent names the app; the server
   // stores its createdAt, so an app registered again under the name is not it.
-  | { kind: "app-public"; name: string; appCreatedAt: number };
+  | { kind: "app-public"; name: string; appCreatedAt: number }
+  // One secret deleted (task 07fddc2a): the office's, or the manager's of the
+  // agent that asked (ownerUserId, set only for a personal one), as the
+  // Integrations page deletes it. The server stores the secret's createdAt,
+  // so a secret made again under the name is not it.
+  | {
+      kind: "secret-delete";
+      name: string;
+      scope: "personal" | "office";
+      ownerUserId?: string;
+      secretCreatedAt: number;
+    };
 
 // What a browser-access step sets. members are user ids (the agent may name
 // members by username; the server stores ids).
@@ -322,6 +333,7 @@ const ACTION_STEP_KINDS: ReadonlySet<string> = new Set<
   "member-os-user",
   "browser-access",
   "app-public",
+  "secret-delete",
 ]);
 
 // Whether a step is one the member runs from the card.
