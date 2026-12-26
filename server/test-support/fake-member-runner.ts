@@ -238,6 +238,16 @@ export function createFakeMemberRunner(opts: {
           mode: 0o777,
         });
         return exit(0);
+      case "is-enabled": {
+        const lines = rest.map((name) =>
+          fs.has(join(wantsDir, name))
+            ? "enabled"
+            : fs.has(join(unitDir, name))
+              ? "disabled"
+              : "not-found",
+        );
+        return exit(lines.includes("enabled") ? 0 : 1, lines.join("\n"));
+      }
       case "disable":
         fs.delete(join(wantsDir, unit));
         return exit(0);

@@ -16,7 +16,9 @@
 // - a lock disables and the unlock enables only the office's apps, and only
 //   where the office's supervisor has the enabled bit (task 367596bc);
 // - an app that may not run is started by no verb, on either host, and its
-//   unit still follows its record (task 009f2031).
+//   unit still follows its record (task 009f2031);
+// - ensureEnabled enables a unit that is not, on the app's own host (task
+//   98f28b60).
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -320,9 +322,10 @@ describe("the router sends each app to its owner's host", () => {
 
   it("goes straight to the office while no member is isolated", () => {
     const s = setup({ isolated: false });
+    s.office.regenerate(record());
     s.router.start("hello");
     expect([s.office.calls, s.connections.length]).toEqual([
-      ["start:hello"],
+      ["regenerate:hello", "start:hello"],
       0,
     ]);
   });
@@ -430,6 +433,42 @@ describe("an app that may not run", () => {
     expect(new Set(s.bit.changes)).toEqual(new Set(["enable:office-app"]));
     s.router.install(second);
     expect(running(s.office.calls)).toEqual(["install:office-two"]);
+  });
+});
+
+// Task 98f28b60: a boot pass can write a unit that is not enabled, and the
+// next reboot of the box would lose the app that a member then starts.
+describe("ensureEnabled", () => {
+  const WANTS = join(HOME, ".config/systemd/user/default.target.wants");
+  const enables = (runner: FakeMemberRunner) =>
+    verbs(runner).filter((v) => v.endsWith(" enable")).length;
+
+  // MUTANTS: the router's own enable, which skips a member's app (dies on the
+  // link); no read of the bit (dies on the second count).
+  it("enables a member's unit on her host, once", () => {
+    const s = setup();
+    s.router.regenerate(record());
+    const linked = () =>
+      s
+        .runner()
+        .appFiles("hello")
+        .some((p) => dirname(p) === WANTS);
+    // The enabling condition.
+    expect([linked(), enables(s.runner())]).toEqual([false, 0]);
+    s.router.ensureEnabled(record());
+    s.router.ensureEnabled(record());
+    expect([linked(), enables(s.runner())]).toEqual([true, 1]);
+    expect(s.office.calls).toEqual([]);
+  });
+
+  it("enables an office app's unit once, and does nothing where the office's supervisor has no enabled bit", () => {
+    const s = setup({ enabled: [] });
+    s.router.ensureEnabled(OFFICE_APP);
+    s.router.ensureEnabled(OFFICE_APP);
+    expect(s.bit.changes).toEqual(["enable:office-app"]);
+    const container = setup();
+    container.router.ensureEnabled(OFFICE_APP);
+    expect(container.office.calls).toEqual([]);
   });
 });
 

@@ -776,17 +776,63 @@ export function provisionAppToken(record: AppRecord): boolean {
   }
 }
 
-// A Start or Restart writes a lost or stale launcher first (task 0f82b4eb).
-export function ensureAppLauncher(name: string): void {
-  const record = appRegistry.get(name);
-  if (record) appSupervisor.ensureLauncher(record);
+// What an app with no unit on its host needs beside its unit: its data folder,
+// token and secrets file. False, and nothing written, when it has a unit. An
+// OS user switched off with the files kept leaves such apps (appsGiveUp,
+// member-app-move.ts).
+function prepareAppWithNoUnit(
+  app: AppRecord,
+  syncSecrets: () => void,
+): boolean {
+  if (appSupervisor.readUnitFile(app.name) !== null) return false;
+  appSupervisor.ensureDataDir(app);
+  ensureAppToken(app.name);
+  syncSecrets();
+  return true;
+}
+
+// Before a Start or Restart runs app `name`: refuses one that may not run, and
+// writes what its host lacks. The boot passes write a unit that is not
+// enabled, and no data folder.
+export function prepareAppStart(name: string, syncSecrets: () => void): void {
+  refuseAppThatMayNotRun(name);
+  const app = appRegistry.get(name);
+  if (!app) return;
+  if (prepareAppWithNoUnit(app, syncSecrets))
+    return appSupervisor.installStopped(app);
+  appSupervisor.ensureLauncher(app);
+  ensureAppToken(name);
+  // The app can start without these two.
+  for (const [what, step] of [
+    ["may have no data folder", () => appSupervisor.ensureDataDir(app)],
+    ["may not start at a reboot", () => appSupervisor.ensureEnabled(app)],
+  ] as const)
+    try {
+      step();
+    } catch (err) {
+      console.error(`[apps] "${name}" ${what}:`, err);
+    }
+}
+
+// After an edit of its record: the app's host gets the new files, and an app
+// that ran runs again. An app with no unit starts only when it was asked to
+// run: its first install failed.
+export function reinstallEditedApp(
+  app: AppRecord,
+  syncSecrets: () => void,
+): void {
+  refuseMovingApp(app);
+  if (prepareAppWithNoUnit(app, syncSecrets) && app.shouldRun === false)
+    return appSupervisor.installStopped(app);
+  appSupervisor.reinstall(app);
+  appProcessStarted(app.name);
 }
 
 // Before a start or restart: an app whose host holds no token that matches
 // its hash (a move whose install failed after the mint, a lost file) gets a
 // new one first, so the process starts with a token that verifies. A host
 // that cannot be read throws, as the start would.
-export function ensureAppToken(name: string): void {
+function ensureAppToken(name: string): void {
   const record = appRegistry.get(name);
   if (!record) return;
   const current = appSupervisor.readToken(name);

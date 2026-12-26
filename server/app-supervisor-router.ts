@@ -95,6 +95,9 @@ export interface AppSupervisorRouter extends AppSupervisor {
   // The app's files and an enabled unit, with no start: what an installed app
   // that was stopped has.
   installStopped(app: AppRecord): void;
+  // Enables the app's unit on its own host when it is not enabled. Throws when
+  // that cannot be read or done.
+  ensureEnabled(app: AppRecord): void;
   // The uid whose listening socket the relay accepts for the app, or null
   // when there is none to accept (the relay refuses).
   appUid(appName: string): number | null;
@@ -279,6 +282,13 @@ export function createAppSupervisorRouter(
     supervisor.regenerate(app);
     supervisor.enable?.(app.name);
   }
+  // As installStopped. The read comes first: each enable reloads systemd.
+  function ensureEnabled(app: AppRecord): void {
+    const supervisor = supervisorFor(routeOwner(app.userId));
+    if (!supervisor.enabledApps || !supervisor.enable) return;
+    if (supervisor.enabledApps([app.name]).length === 0)
+      supervisor.enable(app.name);
+  }
   // An app that may not run is installed stopped, and the refusal is thrown.
   function installAs(verb: "install" | "reinstall", app: AppRecord): void {
     const refusal = deps.startRefusal(app.name);
@@ -325,6 +335,7 @@ export function createAppSupervisorRouter(
     unitName: (appName) => deps.office.unitName(appName),
     install: (app: AppRecord) => installAs("install", app),
     installStopped,
+    ensureEnabled,
     provisionToken: (appName, raw) =>
       byName(appName).provisionToken(appName, raw),
     readToken: (appName) => byName(appName).readToken(appName),

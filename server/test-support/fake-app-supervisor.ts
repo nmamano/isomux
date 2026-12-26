@@ -127,6 +127,15 @@ export function createFakeAppSupervisor(
     clearLauncherFault(app.name);
     fake.unitFiles.set(app.name, unitText(app));
   };
+  // systemd's answer for a verb on a unit that is not there.
+  const refuseNoUnit = (name: string): void => {
+    if (fake.unitFiles.has(name)) return;
+    const unit = unitNameFor(unitPrefix, name);
+    throw new AppSupervisorError(
+      "supervisor_failed",
+      `Failed to start ${unit}: Unit ${unit} not found.`,
+    );
+  };
   const fake: FakeAppSupervisor = {
     calls: [],
     installed: new Map(),
@@ -308,6 +317,7 @@ export function createFakeAppSupervisor(
       if (fake.failAction) {
         throw new AppSupervisorError("supervisor_failed", fake.failAction);
       }
+      refuseNoUnit(name);
       runtimes.set(name, {
         state: fake.launchersMissing.has(name) ? "failed" : "running",
         restartCount: runtimes.get(name)?.restartCount ?? 0,
@@ -330,6 +340,7 @@ export function createFakeAppSupervisor(
       if (fake.failAction) {
         throw new AppSupervisorError("supervisor_failed", fake.failAction);
       }
+      refuseNoUnit(name);
       runtimes.set(name, {
         state: fake.launchersMissing.has(name) ? "failed" : "running",
         restartCount: runtimes.get(name)?.restartCount ?? 0,
@@ -363,4 +374,33 @@ export function createFakeAppSupervisor(
     },
   };
   return fake;
+}
+
+// Gives `fake` the enabled bit of a systemd host (enabledApps, enable,
+// disable) and returns the names that are enabled. Not in every fake: a lock
+// disables the apps of an office that has the bit.
+export function addEnabledBit(fake: FakeAppSupervisor): Set<string> {
+  const enabled = new Set<string>();
+  const { install, teardown } = fake;
+  Object.assign(fake, {
+    install: (app: AppRecord) => {
+      install(app);
+      enabled.add(app.name);
+    },
+    teardown: (name: string) => {
+      teardown(name);
+      enabled.delete(name);
+    },
+    enabledApps: (names: readonly string[]) =>
+      names.filter((name) => enabled.has(name)),
+    enable: (name: string) => {
+      fake.calls.push(`enable:${name}`);
+      enabled.add(name);
+    },
+    disable: (name: string) => {
+      fake.calls.push(`disable:${name}`);
+      enabled.delete(name);
+    },
+  } satisfies Partial<AppSupervisor>);
+  return enabled;
 }

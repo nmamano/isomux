@@ -769,8 +769,6 @@ import {
 import { isolationStopping } from "./app-isolation.ts";
 import {
   appProcessStarted,
-  refuseAppThatMayNotRun,
-  refuseMovingApp,
   stopAppsThatMayNotRun,
   appWidgetMetadata,
   appOwnerReachable,
@@ -783,8 +781,8 @@ import {
   registeredAppReach,
   provisionAppToken,
   updateAppOwner,
-  ensureAppLauncher,
-  ensureAppToken,
+  prepareAppStart,
+  reinstallEditedApp,
   lockedOfficeApps,
   keepStoppingLockedMemberApps,
   lockdownApps,
@@ -4198,24 +4196,17 @@ function buildExecutorDeps(
       // Each verb that runs a new process moves the widget's revision, so an
       // open app frame reloads after the turn (task d7ac4f73). An app that may
       // not run gets its files and a refusal (app-supervisor-router.ts).
-      reinstall: (record) => {
-        refuseMovingApp(record);
-        appSupervisor.reinstall(record);
-        appProcessStarted(record.name);
-      },
+      reinstall: (record) =>
+        reinstallEditedApp(record, () => appSecrets.syncNow()),
       teardown: (name) => appSupervisor.teardown(name),
       start: (name) => {
-        refuseAppThatMayNotRun(name);
-        ensureAppLauncher(name);
-        ensureAppToken(name);
+        prepareAppStart(name, () => appSecrets.syncNow());
         appSupervisor.start(name);
         appProcessStarted(name);
       },
       stop: (name) => appSupervisor.stop(name),
       restart: (name) => {
-        refuseAppThatMayNotRun(name);
-        ensureAppLauncher(name);
-        ensureAppToken(name);
+        prepareAppStart(name, () => appSecrets.syncNow());
         appSupervisor.restart(name);
         appProcessStarted(name);
       },

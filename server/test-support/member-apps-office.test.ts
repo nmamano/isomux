@@ -12,7 +12,8 @@
 // - at her runner's connect, her app the lock stopped starts, and her app
 //   her pack does not allow stops;
 // - a disable that keeps the files stops her app, and no boot starts it in the
-//   office (task 0b07e33e);
+//   office (task 0b07e33e); a Start or a Restart then installs it in the
+//   office first, and an edit does not start it (task 98f28b60);
 // - after a disable that fails on an app's stop, each app that ran runs again,
 //   also when her runner was gone and the office started again in between, and
 //   no other app starts (task 0e1af477).
@@ -26,6 +27,7 @@ import { officeIsolationHost } from "../app-isolation-host.ts";
 import { createMember, getUserByName, updateUserById } from "../users.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
 import { appRegistry } from "../app-registry.ts";
+import { appSecretsDir, appSecretsPath } from "../app-secrets.ts";
 import { appTokens } from "../app-tokens.ts";
 import { STATE_ROOT } from "../config.ts";
 import { LOCKDOWN_WAITING_APPS_FILE } from "../lockdown.ts";
@@ -45,6 +47,7 @@ import {
   type FakeMemberRunner,
 } from "./fake-member-runner.ts";
 import {
+  addEnabledBit,
   createFakeAppSupervisor,
   type FakeAppSupervisor,
 } from "./fake-app-supervisor.ts";
@@ -85,7 +88,7 @@ async function office() {
       },
     },
   }));
-  await srv.seedOwner("AppsMorgan");
+  const { rawSessionId } = await srv.seedOwner("AppsMorgan");
   const room = srv.agentManager.getRooms()[0]!.id;
   const made = createMember("AppsAlice", { role: "member" });
   if (!made.ok) throw new Error(made.error);
@@ -122,7 +125,15 @@ async function office() {
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
-  return { srv, alice, home, agentRoot, call, hers };
+  // As the office owner, on the server that runs now.
+  const callAsOwner = (method: string, path: string, body?: unknown) =>
+    server!.http(path, {
+      method,
+      rawSessionId,
+      headers: { "Content-Type": "application/json" },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+  return { srv, alice, home, agentRoot, call, callAsOwner, hers };
 }
 
 describe("an isolated member's app", () => {
@@ -251,6 +262,191 @@ describe("a disable that keeps the files", () => {
       appRegistry.get("alice-kept")?.shouldRun,
       o.srv.appSupervisor.calls.filter((c) => c === "install:alice-kept"),
     ]).toEqual([false, false, []]);
+  });
+});
+
+// Task 98f28b60: the disable that keeps the files installs nothing, so the
+// first verb that needs the app's files in the office writes them.
+describe("an office app with no unit", () => {
+  const NAME = "alice-kept";
+  const secretsFile = appSecretsPath(appSecretsDir(STATE_ROOT), NAME);
+  const setApps = (
+    alice: string,
+    areas: { logs: "read" } | { apps: "write" },
+  ) =>
+    expect(
+      updateUserById(alice, { pack: { areas, agentCeiling: "office" } }).ok,
+    ).toBe(true);
+
+  // What a start of the app finds, taken as the supervisor gets the start.
+  function watch(sup: FakeAppSupervisor) {
+    const enabled = addEnabledBit(sup);
+    const found = () => {
+      const token = sup.tokenFiles.get(NAME);
+      return {
+        unit: sup.unitFiles.has(NAME),
+        enabled: enabled.has(NAME),
+        token: token !== undefined && appTokens.matches(NAME, token),
+        secrets: existsSync(secretsFile),
+        data: existsSync(appRegistry.get(NAME)!.dataDir),
+      };
+    };
+    const starts: ReturnType<typeof found>[] = [];
+    for (const verb of ["start", "restart"] as const) {
+      const run = sup[verb];
+      sup[verb] = (name) => {
+        starts.push(found());
+        run(name);
+      };
+    }
+    const state = () => sup.states([NAME]).get(NAME)?.state;
+    return { enabled, found, starts, state };
+  }
+  const NOTHING = {
+    unit: false,
+    enabled: false,
+    token: false,
+    secrets: false,
+    data: false,
+  };
+  const ALL = {
+    unit: true,
+    enabled: true,
+    token: true,
+    secrets: true,
+    data: true,
+  };
+
+  // Her app after the disable: an office app, with nothing of it installed.
+  async function switchedOff() {
+    const o = await office();
+    const sup = o.srv.appSupervisor;
+    const watched = watch(sup);
+    const reg = await o.call("POST", "/api/apps", {
+      name: NAME,
+      command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
+      cwd: "~",
+    });
+    expect(reg.status).toBe(201);
+    setMemberUserAdminDeps({ support: { ok: true, shape: "installer" } });
+    try {
+      const res = await handleMemberUserAdmin("/admin/member-user/disable", {
+        member: o.alice,
+        keepFiles: true,
+      });
+      expect(await res.json()).toEqual({ ok: true, kept: true });
+    } finally {
+      setMemberUserAdminDeps(null);
+    }
+    expect(watched.found()).toEqual(NOTHING);
+    const post = (verb: string) =>
+      o.callAsOwner("POST", `/api/apps/${NAME}/${verb}`);
+    const edit = (body: unknown) =>
+      o.callAsOwner("PATCH", `/api/apps/${NAME}`, body);
+    return { ...o, ...watched, sup, post, edit };
+  }
+
+  // MUTANTS: no install (500: no unit); no enable, no secrets sync, no data
+  // folder, or the token after the verb (each dies on its key).
+  it.each(["start", "restart"] as const)(
+    "a %s after the disable installs it in the office first, then runs it",
+    async (verb) => {
+      const o = await switchedOff();
+      const res = await o.post(verb);
+      expect([res.status, o.state()]).toEqual([200, "running"]);
+      expect(o.starts).toEqual([ALL]);
+      expect(appRegistry.get(NAME)?.shouldRun).toBe(true);
+    },
+  );
+
+  // MUTANT: the files before the refusal.
+  it("a Start writes nothing when its owner may not run apps", async () => {
+    const o = await switchedOff();
+    setApps(o.alice, { logs: "read" });
+    const res = await o.post("start");
+    const body = (await res.json()) as { error?: { code?: string } };
+    expect([res.status, body.error?.code]).toEqual([403, "owner_pack_no_apps"]);
+    expect([o.found(), o.starts]).toEqual([NOTHING, []]);
+  });
+
+  // MUTANTS: the edit starts it, as it does an app whose first install failed
+  // (dies on the state); no secrets sync at the edit, which is lost for a
+  // later Start too, because the app then has a unit (dies on secrets).
+  it.each([
+    "may run apps",
+    "may not run apps at the time of the edit",
+  ] as const)(
+    "an edit after the disable leaves it stopped, and a Start then runs it, when its owner %s",
+    async (who) => {
+      const o = await switchedOff();
+      if (who !== "may run apps") setApps(o.alice, { logs: "read" });
+      const edited = await o.edit({ command: "bun run other.ts" });
+      expect(edited.status).toBe(200);
+      expect(o.sup.installed.get(NAME)?.command).toBe("bun run other.ts");
+      expect([o.state() === "running", o.starts]).toEqual([false, []]);
+      expect(appRegistry.get(NAME)?.shouldRun).toBe(false);
+      setApps(o.alice, { apps: "write" });
+      const res = await o.post("start");
+      expect([res.status, o.state()]).toEqual([200, "running"]);
+      expect(o.starts).toEqual([ALL]);
+    },
+  );
+
+  // MUTANT: no edit starts an app that has no unit.
+  it("an edit still starts an app whose first install failed", async () => {
+    const o = await office();
+    const sup = o.srv.appSupervisor;
+    const { state, found } = watch(sup);
+    sup.failInstall = "bad command";
+    const app = { name: NAME, memoryMb: 256, cpus: 0.5, cwd: "~" };
+    const reg = await o.callAsOwner("POST", "/api/apps", {
+      ...app,
+      command: "bun run typo.ts",
+    });
+    expect(reg.status).toBe(201);
+    expect([found().unit, state()]).toEqual([false, "unknown"]);
+    const edited = await o.callAsOwner("PATCH", `/api/apps/${NAME}`, {
+      command: "bun run serve.ts",
+    });
+    expect([edited.status, state()]).toEqual([200, "running"]);
+    expect(found()).toMatchObject({ unit: true, token: true, secrets: true });
+  });
+
+  // An office start after the disable writes the unit, not enabled, so a
+  // reboot of the box would lose the app that a member then starts. It makes
+  // no data folder.
+  // MUTANTS: no enable, or no data folder, for an app that has a unit (each
+  // dies on its key); enable at
+  // each Start (dies on the last calls: it reloads systemd); a failure of the
+  // bit that stops the start (dies on the statuses).
+  it("a Start enables a unit that is not enabled, once, and goes on when systemd cannot", async () => {
+    const o = await switchedOff();
+    server = await o.srv.restart();
+    expect(o.found()).toMatchObject({ unit: true, enabled: false });
+    const start = async () => {
+      o.sup.calls.length = 0;
+      const res = await o.post("start");
+      return [res.status, o.state()];
+    };
+    const { enabledApps, enable } = o.sup;
+    const fail = () => {
+      throw new AppSupervisorError("supervisor_failed", "no bus");
+    };
+    o.sup.enabledApps = fail;
+    expect(await start()).toEqual([200, "running"]);
+    o.sup.enabledApps = enabledApps;
+    o.sup.enable = fail;
+    expect(await start()).toEqual([200, "running"]);
+    expect(o.enabled.has(NAME)).toBe(false);
+    o.sup.enable = enable;
+    expect(await start()).toEqual([200, "running"]);
+    expect(o.starts.at(-1)).toEqual(ALL);
+    expect(await start()).toEqual([200, "running"]);
+    expect(o.sup.calls.filter((c) => /^(?:enable|regenerate)/.test(c))).toEqual(
+      [],
+    );
   });
 });
 
