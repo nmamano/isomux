@@ -6,10 +6,19 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import {
   AgentHostLostError,
+  markedEnv,
   type AgentChild,
   type AgentHost,
   type AgentProcess,
 } from "../agent-host.ts";
+import {
+  bootTicksNow,
+  setMarkedProcessDepsForTests,
+  type MarkedProcess,
+  type MarkedProcessAnswer,
+  type MarkedProcessRequest,
+} from "../marked-process-end.ts";
+import { parseProcessMarker, PROCESS_MARKER_ENV } from "../process-guard.ts";
 import type { ProcTable } from "../proc-table.ts";
 import { setProcessSessionDepsForTests } from "../process-session-end.ts";
 import type { TestServer } from "./harness.ts";
@@ -36,6 +45,8 @@ interface Program {
   // sudo started.
   survives: "none" | "TERM" | "all";
   starttime: string;
+  // The marker of an engine session, in its environment.
+  marker?: string;
 }
 
 // The processes of the two hosts that a signal can reach. Each terminal and
@@ -49,9 +60,12 @@ export class Programs {
   readonly signals: { by: Where; signal: string; name: string }[] = [];
   // Whether the office sees the processes of the member's OS user.
   officeSeesMembers = true;
-  // How the member's runner answers a call of its session entry.
+  // How the member's runner answers a call of its two entries that end
+  // processes.
   // "lies": it ends nothing, and says that nothing is left.
-  runner: () => "answers" | "lies" | "fails" | "lost" = () => "answers";
+  // "hides": as "lies", and it does not even say what it found.
+  runner: () => "answers" | "lies" | "hides" | "fails" | "lost" = () =>
+    "answers";
 
   start(where: Where, name: string, sid?: number): Program {
     const pid = nextPid++;
@@ -76,6 +90,24 @@ export class Programs {
     program.survives = survives;
     return program;
   }
+  // A program that a finished command of an engine session left, in a
+  // session of its own: only its marker names the agent, or the stream of a
+  // schedule's run. `owner` null: it has no marker.
+  leaveMarked(
+    where: Where,
+    name: string,
+    owner: string | null,
+    survives: Program["survives"] = "none",
+  ): Program {
+    const program = this.start(where, name, nextPid++);
+    program.survives = survives;
+    program.starttime = bootTicksNow() ?? "1";
+    if (owner)
+      program.marker = markedEnv<Record<string, string | undefined>>({}, owner)[
+        PROCESS_MARKER_ENV
+      ];
+    return program;
+  }
   end(program: Program): void {
     this.live.delete(program.pid);
   }
@@ -93,7 +125,7 @@ export class Programs {
   }
   // What the office's own process finds and signals.
   install(): void {
-    setProcessSessionDepsForTests({
+    const seen = {
       table: (): ProcTable =>
         new Map(
           [...this.live.values()]
@@ -103,15 +135,25 @@ export class Programs {
               { ppid: 1, threads: 1, sid, starttime },
             ]),
         ),
-      name: (pid) => this.live.get(pid)?.name ?? "",
-      kill: (pid, signal) => {
+      name: (pid: number) => this.live.get(pid)?.name ?? "",
+      kill: (pid: number, signal: NodeJS.Signals) => {
         const program = this.live.get(pid);
         if (!program)
           throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
         if (!this.signal("office", program, signal))
           throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
       },
-      ownSid: () => 4_999_999,
+    };
+    setProcessSessionDepsForTests({ ...seen, ownSid: () => 4_999_999 });
+    setMarkedProcessDepsForTests({
+      ...seen,
+      // The environment of another OS user's process cannot be read.
+      marker: (pid) => {
+        const program = this.live.get(pid);
+        return program?.where === "office" ? (program.marker ?? null) : null;
+      },
+      ownPid: 4_999_999,
+      sleep: () => Bun.sleep(1),
     });
   }
   // The runner's entry "process-session-end".
@@ -119,7 +161,7 @@ export class Programs {
     const answer = this.runner();
     if (answer === "lost") throw new AgentHostLostError("the runner is gone");
     if (answer === "fails") throw new Error("the entry failed");
-    if (answer === "lies") return [];
+    if (answer === "lies" || answer === "hides") return [];
     const { session, signal } = input as {
       session: { sid: number };
       signal: string | null;
@@ -130,6 +172,37 @@ export class Programs {
       );
     if (signal) for (const p of theirs()) this.signal("member", p, signal);
     return theirs().map(({ pid, name }) => ({ pid, name }));
+  }
+  // The runner's entry "marked-process-end".
+  async markedEntry(input: unknown): Promise<MarkedProcessAnswer> {
+    const answer = this.runner();
+    if (answer === "lost") throw new AgentHostLostError("the runner is gone");
+    if (answer === "fails") throw new Error("the entry failed");
+    if (answer === "hides") return { found: [], left: [] };
+    const { office, owners, startedBefore } = input as MarkedProcessRequest;
+    const theirs = [...this.live.values()].filter((p) => {
+      const marker = p.marker && parseProcessMarker(p.marker);
+      return (
+        p.where === "member" &&
+        !!marker &&
+        marker.office === office &&
+        owners.includes(marker.owner ?? "") &&
+        // One program is one session here.
+        (startedBefore === undefined ||
+          Number(p.starttime) <= Number(startedBefore))
+      );
+    });
+    const row = ({ pid, name, starttime }: Program): MarkedProcess => ({
+      pid,
+      name,
+      starttime,
+    });
+    const found = theirs.map(row);
+    if (answer === "lies") return { found, left: [] };
+    for (const signal of ["SIGTERM", "SIGKILL"])
+      for (const p of theirs)
+        if (this.live.has(p.pid)) this.signal("member", p, signal);
+    return { found, left: theirs.filter((p) => this.live.has(p.pid)).map(row) };
   }
 }
 
@@ -334,5 +407,7 @@ export function equipHost(
   host.runEntry = (name, input, timeoutMs) =>
     name === "process-session-end"
       ? o.programs.entry(input)
-      : runEntry(name, input, timeoutMs);
+      : name === "marked-process-end"
+        ? o.programs.markedEntry(input)
+        : runEntry(name, input, timeoutMs);
 }

@@ -34,6 +34,13 @@ const STEP_TIMEOUT_MS = 5_000;
 const LOST_ENDS = 3;
 const NAMES_SHOWN = 5;
 
+// For the reason of a failed move.
+export function namesOf(processes: readonly LeftProcess[]): string {
+  const names = [...new Set(processes.map(({ name }) => name))];
+  const more = names.length > NAMES_SHOWN ? ", ..." : "";
+  return `${names.slice(0, NAMES_SHOWN).join(", ")}${more}`;
+}
+
 export interface SessionWork {
   what: string;
   // The host it was started on.
@@ -129,9 +136,7 @@ export function sessionWork(opts: SessionWork): TrackedSession {
 
   const label = () => {
     if (left.length === 0) return what;
-    const names = [...new Set(left.map(({ name }) => name))];
-    const more = names.length > NAMES_SHOWN ? ", ..." : "";
-    return `${what} (${names.slice(0, NAMES_SHOWN).join(", ")}${more})`;
+    return `${what} (${namesOf(left)})`;
   };
 
   const over = () => {

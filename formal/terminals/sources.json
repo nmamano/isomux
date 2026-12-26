@@ -106,7 +106,7 @@
       "symbols": {
         "createAgentManager.endAgentForMove": "556b9802965f29b8e45a7fd6bd3572252036f0e18d4211328efeaa625cc46ba4",
         "createAgentManager.setManager": "2145ffdb11997e45489ff18b6e2c82f08570abb7b499b8d789141dbe97805b72",
-        "createAgentManager.holdAgentForMove": "fd2849bc493f6ac85a57f7d19d66ff6db9bb1c8ff31a830c67ea332de83a5c79",
+        "createAgentManager.holdAgentForMove": "8cd2f55810e15c73eae90360e26aa8e0814551bdcba5b42ed6a99f9b0fe27bf4",
         "createAgentManager.endHostWork": "68b7d8e5175751f4c98003f07f801daed98c39e65eb8f26d7bec2681e843ce48"
       }
     },
@@ -147,13 +147,13 @@
       "path": "server/agent-host-work.ts",
       "symbols": {
         "setAgentMovePhase": "549e296b61561e7c6c9dfefd7f3f8a31fc2fe658dc53965bf1f8609a626f5057",
-        "createAgentHostWork": "edad1aee311b847e81c31297ccc5d4c45cf7a276f06eac178b611898b6d11427"
+        "createAgentHostWork": "361199cc2e947bb9a031e7874e7c149882aba02aa9cd1db636b2a75c4f1c4678"
       }
     },
     {
       "path": "server/left-processes.ts",
       "symbols": {
-        "sessionWork": "5d1557cac5997b65aaadd21bf1af1260fc2c8829fc1acf0d264b4ddca182deaa",
+        "sessionWork": "0f3b6e6c30d7b552657cec193ec272226a11cd6a000c86175cf123dec8095047",
         "forgetEnded": "6d1858bc1cbc3d031ac9e38c7ae517b83fd8f65b1baaa4a6b77e9e25bb1a4837"
       }
     },

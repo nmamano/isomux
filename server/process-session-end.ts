@@ -55,7 +55,7 @@ export function setProcessSessionDepsForTests(
 }
 
 const NAME_MAX = 32;
-function cleanName(name: string): string {
+export function cleanName(name: string): string {
   // eslint-disable-next-line no-control-regex -- control characters are the point
   const clean = name.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
   return clean.slice(0, NAME_MAX) || "?";

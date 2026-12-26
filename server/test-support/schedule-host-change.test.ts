@@ -43,6 +43,7 @@ import {
   type AgentInfo,
   type Cronjob,
 } from "../../shared/types.ts";
+import { setMarkedProcessDepsForTests } from "../marked-process-end.ts";
 import { setProcessSessionDepsForTests } from "../process-session-end.ts";
 import { FakeBackend, type FakeBackendConfig } from "./fake-backend.ts";
 import {
@@ -84,6 +85,7 @@ afterEach(async () => {
   iso = null;
   setHostWorkLimitsForTests(null);
   setProcessSessionDepsForTests(null);
+  setMarkedProcessDepsForTests(null);
   for (const dir of folders.splice(0))
     rmSync(dir, { recursive: true, force: true });
 });
@@ -476,6 +478,34 @@ for (const change of CHANGES)
       const over = w.change();
       await w.held();
       expect(w.alive(w.oldHost)).toEqual([]);
+      w.goOn();
+      expect(await over).toBe(true);
+    }, 30_000);
+
+    it("ends what the commands of the engines of their finished runs left, also of an earlier run, and nothing of others", async () => {
+      const w = await world(change);
+      const hers = w.add("Hers");
+      const bobs = w.add("Bobs", {
+        userId: w.bob.id,
+        username: w.bob.username,
+        createdByAgentId: undefined,
+      });
+      for (const [name, job] of [
+        ["first-job", hers],
+        ["second-job", hers],
+        ["bobs-job", bobs],
+      ] as const) {
+        const run = await finishedRun(w, job);
+        w.programs.leaveMarked(
+          w.oldHost,
+          name,
+          cronjobRunStreamId(run.id),
+          "TERM",
+        );
+      }
+      const over = w.change();
+      await w.held();
+      expect(w.programs.left(w.oldHost)).toEqual(["bobs-job"]);
       w.goOn();
       expect(await over).toBe(true);
     }, 30_000);

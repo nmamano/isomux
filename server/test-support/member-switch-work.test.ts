@@ -20,6 +20,7 @@ import {
   memberSwitchRunning,
   setHostWorkLimitsForTests,
 } from "../agent-host-work.ts";
+import { setMarkedProcessDepsForTests } from "../marked-process-end.ts";
 import { setProcessSessionDepsForTests } from "../process-session-end.ts";
 import {
   officeIsolationHost,
@@ -88,6 +89,7 @@ afterEach(async () => {
   setHostWorkLimitsForTests(null);
   await closeWorld();
   setProcessSessionDepsForTests(null);
+  setMarkedProcessDepsForTests(null);
   for (const dir of folders.splice(0))
     rmSync(dir, { recursive: true, force: true });
 });
@@ -575,6 +577,43 @@ describe("while a member's own OS user is switched", () => {
       expect((await w.switchOver()).body).toMatchObject({ ok: true });
       expect(w.alive()).toEqual([]);
     }, 30_000);
+
+  for (const kind of SWITCHES)
+    it(`${kind}: ends what the finished commands of their agents left, also of one that sleeps`, async () => {
+      const w = await world(kind);
+      const sleeper = await w.spawn("Sleeper");
+      const others = await w.spawn("Others", w.owner);
+      // The enabling condition: nothing runs for the one that sleeps.
+      expect(w.alive()).toEqual([]);
+      for (const [name, agentId] of [
+        ["her-job", w.id],
+        ["sleepers-job", sleeper],
+        ["others-job", others],
+      ])
+        w.programs.leaveMarked(w.oldHost, name, agentId, "TERM");
+      w.appsLeft();
+      expect((await w.switchOver()).body).toMatchObject({ ok: true });
+      expect(w.alive()).toEqual(["others-job"]);
+    }, 30_000);
+
+  it("off: ends what a killed agent left when the step at the kill failed", async () => {
+    setHostWorkLimitsForTests({ forceAfterMs: 20 });
+    const w = await world("off");
+    const killed = await w.spawn("Killed");
+    w.programs.leaveMarked("member", "nohup-job", killed);
+    let asked = 0;
+    w.programs.runner = () => {
+      asked++;
+      return "fails";
+    };
+    await w.am.kill(killed);
+    await until(() => asked > 0, "the kill asked the runner");
+    expect(w.alive()).toEqual(["nohup-job"]);
+    w.programs.runner = () => "answers";
+    w.appsLeft();
+    expect((await w.switchOver()).body).toMatchObject({ ok: true });
+    expect(w.alive()).toEqual([]);
+  }, 30_000);
 
   // The owner gives up the files because the runner cannot run. A runner that
   // starts again is no lost one: a program of the member can end it.

@@ -23,6 +23,7 @@ import {
   type AgentHostMoveDeps,
 } from "../agent-host-move.ts";
 import { setHostWorkLimitsForTests } from "../agent-host-work.ts";
+import { setMarkedProcessDepsForTests } from "../marked-process-end.ts";
 import { setProcessSessionDepsForTests } from "../process-session-end.ts";
 import { msg } from "../../shared/i18n/log-message.ts";
 import type { OneShotOptions } from "../backends/types.ts";
@@ -77,6 +78,7 @@ afterEach(async () => {
   setAgentHostMoveDeps(null);
   setHostWorkLimitsForTests(null);
   setProcessSessionDepsForTests(null);
+  setMarkedProcessDepsForTests(null);
   for (const dir of folders.splice(0))
     rmSync(dir, { recursive: true, force: true });
 });
@@ -577,6 +579,94 @@ for (const direction of DIRECTIONS)
       await until(() => w.alive().length === 0, "the program ended");
     }, 30_000);
 
+    it("ends what the finished commands of its sessions left running, before the copy, and nothing of others", async () => {
+      const w = await world(direction);
+      await w.say("FIRST");
+      w.programs.leaveMarked(w.oldHost, "first-job", w.id);
+      // A later conversation; and the agent sleeps, so nothing else runs.
+      await w.am.newConversation(w.id);
+      w.programs.leaveMarked(w.oldHost, "second-job", w.id, "TERM");
+      w.programs.leaveMarked(w.oldHost, "other-agent", "agent-1-other");
+      w.programs.leaveMarked(w.oldHost, "no-marker", null);
+      const moved = w.move();
+      await w.copyStarts();
+      expect(w.programs.left(w.oldHost)).toEqual(["other-agent", "no-marker"]);
+      expect([...new Set(w.programs.signals.map((s) => s.by))]).toEqual([
+        w.oldHost,
+      ]);
+      w.copyEnds();
+      expect((await moved).status).toBe(200);
+    }, 30_000);
+
+    it("ends what a command left that its session finished while the move waited for the session", async () => {
+      const w = await world(direction, {
+        backend: { session: { processOutlivesStream: true } },
+      });
+      await w.say("HELLO");
+      const [live] = w.srv.fakeBackend.sessions;
+      const moved = w.move();
+      await until(() => live.closed, "the session is closed");
+      await Bun.sleep(50);
+      w.programs.leaveMarked(w.oldHost, "late-job", w.id);
+      live.endProcess();
+      await w.copyStarts();
+      expect(w.alive()).toEqual([]);
+      w.copyEnds();
+      expect((await moved).status).toBe(200);
+    }, 30_000);
+
+    it("fails while a program of an earlier command goes on, names it, and moves once it ended", async () => {
+      const w = await world(direction);
+      const roots = w.programs.leaveMarked(
+        w.oldHost,
+        "roots\u001b-job",
+        w.id,
+        "all",
+      );
+      const failed = await stopped(w);
+      expect(answered(failed)).toEqual([500, "host_move_failed"]);
+      const said = JSON.stringify(failed.body);
+      expect(said).toContain("roots");
+      expect(said).not.toContain("\\u001b");
+      expect(w.agent().userId).toBe(w.from.id);
+      w.programs.end(roots);
+      const moved = w.move();
+      await w.copyStarts();
+      w.copyEnds();
+      expect((await moved).status).toBe(200);
+    }, 30_000);
+
+    it("a kill ends what its commands left, and nothing of the agent that is revived meanwhile", async () => {
+      const w = await world(direction, {
+        backend: { session: { processOutlivesStream: true } },
+      });
+      await w.say("HELLO");
+      const [live] = w.srv.fakeBackend.sessions;
+      w.programs.leaveMarked(w.oldHost, "old-job", w.id);
+      await w.am.kill(w.id);
+      const revived = await call(
+        w.srv,
+        "POST",
+        `/api/agents/${w.id}/revive`,
+        w.owner.auth,
+        { roomId: w.am.getRooms()[0].id, desk: 7 },
+      );
+      expect(revived.status).toBeLessThan(300);
+      // After the clock tick of the kill.
+      await Bun.sleep(50);
+      w.programs.leaveMarked(w.oldHost, "new-job", w.id);
+      // The kill waits for the old session's process, and looks after it.
+      expect(live.processRunning).toBe(true);
+      expect(w.programs.left(w.oldHost)).toEqual(["old-job", "new-job"]);
+      live.endProcess();
+      await until(
+        () => !w.programs.left(w.oldHost).includes("old-job"),
+        "the old program ended",
+      );
+      await Bun.sleep(50);
+      expect(w.programs.left(w.oldHost)).toEqual(["new-job"]);
+    }, 30_000);
+
     it("waits for the process of a session, not only for its stream", async () => {
       const rows: FakeBackendConfig["session"][] = [
         { processOutlivesStream: true },
@@ -899,6 +989,34 @@ describe("a program left on a member's host", () => {
         expect([w.copying(), w.alive()]).toEqual([false, ["nohup-job"]]);
       }
       // Never a signal of the office to a process of another OS user.
+      expect(w.programs.signals.filter((s) => s.by === "office")).toEqual([]);
+    }, 30_000);
+
+  // One that a finished command of the engine left: only their runner can
+  // read whose it is, so one that says nothing is believed
+  // (left-commands.ts). A lost runner cannot end it: the way out stays open.
+  const marked = [
+    { sees: false, runner: "answers", moves: true, left: [] },
+    { sees: true, runner: "answers", moves: true, left: [] },
+    { sees: true, runner: "lies", moves: false, left: ["nohup-job"] },
+    { sees: false, runner: "fails", moves: false, left: ["nohup-job"] },
+    { sees: true, runner: "lost", moves: true, left: ["nohup-job"] },
+  ] as const;
+  for (const { sees, runner, moves, left } of marked)
+    it(`of a finished engine command ${moves ? "lets the move go on" : "stops the move"} when the office ${sees ? "sees" : "does not see"} it and their runner ${runner}`, async () => {
+      const w = await world("back to the office");
+      w.programs.officeSeesMembers = sees;
+      w.programs.runner = () => runner;
+      w.programs.leaveMarked("member", "nohup-job", w.id);
+      if (moves) {
+        const moved = w.move();
+        await w.copyStarts();
+        w.copyEnds();
+        expect((await moved).status).toBe(200);
+      } else {
+        expect(answered(await stopped(w))).toEqual([500, "host_move_failed"]);
+      }
+      expect(w.programs.left("member")).toEqual([...left]);
       expect(w.programs.signals.filter((s) => s.by === "office")).toEqual([]);
     }, 30_000);
 });

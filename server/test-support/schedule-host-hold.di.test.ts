@@ -22,6 +22,7 @@ import {
   type Cronjob,
   type LogEntry,
 } from "../../shared/types.ts";
+import { setMarkedProcessDepsForTests } from "../marked-process-end.ts";
 import { setProcessSessionDepsForTests } from "../process-session-end.ts";
 import {
   baseDeps,
@@ -68,6 +69,7 @@ beforeEach(async () => {
 afterEach(() => {
   setHostWorkLimitsForTests(null);
   setProcessSessionDepsForTests(null);
+  setMarkedProcessDepsForTests(null);
   iso.dispose();
   for (const one of undo.splice(0).reverse()) one();
 });
@@ -374,6 +376,25 @@ describe("a start that waits when the hold comes", () => {
 });
 
 describe("what the hold waits for", () => {
+  it("the programs that a finished run left; it fails with the name of one that goes on", async () => {
+    const m = manager();
+    const job = m.add("Left");
+    const run = await m.finished(job);
+    const roots = programs.leaveMarked(
+      "member",
+      "roots-job",
+      cronjobRunStreamId(run.id),
+      "all",
+    );
+    const hold = m.mgr.holdJobs((one) => one.userId === alice);
+    await expect(hold.ended).rejects.toThrow("roots-job");
+    hold.release();
+    programs.end(roots);
+    const again = m.mgr.holdJobs((one) => one.userId === alice);
+    await again.ended;
+    again.release();
+  });
+
   // The OpenCode adapter counts a closed session as ended while its server
   // still stops the turn.
   it("the stop of a running turn, asked before the session closes, also when the close is forced", async () => {
@@ -508,6 +529,27 @@ describe("a new owner", () => {
       programs.leave(runs[at].leader, `left-by-${job.name}`);
       runs[at].finish(0);
       await m.endedAs(job, run.id);
+    }
+    m.mgr.setCronjobOwner(his.id, member("HoldCarol"), "Carol");
+    m.mgr.setCronjobOwner(hers.id, bob, "Bob");
+    await until(() => programs.left("member").length === 0, "hers ended");
+    expect(programs.left("office")).toEqual(["left-by-His"]);
+  });
+
+  it("on another host also ends what the engine's commands of a finished run left, and on the same host leaves it", async () => {
+    const m = manager();
+    const hers = m.add("Hers");
+    const his = m.add("His", { userId: bob, username: "Bob" });
+    for (const [job, where] of [
+      [hers, "member"],
+      [his, "office"],
+    ] as const) {
+      const run = await m.finished(job);
+      programs.leaveMarked(
+        where,
+        `left-by-${job.name}`,
+        cronjobRunStreamId(run.id),
+      );
     }
     m.mgr.setCronjobOwner(his.id, member("HoldCarol"), "Carol");
     m.mgr.setCronjobOwner(hers.id, bob, "Bob");

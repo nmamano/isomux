@@ -130,8 +130,9 @@ export interface AgentHostWork {
   assertSessionMayStart(agentId: string): void;
   // As assertSessionMayStart.
   sessionMayStart(agentId: string): boolean;
-  // Tracks work that starts in the same synchronous step.
-  track(agentId: string, work: HostWork): void;
+  // Tracks work that starts in the same synchronous step. `manager`: for an
+  // agent that is killed already.
+  track(agentId: string, work: HostWork, manager?: string | null): void;
   // assertMayStart, then `start`, tracked until its promise settles. A move
   // aborts the signal; the call then rejects with AgentMovingError.
   // A call that has no use for the signal is waited for.
@@ -191,10 +192,14 @@ export function createAgentHostWork(
     });
 
   // Returns the end of the tracking.
-  const add = (agentId: string, work: HostWork): (() => void) => {
+  const add = (
+    agentId: string,
+    work: HostWork,
+    manager = managerOf(agentId),
+  ): (() => void) => {
     const items = live.get(agentId) ?? new Map<HostWork, string | null>();
     live.set(agentId, items);
-    items.set(work, managerOf(agentId) ?? null);
+    items.set(work, manager ?? null);
     changed(agentId);
     return () => {
       if (!items.delete(work)) return;
@@ -226,8 +231,8 @@ export function createAgentHostWork(
     assertSessionMayStart: (agentId) => {
       if (!sessionMayStart(agentId)) throw new AgentMovingError();
     },
-    track: (agentId, work) => {
-      const end = add(agentId, work);
+    track: (agentId, work, manager) => {
+      const end = add(agentId, work, manager);
       // An end known only by an error is an end too.
       void work.done.then(end, end);
     },

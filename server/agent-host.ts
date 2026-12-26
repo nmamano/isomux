@@ -329,7 +329,7 @@ export interface AgentHost {
 
 // This office's part of a process marker (process-guard.ts): the same after a
 // restart, and another one for each other office of the same user.
-const OFFICE_MARKER = createHash("sha256")
+export const OFFICE_MARKER = createHash("sha256")
   .update(STATE_ROOT)
   .digest("hex")
   .slice(0, 16);

@@ -595,7 +595,7 @@ function sendSignal(target: number, sig: NodeJS.Signals): boolean {
 // The marker a process was started with, whichever office's. Null for none, a
 // text that is no marker, the one this process inherited, and a process of
 // another user.
-function markerInEnviron(procRoot: string, pid: number): string | null {
+export function markerInEnviron(procRoot: string, pid: number): string | null {
   let raw: string;
   try {
     raw = readFileSync(`${procRoot}/${pid}/environ`, "utf8");

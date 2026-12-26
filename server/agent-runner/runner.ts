@@ -148,6 +148,7 @@ export const ENTRY_NAMES = new Set([
   "opencode-inspect",
   "project-skills",
   "project-skill",
+  "marked-process-end",
   "process-session-end",
   "session-move",
   "skill-catalog",

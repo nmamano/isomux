@@ -34,6 +34,7 @@ import {
   type LogMessage,
   type LogText,
 } from "../shared/i18n/log-message.ts";
+import { endLeftCommands, leftCommandsWork } from "./left-commands.ts";
 import { LocalizedError, errorText } from "./localized-error.ts";
 import { usageLimitStoppedText } from "./limit-resume.ts";
 import {
@@ -432,6 +433,10 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     if (updated) eventHandler({ type: "cronjob_run_updated", run: updated });
     return updated;
   }
+  // Whose marker a session of the job's runs carried.
+  const runOwners = (job: Cronjob) =>
+    loadRuns(job.id).map((run) => cronjobRunStreamId(run.id));
+
   // The runs of schedules whose host changes (cronjob-host-hold.ts).
   const hostHold = createCronjobHostHold({
     listJobs: () => cronjobs,
@@ -439,6 +444,21 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       for (const id of jobIds)
         endJobRuns(id, msg("systemEntries.scheduleRun.hostMoving"));
     },
+    endLeft: async (jobs) => {
+      const byUser = new Map<string | null, string[]>();
+      for (const job of jobs) {
+        const userId = job.userId ?? null;
+        const owners = byUser.get(userId) ?? [];
+        byUser.set(userId, [...owners, ...runOwners(job)]);
+      }
+      for (const [userId, owners] of byUser)
+        await endLeftCommands(hostFor(userId), owners);
+    },
+    leftWork: (job, after) =>
+      leftCommandsWork(
+        { host: hostFor(job.userId), owners: runOwners(job) },
+        after,
+      ),
   });
 
   // Why a process may not start for `job`, a job as it was when its start

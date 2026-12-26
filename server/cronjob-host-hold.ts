@@ -44,6 +44,11 @@ export interface CronjobHostHoldDeps {
   // Ends the session and preparing runs of these schedules, each row with
   // the hold's reason, and marks their command runs with it.
   endRuns: (jobIds: readonly string[]) => void;
+  // Ends what the finished sessions of these schedules left on their host
+  // (left-commands.ts). Rejects when something goes on.
+  endLeft: (jobs: readonly Cronjob[]) => Promise<void>;
+  // The same as work, once `after` settled.
+  leftWork: (job: Cronjob, after: Promise<unknown>) => HostWork;
 }
 
 export function createCronjobHostHold(
@@ -77,7 +82,8 @@ export function createCronjobHostHold(
           .map((job) => job.id),
       );
       const busy = [...ids].filter((id) => hostWork.alive(id).length > 0);
-      if (busy.length === 0) return;
+      if (busy.length === 0)
+        return deps.endLeft(deps.listJobs().filter(covers));
       deps.endRuns(busy);
       // Each to its end, also after one failed.
       const ends = await Promise.allSettled(
@@ -110,12 +116,15 @@ export function createCronjobHostHold(
       if (job) track(job, { what, done });
       return done;
     },
-    end: (jobId, which) =>
-      void hostWork
+    end: (jobId, which) => {
+      const ended = hostWork
         .endCurrent(jobId, which)
         .catch((err: unknown) =>
           console.error(`[cron] ${jobId}: ending its runs:`, errMessage(err)),
-        ),
+        );
+      const job = deps.listJobs().find(({ id }) => id === jobId);
+      if (which === "all" && job) track(job, deps.leftWork(job, ended));
+    },
   };
 }
 

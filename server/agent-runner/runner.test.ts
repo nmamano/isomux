@@ -719,6 +719,27 @@ describe("agent runner refusals", () => {
   });
 });
 
+describe("the end of marked processes on the real runner", () => {
+  // An office that nothing on this machine names, so nothing gets a signal.
+  const request = {
+    office: `test-${crypto.randomUUID()}`,
+    owners: ["agent-1700000000000-aaaa"],
+  };
+
+  it("answers with what it found and what is left, and refuses an empty owner", async () => {
+    start();
+    expect(
+      await runRunnerEntry(socketPath, "marked-process-end", request),
+    ).toEqual({ found: [], left: [] });
+    await expect(
+      runRunnerEntry(socketPath, "marked-process-end", {
+        ...request,
+        owners: [""],
+      }),
+    ).rejects.toThrow();
+  });
+});
+
 // left-processes.ts tells a runner that is gone from one that answers badly.
 describe("a fixed entry without an answer", () => {
   const lost = async (timeoutMs?: number): Promise<boolean> => {

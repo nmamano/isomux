@@ -167,6 +167,8 @@ function recording(
     },
     runEntry: async (name: string) => {
       record("runEntry", [name]);
+      // Nothing runs on this host, so nothing is left there.
+      if (name === "marked-process-end") return { found: [], left: [] };
       throw new Error("recording host runs no entries");
     },
   } as unknown as AgentHost & { readonly member?: string };

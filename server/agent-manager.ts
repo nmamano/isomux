@@ -157,7 +157,9 @@ import {
   interactionAreaRefused,
   slashCommandAreaRefused,
 } from "./command-areas.ts";
+import { endLeftCommands, leftCommandsWork } from "./left-commands.ts";
 import { LocalizedError, errorText } from "./localized-error.ts";
+import { bootTicksNow } from "./marked-process-end.ts";
 import { english } from "./i18n.ts";
 import {
   choiceCardFields,
@@ -5895,6 +5897,9 @@ export function createAgentManager(deps: ManagerDeps) {
   async function holdMember(userId: string): Promise<void> {
     setMemberSwitchPhase(userId, "moving");
     if (!memberMoveHolds.has(userId)) memberMoveHolds.set(userId, new Map());
+    // The agents whose earlier commands were looked for, also of one that
+    // sleeps.
+    const looked = new Set<string>();
     for (;;) {
       const theirs = [...agents].filter(
         ([, managed]) => managed.info.userId === userId,
@@ -5905,7 +5910,9 @@ export function createAgentManager(deps: ManagerDeps) {
         .filter((agentId) => !agents.has(agentId));
       if (
         killed.length === 0 &&
-        theirs.every(([, managed]) => nothingRunsFor(managed))
+        theirs.every(
+          ([id, managed]) => looked.has(id) && nothingRunsFor(managed),
+        )
       )
         break;
       // Each to its end, also after one failed: the caller releases them.
@@ -5925,6 +5932,9 @@ export function createAgentManager(deps: ManagerDeps) {
         end.status === "rejected" ? [errMessage(end.reason)] : [],
       );
       if (failed.length > 0) throw new Error(failed.join("; "));
+      const ids = theirs.map(([agentId]) => agentId);
+      await endLeftCommands(hostFor(userId), ids);
+      for (const id of ids) looked.add(id);
     }
     setMemberSwitchPhase(userId, "held");
     const key = profileKeyForOwner(userId);
@@ -6015,7 +6025,10 @@ export function createAgentManager(deps: ManagerDeps) {
     if (!managed) throw new Error(`no agent ${agentId}`);
     if (!agentMoveHolds.has(agentId))
       agentMoveHolds.set(agentId, holdQueue(managed, "member-move"));
-    await endHostWork(agentId, managed);
+    do {
+      await endHostWork(agentId, managed);
+      await endLeftCommands(hostFor(managed.info.userId), [agentId]);
+    } while (agents.get(agentId) === managed && !nothingRunsFor(managed));
     if (agents.get(agentId) !== managed)
       throw new Error(`${managed.info.name} was removed during the move`);
     if (agentMovePhase(agentId)) setAgentMovePhase(agentId, "held");
@@ -9968,10 +9981,21 @@ export function createAgentManager(deps: ManagerDeps) {
     const oldConsumer = managed.sessionManager.kill(managed);
     // Remove from the map so the consumer's outer `agents.has(agentId)` guard exits.
     agents.delete(agentId);
-    // Its terminal, command runs and calls on its host.
-    hostWork.endCurrent(agentId).catch((err: unknown) => {
+    // Its terminal, command runs and calls on its host, and then what its
+    // earlier commands left there. A later move or switch waits for both.
+    const killedAt = bootTicksNow();
+    const ended = hostWork.endCurrent(agentId).catch((err: unknown) => {
       console.error(`[kill] ${agentId}:`, errMessage(err));
     });
+    const { userId } = managed.info;
+    hostWork.track(
+      agentId,
+      leftCommandsWork(
+        { host: hostFor(userId), owners: [agentId], startedBefore: killedAt },
+        ended,
+      ),
+      userId,
+    );
     forgetMemberProjectSkills(agentId);
     forgetHeardFrom(agentId);
     dropLimitResume(agentId, managed);
