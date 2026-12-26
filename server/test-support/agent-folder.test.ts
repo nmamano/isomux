@@ -29,6 +29,7 @@ import { forgetMemberOsUser, recordMemberOsUser } from "../member-os-users.ts";
 import { createMember, deleteUserById } from "../users.ts";
 import {
   agentCwdProblem,
+  folderStopsStart,
   memberFolderHost,
   readShareCommands,
   resolveAgentCwd,
@@ -246,6 +247,64 @@ describe("agentCwdProblem", () => {
     expect(await agentCwdProblem(scratch, carol)).toMatchObject({
       kind: "inaccessible",
     });
+  });
+});
+
+// Task f3d3b7c0: the failed-turn recovery starts nothing when this names a
+// problem, so only an answer that stays true until somebody changes the
+// folder is one.
+describe("folderStopsStart", () => {
+  const at = (name: string) => join(scratch, name);
+  // One table for both owners: the office's agents are asked about through
+  // the office's host too, since a split office runs them as another user.
+  // MUTANTS: the office's stat for an office agent (dies on bob's rows, whose
+  // folders only the host answers for); agentCwdProblem for a member (dies on
+  // the last four); no enter (dies on closed).
+  it("names a missing, wrong or closed folder, and no other failure", async () => {
+    (iso.office.host as { fs: AgentFs }).fs = recordingFs();
+    const enterFails = (name: string, code: string) => {
+      memberOnly.set(at(name), dirStat);
+      noEnter.set(at(name), errno(code));
+    };
+    memberOnly.set(at("fine"), dirStat);
+    memberOnly.set(at("gone"), errno("ENOENT"));
+    memberOnly.set(at("file"), fileStat);
+    memberOnly.set(at("below a file"), errno("ENOTDIR"));
+    memberOnly.set(at("no search"), errno("EACCES"));
+    enterFails("closed", "EACCES");
+    enterFails("raced", "ENOENT");
+    enterFails("EIO", "EIO");
+    for (const code of ["ETIMEDOUT", "ECONNRESET", "ECONNREFUSED"])
+      memberOnly.set(at(code), errno(code));
+    const want: Record<string, string | null> = {
+      fine: null,
+      gone: "missing",
+      file: "not_directory",
+      "below a file": "not_directory",
+      "no search": "inaccessible",
+      closed: "inaccessible",
+      raced: "missing",
+      EIO: null,
+      ETIMEDOUT: null,
+      ECONNRESET: null,
+      ECONNREFUSED: null,
+    };
+    for (const owner of [alice, bob]) {
+      const got: Record<string, string | null> = {};
+      for (const name of Object.keys(want)) {
+        const problem = await folderStopsStart(at(name), owner);
+        got[name] = problem?.kind ?? null;
+        if (problem) expect(problem.path).toBe(at(name));
+      }
+      expect([owner, got]).toEqual([owner, want]);
+    }
+  });
+
+  // The runner may be back a moment later. MUTANT: the throw of
+  // resolveAgentCwd let through (dies on `~`).
+  it("names nothing for a member whose host is not ready", async () => {
+    expect(await folderStopsStart(at("gone"), carol)).toBeNull();
+    expect(await folderStopsStart("~", carol)).toBeNull();
   });
 });
 

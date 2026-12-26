@@ -131,9 +131,13 @@ export interface TurnFlags {
   // This turn wrote the OpenCode free usage limit notice, which stands in
   // for its error line.
   freeLimitNotice: boolean;
-  // An isolated member's folder was checked after this turn failed
-  // (member-folder-hint.ts): once per turn.
-  folderChecked: boolean;
+  // The check of an isolated member's folder after this turn failed
+  // (member-folder-hint.ts), once per turn. Settles when its line, if any, is
+  // in the chat; never rejects.
+  folderCheck: Promise<void> | null;
+  // The chat has a line that names the folder as the cause of this turn's
+  // failure (failed-turn-folder.ts).
+  folderTold: boolean;
   // The member whose spoken words alone started this turn (a call with the
   // agent, task d49f6630), and whether it ran a tool: their next words
   // interrupt it while no tool ran.
@@ -150,7 +154,8 @@ export function freshTurnFlags(): TurnFlags {
     limitStopResetsAtMs: null,
     limitStopFallback: false,
     freeLimitNotice: false,
-    folderChecked: false,
+    folderCheck: null,
+    folderTold: false,
     callFrom: null,
     toolRan: false,
     limitStopped: false,
@@ -530,7 +535,8 @@ export interface ManagedAgent {
   // queue instead of starting a second resume against the same transcript.
   autoResumeInProgress: boolean;
   // A turn that ended in error started the recovery of its queue
-  // (recoverQueueAfterFailedTurn). Once per failure streak: a completed turn
+  // (recoverQueueAfterFailedTurn). Not set when the folder stopped the
+  // recovery: nothing was tried. Once per failure streak: a completed turn
   // or an incoming message that claims the recovery clears it.
   failedTurnRecoveryUsed: boolean;
   // The queue's flush state (server/queue-flush.ts): the running flush and the

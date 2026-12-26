@@ -26,6 +26,8 @@
 //     resolveCodexDefaultModel uses.
 //   - office-persistence.ts killedAgentCeilingRecord and
 //     killedAgentScheduleLimits: the home fallback.
+//   - failed-turn-folder.ts: the second try after a failed turn, for the
+//     office's agents too (folderStopsStart).
 //   - skip, relying on the folder check after a failed turn
 //     (member-folder-hint.ts, agent-manager.ts checkMemberFolder):
 //     agent-manager.ts createSession and applySessionCwdForResume, and
@@ -136,7 +138,35 @@ export async function agentCwdProblem(
   }
 }
 
-// A member's folder through the member's host: the stat, then for a folder
+// Why no session can start in the folder until somebody changes it, or null.
+// Asked as the user the agent runs as, the office's agents included. A check
+// that fails for any other reason (a runner that restarts, an I/O error)
+// gives null: the same start can work a moment later. The codes are those of
+// member-folder-hint.ts.
+export async function folderStopsStart(
+  cwd: string,
+  userId: string | null | undefined,
+): Promise<CwdProblem | null> {
+  let path = cwd;
+  try {
+    path = resolveAgentCwd(cwd, userId);
+    const stat = await statMemberFolder(hostFor(userId), path);
+    return stat.type === "dir" ? null : { kind: "not_directory", path };
+  } catch (err) {
+    switch (errCode(err)) {
+      case "ENOENT":
+        return { kind: "missing", path };
+      case "ENOTDIR":
+        return { kind: "not_directory", path };
+      case "EACCES":
+        return { kind: "inaccessible", path, message: errMessage(err) };
+      default:
+        return null;
+    }
+  }
+}
+
+// An agent's folder through its host: the stat, then for a folder
 // the enter. A stat needs search access to the parent only, so a folder of
 // another user with mode 700 stats fine. Rejects with the errno of the first
 // that fails.

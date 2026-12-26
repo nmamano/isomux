@@ -56,16 +56,26 @@ export function afterStopShows(
   },
   fn: () => void,
 ): () => void {
-  let turn: ReturnType<typeof setImmediate> | undefined;
+  let cancelTurns: (() => void) | undefined;
   const timer = clock.setTimeout(() => {
-    turn = setImmediate(() => {
-      turn = setImmediate(fn);
-    });
+    cancelTurns = afterStopTurns(fn);
   }, RESTART_WAKE_CLEAR_DELAY_MS);
   return () => {
     clock.clearTimeout(timer);
-    if (turn !== undefined) clearImmediate(turn);
+    cancelTurns?.();
   };
+}
+
+/**
+ * The two loop turns of afterStopShows alone, for a caller that waited for
+ * something else (a file check) after it: the stop signal can be waiting for
+ * its handler again. Returns the cancel.
+ */
+export function afterStopTurns(fn: () => void): () => void {
+  let turn = setImmediate(() => {
+    turn = setImmediate(fn);
+  });
+  return () => clearImmediate(turn);
 }
 
 export type RestartWakeDropReason =

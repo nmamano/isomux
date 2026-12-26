@@ -349,6 +349,14 @@ session that the engine can be asked about (`unsettledUnsaved`, task de7a5f14),
 and one whose process ended before it reported a session (`namelessUnsaved`,
 task bb1adfc9), which goes back in the queue for a fresh session.
 
+It also does nothing when no session can start in the agent's folder
+(`failed-turn-folder.ts`, task f3d3b7c0): the same start fails again a moment
+later, and the member reads each error twice. The folder is checked as the
+user the agent runs as, and only a missing, wrong or closed one counts; a
+check that fails for another reason keeps the recovery. The messages wait for
+the next message, the chat gets one line that names the folder, and the
+streak's recovery stays free.
+
 Once per failure streak (`failedTurnRecoveryUsed`): a send the engine never
 took, or a dropped session's requeue, leaves the queue as long as it was, so
 "each failure uses one delivery" does not bound it. A completed turn or an

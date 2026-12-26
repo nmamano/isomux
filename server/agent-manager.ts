@@ -26,6 +26,11 @@ import {
   memberFolderHost,
   resolveAgentCwd,
 } from "./agent-folder.ts";
+import {
+  cwdInvalidText,
+  folderAfterFailedTurn,
+  namesFolderProblem,
+} from "./failed-turn-folder.ts";
 import { memberFolderHint } from "./member-folder-hint.ts";
 import {
   LIMIT_RESUME_DELAY_MS,
@@ -198,7 +203,6 @@ import { statSync } from "fs";
 import {
   validateCwd,
   cwdProblem,
-  type CwdProblem,
   claudeSessionFileExistsOnHost,
   claudeSessionInterruptedByShutdown,
   moveClaudeSessionFileOnHost,
@@ -3180,40 +3184,58 @@ export function createAgentManager(deps: ManagerDeps) {
     if (managerStopped || failedTurnRecoveries.has(agentId)) return;
     const cancel = afterStopShows(deathClock, () => {
       failedTurnRecoveries.delete(agentId);
-      // A timer callback: a throw here would end the server.
-      try {
-        recoverQueueAfterFailedTurn(agentId, managed);
-      } catch (err) {
+      // A timer callback: an uncaught rejection would end the server.
+      recoverQueueAfterFailedTurn(agentId, managed).catch((err: unknown) =>
         console.error(
           `Agent ${agentId}: the recovery after a failed turn failed:`,
           errMessage(err),
-        );
-      }
+        ),
+      );
     });
     failedTurnRecoveries.set(agentId, cancel);
   }
 
-  function recoverQueueAfterFailedTurn(
-    agentId: string,
-    managed: ManagedAgent,
-  ): void {
-    if (managerStopped || isServerStopping()) return;
+  // What waits for the recovery, or null when it has nothing to do.
+  function failedTurnLeft(agentId: string, managed: ManagedAgent) {
+    if (managerStopped || isServerStopping()) return null;
     if (agents.get(agentId) !== managed || managed.info.state !== "error")
-      return;
+      return null;
     // An incoming message claimed it already; an abort or a swap owns it.
-    if (managed.autoResumeInProgress) return;
+    if (managed.autoResumeInProgress) return null;
     if (managed.sessionManager.aborting || managed.sessionManager.swapping)
-      return;
+      return null;
     // A hold's release owns the delivery.
-    if (queueHeld(managed)) return;
+    if (queueHeld(managed)) return null;
     // A usage limit stopped the turn: the limit resume, when on, delivers
     // the queue at the reset, and a retry now only meets the same limit.
-    if (managed.turnFlags.limitStopped) return;
-    if (managed.failedTurnRecoveryUsed) return;
+    if (managed.turnFlags.limitStopped) return null;
+    if (managed.failedTurnRecoveryUsed) return null;
     const nameless = namelessUnsaved(managed);
     const queued = nameless || unclaimedQueue(managed).length > 0;
     const unsettled = unsettledUnsaved(managed);
-    if (!queued && !unsettled) return;
+    return queued || unsettled ? { nameless, queued, unsettled } : null;
+  }
+
+  async function recoverQueueAfterFailedTurn(
+    agentId: string,
+    managed: ManagedAgent,
+  ): Promise<void> {
+    if (!failedTurnLeft(agentId, managed)) return;
+    // The agent's folder is the one the session starts in: an edit stamps the
+    // session with it, and a failed /resume rolls it back.
+    const folder = await folderAfterFailedTurn(managed);
+    // Read again: the state can move on during the check. From here on, one
+    // synchronous step.
+    const left = failedTurnLeft(agentId, managed);
+    if (!folder || !left) return;
+    if (folder.problem) {
+      console.log(
+        `[resume] agent ${agentId}: a turn ended in error and its folder is ${folder.problem.kind}; what waits goes with the next message`,
+      );
+      if (folder.line) addLogEntry(agentId, "system", folder.line);
+      return;
+    }
+    const { nameless, queued, unsettled } = left;
     managed.failedTurnRecoveryUsed = true;
     console.log(
       `[resume] agent ${agentId}: a turn ended in error with ${managed.messageQueue.length} queued${unsettled ? " and messages the engine may not have saved" : nameless ? " and messages its process took before it reported a session" : ""}; recovering to deliver them`,
@@ -3505,6 +3527,12 @@ export function createAgentManager(deps: ManagerDeps) {
     cached.push(entry);
     logCache.set(agentId, cached);
     stashErrorText(managed, entry);
+    if (
+      managed &&
+      (kind === "error" || kind === "system") &&
+      namesFolderProblem(content)
+    )
+      managed.turnFlags.folderTold = true;
 
     emit(
       opts?.open
@@ -6682,35 +6710,25 @@ export function createAgentManager(deps: ManagerDeps) {
     }
   }
 
-  // Why the agent's cwd cannot start a session.
   // After a failed turn of an isolated member's agent: one check of its
   // folder through the member's host (member-folder-hint.ts), whose line
   // follows the engine's error. Once per turn, whichever failure path calls
   // first. Nothing for any other agent: the office checks before it starts.
   function checkMemberFolder(agentId: string, managed: ManagedAgent): void {
-    if (managed.turnFlags.folderChecked) return;
+    if (managed.turnFlags.folderCheck) return;
     if (!memberFolderHost(managed.info.userId)) return;
-    managed.turnFlags.folderChecked = true;
     const cwd = managed.info.cwd;
-    void memberFolderHint(cwd, managed.info.userId).then((line) => {
-      if (line && agents.get(agentId) === managed && managed.info.cwd === cwd)
-        addLogEntry(agentId, "system", line);
-    });
-  }
-
-  function cwdInvalidText(problem: CwdProblem): LogMessage {
-    const path = problem.path;
-    switch (problem.kind) {
-      case "missing":
-        return msg("systemEntries.cwdInvalid.missing", { path });
-      case "not_directory":
-        return msg("systemEntries.cwdInvalid.notDirectory", { path });
-      case "inaccessible":
-        return msg("systemEntries.cwdInvalid.inaccessible", {
-          path,
-          message: problem.message ?? "",
-        });
-    }
+    managed.turnFlags.folderCheck = memberFolderHint(cwd, managed.info.userId)
+      .then((line) => {
+        if (line && agents.get(agentId) === managed && managed.info.cwd === cwd)
+          addLogEntry(agentId, "system", line);
+      })
+      .catch((err: unknown) =>
+        console.error(
+          `Agent ${agentId}: the folder check after a failed turn failed:`,
+          errMessage(err),
+        ),
+      );
   }
 
   function createSession(
