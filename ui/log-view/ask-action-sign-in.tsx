@@ -94,7 +94,6 @@ export function sessionRevokeView(
 ): ActionView {
   const {
     activeSessions,
-    activeSessionsLoaded,
     i18n,
     memberById,
     memberUserId,
@@ -112,8 +111,6 @@ export function sessionRevokeView(
   const here = sessionContext?.currentSessionPrefix === s.sessionPrefix;
   return {
     name,
-    loading: !activeSessionsLoaded,
-    requested: { value: "0", label: t("asks.action.signedOut") },
     lines: [
       s.userId !== memberUserId && member && (
         <div key="owner" style={{ fontSize: small }}>
@@ -282,7 +279,6 @@ export function apiTokenRevokeView(
   const owner = s.userId === memberUserId ? null : memberById(s.userId);
   return {
     name: token?.name ?? s.tokenId,
-    requested: { value: "revoked", label: t("asks.action.tokenRevoked") },
     lines: [
       owner && (
         <div key="owner" style={{ fontSize: small }}>
@@ -379,7 +375,6 @@ export function secretDeleteView(
     });
   return {
     name: s.name,
-    requested: { value: "deleted", label: t("asks.action.secretDeleted") },
     lines: [
       (owner || s.scope === "office") && (
         <div

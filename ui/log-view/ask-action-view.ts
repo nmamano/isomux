@@ -33,8 +33,11 @@ export interface Row {
 
 // What a kind draws: the target's name, the value now (undefined when the
 // state does not hold it), the value asked for or one row per key, the lines
-// under them, the data-* marks, and whether the target is gone. `loading`:
-// the value now is still being read, so a placeholder holds its place.
+// under them, the data-* marks, and whether the target is gone. A kind with
+// no value now leaves out an asked value that only says its button is done
+// ("Deleted"): alone beside the name it reads as already done (task
+// 54cd111b). `loading`: the value now is still being read, so a placeholder
+// holds its place.
 export interface ActionView {
   name: string;
   current?: Value;

@@ -2782,7 +2782,6 @@ export const zh: Catalog = {
   "asks.action.roomGone": "这个房间已不在办公室中。",
   "asks.action.signInLink": "新的登录链接",
   "asks.action.memberEmailTo": "登录邮箱：{email}",
-  "asks.action.memberEmailNone": "无登录邮箱",
   "asks.action.memberEmailHintNew":
     "登录页面会让能读取此地址邮件的任何人登录。",
   "asks.action.memberEmailHintConfirm": "Isomux 会向此地址发送确认链接。",
@@ -2805,12 +2804,10 @@ export const zh: Catalog = {
   "asks.action.tokenExpires": "{days} 天后过期",
   "asks.action.tokenNeverExpires": "永不过期",
   "asks.action.tokenHint": "令牌只在这里显示一次。",
-  "asks.action.tokenRevoked": "已撤销",
   "asks.action.sessionOwner": "属于 {member}",
   "asks.action.sessionTimes": "上次在线{lastSeen}，创建于{created}。",
   "asks.action.tokenOwner": "属于 {member}",
   "asks.action.tokenRevokeHint": "使用此令牌的脚本将停止工作。",
-  "asks.action.secretDeleted": "已删除",
   "asks.action.secretOwner": "属于 {member}",
   "asks.action.secretUsedBy": "使用方：{users}",
   "asks.action.secretUsedByPart":
@@ -2827,14 +2824,11 @@ export const zh: Catalog = {
     "办公室的智能体将无法再使用它。此操作无法撤销。",
   "asks.action.accessNoAddress": "无",
   "asks.action.accessRestart": "重启 Isomux 后生效。点击应用不会重启它。",
-  "asks.action.removed": "已移除",
   "asks.action.removePasses":
     "其智能体、应用、计划任务和 Webhook 将转给最早的办公室所有者。",
   "asks.action.removesYou": "这会移除你并让你退出登录。",
-  "asks.action.restored": "已恢复",
   "asks.action.restoreKeepsAgents":
     "其智能体、应用、计划任务和 Webhook 仍归 {heir} 所有。",
-  "asks.action.purged": "永久删除",
   "asks.action.notRemoved": "这位成员已不在已移除成员中。",
   "asks.action.olderThanDays.one": "超过 {count} 天",
   "asks.action.olderThanDays.other": "超过 {count} 天",

@@ -3132,7 +3132,6 @@ Cosas que puedes hacer por él:
   "asks.action.roomGone": "Esta sala ya no está en la oficina.",
   "asks.action.signInLink": "Nuevo enlace de inicio de sesión",
   "asks.action.memberEmailTo": "Correo de inicio de sesión: {email}",
-  "asks.action.memberEmailNone": "Sin correo de inicio de sesión",
   "asks.action.memberEmailHintNew":
     "La página de inicio de sesión deja entrar a quien lea el correo de esta dirección.",
   "asks.action.memberEmailHintConfirm":
@@ -3160,14 +3159,12 @@ Cosas que puedes hacer por él:
   "asks.action.tokenExpires": "Caduca a los {days} días",
   "asks.action.tokenNeverExpires": "No caduca",
   "asks.action.tokenHint": "El token aparece aquí una vez.",
-  "asks.action.tokenRevoked": "Revocado",
   "asks.action.sessionOwner": "Es de {member}",
   "asks.action.sessionTimes":
     "Visto por última vez {lastSeen}. Creada {created}.",
   "asks.action.tokenOwner": "Es de {member}",
   "asks.action.tokenRevokeHint":
     "Los scripts que usan este token dejan de funcionar.",
-  "asks.action.secretDeleted": "Eliminado",
   "asks.action.secretOwner": "Es de {member}",
   "asks.action.secretUsedBy": "Lo usan: {users}",
   "asks.action.secretUsedByPart":
@@ -3187,14 +3184,11 @@ Cosas que puedes hacer por él:
   "asks.action.accessNoAddress": "Ninguna",
   "asks.action.accessRestart":
     "Se aplica cuando reinicies Isomux. Aplicar no lo reinicia.",
-  "asks.action.removed": "Eliminado",
   "asks.action.removePasses":
     "Sus agentes, apps, programaciones y webhooks pasan al propietario de la oficina más antiguo.",
   "asks.action.removesYou": "Esto te elimina y cierra tu sesión.",
-  "asks.action.restored": "Restaurado",
   "asks.action.restoreKeepsAgents":
     "Sus agentes, apps, programaciones y webhooks se quedan con {heir}.",
-  "asks.action.purged": "Borrado para siempre",
   "asks.action.notRemoved": "Este miembro ya no está en Miembros eliminados.",
   "asks.action.olderThanDays.one": "Con más de {count} día",
   "asks.action.olderThanDays.other": "Con más de {count} días",

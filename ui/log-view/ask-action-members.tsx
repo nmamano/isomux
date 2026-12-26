@@ -440,7 +440,6 @@ export function memberEmailView(
   if (s.email === null)
     return {
       name: member?.name ?? s.userId,
-      requested: { value: "none", label: t("asks.action.memberEmailNone") },
       lines: [],
       marks: {},
       gone,
@@ -537,7 +536,6 @@ export function memberRemoveView(
   const self = s.userId === memberUserId;
   return {
     name: member?.name ?? s.userId,
-    requested: { value: "removed", label: t("asks.action.removed") },
     lines: [
       <div key="note" style={muted}>
         {t("settings.profile.deleteNote")}
@@ -573,9 +571,6 @@ export function removedMemberView(
     !!passed && passed.agents + passed.schedules + passed.webhooks > 0;
   return {
     name: removed?.user.name ?? s.userId,
-    requested: restore
-      ? { value: "restored", label: t("asks.action.restored") }
-      : { value: "purged", label: t("asks.action.purged") },
     lines: [
       removed && (
         <div key="removed" style={muted}>

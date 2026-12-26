@@ -477,7 +477,6 @@ export function appPublicView(
   const reach = app ? app.osUser : appOsUser;
   return {
     name: s.name,
-    requested: { value: "public", label: t("apps.public.mark") },
     lines: [
       <AppPublicWarning key="warning" reach={reach} />,
       phase === "running" && (

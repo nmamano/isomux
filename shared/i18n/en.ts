@@ -3045,7 +3045,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.roomGone": "This room is no longer in the office.",
   "asks.action.signInLink": "New sign-in link",
   "asks.action.memberEmailTo": "Sign-in email: {email}",
-  "asks.action.memberEmailNone": "No sign-in email",
   "asks.action.memberEmailHintNew":
     "The sign-in page signs in whoever reads mail at this address.",
   "asks.action.memberEmailHintConfirm":
@@ -3070,12 +3069,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.tokenExpires": "Expires after {days} days",
   "asks.action.tokenNeverExpires": "Never expires",
   "asks.action.tokenHint": "The token shows here once.",
-  "asks.action.tokenRevoked": "Revoked",
   "asks.action.sessionOwner": "Belongs to {member}",
   "asks.action.sessionTimes": "Last seen {lastSeen}. Created {created}.",
   "asks.action.tokenOwner": "Belongs to {member}",
   "asks.action.tokenRevokeHint": "Scripts that use this token stop working.",
-  "asks.action.secretDeleted": "Deleted",
   "asks.action.secretOwner": "Belongs to {member}",
   "asks.action.secretUsedBy": "Used by {users}",
   "asks.action.secretUsedByPart":
@@ -3095,14 +3092,11 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.accessNoAddress": "None",
   "asks.action.accessRestart":
     "Takes effect after you restart Isomux. Apply does not restart it.",
-  "asks.action.removed": "Removed",
   "asks.action.removePasses":
     "Their agents, apps, schedules and webhooks pass to the oldest office owner.",
   "asks.action.removesYou": "This removes you and signs you out.",
-  "asks.action.restored": "Restored",
   "asks.action.restoreKeepsAgents":
     "Their agents, apps, schedules and webhooks stay with {heir}.",
-  "asks.action.purged": "Deleted for good",
   "asks.action.notRemoved": "This member is no longer in Removed members.",
   "asks.action.olderThanDays.one": "Older than {count} day",
   "asks.action.olderThanDays.other": "Older than {count} days",

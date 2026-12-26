@@ -756,3 +756,44 @@ it("a card that loads its value now draws one block after the name while it load
   ]);
   view.unmount();
 });
+
+// Nil's sign-off comment (task 54cd111b): an end state alone beside the name
+// ("LINEAR_TOKEN Deleted") reads as already done, so a card with no value now
+// leaves it to the button. A value that is data (a new token's expiry) stays.
+it("a card that shows no value now draws only the name when all it could add is the end state its button makes", async () => {
+  read = (path) => (path === "/api/sessions" ? { sessions: [] } : undefined);
+  const steps = [
+    { kind: "secret-delete", name: "K", scope: "office", secretCreatedAt: NOW },
+    { kind: "api-token-revoke", tokenId: "aaaa000000000001", userId: "u1" },
+    { kind: "session-revoke", userId: "u2", sessionPrefix: "7Tqn6nKy" },
+    { kind: "member-remove", userId: "u2" },
+    { kind: "member-purge", userId: "u4" },
+    { kind: "member-restore", userId: "u4", agents: true },
+    { kind: "member-email", userId: "u2", email: null },
+    { kind: "app-public", name: "habits", appCreatedAt: 1 },
+  ];
+  const { view, block, apply } = await mount([
+    ...steps.map((s, i) => credAsk(`end0000${i}`, s)),
+    credAsk("data0001", {
+      kind: "api-token",
+      name: "ci",
+      expiresInDays: 30,
+    }),
+    // Loads from the same list as the session card: its arrow says the list
+    // is in.
+    credAsk("data0002", { kind: "member-sessions", userId: "u2" }),
+  ]);
+  const parts = (id: string) => lineParts(block(id)!.firstElementChild!);
+  await waitFor(() =>
+    expect(parts("data0002")).toEqual(["text", "arrow", "text"]),
+  );
+  expect(parts("data0001")).toEqual(["text"]);
+  expect(
+    steps.map((s, i) => [
+      s.kind,
+      parts(`end0000${i}`),
+      apply(`end0000${i}`) !== null,
+    ]),
+  ).toEqual(steps.map((s) => [s.kind, [], true]));
+  view.unmount();
+});

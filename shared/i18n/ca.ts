@@ -3130,7 +3130,6 @@ Coses que pots fer per ell:
   "asks.action.roomGone": "Aquesta sala ja no és a l'oficina.",
   "asks.action.signInLink": "Nou enllaç d'inici de sessió",
   "asks.action.memberEmailTo": "Correu d'inici de sessió: {email}",
-  "asks.action.memberEmailNone": "Sense correu d'inici de sessió",
   "asks.action.memberEmailHintNew":
     "La pàgina d'inici de sessió fa entrar qui llegeixi el correu d'aquesta adreça.",
   "asks.action.memberEmailHintConfirm":
@@ -3158,14 +3157,12 @@ Coses que pots fer per ell:
   "asks.action.tokenExpires": "Caduca als {days} dies",
   "asks.action.tokenNeverExpires": "No caduca",
   "asks.action.tokenHint": "El token apareix aquí una vegada.",
-  "asks.action.tokenRevoked": "Revocat",
   "asks.action.sessionOwner": "És de {member}",
   "asks.action.sessionTimes":
     "Vista per última vegada {lastSeen}. Creada {created}.",
   "asks.action.tokenOwner": "És de {member}",
   "asks.action.tokenRevokeHint":
     "Els scripts que fan servir aquest token deixen de funcionar.",
-  "asks.action.secretDeleted": "Eliminat",
   "asks.action.secretOwner": "És de {member}",
   "asks.action.secretUsedBy": "El fan servir: {users}",
   "asks.action.secretUsedByPart":
@@ -3185,14 +3182,11 @@ Coses que pots fer per ell:
   "asks.action.accessNoAddress": "Cap",
   "asks.action.accessRestart":
     "S'aplica quan reiniciïs Isomux. Aplicar no el reinicia.",
-  "asks.action.removed": "Eliminat",
   "asks.action.removePasses":
     "Els seus agents, apps, programacions i webhooks passen al propietari de l'oficina més antic.",
   "asks.action.removesYou": "Això t'elimina i tanca la teva sessió.",
-  "asks.action.restored": "Restaurat",
   "asks.action.restoreKeepsAgents":
     "Els seus agents, apps, programacions i webhooks es queden amb {heir}.",
-  "asks.action.purged": "Esborrat per sempre",
   "asks.action.notRemoved": "Aquest membre ja no és a Membres eliminats.",
   "asks.action.olderThanDays.one": "De més de {count} dia",
   "asks.action.olderThanDays.other": "De més de {count} dies",
