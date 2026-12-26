@@ -238,14 +238,38 @@ describe("discord gateway child", () => {
         ],
       },
       botRoleIds: [ROLE],
+      // In the same event: the catch-up reads and holds them from there.
+      threads: [{ id: THREAD, parentId: GENERAL }],
     });
-    await until(() => s.events.some((e) => e.ev === "thread"), "thread");
-    expect(s.events.find((e) => e.ev === "thread")).toEqual({
-      ev: "thread",
+    // Later thread events: only an update can be a thread that comes back
+    // from the archive.
+    const thread = (n: number) => ({
+      id: `130000000000000010${n}`,
+      parent_id: FORUM,
+      guild_id: GUILD,
+      type: 11,
+    });
+    s.gw.dispatch(conn, "THREAD_CREATE", { ...thread(1), newly_created: true });
+    s.gw.dispatch(conn, "THREAD_UPDATE", thread(2));
+    s.gw.dispatch(conn, "THREAD_LIST_SYNC", {
+      guild_id: GUILD,
+      threads: [thread(3)],
+    });
+    await until(
+      () => s.events.filter((e) => e.ev === "thread").length >= 3,
+      "three threads",
+    );
+    const seen = (n: number) => ({
+      ev: "thread" as const,
       guildId: GUILD,
-      id: THREAD,
-      parentId: GENERAL,
+      id: thread(n).id,
+      parentId: FORUM,
     });
+    expect(s.events.filter((e) => e.ev === "thread")).toEqual([
+      seen(1),
+      { ...seen(2), updated: true },
+      seen(3),
+    ]);
 
     const base = {
       channel_id: THREAD,

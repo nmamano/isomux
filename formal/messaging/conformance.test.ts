@@ -27,6 +27,9 @@
 // manager, Chat stop) runs checkAgent on the routes, as the office's
 // onAgentFitChanged hook does (server/office-managers.ts).
 //
+// CATCH_UP is driven through the real Discord supervisor, routes, store and
+// inbound path (server/test-support/discord-office.ts), one probe per event.
+//
 // KEY_SCOPE (TelegramPoll.tla) is what the real updateKey makes of one chat
 // and message id that two bots report, per chat type.
 //
@@ -36,7 +39,7 @@
 // builders' handling of hostile outside text and sender names is pinned in
 // server/whatsapp/block.test.ts and server/discord/block.test.ts.
 
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -72,6 +75,14 @@ import {
   SENT_FILE,
   writeBot,
 } from "../../server/telegram/store.ts";
+import {
+  GENERAL as CHANNEL,
+  THREAD,
+  discordWorld,
+  settle,
+  type DiscordOffice,
+  type DiscordWorld,
+} from "../../server/test-support/discord-office.ts";
 import {
   executorAllows,
   worldDeps,
@@ -418,6 +429,7 @@ function viewOf(): DiscordBotView {
     kindOf: (guildId, channelId) =>
       guild(guildId)?.channels.find((c) => c.id === channelId)?.kind ?? null,
     textChannels: () => [],
+    threads: () => [],
     addThread: () => {},
   };
 }
@@ -961,6 +973,155 @@ describe("MessagingRoutes.tla SEND_ANSWERS", () => {
       }
       expect({ app, sending: model }).toEqual({ app, sending: sending.sort() });
     }
+  });
+});
+
+// --- CATCH_UP -----------------------------------------------------------------
+
+// The real Discord supervisor and inbound path (test-support/discord-office.ts),
+// one probe per event of the table: it makes the event and names what the
+// office did, or "?" and what it saw.
+describe("MessagingRoutes.tla CATCH_UP", () => {
+  const saw = (outcome: string, is: boolean, w: DiscordWorld) =>
+    is ? outcome : `? ${JSON.stringify([w.reads, w.got, w.cursors()])}`;
+
+  // A thread or server event: "read" when each place in `places` is held (a
+  // live message there waits) and read, and the missed message arrives.
+  async function readsOf(
+    w: DiscordWorld,
+    o: DiscordOffice,
+    places: string[],
+    happen: () => void,
+  ): Promise<string> {
+    await w.quiet();
+    w.take();
+    w.reads.length = 0;
+    for (const p of places) w.post(p, "missed");
+    w.block = true;
+    happen();
+    for (const p of places) o.say(p, "live");
+    await w.quiet();
+    if (w.reads.length === 0)
+      return saw(
+        "none",
+        w.got.every((d) => !d.said.includes("missed")),
+        w,
+      );
+    const waited = w.got.length === 0;
+    await w.endReads();
+    await w.quiet();
+    const said = new Map(w.got.map((d) => [d.in, d.said.join(" ")]));
+    return saw(
+      "read",
+      waited && places.every((p) => said.get(p) === "missed live"),
+      w,
+    );
+  }
+
+  const PROBES: Record<
+    string,
+    (w: DiscordWorld, o: DiscordOffice) => Promise<string>
+  > = {
+    ready: async (w, o) => {
+      w.post(CHANNEL, "missed");
+      o.ready();
+      await w.quiet();
+      return saw("none", w.reads.length === 0 && w.got.length === 0, w);
+    },
+    readyInRead: async (w, o) => {
+      w.post(CHANNEL, "missed");
+      w.block = true;
+      await o.connect();
+      const old = w.held.shift();
+      o.ready();
+      old?.end();
+      await w.quiet();
+      const fedNothing = old !== undefined && w.got.length === 0;
+      o.guild();
+      await w.endReads();
+      await w.quiet();
+      return saw("restart", fedNothing && w.got.length === 1, w);
+    },
+    serverList: (w, o) =>
+      readsOf(w, o, [CHANNEL, THREAD], () => {
+        o.ready();
+        o.guild([THREAD]);
+      }),
+    serverListAgain: async (w, o) => {
+      await o.connect([THREAD]);
+      return readsOf(w, o, [CHANNEL, THREAD], () => o.guild([THREAD]));
+    },
+    threadNew: async (w, o) => {
+      await o.connect();
+      return readsOf(w, o, [THREAD], () => o.thread(THREAD, "created"));
+    },
+    threadUnarchived: async (w, o) => {
+      await o.connect();
+      return readsOf(w, o, [THREAD], () => o.thread(THREAD, "updated"));
+    },
+    liveInRead: async (w, o) => {
+      w.block = true;
+      await o.connect();
+      o.say(CHANNEL, "live");
+      await w.quiet();
+      const waited = w.held.length === 1 && w.got.length === 0;
+      await w.endReads();
+      await w.quiet();
+      return saw("wait", waited && w.got.length === 1, w);
+    },
+    readFailed: async (w, o) => {
+      w.failReads = true;
+      await o.connect();
+      o.say(CHANNEL, "live");
+      await w.quiet();
+      return saw("note", w.got.length === 1 && w.got[0].note, w);
+    },
+    refusedWithNote: async (w, o) => {
+      w.failReads = true;
+      await o.connect();
+      w.agentTakes = "refuses";
+      o.say(CHANNEL, "refused");
+      await w.quiet();
+      w.agentTakes = "yes";
+      o.say(CHANNEL, "live");
+      await w.quiet();
+      return saw(
+        "note",
+        w.notTaken === 1 && w.got.length === 1 && w.got[0].note,
+        w,
+      );
+    },
+    stopInRead: async (w, o) => {
+      w.block = true;
+      await o.connect();
+      o.say(CHANNEL, "live");
+      await settle();
+      const running = w.held.length === 1;
+      await o.stop();
+      return saw(
+        "keep",
+        running && w.got.length === 0 && !(CHANNEL in w.cursors()),
+        w,
+      );
+    },
+  };
+
+  it("equals what the real supervisor and inbound path do at each event, in both directions", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const real: string[] = [];
+    try {
+      for (const [event, probe] of Object.entries(PROBES)) {
+        const w = discordWorld();
+        try {
+          real.push(`${event} ${await probe(w, w.open())}`);
+        } finally {
+          w.remove();
+        }
+      }
+    } finally {
+      warn.mockRestore();
+    }
+    expect(rows("CATCH_UP")).toEqual(real.sort());
   });
 });
 

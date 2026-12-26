@@ -61,6 +61,7 @@ function viewOf(userId: string): DiscordBotView {
     kindOf: (guildId, channelId) =>
       guildId === GUILD && channelId === GENERAL ? "text" : null,
     textChannels: () => [GENERAL],
+    threads: () => [],
     addThread: () => {},
   };
 }

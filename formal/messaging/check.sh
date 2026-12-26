@@ -138,14 +138,18 @@ expect() {
   fi
 }
 
-models=(MRInboundWa MRInboundDc MRDraftsWa MRDraftsDc MRDelegateDc MRRaceWa
+models=(MRInboundWa MRInboundDc MRCatchUpDc MRCatchUpRoutesDc MRCatchUpMembersDc
+  MRDraftsWa MRDraftsDc MRDelegateDc MRRaceWa
   MRRaceDc MRMembersWa MRMembersDc MRMembersOwnerWa
   MRInboundTg MRDraftsTg MRDelegateTg MRRaceTg MRMembersTg
   TPChange TPBatch)
 
 # <base cfg>:<witness>
 witnesses=(
-  MRInboundWa:W_Flush MRInboundDc:W_Flush MRInboundDc:W_CatchUp
+  MRInboundWa:W_Flush MRInboundDc:W_Flush
+  MRCatchUpDc:W_CatchUp MRCatchUpDc:W_HeldLive MRCatchUpDc:W_Noted
+  MRCatchUpDc:W_StopHeld MRCatchUpDc:W_ReadyAgain
+  MRCatchUpRoutesDc:W_CatchUp MRCatchUpMembersDc:W_CatchUp MRCatchUpMembersDc:W_Restored
   MRInboundWa:W_Direct MRInboundDc:W_Direct MRInboundWa:W_StaysDead MRInboundWa:W_MarkedAtChange MRInboundDc:W_MarkedAtChange
   MRDraftsWa:W_Sent MRDraftsWa:W_Postpone MRDraftsWa:W_Rewrite
   MRDraftsWa:W_Unknown MRDraftsWa:W_Step MRDraftsWa:W_Maybe MRDraftsDc:W_Maybe MRDraftsWa:W_Went MRDraftsDc:W_Went
@@ -177,7 +181,15 @@ mutants=(
   'bareText:"bareText":MRInboundWa:OutsideMarked'
   'noFlushCheck:"noFlushCheck", "lazyMark":MRInboundWa:OnlyRoutedAgent'
   'noFlushCheckDc:"noFlushCheck", "lazyMark":MRInboundDc:OnlyRoutedAgent'
-  'catchupNoCheck:"catchupNoCheck":MRInboundDc:OnlyRoutedAgent'
+  'catchupNoCheck:"catchupNoCheck":MRCatchUpDc:OnlyRoutedAgent'
+  'catchupAtReady:"catchupAtReady":MRCatchUpDc:NoSilentSkip'
+  'noHold:"noHold":MRCatchUpDc:NoSilentSkip'
+  'forceFlush:"forceFlush":MRCatchUpDc:NoSilentSkip'
+  'silentFail:"silentFail":MRCatchUpDc:NoSilentSkip'
+  'noteLost:"noteLost":MRCatchUpDc:NoSilentSkip'
+  'seenHeld:"seenHeld":MRCatchUpDc:NoSilentSkip'
+  'seenNoted:"seenNoted":MRCatchUpDc:NoSilentSkip'
+  'oldReleases:"oldReleases":MRCatchUpDc:NoSilentSkip'
   'noKillCheck:"noKillCheck":MRInboundWa:OnlyRoutedAgent'
   'ownerNotChecked:"ownerNotChecked":MRInboundWa:OnlyRoutedAgent'
   'chatStopIgnored:"chatStopIgnored":MRInboundWa:OnlyRoutedAgent'

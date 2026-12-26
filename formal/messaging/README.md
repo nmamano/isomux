@@ -6,6 +6,7 @@
 - A draft goes out only after its member's own Send, with the text and the files the card showed, once, and only on its own live route and chat.
 - A Postpone, a Rewrite, a Don't send, a withdrawal or a route removal sends nothing.
 - Only the member takes the Send step away.
+- On Discord, a delivery never passes a message that people posted while the office was down, unless the delivery says that messages are missing.
 
 `TelegramPoll.tla` is a second, small model: the Telegram poll loop, its read position and its seen list while a member changes the bot. TLC checks that the new bot's messages reach the agent, each one once ([below](#the-telegram-poll-model)).
 
@@ -13,7 +14,7 @@ The first model copies these parts of the code:
 
 - the reply and the answer of `server/messaging/replies.ts`, `server/whatsapp/replies.ts`, `server/discord/replies.ts` (with `placeOf`) and `server/telegram/replies.ts`;
 - the live check, `checkAgent` and the dead mark of `server/whatsapp/routes.ts`, `server/discord/routes.ts` and `server/telegram/routes.ts`;
-- the burst and the flush of `server/whatsapp/inbound.ts` and `server/discord/inbound.ts` (with the Discord catch-up), and the two route lookups of `server/telegram/inbound.ts` with the supervisor's `routeOf` and `send` in `server/telegram/supervisor.ts`;
+- the burst and the flush of `server/whatsapp/inbound.ts` and `server/discord/inbound.ts`, the start of the Discord catch-up in the supervisor's `onEvent` in `server/discord/supervisor.ts`, and the two route lookups of `server/telegram/inbound.ts` with the supervisor's `routeOf` and `send` in `server/telegram/supervisor.ts`;
 - the bridge's send map in `server/whatsapp/bridge/bridge.ts`;
 - in `server/routes/handlers/asks-answer.ts`: `draftAnswerer`, `answerDraft`, `sendAnswer` and the check of the delivering lock in `answerable`; the lock itself is in `asks-context.ts`; in `asks.ts`, the withdraw (`agents.deleteAsk`), which waits for the lock;
 - the member removal and restore in `server/office-users-routes.ts`, with what they call: `unlink` of the WhatsApp supervisor, `removeRecord` of the Discord supervisor, `disconnect` of the Telegram supervisor, `removeMemberDir`, `removeDiscordMember`, `removeBot` and `restoreArchivedFiles`.
@@ -33,32 +34,36 @@ A cfg whose name starts with `TP` checks `TelegramPoll.tla`, the others check `M
 
 - **The office:** member m owns the routes. m is an office owner only in `MRMembersOwnerWa`. Office owner o is the heir. Agent a1 is m's, a2 is o's. c1 and c2 are chats, or text channels on Discord. Route slot r1 starts on c1 to a1 with the Send step on. On Discord it is a category that covers c1 and c2. Slot r2 is free: the chat added again after a removal.
 - **The live check:** a route's agent is gone, is not the member's (unless the member is an office owner), or is at Chat stop. The check and the mark below are one function. A kill, a new manager and Chat stop mark the agent's routes dead at once: the agent manager fires `onAgentFitChanged`, and the office runs `checkAgent` on every member's routes to that agent. A check at a flush, a reply, a Send or the routes list also marks a route. Only a route update clears the mark. The model does the same.
-- **Inbound:** a message is counted while a live, unmarked route takes its chat. The burst flushes later to the route that takes the chat then, after a check. On Discord the gateway can drop. The catch-up then reads the missed messages and feeds them through the same burst. Telegram has no burst: the count is the first lookup of the chat's route, and the flush is the second lookup, after the download of the message's file. A late update comes with the next poll, as a later count.
+- **Inbound:** a message is counted while a live, unmarked route takes its chat. The burst flushes later to the route that takes the chat then, after a check. On Discord the gateway can drop, and the office can stop (see "The Discord catch-up"). Telegram has no burst: the count is the first lookup of the chat's route, and the flush is the second lookup, after the download of the message's file. A late update comes with the next poll, as a later count.
+- **The Discord catch-up:** Discord sends READY first and the server list (`GUILD_CREATE`, with the channels and the active threads) after it. Between them the office knows no place: a live message or a burst that flushes is dropped, and the cursor stays. The server list holds each covered chat and reads it. A held chat does not flush. A read that fails leaves a note, which ends with the delivery that says it, or with a later complete read. A second READY ends the feeding of a read that still runs; its hold goes when that read ends. At READY and at the office stop the cursor moves over what was seen live, but not on a chat that is held or has a note. An office stop flushes the other chats first.
 - **Replies:** a reply's text in the model stands for all it carries, its files too. They are copied into the agent's files when the reply is made, a draft carries the copies as the files its card shows, and the Send posts those copies, so a file is one more part of the text that cannot change. On WhatsApp the bridge sends the text and each file as its own message, and a retry of the same Send resumes at the first part that did not go out; a send that failed after some parts went out is an answer not known (see `SendOnce`). The route guard (`REPLIERS`), then the order of `reply()`: the agent's own route, the live check, the mode (`REPLY_BY_MODE`). In "ask" mode the reply becomes a draft. "direct" and "bot" send at once, and "read" refuses. On Discord, a reply or a Send to a thread the bot does not know (the gateway lists only active threads) first looks it up over REST; every check then runs on the route as it is after the lookup, so the model treats the lookup as time before the reply and a covered thread as its parent channel.
 - **Answers:** six kinds of caller, the member's and o's: session, API token, privileged agent, standard agent, schedule run, app. Every answer (`SEND_ANSWERS`) goes through the delivering lock. A Send re-checks the draft's route as it is at that moment (`SEND_AFTER`). On Discord, the place check reads the dead mark: `forPlace` skips dead routes. A send ends as ok, failed, or no answer in time (it went out or it did not). Right before the reply leaves, the draft is marked "may have gone out". Only a known failure clears the mark, and only a mark that this Send set. A later answer that sends nothing then tells the agent that the reply may have gone out, or that it went out when `ask:<id>` is in the sent ring. The delivery of the answer to the agent can be refused (a usage cap, a full queue). The ask then stays open and marked, and nothing is told. For an answer that sends nothing, or that says again that the reply went out, this changes nothing, so the model leaves it out. The sent ring (`ask:<id>`) is on disk. The WhatsApp bridge remembers the ask ids it sent, and Discord remembers the nonce. Telegram remembers no send. The agent can withdraw an open draft, and the withdrawal waits for the lock.
 - **Route changes** by the principals in `WHO_MAY`: the agent, the mode (the Send step), the prefix, and a removal. A messaging-route step ask is a second way to make a change: any agent proposes it, and only the member applies it. On Discord and Telegram the member's privileged agent and its app may also change a route (limit delegate). On Discord a channel can stop going to the route.
 - **Agents:** a kill, a revive (same id and manager), a new manager, Chat stop.
-- **Member removal**, as `office-users-routes.ts` runs it: m's agents go to the heir, then the messaging state goes (routes, bursts, the bridge and the bots), then the record. A restore brings back the record and the agents the heir still has, but not the routes: the removal deleted the member's WhatsApp, Discord and Telegram folders. An old draft is then refused at Send.
+- **Member removal**, as `office-users-routes.ts` runs it: m's agents go to the heir, then the messaging state goes (routes, bursts, the bridge and the bots), then the record. The removal can be refused after some agents went over, when an agent's move to another OS user is refused: in the model that is a new manager for those agents (`Transfer`) and no removal. A restore brings back the record and the agents the heir still has, but not the routes: the removal deleted the member's WhatsApp, Discord and Telegram folders. An old draft is then refused at Send.
 
-| Model              | Families                           | Limits                         | Distinct states | Time    |
-| ------------------ | ---------------------------------- | ------------------------------ | --------------- | ------- |
-| `MRInboundWa`      | in, reply, admin, agents           |                                | 20,008          | 1 s     |
-| `MRInboundDc`      | in, reply, admin, agents           |                                | 497,110         | 10 s    |
-| `MRDraftsWa`       | reply, drafts, admin, agents       |                                | 8,417,381       | 3 min   |
-| `MRDraftsDc`       | reply, drafts, admin, agents       |                                | 55,458,952      | 26 min  |
-| `MRDelegateDc`     | reply, drafts, admin, agents       | delegate                       | 77,471,442      | 57 min  |
-| `MRRaceWa`         | reply, drafts, admin, agents       | inFlight, restart              | 1,898,802       | 51 s    |
-| `MRRaceDc`         | reply, drafts, admin, agents       | inFlight, restart, nonceWindow | 7,051,668       | 3.6 min |
-| `MRMembersWa`      | in, reply, drafts, members, agents |                                | 470,125         | 7 s     |
-| `MRMembersDc`      | in, reply, drafts, members, agents |                                | 6,881,038       | 2.6 min |
-| `MRMembersOwnerWa` | in, reply, drafts, members, agents | (m is an office owner)         | 514,484         | 12 s    |
-| `MRInboundTg`      | in, reply, admin, agents           |                                | 31,248          | 1 s     |
-| `MRDraftsTg`       | reply, drafts, admin, agents       |                                | 19,837,599      | 5.4 min |
-| `MRDelegateTg`     | reply, drafts, admin, agents       | delegate                       | 28,642,663      | 7.3 min |
-| `MRRaceTg`         | reply, drafts, admin, agents       | inFlight, restart              | 1,470,232       | 23 s    |
-| `MRMembersTg`      | in, reply, drafts, members, agents |                                | 606,287         | 6 s     |
+| Model                | Families                           | Limits                         | Distinct states | Time    |
+| -------------------- | ---------------------------------- | ------------------------------ | --------------- | ------- |
+| `MRInboundWa`        | in, reply, admin, agents           |                                | 20,008          | 1 s     |
+| `MRInboundDc`        | in, reply, admin, agents           |                                | 91,914          | 5 s     |
+| `MRCatchUpDc`        | in, gateway, agents                |                                | 85,980          | 4 s     |
+| `MRCatchUpRoutesDc`  | in, gateway, admin, agents         |                                | 825,933         | 32 s    |
+| `MRCatchUpMembersDc` | in, gateway, members, agents       |                                | 705,968         | 21 s    |
+| `MRDraftsWa`         | reply, drafts, admin, agents       |                                | 8,417,381       | 3 min   |
+| `MRDraftsDc`         | reply, drafts, admin, agents       |                                | 55,458,952      | 26 min  |
+| `MRDelegateDc`       | reply, drafts, admin, agents       | delegate                       | 77,471,442      | 57 min  |
+| `MRRaceWa`           | reply, drafts, admin, agents       | inFlight, restart              | 1,898,802       | 51 s    |
+| `MRRaceDc`           | reply, drafts, admin, agents       | inFlight, restart, nonceWindow | 7,051,668       | 3.6 min |
+| `MRMembersWa`        | in, reply, drafts, members, agents |                                | 470,125         | 7 s     |
+| `MRMembersDc`        | in, reply, drafts, members, agents |                                | 1,308,871       | 41 s    |
+| `MRMembersOwnerWa`   | in, reply, drafts, members, agents | (m is an office owner)         | 514,484         | 12 s    |
+| `MRInboundTg`        | in, reply, admin, agents           |                                | 31,248          | 1 s     |
+| `MRDraftsTg`         | reply, drafts, admin, agents       |                                | 19,837,599      | 5.4 min |
+| `MRDelegateTg`       | reply, drafts, admin, agents       | delegate                       | 28,642,663      | 7.3 min |
+| `MRRaceTg`           | reply, drafts, admin, agents       | inFlight, restart              | 1,470,232       | 23 s    |
+| `MRMembersTg`        | in, reply, drafts, members, agents |                                | 606,287         | 6 s     |
 
-Bounds: 2 outside messages, 1 or 2 replies, 1 or 2 drafts, 3 send tries per draft, and 2 to 4 office changes per behaviour.
+Bounds: 2 outside messages (3 in `MRCatchUpDc`), 1 or 2 replies, 1 or 2 drafts, 3 send tries per draft, and 2 to 4 office changes per behaviour (1 in `MRCatchUpDc`). Only the three catch-up models have the drops and the office stops (`gateway`), and only they check `NoSilentSkip`: with replies and drafts too, the states are too many to finish.
 
 ## What it proves
 
@@ -67,6 +72,7 @@ Bounds: 2 outside messages, 1 or 2 replies, 1 or 2 drafts, 3 send tries per draf
 | `OutsideMarked`         | An outside message reaches its agent inside the data block, as a messaging sender.                                                                                                                                                      |
 | `OnlyRoutedAgent`       | It reaches only the agent of the live route that takes its chat at the flush. The agent is alive and fits, and the member's removal has not reached the messaging step.                                                                 |
 | `NoSilentRevive`        | A route whose agent stopped fitting delivers and sends at once again only after a route update.                                                                                                                                         |
+| `NoSilentSkip`          | On Discord, a delivery moves a chat's cursor past a message that people posted while the office was down only when the catch-up read that message, or when the delivery notes that messages are missing.                                |
 | `OnlyMemberAnswers`     | Only the draft's member answers it, from a session.                                                                                                                                                                                     |
 | `SendAfterPress`        | A draft goes out only after that member's Send.                                                                                                                                                                                         |
 | `ExactText`             | The text that goes out is the text the card showed, and the files the card showed. The prefix is read at Send time and set only by the member (see `NoDelegatedSend`).                                                                  |
@@ -85,8 +91,9 @@ Bounds: 2 outside messages, 1 or 2 replies, 1 or 2 drafts, 3 send tries per draf
 
 ## Findings
 
-Four gaps, all fixed:
+Five gaps, all fixed:
 
+- **`catchupAtReady`, fixed in task babd3421.** The Discord catch-up ran at READY, on an empty server list, so it read no text channel. The next live message moved the cursor past what people had posted while the office was down. Now it runs when the server list arrives. The mutant `catchupAtReady` puts the old start back, and `NoSilentSkip` breaks on it. The mutants `noHold`, `forceFlush`, `silentFail`, `noteLost`, `seenHeld`, `seenNoted` and `oldReleases` take away one rule of the catch-up each.
 - **`lazyDead`, fixed in task d6e8b37e.** A route whose agent was killed (or moved to another manager, or went to Chat stop) and then came back delivered again only if no check ran meanwhile. Now the change marks the route dead at once. The mutant `lazyMark` puts the old behaviour back, and `NoSilentRevive` breaks on it. The witness `W_MarkedAtChange` shows the mark set before any message or reply.
 - **`toldNotSent`, fixed in task 6f8bf5b4.** After a Send got no answer in time (504, "may have gone out"), the ask stayed open. A later Don't send, Postpone or Rewrite, or a Send that the route then refused, told the agent "Not sent", but the first try may have gone out. Now the 504 marks the draft, and those answers say that the reply may have gone out. The witness `W_Maybe` shows the new answer.
 
@@ -156,6 +163,8 @@ Limits:
 - **nonceWindow.** Discord forgets a nonce after a few minutes. A second Send after a send with no answer, once that window ends, can post twice.
 - **noDedup.** Telegram has no nonce, and the office keeps no send map. After a Send whose outcome is not known (no answer in time, 504), a second Send can post twice. The draft keeps its "may have gone out" mark, and the 504 tells the member to check the chat first. `SendOnce` excuses only that draft, and `SendOnceStrict` shows it in `MRDraftsTg` with no limit on.
 - **delegate.** On Discord and Telegram the member's privileged agent, and an app it made, may change a route: its mode, its prefix, its agent. On those routes the Send step is no boundary against a privileged agent. `MRDelegateDc` and `MRDelegateTg` check every other property with this on, `OnlyMemberChanges` too: the mutant `tokenUpdates` lets the member's API token change a route, and `OnlyMemberChanges` breaks there.
+- **refusedBurst.** A live burst that the agent refused (a full queue, a usage cap), or that no live route took at the flush, is dropped, and the chat's next delivery passes it with no note. While that chat has made no later delivery, the cursor does not move over it at READY or at the office stop. The model does not have this last rule (`undelivered` in `server/discord/inbound.ts`); `server/discord/catch-up.test.ts` pins it.
+- **archivedThread.** Discord lists only active threads. The office reads a thread that was archived while it was down when somebody writes in it again (Discord then sends a thread update). If nobody does, the missed messages reach no agent. The model has no archive; `CATCH_UP` names the step.
 - **supergroupMove.** When Telegram upgrades a group to a supergroup during the download of a message's file, the second lookup finds no route for the old chat id, and that message is dropped. It reaches no agent. The model has no chat move.
 
 Accepted: when an office owner is removed, the routes stay live between the agent hand-over and the messaging step, because an owner's route may go to any agent. In that short window they deliver to the agent that the heir now manages (`MRMembersOwnerWa`).
@@ -168,7 +177,10 @@ Accepted: when an office owner is removed, the routes stay live between the agen
 - `WHO_MAY` and `REPLIERS` with `authorizeRoute` over the real route declarations, in both directions;
 - `REPLY_BY_MODE`, `SEND_AFTER` and `SEND_ANSWERS` with the real `reply()` and `answer()` of each app, over real routes, a real ask store and a real sent ring (only the bridge send, the Discord post and the Telegram Bot API call are fakes);
 - that the text that goes out is the prefix at Send time and the draft's text, and that a second Send after one went out sends nothing;
-- that another agent of the member cannot draft or send on the route.
+- that another agent of the member cannot draft or send on the route;
+- `CATCH_UP` with the real supervisor, routes, store and inbound path, over a fake gateway child and fake REST answers.
+
+`server/discord/catch-up.test.ts` pins the catch-up in detail, one case with the real gateway child.
 
 `server/discord/replies-files.test.ts`, `server/telegram/replies-files.test.ts` and `server/whatsapp/replies-files.test.ts` pin the files of a reply: the Send posts the draft's copies (not the files as they are at Send), a refused route reads no file, and a path is checked as an ask's file. `server/whatsapp/bridge-send.test.ts` pins the WhatsApp parts: a retry sends each part once.
 

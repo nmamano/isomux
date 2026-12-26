@@ -261,28 +261,6 @@ describe("discord rest: messages", () => {
   });
 });
 
-describe("discord rest: active threads", () => {
-  it("lists the guild's active threads with their channel", async () => {
-    const h = harness(() =>
-      json(200, {
-        threads: [
-          { id: "1900000000000000001", parent_id: CHANNEL, name: "q" },
-          { id: "1900000000000000002", parent_id: "1300000000000000003" },
-        ],
-        members: [],
-      }),
-    );
-    expect(await h.rest.activeThreads(TOKEN, GUILD)).toEqual({
-      ok: true,
-      threads: [
-        { id: "1900000000000000001", parentId: CHANNEL },
-        { id: "1900000000000000002", parentId: "1300000000000000003" },
-      ],
-    });
-    expect(h.calls[0].url).toBe(`${BASE}/guilds/${GUILD}/threads/active`);
-  });
-});
-
 const POST_ID = "1800000000000000001";
 const MSG = "1700000000000000001";
 const throwing =

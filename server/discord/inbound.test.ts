@@ -1,6 +1,6 @@
 // Discord messages from routed channels to agents (task 7fd44c30): what is
 // dropped, what is only context, how a burst makes one delivery, the cursor,
-// and the catch-up after a fresh gateway session (order, no duplicate, no
+// and the catch-up of a server (order, no duplicate, no
 // flush while it runs, the gap line), and (slice 2) the head that says a
 // reply needs a channel and the 👀 reaction on what was delivered. Fake
 // clock, fake REST and fake delivery; the block is the real one, parsed back.
@@ -177,7 +177,6 @@ function harness() {
     history: new Map<string, DiscordMessage[]>(),
     threads: [] as { id: string; parentId: string }[],
     restCalls: [] as { channelId: string; before?: string; limit: number }[],
-    threadCalls: [] as string[],
     // Replaces a page answer when set (a hold, a failure or a throw).
     page: null as
       null | ((channelId: string) => Promise<DiscordMessagesPage> | null),
@@ -198,6 +197,7 @@ function harness() {
     roleIds: () => [],
     place: (guildId, channelId) =>
       guildId === GUILD ? (PLACES[channelId] ?? null) : null,
+    threads: (guildId) => (guildId === GUILD ? h.threads.map((t) => t.id) : []),
     addThread: () => {},
     textChannels: (r) =>
       r.scope === "channel" ? [r.targetId] : [GENERAL, OTHER],
@@ -218,10 +218,6 @@ function harness() {
         .filter((m) => !req.before || BigInt(m.id) < BigInt(req.before))
         .sort((a, b) => (BigInt(b.id) > BigInt(a.id) ? 1 : -1));
       return { ok: true, messages: all.slice(0, req.limit) };
-    },
-    activeThreads: async (_token, guildId) => {
-      h.threadCalls.push(guildId);
-      return { ok: true, threads: h.threads };
     },
     postMessage: async () => ({ ok: false, reason: "failed", error: "" }),
     channel: async () => ({ ok: false, reason: "missing", error: "" }),
@@ -601,14 +597,14 @@ function historyOf(channelId: string, count: number, end: number) {
   });
 }
 
-describe("discord inbound: catch-up after a fresh session", () => {
+describe("discord inbound: a server's catch-up", () => {
   it("reads each covered channel back to the cursor and delivers what was missed, oldest first, with no gap line", async () => {
     const { h, inbound, headOf } = harness();
     // Two before the route was made (not missed), three after.
     const before = historyOf(GENERAL, 2, T0 - HOUR - 10_000);
     const missed = historyOf(GENERAL, 3, T0 - 60_000);
     h.history.set(GENERAL, [...before, ...missed]);
-    await inbound.onReady(U, BOT);
+    await inbound.onGuild(U, BOT, GUILD);
     await settle();
     h.clock.advance(DISCORD_BURST_QUIET_MS);
     expect(h.deliveries).toHaveLength(1);
@@ -619,13 +615,14 @@ describe("discord inbound: catch-up after a fresh session", () => {
     expect(h.restCalls.filter((c) => c.channelId === GENERAL)).toHaveLength(1);
     expect(h.cursors[GENERAL]).toBe(missed.at(-1)!.id);
     // A second session finds nothing new.
-    await inbound.onReady(U, BOT);
+    inbound.onReady(U, BOT);
+    await inbound.onGuild(U, BOT, GUILD);
     await settle();
     h.clock.advance(DISCORD_BURST_MAX_MS);
     expect(h.deliveries).toHaveLength(1);
   });
 
-  it("reads the active threads under a covered channel, once per server", async () => {
+  it("reads the threads the server listed that a live route covers", async () => {
     const { h, inbound } = harness();
     h.routes[OTHER] = route({ id: "r-other", targetId: OTHER, name: "other" });
     h.threads = [
@@ -633,10 +630,9 @@ describe("discord inbound: catch-up after a fresh session", () => {
       { id: "1300000000000000099", parentId: "1300000000000000098" },
     ];
     h.history.set(THREAD, historyOf(THREAD, 2, T0 - 30_000));
-    await inbound.onReady(U, BOT);
+    await inbound.onGuild(U, BOT, GUILD);
     await settle();
     h.clock.advance(DISCORD_BURST_QUIET_MS);
-    expect(h.threadCalls).toEqual([GUILD]);
     const read = new Set(h.restCalls.map((c) => c.channelId));
     expect(read.has(THREAD)).toBe(true);
     expect(read.has("1300000000000000099")).toBe(false);
@@ -652,7 +648,7 @@ describe("discord inbound: catch-up after a fresh session", () => {
     const count = DISCORD_CATCHUP_PAGES * DISCORD_CATCHUP_PAGE_SIZE + 20;
     const all = historyOf(GENERAL, count, T0 - 60_000);
     h.history.set(GENERAL, all);
-    await inbound.onReady(U, BOT);
+    await inbound.onGuild(U, BOT, GUILD);
     await settle();
     h.clock.advance(DISCORD_BURST_MAX_MS);
     const calls = h.restCalls.filter((c) => c.channelId === GENERAL);
@@ -677,7 +673,7 @@ describe("discord inbound: catch-up after a fresh session", () => {
     const old = historyOf(GENERAL, 1, T0 - DISCORD_MAX_AGE_MS - HOUR);
     const fresh = historyOf(GENERAL, 1, T0 - 60_000);
     h.history.set(GENERAL, [...old, ...fresh]);
-    await inbound.onReady(U, BOT);
+    await inbound.onGuild(U, BOT, GUILD);
     await settle();
     h.clock.advance(DISCORD_BURST_QUIET_MS);
     expect(texts(h)).toEqual([[fresh[0].content]]);
@@ -702,7 +698,7 @@ describe("discord inbound: catch-up after a fresh session", () => {
       missed.id,
       first.id,
     ]);
-    await inbound.onReady(U, BOT2);
+    await inbound.onGuild(U, BOT2, GUILD);
     await settle();
     h.clock.advance(DISCORD_BURST_QUIET_MS);
     expect(
@@ -733,7 +729,7 @@ describe("discord inbound: catch-up after a fresh session", () => {
           })
         : null;
     const live = msg({ content: "live" });
-    const ready = inbound.onReady(U, BOT);
+    const ready = inbound.onGuild(U, BOT, GUILD);
     await settle();
     inbound.onMessage(U, BOT, live);
     h.clock.advance(2 * DISCORD_BURST_MAX_MS);
@@ -759,7 +755,7 @@ describe("discord inbound: catch-up after a fresh session", () => {
             release = () => resolve({ ok: true, messages: [] });
           })
         : null;
-    const ready = inbound.onReady(U, BOT);
+    const ready = inbound.onGuild(U, BOT, GUILD);
     await settle();
     expect(h.restCalls).toHaveLength(2);
     const done = h.restCalls[0].channelId;
@@ -781,18 +777,18 @@ describe("discord inbound: catch-up after a fresh session", () => {
             error: "429",
           })
         : null;
-    await inbound.onReady(U, BOT);
+    await inbound.onGuild(U, BOT, GUILD);
     await settle();
     inbound.onMessage(U, BOT, msg({ content: "after" }));
     h.clock.advance(DISCORD_BURST_QUIET_MS);
     expect(texts(h)).toEqual([["after"]]);
     expect(h.deliveries[0].head).toBe(headOf(route(), true));
 
-    // A REST that throws, and a bot not connected: onReady still resolves.
+    // A REST that throws, and a bot not connected: onGuild still resolves.
     h.page = () => Promise.reject(new Error("boom"));
-    await expect(inbound.onReady(U, BOT)).resolves.toBeUndefined();
+    await expect(inbound.onGuild(U, BOT, GUILD)).resolves.toBeUndefined();
     h.connected = false;
-    await expect(inbound.onReady(U, BOT)).resolves.toBeUndefined();
+    await expect(inbound.onGuild(U, BOT, GUILD)).resolves.toBeUndefined();
   });
 });
 

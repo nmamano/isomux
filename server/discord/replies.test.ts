@@ -121,6 +121,7 @@ function viewOf(): DiscordBotView {
     kindOf: (guildId, channelId) =>
       guild(guildId)?.channels.find((c) => c.id === channelId)?.kind ?? null,
     textChannels: () => [],
+    threads: () => [],
     addThread: () => {},
   };
 }

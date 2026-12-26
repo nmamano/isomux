@@ -34,19 +34,39 @@ export interface DiscordMessage {
   ts: number;
 }
 
+// An active thread or forum post, and the channel it belongs to.
+export interface DiscordThreadSeen {
+  id: string;
+  parentId: string;
+}
+
 export type GatewayEvent =
-  // A fresh session (IDENTIFY): the server runs the catch-up.
+  // A fresh session (IDENTIFY). The catch-up runs at each "guild" after it.
   | { ev: "ready"; user: { id: string; name: string } }
   // A resumed session: Discord replays what was missed, no catch-up.
   | { ev: "resumed" }
   // botRoleIds: the bot's own managed roles there (a mention of one counts
-  // as a mention of the bot).
-  | { ev: "guild"; guild: DiscordGuildSeen; botRoleIds: string[] }
+  // as a mention of the bot). threads: every active thread the bot can see.
+  // Discord sends one per server after a ready, after a server outage, and
+  // when the bot joins a server.
+  | {
+      ev: "guild";
+      guild: DiscordGuildSeen;
+      botRoleIds: string[];
+      threads: DiscordThreadSeen[];
+    }
   | { ev: "guild-gone"; guildId: string }
   | { ev: "channel"; guildId: string; channel: DiscordChannelSeen }
   | { ev: "channel-gone"; guildId: string; channelId: string }
-  // A thread or forum post and the channel it belongs to.
-  | { ev: "thread"; guildId: string; id: string; parentId: string }
+  // A thread or forum post and the channel it belongs to. updated: Discord
+  // changed it, which is also how an archived thread comes back.
+  | {
+      ev: "thread";
+      guildId: string;
+      id: string;
+      parentId: string;
+      updated?: true;
+    }
   | { ev: "thread-gone"; guildId: string; id: string }
   // The gateway closed with a code the child does not recover from. The
   // child exits after it.
@@ -185,7 +205,13 @@ export function parseGatewayEvent(line: string): GatewayEvent | null {
       const guild = parseGuild(e.guild);
       if (!guild || !Array.isArray(e.botRoleIds)) return null;
       if (!e.botRoleIds.every(isStr)) return null;
-      return { ev: "guild", guild, botRoleIds: e.botRoleIds };
+      if (!Array.isArray(e.threads)) return null;
+      const threads: DiscordThreadSeen[] = [];
+      for (const t of e.threads) {
+        if (!isObj(t) || !isStr(t.id) || !isStr(t.parentId)) return null;
+        threads.push({ id: t.id, parentId: t.parentId });
+      }
+      return { ev: "guild", guild, botRoleIds: e.botRoleIds, threads };
     }
     case "guild-gone":
       return isStr(e.guildId) ? { ev: "guild-gone", guildId: e.guildId } : null;
@@ -201,7 +227,13 @@ export function parseGatewayEvent(line: string): GatewayEvent | null {
         : null;
     case "thread":
       return isStr(e.guildId) && isStr(e.id) && isStr(e.parentId)
-        ? { ev: "thread", guildId: e.guildId, id: e.id, parentId: e.parentId }
+        ? {
+            ev: "thread",
+            guildId: e.guildId,
+            id: e.id,
+            parentId: e.parentId,
+            ...(e.updated === true ? { updated: true as const } : {}),
+          }
         : null;
     case "thread-gone":
       return isStr(e.guildId) && isStr(e.id)

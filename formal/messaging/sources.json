@@ -42,7 +42,7 @@
     {
       "path": "server/discord/inbound.ts",
       "symbols": {
-        "createDiscordInbound": "3be138a73f4a9b8fd828596160a12bad17fb013edf1ce069d3e81090085d10e7"
+        "createDiscordInbound": "304fe888cce1ebeff931fb131ed4701de953fd65d9efd7b15f9b09bce45514c6"
       }
     },
     {
@@ -131,7 +131,8 @@
     {
       "path": "server/discord/supervisor.ts",
       "symbols": {
-        "createDiscordSupervisor.removeRecord": "691c7a9e23417181a3c42499861c1d6790e67e99570286ee530ac29c635bc140"
+        "createDiscordSupervisor.removeRecord": "691c7a9e23417181a3c42499861c1d6790e67e99570286ee530ac29c635bc140",
+        "createDiscordSupervisor.onEvent": "39bb1e9fbc4d2c5ca243f22ace55783c172e2669529c5e4323bd3d1035ee17b6"
       }
     },
     {

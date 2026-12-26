@@ -250,6 +250,14 @@ function harness(root?: string): Harness {
         if (h.hookThrows) throw new Error("catch-up failed");
         h.hookCalls.push(`ready:${userId}:${botId}`);
       },
+      onGuild: (userId, botId, guildId) => {
+        if (h.hookThrows) throw new Error("catch-up failed");
+        h.hookCalls.push(`guild:${userId}:${botId}:${guildId}`);
+      },
+      onThread: (userId, botId, guildId, threadId) => {
+        if (h.hookThrows) throw new Error("catch-up failed");
+        h.hookCalls.push(`thread:${userId}:${botId}:${guildId}:${threadId}`);
+      },
       onBotRemoved: (userId, botId) => {
         if (h.lifecycleThrows) throw new Error("routes gone");
         h.hookCalls.push(`removed:${userId}:${botId}`);
@@ -373,7 +381,7 @@ describe("discord supervisor: connect", () => {
 });
 
 describe("discord supervisor: a running child", () => {
-  it("ready connects the bot and runs the catch-up; resumed connects it with no catch-up", async () => {
+  it("ready connects the bot and tells the inbound path; resumed connects it with no new session", async () => {
     const h = harness();
     const child = await connected(h);
     child.emit({ ev: "ready", user: { id: BOT, name: "Office Bot" } });
@@ -393,10 +401,16 @@ describe("discord supervisor: a running child", () => {
     const child = await connected(h);
     expect(h.sup.guilds(U, BOT)).toBeNull();
     child.emit({ ev: "ready", user: { id: BOT, name: "Office Bot" } });
-    child.emit({ ev: "guild", guild: SEEN, botRoleIds: [ROLE] });
+    child.emit({
+      ev: "guild",
+      guild: SEEN,
+      botRoleIds: [ROLE],
+      threads: [],
+    });
     child.emit({ ev: "thread", guildId: GUILD, id: THREAD, parentId: GENERAL });
     await settle();
     expect(h.sup.guilds(U, BOT)).toEqual([SEEN]);
+    expect(h.sup.view(U, BOT)!.threads(GUILD)).toEqual([THREAD]);
     expect(h.sup.guilds(V, BOT)).toBeNull();
 
     const view = h.sup.view(U, BOT);
@@ -462,7 +476,12 @@ describe("discord supervisor: a running child", () => {
     const h = harness();
     const child = await connected(h);
     child.emit({ ev: "ready", user: { id: BOT, name: "Office Bot" } });
-    child.emit({ ev: "guild", guild: SEEN, botRoleIds: [ROLE] });
+    child.emit({
+      ev: "guild",
+      guild: SEEN,
+      botRoleIds: [ROLE],
+      threads: [],
+    });
     await settle();
     const view = h.sup.view(U, BOT)!;
     expect(view.place(GUILD, OLD)).toBeNull();
@@ -487,7 +506,12 @@ describe("discord supervisor: a running child", () => {
 
     view.addThread(GUILD, OLD, GENERAL);
     child.emit({ ev: "ready", user: { id: BOT, name: "Office Bot" } });
-    child.emit({ ev: "guild", guild: SEEN, botRoleIds: [ROLE] });
+    child.emit({
+      ev: "guild",
+      guild: SEEN,
+      botRoleIds: [ROLE],
+      threads: [],
+    });
     await settle();
     expect(h.sup.view(U, BOT)!.place(GUILD, OLD)).toBeNull();
   });

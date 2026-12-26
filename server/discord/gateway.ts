@@ -14,6 +14,7 @@ import {
   channelKind,
   normaliseApiMessage,
   parseGatewayCommand,
+  type DiscordThreadSeen,
   type GatewayCommand,
   type GatewayEvent,
 } from "./protocol.ts";
@@ -211,9 +212,11 @@ export async function runGateway(io: GatewayIO): Promise<number> {
             }),
           },
           botRoleIds,
+          threads: (Array.isArray(d.threads) ? d.threads : []).flatMap((th) => {
+            const thread = threadOf(th);
+            return thread ? [thread] : [];
+          }),
         });
-        const threads = Array.isArray(d.threads) ? d.threads : [];
-        for (const th of threads) threadEvent(guildId, th);
         return;
       }
       case "GUILD_DELETE":
@@ -236,8 +239,11 @@ export async function runGateway(io: GatewayIO): Promise<number> {
           emit({ ev: "channel-gone", guildId: d.guild_id, channelId: d.id });
         return;
       case "THREAD_CREATE":
-      case "THREAD_UPDATE":
         if (isStr(d.guild_id)) threadEvent(d.guild_id, d);
+        return;
+      case "THREAD_UPDATE":
+        // Also how an archived thread comes back.
+        if (isStr(d.guild_id)) threadEvent(d.guild_id, d, true);
         return;
       case "THREAD_DELETE":
         if (isStr(d.guild_id) && isStr(d.id))
@@ -273,9 +279,21 @@ export async function runGateway(io: GatewayIO): Promise<number> {
     };
   }
 
-  function threadEvent(guildId: string, th: unknown): void {
-    if (isObj(th) && isStr(th.id) && isStr(th.parent_id))
-      emit({ ev: "thread", guildId, id: th.id, parentId: th.parent_id });
+  function threadOf(th: unknown): DiscordThreadSeen | null {
+    return isObj(th) && isStr(th.id) && isStr(th.parent_id)
+      ? { id: th.id, parentId: th.parent_id }
+      : null;
+  }
+
+  function threadEvent(guildId: string, th: unknown, updated = false): void {
+    const thread = threadOf(th);
+    if (!thread) return;
+    emit({
+      ev: "thread",
+      guildId,
+      ...thread,
+      ...(updated ? { updated: true as const } : {}),
+    });
   }
 
   function connect(resume: boolean): void {

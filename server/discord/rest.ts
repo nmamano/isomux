@@ -57,10 +57,6 @@ export type DiscordChannelInfo =
   | { ok: false; reason: "missing"; error: string }
   | DiscordRestFailure;
 
-export type DiscordThreadsPage =
-  | { ok: true; threads: { id: string; parentId: string }[] }
-  | DiscordRestFailure;
-
 // A post or a reaction (slice 2). unauthorized: 401 (the token is refused).
 // forbidden: 403 (no permission). not_found: 404 (the channel or message is
 // gone). rejected: another 4xx, for example an archived or locked thread.
@@ -125,7 +121,6 @@ export interface DiscordRest {
       botRoleIds: string[];
     },
   ): Promise<DiscordMessagesPage>;
-  activeThreads(token: string, guildId: string): Promise<DiscordThreadsPage>;
   // GET /channels/:channelId.
   channel(token: string, channelId: string): Promise<DiscordChannelInfo>;
 }
@@ -391,26 +386,6 @@ export function createDiscordRest(deps: DiscordRestDeps): DiscordRest {
         `/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(messageId)}/reactions/${encodeURIComponent(emoji)}/@me`,
       );
       return res.ok ? { ok: true } : res;
-    },
-
-    async activeThreads(token, guildId) {
-      const res = await get(
-        token,
-        `/guilds/${encodeURIComponent(guildId)}/threads/active`,
-      );
-      if (!res.ok) return res.failure;
-      const b = res.body;
-      if (!isObj(b) || !Array.isArray(b.threads))
-        return failure("failed", "Discord answered an unknown threads shape");
-      const threads: { id: string; parentId: string }[] = [];
-      for (const t of b.threads)
-        if (
-          isObj(t) &&
-          typeof t.id === "string" &&
-          typeof t.parent_id === "string"
-        )
-          threads.push({ id: t.id, parentId: t.parent_id });
-      return { ok: true, threads };
     },
 
     async channel(token, channelId) {

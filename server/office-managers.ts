@@ -1243,7 +1243,11 @@ export function createManagers(
     hooks: {
       onMessage: (userId, botId, msg) =>
         discordInbound.onMessage(userId, botId, msg),
-      onReady: (userId, botId) => void discordInbound.onReady(userId, botId),
+      onReady: (userId, botId) => discordInbound.onReady(userId, botId),
+      onGuild: (userId, botId, guildId) =>
+        void discordInbound.onGuild(userId, botId, guildId),
+      onThread: (userId, botId, guildId, threadId) =>
+        void discordInbound.onThread(userId, botId, guildId, threadId),
       onBotRemoved: (userId, botId) => {
         discordInbound.dropBot(userId, botId);
         discordRoutes.removeBot(userId, botId);

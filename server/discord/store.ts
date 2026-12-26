@@ -3,7 +3,8 @@
 //                  server/credential-store-paths.ts, excluded from backups)
 //   routes.json  - the routes
 //   cursors.json - per bot, then per channel or thread id, the highest
-//                  message id delivered, so a catch-up starts after it
+//                  message id delivered or seen (inbound.ts, "Seen"), so a
+//                  catch-up starts after it
 //   sent.json    - the last WHATSAPP_ID_RING_MAX ask ids whose reply went
 //                  out, so a second Send posts nothing
 // Files are 0600 and written atomically. A file that does not parse reads as

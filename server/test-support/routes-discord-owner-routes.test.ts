@@ -80,6 +80,7 @@ function viewOf(userId: string, botId: string): DiscordBotView {
     kindOf: (guildId, channelId) =>
       guildId === GUILD ? (channel(channelId)?.kind ?? null) : null,
     textChannels: () => GUILDS[0].channels.map((c) => c.id),
+    threads: () => [],
     addThread: () => {},
   };
 }

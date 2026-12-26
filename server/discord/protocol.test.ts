@@ -90,6 +90,7 @@ const EVENTS: GatewayEvent[] = [
       ],
     },
     botRoleIds: ["5"],
+    threads: [{ id: "6", parentId: "2" }],
   },
   { ev: "guild-gone", guildId: "1" },
   {
@@ -99,6 +100,7 @@ const EVENTS: GatewayEvent[] = [
   },
   { ev: "channel-gone", guildId: "1", channelId: "2" },
   { ev: "thread", guildId: "1", id: "6", parentId: "2" },
+  { ev: "thread", guildId: "1", id: "7", parentId: "2", updated: true },
   { ev: "thread-gone", guildId: "1", id: "6" },
   { ev: "closed", code: 4014 },
   { ev: "log", text: "gateway: reconnecting" },
@@ -127,6 +129,18 @@ describe("parseGatewayEvent", () => {
       {
         ev: "guild",
         guild: { id: "1", name: "x", channels: [] },
+        threads: [],
+      },
+      {
+        ev: "guild",
+        guild: { id: "1", name: "x", channels: [] },
+        botRoleIds: [],
+      },
+      {
+        ev: "guild",
+        guild: { id: "1", name: "x", channels: [] },
+        botRoleIds: [],
+        threads: [{ id: "6" }],
       },
       {
         ev: "guild",
@@ -136,6 +150,7 @@ describe("parseGatewayEvent", () => {
           channels: [{ id: "2", name: "y", kind: "voice", parentId: null }],
         },
         botRoleIds: [],
+        threads: [],
       },
     ];
     for (const value of bad) {

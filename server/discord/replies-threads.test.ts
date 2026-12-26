@@ -199,6 +199,7 @@ function harness() {
       kindOf: (guildId, channelId) =>
         guild(guildId)?.channels.find((c) => c.id === channelId)?.kind ?? null,
       textChannels: () => [],
+      threads: () => [],
       addThread(guildId, threadId, parentId) {
         h.threads.get(guildId)?.set(threadId, parentId);
       },

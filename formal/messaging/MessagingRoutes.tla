@@ -55,6 +55,18 @@ SEND_AFTER == {
   <<"tg", "sendStepOff", "send">>, <<"tg", "prefixSet", "send">>,
   <<"tg", "readOnly", "refuse">>
 }
+\* What the Discord catch-up does at each event: <<event, outcome>>
+\* (supervisor.ts onEvent, inbound.ts onReady, onGuild, onThread, flushAll).
+\*   read: holds the covered channels and threads, and reads them
+\*   restart: the reads that run feed nothing more; the server list reads
+\*   wait: no delivery until the read ends; keep: the cursor stays
+CATCH_UP == {
+  <<"ready", "none">>, <<"readyInRead", "restart">>,
+  <<"serverList", "read">>, <<"serverListAgain", "read">>,
+  <<"threadNew", "none">>, <<"threadUnarchived", "read">>,
+  <<"liveInRead", "wait">>, <<"readFailed", "note">>,
+  <<"refusedWithNote", "note">>, <<"stopInRead", "keep">>
+}
 \* The answers to a draft that send it.
 SEND_ANSWERS == {"send"}
 \* END CONFORMANCE
@@ -141,8 +153,12 @@ VARIABLES
     route,    \* slot -> the route record
     unfit,    \* slot -> its agent became unfit since its last update (ghost)
     pending,  \* chat -> NoMsg, or what took a counted message (Took)
-    missed,   \* chat -> a message posted while the Discord gateway was down
-    online,   \* the Discord gateway is up
+    missed,   \* chat -> a message no burst has: "none", "posted", "under"
+              \* when a newer live message waits in the chat's burst, or
+              \* "noted" when the next delivery says that it is missing
+    gate,     \* the Discord gateway: its state, the chats this session's
+              \* catch-up reads (held) and those an older one still holds
+              \* (old): neither flushes
     draft,    \* slot -> the draft record
     ring,     \* drafts whose reply went out (the persistent sent ring)
     dedup,    \* drafts the WhatsApp bridge or Discord's nonce remembers
@@ -156,7 +172,7 @@ VARIABLES
     wit,      \* the witness events that happened (tags)
     nOut, nReplies, steps
 
-vars == <<phase, manager, alive, access, route, unfit, pending, missed, online,
+vars == <<phase, manager, alive, access, route, unfit, pending, missed, gate,
           draft, ring, dedup, unsure, excused, out, told, stepAsk, bad, wit,
           nOut, nReplies, steps>>
 
@@ -179,8 +195,8 @@ Init ==
   /\ route = [r \in Routes |-> IF r = "r1" THEN R1 ELSE NoRoute]
   /\ unfit = [r \in Routes |-> FALSE]
   /\ pending = [c \in Chats |-> NoMsg]
-  /\ missed = [c \in Chats |-> FALSE]
-  /\ online = TRUE
+  /\ missed = [c \in Chats |-> "none"]
+  /\ gate = [st |-> "up", held |-> {}, old |-> {}]
   /\ draft = [d \in Drafts |-> NoDraft]
   /\ ring = {}
   /\ dedup = {}
@@ -263,8 +279,9 @@ Outside(c) ==
   /\ Fam("in")
   /\ nOut < MaxOut
   /\ nOut' = nOut + 1
-  /\ IF App = "dc" /\ ~online
-       THEN /\ missed' = [missed EXCEPT ![c] = TRUE]
+  /\ IF App = "dc" /\ gate.st # "up"
+       THEN \* down, or up with no server list yet: the place is unknown
+            /\ missed' = [missed EXCEPT ![c] = "posted"]
             /\ UNCHANGED <<pending, wit>>
        ELSE /\ pending' = [pending EXCEPT ![c] =
                  IF pending[c] = NoMsg /\ RouteFor(c) # {} THEN Took(c)
@@ -274,8 +291,10 @@ Outside(c) ==
                  (IF RouteFor(c) = {} /\ \E r \in Routes :
                        route[r].ex /\ route[r].dead /\ RouteOk(r, c)
                     THEN {"staysDead"} ELSE {})
-            /\ UNCHANGED missed
-  /\ UNCHANGED <<phase, manager, alive, access, route, unfit, online, draft,
+            /\ missed' = [missed EXCEPT ![c] =
+                 IF missed[c] = "posted" /\ RouteFor(c) # {} THEN "under"
+                 ELSE missed[c]]
+  /\ UNCHANGED <<phase, manager, alive, access, route, unfit, gate, draft,
                  ring, dedup, unsure, excused, out, told, stepAsk, bad,
                  nReplies, steps>>
 
@@ -294,54 +313,174 @@ StaleBad(c) ==
   IN IF ~alive[a] THEN {}
      ELSE IF RouteOk(r, c) /\ route[r].agent = a THEN {} ELSE {"wrongAgent"}
 
+\* A delivery of chat c while an older message was neither read nor noted.
+SkipBad(c) == IF missed[c] = "under" THEN {"skipped"} ELSE {}
+
+\* Whether a flush of chat c now makes a delivery. Without one the cursor and
+\* the note stay.
+Delivers(c) ==
+  \E r \in RouteFor(c) : Problem(r) = None \/ Bug("noFlushCheck")
+
 \* The burst flushes to the route that takes the chat now, after check().
+\* The delivery moves the chat's cursor to its newest message: a missed one
+\* below it is never read again ("skipped"). A chat whose catch-up runs does
+\* not flush. Between READY and the server list the place is unknown: the
+\* burst goes, the cursor stays, and the catch-up reads the message again.
 Flush(c) ==
   /\ Fam("in")
   /\ pending[c] # NoMsg
+  /\ c \notin gate.held \cup gate.old
   /\ pending' = [pending EXCEPT ![c] = NoMsg]
   /\ IF Bug("staleRoute") /\ App = "tg"
        THEN /\ bad' = bad \cup StaleBad(c)
             /\ wit' = wit \cup {"flush"}
             /\ UNCHANGED route
-     ELSE IF RouteFor(c) = {}
+     ELSE IF RouteFor(c) = {} \/ gate.st = "ready"
        THEN UNCHANGED <<route, bad, wit>>
        ELSE \E r \in RouteFor(c) :
               IF Problem(r) = None \/ Bug("noFlushCheck")
-                THEN /\ bad' = bad \cup EnqueueBad(r, c)
+                THEN /\ bad' = bad \cup EnqueueBad(r, c) \cup SkipBad(c)
                      /\ wit' = wit \cup {"flush"} \cup
-                          (IF unfit[r] THEN {"silentFlush"} ELSE {})
+                          (IF unfit[r] THEN {"silentFlush"} ELSE {}) \cup
+                          (IF missed[c] = "noted" THEN {"noted"} ELSE {})
                      /\ UNCHANGED route
                 ELSE /\ MarkDead(r)
                      /\ UNCHANGED <<bad, wit>>
-  /\ UNCHANGED <<phase, manager, alive, access, unfit, missed, online, draft,
+  /\ missed' = [missed EXCEPT ![c] =
+       IF gate.st = "ready" THEN "posted"
+       ELSE IF Delivers(c)
+         THEN IF missed[c] \in {"under", "noted"} THEN "none" ELSE missed[c]
+       ELSE IF missed[c] = "under" THEN "posted" ELSE missed[c]]
+  /\ UNCHANGED <<phase, manager, alive, access, unfit, gate, draft,
                  ring, dedup, unsure, excused, out, told, stepAsk, nOut,
                  nReplies, steps>>
 
-\* Discord: the gateway drops and comes back; the catch-up reads what it
-\* missed over REST and feeds it through the same burst as a live message.
+\* Discord: the delivery of a burst with a note is not made (the agent's
+\* queue is full, the check fails). The burst goes, the note stays for the
+\* chat's next delivery. Bug noteLost drops it.
+FlushRefused(c) ==
+  /\ Fam("in") /\ App = "dc" /\ gate.st # "ready"
+  /\ pending[c] # NoMsg /\ missed[c] = "noted"
+  /\ c \notin gate.held \cup gate.old
+  /\ pending' = [pending EXCEPT ![c] = NoMsg]
+  /\ missed' = [missed EXCEPT ![c] = IF Bug("noteLost") THEN "posted" ELSE @]
+  /\ UNCHANGED <<phase, manager, alive, access, route, unfit, gate, draft,
+                 ring, dedup, unsure, excused, out, told, stepAsk, bad, wit,
+                 nOut, nReplies, steps>>
+
+\* Discord: the gateway drops and comes back with a fresh session. READY
+\* names each server without its channels; the server list comes after it
+\* (GUILD_CREATE), and only then the office knows a message's place. The
+\* server list starts the catch-up: it holds each covered chat, reads what it
+\* missed over REST, and feeds it through the same burst as a live message.
+\* While the gateway is down the office keeps the old list, so a burst still
+\* flushes. A drop between READY and the list changes nothing here: the next
+\* READY finds the places as unknown as this one ("ready" stands for both).
 Disconnect ==
-  /\ Fam("in") /\ App = "dc" /\ online
-  /\ online' = FALSE
+  /\ Fam("gateway") /\ App = "dc" /\ gate.st = "up"
+  /\ gate' = [gate EXCEPT !.st = "down"]
   /\ UNCHANGED <<phase, manager, alive, access, route, unfit, pending, missed,
                  draft, ring, dedup, unsure, excused, out, told, stepAsk, bad,
                  wit, nOut, nReplies, steps>>
 
-Reconnect ==
-  /\ Fam("in") /\ App = "dc" /\ ~online
-  /\ online' = TRUE
-  /\ missed' = [c \in Chats |-> FALSE]
-  /\ IF Bug("catchupNoCheck")
-       THEN \* the catch-up enqueues what it read at once, unchecked
-            /\ bad' = bad \cup UNION {UNION {EnqueueBad(r, c) :
-                   r \in {rr \in Routes : route[rr].ex /\ c \in route[rr].covers}} :
-                 c \in {cc \in Chats : missed[cc]}}
-            /\ UNCHANGED pending
-       ELSE /\ pending' = [c \in Chats |->
-                             IF pending[c] = NoMsg /\ missed[c] /\ RouteFor(c) # {}
-                               THEN Took(c) ELSE pending[c]]
-            /\ UNCHANGED bad
-  /\ wit' = wit \cup (IF \E c \in Chats : missed[c] /\ RouteFor(c) # {}
-                        THEN {"catchup"} ELSE {})
+\* The cursor moves over what the office saw live, at READY and at the office
+\* stop, so that chatter is not read again. It passes a missed message only
+\* on a chat that is held or has a note: the code skips those (Bugs seenHeld
+\* and seenNoted).
+SeenBad ==
+  IF \/ Bug("seenHeld")
+        /\ \E c \in gate.held \cup gate.old : missed[c] = "under"
+     \/ Bug("seenNoted") /\ \E c \in Chats : missed[c] = "noted"
+    THEN {"skipped"} ELSE {}
+
+\* The office stops. Every burst flushes first (the Flush steps before this
+\* one), but a chat whose catch-up runs, or whose place is unknown, keeps its
+\* cursor: the next session reads its messages again. A note is only in
+\* memory, so its chat keeps its cursor too. Bug forceFlush delivers the held
+\* bursts.
+OfficeStop ==
+  /\ Fam("gateway") /\ App = "dc" /\ gate.st # "down"
+  /\ \A c \in Chats : \/ pending[c] = NoMsg \/ gate.st = "ready"
+                      \/ c \in gate.held \cup gate.old
+  /\ gate' = [st |-> "down", held |-> {}, old |-> {}]
+  /\ pending' = [c \in Chats |-> NoMsg]
+  /\ missed' = [c \in Chats |->
+                  IF pending[c] # NoMsg \/ missed[c] # "none" THEN "posted"
+                  ELSE "none"]
+  /\ bad' = bad \cup SeenBad
+       \cup (IF Bug("forceFlush") /\ gate.st = "up"
+               THEN UNION {SkipBad(c) :
+                      c \in {cc \in gate.held : RouteFor(cc) # {}}}
+               ELSE {})
+  /\ wit' = wit \cup (IF \E c \in gate.held : missed[c] = "under"
+                        THEN {"stopHeld"} ELSE {})
+  /\ UNCHANGED <<phase, manager, alive, access, route, unfit, draft, ring,
+                 dedup, unsure, excused, out, told, stepAsk, nOut, nReplies,
+                 steps>>
+
+\* A catch-up that still runs feeds nothing more; its holds go as its reads
+\* end (OldReadEnds).
+Ready ==
+  /\ Fam("in") /\ App = "dc" /\ gate.st = "down"
+  /\ gate' = [st |-> "ready", held |-> {}, old |-> gate.old \cup gate.held]
+  /\ bad' = bad \cup SeenBad
+  /\ wit' = wit \cup (IF gate.held # {} THEN {"readyAgain"} ELSE {})
+  /\ UNCHANGED <<phase, manager, alive, access, route, unfit, pending, missed,
+                 draft, ring, dedup, unsure, excused, out, told, stepAsk,
+                 nOut, nReplies, steps>>
+
+\* A read of an older session ends. Bug oldReleases: it takes the new
+\* session's hold away too.
+OldReadEnds(c) ==
+  /\ Fam("in") /\ App = "dc" /\ c \in gate.old
+  /\ gate' = [gate EXCEPT !.old = @ \ {c},
+                          !.held = IF Bug("oldReleases") THEN @ \ {c} ELSE @]
+  /\ UNCHANGED <<phase, manager, alive, access, route, unfit, pending, missed,
+                 draft, ring, dedup, unsure, excused, out, told, stepAsk, bad,
+                 wit, nOut, nReplies, steps>>
+
+\* The server list. A chat no live route takes drops what it missed, as a
+\* live message. Bug catchupAtReady: the catch-up ran at READY, on an empty
+\* list, and read no chat. Bug noHold: the reads run with no hold.
+ServerList ==
+  /\ Fam("in") /\ App = "dc" /\ gate.st = "ready"
+  /\ gate' = [gate EXCEPT !.st = "up",
+                !.held = IF Bug("catchupAtReady") \/ Bug("noHold") THEN {}
+                         ELSE {c \in Chats : RouteFor(c) # {}}]
+  /\ missed' = [c \in Chats |-> IF RouteFor(c) = {} THEN "none" ELSE missed[c]]
+  /\ UNCHANGED <<phase, manager, alive, access, route, unfit, pending,
+                 draft, ring, dedup, unsure, excused, out, told, stepAsk, bad,
+                 wit, nOut, nReplies, steps>>
+
+\* One chat's read ends. A read that failed, or stopped at its limits, leaves
+\* a note for the chat's next delivery; a complete one ends an older note.
+\* Bug silentFail: a failed read leaves none.
+CatchUp(c) ==
+  /\ Fam("in") /\ App = "dc"
+  /\ c \in gate.held \/ (Bug("noHold") /\ gate.st = "up" /\ missed[c] # "none")
+  /\ gate' = [gate EXCEPT !.held = @ \ {c}]
+  /\ \/ /\ missed' = [missed EXCEPT ![c] = "none"]
+        /\ IF Bug("catchupNoCheck")
+             THEN \* the catch-up enqueues what it read at once, unchecked
+                  /\ bad' = bad \cup
+                       (IF missed[c] = "none" THEN {}
+                        ELSE UNION {EnqueueBad(r, c) :
+                               r \in {rr \in Routes : route[rr].ex
+                                        /\ c \in route[rr].covers}})
+                  /\ UNCHANGED pending
+             ELSE /\ pending' = [pending EXCEPT ![c] =
+                       IF pending[c] = NoMsg /\ missed[c] # "none"
+                          /\ RouteFor(c) # {}
+                         THEN Took(c) ELSE pending[c]]
+                  /\ UNCHANGED bad
+        /\ wit' = wit \cup (IF missed[c] # "none" /\ RouteFor(c) # {}
+                              THEN {"catchup"} ELSE {})
+                      \cup (IF missed[c] = "under" /\ RouteFor(c) # {}
+                              THEN {"heldLive"} ELSE {})
+     \/ /\ missed[c] # "none"
+        /\ missed' = [missed EXCEPT ![c] =
+                         IF Bug("silentFail") THEN @ ELSE "noted"]
+        /\ UNCHANGED <<pending, bad, wit>>
   /\ UNCHANGED <<phase, manager, alive, access, route, unfit, draft, ring,
                  dedup, unsure, excused, out, told, stepAsk, nOut, nReplies,
                  steps>>
@@ -388,7 +527,7 @@ Reply(a, r, t, ch) ==
                           THEN {} ELSE {"delegated"})
             /\ wit' = wit \cup {"direct"}
             /\ UNCHANGED <<route, draft>>
-  /\ UNCHANGED <<phase, manager, alive, access, unfit, pending, missed, online,
+  /\ UNCHANGED <<phase, manager, alive, access, unfit, pending, missed, gate,
                  ring, dedup, unsure, excused, out, told, stepAsk, nOut, steps>>
 
 \* ---------------------------------------------------------------------------
@@ -402,7 +541,7 @@ Render(d) ==
   /\ draft[d].seen # draft[d].text
   /\ draft' = [draft EXCEPT ![d].seen = draft[d].text]
   /\ UNCHANGED <<phase, manager, alive, access, route, unfit, pending, missed,
-                 online, ring, dedup, unsure, excused, out, told, stepAsk, bad,
+                 gate, ring, dedup, unsure, excused, out, told, stepAsk, bad,
                  wit, nOut, nReplies, steps>>
 
 \* Bug editDraft: the agent changes an open draft (the server refuses it).
@@ -411,7 +550,7 @@ EditDraft(d, t) ==
   /\ draft[d].st = "open" /\ draft[d].text # t
   /\ draft' = [draft EXCEPT ![d].text = t]
   /\ UNCHANGED <<phase, manager, alive, access, route, unfit, pending, missed,
-                 online, ring, dedup, unsure, excused, out, told, stepAsk, bad,
+                 gate, ring, dedup, unsure, excused, out, told, stepAsk, bad,
                  wit, nOut, nReplies, steps>>
 
 Answerer(who, d) ==
@@ -643,7 +782,7 @@ Answer(d, who, kind) ==
                  /\ UNCHANGED <<ring, dedup, excused, out, told, wit>>
             ELSE SendOutcome(d, 0, whoBad \cup StartBad(d, r, who, kind),
                              Marked(d))
-  /\ UNCHANGED <<phase, manager, alive, access, unfit, pending, missed, online,
+  /\ UNCHANGED <<phase, manager, alive, access, unfit, pending, missed, gate,
                  stepAsk, nOut, nReplies, steps>>
 
 \* Limit inFlight: the send command is on its way while the office changes.
@@ -656,7 +795,7 @@ Wire(d) ==
        IF RouteOk(draft[d].route, draft[d].chan) THEN {} ELSE {"wireDead"},
        draft)
   /\ UNCHANGED <<phase, manager, alive, access, route, unfit, pending, missed,
-                 online, stepAsk, nOut, nReplies, steps>>
+                 gate, stepAsk, nOut, nReplies, steps>>
 
 \* The agent withdraws its draft (DELETE /api/agents/:id/asks/:askId). It
 \* waits for the delivering lock (ea5276640): 409 while an answer is on its
@@ -668,7 +807,7 @@ Withdraw(d) ==
   /\ draft' = [draft EXCEPT ![d].st = "withdrawn",
                             ![d].early = (draft[d].tries = 0)]
   /\ UNCHANGED <<phase, manager, alive, access, route, unfit, pending, missed,
-                 online, ring, dedup, unsure, excused, out, told, stepAsk, bad,
+                 gate, ring, dedup, unsure, excused, out, told, stepAsk, bad,
                  wit, nOut, nReplies, steps>>
 
 \* Limit restart: the office restarts with sends on their way. Each may have
@@ -693,7 +832,7 @@ Restart ==
        /\ draft' = [d \in Drafts |-> [draft[d] EXCEPT !.fly = 0]]
   /\ wit' = wit \cup {"restart"}
   /\ UNCHANGED <<phase, manager, alive, access, route, unfit, pending, missed,
-                 online, ring, told, stepAsk, bad, nOut, nReplies, steps>>
+                 gate, ring, told, stepAsk, bad, nOut, nReplies, steps>>
 
 \* Limit restart (WhatsApp): the bridge child alone restarts.
 BridgeRestart ==
@@ -703,7 +842,7 @@ BridgeRestart ==
   /\ dedup' = {}
   /\ excused' = excused \cup (dedup \cap unsure)
   /\ UNCHANGED <<phase, manager, alive, access, route, unfit, pending, missed,
-                 online, draft, ring, unsure, out, told, stepAsk, bad, wit,
+                 gate, draft, ring, unsure, out, told, stepAsk, bad, wit,
                  nOut, nReplies, steps>>
 
 \* Limit nonceWindow (Discord): Discord forgets a nonce after a few minutes.
@@ -714,7 +853,7 @@ NonceExpire(d) ==
   /\ dedup' = dedup \ {d}
   /\ excused' = excused \cup ({d} \cap unsure)
   /\ UNCHANGED <<phase, manager, alive, access, route, unfit, pending, missed,
-                 online, draft, ring, unsure, out, told, stepAsk, bad, wit,
+                 gate, draft, ring, unsure, out, told, stepAsk, bad, wit,
                  nOut, nReplies, steps>>
 
 \* ---------------------------------------------------------------------------
@@ -772,7 +911,7 @@ Update(p, r, field, v) ==
                                              ELSE @]]
   /\ unfit' = [unfit EXCEPT ![r] = FALSE]
   /\ bad' = bad \cup (IF ActsForMember(p) THEN {} ELSE {"modeByOther"})
-  /\ UNCHANGED <<phase, manager, alive, access, pending, missed, online, draft,
+  /\ UNCHANGED <<phase, manager, alive, access, pending, missed, gate, draft,
                  ring, dedup, unsure, excused, out, told, stepAsk, wit, nOut,
                  nReplies>>
 
@@ -783,7 +922,7 @@ StepPropose(r, field, v) ==
   /\ stepAsk = NoStep /\ route[r].ex
   /\ stepAsk' = [rt |-> r, field |-> field, v |-> v]
   /\ UNCHANGED <<phase, manager, alive, access, route, unfit, pending, missed,
-                 online, draft, ring, dedup, unsure, excused, out, told, bad,
+                 gate, draft, ring, dedup, unsure, excused, out, told, bad,
                  wit, nOut, nReplies>>
 
 StepApply(who) ==
@@ -805,7 +944,7 @@ StepApply(who) ==
                               THEN {} ELSE {"modeByOther"})
   /\ stepAsk' = NoStep
   /\ wit' = wit \cup {"step"}
-  /\ UNCHANGED <<phase, manager, alive, access, pending, missed, online, draft,
+  /\ UNCHANGED <<phase, manager, alive, access, pending, missed, gate, draft,
                  ring, dedup, unsure, excused, out, told, nOut, nReplies, steps>>
 
 \* The member removes a route; a later add of the same chat takes slot r2.
@@ -816,7 +955,7 @@ Remove(p, r) ==
   /\ route' = [route EXCEPT ![r].ex = FALSE]
   /\ wit' = wit \cup {"removed"}
   /\ bad' = bad \cup (IF ActsForMember(p) THEN {} ELSE {"modeByOther"})
-  /\ UNCHANGED <<phase, manager, alive, access, unfit, pending, missed, online,
+  /\ UNCHANGED <<phase, manager, alive, access, unfit, pending, missed, gate,
                  draft, ring, dedup, unsure, excused, out, told, stepAsk,
                  nOut, nReplies>>
 
@@ -826,7 +965,7 @@ ReAdd ==
   /\ ~Unfit("m", "a1")
   /\ route' = [route EXCEPT !["r2"] = [R1 EXCEPT !.covers = route["r1"].covers]]
   /\ unfit' = [unfit EXCEPT !["r2"] = FALSE]
-  /\ UNCHANGED <<phase, manager, alive, access, pending, missed, online, draft,
+  /\ UNCHANGED <<phase, manager, alive, access, pending, missed, gate, draft,
                  ring, dedup, unsure, excused, out, told, stepAsk, bad, wit,
                  nOut, nReplies>>
 
@@ -836,7 +975,7 @@ Uncover(c) ==
   /\ Fam("admin") /\ Change /\ App = "dc"
   /\ c \in route["r1"].covers
   /\ route' = [route EXCEPT !["r1"].covers = @ \ {c}]
-  /\ UNCHANGED <<phase, manager, alive, access, unfit, pending, missed, online,
+  /\ UNCHANGED <<phase, manager, alive, access, unfit, pending, missed, gate,
                  draft, ring, dedup, unsure, excused, out, told, stepAsk, bad,
                  wit, nOut, nReplies>>
 
@@ -846,7 +985,7 @@ Kill(a) ==
   /\ alive' = [alive EXCEPT ![a] = FALSE]
   /\ unfit' = UnfitAfter(manager, alive', access)
   /\ route' = EagerDead(manager, alive', access)
-  /\ UNCHANGED <<phase, manager, access, pending, missed, online, draft,
+  /\ UNCHANGED <<phase, manager, access, pending, missed, gate, draft,
                  ring, dedup, unsure, excused, out, told, stepAsk, bad, wit,
                  nOut, nReplies>>
 
@@ -856,7 +995,7 @@ Revive(a) ==
   /\ ~alive[a]
   /\ alive' = [alive EXCEPT ![a] = TRUE]
   /\ wit' = wit \cup {"revive"}
-  /\ UNCHANGED <<phase, manager, access, route, unfit, pending, missed, online,
+  /\ UNCHANGED <<phase, manager, access, route, unfit, pending, missed, gate,
                  draft, ring, dedup, unsure, excused, out, told, stepAsk, bad,
                  nOut, nReplies>>
 
@@ -867,7 +1006,7 @@ Transfer(a, x) ==
   /\ manager' = [manager EXCEPT ![a] = x]
   /\ unfit' = UnfitAfter(manager', alive, access)
   /\ route' = EagerDead(manager', alive, access)
-  /\ UNCHANGED <<phase, alive, access, pending, missed, online, draft,
+  /\ UNCHANGED <<phase, alive, access, pending, missed, gate, draft,
                  ring, dedup, unsure, excused, out, told, stepAsk, bad, wit,
                  nOut, nReplies>>
 
@@ -877,7 +1016,7 @@ SetAccess(a, v) ==
   /\ access' = [access EXCEPT ![a] = v]
   /\ unfit' = UnfitAfter(manager, alive, access')
   /\ route' = EagerDead(manager, alive, access')
-  /\ UNCHANGED <<phase, manager, alive, pending, missed, online, draft,
+  /\ UNCHANGED <<phase, manager, alive, pending, missed, gate, draft,
                  ring, dedup, unsure, excused, out, told, stepAsk, bad, wit,
                  nOut, nReplies>>
 
@@ -892,7 +1031,7 @@ PassAgents ==
   /\ manager' = [a \in Agents |-> IF manager[a] = "m" THEN Heir ELSE manager[a]]
   /\ unfit' = UnfitAfter(manager', alive, access)
   /\ route' = EagerDead(manager', alive, access)
-  /\ UNCHANGED <<alive, access, pending, missed, online, draft, ring,
+  /\ UNCHANGED <<alive, access, pending, missed, gate, draft, ring,
                  dedup, unsure, excused, out, told, stepAsk, bad, wit, nOut,
                  nReplies>>
 
@@ -907,7 +1046,7 @@ MessagingGone ==
   \* On Telegram an update in flight survives disconnect(), but its second
   \* look (mayHandOver) drops it: the same as this reset.
   /\ pending' = IF Bug("keepRoutes") THEN pending ELSE [c \in Chats |-> NoMsg]
-  /\ UNCHANGED <<manager, alive, access, unfit, missed, online, draft, ring,
+  /\ UNCHANGED <<manager, alive, access, unfit, missed, gate, draft, ring,
                  dedup, unsure, excused, out, told, stepAsk, bad, wit, nOut,
                  nReplies>>
 
@@ -915,7 +1054,7 @@ DeleteRecord ==
   /\ Fam("members") /\ Change
   /\ phase["m"] = "msgGone"
   /\ phase' = [phase EXCEPT !["m"] = "gone"]
-  /\ UNCHANGED <<manager, alive, access, route, unfit, pending, missed, online,
+  /\ UNCHANGED <<manager, alive, access, route, unfit, pending, missed, gate,
                  draft, ring, dedup, unsure, excused, out, told, stepAsk, bad,
                  wit, nOut, nReplies>>
 
@@ -926,7 +1065,7 @@ Restore ==
   /\ manager' = [a \in Agents |-> IF a = "a1" /\ manager[a] = Heir THEN "m"
                                   ELSE manager[a]]
   /\ wit' = wit \cup {"restored"}
-  /\ UNCHANGED <<alive, access, route, unfit, pending, missed, online, draft,
+  /\ UNCHANGED <<alive, access, route, unfit, pending, missed, gate, draft,
                  ring, dedup, unsure, excused, out, told, stepAsk, bad, nOut,
                  nReplies>>
 
@@ -934,7 +1073,8 @@ Restore ==
 
 Next ==
   \/ \E c \in Chats : Outside(c) \/ Flush(c) \/ Uncover(c)
-  \/ Disconnect \/ Reconnect
+  \/ Disconnect \/ OfficeStop \/ Ready \/ ServerList
+  \/ \E c \in Chats : CatchUp(c) \/ OldReadEnds(c) \/ FlushRefused(c)
   \/ \E a \in Agents, r \in Routes, t \in Texts, ch \in Chats : Reply(a, r, t, ch)
   \/ \E d \in Drafts : Render(d) \/ Withdraw(d) \/ Wire(d) \/ NonceExpire(d)
   \/ \E d \in Drafts, t \in Texts : EditDraft(d, t)
@@ -969,6 +1109,10 @@ OnlyRoutedAgent == "wrongAgent" \notin bad
 \* A route whose agent stopped fitting (killed, moved to another manager,
 \* chat stop) delivers and sends again only after a route update.
 NoSilentRevive == "silentRevive" \notin bad
+\* A delivery never passes an older message that people posted while the
+\* office or the gateway was down: the catch-up read it, or the chat's next
+\* delivery notes that messages are missing.
+NoSilentSkip == "skipped" \notin bad
 \* Only the draft's member, from a session, answers it.
 OnlyMemberAnswers == "answeredByOther" \notin bad
 \* A draft goes out only after its member's Send ...
@@ -1008,6 +1152,9 @@ TypeOK ==
   /\ phase \in [Members -> {"live", "passed", "msgGone", "gone"}]
   /\ manager \in [Agents -> Members]
   /\ alive \in [Agents -> BOOLEAN]
+  /\ missed \in [Chats -> {"none", "posted", "under", "noted"}]
+  /\ gate \in [st : {"down", "ready", "up"}, held : SUBSET Chats,
+              old : SUBSET Chats]
   /\ ring \subseteq Drafts /\ dedup \subseteq Drafts
   /\ out \in [Drafts -> 0..3]
 
@@ -1020,6 +1167,10 @@ W_Rewrite == "rewrite" \notin wit
 W_Refused == "refused" \notin wit
 W_RingAgain == "ringAgain" \notin wit
 W_CatchUp == "catchup" \notin wit
+W_HeldLive == "heldLive" \notin wit
+W_Noted == "noted" \notin wit
+W_StopHeld == "stopHeld" \notin wit
+W_ReadyAgain == "readyAgain" \notin wit
 W_Restored == "restored" \notin wit
 W_StaysDead == "staysDead" \notin wit
 \* The dead mark is set at the change itself, before any message, reply or

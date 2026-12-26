@@ -84,8 +84,19 @@ export interface DiscordClock {
 
 export interface DiscordHooks {
   onMessage(userId: string, botId: string, msg: DiscordMessage): void;
-  // A fresh gateway session (not a resume): the catch-up.
+  // A fresh gateway session (not a resume): no server is known yet.
   onReady(userId: string, botId: string): void;
+  // A server's channels and threads arrived: after each ready, after a
+  // server outage, or when the bot joins one. The server's catch-up.
+  onGuild(userId: string, botId: string, guildId: string): void;
+  // An updated thread this session did not know: it came back from the
+  // archive. The thread's catch-up.
+  onThread(
+    userId: string,
+    botId: string,
+    guildId: string,
+    threadId: string,
+  ): void;
   // The bot was disconnected or its member removed: its routes and pending
   // bursts go. The supervisor deletes its token and cursors itself.
   onBotRemoved(userId: string, botId: string): void;
@@ -169,6 +180,9 @@ interface GuildState {
   roleIds: string[];
   // Thread id -> the channel it belongs to.
   threads: Map<string, string>;
+  // The threads the server listed, created or updated in this session. A
+  // thread addThread put in `threads` alone was not read by the catch-up.
+  known: Set<string>;
 }
 
 interface BotRecord {
@@ -340,21 +354,34 @@ export function createDiscordSupervisor(
           saveBot(r);
         }
         setStatus(r, { state: "connected" });
-        hook("the catch-up", (h) => h.onReady(r.userId, r.stored.id));
+        hook("a new session", (h) => h.onReady(r.userId, r.stored.id));
         return;
       case "resumed":
         r.failures = [];
         if (r.status.state !== "connected")
           setStatus(r, { state: "connected" });
         return;
-      case "guild":
-        r.guilds?.set(event.guild.id, {
+      case "guild": {
+        if (!r.guilds) return;
+        // After a server outage the session already has the server.
+        const had = r.guilds.get(event.guild.id);
+        const threads = had?.threads ?? new Map<string, string>();
+        const known = had?.known ?? new Set<string>();
+        for (const t of event.threads) {
+          threads.set(t.id, t.parentId);
+          known.add(t.id);
+        }
+        r.guilds.set(event.guild.id, {
           guild: event.guild,
           roleIds: event.botRoleIds,
-          threads:
-            r.guilds.get(event.guild.id)?.threads ?? new Map<string, string>(),
+          threads,
+          known,
         });
+        hook("the catch-up", (h) =>
+          h.onGuild(r.userId, r.stored.id, event.guild.id),
+        );
         return;
+      }
       case "guild-gone":
         r.guilds?.delete(event.guildId);
         return;
@@ -379,12 +406,24 @@ export function createDiscordSupervisor(
         };
         return;
       }
-      case "thread":
-        r.guilds?.get(event.guildId)?.threads.set(event.id, event.parentId);
+      case "thread": {
+        const g = r.guilds?.get(event.guildId);
+        if (!g) return;
+        g.threads.set(event.id, event.parentId);
+        const back = event.updated === true && !g.known.has(event.id);
+        g.known.add(event.id);
+        if (back)
+          hook("a thread's catch-up", (h) =>
+            h.onThread(r.userId, r.stored.id, event.guildId, event.id),
+          );
         return;
-      case "thread-gone":
-        r.guilds?.get(event.guildId)?.threads.delete(event.id);
+      }
+      case "thread-gone": {
+        const g = r.guilds?.get(event.guildId);
+        g?.threads.delete(event.id);
+        g?.known.delete(event.id);
         return;
+      }
       case "closed":
         rec.closeCode = event.code;
         return;
@@ -533,6 +572,7 @@ export function createDiscordSupervisor(
         };
       },
       textChannels: (route) => textChannels(guilds().get(route.guildId), route),
+      threads: (guildId) => [...(guilds().get(guildId)?.threads.keys() ?? [])],
       addThread(guildId, threadId, parentId) {
         guilds().get(guildId)?.threads.set(threadId, parentId);
       },
