@@ -214,6 +214,12 @@ function setup(options: {
             ].join("\n"),
             {
               snapshot_id: id,
+              window_bounds: {
+                x: w.rect.left,
+                y: w.rect.top,
+                width: w.rect.right - w.rect.left,
+                height: w.rect.bottom - w.rect.top,
+              },
               elements: items.map((r, i) => {
                 const [l, top, right, bottom] = r.box;
                 return {
@@ -545,20 +551,32 @@ test.each<[string, TopWindow[]]>([
 
 // Chrome's tree of the main window holds the rows of the open list. A click
 // on one goes to the page under it.
-test("a row of the popup in the main window's tree is never clicked there: popup_covers while it is open, an unknown element after it closed", async () => {
-  const t = setup({ windows: [list(), memo(), main()] });
-  t.trees.set(MAIN, [USER, PASS, NEXT, LOGIN]);
-  const at = await t.read(MAIN);
-  const row = { window: MAIN, element: at(LOGIN) };
-  expect(failed(await t.call("click", row)).code).toBe("popup_covers");
+test.each<[string, Box, Item]>([
+  ["over the window", LIST_BOX, LOGIN],
+  // A row there is out of view in the main window: no scroll shows it.
+  [
+    "past the window's lower edge",
+    [400, 800, 600, 1000],
+    { ...LOGIN, box: [410, 940, 590, 980] },
+  ],
+])(
+  "a row of a popup %s, in the main window's tree, is never clicked there: popup_covers while it is open, an unknown element after it closed",
+  async (_where, box, login) => {
+    const popup = win(LIST, CHROME, "", box);
+    const t = setup({ windows: [popup, memo(), main()] });
+    t.trees.set(MAIN, [USER, PASS, NEXT, login]);
+    const at = await t.read(MAIN);
+    const row = { window: MAIN, element: at(login) };
+    expect(failed(await t.call("click", row)).code).toBe("popup_covers");
 
-  t.windows.shift();
-  expect(failed(await t.call("click", row)).code).toBe("element_unknown");
-  expect(t.inputs).toHaveLength(0);
-  // The rest of that read is still good.
-  ok(await t.call("click", { window: MAIN, element: at(NEXT) }));
-  expect(t.inputs).toHaveLength(1);
-});
+    t.windows.shift();
+    expect(failed(await t.call("click", row)).code).toBe("element_unknown");
+    expect(t.inputs).toHaveLength(0);
+    // The rest of that read is still good.
+    ok(await t.call("click", { window: MAIN, element: at(NEXT) }));
+    expect(t.inputs).toHaveLength(1);
+  },
+);
 
 test.each<[string, boolean]>([
   ["opens", false],

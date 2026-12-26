@@ -225,6 +225,8 @@ export function treeSetup(
     // Windows, with the companion's own user32 calls: the window alone on the
     // screen, at its bounds. A key press or a move of the focus throws.
     desktop?: boolean;
+    // Its window class, in place of Chrome's.
+    className?: string;
   } = {},
 ) {
   const identity = options.identity ?? chrome;
@@ -461,7 +463,7 @@ export function treeSetup(
         {
           window: WINDOW,
           pid: PID,
-          className: "Chrome_WidgetWin_1",
+          className: options.className ?? "Chrome_WidgetWin_1",
           title: "Google Chrome",
           visible: true,
           cloaked: false,

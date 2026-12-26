@@ -70,7 +70,7 @@ import {
   type ScrollDirection,
   type ScrollRow,
 } from "./scroll-check";
-import { SCROLL_TIME, type Frame } from "./scroll-target";
+import { centreShows, SCROLL_TIME, type Frame } from "./scroll-target";
 import {
   isListRow,
   meetsImage,
@@ -81,6 +81,7 @@ import {
   type Snapshot,
   snapshotId,
   wholePixels,
+  windowBounds,
   withFrames,
 } from "./snapshot";
 import {
@@ -98,6 +99,7 @@ import {
 } from "./web-pages";
 import {
   inRect,
+  isChromiumWindow,
   isPopup,
   POPUP_TITLE,
   popupsOver,
@@ -408,7 +410,13 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 const SELECT_UNCHECKED =
   "The option was sent, but the dropdown could not be read back. Read the window to check it.";
 
-// A click on a field out of view does nothing, and the keys would then empty
+// Where a click or a drag by element cannot go.
+const OUT_OF_VIEW =
+  "The middle of that element is out of view. Scroll it into view, then read the window again. If a screenshot shows it, use its x and y.";
+const NO_POSITION =
+  "That element has no position. If a screenshot shows it, use its x and y.";
+
+// A click on a field out of view is refused, and the keys would then empty
 // another field. Type at x,y clicks there first, which takes a selection
 // away: so delete.
 const REPLACE_WITH_KEYS =
@@ -996,10 +1004,7 @@ export function createCore(given: CoreDeps): Core {
     const kept = images.get(window)?.get(snapshot);
     const size = kept ? pngSize(kept) : undefined;
     if (x < 0 || y < 0 || (size && (x >= size.width || y >= size.height)))
-      refuse(
-        "element_unplaced",
-        "That element is outside the window's screenshot. Scroll it into view, then read the window again.",
-      );
+      refuse("element_unplaced", OUT_OF_VIEW);
     return { x, y };
   }
 
@@ -1454,6 +1459,25 @@ export function createCore(given: CoreDeps): Core {
     }
   }
 
+  // Windows, a Chromium window: the driver sends a click by element to the
+  // middle of its frame, also where that does not show, and answers ok. What is
+  // there gets the click, or nothing does. Refused here.
+  function refuseHidden(window: number, elements: unknown[]) {
+    const own = desktop && openWindows().find((w) => w.window === window);
+    if (!own || !isChromiumWindow(own)) return;
+    for (const element of elements) {
+      if (typeof element !== "string") continue;
+      const [snapshot, row] = element.split(":");
+      const { kinds, bounds } = snapshots.get(snapshot) ?? {};
+      if (!kinds || !bounds || centreShows(kinds, Number(row), bounds))
+        continue;
+      refuse(
+        "element_unplaced",
+        kinds.get(Number(row))?.frame ? OUT_OF_VIEW : NO_POSITION,
+      );
+    }
+  }
+
   // Windows, before a click in a popup: waits until the popup is old enough
   // to take it, and refuses when the place is not where the agent read it.
   // Gives the popup; undefined for any other window.
@@ -1888,6 +1912,7 @@ export function createCore(given: CoreDeps): Core {
       centre && over.some((w) => inRect(w.rect, centre)) ? [row] : [],
     );
     const size = captured && desktop ? pngSize(captured) : undefined;
+    const bounds = windowBounds(result);
     if (snapshot)
       remember(snapshot, {
         window,
@@ -1897,6 +1922,7 @@ export function createCore(given: CoreDeps): Core {
         ...(larger ? { given: larger.given } : {}),
         ...(shown ? { shown } : {}),
         ...(size ? { size } : {}),
+        ...(bounds ? { bounds } : {}),
         ...(popup ? { popup: popup.rect } : {}),
         ...(inPopup.length ? { inPopup: new Set(inPopup) } : {}),
       });
@@ -2587,6 +2613,7 @@ export function createCore(given: CoreDeps): Core {
           p ? undefined : (args.element as string),
         );
         refuseCovered(t.window, [p ?? (args.element as string)]);
+        refuseHidden(t.window, [args.element]);
         deps.log(`${agent.name} clicks in ${name}`);
         // Chrome ignores a click on a login that the pointer rests on, and
         // answers ok.
@@ -2760,6 +2787,7 @@ export function createCore(given: CoreDeps): Core {
           (args.element as string | undefined) ?? from,
           (args.toElement as string | undefined) ?? to,
         ]);
+        refuseHidden(t.window, [args.element, args.toElement]);
         deps.log(`${agent.name} drags in ${name}`);
         // A straight line at the driver's own speed.
         const result = await input("drag", {

@@ -45,6 +45,27 @@ function around(kinds: Kinds, row: number): number[] {
   return rows;
 }
 
+// What cuts a row: the frame of each scroller it is in, then the window.
+function cutsOf(kinds: Kinds, row: number, window: Frame | undefined): Frame[] {
+  const cuts = around(kinds, row).flatMap((r) => {
+    const kind = kinds.get(r);
+    return kind?.scrolls && kind.frame ? [kind.frame] : [];
+  });
+  return window ? [...cuts, window] : cuts;
+}
+
+// Whether the middle of a row shows, where the driver sends a click by element.
+// False with no frame. A box that scrolls and has no row cannot be seen here.
+export function centreShows(kinds: Kinds, row: number, window: Frame): boolean {
+  const at = kinds.get(row)?.centre;
+  return (
+    at !== undefined &&
+    cutsOf(kinds, row, window).every(
+      (f) => at.x >= f.x && at.y >= f.y && at.x < f.x + f.w && at.y < f.y + f.h,
+    )
+  );
+}
+
 // The visible part of a row: its frame, cut by the window and by the frame of
 // each scroller it is in. Undefined when nothing of it shows.
 export function visibleFrame(
@@ -54,11 +75,7 @@ export function visibleFrame(
 ): Frame | undefined {
   let shows = kinds.get(row)?.frame;
   if (!shows) return undefined;
-  const cuts = around(kinds, row).flatMap((r) => {
-    const kind = kinds.get(r);
-    return kind?.scrolls && kind.frame ? [kind.frame] : [];
-  });
-  for (const cut of window ? [...cuts, window] : cuts) {
+  for (const cut of cutsOf(kinds, row, window)) {
     const x = Math.max(shows.x, cut.x);
     const y = Math.max(shows.y, cut.y);
     shows = {

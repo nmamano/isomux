@@ -25,7 +25,7 @@ export interface WebPages {
 }
 
 // Smaller Documents are icons of the browser's toolbar.
-const PAGE_MIN = 100;
+export const PAGE_MIN = 100;
 // A page behind is at the window's corner and does not fit the window: it is
 // too short, or it kept the size of a larger window. The window's rectangle
 // has hidden edges of up to 16 px on each side (240 dpi), so a page that

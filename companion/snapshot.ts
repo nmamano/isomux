@@ -2,7 +2,7 @@
 // and roles, and the texts and rectangles made from them.
 import type { ToolResult } from "./mcp";
 import { pngSize, type PixelRect } from "./png-crop";
-import type { ShownPage } from "./web-pages";
+import { PAGE_MIN, type ShownPage } from "./web-pages";
 import type { ScreenRect } from "./windows-desktop";
 
 // Each row of a snapshot, with its rectangle in pixels of that read's
@@ -40,6 +40,9 @@ export type Snapshot = {
   >;
   // Windows, a Chromium window: the web pages it showed.
   shown?: ShownPage[];
+  // The window's place at that read, in screen points. None for a minimized
+  // window: its rectangle says nothing.
+  bounds?: PixelRect;
   // Windows. The size of that read's screenshot.
   size?: { width: number; height: number };
   // Windows, a popup: its place at that read.
@@ -137,6 +140,22 @@ export function parseKinds(result: ToolResult): NonNullable<Snapshot["kinds"]> {
     if (kind) kind.inside = true;
   }
   return kinds;
+}
+
+// The window's place in a read (see Snapshot.bounds).
+export function windowBounds(result: ToolResult): PixelRect | undefined {
+  const b = result.structured?.window_bounds as
+    Record<string, unknown> | undefined;
+  const n = (v: unknown): v is number =>
+    typeof v === "number" && Number.isFinite(v);
+  return b &&
+    n(b.x) &&
+    n(b.y) &&
+    n(b.width) &&
+    n(b.height) &&
+    b.height >= PAGE_MIN
+    ? { x: b.x, y: b.y, w: b.width, h: b.height }
+    : undefined;
 }
 
 export function parseRows(result: ToolResult): Snapshot["rows"] {

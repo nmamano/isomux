@@ -83,8 +83,7 @@ const FIELDS = `
 <div id="draft" role="textbox" contenteditable aria-label="Draft"><b>Dear</b> all</div>
 <div id="blank" role="textbox" contenteditable aria-label="Blank"></div>
 <input id="long" aria-label="Long">
-<select id="choice" aria-label="Choice"><option>One<option>Two</select>
-<button id="far" aria-label="Far" style="display:block;margin-top:2000px" onclick="this.dataset.pressed = 'yes'">Far</button>`;
+<select id="choice" aria-label="Choice"><option>One<option>Two</select>`;
 const LABELS = [
   "Name",
   "Notes",
@@ -97,7 +96,7 @@ const LABELS = [
 ] as const;
 type Label = (typeof LABELS)[number];
 // Only measured: a read may lack them.
-type Extra = "Choice" | "Far";
+type Extra = "Choice";
 const servePage = () =>
   Bun.serve({
     port: 0,
@@ -748,15 +747,6 @@ async function main() {
         );
       else say("NOT MEASURED select: not in the tree");
       say(`the dropdown has ${JSON.stringify(await textOf("choice"))}`);
-      const far = field("Far");
-      if (far)
-        await during("a click out of view", () =>
-          ask("click", { element: far.element }),
-        );
-      else say("NOT MEASURED a click out of view: not in the tree");
-      say(
-        `the button: ${JSON.stringify(await view.evaluate(`document.querySelector("#far").dataset.pressed ?? "not pressed"`))}, scrolled to ${JSON.stringify(await view.evaluate("Math.round(scrollY)"))}`,
-      );
     };
 
     // An error in one part does not take the other part's results.

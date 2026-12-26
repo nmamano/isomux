@@ -194,6 +194,14 @@ export const isPopup = (w: TopWindow) =>
   (w.exStyle & WS_EX_TRANSPARENT) === 0 &&
   !NO_POPUP_CLASSES.has(w.className);
 
+// A window of Chrome, another Chromium browser or an Electron app, by the
+// driver's own rule (hybrid_chromium.rs). There it sends a click by element to
+// a point; in others it can press the element with no point.
+export const isChromiumWindow = (w: TopWindow) =>
+  /^(Chrome_WidgetWin_|CefBrowser|Chrome_RenderWidgetHostHWND$)/.test(
+    w.className,
+  );
+
 export const inRect = (r: ScreenRect, p: { x: number; y: number }) =>
   p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
 

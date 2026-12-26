@@ -1,16 +1,20 @@
 // Does an agent's scroll move the right part of a page in Chrome on Windows,
-// in the background? (task aab05015) The fake page of
-// core-scroll-page.test.ts cannot prove these:
+// in the background? (task aab05015) And does a click by an element press that
+// element or answer that it is out of view? (task 0a06f152) The fake pages of
+// core-scroll-page.test.ts and core-click-view.test.ts cannot prove these:
 // - Chrome moves a page, a pane, a list and a code block by the element that
 //   the companion picks, and how far one screen goes;
 // - a part with no role, no name and no focus has no row: what is around it
 //   moves, or nothing, and the answer says so;
 // - for such a part, the way in the answer works: raise, click, pagedown;
 // - rows out of view keep their real place, and a scroller keeps its own;
-// - the keyboard focus and the member's pointer stay.
+// - the keyboard focus and the member's pointer stay;
+// - the frames of a list, of an iframe and of the page say what of a button
+//   shows, so no click that works is refused.
 // Build: bun build --compile --target=bun-windows-x64 companion/scripts/windows-scroll-check.ts --outfile windows-scroll-check.exe
 // Run it in the member's interactive session (not Session 0), with a log file
-// as its argument, while another program is in front. It takes about 45
+// as its argument, while another program is in front. It takes about a
+// minute; with `clicks` as its second argument, only the clicks, about 20
 // seconds. Nobody has to click.
 //
 // It uses only its own things: a Chrome with a new temporary profile, a page
@@ -42,6 +46,7 @@ import {
 } from "./login-page";
 
 const LOG = process.argv[2];
+const CLICKS_ONLY = process.argv[3] === "clicks";
 const TITLE = "Isomux scroll check";
 const DOWNLOAD_MS = 120_000;
 const RUN_MS = 100_000;
@@ -89,6 +94,15 @@ const APPS = {
     `<div id="inner" class="box">${buttons("Inner", 24)}</div>`,
   ),
 };
+// Buttons that say when they are pressed. The rows are taller than their list,
+// and other buttons are below it, where the hidden rows would be.
+const CLICKS = `<button id="top_">Top</button>
+<div id="rows" class="box" role="group" aria-label="Rows">${buttons("Row", 24)}
+<div style="position:fixed;left:520px;top:120px"><button>Fixed</button></div></div>
+<iframe id="frame" title="Frame" style="width:420px;height:80px;border:1px solid"></iframe>
+<a id="flat" href="#" aria-label="Flat" style="display:block;height:0;position:relative"><span style="position:absolute;left:520px;top:0">Flat text</span></a>
+${buttons("Line", 60)}`;
+const FRAMED = `<body style="margin:4px"><button>Framed</button><div style="height:150px"></div><button>Framed low</button></body>`;
 const servePage = () =>
   Bun.serve({
     port: 0,
@@ -100,8 +114,24 @@ const servePage = () =>
 .box{width:420px;height:180px;overflow:auto;border:1px solid}#code{height:120px}#card{width:420px;height:30px;overflow:hidden;border:1px solid}
 .app{margin:0;height:100vh;overflow:hidden;display:flex}#side{width:180px;overflow:auto}#main{flex:1;overflow:auto}</style>
 <body></body><script>
-const LONG = ${JSON.stringify(LONG)}, APPS = ${JSON.stringify(APPS)};
+const LONG = ${JSON.stringify(LONG)}, APPS = ${JSON.stringify(APPS)}, CLICKS = ${JSON.stringify(CLICKS)}, FRAMED = ${JSON.stringify(FRAMED)};
+window.pressed = [];
+const press = (e) => {
+  const on = e.target.closest("button, a");
+  if (!on) return;
+  e.preventDefault();
+  pressed.push(on.getAttribute("aria-label") ?? on.textContent);
+};
+const listen = (doc) => ["click", "auxclick", "contextmenu"].forEach((type) => doc.addEventListener(type, press));
+listen(document);
 window.show = (app) => {
+  if (app === "clicks") {
+    document.body.className = "";
+    document.body.innerHTML = CLICKS;
+    frame.onload = () => listen(frame.contentDocument);
+    frame.srcdoc = FRAMED;
+    return scrollTo(0, 0);
+  }
   document.body.className = app ? "app" : "";
   document.body.innerHTML = app ? APPS[app] : "<h2>The Isomux check uses this window. It closes by itself.</h2>" + LONG;
   scrollTo(0, 0);
@@ -268,7 +298,8 @@ async function main() {
           const line = (tree ?? "")
             .split("\n")
             .find((l) => l.includes(`"${name}"`));
-          const m = /\[(\d+)\] frame=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(
+          // A row with no size has no frame: its numbers are then NaN.
+          const m = /\[(\d+)\](?: frame=(-?\d+),(-?\d+),(\d+),(\d+))?/.exec(
             line ?? "",
           );
           if (!m) throw new Error(`"${name}" is not in the read`);
@@ -281,6 +312,7 @@ async function main() {
         };
         return {
           ok: answer.ok,
+          code: answer.ok ? undefined : answer.code,
           moved,
           overlap,
           detail: detail ?? "",
@@ -327,165 +359,269 @@ async function main() {
       chrome: window,
     });
 
-    // One scroll from a set start. want: the only part that may move. The page
-    // is the proof, not the answer.
-    type Seen = Awaited<ReturnType<typeof ask>>;
-    const scrolls = (
+    // One click from a set start. The page tells what was pressed: an answer ok
+    // with nothing pressed, or with another button pressed, is a failure.
+    const clicks = (
       name: string,
-      where: (seen: Seen) => Record<string, unknown>,
-      want: string | undefined,
-      options: { from?: string; overlap?: boolean; says?: string } = {},
+      row: string,
+      want: "pressed" | "refused" | "either",
+      options: {
+        from?: string;
+        how?: Record<string, unknown>;
+        point?: boolean;
+      } = {},
     ) =>
       part(name, async () => {
         await view.evaluate(
-          `void (scrollTo(0, 0), document.querySelectorAll("[id]").forEach((e) => e.scrollTo(0, 0)), ${options.from ?? "0"})`,
+          `void (scrollTo(0, 0), rows.scrollTo(0, 0), ${options.from ?? "0"})`,
         );
-        await sleep(400);
+        await sleep(300);
         const seen = await ask("state", { screenshot: true });
-        const args = { direction: "down", ...where(seen) };
-        const before = await offsets();
-        let inFront = ownsFocus();
-        const pointer = desktop.cursor();
-        const watch = setInterval(
-          () => (inFront ||= desktop.foreground() === window),
-          2,
-        );
-        const answer = await ask("scroll", args);
-        clearInterval(watch);
-        inFront ||= ownsFocus();
-        const after = await offsets();
-        const went = Object.fromEntries(
-          Object.entries(after).flatMap(([k, v]) =>
-            v === before[k] ? [] : [[k, v - before[k]]],
-          ),
-        );
+        // Chrome can leave a link with no height out of the tree.
+        if (want === "either" && !seen.tree.includes(`"${row}"`))
+          return noVerdict(`${name}: "${row}" is not in the read`);
+        await view.evaluate("void (pressed.length = 0)");
+        const before = await view.evaluate("scrollY + rows.scrollTop");
+        const found = seen.row(row);
+        const answer = await ask("click", {
+          ...(options.point ? found.point : found.element),
+          ...options.how,
+        });
+        await sleep(200);
+        const pressed = String(await view.evaluate("pressed.join()"));
+        const refused =
+          !answer.ok && answer.code === "element_unplaced" && !pressed;
+        const right = answer.ok && pressed === row;
         check(
           name,
-          answer.ok &&
-            answer.moved === (want !== undefined) &&
-            Object.keys(went).join() === (want ?? "") &&
-            (options.overlap === undefined ||
-              answer.overlap === options.overlap) &&
-            answer.detail.includes(options.says ?? ""),
-          went,
+          (want !== "refused" && right) || (want !== "pressed" && refused),
+          { pressed, code: answer.code },
         );
-        check(`${name}: Chrome stays behind`, !inFront);
-        const now = desktop.cursor();
-        // The person can move the pointer: only logged.
-        say(
-          `  the pointer moved ${pointer?.x !== now?.x || pointer?.y !== now?.y}`,
-        );
-        if (want && went[want] && !("amount" in args))
-          say(`  one screen of ${want}: ${went[want]} px`);
-      });
-
-    const DOWN = "scrollTo(0, 900)";
-    await scrolls("no place, down", () => ({}), "page", { overlap: true });
-    await scrolls("no place, up", () => ({ direction: "up" }), "page", {
-      from: DOWN,
-      overlap: true,
-    });
-    await scrolls("a field", (s) => s.row("Namefield").element, "page");
-    await scrolls(
-      "a point on the page",
-      (s) => s.row("Namefield").point,
-      "page",
-    );
-    await scrolls("three screens", () => ({ amount: 3 }), "page", {
-      overlap: false,
-    });
-    await scrolls("the end of the page", () => ({}), undefined, {
-      from: "scrollTo(0, 1e6)",
-    });
-    await scrolls("a row of a list", (s) => s.row("Note 1").element, "list");
-    await scrolls("a point in a list", (s) => s.row("Note 1").point, "list");
-    await scrolls(
-      "a list at its end",
-      (s) => s.row("Note 23").element,
-      "page",
-      { from: "list.scrollTo(0, 1e6)" },
-    );
-    await scrolls(
-      "a code block, down",
-      (s) => s.row("Codeline").element,
-      "page",
-    );
-    await scrolls(
-      "a code block, right",
-      (s) => ({ direction: "right", ...s.row("Codeline").element }),
-      "code",
-    );
-    await scrolls("a cut card", (s) => s.row("Cardtext").point, "page");
-    const PAGE = "the page itself";
-    await scrolls("a plain list", (s) => s.row("Plain 1").element, "page", {
-      says: PAGE,
-    });
-    await scrolls(
-      "a point in a plain list",
-      (s) => s.row("Plain 1").point,
-      "page",
-      { says: PAGE },
-    );
-    await view.evaluate("show('roles')");
-    await readUntil("Post 0");
-    await scrolls("a fixed page", () => ({}), "main", { overlap: true });
-    await scrolls("its side pane", (s) => s.row("Room 1").element, "side");
-    await scrolls(
-      "a plain list in its main pane",
-      (s) => s.row("Inner 1").element,
-      "main",
-      { says: "the part " },
-    );
-    await view.evaluate("show('plain')");
-    await readUntil("Post 0");
-    const KEY = "pagedown";
-    await scrolls("a fixed page, plain", () => ({}), undefined, { says: KEY });
-    await scrolls(
-      "its side pane, plain",
-      (s) => s.row("Room 1").element,
-      undefined,
-      { says: KEY },
-    );
-
-    // The only step in front, and the only key.
-    await part("raise, click and pagedown in a plain list", async () => {
-      await view.evaluate("show('')");
-      await readUntil("Plain 1");
-      try {
-        const raised = await ask("raise");
-        if (raised.ok && desktop.foreground() !== window)
-          return noVerdict(
-            "raise, click and pagedown in a plain list: Windows kept the focus",
-          );
-        const { frame } = (await ask("state", { screenshot: true })).row(
-          "Plain 1",
-        );
-        // Right of a button nothing is in the list.
-        const width = Number(
-          await view.evaluate(
-            "document.querySelector('#plain button').offsetWidth",
-          ),
-        );
-        const clicked = await ask("click", {
-          x: Math.round(frame.x + frame.w + (100 * frame.w) / width),
-          y: Math.round(frame.y + frame.h / 2),
-        });
-        const pressed = await ask("key", { keys: KEY });
-        await sleep(600);
-        const now = await offsets();
         check(
-          "raise, click and pagedown in a plain list",
-          raised.ok &&
-            clicked.ok &&
-            pressed.ok &&
-            now.plain > 0 &&
-            now.page === 0,
-          now,
+          `${name}: nothing scrolled`,
+          (await view.evaluate("scrollY + rows.scrollTop")) === before,
         );
-      } finally {
-        if (prior && ownsFocus()) desktop.setForeground(prior);
-      }
-    });
+      });
+    const clickParts = async () => {
+      await view.evaluate("show('clicks')");
+      await readUntil("Row 0");
+      await readUntil("Framed");
+      await clicks("a click in view", "Top", "pressed");
+      await clicks("in a list, in view", "Row 1", "pressed");
+      await clicks("in a frame, in view", "Framed", "pressed");
+      await clicks("below the page", "Line 59", "refused");
+      await clicks("below the page, right button", "Line 59", "refused", {
+        how: { button: "right" },
+      });
+      await clicks("below the page, after a scroll", "Line 59", "pressed", {
+        from: "scrollTo(0, 1e6)",
+      });
+      // Its middle is over the page's other buttons.
+      await clicks("hidden by a list", "Row 12", "refused");
+      await clicks("hidden by a list, after a scroll", "Row 12", "pressed", {
+        from: "rows.scrollTo(0, 300)",
+      });
+      await clicks("hidden by a frame", "Framed low", "refused");
+      // Its middle is over Chrome's own buttons.
+      await clicks("under the toolbar", "Top", "refused", {
+        from: "scrollTo(0, top_.getBoundingClientRect().bottom + 15)",
+      });
+      // The list does not cut a fixed box in it, and the tree does not say so.
+      await clicks("a fixed box in a list", "Fixed", "refused");
+      await clicks("a fixed box in a list, by x and y", "Fixed", "pressed", {
+        point: true,
+      });
+      await clicks("a link with no height", "Flat", "either");
+      // What an agent does after the refusal.
+      await part("scroll by the hidden row, then click", async () => {
+        await view.evaluate("void (scrollTo(0, 0), rows.scrollTo(0, 0))");
+        await sleep(300);
+        const seen = await ask("state", { screenshot: true });
+        const scrolled = await ask("scroll", {
+          direction: "down",
+          ...seen.row("Row 9").element,
+        });
+        const now = await ask("state", { screenshot: true });
+        await view.evaluate("void (pressed.length = 0)");
+        const clicked = await ask("click", now.row("Row 9").element);
+        await sleep(200);
+        const pressed = String(await view.evaluate("pressed.join()"));
+        check(
+          "scroll by the hidden row, then click",
+          scrolled.ok && clicked.ok && pressed === "Row 9",
+          { pressed },
+        );
+      });
+      check("the clicks: Chrome stays behind", !ownsFocus());
+      await view.evaluate("show('')");
+      await readUntil("Note 0");
+    };
+
+    const scrollParts = async () => {
+      // One scroll from a set start. want: the only part that may move. The page
+      // is the proof, not the answer.
+      type Seen = Awaited<ReturnType<typeof ask>>;
+      const scrolls = (
+        name: string,
+        where: (seen: Seen) => Record<string, unknown>,
+        want: string | undefined,
+        options: { from?: string; overlap?: boolean; says?: string } = {},
+      ) =>
+        part(name, async () => {
+          await view.evaluate(
+            `void (scrollTo(0, 0), document.querySelectorAll("[id]").forEach((e) => e.scrollTo(0, 0)), ${options.from ?? "0"})`,
+          );
+          await sleep(400);
+          const seen = await ask("state", { screenshot: true });
+          const args = { direction: "down", ...where(seen) };
+          const before = await offsets();
+          let inFront = ownsFocus();
+          const pointer = desktop.cursor();
+          const watch = setInterval(
+            () => (inFront ||= desktop.foreground() === window),
+            2,
+          );
+          const answer = await ask("scroll", args);
+          clearInterval(watch);
+          inFront ||= ownsFocus();
+          const after = await offsets();
+          const went = Object.fromEntries(
+            Object.entries(after).flatMap(([k, v]) =>
+              v === before[k] ? [] : [[k, v - before[k]]],
+            ),
+          );
+          check(
+            name,
+            answer.ok &&
+              answer.moved === (want !== undefined) &&
+              Object.keys(went).join() === (want ?? "") &&
+              (options.overlap === undefined ||
+                answer.overlap === options.overlap) &&
+              answer.detail.includes(options.says ?? ""),
+            went,
+          );
+          check(`${name}: Chrome stays behind`, !inFront);
+          const now = desktop.cursor();
+          // The person can move the pointer: only logged.
+          say(
+            `  the pointer moved ${pointer?.x !== now?.x || pointer?.y !== now?.y}`,
+          );
+          if (want && went[want] && !("amount" in args))
+            say(`  one screen of ${want}: ${went[want]} px`);
+        });
+
+      const DOWN = "scrollTo(0, 900)";
+      await scrolls("no place, down", () => ({}), "page", { overlap: true });
+      await scrolls("no place, up", () => ({ direction: "up" }), "page", {
+        from: DOWN,
+        overlap: true,
+      });
+      await scrolls("a field", (s) => s.row("Namefield").element, "page");
+      await scrolls(
+        "a point on the page",
+        (s) => s.row("Namefield").point,
+        "page",
+      );
+      await scrolls("three screens", () => ({ amount: 3 }), "page", {
+        overlap: false,
+      });
+      await scrolls("the end of the page", () => ({}), undefined, {
+        from: "scrollTo(0, 1e6)",
+      });
+      await scrolls("a row of a list", (s) => s.row("Note 1").element, "list");
+      await scrolls("a point in a list", (s) => s.row("Note 1").point, "list");
+      await scrolls(
+        "a list at its end",
+        (s) => s.row("Note 23").element,
+        "page",
+        { from: "list.scrollTo(0, 1e6)" },
+      );
+      await scrolls(
+        "a code block, down",
+        (s) => s.row("Codeline").element,
+        "page",
+      );
+      await scrolls(
+        "a code block, right",
+        (s) => ({ direction: "right", ...s.row("Codeline").element }),
+        "code",
+      );
+      await scrolls("a cut card", (s) => s.row("Cardtext").point, "page");
+      const PAGE = "the page itself";
+      await scrolls("a plain list", (s) => s.row("Plain 1").element, "page", {
+        says: PAGE,
+      });
+      await scrolls(
+        "a point in a plain list",
+        (s) => s.row("Plain 1").point,
+        "page",
+        { says: PAGE },
+      );
+      await view.evaluate("show('roles')");
+      await readUntil("Post 0");
+      await scrolls("a fixed page", () => ({}), "main", { overlap: true });
+      await scrolls("its side pane", (s) => s.row("Room 1").element, "side");
+      await scrolls(
+        "a plain list in its main pane",
+        (s) => s.row("Inner 1").element,
+        "main",
+        { says: "the part " },
+      );
+      await view.evaluate("show('plain')");
+      await readUntil("Post 0");
+      const KEY = "pagedown";
+      await scrolls("a fixed page, plain", () => ({}), undefined, {
+        says: KEY,
+      });
+      await scrolls(
+        "its side pane, plain",
+        (s) => s.row("Room 1").element,
+        undefined,
+        { says: KEY },
+      );
+
+      // The only step in front, and the only key.
+      await part("raise, click and pagedown in a plain list", async () => {
+        await view.evaluate("show('')");
+        await readUntil("Plain 1");
+        try {
+          const raised = await ask("raise");
+          if (raised.ok && desktop.foreground() !== window)
+            return noVerdict(
+              "raise, click and pagedown in a plain list: Windows kept the focus",
+            );
+          const { frame } = (await ask("state", { screenshot: true })).row(
+            "Plain 1",
+          );
+          // Right of a button nothing is in the list.
+          const width = Number(
+            await view.evaluate(
+              "document.querySelector('#plain button').offsetWidth",
+            ),
+          );
+          const clicked = await ask("click", {
+            x: Math.round(frame.x + frame.w + (100 * frame.w) / width),
+            y: Math.round(frame.y + frame.h / 2),
+          });
+          const pressed = await ask("key", { keys: KEY });
+          await sleep(600);
+          const now = await offsets();
+          check(
+            "raise, click and pagedown in a plain list",
+            raised.ok &&
+              clicked.ok &&
+              pressed.ok &&
+              now.plain > 0 &&
+              now.page === 0,
+            now,
+          );
+        } finally {
+          if (prior && ownsFocus()) desktop.setForeground(prior);
+        }
+      });
+    };
+    await clickParts();
+    if (!CLICKS_ONLY) await scrollParts();
   } catch (error) {
     failures++;
     say(`ERROR ${(error as Error).stack ?? String(error)}`);

@@ -39,7 +39,7 @@ const LOG = process.argv[2];
 const TITLE = "Isomux rows check";
 const ROWS = 6000;
 // Rows of the first read, of `more` and of `find`. They are in view: a click
-// on an element out of view does nothing in Chrome.
+// on an element out of view is refused in Chrome.
 const FIRST = "Row 0005";
 const LATER = "Row 0300";
 const FAR = "Row 4000";
