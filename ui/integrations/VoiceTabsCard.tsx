@@ -5,7 +5,11 @@
 
 import { useState } from "react";
 import { useI18n } from "../i18n.tsx";
-import { ScopeTabsCard, type ScopeTabsProps } from "./ScopeTabsCard.tsx";
+import {
+  ScopeTabsCard,
+  type Scope,
+  type ScopeTabsProps,
+} from "./ScopeTabsCard.tsx";
 import { VoiceSection, type VoiceUse } from "./VoiceSection.tsx";
 import { hintText } from "./kit.tsx";
 import { targetKey } from "./target.ts";
@@ -17,7 +21,8 @@ export function VoiceTabsCard({
   ...tabs
 }: ScopeTabsProps & {
   onGone: () => void;
-  onVariables: () => void;
+  // The Variables link of a tab: it opens the same scope there.
+  onVariables: (scope: Scope) => void;
   // The phone button's door: its marked Calls row is on the Personal tab.
   forCalls?: boolean;
 }) {
@@ -54,7 +59,7 @@ export function VoiceTabsCard({
           scope === "office" ? (
             <VoiceSection
               target={{ kind: "office" }}
-              onVariables={onVariables}
+              onVariables={() => onVariables("office")}
               onUse={setOfficeUse}
             />
           ) : (
@@ -62,7 +67,7 @@ export function VoiceTabsCard({
               key={targetKey(target)}
               target={target}
               onGone={onGone}
-              onVariables={onVariables}
+              onVariables={() => onVariables("personal")}
               forCalls={forCalls && target.kind === "self"}
               onUse={setPersonalUse}
             />

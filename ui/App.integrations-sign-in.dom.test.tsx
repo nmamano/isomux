@@ -27,6 +27,8 @@ const { IntegrationsFake, server } =
 const { translatorFor } = await import("../shared/i18n/translate.ts");
 const { getIntegrationsTab, setIntegrationsTab } =
   await import("./device-settings.ts");
+const { openTab, reachable, scopeTab } =
+  await import("./test-support/provider-tabs-fixture.ts");
 const { INTEGRATIONS_TABS } = await import("../shared/office-links.ts");
 const { createElement } = await import("react");
 afterAll(() => setApiShim(null));
@@ -95,7 +97,8 @@ const member = (view: View) =>
 const notices = (view: View) => [
   ...view.baseElement.querySelectorAll("[data-mcp-sign-in-notice]"),
 ];
-// The notice's place: the card and the row it sits in, or "top".
+// The notice's place: the card and the row it sits in, or "top". The tab of
+// that card is open, so the member sees it.
 const placeOf = (notice: Element) => ({
   card:
     notice
@@ -111,7 +114,10 @@ const placeOf = (notice: Element) => ({
 const only = (view: View) => {
   const all = notices(view);
   expect(all).toHaveLength(1);
-  return placeOf(all[0]);
+  const place = placeOf(all[0]);
+  expect(reachable(all[0])).toBe(true);
+  if (place.card !== "top") expect(openTab(view)).toEqual([place.card]);
+  return place;
 };
 
 describe("back from an MCP sign-in", () => {
@@ -230,19 +236,19 @@ describe("back from an MCP sign-in", () => {
     const view = await app();
     const card = (kind: string) =>
       view.baseElement.querySelector(`[data-integrations-card="${kind}"]`)!;
-    // An action on the other card leaves it.
+    // A look at the other tab, and an action there, leave it.
+    await act(async () => scopeTab(view, "personal")!.click());
+    expect(notices(view)).toHaveLength(1);
     await act(async () => {
       (
         card("personal").querySelector("[data-mcp-edit]") as HTMLElement
       ).click();
     });
     expect(notices(view)).toHaveLength(1);
-    // A click on its card that is not an action leaves it too.
-    await act(async () => {
-      (
-        card("office").querySelector("[data-card-title]") as HTMLElement
-      ).click();
-    });
+    // So do the way back and a click on its card that is not an action.
+    await act(async () => scopeTab(view, "office")!.click());
+    expect(only(view)).toMatchObject({ card: "office", row: "linear" });
+    await act(async () => (notices(view)[0] as HTMLElement).click());
     expect(notices(view)).toHaveLength(1);
     await act(async () => {
       (card("office").querySelector("[data-mcp-edit]") as HTMLElement).click();

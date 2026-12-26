@@ -1,8 +1,7 @@
-// Shared by the tests of the cards with Office-wide and Personal tabs (Model
-// providers, task 92c30c31; Voice, task 6b3e5565): what the tabs show, and for
-// Model providers the wires and the page on a live store (the cards read the
-// accounts from it). Import it with
-// `await import(...)` after setUpDomTestFile(), like every DOM module.
+// Shared by the tests of the cards with Office-wide and Personal tabs
+// (ScopeTabsCard.tsx): what the tabs show, and for Model providers the wires
+// and the page on a live store (the cards read the accounts from it). Import it
+// with `await import(...)` after setUpDomTestFile(), like every DOM module.
 
 import { act, render } from "@testing-library/react";
 import { createElement, useReducer } from "react";

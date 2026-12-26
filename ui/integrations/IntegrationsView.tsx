@@ -1,23 +1,20 @@
 // The Integrations page (task 911c9bbb, design A of the mocks): what agents
 // can use, and how the office reaches the viewer. A sidebar like Settings'
-// (task db800fd8) lists the tabs: model providers, MCP servers, secrets,
-// variables, voice, browser, GitHub issues, pager and API tokens. MCP servers,
-// secrets and variables show the office-wide ones, then the personal ones;
-// model providers and voice have them on two tabs of one card
-// (ScopeTabsCard.tsx). Browser pairs only the viewer's own Chrome (task
-// f2d5cf9f moved it here from Settings); Pager and
+// (task db800fd8) lists the tabs. The settings that the office and a member
+// both have are on two tabs of one card (ScopeTabsCard.tsx). Browser pairs only
+// the viewer's own Chrome (task f2d5cf9f moved it here from Settings); Pager and
 // API tokens are the viewer's own too (they moved here from Settings in task
-// db800fd8), so they need a session and never follow the member picker. GitHub
-// issues links a room to a repo and shows only to an owner (it moved here from
-// Room settings in task 7ac5ba2e). A member with a permission pack sees only
-// the tabs of its areas (task a1d3fa5f). An owner can pick another member's
-// personal ones; the card then turns orange, takes the member's name and offers
-// a way back, and every form names the member, so an owner cannot forget whose
-// items they are changing (Nil, 2026-10-13).
+// db800fd8), so they need a session, and API tokens never follow the member
+// picker. GitHub issues links a room to a repo and shows only to an owner (it
+// moved here from Room settings in task 7ac5ba2e). A member with a permission
+// pack sees only the tabs of its areas (task a1d3fa5f). An owner can pick
+// another member's personal ones; the card then turns orange, names the member
+// and offers a way back, and every form names the member, so an owner cannot
+// forget whose items they are changing (Nil, 2026-10-13).
 //
 // The member choice lives in this component only. Each open starts on You.
 // The tab is remembered on the device: an open starts on the last one, except
-// an MCP sign-in that came back, which opens MCP servers on the card of the
+// an MCP sign-in that came back, which opens MCP servers on the scope of the
 // server it signed in to, and a request that names a tab. On a phone the list
 // shows first, like Settings, unless the open names a tab.
 
@@ -40,6 +37,7 @@ import { McpSection, SignInNotice } from "./McpSection.tsx";
 import { SecretsSection } from "./SecretsSection.tsx";
 import { VariablesSection } from "./VariablesSection.tsx";
 import { VoiceTabsCard } from "./VoiceTabsCard.tsx";
+import { ScopeTabsCard, type Scope } from "./ScopeTabsCard.tsx";
 import { WhatsAppSection } from "./WhatsAppSection.tsx";
 import { DiscordSection } from "./DiscordSection.tsx";
 import { TelegramSection } from "./TelegramSection.tsx";
@@ -54,7 +52,7 @@ import { takeSignIn, type SignInNote } from "./sign-in-return.ts";
 import { Btn, card, hintText } from "./kit.tsx";
 import { Data } from "../components/Data.tsx";
 import { targetKey, type Role, type Target } from "./target.ts";
-import { BuildingIcon, PersonIcon } from "../components/NavIcons.tsx";
+import { PersonIcon } from "../components/NavIcons.tsx";
 import {
   getIntegrationsLayout,
   getIntegrationsTab,
@@ -98,8 +96,6 @@ const SELF_TABS: readonly IntegrationsTab[] = [
 // The tabs with a personal card and no office card: a member's own setting,
 // which an owner can also set for a member (task 7a3b4114).
 const MEMBER_TABS: readonly IntegrationsTab[] = ["pager"];
-// The tabs that carry the office and personal cards.
-const CARD_TABS: readonly IntegrationsTab[] = ["mcp", "secrets", "variables"];
 
 // The area of the routes each tab calls; null for none (API tokens) or for
 // owners only (GitHub issues: an owner has no pack).
@@ -153,7 +149,7 @@ function IntegrationsPage({
   onRequestHandled,
 }: IntegrationsProps) {
   const { isMobile, sessionContext, users } = useAppState();
-  const { t } = useI18n();
+  const { t, rich } = useI18n();
   const role: Role = sessionContext?.role === "owner" ? "owner" : "member";
   const self = sessionContext?.username ?? "";
   // The member's line above a tab's intro. Until the session says who is
@@ -202,8 +198,11 @@ function IntegrationsPage({
   const [listShown, setListShown] = useState(
     () => isMobile && !initial?.signIn && requestedTab === null,
   );
-  const setTab = (next: IntegrationsTab) => {
+  // The scope a link inside the page asks for; null opens the default one.
+  const [door, setDoor] = useState<Scope | null>(null);
+  const setTab = (next: IntegrationsTab, scope?: Scope) => {
     setTabState(next);
+    setDoor(scope ?? null);
     setIntegrationsTab(next);
     setListShown(false);
   };
@@ -229,16 +228,24 @@ function IntegrationsPage({
   } | null>(() =>
     initial?.signIn ? { code: initial.signIn, note: takeSignIn() } : null,
   );
-  // A sign-in for another member opens on that member's card.
-  const opensOn =
-    signIn?.note?.target.kind === "member"
-      ? signIn.note.target.username
-      : undefined;
-  const [member, setMember] = useState<string | null>(() =>
-    role === "owner" && opensOn && opensOn.toLowerCase() !== self.toLowerCase()
-      ? opensOn
-      : null,
+  // Its tab on the MCP servers page. From the note, not the target: the roster
+  // may not know the member yet.
+  const signInScope: Scope | null =
+    tab === "mcp" && signIn?.note
+      ? signIn.note.target.kind === "office"
+        ? "office"
+        : "personal"
+      : null;
+  // The other member on the Personal tab. A sign-in for one opens on them; the
+  // page can mount before the session says that the viewer is an owner, who
+  // alone may pick.
+  const [picked, setMember] = useState<string | null>(() =>
+    signIn?.note?.target.kind === "member" ? signIn.note.target.username : null,
   );
+  const member =
+    role === "owner" && picked?.toLowerCase() !== self.toLowerCase()
+      ? picked
+      : null;
   // A member who left the office while picked: the card goes back to You and
   // says so, never an empty card under their name.
   const [gone, setGone] = useState<string | null>(null);
@@ -279,10 +286,10 @@ function IntegrationsPage({
     signIn?.note && targetKey(signIn.note.target) === targetKey(target)
       ? { code: signIn.code, server: signIn.note.server }
       : null;
-  // The next action on that card (a button, a link, a field) clears it.
-  const actOn = (target: Target) => (e: MouseEvent) => {
+  // The next action on that scope (a button, a link, a field) clears it.
+  const actOn = (scope: Scope) => (e: MouseEvent) => {
     if (
-      signInFor(target) &&
+      signInFor(scope === "office" ? office : personal) &&
       e.target instanceof Element &&
       e.target.closest("button, a, input, select, textarea, label, summary")
     )
@@ -292,7 +299,9 @@ function IntegrationsPage({
   const accounts = useProviderAccounts(canEnvironment);
 
   function section(target: Target): ReactNode {
-    const key = `${tab}:${targetKey(target)}`;
+    // What the office panel reads depends on the role, which can arrive after
+    // the page: a new role reads again.
+    const key = `${tab}:${targetKey(target)}${target.kind === "office" ? `:${role}` : ""}`;
     switch (tab) {
       case "mcp":
         return (
@@ -367,8 +376,6 @@ function IntegrationsPage({
       others={otherNames}
       onPick={pick}
       gone={goneMember}
-      onClickCapture={actOn(personal)}
-      agentScope={!MEMBER_TABS.includes(tab)}
     >
       {personal.kind === "self" && <ChangedForYou tab={tab} items={changes} />}
       {section(personal)}
@@ -419,7 +426,7 @@ function IntegrationsPage({
         <SidebarGroupRows
           group={group}
           first
-          onSelect={setTab}
+          onSelect={(next) => setTab(next)}
           rowAttrs={(row) => ({ "data-integrations-tab": row.target })}
         />
       }
@@ -482,7 +489,8 @@ function IntegrationsPage({
           // Only a session pairs its own computer.
           sessionContext && <ComputerPane />
         ) : tab === "github" ? (
-          <GithubSection onSecrets={() => setTab("secrets")} />
+          // The token is an office secret.
+          <GithubSection onSecrets={() => setTab("secrets", "office")} />
         ) : tab === "api-tokens" ? (
           sessionContext && <ApiTokensPane />
         ) : tab === "messaging" ? (
@@ -494,8 +502,6 @@ function IntegrationsPage({
               role={role}
               others={otherNames}
               gone={null}
-              onClickCapture={actOn(selfTarget)}
-              agentScope={false}
             >
               <WhatsAppSection />
               <DiscordSection />
@@ -536,30 +542,37 @@ function IntegrationsPage({
             gone={goneMember}
             onGone={memberGone}
             changes={changes}
-            onVariables={() => setTab("variables")}
+            onVariables={(scope) => setTab("variables", scope)}
             forCalls={initial?.forCalls}
           />
-        ) : CARD_TABS.includes(tab) ? (
+        ) : tab === "mcp" || tab === "secrets" || tab === "variables" ? (
           <>
-            <section
-              data-integrations-card="office"
-              style={card}
-              onClickCapture={actOn(office)}
-            >
-              <CardHead
-                icon={BuildingIcon}
-                title={t("integrations.office")}
-                sub={
-                  role === "owner"
+            <ScopeTabsCard
+              // Each page starts on its own first tab.
+              key={tab}
+              page={tab}
+              target={personal}
+              role={role}
+              others={otherNames}
+              onPick={pick}
+              gone={goneMember}
+              changes={changes}
+              opensOn={signInScope ?? door ?? undefined}
+              who={(scope) =>
+                scope === "office"
+                  ? role === "owner"
                     ? t("integrations.officeWho")
                     : t("integrations.officeWhoMember")
-                }
-              />
-              {section(office)}
-            </section>
-
-            {personalCard}
-
+                  : personal.kind === "member"
+                    ? rich("integrations.personalWhoMember", {
+                        member: <Data>{personal.username}</Data>,
+                      })
+                    : t("integrations.personalWhoSelf")
+              }
+              onPanelClick={actOn}
+            >
+              {(scope) => section(scope === "office" ? office : personal)}
+            </ScopeTabsCard>
             {applies}
           </>
         ) : null}
@@ -569,85 +582,15 @@ function IntegrationsPage({
   );
 }
 
-function CardHead({
-  icon,
-  title,
-  sub,
-  action,
-  accent,
-}: {
-  // The card's scope at a glance: a building for Office-wide, a person for
-  // Personal (Nil, 2026-10-13).
-  icon: ReactNode;
-  title: ReactNode;
-  sub?: ReactNode;
-  action?: ReactNode;
-  accent?: boolean;
-}) {
-  return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 12,
-        margin: "0 0 8px",
-        flexWrap: "wrap",
-      }}
-    >
-      {/* Title and subtitle share a line; the subtitle wraps under the
-          title when it does not fit (Nil, 2026-10-14). */}
-      <div
-        style={{
-          flex: 1,
-          minWidth: 0,
-          display: "flex",
-          alignItems: "center",
-          flexWrap: "wrap",
-          columnGap: 10,
-          rowGap: 2,
-        }}
-      >
-        <h2
-          data-card-title
-          style={{
-            fontSize: 13,
-            fontWeight: 700,
-            margin: 0,
-            color: accent ? "var(--orange-text)" : undefined,
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            flexWrap: "wrap",
-          }}
-        >
-          <span
-            aria-hidden
-            data-card-icon=""
-            style={{
-              color: accent ? "var(--orange-text)" : "var(--text-muted)",
-            }}
-          >
-            {icon}
-          </span>
-          {title}
-        </h2>
-        {sub && <div style={hintText}>{sub}</div>}
-      </div>
-      {action}
-    </div>
-  );
-}
-
-// The personal card. An owner picks whose items it shows; another member's
-// turn the card orange, put their name in the title and offer the way back.
+// The card of a page with no office settings. An owner picks whose items it
+// shows; another member's turn the card orange, put their name in the title and
+// offer the way back.
 function PersonalCard({
   target,
   role,
   others,
   onPick,
   gone,
-  onClickCapture,
-  agentScope,
   children,
 }: {
   target: Target;
@@ -657,10 +600,6 @@ function PersonalCard({
   onPick?: (member: string | null) => void;
   // A member who left while picked.
   gone: string | null;
-  onClickCapture: (e: MouseEvent) => void;
-  // The line on which agents use these items; the member's own settings
-  // (Pager) have none.
-  agentScope: boolean;
   children: ReactNode;
 }) {
   const { t, rich } = useI18n();
@@ -676,7 +615,6 @@ function PersonalCard({
     ) : null;
   return (
     <section
-      onClickCapture={onClickCapture}
       data-integrations-card="personal"
       data-integrations-member={other ? target.username : undefined}
       style={{
@@ -690,39 +628,62 @@ function PersonalCard({
           : {}),
       }}
     >
-      <CardHead
-        icon={PersonIcon}
-        accent={other}
-        title={
-          <>
-            {/* One flex item, so the name chip stays inside its sentence. */}
-            <span>
-              {other
-                ? rich("integrations.memberTitle", {
-                    member: <Data>{target.username}</Data>,
-                  })
-                : t("integrations.personal")}
-            </span>
-            {picker}
-          </>
-        }
-        sub={
-          !agentScope
-            ? undefined
-            : other
-              ? rich("integrations.personalWhoMember", {
+      {/* The picker, then the way back, wrap under the title when they do not
+          fit (Nil, 2026-10-14). */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 12,
+          margin: "0 0 8px",
+          flexWrap: "wrap",
+        }}
+      >
+        <h2
+          data-card-title
+          style={{
+            flex: 1,
+            minWidth: 0,
+            fontSize: 13,
+            fontWeight: 700,
+            margin: 0,
+            color: other ? "var(--orange-text)" : undefined,
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            flexWrap: "wrap",
+          }}
+        >
+          <span
+            aria-hidden
+            data-card-icon=""
+            style={{
+              color: other ? "var(--orange-text)" : "var(--text-muted)",
+            }}
+          >
+            {PersonIcon}
+          </span>
+          {/* One flex item, so the name chip stays inside its sentence. */}
+          <span>
+            {other
+              ? rich("integrations.memberTitle", {
                   member: <Data>{target.username}</Data>,
                 })
-              : t("integrations.personalWhoSelf")
-        }
-        action={
-          other && onPick ? (
-            <Btn kind="link" onClick={() => onPick(null)} data-back-to-yours>
-              {t("integrations.backToYours")}
-            </Btn>
-          ) : undefined
-        }
-      />
+              : t("integrations.personal")}
+          </span>
+          {picker}
+        </h2>
+        {other && onPick && (
+          <Btn
+            small
+            onClick={() => onPick(null)}
+            style={{ flexShrink: 0 }}
+            data-back-to-yours
+          >
+            {t("integrations.backToYours")}
+          </Btn>
+        )}
+      </div>
       {gone && (
         <p
           role="status"

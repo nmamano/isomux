@@ -53,7 +53,7 @@ OpenCode agents load user-level plugins and config from `OPENCODE_CONFIG_DIR`, e
 
 ## Google models in OpenCode
 
-OpenCode agents can use Google's Gemini models. Create a key in [Google AI Studio](https://aistudio.google.com/app/apikey) and add it on the `Integrations` page, `Variables` tab, Personal or Office-wide card:
+OpenCode agents can use Google's Gemini models. Create a key in [Google AI Studio](https://aistudio.google.com/app/apikey) and add it on the `Integrations` page, `Variables` tab, under `Personal` or `Office-wide`:
 
 ```text
 GEMINI_API_KEY=...
@@ -63,7 +63,7 @@ Gemini 4 Neon needs a paid key. A free key runs only the free-tier models, and G
 
 ## NVIDIA models in OpenCode
 
-OpenCode agents can use the models that NVIDIA hosts for free. Create a key at [build.nvidia.com](https://build.nvidia.com/settings/api-keys) and add it on the `Integrations` page, `Variables` tab, Personal or Office-wide card:
+OpenCode agents can use the models that NVIDIA hosts for free. Create a key at [build.nvidia.com](https://build.nvidia.com/settings/api-keys) and add it on the `Integrations` page, `Variables` tab, under `Personal` or `Office-wide`:
 
 ```text
 NVIDIA_API_KEY=...

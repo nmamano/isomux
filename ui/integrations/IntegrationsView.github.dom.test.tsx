@@ -17,8 +17,9 @@ const { setApiShim } = await import("../api.ts");
 const { IntegrationsFake, secret } =
   await import("../test-support/integrations-fake.ts");
 const { notifyConnectionsChanged } = await import("../connections-events.ts");
-const { MEMBER, OWNER, open, page, selectedTab } =
+const { MEMBER, OWNER, open, page, pick, selectedTab, tab } =
   await import("../test-support/integrations-page-fixture.ts");
+const { openTab } = await import("../test-support/provider-tabs-fixture.ts");
 const { RoomPaneHost } = await import("../test-support/settings-item.tsx");
 const { onLanguage, stateWithSelfUser } =
   await import("../test-support/language-fixture.tsx");
@@ -284,13 +285,19 @@ it("the picked room's form saves and unlinks that room's link", async () => {
   ]);
 });
 
-it("a missing secret's status links to the Secrets tab", async () => {
+// The token is an office secret: the link opens Office-wide, also where the
+// page would open on the member picked before.
+it("a missing secret's status links to the office's secrets", async () => {
   links = { r1: saved("r1", "Acme/Widgets") };
-  const view = await open(withRooms(OWNER), { request: { tab: "github" } });
+  const view = await open(withRooms(OWNER), { request: { tab: "secrets" } });
+  await pick(view, "Stephen");
+  expect(openTab(view)).toEqual(["personal"]);
+  await tab(view, "github");
   const status = q<HTMLElement>(view, "[data-github-link-status]");
   expect(status.getAttribute("data-kind")).toBe("paused");
   await act(async () => fireEvent.click(q(view, "[data-go-secrets]")));
   expect(selectedTab(view)).toBe("secrets");
+  expect(openTab(view)).toEqual(["office"]);
   expect(view.container.querySelector("[data-github-link]")).toBeNull();
 });
 

@@ -6,6 +6,7 @@
 
 import { afterAll, beforeEach, describe, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
+import { dataChips } from "../test-support/data-values.ts";
 
 setUpDomTestFile();
 
@@ -16,6 +17,8 @@ const { IntegrationsFake, secret } =
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
 const { card, open, pick, tab } =
   await import("../test-support/integrations-page-fixture.ts");
+const { openTab, scopeTab } =
+  await import("../test-support/provider-tabs-fixture.ts");
 afterAll(() => setApiShim(null));
 
 const { t } = translatorFor("en");
@@ -35,8 +38,10 @@ const personal = (view: Awaited<ReturnType<typeof open>>) =>
 describe("the member picker", () => {
   it("starts on You, and another member's card names them, turns orange and offers the way back", async () => {
     const view = await open();
-    // Model providers has its own card (provider-tabs.dom.test.tsx).
     await tab(view, "secrets");
+    await act(async () => {
+      fireEvent.click(scopeTab(view, "personal")!);
+    });
     const card = personal(view);
     const picker = card.querySelector<HTMLSelectElement>(
       "[data-integrations-picker]",
@@ -44,6 +49,12 @@ describe("the member picker", () => {
     expect(picker.value).toBe("");
     expect(card.getAttribute("data-integrations-member")).toBeNull();
     expect(card.querySelector("[data-back-to-yours]")).toBeNull();
+    const orange = () =>
+      personal(view)
+        .closest("section")!
+        .getAttribute("style")!
+        .includes("var(--orange-border)");
+    expect(orange()).toBe(false);
     // Every other member, never the owner twice.
     expect([...picker.options].map((o) => o.textContent)).toEqual([
       t("common.you"),
@@ -54,10 +65,8 @@ describe("the member picker", () => {
     await pick(view, "Stephen");
     const other = personal(view);
     expect(other.getAttribute("data-integrations-member")).toBe("Stephen");
-    expect(other.querySelector("[data-card-title]")!.textContent).toContain(
-      t("integrations.memberTitle", { member: "Stephen" }),
-    );
-    expect(other.getAttribute("style")).toContain("var(--orange-border)");
+    expect(dataChips(scopeTab(view, "personal"))).toEqual(["Stephen"]);
+    expect(orange()).toBe(true);
     expect(other.textContent).toContain(
       t("integrations.personalWhoMember", { member: "Stephen" }),
     );
@@ -66,6 +75,8 @@ describe("the member picker", () => {
       fireEvent.click(other.querySelector("[data-back-to-yours]")!);
     });
     expect(personal(view).getAttribute("data-integrations-member")).toBeNull();
+    expect(orange()).toBe(false);
+    expect(openTab(view)).toEqual(["personal"]);
     expect(
       personal(view).querySelector<HTMLSelectElement>(
         "[data-integrations-picker]",

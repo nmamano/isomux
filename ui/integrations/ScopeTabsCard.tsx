@@ -1,6 +1,7 @@
 // One card with the office's settings and the viewer's own on two tabs, for the
-// pages of Integrations that have both (tasks 92c30c31, 6b3e5565). An owner can
-// pick another member on the Personal tab, which then names them in orange.
+// pages of Integrations that have both (tasks 92c30c31, 6b3e5565, bb346c62). An
+// owner can pick another member on the Personal tab, which then names them in
+// orange.
 //
 // Both panels stay mounted in one grid cell: typed text or a sign-in in
 // progress survives a tab change, and the card keeps the height of the taller
@@ -13,6 +14,7 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import type { IntegrationChange } from "../../shared/contract-shapes.ts";
@@ -57,6 +59,7 @@ export function ScopeTabsCard({
   alert,
   panelClass,
   cardAttrs,
+  onPanelClick,
   children,
 }: ScopeTabsProps & {
   // The page the card is on, for its "Changed for you" list.
@@ -73,6 +76,8 @@ export function ScopeTabsCard({
   alert?: ReactNode;
   panelClass?: string;
   cardAttrs?: Record<`data-${string}`, string>;
+  // Sees each click in a panel first; a click on a tab is not one.
+  onPanelClick?: (scope: Scope) => (event: MouseEvent) => void;
   // A panel's content.
   children: (scope: Scope) => ReactNode;
 }) {
@@ -278,6 +283,7 @@ export function ScopeTabsCard({
               scope === "personal" && other !== null ? other : undefined
             }
             inert={scope !== open}
+            onClickCapture={onPanelClick?.(scope)}
             style={{
               gridArea: "1 / 1",
               minWidth: 0,
