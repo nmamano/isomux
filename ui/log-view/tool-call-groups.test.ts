@@ -79,7 +79,7 @@ describe("raw tool-call groups", () => {
     ).toEqual([["a", "b"]]);
   });
 
-  test("a visible attachment result breaks the group", () => {
+  test("a paired result with a picture does not break the group", () => {
     const attachmentResult = result("ar", "a");
     attachmentResult.attachments = [
       {
@@ -90,7 +90,11 @@ describe("raw tool-call groups", () => {
       },
     ];
     const entries = [call("a"), attachmentResult, call("b"), result("br", "b")];
-    expect(findRawToolCallGroups(entries)).toEqual([]);
+    expect(
+      findRawToolCallGroups(entries).map((group) =>
+        group.entries.map((e) => e.id),
+      ),
+    ).toEqual([["a", "b"]]);
   });
 
   test("a visible result without toolUseId breaks the group", () => {
@@ -366,9 +370,7 @@ describe("hidden tool runs", () => {
         .map((e) => e.metadata?.toolId),
     );
     const paired = (e: LogEntry) =>
-      e.kind === "tool_result" &&
-      !e.attachments?.length &&
-      callIds.has(e.metadata?.toolUseId);
+      e.kind === "tool_result" && callIds.has(e.metadata?.toolUseId);
     const runs = findHiddenRuns(entries, true);
     for (const run of runs) expect(run.firstId).toBe(run.entries[0].id);
     return runs.map((run) =>
@@ -419,22 +421,18 @@ describe("hidden tool runs", () => {
       expect(shape([call("a"), splitter, call("b")])).toEqual([["a"], ["b"]]);
     });
 
-  test("a result with images stays out of the runs and splits one; the same result without them is hidden", () => {
-    const withImage = [
+  // Task d94ab16e: a picture an agent opens for itself is a step.
+  test("a result with a picture is a step: paired it does not split the run, unpaired it joins one", () => {
+    const entries = [
       call("a"),
       image(result("a-r", "a")),
       call("b"),
       result("b-r", "b"),
+      // Its call sits in an earlier, unloaded part of the chat.
+      image(result("late", "gone")),
+      entry("x", "text", "Done."),
     ];
-    expect(shape(withImage)).toEqual([["a"], ["b"]]);
-    expect(
-      findHiddenRuns(withImage, true).some((run) =>
-        run.entries.some((e) => e.id === "a-r"),
-      ),
-    ).toBe(false);
-    expect(
-      shape([call("a"), result("a-r", "a"), call("b"), result("b-r", "b")]),
-    ).toEqual([["a", "b"]]);
+    expect(shape(entries)).toEqual([["a", "b", "late"]]);
   });
 
   // Office calls (task 17fb1a29, Nil 2026-11-16): a task filed, an ask, a
@@ -483,17 +481,6 @@ describe("hidden tool runs", () => {
         call("a"),
         entry("u", "user_message", "go on"),
         result("a-r", "a"),
-        entry("x", "text", "Done."),
-      ]),
-    ).toEqual(["a"]);
-    // Parallel calls, and the first result shows (an image): the second
-    // result, after it, starts no run.
-    expect(
-      firstIds([
-        call("a"),
-        call("b"),
-        image(result("a-r", "a")),
-        result("b-r", "b"),
         entry("x", "text", "Done."),
       ]),
     ).toEqual(["a"]);
@@ -590,9 +577,7 @@ describe("agent-message runs", () => {
         .map((e) => e.metadata?.toolId),
     );
     const paired = (e: LogEntry) =>
-      e.kind === "tool_result" &&
-      !e.attachments?.length &&
-      callIds.has(e.metadata?.toolUseId);
+      e.kind === "tool_result" && callIds.has(e.metadata?.toolUseId);
     const runs = findHiddenRuns(entries, true);
     for (const run of runs) expect(run.firstId).toBe(run.entries[0].id);
     return runs.map((run) =>

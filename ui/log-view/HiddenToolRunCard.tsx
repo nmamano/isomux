@@ -12,7 +12,7 @@
 // keyed by the run's first entry, so it stays open while a live run grows and
 // through an HTML export.
 
-import type { ComponentProps } from "react";
+import { useContext, type ComponentProps } from "react";
 import type { LogEntry } from "../../shared/types.ts";
 import { isNoUpdateReply } from "../../shared/no-update.ts";
 import { StatusShape } from "../components/StatusShape.tsx";
@@ -24,6 +24,7 @@ import {
   hiddenRunCounts,
   hiddenRunPeers,
   isFoldedToolResult,
+  ToolEntries,
 } from "./tool-call-groups.ts";
 
 export function HiddenToolRunCard({
@@ -43,23 +44,28 @@ export function HiddenToolRunCard({
   // the surface's entry options).
   cardProps: (
     entry: LogEntry,
-  ) => Omit<ComponentProps<typeof LogEntryCard>, "entry" | "isLastInTurn">;
+  ) => Omit<
+    ComponentProps<typeof LogEntryCard>,
+    "entry" | "isLastInTurn" | "inOpenRun"
+  >;
 }) {
   const { t, tn } = useI18n();
+  const toolEntries = useContext(ToolEntries);
   const counts = hiddenRunCounts(entries);
   const parts = [
     counts.messages > 0 && tn("cards.toolCall.hiddenMessages", counts.messages),
     counts.steps > 0 && tn("cards.toolCall.hiddenSteps", counts.steps),
   ].filter(Boolean);
   // A run that holds only no-update replies (task 51c187f4) has nothing to
-  // open: it is a still line. A tool result in a run is one that folds into
-  // its call's card, which draws outside the run, so it adds nothing to open.
-  // A run with no such reply opens: the call of its results can be older than
-  // the loaded part of the chat.
+  // open: it is a still line. A result that folds into its call's card adds
+  // nothing to open. One whose call is older than the loaded part of the chat
+  // draws its own card, so its run opens.
   const quietOnly =
     counts.quiet === true &&
     entries.every(
-      (entry) => isNoUpdateReply(entry) || entry.kind === "tool_result",
+      (entry) =>
+        isNoUpdateReply(entry) ||
+        isFoldedToolResult(entry, entries, toolEntries),
     );
   if (counts.quiet && !quietOnly) parts.push(t("cards.toolCall.hiddenQuiet"));
   const label = quietOnly
@@ -118,6 +124,7 @@ export function HiddenToolRunCard({
               entry={entry}
               isMobile={isMobile}
               {...props}
+              inOpenRun
               isLastInTurn={
                 !!turn?.isLastInTurn && entry.id === turn.lastCardId
               }
@@ -128,7 +135,7 @@ export function HiddenToolRunCard({
           // gets no anchor.
           return at === 0 ||
             isNoUpdateReply(entry) ||
-            isFoldedToolResult(entry, props.turnEntries) ? (
+            isFoldedToolResult(entry, props.turnEntries, toolEntries) ? (
             card
           ) : (
             <div key={entry.id} data-log-entry-id={entry.id}>

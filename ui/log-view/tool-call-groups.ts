@@ -11,12 +11,13 @@ export function isomuxRequestForToolCall(
   return shellIsomuxRequest(name, input, isomuxUiPorts);
 }
 
-type ToolEntryIndex = {
+/** The tool calls and results of a chat, paired by id. */
+export type ToolEntryIndex = {
   toolCallIds: ReadonlySet<unknown>;
   resultByToolUseId: ReadonlyMap<unknown, LogEntry>;
 };
 
-function buildToolEntryIndex(entries: LogEntry[]): ToolEntryIndex {
+export function buildToolEntryIndex(entries: LogEntry[]): ToolEntryIndex {
   const toolCallIds = new Set<unknown>();
   const resultByToolUseId = new Map<unknown, LogEntry>();
   for (const entry of entries) {
@@ -34,13 +35,13 @@ function buildToolEntryIndex(entries: LogEntry[]): ToolEntryIndex {
 }
 
 /**
- * True when this tool_result is paired with a tool_call in the same turn and
- * has nothing the user needs to see in its own row (no attachments). Folded
- * results are hidden - the tool_call's expand panel renders their text, and
- * errored results additionally show a compact preview inside their (red)
- * tool_call card. Errors fold too: with parallel tool calls the results
- * arrive after ALL the calls, so a standalone error row would sit under an
- * unrelated call's card instead of the one that failed.
+ * True when this tool_result is paired with a tool_call. `index` pairs over
+ * the whole chat; without it, the pair must be in the same turn. Folded
+ * results are hidden - the tool_call's expand panel renders their text, its
+ * card draws their pictures, and errored results additionally show a compact
+ * preview inside their (red) tool_call card. Errors fold too: with parallel
+ * tool calls the results arrive after ALL the calls, so a standalone error
+ * row would sit under an unrelated call's card instead of the one that failed.
  * Shared between LogEntryCard (skips rendering folded rows), grouping, and
  * LogView (recomputes isLastInTurn against visible entries).
  */
@@ -50,7 +51,6 @@ export function isFoldedToolResult(
   index?: ToolEntryIndex | null,
 ): boolean {
   if (entry.kind !== "tool_result") return false;
-  if ((entry.attachments?.length ?? 0) > 0) return false;
   const toolUseId = entry.metadata?.toolUseId;
   if (!toolUseId || !turnEntries) return false;
   return index
@@ -65,8 +65,8 @@ export function isFoldedToolResult(
 export function lastVisibleEntryIndex(
   entries: LogEntry[],
   groupedChildIds: ReadonlySet<string>,
+  entryIndex: ToolEntryIndex = buildToolEntryIndex(entries),
 ): number {
-  const entryIndex = buildToolEntryIndex(entries);
   for (let cursor = entries.length - 1; cursor >= 0; cursor--) {
     if (
       !isFoldedToolResult(entries[cursor], entries, entryIndex) &&
@@ -92,14 +92,12 @@ function matchingResult(
 
 function isRawSuccessfulToolCall(
   entry: LogEntry,
-  entries: LogEntry[],
   index: ToolEntryIndex,
 ): boolean {
   if (entry.kind !== "tool_call") return false;
   if (isomuxRequestForToolCall(entry.content, entry.metadata?.input))
     return false;
   const result = matchingResult(entry, index);
-  if (result && !isFoldedToolResult(result, entries, index)) return false;
   return result?.metadata?.isError !== true;
 }
 
@@ -164,7 +162,7 @@ export function findRawToolCallGroups(
     if (isFoldedToolResult(entry, entries, index)) {
       continue;
     }
-    if (!isRawSuccessfulToolCall(entry, entries, index)) {
+    if (!isRawSuccessfulToolCall(entry, index)) {
       flush();
       continue;
     }
@@ -179,16 +177,15 @@ export function findRawToolCallGroups(
 
 /**
  * The steps a folded line holds besides agent messages (task e7579473): every
- * tool call, office calls included (task 17fb1a29), every tool_result without
- * attachments, permission denials, background-task breadcrumbs and Codex
- * stderr, of subagents too.
+ * tool call, office calls included (task 17fb1a29), every tool_result, also
+ * one with a picture the agent opened for itself (task d94ab16e), permission
+ * denials, background-task breadcrumbs and Codex stderr, of subagents too.
  */
 function isHiddenToolEntry(entry: LogEntry): boolean {
   switch (entry.kind) {
     case "tool_call":
-      return true;
     case "tool_result":
-      return (entry.attachments?.length ?? 0) === 0;
+      return true;
     case "system":
       return (
         !!entry.metadata?.permissionDenied ||
@@ -250,10 +247,11 @@ export function detachedSubagentSteps(
 }
 
 /**
- * Whether the chat folds tool calls: a tool result with images then shows
- * the images alone. False in the HTML export and outside ChatTranscript.
+ * The chat's tool pairs over all its turns: a member message can land between
+ * a call and its result. Null outside ChatTranscript, also in a schedule run,
+ * which takes no message while it works: a card there pairs in its own turn.
  */
-export const HideToolCalls = createContext(false);
+export const ToolEntries = createContext<ToolEntryIndex | null>(null);
 
 /** The chat's detached subagent steps; empty outside ChatTranscript. */
 export const DetachedSubagentSteps = createContext<

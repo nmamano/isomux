@@ -117,10 +117,7 @@ const drawn = (root: ParentNode, entries: LogEntry[] = logs) => {
   const folded = new Set(
     entries
       .filter(
-        (e) =>
-          e.kind === "tool_result" &&
-          !e.attachments?.length &&
-          callIds.has(e.metadata?.toolUseId),
+        (e) => e.kind === "tool_result" && callIds.has(e.metadata?.toolUseId),
       )
       .map((e) => e.id),
   );
@@ -204,31 +201,127 @@ it("an OpenCode office call folds with its other shell commands", () => {
   view.unmount();
 });
 
-// An image a tool returned (a screenshot) is no terminal text: it shows,
-// and the call that made it folds.
-it("a tool result with an image shows on its own", () => {
-  const withImage = [
-    entry("u1", "user_message", "Look.", { username: "Tester" }),
-    shellCall("c1", "echo HIDE-ONE"),
+// Task d94ab16e: only a picture an agent posts (a file-view card) shows in the
+// chat. A picture it opens for itself is in its step, under the step's card
+// once the member opens the line.
+const picture = (e: LogEntry, name: string): LogEntry => ({
+  ...e,
+  attachments: [
     {
-      ...done("r1", "c1"),
-      attachments: [
-        {
-          filename: "hash.png",
-          originalName: "shot.png",
-          mediaType: "image/png",
-          size: 10,
-        },
-      ],
-    } as LogEntry,
+      filename: `${name}-hash.png`,
+      originalName: `${name}.png`,
+      mediaType: "image/png",
+      size: 10,
+    },
+  ],
+});
+const readCall = (id: string, path: string) =>
+  entry(id, "tool_call", "Read", {
+    toolId: `${id}-t`,
+    input: { file_path: path },
+  });
+// The pictures the chat draws, by file, in order.
+const pictures = (root: ParentNode) =>
+  Array.from(root.querySelectorAll<HTMLImageElement>("img"))
+    .map((img) => img.getAttribute("src") ?? "")
+    .filter((src) => src.startsWith("/api/files/"))
+    .map((src) => src.split("/").at(-1));
+const openAllLines = (root: ParentNode) => {
+  for (const line of runLines(root)) fireEvent.click(line);
+};
+
+it("a picture an agent posts shows once, also when the agent opens the same file; the opened one shows in its step", () => {
+  const both = [
+    entry("u1", "user_message", "Draw it.", { username: "Tester" }),
+    picture(entry("f1", "file-view", "shot.png"), "posted"),
+    readCall("c1", "/tmp/shot.png"),
+    picture(done("r1", "c1", ""), "opened"),
     entry("x1", "text", "Here."),
   ];
-  const { view } = mount({}, { agent, logs: withImage });
+  for (const isMobile of [false, true]) {
+    const { view } = mount({ isMobile }, { agent, logs: both });
+    const chat = view.container;
+    expect(pictures(chat)).toEqual(["posted-hash.png"]);
+    openAllLines(chat);
+    expect(pictures(chat)).toEqual(["posted-hash.png", "opened-hash.png"]);
+    view.unmount();
+  }
+});
+
+it("each picture an agent opens shows under its own step, with the card closed or open", () => {
+  const drafts = [
+    entry("u1", "user_message", "Draw it.", { username: "Tester" }),
+    // Parallel calls: the results come after both.
+    readCall("c1", "/tmp/one.png"),
+    readCall("c2", "/tmp/two.png"),
+    picture(done("r1", "c1", ""), "one"),
+    picture(done("r2", "c2", ""), "two"),
+    entry("x1", "text", "Done."),
+  ];
+  const { view } = mount({}, { agent, logs: drafts });
   const chat = view.container;
-  expect(shown(chat)).toEqual([]);
-  expect(drawn(chat, withImage)).toEqual(["u1", "c1", "r1", "x1"]);
-  expect(chat.querySelector(`[data-log-entry-id="r1"] img`)).not.toBeNull();
+  expect(runLines(chat).length).toBe(1);
+  expect(pictures(chat)).toEqual([]);
+  openAllLines(chat);
+  const run = chat.querySelector('[data-log-entry-id="c1"]')!;
+  const cards = openCards(run);
+  expect(cards.map((card) => pictures(card))).toEqual([
+    ["one-hash.png"],
+    ["two-hash.png"],
+  ]);
+  expect(cards[0].textContent).toContain("one.png");
+
+  // The step's own card opens too: still one picture, and a result that is
+  // only a picture does not read as a step with no output.
+  fireEvent.click(cards[0].querySelector("button")!);
+  expect(cards[0].textContent).toContain(en["cards.toolCall.input"]);
+  expect(pictures(cards[0])).toEqual(["one-hash.png"]);
+  expect(cards[0].textContent).not.toContain(en["cards.tool.noOutput"]);
   view.unmount();
+});
+
+// The pairing the card uses and the pairing the runs use must agree when a
+// message starts a new turn between a call and its result.
+it("a picture that arrives after a member message is in a step too, once", () => {
+  const steered = [
+    entry("u1", "user_message", "Draw it.", { username: "Tester" }),
+    readCall("c1", "/tmp/late.png"),
+    entry("u2", "user_message", "In blue.", { username: "Tester" }),
+    entry("x1", "text", "Done."),
+    picture(done("r1", "c1", ""), "late"),
+  ];
+  const { view } = mount({}, { agent, logs: steered });
+  const chat = view.container;
+  expect(pictures(chat)).toEqual([]);
+  // The reply is the last card its turn draws, so it has the copy button.
+  expect(
+    chat.querySelectorAll(
+      `[data-log-entry-id="x1"] button[title="${en["common.copy"]}"]`,
+    ).length,
+  ).toBe(1);
+  openAllLines(chat);
+  expect(pictures(chat)).toEqual(["late-hash.png"]);
+  view.unmount();
+});
+
+// The call sits in an older part of the chat that is not loaded. The second
+// case ends in a reply that draws nothing: the line still opens.
+it("a picture whose call is not in the chat is in a line the member can open", () => {
+  for (const last of ["Done.", "NO_UPDATE"]) {
+    const orphan = [
+      picture(done("r1", "gone", ""), "orphan"),
+      entry("x1", "text", last),
+    ];
+    const { view } = mount({}, { agent, logs: orphan });
+    const chat = view.container;
+    expect({ last, closed: pictures(chat) }).toEqual({ last, closed: [] });
+    openAllLines(chat);
+    expect({ last, open: pictures(chat) }).toEqual({
+      last,
+      open: ["orphan-hash.png"],
+    });
+    view.unmount();
+  }
 });
 
 // While the agent works, the run it adds to stays one line however long it
@@ -326,6 +419,49 @@ it("a turn that ends in a closed run has its copy button beside the steps line, 
     expect(cards.length).toBe(2);
     expect(cards[1].textContent).toContain("HIDE-TWO");
     expect(copyButtons(cards[1]).length).toBe(1);
+    view.unmount();
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
+// A message from another agent starts a turn but stays in the line, so the
+// line can end in the late result of an earlier turn's call.
+it("a line that ends in a late result copies the turn of the last card it draws", async () => {
+  const late = [
+    entry("u1", "user_message", "Go.", { username: "Tester" }),
+    readCall("c1", "/tmp/late.png"),
+    entry("p1", "user_message", "News.", {
+      sender_agent_id: "a2",
+      sender_agent_name: "Peer",
+    }),
+    picture(done("r1", "c1", ""), "late"),
+  ];
+  const copied: string[] = [];
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (text: string) => void copied.push(text) },
+  });
+  try {
+    const { view } = mount({}, { agent, logs: late });
+    const run = view.container.querySelector('[data-log-entry-id="c1"]')!;
+    const copyButtons = (root: ParentNode) =>
+      root.querySelectorAll<HTMLElement>(
+        `button[title="${en["common.copy"]}"]`,
+      );
+    expect(runLines(view.container).length).toBe(1);
+    expect(copyButtons(run).length).toBe(1);
+    await act(async () => {
+      fireEvent.click(copyButtons(run)[0]);
+    });
+    expect(copied.length).toBe(1);
+    expect(copied[0]).toContain("/tmp/late.png");
+    // Open, the button moves to the call's card, which has the picture.
+    openAllLines(view.container);
+    expect(copyButtons(openCards(run)[0]).length).toBe(1);
+    expect(pictures(openCards(run)[0])).toEqual(["late-hash.png"]);
     view.unmount();
   } finally {
     if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);

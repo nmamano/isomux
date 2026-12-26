@@ -214,8 +214,9 @@ export type NormalizedEvent =
   | { kind: "assistant_text"; text: string }
   // Reasoning / thinking text. `durationMs` set on the final chunk if known.
   | { kind: "thinking"; text: string; durationMs?: number }
-  // Backend-originated file display. The orchestrator persists the attachment
-  // row using the existing file-view log card.
+  // A file the backend shows the member, such as a picture it generated. The
+  // orchestrator persists it as the existing file-view log card. A picture the
+  // agent opened for itself is an attachment of its tool_result.
   | { kind: "file_view"; title: string; attachments: AttachmentSpec[] }
   // Tool call. Pairs with a tool_result by `toolUseId`. `subagent` is set when
   // the call came from a subagent the agent spawned rather than from the agent

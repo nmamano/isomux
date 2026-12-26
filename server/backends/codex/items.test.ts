@@ -735,27 +735,46 @@ describe("CodexSession subagent visibility (task 245ce74c)", () => {
 // attachment copy lands under the test's temp STATE_ROOT (preload-managed).
 // ---------------------------------------------------------------------------
 describe("CodexSession image view", () => {
-  it("imageView with a readable file -> file_view attachment", async () => {
+  // Task d94ab16e: an image the agent opens for itself is a step, a call and
+  // its result, like a file it reads. Only a generated image is a file_view.
+  it("imageView -> a Read call and its result, which has the image or says that Isomux could not show it", async () => {
     const dir = mkdtempSync(join(tmpdir(), "isomux-codex-img-"));
     tempDirs.push(dir);
     const imgPath = join(dir, "shot.png");
     // Minimal PNG signature bytes - enough for statSync/readFileSync to succeed.
     writeFileSync(imgPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]));
+    const missing = join(dir, "nope.png");
 
     const { fake, it } = await bootstrapped();
-    fireItem(fake, { type: "imageView", path: imgPath });
-    const ev = expectKind(await nextEvent(it, "file_view"), "file_view");
-    expect(ev.title).toBe("shot.png");
-    expect(ev.attachments).toHaveLength(1);
-    expect(ev.attachments[0].originalName).toBe("shot.png");
-    expect(ev.attachments[0].mediaType).toContain("image/");
-  });
-
-  it("imageView with an unreadable path -> system_text fallback", async () => {
-    const { fake, it } = await bootstrapped();
-    fireItem(fake, { type: "imageView", path: "/no/such/file/nope.png" });
-    // A notice in place of the file_view, not a hang or a broken card.
-    expectKind(await nextEvent(it, "system_text"), "system_text");
+    for (const [id, path] of [
+      ["view-1", imgPath],
+      ["view-2", missing],
+    ]) {
+      fireItem(fake, { type: "imageView", id, path });
+      const call = expectKind(await nextEvent(it, `${id} call`), "tool_call");
+      expect(call).toMatchObject({
+        toolUseId: id,
+        name: "Read",
+        input: { file_path: path },
+      });
+      const result = expectKind(
+        await nextEvent(it, `${id} result`),
+        "tool_result",
+      );
+      expect(result.toolUseId).toBe(id);
+      // The model saw the image either way.
+      expect(result.isError ?? false).toBe(false);
+      const names = (result.attachments ?? []).map((att) => [
+        att.originalName,
+        att.mediaType,
+      ]);
+      if (path === imgPath) {
+        expect(names).toEqual([["shot.png", "image/png"]]);
+      } else {
+        expect(names).toHaveLength(0);
+        expect(result.content).not.toBe("");
+      }
+    }
   });
 
   // Slice 2a of task b94dfd25: an isolated member's image is read through
@@ -792,7 +811,7 @@ describe("CodexSession image view", () => {
       });
       const genPath = join(dir, "generated.png");
       writeFileSync(genPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0b]));
-      fireItem(fake, { type: "imageView", path: imgPath });
+      fireItem(fake, { type: "imageView", id: "view-1", path: imgPath });
       fireItem(fake, {
         type: "imageGeneration",
         savedPath: genPath,
@@ -819,7 +838,8 @@ describe("CodexSession image view", () => {
         tokenUsage: { total: tokens, last: tokens, modelContextWindow: 1000 },
       });
       const kinds = [
-        "file_view",
+        "tool_call",
+        "tool_result",
         "file_view",
         "assistant_text",
         "background_tasks",
@@ -827,9 +847,18 @@ describe("CodexSession image view", () => {
         "model_call",
         "usage_update",
       ] as const;
-      const seen: string[] = [];
-      for (const kind of kinds) seen.push((await nextEvent(it, kind)).kind);
-      expect(seen).toEqual([...kinds]);
+      const seen: NormalizedEvent[] = [];
+      while (seen.at(-1)?.kind !== "usage_update")
+        seen.push(await nextEvent(it, "usage_update"));
+      expect(seen.map((ev) => ev.kind)).toEqual([...kinds]);
+      // Each image is on its own event: the viewed one on the step's result.
+      expect(
+        [seen[1], seen[2]].map((ev) =>
+          (ev as { attachments?: { originalName: string }[] }).attachments?.map(
+            (att) => att.originalName,
+          ),
+        ),
+      ).toEqual([["member.png"], ["generated.png"]]);
       // Both through the member's host. The two reads run at once, so only
       // the events have an order (task b94dfd25 2d-ii-b: 4 of 15 runs read
       // the generated image first).

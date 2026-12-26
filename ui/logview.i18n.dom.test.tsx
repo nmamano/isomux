@@ -36,7 +36,6 @@ const { EditorPanel } = await import("./log-view/EditorPanel.tsx");
 const { onLanguage } = await import("./test-support/language-fixture.tsx");
 const { setApiShim } = await import("./api.ts");
 const { createElement } = await import("react");
-const { expectValueAsData } = await import("./test-support/data-values.ts");
 
 type View = ReturnType<typeof render>;
 type Language = "ca" | "es" | null;
@@ -230,7 +229,6 @@ const ANCHOR = {
   queueAttachments: translationsFrom(
     ({ tn }) => `📎 ${tn("logView.queue.attachments", 2)}`,
   ),
-  viewedImages: translationsFor("cards.fileView.viewedImages", { count: 2 }),
   // The diagram placeholder, which is a CSS ::before fed by a data attribute
   // because a stylesheet cannot read the catalog.
   mermaidLoading: translationsFor("cards.markdown.rendering"),
@@ -398,10 +396,9 @@ describe("the cards", () => {
   });
 });
 
-// A raw tool-call group carrying a subagent origin, and the attachment echo a
-// tool_result collapses to. Both are card states the log view reaches on its
-// own; they mount directly here because driving LogView into them would need a
-// grouped turn and a paired file read for no extra evidence.
+// A raw tool-call group carrying a subagent origin. It mounts directly here
+// because driving LogView into it would need a grouped turn for no extra
+// evidence.
 const GROUP: LogEntry[] = [
   entry({
     id: "g1",
@@ -421,50 +418,10 @@ const GROUP: LogEntry[] = [
   }),
 ];
 
-const ECHO_CALL = entry({
-  id: "ec1",
-  kind: "tool_call",
-  content: "Read",
-  metadata: {
-    toolId: "echo-1",
-    input: { file_path: `/home/x/.isomux/logs/${AGENT.id}/files/a.png` },
-  },
-});
-const ECHO_RESULT = entry({
-  id: "ec2",
-  kind: "tool_result",
-  content: "read 2 images",
-  metadata: { toolUseId: "echo-1" },
-  attachments: [
-    {
-      filename: "a1.png",
-      originalName: "a.png",
-      mediaType: "image/png",
-      size: 1,
-    },
-    {
-      filename: "b1.png",
-      originalName: "b.png",
-      mediaType: "image/png",
-      size: 2,
-    },
-  ],
-});
-
 const toolGroup = (language: Language) =>
   onLanguage(
     language,
     createElement(RawToolCallGroupCard, { entries: GROUP }),
-    { hasReceivedInitialState: true },
-  );
-
-const attachmentEcho = (language: Language) =>
-  onLanguage(
-    language,
-    createElement(LogEntryCard, {
-      entry: ECHO_RESULT,
-      turnEntries: [ECHO_CALL, ECHO_RESULT],
-    }),
     { hasReceivedInitialState: true },
   );
 
@@ -497,36 +454,6 @@ describe("a raw tool-call group", () => {
       );
       view.unmount();
     }
-  });
-});
-
-describe("the attachment echo", () => {
-  it("is one whole frame per branch, with the count as data", () => {
-    const view = render(attachmentEcho("ca"));
-    shows(view, ANCHOR.viewedImages.ca);
-
-    view.rerender(attachmentEcho("es"));
-    shows(view, ANCHOR.viewedImages.es);
-
-    view.rerender(attachmentEcho(null));
-    shows(view, ANCHOR.viewedImages.en);
-  });
-
-  // Task 419dcb70: one file is named, and its name is a value.
-  it("names one file as a value", () => {
-    const one = { ...ECHO_RESULT, attachments: [ECHO_RESULT.attachments![0]] };
-    const view = render(
-      onLanguage(
-        "en",
-        createElement(LogEntryCard, {
-          entry: one,
-          turnEntries: [ECHO_CALL, one],
-        }),
-        { hasReceivedInitialState: true },
-      ),
-    );
-    expectValueAsData(view.container, "a.png");
-    view.unmount();
   });
 });
 

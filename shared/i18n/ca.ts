@@ -3371,8 +3371,6 @@ Coses que pots fer per ell:
   "cards.reviewFindings.none": "Cap troballa.",
   "cards.fileView.fullSize": "Mida completa",
   "cards.fileView.download": "Baixa {file}",
-  "cards.fileView.earlierAttachment":
-    "L'agent ha vist un fitxer adjuntat abans en aquest xat. Fes clic per mostrar-lo.",
   "cards.editRequest.open": "Obre a l'editor",
   "cards.editRequest.openHint": "Obre {path} al plafó lateral de l'editor",
   "cards.computerPrompt.title": "Permetre una app a {computer}",
@@ -3813,9 +3811,6 @@ Coses que pots fer per ell:
   "cards.subagent.titleBackgroundTypedDescribed":
     "Subagent en segon pla ({type}): {description}",
   "cards.subagent.jumpHint": "Fes clic per veure la targeta que el va iniciar.",
-  "cards.fileView.viewedFile": "Ha vist {file} (fes clic per mostrar-lo)",
-  "cards.fileView.viewedImages":
-    "Ha vist {count} imatges adjuntes (fes clic per mostrar-les)",
   "office.newRoom.door": "Sala nova",
   "office.overview.label": "Vista de l'oficina",
   "office.newRoom.title": "Vols crear una sala nova i buida?",

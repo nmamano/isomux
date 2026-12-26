@@ -18,14 +18,15 @@ import {
   senderIsHuman,
 } from "./LogEntryCard.tsx";
 import {
+  buildToolEntryIndex,
   DetachedSubagentSteps,
   detachedSubagentSteps,
   findHiddenRuns,
   findRawToolCallGroups,
-  HideToolCalls,
   isFoldedToolResult,
   liveTailEntryIds,
   lastVisibleEntryIndex,
+  ToolEntries,
 } from "./tool-call-groups.ts";
 import { SecretRequestOutcomes } from "./SecretRequestCard.tsx";
 import { HiddenToolRunCard } from "./HiddenToolRunCard.tsx";
@@ -59,9 +60,9 @@ function secretRequestOutcomes(
 }
 
 // Where a folded line takes its turn copy button from: the turn of the run's
-// last entry that is not a message to the agent (such a message starts a turn
-// of its own), and only when nothing shown follows the run in that turn and
-// the run does not end with a no-update reply.
+// last entry that draws and is not a message to the agent (such a message
+// starts a turn of its own), and only when nothing shown follows the run in
+// that turn and the run does not end with a no-update reply.
 // `lastCardId` is the card that carries the button when the line is open.
 export type HiddenRunTurn = {
   isLastInTurn: boolean;
@@ -155,6 +156,8 @@ export function useChatTranscript(logs: LogEntry[], isBusy: boolean) {
     [rawToolGroups, hiddenRuns],
   );
 
+  const toolEntries = useMemo(() => buildToolEntryIndex(logs), [logs]);
+
   // Compute agent turns: group entries between user_messages
   // For each entry, determine if it's the last in its agent turn
   const turnData = useMemo(() => {
@@ -204,6 +207,7 @@ export function useChatTranscript(logs: LogEntry[], isBusy: boolean) {
       const lastVisibleIdx = lastVisibleEntryIndex(
         turn.entries,
         groupedChildIds,
+        toolEntries,
       );
       for (let i = 0; i < turn.entries.length; i++) {
         entryMap.set(turn.entries[i].id, {
@@ -214,39 +218,38 @@ export function useChatTranscript(logs: LogEntry[], isBusy: boolean) {
     }
 
     return entryMap;
-  }, [logs, groupedChildIds]);
+  }, [logs, groupedChildIds, toolEntries]);
 
   const hiddenRunTurns = useMemo(() => {
     const anchors = new Map<string, HiddenRunTurn>();
     for (const run of hiddenRuns) {
-      const agentEntries = run.entries.filter(
-        (entry) => entry.kind !== "user_message",
+      const shown = run.entries.filter(
+        (entry) =>
+          entry.kind !== "user_message" &&
+          !isFoldedToolResult(entry, logs, toolEntries),
       );
-      const last = agentEntries.at(-1);
+      const last = shown.at(-1);
       const turnEntries = last && turnData.get(last.id)?.turnEntries;
       if (!last || !turnEntries) {
         anchors.set(run.firstId, { isLastInTurn: false });
         continue;
       }
-      const shown = agentEntries.filter(
-        (entry) => !isFoldedToolResult(entry, turnEntries),
-      );
       // A no-update reply draws nothing, so it cannot carry the button. A run
       // that ends with one ends a turn with nothing for the member, so the
       // turn has no copy button (sign-off of task 51c187f4).
       const lastCard = shown.findLast((entry) => !isNoUpdateReply(entry));
-      const endsQuiet = shown.length > 0 && isNoUpdateReply(shown.at(-1)!);
+      const endsQuiet = isNoUpdateReply(last);
       anchors.set(run.firstId, {
         isLastInTurn:
           !endsQuiet &&
-          lastVisibleEntryIndex(turnEntries, groupedChildIds) <=
+          lastVisibleEntryIndex(turnEntries, groupedChildIds, toolEntries) <=
             turnEntries.indexOf(last),
         turnEntries,
         lastCardId: lastCard?.id,
       });
     }
     return anchors;
-  }, [hiddenRuns, turnData, groupedChildIds]);
+  }, [logs, hiddenRuns, turnData, groupedChildIds, toolEntries]);
 
   return {
     expandedMessages,
@@ -260,7 +263,7 @@ export function useChatTranscript(logs: LogEntry[], isBusy: boolean) {
     hiddenRunTurns,
     detachedSteps,
     turnData,
-    hidden,
+    toolEntries,
     openRuns,
     toggleRun,
     openRun,
@@ -380,7 +383,7 @@ export function ChatTranscript({
           <SecretRequestOutcomes.Provider value={outcomes}>
             <AskOrigins.Provider value={origins}>
               <DetachedSubagentSteps.Provider value={view.detachedSteps}>
-                <HideToolCalls.Provider value={view.hidden}>
+                <ToolEntries.Provider value={view.toolEntries}>
                   {partial && (
                     <div
                       data-chat-rest={level}
@@ -486,7 +489,7 @@ export function ChatTranscript({
                   })}
                   {interaction}
                   {activity && <ActivityIndicator {...activity} />}
-                </HideToolCalls.Provider>
+                </ToolEntries.Provider>
               </DetachedSubagentSteps.Provider>
             </AskOrigins.Provider>
           </SecretRequestOutcomes.Provider>

@@ -3376,8 +3376,6 @@ Cosas que puedes hacer por él:
   "cards.reviewFindings.none": "Sin hallazgos.",
   "cards.fileView.fullSize": "Tamaño completo",
   "cards.fileView.download": "Descargar {file}",
-  "cards.fileView.earlierAttachment":
-    "El agente ha visto un archivo adjuntado antes en este chat. Haz clic para mostrarlo.",
   "cards.editRequest.open": "Abrir en el editor",
   "cards.editRequest.openHint": "Abrir {path} en el panel lateral del editor",
   "cards.computerPrompt.title": "Permitir una app en {computer}",
@@ -3812,9 +3810,6 @@ Cosas que puedes hacer por él:
   "cards.subagent.titleBackgroundTypedDescribed":
     "Subagente en segundo plano ({type}): {description}",
   "cards.subagent.jumpHint": "Haz clic para ver la tarjeta que lo inició.",
-  "cards.fileView.viewedFile": "Ha visto {file} (haz clic para mostrarlo)",
-  "cards.fileView.viewedImages":
-    "Ha visto {count} imágenes adjuntas (haz clic para mostrarlas)",
   "office.newRoom.door": "Nueva sala",
   "office.overview.label": "Vista de la oficina",
   "office.newRoom.title": "¿Crear una sala nueva y vacía?",

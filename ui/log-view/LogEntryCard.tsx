@@ -56,8 +56,9 @@ import {
   isFoldedToolResult,
   isomuxRequestForToolCall,
   DetachedSubagentSteps,
-  HideToolCalls,
   type DetachedSubagentStep,
+  ToolEntries,
+  type ToolEntryIndex,
 } from "./tool-call-groups.ts";
 import { formatDateTime } from "../../shared/i18n/time.ts";
 import { noTranslate } from "../no-translate.ts";
@@ -82,7 +83,6 @@ import {
 } from "../../shared/review-findings.ts";
 import { secondaryBorder, secondaryFill } from "../components/dialog-styles.ts";
 import { isTouchPrimary } from "../touch-primary.ts";
-import { Data } from "../components/Data.tsx";
 
 function EditIcon() {
   return (
@@ -232,9 +232,12 @@ function SubagentPill({
 function findMatchingToolResult(
   toolCallEntry: LogEntry,
   turnEntries: LogEntry[] | undefined,
+  index: ToolEntryIndex | null,
 ): LogEntry | undefined {
   const toolId = toolCallEntry.metadata?.toolId;
-  if (!toolId || !turnEntries) return undefined;
+  if (!toolId) return undefined;
+  if (index) return index.resultByToolUseId.get(toolId);
+  if (!turnEntries) return undefined;
   return turnEntries.find(
     (e) => e.kind === "tool_result" && e.metadata?.toolUseId === toolId,
   );
@@ -788,12 +791,15 @@ export const LogEntryCard = memo(function LogEntryCard({
   messageExpanded,
   onToggleMessage,
   exportView,
+  inOpenRun,
 }: {
   entry: LogEntry;
   messageExpanded?: boolean;
   // The HTML export's snapshot (chat-export.ts): a message in edit also
   // renders as sent, beside its editor.
   exportView?: boolean;
+  // The card is in a folded line the member opened, so its pictures show.
+  inOpenRun?: boolean;
   onToggleMessage?: (entryId: string) => void;
   isLastInTurn?: boolean;
   turnEntries?: LogEntry[];
@@ -821,7 +827,7 @@ export const LogEntryCard = memo(function LogEntryCard({
   // is shown reads it; the detectors below keep reading entry.content.
   const display = logEntryText(i18n, entry);
   const detached = useContext(DetachedSubagentSteps).get(entry.id);
-  const hideToolCalls = useContext(HideToolCalls);
+  const toolEntries = useContext(ToolEntries);
   const previousConversation = useContext(PreviousConversationContext);
   switch (entry.kind) {
     case "user_message": {
@@ -950,7 +956,11 @@ export const LogEntryCard = memo(function LogEntryCard({
       );
     }
     case "tool_call": {
-      const matchingResult = findMatchingToolResult(entry, turnEntries);
+      const matchingResult = findMatchingToolResult(
+        entry,
+        turnEntries,
+        toolEntries,
+      );
       const durationMs = matchingResult?.metadata?.duration_ms as
         number | undefined;
       const resultIsError = matchingResult?.metadata?.isError === true;
@@ -961,6 +971,9 @@ export const LogEntryCard = memo(function LogEntryCard({
           hasResult={matchingResult != null}
           resultContent={matchingResult?.content}
           resultIsError={resultIsError}
+          pictures={matchingResult?.attachments}
+          agentId={entry.agentId}
+          inOpenRun={inOpenRun}
           durationMs={durationMs}
           subagent={subagentOf(entry)}
           detached={detached}
@@ -971,11 +984,10 @@ export const LogEntryCard = memo(function LogEntryCard({
       );
     }
     case "tool_result": {
-      if (isFoldedToolResult(entry, turnEntries)) return null;
+      if (isFoldedToolResult(entry, turnEntries, toolEntries)) return null;
       return (
         <ToolResult
           entry={entry}
-          bare={hideToolCalls && (entry.attachments?.length ?? 0) > 0}
           detached={detached}
           isLastInTurn={isLastInTurn}
           turnEntries={turnEntries}
@@ -2166,6 +2178,9 @@ function ToolCall({
   hasResult,
   resultContent,
   resultIsError,
+  pictures,
+  agentId,
+  inOpenRun,
   durationMs,
   subagent,
   detached,
@@ -2178,6 +2193,11 @@ function ToolCall({
   hasResult?: boolean;
   resultContent?: string;
   resultIsError?: boolean;
+  // What the engine showed the agent, such as a picture it opened. It shows
+  // while the card or the folded line that holds it is open.
+  pictures?: Attachment[];
+  agentId: string;
+  inOpenRun?: boolean;
   durationMs?: number;
   subagent?: SubagentOrigin;
   detached?: DetachedSubagentStep;
@@ -2219,6 +2239,7 @@ function ToolCall({
     : curlReq
       ? "var(--text-secondary)"
       : "var(--green-text)";
+  const hasPictures = !!pictures && pictures.length > 0;
   // Errored results are folded (see isFoldedToolResult), so surface the
   // failure inline: first line of the result, attached to the card it
   // belongs to rather than floating at its stream position.
@@ -2231,7 +2252,6 @@ function ToolCall({
     <div
       style={{
         margin: "2px 0",
-        position: "relative",
         // Subagent calls step in behind a rule, so a run of them reads as one
         // block instead of as the agent's own work interleaved at top level.
         ...(subagent && {
@@ -2241,89 +2261,93 @@ function ToolCall({
         }),
       }}
     >
-      <DetachedPillRow
-        subagent={subagent}
-        detached={detached}
-        isMobile={isMobile}
-      >
-        <button
-          onClick={() => setOpen(!open)}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-            padding: "3px 10px",
-            paddingRight: isLastInTurn ? 40 : 10,
-            border: `1px solid ${borderColor}`,
-            borderRadius: 6,
-            background: bgColor,
-            color: textColor,
-            fontSize: isMobile ? 14 : 12,
-            cursor: "pointer",
-            fontFamily: "'JetBrains Mono',monospace",
-            width: "100%",
-            minWidth: 0,
-            textAlign: "left",
-            ...((curlReq || errorPreview) && { flexWrap: "wrap" as const }),
-          }}
+      {/* The turn's copy button centers on this row, not on what opens. */}
+      <div style={{ position: "relative" }}>
+        <DetachedPillRow
+          subagent={subagent}
+          detached={detached}
+          isMobile={isMobile}
         >
-          <span
+          <button
+            onClick={() => setOpen(!open)}
             style={{
-              transform: open ? "rotate(90deg)" : "rotate(0deg)",
-              transition: "transform 0.15s",
-              display: "inline-block",
-              fontSize: 8,
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "3px 10px",
+              paddingRight: isLastInTurn ? 40 : 10,
+              border: `1px solid ${borderColor}`,
+              borderRadius: 6,
+              background: bgColor,
+              color: textColor,
+              fontSize: isMobile ? 14 : 12,
+              cursor: "pointer",
+              fontFamily: "'JetBrains Mono',monospace",
+              width: "100%",
+              minWidth: 0,
+              textAlign: "left",
+              ...((curlReq || errorPreview) && { flexWrap: "wrap" as const }),
             }}
           >
-            <StatusShape kind="triangle" />
-          </span>
-          {subagent && !detached && (
-            <SubagentPill origin={subagent} isMobile={isMobile} />
-          )}
-          {curlReq ? (
-            <IsomuxCurlHeader req={curlReq} isMobile={isMobile} />
-          ) : (
-            <>
-              <span style={{ fontWeight: 600 }}>{name}</span>
-              {summary && (
-                <span
-                  style={{
-                    color: "var(--text-faint)",
-                    marginLeft: 4,
-                    fontSize: isMobile ? 13 : 11,
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                    flex: 1,
-                  }}
-                >
-                  {summary}
-                </span>
-              )}
-            </>
-          )}
-          {durationMs != null && (
-            <DurationLabel ms={durationMs} isMobile={isMobile} />
-          )}
-          {curlReq && <IsomuxCurlFields req={curlReq} isMobile={isMobile} />}
-          {errorPreview && (
             <span
               style={{
-                flexBasis: "100%",
-                paddingLeft: 20,
-                marginTop: 2,
-                color: "var(--red-text)",
-                fontSize: isMobile ? 12 : 10,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
+                transform: open ? "rotate(90deg)" : "rotate(0deg)",
+                transition: "transform 0.15s",
+                display: "inline-block",
+                fontSize: 8,
               }}
             >
-              {errorPreview}
+              <StatusShape kind="triangle" />
             </span>
-          )}
-        </button>
-      </DetachedPillRow>
+            {subagent && !detached && (
+              <SubagentPill origin={subagent} isMobile={isMobile} />
+            )}
+            {curlReq ? (
+              <IsomuxCurlHeader req={curlReq} isMobile={isMobile} />
+            ) : (
+              <>
+                <span style={{ fontWeight: 600 }}>{name}</span>
+                {summary && (
+                  <span
+                    style={{
+                      color: "var(--text-faint)",
+                      marginLeft: 4,
+                      fontSize: isMobile ? 13 : 11,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      flex: 1,
+                    }}
+                  >
+                    {summary}
+                  </span>
+                )}
+              </>
+            )}
+            {durationMs != null && (
+              <DurationLabel ms={durationMs} isMobile={isMobile} />
+            )}
+            {curlReq && <IsomuxCurlFields req={curlReq} isMobile={isMobile} />}
+            {errorPreview && (
+              <span
+                style={{
+                  flexBasis: "100%",
+                  paddingLeft: 20,
+                  marginTop: 2,
+                  color: "var(--red-text)",
+                  fontSize: isMobile ? 12 : 10,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {errorPreview}
+              </span>
+            )}
+          </button>
+        </DetachedPillRow>
+        {isLastInTurn && <TurnCopyButton turnEntries={turnEntries} />}
+      </div>
       {open && (
         <div
           style={{
@@ -2343,7 +2367,7 @@ function ToolCall({
         >
           <SectionLabel text={t("cards.toolCall.input")} isMobile={isMobile} />
           <div style={{ whiteSpace: "pre-wrap" }}>{inputStr}</div>
-          {hasResult && (
+          {hasResult && (resultContent || !hasPictures) && (
             <>
               <SectionLabel
                 text={t("cards.toolCall.output")}
@@ -2364,7 +2388,15 @@ function ToolCall({
           )}
         </div>
       )}
-      {isLastInTurn && <TurnCopyButton turnEntries={turnEntries} />}
+      {hasPictures && (open || inOpenRun) && (
+        <div style={{ margin: "4px 0 4px 20px" }}>
+          <AttachmentDisplay
+            attachments={pictures}
+            agentId={agentId}
+            isMobile={isMobile}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -2403,107 +2435,26 @@ function ToolResult({
   isLastInTurn,
   turnEntries,
   isMobile,
-  bare,
 }: {
   entry: LogEntry;
-  // Only the attachments, when the chat folds tool calls.
-  bare?: boolean;
   detached?: DetachedSubagentStep;
   isLastInTurn?: boolean;
   turnEntries?: LogEntry[];
   isMobile?: boolean;
 }) {
-  const { t, rich } = useI18n();
+  const { t } = useI18n();
   // Re-render on a recording switch: the preview is cut on the shown text.
   useRecordingRedactor();
   const [open, setOpen] = useState(false);
-  const [echoOpen, setEchoOpen] = useState(false);
   const content = entry.content;
   const isLong = content.length > 200;
   const preview = isLong ? shorten(content, 151) : content;
   const isError = entry.metadata?.isError === true;
-  // We only reach this branch when isFoldedToolResult returned false - i.e.
-  // the row has attachments, has no matching call, or is an error. In the
-  // attachments-only-paired-success case the text is already in the tool_call
-  // expander, so don't duplicate it here.
-  const pairedToolCall =
-    entry.metadata?.toolUseId != null
-      ? turnEntries?.find(
-          (e) =>
-            e.kind === "tool_call" &&
-            e.metadata?.toolId === entry.metadata?.toolUseId,
-        )
-      : undefined;
-  const hasMatchingToolCall = !!pairedToolCall;
-  // Attachment echo: when the agent Reads an image out of its OWN attachment
-  // directory, that file arrived through this very chat (attachments are
-  // path notices) and is already rendered above as the
-  // user's upload - a full re-render just mirrors it back. Collapse to a
-  // click-to-expand chip instead. Images read from anywhere else (agent
-  // screenshots, repo files) keep the full render: there the member can't
-  // otherwise know what the agent is looking at.
-  const calledPathRaw = (
-    pairedToolCall?.metadata?.input as { file_path?: unknown } | undefined
-  )?.file_path;
-  const isAttachmentEcho =
-    typeof calledPathRaw === "string" &&
-    (calledPathRaw.includes(`/logs/${entry.agentId}/files/`) ||
-      calledPathRaw.includes(`/logs/${entry.agentId}/images/`));
-  const showText = !hasMatchingToolCall || isError;
   const borderColor = isError ? "var(--red)" : "var(--green-border)";
   const textColor = isError ? "var(--red-text)" : "var(--text-dim)";
-  // Only unpaired or errored results reach this branch; the rest fold into
-  // their tool_call card, which carries the pill itself.
+  // Only unpaired results reach this branch; the rest fold into their
+  // tool_call card, which carries the pill itself.
   const subagent = subagentOf(entry);
-
-  // The output text above the attachments, when the card shows it.
-  const textShown = !bare && showText && !!content;
-  const attachments =
-    entry.attachments &&
-    entry.attachments.length > 0 &&
-    (isAttachmentEcho && !echoOpen ? (
-      <button
-        onClick={() => setEchoOpen(true)}
-        title={t("cards.fileView.earlierAttachment")}
-        style={{
-          display: "block",
-          marginTop: textShown ? 6 : 0,
-          padding: "2px 8px",
-          border: "1px solid var(--border-light)",
-          background: "var(--expand-btn)",
-          borderRadius: 4,
-          color: "var(--text-faint)",
-          fontSize: isMobile ? 12 : 10,
-          cursor: "pointer",
-        }}
-      >
-        {/* Two whole frames, one per branch: a named file, or a count of
-            images. Never a sentence joined around the data. */}
-        {entry.attachments.length === 1
-          ? rich("cards.fileView.viewedFile", {
-              file: <Data>{entry.attachments[0].originalName}</Data>,
-            })
-          : t("cards.fileView.viewedImages", {
-              count: entry.attachments.length,
-            })}
-      </button>
-    ) : (
-      <AttachmentDisplay
-        attachments={entry.attachments}
-        agentId={entry.agentId}
-        isMobile={isMobile}
-        hasContent={textShown}
-      />
-    ));
-  // A folded chat shows the images alone (task e7579473): no tool box, no
-  // output text.
-  if (bare)
-    return (
-      <div style={{ margin: "4px 0", position: "relative" }}>
-        {attachments}
-        {isLastInTurn && <TurnCopyButton turnEntries={turnEntries} />}
-      </div>
-    );
 
   return (
     <div
@@ -2532,7 +2483,7 @@ function ToolResult({
           />
         </div>
       )}
-      {showText && content && (
+      {content && (
         <div
           style={{
             whiteSpace: "pre-wrap",
@@ -2543,7 +2494,7 @@ function ToolResult({
           {open ? content : preview}
         </div>
       )}
-      {showText && isLong && (
+      {isLong && (
         <button
           onClick={() => setOpen(!open)}
           style={{
@@ -2562,7 +2513,14 @@ function ToolResult({
             : t("cards.toolResult.showMore")}
         </button>
       )}
-      {attachments}
+      {entry.attachments && entry.attachments.length > 0 && (
+        <AttachmentDisplay
+          attachments={entry.attachments}
+          agentId={entry.agentId}
+          isMobile={isMobile}
+          hasContent={!!content}
+        />
+      )}
       {isLastInTurn && <TurnCopyButton turnEntries={turnEntries} />}
     </div>
   );

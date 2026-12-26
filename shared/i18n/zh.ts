@@ -2999,8 +2999,6 @@ export const zh: Catalog = {
   "cards.reviewFindings.none": "没有发现问题。",
   "cards.fileView.fullSize": "原始大小",
   "cards.fileView.download": "下载 {file}",
-  "cards.fileView.earlierAttachment":
-    "智能体查看了此聊天中较早附加的文件。点击显示。",
   "cards.editRequest.open": "在编辑器中打开",
   "cards.editRequest.openHint": "在编辑器侧面板中打开 {path}",
   "cards.computerPrompt.title": "允许在{computer}上使用应用",
@@ -3390,8 +3388,6 @@ export const zh: Catalog = {
   "cards.subagent.titleBackgroundTypedDescribed":
     "后台子智能体（{type}）：{description}",
   "cards.subagent.jumpHint": "点击查看启动它的卡片。",
-  "cards.fileView.viewedFile": "已查看 {file}（点击显示）",
-  "cards.fileView.viewedImages": "已查看 {count} 张附加图片（点击显示）",
   "office.newRoom.door": "新房间",
   "office.overview.label": "办公室总览",
   "office.newRoom.title": "创建一个新的空房间？",

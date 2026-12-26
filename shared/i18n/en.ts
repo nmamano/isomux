@@ -3254,8 +3254,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "cards.reviewFindings.none": "No findings.",
   "cards.fileView.fullSize": "Full size",
   "cards.fileView.download": "Download {file}",
-  "cards.fileView.earlierAttachment":
-    "The agent viewed a file attached earlier in this chat. Click to show it.",
   "cards.editRequest.open": "Open in editor",
   "cards.editRequest.openHint": "Open {path} in the editor side panel",
   "cards.computerPrompt.title": "Allow an app on {computer}",
@@ -3677,9 +3675,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "cards.subagent.titleBackgroundTypedDescribed":
     "Background subagent ({type}): {description}",
   "cards.subagent.jumpHint": "Click to show the card that started it.",
-  "cards.fileView.viewedFile": "Viewed {file} (click to show)",
-  "cards.fileView.viewedImages":
-    "Viewed {count} attached images (click to show)",
   "office.newRoom.door": "New room",
   "office.overview.label": "Office overview",
   "office.newRoom.title": "Create a new, empty room?",

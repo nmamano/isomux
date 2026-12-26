@@ -124,7 +124,8 @@ it("marks background steps after a member message and jumps to the card that sta
     result("s0-r", "s0", "agent"),
     call("s1", "agent"),
     member("u1"),
-    // The incident: the result of a call made before u1 lands after it.
+    // The incident: the result of a call made before u1 lands after it. It is
+    // in the card of its call, so it cannot read as a reply to u1.
     result("s1-r", "s1", "agent", true),
     // Two steps in one line.
     call("s2", "agent"),
@@ -157,7 +158,15 @@ it("marks background steps after a member message and jumps to the card that sta
       expect(card(id).querySelector("[data-jump-target]")).toBe(null);
     }
 
-    for (const id of ["s1-r", "s3", "s4"]) {
+    expect(card("s1-r").textContent).toBe("");
+    fireEvent.click(
+      [...card("s1").querySelectorAll("button")].find((b) =>
+        b.textContent.includes("Bash"),
+      )!,
+    );
+    expect(card("s1").textContent).toContain("s1-out");
+
+    for (const id of ["s3", "s4"]) {
       const [pill] = pills(id);
       expect(pills(id).length).toBe(1);
       expect(pill.dataset.subagentPill).toBe("background");

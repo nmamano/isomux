@@ -255,14 +255,11 @@ export function* translateSDKMessage(
         // orchestration) and the SDK's wire shape is the only place we
         // have the base64 bytes.
         //
-        // Not the canonical "show a file to the member" path - that's POST
-        // /api/agents/:id/read-file (or /api/cronjobs/:id/runs/:runId/read-file
-        // for cronjobs); the system prompt teaches those endpoints. This
-        // branch stays because it's a useful side effect: when an agent
-        // genuinely uses Read on an image to look at it themselves, the
-        // image still surfaces in the conversation so the member can see
-        // what the agent saw. Agents don't need to know about this.
-        // Codex agents never hit this path; they go straight to /read-file.
+        // An image here is one the agent opened for itself, not one it shows
+        // the member: the UI draws it inside the step, once the member opens
+        // it. To show a file, agents use POST /api/agents/:id/read-file (or
+        // /api/cronjobs/:id/runs/:runId/read-file in a schedule run). Codex
+        // sends its imageView the same way (codex/items.ts).
         let attachments: Attachment[] | undefined;
         if (Array.isArray(block.content)) {
           const atts: Attachment[] = [];

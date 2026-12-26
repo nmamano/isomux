@@ -72,6 +72,48 @@ describe("CronjobManager DI (disk-free seam)", () => {
     }
   });
 
+  // Task d94ab16e: Codex sends a picture it generates as a file_view event.
+  it("a picture the engine generates is a file-view entry of the run", async () => {
+    const generated = {
+      filename: "generated-hash.png",
+      originalName: "generated.png",
+      mediaType: "image/png",
+      size: 10,
+    };
+    const fake = new FakeBackend({
+      session: {
+        onSend: (_text, _attachments, session) => {
+          session.push({
+            kind: "file_view",
+            title: "A red kite",
+            attachments: [generated],
+          });
+          session.completeTurn({ text: "done" });
+        },
+      },
+    });
+    const { events, sink } = capture();
+    const mgr = createCronjobManager(
+      baseDeps({ resolveBackend: () => fake, eventSink: sink }),
+    );
+    const job = mgr.addCronjob(intervalInput("Generates"));
+    const run = mgr.runCronjobNow(job.id, "Nil")!;
+    try {
+      await waitFor(
+        () => mgr.findRun(job.id, run.id)?.status === "completed",
+        "run completed",
+      );
+      const shown = events
+        .flatMap((event) => (event.type === "log_entry" ? [event.entry] : []))
+        .filter((entry) => entry.kind === "file-view");
+      expect(shown.map((entry) => [entry.content, entry.attachments])).toEqual([
+        ["A red kite", [generated]],
+      ]);
+    } finally {
+      fake.sessions.forEach((session) => session.close());
+    }
+  });
+
   it("switches a Claude cronjob to Codex under the new engine", () => {
     const mgr = createCronjobManager(baseDeps());
     const job = mgr.addCronjob(intervalInput("SwitchToCodex"));

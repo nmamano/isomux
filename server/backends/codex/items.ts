@@ -138,6 +138,14 @@ function toolCallFor(
         ...origin,
       };
     }
+    case "imageView":
+      return {
+        kind: "tool_call",
+        toolUseId,
+        name: "Read",
+        input: { file_path: item.path },
+        ...origin,
+      };
     case "collabAgentToolCall": {
       const prompt = typeof item.prompt === "string" ? item.prompt : null;
       const model = typeof item.model === "string" ? item.model : null;
@@ -430,17 +438,17 @@ export class CodexItems {
         break;
       }
       case "imageView": {
-        const viewed = (att: AttachmentSpec | null): NormalizedEvent =>
-          att
-            ? {
-                kind: "file_view",
-                title: att.originalName,
-                attachments: [att],
-              }
-            : {
-                kind: "system_text",
-                text: `Codex viewed an image, but Isomux could not display it.`,
-              };
+        // The agent opened the picture for itself, so it is a step.
+        const toolUseId = this.showToolCall(item, subagent);
+        const viewed = (att: AttachmentSpec | null): NormalizedEvent => ({
+          kind: "tool_result",
+          toolUseId,
+          content: att
+            ? ""
+            : `Codex viewed an image, but Isomux could not display it.`,
+          ...(att ? { attachments: [att] } : {}),
+          isError: false,
+        });
         const host = hostForEnv(this.opts.env);
         if (host.kind !== "local") {
           this.session.enqueueLater(

@@ -1172,6 +1172,10 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         writeLog(active, "system", ev.text);
         break;
       }
+      case "file_view": {
+        writeLog(active, "file-view", ev.title, undefined, ev.attachments);
+        break;
+      }
       case "task_lifecycle": {
         // Background-task breadcrumb - same shape as the agent path so cron
         // run transcripts also show background work start/settle.
