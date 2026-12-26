@@ -2990,9 +2990,11 @@ The page polls a changing build every three seconds. An unchanged projection
 does not stay on that cadence forever: `asOf` is excluded from its signature,
 and after `STALLED_AFTER_MS` (20 minutes) without a material change it uses the
 30-second ready cadence. The longest legitimate inactivity window in the build
-ladder is 15 minutes. At that boundary the server adds deadline attention to
-the projection and resets the unchanged timer, so work the server still calls
-live cannot reach the slower cadence. Explicit customer actions remain fast.
+ladder is 15 minutes. When a step goes quiet for its window, the server adds
+deadline attention to the projection, which resets the unchanged timer. The
+installer's own progress is not in the projection, so an install that keeps
+moving past 20 minutes polls at the slower cadence. Explicit customer actions
+remain fast.
 
 Measured 2026-08-25 against a separate local PostgreSQL 18.4 instance with TLS:
 after an equal-window loopback-background subtraction, one warm statement used
@@ -3002,13 +3004,11 @@ chains and the managed proxy make the session coefficient the larger error
 bar. They are kept separate because the 30-second browser cadence crosses the
 web pool's 10-second idle timeout and makes each remaining poll cold.
 
-Raw evidence never crosses. The extractor is an allowlist of typed, bounded
-fields mapped to our own words - the installer's step marker (only if it still
-looks like one), its phase, the liveness rung, probe counts. `last`, `busy`,
-`detail`, `timer`, `expiry`, `runId` and anything a later handler adds stay
-invisible until somebody adds them here on purpose. Attention gets the same
-treatment: the customer view carries the reason CLASS and severity, never the
-operator-facing string, which interpolates remote output at several raise sites.
+Raw evidence never crosses. A step carries its kind, label, state and times, and
+nothing from the operation's evidence; the installer's step is for the operator,
+in the operation row. Attention gets the same treatment: the customer view
+carries the reason CLASS and severity, never the operator-facing string, which
+interpolates remote output at several raise sites.
 
 An adopted box has no `create_instance` row and never will, so the projection
 omits that step and says `origin: "adopted"` instead of leaving it waiting

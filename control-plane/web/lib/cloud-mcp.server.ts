@@ -645,7 +645,6 @@ function officeStatus(office: ProgressView) {
     setup: office.steps.map((step) => ({
       step: step.label,
       state: step.state,
-      detail: step.detail,
     })),
     server: office.liveness
       ? {

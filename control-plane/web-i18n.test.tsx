@@ -74,7 +74,6 @@ function step(kind: string, label: string, state: string) {
     kind: kind as Kind,
     label,
     state: state as ProgressView["steps"][number]["state"],
-    detail: null,
     startedAt: null,
     finishedAt: null,
     elapsedMs: null,

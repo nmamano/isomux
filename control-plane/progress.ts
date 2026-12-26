@@ -11,9 +11,8 @@
 //   RAW EVIDENCE NEVER CROSSES. Operation evidence is JSON we wrote, but some
 //   of its fields carry remote output (an ssh failure, an apt reason, systemd's
 //   answer), and a future handler can add more without anyone remembering this
-//   file. So the extractor is an ALLOWLIST of typed fields, mapped to our own
-//   words; anything unlisted is invisible until somebody adds it here on
-//   purpose. Attention reasons get the same treatment for the same reason -
+//   file. So a step carries its kind, label, state and times, and nothing from
+//   its evidence. Attention reasons get the same treatment for the same reason -
 //   they are operator-facing strings and some interpolate remote text - so the
 //   customer view carries the reason CLASS and severity, never the string.
 //
@@ -77,8 +76,6 @@ export interface ProgressStep {
   kind: OperationKind;
   label: string;
   state: StepState;
-  /** Our words, derived from allowlisted evidence fields. Never raw evidence. */
-  detail: string | null;
   startedAt: number | null;
   finishedAt: number | null;
   elapsedMs: number | null;
@@ -305,42 +302,6 @@ function stateOf(op: OperationRow | undefined): StepState {
   }
 }
 
-/** A marker is install.sh's own step name. Shown verbatim only if it looks like
- * one: bounded, lower case, no whitespace. Anything else is dropped rather than
- * trimmed, because a value we cannot vouch for is not made safe by being
- * shorter. */
-const MARKER = /^[a-z0-9][a-z0-9-]{0,39}$/;
-
-function stringField(
-  evidence: Record<string, unknown>,
-  key: string,
-  allowed: readonly string[] | RegExp,
-): string | null {
-  const raw = evidence[key];
-  if (typeof raw !== "string") return null;
-  if (allowed instanceof RegExp) return allowed.test(raw) ? raw : null;
-  return allowed.includes(raw) ? raw : null;
-}
-
-function trueField(evidence: Record<string, unknown>, key: string): boolean {
-  return evidence[key] === true;
-}
-
-const INSTALLER_PHASES = [
-  "staged",
-  "launching",
-  "running",
-  "finished",
-] as const;
-const RUNGS = [
-  "dns",
-  "wrong-box",
-  "tcp",
-  "tls",
-  "readyz",
-  "ok",
-  "locked",
-] as const;
 const RUNG_WORDS: Record<string, string> = {
   dns: "waiting for the name to resolve",
   "wrong-box": "the name points somewhere else",
@@ -350,46 +311,6 @@ const RUNG_WORDS: Record<string, string> = {
   ok: "the office is serving",
   locked: "the office is locked by its owner",
 };
-
-/**
- * The allowlist. Every field named here is typed and bounded; every field NOT
- * named here - `last`, `busy`, `detail`, `timer`, `expiry`, `boxClockUtc`,
- * `runId` and anything a later handler adds - never reaches a browser.
- */
-function detailFor(
-  kind: OperationKind,
-  op: OperationRow | undefined,
-): string | null {
-  if (!op) return null;
-  let evidence: Record<string, unknown>;
-  try {
-    const parsed: unknown = JSON.parse(op.evidence);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-      return null;
-    evidence = parsed as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-  switch (kind) {
-    case "install_customer_key":
-      if (trueField(evidence, "skipped")) return "No SSH key was supplied";
-      if (trueField(evidence, "installed")) return "Your SSH key is installed";
-      return null;
-    case "run_installer": {
-      if (op.status === "succeeded") return null;
-      const marker = stringField(evidence, "step", MARKER);
-      if (marker) return `step: ${marker}`;
-      const phase = stringField(evidence, "phase", INSTALLER_PHASES);
-      return phase ? `installer ${phase}` : null;
-    }
-    case "verify_https": {
-      const rung = stringField(evidence, "rung", RUNGS);
-      return rung ? RUNG_WORDS[rung] : null;
-    }
-    default:
-      return null;
-  }
-}
 
 const ATTENTION_WORDS: Record<ReasonClass, string> = {
   inactivity_deadline:
@@ -700,8 +621,8 @@ function livenessFor(row: LivenessRow | null): LivenessView | null {
   if (!row) return null;
   return {
     rung: row.rung,
-    // Our words for the rung, from the same table the installer view uses. An
-    // unknown rung would otherwise print a bare machine token at a customer.
+    // Our words for the rung. An unknown rung would otherwise print a bare
+    // machine token at a customer.
     words: RUNG_WORDS[row.rung] ?? "we could not classify the last check",
     strikes: row.strikes,
     checkedAt: row.checked_at,
@@ -731,7 +652,6 @@ function stepFor(
     kind,
     label: LABELS[kind],
     state: stateOf(op),
-    detail: detailFor(kind, op),
     ...timing,
   };
 }

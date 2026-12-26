@@ -11,7 +11,7 @@ import {
 } from "./testing/pg.ts";
 import { acknowledgeAttention } from "./attention-ack.ts";
 import { raiseAttention } from "./attention.ts";
-import { DECLARED_UNIMPLEMENTED_KINDS } from "./operations.ts";
+import { DEADLINES, DECLARED_UNIMPLEMENTED_KINDS } from "./operations.ts";
 import { ladderFor, projectionFor } from "./progress.ts";
 import {
   accountForDevSignIn,
@@ -465,124 +465,59 @@ describe("the adopted path", () => {
   });
 });
 
-describe("evidence never reaches the browser raw", () => {
-  test("hostile and unlisted evidence fields are dropped", async () => {
-    const store = await tempStore();
+describe("evidence never reaches the browser", () => {
+  test("whatever a step's record says, the customer's view is the same", async () => {
+    const store = await tempStore(() => 1_800_000_000_000);
     const { reservation, account } = await signedUp(store);
     const id = reservation.instance_id;
-    await addOp(store, id, "run_installer", "running", {
-      phase: "running",
-      step: "install service; cat /root/.ssh/id_ed25519",
-      detail: "sk_test_hostile_fixture_value",
-      last: "ssh: connect to host 169.58.97.2 port 22: Connection refused",
-      runId: "run-20260809-abcd",
-      surprise: "a field a future handler added",
-    });
-    await addOp(store, id, "wait_for_package_manager", "running", {
-      busy: "Unable to acquire the dpkg frontend lock, held by pid 900 (unattended-upgr)",
-    });
-    const view = (await projectionFor(store, {
-      accountId: account.id,
-      instanceId: id,
-    }))!;
-    const serialised = JSON.stringify(view);
-    expect(serialised).not.toContain("sk_test_");
-    expect(serialised).not.toContain("id_ed25519");
-    expect(serialised).not.toContain("Connection refused");
-    expect(serialised).not.toContain("dpkg frontend lock");
-    expect(serialised).not.toContain("run-20260809-abcd");
-    expect(serialised).not.toContain("a field a future handler added");
-    // The one allowlisted field still comes through, mapped to our words.
-    expect(view.steps.find((s) => s.kind === "run_installer")?.detail).toBe(
-      "installer running",
-    );
-  });
-
-  test("an oversized or unparseable marker is dropped rather than trimmed", async () => {
-    const store = await tempStore();
-    const { reservation, account } = await signedUp(store);
-    const id = reservation.instance_id;
-    await addOp(store, id, "run_installer", "running", {
-      step: "x".repeat(10_000),
-    });
-    const big = (await projectionFor(store, {
-      accountId: account.id,
-      instanceId: id,
-    }))!;
-    expect(
-      big.steps.find((s) => s.kind === "run_installer")?.detail,
-    ).toBeNull();
-
-    await store.sqlRun("update operations set evidence = $1 where kind = $2", [
-      "not json at all",
-      "run_installer",
-    ]);
-    const broken = (await projectionFor(store, {
-      accountId: account.id,
-      instanceId: id,
-    }))!;
-    expect(
-      broken.steps.find((s) => s.kind === "run_installer")?.detail,
-    ).toBeNull();
-  });
-
-  test("a well-formed marker and a liveness rung become our own words", async () => {
-    const store = await tempStore();
-    const { reservation, account } = await signedUp(store);
-    const id = reservation.instance_id;
-    await addOp(store, id, "run_installer", "running", {
-      step: "install-service",
-    });
-    await addOp(store, id, "verify_https", "running", { rung: "tls" });
-    const view = (await projectionFor(store, {
-      accountId: account.id,
-      instanceId: id,
-    }))!;
-    expect(view.steps.find((s) => s.kind === "run_installer")?.detail).toBe(
-      "step: install-service",
-    );
-    expect(view.steps.find((s) => s.kind === "verify_https")?.detail).toBe(
-      "waiting for the certificate",
-    );
-  });
-
-  test("finished progress details disappear, but failed details remain", async () => {
-    const store = await tempStore();
-    const { reservation, account } = await signedUp(store);
-    const id = reservation.instance_id;
-    await addOp(store, id, "run_installer", "succeeded", {
-      step: "install-services",
-    });
-    await addOp(store, id, "wait_for_ssh", "succeeded", { probes: 4 });
-    const finished = (await projectionFor(store, {
-      accountId: account.id,
-      instanceId: id,
-    }))!;
-    expect(
-      finished.steps.find((s) => s.kind === "run_installer")?.detail,
-    ).toBeNull();
-    expect(
-      finished.steps.find((s) => s.kind === "wait_for_ssh")?.detail,
-    ).toBeNull();
-
-    // The count of tries to reach the server is for the operator: no status
-    // shows it.
-    for (const status of ["running", "failed"]) {
+    // Every kind there is, in the chain or not (the customer's key is not).
+    const kinds = Object.keys(DEADLINES);
+    for (const kind of kinds) await addOp(store, id, kind, "running");
+    const viewWith = async (status: OperationStatus, evidence: string) => {
       await store.sqlRun(
-        "update operations set status = $1 where instance_id = $2 and kind in ('run_installer', 'wait_for_ssh')",
-        [status, id],
+        "update operations set status = $1, evidence = $2 where instance_id = $3",
+        [status, evidence, id],
       );
-      const view = (await projectionFor(store, {
+      return (await projectionFor(store, {
         accountId: account.id,
         instanceId: id,
       }))!;
-      const detail = (kind: string) =>
-        view.steps.find((s) => s.kind === kind)?.detail;
-      expect([status, detail("run_installer")]).toEqual([
-        status,
-        "step: install-services",
-      ]);
-      expect([status, detail("wait_for_ssh")]).toEqual([status, null]);
+    };
+    // `via` is left out: it alone may change the view, as the customer's own
+    // confirmation (see the handoff tests).
+    const records = [
+      // What the handlers really write.
+      { phase: "running", step: "install-service", rung: "tls" },
+      { phase: "finished", installed: true, probes: 4 },
+      { skipped: true },
+      // Remote output, and a field nobody listed.
+      {
+        step: "install service; cat /root/.ssh/id_ed25519",
+        detail: "sk_test_hostile_fixture_value",
+        last: "ssh: connect to host 192.0.2.7 port 22: Connection refused",
+        busy: "Unable to acquire the dpkg frontend lock, held by pid 900",
+        runId: "run-20260809-abcd",
+        surprise: "a field a future handler added",
+      },
+    ].map((record) => JSON.stringify(record));
+    for (const [status, state] of [
+      ["running", "active"],
+      ["ambiguous", "checking"],
+      ["failed", "failed"],
+      ["succeeded", "done"],
+    ] as const) {
+      const empty = await viewWith(status, "{}");
+      expect(
+        [...empty.steps, ...empty.otherOperations].filter(
+          (step) => step.state === state,
+        ),
+      ).toHaveLength(kinds.length);
+      for (const record of [...records, "not json at all"])
+        expect({
+          status,
+          record,
+          view: await viewWith(status, record),
+        }).toEqual({ status, record, view: empty });
     }
   });
 });

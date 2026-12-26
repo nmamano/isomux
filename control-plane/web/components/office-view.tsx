@@ -26,8 +26,9 @@ const BUILDING_MS = 3_000;
 const READY_MS = 30_000;
 /** A build that has shown no material progress for this long may use the ready
  * cadence. This is deliberately above the longest 15-minute inactivity window
- * in the build ladder. Deadline attention changes the projection at that
- * window, so work the server still considers live cannot reach this ceiling. */
+ * in the build ladder: deadline attention changes the projection when a step
+ * goes quiet. The installer's own progress is not in the projection, so an
+ * install that keeps moving past this ceiling polls at the ready cadence. */
 export const STALLED_AFTER_MS = 20 * 60_000;
 /** How often, and for how long, the page asks the provisioner for a link it has
  * requested. The mint is a two-hop SSH round trip, so seconds rather than
@@ -220,7 +221,6 @@ export function Steps({
             (step.elapsedMs !== null || now !== null) && (
               <StepDuration i18n={i18n} step={step} now={now} />
             )}
-          {step.detail ? ` (${step.detail})` : ""}
         </li>
       ))}
     </ol>
@@ -510,7 +510,6 @@ export function OfficeView({
     // reader whose language we have no key for; keyForId is the normal path.
     label: "Waiting for payment",
     state: view.subscription ? "done" : "active",
-    detail: null,
     startedAt: null,
     finishedAt: null,
     elapsedMs: null,
