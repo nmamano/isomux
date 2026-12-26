@@ -3,7 +3,7 @@
 //   POST /admin/member-user/info     {member}
 //   POST /admin/member-user/prepare  {member, osUser, uid}
 //   POST /admin/member-user/go-on    {member, osUser, uid, adopted?, rootCapable?}
-//   POST /admin/member-user/disable  {member, keepFiles?, deleteMovedHome?}
+//   POST /admin/member-user/disable  {member, keepFiles?, appsStopped?, deleteMovedHome?}
 // Only a peer with uid 0 reaches them (server/admin-socket.ts). Where the
 // root command cannot run (memberUserSupport), each answers 409
 // not_supported with the reason.
@@ -56,9 +56,11 @@ import {
 import { checkMemberShare } from "./member-share-check.ts";
 import {
   appsArrive,
+  appsGiveUp,
   appsLeave,
   madePrivateLine,
   reasonWithPrivateApps,
+  type GivenUpApps,
   type LeftApp,
 } from "./member-app-move.ts";
 import { placeMemberHome } from "./member-home-place.ts";
@@ -123,6 +125,12 @@ export interface MemberUserAdminDeps {
   // that runs them before the files move, installed on the new one after.
   appsLeave: (userId: string) => Promise<LeftApp[]>;
   appsArrive: (userId: string, left: readonly LeftApp[]) => void;
+  // A disable that keeps the files: stops the apps, also those that the root
+  // command says it stopped, and installs none.
+  appsGiveUp: (
+    userId: string,
+    stopped: readonly string[],
+  ) => Promise<GivenUpApps>;
   // Slice 5c-2 (task 78733adf): a member who came with an office move. Her
   // go-on places her moved home through her new runner as a job (E6, D1-D9).
   movedIn: MovedInDeps;
@@ -230,6 +238,7 @@ const DEFAULT_DEPS: MemberUserAdminDeps = {
   transferOut: transferMemberFilesOut,
   appsLeave,
   appsArrive,
+  appsGiveUp,
   movedIn: {
     stageDir: (userId) => {
       try {
@@ -514,6 +523,7 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
         : { userName: await defaultOsUserName(user.name, user.id) }),
       osUser: state.kind === "isolated" ? state.osUser : null,
       state: state.kind,
+      ...(state.kind === "broken" ? { reason: state.reason } : {}),
       onUser,
       ...(state.kind === "isolated" && state.movedIn
         ? { movedIn: true, oldHome: state.movedIn.home }
@@ -522,6 +532,16 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
   }
 
   if (verb === "disable") {
+    const { appsStopped = [] } = request;
+    if (
+      !Array.isArray(appsStopped) ||
+      !appsStopped.every((name) => typeof name === "string")
+    )
+      return refusal(
+        400,
+        "bad_request",
+        "appsStopped must be a list of app names",
+      );
     const state = memberOsUserState(user.id);
     const osUserName = state.kind === "isolated" ? state.osUser.name : null;
     if (
@@ -569,7 +589,10 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
         `${user.name} did not come with an office move; run disable without --delete-moved-home`,
       );
     // keepFiles: the owner gives up the member's files in their home (their
-    // runner cannot run). A broken record has no runner to move them.
+    // runner cannot run). A broken record has no runner to move them. The
+    // record stays while an app of the member may run (task 0b07e33e): the
+    // root command stops the units of `appsMayRun` and calls again with their
+    // names in `appsStopped`.
     if (request.keepFiles === true || state.kind === "broken") {
       goingOn.add(user.id);
       if (osUserName !== null) busyOsUsers.add(osUserName);
@@ -584,12 +607,31 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
             reason: `cannot stop the member's agents: ${(error as Error).message}`,
           });
         }
+        const apps = await deps.appsGiveUp(user.id, appsStopped);
+        if ("mayRun" in apps)
+          return json(200, {
+            ok: false,
+            ready: false,
+            reason:
+              state.kind === "broken"
+                ? `${apps.reason}; the record of their OS user is broken: ${state.reason}`
+                : apps.reason,
+            appsMayRun: apps.mayRun,
+            ...stays(),
+            ...(apps.madePrivate ? { warnings: [apps.madePrivate] } : {}),
+          });
         forgetMemberHost(user.id);
         forgetMemberOsUser(user.id);
+        const warnings = privateAppWarnings(apps.left);
+        return json(200, {
+          ok: true,
+          kept: true,
+          ...stays(),
+          ...(warnings.length > 0 ? { warnings } : {}),
+        });
       } finally {
         endCall(user.id, osUserName);
       }
-      return json(200, { ok: true, kept: true, ...stays() });
     }
     if (!memberHostConnected(user.id))
       return refusal(

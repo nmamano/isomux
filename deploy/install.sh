@@ -1228,7 +1228,7 @@ usage: isomux-member-user <command>
   disable <member> [--delete-user] [--keep-files] [--delete-moved-home]
                                       run them as the office's user again
       --keep-files: when the member's runner cannot run, leave their files
-      in their home and do not move them back to the office
+      in their home and do not move them back to the office; their apps stop
       --delete-moved-home: for a member who came with an office move,
       delete the home that came with it
 EOF
@@ -1369,21 +1369,29 @@ can_become_root() {
 
 cannot_become_root() { ! can_become_root "$1"; }
 
+# The uid and gid of the user, for a command that root runs as it. Fails on
+# the uid of root or of the office.
+ITS_UID= ITS_GID=
+ids_of() {
+  local os_user=$1
+  ITS_UID=$(id -u "$os_user" 2>/dev/null) && ITS_GID=$(id -g "$os_user" 2>/dev/null) &&
+    [[ $ITS_UID =~ ^[0-9]{1,10}$ && $ITS_GID =~ ^[0-9]{1,10}$ ]] || return 1
+  ITS_UID=$((10#$ITS_UID)) ITS_GID=$((10#$ITS_GID))
+  ((ITS_UID != 0 && ITS_UID != OFFICE_UID))
+}
+
 # End every process of the user at once: kill -1 from a process of its uid
 # signals every process of that uid, with no fork in between (pkill reads
 # the list, then signals, so a process that forks every time outlives it).
 # Never as root or the office's uid: kill -1 would end every process of the
 # box, or the office.
 kill_all_of() {
-  local os_user=$1 uid gid
-  uid=$(id -u "$os_user" 2>/dev/null) && gid=$(id -g "$os_user" 2>/dev/null) &&
-    [[ $uid =~ ^[0-9]{1,10}$ && $gid =~ ^[0-9]{1,10}$ ]] || uid= gid=
-  [[ -z $uid ]] || uid=$((10#$uid)) gid=$((10#$gid))
-  if [[ -z $uid ]] || ((uid == 0 || uid == OFFICE_UID)); then
+  local os_user=$1
+  if ! ids_of "$os_user"; then
     echo "isomux-member-user: $os_user has no uid, or the uid of root or of $SERVICE_USER: its processes are not ended." >&2
     return 0
   fi
-  setpriv --reuid="$uid" --regid="$gid" --clear-groups kill -KILL -- -1 2>/dev/null || true
+  setpriv --reuid="$ITS_UID" --regid="$ITS_GID" --clear-groups kill -KILL -- -1 2>/dev/null || true
   wait_until_gone "$os_user"
 }
 
@@ -1396,6 +1404,109 @@ wait_until_gone() {
     sleep 0.25
   done
   echo "isomux-member-user: some processes of $os_user are still running" >&2
+}
+
+# Task 0b07e33e: the apps that the office could not stop (appsMayRun in its
+# answer), as JSON strings: a name or a unit that is no plain word shows as
+# one. stop_apps sorts them into the two lists of the messages.
+APP_NAMES=() APP_UNITS=() APPS_STOPPED= APPS_MAY_RUN=
+# The unit names of server/office-units.ts.
+APP_UNIT_RE='^"(isomux-app-(test-\.[0-9a-f]{64}-)?[a-z0-9][a-z0-9-]*\.service)"$'
+# Above the app units' TimeoutStopSec (server/app-supervisor.ts).
+APP_STOP_LIMIT_S=30
+
+# Run a command as the user of ids_of with the home $1. The user's processes
+# can take what a process of their uid holds: so none of root's descriptors,
+# no terminal, and a time limit that root keeps.
+as_user() {
+  local home=$1
+  shift
+  setsid -w timeout -k 5 "$APP_STOP_LIMIT_S" \
+    setpriv --reuid="$ITS_UID" --regid="$ITS_GID" --clear-groups \
+    env -i "HOME=$home" PATH=/usr/local/bin:/usr/bin:/bin \
+    "XDG_RUNTIME_DIR=/run/user/$ITS_UID" \
+    "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$ITS_UID/bus" \
+    "$@" </dev/null 2>/dev/null 9>&-
+}
+
+# Whether the systemd user manager of the user of ids_of runs.
+manager_runs() {
+  local tries
+  if [[ -n $IN_CONTAINER ]]; then
+    [[ -e /run/user/$ITS_UID/systemd ]]
+    return
+  fi
+  for ((tries = 0; tries < 20; tries++)); do
+    case $(systemctl is-active "user@$ITS_UID.service" 2>/dev/null) in
+      inactive | failed) return 1 ;;
+      activating | deactivating) sleep 0.5 ;;
+      *) return 0 ;;
+    esac
+  done
+}
+
+# Whether the manager says that the unit is stopped: any other answer, or
+# none, is an app that may run. At most 20 lines: the user can write them.
+unit_stopped() {
+  local home=$1 unit=$2 line tries=0
+  while ((tries++ < 20)) && IFS= read -r -n 200 -t "$((APP_STOP_LIMIT_S + 10))" line; do
+    [[ $line =~ ^ActiveState=(.*)$ ]] || continue
+    [[ ${BASH_REMATCH[1]} == inactive || ${BASH_REMATCH[1]} == failed ]]
+    return
+  done < <(exec 9>&-; as_user "$home" systemctl --user show -p ActiveState "$unit")
+  return 1
+}
+
+# Stop the apps as the user, and remove their units, so that no manager
+# starts them later. Only the units that the office named: the user may have
+# apps of other members. Fails when one may still run. $2: the uid that the
+# office records.
+stop_apps() {
+  local os_user=$1 recorded_uid=$2 home i unit manager= out
+  APPS_STOPPED= APPS_MAY_RUN=
+  ((${#APP_NAMES[@]})) || return 0
+  if ! getent passwd "$os_user" >/dev/null && [[ $recorded_uid =~ ^[0-9]{1,10}$ ]]; then
+    # No such user here: no manager can start its units. If another account
+    # has the uid (a restored machine gives it anew), its processes are not
+    # the member's.
+    ! getent passwd "$recorded_uid" >/dev/null || return 0
+    pgrep -u "$recorded_uid" >/dev/null && out=0 || out=$?
+    ((out != 1)) || return 0
+  fi
+  home=$(getent passwd "$os_user" | cut -d: -f6) || home=
+  if [[ $home != /* ]] || ! ids_of "$os_user"; then
+    home=
+  elif manager_runs; then
+    manager=1
+  fi
+  for i in "${!APP_NAMES[@]}"; do
+    if [[ -n $home && ${APP_UNITS[i]} =~ $APP_UNIT_RE ]]; then
+      unit=${BASH_REMATCH[1]}
+      if [[ -n $manager ]]; then
+        as_user "$home" systemctl --user disable --now "$unit" >/dev/null ||
+          as_user "$home" systemctl --user stop "$unit" >/dev/null || true
+      fi
+      if { [[ -z $manager ]] || unit_stopped "$home" "$unit"; } &&
+        as_user "$home" rm -f -- "$home/.config/systemd/user/$unit" \
+          "$home/.config/systemd/user/default.target.wants/$unit" >/dev/null; then
+        APPS_STOPPED+="${APPS_STOPPED:+, }${APP_NAMES[i]//\"/}"
+        continue
+      fi
+    fi
+    APPS_MAY_RUN+="${APPS_MAY_RUN:+, }${APP_NAMES[i]//\"/} (${APP_UNITS[i]//\"/})"
+  done
+  [[ -z $manager ]] || as_user "$home" systemctl --user daemon-reload >/dev/null || true
+  [[ -z $APPS_MAY_RUN ]]
+}
+
+# The second stop, once the office starts nothing for the member: their
+# runner may have started an app after the first one. A failure lets the rest
+# of the disable run; the command then exits 1.
+APPS_LEFT=
+stop_apps_again() {
+  stop_apps "$@" && return
+  APPS_LEFT=1
+  echo "isomux-member-user: these apps may still run as $1: $APPS_MAY_RUN. Stop each unit as $1 with systemctl --user disable --now, and delete its file in ~/.config/systemd/user." >&2
 }
 
 # The undo of a reopen: what the open account let start (a login with a
@@ -1869,14 +1980,22 @@ enable_systemd() {
   MEMBER_UID=$uid
 }
 
+office_disable() {
+  admin disable "$1"
+  [[ $ADMIN_STATUS == 200 ]] || die "the office refused: $(field .message "$ADMIN_BODY")"
+}
+
 disable() {
   local member=$1 delete_user=$2 keep_files=$3 delete_moved_home=$4
-  local info user_id os_user answer
+  local info user_id os_user os_uid answer request closes=
   admin info "$(jq -n --arg m "$member" '{member: $m}')"
   info=$ADMIN_BODY
   [[ $ADMIN_STATUS == 200 ]] || die "$(field .message "$info")"
   user_id=$(field .userId "$info")
   os_user=$(field .osUser.name "$info")
+  os_uid=$(field .osUser.uid "$info")
+  [[ $(field .state "$info") != broken ]] ||
+    die "the record of $member's OS user is broken: $(field .reason "$info"). Repair it in $STATE_ROOT/member-os-users.json, restart the office, then run this command again."
   [[ -n $os_user ]] || die "$member has no OS user of their own."
   lock_os_user "$os_user"
   # Task 12c796b2: other members still run as the user, so it stays.
@@ -1907,12 +2026,30 @@ disable() {
   # The office moves the member's files back and stops using their host
   # first. With --keep-files it only stops using the host. With
   # --delete-moved-home it deletes the home of a member who came with a move.
-  admin disable "$(jq -n --arg m "$user_id" --arg k "$keep_files" \
+  request=$(jq -n --arg m "$user_id" --arg k "$keep_files" \
     --arg d "$delete_moved_home" \
     '{member: $m} + (if $k == "1" then {keepFiles: true} else {} end)
-      + (if $d == "1" then {deleteMovedHome: true} else {} end)')"
+      + (if $d == "1" then {deleteMovedHome: true} else {} end)')
+  office_disable "$request"
   answer=$ADMIN_BODY
-  [[ $ADMIN_STATUS == 200 ]] || die "the office refused: $(field .message "$answer")"
+  # Task 0b07e33e: the office keeps the member's record while an app of
+  # theirs may run. Root stops the apps that it names, then asks again.
+  mapfile -t APP_NAMES < <(jq '.appsMayRun[]?.name' <<<"$answer")
+  mapfile -t APP_UNITS < <(jq '.appsMayRun[]?.unit' <<<"$answer")
+  if ((${#APP_NAMES[@]})); then
+    jq -r '.warnings[]? | "isomux-member-user: \(.)"' <<<"$answer" >&2
+    # This command then ends every process of the user, so a stop that fails
+    # does not hold it. Only the office's answer, under the lock, says that
+    # no other member runs as the user.
+    [[ -z $made && -z $IN_CONTAINER || $(field .userStays "$answer") == true ]] || closes=1
+    stop_apps "$os_user" "$os_uid" || [[ -n $closes ]] ||
+      die "could not stop these apps of $member: $APPS_MAY_RUN.${APPS_STOPPED:+ Stopped: $APPS_STOPPED.} $member still runs as $os_user. Stop the apps, then run this command again."
+    office_disable "$(jq --argjson a "$answer" \
+      '. + {appsStopped: [$a.appsMayRun[].name]}' <<<"$request")"
+    answer=$ADMIN_BODY
+    [[ $(jq '.appsMayRun // [] | length' <<<"$answer") == 0 ]] ||
+      die "$(field .reason "$answer"). $member still runs as $os_user, and these apps are stopped: ${APPS_STOPPED:-none}. Run this command again."
+  fi
   [[ $(field .ok "$answer") == true ]] ||
     die "the office could not move the files back: $(field .reason "$answer")"
   jq -r '.warnings[]? | "isomux-member-user: \(.)"' <<<"$answer" >&2
@@ -1925,6 +2062,7 @@ disable() {
   # Task 12c796b2: other members still run as the user; nothing on it
   # changes (its unit, processes, share, linger and account are theirs).
   if [[ $(field .userStays "$answer") == true ]]; then
+    stop_apps_again "$os_user" "$os_uid"
     [[ -z $keep_files ]] ||
       echo "The files of $member stay in the home of $os_user."
     [[ -z $delete_user ]] ||
@@ -1944,13 +2082,13 @@ disable() {
     echo "The files of $member stay in the home of $os_user: copy what you need as root before --delete-user deletes them."
   fi
   if [[ -n $IN_CONTAINER ]]; then
-    disable_container "$member" "$user_id" "$os_user" "$delete_user"
+    disable_container "$member" "$user_id" "$os_user" "$delete_user" "$os_uid"
   elif [[ -n $adopted ]]; then
-    disable_adopted "$member" "$os_user"
+    disable_adopted "$member" "$os_user" "$os_uid"
   elif [[ -z $made ]]; then
-    disable_unmarked "$member" "$os_user"
+    disable_unmarked "$member" "$os_user" "$os_uid"
   else
-    disable_systemd "$member" "$os_user" "$delete_user"
+    disable_systemd "$member" "$os_user" "$delete_user" "$os_uid"
   fi
 }
 
@@ -2010,10 +2148,11 @@ ran_add() {
 # its uid is never given to a new user. A later enable onto it reopens it
 # (helper unlock) for whichever member (task 12c796b2).
 disable_container() {
-  local member=$1 user_id=$2 os_user=$3 delete_user=$4 expired=1
+  local member=$1 user_id=$2 os_user=$3 delete_user=$4 os_uid=$5 expired=1
   # First, as on a host install: nothing of the user starts from here on.
   usermod --lock --expiredate 1 "$os_user" || expired=
   helper stop "$os_user" || echo "isomux-member-user: some processes of $os_user are still running" >&2
+  stop_apps_again "$os_user" "$os_uid"
   if command -v crontab >/dev/null; then crontab -r -u "$os_user" 2>/dev/null || true; fi
   if [[ -n $delete_user ]]; then
     helper delete "$os_user" "$MADE_ID" || die "cannot delete the home and the share of $os_user"
@@ -2032,8 +2171,9 @@ disable_container() {
 # its home and its processes stay: processes that the member's agents
 # started outside the unit can still run.
 disable_adopted() {
-  local member=$1 os_user=$2 mark=$ETC_DIR/$2.adopted
+  local member=$1 os_user=$2 os_uid=$3 mark=$ETC_DIR/$2.adopted
   systemctl disable --now "$UNIT@$os_user.service" 2>/dev/null || true
+  stop_apps_again "$os_user" "$os_uid"
   grep -qx 'linger=1' "$mark" 2>/dev/null ||
     loginctl disable-linger "$os_user" 2>/dev/null || true
   rm -rf --one-file-system "${SHARE_ROOT:?}/$os_user"
@@ -2045,8 +2185,9 @@ disable_adopted() {
 # remove the share and the env file. Its processes, crontab, linger and
 # account stay: this command cannot tell whether a person uses it.
 disable_unmarked() {
-  local member=$1 os_user=$2
+  local member=$1 os_user=$2 os_uid=$3
   systemctl disable --now "$UNIT@$os_user.service" 2>/dev/null || true
+  stop_apps_again "$os_user" "$os_uid"
   rm -rf --one-file-system "${SHARE_ROOT:?}/$os_user"
   rm -f "$ETC_DIR/$os_user.env"
   echo "isomux-member-user: no mark of this command names $os_user for $member, so its processes, crontab, linger and account are not changed." >&2
@@ -2054,7 +2195,7 @@ disable_unmarked() {
 }
 
 disable_systemd() {
-  local member=$1 os_user=$2 delete_user=$3 expired=1
+  local member=$1 os_user=$2 delete_user=$3 os_uid=$4 expired=1
   # The account expires first, so cron, atd, sshd and user@ start nothing
   # for it (their PAM account check) while the rest runs. Then the unit, the
   # session and the linger stop, and every process left ends at once. The
@@ -2065,6 +2206,7 @@ disable_systemd() {
   loginctl terminate-user "$os_user" 2>/dev/null || true
   loginctl disable-linger "$os_user" 2>/dev/null || true
   kill_all_of "$os_user"
+  stop_apps_again "$os_user" "$os_uid"
   crontab -r -u "$os_user" 2>/dev/null || true
   if command -v atq >/dev/null; then
     local job
@@ -2131,7 +2273,10 @@ main() {
         enable "$member" "$os_user"
       fi
       ;;
-    disable) disable "$member" "$delete_user" "$keep_files" "$delete_moved_home" ;;
+    disable)
+      disable "$member" "$delete_user" "$keep_files" "$delete_moved_home"
+      [[ -z $APPS_LEFT ]] || exit 1
+      ;;
     *) usage ;;
   esac
 }

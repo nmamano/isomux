@@ -15,9 +15,15 @@ base = dict(
  LingerRestartsManager='TRUE', DisableLingerStopsManager='FALSE', PamSystemdCron='FALSE', NonAtomicPkill='TRUE',
  HostNoFallback='TRUE', RunnerPeerCheck='TRUE', BrokerPeerCheck='TRUE', EnvTag='TRUE', KillThroughRunner='TRUE',
  PathFence='TRUE', SafeLink='TRUE', TrustedChecks='TRUE', PrivateGroupCheck='TRUE', ReachRules='TRUE',
- FolderRule='TRUE', RemovalGuard='TRUE', UnlockOnlyRecorded='TRUE', ReopenOnlyRan='TRUE')
+ FolderRule='TRUE', RemovalGuard='TRUE', UnlockOnlyRecorded='TRUE', ReopenOnlyRan='TRUE',
+ MayApps='FALSE', KeepOrder='<- KEEP_STEPS', StopApps='TRUE', CheckApps='TRUE')
 GREEN = {'MCCode','MCOfficeMember','MCShared','MCHomeOx','MCOfficeGroup','MCClose','MCRootGrant','MCAdoptedSharedGroup','MCRescue','MCSharedGroupBroker',
- 'MCReopenOther','MCEnableNew','MCEnableReopen','MCEnableExisting','MCEnableResume'}
+ 'MCAppsShared','MCAppsAdopted','MCAppsReopen','MCReopenOther','MCEnableNew','MCEnableReopen','MCEnableExisting','MCEnableResume'}
+APPS = dict(MayApps='TRUE', AttackSteps='{}')
+APPS_SHARED = dict(APPS, InitUser='<- MCInitShared', Peers='<- MCPeersAB')
+APPS_ADOPTED = dict(APPS, InitUser='<- MCInitAOnly', Adopted='{"uA"}')
+APPS_REOPEN = dict(APPS_SHARED, EnableTarget='<- MCTargetAOnA', MaxRootRuns='3')
+OLD = dict(StopApps='FALSE', CheckApps='FALSE')
 ISO = 'NoForeignRead NoForeignWrite NoForeignSignal NoForeignExec NeverFallsBack'
 cfgs = [
  ('MCCode', 'Two members on their own users, the code.', {}, ISO),
@@ -57,6 +63,13 @@ cfgs = [
  ('MCLockdown', 'Probe (H3): no member process runs after lockdown --stop.', dict(MayLock='TRUE', MayRemove='FALSE'), 'LockdownStopsMemberCode'),
  ('MCRescue', 'Lockdown and unlock, with a root command that may die part way.', dict(MayLock='TRUE', RootMayStop='TRUE', MayRemove='FALSE'), 'RescueNeverWidens ' + ISO),
  ('MCRescueUnlockAll', 'Mutant: unlock lingers every member user of the office.', dict(MayLock='TRUE', RootMayStop='TRUE', MayRemove='FALSE', UnlockOnlyRecorded='FALSE'), 'RescueNeverWidens'),
+ ('MCAppsShared', 'mA and mB on one user, each with an app; a disable may keep the files (F5, task 0b07e33e).', APPS_SHARED, 'AppsRunWhereRecorded'),
+ ('MCAppsSharedOld', 'Mutant: MCAppsShared, and --keep-files stops no app (F5).', dict(APPS_SHARED, **OLD), 'AppsRunWhereRecorded'),
+ ('MCAppsSharedNoCheck', 'Mutant: MCAppsShared without the second stop: a runner that connects between the two calls starts the app again (F5).', dict(APPS_SHARED, CheckApps='FALSE'), 'AppsRunWhereRecorded'),
+ ('MCAppsAdopted', 'mA with an app on a person\'s user that it took; a disable may keep the files (F5).', APPS_ADOPTED, 'AppsRunWhereRecorded'),
+ ('MCAppsAdoptedOld', 'Mutant: MCAppsAdopted, and --keep-files stops no app (F5).', dict(APPS_ADOPTED, **OLD), 'AppsRunWhereRecorded'),
+ ('MCAppsReopen', 'MCAppsShared, then mA enabled again onto uA after both disables: reopen (F5).', APPS_REOPEN, 'AppsRunWhereRecorded'),
+ ('MCAppsReopenLeft', 'Mutant: MCAppsReopen, and the disable that closes uA leaves the app\'s unit in its home (F5).', dict(APPS_REOPEN, KeepOrder='<- MCKeepLeaves'), 'AppsRunWhereRecorded'),
  ('MCWitness', 'Every step family, for the witnesses (check.sh puts one in place of WITNESS).', dict(EnableTarget='<- MCTargetBothOnA', RootMayGrant='TRUE', MayLock='TRUE', MaxRootRuns='3'), 'WITNESS'),
 ]
 order = list(base)

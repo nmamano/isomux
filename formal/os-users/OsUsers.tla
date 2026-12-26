@@ -38,6 +38,13 @@ DISABLE_STEPS == <<"office-disable", "expire", "unit-stop", "terminate-user", "d
 DISABLE_ADOPTED_STEPS == <<"office-disable", "unit-stop", "linger-restore", "share-remove", "env-remove">>
 \* disable() when the office answers userStays (other members on the user).
 DISABLE_SHARED_STEPS == <<"office-disable">>
+\* The same three with --keep-files, for a member who has apps. apps-stop: the
+\* office's first answer names the apps that its runner could not stop, and
+\* root stops their units (stop_apps). apps-check: root stops them again, once
+\* no runner can start them for the member.
+KEEP_STEPS == <<"apps-stop", "office-disable", "expire", "unit-stop", "terminate-user", "disable-linger", "kill-all", "apps-check", "crontab-remove", "at-remove", "share-remove", "env-remove">>
+KEEP_ADOPTED_STEPS == <<"apps-stop", "office-disable", "unit-stop", "apps-check", "linger-restore", "share-remove", "env-remove">>
+KEEP_SHARED_STEPS == <<"apps-stop", "office-disable", "apps-check">>
 \* make_share: the share's group is the user's primary group (id -g), and
 \* its mode.
 SHARE_GROUP == "primary"
@@ -89,6 +96,8 @@ CONSTANTS
     MayRemove,      \* an owner may remove a member
     MayLock,        \* an owner may run lockdown --stop and unlock
     MayJoin,        \* an enable may join a user another member runs as (design 2.5)
+    MayApps,        \* members have apps, and a disable may keep the files
+    KeepOrder,      \* KEEP_STEPS
     \* Kernel and daemon flags (README, K list). TRUE is the pessimistic side.
     LingerRestartsManager,   \* logind starts user@ again while linger is on (G4)
     DisableLingerStopsManager, \* disable-linger stops a user@ with no session
@@ -108,7 +117,9 @@ CONSTANTS
     FolderRule,      \* agent-host-move.ts: a folder the old member's user owns is not kept
     RemovalGuard,    \* a member with an OS user cannot be removed
     ReopenOnlyRan,   \* reopen only for a member that ran on the user (its .members file, task 7db754d2)
-    UnlockOnlyRecorded \* unlock lingers only the users that lockdown recorded
+    UnlockOnlyRecorded, \* unlock lingers only the users that lockdown recorded
+    StopApps,        \* a disable with --keep-files stops the member's apps first
+    CheckApps        \* ... and again after the office forgot the record
 
 \* The old code's kill loop ran at most 20 rounds (tries++ < 20); the
 \* mutants with the loop have at most those.
@@ -141,6 +152,8 @@ VARIABLES
                   \* whose group it keeps; "code": a link of the code file
     fake,         \* uid -> the member whose process replaced runner.sock, or "none"
     planted,      \* triggers: [uid, kind, ctl]
+    appUnits,     \* the enabled app units: [u, m], the app of member m in the
+                  \* user manager of u. It runs while that manager is up.
     homeData,     \* uid -> the members whose files are in its home
     rootPc,       \* root's command: kind, member, user, steps, next step
     killScan,     \* the list a non-atomic pkill read, or {} with scanning FALSE
@@ -161,7 +174,7 @@ vars == <<procs, mode, record, everUid, userExists, expired, made, adopted,
           mgrUp, unitOn, unitUp, linkSrc, fake, planted, homeData, rootPc,
           killScan, scanning, killRound, rootRuns, closed, serverUp, locked,
           lockPc, lockRecord, lockRuns, rootGranted, learned, wrote, signaled,
-          rcStart, widened, seen>>
+          rcStart, widened, seen, appUnits>>
 
 (***************************************************************************)
 (* The kernel's file checks (K1). An object is <<kind, user>>; the office  *)
@@ -329,6 +342,7 @@ Init ==
     /\ linkSrc = [u \in MemberUids |-> IF u \in InitUsed /\ ~SafeLink THEN "code" ELSE "none"]
     /\ fake = [u \in MemberUids |-> "none"]
     /\ planted = {}
+    /\ appUnits = {}
     /\ homeData = [u \in MemberUids |-> {m \in Members : InitIso(m) /\ InitUser[m] = u}]
     /\ procs = {[uid |-> "O", ctl |-> "office", cg |-> "office", gen |-> 0]}
                \cup {[uid |-> UnitUid(InitUser[m]), ctl |-> m, cg |-> "unit", gen |-> 0] :
@@ -585,6 +599,22 @@ SpawnAgent(m) ==
     /\ UNCHANGED <<wrote, signaled, planted, fake>>
     /\ AttackerKeeps
 
+\* The office installs and starts m's app through its runner: an enabled unit
+\* of the user manager. With --keep-files also between root's stop and the
+\* office's answer: the first call ended, and a runner that connects gets the
+\* member's apps again (office-apps.ts reconcileMemberApps).
+AppStart(m) ==
+    /\ MayApps
+    /\ serverUp
+    /\ mode[m] = "isolated"
+    /\ Moving(m) => rootPc.steps[1] = "apps-stop" /\ rootPc.i = 2
+    /\ LET u == record[m] IN
+       /\ unitUp[u] /\ mgrUp[u]
+       /\ [u |-> u, m |-> m] \notin appUnits
+       /\ appUnits' = appUnits \cup {[u |-> u, m |-> m]}
+    /\ UNCHANGED <<procs, rcStart, learned, seen, wrote, signaled, planted, fake>>
+    /\ AttackerKeeps
+
 \* Without the env tag, an env built for m reaches another member's host.
 SpawnMisrouted(m) ==
     /\ ~EnvTag
@@ -704,6 +734,9 @@ Remove(m) ==
 (* Root's command, one step at a time, so the attacker and the daemons     *)
 (* act between two steps.                                                  *)
 (***************************************************************************)
+\* The apps of m, whatever user runs them.
+AppsOf(m) == {a \in appUnits : a.m = m}
+
 StartDisable(m) ==
     /\ rootPc = Idle /\ ~locked /\ serverUp /\ rootRuns < MaxRootRuns
     /\ record[m] # "none"
@@ -711,10 +744,14 @@ StartDisable(m) ==
            others == {m2 \in Members \ {m} : record[m2] = u}
            kind == IF others # {} THEN "disable-shared"
                    ELSE IF adopted[u] THEN "disable-adopted" ELSE "disable"
-           steps == CASE kind = "disable-shared" -> DISABLE_SHARED_STEPS
+           plain == CASE kind = "disable-shared" -> DISABLE_SHARED_STEPS
                       [] kind = "disable-adopted" -> DISABLE_ADOPTED_STEPS
                       [] OTHER -> DisableOrder
-       IN rootPc' = [kind |-> kind, m |-> m, u |-> u, steps |-> steps, i |-> 1]
+           keep == CASE kind = "disable-shared" -> KEEP_SHARED_STEPS
+                     [] kind = "disable-adopted" -> KEEP_ADOPTED_STEPS
+                     [] OTHER -> KeepOrder
+       IN \E steps \in {plain} \cup (IF MayApps THEN {keep} ELSE {}) :
+            rootPc' = [kind |-> kind, m |-> m, u |-> u, steps |-> steps, i |-> 1]
     /\ rootRuns' = rootRuns + 1
     /\ UNCHANGED closed
 
@@ -782,6 +819,8 @@ Advance ==
          /\ UNCHANGED closed
 
 Step == rootPc.steps[rootPc.i]
+Keeps == rootPc # Idle /\ rootPc.steps[1] = "apps-stop"
+AppSteps == {"apps-stop", "apps-check", "office-disable"}
 U == rootPc.u
 M == rootPc.m
 
@@ -861,7 +900,40 @@ RootStep ==
     /\ UNCHANGED <<rootRuns, rootCapable, serverUp, locked, lockPc,
                    lockRecord, lockRuns, rootGranted, learned, wrote,
                    signaled, widened>>
-    /\ CASE Step = "useradd" ->
+    /\ Step \notin AppSteps => UNCHANGED appUnits
+    /\ CASE Step = "apps-stop" ->
+              \* The member's runner stops the apps, or root does. A stop may
+              \* fail: the command ends and the record stays, unless it
+              \* closes the user, whose processes all end below.
+              \/ /\ appUnits' = IF StopApps THEN appUnits \ AppsOf(M) ELSE appUnits
+                 /\ Advance
+                 /\ UNCHANGED RootVars
+              \/ /\ StopApps /\ AppsOf(M) # {}
+                 /\ UNCHANGED appUnits
+                 /\ IF rootPc.kind = "disable"
+                    THEN Advance /\ UNCHANGED RootVars
+                    ELSE /\ rootPc' = Idle
+                         /\ seen' = seen \cup {"appsStopRefused"}
+                         /\ UNCHANGED closed
+                         /\ UNCHANGED <<procs, mode, record, everUid,
+                                        userExists, expired, made, adopted,
+                                        rcAllowed, shareExists, envFile,
+                                        linger, lingerBefore, mgrUp, unitOn,
+                                        unitUp, linkSrc, fake, planted,
+                                        homeData, killScan, scanning,
+                                        killRound, rcStart>>
+         [] Step = "apps-check" ->
+              \* It succeeds (A4).
+              /\ appUnits' = IF CheckApps THEN appUnits \ AppsOf(M) ELSE appUnits
+              /\ seen' = IF AppsOf(M) # {}
+                         THEN seen \cup {"appsChecked-" \o rootPc.kind} ELSE seen
+              /\ Advance
+              /\ UNCHANGED <<procs, mode, record, everUid, userExists, expired,
+                             made, adopted, rcAllowed, shareExists, envFile,
+                             linger, lingerBefore, mgrUp, unitOn, unitUp,
+                             linkSrc, fake, planted, homeData, killScan,
+                             scanning, killRound, rcStart>>
+         [] Step = "useradd" ->
               /\ userExists' = Set(userExists, TRUE)
               /\ made' = Set(made, TRUE)
               /\ expired' = Set(expired, FALSE)
@@ -976,10 +1048,19 @@ RootStep ==
                    /\ UNCHANGED <<mode, record, everUid, rcAllowed,
                                   lingerBefore, killScan, scanning, killRound,
                                   rcStart>>
+         [] Step = "office-disable" /\ ~Keeps /\ AppsOf(M) # {} /\ ~unitUp[U] ->
+              \* Without --keep-files the office needs the member's runner,
+              \* also to stop the apps: refused.
+              /\ rootPc' = Idle
+              /\ UNCHANGED <<closed, appUnits>>
+              /\ UNCHANGED RootVars
          [] Step = "office-disable" ->
               \* member-move-out.ts: hold the member (its agents' process
               \* groups end through the runner), move the files back, forget
               \* the record. Files outside the agent space stay (K11).
+              \* The apps move to the office through the runner; with
+              \* --keep-files nothing stops here that apps-stop left.
+              /\ appUnits' = IF Keeps THEN appUnits ELSE appUnits \ AppsOf(M)
               /\ record' = [record EXCEPT ![M] = "none"]
               /\ mode' = [mode EXCEPT ![M] = IF @ = "removed" THEN @ ELSE "office"]
               /\ procs' = KillWhere(LAMBDA p : p.ctl = M /\ p.cg = "unit" /\ p.gen = 0)
@@ -1217,15 +1298,17 @@ UnlockStep ==
                    rootGranted, learned, wrote, signaled, rcStart, seen>>
 
 Next ==
-    \/ \E p \in procs : Attack(p)
-    \/ \E m \in Members : SpawnAgent(m) \/ SpawnMisrouted(m) \/ Remove(m)
-    \/ Daemon
-    \/ RootGrant
-    \/ RootStart
+    \/ /\ \/ \E p \in procs : Attack(p)
+          \/ \E m \in Members : SpawnAgent(m) \/ SpawnMisrouted(m) \/ Remove(m)
+          \/ Daemon
+          \/ RootGrant
+          \/ RootStart
+          \/ RootRefuse
+          \/ RootDies
+          \/ LockStart \/ LockStep \/ UnlockStep
+       /\ UNCHANGED appUnits
     \/ RootStep
-    \/ RootRefuse
-    \/ RootDies
-    \/ LockStart \/ LockStep \/ UnlockStep
+    \/ \E m \in Members : AppStart(m)
 
 Spec == Init /\ [][Next]_vars
 
@@ -1271,6 +1354,11 @@ RemovedRunsNothing ==
     /\ \A m \in Members : mode[m] = "removed" => record[m] = "none"
     /\ \A p \in procs : p.ctl \in Members => mode[p.ctl] # "removed"
 
+\* While no root command runs, an app runs only as the user that its member's
+\* record names, where the office sees it and can stop it.
+AppsRunWhereRecorded ==
+    rootPc = Idle => \A a \in appUnits : mgrUp[a.u] => record[a.m] = a.u
+
 \* The unlock lingers only users the lockdown found lingering.
 RescueNeverWidens == ~widened
 
@@ -1310,6 +1398,15 @@ W_EnableResume == "enabled-resume" \notin seen
 \* go-on refuses a primary group another user is in.
 W_PrivateGroupRefused == "privateGroupRefused" \notin seen
 W_KillLoopScans == ~scanning
+\* A disable with --keep-files ends because an app did not stop.
+W_AppsStopRefused == "appsStopRefused" \notin seen
+\* The second stop of each kind of disable finds an app.
+W_AppsCheckedShared == "appsChecked-disable-shared" \notin seen
+W_AppsCheckedAdopted == "appsChecked-disable-adopted" \notin seen
+W_AppsCheckedLast == "appsChecked-disable" \notin seen
+\* An app runs while no root command runs, after a user opened again.
+W_AppsAfterReopen == ~("enabled-reopen" \in seen /\ rootPc = Idle
+                       /\ \E a \in appUnits : mgrUp[a.u])
 W_LockedStopped == ~(locked /\ lockPc = LockLen + 1)
 W_Unlocked == ~(lockRuns = 1 /\ ~locked)
 =============================================================================

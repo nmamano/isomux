@@ -25,6 +25,8 @@ MCPeersAB == [m \in {"mA", "mB"} |-> {"mA", "mB"} \ {m}]
 MCOldDisable == <<"office-disable", "unit-stop", "terminate-user", "disable-linger", "kill-loop", "crontab-remove", "at-remove", "share-remove", "env-remove", "expire">>
 \* G3: the code's order with the old kill loop in place of kill -1.
 MCFixedDisableLoop == <<"office-disable", "expire", "unit-stop", "terminate-user", "disable-linger", "kill-loop", "crontab-remove", "at-remove", "share-remove", "env-remove">>
+\* F5: the last disable without the second stop of the apps.
+MCKeepLeaves == SelectSeq(KEEP_STEPS, LAMBDA s : s # "apps-check")
 \* G2: the root check after the account opens and the user starts.
 MCOldReopen == <<"unexpire", "share", "prepare", "env", "linger", "unit-start", "root-check", "go-on">>
 MCOldResume == <<"prepare", "env", "linger", "unit-start", "root-check", "go-on">>

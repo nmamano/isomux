@@ -10,7 +10,9 @@
 //   paths, and for another person's app never;
 // - a start whose host holds no token that matches gets a new one first;
 // - at her runner's connect, her app the lock stopped starts, and her app
-//   her pack does not allow stops.
+//   her pack does not allow stops;
+// - a disable that keeps the files stops her app, and no boot starts it in the
+//   office (task 0b07e33e).
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { resetStateRoot } from "./temp-state.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -25,6 +27,11 @@ import { appTokens } from "../app-tokens.ts";
 import { STATE_ROOT } from "../config.ts";
 import { LOCKDOWN_WAITING_APPS_FILE } from "../lockdown.ts";
 import { connectMemberHost } from "../member-hosts.ts";
+import { memberOsUserState } from "../member-os-users.ts";
+import {
+  handleMemberUserAdmin,
+  setMemberUserAdminDeps,
+} from "../member-user-admin.ts";
 import { lockOfficeNow, resetOfficeLockGate } from "../office-lock-gate.ts";
 import { createMemberAppHost } from "../member-app-host.ts";
 import { startTestServer, type TestServer } from "./harness.ts";
@@ -197,6 +204,49 @@ describe("an isolated member's app", () => {
       now !== "" && now !== first,
       appTokens.matches("alice-tok", now),
     ]).toEqual([true, true]);
+  });
+});
+
+// Task 0b07e33e: the production wiring of the stop (member-app-move.ts has the
+// rules, member-disable.test.ts the verb).
+describe("a disable that keeps the files", () => {
+  // MUTANTS: her app still runs on her host; its record still wants to run,
+  // so the next boot installs it in the office, where its data is not.
+  it("stops her app on her host, revokes its token, and leaves it an office app that nobody wants to run", async () => {
+    const o = await office();
+    const reg = await o.call("POST", "/api/apps", {
+      name: "alice-kept",
+      command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
+      cwd: "~",
+    });
+    expect(reg.status).toBe(201);
+    const supervisor = o.hers.supervisor!;
+    const token = supervisor.tokenFiles.get("alice-kept") ?? "";
+    // The enabling conditions.
+    expect([
+      supervisor.states(["alice-kept"]).get("alice-kept")?.state,
+      appTokens.matches("alice-kept", token),
+      appRegistry.get("alice-kept")?.shouldRun,
+    ]).toEqual(["running", true, true]);
+    setMemberUserAdminDeps({ support: { ok: true, shape: "installer" } });
+    try {
+      const res = await handleMemberUserAdmin("/admin/member-user/disable", {
+        member: o.alice,
+        keepFiles: true,
+      });
+      expect(await res.json()).toEqual({ ok: true, kept: true });
+    } finally {
+      setMemberUserAdminDeps(null);
+    }
+    expect(memberOsUserState(o.alice).kind).toBe("none");
+    expect(supervisor.calls).toContain("teardown:alice-kept");
+    expect([
+      appTokens.matches("alice-kept", token),
+      appRegistry.get("alice-kept")?.shouldRun,
+      o.srv.appSupervisor.calls.filter((c) => c === "install:alice-kept"),
+    ]).toEqual([false, false, []]);
   });
 });
 

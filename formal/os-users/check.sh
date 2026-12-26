@@ -92,7 +92,9 @@ check() {
 declare -A witness_model=([W_EnableNew]=MCEnableNew [W_EnableReopen]=MCEnableReopen
   [W_EnableExisting]=MCEnableExisting [W_EnableResume]=MCEnableResume
   [W_PrivateGroupRefused]=MCAdoptedSharedGroup [W_KillLoopScans]=MCCloseFixedLoop
-  [W_ReopenRefused]=MCReopenOther)
+  [W_ReopenRefused]=MCReopenOther [W_AppsStopRefused]=MCAppsShared
+  [W_AppsCheckedShared]=MCAppsShared [W_AppsCheckedAdopted]=MCAppsAdopted
+  [W_AppsCheckedLast]=MCAppsReopen [W_AppsAfterReopen]=MCAppsReopen)
 
 # check_witness <witness>: its model (MCWitness if none above) with that
 # witness as its only invariant.
@@ -115,12 +117,14 @@ models=(MCCode MCOfficeMember MCShared MCEnableNew MCEnableReopen MCEnableExisti
   MCOfficeGroupNoCheck MCNoReach MCNoFolderRule MCRemoveWithRecord MCClose
   MCCloseAtomic MCCloseFixedLoop MCReopenOther MCReopenOtherNoCheck
   MCReopenProc MCReopenSignal MCRootGrant MCRootGrantLate MCAdoptedRoot MCAdoptedSharedGroup
-  MCAdoptedSharedGroupNoCheck MCSharedGroupBroker MCBrokerNoPeer MCLockdown MCRescue MCRescueUnlockAll)
+  MCAdoptedSharedGroupNoCheck MCSharedGroupBroker MCBrokerNoPeer MCLockdown MCRescue MCRescueUnlockAll
+  MCAppsShared MCAppsSharedOld MCAppsSharedNoCheck MCAppsAdopted MCAppsAdoptedOld MCAppsReopen MCAppsReopenLeft)
 witnesses=(W_AgentRuns W_Fork W_FakeEnv W_BrokerOwn W_RuntimeLinked W_LinkOutlivesSource
   W_RunnerRefused W_NotReady W_CronFired W_SshLogin W_UserUnitFired
   W_DisableDone W_ReEnabled W_Removed W_RootCheckRefused W_KillLoopScans
   W_LockedStopped W_Unlocked W_EnableNew W_EnableReopen W_EnableExisting
-  W_EnableResume W_PrivateGroupRefused W_ReopenRefused)
+  W_EnableResume W_PrivateGroupRefused W_ReopenRefused W_AppsStopRefused
+  W_AppsCheckedShared W_AppsCheckedAdopted W_AppsCheckedLast W_AppsAfterReopen)
 
 if [ $# -gt 0 ]; then
   for name in "$@"; do

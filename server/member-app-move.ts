@@ -64,10 +64,15 @@ export interface MemberAppMoveDeps {
     | "forget"
     | "canRun"
     | "ensureDataDir"
+    | "ownerReady"
+    | "unitName"
   >;
   // Mint and deliver a new token (the old hash is replaced); never throws.
   provisionToken: (record: AppRecord) => boolean;
   revokeToken: (appName: string) => void;
+  // The record says that nobody asked for the app to run: no boot starts it
+  // (app-run-intent.ts).
+  notWanted: (appName: string) => void;
   syncSecrets: () => void;
   // A move leaves no app public or in a sandbox. Every app that moves is
   // closed before the first teardown.
@@ -122,6 +127,50 @@ export function memberAppDataSources(
   }));
 }
 
+interface ClosedApp {
+  name: string;
+  madePrivate: true;
+}
+
+const wasClosed = (
+  closed: readonly ClosedApp[],
+  name: string,
+): { madePrivate?: true } =>
+  closed.some((one) => one.name === name) ? { madePrivate: true } : {};
+
+const cannotStop = (name: string, error: unknown) =>
+  new Error(`cannot stop the app ${name}: ${(error as Error).message}`, {
+    cause: error,
+  });
+
+function refuseBusy(deps: MemberAppMoveDeps, name: string): void {
+  if (deps.sandbox.busy(name))
+    throw new Error("it moves into or out of its sandbox; try again");
+}
+
+// Close each public app of `apps`, after a check that none is busy. The apps
+// closed so far are in `closed`, also after a throw.
+function makePrivate(
+  deps: MemberAppMoveDeps,
+  apps: readonly AppRecord[],
+  closed: ClosedApp[],
+  failure: (name: string, error: unknown) => Error,
+): void {
+  for (const step of [
+    (name: string) => refuseBusy(deps, name),
+    (name: string) => {
+      if (deps.sandbox.close(name) !== null)
+        closed.push({ name, madePrivate: true });
+    },
+  ])
+    for (const { name } of apps)
+      try {
+        step(name);
+      } catch (error) {
+        throw failure(name, error);
+      }
+}
+
 // Tear down every app of `userId` on the host that runs it now. A slow
 // stop on a member's host is tried again for up to LEAVE_WAIT_MS. When one
 // cannot be torn down, the apps already down go back up and this throws:
@@ -150,32 +199,12 @@ export async function appsLeave(
   } catch {
     states = new Map();
   }
-  const refuseBusy = (name: string) => {
-    if (deps.sandbox.busy(name))
-      throw new Error("it moves into or out of its sandbox; try again");
-  };
-  const closed: { name: string; madePrivate: true }[] = [];
+  const closed: ClosedApp[] = [];
   const stopped = (name: string, error: unknown) =>
-    new Error(
-      reasonWithPrivateApps(
-        `cannot stop the app ${name}: ${(error as Error).message}`,
-        closed,
-      ),
-      { cause: error },
-    );
-  for (const step of [
-    refuseBusy,
-    (name: string) => {
-      if (deps.sandbox.close(name) !== null)
-        closed.push({ name, madePrivate: true });
-    },
-  ])
-    for (const { name } of apps)
-      try {
-        step(name);
-      } catch (error) {
-        throw stopped(name, error);
-      }
+    new Error(reasonWithPrivateApps(cannotStop(name, error).message, closed), {
+      cause: error,
+    });
+  makePrivate(deps, apps, closed, stopped);
   const left: LeftApp[] = [];
   for (const app of apps) {
     const state = states.get(app.name)?.state;
@@ -183,7 +212,7 @@ export async function appsLeave(
     try {
       for (;;) {
         // Again: a publish can start while another app stops slowly.
-        refuseBusy(app.name);
+        refuseBusy(deps, app.name);
         try {
           deps.supervisor.teardown(app.name);
           break;
@@ -198,9 +227,7 @@ export async function appsLeave(
       left.push({
         name: app.name,
         running: state === "running" || state === "starting",
-        ...(closed.some((one) => one.name === app.name)
-          ? { madePrivate: true as const }
-          : {}),
+        ...wasClosed(closed, app.name),
       });
       if (isIsolated(app)) deps.sandbox.left(app.name);
     } catch (error) {
@@ -209,6 +236,80 @@ export async function appsLeave(
     }
   }
   return left;
+}
+
+// An app that may still run on its owner's host, and its unit there.
+export interface AppMayRun {
+  name: string;
+  unit: string;
+}
+
+export type GivenUpApps =
+  | { left: LeftApp[] }
+  | {
+      mayRun: AppMayRun[];
+      reason: string;
+      // The apps that were public and are private now (madePrivateLine).
+      madePrivate: string | null;
+    };
+
+// A disable that keeps the files (task 0b07e33e): the office may forget the
+// member's OS user only when each of their apps is stopped, because it then
+// reads them as its own, with no unit. The member's runner stops them; when it
+// cannot, `mayRun` names all of them for the root command, whose next call has
+// them in `stopped`. `left`: they are stopped office apps now, with no token,
+// and nothing is installed (their data stays in the member's home). Never
+// throws.
+export async function appsGiveUp(
+  userId: string,
+  stopped: readonly string[],
+): Promise<GivenUpApps> {
+  const deps = moveDeps;
+  if (!deps) return { left: [] };
+  const apps = theirApps(deps, userId);
+  if (apps.length === 0) return { left: [] };
+  const closed: ClosedApp[] = [];
+  const mayRun = (reason: string): GivenUpApps => ({
+    mayRun: apps.map(({ name }) => ({
+      name,
+      unit: deps.supervisor.unitName(name),
+    })),
+    reason,
+    madePrivate: madePrivateLine(closed),
+  });
+  const ready = deps.supervisor.ownerReady(userId);
+  const byRoot = apps.every((app) => stopped.includes(app.name));
+  if (!byRoot && !ready)
+    return mayRun(
+      `the member's runner is not connected, so the office cannot stop ${apps.length === 1 ? "the app" : "the apps"} ${apps.map((app) => app.name).join(", ")}`,
+    );
+  try {
+    makePrivate(deps, apps, closed, cannotStop);
+    if (byRoot) {
+      for (const app of apps) {
+        // The runner may have started it again since. When it cannot stop it,
+        // root stops it again, after the record is gone.
+        if (ready)
+          try {
+            deps.supervisor.teardown(app.name);
+          } catch {}
+        if (isIsolated(app)) deps.sandbox.left(app.name);
+      }
+    } else await appsLeave(userId);
+    for (const { name } of apps) {
+      deps.revokeToken(name);
+      deps.notWanted(name);
+    }
+  } catch (error) {
+    return mayRun((error as Error).message);
+  }
+  return {
+    left: apps.map(({ name }) => ({
+      name,
+      running: false,
+      ...wasClosed(closed, name),
+    })),
+  };
 }
 
 // Install the apps that left on the host that runs `userId`'s apps now.

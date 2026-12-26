@@ -5,7 +5,7 @@
       "symbols": {
         "root_only_dir": "c75f28808e146709c7e1fb160a9731ad66fdc911bb477f3535b9ee88551a9734",
         "can_become_root": "6e51a65b8e81281967aae8f90ad08d9ad276878d0bd25093c0eec23513d6037a",
-        "kill_all_of": "ea5073d53e6dae1090820024a07792bd78a03622e79908aee3046707fa90ff68",
+        "kill_all_of": "74be1739928e1fa30b52a70101997b990bee6782c3d4d23987e5e875502fa919",
         "wait_until_gone": "fe0dff523e11b6713a0f61f83721cd65209c295a42af2edd71840b3920f59071",
         "close_reopened": "2bf71accebb90551723090ba2111339cb49f0c5355d0b75063346dfb813fdec3",
         "check_existing_user": "97a9d8798fb16a311de40d078c5810af98435b67c26fbe3c75aec2ec106d53e7",
@@ -17,13 +17,20 @@
         "go_on": "4e1f14a49b378dba9ec18dca37aa863e97b24a789ce72c143425970f7cd13cae",
         "make_share": "c53723c3f25e4592c57e760c76641641636cc604c9fb3c4cd2fd7d97332245d3",
         "enable_systemd": "59a53af2f4b12c45f1c5c7943ceeae05b0b84baf8902d5a86805c1265a52ebb4",
-        "disable": "a952a1be0ec486f5a9220e7317dcd6c9a5abd730bacd1722b940557061ed0e1a",
+        "disable": "1d6984749fae5bce0754c67a9a1d4c97eb027e1e9a392bace83bdcdb0aab7f73",
         "made_by_command": "d00d7df2336875bc89065a13b84679564928f5b982c0b6070121aaf8e1aaf1b9",
         "ran_on": "2cedb9288d100d5484f475425c60efa5cf73ef22851586b461cc7c7fef2ef8a0",
         "ran_add": "a75851ab0cbbcf9b85120be827a2d677e2b1276d4306b68e39fad88847200a88",
-        "disable_adopted": "88c0f5750a8576a2a07782a52541fe1470ffd2a33cef6e36b52222c66480f1b0",
-        "disable_unmarked": "c40146cc20bb6ae7ab5d37c3ec30168aa900bad41659d5bcec7c8f9dede879d7",
-        "disable_systemd": "69b5cefedd515201b17acdda3786e7a662cb3000603530b9558fb85eedf4a161"
+        "disable_adopted": "3aec22348b800d439959cf30348e6e91fa4211194b34595b271749b034c1d92f",
+        "disable_unmarked": "6854fb491c2f331ce69f8bf72d6d4874c8ed8edcd6a3d52de8fa9b5fb7642a2f",
+        "disable_systemd": "61481d311fb922ba89b15e4d7ac8e97e7c00cd826b422c43fa618818740b9bcc",
+        "ids_of": "cc6e88a7339359b736fe89d1353b36a37e2801593a6bff158be9b6cfa044dfaf",
+        "as_user": "d5252b2b00ded09c0c726805a0aa0633bf143c319ca69a83e70635ae10054e8c",
+        "manager_runs": "41f7b0ea89a8646105733132d07d73ff0baf1dea8845b1145da9fad941aac59e",
+        "unit_stopped": "08722d87d7cb136eb43e88a883261f86dbf4139c5c632a9774fd27583d77a6bd",
+        "stop_apps": "9b0511adb45edf7dfab95ffb7691e737857c9e8b412dbebbbc9a0726c990d5fb",
+        "stop_apps_again": "545c3ec2c42f107558c39eb7ef3d7ed213ea7e853da56c3e7730bc6283d7b3ed",
+        "office_disable": "f4c75ec6d126050bd8d5dce037ce6d3d7d477a666b20c3d15a1a6012e8a7e262"
       }
     },
     {
@@ -67,17 +74,17 @@
     },
     {
       "path": "server/agent-host-move.ts",
-      "file": "17ab67badf21a495a6392df974a99d41ff7a68508e8fa11fed6b21f9aa2753fd"
+      "file": "795a3d14de10caa85414dcd6a0ecffd02154c819055d9c1a77e3548625ea04dd"
     },
     {
       "path": "server/member-move-out.ts",
-      "file": "109e2bcdceebd1759b2733249f18ab1349ebd5dc5656ab73d68090c8b67f8dc1"
+      "file": "85a986768f13f12ad9f4956b17db16b2f8bb5966a8cb63859196b8a3276c3490"
     },
     {
       "path": "server/identity/member-reach.ts",
       "symbols": {
         "MEMBER_REACH": "950320f55b61ca9ac5844623e9823d5ec33364a0dac9a1182f0d4f78352364d7",
-        "REACH_TABLE": "37eed306d59d8fb7f1dc1a07bd8f0950b9298f2355fc2a64f8728b8c9fd03004",
+        "REACH_TABLE": "6a38982d36fdb6a3cdb35fbf3f86f10725077c86ad7a2d0880249beea986fdfb",
         "reachRuleRefusal": "5dce77f1f3c52fc406a736fff0b4fc89e5db7c86a45a771ef3f094077db1d663",
         "memberReachRefusal": "144cd3dff7914dd232ab6a937230dc5897f1d65a09f445eeb1673c46d968c0d3",
         "agentReachRefusal": "4af112cc793507807cbae89dc6a19065c227d31cf5d5fba7f95c49ea673199b8"
@@ -86,7 +93,7 @@
     {
       "path": "server/agent-runner/runner.ts",
       "symbols": {
-        "startRunner": "c83776937ea85d4b4ed2fdc888317d20d069cdc3dea48e0f292ab8079351b939"
+        "startRunner": "7bd5ec09b5b55ac4cd59490141c5847f7d3101071372eb5c5230f15e1f28fb98"
       }
     },
     {
@@ -121,6 +128,18 @@
     {
       "path": "server/policy/rules/reach.cedar",
       "file": "ac51cd0449ca6daeb1e2d6bf02e32c0c19c965db2279180b289589b4dc061fbb"
+    },
+    {
+      "path": "server/member-user-admin.ts",
+      "symbols": {
+        "handleVerb": "86d3f4472dce1562b4f28dd556a459e8ad01895ce7a7e3113171d9ddb744c163"
+      }
+    },
+    {
+      "path": "server/member-app-move.ts",
+      "symbols": {
+        "appsGiveUp": "a21201025379602091155019d4a29c56d102ce5e89bc28078bc84411258c9d2a"
+      }
     }
   ]
 }

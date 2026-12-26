@@ -115,7 +115,11 @@ const STEPS: [string, RegExp][] = [
   ["root-check", /\b(?:cannot_become_root|can_become_root) "\$os_user"/],
   ["go-on", /\bgo_on "\$user_id"/],
   ["unexpire", /\busermod --expiredate ''/],
-  ["office-disable", /\badmin disable\b/],
+  ["office-disable", /^\s*office_disable "/],
+  // Task 0b07e33e: both do nothing when the office's answer names no app, as
+  // at a disable without --keep-files.
+  ["apps-stop", /^\s*stop_apps "\$os_user"/],
+  ["apps-check", /^\s*stop_apps_again "\$os_user"/],
   ["unit-stop", /\bsystemctl disable --now\b/],
   ["terminate-user", /\bloginctl terminate-user\b/],
   ["linger-restore", /\bgrep -qx 'linger=1'/],
@@ -153,6 +157,10 @@ function stepsOf(lines: string[], table = STEPS): string[] {
   });
 }
 
+// The steps of a disable whose answer names no app.
+const plain = (steps: string[]): string[] =>
+  steps.filter((step) => step !== "apps-check");
+
 // The lines after the first line that matches.
 function after(lines: string[], marker: RegExp): string[] {
   const at = lines.findIndex((line) => marker.test(line));
@@ -185,10 +193,20 @@ describe("OsUsers.tla copies the steps of the root command in order", () => {
   });
 
   it("a disable: the office first, then the teardown by the mark's kind, or nothing when the user stays", () => {
-    const disable = body(SCRIPT, "disable");
+    const all = body(SCRIPT, "disable");
+    expect(body(SCRIPT, "office_disable")[0]).toBe('  admin disable "$1"');
+    // The branch of an answer that names apps: the office refused, root stops
+    // them and asks again.
+    const named = all.findIndex((l) => /^ {2}if \(\(\$\{#APP_NAMES/.test(l));
+    const namedEnd = all.findIndex((l, i) => i > named && l === "  fi");
+    expect(named).toBeGreaterThan(-1);
+    const keep = all.slice(named, namedEnd);
+    expect(stepsOf(all.slice(0, named))).toEqual(["office-disable"]);
+    expect(stepsOf(keep)).toEqual(["apps-stop", "office-disable"]);
+    const disable = [...all.slice(0, named), ...all.slice(namedEnd + 1)];
     // disable() itself changes nothing on the user but through the office.
-    expect(stepsOf(disable)).toEqual(["office-disable"]);
-    const office = disable.findIndex((l) => /\badmin disable\b/.test(l));
+    expect(plain(stepsOf(disable))).toEqual(["office-disable"]);
+    const office = disable.findIndex((l) => /\boffice_disable\b/.test(l));
     const stays = disable.findIndex((l) => /\.userStays\b/.test(l));
     const made = disable.findIndex((l) =>
       /^\s*disable_systemd "\$member"/.test(l),
@@ -203,18 +221,17 @@ describe("OsUsers.tla copies the steps of the root command in order", () => {
     // The userStays branch returns before any teardown.
     const staysEnd = disable.findIndex((l, i) => i > stays && l === "  fi");
     expect(disable.slice(stays, staysEnd)).toContain("    return 0");
-    expect(tuple("DISABLE_SHARED_STEPS")).toEqual(
-      stepsOf(disable.slice(0, staysEnd + 1)),
-    );
-
-    expect(tuple("DISABLE_STEPS")).toEqual([
-      "office-disable",
-      ...stepsOf(body(SCRIPT, "disable_systemd")),
-    ]);
-    expect(tuple("DISABLE_ADOPTED_STEPS")).toEqual([
-      "office-disable",
-      ...stepsOf(body(SCRIPT, "disable_adopted")),
-    ]);
+    for (const [kind, steps] of [
+      ["SHARED_", stepsOf(disable.slice(stays, staysEnd + 1))],
+      ["", stepsOf(body(SCRIPT, "disable_systemd"))],
+      ["ADOPTED_", stepsOf(body(SCRIPT, "disable_adopted"))],
+    ] as const) {
+      expect(tuple(`KEEP_${kind}STEPS`)).toEqual([...stepsOf(keep), ...steps]);
+      expect(tuple(`DISABLE_${kind}STEPS`)).toEqual([
+        "office-disable",
+        ...plain(steps),
+      ]);
+    }
   });
 
   // The model's kill-all ends every process of the uid in one step: kill -1
@@ -380,6 +397,9 @@ describe("the model reads what the block copies", () => {
     "MCRootGrant",
     "MCAdoptedSharedGroup",
     "MCReopenOther",
+    "MCAppsShared",
+    "MCAppsAdopted",
+    "MCAppsReopen",
   ])("%s runs the code's step orders", (model) => {
     const cfg = readFileSync(join(HERE, `${model}.cfg`), "utf8");
     const bound = (constant: string) =>
@@ -390,12 +410,14 @@ describe("the model reads what the block copies", () => {
       ResumeOrder: bound("ResumeOrder"),
       NewOrder: bound("NewOrder"),
       ExistingOrder: bound("ExistingOrder"),
+      KeepOrder: bound("KeepOrder"),
     }).toEqual({
       DisableOrder: "DISABLE_STEPS",
       ReopenOrder: "REOPEN_STEPS",
       ResumeOrder: "RESUME_STEPS",
       NewOrder: "ENABLE_NEW_STEPS",
       ExistingOrder: "ENABLE_EXISTING_STEPS",
+      KeepOrder: "KEEP_STEPS",
     });
     // Task 41ecf13c: the code refuses a primary group that is not the
     // user's own (check_existing_user and the trusted check).
@@ -403,6 +425,9 @@ describe("the model reads what the block copies", () => {
     // Task 7db754d2: the code reopens a made user only for a member that
     // ran on it (enable, ran_on).
     expect(cfg).toMatch(/^\s*ReopenOnlyRan\s*=\s*TRUE\s*$/m);
+    // Task 0b07e33e: the code stops the apps, twice, when it keeps the files.
+    expect(cfg).toMatch(/^\s*StopApps\s*=\s*TRUE\s*$/m);
+    expect(cfg).toMatch(/^\s*CheckApps\s*=\s*TRUE\s*$/m);
   });
 
   // MCAdoptedSharedGroup holds only if go-on's refusal runs in it (a model
@@ -420,5 +445,19 @@ describe("the model reads what the block copies", () => {
     const check = readFileSync(join(HERE, "check.sh"), "utf8");
     expect(check).toMatch(/\[W_ReopenRefused\]=MCReopenOther\b/);
     expect(check).toMatch(/\bW_ReopenRefused\b(?![\]=])/);
+  });
+
+  // Task 0b07e33e: each apps model holds only if a disable that keeps the
+  // files finds an app in it.
+  it.each([
+    ["W_AppsStopRefused", "MCAppsShared"],
+    ["W_AppsCheckedShared", "MCAppsShared"],
+    ["W_AppsCheckedAdopted", "MCAppsAdopted"],
+    ["W_AppsCheckedLast", "MCAppsReopen"],
+    ["W_AppsAfterReopen", "MCAppsReopen"],
+  ])("%s is reached in %s", (witness, model) => {
+    const check = readFileSync(join(HERE, "check.sh"), "utf8");
+    expect(check).toContain(`[${witness}]=${model}`);
+    expect(check).toMatch(new RegExp(`\\b${witness}\\b(?![\\]=])`));
   });
 });

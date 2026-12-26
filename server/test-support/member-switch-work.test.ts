@@ -65,7 +65,8 @@ import {
 } from "./host-work-stand-ins.ts";
 import { isolateMember, type IsolatedMember } from "./member-host-fixture.ts";
 
-// "off, files kept": disable with keepFiles, which stops no app.
+// "off, files kept": disable with keepFiles, which moves no file and gives the
+// apps up.
 const SWITCHES = ["on", "off", "off, files kept"] as const;
 type Switch = (typeof SWITCHES)[number];
 
@@ -213,6 +214,11 @@ async function world(kind: Switch, o: WorldOptions = {}) {
         return [];
       },
       appsArrive: () => {},
+      appsGiveUp: async () => {
+        leaving = true;
+        await left.promise;
+        return { left: [] };
+      },
       ...over,
     });
   deps();
@@ -356,7 +362,7 @@ async function expectTerminalOn(
 }
 
 describe("while a member's own OS user is switched", () => {
-  for (const kind of ["on", "off"] as const)
+  for (const kind of SWITCHES)
     it(`${kind}: nothing starts for their agents and nothing changes them; then work starts on the new host`, async () => {
       const w = await world(kind);
       const other = await w.inRoom("SwitchBob");
@@ -642,6 +648,7 @@ describe("while a member's own OS user is switched", () => {
           : ++calls <= lostCalls
             ? "lost"
             : "answers";
+      w.appsLeft();
       const { body } = await w.switchOver();
       expect(body.ok).toBe(ok);
       if (!ok) expect(String(body.reason)).toContain("nohup-job");
@@ -819,27 +826,23 @@ describe("a member's calls that name no agent, while their OS user is switched",
         ]);
         one.end();
       }
-      if (kind === "off, files kept")
-        await until(() => memberSwitchRunning(w.alice.id) === false, "over");
-      else await w.held();
+      await w.held();
       expect(await prompted).toBeInstanceOf(AgentMovingError);
       expect((await listed).body).toMatchObject({ models: [] });
       expect((await listed).body).toHaveProperty("error");
 
-      if (kind !== "off, files kept") {
-        const seen = calls.length;
-        // One reason for the list that the switch cut and for one in it.
-        expect((await list()).body).toEqual((await listed).body);
-        expect(await prompt()).toBeInstanceOf(AgentMovingError);
-        for (const what of ["login", "disconnect"] as const)
-          expect([what, ...answered(await login(what))]).toEqual([
-            what,
-            ...MOVING,
-          ]);
-        expect(calls.length).toBe(seen);
-        expect(w.sessionsOf(w.id).flatMap((s) => s.sent)).toEqual([]);
-        w.appsLeft();
-      }
+      const seen = calls.length;
+      // One reason for the list that the switch cut and for one in it.
+      expect((await list()).body).toEqual((await listed).body);
+      expect(await prompt()).toBeInstanceOf(AgentMovingError);
+      for (const what of ["login", "disconnect"] as const)
+        expect([what, ...answered(await login(what))]).toEqual([
+          what,
+          ...MOVING,
+        ]);
+      expect(calls.length).toBe(seen);
+      expect(w.sessionsOf(w.id).flatMap((s) => s.sent)).toEqual([]);
+      w.appsLeft();
       expect((await over).body).toMatchObject({ ok: true });
       await until(
         () => w.sessionsOf(w.id).some((s) => s.sent.length > 0),

@@ -11,7 +11,10 @@
 // - an app whose owner may not run apps any more is not started on the new
 //   host (task 009f2031);
 // - a public app is private before the first teardown, and leaves its sandbox
-//   only after its own (task b7fb422c).
+//   only after its own (task b7fb422c);
+// - a disable that keeps the files gives the apps up: each one is stopped, by
+//   her runner or by root, or the answer names those that may still run (task
+//   0b07e33e).
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,6 +27,7 @@ import {
 } from "../app-supervisor-router.ts";
 import {
   appsArrive,
+  appsGiveUp,
   appsLeave,
   madePrivateLine,
   setMemberAppMoveDeps,
@@ -68,7 +72,7 @@ function setup(start: "office" | "member") {
     home: HOME,
     agentRoot: AGENT_ROOT,
   });
-  let where = start;
+  let where: "office" | "member" | "away" = start;
   let key: object = {};
   const barred = new Set<string>();
   const router = createAppSupervisorRouter({
@@ -84,15 +88,17 @@ function setup(start: "office" | "member") {
     target: (): AppOwnerTarget =>
       where === "office"
         ? { kind: "office" }
-        : {
-            kind: "member",
-            key,
-            uid: 4711,
-            socketPath: "/run/alice.sock",
-            home: HOME,
-            agentRoot: AGENT_ROOT,
-            runtimeBinDir: "/share/alice/runtime/current",
-          },
+        : where === "away"
+          ? { kind: "not_ready" }
+          : {
+              kind: "member",
+              key,
+              uid: 4711,
+              socketPath: "/run/alice.sock",
+              home: HOME,
+              agentRoot: AGENT_ROOT,
+              runtimeBinDir: "/share/alice/runtime/current",
+            },
     memberName: () => "Alice",
     startRefusal: (name) =>
       barred.has(name)
@@ -109,6 +115,7 @@ function setup(start: "office" | "member") {
   // The sandbox side, as office-apps.ts wires it: `sandbox` has the busy apps
   // and the ones whose record cannot be written.
   const sandbox = { busy: new Set<string>(), stuck: new Set<string>() };
+  const notWanted: string[] = [];
   const flag = (name: string, patch: Partial<AppRecord>): AppRecord => {
     const at = apps.findIndex((app) => app.name === name);
     return (apps[at] = { ...apps[at]!, ...patch });
@@ -124,6 +131,7 @@ function setup(start: "office" | "member") {
       return true;
     },
     revokeToken: (name) => void hashes.delete(name),
+    notWanted: (name) => void notWanted.push(name),
     syncSecrets: () => void order.push("secrets"),
     sandbox: {
       busy: (name) => sandbox.busy.has(name),
@@ -151,8 +159,10 @@ function setup(start: "office" | "member") {
     log,
     order,
     sandbox,
+    notWanted,
     barred,
-    moveTo: (next: "office" | "member") => {
+    // "away": her runner is not connected.
+    moveTo: (next: "office" | "member" | "away") => {
       where = next;
       key = {};
     },
@@ -472,5 +482,159 @@ describe("a public app that moves", () => {
       ["hello", false, true],
       ["idle", false, true],
     ]);
+  });
+});
+
+// Task 0b07e33e. Alice and Bob run as one OS user, each with apps on its user
+// manager. The office may forget her record only when each app of hers is
+// stopped: afterwards the office reads them as its own, with no unit.
+describe("a disable that keeps the files gives her apps up", () => {
+  const PUBLIC = { public: true, isolated: true } as const;
+  // Its state on her host. (The fake office names units in its own way.)
+  const unit = (s: ReturnType<typeof setup>, name: string) =>
+    [...s.runner.units].find(([id]) => id.endsWith(`-${name}.service`))?.[1];
+  // hello and idle are hers and run; shared is Bob's and runs.
+  function shared(over: Partial<AppRecord> = {}) {
+    const s = setup("member");
+    s.apps.push({ ...record("shared"), userId: "u-bob", username: "Bob" });
+    for (const app of s.apps) {
+      s.router.install(app);
+      s.hashes.set(app.name, `old-${app.name}`);
+    }
+    expect(s.apps.map((app) => unit(s, app.name))).toEqual([
+      "active",
+      "active",
+      "active",
+    ]);
+    // After the start: the fake host has no sandbox to start one in.
+    s.apps[0] = { ...s.apps[0]!, ...over };
+    return s;
+  }
+  const expectGivenUp = (
+    s: ReturnType<typeof setup>,
+    answer: Awaited<ReturnType<typeof appsGiveUp>>,
+  ) => {
+    expect("left" in answer && answer.left.map((app) => app.name)).toEqual([
+      "hello",
+      "idle",
+    ]);
+    // No token of hers works, and no boot starts her apps in the office.
+    expect([...s.hashes.keys()]).toEqual(["shared"]);
+    expect(s.notWanted.toSorted()).toEqual(["hello", "idle"]);
+    // Nothing runs in the office in their place.
+    expect(s.office.calls.filter((c) => c.startsWith("install:"))).toEqual([]);
+    expect(unit(s, "shared")).toBe("active");
+    expect(s.runner.appFiles("shared")).not.toEqual([]);
+  };
+  // She keeps her record: each app may run, and nothing of it was given up.
+  const expectKept = (
+    s: ReturnType<typeof setup>,
+    answer: Awaited<ReturnType<typeof appsGiveUp>>,
+  ) => {
+    if (!("mayRun" in answer)) throw new Error("the apps were given up");
+    expect(answer.mayRun).toEqual(
+      ["hello", "idle"].map((name) => ({
+        name,
+        unit: s.router.unitName(name),
+      })),
+    );
+    expect(answer.reason).not.toBe("");
+    expect([...s.hashes.keys()].toSorted()).toEqual([
+      "hello",
+      "idle",
+      "shared",
+    ]);
+    expect(s.notWanted).toEqual([]);
+    return answer;
+  };
+
+  // MUTANTS: no teardown (dies on the units); every app on the runner (dies
+  // on shared); the tokens kept (dies on the hashes); the run intent kept
+  // (dies on notWanted: the next boot of the office starts them there).
+  it("stops them through her runner, and no app of the other member", async () => {
+    const s = shared();
+    expectGivenUp(s, await appsGiveUp(ALICE, []));
+    expect([unit(s, "hello"), unit(s, "idle")]).toEqual([
+      "inactive",
+      "inactive",
+    ]);
+    expect([s.runner.appFiles("hello"), s.runner.appFiles("idle")]).toEqual([
+      [],
+      [],
+    ]);
+  });
+
+  // MUTANTS: a runner that is not ready counts as "nothing runs"; the apps
+  // are given up when root stopped only some.
+  it.each([
+    ["none", []],
+    ["only some", ["hello"]],
+    ["only another member's", ["shared"]],
+  ])(
+    "names them all while her runner is not ready and root stopped %s",
+    async (_which, stopped) => {
+      const s = shared();
+      s.moveTo("away");
+      expectKept(s, await appsGiveUp(ALICE, stopped));
+    },
+  );
+
+  // MUTANT: the public app keeps its flags (the office would show it as its
+  // own public app, with no sandbox proved).
+  it("gives them up when root stopped each one, and a public app is private", async () => {
+    const s = shared(PUBLIC);
+    s.moveTo("away");
+    const answer = await appsGiveUp(ALICE, ["idle", "hello"]);
+    expectGivenUp(s, answer);
+    expect("left" in answer && madePrivateLine(answer.left)).toContain("hello");
+    expect([s.apps[0]!.public === true, s.apps[0]!.isolated === true]).toEqual([
+      false,
+      false,
+    ]);
+  });
+
+  // Her runner connects after root stopped them, and its connect starts an
+  // app that has no unit (office-apps.ts). MUTANT: the names of root are
+  // taken as proof while her runner answers.
+  it("stops an app that her runner started again after root stopped it", async () => {
+    const s = shared();
+    expectGivenUp(s, await appsGiveUp(ALICE, ["hello", "idle"]));
+    expect([unit(s, "hello"), unit(s, "idle")]).toEqual([
+      "inactive",
+      "inactive",
+    ]);
+  });
+
+  // A runner that is connected and does not work must not hold the disable:
+  // root stops the units again after the record is gone.
+  it("gives them up when root stopped each one and her runner fails", async () => {
+    const s = shared();
+    s.runner.setManager("busFails");
+    expectGivenUp(s, await appsGiveUp(ALICE, ["hello", "idle"]));
+  });
+
+  // MUTANT: a stop that fails counts as stopped.
+  it("names them all when her runner cannot stop one, with the app that is private now", async () => {
+    const s = shared(PUBLIC);
+    s.runner.setManager("busFails");
+    const answer = expectKept(s, await appsGiveUp(ALICE, []));
+    expect(answer.madePrivate).toContain("hello");
+    expect(answer.reason).toContain("hello");
+  });
+
+  // A sandbox move in flight can start the app after root's stop.
+  it("keeps the record while an app moves into or out of its sandbox, also when root stopped it", async () => {
+    const s = shared();
+    s.moveTo("away");
+    s.sandbox.busy.add("idle");
+    expectKept(s, await appsGiveUp(ALICE, ["hello", "idle"]));
+  });
+
+  // MUTANT: a member with no app must have a runner that is ready (a broken
+  // record could never be forgotten).
+  it("has nothing to stop for a member with no app", async () => {
+    const s = shared();
+    s.moveTo("away");
+    expect(await appsGiveUp("u-carol", [])).toEqual({ left: [] });
   });
 });

@@ -4,7 +4,8 @@
 // (member-host-fixture.ts); each step of the move is a recording dep. The
 // properties: the refusals come before any hold (not isolated, not
 // connected, a move in progress); keepFiles holds and forgets the member with
-// no move; a disable holds, plans and moves after the hold, writes the pins
+// no move, and only when each of the member's apps is stopped (task 0b07e33e);
+// a disable holds, plans and moves after the hold, writes the pins
 // after the files, removes the member's copy after the pins, and forgets the
 // record last; a failure at any step keeps the record and the member's copy,
 // undoes the office's side once it was written, and releases.
@@ -21,11 +22,24 @@ import {
   memberShareOf,
   onMemberHostForgotten,
 } from "../member-hosts.ts";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { setMemberShareRoot } from "../member-runtime.ts";
-import { memberOsUserState } from "../member-os-users.ts";
+import {
+  forgetMemberOsUser,
+  memberOsUsersPath,
+  memberOsUserState,
+  recordMemberOsUser,
+  reloadMemberOsUsers,
+} from "../member-os-users.ts";
 import { officeAgentHost, type AgentHost } from "../agent-host.ts";
 import type { MemberMoveOutPlan, MoveOutResult } from "../member-move-out.ts";
 import {
@@ -246,6 +260,147 @@ describe("disable", () => {
     expect(second?.body.error).toBe("move_in_progress");
     expect(holdsAsked).toBe(1);
     expect((await first).body).toMatchObject({ ok: true });
+  });
+});
+
+// Task 0b07e33e. The stop itself is member-app-move.test.ts; here it answers
+// from a table. The root command reads the answer: a refusal keeps the record
+// and names the units for root to stop, and the next call says which root did.
+describe("a disable that gives the apps up", () => {
+  const UNIT = "isomux-app-gallery.service";
+  const MAY_RUN = {
+    mayRun: [{ name: "gallery", unit: UNIT }],
+    reason: "gallery may still run",
+    madePrivate: null,
+  };
+  let asked: { userId: string; stopped: readonly string[]; kind: string }[];
+  function gives(
+    answer: Awaited<ReturnType<MemberUserAdminDeps["appsGiveUp"]>>,
+  ) {
+    asked = [];
+    moveDeps(undefined, false, [], {
+      appsGiveUp: async (userId, stopped) => {
+        steps.push("apps");
+        asked.push({ userId, stopped, kind: memberOsUserState(userId).kind });
+        return answer;
+      },
+    });
+  }
+  // The member's entry, as a hand edit left it.
+  function breakRecord() {
+    const entries = JSON.parse(
+      readFileSync(memberOsUsersPath(), "utf8"),
+    ) as Record<string, unknown>;
+    entries[alice] = { name: 7 };
+    writeFileSync(memberOsUsersPath(), JSON.stringify(entries));
+    reloadMemberOsUsers();
+    expect(memberOsUserState(alice).kind).toBe("broken");
+  }
+
+  // MUTANTS: the record forgotten all the same (dies on the kind); the units
+  // not named (root could stop none).
+  it("keeps the record while an app may run, and names its unit", async () => {
+    gives(MAY_RUN);
+    const { status, body } = await disable({ keepFiles: true });
+    expect([status, body]).toEqual([
+      200,
+      {
+        ok: false,
+        ready: false,
+        reason: expect.stringContaining("gallery"),
+        appsMayRun: [{ name: "gallery", unit: UNIT }],
+      },
+    ]);
+    expect(steps).toEqual(["hold", "held", "apps", "release"]);
+    expect(asked).toEqual([{ userId: alice, stopped: [], kind: "isolated" }]);
+    expect(memberOsUserState(alice).kind).toBe("isolated");
+    expect(memberHostConnected(alice)).toBe(true);
+  });
+
+  // Root closes the OS user only when no other member runs as it, and must
+  // read that under its own lock: the first answer says it too. The line on
+  // the private app is lost at the next call, where the app is private.
+  it("says that the user stays, and which public app is private, while an app may run", async () => {
+    const bob = createMember(`DisBob${created.length}`, { role: "member" });
+    if (!bob.ok) throw new Error(bob.error);
+    created.push(bob.user.id);
+    const state = memberOsUserState(alice);
+    if (state.kind !== "isolated") throw new Error("not isolated");
+    recordMemberOsUser(bob.user.id, state.osUser);
+    try {
+      gives({ ...MAY_RUN, madePrivate: "gallery is private now" });
+      expect((await disable({ keepFiles: true })).body).toMatchObject({
+        ok: false,
+        userStays: true,
+        warnings: ["gallery is private now"],
+        appsMayRun: [{ name: "gallery", unit: UNIT }],
+      });
+    } finally {
+      forgetMemberOsUser(bob.user.id);
+    }
+  });
+
+  it("forgets the record when each app is stopped, with the names that root stopped passed on", async () => {
+    gives({ left: [{ name: "gallery", running: true, madePrivate: true }] });
+    const { body } = await disable({
+      keepFiles: true,
+      appsStopped: ["gallery"],
+    });
+    expect(asked).toEqual([
+      { userId: alice, stopped: ["gallery"], kind: "isolated" },
+    ]);
+    expect(body).toEqual({
+      ok: true,
+      kept: true,
+      warnings: [expect.stringContaining("gallery")],
+    });
+    expect(memberOsUserState(alice).kind).toBe("none");
+  });
+
+  // A broken record takes this branch with no keepFiles. Its reason says what
+  // an owner has to repair.
+  it("keeps a broken record while an app may run, and says why it is broken", async () => {
+    breakRecord();
+    const state = memberOsUserState(alice);
+    if (state.kind !== "broken") throw new Error("not broken");
+    gives(MAY_RUN);
+    const { body } = await disable();
+    expect(body).toMatchObject({
+      ok: false,
+      appsMayRun: [{ name: "gallery", unit: UNIT }],
+    });
+    expect(body.reason).toContain(state.reason);
+    expect(body.reason).toContain("gallery");
+    expect(memberOsUserState(alice).kind).toBe("broken");
+    // The root command finds no OS user in it, and prints this.
+    const info = await handleMemberUserAdmin("/admin/member-user/info", {
+      member: alice,
+    });
+    expect(await info.json()).toMatchObject({
+      state: "broken",
+      osUser: null,
+      reason: state.reason,
+    });
+  });
+
+  it("forgets a broken record of a member with no app that may run", async () => {
+    breakRecord();
+    gives({ left: [] });
+    expect((await disable()).body).toEqual({ ok: true, kept: true });
+    expect(memberOsUserState(alice).kind).toBe("none");
+  });
+
+  it("refuses an appsStopped that is not a list of names, and holds nothing", async () => {
+    gives({ left: [] });
+    for (const appsStopped of ["gallery", [7], { gallery: true }, null]) {
+      const { status, body } = await disable({ keepFiles: true, appsStopped });
+      expect([appsStopped, status, body.error]).toEqual([
+        appsStopped,
+        400,
+        "bad_request",
+      ]);
+    }
+    expect(steps).toEqual([]);
   });
 });
 

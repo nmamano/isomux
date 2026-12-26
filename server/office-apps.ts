@@ -670,6 +670,7 @@ export async function bootApps({
       supervisor: appSupervisor,
       provisionToken: provisionAppToken,
       revokeToken: (name) => appTokens.revoke(name),
+      notWanted: (name) => void appRegistry.update(name, { shouldRun: false }),
       syncSecrets: () => appSecrets.syncNow(),
       sandbox: {
         busy: (name) => publicApps.busy(name),
