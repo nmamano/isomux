@@ -806,7 +806,7 @@ export const MEMBER_INTERRUPT_NOTE =
 // The member spoke on while the turn that had their first words had run no
 // tool (a call, task d49f6630).
 export const CALL_WORDS_NOTE =
-  "[Isomux: these words came while you worked on the message before, and stopped that turn. Its answer was not read out: answer that message too.]";
+  "[Isomux: these words came while you worked on the message before, and stopped that turn. At most a part of its answer was read out: answer that message too.]";
 // Messages a conversation change carried to the next session (QueuedMessage.
 // carried) were written for the context before it.
 export const CARRIED_NOTE_ONE =

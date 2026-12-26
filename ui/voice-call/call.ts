@@ -32,7 +32,8 @@ export const VOICE_QUIET_MS = 700;
 export const NOISE_AFTER_MS = 4_000;
 // Sound this long with no written words: the session is replaced, once.
 export const NO_WORDS_MS = 8_000;
-// During a turn, an update is said only after this much silence.
+// During a turn, a text after the first one is said only after this much
+// silence.
 export const UPDATE_AFTER_MS = 20_000;
 // No speech from either side and no work by the agent: the call ends.
 export const SILENCE_ENDS_MS = 120_000;
@@ -184,13 +185,16 @@ interface Turn {
   others: boolean;
   // The messages of this page that it holds.
   ids: string[];
+  // The first text after the member's words, which is read at once. ready: it is
+  // there, and not read yet.
+  first: "wanted" | "ready" | null;
   // It ran a tool.
   tools: boolean;
   // The text entries after the last tool step.
   texts: { id: string; text: string }[];
   // The newest text, also from before a tool step.
   newest: { id: string; text: string } | null;
-  // The ids of the updates that the voice has said.
+  // The ids of the texts that were read while it ran.
   said: Set<string>;
   noUpdate: boolean;
   // A command of the engine: an end with no text is no failure.
@@ -202,6 +206,8 @@ interface Turn {
   interrupted: boolean;
   // When the turn went quiet; null while it runs or waits for an answer.
   endedAt: number | null;
+  // It is over, and its texts are not told.
+  silent: boolean;
 }
 
 function newTurn(before = false): Turn {
@@ -210,6 +216,7 @@ function newTurn(before = false): Turn {
     mine: false,
     others: false,
     ids: [],
+    first: null,
     tools: false,
     texts: [],
     newest: null,
@@ -220,6 +227,7 @@ function newTurn(before = false): Turn {
     error: false,
     interrupted: false,
     endedAt: null,
+    silent: false,
   };
 }
 
@@ -232,11 +240,20 @@ interface Outgoing {
   retryAt: number | null;
 }
 
+// Texts of a turn that still runs, to read out now.
+interface Update {
+  turn: Turn;
+  ids: string[];
+  first: boolean;
+}
+
 // A text that is read out now.
 interface Telling {
   text: string;
   // Of the office, not the agent's words.
   line: boolean;
+  // Read while its turn ran.
+  update: Update | null;
   reading: Reading | null;
   // A turn of the member began, and is not judged yet.
   paused: boolean;
@@ -422,7 +439,11 @@ export class VoiceCall {
       this.turn.endedAt = this.deps.now();
     }
     // Also in another person's turn: the member's words wait behind it.
-    if (asks) this.lines.push(this.deps.line("prompt"));
+    if (asks) {
+      this.lines.push(this.deps.line("prompt"));
+      // That line takes its place: after the OK it would be old.
+      if (this.turn.first === "ready") this.turn.first = null;
+    }
     this.show();
   }
 
@@ -443,6 +464,7 @@ export class VoiceCall {
       if (starts === "handoffNote") this.turn.others = true;
       else if (mine) {
         this.turn.mine = true;
+        this.turn.first = "wanted";
         this.turn.engineCommand = starts === "engineCommand";
         this.turn.ends = false;
         this.turn.ids.push(id);
@@ -472,6 +494,7 @@ export class VoiceCall {
         else if (entry.content.trim()) {
           turn.newest = { id: entry.id, text: entry.content };
           turn.texts.push(turn.newest);
+          if (turn.first === "wanted") turn.first = "ready";
           turn.error = false;
         }
         break;
@@ -921,6 +944,7 @@ export class VoiceCall {
     if (at === 0) {
       // Nothing of it was heard: it waits, for the newer answer too.
       if (telling.line) this.lines.unshift(telling.text);
+      else if (telling.update) this.takeBack(telling.text, telling.update);
       else this.answers.unshift({ text: telling.text, line: false });
       return;
     }
@@ -931,6 +955,19 @@ export class VoiceCall {
         ? text
         : // Not from the middle of a word.
           text.slice(-MAX_HEARD_CHARS).replace(/^\S{0,30}\s+/, "");
+  }
+
+  // An update that made no sound yet. While its turn runs it can be due again;
+  // after that it is told only as a part of the turn's answer.
+  private takeBack(text: string, { turn, ids, first }: Update): void {
+    for (const id of ids) turn.said.delete(id);
+    if (turn === this.turn) {
+      if (first && turn.first === null && !this.prompt) turn.first = "ready";
+    } else if (
+      !turn.silent &&
+      this.unsaid(turn, turn.ends).some(({ id }) => ids.includes(id))
+    )
+      this.answers.unshift({ text, line: false });
   }
 
   private allRead(): boolean {
@@ -964,8 +1001,7 @@ export class VoiceCall {
     const line = this.lines.shift();
     if (line !== undefined) this.read(line, true);
     else if (this.answers.length === 0) {
-      const text = this.update(now);
-      if (text) this.read(text, false);
+      this.readUpdate(now);
     } else if (!this.newerAnswerComes(now)) {
       const part = this.nextAnswers();
       this.read(part.text, part.line);
@@ -986,11 +1022,16 @@ export class VoiceCall {
     return { text, line: first.line };
   }
 
-  private read(text: string, line: boolean): void {
+  private read(
+    text: string,
+    line: boolean,
+    update: Update | null = null,
+  ): void {
     if (!text) return;
     const telling: Telling = {
       text,
       line,
+      update,
       reading: null,
       paused: false,
       echoed: false,
@@ -1048,21 +1089,45 @@ export class VoiceCall {
     return now - since < JOIN_WAIT_MS;
   }
 
-  // The newest text of a long turn, after a long silence.
-  private update(now: number): string | null {
-    if (!this.working || !this.readable()) return null;
+  // While the turn runs: the first text after the member's words at once, and
+  // later ones after a long silence.
+  private readUpdate(now: number): void {
+    const { turn } = this;
+    if (!this.working || !this.readable()) return;
+    const first = turn.first === "ready";
     const since = Math.max(
       this.voiceAt,
       this.heardAt,
       this.saidAt,
       this.workingSince,
     );
-    if (now - since < UPDATE_AFTER_MS) return null;
-    const { newest, texts, said } = this.turn;
-    if (!newest || said.has(newest.id)) return null;
-    // The older ones are old news.
-    for (const { id } of [...texts, newest]) said.add(id);
-    return this.cut(this.deps.speakable(newest.text)) || null;
+    if (!first && now - since < UPDATE_AFTER_MS) return;
+    const texts = this.unsaid(turn, true);
+    const text = this.spoken(texts);
+    if (!text) {
+      // Only code, for example: the next text can have words.
+      if (first) turn.first = "wanted";
+      return;
+    }
+    const ids = texts.map(({ id }) => id);
+    for (const id of ids) turn.said.add(id);
+    if (first) turn.first = null;
+    this.read(text, false, { turn, ids, first });
+  }
+
+  // What was not read yet of the texts after the last tool step. older: when
+  // there is none after it, the newest one from before it.
+  private unsaid(turn: Turn, older: boolean): Turn["texts"] {
+    const { texts, newest, said } = turn;
+    const from = older && texts.length === 0 && newest ? [newest] : texts;
+    return from.filter(({ id }) => !said.has(id));
+  }
+
+  // "" when they hold nothing to read out.
+  private spoken(texts: Turn["texts"]): string {
+    return this.cut(
+      this.deps.speakable(texts.map(({ text }) => text).join("\n\n")),
+    );
   }
 
   private cut(text: string): string {
@@ -1096,23 +1161,20 @@ export class VoiceCall {
     // Nothing is read out after it, so the next words get their own tone.
     if (turn.mine && (turn.noUpdate || cut) && !turn.interrupted)
       this.toned = false;
-    if (!readable || turn.interrupted || (cut && !turn.ends)) return;
+    const failed = turn.error && !cut;
+    const untold = !readable || turn.interrupted || (cut && !turn.ends);
+    turn.silent = untold || failed;
+    if (untold) return;
     // Words that this turn did not answer go to the agent first.
     if (turn.ends && !this.memberWaits()) this.ending = true;
-    if (turn.error && !cut) {
+    if (failed) {
       this.lineWaits("failed");
       return;
     }
     // An answer from before the tool call that ended the call is its last one.
-    const texts =
-      turn.ends && turn.texts.length === 0 && turn.newest
-        ? [turn.newest]
-        : turn.texts;
-    const left = texts.filter(({ id }) => !turn.said.has(id));
+    const left = this.unsaid(turn, turn.ends);
     if (left.length > 0) {
-      const text = this.cut(
-        this.deps.speakable(left.map((t) => t.text).join("\n\n")),
-      );
+      const text = this.spoken(left);
       if (text) this.answerWaits(text);
       else this.lineWaits("onScreen");
       return;

@@ -1,13 +1,26 @@
 // A call with an agent (task d49f6630): what goes to the agent, what is read
-// out and when, when the live session is replaced and when the call ends.
-// VoiceCall gets a fake session, a fake speaker, a fake office and a clock that
-// moves only in run(), one tick at a time, so a time limit is exact.
+// out and when, when the live session is replaced and when the call ends. The
+// first text after the member's words has its own file, call-first-text.test.ts.
 
 import { describe, expect, it } from "bun:test";
-import type { LogEntry, LogEntryMetadata } from "../../shared/types.ts";
-import type { LogPart } from "../../shared/i18n/log-message.ts";
+import type { LogEntryMetadata } from "../../shared/types.ts";
 import { NO_UPDATE } from "../../shared/no-update.ts";
 import { MAX_SPEAK_WEIGHT, speechWeight } from "../../shared/voice.ts";
+import {
+  CODE,
+  lineOf,
+  SENT_MS,
+  SAID_MS,
+  type Entry,
+  text,
+  tool,
+  result,
+  error,
+  user,
+  system,
+  microtasks,
+  desk,
+} from "../test-support/voice-call-desk.ts";
 import {
   CallStartError,
   EXCHANGES_PER_SESSION,
@@ -24,284 +37,8 @@ import {
   TURN_SETTLE_MS,
   UPDATE_AFTER_MS,
   VOICE_QUIET_MS,
-  VoiceCall,
   WORDS_SETTLE_MS,
-  type CallView,
-  type OfficeLine,
-  type Reading,
-  type ReadingEvents,
-  type VoiceSession,
-  type VoiceSessionEvents,
 } from "./call.ts";
-
-const CODE = "`only code`";
-const lineOf = (kind: OfficeLine) => `<line ${kind}>`;
-// Long enough that words the member said have gone to the agent.
-const SENT_MS = Math.max(MEMBER_QUIET_MS, WORDS_SETTLE_MS) + 300;
-// Long enough that an answer that ended a turn is read.
-const SAID_MS = TURN_SETTLE_MS + MEMBER_DONE_MS + 300;
-
-class FakeSession implements VoiceSession {
-  activated = 0;
-  ended = 0;
-  muted = false;
-  constructor(readonly events: VoiceSessionEvents) {}
-  activate() {
-    this.activated++;
-  }
-  setMuted(muted: boolean) {
-    this.muted = muted;
-  }
-  end() {
-    this.ended++;
-  }
-}
-
-// A text that is read out. It makes no sound until the test plays it.
-class FakeReading implements Reading {
-  at = 0;
-  playing = false;
-  paused = false;
-  stopped = false;
-  over = false;
-  pauses = 0;
-  constructor(
-    readonly text: string,
-    readonly events: ReadingEvents,
-  ) {}
-  sounding() {
-    return this.playing && !this.paused && !this.stopped && !this.over;
-  }
-  position() {
-    return this.at;
-  }
-  pause() {
-    this.paused = true;
-    this.pauses++;
-  }
-  resume() {
-    this.paused = false;
-  }
-  stop() {
-    this.stopped = true;
-  }
-  end(whole: boolean) {
-    this.over = true;
-    this.events.onEnd(whole);
-  }
-}
-
-interface Connect {
-  voice: FakeSession;
-  open(): Promise<void>;
-  fail(error: unknown): Promise<void>;
-}
-
-type Entry = Pick<LogEntry, "kind" | "content"> & {
-  metadata?: LogEntryMetadata;
-  message?: LogEntry["message"];
-};
-const text = (content: string): Entry => ({ kind: "text", content });
-const tool = (): Entry => ({ kind: "tool_call", content: "Bash" });
-const result = (): Entry => ({ kind: "tool_result", content: "ok" });
-const error = (): Entry => ({ kind: "error", content: "boom" });
-const user = (metadata?: LogEntryMetadata): Entry => ({
-  kind: "user_message",
-  content: "words",
-  metadata,
-});
-const system = (key: string): Entry => ({
-  kind: "system",
-  content: "line",
-  message: [{ key } as LogPart],
-});
-
-async function microtasks() {
-  for (let i = 0; i < 12; i++) await Promise.resolve();
-}
-
-// hold: how many of the first connects wait for open() or fail(). Later ones
-// open at once, unless holdLater.
-function desk(opts: { hold?: number; holdLater?: boolean } = {}) {
-  let now = 5_000_000;
-  let ids = 0;
-  let entries = 0;
-  const connects: Connect[] = [];
-  const readings: FakeReading[] = [];
-  // When the tone came.
-  const tones: number[] = [];
-  const sent: { text: string; id: string; at: number; heard?: string }[] = [];
-  const drafts: string[] = [];
-  // What the office answers each send, in order; then it takes every one.
-  const answers: (() => Promise<void>)[] = [];
-  let shown: CallView | null = null;
-
-  const call = new VoiceCall({
-    now: () => now,
-    newId: () => `m${++ids}`,
-    connect: (events) => {
-      const voice = new FakeSession(events);
-      const { promise, resolve, reject } =
-        Promise.withResolvers<VoiceSession>();
-      connects.push({
-        voice,
-        open: async () => {
-          resolve(voice);
-          await microtasks();
-        },
-        fail: async (why) => {
-          reject(why);
-          await microtasks();
-        },
-      });
-      const n = connects.length;
-      const holds = n <= (opts.hold ?? 0) || (opts.holdLater && n > 1);
-      if (!holds) resolve(voice);
-      return promise;
-    },
-    send: (words, id, heard) => {
-      sent.push({ text: words, id, at: now, heard });
-      return answers.shift()?.() ?? Promise.resolve();
-    },
-    read: (words, events) => {
-      // The speaker reads one text at a time.
-      const last = readings.at(-1);
-      expect(last === undefined || last.stopped || last.over).toBe(true);
-      const reading = new FakeReading(words, events);
-      readings.push(reading);
-      return reading;
-    },
-    tone: () => void tones.push(now),
-    draft: (words) => void drafts.push(words),
-    // As the Speak button: code goes, the words stay.
-    speakable: (words) => words.replaceAll(CODE, "").trim(),
-    line: lineOf,
-    onChange: () => {
-      shown = structuredClone(call.view);
-    },
-  });
-
-  // The bar shows only what onChange told it.
-  const checkShown = () => {
-    if (shown) expect(shown).toEqual(call.view);
-  };
-
-  const d = {
-    call,
-    connects,
-    readings,
-    tones,
-    sent,
-    drafts,
-    answers,
-    now: () => now,
-    texts: () => sent.map((m) => m.text),
-    // The session that the member talks to now.
-    get voice(): FakeSession {
-      const live = connects
-        .map((c) => c.voice)
-        .filter((v) => v.activated > 0 && v.ended === 0);
-      expect(live).toHaveLength(1);
-      return live[0];
-    },
-    // The text that is read out now.
-    get reading(): FakeReading {
-      const last = readings.at(-1);
-      expect(last !== undefined && !last.stopped && !last.over).toBe(true);
-      return last!;
-    },
-    // All that was given to read, with the spaces between joined entries
-    // evened out.
-    said: () => readings.map((r) => r.text.replace(/\s+/g, " ").trim()),
-
-    async start(agent = { working: false, prompt: false }) {
-      call.start(agent);
-      await microtasks();
-    },
-    async run(ms: number, each?: () => void) {
-      for (let t = 0; t < ms; t += TICK_MS) {
-        now += TICK_MS;
-        each?.();
-        call.tick();
-        await microtasks();
-        checkShown();
-      }
-    },
-    // Sound in the member's mic, with no words.
-    sound(ms: number) {
-      const { voice } = d;
-      return d.run(ms, () => voice.events.onSound());
-    },
-    // The member begins to speak: sound, and no words yet.
-    begins() {
-      const { events } = d.voice;
-      events.onSound();
-      events.onHearing("");
-    },
-    // One turn of the member's voice. Its words come at its end.
-    async speak(words: string, ms = 800) {
-      const { voice } = d;
-      d.begins();
-      await d.run(ms, () => voice.events.onSound());
-      voice.events.onWords(words);
-      await microtasks();
-    },
-    // The reading sounds from where it is up to this place in its text.
-    async plays(to: number, ms = 1_000) {
-      const { reading } = d;
-      const from = reading.at;
-      reading.playing = true;
-      const ticks = Math.ceil(ms / TICK_MS);
-      let n = 0;
-      await d.run(ms, () => {
-        reading.at = from + Math.round(((to - from) * ++n) / ticks);
-      });
-      expect(reading.at).toBe(to);
-    },
-    // The reading sounds to its end.
-    async tells(ms = 1_000) {
-      const { reading } = d;
-      await d.plays(reading.text.length, ms);
-      reading.end(true);
-      await microtasks();
-    },
-    entry(e: Entry, id = `e${++entries}`) {
-      call.entry({ agentId: "agent-1", timestamp: now, ...e, id });
-    },
-    agent(working: boolean, prompt = false) {
-      call.agentChanged({ working, prompt });
-    },
-    // The member says something, and it goes. Returns its message's id.
-    async ask(words: string) {
-      const before = sent.length;
-      await d.speak(words);
-      await d.run(SENT_MS);
-      expect(sent).toHaveLength(before + 1);
-      return sent[before].id;
-    },
-    // A whole turn of the agent, as a message to an idle agent makes it: the
-    // chat shows the message first.
-    async turn(first: Entry | null, ...rest: Entry[]) {
-      if (first) d.entry(first);
-      d.agent(true);
-      for (const e of rest) d.entry(e);
-      d.agent(false);
-      await d.run(SAID_MS);
-    },
-    // The member asks, and the agent's answer is given to read.
-    async asked(question: string, answer: string) {
-      const id = await d.ask(question);
-      await d.turn(user({ clientMessageId: id }), text(answer));
-      expect(d.reading.text).toBe(answer);
-    },
-    // The same, and it is read to its end.
-    async exchange(question: string, answer: string) {
-      await d.asked(question, answer);
-      await d.tells();
-    },
-  };
-  return d;
-}
 
 const NUMBERS = ["one", "two", "three", "four", "five", "six"];
 
@@ -447,6 +184,8 @@ describe("what is read out at the end of a turn", () => {
     d.entry(user({ clientMessageId: id }));
     d.agent(true);
     d.entry(text("Let me look."));
+    await d.run(SAID_MS);
+    await d.tells();
     d.entry(tool());
     d.entry(result());
     d.entry(text("You have milk."), "answer");
@@ -458,10 +197,10 @@ describe("what is read out at the end of a turn", () => {
     });
     d.entry(text("And two eggs."));
     await d.run(SAID_MS);
-    expect(d.said()).toEqual([]);
+    expect(d.said()).toEqual(["Let me look."]);
     d.agent(false);
     await d.run(SAID_MS + 2_000);
-    expect(d.said()).toEqual(["You have milk. And two eggs."]);
+    expect(d.said()).toEqual(["Let me look.", "You have milk. And two eggs."]);
   });
 
   // The office shows a queued message only once its turn runs.
@@ -499,19 +238,20 @@ describe("what is read out at the end of a turn", () => {
   });
 
   it("is of this page's messages and of the agent's own turns, not of other people's or of a turn from before the call", async () => {
-    const turns: [string, Entry | null, boolean][] = [
+    // read: at once, only after a while or at the end, or never.
+    const turns: [string, Entry | null, "at once" | "later" | "never"][] = [
       [
         "a message typed on this page",
         user({ clientMessageId: "typed" }),
-        true,
+        "at once",
       ],
-      ["a turn the agent starts itself", null, true],
+      ["a turn the agent starts itself", null, "later"],
       [
         "another member's message",
         user({ username: "Mia", clientMessageId: "x" }),
-        false,
+        "never",
       ],
-      ["another agent's message", user({ sender_agent_id: "a-2" }), false],
+      ["another agent's message", user({ sender_agent_id: "a-2" }), "never"],
     ];
     for (const [whose, first, read] of turns) {
       const d = desk();
@@ -520,13 +260,16 @@ describe("what is read out at the end of a turn", () => {
       if (first) d.entry(first);
       d.agent(true);
       d.entry(text("Here it is."));
+      await d.run(SAID_MS);
+      const soon = d.said();
       // Long enough for an update during the turn, too.
       await d.run(UPDATE_AFTER_MS + 2_000);
       d.agent(false);
       await d.run(SAID_MS);
-      expect({ whose, said: d.said() }).toEqual({
+      expect({ whose, soon, said: d.said() }).toEqual({
         whose,
-        said: read ? ["Here it is."] : [],
+        soon: read === "at once" ? ["Here it is."] : [],
+        said: read === "never" ? [] : ["Here it is."],
       });
     }
 
@@ -825,6 +568,25 @@ describe("an answer that waits while newer words are with the agent", () => {
     d.agent(false);
     await d.run(SAID_MS);
     expect(d.said()).toEqual([FIRST, SECOND]);
+  });
+
+  it("is told after the wait when the newer turn has only begun to talk, and then its first text at once", async () => {
+    const d = await crossed();
+    begins(d);
+    d.entry(text("Let me check."));
+    await untilOf(d, JOIN_WAIT_MS - 300);
+    expect(d.said()).toEqual([]);
+    await d.run(800);
+    expect(d.said()).toEqual([FIRST]);
+    await d.tells();
+    await d.run(VOICE_QUIET_MS + 300);
+    expect(d.said()).toEqual([FIRST, "Let me check."]);
+    await d.tells();
+    d.entry(tool());
+    d.entry(text(SECOND));
+    d.agent(false);
+    await d.run(SAID_MS);
+    expect(d.said()).toEqual([FIRST, "Let me check.", SECOND]);
   });
 
   // What the newer turn does, and what is then told before the wait is over.
@@ -1365,73 +1127,92 @@ it("the bar knows what reads: the member's voice, the browser's from its first t
 });
 
 describe("a turn that takes long", () => {
-  it("gives the newest text after 20 s with nothing said, and the end does not repeat it", async () => {
+  // The agent works on it, and its first text was read to its end.
+  async function works() {
     const d = desk();
     await d.start();
     const id = await d.ask("Clean up the list");
-    const quietSince = d.now();
     d.entry(user({ clientMessageId: id }));
     d.agent(true);
+    d.entry(text("On it."));
+    await d.run(SAID_MS);
+    expect(d.reading.text).toBe("On it.");
+    await d.tells();
+    // What was read before this point.
+    const before = d.readings.length;
+    return { d, said: () => d.said().slice(before) };
+  }
+
+  it("gives the newest text after 20 s with nothing said, and the end does not repeat it", async () => {
+    const { d, said } = await works();
+    d.entry(tool());
     d.entry(text("I read the list."));
     d.entry(tool());
     d.entry(text("I am sorting it."));
     d.entry(tool());
-    await d.run(UPDATE_AFTER_MS - (d.now() - quietSince) - SENT_MS - 500);
-    expect(d.said()).toEqual([]);
-    await d.run(2_500);
-    expect(d.said()).toEqual(["I am sorting it."]);
+    await d.run(UPDATE_AFTER_MS - 500);
+    expect(said()).toEqual([]);
+    await d.run(1_000);
+    expect(said()).toEqual(["I am sorting it."]);
 
     // Nothing new to tell: nothing more is said.
     await d.tells();
     await d.run(UPDATE_AFTER_MS + 2_000);
-    expect(d.said()).toHaveLength(1);
+    expect(said()).toHaveLength(1);
 
     d.entry(result());
     d.entry(text("The list is clean."));
     d.agent(false);
     await d.run(SAID_MS);
-    expect(d.said()).toEqual(["I am sorting it.", "The list is clean."]);
+    expect(said()).toEqual(["I am sorting it.", "The list is clean."]);
   });
 
-  it("does not say the answer again when it already went as an update", async () => {
-    const d = desk();
-    await d.start();
-    const id = await d.ask("Clean up the list");
-    d.entry(user({ clientMessageId: id }));
-    d.agent(true);
-    d.entry(text("I look at the list."));
+  // With no tool step between them, both texts are parts of the answer.
+  it("does not say the answer again when it already went as an update, and leaves no part of it out", async () => {
+    const { d, said } = await works();
+    d.entry(tool());
+    d.entry(text("Two lines were double."));
     d.entry(text("The list is clean."));
     await d.run(UPDATE_AFTER_MS + 1_000);
-    expect(d.said()).toEqual(["The list is clean."]);
+    expect(said()).toEqual(["Two lines were double. The list is clean."]);
     await d.tells();
-    // Nor what the update left out: it is old by now.
     d.entry(text("I kept a copy."));
     d.agent(false);
     await d.run(SAID_MS);
-    expect(d.said()).toEqual(["The list is clean.", "I kept a copy."]);
+    expect(said().slice(1)).toEqual(["I kept a copy."]);
+  });
+
+  it("waits 20 s again with an update that the member spoke over before it sounded", async () => {
+    const { d, said } = await works();
+    d.entry(tool());
+    d.entry(text("I am sorting it."));
+    await d.run(UPDATE_AFTER_MS + 1_000);
+    expect(said()).toEqual(["I am sorting it."]);
+    await d.ask("Take your time");
+    await d.run(UPDATE_AFTER_MS - 5_000);
+    expect(said()).toHaveLength(1);
+    await d.run(5_000);
+    expect(said().slice(1)).toEqual(["I am sorting it."]);
   });
 
   it("counts the 20 s from the last speech of either side, and never tells NO_UPDATE", async () => {
-    const d = desk();
-    await d.start();
-    const id = await d.ask("Clean up the list");
-    d.entry(user({ clientMessageId: id }));
-    d.agent(true);
+    const { d, said } = await works();
+    d.entry(tool());
     d.entry(text("I am sorting it."));
     await d.run(UPDATE_AFTER_MS - 5_000);
     await d.speak("Take your time");
     await d.run(UPDATE_AFTER_MS - 5_000);
-    expect(d.said()).toEqual([]);
+    expect(said()).toEqual([]);
     await d.run(6_000);
-    expect(d.said()).toEqual(["I am sorting it."]);
+    expect(said()).toEqual(["I am sorting it."]);
     await d.plays(5, 5_000);
     d.entry(tool());
     d.entry(text("Half of it is done."));
     await d.tells(5_000);
     await d.run(UPDATE_AFTER_MS - 1_000);
-    expect(d.said()).toHaveLength(1);
+    expect(said()).toHaveLength(1);
     await d.run(2_000);
-    expect(d.said().slice(1)).toEqual(["Half of it is done."]);
+    expect(said().slice(1)).toEqual(["Half of it is done."]);
     await d.tells();
 
     d.entry(tool());
@@ -1439,7 +1220,7 @@ describe("a turn that takes long", () => {
     await d.run(UPDATE_AFTER_MS + 2_000);
     d.agent(false);
     await d.run(SAID_MS);
-    expect(d.said()).toHaveLength(2);
+    expect(said()).toHaveLength(2);
   });
 });
 
@@ -1461,10 +1242,11 @@ describe("a prompt on the screen", () => {
     expect(d.call.view.activity).toBe("prompt");
     await d.tells();
 
+    // The line said it: the agent's words from before the OK are old now.
     d.agent(true);
     d.entry(tool());
     d.entry(result());
-    await d.run(500);
+    await d.run(SAID_MS);
     d.agent(false, true);
     await d.run(SAID_MS);
     expect(d.said()).toEqual([lineOf("prompt"), lineOf("prompt")]);
@@ -1475,6 +1257,26 @@ describe("a prompt on the screen", () => {
     d.agent(false);
     await d.run(SAID_MS);
     expect(d.said().slice(2)).toEqual(["It is gone."]);
+  });
+
+  it("does not hold back the first text of the turn when that comes after the OK", async () => {
+    const d = desk();
+    await d.start();
+    const id = await d.ask("Delete the old list");
+    d.entry(user({ clientMessageId: id }));
+    d.agent(true);
+    d.entry(tool());
+    d.agent(false, true);
+    await d.run(SAID_MS);
+    await d.tells();
+    d.agent(true);
+    d.entry(result());
+    d.entry(text("It is gone. I check the other one."));
+    await d.run(SAID_MS);
+    expect(d.said()).toEqual([
+      lineOf("prompt"),
+      "It is gone. I check the other one.",
+    ]);
   });
 
   // The member's words would wait behind it with no sign.
@@ -1988,7 +1790,7 @@ describe("a session of the agent that changes in the call", () => {
   }
   // The voice still reads what comes later.
   async function goesOn(d: Desk) {
-    if (d.readings.at(-1)?.over === false) await d.tells();
+    await d.tellsAny();
     await d.exchange("And eggs", "Eggs too");
     await d.turn(null, text(OWN));
     expect(d.reading.text).toBe(OWN);
@@ -2071,13 +1873,14 @@ describe("a session of the agent that changes in the call", () => {
   });
 
   it("says nothing by itself after a clear, and the member's next words get their tone and their answer", async () => {
-    const cuts: Entry[][] = [
-      [],
-      [tool()],
-      [tool(), result(), text("Eggs are")],
-      [error()],
+    // The first text of an answer sounds at once, in the place of the tone.
+    const cuts: [Entry[], string[]][] = [
+      [[], []],
+      [[tool()], []],
+      [[tool(), result(), text("Eggs are")], ["Eggs are"]],
+      [[error()], []],
     ];
-    for (const [cut, entries] of cuts.entries()) {
+    for (const [cut, [entries, said]] of cuts.entries()) {
       const d = desk();
       await d.start();
       await works(d, ...entries);
@@ -2087,12 +1890,15 @@ describe("a session of the agent that changes in the call", () => {
       await d.run(SAID_MS);
       expect({ cut, before, said: d.said() }).toEqual({
         cut,
-        before: 1,
-        said: [],
+        before: said.length > 0 ? 0 : 1,
+        said,
       });
       await d.ask("What is left");
       await d.run(SAID_MS);
-      expect({ cut, tones: d.tones.length }).toEqual({ cut, tones: 2 });
+      expect({ cut, tones: d.tones.length }).toEqual({
+        cut,
+        tones: before + 1,
+      });
       await goesOn(d);
     }
   });
@@ -2483,36 +2289,41 @@ describe("the agent ends the call", () => {
     isOver(d);
   });
 
-  it("after an answer that it wrote before it ended the call, read once", async () => {
+  it("after an answer that it wrote before it ended the call, or a goodbye after it, read once", async () => {
     const answer = "Milk is on the list. Goodbye.";
-    for (const longTurn of [false, true]) {
-      const d = desk();
-      await d.start();
-      const id = await d.ask("Add milk and end the call");
-      d.entry(user({ clientMessageId: id }));
-      d.agent(true);
-      d.entry(text(answer));
-      // The newest text of a long turn is read before its end.
-      if (longTurn) {
-        await d.run(UPDATE_AFTER_MS + 2_000);
-        await d.tells();
-        await d.run(OVER_MS);
-        isLive(d);
+    const before = [text(answer), ...endCall()];
+    const after = [...endCall(), text(answer)];
+    for (const [order, entries] of Object.entries({ before, after }))
+      for (const longTurn of [false, true]) {
+        const d = desk();
+        await d.start();
+        const id = await d.ask("Add milk and end the call");
+        d.entry(user({ clientMessageId: id }));
+        d.agent(true);
+        for (const e of entries) {
+          d.entry(e);
+          // It is read as soon as it is there, and the turn goes on.
+          if (longTurn && e.kind === "text") {
+            await d.run(SAID_MS);
+            await d.tells();
+            await d.run(OVER_MS);
+            isLive(d);
+          }
+        }
+        d.agent(false);
+        if (!longTurn) {
+          await d.run(SAID_MS);
+          isLive(d);
+          await d.tells();
+        }
+        await d.run(TURN_SETTLE_MS + OVER_MS);
+        expect({ order, longTurn, said: d.said() }).toEqual({
+          order,
+          longTurn,
+          said: [answer],
+        });
+        isOver(d);
       }
-      for (const e of endCall()) d.entry(e);
-      d.agent(false);
-      if (!longTurn) {
-        await d.run(SAID_MS);
-        isLive(d);
-        await d.tells();
-      }
-      await d.run(TURN_SETTLE_MS + OVER_MS);
-      expect({ longTurn, said: d.said() }).toEqual({
-        longTurn,
-        said: [answer],
-      });
-      isOver(d);
-    }
   });
 
   it("not when the tool call after its answer did something else", async () => {
