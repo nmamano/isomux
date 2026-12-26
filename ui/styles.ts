@@ -231,6 +231,12 @@ ${emitThemesCss()}
     display: block;
     margin: 0 auto;
   }
+  /* Mermaid draws the label of an active gantt bar in the colour for text on
+     the bar (taskTextDarkColor, set in ui/log-view/Markdown.tsx), also when
+     the label does not fit and lies beside the bar, on the dark page. */
+  .md-content .mermaid text[class*="taskTextOutside"][fill="#2c2c2c"] {
+    fill: var(--text-primary);
+  }
   /* The wrapper-data-attribute carries the diagram source; .mermaid is
      empty until the effect renders SVG or writes an error message. Empty
      ::before shows a placeholder string so cold loads don't show a blank

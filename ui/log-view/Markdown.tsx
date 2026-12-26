@@ -411,6 +411,7 @@ function getMermaid() {
     const load = import("mermaid").then((mod) => {
       const m = mod.default;
       const page = document.documentElement;
+      const dark = page.getAttribute("data-theme-mode") === "dark";
       // Mermaid measures text on a canvas, which cannot read var(--font-ui).
       const fontFamily = getComputedStyle(page)
         .getPropertyValue("--font-ui")
@@ -419,10 +420,20 @@ function getMermaid() {
         startOnLoad: false,
         // Mermaid 13 gives "dark" and "default" a new look. "classic" is the
         // look the chat has always had.
-        theme:
-          page.getAttribute("data-theme-mode") === "dark"
-            ? "classic-dark"
-            : "classic",
+        theme: dark ? "classic-dark" : "classic",
+        // "classic-dark" draws the done and the active bars of a gantt chart
+        // in almost the same grey. These colours tell them apart.
+        ...(dark
+          ? {
+              themeVariables: {
+                doneTaskBkgColor: "lightgrey",
+                activeTaskBkgColor: "#81b1db",
+                // The text on both kinds of bar. ui/styles.ts names this
+                // colour too, for a label that lies beside its bar.
+                taskTextDarkColor: "#2c2c2c",
+              },
+            }
+          : {}),
         securityLevel: "strict",
         ...(fontFamily ? { fontFamily } : {}),
         // Plain colours. The default writes CSS relative colours, and a Safari
