@@ -18,6 +18,7 @@ import { connect, createServer, type Server } from "net";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import {
+  AgentHostLostError,
   officeAgentHost,
   setOfficeAgentHost,
   type SpawnChildOptions,
@@ -715,6 +716,52 @@ describe("agent runner refusals", () => {
     );
     const child = new RunnerProcess(socketPath, [""]);
     expect(await child.exited).toBe(127);
+  });
+});
+
+// left-processes.ts tells a runner that is gone from one that answers badly.
+describe("a fixed entry without an answer", () => {
+  const lost = async (timeoutMs?: number): Promise<boolean> => {
+    const error = await runRunnerEntry(
+      socketPath,
+      "process-session-end",
+      { nothing: true },
+      timeoutMs,
+    ).then(
+      () => null,
+      (err: unknown) => err,
+    );
+    expect(error).toBeInstanceOf(Error);
+    return error instanceof AgentHostLostError;
+  };
+
+  it("is a lost host only when no runner answered", async () => {
+    expect(await lost()).toBe(true);
+    let end: ((socket: import("net").Socket) => void) | null = (socket) =>
+      socket.end();
+    await fakeRunner((socket) => end?.(socket));
+    expect(await lost()).toBe(true);
+    // Cut off in the middle of its answer.
+    end = (socket) =>
+      socket.end(encodeFrame(FRAME_STDOUT, Buffer.from('[{"pid":')));
+    expect(await lost()).toBe(true);
+    // Connected, and silent until the time limit.
+    end = null;
+    expect(await lost(50)).toBe(false);
+    // An error answer, then an exit without a result.
+    for (const answer of [
+      { type: "error", code: "unknown_entry", message: "no such entry" },
+      { type: "exit", code: 1, signal: null },
+    ]) {
+      end = (socket) =>
+        socket.end(encodeJson(answer as Parameters<typeof encodeJson>[0]));
+      expect(await lost()).toBe(false);
+    }
+  });
+
+  it("is no lost host when the real runner refuses the input", async () => {
+    start();
+    expect(await lost()).toBe(false);
   });
 });
 

@@ -20,6 +20,7 @@ import {
   memberSwitchRunning,
   setHostWorkLimitsForTests,
 } from "../agent-host-work.ts";
+import { setProcessSessionDepsForTests } from "../process-session-end.ts";
 import {
   officeIsolationHost,
   setIsolationHost,
@@ -53,6 +54,7 @@ import {
   call,
   equipHost,
   MOVING,
+  Programs,
   until,
   type Auth,
   type Run,
@@ -85,6 +87,7 @@ async function closeWorld(): Promise<void> {
 afterEach(async () => {
   setHostWorkLimitsForTests(null);
   await closeWorld();
+  setProcessSessionDepsForTests(null);
   for (const dir of folders.splice(0))
     rmSync(dir, { recursive: true, force: true });
 });
@@ -146,7 +149,9 @@ async function world(kind: Switch, o: WorldOptions = {}) {
   }
   const shells: Shell[] = [];
   const runs: Run[] = [];
-  const list = { shells, runs, stubborn: o.stubborn };
+  const programs = new Programs();
+  programs.install();
+  const list = { shells, runs, programs, stubborn: o.stubborn };
   equipHost(office.host, "office", list);
   equipHost(member.host, "member", list);
 
@@ -236,6 +241,7 @@ async function world(kind: Switch, o: WorldOptions = {}) {
     spawn,
     shells,
     runs,
+    programs,
     deps,
     goOn,
     socket,
@@ -270,6 +276,7 @@ async function world(kind: Switch, o: WorldOptions = {}) {
               (oldHost === "office"),
         )
         .map(() => "session"),
+      ...programs.left(oldHost),
     ],
     sessionsOf,
     // Queued for the agent, and answered.
@@ -547,6 +554,55 @@ describe("while a member's own OS user is switched", () => {
       }
     }, 30_000);
   }
+
+  // A program that ignores a hang-up, left by a closed terminal.
+  const withLeft = async (kind: Switch) => {
+    const w = await world(kind);
+    w.socket.send({ type: "terminal_open", agentId: w.id });
+    await until(() => w.shells.length === 1, "the terminal started");
+    w.programs.leave(w.shells[0].leader, "nohup-job");
+    w.socket.send({ type: "terminal_close", agentId: w.id });
+    await until(() => !w.shells[0].alive, "the terminal ended");
+    expect(w.alive()).toEqual(["nohup-job"]);
+    return w;
+  };
+
+  for (const kind of SWITCHES)
+    it(`${kind}: ends what a closed terminal of their agents left`, async () => {
+      setHostWorkLimitsForTests({ forceAfterMs: 20 });
+      const w = await withLeft(kind);
+      w.appsLeft();
+      expect((await w.switchOver()).body).toMatchObject({ ok: true });
+      expect(w.alive()).toEqual([]);
+    }, 30_000);
+
+  // The owner gives up the files because the runner cannot run. A runner that
+  // starts again is no lost one: a program of the member can end it.
+  for (const [runner, lostCalls, ok] of [
+    ["is gone", Infinity, true],
+    ["comes back", 1, true],
+    ["fails", 0, false],
+  ] as const)
+    it(`off, files kept: ${ok ? "goes on" : "stops"} with a left program when the member's runner ${runner}`, async () => {
+      setHostWorkLimitsForTests({
+        forceAfterMs: 20,
+        // Longer than the ends that give up on a runner that is gone.
+        failAfterMs: ok ? 10_000 : 2_500,
+      });
+      const w = await withLeft("off, files kept");
+      let calls = 0;
+      w.programs.runner = () =>
+        runner === "fails"
+          ? "fails"
+          : ++calls <= lostCalls
+            ? "lost"
+            : "answers";
+      const { body } = await w.switchOver();
+      expect(body.ok).toBe(ok);
+      if (!ok) expect(String(body.reason)).toContain("nohup-job");
+      expect(w.alive()).toEqual(runner === "comes back" ? [] : ["nohup-job"]);
+      expect(w.recordKind()).toBe(ok ? "none" : w.kindBefore);
+    }, 30_000);
 
   for (const [kind, step] of [
     ["on", "connect"],

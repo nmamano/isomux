@@ -22,6 +22,7 @@ import {
   type Cronjob,
   type LogEntry,
 } from "../../shared/types.ts";
+import { setProcessSessionDepsForTests } from "../process-session-end.ts";
 import {
   baseDeps,
   capture,
@@ -33,7 +34,7 @@ import {
 } from "./cronjob-manager-fixture.ts";
 import { FakeBackend, type FakeBackendConfig } from "./fake-backend.ts";
 import { makeFakeCronPersistence } from "./fake-cron-persistence.ts";
-import { equipHost, until, type Run } from "./host-work-stand-ins.ts";
+import { equipHost, Programs, until, type Run } from "./host-work-stand-ins.ts";
 import { isolateMember, type IsolatedMember } from "./member-host-fixture.ts";
 
 const TARGET = { kind: "agent", agentId: "agent-1700000000000-abcd" } as const;
@@ -44,6 +45,7 @@ let iso: IsolatedMember;
 let alice = "";
 let bob = "";
 let runs: Run[] = [];
+let programs: Programs;
 const undo: (() => void)[] = [];
 
 function member(name: string): string {
@@ -58,11 +60,14 @@ beforeEach(async () => {
   bob = member("HoldBob");
   iso = await isolateMember(alice);
   runs = [];
-  equipHost(iso.office.host, "office", { shells: [], runs });
-  equipHost(iso.member.host, "member", { shells: [], runs });
+  programs = new Programs();
+  programs.install();
+  equipHost(iso.office.host, "office", { shells: [], runs, programs });
+  equipHost(iso.member.host, "member", { shells: [], runs, programs });
 });
 afterEach(() => {
   setHostWorkLimitsForTests(null);
+  setProcessSessionDepsForTests(null);
   iso.dispose();
   for (const one of undo.splice(0).reverse()) one();
 });
@@ -489,6 +494,25 @@ describe("a new owner", () => {
     expect((await m.endedAs(starting, preparing.id))[0]).toBe("failed");
     await Bun.sleep(30);
     expect(m.sessionsOf(preparing.id)).toEqual([]);
+  });
+
+  it("on another host also ends what a finished command left running, and on the same host leaves it", async () => {
+    setHostWorkLimitsForTests({ forceAfterMs: 20 });
+    const m = manager();
+    const command = { target: TARGET, command: "nohup server &" };
+    const hers = m.add("Hers", command);
+    const his = m.add("His", { ...command, userId: bob, username: "Bob" });
+    for (const [at, job] of [hers, his].entries()) {
+      const run = m.mgr.runCronjobNow(job.id, job.username!)!;
+      await until(() => runs.length === at + 1, "the command runs");
+      programs.leave(runs[at].leader, `left-by-${job.name}`);
+      runs[at].finish(0);
+      await m.endedAs(job, run.id);
+    }
+    m.mgr.setCronjobOwner(his.id, member("HoldCarol"), "Carol");
+    m.mgr.setCronjobOwner(hers.id, bob, "Bob");
+    await until(() => programs.left("member").length === 0, "hers ended");
+    expect(programs.left("office")).toEqual(["left-by-His"]);
   });
 
   it("on the same host, or a rename, changes nothing else, and a live run goes on", async () => {

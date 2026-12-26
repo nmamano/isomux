@@ -15,6 +15,7 @@ import type {
   SpawnChildOptions,
 } from "../agent-host.ts";
 import {
+  AgentHostLostError,
   checkedFileStat,
   collectRun,
   exitStatus,
@@ -842,10 +843,11 @@ export function runRunnerEntry(
               error = "the entry output is not JSON";
             }
           }
+          const text = `agent runner entry ${name} failed: ${error ?? `exit ${status ?? "lost"}`}`;
           reject(
-            new Error(
-              `agent runner entry ${name} failed: ${error ?? `exit ${status ?? "lost"}`}`,
-            ),
+            error === null && status === null
+              ? new AgentHostLostError(text)
+              : new Error(text),
           );
         },
       },

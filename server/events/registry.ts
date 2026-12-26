@@ -26,6 +26,7 @@
 // The emit helper delegates to the projection logic so the live wire stays
 // byte-identical.
 
+import type { LogMessage } from "../../shared/i18n/log-message.ts";
 import type { Floor } from "../../shared/floors.ts";
 import type { RoomPet } from "../../shared/pets.ts";
 import type { RoomSkin } from "../../shared/room-skins.ts";
@@ -159,7 +160,7 @@ export interface EventPayloads {
     envStale?: true;
     recorded?: true;
   };
-  terminal_exit: { agentId: string; exitCode: number };
+  terminal_exit: { agentId: string; exitCode: number; reason?: LogMessage };
   room_created: { room: RoomWire };
   // pre-close access snapshot: the roomId is carried; the audience is whoever
   // had access before cleanup (snapshot capture is a wiring detail).

@@ -6,6 +6,10 @@ import { send, addRawListener, removeRawListener } from "../ws.ts";
 import { useTheme } from "../store.tsx";
 import { useI18n } from "../i18n.tsx";
 import type { ServerMessage } from "../../shared/types.ts";
+import {
+  renderLogText,
+  type LogMessage,
+} from "../../shared/i18n/log-message.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import {
   advanceCommandDelivery,
@@ -100,7 +104,8 @@ function ensureMobileTerminalStyle() {
 type ShellState =
   | { kind: "unknown" }
   | { kind: "running"; process: string; shell: boolean }
-  | { kind: "exited"; code: number };
+  // reason: why Isomux did not start it.
+  | { kind: "exited"; code: number; reason?: LogMessage };
 
 type SoftKey = {
   id: string;
@@ -297,7 +302,8 @@ export function TerminalPanel({
   // keyboard). The function is set by the touch-handling effect.
   const scrollMovedRef = useRef<(() => boolean) | null>(null);
   const { mode } = useTheme();
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   // One state for the shell, so that a status from a shell another viewer
   // restarted also takes this tab out of "exited". Only the live shell sends
   // a status (server/terminal.ts).
@@ -396,7 +402,11 @@ export function TerminalPanel({
               advancePendingCommand({ ...status, line: cursorLine(term) });
             });
         } else if (msg.type === "terminal_exit" && msg.agentId === agentId) {
-          setShellState({ kind: "exited", code: msg.exitCode });
+          setShellState({
+            kind: "exited",
+            code: msg.exitCode,
+            reason: msg.reason,
+          });
           setEnvStale(false);
           advancePendingCommand({ type: "exit" });
         }
@@ -1048,7 +1058,9 @@ export function TerminalPanel({
             }}
           >
             <span>
-              {t("panels.terminal.shellExited", { code: shellState.code })}
+              {shellState.reason
+                ? renderLogText(i18n, shellState.reason)
+                : t("panels.terminal.shellExited", { code: shellState.code })}
             </span>
             <button
               onClick={(e) => {

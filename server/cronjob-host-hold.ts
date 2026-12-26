@@ -33,8 +33,10 @@ export interface CronjobHostHold {
     what: string,
     start: () => Promise<T>,
   ): Promise<T>;
-  // Ends what runs for the schedule now, with no hold (a delete, a new owner).
-  end(jobId: string): void;
+  // Ends what runs for the schedule now, with no hold. "running" (a delete)
+  // leaves what its earlier commands left running, still tracked; "all" (an
+  // owner on another host) does not.
+  end(jobId: string, which: "all" | "running"): void;
 }
 
 export interface CronjobHostHoldDeps {
@@ -108,9 +110,9 @@ export function createCronjobHostHold(
       if (job) track(job, { what, done });
       return done;
     },
-    end: (jobId) =>
+    end: (jobId, which) =>
       void hostWork
-        .endCurrent(jobId)
+        .endCurrent(jobId, which)
         .catch((err: unknown) =>
           console.error(`[cron] ${jobId}: ending its runs:`, errMessage(err)),
         ),

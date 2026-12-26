@@ -8,6 +8,7 @@ import type {
 } from "../contract-shapes.ts";
 import type { DiscordBot } from "../discord.ts";
 import type { Floor } from "../floors.ts";
+import type { LogMessage } from "../i18n/log-message.ts";
 import type { RoomPet } from "../pets.ts";
 import type { PresencePage } from "../presence-pages.ts";
 import type { RoomDecor } from "../room-decor.ts";
@@ -170,7 +171,13 @@ export type ServerMessage =
       // The office records this terminal session; the panel shows the notice.
       recorded?: true;
     }
-  | { type: "terminal_exit"; agentId: string; exitCode: number }
+  | {
+      type: "terminal_exit";
+      agentId: string;
+      exitCode: number;
+      // Why the terminal did not start, when Isomux refused it.
+      reason?: LogMessage;
+    }
   | {
       type: "editor_external_change";
       agentId: string;

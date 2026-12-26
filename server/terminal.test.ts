@@ -100,11 +100,10 @@ describe("terminal environment", () => {
     expect(openTerminal("agent-terminal", f.deps)).toBe(false);
     expect(f.spawn).not.toHaveBeenCalled();
     expect(f.managed.ptySidecar).toBeNull();
-    expect(f.emit).toHaveBeenCalledWith({
-      type: "terminal_exit",
-      agentId: "agent-terminal",
-      exitCode: 1,
-    });
+    // No reason: only a refusal that Isomux words itself has one.
+    expect(f.emit.mock.calls).toEqual([
+      [{ type: "terminal_exit", agentId: "agent-terminal", exitCode: 1 }],
+    ]);
   });
 });
 

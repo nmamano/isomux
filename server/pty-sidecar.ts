@@ -1,6 +1,7 @@
 // Bun PTY sidecar. The JSONL protocol stays the same across local and runner
 // hosts; the agent user's Bun starts this file in both cases.
 import { createInterface } from "node:readline";
+import { readProcRow } from "./proc-table.ts";
 import { normalizeTerminalProcess, terminalOwner } from "./pty-owner.ts";
 
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -150,6 +151,11 @@ input.on("line", (line) => {
         return;
       }
       const spawned = child;
+      // Which session the server looks in for what the shell leaves
+      // (left-processes.ts).
+      const row = readProcRow("/proc", spawned.pid);
+      if (row?.sid === spawned.pid)
+        send({ type: "shell", sid: row.sid, starttime: row.starttime });
       void spawned.exited.then((exitCode) => {
         const code = spawned.signalCode;
         exit = { exitCode, signal: code === null ? null : String(code) };

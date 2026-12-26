@@ -15,13 +15,13 @@
     {
       "path": "server/terminal.ts",
       "symbols": {
-        "openTerminal": "b3edc83d009cbe4de82c33cda021f468049c16ccfa198248eb403f05dac746b1",
+        "openTerminal": "d7e3f89820f82367a41eab218bf851765a28d83a6acf52c0310954887087357e",
         "terminalInput": "987e0814a4d551cca5227d7f86866285a9c1192224b773116fac31a590010ca9",
         "readTerminal": "0c2c338629b3f7d7dc107ad8adb6991f4fbf88f9af9bd07bf8aefb26db160726",
         "closeTerminal": "1e01a1ebe926066ab80979406d07d2d0f18a8f1293235053b01639447e66e573",
         "restartTerminal": "99961d338c99d1d0f049b7ba7bc2e144f43911b21c561f3fbd72430ea867fa4c",
-        "killSidecar": "737c52f69bda7d96f987f8148e7ee5403da91fa94b29105e2464b4c297b457cd",
-        "endTerminal": "1704ef262456449803f1d920e8dd0b83ebbf24e319a3ebd7b781537ea1a33417"
+        "killSidecar": "4a41d7d594e3318ed1fb876d9796b33f4a78833af983d6b3f29517fd06dc8513",
+        "endTerminal": "9523ed7108de6688eb3dd881d7ea9769c7b6270cb7ae411f78bd3b9151adb435"
       }
     },
     {
@@ -33,7 +33,7 @@
     {
       "path": "server/office-event-fanout.ts",
       "symbols": {
-        "createEventFanout.emitAgentEvent": "b8740aa3640ce63680d850d3457845e59f883be7055f6777b2db387ba2cfcbee"
+        "createEventFanout.emitAgentEvent": "9752a8a06752731660dbc040dda6e6bb54b79ce31cd26f7c5417f3197dbf7fc5"
       }
     },
     {
@@ -147,7 +147,23 @@
       "path": "server/agent-host-work.ts",
       "symbols": {
         "setAgentMovePhase": "549e296b61561e7c6c9dfefd7f3f8a31fc2fe658dc53965bf1f8609a626f5057",
-        "createAgentHostWork": "c97f04bf33664ed6ad6c7ca1fb03f1e87fde7332744833c50825e4557eac3c12"
+        "createAgentHostWork": "edad1aee311b847e81c31297ccc5d4c45cf7a276f06eac178b611898b6d11427"
+      }
+    },
+    {
+      "path": "server/left-processes.ts",
+      "symbols": {
+        "sessionWork": "5d1557cac5997b65aaadd21bf1af1260fc2c8829fc1acf0d264b4ddca182deaa",
+        "forgetEnded": "6d1858bc1cbc3d031ac9e38c7ae517b83fd8f65b1baaa4a6b77e9e25bb1a4837"
+      }
+    },
+    {
+      "path": "server/process-session-end.ts",
+      "symbols": {
+        "processesLeft": "ed3b06543a38c0d9bf82cfcaf4ad28edc3f8fd18c10d9b308129219d11f5b59f",
+        "endProcessSession": "fb6b2d3ca674d05cd8aa11060d45aaa22c2719d4adb51c98ee3f98f7cc3da3db",
+        "livePids": "469c770dab8e92f39940ad200c67d01fc75d53ac74b613f7330d88e820d830ad",
+        "emptySessions": "8cb1baa398fc63fe740f8097c44d213b5ed12534417e0faa2bebc955ae4f0962"
       }
     }
   ]

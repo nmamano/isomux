@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readProcRow } from "./proc-table.ts";
 import { terminalOwner } from "./pty-owner.ts";
 
 type Message = {
@@ -205,6 +206,11 @@ describe("Bun PTY sidecar", () => {
       expect(Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[3])).toBe(
         f.shellPid,
       );
+      // How the server finds what the shell leaves (left-processes.ts).
+      const { starttime } = readProcRow("/proc", f.shellPid)!;
+      expect(f.messages.filter((m) => m.type === "shell")).toEqual([
+        { type: "shell", sid: f.shellPid, starttime } as Message,
+      ]);
     }
     expect(await terminalOwner(f.shellPid)).toBe("bash");
     const { bg, fg } = await jobs(f);

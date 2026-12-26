@@ -22,7 +22,7 @@ import type {
 } from "./backends/types.ts";
 import type { SessionManager } from "./session-manager.ts";
 import type { UntakenSend } from "./untaken-send.ts";
-import type { LogPart } from "../shared/i18n/log-message.ts";
+import type { LogMessage, LogPart } from "../shared/i18n/log-message.ts";
 import type { OfficeEvent } from "../shared/office-state.ts";
 import type { BillingAccount } from "./member-usage-cap.ts";
 import type { FallbackAccount } from "./provider-fallback.ts";
@@ -504,6 +504,8 @@ export interface ManagedAgent {
     session: BackendSession | null;
   }[];
   ptySidecar: import("./agent-host.ts").AgentProcess | null;
+  // What runs in that sidecar's session (left-processes.ts).
+  ptySession?: import("./left-processes.ts").TrackedSession;
   ptyBuffer: string;
   // The secrets or variables in this agent's scope changed after its
   // terminal started: the terminal keeps its old environment until it
@@ -664,7 +666,13 @@ export type AgentEvent =
       process: string;
       shell: boolean;
     }
-  | { type: "terminal_exit"; agentId: string; exitCode: number }
+  | {
+      type: "terminal_exit";
+      agentId: string;
+      exitCode: number;
+      // Why the terminal did not start, when Isomux refused it.
+      reason?: LogMessage;
+    }
   // Killed-agent chip lifecycle. Emitted by kill() and revive() in
   // agent-manager. Routed through routeAgentEventToWs with per-session
   // ACL filtering on both variants: drop the event if the agent's

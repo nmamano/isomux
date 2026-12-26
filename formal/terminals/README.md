@@ -12,6 +12,15 @@ bun test formal/terminals/conformance.test.ts formal/terminals/gaps.test.ts   # 
 
 It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS` and `TLC_HEAP` set the threads and the heap; `TLC_DISK_MB` stops a run whose state files grow past it. CI does not run it.
 
+## What stays running
+
+`Leftovers.tla` (`LeftBase.cfg`) is a small module of its own: one terminal or command run of an agent, two programs of its session, and a change of the agent's host. Each program ends at a hang-up, at SIGTERM, at SIGKILL, or at nothing that the old OS user can send. It copies `sessionWork` (server/left-processes.ts), `endProcessSession` and `processesLeft` (server/process-session-end.ts), and the ask and force order of `endWork` (server/agent-host-work.ts).
+
+- `NothingLeft`: after the change no program of the session runs on the old host, unless its runner was gone.
+- `LeftIsTracked`: a program that outlives an ordinary close or the end of a command stays known, so that a later change ends it or fails.
+
+The mutant `mainOnly` drops the work with the shell or the command, and `trustsStep` believes the answer of the step that runs as the member. The witnesses: a program outlives an ordinary close, a change succeeds after a SIGKILL, a root program makes it fail, and a lost runner gives up what is left. Left out: a program in a session of its own, a restart of the office (nothing of an earlier terminal is known), the delete of a schedule (it ends no program that an earlier command left), and a session number that is used again.
+
 ## What the model holds
 
 - **Members:** the office owner `o` (the heir), `m` (an owner at the start, so that a demotion exists) and `v`, an isolated member (own OS user). Each member is live or removed and has room grants over `r1` and `r2`, one office session (live, expired or gone) and its socket. `m` (once demoted) and `v` can get a pack: `read` (office), `logs` (office, logs) or `files` (office, files, agents write).

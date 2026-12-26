@@ -49,7 +49,12 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT TERM
 cp "$here"/*.tla "$work"/
 
-module_of() { echo MCTerminals; }
+module_of() {
+  case $(basename "$1") in
+    Left*) echo Leftovers ;;
+    *) echo MCTerminals ;;
+  esac
+}
 
 # tlc <cfg file> <log file>: runs TLC, echoes its exit code. A run whose
 # state files pass TLC_DISK_MB is stopped.
@@ -125,7 +130,7 @@ expect() {
   fi
 }
 
-models=(TermBase FilesBase EditorBase)
+models=(TermBase FilesBase EditorBase LeftBase)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -142,6 +147,8 @@ witnesses=(
   FilesBase:W_FileAgentsDoorApi FilesBase:W_UploadAgentsDoorApp
   EditorBase:W_Watch EditorBase:W_EditorSave EditorBase:W_StaleWatch
   EditorBase:W_PackCutsWatch EditorBase:W_PackedEditor
+  LeftBase:W_LeftByClose LeftBase:W_MovedAfterKill
+  LeftBase:W_RootFails LeftBase:W_GivenUp
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>.
@@ -172,6 +179,9 @@ mutants=(
   'proposeAnyAgent:"affordanceAnyAgent":TermBase:ProposalOwnPty'
   'fanoutDropsRecorded:"fanoutDropsRecorded":TermBase:RecordedNotice'
   'acceptsControl:"acceptsControl":TermBase:ProposalOwnPty'
+  'mainOnly:"mainOnly":LeftBase:NothingLeft'
+  'mainOnlyTracked:"mainOnly":LeftBase:LeftIsTracked'
+  'trustsStep:"trustsStep":LeftBase:NothingLeft'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.

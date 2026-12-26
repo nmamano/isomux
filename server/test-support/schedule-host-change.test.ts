@@ -43,6 +43,7 @@ import {
   type AgentInfo,
   type Cronjob,
 } from "../../shared/types.ts";
+import { setProcessSessionDepsForTests } from "../process-session-end.ts";
 import { FakeBackend, type FakeBackendConfig } from "./fake-backend.ts";
 import {
   startTestServer,
@@ -52,6 +53,7 @@ import {
 import {
   call,
   equipHost,
+  Programs,
   until,
   type Auth,
   type Run,
@@ -81,6 +83,7 @@ afterEach(async () => {
   iso?.dispose();
   iso = null;
   setHostWorkLimitsForTests(null);
+  setProcessSessionDepsForTests(null);
   for (const dir of folders.splice(0))
     rmSync(dir, { recursive: true, force: true });
 });
@@ -142,8 +145,10 @@ async function world(
   }
   const shells: Shell[] = [];
   const runs: Run[] = [];
-  equipHost(office.host, "office", { shells, runs });
-  equipHost(member.host, "member", { shells, runs });
+  const programs = new Programs();
+  programs.install();
+  equipHost(office.host, "office", { shells, runs, programs });
+  equipHost(member.host, "member", { shells, runs, programs });
 
   const from = change === "agent to a member" ? owner : alice;
   const to = change === "agent to the office" ? owner : alice;
@@ -338,8 +343,10 @@ async function world(
       );
       return sessionsOf(runId).map((s) => [hostOf(s.opts.env), s.opts.cwd]);
     },
+    programs,
     // What the runs of schedules have alive on a host.
     alive: (where: Where) => [
+      ...programs.left(where),
       ...runs.filter((r) => r.alive && r.where === where).map(() => "command"),
       ...srv.fakeBackend.sessions
         .filter(
@@ -447,6 +454,30 @@ for (const change of CHANGES)
       w.goOn();
       expect(await over).toBe(true);
       expect(w.told("Live command")).toHaveLength(1);
+    }, 30_000);
+
+    it("ends what a finished command left running; the delete of its schedule does not", async () => {
+      setHostWorkLimitsForTests({ forceAfterMs: 20 });
+      const w = await world(change);
+      const command = w.add("Command", w.commandFor("nohup server &"));
+      const run = w.cm.runCronjobNow(command.id, w.from.username)!;
+      await until(() => w.runs.length === 1, "the command runs");
+      w.programs.leave(w.runs[0].leader, "nohup-job");
+      w.runs[0].finish(0);
+      await w.ended(command.id, run.id);
+      expect(w.cm.deleteCronjob(command.id)).toBe(true);
+      // Long enough for a signal and for the force after it.
+      await Bun.sleep(100);
+      expect([w.alive(w.oldHost), w.programs.signals]).toEqual([
+        ["nohup-job"],
+        [],
+      ]);
+
+      const over = w.change();
+      await w.held();
+      expect(w.alive(w.oldHost)).toEqual([]);
+      w.goOn();
+      expect(await over).toBe(true);
     }, 30_000);
 
     it("starts none of their runs until it ends, and runs of others go on; then each starts on the new host", async () => {

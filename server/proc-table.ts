@@ -8,6 +8,8 @@ export interface ProcRow {
   // Field 22 of stat. A pid alone can be recycled; with it, it cannot.
   starttime: string;
   threads: number;
+  // The session id: the pid of the process that made the session.
+  sid?: number;
   // Dead, and not yet collected by its parent.
   zombie?: boolean;
 }
@@ -28,6 +30,7 @@ export function readProcRow(procRoot: string, pid: number): ProcRow | null {
   if (close < 0) return null;
   const fields = raw.slice(close + 2).split(" ");
   const ppid = Number(fields[1]);
+  const sid = Number(fields[3]);
   const threads = Number(fields[17]);
   const starttime = fields[19]?.trim();
   if (!Number.isInteger(ppid) || !starttime) return null;
@@ -35,6 +38,7 @@ export function readProcRow(procRoot: string, pid: number): ProcRow | null {
     ppid,
     starttime,
     threads: Number.isInteger(threads) ? threads : 1,
+    ...(Number.isInteger(sid) ? { sid } : {}),
     ...(fields[0] === "Z" ? { zombie: true } : {}),
   };
 }

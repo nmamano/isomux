@@ -3,8 +3,11 @@ import { hostFor } from "./member-hosts.ts";
 import { recordAudit } from "./audit-store.ts";
 import type { ManagedAgent } from "./internal-types.ts";
 import type { AgentHost } from "./agent-host.ts";
-import type { AgentHostWork } from "./agent-host-work.ts";
+import { AgentMovingError, type AgentHostWork } from "./agent-host-work.ts";
+import { sessionWork } from "./left-processes.ts";
+import { checkedProcessSession } from "./process-session-end.ts";
 import { startTerminalRecording } from "./terminal-recorder.ts";
+import type { LogMessage } from "../shared/i18n/log-message.ts";
 
 const MAX_PTY_BUFFER = 100_000;
 
@@ -18,12 +21,19 @@ type TerminalEvent =
       envStale?: true;
       recorded?: true;
     }
-  | { type: "terminal_exit"; agentId: string; exitCode: number };
+  | {
+      type: "terminal_exit";
+      agentId: string;
+      exitCode: number;
+      // Why the terminal did not start, when Isomux refused it.
+      reason?: LogMessage;
+    };
 
 // Wire shape of messages sent by the PTY sidecar over JSONL stdout.
 type SidecarMessage =
   | { type: "output"; data: string }
   | { type: "status"; process: string; shell: boolean }
+  | { type: "shell"; sid: number; starttime: string }
   | { type: "exit"; exitCode?: number; signal?: string | null };
 
 export interface TerminalDeps {
@@ -120,7 +130,14 @@ export function openTerminal(
     env = terminalEnv(managed, deps);
   } catch (error) {
     console.warn(`[terminal] cannot open PTY for ${agentId}:`, error);
-    deps.emit({ type: "terminal_exit", agentId, exitCode: 1 });
+    deps.emit({
+      type: "terminal_exit",
+      agentId,
+      exitCode: 1,
+      ...(error instanceof AgentMovingError
+        ? { reason: error.logMessage }
+        : {}),
+    });
     return false;
   }
   const { shell } = env;
@@ -135,15 +152,19 @@ export function openTerminal(
   const sidecar = host.spawnPipe(argv);
 
   managed.ptySidecar = sidecar;
-  deps.hostWork?.track(agentId, {
+  const tracked = sessionWork({
     what: "the terminal",
-    done: sidecar.exited,
-    end: (force) => {
+    host,
+    // The shell's session comes on the output, which can end after the exit.
+    main: sidecar.exited.then(() => outputDone),
+    endMain: (force) => {
       if (managed.ptySidecar === sidecar) endTerminal(managed, deps);
       else sidecar.kill();
       if (force) sidecar.kill("SIGKILL");
     },
   });
+  managed.ptySession = tracked;
+  deps.hostWork?.track(agentId, tracked.work);
   // A new terminal starts with the current environment.
   managed.ptyEnvStale = false;
   // The setting applies at the start: a running session keeps its state.
@@ -226,6 +247,16 @@ export function openTerminal(
               ...(managed.ptyEnvStale ? { envStale: true as const } : {}),
               ...(recording ? { recorded: true as const } : {}),
             });
+          } else if (msg.type === "shell") {
+            // Also from a sidecar that was closed or replaced meanwhile.
+            try {
+              tracked.found(checkedProcessSession(msg));
+            } catch (error) {
+              console.error(
+                `[terminal] ${agentId}: the shell's session is not known:`,
+                error,
+              );
+            }
           } else if (msg.type === "exit") {
             console.log(
               `[terminal] PTY exited for ${agentId}: code=${msg.exitCode ?? null}, signal=${msg.signal ?? null}`,
@@ -341,6 +372,7 @@ export function endTerminal(
 ): void {
   const sidecar = managed.ptySidecar;
   if (!sidecar) return;
+  managed.ptySession?.ending();
   sidecarSend(managed, { type: "kill" });
   managed.ptySidecar = null;
   managed.ptyBuffer = "";
@@ -362,6 +394,7 @@ export function restartTerminal(
 
 // Used during kill flow: shut down a sidecar held in `managed` directly.
 export function killSidecar(managed: ManagedAgent) {
+  managed.ptySession?.ending();
   endSession(managed);
   try {
     sidecarSend(managed, { type: "kill" });

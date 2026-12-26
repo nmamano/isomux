@@ -11,7 +11,9 @@ import type { AgentChild, AgentHost, SpawnChildOptions } from "./agent-host.ts";
 import type { HostWork } from "./agent-host-work.ts";
 import { RUNNER_KILL_GRACE_MS } from "./agent-runner/frames.ts";
 import { createOutputTail, superviseProcess } from "./command-supervisor.ts";
+import { sessionWork } from "./left-processes.ts";
 import { createRedactingTextStream } from "./log-redaction.ts";
+import { readProcRow } from "./proc-table.ts";
 import type { AskCommandRun, AskEntry } from "../shared/types.ts";
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
 
@@ -129,9 +131,8 @@ export async function startAskRun(
 }
 
 // startAskRun on `host`, with the work a host change ends
-// (agent-host-work.ts): its `end` signals the command's process group, and
-// its `done` is the end of that group once it was asked to end. Track the
-// work in the same synchronous step.
+// (agent-host-work.ts): the command, and then what it left running
+// (left-processes.ts). Track the work in the same synchronous step.
 export function startAskRunOn(
   host: AgentHost,
   what: string,
@@ -143,26 +144,34 @@ export function startAskRunOn(
     ...opts,
     spawn: (argv, options) => (child = host.spawnChild(argv, options)),
   });
-  return {
-    run,
-    work: {
-      what,
-      done: run
-        .then(({ done }) => done)
-        .catch(() => {})
-        .then(async () => {
-          if (!ended) return;
-          // The rest of its group, when the command itself ended first. A
-          // runner ends that after the exit, within its own grace.
-          child?.signalGroup("SIGKILL");
-          if (host.kind === "runner") await Bun.sleep(RUNNER_KILL_GRACE_MS);
-        }),
-      end: (force) => {
-        ended = true;
-        child?.signalGroup(force ? "SIGKILL" : "SIGTERM");
-      },
+  const tracked = sessionWork({
+    what,
+    host,
+    main: run
+      .then(({ done }) => done)
+      .catch(() => {})
+      .then(async () => {
+        if (!ended) return;
+        // The rest of its group, when the command itself ended first. A
+        // runner ends that after the exit, within its own grace.
+        child?.signalGroup("SIGKILL");
+        if (host.kind === "runner") await Bun.sleep(RUNNER_KILL_GRACE_MS);
+      }),
+    endMain: (force) => {
+      ended = true;
+      child?.signalGroup(force ? "SIGKILL" : "SIGTERM");
     },
+  });
+  // The command leads its own session (spawnChild is detached). Its pid is
+  // known here on the office's own host, and at the start on a runner.
+  const noteSession = () => {
+    const sid = child?.pid;
+    if (sid === undefined) return;
+    tracked.found({ sid, starttime: readProcRow("/proc", sid)?.starttime });
   };
+  noteSession();
+  void run.then(noteSession, () => {});
+  return { run, work: tracked.work };
 }
 
 // What the agent reads about a run, in English as every office notice.

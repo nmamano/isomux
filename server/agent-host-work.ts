@@ -95,14 +95,17 @@ export interface HostWork {
   // For the reason of a failed move: "the terminal", "a Run".
   what: string;
   // Settles when the process has ENDED, not when it was asked to end.
-  // - terminal: the sidecar's exit.
-  // - Run: the end of the run, after the last signal to its group.
+  // - terminal and Run: their own end, and then the end of everything they
+  //   left in their session (left-processes.ts).
   // - session: BackendSession.processEnded().
   // - a call (run()): the call's own end.
   done: Promise<unknown>;
   // Asks it to end; `force` after forceAfterMs, and then each second.
   // Absent: the work ends by itself in a bounded time, and the move waits.
   end?: (force: boolean) => void;
+  // True once the terminal or the command itself ended, and only what it
+  // left running goes on.
+  onlyLeft?: boolean;
 }
 
 export interface HostWorkLimits {
@@ -146,8 +149,9 @@ export interface AgentHostWork {
   // what is still alive, after failAfterMs.
   endAll(agentId: string): Promise<void>;
   // As endAll, for what is tracked now only: a killed agent that is revived
-  // starts new work under the same id.
-  endCurrent(agentId: string): Promise<void>;
+  // starts new work under the same id. "running": not what earlier work left
+  // running, where the host stays the same.
+  endCurrent(agentId: string, which?: "all" | "running"): Promise<void>;
 }
 
 // The reason of a failed move: "the terminal and a command run did not end".
@@ -252,8 +256,12 @@ export function createAgentHostWork(
         [...items.values()].includes(userId) ? [agentId] : [],
       ),
     endAll: (agentId) => endWork(agentId, () => true),
-    endCurrent: (agentId) => {
-      const current = new Set(live.get(agentId)?.keys());
+    endCurrent: (agentId, which = "all") => {
+      const current = new Set(
+        [...(live.get(agentId)?.keys() ?? [])].filter(
+          (work) => which === "all" || !work.onlyLeft,
+        ),
+      );
       return endWork(agentId, (work) => current.has(work));
     },
   };

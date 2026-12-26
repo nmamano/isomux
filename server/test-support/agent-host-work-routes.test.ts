@@ -23,6 +23,8 @@ import {
   type AgentHostMoveDeps,
 } from "../agent-host-move.ts";
 import { setHostWorkLimitsForTests } from "../agent-host-work.ts";
+import { setProcessSessionDepsForTests } from "../process-session-end.ts";
+import { msg } from "../../shared/i18n/log-message.ts";
 import type { OneShotOptions } from "../backends/types.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { hostForEnv } from "../member-hosts.ts";
@@ -43,8 +45,10 @@ import {
   call,
   equipHost,
   MOVING,
+  Programs,
   until,
   type Auth,
+  type Res,
   type Run,
   type Shell,
   type Where,
@@ -72,6 +76,7 @@ afterEach(async () => {
   await closeWorld();
   setAgentHostMoveDeps(null);
   setHostWorkLimitsForTests(null);
+  setProcessSessionDepsForTests(null);
   for (const dir of folders.splice(0))
     rmSync(dir, { recursive: true, force: true });
 });
@@ -82,6 +87,7 @@ interface WorldOptions {
   backend?: FakeBackendConfig;
   // How the terminals that start end.
   stubborn?: "until forced" | "always";
+  reportsLate?: boolean;
 }
 
 async function world(direction: Direction, o: WorldOptions = {}) {
@@ -121,8 +127,11 @@ async function world(direction: Direction, o: WorldOptions = {}) {
   // The processes of the terminals and Runs, on the two hosts.
   const shells: Shell[] = [];
   const runs: Run[] = [];
+  const programs = new Programs();
+  programs.install();
+  const { stubborn, reportsLate } = o;
   const equip = (host: AgentHost, where: Where) =>
-    equipHost(host, where, { shells, runs, stubborn: o.stubborn });
+    equipHost(host, where, { shells, runs, programs, stubborn, reportsLate });
   equip(member.office.host, "office");
   equip(member.member.host, "member");
 
@@ -212,6 +221,7 @@ async function world(direction: Direction, o: WorldOptions = {}) {
             (where === "office"),
       )
       .map(() => "session"),
+    ...programs.left(where),
   ];
   return {
     srv,
@@ -227,6 +237,7 @@ async function world(direction: Direction, o: WorldOptions = {}) {
     member,
     shells,
     runs,
+    programs,
     deps,
     agent: () => am.getAgent(id)!,
     copying: () => copying,
@@ -281,12 +292,22 @@ async function world(direction: Direction, o: WorldOptions = {}) {
 }
 type World = Awaited<ReturnType<typeof world>>;
 
+// The answer of a move that must stop before the copy, which would wait.
+const stopped = (w: World): Promise<Res> =>
+  Promise.race([
+    w.move(),
+    w.copyStarts().then(() => {
+      throw new Error("the copy started");
+    }),
+  ]);
+
 const typesOf = (ws: TestSocket, id: string, from = 0) =>
   (
     ws.messages as {
       type: string;
       agentId?: string;
       data?: string;
+      reason?: unknown;
       // The output so far, for a socket that opens the terminal.
       replay?: boolean;
     }[]
@@ -326,6 +347,9 @@ for (const direction of DIRECTIONS)
             typesOf(old, w.id, seen).some((m) => m.type === "terminal_exit"),
           `the panel hears that ${type} started nothing`,
         );
+        expect(
+          typesOf(old, w.id, seen).find((m) => m.type === "terminal_exit"),
+        ).toMatchObject({ reason: msg("systemEntries.hostMove.moving") });
       }
       expect(answered(await ask.tap())).toEqual(MOVING);
       const lines = w.am.getAgentLogs(w.id).length;
@@ -433,6 +457,124 @@ for (const direction of DIRECTIONS)
       );
       w.copyEnds();
       expect((await moved).status).toBe(200);
+    }, 30_000);
+
+    it("ends what a closed terminal and an ended Run left running, before the copy; without a move nothing touches it", async () => {
+      setHostWorkLimitsForTests({ forceAfterMs: 300 });
+      const w = await world(direction, {
+        stubborn: "until forced",
+        reportsLate: true,
+      });
+      const old = await w.srv.connectWs(w.from.auth.rawSessionId);
+      old.send({ type: "terminal_open", agentId: w.id });
+      await until(() => w.shells.length === 1, "the terminal started");
+      const [shell] = w.shells;
+      w.programs.leave(shell.leader, "nohup-job");
+      w.programs.leave(shell.leader, "polite-job", "none");
+      old.send({ type: "terminal_close", agentId: w.id });
+      await until(() => shell.askedToEnd, "the terminal is closed");
+      // The line about the shell comes after the panel let go of it.
+      shell.exitThenReport();
+      const ask = await w.ask("nohup server &");
+      expect((await ask.tap()).status).toBe(202);
+      w.programs.leave(w.runs[0].leader, "run-server");
+      // A Run that fails: its ask stays open, with the result.
+      w.runs[0].finish(3);
+      await until(
+        async () =>
+          (await ask.entry())?.runs?.some((run) => run.exitCode === 3) ?? false,
+        "the member has the Run's result",
+      );
+      const all = ["nohup-job", "polite-job", "run-server"];
+      // The agent itself may answer the news of the Run.
+      const left = () => w.programs.left(w.oldHost);
+      expect(left()).toEqual(all);
+      expect(w.programs.signals).toEqual([]);
+
+      const moved = w.move();
+      await until(() => left().length === 2, "one ended at the request");
+      expect(w.copying()).toBe(false);
+      expect(w.programs.signals.map((s) => s.signal)).not.toContain("SIGKILL");
+      await w.copyStarts();
+      expect(w.alive()).toEqual([]);
+      const reached = (signal: string) =>
+        w.programs.signals
+          .filter((s) => s.signal === signal)
+          .map((s) => s.name)
+          .sort();
+      expect([reached("SIGTERM"), reached("SIGKILL")]).toEqual([
+        all,
+        ["nohup-job", "run-server"],
+      ]);
+      expect([...new Set(w.programs.signals.map((s) => s.by))]).toEqual([
+        w.oldHost,
+      ]);
+      w.copyEnds();
+      expect((await moved).status).toBe(200);
+    }, 30_000);
+
+    it("gives a program time after the hang-up of its terminal, then ends it before the copy", async () => {
+      setHostWorkLimitsForTests({ forceAfterMs: 500 });
+      for (const saves of [true, false]) {
+        const w = await world(direction);
+        const old = await w.srv.connectWs(w.from.auth.rawSessionId);
+        old.send({ type: "terminal_open", agentId: w.id });
+        await until(() => w.shells.length === 1, "the terminal started");
+        const editor = w.programs.leave(w.shells[0].leader, "editor");
+        const moved = w.move();
+        await until(() => !w.shells[0].alive, "the terminal ended");
+        await Bun.sleep(100);
+        expect([w.alive(), w.programs.signals, w.copying()]).toEqual([
+          ["editor"],
+          [],
+          false,
+        ]);
+        if (saves) w.programs.end(editor);
+        await w.copyStarts();
+        expect(w.alive()).toEqual([]);
+        expect(w.programs.signals).toEqual(
+          saves ? [] : [{ by: w.oldHost, signal: "SIGKILL", name: "editor" }],
+        );
+        w.copyEnds();
+        expect((await moved).status).toBe(200);
+        await closeWorld();
+      }
+    }, 30_000);
+
+    it("fails while a program that no signal ends is left, names it, and goes on once it ended", async () => {
+      setHostWorkLimitsForTests({ forceAfterMs: 20, failAfterMs: 300 });
+      const w = await world(direction);
+      const old = await w.srv.connectWs(w.from.auth.rawSessionId);
+      old.send({ type: "terminal_open", agentId: w.id });
+      await until(() => w.shells.length === 1, "the terminal started");
+      const { leader } = w.shells[0];
+      const roots = w.programs.leave(leader, "roots\u001b-job", "all");
+      const failed = await stopped(w);
+      expect(answered(failed)).toEqual([500, "host_move_failed"]);
+      expect(w.copying()).toBe(false);
+      const said = JSON.stringify(failed.body);
+      expect(said).toContain("roots");
+      expect(said).not.toContain("\\u001b");
+      expect(w.agent().userId).toBe(w.from.id);
+      w.programs.end(roots);
+      const moved = w.move();
+      await w.copyStarts();
+      w.copyEnds();
+      expect((await moved).status).toBe(200);
+    }, 30_000);
+
+    it("a kill of the agent ends what its closed terminal left", async () => {
+      setHostWorkLimitsForTests({ forceAfterMs: 20 });
+      const w = await world(direction);
+      const old = await w.srv.connectWs(w.from.auth.rawSessionId);
+      old.send({ type: "terminal_open", agentId: w.id });
+      await until(() => w.shells.length === 1, "the terminal started");
+      w.programs.leave(w.shells[0].leader, "nohup-job");
+      old.send({ type: "terminal_close", agentId: w.id });
+      await until(() => !w.shells[0].alive, "the terminal ended");
+      expect(w.alive()).toEqual(["nohup-job"]);
+      await w.am.kill(w.id);
+      await until(() => w.alive().length === 0, "the program ended");
     }, 30_000);
 
     it("waits for the process of a session, not only for its stream", async () => {
@@ -721,6 +863,45 @@ for (const direction of DIRECTIONS)
       expect(unpublished.status).toBe(200);
     }, 30_000);
   });
+
+// The office reads the processes of a member's host itself, where it can: an
+// answer of their runner alone is no proof that nothing is left.
+describe("a program left on a member's host", () => {
+  const rows = [
+    // The office does not see their processes: the runner's answer counts.
+    { sees: false, runner: "answers", moves: true },
+    { sees: false, runner: "fails", moves: false },
+    { sees: true, runner: "fails", moves: false },
+    // A program of the member can stop the step that runs as the member.
+    { sees: true, runner: "lies", moves: false },
+  ] as const;
+  for (const { sees, runner, moves } of rows)
+    it(`${moves ? "is ended before" : "stops"} the move when the office ${sees ? "sees" : "does not see"} it and their runner ${runner}`, async () => {
+      setHostWorkLimitsForTests({
+        forceAfterMs: 20,
+        failAfterMs: moves ? 10_000 : 300,
+      });
+      const w = await world("back to the office");
+      w.programs.officeSeesMembers = sees;
+      w.programs.runner = () => runner;
+      const old = await w.srv.connectWs(w.from.auth.rawSessionId);
+      old.send({ type: "terminal_open", agentId: w.id });
+      await until(() => w.shells.length === 1, "the terminal started");
+      w.programs.leave(w.shells[0].leader, "nohup-job");
+      if (moves) {
+        const moved = w.move();
+        await w.copyStarts();
+        expect(w.alive()).toEqual([]);
+        w.copyEnds();
+        expect((await moved).status).toBe(200);
+      } else {
+        expect(answered(await stopped(w))).toEqual([500, "host_move_failed"]);
+        expect([w.copying(), w.alive()]).toEqual([false, ["nohup-job"]]);
+      }
+      // Never a signal of the office to a process of another OS user.
+      expect(w.programs.signals.filter((s) => s.by === "office")).toEqual([]);
+    }, 30_000);
+});
 
 // The agent as before a move that failed: its terminal opens on the old
 // host, for the old manager, and a message is answered.

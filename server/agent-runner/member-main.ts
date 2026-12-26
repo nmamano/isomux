@@ -45,6 +45,7 @@ const ENTRIES: Record<string, () => Promise<unknown>> = {
   "opencode-inspect": () => import("./entries/opencode-inspect.ts"),
   "project-skills": () => import("./entries/project-skills.ts"),
   "project-skill": () => import("./entries/project-skill.ts"),
+  "process-session-end": () => import("./entries/process-session-end.ts"),
   "session-move": () => import("./entries/session-move.ts"),
   "skill-catalog": () => import("./entries/skill-catalog.ts"),
   "skill-folder": () => import("./entries/skill-folder.ts"),

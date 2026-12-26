@@ -676,7 +676,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     if (sameAgentHost(cronjobs[idx].userId, userId))
       next = { ...cronjobs[idx], userId, username };
     else {
-      stopJobRuns(id, msg("systemEntries.scheduleRun.oldHost"));
+      stopJobRuns(id, msg("systemEntries.scheduleRun.oldHost"), "all");
       let folder = cronjobs[idx].cwd;
       try {
         folder = agentHome(userId);
@@ -954,11 +954,15 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     }
   }
 
-  // endJobRuns, and the end of the processes: of a command its whole process
-  // group.
-  function stopJobRuns(id: string, reason: LogText): void {
+  // endJobRuns, and the end of the processes: of a command its whole session.
+  // `which`: CronjobHostHold.end.
+  function stopJobRuns(
+    id: string,
+    reason: LogText,
+    which: "all" | "running" = "running",
+  ): void {
     endJobRuns(id, reason);
-    hostHold.end(id);
+    hostHold.end(id, which);
   }
 
   // Turns job `id` off and ends its runs with `reason`, also when it was

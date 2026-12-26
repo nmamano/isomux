@@ -256,6 +256,12 @@ export interface AgentFs {
   realpath(path: string): Promise<string>;
 }
 
+// A fixed entry got no answer because its runner is not there: the connection
+// failed, or ended without a result. Not for an entry that failed or timed out.
+export class AgentHostLostError extends Error {
+  override name = "AgentHostLostError";
+}
+
 export interface AgentHost {
   readonly kind: "local" | "runner";
   // The isolated member whose OS user runs this host

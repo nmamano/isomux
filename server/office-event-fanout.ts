@@ -204,6 +204,7 @@ export function createEventFanout(deps: EventFanoutDeps) {
         liveEmit("terminal_exit", {
           agentId: event.agentId,
           exitCode: event.exitCode,
+          ...(event.reason ? { reason: event.reason } : {}),
         });
         break;
       case "agent_added":
