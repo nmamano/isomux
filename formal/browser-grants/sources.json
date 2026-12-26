@@ -15,9 +15,11 @@
         "requestOffer": "c5eda34a9da5da54c9c45c08661fb18153cbccfc261e4ca95caa97021da37028",
         "resumeOffer": "c350dfefa61f182b7fae99f05567e764dbcef66fedddb64c7a0f5f455737f1e1",
         "retireDebugger": "fec44bba86342bfd6dcfd135c908b608c247ee6125fb98508657258b0548f73e",
-        "setAccess": "b058c4ab77ecdb81fac05a196ac70897589ea893b282a0df9e8416ffa46817cc",
-        "uiCommand": "9a28b3ba0f3e3ce8ab3a07787667d6e1b4cc4043cc89f1ce142df43cf922444f",
-        "setAccessFromOffice": "ddede7fc4f3a0e4b779ffda55496f4e35e0f161ca4a4cdf360c40e04c658b8ca"
+        "setAccess": "57e67e96aa0d7e47a0b5089cbc726cb8bc9439c4ed5b4dea001c51d98c99f68f",
+        "uiCommand": "b1e1a3cf22e163741bfb912553971720b124e9a855ba02723c52bcb6ed9a2a9b",
+        "setAccessFromOffice": "ddede7fc4f3a0e4b779ffda55496f4e35e0f161ca4a4cdf360c40e04c658b8ca",
+        "applyAccess": "61612bd4b767ea959512407d18cae873a5bff2156bbac3e8aec535750589947e",
+        "settingLoaded": "0410bdd84769ca7e9644eda967c1f5476ed8e139d691802fc5f70d1fe4e299de"
       }
     },
     {
@@ -30,7 +32,8 @@
       "path": "shared/browser-extension-protocol.ts",
       "symbols": {
         "BROWSER_REATTACH_MS": "70cd8e795ea5c124e3bead6fc4f18e72c9de1abbd8385c28d286dec984deff0e",
-        "validBrowserAccess": "6ca3fbb09d557249f72c456e733843842a2ca90edc93655915447f34fa9be23c"
+        "validBrowserAccess": "6ca3fbb09d557249f72c456e733843842a2ca90edc93655915447f34fa9be23c",
+        "narrowerAccess": "980a4c7a4cb450832908fc2035dbd0cc0c04130cec1efc16f4e521e53fbbfce1"
       }
     },
     {

@@ -156,6 +156,12 @@ export async function harness(
   // test holds them; and whether the next write of a connection fails.
   let heldChanges: Array<() => void> | undefined;
   let failConnectionWrite = false;
+  // What a write or a removal of an office's access setting waits for; a
+  // rejection fails it (task 566543a5).
+  let accessGate: (() => Promise<void>) | undefined;
+  const accessWrite = async (keys: string[]) => {
+    if (keys.some((key) => key.startsWith("access:"))) await accessGate?.();
+  };
   let selected = {
     id: 7,
     url: "https://example.com/",
@@ -331,6 +337,7 @@ export async function harness(
             failConnectionWrite = false;
             throw new Error("storage write failed");
           }
+          await accessWrite(Object.keys(value));
           const changes: Record<string, Fields> = {};
           for (const [key, item] of Object.entries(value)) {
             // Chrome tells no change for an equal value.
@@ -358,6 +365,7 @@ export async function harness(
                   ),
           ),
         remove: async (keys: string | string[]) => {
+          await accessWrite([keys].flat());
           const changes: Record<string, Fields> = {};
           for (const key of [keys].flat()) {
             if (!local.has(key)) continue;
@@ -368,10 +376,14 @@ export async function harness(
         },
       },
       session: {
-        get: async (key: string) => {
+        get: async (keys: string | string[] | null) => {
           if (opts.slowSession)
             await new Promise((resolve) => setTimeout(resolve, 20));
-          return session.has(key) ? { [key]: session.get(key) } : {};
+          return Object.fromEntries(
+            [...session].filter(
+              ([key]) => keys === null || [keys].flat().includes(key),
+            ),
+          );
         },
         set: async (value: Record<string, unknown>) => {
           for (const [key, item] of Object.entries(value))
@@ -930,6 +942,33 @@ export async function harness(
     },
     failConnectionWrite: () => {
       failConnectionWrite = true;
+    },
+    // Every next save of an access setting fails; the returned function lets
+    // them work again.
+    failAccessWrites: () => {
+      accessGate = async () => {
+        throw new Error("storage write failed");
+      };
+      return () => {
+        accessGate = undefined;
+      };
+    },
+    // Every next save of an access setting waits. The returned function ends
+    // the oldest one, as Chrome does: it works, or the disk refuses it.
+    holdAccessWrites: () => {
+      const held: Array<(works: boolean) => void> = [];
+      accessGate = () =>
+        new Promise<void>((resolve, reject) =>
+          held.push((works) =>
+            works ? resolve() : reject(new Error("storage write failed")),
+          ),
+        );
+      return async (works: boolean) => {
+        const end = held.shift();
+        if (!end) throw new Error("No save of an access setting waits");
+        end(works);
+        for (let i = 0; i < 3; i++) await settle();
+      };
     },
     madeTabs,
     windows,

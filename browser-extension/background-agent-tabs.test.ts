@@ -938,7 +938,7 @@ test("unpair, a terminal refusal and a new pairing turn agent tabs off", async (
 });
 
 // Task 09e2ea81: the office sets the access setting from an ask card's Apply
-// (setAccess). The extension sets it only while its stored setting for that
+// (setAccess). The extension sets it only while its setting in force for that
 // office still equals `from`, as the popup does, and answers setAccessResult;
 // a set also tells the office the new value. A setAccess of an older
 // generation, or with an invalid access, changes nothing.
@@ -946,7 +946,7 @@ const setAccessResults = (ws: { sent: Fields[] }) =>
   ws.sent
     .filter((m) => m.kind === "setAccessResult")
     .map(({ id, ok, error }) => ({ id, ok, ...(error ? { error } : {}) }));
-test("the office's setAccess sets the access only while the stored setting equals from, and answers", async () => {
+test("the office's setAccess sets the access only while the setting in force equals from, and answers", async () => {
   const h = await agentTabs(new Map([[ACCESS, MINE_OFF]]));
   await settle();
   expect(accessSent(h.socket)).toEqual([MINE_OFF]);
@@ -965,7 +965,7 @@ test("the office's setAccess sets the access only while the stored setting equal
   expect(setAccessResults(h.socket)).toEqual([{ id: "s1", ok: true }]);
   expect(accessSent(h.socket)).toEqual([MINE_OFF, MEMBERS_ON]);
 
-  // The stored setting is no longer `from`: nothing changes.
+  // The setting in force is no longer `from`: nothing changes.
   h.socket.receive({
     kind: "setAccess",
     generation: "generation-1",

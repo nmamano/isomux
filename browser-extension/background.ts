@@ -33,6 +33,7 @@ import {
   type AgentTabsScope,
   type BrowserAccess,
   type BrowserSetAccessResult,
+  narrowerAccess,
   sameBrowserAccess,
   validBrowserAccess,
 } from "../shared/browser-extension-protocol";
@@ -224,7 +225,9 @@ async function clearResumable(office: string): Promise<void> {
 // per office (task 811ed3de), kept in chrome.storage.local under
 // access:<origin>, so it survives a Chrome restart and an extension update.
 // Member ids and the office scope belong to one office. Unpair, pairing and
-// a refusal clear the office's setting.
+// a refusal clear the office's setting. While a change is not saved, session
+// storage keeps the setting in force under the same key, so a worker restart
+// does not bring back a wider one.
 const DEFAULT_ACCESS: BrowserAccess = {
   agents: "mine",
   members: [],
@@ -233,15 +236,28 @@ const DEFAULT_ACCESS: BrowserAccess = {
 const settings = new Map<string, BrowserAccess>();
 const accessOf = (office: string) => settings.get(office) ?? DEFAULT_ACCESS;
 const settingLoaded = migrated
-  .then(() => chrome.storage.local.get(null))
+  .then(() =>
+    Promise.all([
+      chrome.storage.local.get(null),
+      chrome.storage.session.get(null).catch((): Fields => ({})),
+    ]),
+  )
   .then(
-    (all) => {
-      for (const [key, value] of Object.entries(all))
-        if (key.startsWith(ACCESS_PREFIX) && validBrowserAccess(value))
-          settings.set(key.slice(ACCESS_PREFIX.length), value);
+    ([saved, unsaved]) => {
+      for (const [key, value] of Object.entries(saved)) {
+        if (!key.startsWith(ACCESS_PREFIX) || !validBrowserAccess(value))
+          continue;
+        const inForce = unsaved[key];
+        settings.set(
+          key.slice(ACCESS_PREFIX.length),
+          validBrowserAccess(inForce) ? narrowerAccess(value, inForce) : value,
+        );
+      }
     },
     () => {},
   );
+// The last change of each office's setting that this worker started.
+const accessChanges = new Map<string, symbol>();
 // The agent tabs setting that an office from before access takes: a picked
 // members setting becomes the narrower My agents.
 function legacyAgentTabs(office: string): AgentTabsScope | null {
@@ -281,23 +297,13 @@ function sendAccess(c: Connection): void {
       scope: legacyAgentTabs(c.office),
     });
 }
-// `still`, for the office's setAccess: the change is made only while it
-// holds. It is read right before the change, with no await between them.
-// Answers whether the change was made.
-async function setAccess(
-  office: string,
-  next: BrowserAccess | null,
-  still: () => boolean = () => true,
-): Promise<boolean> {
-  await settingLoaded;
-  if (!still()) return false;
-  if (next === null) settings.delete(office);
-  else settings.set(office, next);
-  if (next === null) await chrome.storage.local.remove(accessKey(office));
-  else await chrome.storage.local.set({ [accessKey(office)]: next });
+// Puts a setting in force, in one run: memory, the message to the office, and
+// the end of the tabs agents opened that it no longer allows.
+function applyAccess(office: string, access: BrowserAccess): void {
+  if (sameBrowserAccess(accessOf(office), access)) return;
+  settings.set(office, access);
   const c = connections.get(office);
   if (c) sendAccess(c);
-  // Off, or a narrower setting, closes the tabs it no longer allows.
   for (const [id, tab] of c?.tabs ?? [])
     if (
       tab.scope?.kind === "opened" &&
@@ -312,12 +318,47 @@ async function setAccess(
       !c?.tabs.has(r.id)
     )
       forgetResumable(office, r.id);
+}
+// Changes the setting; null is the default. What the change narrows is in
+// force at once, also when Chrome cannot save it; what it widens only once it
+// is saved. A failed save rejects.
+// `still`, for the office's setAccess: the change is made only while it
+// holds. It is read right before the change, with no await between them.
+// Answers whether the change was made; false also when a later change
+// started before the save ended, which then decides.
+async function setAccess(
+  office: string,
+  next: BrowserAccess | null,
+  still: () => boolean = () => true,
+): Promise<boolean> {
+  await settingLoaded;
+  if (!still()) return false;
+  const key = accessKey(office);
+  const access = next ?? DEFAULT_ACCESS;
+  const change = Symbol();
+  accessChanges.set(office, change);
+  const latest = () => accessChanges.get(office) === change;
+  applyAccess(office, narrowerAccess(accessOf(office), access));
+  // Before the save: a worker that Chrome stops during it has the copy.
+  void chrome.storage.session.set({ [key]: accessOf(office) }).catch(() => {});
+  try {
+    await (next === null
+      ? chrome.storage.local.remove(key)
+      : chrome.storage.local.set({ [key]: next }));
+  } catch (error) {
+    if (latest()) throw error;
+    return false;
+  }
+  if (!latest()) return false;
+  applyAccess(office, access);
+  void chrome.storage.session.remove(key).catch(() => {});
   return true;
 }
 // The office sets the member's setting from the Apply of an ask (task
-// 09e2ea81), only while the setting is the one the member saw on the card.
-// An invalid frame, or a setting that could not be stored, gets no answer:
-// the office then says that it does not know.
+// 09e2ea81), only while the setting in force is the one the member saw on the
+// card. An invalid frame, or a setting that could not be stored, gets no
+// answer: the office then says that it does not know. A change that a later
+// one overtook gets "changed".
 async function setAccessFromOffice(c: Connection, msg: Fields): Promise<void> {
   const { id, from, access } = msg;
   if (
@@ -796,7 +837,11 @@ async function uiCommand(value: unknown): Promise<ExtensionUIState> {
     await saveResumable();
   } else if (msg.action === "access") {
     if (!validBrowserAccess(msg.access)) throw new Error();
-    await setAccess(office, msg.access);
+    try {
+      await setAccess(office, msg.access);
+    } catch {
+      return { ...(await uiState(office, msg.tabId)), accessUnsaved: true };
+    }
   } else if (msg.action === "share") {
     const shareResult = await requestShare(c, msg);
     return { ...(await uiState(office, msg.tabId)), shareResult };
@@ -1539,7 +1584,7 @@ async function configure(office: string, reset = true): Promise<void> {
       if (connections.get(office) !== c) return;
       c.terminal = true;
       void clearResumable(office);
-      void setAccess(office, null);
+      void setAccess(office, null).catch(() => {});
       void chrome.alarms.clear(RECONNECT_ALARM + office);
       void chrome.storage.local.set({
         [connectionKey(office)]: { ...config, blocked: true },

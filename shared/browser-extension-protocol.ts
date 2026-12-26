@@ -90,6 +90,23 @@ export const sameBrowserAccess = (
   a.agents === b.agents &&
   a.openTabs === b.openTabs &&
   samePicks(a.members, b.members);
+// What both settings allow. A b that is not wider than a comes back as it is.
+export function narrowerAccess(
+  a: BrowserAccess,
+  b: BrowserAccess,
+): BrowserAccess {
+  const wide = ["mine", "members", "office"];
+  const low = wide.indexOf(a.agents) < wide.indexOf(b.agents) ? a : b;
+  return {
+    agents: low.agents,
+    // The list has no effect when agents is not "members".
+    members:
+      a.agents === "members" && b.agents === "members"
+        ? b.members.filter((id) => a.members.includes(id))
+        : low.members,
+    openTabs: a.openTabs && b.openTabs,
+  };
+}
 // "all" is every agent the member manages (the name stays for stored and
 // resumed offers); "office" is every agent the member can reach. "shared" is
 // whoever the browser's current access admits. "opened" is a tab that the
@@ -287,9 +304,10 @@ export interface BrowserShareResult {
 }
 // The office asks the extension to set the member's access setting of this
 // office (task 09e2ea81, a browser-access ask's Apply). The extension sets
-// `access` only while its stored access equals `from`, and answers with
+// `access` only while its access in force equals `from`, and answers with
 // setAccessResult: ok, or error "changed" when its access is no longer
-// `from`. It then sends {kind:"access"} as after a popup change.
+// `from` or a later change overtook this one. A set that Chrome could not
+// save gets no answer. {kind:"access"} goes out as after a popup change.
 export interface BrowserSetAccessMessage {
   kind: "setAccess";
   generation: string;
@@ -430,6 +448,9 @@ export interface ExtensionUIState {
   agentTabs?: boolean;
   // While connected: the member's access setting for this browser.
   access?: BrowserAccess;
+  // The answer to the popup's access change: Chrome did not save it. access
+  // is the setting in force.
+  accessUnsaved?: boolean;
   // The members the member can pick (BrowserMetadata.members).
   members: BrowserDisplay[];
   // The office takes access messages and "shared" offers.

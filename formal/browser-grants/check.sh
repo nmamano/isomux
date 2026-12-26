@@ -10,7 +10,9 @@
 # passes when TLC reaches its step: a witness that never happens means part
 # of the model is dead. A finding passes when TLC breaks exactly the
 # invariant its .cfg names, with that finding's fix off; when the code fix
-# lands, its task deletes the finding .cfg and the fix flag.
+# lands, its task deletes the finding .cfg and the fix flag. A mutant (Set*
+# models only) passes when TLC breaks the invariant that the list below
+# names, with one defect put back.
 #
 # Needs java 11 or newer. Fetches tla2tools.jar once into the cache folder and
 # checks its sha256. Env: TLC_WORKERS (default 2 per run), TLC_JOBS (runs at
@@ -86,21 +88,30 @@ declare -A witnesses=(
   [MCRecovery]="recAttach recTimer srvRecTimeout pageClosed popupRuns popupGoneRootOn recovered"
   [MCOffices]="cleanup offer"
   [MCPopups3]="recDropped"
+  [SetSave]="change widerApplies overtaken narrowNotSaved wideNotSaved mixedNotSaved reconnectNotSaved restartInSave orphanLands chromeRestart"
 )
-models=(MCAuth MCReach MCOpen MCGen MCRevoke MCPopups MCRecovery MCOffices)
+models=(MCAuth MCReach MCOpen MCGen MCRevoke MCPopups MCRecovery MCOffices SetSave)
 findings=()
+# <defect put back>:<the invariant it must break>, in SetSave.
+mutants=(
+  applyAfterSave:OfficeAgreesAtRest applyAfterSave:OfficeAgrees
+  noSession:NarrowHolds sessionOnFailure:NarrowHolds noOvertaken:NarrowHolds
+  wideFirst:NoUnsavedWide sessionStays:SavedHolds
+  okOnFailure:NoFalseOk overtakenOk:NoFalseOk
+)
 # Too large for the default run: name them to run them (on the desktop).
 desktop=(MCPopups3 MCFull)
 
 # run <name> <cfg file>: TLC in its own folder; writes $work/<name>.log and
-# $work/<name>.code.
+# $work/<name>.code. Set* models check AccessSetting.tla.
 run() {
-  local name=$1 cfg=$2 dir="$work/$1" code=0
+  local name=$1 cfg=$2 dir="$work/$1" code=0 spec=MC
+  [[ $name == *Set[A-Z]* ]] && spec=AccessSetting
   mkdir -p "$dir"
   cp "$here"/*.tla "$dir"/
   (cd "$dir" && java -Xmx"$heap" -XX:+UseParallelGC -Djava.io.tmpdir="$dir" \
     -cp "$jar" tlc2.TLC -workers "$workers" -metadir "$dir/states" \
-    -deadlock -config "$cfg" MC.tla) >"$work/$name.log" 2>&1 || code=$?
+    -deadlock -config "$cfg" "$spec.tla") >"$work/$name.log" 2>&1 || code=$?
   echo "$code" >"$work/$name.code"
 }
 
@@ -119,7 +130,7 @@ verdict() {
     witness)
       if [ "$code" = 12 ] && grep -q "Invariant WitnessNotReached is violated" "$log"; then
         echo "ok    $name: reachable"; return 0; fi ;;
-    finding)
+    finding|mutant)
       if [ "$code" = 12 ] && grep -q "Invariant $arg is violated" "$log"; then
         echo "ok    $name: TLC breaks $arg"; return 0; fi ;;
   esac
@@ -152,6 +163,13 @@ plan() {
     sed -e "s/^    Witness = .*/    Witness = \"$w\"/" -e '/^INVARIANT /d' "$cfg" >"$wcfg"
     echo "INVARIANT WitnessNotReached" >>"$wcfg"
     add witness "W_${name}_$w" "$wcfg" "$w"
+  done
+  [ "$name" = SetSave ] || return 0
+  for m in "${mutants[@]}"; do
+    local mname="M_${name}_${m/:/_}"
+    sed -e "s/^    Bugs = .*/    Bugs = {\"${m%%:*}\"}/" -e '/^INVARIANT /d' "$cfg" >"$work/$mname.cfg"
+    echo "INVARIANT ${m#*:}" >>"$work/$mname.cfg"
+    add mutant "$mname" "$work/$mname.cfg" "${m#*:}"
   done
 }
 

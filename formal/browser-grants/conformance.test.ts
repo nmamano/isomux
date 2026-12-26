@@ -332,19 +332,21 @@ describe("BrowserGrants.tla conformance block", () => {
   });
 });
 
-describe("BrowserGrants.tla copies lines", () => {
-  const cites = [...SPEC.matchAll(/\\\* copies: (\S+?)#(\S+)\s*$/gm)].map(
+describe.each([
+  { spec: "BrowserGrants.tla", sides: ["server/", "browser-extension/"] },
+  { spec: "AccessSetting.tla", sides: ["browser-extension/"] },
+])("$spec copies lines", ({ spec, sides }) => {
+  const text = readFileSync(join(import.meta.dir, spec), "utf8");
+  const cites = [...text.matchAll(/\\\* copies: (\S+?)#(\S+)\s*$/gm)].map(
     (m) => ({ path: m[1]!, name: m[2]! }),
   );
 
-  it("names at least one action per side", () => {
+  it("names at least one action per side it copies", () => {
     // Without this a broken regex reads as zero cites and passes.
-    const lines = SPEC.match(/\\\* copies:/g)?.length ?? 0;
+    const lines = text.match(/\\\* copies:/g)?.length ?? 0;
     expect(cites.length).toBe(lines);
-    expect(cites.some((c) => c.path.startsWith("server/"))).toBe(true);
-    expect(cites.some((c) => c.path.startsWith("browser-extension/"))).toBe(
-      true,
-    );
+    for (const side of sides)
+      expect(cites.some((c) => c.path.startsWith(side))).toBe(true);
   });
 
   it("names only functions, methods and routes that exist", () => {

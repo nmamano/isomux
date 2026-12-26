@@ -204,6 +204,8 @@ export const es: Catalog = {
     "Para revocar el acceso sin conexión, usa la pestaña Uso del navegador de Integraciones en la oficina.",
   "browser.failed":
     "La solicitud al navegador ha fallado. Comprueba la conexión e inténtalo de nuevo.",
+  "browser.accessUnsaved":
+    "Chrome no ha guardado tu cambio. El ajuste que ves se aplica ahora, pero cuando Chrome se reinicie puede aplicarse uno anterior.",
   "browser.tabUnanswered":
     "Esta pestaña no ha respondido. Si muestra un cuadro de diálogo, ciérralo y vuelve a activar Usar esta pestaña.",
 

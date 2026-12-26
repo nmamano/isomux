@@ -83,7 +83,8 @@ declare const chrome: {
     };
     session: {
       set(value: Record<string, unknown>): Promise<void>;
-      get(key: string): Promise<Record<string, unknown>>;
+      get(key: string | null): Promise<Record<string, unknown>>;
+      remove(key: string): Promise<void>;
     };
     onChanged: {
       addListener(

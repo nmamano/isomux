@@ -2,6 +2,7 @@ import { test, expect } from "bun:test";
 import {
   CHROME_WEB_STORE_URL,
   extensionOutdated,
+  narrowerAccess,
   officeSocketURL,
   validBrowserAccess,
   validGrantExpiry,
@@ -119,6 +120,66 @@ test("an access setting has a known agents value, unique member ids within the c
       access,
       valid: false,
     });
+});
+
+test("the narrower of two access settings is what both allow; the second comes back unchanged when it allows no more than the first", () => {
+  const access = (
+    agents: "mine" | "members" | "office",
+    openTabs: boolean,
+    ...members: string[]
+  ) => ({ agents, members, openTabs });
+  const rows: Array<[string, ...ReturnType<typeof access>[]]> = [
+    [
+      "narrower in both parts, picks kept",
+      access("office", true, "carol"),
+      access("mine", false, "bob"),
+      access("mine", false, "bob"),
+    ],
+    [
+      "fewer picks",
+      access("members", true, "bob", "carol"),
+      access("members", true, "carol"),
+      access("members", true, "carol"),
+    ],
+    [
+      "All agents to picked members",
+      access("office", true, "carol"),
+      access("members", true, "bob"),
+      access("members", true, "bob"),
+    ],
+    [
+      "wider in both parts",
+      access("mine", false, "bob"),
+      access("office", true),
+      access("mine", false, "bob"),
+    ],
+    [
+      "picked members to All agents",
+      access("members", true, "bob"),
+      access("office", true, "carol"),
+      access("members", true, "bob"),
+    ],
+    [
+      "fewer agents, but tabs on",
+      access("office", false),
+      access("mine", true),
+      access("mine", false),
+    ],
+    [
+      "more agents, but tabs off",
+      access("mine", true),
+      access("office", false),
+      access("mine", false),
+    ],
+    [
+      "one pick for another",
+      access("members", true, "bob", "carol"),
+      access("members", true, "carol", "dan"),
+      access("members", true, "carol"),
+    ],
+  ];
+  for (const [name, a, b, both] of rows)
+    expect({ name, both: narrowerAccess(a, b) }).toEqual({ name, both });
 });
 
 test("a shared offer scope has its kind and nothing else", () => {

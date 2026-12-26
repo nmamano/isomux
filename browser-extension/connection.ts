@@ -187,6 +187,8 @@ async function command(action: string, extra: Record<string, unknown> = {}) {
     const paired = await pairedCode();
     if (code.value && code.value.trim() === paired) code.value = "";
     render(result);
+    if (result.accessUnsaved)
+      element("error").textContent = t("browser.accessUnsaved");
   } catch {
     element("error").textContent = t(
       reason === "unanswered" ? "browser.tabUnanswered" : "browser.failed",
@@ -378,7 +380,6 @@ function renderAccess() {
         const box = document.createElement("input");
         box.type = "checkbox";
         box.value = member.id;
-        box.checked = access.members.includes(member.id);
         box.addEventListener("change", () =>
           sendAccess({
             members: box.checked
@@ -397,7 +398,11 @@ function renderAccess() {
     );
   }
   element("members-none").hidden = members.length > 0;
-  for (const box of membersList.querySelectorAll("input")) box.disabled = busy;
+  // At each render: a pick that was not saved leaves the rows as they are.
+  for (const box of membersList.querySelectorAll("input")) {
+    box.checked = access.members.includes(box.value);
+    box.disabled = busy;
+  }
 }
 // Sends the stored setting with change applied; the background keeps it. A
 // value the office cannot take is only shown differently, never overwritten.

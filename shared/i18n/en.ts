@@ -212,6 +212,8 @@ export const en = {
     "To revoke access while offline, use the Browser Use tab in office Integrations.",
   "browser.failed":
     "Browser request failed. Check the connection and try again.",
+  "browser.accessUnsaved":
+    "Chrome did not save your change. The setting shown applies now, but after Chrome restarts an earlier one can apply.",
   "browser.tabUnanswered":
     "This tab did not respond. If it shows a dialog, close it, then turn on Use this tab again.",
 

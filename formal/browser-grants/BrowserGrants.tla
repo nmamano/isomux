@@ -436,8 +436,9 @@ DeleteAgent(ag) ==
 \* The member changes the Agents setting, in the popup or with the Apply of
 \* an ask (setAccessFromOffice: only while the setting is the one the card
 \* showed, so it takes a subset of these steps). The extension sends it, and ends
-\* the opened tabs it no longer covers (covers: openTabs is off). Ends at
-\* the storage write's await; the revoke of each tab is its own run.
+\* the opened tabs it no longer covers (covers: openTabs is off), in one run
+\* (applyAccess); the revoke of each tab is its own run. A change with its
+\* save is one or two of these steps, or none: AccessSetting.tla.
 SetAccess(b, acc) ==
     /\ budget > 0 /\ budget' = budget - 1
     /\ "access" \in Features

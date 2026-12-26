@@ -840,6 +840,65 @@ test("the popup has one Agents picker for both switches: it sends the access at 
   }
 });
 
+// Task 566543a5: Chrome could not save the change. The background answers with
+// the setting in force and accessUnsaved.
+test("after a change that Chrome did not save, every control shows the setting in force and the popup says so until the next change", async () => {
+  const { t } = translatorFor("en");
+  const inForce = { agents: "members", members: ["bob"], openTabs: false };
+  const note = () => document.getElementById("error")!.textContent;
+  let saves = false;
+  const p = await openPopup({ ...connected, access: inForce }, (message) =>
+    message.action === "access" && !saves
+      ? Promise.resolve({
+          ...connected,
+          access: structuredClone(inForce),
+          accessUnsaved: true,
+        })
+      : undefined,
+  );
+  const shown = () => ({
+    agents: p.picker.value,
+    members: memberBoxes(p.members)
+      .filter((box) => box.checked)
+      .map((box) => box.value),
+    openTabs: p.openTabs.checked,
+  });
+  try {
+    expect(shown()).toEqual(inForce);
+    const changes: Array<[string, () => void]> = [
+      ["the picker", () => void choose(p.picker, "office")],
+      ["a member's box", () => memberBoxes(p.members)[1].click()],
+      ["Open their own tabs", () => p.openTabs.click()],
+    ];
+    for (const [i, [name, change]] of changes.entries()) {
+      change();
+      await settleDom();
+      await settleDom();
+      // The enabling condition: the popup sent this change.
+      expect({ name, sent: p.sent("access").length }).toEqual({
+        name,
+        sent: i + 1,
+      });
+      expect({ name, shown: shown(), note: note() }).toEqual({
+        name,
+        shown: inForce,
+        note: t("browser.accessUnsaved"),
+      });
+    }
+    await p.poll();
+    expect(note()).toBe(t("browser.accessUnsaved"));
+
+    saves = true;
+    p.openTabs.click();
+    await settleDom();
+    await settleDom();
+    expect(shown()).toEqual({ ...inForce, openTabs: true });
+    expect(note()).toBe("");
+  } finally {
+    window.dispatchEvent(new Event("pagehide"));
+  }
+});
+
 test("with a tab on, the picker stays usable and a change applies at once; the switch stops control", async () => {
   const on = {
     ...connected,
