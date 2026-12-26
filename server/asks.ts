@@ -26,6 +26,7 @@ import {
   generatePagerId,
   type AskAutomateAnswer,
   type AskAnswerStep,
+  type AskAnswerTryId,
   type AskCloseInput,
   type AskCommandRun,
   type AskEditableKey,
@@ -307,7 +308,9 @@ export interface AskStore {
   // time (tasks 6f8bf5b4, 9bc398c2): sets messaging.mayHaveGoneOut on the
   // open entry, so a restart mid-send keeps it. Null, with nothing
   // written, when the entry is gone or is not a messaging draft.
-  markSendUnknown(id: string): AskEntry | null;
+  // `tryId`: the Send's clientMessageId, kept also on a draft that has the
+  // mark (messaging.sendTryId; task c7fadbcf).
+  markSendUnknown(id: string, tryId?: string): AskEntry | null;
   // A Send this answer marked failed for a known reason, so nothing went out
   // (task 9bc398c2): clears messaging.mayHaveGoneOut. updatedAt stays. Null,
   // with nothing written, when the entry is gone or is not a messaging draft.
@@ -353,13 +356,19 @@ export interface AskStore {
     userId: string,
     delivery: PagerDelivery,
   ): AskEntry | null;
-  // Closes the entry and records how (`close`).
-  remove(id: string, close: AskCloseInput): AskEntry | null;
+  // Closes the entry and records how (`close`). `sentAs`: the try of a
+  // member's dismiss that goes to no agent, kept as the entry's lastAnswer.
+  remove(
+    id: string,
+    close: AskCloseInput,
+    sentAs?: AskAnswerTryId,
+  ): AskEntry | null;
   // The member took back the queued message `ref` (task de3b773c). By the
   // ref: a reply, dismiss or postpone reopens the closed ask; an answer with
   // "... and automate" takes back the rule stage's answer; a rewrite request
-  // clears its mark. Null, with nothing written, when the ask is not in the
-  // state the ref left it in.
+  // clears its mark. An answer whose settle could not be written frees the
+  // ask. Null, with nothing written, when the ask is not in the state the ref
+  // left it in.
   takeBackAnswer(id: string, ref: AskRef, byUserId?: string): AskEntry | null;
   // The asks whose answer is on its way to the agent (task 41d23a98), in
   // memory only: every writer that changes or closes an ask (an edit, a
@@ -374,8 +383,14 @@ export interface AskStore {
   // The answer is about to be delivered (task 3d7c839e): writes the
   // entry's `answering` mark with `then`, and returns its answer id for the
   // message's AskRef. Null, with nothing written, when the entry is gone.
-  // Throws when the write fails: nothing may be sent then.
-  sendingAnswer(id: string, then: AskAnswerStep): string | null;
+  // Throws when the write fails: nothing may be sent then. `sentAs`: the
+  // answer's try, the entry's lastAnswer once the agent has it (task
+  // c7fadbcf).
+  sendingAnswer(
+    id: string,
+    then: AskAnswerStep,
+    sentAs?: AskAnswerTryId,
+  ): string | null;
   // The agent has the answer: applies the mark's `then` and drops the mark,
   // in one write, as the close, markAutomate, requestSimplify or
   // cancelSimplify do it. Null when the entry is gone or carries another
@@ -728,6 +743,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
     const at = now();
     const entry: AskEntry = { ...prev, updatedAt: nextVersion(prev, at) };
     delete entry.simplifyRequestedAt;
+    delete entry.lastAnswer;
     // A "Rewrite and automate" withdrawn before the rewrite takes back
     // its automate request too (task 1b4dfa91); an answered one stays.
     if (entry.automateRequest && entry.automateRequest.answer === undefined)
@@ -820,6 +836,16 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
     return { ...planned.entry };
   }
 
+  // The entry once the agent has the answer it is marked with, before the
+  // change the answer makes: its try is the lastAnswer, so the closed ask's
+  // record and an ask that stays open both keep it.
+  const withAnswerTaken = (marked: AskEntry): AskEntry =>
+    withLastAnswer(withoutMark(marked), marked.answering?.sentAs);
+  const withLastAnswer = (
+    entry: AskEntry,
+    sentAs: AskAnswerTryId | undefined,
+  ): AskEntry => (sentAs ? { ...entry, lastAnswer: sentAs } : entry);
+
   // The open entry with this answer's mark, or null.
   const markedBy = (id: string, answerId: string) =>
     entries.find((e) => e.id === id && e.answering?.id === answerId) ?? null;
@@ -828,14 +854,19 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
     // The mark is the server's: no client sees it, so no change goes out,
     // and the ask's version stays (a refused answer is sent again as the
     // card showed it).
-    sendingAnswer(id, then) {
+    sendingAnswer(id, then, sentAs) {
       check();
       const prev = entries.find((e) => e.id === id);
       if (!prev) return null;
       const answerId = crypto.randomUUID();
       const entry: AskEntry = {
         ...prev,
-        answering: { id: answerId, at: now(), then },
+        answering: {
+          id: answerId,
+          at: now(),
+          then,
+          ...(sentAs ? { sentAs } : {}),
+        },
       };
       commit(
         entries.map((e) => (e.id === id ? entry : e)),
@@ -847,7 +878,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       check();
       const marked = markedBy(id, answerId);
       if (!marked?.answering) return null;
-      const prev = withoutMark(marked);
+      const prev = withAnswerTaken(marked);
       const planned = planStep(prev, marked.answering.then);
       commitPlanned([{ prev, planned }]);
       return { ...(planned.entry ?? prev) };
@@ -866,13 +897,13 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       check();
       const items = entries.flatMap((marked) => {
         if (!marked.answering) return [];
-        const prev = withoutMark(marked);
         const { then } = marked.answering;
-        const planned =
-          KNOWN_ANSWER_STEPS.has(then.kind) && reached({ ...marked })
-            ? planStep(prev, then)
-            : unchanged(prev);
-        return [{ prev, planned }];
+        const taken =
+          KNOWN_ANSWER_STEPS.has(then.kind) && reached({ ...marked });
+        const prev = taken ? withAnswerTaken(marked) : withoutMark(marked);
+        return [
+          { prev, planned: taken ? planStep(prev, then) : unchanged(prev) },
+        ];
       });
       if (items.length === 0) return [];
       commitPlanned(items);
@@ -1192,14 +1223,22 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       );
       return { ...entry };
     },
-    markSendUnknown(id) {
+    markSendUnknown(id, tryId) {
       check();
       const prev = entries.find((e) => e.id === id);
       if (!prev?.messaging) return null;
-      if (prev.messaging.mayHaveGoneOut) return { ...prev };
+      if (
+        prev.messaging.mayHaveGoneOut &&
+        (tryId === undefined || tryId === prev.messaging.sendTryId)
+      )
+        return { ...prev };
       const entry: AskEntry = {
         ...prev,
-        messaging: { ...prev.messaging, mayHaveGoneOut: true },
+        messaging: {
+          ...prev.messaging,
+          mayHaveGoneOut: true,
+          ...(tryId !== undefined ? { sendTryId: tryId } : {}),
+        },
       };
       commit(
         entries.map((e) => (e.id === id ? entry : e)),
@@ -1212,7 +1251,11 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       const prev = entries.find((e) => e.id === id);
       if (!prev?.messaging) return null;
       if (!prev.messaging.mayHaveGoneOut) return { ...prev };
-      const { mayHaveGoneOut: _, ...messaging } = prev.messaging;
+      const {
+        mayHaveGoneOut: _mark,
+        sendTryId: _try,
+        ...messaging
+      } = prev.messaging;
       const entry: AskEntry = { ...prev, messaging };
       commit(
         entries.map((e) => (e.id === id ? entry : e)),
@@ -1253,6 +1296,21 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
     },
     takeBackAnswer(id, ref, byUserId) {
       check();
+      // The answer is not settled (its write failed): its mark goes, and the
+      // ask is as it was. The new version refuses the page's copy of the answer.
+      const marked =
+        ref.answerId === undefined ? null : markedBy(id, ref.answerId);
+      if (marked) {
+        const entry: AskEntry = {
+          ...withoutMark(marked),
+          updatedAt: nextVersion(marked, now()),
+        };
+        commit(
+          entries.map((e) => (e.id === id ? entry : e)),
+          [{ kind: "upserted", entry }],
+        );
+        return { ...entry };
+      }
       // By the ref, never by the ask's state alone: an ask a later queued
       // answer closed is not reopened for an earlier one's take-back.
       // A withdrawn rewrite request gives nothing back.
@@ -1272,6 +1330,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
         if (!prev?.automateRequest?.answer) return null;
         const entry: AskEntry = { ...prev, updatedAt: nextVersion(prev, at) };
         delete entry.automateRequest;
+        delete entry.lastAnswer;
         commit(
           entries.map((e) => (e.id === id ? entry : e)),
           [{ kind: "upserted", entry }],
@@ -1292,6 +1351,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       if (!ANSWER_CLOSES.has(closed.closure.outcome)) return null;
       const prev = withoutMark(closed.entry);
       const entry: AskEntry = { ...prev, updatedAt: nextVersion(prev, at) };
+      delete entry.lastAnswer;
       // The close told the page engines it was resolved: it never rings
       // again, acked by who took it back, else by who answered.
       if (prev.page && !ringsNobody(prev)) {
@@ -1317,13 +1377,13 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       }
       return { ...entry };
     },
-    remove(id, close) {
+    remove(id, close, sentAs) {
       check();
       const found = entries.find((e) => e.id === id);
       if (!found) return null;
       // A closed ask keeps no mark (task 3d7c839e): a take-back reopens it
       // free.
-      const prev = withoutMark(found);
+      const prev = withLastAnswer(withoutMark(found), sentAs);
       commitPlanned([{ prev, planned: planClose(prev, close) }]);
       return { ...prev };
     },

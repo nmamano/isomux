@@ -316,6 +316,9 @@ export interface AskEntry {
     channelId?: string;
     replyTo?: string;
     mayHaveGoneOut?: true;
+    // The Send that set mayHaveGoneOut last, by its clientMessageId (task
+    // c7fadbcf): the same Send again sends nothing. Never sent to a client.
+    sendTryId?: string;
     // The ask is not a reply but an edit or a delete of the agent's own
     // message (task bf6e1771): `text` is the new text, "" for a delete.
     change?: MessagingChangeDraft;
@@ -330,6 +333,16 @@ export interface AskEntry {
   // before that is settled at boot from the agent's chat and queue. Set by
   // the server only, never sent to a client.
   answering?: AskAnswering;
+  // The last answer the agent has, by its try (task c7fadbcf): the same try
+  // again is done already. A take-back removes it. On a closed ask it is in
+  // the history's entry. Set by the server only, never sent to a client.
+  lastAnswer?: AskAnswerTryId;
+}
+
+// One try of an answer: the browser's id for it, and who sent it.
+export interface AskAnswerTryId {
+  clientMessageId: string;
+  byUserId: string;
 }
 
 // The answer an ask waits on. `id` is the answer's id, on its message's
@@ -339,6 +352,8 @@ export interface AskAnswering {
   id: string;
   at: number;
   then: AskAnswerStep;
+  // Absent on an answer with no clientMessageId.
+  sentAs?: AskAnswerTryId;
 }
 
 // What an answer the agent has does to its ask. `close`: a reply, dismiss

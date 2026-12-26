@@ -261,7 +261,7 @@ it("while the automate section is open, no suggestion sends", async () => {
   view.unmount();
 });
 
-it("while its rewrite is on the way, the Simplify that sent it is disabled", async () => {
+it("while its rewrite is on the way, every suggestion is disabled: words put in the field now would go with the answer's end", async () => {
   const id = "sugg0005";
   let answer = () => {};
   hold = new Promise<void>((r) => (answer = r));
@@ -274,7 +274,7 @@ it("while its rewrite is on the way, the Simplify that sent it is disabled", asy
   expect(posts.map((p) => p.path)).toEqual([`/api/asks/${id}/rewrite`]);
   expect(sendingSuggestions(root, id)).toEqual(["simplify"]);
   expect(suggestion(root, id, "simplify").disabled).toBe(true);
-  expect(suggestion(root, id, "context").disabled).toBe(false);
+  expect(suggestion(root, id, "context").disabled).toBe(true);
   await act(async () => {
     answer();
     await hold;

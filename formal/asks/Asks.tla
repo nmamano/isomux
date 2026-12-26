@@ -166,6 +166,7 @@ SecretMember == IF SecretNamed = "other" THEN "mem" ELSE "mgr"
 NewManager == IF SecretNamed = "other" THEN "own" ELSE "mem"
 MovedNamed(named) == IF named = "mgr" THEN NewManager ELSE named
 NoHeld == [ver |-> -1, kind |-> None, n |-> 0]
+NoWait == [ver |-> -1, kind |-> None, n |-> 0, back |-> 0]
 \* A value card the browser does not show.
 NoCard == <<>>
 \* An answer the agent reads as the end of the plain ask's question.
@@ -173,7 +174,9 @@ Closing == {"reply", "dismiss", "postpone", "replyAuto"}
 
 VARIABLES
     p,          \* the plain ask in the store: [st, ver, rule, mark, ansVer,
-                \* pend: the n of the answer its mark waits on, 0 for none]
+                \* pend: the n of the answer its mark waits on, 0 for none,
+                \* last: the n of the last answer the agent has (lastAnswer),
+                \* back: how many take-backs reopened or freed it]
     hist,       \* its history record: how it closed, and the entry as it was
     card,       \* the version each member's browser shows, -1 for none
     held,       \* each member's answer between the tap and the post
@@ -193,9 +196,12 @@ VARIABLES
     env,        \* the office changes done (each at most once)
     taps, stops, fails,
     wrongAnswerer, lateAnswer, staleQuote, closeNewer, reopenWithdrawn,
-    events      \* branches taken, for the witnesses
+    events,     \* branches taken, for the witnesses
+    rs          \* the browser's second tries (family "resend"): [wait: each
+                \* member's answer with no reply yet, tries, undone: the
+                \* answers taken back, twice, falseRefusal, falseSent]
 
-vars == <<p, hist, card, held, delivering, fly, queue, read, deleted, reqs,
+vars == <<rs, p, hist, card, held, delivering, fly, queue, read, deleted, reqs,
           vcard, store, runner, vcount, owners, reach, manager, env, taps,
           stops, fails, wrongAnswerer, lateAnswer, staleQuote, closeNewer,
           reopenWithdrawn, events>>
@@ -282,7 +288,11 @@ SpecMay(m, ask) ==
 
 \* ---------------------------------------------------------------------------
 PInit == [st |-> None, ver |-> 0, rule |-> FALSE, mark |-> FALSE, ansVer |-> -1,
-          pend |-> 0]
+          pend |-> 0, last |-> 0, back |-> 0]
+\* The most second tries a run makes, over all members.
+MaxTries == 2
+RInit == [wait |-> [m \in Members |-> NoWait], tries |-> 0, undone |-> {},
+          twice |-> FALSE, falseRefusal |-> FALSE, falseSent |-> FALSE]
 
 Init ==
   /\ p = PInit
@@ -308,6 +318,7 @@ Init ==
   /\ wrongAnswerer = FALSE /\ lateAnswer = FALSE /\ staleQuote = FALSE
   /\ closeNewer = FALSE /\ reopenWithdrawn = FALSE
   /\ events = {}
+  /\ rs = RInit
 
 \* --- The plain ask ----------------------------------------------------------
 
@@ -337,6 +348,7 @@ Refresh(m) ==
 \* taps only on a card that shows the current text.
 Tap(m, k) ==
   /\ card[m] >= 0 /\ held[m] = NoHeld /\ taps < MaxTaps
+  /\ rs.wait[m] = NoWait
   /\ EditTiming = "quiet" => card[m] = p.ver
   /\ held' = [held EXCEPT ![m] = [ver |-> card[m], kind |-> k, n |-> taps + 1]]
   /\ taps' = taps + 1
@@ -365,12 +377,24 @@ SentKind(k) == IF p.rule /\ k = "dismiss" THEN "ruleDecline" ELSE k
 \* 3d7c839e). Bug noDurableMark writes none: the busy set is memory only.
 Marked(n) == IF Bug("noDurableMark") THEN p ELSE [p EXCEPT !.pend = n]
 
+\* Every message the agent has or will read.
+Got == read \cup {queue[i] : i \in 1..Len(queue)}
+
+\* The browser knows nothing of a post until its reply comes: with family
+\* "resend" each try is kept, as the page can send it again (Resend).
+Kept(m, h) ==
+  IF On("resend")
+  THEN [rs EXCEPT !.wait[m] = [ver |-> h.ver, kind |-> h.kind, n |-> h.n,
+                               back |-> p.back]]
+  ELSE rs
+
 \* The held answer posts (flush). A browser that saw the ask close drops it
 \* (closedHere); everything else posts the body as it was tapped.
 Flush(m) ==
   LET h == held[m] IN
   /\ h # NoHeld
   /\ held' = [held EXCEPT ![m] = NoHeld]
+  /\ rs' = IF card[m] >= 0 THEN Kept(m, h) ELSE rs
   /\ IF card[m] >= 0 /\ Answerable(m, h)
      THEN /\ delivering' = TRUE
           /\ p' = Marked(h.n)
@@ -393,6 +417,74 @@ Flush(m) ==
                  runner, vcount, owners, reach, manager, env, taps, stops,
                  fails, staleQuote, closeNewer, reopenWithdrawn>>
 
+\* The post got lost on its way: the office never saw it.
+Lost(m) ==
+  /\ On("resend") /\ held[m] # NoHeld /\ card[m] >= 0
+  /\ held' = [held EXCEPT ![m] = NoHeld]
+  /\ rs' = Kept(m, held[m])
+  /\ UNCHANGED <<p, hist, card, delivering, fly, queue, read, deleted, reqs,
+                 vcard, store, runner, vcount, owners, reach, manager, env,
+                 taps, stops, fails, ghosts>>
+
+\* The reply came, whatever it says: the browser sends the answer no more.
+\* A try still on its way has no reply yet.
+InFly(n) == \E f \in fly : f.n = n
+Replied(m) ==
+  /\ rs.wait[m] # NoWait /\ ~InFly(rs.wait[m].n)
+  /\ rs' = [rs EXCEPT !.wait[m] = NoWait]
+  /\ UNCHANGED <<p, hist, card, held, delivering, fly, queue, read, deleted,
+                 reqs, vcard, store, runner, vcount, owners, reach, manager,
+                 env, taps, stops, fails, ghosts>>
+
+\* The same try again, with its id and the version its card showed (task
+\* c7fadbcf). In the server's order: a try that still runs is waited for (no
+\* step here); the last answer the agent has, on the open ask or in the
+\* closed one's record, is done already; a mark with no try in flight is
+\* looked up in the agent's chat and queue (askAnswerReached); any other try
+\* is checked and goes as a first one. A take-back raises the ask's version,
+\* so the check refuses an older try (`back`; the first post of a held answer
+\* does not model that, "Edit timing" in the README).
+LastNow == IF p.st = "open" THEN p.last ELSE hist.entry.last
+AgentHas(n) == \E msg \in Got : msg.ask = "P" /\ msg.n = n
+Taken(n) ==
+  /\ ~Bug("noTryId")
+  /\ \/ LastNow = n
+     \/ p.st = "open" /\ p.pend = n /\ AgentHas(n)
+Resend(m) ==
+  LET h == rs.wait[m]
+      goes == Answerable(m, h) /\ (h.back = p.back \/ Bug("takeBackNoVersion"))
+      tried == [rs EXCEPT !.tries = @ + 1]
+  IN
+  /\ h # NoWait /\ ~InFly(h.n) /\ rs.tries < MaxTries
+  /\ IF Taken(h.n)
+     THEN /\ rs' = [tried EXCEPT !.wait[m] = NoWait,
+                                 \* A withdrawn ask is gone from every page.
+                                  !.falseSent = @ \/ (~AgentHas(h.n)
+                                                     /\ p.st # "withdrawn")]
+          /\ events' = events \cup {"copySent"}
+          /\ UNCHANGED <<p, delivering, fly, wrongAnswerer, lateAnswer>>
+     ELSE IF goes
+     THEN /\ delivering' = TRUE
+          /\ p' = Marked(h.n)
+          /\ fly' = fly \cup {[by |-> m, seen |-> h.ver, quoted |-> p.ver,
+                               kind |-> SentKind(h.kind), n |-> h.n,
+                               stage |-> "posted"]}
+          /\ wrongAnswerer' = (wrongAnswerer \/ ~SpecMay(m, "P"))
+          /\ lateAnswer' = (lateAnswer \/ deleted)
+          /\ rs' = tried
+          /\ events' = events \cup {"copyGoes"}
+     ELSE /\ rs' = [tried EXCEPT !.wait[m] = NoWait,
+                       \* The agent has it, and no later answer took its
+                       \* place on the entry, also none taken back since.
+                       !.falseRefusal =
+                         @ \/ (/\ AgentHas(h.n) /\ LastNow \in {0, h.n}
+                               /\ rs.undone \subseteq {h.n})]
+          /\ events' = events \cup {"copyRefused"}
+          /\ UNCHANGED <<p, delivering, fly, wrongAnswerer, lateAnswer>>
+  /\ UNCHANGED <<hist, card, held, queue, read, deleted, reqs, vcard, store,
+                 runner, vcount, owners, reach, manager, env, taps, stops,
+                 fails, staleQuote, closeNewer, reopenWithdrawn>>
+
 \* An agent's token on asks.reply. The route guard (memberScope) admits only
 \* user and api scope, so this runs only with bug agentAnswers; the handler
 \* then reads the agent's userId, its manager.
@@ -409,9 +501,6 @@ AgentPost == \E c \in AgentCallers :
                  store, runner, vcount, owners, reach, manager, env, stops,
                  fails, lateAnswer, staleQuote, closeNewer, reopenWithdrawn, events>>
 
-\* Every message the agent has or will read.
-Got == read \cup {queue[i] : i \in 1..Len(queue)}
-
 Msg(f) == [ask |-> "P", by |-> f.by, kind |-> f.kind, seen |-> f.seen,
            quoted |-> f.quoted, n |-> f.n, val |-> FALSE]
 
@@ -421,6 +510,8 @@ Accept(f) ==
   /\ f \in fly /\ f.stage = "posted"
   /\ fly' = (fly \ {f}) \cup {[f EXCEPT !.stage = "accepted"]}
   /\ queue' = Append(queue, Msg(f))
+  \* The agent gets no answer twice, and none that was taken back.
+  /\ rs' = [rs EXCEPT !.twice = @ \/ AgentHas(f.n) \/ f.n \in rs.undone]
   /\ staleQuote' = (staleQuote \/ f.quoted # f.seen)
   /\ lateAnswer' = (lateAnswer \/ deleted)
   /\ UNCHANGED <<p, hist, card, held, delivering, read, deleted, reqs, vcard,
@@ -444,8 +535,11 @@ Refuse(f) ==
 \* The change an answer the agent has makes, on the entry without its mark:
 \* the close (store.remove), the rule stage (markAutomate) or the rewrite
 \* mark (requestSimplify). One write with the mark's drop.
-Settle(kind, quoted, seen) ==
-  LET base == [p EXCEPT !.pend = 0] IN
+\* The answer is the entry's last one from here on (lastAnswer), in the
+\* history record too. Only family "resend" reads it.
+Settle(kind, quoted, seen, n) ==
+  LET base == [p EXCEPT !.pend = 0,
+                        !.last = IF On("resend") THEN n ELSE 0] IN
   /\ closeNewer' = (closeNewer \/ p.ver # quoted)
   /\ IF kind = "rewrite"
      THEN /\ p' = [base EXCEPT !.mark = TRUE]
@@ -465,7 +559,7 @@ Close(f) ==
   /\ delivering' = (fly' # {})
   /\ IF p.st # "open" \/ (~Bug("noDurableMark") /\ p.pend # f.n)
      THEN UNCHANGED <<p, hist, closeNewer>>
-     ELSE Settle(f.kind, f.quoted, f.seen)
+     ELSE Settle(f.kind, f.quoted, f.seen, f.n)
   /\ UNCHANGED <<card, held, queue, read, deleted, reqs, vcard, store, runner,
                  vcount, owners, reach, manager, env, taps, stops, fails,
                  wrongAnswerer, lateAnswer, staleQuote, reopenWithdrawn, events>>
@@ -541,21 +635,34 @@ DeleteBusy ==
 \* stage comes back at the rule stage), only when an answer closed it: a
 \* withdrawn ask stays closed (task 41d23a98). Bug takeBackWithdrawn reopens
 \* it whatever closed it.
+\* A take-back that changes the ask raises its version (`back`) and removes
+\* its last answer, so a second try of that answer is refused. Bug
+\* takeBackKeepsTry keeps it.
+Freed(e) == IF On("resend")
+            THEN [e EXCEPT !.back = p.back + 1,
+                           !.last = IF Bug("takeBackKeepsTry") THEN @ ELSE 0]
+            ELSE e
 TakeBack(i) ==
   LET msg == queue[i] IN
   /\ On("takeBack")
   /\ msg.ask = "P" /\ msg.by \in Members
+  /\ rs' = IF On("resend") THEN [rs EXCEPT !.undone = @ \cup {msg.n}] ELSE rs
   /\ queue' = SubSeq(queue, 1, i - 1) \o SubSeq(queue, i + 1, Len(queue))
-  /\ IF msg.kind = "rewrite"
-     THEN /\ p' = IF p.st = "open" THEN [p EXCEPT !.mark = FALSE] ELSE p
+  /\ IF p.st = "open" /\ p.pend = msg.n /\ ~Bug("takeBackKeepsMark")
+     THEN \* The answer is not settled: its mark goes, the ask is as it was.
+          /\ p' = [p EXCEPT !.pend = 0,
+                            !.back = IF On("resend") THEN @ + 1 ELSE @]
+          /\ UNCHANGED <<reopenWithdrawn, events>>
+     ELSE IF msg.kind = "rewrite"
+     THEN /\ p' = IF p.st = "open" THEN Freed([p EXCEPT !.mark = FALSE]) ELSE p
           /\ UNCHANGED <<reopenWithdrawn, events>>
      ELSE IF msg.kind = "replyAuto"
      THEN /\ p' = IF p.st = "open" /\ p.rule
-                  THEN [p EXCEPT !.rule = FALSE, !.ansVer = -1] ELSE p
+                  THEN Freed([p EXCEPT !.rule = FALSE, !.ansVer = -1]) ELSE p
           /\ UNCHANGED <<reopenWithdrawn, events>>
      ELSE IF p.st # "open" /\ hist.kind # None
      THEN IF hist.kind = "answered" \/ Bug("takeBackWithdrawn")
-          THEN /\ p' = [hist.entry EXCEPT !.st = "open"]
+          THEN /\ p' = Freed([hist.entry EXCEPT !.st = "open"])
                /\ reopenWithdrawn' =
                     (reopenWithdrawn \/ hist.kind = "withdrawn")
                /\ UNCHANGED events
@@ -589,7 +696,8 @@ Stop ==
      THEN UNCHANGED <<p, hist, closeNewer, events>>
      ELSE IF \E msg \in Got : msg.ask = "P" /\ msg.n = p.pend
      THEN LET msg == CHOOSE msg \in Got : msg.ask = "P" /\ msg.n = p.pend IN
-          /\ Settle(msg.kind, msg.quoted, msg.seen)
+          /\ Settle(msg.kind, msg.quoted, msg.seen,
+                    IF Bug("bootNoTryId") THEN 0 ELSE p.pend)
           /\ events' = events \cup {"bootSettled"}
      ELSE /\ p' = [p EXCEPT !.pend = 0]
           /\ UNCHANGED <<hist, closeNewer>>
@@ -836,19 +944,22 @@ Demote ==
                  stops, fails, ghosts>>
 
 Next ==
-  \/ OpenP \/ Edit \/ Delete \/ EditBusy \/ DeleteBusy \/ Read \/ Stop
-  \/ AgentPost
-  \/ \E m \in Answerers : Refresh(m) \/ Flush(m)
-  \/ \E m \in Answerers, k \in Kinds : Tap(m, k)
-  \/ \E f \in fly : Accept(f) \/ Refuse(f) \/ Close(f) \/ CloseFails(f)
+  \/ \E m \in Answerers : Flush(m) \/ Lost(m) \/ Replied(m) \/ Resend(m)
+  \/ \E f \in fly : Accept(f)
   \/ \E i \in 1..Len(queue) : TakeBack(i)
-  \/ \E id \in ValueIds : OpenValue(id) \/ EditValue(id) \/ WithdrawValue(id)
-                         \/ AgentValue(id) \/ OfficeClose(id)
-                         \/ TokenComputer(id)
-  \/ \E m \in Answerers, id \in ValueIds :
-       Save(m, id) \/ Run(m, id) \/ Decline(m, id) \/ ValueText(m, id)
-       \/ TryValue(m, id) \/ ComputerAnswer(m, id)
-  \/ MoveManager \/ LoseAccess \/ Demote
+  \/ UNCHANGED rs /\ (
+     \/ OpenP \/ Edit \/ Delete \/ EditBusy \/ DeleteBusy \/ Read \/ Stop
+     \/ AgentPost
+     \/ \E m \in Answerers : Refresh(m)
+     \/ \E m \in Answerers, k \in Kinds : Tap(m, k)
+     \/ \E f \in fly : Refuse(f) \/ Close(f) \/ CloseFails(f)
+     \/ \E id \in ValueIds : OpenValue(id) \/ EditValue(id)
+                            \/ WithdrawValue(id) \/ AgentValue(id)
+                            \/ OfficeClose(id) \/ TokenComputer(id)
+     \/ \E m \in Answerers, id \in ValueIds :
+          Save(m, id) \/ Run(m, id) \/ Decline(m, id) \/ ValueText(m, id)
+          \/ TryValue(m, id) \/ ComputerAnswer(m, id)
+     \/ MoveManager \/ LoseAccess \/ Demote)
 
 Spec == Init /\ [][Next]_vars
 
@@ -896,6 +1007,16 @@ NoWithdrawnReopen == ~reopenWithdrawn
 \* office (the prompt settled, the card's time, the socket) does.
 CardClosedByOffice == \A id \in ComputerIds : reqs[id].st # "withdrawn"
 
+\* A second try of an answer (task c7fadbcf): the agent never gets the same
+\* answer twice, nor one the member took back.
+TryOnce == ~rs.twice
+\* A second try is not refused when the agent has the answer, unless a later
+\* answer took its place on the ask.
+NoFalseRefusal == ~rs.falseRefusal
+\* A second try is told "sent" only when the agent has the answer, or when the
+\* ask is withdrawn and the member took the answer back: no page shows it.
+NoFalseSent == ~rs.falseSent
+
 TypeOK ==
   /\ p.st \in {None, "open", "closed", "withdrawn"}
   /\ p.ver \in 0..MaxEdits
@@ -933,6 +1054,11 @@ W_BootDropped == "bootDropped" \notin events
 \* An answer refused while the ask's mark waits, after the close's write
 \* failed.
 W_MarkBusy == "markBusy" \notin events
+\* A second try that is done already, one that goes as the first never came,
+\* and one that is refused.
+W_CopySent == "copySent" \notin events
+W_CopyGoes == ~("copyGoes" \in events /\ LastNow > 0)
+W_CopyRefused == "copyRefused" \notin events
 W_TakeBack == ~(p.st = "open" /\ hist.kind = "answered" /\ taps >= 1
                 /\ \A msg \in Got : msg.ask # "P")
 W_Delete == ~(p.st = "withdrawn")

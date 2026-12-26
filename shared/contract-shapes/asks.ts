@@ -153,6 +153,9 @@ export interface AskReplyReq {
   // The ask's updatedAt as the member read it (task 41d23a98): 409
   // ask_changed when the ask changed since. Absent: not checked.
   updatedAt?: number;
+  // The try's id, a browser's only: the same id again from the same member is
+  // the same answer (task c7fadbcf), so it is taken once.
+  clientMessageId?: string;
 }
 
 // POST /api/asks/:askId/computer-answer (task 1557fc23): the member's answer
@@ -187,6 +190,9 @@ export interface AskDismissReq {
   // The ask's updatedAt as the member read it (task 41d23a98): 409
   // ask_changed when the ask changed since. Absent: not checked.
   updatedAt?: number;
+  // The try's id, a browser's only: the same id again from the same member is
+  // the same answer (task c7fadbcf), so it is taken once.
+  clientMessageId?: string;
 }
 // The member's pick of an ask's priority on its card (task a3c2da07).
 export interface AskSetPriorityReq {
@@ -209,6 +215,9 @@ export interface AskRewriteReq {
   // The ask's updatedAt as the member read it (task 41d23a98): 409
   // ask_changed when the ask changed since. Absent: not checked.
   updatedAt?: number;
+  // The try's id, a browser's only: the same id again from the same member is
+  // the same answer (task c7fadbcf), so it is taken once.
+  clientMessageId?: string;
 }
 // A postpone (task 1466ea8b): the member's note, for example when to ask
 // again. Blank or absent: the agent reads ASK_POSTPONED_TEXT.
@@ -224,6 +233,9 @@ export interface AskPostponeReq {
   // The ask's updatedAt as the member read it (task 41d23a98): 409
   // ask_changed when the ask changed since. Absent: not checked.
   updatedAt?: number;
+  // The try's id, a browser's only: the same id again from the same member is
+  // the same answer (task c7fadbcf), so it is taken once.
+  clientMessageId?: string;
 }
 // What an agent reads back: the member wire plus the target's username.
 // member is null for an office secret request, which is for every owner.

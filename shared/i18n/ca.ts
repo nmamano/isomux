@@ -3002,6 +3002,8 @@ Coses que pots fer per ell:
   "asks.badge.one": "{count} petició",
   "asks.badge.other": "{count} peticions",
   "asks.answerFailed": "No enviat. {error}",
+  "asks.answerWaits":
+    "No hi ha connexió amb la teva oficina. La teva resposta s'enviarà quan torni.",
   "asks.empty": "No hi ha peticions obertes.",
   "asks.agentItem.permission": "Esperant un permís",
   "asks.agentItem.failed": "Ha fallat",

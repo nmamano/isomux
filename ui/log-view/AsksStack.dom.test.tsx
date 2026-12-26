@@ -28,6 +28,7 @@ const { expectValueAsData } = await import("../test-support/data-values.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
 const { ENTRIES, Seed, cards, entry, mount } =
   await import("../test-support/asks-stack-fixture.tsx");
+const { withoutTryId } = await import("../test-support/ask-answer-body.ts");
 // The version of a fixture ask, as its card posts it with an answer (task
 // 41d23a98).
 const versionOf = (id: string) => ENTRIES.find((e) => e.id === id)!.updatedAt;
@@ -51,7 +52,7 @@ beforeEach(() => {
   answer = async () => undefined;
   setApiShim(async (method, path, body) => {
     if (method === "POST") {
-      posts.push({ path, body: (body ?? {}) as Record<string, unknown> });
+      posts.push({ path, body: withoutTryId(body) });
       return answer(path);
     }
     return undefined;
@@ -158,46 +159,6 @@ it("keeps the card with the reason when the server refuses a dismiss", async () 
     "agent_stopped",
   );
   view.unmount();
-});
-
-// Task c7fadbcf: Safari's "Load failed" for a request with no answer reached
-// the member. Through the real apiFetch, so the whole way is covered.
-it("keeps the card and the member's words when the office gives no answer, and shows none of the browser's", async () => {
-  const sent: string[] = [];
-  const realFetch = globalThis.fetch;
-  setApiShim(null);
-  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
-    if (init?.method !== "POST") return new Response(null, { status: 204 });
-    sent.push(String(input));
-    throw new TypeError("Load failed");
-  }) as typeof fetch;
-  try {
-    const view = mount(false);
-    await waitFor(() => expect(cards(view.container).length).toBe(2));
-    const card = view.container.querySelector<HTMLElement>(
-      '[data-ask="aaaa0001"]',
-    )!;
-    const field = card.querySelector<HTMLTextAreaElement>(
-      "[data-ask-reply-input]",
-    )!;
-    fireEvent.change(field, { target: { value: "Ship it on Monday" } });
-    await act(async () => {
-      fireEvent.submit(card.querySelector("form")!);
-      await new Promise((r) => setTimeout(r, 0));
-    });
-    expect(sent).toEqual(["/api/asks/aaaa0001/reply"]);
-    expect(cards(view.container)).toEqual(["bbbb0002", "aaaa0001"]);
-    expect(card.textContent).toContain(
-      translatorFor("en").t("common.noConnection"),
-    );
-    expect(card.textContent).not.toMatch(/Load failed|TypeError/);
-    expect(
-      card.querySelector<HTMLTextAreaElement>("[data-ask-reply-input]")!.value,
-    ).toBe("Ship it on Monday");
-    view.unmount();
-  } finally {
-    globalThis.fetch = realFetch;
-  }
 });
 
 // Task f1304a60: a reply refused by the Enterprise Contract lock reads in

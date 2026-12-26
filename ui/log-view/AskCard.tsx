@@ -67,8 +67,11 @@
 // on its banner (task 2b814eda). A held answer is
 // sent at once when the card unmounts (the member leaves the Inbox) and when
 // the page is hidden or closes, with keepalive so the request outlives the
-// page. A send that fails brings the ask back everywhere, with the error
-// (askErrors, kept in the store so it outlives this card).
+// page. An answer that got no connection brings the ask back everywhere: the
+// card keeps its words, locked, and says that it waits, while
+// ui/ask-answer-send.ts sends it again. A send that fails brings the ask back
+// too, with the error (askErrors, kept in the store so it outlives this card),
+// and after no connection with Try again.
 //
 // Another member's ask, shown to an office owner on the Inbox, names the
 // member it is for; the owner answers it as their own.
@@ -90,8 +93,14 @@ import {
   type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { apiFetch, ApiError } from "../api.ts";
-import { errorText } from "../error-text.ts";
+import { apiFetch } from "../api.ts";
+import { errorText, reasonText } from "../error-text.ts";
+import {
+  isAskAnswerSending,
+  sendAskAnswer,
+  type AskAnswerTry,
+} from "../ask-answer-send.ts";
+import { randomId } from "../random-id.ts";
 import { sendFailureNode } from "../send-failure-node.tsx";
 import { useAsksClosedHere } from "../ask-closed.ts";
 import { useAppState, useDispatch } from "../store.tsx";
@@ -108,7 +117,6 @@ import {
   type TaskPriority,
 } from "../../shared/types.ts";
 import type {
-  AskRewriteReq,
   AskSetPriorityReq,
   AskSimplifyReq,
 } from "../../shared/contract-shapes.ts";
@@ -166,12 +174,7 @@ import {
   tabToReplyField,
   replyDefault,
 } from "./ask-answer.ts";
-import type {
-  AnswerKind,
-  AnswerBody,
-  Replaced,
-  HeldAnswer,
-} from "./ask-answer.ts";
+import type { AnswerKind, Replaced, HeldAnswer } from "./ask-answer.ts";
 import {
   UPDATE_STALL_MS,
   updateWait,
@@ -180,11 +183,6 @@ import {
 } from "./ask-update-wait.ts";
 
 const PROMPT_LINES = 3;
-
-// keepalive's body limit is 64 KiB over all of a page's keepalive requests
-// in flight; fetch refuses a larger body at once. Over this, an answer goes
-// without keepalive.
-const KEEPALIVE_MAX_BYTES = 60_000;
 
 // Where a held answer's Undo line goes: a toast over the list, or, with no
 // host, the card's own place.
@@ -268,6 +266,8 @@ function ReplyAskCard({
     askTags,
     askAutomate,
     askErrors,
+    answeredAsks,
+    answeringAsks,
     askSentAnswers,
     agents,
     rooms,
@@ -325,10 +325,6 @@ function ReplyAskCard({
   const automateOpenerRef = useRef<HTMLButtonElement>(null);
   const ruleChangeRef = useRef<HTMLButtonElement>(null);
   const pendingAutomateFocus = useRef<"box" | "opener" | null>(null);
-  const [busy, setBusy] = useState(false);
-  // One answer at a time: a second submit in the same frame still sees busy
-  // false.
-  const sending = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // Set by a pointerdown on a field without focus: only the tap that focuses
   // the field selects the default, so a later tap places the caret.
@@ -340,11 +336,20 @@ function ReplyAskCard({
   // on the option the field already holds leaves the draft the same.
   const pendingFocus = useRef(false);
   const error = askErrors.get(entry.id);
+  // The answer got no connection and goes out again by itself: the card keeps
+  // the words, locked.
+  const waiting = answeredAsks.get(entry.id) === "waiting";
   // The held answer: the ref for the timer and the page events, the state to
   // draw the line.
   const heldRef = useRef<HeldAnswer | null>(null);
   const [held, setHeld] = useState<HeldAnswer | null>(null);
   const heldLineRef = useRef<HTMLDivElement>(null);
+  // This tab's answer to the ask is on its way or waits, from any card.
+  const busy = held === null && answeringAsks.has(entry.id);
+  // One answer at a time: a second submit in the same frame still sees busy
+  // false.
+  const hasAnswered = () =>
+    heldRef.current !== null || isAskAnswerSending(entry.id);
   // The update banner, scrolled into view once after this client's own
   // request (bannerArms): when it mounts, or at once when the push came
   // before the request's reply.
@@ -368,8 +373,7 @@ function ReplyAskCard({
   const undoHost = useContext(AskUndoHost);
   const [expanded, setExpanded] = useState(false);
   const [clamped, setClamped] = useState(false);
-  // A rewrite request in flight, its refusal, and the original prompt shown.
-  const [simplifying, setSimplifying] = useState(false);
+  // The refusal of a rewrite's Undo, and the original prompt shown.
   const [simplifyError, setSimplifyError] = useState<string | null>(null);
   const [undoingSimplify, setUndoingSimplify] = useState(false);
   // The rule stage's Change box (task 1b4dfa91).
@@ -444,16 +448,12 @@ function ReplyAskCard({
     keywords: agents.map((a) => a.name),
     draft: () => draft ?? "",
     setDraft: (text) => {
-      if (sending.current) return;
+      if (hasAnswered()) return;
       setReplaced(null);
       dispatch({ type: "set_ask_draft", askId: entry.id, text });
     },
     send: ({ text }) => {
-      if (
-        sending.current ||
-        automateOpen ||
-        (tag === null && text.trim() === "")
-      )
+      if (hasAnswered() || automateOpen || (tag === null && text.trim() === ""))
         return false;
       dispatch({ type: "set_ask_draft", askId: entry.id, text });
       commitTagged(text);
@@ -609,9 +609,11 @@ function ReplyAskCard({
   const ruleStage = entry.automateRequest?.answer !== undefined;
   // The answer with automate this tab holds or sent, until the push carries
   // the server's (task 2b814eda): the card shows the rule stage's frozen look
-  // from the tap, whichever card draws the ask.
+  // from the tap, whichever card draws the ask. Not while the answer waits
+  // for the connection: it is not sent yet.
   const sentAnswer =
-    entry.automateRequest?.answer ?? askSentAnswers.get(entry.id);
+    entry.automateRequest?.answer ??
+    (waiting ? undefined : askSentAnswers.get(entry.id));
   const answered = sentAnswer !== undefined;
   // An answer goes to the rule stage with automate, or after a "Rewrite and
   // automate" that waits for it (the server carries its words).
@@ -730,58 +732,18 @@ function ReplyAskCard({
     sendTagged(reply, automateWords);
   }
 
-  // fetch() is reached in the same task as the call: a page event must start
-  // the request before the page goes.
-  async function send(kind: AnswerKind, body: AnswerBody, keepalive: boolean) {
-    try {
-      await apiFetch(
-        "POST",
-        `/api/asks/${entry.id}/${kind}`,
-        body,
-        keepalive &&
-          new TextEncoder().encode(JSON.stringify(body)).length <=
-            KEEPALIVE_MAX_BYTES
-          ? { keepalive: true }
-          : undefined,
-      );
-      // To the rule stage, the ask stays open for its rule (task 1b4dfa91):
-      // the card stays, whether the server's push came first or comes later.
-      if (!toRuleStage(body.automate)) {
-        dispatch({ type: "ask_removed", id: entry.id });
-        return;
-      }
-      sending.current = false;
-      setBusy(false);
-      setHeld(null);
-      dispatch({ type: "set_ask_draft", askId: entry.id, text: null });
-      dispatch({ type: "set_ask_tag", askId: entry.id, tag: undefined });
+  // Sends the kept answer that got no connection again: the same try, so the
+  // office takes it once if it did arrive.
+  function tryAgain(retry: AskAnswerTry) {
+    if (hasAnswered()) return;
+    dispatch({ type: "ask_answer_started", id: entry.id });
+    if (retry.staysOpen && retry.kind !== "rewrite")
       dispatch({
-        type: "set_ask_automate",
-        askId: entry.id,
-        automate: undefined,
-      });
-      dispatch({ type: "ask_undone", id: entry.id });
-    } catch (err) {
-      sending.current = false;
-      setBusy(false);
-      // Another member answered first (task 9461c464): the ask is closed,
-      // and the notice names them.
-      const by = err instanceof ApiError ? err.detail?.by : undefined;
-      if (
-        err instanceof ApiError &&
-        err.code === "ask_closed" &&
-        typeof by === "string"
-      ) {
-        dispatch({ type: "ask_removed", id: entry.id, by });
-        return;
-      }
-      dispatch({
-        type: "ask_answer_failed",
+        type: "ask_sent_answer",
         id: entry.id,
-        error: errorText(t, err),
-        ...(err instanceof ApiError && err.code ? { code: err.code } : {}),
+        answer: sentAnswerOf(retry.kind, retry.body.text ?? null),
       });
-    }
+    void sendAskAnswer(dispatch, retry);
   }
 
   // `text` is a reply other than the field's, as the option a tap sends.
@@ -826,12 +788,11 @@ function ReplyAskCard({
     automate?: string,
     rule?: AskRuleSave,
   ) {
-    if (sending.current) return;
+    if (hasAnswered()) return;
     if (kind === "reply" && text.trim() === "") return;
     // The browser recognizer stops and drops its pending words, which would
     // otherwise land on the answered card.
     voice.stop(true);
-    sending.current = true;
     setReplaced(null);
     dispatch({ type: "ask_answer_started", id: entry.id });
     const device = getDevice() || undefined;
@@ -843,19 +804,27 @@ function ReplyAskCard({
     };
     // The version the card shows: the server refuses the answer if the ask
     // changed before the held answer posts (task 41d23a98).
-    const updatedAt = entry.updatedAt;
-    const body: AnswerBody =
-      kind === "reply"
-        ? { text, ...(device ? { device } : {}), ...withAutomate, updatedAt }
-        : {
-            ...(reason !== null ? { text: reason } : {}),
-            ...(device ? { device } : {}),
-            ...withAutomate,
-            updatedAt,
-          };
+    // The try's id: the page can send it again when it got no connection, and
+    // the server takes it once (task c7fadbcf).
+    const sentWith = {
+      ...(device ? { device } : {}),
+      ...withAutomate,
+      updatedAt: entry.updatedAt,
+      clientMessageId: randomId(),
+    };
+    const toRule = toRuleStage(automate);
+    const answer: AskAnswerTry = {
+      askId: entry.id,
+      agentId: entry.agentId,
+      kind,
+      body:
+        kind === "reply"
+          ? { text, ...sentWith }
+          : { ...(reason !== null ? { text: reason } : {}), ...sentWith },
+      staysOpen: toRule,
+    };
     // To the rule stage the card goes straight to its frozen look and stays
     // in place; the banner is scrolled into view as it mounts.
-    const toRule = toRuleStage(automate);
     if (toRule) {
       dispatch({
         type: "ask_sent_answer",
@@ -865,15 +834,14 @@ function ReplyAskCard({
       armBanner();
     }
     if (undoMs === undefined) {
-      setBusy(true);
-      void send(kind, body, false);
+      void sendAskAnswer(dispatch, answer);
       return;
     }
     const pending: HeldAnswer = {
       kind,
       shown: kind === "reply" ? text : reason,
       toRule,
-      body,
+      answer,
       timer: setTimeout(() => flushRef.current(false), undoMs),
     };
     heldRef.current = pending;
@@ -889,42 +857,30 @@ function ReplyAskCard({
   // it is blank. Sent at once, with no Undo hold: the ask stays, the pushed
   // ask brings the pending banner (with its own Undo), and later the
   // rewrite. Once sent, the field and its tag start again. A reply draft to
-  // a messaging contact closes instead, and its card goes.
+  // a messaging contact closes instead, and its card goes: the agent drafts
+  // again. True once the agent has the request.
   async function rewrite(text: string, automate?: string): Promise<boolean> {
-    if (simplifying || sending.current) return false;
-    setSimplifying(true);
+    if (hasAnswered()) return false;
+    setReplaced(null);
     setSimplifyError(null);
     voice.stop(true);
+    dispatch({ type: "ask_answer_started", id: entry.id });
     const device = getDevice() || undefined;
-    const body: AskRewriteReq = {
-      ...(text.trim() !== "" ? { text } : {}),
-      ...(device ? { device } : {}),
-      ...(automate !== undefined ? { automate } : {}),
-      updatedAt: entry.updatedAt,
-    };
-    try {
-      await apiFetch("POST", `/api/asks/${entry.id}/rewrite`, body);
-      // A reply draft closes on a rewrite: the agent drafts again.
-      if (entry.messaging) {
-        dispatch({ type: "ask_removed", id: entry.id });
-        return true;
-      }
-      dispatch({ type: "set_ask_draft", askId: entry.id, text: null });
-      dispatch({ type: "set_ask_tag", askId: entry.id, tag: undefined });
-      setReplaced(null);
-      dispatch({
-        type: "set_ask_automate",
-        askId: entry.id,
-        automate: undefined,
-      });
-      armBanner();
-      return true;
-    } catch (err) {
-      setSimplifyError(errorText(t, err));
-      return false;
-    } finally {
-      setSimplifying(false);
-    }
+    const sent = await sendAskAnswer(dispatch, {
+      askId: entry.id,
+      agentId: entry.agentId,
+      kind: "rewrite",
+      body: {
+        ...(text.trim() !== "" ? { text } : {}),
+        ...(device ? { device } : {}),
+        ...(automate !== undefined ? { automate } : {}),
+        updatedAt: entry.updatedAt,
+        clientMessageId: randomId(),
+      },
+      staysOpen: !entry.messaging,
+    });
+    if (sent && !entry.messaging) armBanner();
+    return sent;
   }
 
   // Acks a paged ask: its alerts stop and the card stays. The pushed ask
@@ -988,7 +944,7 @@ function ReplyAskCard({
     // goes.
     if (pending.toRule) setHeld(null);
     else dispatch({ type: "ask_answered", id: entry.id, phase: "sending" });
-    void send(pending.kind, pending.body, keepalive);
+    void sendAskAnswer(dispatch, pending.answer, { keepalive });
   }
 
   function undo() {
@@ -996,7 +952,6 @@ function ReplyAskCard({
     if (!pending) return;
     heldRef.current = null;
     clearTimeout(pending.timer);
-    sending.current = false;
     if (!touchPrimary) pendingFocus.current = true;
     setHeld(null);
     if (pending.toRule)
@@ -1055,7 +1010,9 @@ function ReplyAskCard({
   // priority pick's. A Send that
   // went out while its agent could not be told shows the server's words
   // alone: the "Not sent" frame would contradict them (task 8f46c893).
-  const failure = error?.text ?? simplifyError ?? ackError ?? priorityError;
+  const failure = error
+    ? reasonText(t, error)
+    : (simplifyError ?? ackError ?? priorityError);
   const cardBox = {
     padding: isMobile ? "9px 10px 10px 11px" : "8px 10px 9px 11px",
     borderRadius: 8,
@@ -1199,10 +1156,7 @@ function ReplyAskCard({
   // The answer the send button names: Reply, or the tag on the field.
   const sendKind = tag ?? "reply";
   // The automate send: the card's answer, as the send button's rule.
-  const automateSendOff =
-    answerOff ||
-    (tag === "rewrite" && simplifying) ||
-    (tag === null && reply.trim() === "");
+  const automateSendOff = answerOff || (tag === null && reply.trim() === "");
   // The send button and Discuss in chat: one group that wraps, under the
   // field, which takes the card's width. Reply needs words; a tag does not.
   const replyButtons = (
@@ -1425,11 +1379,14 @@ function ReplyAskCard({
           <textarea
             value={ruleWords}
             rows={1}
-            disabled={busy || simplifying}
+            disabled={busy}
             data-ask-rule-change-input=""
             placeholder={t("asks.rule.changeBox")}
             aria-label={t("asks.rule.changeBox")}
-            onChange={(e) => setRuleWords(e.target.value)}
+            onChange={(e) => {
+              setRuleWords(e.target.value);
+              dispatch({ type: "ask_answer_edited", id: entry.id });
+            }}
             style={{
               flex: "1 1 12em",
               minWidth: 0,
@@ -1447,7 +1404,7 @@ function ReplyAskCard({
           <button
             type="submit"
             data-ask-rule-change=""
-            disabled={busy || simplifying || ruleWords.trim() === ""}
+            disabled={busy || ruleWords.trim() === ""}
             style={secondaryButton}
           >
             {t("asks.rule.change")}
@@ -1480,7 +1437,7 @@ function ReplyAskCard({
                   title: t("asks.recommended"),
                 }
               : {})}
-            disabled={answerOff || (name === "rewrite" && simplifying)}
+            disabled={answerOff}
             onClick={() => (sends ? sendTagged() : applyTag(name))}
             style={{
               display: "inline-flex",
@@ -1516,7 +1473,6 @@ function ReplyAskCard({
       reply={reply}
       automateOpen={automateOpen}
       disabled={answerOff}
-      sendBusy={tag === "rewrite" && simplifying}
       isMobile={isMobile}
       fontSize={buttonFont}
       onSend={() => sendTagged()}
@@ -2313,6 +2269,19 @@ function ReplyAskCard({
           </div>
         )}
       </div>
+      {waiting && (
+        <div
+          role="status"
+          data-ask-waiting=""
+          style={{
+            marginTop: 6,
+            color: "var(--text-dim)",
+            fontSize: isMobile ? 12 : 11,
+          }}
+        >
+          {t("asks.answerWaits")}
+        </div>
+      )}
       {failure && (
         <div
           role="alert"
@@ -2322,10 +2291,30 @@ function ReplyAskCard({
             fontSize: isMobile ? 12 : 11,
           }}
         >
-          {error?.code === "messaging_sent_not_told"
+          {error?.kind === "server" && error.code === "messaging_sent_not_told"
             ? failure
             : rich("asks.answerFailed", { error: sendFailureNode(failure) })}
         </div>
+      )}
+      {error?.kind === "network" && (
+        <button
+          type="button"
+          data-ask-try-again=""
+          onClick={() => tryAgain(error.retry)}
+          style={{
+            marginTop: 6,
+            padding: buttonPad,
+            borderRadius: 8,
+            border: "none",
+            background: "var(--accent-text)",
+            color: "var(--bg-base)",
+            fontSize: buttonFont,
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          {t("asks.retry")}
+        </button>
       )}
     </div>
   );

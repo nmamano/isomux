@@ -1,7 +1,10 @@
 // The member's answer to an ask, and its way to the agent. The store and the
 // route map: asks.ts.
 
-import type { MessagingAnswerInput } from "../../messaging/replies.ts";
+import type {
+  MessagingAnswerInput,
+  MessagingAnswerResult,
+} from "../../messaging/replies.ts";
 import {
   ok,
   fail,
@@ -20,6 +23,7 @@ import {
   isValidPriority,
   type AskCloseInput,
   type AskAnswerStep,
+  type AskAnswerTryId,
   type AskEntry,
   type AskRuleSave,
   type AskStep,
@@ -30,6 +34,7 @@ import { askAgentId, ASK_PROMPT_MAX, ringsNobody } from "../../asks.ts";
 import { AsksUnavailableError } from "../../ask-persistence.ts";
 import { askAutomateRule } from "../../ask-audience.ts";
 import { askMemberWire } from "../../ask-wire.ts";
+import { USER_CLIENT_MESSAGE_ID_MAX } from "../../user-send-dedupe.ts";
 import type { AsksDeps } from "./asks.ts";
 import type { HandlerResult, AskHandlerContext } from "./asks-context.ts";
 
@@ -72,6 +77,17 @@ function sendRefusalOf(
       return internalSendRefusal;
   }
 }
+
+// Stops the page's own copy of a Send that may have gone out, right before it
+// would leave (answerDraft).
+class CopyOfASend extends Error {}
+const SENT_BEFORE = {
+  kind: "fail",
+  status: 504,
+  code: "messaging_send_unknown",
+  error:
+    "Your reply may have gone out. Check the chat before you send it again.",
+} as const satisfies MessagingAnswerResult;
 
 // What a member does with an ask: a reply, a dismiss, a postpone, a rewrite, an
 // ack and a priority, and the one way an answer reaches the agent (sendAnswer).
@@ -406,11 +422,87 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
     identity.userId !== null &&
     identity.userId === entry.memberUserId;
 
+  // The tries that run now, by ask, member and id: the outcome each gets.
+  const tries = new Map<string, Promise<HandlerResult>>();
+  // The same try again (task c7fadbcf): a page that got no answer from the
+  // office posts the same body again, with the same clientMessageId. The first
+  // one may have arrived, and only its reply was lost. So a copy of a try that
+  // still runs gets that one's outcome, and a copy of an answer the agent has
+  // is done, whatever became of the ask since. A refused try is not kept. An
+  // id is a browser's only.
+  const oncePerTry =
+    (
+      run: (
+        ctx: RouteHandlerContext,
+        sentAs: AskAnswerTryId | undefined,
+      ) => Promise<HandlerResult>,
+    ): RouteHandler =>
+    async (ctx) => {
+      const { clientMessageId } = (ctx.body ?? {}) as Record<string, unknown>;
+      if (clientMessageId === undefined) return run(ctx, undefined);
+      const { scope, userId } = ctx.identity;
+      if (scope !== "user" || userId === null)
+        return fail(
+          400,
+          "client_message_id_not_supported",
+          "clientMessageId is supported only for browser senders.",
+        );
+      if (
+        typeof clientMessageId !== "string" ||
+        clientMessageId === "" ||
+        clientMessageId.length > USER_CLIENT_MESSAGE_ID_MAX
+      )
+        return fail(
+          400,
+          "invalid_client_message_id",
+          `clientMessageId must be a string of 1 to ${USER_CLIENT_MESSAGE_ID_MAX} characters.`,
+        );
+      const { askId } = ctx.params;
+      const sentAs = { clientMessageId, byUserId: userId };
+      const key = JSON.stringify([askId, userId, clientMessageId]);
+      const first = tries.get(key);
+      if (first) return first;
+      if (alreadyTaken(askId, sentAs)) return noContent();
+      const outcome = run(ctx, sentAs);
+      tries.set(key, outcome);
+      try {
+        return await outcome;
+      } finally {
+        tries.delete(key);
+      }
+    };
+  // Whether the agent has the answer of this try: the last answer of the open
+  // ask, or of the closed one's record. A mark that its settle could not clear
+  // is looked up as the boot does it.
+  const alreadyTaken = (askId: string, sentAs: AskAnswerTryId): boolean => {
+    const same = (other: AskAnswerTryId | undefined) =>
+      other?.clientMessageId === sentAs.clientMessageId &&
+      other.byUserId === sentAs.byUserId;
+    const open = store.get(askId);
+    if (open)
+      return (
+        same(open.lastAnswer) ||
+        (same(open.answering?.sentAs) &&
+          deps.askAnswerReached?.(open.agentId, askId, open.answering!.id) ===
+            true)
+      );
+    try {
+      return same(deps.history.getById(askId)?.entry.lastAnswer);
+    } catch (err) {
+      console.error(`[asks] ${askId}: could not read the history:`, err);
+      return false;
+    }
+  };
+
   // Close an answered ask with no agent: no message goes, so there is no
   // mark (sendAnswer). A failed write is logged and the entry stays open.
-  const close = (entry: AskEntry, how: AskCloseInput) => {
+  const close = (
+    entry: AskEntry,
+    how: AskCloseInput,
+    sentAs: AskAnswerTryId | undefined,
+  ) => {
     try {
-      store.remove(entry.id, how);
+      store.remove(entry.id, how, sentAs);
     } catch (err) {
       console.error(
         `[asks] ${entry.id} was answered but could not be closed:`,
@@ -436,10 +528,11 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
     // The answering request's authorizeAgain; none for an answer made after
     // the request (a command run's reply).
     again?: RouteHandlerContext["authorizeAgain"],
+    sentAs?: AskAnswerTryId,
   ): Promise<UserSendAcceptance> => {
     let answerId: string | null;
     try {
-      answerId = store.sendingAnswer(entry.id, then);
+      answerId = store.sendingAnswer(entry.id, then, sentAs);
     } catch (err) {
       console.error(
         `[asks] ${entry.id}: the answer was not sent, its mark could not be written:`,
@@ -543,6 +636,7 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
     entry: AskEntry,
     input: MessagingAnswerInput,
     device: string | undefined,
+    sentAs: AskAnswerTryId | undefined,
   ): Promise<HandlerResult> => {
     if (!deps.messaging)
       return messagingDraft(
@@ -551,14 +645,30 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
     delivering.add(entry.id);
     // The mark goes on before the reply leaves, so a restart mid-send leaves
     // the draft marked (task 9bc398c2). A failed write stops the send.
+    // The mark names its try, so the page's own copy of a Send that may have
+    // gone out stops here (task c7fadbcf): only a new tap sends again. A draft
+    // whose reply is known to be out never comes to this point, and its copy
+    // tells the agent. An edit or a delete of a message is safe to repeat.
     const markedBefore = entry.messaging?.mayHaveGoneOut === true;
+    const tryId = sentAs?.clientMessageId;
+    const isCopy =
+      markedBefore &&
+      entry.messaging?.change === undefined &&
+      tryId !== undefined &&
+      entry.messaging?.sendTryId === tryId;
     let markedNow = false;
     try {
-      const res = await deps.messaging.answer(entry, input, () => {
-        if (markedBefore) return;
-        store.markSendUnknown(entry.id);
-        markedNow = true;
-      });
+      const res = await deps.messaging
+        .answer(entry, input, () => {
+          if (isCopy) throw new CopyOfASend();
+          if (markedBefore && tryId === undefined) return;
+          store.markSendUnknown(entry.id, tryId);
+          markedNow = !markedBefore;
+        })
+        .catch((err: unknown) => {
+          if (err instanceof CopyOfASend) return SENT_BEFORE;
+          throw err;
+        });
       // A known failure: nothing went out, so this answer's mark goes.
       if (
         res.kind === "fail" &&
@@ -579,7 +689,7 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
         // when the mark cannot be written.
         if (res.code === "messaging_send_unknown")
           try {
-            store.markSendUnknown(entry.id);
+            store.markSendUnknown(entry.id, tryId);
           } catch (err) {
             console.error(
               `[asks] ${entry.id} may have gone out, but the mark could not be saved:`,
@@ -607,6 +717,7 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
             },
           },
           ctx.authorizeAgain,
+          sentAs,
         );
       } catch (err) {
         if (!res.sent) throw err;
@@ -628,9 +739,8 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
     }
   };
 
-  const answer =
-    (dismissed: boolean): RouteHandler =>
-    async (ctx) => {
+  const answer = (dismissed: boolean): RouteHandler =>
+    oncePerTry(async (ctx, sentAs) => {
       const checked = answerable(
         ctx,
         dismissed ? "note" : "required",
@@ -642,10 +752,14 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
       if (changed) return changed;
       // An ask with no agent closes with no message to anyone.
       if (askAgentId(entry) === null) {
-        close(entry, {
-          outcome: "dismissed",
-          ...answeredBy(ctx.identity, checked.text),
-        });
+        close(
+          entry,
+          {
+            outcome: "dismissed",
+            ...answeredBy(ctx.identity, checked.text),
+          },
+          sentAs,
+        );
         return noContent();
       }
       if (entry.messaging)
@@ -654,6 +768,7 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
           entry,
           { dismissed, text: checked.text },
           device,
+          sentAs,
         );
       const text = checked.text ?? ASK_DISMISSED_TEXT;
       // The rule stage (task 1b4dfa91): a dismiss does not want the rule and
@@ -681,13 +796,14 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
           },
           answerStep(ctx.identity, outcome, checked.text, words, rule?.line),
           ctx.authorizeAgain,
+          sentAs,
         );
         if (!result.ok) return fail(result.status, result.code, result.message);
         return noContent();
       } finally {
         delivering.delete(entry.id);
       }
-    };
+    });
 
   // Ack a paged ask (task 74e8fc07): its alarm stops for every member it is
   // for, and it stays open. Whoever may answer it may ack it.
@@ -749,6 +865,7 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
   const requestRewrite = async (
     ctx: Parameters<RouteHandler>[0],
     textRule: "rewrite" | "none",
+    sentAs?: AskAnswerTryId,
   ): Promise<HandlerResult> => {
     const checked = answerable(ctx, textRule);
     if (!checked.ok) return checked.result;
@@ -760,6 +877,7 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
         entry,
         { dismissed: false, text: words, tag: "rewrite" },
         device,
+        sentAs,
       );
     // The rule stage (task 1b4dfa91): a rewrite with words is a change of
     // the proposed rule; with no words, or before the rule, it is refused.
@@ -799,6 +917,7 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
             : {}),
         },
         ctx.authorizeAgain,
+        sentAs,
       );
       if (!result.ok) return fail(result.status, result.code, result.message);
       return noContent();
@@ -808,11 +927,13 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
   };
 
   const simplify: RouteHandler = (ctx) => requestRewrite(ctx, "none");
-  const rewrite: RouteHandler = (ctx) => requestRewrite(ctx, "rewrite");
+  const rewrite = oncePerTry((ctx, sentAs) =>
+    requestRewrite(ctx, "rewrite", sentAs),
+  );
 
   // Put the ask off (task 1466ea8b): it closes as postponed, and the agent
   // reads the member's note, for example when to ask again, or "Not now".
-  const postpone: RouteHandler = async (ctx) => {
+  const postpone = oncePerTry(async (ctx, sentAs) => {
     const checked = answerable(ctx, "note");
     if (!checked.ok) return checked.result;
     const { entry, text: note, device, rule } = checked;
@@ -824,6 +945,7 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
         entry,
         { dismissed: false, text: note, tag: "postpone" },
         device,
+        sentAs,
       );
     if (atRuleStage(entry)) return answered();
     const words = automateFor(entry, checked.automate);
@@ -844,13 +966,14 @@ export function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
         },
         answerStep(ctx.identity, "postponed", note, words, rule?.line),
         ctx.authorizeAgain,
+        sentAs,
       );
       if (!result.ok) return fail(result.status, result.code, result.message);
       return noContent();
     } finally {
       delivering.delete(entry.id);
     }
-  };
+  });
 
   // Withdraw a simplify request the agent has not acted on yet: the agent is
   // told, and the mark goes once it has the message.

@@ -114,12 +114,14 @@ export function visibleAsks<T extends AskMemberWire>(
 
 /**
  * The asks the member still has to answer: those without an answer on the
- * Inbox (answeredAsks, in either phase). The counts, the desk dots and the
- * chat's ask stack read this.
+ * Inbox (answeredAsks). One whose answer waits for the connection is open. The
+ * counts, the desk dots and the chat's ask stack read this.
  */
 export function openAsks(
   entries: readonly AskMemberWire[],
   answered: ReadonlyMap<string, unknown>,
 ): AskMemberWire[] {
-  return entries.filter((e) => !answered.has(e.id));
+  return entries.filter(
+    (e) => !answered.has(e.id) || answered.get(e.id) === "waiting",
+  );
 }

@@ -97,7 +97,13 @@ export async function apiFetch<T = unknown>(
   // editor rides X-Isomux-Connection-Id here to bind a file watch to this tab's
   // socket (see Conventions › Connection binding).
   // `keepalive` lets the request outlive the page (a send on pagehide).
-  opts?: { headers?: Record<string, string>; keepalive?: boolean },
+  opts?: {
+    headers?: Record<string, string>;
+    keepalive?: boolean;
+    // Aborts the request: apiFetch then throws the AbortError (network path
+    // only).
+    signal?: AbortSignal;
+  },
 ): Promise<T> {
   // Dev guard: every route on this surface is under /api/. A caller passing a
   // bare path (e.g. a leftover "/validate/cwd") would silently miss the shim and
@@ -119,6 +125,7 @@ export async function apiFetch<T = unknown>(
   }
   if (Object.keys(headers).length > 0) init.headers = headers;
   if (opts?.keepalive) init.keepalive = true;
+  if (opts?.signal) init.signal = opts.signal;
 
   const res = await officeFetch(path, init);
 

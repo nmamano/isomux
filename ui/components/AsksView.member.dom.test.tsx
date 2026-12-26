@@ -20,6 +20,7 @@ setUpDomTestFile();
 const { act, fireEvent } = await import("@testing-library/react");
 const { ask, mount, control, choose, pageOrder } =
   await import("../test-support/asks-view.ts");
+const { withoutTryId } = await import("../test-support/ask-answer-body.ts");
 const { ASK_UNDO_MS } = await import("./AsksView.tsx");
 const { setApiShim, ApiError } = await import("../api.ts");
 const { filterButton } = await import("../test-support/checkbox-filters.ts");
@@ -89,7 +90,7 @@ beforeEach(() => {
   setApiShim(async (method, path, body) => {
     if (method !== "POST") return undefined;
     posts.push(path);
-    bodies.push(body);
+    bodies.push(withoutTryId(body));
     return answer();
   });
 });

@@ -36,6 +36,10 @@ import type {
   TaskItem,
 } from "../shared/types.ts";
 import type { AskAgentWire } from "../shared/contract-shapes.ts";
+import type { AskAnswerError } from "./store-state.ts";
+
+// An ask answer's error with no words of its own.
+const UNEXPECTED: AskAnswerError = { kind: "unexpected" };
 
 function entry(id: string, agentId: string, timestamp: number): LogEntry {
   return { id, agentId, timestamp, kind: "text", content: `content-${id}` };
@@ -2325,12 +2329,11 @@ describe("reducer: Inbox answers and send errors", () => {
     s = reducer(s, {
       type: "ask_answer_failed",
       id: "k1",
-      error: "busy",
-      code: "ask_busy",
+      error: { kind: "server", message: "busy", code: "ask_busy" },
     });
     expect([...s.answeredAsks]).toEqual([]);
     expect([...s.askErrors]).toEqual([
-      ["k1", { text: "busy", code: "ask_busy" }],
+      ["k1", { kind: "server", message: "busy", code: "ask_busy" }],
     ]);
     // The ask itself never left the slice.
     expect(s.asks.map((e) => e.id)).toEqual(["k1", "k2", "k3"]);
@@ -2340,21 +2343,54 @@ describe("reducer: Inbox answers and send errors", () => {
     const failed = (): AppState => ({
       ...open(),
       askErrors: new Map([
-        ["k1", { text: "ask_busy" }],
-        ["k2", { text: "offline" }],
+        ["k1", UNEXPECTED],
+        ["k2", UNEXPECTED],
       ]),
     });
     // The chat stack sends at once and does not hide the ask.
     const started = reducer(failed(), { type: "ask_answer_started", id: "k1" });
-    expect([...started.askErrors]).toEqual([["k2", { text: "offline" }]]);
+    expect([...started.askErrors]).toEqual([["k2", UNEXPECTED]]);
     expect([...started.answeredAsks]).toEqual([]);
     const held = reducer(failed(), {
       type: "ask_answered",
       id: "k1",
       phase: "undo",
     });
-    expect([...held.askErrors]).toEqual([["k2", { text: "offline" }]]);
+    expect([...held.askErrors]).toEqual([["k2", UNEXPECTED]]);
     expect([...held.answeredAsks]).toEqual([["k1", "undo"]]);
+  });
+
+  // The Try again of an answer that got no connection holds the old words.
+  it("a change of the field, the tag or the automate words ends a Try again, on that ask only; any other error stays", () => {
+    const network: AskAnswerError = {
+      kind: "network",
+      retry: {
+        askId: "k1",
+        agentId: "a1",
+        kind: "reply",
+        body: { text: "old", clientMessageId: "t1" },
+        staysOpen: false,
+      },
+    };
+    const failed = (): AppState => ({
+      ...open(),
+      askErrors: new Map<string, AskAnswerError>([
+        ["k1", network],
+        ["k2", network],
+        ["k3", UNEXPECTED],
+      ]),
+    });
+    for (const change of [
+      { type: "set_ask_draft", text: "new" },
+      { type: "set_ask_tag", tag: "dismiss" },
+      { type: "set_ask_automate", automate: { open: true } },
+    ] as const)
+      expect([
+        change.type,
+        ...["k1", "k3"]
+          .reduce((s, askId) => reducer(s, { ...change, askId }), failed())
+          .askErrors.keys(),
+      ]).toEqual([change.type, "k2", "k3"]);
   });
 
   it("drops both for a closed ask, and for asks a fresh list no longer holds", () => {
@@ -2365,13 +2401,13 @@ describe("reducer: Inbox answers and send errors", () => {
         ["k2", "undo"],
       ]),
       askErrors: new Map([
-        ["k1", { text: "ask_busy" }],
-        ["k3", { text: "offline" }],
+        ["k1", UNEXPECTED],
+        ["k3", UNEXPECTED],
       ]),
     });
     const closed = reducer(busy(), { type: "ask_removed", id: "k1" });
     expect([...closed.answeredAsks]).toEqual([["k2", "undo"]]);
-    expect([...closed.askErrors]).toEqual([["k3", { text: "offline" }]]);
+    expect([...closed.askErrors]).toEqual([["k3", UNEXPECTED]]);
     const base = busy();
     const fresh = reducer(base, {
       type: "asks_loaded",
@@ -2394,7 +2430,7 @@ describe("reducer: Inbox answers and send errors", () => {
     late = reducer(late, {
       type: "ask_answer_failed",
       id: "k1",
-      error: "not_found",
+      error: UNEXPECTED,
     });
     // The same two actions for an ask still open are recorded.
     late = reducer(late, { type: "ask_answered", id: "k2", phase: "sending" });
@@ -2402,10 +2438,10 @@ describe("reducer: Inbox answers and send errors", () => {
     late = reducer(late, {
       type: "ask_answer_failed",
       id: "k2",
-      error: "offline",
+      error: UNEXPECTED,
     });
     expect([...late.answeredAsks]).toEqual([]);
-    expect([...late.askErrors]).toEqual([["k2", { text: "offline" }]]);
+    expect([...late.askErrors]).toEqual([["k2", UNEXPECTED]]);
   });
 
   // An answer with automate (task 2b814eda): the Inbox keeps the card in
@@ -2460,7 +2496,11 @@ describe("reducer: Inbox answers and send errors", () => {
       ],
       [
         "failed",
-        reducer(held(), { type: "ask_answer_failed", id: "k2", error: "x" }),
+        reducer(held(), {
+          type: "ask_answer_failed",
+          id: "k2",
+          error: UNEXPECTED,
+        }),
       ],
       ["removed", reducer(held(), { type: "ask_removed", id: "k2" })],
       [
@@ -2726,9 +2766,9 @@ describe("reducer: other members' asks", () => {
     s = reducer(s, { type: "ask_answered", id: "o1", phase: "undo" });
     expect([...s.answeredAsks]).toEqual([["o1", "undo"]]);
     s = reducer(s, { type: "ask_answered", id: "o1", phase: "sending" });
-    s = reducer(s, { type: "ask_answer_failed", id: "o1", error: "offline" });
+    s = reducer(s, { type: "ask_answer_failed", id: "o1", error: UNEXPECTED });
     expect([...s.answeredAsks]).toEqual([]);
-    expect([...s.askErrors]).toEqual([["o1", { text: "offline" }]]);
+    expect([...s.askErrors]).toEqual([["o1", UNEXPECTED]]);
     s = reducer(s, { type: "set_ask_draft", askId: "o2", text: "later" });
     s = reducer(s, { type: "ask_answered", id: "o2", phase: "undo" });
     // The close of another member's ask, as the push brings it.
@@ -2755,8 +2795,8 @@ describe("reducer: other members' asks", () => {
         ["o1", "undo"],
       ]),
       askErrors: new Map([
-        ["own", { text: "offline" }],
-        ["o1", { text: "offline" }],
+        ["own", UNEXPECTED],
+        ["o1", UNEXPECTED],
       ]),
     };
     const marks = (s: AppState) =>

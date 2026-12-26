@@ -49,6 +49,8 @@ import type {
   AskTag,
 } from "../shared/types.ts";
 import type { UserView } from "./user-merge.ts";
+import type { AskAnswerTry } from "./ask-answer-send.ts";
+import type { ErrorReason } from "./error-text.ts";
 import type {
   AskAgentWire,
   CompressResultWire,
@@ -137,12 +139,14 @@ export function commandRunResult(
     : null;
 }
 
-// A failed answer as the card draws it: the server's message and, from an
-// ApiError, its code (task 8f46c893).
-export interface AskAnswerError {
-  text: string;
-  code?: string;
-}
+// Where an ask's answer stands (answeredAsks).
+export type AskAnswerPhase = "undo" | "sending" | "kept" | "waiting";
+
+// Why an ask's answer did not go. With no answer from the office, the try is
+// kept for the card's Try again (task c7fadbcf).
+export type AskAnswerError =
+  | { kind: "network"; retry: AskAnswerTry }
+  | Exclude<ErrorReason, { kind: "network" }>;
 
 // One agent-to-agent send, as the office view flies it.
 export interface MessageFlight {
@@ -319,17 +323,19 @@ export interface AppState {
   // automate, held or sent, whose card stays in place (task 2b814eda). Every
   // count, dot and the chat's ask stack leave these asks out (openAsks); the
   // Inbox keeps an "undo" one as its Undo line and a "kept" one as its card.
+  // "waiting" is an answer from any card that got no connection and goes out
+  // again by itself (ui/ask-answer-send.ts): the ask counts as open, and its
+  // card says that it waits.
   // Per tab: another device counts the ask until ask_removed.
-  answeredAsks: Map<string, "undo" | "sending" | "kept">;
+  answeredAsks: Map<string, AskAnswerPhase>;
   // askId → an answer with automate this tab sent or holds (task 2b814eda),
   // until the pushed ask carries its own answer (automateRequest.answer).
   askSentAnswers: Map<string, AskAutomateAnswer>;
   // The asks this tab is answering, from the first tap to the answer's end
   // (sent, failed or undone), so a close by another member can be told.
   answeringAsks: Set<string>;
-  // askId → the raw message of the last answer that failed to send, with the
-  // server's code. The card draws it (translated at render), so it outlives
-  // the card that sent it.
+  // askId → why the last answer failed to send. The card draws it (translated
+  // at render), so it outlives the card that sent it.
   askErrors: Map<string, AskAnswerError>;
   // askId → a sign-in link or API token an action ask's Apply made (task
   // e3d1bc63, part 4). The result card draws it where the ask was until the
@@ -549,6 +555,9 @@ export type Action =
       askId: string;
       automate: AskAutomateDraft | undefined;
     }
+  // The words of an answer changed in a field that the store does not hold
+  // (the rule stage's Change box).
+  | { type: "ask_answer_edited"; id: string }
   | {
       type: "set_side_panel";
       agentId: string;
@@ -696,16 +705,19 @@ export type Action =
   | { type: "ask_answer_started"; id: string }
   // An Inbox answer enters its Undo time or is sent. No-op for an ask not in
   // the slice.
-  | { type: "ask_answered"; id: string; phase: "undo" | "sending" | "kept" }
+  | { type: "ask_answered"; id: string; phase: AskAnswerPhase }
   // An answer with automate is held or sent (answer), or undone (null).
   | { type: "ask_sent_answer"; id: string; answer: AskAutomateAnswer | null }
   | { type: "ask_undone"; id: string }
+  // The agent has an answer that keeps the ask open: the field, tag and
+  // automate words it came from start again.
+  | { type: "ask_answer_taken"; id: string }
   // An Apply made a sign-in link or a token; the member closed its card.
   | { type: "ask_result_shown"; askId: string; result: AskResult }
   | { type: "ask_result_closed"; askId: string }
-  // A send failed: the ask is open again, with the raw error. No-op for an ask
+  // A send failed: the ask is open again, with the error. No-op for an ask
   // not in the slice.
-  | { type: "ask_answer_failed"; id: string; error: string; code?: string }
+  | { type: "ask_answer_failed"; id: string; error: AskAnswerError }
   // CLIENT-LOCAL (not a ServerMessage): the webhook list fetch. Refused, like
   // apps_loaded, when a delta landed while it was in flight.
   | { type: "webhooks_loaded"; webhooks: WebhookWire[]; revision: number }

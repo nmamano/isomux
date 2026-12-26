@@ -45,6 +45,7 @@ const {
   SORT_ASKS,
   BY_AGENT,
 } = await import("../test-support/asks-view.ts");
+const { withoutTryId } = await import("../test-support/ask-answer-body.ts");
 type AppState = typeof initialState;
 
 const NOW = Date.now();
@@ -59,7 +60,7 @@ beforeEach(() => {
   setApiShim(async (method, path, body) => {
     if (method !== "POST") return undefined;
     posts.push(path);
-    bodies.push(body);
+    bodies.push(withoutTryId(body));
     return answer();
   });
 });

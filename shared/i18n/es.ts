@@ -3001,6 +3001,8 @@ Cosas que puedes hacer por él:
   "asks.badge.one": "{count} petición",
   "asks.badge.other": "{count} peticiones",
   "asks.answerFailed": "No enviado. {error}",
+  "asks.answerWaits":
+    "No hay conexión con tu oficina. Tu respuesta se enviará cuando vuelva.",
   "asks.empty": "No hay peticiones abiertas.",
   "asks.agentItem.permission": "Esperando un permiso",
   "asks.agentItem.failed": "Falló",

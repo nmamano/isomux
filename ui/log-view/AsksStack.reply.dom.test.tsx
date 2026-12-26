@@ -19,6 +19,7 @@ const { en } = await import("../../shared/i18n/en.ts");
 const { composerMaxHeight } = await import("../composer-height.ts");
 const { ENTRIES, NOW, cards, mount, seeded, tree } =
   await import("../test-support/asks-stack-fixture.tsx");
+const { withoutTryId } = await import("../test-support/ask-answer-body.ts");
 // The version of a fixture ask, as its card posts it with an answer (task
 // 41d23a98).
 const versionOf = (id: string) => ENTRIES.find((e) => e.id === id)!.updatedAt;
@@ -39,7 +40,7 @@ beforeEach(() => {
   answer = async () => undefined;
   setApiShim(async (method, path, body) => {
     if (method === "POST") {
-      posts.push({ path, body: (body ?? {}) as Record<string, unknown> });
+      posts.push({ path, body: withoutTryId(body) });
       return answer(path);
     }
     return undefined;
@@ -405,7 +406,8 @@ it("follows an edit of the recommendation while the field is untouched, and keep
 });
 
 it("sends one answer when two submits land before the card draws again", async () => {
-  answer = () => new Promise(() => {});
+  let release: () => void = () => {};
+  answer = () => new Promise((resolve) => (release = () => resolve(undefined)));
   const view = mount(false, "a4");
   await waitFor(() => expect(cards(view.container)).toEqual(["ffff0006"]));
   const card = view.container.querySelector<HTMLElement>(
@@ -425,6 +427,8 @@ it("sends one answer when two submits land before the card draws again", async (
       body: { text: "Jim", updatedAt: versionOf("ffff0006") },
     },
   ]);
+  // An answer outlives its card: end it here.
+  await act(async () => release());
   view.unmount();
 });
 

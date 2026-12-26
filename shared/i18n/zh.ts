@@ -2664,6 +2664,7 @@ export const zh: Catalog = {
   "asks.badge.one": "{count} 条请示",
   "asks.badge.other": "{count} 条请示",
   "asks.answerFailed": "未发送。{error}",
+  "asks.answerWaits": "无法连接到你的办公室。恢复连接后会发送你的回答。",
   "asks.empty": "没有待处理的请示。",
   "asks.agentItem.permission": "正在等待权限批准",
   "asks.agentItem.failed": "失败",

@@ -113,7 +113,8 @@ expect() {
 
 # The models that hold every property (README "Models").
 models=(AsksMember AsksSeveral AsksRoom AsksValues AsksValuesNamed AsksRace
-  AsksRaceRewrite AsksStop AsksWriteFail AsksComputer)
+  AsksRaceRewrite AsksStop AsksWriteFail AsksComputer AsksResend
+  AsksResendStop)
 
 # <base cfg>:<witness>[:<bugs put back>]. A branch the fix leaves no way to
 # reach has its witness with the bug that reaches it: no queued answer of a
@@ -133,6 +134,7 @@ witnesses=(
   AsksRaceRewrite:W_EditBusy 'AsksStop:W_TakeBackKept:"noDurableMark"'
   AsksStop:W_BootSettled AsksStop:W_BootDropped AsksWriteFail:W_MarkBusy
   AsksComputer:W_ComputerAnswer AsksComputer:W_ValueRefused
+  AsksResend:W_CopySent AsksResend:W_CopyGoes AsksResend:W_CopyRefused
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -170,6 +172,11 @@ mutants=(
   'writeFailNoMark:"noDurableMark":AsksWriteFail:AnswerOnce'
   'stopTakeBack:"noDurableMark","takeBackWithdrawn":AsksStop:NoWithdrawnReopen'
   'stopDeleted:"noDurableMark","takeBackWithdrawn":AsksStop:DeletedTakesNone'
+  'noTryId:"noTryId":AsksResend:NoFalseRefusal'
+  'takeBackKeepsTry:"takeBackKeepsTry":AsksResend:NoFalseSent'
+  'takeBackNoVersion:"takeBackNoVersion":AsksResend:TryOnce'
+  'takeBackKeepsMark:"takeBackKeepsMark":AsksResendStop:TryOnce'
+  'bootNoTryId:"bootNoTryId":AsksResendStop:NoFalseRefusal'
 )
 
 if [ $# -gt 0 ]; then

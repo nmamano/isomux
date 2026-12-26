@@ -23,11 +23,18 @@ import {
   askAutomateRule,
 } from "./ask-audience.ts";
 
-// The entry without its opening session, which is for the reply note only,
-// with everyone it is for now by name (task 9461c464). `readerId`: the member
-// who reads the row; absent for an agent's row.
+// The entry without its opening session, which is for the reply note only, and
+// without the ids of its answers' tries, which are the server's; with everyone
+// it is for now by name (task 9461c464). `readerId`: the member who reads the
+// row; absent for an agent's row.
 export function askMemberWire(
-  { sessionId: _session, answering: _mark, page, ...entry }: AskEntry,
+  {
+    sessionId: _session,
+    answering: _mark,
+    lastAnswer: _try,
+    page,
+    ...entry
+  }: AskEntry,
   memberName: (userId: string) => string | null,
   audience: AskAudienceDeps,
   readerId?: string | null,
@@ -36,6 +43,7 @@ export function askMemberWire(
   const officeLink = officeAskLink({ office: entry.office, page });
   return {
     ...entry,
+    ...(entry.messaging ? { messaging: withoutSendTry(entry.messaging) } : {}),
     // On the wire only: isAskEntry refuses a stored link on an ask with no
     // agent, and an older release sets the whole asks file aside for one.
     ...(officeLink !== null ? { link: officeLink } : {}),
@@ -60,6 +68,13 @@ export function askMemberWire(
     ...automateRuleWire(entry, memberName, audience),
     ...appOsUserWire(entry, audience, readerId),
   };
+}
+
+function withoutSendTry({
+  sendTryId: _try,
+  ...messaging
+}: NonNullable<AskEntry["messaging"]>) {
+  return messaging;
 }
 
 // What a break-out from the sandbox reaches, with the ask that opens the app.

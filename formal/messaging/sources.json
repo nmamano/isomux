@@ -103,7 +103,7 @@
     {
       "path": "server/asks.ts",
       "symbols": {
-        "createAskStore": "8f0300dcd42dce457f38a8f82f4060bd64e75d485ec8213f60057b2f8d9aa969"
+        "createAskStore": "6e9a2165a1a460368c493ccfcf5d51be80a547d3c372ff78768f7e4a5f7c7fa9"
       }
     },
     {
@@ -123,8 +123,8 @@
       "symbols": {
         "askAnswers.answerable": "28bf9a10b6b9981254d058bd7f33c18589a00e156233a187253b823623deb79a",
         "askAnswers.draftAnswerer": "3810d606f4cc3e236cf0d839b90ca87dc58f1660cba87099e86f758b63f0980a",
-        "askAnswers.sendAnswer": "91bd6f2fbcf06e7dac7150e95cd3be1cc082df2d7f17921ed861e5a68cb16d48",
-        "askAnswers.answerDraft": "3b602596fd5ec630d3ab0b507421c4ed37d3f183b691582c63712239ee0c4803"
+        "askAnswers.sendAnswer": "6ebcaf2e05ff97dcc2a7c36adddcc663057867966bc7fceb4d787dc7bda891a3",
+        "askAnswers.answerDraft": "1e31bf0d775508537ea777b002ef03881d3cc27f5265a0798a3aaefae6bd5dd8"
       }
     },
     {

@@ -2,6 +2,7 @@
 // reply field's starting value, keys and replaced words.
 
 import type { KeyboardEvent } from "react";
+import type { AskAnswerTry } from "../ask-answer-send.ts";
 import {
   isActionStep,
   type AskAutomateAnswer,
@@ -41,7 +42,7 @@ export interface HeldAnswer {
   kind: AnswerKind;
   shown: string | null;
   toRule: boolean;
-  body: AnswerBody;
+  answer: AskAnswerTry;
   timer: ReturnType<typeof setTimeout>;
 }
 

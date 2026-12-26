@@ -152,7 +152,6 @@ export function AskSuggestions({
   reply,
   automateOpen,
   disabled,
-  sendBusy,
   isMobile,
   fontSize,
   onSend,
@@ -162,7 +161,6 @@ export function AskSuggestions({
   reply: string;
   automateOpen: boolean;
   disabled: boolean;
-  sendBusy: boolean;
   isMobile: boolean;
   fontSize: number;
   onSend: () => void;
@@ -181,7 +179,7 @@ export function AskSuggestions({
             type="button"
             data-ask-suggestion={name}
             {...(sends ? { "data-ask-suggestion-sends": "" } : {})}
-            disabled={disabled || (sends && sendBusy)}
+            disabled={disabled}
             onClick={() =>
               sends
                 ? onSend()

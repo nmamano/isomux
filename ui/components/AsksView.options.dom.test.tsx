@@ -15,6 +15,7 @@ type View = ReturnType<typeof mount>["view"];
 const { ASK_UNDO_MS } = await import("./AsksView.tsx");
 const { setApiShim } = await import("../api.ts");
 const { ask, mount } = await import("../test-support/asks-view.ts");
+const { withoutTryId } = await import("../test-support/ask-answer-body.ts");
 
 let posts: string[] = [];
 let bodies: unknown[] = [];
@@ -24,7 +25,7 @@ beforeEach(() => {
   setApiShim(async (method, path, body) => {
     if (method !== "POST") return undefined;
     posts.push(path);
-    bodies.push(body);
+    bodies.push(withoutTryId(body));
     return undefined;
   });
 });

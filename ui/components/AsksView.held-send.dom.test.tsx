@@ -17,6 +17,7 @@ const { translatorFor } = await import("../../shared/i18n/translate.ts");
 const { ASK_UNDO_MS } = await import("./AsksView.tsx");
 const { setApiShim } = await import("../api.ts");
 const { ask, mount, pageOrder } = await import("../test-support/asks-view.ts");
+const { withoutTryId } = await import("../test-support/ask-answer-body.ts");
 let posts: string[] = [];
 let bodies: unknown[] = [];
 let answer: () => Promise<unknown> = async () => undefined;
@@ -27,7 +28,7 @@ beforeEach(() => {
   setApiShim(async (method, path, body) => {
     if (method !== "POST") return undefined;
     posts.push(path);
-    bodies.push(body);
+    bodies.push(withoutTryId(body));
     return answer();
   });
 });
@@ -223,7 +224,7 @@ for (const [label, fire, text, keepalive] of [
       expect(calls.map((c) => c.url)).toEqual(["/api/asks/gone/reply"]);
       expect(calls[0].init.method).toBe("POST");
       expect(calls[0].init.keepalive ?? false).toBe(keepalive);
-      expect(JSON.parse(calls[0].init.body as string)).toEqual({
+      expect(withoutTryId(JSON.parse(calls[0].init.body as string))).toEqual({
         text,
         updatedAt: ask("gone", "a1", 5).updatedAt,
       });
@@ -262,7 +263,7 @@ it("hides the pinned frame's × only while the pinned ask's answer is held", asy
       };
     }
     posts.push(path);
-    bodies.push(body);
+    bodies.push(withoutTryId(body));
     return answer();
   });
   const { view } = mount(
@@ -338,4 +339,7 @@ it("hides the pinned frame's × only while the pinned ask's answer is held", asy
   expect(pinned.querySelector("[data-ask-readonly='pin']")).not.toBeNull();
   expect(isSeen(frameClose())).toBe(true);
   expect(seenCloses()).toBe(1);
+  // The list's held answer goes as its card unmounts: the POST ends here.
+  answer = async () => undefined;
+  view.unmount();
 });

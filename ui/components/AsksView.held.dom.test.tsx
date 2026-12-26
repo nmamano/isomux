@@ -16,6 +16,7 @@ const { ASK_UNDO_MS } = await import("./AsksView.tsx");
 const { setApiShim, ApiError } = await import("../api.ts");
 const { ask, mount, groupIds, pageOrder } =
   await import("../test-support/asks-view.ts");
+const { withoutTryId } = await import("../test-support/ask-answer-body.ts");
 let posts: string[] = [];
 let bodies: unknown[] = [];
 let answer: () => Promise<unknown> = async () => undefined;
@@ -26,7 +27,7 @@ beforeEach(() => {
   setApiShim(async (method, path, body) => {
     if (method !== "POST") return undefined;
     posts.push(path);
-    bodies.push(body);
+    bodies.push(withoutTryId(body));
     return answer();
   });
 });

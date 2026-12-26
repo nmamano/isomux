@@ -2920,6 +2920,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.badge.one": "{count} ask",
   "asks.badge.other": "{count} asks",
   "asks.answerFailed": "Not sent. {error}",
+  "asks.answerWaits":
+    "No connection to your office. Your answer is sent when it is back.",
   "asks.empty": "No open asks.",
   "asks.agentItem.permission": "Waiting for permission",
   "asks.agentItem.failed": "Failed",

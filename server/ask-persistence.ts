@@ -297,6 +297,7 @@ function isAskAnswering(v: unknown): boolean {
     typeof v.id !== "string" ||
     v.id === "" ||
     typeof v.at !== "number" ||
+    !isOptTryId(v.sentAs) ||
     !isObject(v.then) ||
     typeof v.then.kind !== "string"
   )
@@ -344,6 +345,13 @@ export function withoutMark({
 }: AskEntry): AskEntry {
   return entry;
 }
+
+// One try of an answer (AskAnswerTryId), or none.
+const isOptTryId = (v: unknown): boolean =>
+  v === undefined ||
+  (isObject(v) &&
+    typeof v.clientMessageId === "string" &&
+    typeof v.byUserId === "string");
 
 export function isAskEntry(v: unknown): v is AskEntry {
   if (typeof v !== "object" || v === null) return false;
@@ -483,6 +491,7 @@ export function isAskEntry(v: unknown): v is AskEntry {
   if (r.automateRequest !== undefined && !isAutomateRequest(r.automateRequest))
     return false;
   if (r.answering !== undefined && !isAskAnswering(r.answering)) return false;
+  if (!isOptTryId(r.lastAnswer)) return false;
   if (
     (r.simplifyRequestedAt !== undefined &&
       typeof r.simplifyRequestedAt !== "number") ||
@@ -504,6 +513,7 @@ export function isAskEntry(v: unknown): v is AskEntry {
       typeof r.messaging.text === "string" &&
       (r.messaging.mayHaveGoneOut === undefined ||
         r.messaging.mayHaveGoneOut === true) &&
+      isOptString(r.messaging.sendTryId) &&
       (r.messaging.change === undefined ||
         isMessagingChange(r.messaging.change))
     )

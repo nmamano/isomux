@@ -61,6 +61,16 @@ function withoutServerAnswer(
     ? sent
     : without(sent, entry.id);
 }
+// A change of what the answer says ends the Try again of the one that got no
+// connection, which holds the old words.
+function withoutRetry(
+  errors: AppState["askErrors"],
+  askId: string,
+): AppState["askErrors"] {
+  return errors.get(askId)?.kind === "network"
+    ? without(errors, askId)
+    : errors;
+}
 function withoutId(ids: Set<string>, askId: string): Set<string> {
   if (!ids.has(askId)) return ids;
   const next = new Set(ids);
@@ -744,20 +754,37 @@ function reduceAction(state: AppState, action: Action): AppState {
       const askAutomate = new Map(state.askAutomate);
       if (action.automate === undefined) askAutomate.delete(action.askId);
       else askAutomate.set(action.askId, action.automate);
-      return { ...state, askAutomate };
+      return {
+        ...state,
+        askAutomate,
+        askErrors: withoutRetry(state.askErrors, action.askId),
+      };
     }
     case "set_ask_tag": {
       const askTags = new Map(state.askTags);
       if (action.tag === undefined) askTags.delete(action.askId);
       else askTags.set(action.askId, action.tag);
-      return { ...state, askTags };
+      return {
+        ...state,
+        askTags,
+        askErrors: withoutRetry(state.askErrors, action.askId),
+      };
     }
     case "set_ask_draft": {
       const askDrafts = new Map(state.askDrafts);
       if (action.text === null) askDrafts.delete(action.askId);
       else askDrafts.set(action.askId, action.text);
-      return { ...state, askDrafts };
+      return {
+        ...state,
+        askDrafts,
+        askErrors: withoutRetry(state.askErrors, action.askId),
+      };
     }
+    case "ask_answer_edited":
+      return {
+        ...state,
+        askErrors: withoutRetry(state.askErrors, action.id),
+      };
     case "set_side_panel": {
       const sidePanels = new Map(state.sidePanels);
       if (action.panel === null) {
@@ -1308,6 +1335,15 @@ function reduceAction(state: AppState, action: Action): AppState {
         answeredAsks: without(state.answeredAsks, action.id),
         answeringAsks: withoutId(state.answeringAsks, action.id),
       };
+    case "ask_answer_taken":
+      return {
+        ...state,
+        askDrafts: without(state.askDrafts, action.id),
+        askTags: without(state.askTags, action.id),
+        askAutomate: without(state.askAutomate, action.id),
+        answeredAsks: without(state.answeredAsks, action.id),
+        answeringAsks: withoutId(state.answeringAsks, action.id),
+      };
     case "ask_result_shown": {
       const askResults = new Map(state.askResults);
       askResults.set(action.askId, action.result);
@@ -1316,12 +1352,14 @@ function reduceAction(state: AppState, action: Action): AppState {
     case "ask_result_closed":
       return { ...state, askResults: without(state.askResults, action.askId) };
     case "ask_answer_failed": {
-      if (!isOpenAsk(state, action.id)) return state;
+      // The ask can come back (a take-back), and its card must take an answer.
+      if (!isOpenAsk(state, action.id))
+        return {
+          ...state,
+          answeringAsks: withoutId(state.answeringAsks, action.id),
+        };
       const askErrors = new Map(state.askErrors);
-      askErrors.set(action.id, {
-        text: action.error,
-        ...(action.code !== undefined ? { code: action.code } : {}),
-      });
+      askErrors.set(action.id, action.error);
       return {
         ...state,
         answeredAsks: without(state.answeredAsks, action.id),
