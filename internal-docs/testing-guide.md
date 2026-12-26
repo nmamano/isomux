@@ -563,7 +563,9 @@ reactor names on hover, focus and tap. `replies-pins.dom.test.tsx` checks
 quotes, the reply-missing error and the pin strip.
 `server/test-support/routes-members-chat-rest.test.ts`
 checks the route guard, identity, idempotence, update events and unchanged unread.
-`server/members-chat.test.ts` checks reaction replay across a month boundary;
+`server/members-chat.test.ts` checks reaction replay across a month boundary and
+reads and appends that fail, and `server/member-dms.test.ts` the same for the
+1:1 chat folders;
 `ui/store.test.ts` checks held updates, ignored unheld updates and new arrivals.
 `server/test-support/routes-member-dms-rest.test.ts` covers the 1:1 chat
 routes: only the pair reaches a chat, a read never makes one, a removed peer,

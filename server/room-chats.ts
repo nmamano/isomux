@@ -9,6 +9,7 @@
 import { join } from "path";
 import { isSafeId, type SafeId } from "./safe-id.ts";
 import {
+  chatOr,
   createMembersChatStore,
   type MembersChatStore,
 } from "./members-chat.ts";
@@ -53,7 +54,9 @@ export function newlyReachedRooms(
   return [...after].filter((roomId) => !before.has(roomId));
 }
 
-// Moves userId's read pointer to the newest post of each room's chat.
+// Moves userId's read pointer to the newest post of each room's chat. A chat
+// that cannot be read keeps its old posts unread: its failure must not stop
+// the access change that called this.
 export function markRoomChatsRead(
   roomChats: RoomChats,
   userId: string,
@@ -61,8 +64,14 @@ export function markRoomChatsRead(
 ): void {
   for (const roomId of roomIds) {
     if (!isSafeId(roomId)) continue;
-    const store = roomChats.forRoom(roomId);
-    const newest = store.newestId();
-    if (newest) store.setReadPointer(userId, newest);
+    chatOr(
+      roomId,
+      () => {
+        const store = roomChats.forRoom(roomId);
+        const newest = store.newestId();
+        if (newest) store.setReadPointer(userId, newest);
+      },
+      undefined,
+    );
   }
 }

@@ -58,6 +58,7 @@ import {
 import type { OfficeOutbox } from "./office-ws-outbox.ts";
 import { loadLogWithAncestors, loadRecentCwds } from "./persistence.ts";
 import { officeMemberNameOf } from "./member-dms.ts";
+import { chatOr, UNREADABLE_CHAT } from "./members-chat.ts";
 import { markRoomChatsRead, newlyReachedRooms } from "./room-chats.ts";
 import { LOBBY_ROOM_ID, type MembersChatSummary } from "../shared/types.ts";
 import { taskVisibleTo } from "./task-visibility.ts";
@@ -284,9 +285,11 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
     for (const roomId of roomChatIdsFor(session)) {
       if (!isSafeId(roomId)) continue;
       const store = roomChats.forRoom(roomId);
+      // The unread count and the pins read different files, so one can fail
+      // alone. No pins field: unknown.
       out[roomId] = {
-        ...store.summary(session.userId),
-        pins: store.pinCount(),
+        ...chatOr(roomId, () => store.summary(session.userId), UNREADABLE_CHAT),
+        pins: chatOr(roomId, () => store.pinCount(), undefined),
       };
     }
     return out;
@@ -373,9 +376,13 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
           : {}),
         ...(can("directMessages")
           ? {
-              memberDms: memberDms.conversationsOf(
-                session.userId,
-                officeMemberNameOf,
+              // Absent, not empty, when it cannot be read: an empty list
+              // drops the chats the client holds.
+              memberDms: chatOr(
+                "list (1:1)",
+                () =>
+                  memberDms.conversationsOf(session.userId, officeMemberNameOf),
+                undefined,
               ),
             }
           : {}),

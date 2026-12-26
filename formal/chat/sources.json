@@ -59,13 +59,17 @@
     {
       "path": "server/members-chat.ts",
       "symbols": {
-        "createMembersChatStore": "5b9b14184354848c0b3d0511996fd1b7db462b6c2e512767304f033b64d3bd2e"
+        "createMembersChatStore": "f7497324e63c8a42893683d3dcbb8a8dd7c2b1d3812c145f5e38579fe157182f",
+        "isMissing": "21a5713cb29ec006695c3b254633b3538b03857a88968e5ddfde9da098384337",
+        "readTextIfPresent": "f3a15dd061c1f80e35223f29e55afe2c121bf43cb3dac66460b7be342cb166bd",
+        "UNREADABLE_CHAT": "f3250510ce39878c127a89f89082514ae3aae2e2304a20234e08b27bfbe80fbb",
+        "chatOr": "b22ef9ccf06c32660eef5a68ea291933e65c6b770a01818792f9e2c8c92c3d48"
       }
     },
     {
       "path": "server/member-dms.ts",
       "symbols": {
-        "createMemberDms": "8257ceea83ac55858004a4e9faeebc4cae1f647995440b26b77bcec597e8790a"
+        "createMemberDms": "6bb546ef01df8217e1364e8afee2a635159c7eadea16f5a868eeceb349bcfb0c"
       }
     },
     {
@@ -73,14 +77,17 @@
       "symbols": {
         "createRoomChats": "74c4bfa64fd33f5e63463bad3cf4d8ccc5f45d66ab1cd009106a0562037e4513",
         "newlyReachedRooms": "bf1c73db7705428b978cc122d1e5acd18623f41f6ae3c5ba364ca80c99c40fd5",
-        "markRoomChatsRead": "d445ac21f21277144aa406dde5fc2db763ab85a306061c1838d499ac0298a517"
+        "markRoomChatsRead": "cc3fbe1a49c0d05694f57b82e85de04c419af56bb52fb1df67d05bb0b3c62eba"
       }
     },
     {
       "path": "server/office-session-projection.ts",
       "symbols": {
         "createSessionProjection.roomChatIdsOfRecord": "ea81bf49ae017dc9660a3dacd6b9e2a0826a5e9a7202f1d14cf10411a5922512",
-        "createSessionProjection.openNewRoomChatsRead": "c79728960b712e3133bd86c3ecd8a4271be2a2d6ec50a05cdd563b60f67b9dd5"
+        "createSessionProjection.openNewRoomChatsRead": "c79728960b712e3133bd86c3ecd8a4271be2a2d6ec50a05cdd563b60f67b9dd5",
+        "createSessionProjection.roomChatSummaries": "a7f222f86be1a4b15bfb2da58f5743fbab10039c4bc0aa6ccf426f984ce3564d",
+        "createSessionProjection.sendProjectedFullState": "7fa3896483e41b0ab4aea460b7f05393b15d643c228eac219425c4a80aea5773",
+        "createSessionProjection.onUserAccessChanged": "185e2805e2b311b80139967bf04e44333985fdc581a4293b169a4b0221e07e77"
       }
     },
     {
@@ -116,7 +123,7 @@
     },
     {
       "path": "server/office-users-routes.ts",
-      "file": "f3a37a72f206d00def69f020d4245d46e6617b72ffbc866f8f84eea36dbd90e9"
+      "file": "6228acce2479dfc63085fb7c83717e0a163793341214541e581efee50402a1ae"
     },
     {
       "path": "server/users.ts",

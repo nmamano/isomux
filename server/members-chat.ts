@@ -13,9 +13,14 @@
 // read - no rewrite of an existing file, ever, which keeps every file tar-safe
 // for the backup the way the agent logs are.
 //
-// A folded month is cached in memory and dropped by its own append; the newest
-// month is what every page and every unread count touches, so the cache is
-// small and hot.
+// A folded month is cached in memory, and an append adds its line to it; the
+// newest month is what every page and every unread count touches, so the cache
+// is small and hot.
+//
+// Only a missing file is an empty one. Every other failed read throws, keeps
+// nothing in memory, and nothing is written after it: read as empty, it would
+// erase the other members' read marks or bring a deleted post's file back.
+// formal/chat/ChatFiles.tla has the rules.
 //
 // Ordering is FILE ORDER, not timestamp order: a post is appended when it is
 // accepted, so file order is the order the office saw, and a clock that moves
@@ -46,6 +51,7 @@ import {
   type MembersChatSummary,
   MAX_UPLOAD_BYTES,
 } from "../shared/types.ts";
+import { errCode, errMessage } from "../shared/errors.ts";
 import { atomicWriteFileSync, sanitizeFilename } from "./persistence.ts";
 import { jsonlValues } from "./jsonl-line.ts";
 
@@ -168,6 +174,42 @@ export interface MembersChatStore {
   attachmentPath(filename: string): string | null;
 }
 
+// Whether err says that the path does not exist (ENOTDIR: a part of it is not
+// a folder). Any other error says nothing about what the path holds.
+export function isMissing(err: unknown): boolean {
+  const code = errCode(err);
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+// The file's text, or null when it does not exist. Throws every other error.
+export function readTextIfPresent(path: string): string | null {
+  try {
+    return readFileSync(path, "utf-8");
+  } catch (err) {
+    if (isMissing(err)) return null;
+    throw err;
+  }
+}
+
+// The summary of a chat that cannot be read: its row stays, and its page gives
+// the true values.
+export const UNREADABLE_CHAT: MembersChatSummary = {
+  readPointer: null,
+  unread: 0,
+};
+
+// For a caller that covers many chats (full_state, an access change, the 1:1
+// list): a chat that cannot be read is logged and gives the fallback, so it
+// does not stop the others.
+export function chatOr<T, F>(chat: string, use: () => T, fallback: F): T | F {
+  try {
+    return use();
+  } catch (err) {
+    console.error(`[members-chat] chat ${chat} failed: ${errMessage(err)}`);
+    return fallback;
+  }
+}
+
 function monthKey(timestamp: number): string {
   const d = new Date(timestamp);
   const y = d.getUTCFullYear();
@@ -245,8 +287,9 @@ export function createMembersChatStore(
     let names: string[];
     try {
       names = readdirSync(dir);
-    } catch {
-      return [];
+    } catch (err) {
+      if (isMissing(err)) return [];
+      throw err;
     }
     return names
       .filter((n) => MONTH_FILE.test(n))
@@ -262,78 +305,83 @@ export function createMembersChatStore(
       byId: new Map(),
       deletedNames: [],
     };
-    let text = "";
-    try {
-      text = readFileSync(monthFile(month), "utf-8");
-    } catch {
-      cache.set(month, folded);
-      return folded;
-    }
     // A torn line (a write cut short, or a lost newline) costs only its cut
     // part.
-    for (const value of jsonlValues(text)) {
-      const line = value as Line;
-      if (!line || typeof line !== "object") continue;
-      if (line.op === "post") {
-        if (folded.byId.has(line.id) || folded.order.includes(line.id)) {
-          continue;
-        }
-        folded.order.push(line.id);
-        folded.byId.set(line.id, {
-          id: line.id,
-          kind: line.kind ?? "user",
-          userId: line.userId,
-          ...(line.agentId ? { agentId: line.agentId } : {}),
-          ...(line.limited === true ? { limited: true as const } : {}),
-          userName: line.userName,
-          ...(line.device ? { device: line.device } : {}),
-          timestamp: line.timestamp,
-          content: line.content,
-          attachments: Array.isArray(line.attachments) ? line.attachments : [],
-          ...(line.replyTo ? { replyTo: line.replyTo } : {}),
-        });
-      } else if (line.op === "edit") {
-        const m = folded.byId.get(line.id);
-        if (m) {
-          folded.byId.set(line.id, {
-            ...m,
-            content: line.content,
-            editedAt: line.timestamp,
-          });
-        }
-      } else if (line.op === "react") {
-        const m = folded.byId.get(line.id);
-        if (!m) continue;
-        const key = membersChatReactorKey(line.reactor);
-        const thumbsUp = (m.thumbsUp ?? []).filter(
-          (r) => membersChatReactorKey(r) !== key,
-        );
-        if (line.active) thumbsUp.push(line.reactor);
-        folded.byId.set(line.id, { ...m, thumbsUp });
-      } else if (line.op === "pin") {
-        const message = folded.byId.get(line.id);
-        if (message) {
-          const { pinnedAt: _previous, ...rest } = message;
-          folded.byId.set(
-            line.id,
-            line.active ? { ...rest, pinnedAt: line.timestamp } : rest,
-          );
-        }
-      } else if (line.op === "delete") {
-        const m = folded.byId.get(line.id);
-        if (m)
-          for (const a of m.attachments) folded.deletedNames.push(a.filename);
-        folded.byId.delete(line.id);
-      }
-    }
+    for (const value of jsonlValues(readTextIfPresent(monthFile(month)) ?? ""))
+      applyLine(folded, value as Line);
     cache.set(month, folded);
     return folded;
   }
 
+  function applyLine(folded: FoldedMonth, line: Line): void {
+    if (!line || typeof line !== "object") return;
+    if (line.op === "post") {
+      if (folded.byId.has(line.id) || folded.order.includes(line.id)) return;
+      folded.order.push(line.id);
+      folded.byId.set(line.id, {
+        id: line.id,
+        kind: line.kind ?? "user",
+        userId: line.userId,
+        ...(line.agentId ? { agentId: line.agentId } : {}),
+        ...(line.limited === true ? { limited: true as const } : {}),
+        userName: line.userName,
+        ...(line.device ? { device: line.device } : {}),
+        timestamp: line.timestamp,
+        content: line.content,
+        attachments: Array.isArray(line.attachments) ? line.attachments : [],
+        ...(line.replyTo ? { replyTo: line.replyTo } : {}),
+      });
+    } else if (line.op === "edit") {
+      const m = folded.byId.get(line.id);
+      if (m) {
+        folded.byId.set(line.id, {
+          ...m,
+          content: line.content,
+          editedAt: line.timestamp,
+        });
+      }
+    } else if (line.op === "react") {
+      const m = folded.byId.get(line.id);
+      if (!m) return;
+      const key = membersChatReactorKey(line.reactor);
+      const thumbsUp = (m.thumbsUp ?? []).filter(
+        (r) => membersChatReactorKey(r) !== key,
+      );
+      if (line.active) thumbsUp.push(line.reactor);
+      folded.byId.set(line.id, { ...m, thumbsUp });
+    } else if (line.op === "pin") {
+      const message = folded.byId.get(line.id);
+      if (message) {
+        const { pinnedAt: _previous, ...rest } = message;
+        folded.byId.set(
+          line.id,
+          line.active ? { ...rest, pinnedAt: line.timestamp } : rest,
+        );
+      }
+    } else if (line.op === "delete") {
+      const m = folded.byId.get(line.id);
+      if (m)
+        for (const a of m.attachments) folded.deletedNames.push(a.filename);
+      folded.byId.delete(line.id);
+    }
+  }
+
+  // Reads the month before it writes and never after: a change that is on
+  // disk must not answer an error, or the member sends it again.
   function append(month: string, line: Line): void {
+    const folded = fold(month);
+    const text = JSON.stringify(line);
     mkdirSync(dir, { recursive: true });
-    appendFileSync(monthFile(month), JSON.stringify(line) + "\n");
-    cache.delete(month);
+    try {
+      appendFileSync(monthFile(month), text + "\n");
+    } catch (err) {
+      // The line can be whole on disk (only its newline lost): read again.
+      cache.delete(month);
+      pinIndex = null;
+      fileIndex = null;
+      throw err;
+    }
+    applyLine(folded, JSON.parse(text) as Line);
     if (pinIndex && (line.op === "pin" || pinIndex.has(line.id))) {
       const message = get(line.id);
       if (message?.pinnedAt !== undefined) pinIndex.set(line.id, message);
@@ -537,9 +585,13 @@ export function createMembersChatStore(
     };
   }
 
+  // Text that does not parse holds no marks: to throw would close the chat
+  // for good.
   function readReads(): Record<string, string> {
+    const text = readTextIfPresent(readsFile);
+    if (text === null) return {};
     try {
-      const parsed = JSON.parse(readFileSync(readsFile, "utf-8")) as unknown;
+      const parsed = JSON.parse(text) as unknown;
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
         const out: Record<string, string> = {};
         for (const [k, v] of Object.entries(

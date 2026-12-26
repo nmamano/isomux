@@ -23,6 +23,7 @@ import {
   MEMBERS_CHAT_UNREAD_CAP,
   type MembersChatStore,
 } from "./members-chat.ts";
+import { outcome, whileUnreadable } from "./test-support/unreadable.ts";
 
 const AUG = Date.UTC(2026, 7, 15, 12, 0, 0); // 2026-08
 const SEP = Date.UTC(2026, 8, 5, 9, 0, 0); // 2026-09
@@ -672,5 +673,265 @@ describe("files of deleted posts", () => {
     } finally {
       read.mockRestore();
     }
+  });
+});
+
+// Only a missing file is an empty one (task df9949fa). Every other failed
+// read throws, is not kept in memory, and nothing is written after it.
+describe("a read that fails", () => {
+  const month = () => join(dir, "2026-08.jsonl");
+  const reads = () => join(dir, "reads.json");
+  const text = (path: string) => readFileSync(path, "utf-8");
+  const reopen = () => createMembersChatStore(dir, { now: () => clock });
+  const attach = (filename: string) => ({
+    filename,
+    originalName: filename,
+    mediaType: "text/plain",
+    size: 1,
+  });
+  const save = (name: string) =>
+    store.saveAttachment(Buffer.from(name), "text/plain", name)!;
+  // One live post and one deleted post, each with a file of its own.
+  function liveAndDeleted() {
+    save("live.txt");
+    save("dead.txt");
+    const live = store.post({
+      ...nil,
+      content: "live",
+      attachments: [attach("live.txt")],
+    });
+    const dead = store.post({
+      ...nil,
+      content: "dead",
+      attachments: [attach("dead.txt")],
+    });
+    store.delete(dead.id);
+    return { live, dead };
+  }
+  const served = (s: MembersChatStore) => ({
+    live: s.attachmentPath("live.txt") !== null,
+    dead: s.attachmentPath("dead.txt") !== null,
+  });
+
+  it("of reads.json keeps every member's mark, and the next mark read works", () => {
+    const [first, second] = postN(2);
+    store.setReadPointer("ana", first);
+    store.setReadPointer("ben", first);
+    const before = text(reads());
+    const during = whileUnreadable(reads(), () => ({
+      mark: outcome(() => store.setReadPointer("ana", second)),
+      pointer: outcome(() => store.getReadPointer("ben")),
+      unread: outcome(() => store.unreadCount("ben")),
+    }));
+    expect({ during, file: text(reads()) }).toEqual({
+      during: { mark: "throws", pointer: "throws", unread: "throws" },
+      file: before,
+    });
+    expect(store.setReadPointer("ana", second)).toBe(second);
+    expect([store.getReadPointer("ana"), store.getReadPointer("ben")]).toEqual([
+      second,
+      first,
+    ]);
+  });
+
+  it("of the month a mark points at moves no mark", () => {
+    const [old] = postN(1);
+    clock = SEP;
+    const [next] = postN(1);
+    store.setReadPointer("ana", old);
+    const before = text(reads());
+    const s = reopen();
+    const mark = whileUnreadable(month(), () =>
+      outcome(() => s.setReadPointer("ana", next)),
+    );
+    expect({ mark, file: text(reads()) }).toEqual({
+      mark: "throws",
+      file: before,
+    });
+    expect(s.setReadPointer("ana", next)).toBe(next);
+  });
+
+  // The two ways to an empty history: the month file, and the folder list.
+  for (const [what, path] of [
+    ["a month", month],
+    ["the folder list", () => dir],
+  ] as const) {
+    it(`of ${what} hides no post and serves no deleted post's file afterwards`, () => {
+      const { live } = liveAndDeleted();
+      const calls: Record<string, (s: MembersChatStore) => unknown> = {
+        page: (s) => s.page(),
+        attachmentPath: (s) => s.attachmentPath("dead.txt"),
+        pinCount: (s) => s.pinCount(),
+        summary: (s) => s.summary("ana"),
+        newestId: (s) => s.newestId(),
+      };
+      for (const [call, run] of Object.entries(calls)) {
+        // A store that has read nothing yet, as after a restart.
+        const s = reopen();
+        const during = whileUnreadable(path(), () => outcome(() => run(s)));
+        expect({
+          call,
+          during,
+          page: s.page().messages.map((m) => m.id),
+          served: served(s),
+        }).toEqual({
+          call,
+          during: "throws",
+          page: [live.id],
+          served: { live: true, dead: false },
+        });
+      }
+    });
+  }
+
+  it("of the month refuses every change to it and writes nothing; the same change then works", () => {
+    const { live } = liveAndDeleted();
+    const changes: Record<string, (s: MembersChatStore) => unknown> = {
+      post: (s) => s.post({ ...nil, content: "again" }),
+      edit: (s) => s.edit(live.id, "edited"),
+      pin: (s) => s.setPinned(live.id, true),
+      thumbsUp: (s) =>
+        s.setThumbsUp(
+          live.id,
+          { kind: "user", userId: "u-pau", userName: "Pau" },
+          true,
+        ),
+      delete: (s) => s.delete(live.id),
+    };
+    for (const [change, run] of Object.entries(changes)) {
+      const s = reopen();
+      const before = text(month());
+      const during = whileUnreadable(month(), () => outcome(() => run(s)));
+      expect({ change, during, wrote: text(month()) !== before }).toEqual({
+        change,
+        during: "throws",
+        wrote: false,
+      });
+      const after = outcome(() => run(s));
+      expect({
+        change,
+        done: after !== "throws" && after.value !== null,
+        wrote: text(month()) !== before,
+      }).toEqual({ change, done: true, wrote: true });
+    }
+  });
+
+  it("of a reply's target is not a target that does not exist, and posts nothing", () => {
+    const [target] = postN(1);
+    clock = SEP;
+    const s = reopen();
+    const during = whileUnreadable(month(), () => {
+      try {
+        s.post({ ...nil, content: "reply", replyTo: target });
+        return "posted";
+      } catch (err) {
+        return err instanceof MembersChatError ? err.code : "failed";
+      }
+    });
+    expect({ during, files: readdirSync(dir) }).toEqual({
+      during: "failed",
+      files: ["2026-08.jsonl"],
+    });
+  });
+
+  it("after the append does not fail a change that is on disk; memory equals a new read", () => {
+    save("a.txt");
+    // Both indexes are built and the month is in memory.
+    const [first, second] = postN(2);
+    store.setPinned(first, true);
+    store.page();
+    store.attachmentPath("a.txt");
+    const attachments = [attach("a.txt")];
+    const posted = whileUnreadable(month(), () => {
+      const m = store.post({ ...nil, content: "with a file", attachments });
+      store.edit(first, "edited");
+      store.setThumbsUp(
+        first,
+        { kind: "user", userId: "u-pau", userName: "Pau" },
+        true,
+      );
+      store.setPinned(second, true);
+      store.setPinned(first, false);
+      store.delete(second);
+      return m;
+    });
+    // The caller's list is not the store's.
+    attachments.pop();
+    expect(posted?.content).toBe("with a file");
+    expect(store.page()).toStrictEqual(reopen().page());
+    // The enabling condition: the changes are in what both answer.
+    expect(
+      store.page().messages.map((m) => [m.content, m.attachments.length]),
+    ).toEqual([
+      ["edited", 0],
+      ["with a file", 1],
+    ]);
+    expect(store.page().pinned).toEqual([]);
+  });
+
+  it("reads.json that does not parse holds no marks, and the chat still opens", () => {
+    const [first] = postN(1);
+    writeFileSync(reads(), '{"ana": "2026');
+    expect(store.page().messages.map((m) => m.id)).toEqual([first]);
+    expect(store.getReadPointer("ana")).toBeNull();
+    expect(store.setReadPointer("ana", first)).toBe(first);
+    expect(store.getReadPointer("ana")).toBe(first);
+  });
+
+  // An append that fails after it wrote: the disk was full before the newline
+  // (jsonl-line.ts), or in the middle of the line.
+  function failingAppend<T>(keep: (line: string) => string, step: () => T) {
+    const real = fs.appendFileSync;
+    const append = spyOn(fs, "appendFileSync").mockImplementation(((
+      path: string,
+      line: string,
+    ) => {
+      real(path, keep(line));
+      throw Object.assign(new Error("no space left"), { code: "ENOSPC" });
+    }) as typeof fs.appendFileSync);
+    try {
+      const result = outcome(step);
+      return { result, appends: append.mock.calls.length };
+    } finally {
+      append.mockRestore();
+    }
+  }
+
+  it("a failed append leaves memory with what the disk holds", () => {
+    const { live } = liveAndDeleted();
+    const [pinned] = postN(1);
+    // Both indexes are built.
+    expect(served(store)).toEqual({ live: true, dead: false });
+    expect(store.page().pinned).toEqual([]);
+    const whole = (line: string) => line.slice(0, -1);
+    const cut = (line: string) => line.slice(0, line.length / 2);
+    const steps: [string, (line: string) => string, () => unknown][] = [
+      ["a cut post", cut, () => store.post({ ...nil, content: "lost" })],
+      ["a whole pin", whole, () => store.setPinned(pinned, true)],
+      ["a whole post", whole, () => store.post({ ...nil, content: "kept" })],
+      ["a whole delete", whole, () => store.delete(live.id)],
+    ];
+    for (const [step, keep, run] of steps) {
+      const failed = failingAppend(keep, run);
+      expect({ step, ...failed }).toEqual({
+        step,
+        result: "throws",
+        appends: 1,
+      });
+      const fresh = reopen();
+      expect({ step, page: store.page(), served: served(store) }).toEqual({
+        step,
+        page: fresh.page(),
+        served: served(fresh),
+      });
+    }
+    // The next post follows a torn line.
+    store.post({ ...nil, content: "next" });
+    expect(store.page()).toStrictEqual(reopen().page());
+    // The enabling condition: the whole lines count, the cut one does not.
+    const page = store.page();
+    expect(page.messages.map((m) => m.content)).toEqual(["m0", "kept", "next"]);
+    expect(page.pinned.map((m) => m.id)).toEqual([pinned]);
+    expect(served(store)).toEqual({ live: false, dead: false });
   });
 });

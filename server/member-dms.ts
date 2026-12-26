@@ -11,12 +11,16 @@
 // layer's job (server/routes/handlers/member-dms.ts); this module only keeps
 // the pairs.
 
-import { mkdirSync, readFileSync, readdirSync } from "fs";
+import { mkdirSync, readdirSync } from "fs";
 import { join } from "path";
 
 import type { MemberDmSummary } from "../shared/types.ts";
 import {
+  chatOr,
   createMembersChatStore,
+  isMissing,
+  readTextIfPresent,
+  UNREADABLE_CHAT,
   type MembersChatStore,
 } from "./members-chat.ts";
 import { atomicWriteFileSync } from "./persistence.ts";
@@ -50,7 +54,9 @@ export interface MemberDmsStore {
   // exists; else null.
   storedName(callerId: string, peerId: string): string | null;
   // Every chat the member is in, with the peer's name: live name, else the
-  // removed record, else meta.json. Newest first.
+  // removed record, else meta.json. Newest first. A chat whose meta.json
+  // cannot be read is left out; one whose posts or marks cannot be read shows
+  // nothing unread. Throws when the folder of the chats cannot be read.
   conversationsOf(userId: string, nameOf: MemberNameOf): MemberDmSummary[];
 }
 
@@ -104,13 +110,10 @@ export function createMemberDms(
   function metaOf(name: string): Meta | null {
     const cached = metas.get(name);
     if (cached) return cached;
-    let text: string;
-    try {
-      text = readFileSync(join(rootDir, name, META_FILE), "utf-8");
-    } catch {
-      return null;
-    }
-    const meta = parseMeta(text);
+    // A failed read is not "no chat": open() would write over the meta.json
+    // of another pair that has the same directory name.
+    const text = readTextIfPresent(join(rootDir, name, META_FILE));
+    const meta = text === null ? null : parseMeta(text);
     if (meta) metas.set(name, meta);
     return meta;
   }
@@ -172,12 +175,13 @@ export function createMemberDms(
       let names: string[];
       try {
         names = readdirSync(rootDir);
-      } catch {
-        return [];
+      } catch (err) {
+        if (isMissing(err)) return [];
+        throw err;
       }
       const out: MemberDmSummary[] = [];
       for (const name of names) {
-        const meta = metaOf(name);
+        const meta = chatOr(name, () => metaOf(name), null);
         if (!meta || !meta.ids.includes(userId)) continue;
         const peerId = meta.ids[0] === userId ? meta.ids[1] : meta.ids[0];
         // A directory under a name that is not its pair's is skipped.
@@ -188,8 +192,8 @@ export function createMemberDms(
           peerId,
           peerName: now?.name ?? meta.names[peerId] ?? peerId,
           removed: now === null || now.removed,
-          ...store.summary(userId),
-          lastAt: store.newestAt(),
+          ...chatOr(name, () => store.summary(userId), UNREADABLE_CHAT),
+          lastAt: chatOr(name, () => store.newestAt(), null),
         });
       }
       return out.sort(

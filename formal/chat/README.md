@@ -2,15 +2,17 @@
 
 `Chat.tla` is a model of the room chats and of the 1:1 chats between members. TLC checks who reads, writes, changes and gets a push of which message after room, grant, pack, role, agent and member changes.
 
+`ChatFiles.tla` is a second, small model: the files of one chat when a read or a write fails once. TLC checks that no failure erases a member's read mark, serves a deleted post's file or hides posts ([below](#the-chat-files-model)). `Chat.tla` takes the files as readable.
+
 ## Run it
 
 ```
 formal/chat/check.sh             # the models, witnesses, mutants, gaps, ablations and the window
 formal/chat/check.sh RoomBase    # one model (a .cfg name)
-bun test formal/chat/conformance.test.ts formal/chat/gaps.test.ts   # the block and the gap flags against the server
+bun test formal/chat   # the two blocks and the gap flags against the server
 ```
 
-It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS` and `TLC_HEAP` set the threads and the heap; `TLC_DISK_MB` stops a run whose state files grow past it. CI does not run it.
+A cfg whose name starts with `Files` checks `ChatFiles.tla`, the others check `Chat.tla`. It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS` and `TLC_HEAP` set the threads and the heap; `TLC_DISK_MB` stops a run whose state files grow past it. CI does not run it.
 
 ## What the model holds
 
@@ -80,16 +82,52 @@ Each mutant puts a defect back (`Bugs`) and must break the property it names in 
 
 Each gap run takes one gap out of `KnownGaps`, and the property it names must then fail, so the run turns red when a fix lands and the gap is still declared. Each ablation takes one export exemption out of a property (`exportClosed`, `exportDeleted`, `exportDm`), and the property must then fail. Each witness (`W_*`, run as `<base cfg>-<witness>`) is a state where a step happened, so that a property that holds cannot hold only because its step never runs.
 
+The defects of `ChatFiles.tla`: a failed read of `reads.json` (`readsErrorEmpty`), of a month (`monthErrorEmpty`) or of the folder list (`folderErrorEmpty`) taken as an empty file; a second read of the month after the append (`readAfterAppend`); memory kept after a failed append (`failedAppendKeeps`); and one unreadable chat that stops the access-change hook (`hookStops`) or the connect (`snapshotStops`).
+
+## The chat files model
+
+One chat with two members, two months and up to three posts, each with a file. The disk holds the month files and `reads.json`; the server's memory holds the folded months and the index of the file names. Each step picks which of its reads fail. A write works, fails with its line lost, or fails with its line whole on disk.
+
+| Action            | Copies                                                                                        |
+| ----------------- | --------------------------------------------------------------------------------------------- |
+| `Post`, `Delete`  | `post` and `delete` through `append` (server/members-chat.ts)                                 |
+| `MarkRead`        | `setReadPointer`                                                                              |
+| `Page`, `GetFile` | `page` with its pins and the caller's mark; `attachmentPath` with its index of the file names |
+| `Connect`         | the chat's summary in `full_state` (`sendProjectedFullState`)                                 |
+| `AccessChange`    | `onUserAccessChanged`: `markRoomChatsRead`, then the member's sockets get their new rooms     |
+| `Restart`         | memory goes, the disk stays                                                                   |
+
+`READ_ANSWER` says what each read gives when its file is missing and when the read fails. No step reads its `meta` rows (a 1:1 chat's `meta.json`): the model has no pair, an `ASSUME` pins the rows, and `server/member-dms.test.ts` tests the behavior.
+
+| Property                | Claim                                                                                    |
+| ----------------------- | ---------------------------------------------------------------------------------------- |
+| `MarkMovesOnlyOwn`      | A step moves only its own member's read mark, by a mark read or a grant, and never back. |
+| `DeletedFileGone`       | No answer serves the file of a post whose delete is on disk.                             |
+| `PageWhole`             | A page that answers shows every live post, and no deleted one.                           |
+| `FailedWritesNothing`   | A post, a delete or a mark read that answers an error after a failed read wrote nothing. |
+| `SnapshotSent`          | A connect gives the member the office, also when this chat cannot be read.               |
+| `AccessChangeCompletes` | An access change reaches the member's sockets, also when this chat cannot be read.       |
+| `MemoryTrue`            | The months and the index in memory are what the disk has.                                |
+
+What a failure costs, by design:
+
+- **A month that can never be read** closes its chat: a page needs the pins of every month, so it answers 500, and the log names the file.
+- **A grant whose chat cannot be read** goes on, and the room opens with its old posts unread. `GainOpensRead` in `Chat.tla` holds for readable files.
+- **A mark read** counts the unread posts after it moved the mark. When that read fails it answers 500 with the mark moved; a second try gives the same mark.
+- **`reads.json` that reads but does not parse** counts as no marks.
+
 ## Findings
 
-Three gaps, all fixed:
+Four gaps, all fixed:
 
 - **A deleted post's file, fixed in task e726508f.** The file routes served a file that only deleted posts or messages name. The mutant `deletedFileServed` (room and 1:1) puts it back, and `DeletedGone` breaks on it.
 - **A push to a removed member, fixed in task 58a85afd.** A push reached a socket whose member's user record was gone. The mutants `pushGoneRecord` and `dmPushGoneRecord` put it back, and `RemovedReadsNothing` and `DmPushOnlyAccess` break on them.
+- **A failed read taken as an empty file, fixed in task df9949fa.** One failed read of `reads.json` erased every other member's read mark at the next mark read. One failed read of a month kept it empty in memory: its posts were gone from the page, and a deleted post's file was served again. One failed read of a 1:1 chat's `meta.json` let another pair whose ids give the same folder name (`a` with `b-c`, `a-b` with `c`) take the chat over and read it. The mutants `readsErrorEmpty`, `monthErrorEmpty` and `folderErrorEmpty` put the first two back, and `MarkMovesOnlyOwn`, `DeletedFileGone` and `PageWhole` break on them.
 - **A 1:1 web push past the pack, fixed in task 531bd385.** The web push of a new 1:1 message did not check the recipient's pack for 1:1 chats. The mutant `dmNotifyNoPack` puts it back, and `DmPushOnlyAccess` breaks on it.
 
 ## What it leaves out
 
+- In the files model: edits, pins and thumbs-ups (they go through the same `append`), the index of the pins (built and dropped as the index of the file names), and a failed write of `reads.json` (written whole, by a rename).
 - What an agent read and then shows in its own chat: a privileged agent that reads another room's chat or its manager's 1:1 chats puts that text in its room's view. That is the documented soft boundary "Agents of another member" (docs/isolation-model.md); the authority model owns an agent's reach.
 - Agents below Standard (their fixed office grant is the authority model's), the receptionist and other lobby agents, and agents with no manager (their posts carry an empty user id, which no identity owns: `record.cedar`).
 - The step from a permitted call to the data it opens. `server/test-support/routes-request-ids*.test.ts` tests it: it sends each API route that takes an id the ids of other members' items and ids of no valid shape.

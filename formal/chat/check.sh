@@ -49,7 +49,13 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT TERM
 cp "$here"/*.tla "$work"/
 
-module_of() { echo MCChat; }
+# module_of <cfg file>: the spec a cfg checks.
+module_of() {
+  case $(basename "$1") in
+    Files*) echo ChatFiles ;;
+    *) echo MCChat ;;
+  esac
+}
 
 # tlc <cfg file> <log file>: runs TLC, echoes its exit code. A run whose
 # state files pass TLC_DISK_MB is stopped.
@@ -125,7 +131,7 @@ expect() {
   fi
 }
 
-models=(RoomBase DmBase)
+models=(RoomBase DmBase FilesBase)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -142,6 +148,11 @@ witnesses=(
   DmBase:W_DmPeerRemovedRead DmBase:W_DmPeerRemovedEdit
   DmBase:W_DmExport DmBase:W_DmPrivEditManagerMsg
   DmBase:W_DmPushExpired DmBase:W_DmNotifyCut DmBase:W_DmNotifyRead
+  FilesBase:W_FilesFailedThenGood FilesBase:W_FilesSnapshotUnreadable
+  FilesBase:W_FilesAccessUnreadable FilesBase:W_FilesAccessMarks
+  FilesBase:W_FilesMarkRefused FilesBase:W_FilesPostRefused
+  FilesBase:W_FilesFailedWriteOnDisk FilesBase:W_FilesFileServed
+  FilesBase:W_FilesPageTwoMonths
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>.
@@ -169,6 +180,14 @@ mutants=(
   'pushGoneRecord:"pushGoneRecord":DmBase:RemovedReadsNothing'
   'dmPushGoneRecord:"pushGoneRecord":DmBase:DmPushOnlyAccess'
   'dmNotifyNoPack:"dmNotifyNoPack":DmBase:DmPushOnlyAccess'
+  'readsErrorEmpty:"readsErrorEmpty":FilesBase:MarkMovesOnlyOwn'
+  'monthErrorEmpty:"monthErrorEmpty":FilesBase:DeletedFileGone'
+  'monthErrorEmptyPage:"monthErrorEmpty":FilesBase:PageWhole'
+  'folderErrorEmpty:"folderErrorEmpty":FilesBase:DeletedFileGone'
+  'readAfterAppend:"readAfterAppend":FilesBase:FailedWritesNothing'
+  'failedAppendKeeps:"failedAppendKeeps":FilesBase:DeletedFileGone'
+  'hookStops:"hookStops":FilesBase:AccessChangeCompletes'
+  'snapshotStops:"snapshotStops":FilesBase:SnapshotSent'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
