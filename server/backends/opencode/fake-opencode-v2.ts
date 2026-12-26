@@ -1095,10 +1095,9 @@ export interface FakeLeaseOptions {
   launchVariables?: string[];
   // The supervisor's current Isomux MCP servers.
   mcpServers?: () => AgentMcpServer[];
-  // The server's OPENCODE_CONFIG_DIR (task e77304b1): the only config layer
-  // besides Isomux's a limited server may load. Default: none. A function
-  // answers each ask, as a member's host does.
-  configDir?: string | null | (() => Promise<string | null>);
+  // The member's config folder (task e77304b1): the only config layer besides
+  // Isomux's a limited server may load. Default: the one configEntries lists.
+  configDir?: string;
   serverStopped?: () => boolean;
   recoveryBlocked?: boolean;
   onBeginTurn?: () => void;
@@ -1155,10 +1154,7 @@ export function fakeSupervisor(options: FakeLeaseOptions = {}) {
         get mcpServers() {
           return options.mcpServers?.() ?? [];
         },
-        configDir: async () =>
-          typeof options.configDir === "function"
-            ? options.configDir()
-            : (options.configDir ?? null),
+        configDir: options.configDir ?? "/fake-member/opencode",
         hasLaunchVariable: (name: string) =>
           (options.launchVariables ?? []).includes(name),
         settle: () => {},

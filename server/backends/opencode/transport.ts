@@ -4156,14 +4156,10 @@ export class OpenCodeTransport {
         { signal, notice },
       );
     const config = await read("/api/config");
-    const configDir = await this.withinDeadline(
-      (bounded) => untilAborted(this.lease!.configDir(), bounded),
-      { signal, notice },
-    );
     const refusal =
       openCodeConfigLayersRefusal(
         config,
-        configDir,
+        this.lease!.configDir,
         openCodeConfigFilePath(this.lease!.profileDir),
       ) ??
       openCodeMcpCollisionRefusal(

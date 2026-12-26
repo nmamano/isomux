@@ -47,6 +47,7 @@ import type {
 
 const LIVE = process.env.ISOMUX_TEST_OPENCODE === "1";
 const MEMBER = "member-c2-live";
+const NEW_MEMBER = "member-c2-live-new";
 const OFFICE_TOOLS = ["list_my_asks", "open_ask"];
 const OFFICE_NAMES = OFFICE_TOOLS.map((tool) => `isomux_${tool}`);
 const GATE = "gate/gate-model";
@@ -379,6 +380,7 @@ function sessionAt(
   access: AgentAccess,
   model = GATE,
   cwd = folder,
+  member = { key: MEMBER, configDir: memberDir },
 ): BackendSession {
   const agentId = `opencode-live-c2-${process.pid}-${agents++}`;
   const opts: CreateSessionOptions = {
@@ -388,9 +390,9 @@ function sessionAt(
     modelFamily: model,
     effort: "high",
     permissionMode: "default",
-    environmentKey: MEMBER,
+    environmentKey: member.key,
     environmentRevision: "rev",
-    env: { OPENCODE_CONFIG_DIR: memberDir },
+    env: { OPENCODE_CONFIG_DIR: member.configDir },
     ...(access === "standard" ? {} : { access }),
     ...(access === "chat" || access === "standard"
       ? {}
@@ -423,7 +425,9 @@ async function turn(
   session.close();
   // Each call reached the model's next request, so each one was tried. (At
   // Standard OpenCode also asks the model for a title.)
-  expect(requests.length).toBeGreaterThanOrEqual(calls.length + 1);
+  expect(requests.length, failures(events).join("\n")).toBeGreaterThanOrEqual(
+    calls.length + 1,
+  );
   return { events, seen: requests };
 }
 
@@ -683,6 +687,30 @@ describe.skipIf(!LIVE)("OpenCode below Standard, live", () => {
     expectNoPlants("one-shot", requests);
   }, 120_000);
 
+  // Task d07b1306: without the folder OpenCode lists one of its own in the
+  // profile, and the check before the prompt refused every turn.
+  it("answers at every stop for a member with no OpenCode folder, also after they remove it", async () => {
+    const configDir = join(root, "new-member", ".config", "opencode");
+    for (const access of ["chat", "office", "folder", "web"] as const) {
+      expect({ access, folder: existsSync(configDir) }).toEqual({
+        access,
+        folder: false,
+      });
+      const { events, seen } = await turn(
+        sessionAt(access, GATE, folder, { key: NEW_MEMBER, configDir }),
+        [],
+      );
+      expect({
+        access,
+        completed: completed(events),
+        failures: failures(events),
+        asked: seen.length > 0,
+      }).toEqual({ access, completed: true, failures: [], asked: true });
+      // The one server of these stops keeps running without it.
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   // Last: it loads the plants into the member's own server.
   it("loads the plants and offers every tool at Standard (the control)", async () => {
     const { events, seen } = await turn(sessionAt("standard"), [
@@ -704,8 +732,13 @@ describe.skipIf(!LIVE)("OpenCode below Standard, live", () => {
       projectPlugin: ran("setup-project-plant"),
       plantedMcp: plantedMcpHits > 0,
     }).toEqual({ folderDoc: true, projectPlugin: true, plantedMcp: true });
+    // Every stop below Standard used one server, for each of the two members.
     expect(new Set(routedKeys)).toEqual(
-      new Set([MEMBER, openCodeProfileKey(MEMBER, "chat")]),
+      new Set([
+        MEMBER,
+        openCodeProfileKey(MEMBER, "chat"),
+        openCodeProfileKey(NEW_MEMBER, "chat"),
+      ]),
     );
   }, 120_000);
 });

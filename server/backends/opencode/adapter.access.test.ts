@@ -61,7 +61,6 @@ import {
   fakeSupervisor,
   framesOf,
   modelRow,
-  type FakeLeaseOptions,
   type FakeOptions,
   type FakeTurn,
   type Frame,
@@ -148,7 +147,6 @@ interface Routed {
 async function harness(
   fakeOptions: FakeOptions = {},
   shared: AgentMcpServer[] = [officeServer("another-agent")],
-  configDir: FakeLeaseOptions["configDir"] = MEMBER_DIR,
 ) {
   await disposeAll();
   let nextSession = 0;
@@ -167,7 +165,7 @@ async function harness(
   });
   const { supervisor } = fakeSupervisor({
     mcpServers: () => shared,
-    configDir,
+    configDir: MEMBER_DIR,
   });
   const routed: Routed[] = [];
   // One supervisor per key, as the office has: `acquired` names the server
@@ -544,31 +542,6 @@ describe("OpenCode below Standard: the checks before a prompt", () => {
       );
       expect((await sendOnce(clean, control.fake)).sent).toBe(true);
     });
-
-  // Task e7e9308b: a member's own host says whether their config folder is
-  // there. The folder loads no layer of it here, so "none" would send.
-  it("refuses the turn while the member's host does not answer, and sends the next one once it does", async () => {
-    let up = false;
-    const h = await harness(
-      { config: () => limitedConfig().slice(2) },
-      undefined,
-      async () => {
-        if (!up) throw new Error("runner gone");
-        return null;
-      },
-    );
-    const session = h.backend.createSession(
-      sessionOpts("folder", newAgentId(), agentFolder()),
-    );
-    const { sent, end } = await sendOnce(session, h.fake);
-    // MUTANT: a failed ask read as no folder.
-    expect({ sent, end }).toEqual({
-      sent: false,
-      end: expect.objectContaining({ status: "failed" }),
-    });
-    up = true;
-    expect((await sendOnce(session, h.fake)).sent).toBe(true);
-  });
 
   it("refuses the turn when the empty folder holds anything", async () => {
     const id = newAgentId();

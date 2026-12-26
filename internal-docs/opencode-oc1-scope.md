@@ -137,7 +137,9 @@ agents, and lists the Isomux safety plugin last. `OPENCODE_CONFIG_DIR`
 replaces the global config folder (gate E1): it is the member's
 `OPENCODE_CONFIG_DIR` variable when it is an absolute path, else
 `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode` of the agents' OS user,
-and it is left out when that folder does not exist. No layer holds an MCP
+and the start makes it when it does not exist. A folder that the start cannot
+make is left out: OpenCode then lists `config/opencode` in the profile, and a
+turn below Standard is refused. No layer holds an MCP
 server: 2.1.4 takes each server whole from the last layer that names it, so
 the transport adds Isomux's servers to each folder at run time
 (`PUT /api/experimental/mcp/:name`).

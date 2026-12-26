@@ -267,6 +267,10 @@ for (const [name, dir] of [
   process.env[name] = home;
 }
 
+// The OpenCode config folder too: a server start makes a missing one, so
+// without this a test makes or reads ~/.config/opencode.
+process.env.OPENCODE_CONFIG_DIR = join(tempRoot, "opencode-config");
+
 process.env.TMPDIR = tempRoot;
 
 // bun test starts with TZ unset. A file that restored an unset TZ by deleting

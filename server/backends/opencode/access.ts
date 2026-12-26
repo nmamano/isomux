@@ -8,7 +8,7 @@
 // new version runs these stops only after a new probe
 // (server/backends/opencode-access.live.test.ts).
 
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   belowStandard,
   type AgentAccess,
@@ -184,24 +184,43 @@ function consoleLayer(layer: ConfigLayer): boolean {
   );
 }
 
-const CONFIG_REFUSAL =
-  "OpenCode loads settings from this agent's folder or a folder above it, so this turn did not run. Remove opencode.json and .opencode from those folders, or move the agent to Standard.";
+const CONFIG_REFUSAL = (path: string) =>
+  `OpenCode loads settings from ${path}, so this turn did not run. Remove that file or folder, or move the agent to Standard.`;
+const NO_CONFIG_DIR_REFUSAL = (dir: string) =>
+  `OpenCode has no config folder, so this turn did not run. Create the folder ${dir}, then send /reload-plugins, or move the agent to Standard.`;
 const UNREADABLE_REFUSAL = (what: string) =>
   `Isomux could not check this agent's OpenCode ${what}, so this turn did not run. Try again, or move the agent to Standard.`;
+
+// Whether a layer is the config folder `dir` or a document directly in it.
+function layerOf(layer: ConfigLayer, dir: string): boolean {
+  return (
+    layer.path === dir ||
+    (layer.type === "document" &&
+      layer.path !== undefined &&
+      dirname(layer.path) === dir)
+  );
+}
 
 // The /api/config check at each start and resume below standard: the folder
 // may load only Isomux's own config, as its content document (no path) and
 // its file in the profile (`isomuxConfigFile`, exact path), and the layers of
-// the member's config dir (`memberConfigDir`, null when there is none). A
-// refusal text, else null. An unknown shape is a refusal. The Console layer
-// may come and go (consoleLayer); it never stands in for Isomux's document.
+// the member's config dir (`memberConfigDir`). OpenCode's own config folder in
+// the profile is refused too: it lists that one only when the server started
+// without the member's (start-server.ts). A refusal text, else null. An
+// unknown shape is a refusal. The Console layer may come and go
+// (consoleLayer); it never stands in for Isomux's document.
 export function openCodeConfigLayersRefusal(
   configBody: unknown,
-  memberConfigDir: string | null,
+  memberConfigDir: string,
   isomuxConfigFile: string,
 ): string | null {
   const layers = configLayers(configBody);
   if (!layers) return UNREADABLE_REFUSAL("settings");
+  const profileConfigDir = join(
+    dirname(isomuxConfigFile),
+    "config",
+    "opencode",
+  );
   let pathless = 0;
   for (const layer of layers) {
     if (consoleLayer(layer)) continue;
@@ -211,13 +230,10 @@ export function openCodeConfigLayersRefusal(
       continue;
     }
     if (layer.type === "document" && layer.path === isomuxConfigFile) continue;
-    const member =
-      memberConfigDir !== null &&
-      (layer.path === memberConfigDir ||
-        (layer.type === "document" &&
-          layer.path.startsWith(`${memberConfigDir}/`) &&
-          !layer.path.slice(memberConfigDir.length + 1).includes("/")));
-    if (!member) return CONFIG_REFUSAL;
+    if (layerOf(layer, memberConfigDir)) continue;
+    return layerOf(layer, profileConfigDir)
+      ? NO_CONFIG_DIR_REFUSAL(memberConfigDir)
+      : CONFIG_REFUSAL(layer.path);
   }
   return pathless === 1 ? null : UNREADABLE_REFUSAL("settings");
 }

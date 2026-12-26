@@ -41,6 +41,21 @@ describe("openCodeUserConfigDir", () => {
     );
   });
 
+  // OpenCode names a document of "/x/" as "/x/opencode.json", so the check of
+  // its layers (access.ts) needs one spelling of the folder.
+  it("gives one spelling of a folder, with no slash at the end and no dots", () => {
+    const cases: [Record<string, string>, string][] = [
+      [
+        { OPENCODE_CONFIG_DIR: "/srv/member/opencode/" },
+        "/srv/member/opencode",
+      ],
+      [{ OPENCODE_CONFIG_DIR: "/srv/x/../opencode" }, "/srv/opencode"],
+      [{ XDG_CONFIG_HOME: "/srv/xdg/" }, "/srv/xdg/opencode"],
+    ];
+    for (const [env, want] of cases)
+      expect(openCodeUserConfigDir(env)).toBe(want);
+  });
+
   it("ignores relative directories, as Isomux expands no paths", () => {
     expect(
       openCodeUserConfigDir({

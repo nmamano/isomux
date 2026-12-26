@@ -776,6 +776,8 @@ function route(method, url, body) {
     // A bare array: this route has no location wrapper.
     case "GET /api/config":
       return Response.json([
+        // As 2.6.6: with no OPENCODE_CONFIG_DIR, a folder in the profile.
+        { type: "directory", path: process.env.OPENCODE_CONFIG_DIR ?? `${process.env.XDG_CONFIG_HOME}/opencode` },
         { type: "document", path: process.env.OPENCODE_CONFIG, info: config },
         { type: "document", info: config },
       ]);

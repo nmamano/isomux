@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import type { AgentMcpServer } from "../../mcp-servers.ts";
 import {
   OPENCODE_SERVER_ONLY_VARIABLES,
@@ -11,11 +11,13 @@ import {
 // when it is an absolute path, else the directory a stock OpenCode install
 // reads for the OS user. The server's own XDG directories stay per profile,
 // so start-server.ts hands this one to OpenCode as OPENCODE_CONFIG_DIR.
+// Resolved: OpenCode names a document of "/x/" as "/x/opencode.json", and the
+// check of its layers (access.ts) compares paths.
 export function openCodeUserConfigDir(
   env: Record<string, string | undefined>,
 ): string {
   const explicit = env.OPENCODE_CONFIG_DIR?.trim();
-  if (explicit && isAbsolute(explicit)) return explicit;
+  if (explicit && isAbsolute(explicit)) return resolve(explicit);
   const xdg = env.XDG_CONFIG_HOME?.trim();
   // The env's HOME, not this process's: the supervisor builds a session's
   // tool environment from the same env the helper gets (split mode).
@@ -203,8 +205,9 @@ export function openCodeServerEnvironment(
     ...openCodeShellProfileValues(server.profileDir, env),
     OPENCODE_CONFIG: server.configPath,
     OPENCODE_CONFIG_CONTENT: server.configContent,
-    // E1: in 2.1.4 OPENCODE_CONFIG_DIR replaces the global config folder, so
-    // a missing member folder is left out.
+    // E1: in 2.1.4 OPENCODE_CONFIG_DIR replaces the global config folder.
+    // 2.6.6 does not start with a folder it cannot make or use, so
+    // start-server.ts makes a missing one and leaves out one it cannot.
     OPENCODE_CONFIG_DIR: server.userConfigDir ?? undefined,
     // Read by the 2.1.4 updater; serve itself makes no update request (S10).
     OPENCODE_DISABLE_AUTOUPDATE: "1",

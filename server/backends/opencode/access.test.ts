@@ -383,14 +383,14 @@ describe("openCodeConfigLayersRefusal", () => {
       ),
     ).toBeNull();
     expect(
-      openCodeConfigLayersRefusal([isomuxFile, isomuxDoc], null, ISOMUX_FILE),
+      openCodeConfigLayersRefusal([isomuxFile, isomuxDoc], MEMBER, ISOMUX_FILE),
     ).toBeNull();
   });
 
   // Each of these loaded in a probe without the flag (p2, p3-0): the check
   // is what fails closed if a later OpenCode ignores it.
   it("refuses any other layer, a second document without a path, and a shape it cannot read", () => {
-    const cases: [string, unknown, string | null][] = [
+    const cases: [string, unknown][] = [
       [
         "a project document",
         [
@@ -398,7 +398,6 @@ describe("openCodeConfigLayersRefusal", () => {
           { type: "document", path: "/srv/repo/opencode.json", info: {} },
           isomuxDoc,
         ],
-        MEMBER,
       ],
       [
         "a project .opencode folder",
@@ -407,22 +406,34 @@ describe("openCodeConfigLayersRefusal", () => {
           { type: "directory", path: "/srv/repo/.opencode" },
           isomuxDoc,
         ],
-        MEMBER,
       ],
       [
         "an ancestor's document",
         [{ type: "document", path: "/srv/opencode.json", info: {} }, isomuxDoc],
-        MEMBER,
       ],
       [
         "a sibling of the member's dir with the same prefix",
         [{ type: "directory", path: `${MEMBER}-x` }, isomuxDoc],
-        MEMBER,
       ],
       [
-        "a member dir when the server has none",
-        [...memberLayers, isomuxDoc],
-        null,
+        "a document deeper in the member's dir",
+        [
+          ...memberLayers,
+          { type: "document", path: `${MEMBER}/x/opencode.json`, info: {} },
+          isomuxDoc,
+        ],
+      ],
+      [
+        "a folder in the member's dir",
+        [
+          ...memberLayers,
+          { type: "directory", path: `${MEMBER}/x` },
+          isomuxDoc,
+        ],
+      ],
+      [
+        "the profile's own config folder",
+        [{ type: "directory", path: `${PROFILE}/config/opencode` }, isomuxDoc],
       ],
       [
         "a second document without a path",
@@ -431,33 +442,22 @@ describe("openCodeConfigLayersRefusal", () => {
           { type: "document", info: { permissions: [] } },
           isomuxDoc,
         ],
-        MEMBER,
       ],
-      ["no Isomux document", memberLayers, MEMBER],
-      ["not a list", { data: [isomuxDoc] }, MEMBER],
-      ["null", null, MEMBER],
-      [
-        "an unknown layer type",
-        [{ type: "remote", url: "x" }, isomuxDoc],
-        MEMBER,
-      ],
-      [
-        "a path that is not text",
-        [{ type: "document", path: 7 }, isomuxDoc],
-        MEMBER,
-      ],
+      ["no Isomux document", memberLayers],
+      ["not a list", { data: [isomuxDoc] }],
+      ["null", null],
+      ["an unknown layer type", [{ type: "remote", url: "x" }, isomuxDoc]],
+      ["a path that is not text", [{ type: "document", path: 7 }, isomuxDoc]],
       [
         "another document in the profile",
         [
           { type: "document", path: `${PROFILE}/opencode.jsonc`, info: {} },
           isomuxDoc,
         ],
-        MEMBER,
       ],
       [
         "the profile as a folder",
         [{ type: "directory", path: PROFILE }, isomuxDoc],
-        MEMBER,
       ],
       [
         "Isomux's file name in another folder",
@@ -465,19 +465,47 @@ describe("openCodeConfigLayersRefusal", () => {
           { type: "document", path: `${PROFILE}-x/opencode.json`, info: {} },
           isomuxDoc,
         ],
-        MEMBER,
       ],
     ];
-    for (const [label, body, dir] of cases)
+    for (const [label, body] of cases)
       expect({
         label,
         refused:
           typeof openCodeConfigLayersRefusal(
             Array.isArray(body) ? [isomuxFile, ...body] : body,
-            dir,
+            MEMBER,
             ISOMUX_FILE,
           ) === "string",
       }).toEqual({ label, refused: true });
+  });
+
+  // Task d07b1306: a member was told to remove files that were not there.
+  it("names what caused the refusal: the refused layer, or the member's folder that OpenCode could not use", () => {
+    const refusal = (layer: Record<string, unknown>) =>
+      openCodeConfigLayersRefusal(
+        [layer, isomuxFile, isomuxDoc],
+        MEMBER,
+        ISOMUX_FILE,
+      ) ?? "no refusal";
+    for (const path of ["/srv/repo/.opencode", "/srv/opencode.json"]) {
+      const text = refusal({
+        type: path.endsWith(".json") ? "document" : "directory",
+        path,
+      });
+      expect(text).toContain(path);
+      expect(text).not.toContain(MEMBER);
+    }
+    // OpenCode reads its own folder in the profile only when the server
+    // started without the member's.
+    const own = `${PROFILE}/config/opencode`;
+    for (const layer of [
+      { type: "directory", path: own },
+      { type: "document", path: `${own}/opencode.json`, info: {} },
+    ]) {
+      const text = refusal(layer);
+      expect(text).toContain(MEMBER);
+      expect(text).not.toContain(own);
+    }
   });
 });
 

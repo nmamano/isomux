@@ -721,8 +721,7 @@ describe("OpenCode shared server supervisor", () => {
       ISOMUX_OPENCODE_DEBUG: undefined,
       OPENCODE_DISABLE_PROJECT_CONFIG: undefined,
       OPENCODE_DISABLE_CLAUDE_CODE: undefined,
-      // makeSupervisor's member folder does not exist here.
-      OPENCODE_CONFIG_DIR: undefined,
+      OPENCODE_CONFIG_DIR: join(path, "member-opencode"),
       OPENCODE_DISABLE_AUTOUPDATE: "1",
       OPENCODE_SERVER_USERNAME: undefined,
     });

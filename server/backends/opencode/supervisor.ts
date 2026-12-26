@@ -71,6 +71,8 @@ interface ServerRecord {
   profileDir: string;
   environmentRevision: string;
   configRevision: string;
+  // The member's config folder of the env the server started with.
+  userConfigDir: string;
   startTicks?: string;
   // pid is the outer bwrap of a PID namespace (server/process-isolation.ts).
   isolated?: boolean;
@@ -253,10 +255,9 @@ export interface OpenCodeLease {
   // The supervisor's current Isomux MCP servers, read at each turn: a change
   // needs no new server (the transport adds them at run time).
   readonly mcpServers: AgentMcpServer[];
-  // The member's config dir the server loads (OPENCODE_CONFIG_DIR), or null
-  // when it does not exist. Asked on the member's host; rejects when that host
-  // does not answer.
-  configDir(): Promise<string | null>;
+  // The member's config folder this server started with. A start that could
+  // not make it left it out, and OpenCode then lists another one.
+  readonly configDir: string;
   // Ends the hold acquire() takes. Until then, or until beginTurn counts the
   // turn, or release(), a pending replacement does not stop this server.
   settle(): void;
@@ -533,8 +534,9 @@ export class OpenCodeSupervisor {
       get mcpServers() {
         return currentMcpServers();
       },
-      // From the env the helper gets, as the server's OPENCODE_CONFIG_DIR.
-      configDir: () => this.userConfigDir(this.serverLaunchEnv(this.launchEnv)),
+      get configDir() {
+        return currentRecord().userConfigDir;
+      },
       settle: () => {
         entry?.();
         entry = null;

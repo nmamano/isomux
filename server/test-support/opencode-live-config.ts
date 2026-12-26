@@ -48,8 +48,8 @@ export const OPENCODE_LIVE_MODELS_CATALOG = join(
   "../backends/opencode/fixtures/models-catalog-empty.json",
 );
 
-// A launch env whose member OpenCode folder is missing, so a live server
-// never reads the OS user's real one (a missing folder is left out).
+// A launch env whose member OpenCode folder is an empty one that the start
+// makes, so a live server never reads the OS user's real one.
 export function openCodeLiveLaunchEnv(
   profileDir: string,
 ): Record<string, string> {

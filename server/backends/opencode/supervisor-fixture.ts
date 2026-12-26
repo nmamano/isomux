@@ -134,7 +134,7 @@ export function makeSupervisor(
     config,
     idleShutdownMs,
     stopGraceMsForTests,
-    // Never the OS user's real OpenCode folder: a missing one is left out.
+    // Never the OS user's real OpenCode folder: the start makes this one.
     launchEnv: {
       OPENCODE_CONFIG_DIR: join(path, "member-opencode"),
       ...NO_GEMINI,

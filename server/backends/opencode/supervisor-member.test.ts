@@ -5,7 +5,7 @@
 // process here has this process's uid; the member rig
 // (member-rig-opencode-cases.ts) runs one as a real second OS user.
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, readlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -223,35 +223,36 @@ describe("a member's OpenCode config folder", () => {
     }
   });
 
-  it("is the folder a lease names, and a host that does not answer rejects instead of reading as none", async () => {
+  it("is made in their home by the start on their host, and is the folder their lease names", async () => {
     const { binary } = await makeHealthOnlyBinary(await root());
     memberHost({
       run: runHere,
       openCodeHelperArgv: () => localAgentHost.openCodeHelperArgv(),
     });
-    const supervisor = memberSupervisor(binary);
-    const lease = await supervisor.acquire();
+    expect(existsSync(ownDir())).toBe(false);
+    const lease = await memberSupervisor(binary).acquire();
     try {
-      expect(await lease.configDir()).toBeNull();
-      memberHost({ fs: seenBy([ownDir()]) });
       // MUTANT: the launch env without the host's own, so the folder is the
       // office user's.
-      expect(await lease.configDir()).toBe(ownDir());
-      memberHost({
-        fs: {
-          ...localAgentFs,
-          exists: () => Promise.reject(new Error("runner gone")),
-        },
-      });
-      // MUTANT: a catch that gives null.
-      for (const asked of [
-        lease.configDir(),
-        supervisor.toolEnvironment(memberEnv()),
-      ])
-        await expectRejection(asked, /^runner gone$/);
+      expect(existsSync(ownDir())).toBe(true);
+      expect(lease.configDir).toBe(ownDir());
     } finally {
-      memberHost({ fs: localAgentFs });
       lease.release();
     }
   }, 20_000);
+
+  it("fails the shells' environment while their host does not answer, instead of reading as none", async () => {
+    memberHost({
+      fs: {
+        ...localAgentFs,
+        exists: () => Promise.reject(new Error("runner gone")),
+      },
+    });
+    // MUTANT: a catch that gives null.
+    await expectRejection(
+      memberSupervisor().toolEnvironment(memberEnv()),
+      /^runner gone$/,
+    );
+    memberHost({ fs: localAgentFs });
+  });
 });

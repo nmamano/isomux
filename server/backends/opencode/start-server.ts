@@ -67,6 +67,12 @@ interface ServerRecord {
   // sha256 of the OPENCODE_CONFIG_CONTENT override the server started with:
   // a server with another override is not adopted.
   configOverride?: string;
+  // The member's config folder, openCodeUserConfigDir of the server's env,
+  // also when it could not be made and the server started without it: the
+  // path depends on the env alone, so no file-system change makes a server
+  // with a turn on it unadoptable. A record without it is from a helper that
+  // left a missing folder out; its server is not adopted.
+  userConfigDir?: string;
   // Set while 2.1.4 still imports the OpenCode 1 sessions: such a server is
   // never adopted (a helper that died during the import left it).
   v1Import?: "running";
@@ -156,6 +162,7 @@ const configOverride = JSON.stringify(
 const configOverrideHash = createHash("sha256")
   .update(configOverride)
   .digest("hex");
+const userConfigDir = openCodeUserConfigDir(process.env);
 
 function required(name: string): string {
   const value = process.env[name];
@@ -176,6 +183,7 @@ async function adoptable(record: ServerRecord): Promise<boolean> {
     record.configRevision !== configRevision ||
     record.safetyPlugin !== safetyPlugin ||
     record.configOverride !== configOverrideHash ||
+    record.userConfigDir !== userConfigDir ||
     record.pid === unresponsivePid ||
     record.v1Import !== undefined
   )
@@ -492,6 +500,25 @@ if (prior) {
 }
 await copyVersionOneDatabase();
 
+// Without the member's config folder OpenCode lists one of its own in the
+// profile, which the check below Standard refuses (access.ts), so a missing
+// one is made. One that cannot be made or is no folder is left out: OpenCode
+// does not start with it.
+const userConfigDirThere = await mkdir(userConfigDir, {
+  recursive: true,
+  mode: 0o700,
+})
+  .then(() => stat(userConfigDir))
+  .then(
+    (info) => info.isDirectory(),
+    (error: unknown) => {
+      process.stderr.write(
+        `OpenCode starts without the config folder ${userConfigDir}: ${(error as NodeJS.ErrnoException).code ?? "error"}.\n`,
+      );
+      return false;
+    },
+  );
+
 // The server's TMPDIR is in a temp folder other OS users can write to
 // (/tmp on Linux), so a link or a folder they made there is refused, never
 // followed.
@@ -595,7 +622,6 @@ for (let attempt = 0; attempt < 40; attempt++) {
         processCap: Number(process.env[OPENCODE_TASK_CAP_ENV]) || undefined,
       })
     : serve;
-  const userConfigDir = openCodeUserConfigDir(process.env);
   const child = spawn(argv[0], argv.slice(1), {
     cwd: serverCwd,
     detached: true,
@@ -613,7 +639,7 @@ for (let attempt = 0; attempt < 40; attempt++) {
       configPath,
       configContent: configOverride,
       password,
-      userConfigDir: existsSync(userConfigDir) ? userConfigDir : null,
+      userConfigDir: userConfigDirThere ? userConfigDir : null,
       modelsPath,
     }),
   });
@@ -636,6 +662,7 @@ for (let attempt = 0; attempt < 40; attempt++) {
         startTicks,
         safetyPlugin,
         configOverride: configOverrideHash,
+        userConfigDir,
         ...(isolate ? { isolated: true } : {}),
       };
       if (!keepDebugOutput)
