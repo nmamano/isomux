@@ -48,6 +48,7 @@ export function InvitesPane() {
 // them). Shared by the Invites card and the button on a pending member's page.
 export function useMintSignInLink() {
   const { t } = useI18n();
+  const { users } = useAppState();
   const [mintedUrl, setMintedUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -65,10 +66,13 @@ export function useMintSignInLink() {
         onMinted?.();
       })
       .catch((err) => {
+        const name = [...users.values()].find((u) => u.id === userId)?.name;
         setError(
-          err instanceof ApiError
-            ? err.message
-            : t("settings.invites.createLinkFailed"),
+          !(err instanceof ApiError)
+            ? t("settings.invites.createLinkFailed")
+            : err.code === "company_account_only" && name
+              ? t("settings.invites.companyAccountOnly", { name })
+              : err.message,
         );
       })
       .finally(() => setPending(false));

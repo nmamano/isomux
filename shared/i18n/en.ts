@@ -1243,6 +1243,83 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.members.newEmailHint": "(optional)",
   "settings.members.newEmailShown": "Saved as {email}",
   "settings.members.newEmailInvalid": "Enter one email address.",
+  "settings.companySignIn.title": "Company sign-in",
+  "settings.companySignIn.hint":
+    "Members sign in with their account at your company's provider. The office finds a member by their confirmed sign-in email, or they connect the account in Settings → You → Sign-in. Owners must connect theirs.",
+  "settings.companySignIn.redirectAddress": "Redirect address",
+  "settings.companySignIn.redirectHint": "Register it at your provider.",
+  "settings.companySignIn.redirectNeedsUrl":
+    "First turn on external access, with a Public URL (Settings → Office → Address).",
+  "settings.companySignIn.oktaAddress": "Okta address",
+  "settings.companySignIn.issuerAddress": "Issuer address",
+  "settings.companySignIn.tenantId": "Directory (tenant) ID",
+  "settings.companySignIn.googleDomain": "Company domain",
+  "settings.companySignIn.clientId": "Client ID",
+  "settings.companySignIn.clientSecret": "Client secret",
+  "settings.companySignIn.test": "Test sign-in",
+  "settings.companySignIn.saveAndTest": "Save and test sign-in",
+  "settings.companySignIn.testHint":
+    "You sign in at the provider and come back here. If the provider shows an error instead, check the redirect address there.",
+  "settings.companySignIn.enable": "Enable company sign-in",
+  "settings.companySignIn.needsProvider":
+    "To turn it on, first enter the provider's values and test them.",
+  "settings.companySignIn.needsTest": "To turn it on, test the sign-in first.",
+  "settings.companySignIn.newWaits":
+    "The new values are not in use until you test them and click Use the new values.",
+  "settings.companySignIn.useNew": "Use the new values",
+  "settings.companySignIn.dropNew": "Discard the new values",
+  "settings.companySignIn.notLive":
+    "On, but nobody can sign in with it until the provider's values and the Public URL are set.",
+  "settings.companySignIn.loadFailed":
+    "Could not load the company sign-in setting.",
+  "settings.companySignIn.unreadable":
+    "The office cannot read its company sign-in files. Restore them from a backup.",
+  "settings.companySignIn.passed": "Test passed",
+  "settings.companySignIn.testFailed": "Test failed",
+  "settings.companySignIn.signedInAs": "You signed in as {account}.",
+  "settings.companySignIn.notVerified":
+    "The provider does not confirm this email, so the office cannot find members by email. They connect their accounts in Settings → You → Sign-in.",
+  "settings.companySignIn.connectedToYou": "This account is connected to you.",
+  "settings.companySignIn.connectToMe": "Connect this account to me",
+  "settings.companySignIn.valuesChanged": "The values changed after this test.",
+  "settings.companySignIn.reason.unreachable":
+    "The provider does not answer. Check the address.",
+  "settings.companySignIn.reason.badIssuer":
+    "The provider's address or ID is not correct.",
+  "settings.companySignIn.reason.badClient":
+    "The client ID or the client secret is wrong, or the secret expired.",
+  "settings.companySignIn.reason.notAssigned":
+    "The provider refused your account. Give it access to the app there.",
+  "settings.companySignIn.reason.noRefreshToken":
+    "The provider sent no refresh token, which the office needs. In Okta, turn on the Refresh Token grant of the app.",
+  "settings.companySignIn.reason.refreshFailed":
+    "The sign-in worked, but the provider refused to renew it.",
+  "settings.companySignIn.reason.tooManyGroups":
+    "Your account is in more groups than Microsoft Entra sends. Set the app to send only the groups that are assigned to it.",
+  "settings.companySignIn.reason.wrongDomain":
+    "This account is not in the company domain.",
+  "settings.companySignIn.reason.badToken":
+    "The provider's answer failed a security check.",
+  "settings.companySignIn.reason.providerError":
+    "The provider answered with an error.",
+  "settings.companyAccount.title": "Company account",
+  "settings.companyAccount.hint":
+    "Sign in to this office with your account at your company.",
+  "settings.companyAccount.none": "Not connected",
+  "settings.companyAccount.connect": "Connect company account",
+  "settings.companyAccount.connected": "Connected: {account}",
+  "settings.companyAccount.noAddress": "no name or email",
+  "settings.companyAccount.askOwner": "An owner can disconnect it.",
+  "settings.companyAccount.disconnect": "Disconnect",
+  "settings.companyAccount.question": "Connect {account} to {member}?",
+  "settings.companyAccount.onlyWayIn":
+    "While company sign-in is on, you sign in to this office only with this account. Your unused sign-in links stop working.",
+  "settings.companyAccount.confirm": "Connect",
+  "settings.companyAccount.loadFailed": "Could not load the company account.",
+  "settings.devices.companyHint":
+    "You sign in with your company account. Open {address} on your new device.",
+  "settings.invites.companyAccountOnly":
+    "{name} signs in only with their company account.",
   "settings.memberEmail.title": "Sign-in email",
   "settings.memberEmail.placeholder": "name@example.com",
   "settings.memberEmail.hint": "Isomux sends sign-in links to this address.",
@@ -1271,6 +1348,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.sessionSource.email": "Email code",
   "settings.sessionSource.admin": "Server command",
   "settings.sessionSource.claim": "Office setup",
+  "settings.sessionSource.company": "Company account",
   "mail.confirm.subject": "Confirm your sign-in email for {office}",
   "mail.confirm.body":
     "{office} will use {address} to sign in {member}.\n\nOpen this link to confirm it and sign in. It works once, for 3 days:\n{link}\n\nIf you did not expect this mail, ignore it.",
@@ -5349,6 +5427,26 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "This code does not work. Type the code from the newest email, or ask for a new one.",
   "preAuth.emailCode.submit": "Sign in",
   "preAuth.emailCode.label": "Code from the email",
+  "preAuth.company.button": "Sign in with your company account",
+  "preAuth.company.heading": "You are not signed in",
+  "preAuth.company.again": "This sign-in is no longer valid. Try again.",
+  "preAuth.company.changed":
+    "Company sign-in is off, or its settings changed. Try again.",
+  "preAuth.company.busy": "Too many sign-ins right now. Try again in a minute.",
+  "preAuth.company.unreachable":
+    "The office can't reach your company's sign-in service. Try again later.",
+  "preAuth.company.notAllowed":
+    "Your company account has no access to this office. Ask your IT team.",
+  "preAuth.company.unknownPerson":
+    "No member of this office has your company account. Already a member? Sign in another way and connect the account in Settings. Otherwise, ask an office owner to add you.",
+  "preAuth.company.setUp":
+    "Company sign-in is not set up correctly. Tell an office owner.",
+  "preAuth.company.records":
+    "The office can't read its sign-in records. Tell an office owner.",
+  "preAuth.company.notSaved":
+    "The office couldn't save your sign-in. Try again, or tell an office owner.",
+  "preAuth.company.conflictHeading": "You are signed in as {current}",
+  "preAuth.company.conflictBody": "To sign in as {other}, sign out first.",
   "preAuth.login.title": "sign in",
   "preAuth.login.openInvite": "Open an invite link to sign in on this device.",
   "preAuth.login.alreadySignedIn":
@@ -5424,6 +5522,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "preAuth.confirmLinkError.expired": "Confirmation link expired",
   "preAuth.confirmLinkError.consumed": "Confirmation link already used",
   "preAuth.confirmLinkError.notFound": "Confirmation link no longer valid",
+  "preAuth.confirmEmail.signInFirstHeading": "Sign in first",
+  "preAuth.confirmEmail.signInFirstBody":
+    "To confirm {address}, sign in to the office, then open this link again.",
   "preAuth.confirmEmail.conflictHeading": "This link is for a different member",
   "preAuth.confirmEmail.conflictBody":
     "You are signed in as {current}. Open this link in a browser signed in as {invitee}.",

@@ -262,7 +262,8 @@ export async function office(
       session: owner.rawSessionId,
       body: { externalAccess: true, publicOrigin: ORIGIN },
     });
-    if (r.status !== 200) throw new Error(`access PUT: ${r.status}`);
+    if (r.status !== 200)
+      throw new Error(`access PUT: ${r.status} ${String(code(r))}`);
     if (opts.trustedProxy) {
       const file = join(srv.stateRoot, "office-config.json");
       const cfg = existsSync(file)

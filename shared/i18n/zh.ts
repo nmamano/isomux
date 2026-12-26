@@ -1128,6 +1128,74 @@ export const zh: Catalog = {
   "settings.members.newEmailHint": "（可选）",
   "settings.members.newEmailShown": "将保存为 {email}",
   "settings.members.newEmailInvalid": "请输入一个邮箱地址。",
+  "settings.companySignIn.title": "公司登录",
+  "settings.companySignIn.hint":
+    "成员使用公司服务商的账号登录。办公室通过已确认的登录邮箱找到成员，或由成员在“设置 → 你 → 登录”中关联账号。所有者必须自行关联账号。",
+  "settings.companySignIn.redirectAddress": "重定向地址",
+  "settings.companySignIn.redirectHint": "请在你的服务商处登记此地址。",
+  "settings.companySignIn.redirectNeedsUrl":
+    "请先开启外部访问并填写公开网址（设置 → 办公室 → 地址）。",
+  "settings.companySignIn.oktaAddress": "Okta 地址",
+  "settings.companySignIn.issuerAddress": "颁发者（issuer）地址",
+  "settings.companySignIn.tenantId": "目录（租户）ID",
+  "settings.companySignIn.googleDomain": "公司域名",
+  "settings.companySignIn.clientId": "客户端 ID",
+  "settings.companySignIn.clientSecret": "客户端密钥",
+  "settings.companySignIn.test": "测试登录",
+  "settings.companySignIn.saveAndTest": "保存并测试登录",
+  "settings.companySignIn.testHint":
+    "你会在服务商处登录，然后回到这里。如果服务商显示错误，请检查那里登记的重定向地址。",
+  "settings.companySignIn.enable": "启用公司登录",
+  "settings.companySignIn.needsProvider":
+    "要开启，请先填写服务商的信息并测试。",
+  "settings.companySignIn.needsTest": "要开启，请先测试登录。",
+  "settings.companySignIn.newWaits":
+    "新的信息在你测试并点击“使用新的信息”之前不会生效。",
+  "settings.companySignIn.useNew": "使用新的信息",
+  "settings.companySignIn.dropNew": "放弃新的信息",
+  "settings.companySignIn.notLive":
+    "已开启，但在设置好服务商信息和公开网址之前，无法用它登录。",
+  "settings.companySignIn.loadFailed": "无法加载公司登录设置。",
+  "settings.companySignIn.unreadable":
+    "办公室无法读取公司登录文件。请从备份中恢复。",
+  "settings.companySignIn.passed": "测试通过",
+  "settings.companySignIn.testFailed": "测试失败",
+  "settings.companySignIn.signedInAs": "你以 {account} 登录。",
+  "settings.companySignIn.notVerified":
+    "服务商没有确认此邮箱，因此办公室无法通过邮箱找到成员。成员需在“设置 → 你 → 登录”中关联账号。",
+  "settings.companySignIn.connectedToYou": "此账号已关联到你。",
+  "settings.companySignIn.connectToMe": "将此账号关联到我",
+  "settings.companySignIn.valuesChanged": "此次测试之后，信息已更改。",
+  "settings.companySignIn.reason.unreachable": "服务商没有响应。请检查地址。",
+  "settings.companySignIn.reason.badIssuer": "服务商的地址或 ID 不正确。",
+  "settings.companySignIn.reason.badClient":
+    "客户端 ID 或客户端密钥有误，或者密钥已过期。",
+  "settings.companySignIn.reason.notAssigned":
+    "服务商拒绝了你的账号。请在那里授予它访问该应用的权限。",
+  "settings.companySignIn.reason.noRefreshToken":
+    "服务商没有发送办公室所需的 refresh token。在 Okta 中，请为该应用开启 Refresh Token 授权类型。",
+  "settings.companySignIn.reason.refreshFailed": "登录成功，但服务商拒绝续期。",
+  "settings.companySignIn.reason.tooManyGroups":
+    "你的账号所在的组超过了 Microsoft Entra 会发送的数量。请将该应用设置为只发送分配给它的组。",
+  "settings.companySignIn.reason.wrongDomain": "此账号不属于公司域名。",
+  "settings.companySignIn.reason.badToken": "服务商的响应未通过安全检查。",
+  "settings.companySignIn.reason.providerError": "服务商返回了错误。",
+  "settings.companyAccount.title": "公司账号",
+  "settings.companyAccount.hint": "使用你在公司的账号登录此办公室。",
+  "settings.companyAccount.none": "未关联",
+  "settings.companyAccount.connect": "关联公司账号",
+  "settings.companyAccount.connected": "已关联：{account}",
+  "settings.companyAccount.noAddress": "无姓名和邮箱",
+  "settings.companyAccount.askOwner": "所有者可以取消关联。",
+  "settings.companyAccount.disconnect": "取消关联",
+  "settings.companyAccount.question": "将 {account} 关联到 {member}？",
+  "settings.companyAccount.onlyWayIn":
+    "公司登录开启期间，你只能用此账号登录此办公室。你未使用的登录链接将失效。",
+  "settings.companyAccount.confirm": "关联",
+  "settings.companyAccount.loadFailed": "无法加载公司账号。",
+  "settings.devices.companyHint":
+    "你使用公司账号登录。请在新设备上打开 {address}。",
+  "settings.invites.companyAccountOnly": "{name} 只能使用公司账号登录。",
   "settings.memberEmail.title": "登录邮箱",
   "settings.memberEmail.placeholder": "name@example.com",
   "settings.memberEmail.hint": "Isomux 会把登录链接发送到这个地址。",
@@ -1155,6 +1223,7 @@ export const zh: Catalog = {
   "settings.sessionSource.email": "邮件验证码",
   "settings.sessionSource.admin": "服务器命令",
   "settings.sessionSource.claim": "办公室初始设置",
+  "settings.sessionSource.company": "公司账号",
   "mail.confirm.subject": "确认你在 {office} 的登录邮箱",
   "mail.confirm.body":
     "{office} 将使用 {address} 为 {member} 登录。\n\n打开此链接以确认并登录。链接只能使用一次，3 天内有效：\n{link}\n\n如果你没有预料到这封邮件，请忽略它。",
@@ -4884,6 +4953,23 @@ export const zh: Catalog = {
     "此验证码无效。请输入最新邮件中的验证码，或重新获取。",
   "preAuth.emailCode.submit": "登录",
   "preAuth.emailCode.label": "邮件中的验证码",
+  "preAuth.company.button": "使用公司账号登录",
+  "preAuth.company.heading": "你尚未登录",
+  "preAuth.company.again": "这次登录已失效。请重试。",
+  "preAuth.company.changed": "公司登录已关闭，或其设置已更改。请重试。",
+  "preAuth.company.busy": "当前登录人数过多。请一分钟后重试。",
+  "preAuth.company.unreachable":
+    "办公室无法连接到你公司的登录服务。请稍后重试。",
+  "preAuth.company.notAllowed":
+    "你的公司账号无权访问此办公室。请联系你的 IT 团队。",
+  "preAuth.company.unknownPerson":
+    "此办公室没有成员使用你的公司账号。已经是成员？请用其他方式登录，然后在设置中关联该账号。否则，请让办公室所有者添加你。",
+  "preAuth.company.setUp": "公司登录未正确设置。请告知办公室所有者。",
+  "preAuth.company.records": "办公室无法读取其登录记录。请告知办公室所有者。",
+  "preAuth.company.notSaved":
+    "办公室无法保存你的登录。请重试，或告知办公室所有者。",
+  "preAuth.company.conflictHeading": "你当前以 {current} 的身份登录",
+  "preAuth.company.conflictBody": "要以 {other} 的身份登录，请先退出登录。",
   "preAuth.login.title": "登录",
   "preAuth.login.openInvite": "打开邀请链接，在此设备上登录。",
   "preAuth.login.alreadySignedIn":
@@ -4953,6 +5039,9 @@ export const zh: Catalog = {
   "preAuth.confirmLinkError.expired": "确认链接已过期",
   "preAuth.confirmLinkError.consumed": "确认链接已被使用",
   "preAuth.confirmLinkError.notFound": "确认链接已失效",
+  "preAuth.confirmEmail.signInFirstHeading": "请先登录",
+  "preAuth.confirmEmail.signInFirstBody":
+    "要确认 {address}，请先登录办公室，然后再次打开此链接。",
   "preAuth.confirmEmail.conflictHeading": "此链接属于其他成员",
   "preAuth.confirmEmail.conflictBody":
     "当前以 {current} 身份登录。请在已登录 {invitee} 的浏览器中打开此链接。",

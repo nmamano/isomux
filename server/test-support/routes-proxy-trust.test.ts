@@ -26,7 +26,7 @@ import { mintAgentToken, mintRunToken } from "../identity/tokens.ts";
 import { mintApiToken } from "../api-tokens.ts";
 import { getUserByName } from "../users.ts";
 import { _resetReadyLimiterForTests } from "../ready-limiter.ts";
-import { _testResetBrowserSessionDiagnostics } from "../auth.ts";
+import { _testResetBrowserSessionDiagnostics } from "../browser-session-log.ts";
 
 let server: TestServer | null = null;
 afterEach(async () => {

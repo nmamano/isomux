@@ -1270,6 +1270,87 @@ Cosas que puedes hacer por él:
   "settings.members.newEmailHint": "(opcional)",
   "settings.members.newEmailShown": "Se guardará como {email}",
   "settings.members.newEmailInvalid": "Escribe una sola dirección de correo.",
+  "settings.companySignIn.title": "Inicio de sesión de empresa",
+  "settings.companySignIn.hint":
+    "Los miembros inician sesión con su cuenta en el proveedor de tu empresa. La oficina encuentra a un miembro por su correo de inicio de sesión confirmado, o él mismo conecta la cuenta en Ajustes → Tú → Inicio de sesión. Los propietarios deben conectar la suya.",
+  "settings.companySignIn.redirectAddress": "Dirección de redirección",
+  "settings.companySignIn.redirectHint": "Regístrala en tu proveedor.",
+  "settings.companySignIn.redirectNeedsUrl":
+    "Primero activa el acceso externo, con una URL pública (Ajustes → Oficina → Dirección).",
+  "settings.companySignIn.oktaAddress": "Dirección de Okta",
+  "settings.companySignIn.issuerAddress": "Dirección del emisor (issuer)",
+  "settings.companySignIn.tenantId": "Id. de directorio (inquilino)",
+  "settings.companySignIn.googleDomain": "Dominio de la empresa",
+  "settings.companySignIn.clientId": "ID de cliente",
+  "settings.companySignIn.clientSecret": "Secreto de cliente",
+  "settings.companySignIn.test": "Probar el inicio de sesión",
+  "settings.companySignIn.saveAndTest": "Guardar y probar el inicio de sesión",
+  "settings.companySignIn.testHint":
+    "Inicias sesión en el proveedor y vuelves aquí. Si el proveedor muestra un error, revisa allí la dirección de redirección.",
+  "settings.companySignIn.enable": "Habilitar el inicio de sesión de empresa",
+  "settings.companySignIn.needsProvider":
+    "Para activarlo, primero introduce los valores del proveedor y pruébalos.",
+  "settings.companySignIn.needsTest":
+    "Para activarlo, primero prueba el inicio de sesión.",
+  "settings.companySignIn.newWaits":
+    "Los valores nuevos no se usan hasta que los pruebes y hagas clic en Usar los valores nuevos.",
+  "settings.companySignIn.useNew": "Usar los valores nuevos",
+  "settings.companySignIn.dropNew": "Descartar los valores nuevos",
+  "settings.companySignIn.notLive":
+    "Activado, pero nadie puede iniciar sesión así hasta que se configuren los valores del proveedor y la URL pública.",
+  "settings.companySignIn.loadFailed":
+    "No se pudo cargar el ajuste de inicio de sesión de empresa.",
+  "settings.companySignIn.unreadable":
+    "La oficina no puede leer sus archivos de inicio de sesión de empresa. Restáuralos desde una copia de seguridad.",
+  "settings.companySignIn.passed": "Prueba superada",
+  "settings.companySignIn.testFailed": "La prueba ha fallado",
+  "settings.companySignIn.signedInAs": "Has iniciado sesión como {account}.",
+  "settings.companySignIn.notVerified":
+    "El proveedor no confirma este correo, así que la oficina no puede encontrar a los miembros por correo. Ellos conectan sus cuentas en Ajustes → Tú → Inicio de sesión.",
+  "settings.companySignIn.connectedToYou":
+    "Esta cuenta está conectada contigo.",
+  "settings.companySignIn.connectToMe": "Conectar esta cuenta conmigo",
+  "settings.companySignIn.valuesChanged":
+    "Los valores han cambiado después de esta prueba.",
+  "settings.companySignIn.reason.unreachable":
+    "El proveedor no responde. Revisa la dirección.",
+  "settings.companySignIn.reason.badIssuer":
+    "La dirección o el ID del proveedor no es correcto.",
+  "settings.companySignIn.reason.badClient":
+    "El ID de cliente o el secreto de cliente es incorrecto, o el secreto ha caducado.",
+  "settings.companySignIn.reason.notAssigned":
+    "El proveedor ha rechazado tu cuenta. Dale acceso a la aplicación allí.",
+  "settings.companySignIn.reason.noRefreshToken":
+    "El proveedor no envió un refresh token, que la oficina necesita. En Okta, activa el tipo de concesión Refresh Token de la aplicación.",
+  "settings.companySignIn.reason.refreshFailed":
+    "El inicio de sesión funcionó, pero el proveedor se negó a renovarlo.",
+  "settings.companySignIn.reason.tooManyGroups":
+    "Tu cuenta está en más grupos de los que envía Microsoft Entra. Configura la aplicación para que envíe solo los grupos asignados a ella.",
+  "settings.companySignIn.reason.wrongDomain":
+    "Esta cuenta no pertenece al dominio de la empresa.",
+  "settings.companySignIn.reason.badToken":
+    "La respuesta del proveedor no ha pasado una comprobación de seguridad.",
+  "settings.companySignIn.reason.providerError":
+    "El proveedor ha respondido con un error.",
+  "settings.companyAccount.title": "Cuenta de empresa",
+  "settings.companyAccount.hint":
+    "Inicia sesión en esta oficina con tu cuenta de empresa.",
+  "settings.companyAccount.none": "Sin conectar",
+  "settings.companyAccount.connect": "Conectar cuenta de empresa",
+  "settings.companyAccount.connected": "Conectada: {account}",
+  "settings.companyAccount.noAddress": "sin nombre ni correo",
+  "settings.companyAccount.askOwner": "Un propietario puede desconectarla.",
+  "settings.companyAccount.disconnect": "Desconectar",
+  "settings.companyAccount.question": "¿Conectar {account} con {member}?",
+  "settings.companyAccount.onlyWayIn":
+    "Mientras el inicio de sesión de empresa esté activado, solo inicias sesión en esta oficina con esta cuenta. Tus enlaces de inicio de sesión sin usar dejan de funcionar.",
+  "settings.companyAccount.confirm": "Conectar",
+  "settings.companyAccount.loadFailed":
+    "No se pudo cargar la cuenta de empresa.",
+  "settings.devices.companyHint":
+    "Inicias sesión con tu cuenta de empresa. Abre {address} en tu nuevo dispositivo.",
+  "settings.invites.companyAccountOnly":
+    "{name} solo inicia sesión con su cuenta de empresa.",
   "settings.memberEmail.title": "Correo de inicio de sesión",
   "settings.memberEmail.placeholder": "nombre@example.com",
   "settings.memberEmail.hint":
@@ -1300,6 +1381,7 @@ Cosas que puedes hacer por él:
   "settings.sessionSource.email": "Código por correo",
   "settings.sessionSource.admin": "Comando en el servidor",
   "settings.sessionSource.claim": "Configuración de la oficina",
+  "settings.sessionSource.company": "Cuenta de empresa",
   "mail.confirm.subject":
     "Confirma tu correo de inicio de sesión para {office}",
   "mail.confirm.body":
@@ -5492,6 +5574,29 @@ Cosas que puedes hacer por él:
     "Este código no funciona. Escribe el código del correo más reciente o pide uno nuevo.",
   "preAuth.emailCode.submit": "Iniciar sesión",
   "preAuth.emailCode.label": "Código del correo",
+  "preAuth.company.button": "Iniciar sesión con tu cuenta de empresa",
+  "preAuth.company.heading": "No has iniciado sesión",
+  "preAuth.company.again":
+    "Este inicio de sesión ya no es válido. Inténtalo de nuevo.",
+  "preAuth.company.changed":
+    "El inicio de sesión de empresa está desactivado o su configuración ha cambiado. Inténtalo de nuevo.",
+  "preAuth.company.busy":
+    "Hay demasiados inicios de sesión ahora mismo. Inténtalo de nuevo en un minuto.",
+  "preAuth.company.unreachable":
+    "La oficina no puede conectar con el servicio de inicio de sesión de tu empresa. Inténtalo más tarde.",
+  "preAuth.company.notAllowed":
+    "Tu cuenta de empresa no tiene acceso a esta oficina. Pregunta a tu equipo de IT.",
+  "preAuth.company.unknownPerson":
+    "Ningún miembro de esta oficina tiene tu cuenta de empresa. ¿Ya eres miembro? Inicia sesión de otra forma y conecta la cuenta en Ajustes. Si no, pide a un propietario de la oficina que te añada.",
+  "preAuth.company.setUp":
+    "El inicio de sesión de empresa no está bien configurado. Avisa a un propietario de la oficina.",
+  "preAuth.company.records":
+    "La oficina no puede leer sus registros de inicio de sesión. Avisa a un propietario de la oficina.",
+  "preAuth.company.notSaved":
+    "La oficina no ha podido guardar tu inicio de sesión. Inténtalo de nuevo o avisa a un propietario de la oficina.",
+  "preAuth.company.conflictHeading": "Has iniciado sesión como {current}",
+  "preAuth.company.conflictBody":
+    "Para iniciar sesión como {other}, primero cierra la sesión.",
   "preAuth.login.title": "iniciar sesión",
   "preAuth.login.openInvite":
     "Abre un enlace de invitación para iniciar sesión en este dispositivo.",
@@ -5572,6 +5677,9 @@ Cosas que puedes hacer por él:
   "preAuth.confirmLinkError.consumed": "Enlace de confirmación ya usado",
   "preAuth.confirmLinkError.notFound":
     "El enlace de confirmación ya no es válido",
+  "preAuth.confirmEmail.signInFirstHeading": "Primero inicia sesión",
+  "preAuth.confirmEmail.signInFirstBody":
+    "Para confirmar {address}, inicia sesión en la oficina y vuelve a abrir este enlace.",
   "preAuth.confirmEmail.conflictHeading": "Este enlace es para otro miembro",
   "preAuth.confirmEmail.conflictBody":
     "Has iniciado sesión como {current}. Abre este enlace en un navegador con la sesión de {invitee} iniciada.",

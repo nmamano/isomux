@@ -9,6 +9,7 @@
 import type { AskStore } from "../asks.ts";
 import type { UserRecord } from "../../shared/types.ts";
 import { mintInvite } from "../auth.ts";
+import { companyAllows } from "../company-sign-in/accounts.ts";
 import { emailCodeOf } from "./email-code.ts";
 import { getUserById, listUsers } from "../users.ts";
 import {
@@ -27,10 +28,15 @@ export const EMAIL_LINK_TTL_MS = 15 * 60 * 1000;
 const FALLBACK_OFFICE_NAME = "Isomux";
 const CAP_PAGE_KEY = "mail:email-cap";
 
-// The wall matches this member's address now.
+// The wall matches this member's address now. A member with a company account
+// signs in only with it.
 function matchable(user: UserRecord): boolean {
   const e = getMemberEmail(user.id);
-  return !!e && (e.confirmedAt !== null || !!user.pendingSignIn);
+  return (
+    !!e &&
+    (e.confirmedAt !== null || !!user.pendingSignIn) &&
+    companyAllows(user.id, "email-code")
+  );
 }
 
 // Members whose address the wall can match.

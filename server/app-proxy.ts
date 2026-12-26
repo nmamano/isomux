@@ -49,6 +49,7 @@ import { anyMemberOsUser } from "./member-os-users.ts";
 import { APP_COOKIE_NAME } from "./app-auth.ts";
 import { isSessionCookieName } from "./auth.ts";
 import { isEmailCodeCookieName } from "./email-code-cookie.ts";
+import { isCompanyPendingCookieName } from "./company-sign-in/pending-cookie.ts";
 import { setAppFramingPolicy } from "./app-framing.ts";
 import { directDocumentRequest, injectAppMark } from "./app-mark.ts";
 import { framedDocumentRequest, injectAppView } from "./app-view-script.ts";
@@ -140,7 +141,8 @@ function isStrippedCookieName(name: string): boolean {
   return (
     name === APP_COOKIE_NAME ||
     isSessionCookieName(name) ||
-    isEmailCodeCookieName(name)
+    isEmailCodeCookieName(name) ||
+    isCompanyPendingCookieName(name)
   );
 }
 

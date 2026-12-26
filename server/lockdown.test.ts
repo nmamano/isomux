@@ -38,6 +38,10 @@ import {
 import { ComputerStore } from "./computer-store.ts";
 import { credentialHash } from "./device-pairing.ts";
 import { applyLockEffects } from "./locked-office.ts";
+import {
+  filesUnder,
+  writeCredentials,
+} from "./test-support/credential-files.ts";
 import { EXPORTS_SUBDIR } from "./office-export-jobs.ts";
 
 const NOW = new Date("2026-11-06T10:00:00.000Z");
@@ -176,13 +180,21 @@ describe("quarantineCredentials", () => {
   test("moves exactly the credential files into one private directory, bytes intact, and is a no-op the second time", () => {
     const { stateRoot } = bed();
     // Not users.json, asks.json or office.sqlite: the office's content stays.
-    const kept = ["users.json", "asks.json", "office.sqlite"];
+    const office = ["users.json", "asks.json", "office.sqlite"];
+    mkdirSync(join(stateRoot, "company-sign-in"));
+    const kept = [
+      ...office,
+      "company-sign-in/settings.json",
+      "company-sign-in/links.json",
+    ];
     for (const name of [...QUARANTINED_FILES, ...kept])
       writeFileSync(join(stateRoot, name), `content of ${name}`);
     expect([...QUARANTINED_FILES].sort() as string[]).toEqual(
       [
         "api-tokens.json",
         "browser-connections.json",
+        "company-sign-in/client-secret",
+        "company-sign-in/refresh-tokens.json",
         "computers.json",
         "invites.json",
         "sessions.json",
@@ -195,7 +207,7 @@ describe("quarantineCredentials", () => {
     expect(moved.startsWith(join(stateRoot, LOCKDOWN_DIR_PREFIX))).toBe(true);
     expect(statSync(moved).mode & 0o777).toBe(0o700);
     expect([...first.moved].sort()).toEqual([...QUARANTINED_FILES].sort());
-    expect(readdirSync(moved).sort()).toEqual([...QUARANTINED_FILES].sort());
+    expect(filesUnder(moved)).toEqual([...QUARANTINED_FILES].sort());
     for (const name of QUARANTINED_FILES) {
       expect(existsSync(join(stateRoot, name))).toBe(false);
       expect(readFileSync(join(moved, name), "utf8")).toBe(
@@ -634,8 +646,7 @@ describe("the app units a lock disables", () => {
 describe("applyLockEffects", () => {
   function lockBed() {
     const { stateRoot } = bed();
-    for (const name of QUARANTINED_FILES)
-      writeFileSync(join(stateRoot, name), `before ${name}`);
+    writeCredentials(stateRoot, (name) => `before ${name}`);
     const backup = join(dir, "backup");
     mkdirSync(join(backup, EXPORTS_SUBDIR), { recursive: true });
     writeFileSync(join(backup, EXPORTS_SUBDIR, "office-export.zip"), "zip");
@@ -672,7 +683,7 @@ describe("applyLockEffects", () => {
     expect({
       inRoot: inRoot(b.stateRoot),
       dirs: dirs.length,
-      moved: readdirSync(join(b.stateRoot, dirs[0] ?? "none")).sort(),
+      moved: filesUnder(join(b.stateRoot, dirs[0] ?? "none")),
       exports: readdirSync(join(b.backup, EXPORTS_SUBDIR)),
       appCalls: [...b.fake.calls].sort(),
       atAppStop: b.atAppStop,

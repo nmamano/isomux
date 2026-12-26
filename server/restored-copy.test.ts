@@ -20,6 +20,10 @@ import {
   RESTORED_DIR_PREFIX,
   RESTORED_MARKER_FILE,
 } from "./restored-copy.ts";
+import {
+  filesUnder,
+  writeCredentials,
+} from "./test-support/credential-files.ts";
 
 const roots: string[] = [];
 
@@ -204,17 +208,16 @@ function markerBody(copyId: unknown = COPY_ID): string {
 describe("the first boot of a restored state root", () => {
   test("no marker: nothing moves and no folder is made", () => {
     const root = stateRoot();
-    for (const n of QUARANTINED_FILES) fs.writeFileSync(path.join(root, n), n);
+    writeCredentials(root, (n) => n);
     expect(endSignInsOfRestoredCopy(root, NOW)).toBeNull();
     for (const n of QUARANTINED_FILES)
       expect(fs.readFileSync(path.join(root, n), "utf8")).toBe(n);
-    expect(fs.readdirSync(root).sort()).toEqual([...QUARANTINED_FILES].sort());
+    expect(filesUnder(root)).toEqual([...QUARANTINED_FILES].sort());
   });
 
   test("moves every credential file and then the marker into a new 0700 restored- folder; the rest stays; a second boot does nothing", () => {
     const root = stateRoot();
-    for (const n of QUARANTINED_FILES)
-      fs.writeFileSync(path.join(root, n), `${n} body`);
+    writeCredentials(root, (n) => `${n} body`);
     const kept = ["app-sessions.json", "users.json", "agents.json"];
     for (const n of kept) fs.writeFileSync(path.join(root, n), n);
     // An earlier lock's folder is not this step's.
@@ -230,7 +233,7 @@ describe("the first boot of a restored state root", () => {
     expect(path.dirname(result!.dir)).toBe(root);
     expect(restoredDirs(root)).toEqual([path.basename(result!.dir)]);
     expect(fs.statSync(result!.dir).mode & 0o777).toBe(0o700);
-    expect(fs.readdirSync(result!.dir).sort()).toEqual(
+    expect(filesUnder(result!.dir)).toEqual(
       [...QUARANTINED_FILES, RESTORED_MARKER_FILE].sort(),
     );
     for (const n of QUARANTINED_FILES) {

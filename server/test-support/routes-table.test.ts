@@ -883,6 +883,16 @@ const SPEC_ROUTE_CONTRACT: Record<
   "mailSettings.test": { caps: ["invite:manage"], emits: ["invites_list"] },
   "emailSignIn.get": { caps: ["invite:manage"], emits: [] },
   "emailSignIn.set": { caps: ["invite:manage"], emits: [] },
+  // Company sign-in (task ab6183d8): invite:manage, so no agent, app or API
+  // token points the office at another provider or connects an account.
+  "companySignIn.get": { caps: ["invite:manage"], emits: [] },
+  "companySignIn.set": { caps: ["invite:manage"], emits: [] },
+  "companySignIn.setEnabled": { caps: ["invite:manage"], emits: [] },
+  "companySignIn.test": { caps: ["invite:manage"], emits: [] },
+  "companyAccount.get": { caps: ["invite:manage"], emits: [] },
+  "companyAccount.connect": { caps: ["invite:manage"], emits: [] },
+  "companyAccount.confirm": { caps: ["invite:manage"], emits: [] },
+  "companyAccount.remove": { caps: ["invite:manage"], emits: [] },
   "invites.extend": { caps: ["invite:manage"], emits: ["invites_list"] },
   "invites.revoke": {
     caps: ["invite:manage"],

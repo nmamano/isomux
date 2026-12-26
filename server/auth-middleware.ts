@@ -7,12 +7,10 @@ import { recordAudit } from "./audit-store.ts";
 import {
   acceptEmailCode,
   acceptInvite,
-  browserSessionDiagnostic,
   buildPublicOrigin,
   claimOwnership,
   confirmEmailInvite,
   clearCookieHeaders,
-  emitBrowserSessionDiagnostic,
   logoutBySessionHash,
   peekInvite,
   expiredInviteRenewal,
@@ -25,7 +23,12 @@ import {
   type InvitePeek,
   type SessionLookup,
 } from "./auth.ts";
-import type { AcceptOk, BearerRefusal, ClaimErr } from "./auth.ts";
+import type { AcceptOk, ClaimErr } from "./auth.ts";
+import {
+  browserSessionDiagnostic,
+  emitBrowserSessionDiagnostic,
+  type BearerRefusal,
+} from "./browser-session-log.ts";
 import { readCappedBody } from "./app-thumbnails.ts";
 import { OFFICE_MARKER_HEADER } from "./browser-office-gate.ts";
 import {
@@ -47,6 +50,14 @@ import { emailSignInLive } from "./mail/email-sign-in-settings.ts";
 import { enqueueEmailSignIn } from "./mail/email-sign-in-queue.ts";
 import { runEmailSignInJob } from "./mail/email-sign-in.ts";
 import { parseEmailCode } from "./mail/email-code.ts";
+import { companySignInReady } from "../shared/company-sign-in.ts";
+import {
+  COMPANY_PAGES,
+  handleCompanyCallback,
+  handleCompanyStart,
+  type CompanyPages,
+} from "./company-sign-in/http.ts";
+import { companySignInLive } from "./company-sign-in/settings.ts";
 import {
   clearPendingCookieHeader,
   newPendingValue,
@@ -279,6 +290,11 @@ function wantsJson(req: Request): boolean {
   return accept.includes("application/json") || !accept.includes("text/html");
 }
 
+function nextOf(req: Request): string {
+  const { pathname, search } = new URL(req.url);
+  return pathname + search;
+}
+
 function unauthorized(
   req: Request,
   officeName: string | null,
@@ -296,6 +312,7 @@ function unauthorized(
       officeName,
       onBox,
       readPendingCookie(req) !== null,
+      nextOf(req),
     ),
     {
       status: 401,
@@ -660,6 +677,8 @@ export async function handleAccept(
   const confirmPeek = !("error" in peek) && peek.confirm ? peek : null;
   if (confirmPeek && sessionUserOf(req))
     return handleConfirmEmailAccept(req, i18n, token, confirmPeek, officeName);
+  if (confirmPeek && !confirmPeek.confirm?.signsIn)
+    return renderConfirmEmailPage(i18n, req, token, confirmPeek, officeName);
   // This is an allow-list: a live browser session may accept only for the
   // same stable user. A missing target record therefore refuses rather than
   // making two unresolved values look equal. Peek errors stay on the existing
@@ -756,9 +775,10 @@ export async function handleAccept(
 // session cookie with a redirect to the office. `confirmed`: a confirm link
 // accepted (the confirm audit when the accept confirmed the address).
 // `extraCookies`: more Set-Cookie lines (the pending cookie clear).
+// `landing`: a path of this office to go on to (company sign-in).
 export async function finishSignIn(
   result: AcceptOk,
-  opts: { confirmed: boolean; extraCookies?: string[] },
+  opts: { confirmed: boolean; extraCookies?: string[]; landing?: string },
 ): Promise<Response> {
   const acceptedUser = getUserByName(result.username);
   if (acceptedUser)
@@ -783,14 +803,17 @@ export async function finishSignIn(
       console.error("[auth] onOwnerCreated threw:", err);
     }
   }
-  const headers = new Headers({ Location: "/", ...securityHeaders() });
+  const headers = new Headers({
+    Location: opts.landing ?? "/",
+    ...securityHeaders(),
+  });
   headers.append(
     "Set-Cookie",
     setCookieHeader(result.rawSessionId, result.absoluteExpiresAt),
   );
   for (const line of opts.extraCookies ?? [])
     headers.append("Set-Cookie", line);
-  return new Response(null, { status: 302, headers });
+  return new Response(null, { status: opts.landing ? 303 : 302, headers });
 }
 
 // The browser's live session user, or null when signed out.
@@ -834,6 +857,21 @@ function renderConfirmEmailPage(
       i18n,
       { current: viewer.username, invitee: member },
       officeName,
+    );
+  // A member with a company account: the link signs nobody in, and confirms
+  // once they are signed in.
+  if (!viewer && !peek.confirm?.signsIn)
+    return htmlResponse(
+      baseHtml(
+        i18n.language,
+        authPageTitle(officeName, t("preAuth.confirmEmail.title")),
+        signInCardHtml(`<h1>${escapeHtml(t("preAuth.confirmEmail.signInFirstHeading"))}</h1>
+      <p>${escapeHtml(t("preAuth.confirmEmail.signInFirstBody", { address }))}</p>
+      <p><a href="/">${escapeHtml(t("preAuth.emailLink.back"))}</a></p>`),
+        undefined,
+        PREAUTH_EXTRA_CSS,
+      ),
+      403,
     );
   const button = viewer
     ? t("preAuth.confirmEmail.button")
@@ -1263,6 +1301,51 @@ export async function handleEmailCodeSubmit(
   });
 }
 
+// The pages of company sign-in (company-sign-in/http.ts). In the visitor's
+// browser language: the page must not tell who is signed in.
+function companyPages(req: Request, officeName: string | null): CompanyPages {
+  const i18n = translatorForRequest(null, req.headers.get("accept-language"));
+  const { t } = i18n;
+  const card = (heading: string, body: string, status: number) =>
+    htmlResponse(
+      baseHtml(
+        i18n.language,
+        authPageTitle(officeName, t("preAuth.login.title")),
+        signInCardHtml(`<h1>${escapeHtml(heading)}</h1>
+      <p>${escapeHtml(body)}</p>
+      <p><a href="/">${escapeHtml(t("preAuth.emailLink.back"))}</a></p>`),
+        undefined,
+        PREAUTH_EXTRA_CSS,
+      ),
+      status,
+    );
+  return {
+    page: (kind) =>
+      card(
+        t("preAuth.company.heading"),
+        t(`preAuth.company.${kind}`),
+        COMPANY_PAGES[kind],
+      ),
+    conflict: (current, other) =>
+      card(
+        t("preAuth.company.conflictHeading", { current }),
+        t("preAuth.company.conflictBody", { other }),
+        409,
+      ),
+    signedIn: (result, landing) =>
+      finishSignIn(result, { confirmed: false, landing }),
+  };
+}
+
+// The wall's company button: a link, not a form, because a form post that
+// redirects to another host is what a strict form-action policy blocks. `next`
+// is the page the wall stands on.
+function companyLinkHtml(t: Translator["t"], next: string): string {
+  return companySignInLive()
+    ? `<p class="company"><a class="primary" href="/auth/company?next=${escapeAttr(encodeURIComponent(next))}">${escapeHtml(t("preAuth.company.button"))}</a></p>`
+    : "";
+}
+
 // Top-level router used by isomux-office.ts: returns null when the path isn't an
 // /auth/* path, so the caller falls through to its normal dispatch.
 export async function tryHandleAuthRoute(
@@ -1317,6 +1400,19 @@ export async function tryHandleAuthRoute(
   }
   if (url.pathname === "/auth/email-code" && req.method === "POST") {
     return handleEmailCodeSubmit(req, officeName, onBox);
+  }
+  // Company sign-in (task ab6183d8): the wall's link, and the way back from
+  // the provider. While the feature is hidden, both fall through to the wall.
+  if (companySignInReady() && req.method === "GET") {
+    if (url.pathname === "/auth/company")
+      return handleCompanyStart(url, companyPages(req, officeName));
+    if (url.pathname === "/auth/company/callback")
+      return handleCompanyCallback(
+        req,
+        url,
+        where,
+        companyPages(req, officeName),
+      );
   }
   // POST /auth/invite-renewal - ask the owner to re-enable an expired link.
   if (url.pathname === "/auth/invite-renewal" && req.method === "POST") {
@@ -1550,6 +1646,8 @@ function renderLoginPage(
   onBox: boolean,
   // The browser asked for a sign-in mail in the last 15 minutes.
   pendingCookie: boolean,
+  // The path and query the wall stands on.
+  next: string,
 ): string {
   const { t } = i18n;
   // The backdrop is a baked screenshot of the office UI served from
@@ -1567,18 +1665,20 @@ function renderLoginPage(
       ? `<p><a href="/auth/email-code">${t("preAuth.login.haveCode")}</a></p>`
       : "";
   // In a Home Screen app on iOS (CSS, .app-only), links open in Safari, so
-  // the invite line hides. With no email sign-in, the app cannot sign in on
+  // the invite line hides. With no email or company sign-in, the app cannot sign in on
   // its own: sign in in Safari, then add the icon again from there.
-  const standalone = emailLive
-    ? ""
-    : `<p class="app-only" data-standalone-hint="">${t("preAuth.login.homeScreenApp")}</p>`;
+  const companyLink = companyLinkHtml(t, next);
+  const standalone =
+    emailLive || companyLink
+      ? ""
+      : `<p class="app-only" data-standalone-hint="">${t("preAuth.login.homeScreenApp")}</p>`;
   const body = `
     <div class="login-bg" aria-hidden="true"></div>
     <main class="card">
       <h1>${heading}</h1>
       ${
         hasOfficeOwner
-          ? `${emailLive ? emailLinkFormHtml(t) : ""}${codeLink}${standalone}<p class="browser-only">${t("preAuth.login.openInvite")}</p>
+          ? `${companyLink}${emailLive ? emailLinkFormHtml(t) : ""}${codeLink}${standalone}<p class="browser-only">${t("preAuth.login.openInvite")}</p>
       <p class="browser-only">${t("preAuth.login.alreadySignedIn")}</p>
       <p class="muted">${t("preAuth.login.askOwner")}</p>${
         onBox ? ownerCommandHtml(t) : ""
@@ -1845,6 +1945,16 @@ const PREAUTH_EXTRA_CSS = `
   @media (prefers-color-scheme: dark) {
     .primary, .in-app-copy { background: #e7dcc4; color: #221e18; }
   }
+  /* The link of company sign-in, as a button across the card. */
+  .card .company a {
+    display: block;
+    text-align: center;
+    text-decoration: none;
+    color: #fbeed6;
+  }
+  @media (prefers-color-scheme: dark) {
+    .card .company a { color: #221e18; }
+  }
   .in-app-copy { width: 100%; margin-top: 16px; }
   .in-app-link { margin-top: 8px; width: 100%; box-sizing: border-box; }
   .in-app-anyway {
@@ -2046,11 +2156,14 @@ function renderSpentLinkPage(
       <button type="submit">${escapeHtml(t("preAuth.inviteError.askOwner"))}</button>
     </form>`
     : "";
+  const company = companyLinkHtml(t, "/");
   const next = emailLive
-    ? emailLinkFormHtml(t)
-    : opts.renewToken
-      ? ""
-      : `<p>${escapeHtml(t("preAuth.spentLink.askOwner"))}</p>`;
+    ? company + emailLinkFormHtml(t)
+    : company
+      ? company
+      : opts.renewToken
+        ? ""
+        : `<p>${escapeHtml(t("preAuth.spentLink.askOwner"))}</p>`;
   const body = baseHtml(
     i18n.language,
     authPageTitle(officeName, t("common.titleInvite")),

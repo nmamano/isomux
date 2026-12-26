@@ -27,6 +27,10 @@ import {
   LOCKDOWN_DIR_PREFIX,
   QUARANTINED_FILES,
 } from "./lockdown.ts";
+import {
+  filesUnder,
+  writeCredentials,
+} from "./test-support/credential-files.ts";
 import { EXPORTS_SUBDIR } from "./office-export-jobs.ts";
 import { exclusiveTestPort } from "./test-support/test-port.ts";
 
@@ -85,8 +89,7 @@ test("a state root with the lock marker boots the locked office: /readyz says lo
   mkdirSync(scratch, { recursive: true });
   // The host command could not move them (a container, or --stop): the
   // locked boot's safety net does.
-  for (const name of QUARANTINED_FILES)
-    writeFileSync(join(stateRoot, name), "{}");
+  writeCredentials(stateRoot, () => "{}");
   // The marker as the host command writes it; its presence is what locks.
   writeFileSync(
     join(stateRoot, LOCK_MARKER_FILE),
@@ -202,7 +205,7 @@ test("a state root with the lock marker boots the locked office: /readyz says lo
     n.startsWith(LOCKDOWN_DIR_PREFIX),
   );
   expect(moved).toHaveLength(1);
-  expect(readdirSync(join(stateRoot, moved[0])).sort()).toEqual(
+  expect(filesUnder(join(stateRoot, moved[0]))).toEqual(
     [...QUARANTINED_FILES].sort(),
   );
   expect(readFileSync(join(stateRoot, moved[0], "sessions.json"), "utf8")).toBe(

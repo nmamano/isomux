@@ -424,6 +424,14 @@ describe("a folder copy", () => {
       "discord/u-alice/bots.json",
       "discord/u-alice/routes.json",
       "discord/u-alice/cursors.json",
+      // Company sign-in's client secret and refresh tokens, also where a lock
+      // or the first start of a restored copy put them (task ab6183d8).
+      ...["", "lockdown-2026-11-06/", "restored-2026-11-06/"].flatMap((at) => [
+        `${at}company-sign-in/client-secret`,
+        `${at}company-sign-in/refresh-tokens.json`,
+      ]),
+      "company-sign-in/client-secret.tmp",
+      "company-sign-in/refresh-tokens.json.tmp",
       // The units an office move stopped: a transient unit's environment
       // can hold a secret. Slice 5c-1: the members' units too.
       "move-units.json",
@@ -460,6 +468,9 @@ describe("a folder copy", () => {
       // Beside an excluded name, not under it.
       "user-env.md",
       "secrets-notes/readme.txt",
+      // Who is connected, and who was refused.
+      "company-sign-in/links.json",
+      "company-sign-in/settings.json",
     ];
     for (const relativePath of excluded)
       write(f.state, relativePath, `EXCLUDED:${relativePath}\n`);

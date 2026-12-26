@@ -37,19 +37,21 @@ import { builtShellExists } from "./built-ui.ts";
 import {
   SHARED_COOKIE_NAME,
   SHARED_HOST_COOKIE_NAME,
-  _testResetBrowserSessionDiagnostics,
-  browserSessionDiagnostic,
   buildPublicOrigin,
-  formatBrowserSessionDiagnostic,
-  emitBrowserSessionDiagnostic,
   officeSessionCookieNames,
   readSessionCookies,
   sessionCookieMigrationHeaders,
   validateSession,
   _testSetSessionExpiry,
+} from "../auth.ts";
+import {
+  _testResetBrowserSessionDiagnostics,
+  browserSessionDiagnostic,
+  emitBrowserSessionDiagnostic,
+  formatBrowserSessionDiagnostic,
   type BearerRefusal,
   type BrowserSessionDiagnostic,
-} from "../auth.ts";
+} from "../browser-session-log.ts";
 import { authenticate } from "../auth-middleware.ts";
 import {
   getAgentTokenRaw,

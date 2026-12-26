@@ -45,8 +45,9 @@ for model in "$@"; do
     echo 2 >"results/$model.exit"
     continue
   fi
-  # authority's Trace calls the server's code, which needs the dependencies.
-  if [ "$model" = authority ] && [ ! -d "$root/node_modules" ]; then
+  # authority's Trace and company-sign-in call the server's code, which needs
+  # the dependencies.
+  if [[ "$model" = authority || "$model" = company-sign-in ]] && [ ! -d "$root/node_modules" ]; then
     (cd "$root" && bun install --frozen-lockfile) >"results/bun-install.log" 2>&1
   fi
   start=$(date +%s)

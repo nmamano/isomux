@@ -16,6 +16,7 @@ import { apiFetch, ApiError } from "../api.ts";
 import type { InviteWire } from "../../shared/types.ts";
 import { lowercaseKey } from "../../shared/identity.ts";
 import { dialogSaveBtn } from "./dialog-styles.ts";
+import { Data } from "./Data.tsx";
 import { QrImage } from "./QrImage.tsx";
 import { useI18n } from "../i18n.tsx";
 import {
@@ -100,10 +101,12 @@ export function NewDevicePane({
   // no QR code (Nil, 2026-11-23; task 149f9eac).
   forBrowser?: boolean;
 } = {}) {
-  const { t } = useI18n();
+  const { t, rich } = useI18n();
   const [mintedUrl, setMintedUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  // A member with a company account gets no link: the sign-in page is enough.
+  const [byAccount, setByAccount] = useState(false);
   const minted = useRef(false);
 
   function generate() {
@@ -116,6 +119,10 @@ export function NewDevicePane({
     apiFetch<{ url: string; invite: InviteWire }>("POST", "/api/invites/self")
       .then((r) => setMintedUrl(r.url))
       .catch((err) => {
+        if (err instanceof ApiError && err.code === "company_account_only") {
+          setByAccount(true);
+          return;
+        }
         setError(
           err instanceof ApiError
             ? err.message
@@ -132,6 +139,20 @@ export function NewDevicePane({
     // Mount only: one link per visit to the pane.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  if (byAccount)
+    return (
+      <div data-new-device-company="">
+        <h4 className="agent-settings-group-title">
+          {t("settings.sidebar.newDevice")}
+        </h4>
+        <p style={hint}>
+          {rich("settings.devices.companyHint", {
+            address: <Data>{window.location.origin}</Data>,
+          })}
+        </p>
+      </div>
+    );
 
   return (
     <div>

@@ -31,6 +31,10 @@ import {
   writeStateMarker,
 } from "../server/lockdown.ts";
 import { EXPORTS_SUBDIR } from "../server/office-export-jobs.ts";
+import {
+  filesUnder,
+  writeCredentials,
+} from "../server/test-support/credential-files.ts";
 import { MEMBER_OS_USERS_FILE } from "../server/member-os-users.ts";
 import { MOVE_LOCK_MARKER, MOVE_STATE_FILE } from "../server/office-move.ts";
 import { unitNameFor, unitPrefixFor } from "../server/office-units.ts";
@@ -386,8 +390,7 @@ function bed(
 }
 
 function seedCredentials(stateRoot: string): void {
-  for (const name of QUARANTINED_FILES)
-    writeFileSync(join(stateRoot, name), `before ${name}`);
+  writeCredentials(stateRoot, (name) => `before ${name}`);
 }
 
 /** Every credential file that ended in a lockdown dir, by name: content. */
@@ -396,7 +399,7 @@ function quarantined(stateRoot: string): Record<string, string> {
   for (const d of readdirSync(stateRoot).filter((n) =>
     n.startsWith(LOCKDOWN_DIR_PREFIX),
   ))
-    for (const name of readdirSync(join(stateRoot, d)))
+    for (const name of filesUnder(join(stateRoot, d)))
       found[name] = readFileSync(join(stateRoot, d, name), "utf8");
   return found;
 }
@@ -469,6 +472,9 @@ describe("lockdown", () => {
       "invites.json": "before invites.json",
       "browser-connections.json": "before browser-connections.json",
       "computers.json": "before computers.json",
+      "company-sign-in/client-secret": "before company-sign-in/client-secret",
+      "company-sign-in/refresh-tokens.json":
+        "before company-sign-in/refresh-tokens.json",
     });
 
     const marker = JSON.parse(

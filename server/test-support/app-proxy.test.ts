@@ -411,6 +411,9 @@ describe("relay: what the app is not handed", () => {
             `${officeSessionCookieNames().plain}=OWNPLAIN`,
             "__Host-isomux_session_0123456789ab=OTHERHOST",
             "isomux_session_0123456789ab=OTHERPLAIN",
+            // A pending company sign-in (task ab6183d8).
+            "__Host-isomux_company_sign_in_0123456789ab=SEALED",
+            "isomux_company_sign_in_0123456789ab=SEALEDPLAIN",
             "isomux_session_id=theirs",
             "ISOMUX_SESSION=theirs-too",
             "isomux_session_0123456789abc=thirteen",

@@ -24,6 +24,10 @@ import {
   LOCKDOWN_DIR_PREFIX,
   QUARANTINED_FILES,
 } from "./lockdown.ts";
+import {
+  filesUnder,
+  writeCredentials,
+} from "./test-support/credential-files.ts";
 import { RESTORED_DIR_PREFIX, RESTORED_MARKER_FILE } from "./restored-copy.ts";
 import { exclusiveTestPort } from "./test-support/test-port.ts";
 
@@ -107,8 +111,7 @@ async function boot(
 
 test("a locked restored copy ends its sign-ins at boot, before the lock's own move", async () => {
   const stateRoot = lockedRestoredRoot();
-  for (const name of QUARANTINED_FILES)
-    writeFileSync(join(stateRoot, name), `${name} body`);
+  writeCredentials(stateRoot, (name) => `${name} body`);
 
   const result = await boot(stateRoot);
   if (result.ready !== LOCKED_READY_BODY)
@@ -121,7 +124,7 @@ test("a locked restored copy ends its sign-ins at boot, before the lock's own mo
     n.startsWith(RESTORED_DIR_PREFIX),
   );
   expect(restored).toHaveLength(1);
-  expect(readdirSync(join(stateRoot, restored[0])).sort()).toEqual(
+  expect(filesUnder(join(stateRoot, restored[0]))).toEqual(
     [...QUARANTINED_FILES, RESTORED_MARKER_FILE].sort(),
   );
   expect(

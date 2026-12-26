@@ -26,6 +26,12 @@ import {
   getMemberEmail,
   removeMemberEmail,
 } from "./mail/member-emails.ts";
+import {
+  companyAccountsUnreadable,
+  companyLetsLink,
+  disconnectCompanyAccount,
+} from "./company-sign-in/accounts.ts";
+import { companySignInLive } from "./company-sign-in/settings.ts";
 import { isRemovedMemberName } from "./removed-members.ts";
 import { discardSetupKey } from "./setup-key.ts";
 import { officeIdFile, readOrCreateOfficeId } from "./office-id.ts";
@@ -164,6 +170,7 @@ const SESSION_SOURCES: ReadonlySet<unknown> = new Set<SessionSource>([
   "email",
   "admin",
   "claim",
+  "company",
 ]);
 
 // The kind of a row with no kind, or with a value this version does not know
@@ -531,8 +538,20 @@ export interface MintResult {
 export interface MintErr {
   ok: false;
   error: string;
-  code: "USER_NOT_FOUND" | "CALLER_SIGNED_OUT";
+  code:
+    | "USER_NOT_FOUND"
+    | "CALLER_SIGNED_OUT"
+    | "COMPANY_ACCOUNT_ONLY"
+    | "RECORDS_UNREADABLE";
 }
+
+// A link of the admin socket always works (company-sign-in/rules.ts).
+const letsLink = (row: Pick<StoredInvite, "userId" | "kind" | "createdBy">) =>
+  companyLetsLink(
+    row.userId ?? null,
+    row.kind,
+    row.createdBy === ADMIN_CLI_CREATED_BY,
+  );
 
 // True when an invite row signs in as `user`. Every such row carries a
 // userId: the load binds legacy rows (loadInvitesFromDisk).
@@ -574,6 +593,20 @@ export async function mintInvite(
     const user = getUserById(opts.userId);
     if (!user)
       return { ok: false, error: "User not found.", code: "USER_NOT_FOUND" };
+    // A confirm link is for every member: where it may not sign in, it only
+    // confirms, in the member's own browser (peekInvite).
+    if (opts.kind !== "confirm" && !letsLink({ ...opts, userId: user.id }))
+      return companyAccountsUnreadable()
+        ? {
+            ok: false,
+            error: "The office cannot read its company sign-in files.",
+            code: "RECORDS_UNREADABLE",
+          }
+        : {
+            ok: false,
+            error: `${user.name} signs in only with their company account.`,
+            code: "COMPANY_ACCOUNT_ONLY",
+          };
     const now = Date.now();
     // Expired rows go too (task 1492af52): a replaced link left behind could
     // be extended back to life once the newer one is revoked.
@@ -620,12 +653,22 @@ export async function revokeInvitesForUser(user: {
 }
 
 // The body of revokeInvitesForUser. Caller holds the mutex. A persist
-// failure restores the rows and throws.
-function removeInvitesOf(user: { id: string }): number {
+// failure restores the rows and throws. `connected`: the member has a company
+// account now. Their confirm link stays, as it only confirms, and so does a
+// link of the admin socket.
+function removeInvitesOf(
+  user: { id: string },
+  opts?: { connected: true },
+): number {
   ensureLoaded();
   const removed: [string, StoredInvite][] = [];
   for (const [k, v] of invites!) {
     if (v.consumed || !inviteBelongsTo(v, user)) continue;
+    if (
+      opts?.connected &&
+      (v.kind === "confirm" || v.createdBy === ADMIN_CLI_CREATED_BY)
+    )
+      continue;
     removed.push([k, v]);
   }
   if (removed.length === 0) return 0;
@@ -645,6 +688,8 @@ export interface RevokeSignInsResult<T> {
   links: number;
   linksSaved: boolean;
   email: { removed: boolean; saved: boolean };
+  // Disconnected: a stolen session can have connected the thief's account.
+  companyAccount: { removed: boolean; saved: boolean };
   inside: T;
 }
 
@@ -678,7 +723,21 @@ export async function revokeSignIns<T>(
       email.saved = false;
       console.error(`[auth] revokeSignIns: the sign-in email write failed`);
     }
-    return { sessions, links, linksSaved, email, inside: alsoInside() };
+    const companyAccount = { removed: false, saved: true };
+    try {
+      companyAccount.removed = disconnectCompanyAccount(user.id);
+    } catch {
+      companyAccount.saved = false;
+      console.error(`[auth] revokeSignIns: the company account write failed`);
+    }
+    return {
+      sessions,
+      links,
+      linksSaved,
+      email,
+      companyAccount,
+      inside: alsoInside(),
+    };
   });
 }
 
@@ -707,8 +766,8 @@ export interface InvitePeek {
   needsName: boolean; // true for bootstrap or otherwise null-username invites
   // A confirm row: the page confirms this address. A signed-out browser
   // also signs in as the member; a browser signed in as the member only
-  // confirms.
-  confirm?: { address: string };
+  // confirms. `signsIn`: false for a member with a company account.
+  confirm?: { address: string; signsIn: boolean };
   username: string | null;
   role: UserRole;
   bootstrap: boolean;
@@ -744,9 +803,15 @@ export function peekInvite(rawToken: string):
   const confirm = invite.kind === "confirm" ? confirmAddressOf(invite) : null;
   if (invite.kind === "confirm" && !confirm)
     return { error: "not_found", ...confirmFlag };
-  if (!addressStillHeld(invite)) return { error: "not_found", ...confirmFlag };
+  // In a browser that is signed in as the member, a confirm link still
+  // confirms.
+  if (
+    !addressStillHeld(invite) ||
+    (invite.kind !== "confirm" && !letsLink(invite))
+  )
+    return { error: "not_found", ...confirmFlag };
   return {
-    ...(confirm ? { confirm } : {}),
+    ...(confirm ? { confirm: { ...confirm, signsIn: letsLink(invite) } } : {}),
     ...(invite.language ? { language: invite.language } : {}),
     ...(invite.newUser ? { newUser: true as const } : {}),
     ...(target?.pendingSignIn ? { firstSignIn: true as const } : {}),
@@ -961,6 +1026,43 @@ function sessionSourceOf(invite: StoredInvite): SessionSource {
   }
 }
 
+// A session that is not saved yet. Identity is the stable user.id; the
+// username on the wire is derived at validate time from the live user record,
+// so a later rename flows through automatically.
+function newSession(
+  userId: string,
+  source: SessionSource,
+  userAgent: string | null,
+): { rawSessionId: string; session: StoredSession } {
+  const { raw: rawSessionId, hash, prefix } = randomToken();
+  const now = Date.now();
+  const rollingTtlMs = 30 * 24 * 60 * 60 * 1000;
+  // Session absolute cap is 1 year. This is a deliberate
+  // usability/security trade-off: the cookie carries HttpOnly,
+  // SameSite=Lax, Secure-on-HTTPS, host-only scope, and a
+  // per-message server-side recheck that propagates a revoke
+  // within ~1s, so the residual risk of a long session is
+  // dominated by shared-device scenarios where the user forgot to
+  // sign out (covered in the security audit's external-access
+  // analysis under "session lifetime on shared devices"). The
+  // 30-day rolling refresh still evicts truly idle sessions long
+  // before the absolute cap fires; the absolute cap exists as a
+  // hard upper bound for sessions kept warm by continued use.
+  const absoluteTtlMs = 365 * 24 * 60 * 60 * 1000;
+  const session: StoredSession = {
+    sessionIdHash: hash,
+    sessionPrefix: prefix,
+    userId,
+    createdAt: now,
+    lastSeenAt: now,
+    expiresAt: now + rollingTtlMs,
+    absoluteExpiresAt: now + absoluteTtlMs,
+    userAgent,
+    source,
+  };
+  return { rawSessionId, session };
+}
+
 // Accept an invite token. A sign-in link binds the new session to its member
 // (resolved by id, so a rename between mint and accept is harmless) and
 // never creates one. Legacy rows that create a member: a bootstrap invite
@@ -1014,6 +1116,7 @@ function acceptRow(
   const target = inviteTarget(invite);
   if (target === "gone") return { ok: false, error: "not_found" };
   if (!addressStillHeld(invite)) return { ok: false, error: "not_found" };
+  if (!letsLink(invite)) return { ok: false, error: "not_found" };
   if (invite.kind === "email" && !emailLinkUsable(invite, target))
     return { ok: false, error: "not_found" };
   // The accept page asks for a language on a legacy new-member invite and
@@ -1127,35 +1230,13 @@ function acceptRow(
     };
   }
 
-  // Create the session. Identity is the stable user.id; the username
-  // field on the wire is derived at validate time from the live user
-  // record, so a later rename flows through automatically.
-  const { raw: rawSessionId, hash: sessionHash, prefix } = randomToken();
-  const now = Date.now();
-  const rollingTtlMs = 30 * 24 * 60 * 60 * 1000;
-  // Session absolute cap is 1 year. This is a deliberate
-  // usability/security trade-off: the cookie carries HttpOnly,
-  // SameSite=Lax, Secure-on-HTTPS, host-only scope, and a
-  // per-message server-side recheck that propagates a revoke
-  // within ~1s, so the residual risk of a long session is
-  // dominated by shared-device scenarios where the user forgot to
-  // sign out (covered in the security audit's external-access
-  // analysis under "session lifetime on shared devices"). The
-  // 30-day rolling refresh still evicts truly idle sessions long
-  // before the absolute cap fires; the absolute cap exists as a
-  // hard upper bound for sessions kept warm by continued use.
-  const absoluteTtlMs = 365 * 24 * 60 * 60 * 1000;
-  const session: StoredSession = {
-    sessionIdHash: sessionHash,
-    sessionPrefix: prefix,
-    userId: userRecord.id,
-    createdAt: now,
-    lastSeenAt: now,
-    expiresAt: now + rollingTtlMs,
-    absoluteExpiresAt: now + absoluteTtlMs,
-    userAgent: ctx.userAgent,
-    source: sessionSourceOf(invite),
-  };
+  const { rawSessionId, session } = newSession(
+    userRecord.id,
+    sessionSourceOf(invite),
+    ctx.userAgent,
+  );
+  const sessionHash = session.sessionIdHash;
+  const now = session.createdAt;
 
   // Fail-closed ordering: persist the invite-consumed flag BEFORE the
   // session. If we issued a cookie but the invite stayed live, the
@@ -2106,6 +2187,7 @@ export function sessionContextFor(
     // it's set at WS upgrade time; auth.ts deliberately stays agnostic
     // about the per-connection slot on WsData.
     connectionId,
+    ...(companySignInLive() ? { companySignIn: true } : {}),
   };
 }
 
@@ -2548,43 +2630,9 @@ export function readSessionCookie(req: Request): string | null {
   return readSessionCookies(req).selected || null;
 }
 
-// Why the bearer path of the HTTP gate gave no identity. `empty` is
-// "Authorization: Bearer" with no token, which curl sends when the variable
-// it names is unset. `caller_closed` is a machine token whose caller closed
-// its connection, so the office could not check its address.
-// `revoked` names the agent or run that held the token, never the token.
-export type BearerRefusal =
-  | {
-      state:
-        | "none"
-        | "empty"
-        | "malformed"
-        | "unknown"
-        | "off_box"
-        | "caller_closed";
-    }
-  | { state: "revoked"; holder: string };
-
-export type BrowserSessionDiagnostic =
-  | { outcome: "cookie_absent"; gate: "http" | "ws"; bearer?: BearerRefusal }
-  | {
-      outcome: "cookie_rejected";
-      gate: "http" | "ws";
-      selected: SessionCookieSlot;
-      othersPresent: boolean;
-      marker?: string;
-      bearer?: BearerRefusal;
-    }
-  | {
-      outcome: "session_matched";
-      gate: "ws";
-      selected: SessionCookieSlot;
-      sessionPrefix: string;
-    };
-
 // The write name was selected while the fallback name, which the office would
 // otherwise have read, was present too.
-function othersOverridden(
+export function othersOverridden(
   cookies: SessionCookies,
   selected: SessionCookieSlot,
 ): boolean {
@@ -2595,148 +2643,6 @@ function othersOverridden(
     fallback !== null &&
     cookies.values[fallback] !== null
   );
-}
-
-// Browser-lockout diagnostics deliberately cover only the two auth gates:
-// authenticate() and the /ws upgrade. handleLogout and
-// redirectConsumedVisitorIfSignedIn also read cookies, but a rejection there
-// is not evidence that a browser was unexpectedly locked out.
-//
-// The ordinary HTTP hot path (a valid cookie under one of this office's names)
-// returns before allocating a diagnostic object. A matched prefix is emitted
-// only for a WS connection, rather than once for every HTTP request.
-export function browserSessionDiagnostic(
-  cookies: SessionCookies,
-  lookup: SessionLookup | null,
-  gate: "http" | "ws",
-): BrowserSessionDiagnostic | null {
-  const selected = cookies.selectedName;
-  if (selected === null) return { outcome: "cookie_absent", gate };
-  if (!lookup) {
-    return {
-      outcome: "cookie_rejected",
-      gate,
-      selected,
-      // Only the office's fallback name, and only when the write name
-      // hid it: a bare cookie is selected only when its session is live, so
-      // it never overrides anything, and on HTTPS no other own name is read.
-      othersPresent: othersOverridden(cookies, selected),
-      // Non-reversible: distinguishes a recurring stale cookie from changing
-      // ones; never the cookie value itself.
-      marker: cookies.selected
-        ? hashOf(cookies.selected).slice(0, 6)
-        : undefined,
-    };
-  }
-  if (gate === "http") return null;
-  return {
-    outcome: "session_matched",
-    gate,
-    selected,
-    sessionPrefix: lookup.sessionPrefix,
-  };
-}
-
-const SLOT_LABELS: Record<SessionCookieSlot, string> = {
-  host: "__Host",
-  plain: "plain",
-  bareHost: "bare__Host",
-  barePlain: "bare_plain",
-};
-
-const BROWSER_DIAGNOSTIC_WINDOW_MS = 60_000;
-const BROWSER_DIAGNOSTIC_KEY_LIMIT = 256;
-let browserDiagnosticWindowStartedAt = 0;
-const browserDiagnosticKeys = new Set<string>();
-let browserDiagnosticCapReported = false;
-
-function browserFamily(userAgent: string | null): string {
-  if (!userAgent) return "Unknown/Unknown";
-  const browser = /Edg\//.test(userAgent)
-    ? "Edge"
-    : /OPR\//.test(userAgent)
-      ? "Opera"
-      : /Chrome\//.test(userAgent)
-        ? "Chrome"
-        : /Firefox\//.test(userAgent)
-          ? "Firefox"
-          : /Safari\//.test(userAgent)
-            ? "Safari"
-            : "Other";
-  const os = /Windows/.test(userAgent)
-    ? "Windows"
-    : /(?:iPhone|iPad|iPod)/.test(userAgent)
-      ? "iOS"
-      : /Android/.test(userAgent)
-        ? "Android"
-        : /Macintosh|Mac OS X/.test(userAgent)
-          ? "macOS"
-          : /Linux/.test(userAgent)
-            ? "Linux"
-            : "Other";
-  return `${browser}/${os}`;
-}
-
-export function formatBrowserSessionDiagnostic(
-  diagnostic: BrowserSessionDiagnostic,
-  req: Request,
-): string {
-  const rawPath = new URL(req.url).pathname;
-  // /i/<token> carries a live invite credential. Non-GET requests can reach
-  // the auth wall, so collapse every such path before it enters a log or a
-  // dedupe key. No other office route carries an opaque secret in its path.
-  const path = (rawPath.startsWith("/i/") ? "/i/<redacted>" : rawPath).slice(
-    0,
-    120,
-  );
-  const bearer =
-    "bearer" in diagnostic && diagnostic.bearer
-      ? `bearer=${diagnostic.bearer.state}${diagnostic.bearer.state === "revoked" ? ` holder=${diagnostic.bearer.holder}` : ""} `
-      : "";
-  const context = `${bearer}gate=${diagnostic.gate} path=${path} client=${browserFamily(req.headers.get("user-agent"))}`;
-  switch (diagnostic.outcome) {
-    case "cookie_absent":
-      return `[auth] browser session cookie absent ${context}`;
-    case "cookie_rejected": {
-      const selection = `selected=${SLOT_LABELS[diagnostic.selected]}${diagnostic.othersPresent ? " others_overridden=yes" : ""}`;
-      const detail = diagnostic.marker
-        ? `${selection} marker=${diagnostic.marker}`
-        : selection;
-      return `[auth] browser session cookie rejected as invalid or stale ${detail} ${context}`;
-    }
-    case "session_matched":
-      return `[auth] browser session matched ${diagnostic.sessionPrefix}… selected=${SLOT_LABELS[diagnostic.selected]} ${context}`;
-  }
-}
-
-export function emitBrowserSessionDiagnostic(
-  diagnostic: BrowserSessionDiagnostic | null,
-  req: Request,
-  now = Date.now(),
-): void {
-  if (!diagnostic) return;
-  const line = formatBrowserSessionDiagnostic(diagnostic, req);
-  if (now - browserDiagnosticWindowStartedAt >= BROWSER_DIAGNOSTIC_WINDOW_MS) {
-    browserDiagnosticWindowStartedAt = now;
-    browserDiagnosticKeys.clear();
-    browserDiagnosticCapReported = false;
-  }
-  if (browserDiagnosticKeys.has(line)) return;
-  if (browserDiagnosticKeys.size >= BROWSER_DIAGNOSTIC_KEY_LIMIT) {
-    if (!browserDiagnosticCapReported) {
-      browserDiagnosticCapReported = true;
-      console.log("[auth] browser session diagnostics capped for this window");
-    }
-    return;
-  }
-  browserDiagnosticKeys.add(line);
-  console.log(line);
-}
-
-export function _testResetBrowserSessionDiagnostics(): void {
-  browserDiagnosticWindowStartedAt = 0;
-  browserDiagnosticKeys.clear();
-  browserDiagnosticCapReported = false;
 }
 
 // The two-step migration onto this office's write name, as Set-Cookie lines.
@@ -2929,6 +2835,73 @@ export function _testResetOwnerClaimedInThisProcess(): void {
   ownerClaimedInThisProcess = false;
 }
 
+// The member's unused links and codes go: their company account is the only
+// way in now. Caller holds the mutex and saved the account.
+function dropLinksOfConnected(user: { id: string }): void {
+  try {
+    removeInvitesOf(user, { connected: true });
+  } catch (err) {
+    // They open nothing for a member with an account (companyAllows).
+    console.error("[auth] a member's old links were not removed:", err);
+  }
+  try {
+    onInviteConsumedHook();
+  } catch (err) {
+    console.error("[auth] onInviteConsumedHook threw:", err);
+  }
+}
+
+// Connects a company account to a signed-in member. `save` runs in the auth
+// mutex: it saves the account and returns null, or says why not.
+export async function connectCompanyAccount<R>(
+  userId: string,
+  save: () => R | null,
+): Promise<R | null> {
+  return mutate(() => {
+    const refused = save();
+    if (refused === null) dropLinksOfConnected({ id: userId });
+    return refused;
+  });
+}
+
+// Signs a member in with their company account (task ab6183d8). `decide` runs in
+// the auth mutex, reads everything again and saves the account; it names the
+// member, or says why not, and nothing is made. No invite row is written.
+export async function acceptCompanyAccount<R>(
+  userAgent: string | null,
+  decide: () => { userId: string } | { refused: R },
+): Promise<AcceptOk | { ok: false; refused: R }> {
+  return mutate(() => {
+    ensureLoaded();
+    const decided = decide();
+    if ("refused" in decided) return { ok: false, refused: decided.refused };
+    const user = getUserById(decided.userId);
+    if (!user) throw new Error("the member is gone");
+    const { rawSessionId, session } = newSession(user.id, "company", userAgent);
+    sessions!.set(session.sessionIdHash, session);
+    let undoFirstSignIn: (() => void) | null = null;
+    try {
+      undoFirstSignIn = completeFirstSignIn(user.id, null);
+      persistSessions();
+    } catch (err) {
+      sessions!.delete(session.sessionIdHash);
+      undoFirstSignIn?.();
+      throw err;
+    }
+    dropLinksOfConnected(user);
+    return {
+      ok: true,
+      rawSessionId,
+      expiresAt: session.expiresAt,
+      absoluteExpiresAt: session.absoluteExpiresAt,
+      username: user.name,
+      role: user.role,
+      isBootstrap: false,
+      inviteNeedsName: false,
+    };
+  });
+}
+
 export type EmailCodeResult =
   | AcceptOk
   | AcceptErr
@@ -2979,7 +2952,11 @@ export async function acceptEmailCode(
 
 // The pending cookie's name this boot writes and reads (email-code-cookie.ts).
 export function emailCodeCookieName(): string {
+  return officeCookieName("isomux_email_code");
+}
+// A cookie of this office: with its id, and __Host- on HTTPS.
+export function officeCookieName(stem: string): string {
   if (officeId === undefined) loadOfficeId();
   const prefix = buildPublicOrigin().isHttps ? "__Host-" : "";
-  return `${prefix}isomux_email_code_${officeId}`;
+  return `${prefix}${stem}_${officeId}`;
 }

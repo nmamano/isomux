@@ -128,9 +128,21 @@ export function askIdForPath(pathname: string): string | null {
     : null;
 }
 
+/**
+ * Where a company sign-in ends that started in Settings
+ * (`/?settings=<door>`, server/company-sign-in/http.ts): the page that shows
+ * the test's result, or the account to connect. Null for any other value.
+ */
+export type SettingsDoor = "company-sign-in" | "company-account";
+export function settingsDoorForSearch(search: string): SettingsDoor | null {
+  const door = new URLSearchParams(search).get("settings");
+  return door === "company-sign-in" || door === "company-account" ? door : null;
+}
+
 /** The page the URL opens at boot: the pager link first, then the path. */
 export function pageForLocation(pathname: string, search: string): Page | null {
   if (pagerIdForSearch(search) !== null) return "asks";
+  if (settingsDoorForSearch(search) !== null) return "settings";
   const page = pageForPath(pathname);
   // An MCP sign-in started before the Integrations page came back to
   // /settings; its result belongs on the Integrations page.

@@ -57,6 +57,7 @@ import { _testResetMemberEmails } from "../mail/member-emails.ts";
 import { _testResetMailSettings } from "../mail/mail-settings.ts";
 import { _testResetMailSend } from "../mail/mail-send.ts";
 import { _testResetEmailSignIn } from "../mail/email-sign-in-settings.ts";
+import { _testResetCompanySignIn } from "../company-sign-in/test-reset.ts";
 import { _testResetEmailSignInLimits } from "../mail/email-sign-in-limits.ts";
 import { _testResetUnknownEmail } from "../mail/unknown-email.ts";
 import { stopEmailSignInQueue } from "../mail/email-sign-in-queue.ts";
@@ -274,6 +275,9 @@ async function bootTestServer(
     _testResetEmailSignIn();
     _testResetEmailSignInLimits();
     _testResetUnknownEmail();
+    // Company sign-in: its files are read again, and its key, offers, limits
+    // and provider documents live in the office process.
+    _testResetCompanySignIn();
     // App-message rate limits live in memory and reset when isomux restarts, so
     // a boot - INCLUDING a no-wipe restart(), which models exactly that - has to
     // clear them. Skipping it on restart would make the harness carry a budget

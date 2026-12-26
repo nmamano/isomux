@@ -188,6 +188,9 @@ export interface SessionContext {
   // officeVoiceFor): only what a key that reaches them can run. Sent again
   // when the default, a variable or a secret changes.
   officeVoice?: VoiceChoice;
+  // Company sign-in is live: the sign-in page of a member then keeps the place
+  // of their company account while it loads. Sent again when the switch turns.
+  companySignIn?: boolean;
 }
 
 // Wire shape for an outstanding invite (owner UI). Raw token never crosses
@@ -200,7 +203,8 @@ export type InviteKind = "owner" | "self" | "email" | "confirm";
 
 // How a session was signed in (task 3be8a01f). Absent on sessions made
 // before the field existed.
-export type SessionSource = "invite" | "device" | "email" | "admin" | "claim";
+export type SessionSource =
+  "invite" | "device" | "email" | "admin" | "claim" | "company";
 
 export interface InviteWire {
   tokenPrefix: string;

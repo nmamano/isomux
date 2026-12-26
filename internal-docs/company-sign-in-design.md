@@ -1,0 +1,310 @@
+# Company sign-in - design
+
+Status: approved by Nil, 2026-12-25 (task ab6183d8), reviewed by Isomux Reviewer 1. The formal model comes first, then the code. Provider facts were read in the providers' documentation on 2026-12-25; the ones marked "to test" are not documented, and a real tenant tests them before the switch shows. The Okta facts marked "tested" come from a real test account on the same day.
+
+## Goal
+
+A company gives its people an office, and each person signs in with the company account they already have (Okta, Microsoft Entra, Google Workspace, Keycloak). IT decides in its own system who gets in. A person who leaves loses the office with no step in Isomux.
+
+## The short version
+
+- The office is an OpenID Connect client (authorization code flow, PKCE, a client secret). One integration covers all four providers. No SAML, no SCIM, no proxy.
+- The browser talks to the provider and to the office. The office talks to the provider. The provider never calls the office, so it works on a VPN-only office.
+- A person is matched on the provider's permanent id, never on the email.
+- The office keeps one refresh token per linked member and uses it every 15 minutes. When the provider refuses it, or the groups no longer allow the person, the member is **paused**: every way in closes and their schedules, scheduled messages and webhooks wait. A new sign-in ends the pause.
+- Only a signed-in owner changes the settings. The admin socket always gets an owner back in.
+
+## What Nil chose
+
+- **Every office gets it.** No license gates it.
+- **New people.** The first sign-in makes the member, when the person is in an allowed group.
+- **Groups** decide who enters and, if the owner wants, who is an owner. Every new member starts with the same rooms and access level, which an owner sets once. Rooms and access by group can come later (last section).
+
+## Why not something else
+
+- **SAML.** Okta, Entra, Google Workspace and Keycloak all offer OpenID Connect for an own app. SAML gives no refresh token, so the office could not check a person again without a browser. A company with only SAML can put Keycloak or Entra in between.
+- **SCIM.** The provider would push each change to the office, so it must reach the office: a VPN-only office needs the provider's extra agent. Entra pushes about every 20 to 40 minutes ([Microsoft](https://learn.microsoft.com/en-us/entra/identity/users/users-revoke-access)), so a 15-minute check is no slower. What SCIM adds is members made before their first sign-in. IT teams ask for SCIM mostly for removal, which the check covers. It can come later on the same links.
+- **A sign-in proxy** (oauth2-proxy, a load balancer's sign-in). The office would trust an identity header. The server trusts no such header today (`proxy-trust-design.md`), agents run on the same machine and could send one, and Hosted offices have no such proxy.
+
+## Settings
+
+`Settings` -> `Office` -> `Sign-in` -> `Company sign-in`. The right is `invite:manage`, as for the mail account: a signed-in owner in a browser, never an agent, an app or an API token. An agent that could change the provider could sign in as anyone. The audit log records each settings change (without the secret), and for each person: account connected or disconnected, member made, pause with its cause, end of the pause, and a role changed by a group.
+
+IT copies one value out of Isomux and three in:
+
+| Value | From -> to | Notes |
+| --- | --- | --- |
+| Redirect address | Isomux -> provider | `<Public URL>/auth/company/callback`, with a Copy button. Built from the configured Public URL only, never from a request header. |
+| Issuer address | provider -> Isomux | Okta `https://<org>.okta.com`; Entra `https://login.microsoftonline.com/<tenant id>/v2.0`; Google `https://accounts.google.com`; Keycloak `https://<host>/realms/<realm>`. |
+| Client ID, client secret | provider -> Isomux | The secret is masked on every read. |
+| Allowed groups | provider -> Isomux | One or more, or "Everyone the provider lets in", which the owner must pick explicitly. |
+| Owners group | optional | Empty: owners are managed in Isomux. |
+| Company domain | Google only, required | Google has one issuer for all accounts, so the office checks the `hd` claim. |
+
+Under "More": the claim that holds the groups (default `groups`), and the end date of the client secret. With a date, owners get a card 30 days before: an expired secret stops every check, and nobody thinks of it.
+
+The office sends the client secret in the request body when the provider's document lists `client_secret_post`, else in the header: `openid-client` percent-encodes `-` and `_` for the header, and Okta then refuses a correct secret (tested).
+
+The office asks for the scopes `openid profile email`. It adds `offline_access` (the refresh token) and `groups` only when the issuer's own document lists them in `scopes_supported`: the office cannot always tell the provider from the address, and a scope that a server does not know fails the whole sign-in. Google, known by its fixed issuer, gets `access_type=offline` instead, and the group scope from part 5. A provider whose document lists no `offline_access` is decided by the refresh test. On Keycloak a refresh token without `offline_access` ends with the Keycloak session (to test), so the guide says to keep that scope on.
+
+At Google the app's user type must be Internal: an External app in "Testing" gets tokens that end after 7 days ([docs](https://developers.google.com/identity/protocols/oauth2)).
+
+The office refuses an Entra issuer without a tenant (`common`, `organizations`, `consumers`): any Microsoft account could sign in. The issuer must be https. A private address is allowed, because a company's Keycloak often has one.
+
+### Preconditions
+
+External access is on with a configured https Public URL. Google also refuses a raw IP and a host outside the public suffix list ([rules](https://developers.google.com/identity/protocols/oauth2/web-server)), so an office at an internal-only name cannot use Google; the page says so.
+
+### The test before the switch
+
+The values are saved as a draft. **Test sign-in** runs the whole flow in the owner's browser with the draft, then one refresh, and changes nobody. The result page shows: the name, the email, each group the provider sent (a click adds it to the allowed groups, which spares IT the Entra object ids), whether this person would get in and as what, and whether the refresh worked and named the same person with the same groups. The switch turns on only for exactly the values that passed. A later change of issuer, client or secret is again a draft with its own test, and the live values work until the owner takes the tested ones. The owner can also discard the draft.
+
+The result page has a button **Connect this account to me**. It is not automatic: IT people often test with a separate admin account. The time of the test, not of the click, is the last good answer.
+
+A refresh token belongs to its client. So each stored token carries the issuer and client ID it came from (not the secret or the groups), and a token of an earlier client counts as "cannot tell" (below), never as a refusal: everyone signs in once more within 24 hours, and the page says so before the change goes live. A new issuer (Okta to Entra) also makes every account id unknown, those of removed people too, so the page says to remove first the people who left. Then a member whose account is from the earlier issuer counts as one without an account for the email rule below, and for nothing else: links and codes stay off for them. Owners connect the new account while they are signed in; an owner who missed it gets the mark "Signs in without a company account" from another owner, or uses the admin socket.
+
+What IT sees when it fails is one line for each cause, with the value to compare:
+
+| Cause | How the office knows |
+| --- | --- |
+| The issuer cannot be reached, or its certificate is not trusted | network or TLS error on the discovery document |
+| The issuer's own document names another issuer | discovery check |
+| The redirect address is not registered | the provider shows its own error and nobody comes back; the test page says this while it waits |
+| Client ID or secret is wrong or expired | `invalid_client`, or a 401 with a challenge header, which the library reports as an error of its own |
+| This person is not assigned to the app | `access_denied` |
+| No refresh token | none in the answer; the page names the switch per provider |
+| No groups, or too many | the claim is absent, or `_claim_names` has `groups` |
+
+The provider's error text is shown to the owner only, as plain text. The public wall says only that the sign-in did not work.
+
+## The flow
+
+1. The wall shows **Sign in with your company account** above the email field. It is a link, `GET /auth/company?next=<path>`, not a form: a form post that redirects to another host is what a strict `form-action` policy blocks.
+2. The office redirects to the provider and sets a pending cookie: `state`, the nonce, the PKCE verifier, the settings version, the return path and an end time 10 minutes away, sealed with a key that lives in memory. The cookie has the attributes of the email code cookie (HttpOnly, SameSite=Lax, `__Host-` on https), and the app proxy removes it. The server stores nothing, so there is no list to fill and no limit on starts: a whole company sits behind one address on Monday morning. A restart ends the pending sign-ins; the person clicks again.
+3. `GET /auth/company/callback` needs the cookie and the same `state`, and clears the cookie. A callback without them calls nobody and signs in nobody. At most 20 exchanges run at once, and 300 a minute per client address. The office exchanges the code and checks the ID token: signature, issuer, audience, nonce, times. `openid-client` checks the signature only after `enableNonRepudiationChecks`, so the office calls it. The library is `openid-client` (certified, MIT, needs only `jose` and `oauth4webapi`), pinned.
+4. The office finds the member (below) and makes a session with `source: "company"`. It goes through the same code that makes a session for a link or a code: `acceptRow` is split, so the session, first-sign-in and hook steps are one function that both callers use. No invite row is written.
+5. The browser goes to `next`. The office parses it against the Public URL and keeps it only when the origin is the same, it has no control character or backslash, and it is at most 2,048 characters long; else `/`.
+
+A browser signed in as another member gets the conflict page of today, also when the account that comes back has no member yet: the wall's address is a GET link, which a foreign page can open.
+
+**Three purposes, one callback.** The cookie also seals the purpose: sign in, Connect or Test. For the last two it seals the session that started it, and the callback goes on only when that session is still the live one in this browser. Connect and Test start with a POST with the Origin check, which answers the address to open, never with a GET link: else a foreign page could start Connect in a browser that is signed in to the attacker's company account, and tie that account to the member. When the groups no longer allow the member who holds the account, a sign-in refuses the member, as a check does.
+
+The office decides twice: before the exchange and after it. The exchange waits for the provider, and meanwhile the session can end, the provider settings can change, or the member can be paused or removed. So the second decision reads everything again.
+
+One limit: an attacker who signs the victim's browser in at the provider as themselves makes the office sign the victim in as the attacker. That defence is the provider's.
+
+### Where the sign-in ends
+
+- **App hostnames.** The wall already shows at `/auth/app?app=...&r=...` when a signed-out person opens an app. With `next` set to that path the handshake goes on, and the person lands in the app. The email wall loses this path today; the same field fixes it there.
+- **iPhone Home Screen app.** The app keeps its cookies when it comes back from another site, by a tap and by a redirect (tested on one iPhone, Safari 27.3, with a stand-in for the provider; the real sign-in is tested again when the office side is built). A callback without the cookie signs in nobody and says to try again in the app. A code to carry over by hand, as for email, is left out: the person gets no mail that says "if you did not ask for this", one click on a link would show the code, and it goes around the device rules at the provider. This is the device code phish that IT teams block.
+- **Browser extension and companion.** They pair with a code from a signed-in office, not with a sign-in of their own. Nothing changes, except that a pause disconnects them.
+- **WhatsApp, Discord and Telegram bridges, API tokens.** Made in the office, as today. A pause stops them.
+
+## Who the person is
+
+The key is the issuer plus the person's id: `sub`, and for Entra `tid` + `oid`. The Entra `sub` is different for each app registration, so IT would lock everyone out if it made the registration again; Microsoft documents `oid` for this use. A member has at most one company account, and an account belongs to at most one member.
+
+At a sign-in with an account no member holds:
+
+1. **A member's email matches.** The office links the account when all of these hold: the provider says the address is verified (`email_verified`, or `xms_edov` on Entra), the wall would accept the address for the member (`emailLinkUsable`: confirmed, or the member never signed in), the member has no company account, the member has no refused pause, and the member is not an owner at that moment. So an owner's typing mistake does not give a member to a colleague. When the address is of a member whom this rule may not link (an owner, a member with an account or the mark, a refused member), the office makes nobody, because an address names one member, and the owners get the card of point 3. A refused member is one of them: if IT gave their address to a new person, that person would get the agents and tokens of the one who left. An unverified address links nothing: Microsoft warns that `email` alone allows an account takeover.
+2. **The account was a removed member's**, when they were removed or before that. The office makes nobody, for as long as the account is on the list of removed accounts, and the owners get a card: **Restore** (while the 30 days last; it connects the account again and clears the entry, as does Restore in `Removed members`; the member is paused as before the removal, or on hold, until they sign in at the provider), **Create as a new member**, Dismiss. Without this, a person whom an owner removed, but IT did not, is back at the next click. Delete writes nothing new for this: the account's record stays in `links.json` under the member's id, with its pause, without the refresh token, and with the accounts that an owner disconnected earlier (a revoke before a removal is the usual order in an incident), and a record whose member is gone reads as a removed account. So a stop between two files of a delete or a restore loses neither the account nor a refused pause. When `Removed members` drops the person after 30 days, a hash of each account takes the record's place. An owner can clear an entry on the page.
+3. **Another member has the same name**, or a removed one, who keeps the name for the 30 days. The office makes nobody, to avoid a second Anna who is the same Anna. The page says to connect the account from a device where they are signed in, and the owners get a card: **Connect to Anna**, **Create as a new member**, Dismiss. It shows the account's name, email and groups. **Connect to Anna** is not there for an owner, for a member who has an account and is not refused (disconnect it first), or for a removed member (restore them first). A refused pause stays until the person signs in, so an owner who sees a mistake takes the account back and has opened nothing.
+4. **Nobody matches.** With automatic members on, the office makes the member. Else the page says to ask an owner, and the owners get the same card.
+
+**Connect company account** in `Settings` -> `You` -> `Sign-in` runs the flow in a signed-in browser and links by proof of both sides. It comes back to a page that names the account (name and email) and the member of this session, and connects only on a click there (a POST with the Origin check): on a shared computer the provider can bring back another person without asking, and that person would then sign in as the member; and in a browser that an attacker signed in with their own link, the person's account would open the attacker's member. This is the only way for an owner: an address must never be enough to become an owner. An owner can also disconnect an account. `/admin/revoke` disconnects it too, as it removes the sign-in email: a stolen session could have connected the thief's account. Neither ends a pause that the provider caused: else a revoke of a person who left would start their API tokens and schedules again.
+
+## First sign-in and seats
+
+With automatic members, the office makes the member at the first sign-in, never before: a group of 500 people takes seats only for those who come. It goes through `takeSeat`. When the license is full, nobody is made, the page says so, and the owners get one card a day. Nothing raises the bill by itself. In an office without an Enterprise secret (not on Hosted), the page shows the line and link that the Enterprise setting has today for companies of more than 10 people. It locks nothing. The seat call waits for the network, so the office decides again who the person is when it makes the member: two first sign-ins of one person at once make one member.
+
+The name comes from the `name` claim, cut to the characters a member name allows.
+
+An owner sets once what a new member gets: rooms, and an access level. The default is no rooms and **Work with agents**, not the full access of the New member form. A member with full access has a shell on the server, and here no owner looked at the person. The page asks for the rooms when the switch goes on, because a member with no rooms sees an empty office.
+
+## Groups
+
+The office reads the groups at each sign-in and at each check.
+
+- **Allowed groups.** In at least one: may enter. The owners group alone does not let a person in; the test page says so.
+- **Owners group** (optional). In it: owner. Out of it: a member, with exactly what a change by hand from owner to member does today. While it is set, the role of a member with a company account cannot be changed by hand. The office never demotes its last owner who is not paused; it tells the owners instead. The page warns that whoever manages this group manages the office.
+
+| Provider | What it sends | What IT does |
+| --- | --- | --- |
+| Okta | Names, in `groups`. More than 100 matches can fail the whole sign-in ([docs](https://developer.okta.com/docs/api/openapi/okta-oauth/guides/overview)). | Add a claim named `isomux_groups` (Okta reserves `groups` for a new claim) with an expression for the groups that start with `isomux-`, turn on the refresh token grant, assign the groups to the app. |
+| Entra | Object ids, not names. Above 200 groups it sends none, only a marker ([docs](https://learn.microsoft.com/en-us/security/zero-trust/develop/configure-tokens-group-claims-app-roles)). | Best: app roles `isomux-member` and `isomux-owner`, with groups assigned to them, and `roles` as the claim. Else "Groups assigned to the application". Both count direct members only, and assigning a group needs a P1 license ([docs](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/what-is-access-management)). "Assignment required" must be on for "Everyone the provider lets in", else the whole tenant with its guests gets in. |
+| Google | Nothing in the token. The office asks the Cloud Identity API with the person's own token ([docs](https://docs.cloud.google.com/identity/docs/reference/rest/v1/groups.memberships/searchDirectGroups)). Direct groups only, and a group whose member list the person may not see is left out silently, so they stay out. | Turn on the API, allow the scope, let members see the group's member list. Until part 5, a Google office uses "Everyone the provider lets in" with its domain. |
+| Keycloak | Names or paths, with a mapper. | Add the group mapper. |
+
+The Entra marker is an error of its own ("too many groups"), never "no groups". At a check it counts as "cannot tell" (below).
+
+When an answer has no ID token, or one without groups or (at a sign-in) without `email_verified`, the office reads the userinfo endpoint once, and the `sub` must be the same. Okta's ID token has neither, and its userinfo has the second (tested). No groups there either means that the person is in no group.
+
+## The check, and a removed person
+
+The office holds one refresh token per linked member, the newest. Every 15 minutes, and first at each start, it refreshes each one, spread over the interval, one at a time per member, and reads the groups from the answer. For 1,000 members that is about 70 calls a minute. A result counts only when the stored token is still the one that was sent: else a refusal of an old token could pause a person who signed in a moment ago.
+
+| Answer | What the office does |
+| --- | --- |
+| New tokens, groups allow | Stores the new refresh token first, then goes on. Ends a hold. |
+| New tokens, groups do not allow (or none came) | Refused: pauses the member now. |
+| `invalid_grant`, `interaction_required` or `access_denied` | Refused: pauses the member now. Okta answers `access_denied` for a person who is not assigned to the app any more (tested). |
+| `invalid_client`, any other error, or an answer with another `sub` | Cannot tell. The owners get a card at once. |
+| No answer, 5xx, 429, the Entra "too many groups" marker, a token of an earlier client | Cannot tell. |
+
+There are two kinds of pause:
+
+- **Refused.** The provider said no, or the groups do. Sessions and links end, as in the table below. A sign-in with the connected account ends it, or an owner: the mark "Signs in without a company account", or a removal.
+- **On hold.** The office could not tell for 24 hours after the last good answer, or cannot read its records. The same ways in are closed, but nothing is ended or deleted: a session is refused, and works again after the next good answer or a sign-in. A refusal turns the hold into "refused". A member whose account has no stored refresh token is on hold too, whatever the time: no check could ever answer for them (a restored member, a restored backup).
+
+The hold is computed at each use from the time of the last good answer, not set by the timer: an office that was off for two days lets nobody in before their check.
+
+**Work in flight.** A request can be allowed, wait, and act after the pause. So whatever makes a way in (a link, a token, a pairing, a schedule) asks again in the same step that writes it. A link that an owner made before their pause and that someone already used is not found: that session belongs to another member.
+
+**A failed write.** The office closes in memory first and writes after, and a failed write opens nothing again; the next check writes again. One limit: when the write of a refusal fails and the office restarts before the next try, the person is in until the first check after the start.
+
+So a provider outage does not empty the office, and a blocked network does not keep a removed person in for longer than a day. An office that was off for longer than that starts with everyone on hold. At a start these members are checked first and without the spread, so the hold ends in about a minute. The page shows the last good check.
+
+An answer counts with the settings of the moment it arrives: when the switch is off or the client is another one by then, it changes nothing.
+
+`invalid_grant` pauses at once although it does not say why: it cannot tell a removal from a harmless cause, and waiting would keep removed people in. Some causes hit everyone at once (IT edits the Okta app, or revokes all sessions). So the owners get **one** card for all paused members, never one each.
+
+What the providers do:
+
+- **Okta** ends the token when the user is suspended or deactivated, or an admin revokes it: `invalid_grant` at the next refresh, and the old token stays dead after an unsuspend. A person who leaves the group that assigns the app gets `access_denied`; back in the group, the same token works again. A person who leaves an allowed group but keeps the app gets a good answer without the group. A renamed app, and an admin who clears the person's sessions, end nothing (all tested). Okta's page says that other changes of the app end the token ([docs](https://developer.okta.com/docs/api/openapi/okta-oauth/guides/overview)). Each refresh gives a new token, and a spent token that is sent again ends the newest one too (tested): so one refresh at a time for a member, also across a quick restart. The token of the org server lives "strictly 90 days", and a refreshed token keeps the end date of the first one ([Okta](https://support.okta.com/help/s/article/refresh-token-expiration-behavior)). So without a new sign-in each Okta member would be paused once in 90 days. The office cannot renew it in the background: without a session at Okta, `prompt=none` ends on an Okta error page and never comes back (tested). So from day 60 after the sign-in the member sees a notice with a **Sign in again** button, an ordinary sign-in, for most people one click. Who ignores it until day 90 is paused. The notice shows only for the org server, which the office knows by the token endpoint in the provider's document: `/oauth2/v1/token`, where a custom authorization server has `/oauth2/<id>/v1/token` (tested). The guide names a custom server, where IT sets the lifetime.
+- **Entra** checks its policies again at each refresh ([docs](https://learn.microsoft.com/en-us/entra/identity/users/users-revoke-access)). A disabled account, a revoked session and a removed assignment fail. A sign-in frequency rule does not fail the check: for a server app Microsoft defers it to the next sign-in ([docs](https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-session-lifetime)). Whether a location rule judges the office's own address: to test.
+- **Google** documents neither a suspended nor a deleted user: to test. Google gives a refresh token only at the first consent, so the office asks again with `prompt=consent` when it holds none, once per sign-in.
+
+The sign-in needs a refresh token. A provider that gives none fails the test: without it the office could only end sessions on a timer.
+
+### What a pause does
+
+A pause is one flag on the member, read where each action is authorized. Nothing the person made is deleted or moved. A wrong pause costs one sign-in, and the runs and webhook calls of that time are lost.
+
+| Thing | During the pause ("ended" and "deleted": refused only; on hold they are closed and come back) |
+| --- | --- |
+| Sessions, app sessions, open terminal panels | Ended |
+| Their unused sign-in and device links, pending email codes and pairing codes | Deleted, except a link of the admin socket (also at the moment an account is connected, but then the link that confirms a new address stays) |
+| Links that a paused owner made for others, and their open office move code | Deleted: a link they kept would let them in as someone else |
+| API tokens, paired browsers and computers | Refused and disconnected, not deleted |
+| Chat bridges, push, mail to the member | Stopped |
+| Their schedules and webhooks, also those their agents made | Wait. A due run is skipped and logged. A webhook call gets the answer of a turned-off webhook. |
+| Scheduled messages of their agents | Wait. One that is more than 24 hours late at the end of the pause is dropped, as after a stopped server. |
+| Their agents | Stay, and other members can use them. A running turn ends normally. |
+| Their apps | Keep running for the others |
+| Their seat | Still taken |
+
+Schedules, scheduled messages and webhooks wait because each is a way in: a person who knows a webhook secret, or owns a page that a scheduled run reads, can still steer an agent with a shell. Deleting a member turns them off for the same reason.
+
+The owners' card lists each paused member: who, since when, the provider's error and what waits, with **Remove member** on each line and one Dismiss. It goes to owners who are not paused. Removing is the normal delete: it passes the agents on, deletes the secrets and frees the seat. The office never does it by itself, because it cannot be undone completely.
+
+A sign-in with the company account ends the pause at once, and the schedules go on from their next time.
+
+A paused owner does not count as an owner where the office picks or protects one: the heir of a removed member's agents (`heirOwnerFor`), the last-owner rule (`wouldDeleteLeaveNoOwner`), and the owners' cards.
+
+Known limit, for the security audit: an app, a running agent or a process that the person started from a shell keeps working, and can hold a copy of what the person could read. A removal in Isomux has the same limit today.
+
+## The other ways to sign in
+
+- **A member with a company account signs in only with it.** Sign-in links, email codes and New device links are off for them, from the moment of the link. Else a removed person could ask for an email code, and a device link would go around the provider's device rules. A new device needs none of these: the wall is enough. The link that confirms a new address still confirms it, only in a browser where the member is signed in; it signs nobody in.
+- **Only company accounts** (a second switch, off at first) also turns them off for members without one. Before it goes on, the page lists those members. It can go on when each of them is connected or has the mark "Signs in without a company account".
+- **Guests** outside the company are members marked "Signs in without a company account". They keep links, codes and devices, are never checked, and the list of them is on the page. A guest account in the company's Entra tenant works as a company account, with a limit that the guide names: Entra does not end a guest's token when the guest leaves their own company, only when IT removes the guest here ([docs](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens)). A guest who signs in with an email passcode must sign in each day.
+- An owner can put that mark on any member, also one with an account; the account is then disconnected.
+
+### Turning it off
+
+Off stops the checks and the wall button. Members with an account can use links and codes again, so the page warns that a person removed at the provider from now on stays in. **A refused pause stays**: only an owner ends it, with the mark or by removing the member. A hold ends, because no check would ever end it, and the page says how many people that lets in. Turning it on again takes up the same links.
+
+## Never locked out
+
+- The switch needs a passed test.
+- `POST /admin/owner-login` and `/admin/sign-in-link` always work. They need root, or the recovery container on Kubernetes. They open for a refused member too. When such a link is **used** (not when it is made), the person gets the mark "Signs in without a company account" and a pause ends. The page shows the mark, and connecting an account again removes it. On Hosted, the customer runs it with their administrator key.
+- A pause can take the last signed-in owner's session. This is the one place where the "last owner session" rule does not hold: the rule would keep a removed owner in. The page advises one owner without a company account, for emergencies.
+- When the provider or the secret fails, sessions last 24 hours more, and the owners have a card from the first failure.
+
+## What is stored
+
+In `~/.isomux/company-sign-in/`, mode 0600, on the safety hooks' sensitive list:
+
+| File | Holds | Backup and move |
+| --- | --- | --- |
+| `settings.json` | Issuer, client ID, groups, switches, draft, new member defaults | Both |
+| `client-secret` | The client secret | Move only |
+| `links.json` | Member id, issuer, account id, accounts of before, email, last good check, pause and its cause, the marks, hashes of removed accounts | Both |
+| `refresh-tokens.json` | One refresh token per linked member, with its account and client | Move only |
+
+A refresh token cannot be a hash, because the office must send it. It is worth little alone: it needs the client secret, and it reads only the person's name, email and groups. No agent-facing wire has any of these, nor the account id or email. An agent at Standard runs as the office's OS user and can read the files, as `sessions.json` today; member OS users are the hard boundary.
+
+After the restore of a backup or a lockdown the client secret and the refresh tokens are gone, and all sign-ins have ended, so nobody can sign in with a company account at first. The way back: an owner comes in through the admin socket, enters the client secret and runs the test; then the members sign in. `docs/hosting-reference.md` says so. A lockdown moves both files to quarantine with the other credentials (`QUARANTINED_FILES`).
+
+**Damaged files fail closed.** When `links.json` or `settings.json` cannot be read, or `links.json` is missing while the switch is on, every member is on hold, the wall says that the office cannot read its sign-in records, and only the admin socket lets an owner in. That session works although the mark cannot be saved. The page then offers two ways out: put the file back from a backup, or **Start with empty records**, which says that it forgets who was refused and lists nobody, so the owner first removes the people who left. Read as empty without asking, the file would make each refused person a member without an account.
+
+**An older version** of the office ignores the folder: after a downgrade, paused people's sessions stay ended, but their API tokens, schedules, email codes and links work again, and nobody is checked. The release note tells owners to remove paused members before a downgrade.
+
+## Threats
+
+| Threat | Answer |
+| --- | --- |
+| An agent points the office at its own provider | `invite:manage`, a person in a browser only |
+| Any Microsoft or Google account signs in | Entra needs a tenant issuer; Google needs the domain, checked in `hd` |
+| A person sets their email to an owner's | Email never links an owner, and links a member only when verified and set by an owner |
+| A stolen callback address | It works only in the browser with the pending cookie; PKCE; the code is spent |
+| Someone sends you their sign-in link, or their callback | Without your browser's own cookie it signs in nobody |
+| A stolen session connects the thief's account | Only for a member without one; the audit log and the member's sign-in page show it; `/admin/revoke` disconnects it |
+| A foreign page starts Connect in a member's browser | Connect starts with an Origin-checked POST; the purpose and the session are sealed in the cookie |
+| Mix-up with another issuer | One issuer at a time; `iss` is checked |
+| The provider's keys change | Keys are fetched again on an unknown key id, at most once a minute |
+| The office is used to reach internal addresses | Only an owner sets the issuer. Every other endpoint comes from its document and must be https. No answer body is shown. |
+| A stop between the token and the record of a sign-in | A token names its account, and one of another account counts as none |
+| A stop between a refusal and the end of its sessions | At each start, and at the first good read of records that were damaged, the sessions of refused members end again |
+| Two refreshes spend one token | One refresh at a time per member; the new token is saved before anything else |
+| A crash loses the new token | The member is paused at the next check and signs in again |
+| A removed person comes back by email code or link | Off for a member with an account; a refused pause survives the switch going off and a disconnect |
+| A person removed only in Isomux comes back by themselves | The list of removed accounts |
+| IT gives the address of a person who left to a new one | The email rule never matches a refused member |
+| A late refusal pauses a person who just signed in | A result counts only for the stored token |
+| IT's admin makes themselves an owner | By design when an owners group is set; else no claim makes an owner |
+
+## Hosting
+
+- **Kubernetes.** The network policy allows outgoing traffic. A cluster that also blocks its private ranges must allow a provider with a private address. No setup through the manifest in this version.
+- **Hosted.** The same page. Isomux never sees the client secret.
+- **A company certificate authority or outgoing proxy.** `NODE_EXTRA_CA_CERTS` and `HTTPS_PROXY`, as for the office's other calls. To test in part 1.
+- Signing in to `cloud.isomux.com` with a company account is not in this design.
+
+## Tests
+
+- **CI.** A small provider in the test support folder (discovery, keys, authorize, token, userinfo) that can be told to misbehave: wrong issuer, audience, nonce or key, an expired token, no ID token at a refresh, a group removed, each token error, no answer, a lost refresh, a late refusal. All rules above are tested against it through the routes.
+- **Keycloak** in a container, in the nightly live tests: one full sign-in, a disabled user, a removed group. It proves the client against code we did not write.
+- **Real tenants**, by hand, with a script that repeats the checks: Okta (free Integrator plan, 10 users), Entra (a free tenant with a P1 trial for groups), Google (Cloud Identity Free on a domain of ours). Each: sign in, wrong group, remove from the group, suspend, delete, bad secret; the time until the pause; and every "to test" above. The removal tests (remove, suspend or disable, delete) run at all three before the switch shows; the others before part 4 ships.
+- **A real iPhone** for the Home Screen app.
+- **Formal model** (`formal/company-sign-in`), before the code. The decisions are pure functions in `server/company-sign-in/rules.ts`; the model and the server call the same ones. Each write, provider answer and restart is a step of its own. A complete search of its small configurations runs in CI. `sign-in` and `members` are brought in step with the code they copy.
+
+## Size and parts
+
+About the size of email sign-in, which was 14,000 lines with tests in 8 merges over 2 days. The switch stays hidden until parts 1 and 2 are both in: a release between them would let people in and never out. A company can use it after part 3. No public copy names it before part 4.
+
+1. **Sign in.** Settings, draft and test; the wall button; the flow with the return path; Connect; links by email. Added members only. First of all, two tests with a small prototype, because their answers can change the design: a real iPhone, and a real Okta tenant (done).
+2. **The check and the pause.** The timer, the **Sign in again** notice, the pause at each way in, the owners' card, paused owners, switching off, damaged files.
+3. **Groups and automatic members.** Allowed groups, the owners group, new member defaults, seats, the cards for the same name and for a removed account.
+4. **Only company accounts, and the release.** The second switch, guests, the recovery mark, the real tenant checks, the setup guide per provider, `docs/security-audit.md`, the enterprise page.
+5. **Google groups.** The Cloud Identity call.
+
+Needed from Nil: an Okta, an Entra and a Google tenant for tests, signed up with the company address. An agent does the sign-ups and asks only for the codes.
+
+## Docs to update when built
+
+`docs/access-and-invites.md`, a new setup guide per provider, `docs/security-audit.md` (section 1.2, 1.5, the row of `formal/company-sign-in` in 1.7, the credential table, the threat list; "There is no SSO" goes), `docs/data-retention.md`, `docs/hosting-reference.md` (the recovery mark, the way back after a restore or a lockdown), `docs/features.md`, `README.md` with `site/index.html`, `site/enterprise.html`, `server/agent-reference/members.md`.
+
+## Later: groups that also set rooms and access
+
+Not in this version. One more part: the page gets a table of group, rooms and access level. It applies at each sign-in and each check.
+
+- The table offers Read only, Work with agents and full access, so "the widest level" is always defined. A person in several groups gets all their rooms and the widest level.
+- Rooms from groups are kept apart from rooms that an owner gave by hand. The person has both. Leaving a group takes away only the rooms of that group, and the member's page shows which rooms come from a group.
+- The level cannot be changed by hand while a row applies. A member who was never in a row keeps their level; only leaving their last row moves them to the new member defaults. Owners are outside the table: an owner has no pack.
+- A narrower level does what saving a pack does today: it moves the member's agents down and stops what the pack does not allow.
+- A deleted room leaves the table.
+
+## Out of scope
+
+SAML, SCIM, MFA (the provider does it), more than one provider per office, setup from a manifest, sign-out at the provider when a person signs out of the office, device-bound sessions (task 801ed74d), and company sign-in for Isomux Cloud accounts.

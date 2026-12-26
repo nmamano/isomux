@@ -91,6 +91,8 @@ import { useUnsavedChangesPrompt } from "./UnsavedChangesPrompt.tsx";
 import { useLeaveGuard } from "../page-leave-guard.ts";
 import { PendingMemberSignInLink } from "./InvitesPane.tsx";
 import { MailSettingsPane } from "./MailSettingsPane.tsx";
+import { CompanyAccountSection } from "./CompanyAccountSection.tsx";
+import { companySignInReady } from "../../shared/company-sign-in.ts";
 import { MemberEmailField } from "./MemberEmailField.tsx";
 import { useMemberEmail } from "../hooks/useMemberEmail.ts";
 import { SessionsPane } from "./SessionsPane.tsx";
@@ -252,8 +254,14 @@ export type Selection =
   | { kind: "self"; part?: MemberPart }
   | { kind: "user"; id: string; part?: MemberPart | null }
   // forBrowser: New device opened from Install as app in another app's
-  // browser (NewDevicePane forBrowser).
-  | { kind: "section"; section: SettingsSection; forBrowser?: true }
+  // browser (NewDevicePane forBrowser). fromCompanyTest: Sign-in opened by
+  // the way back from a company sign-in test.
+  | {
+      kind: "section";
+      section: SettingsSection;
+      forBrowser?: true;
+      fromCompanyTest?: true;
+    }
   // Rooms are not a fixed set, so a room cannot be a section name. It carries
   // its id instead, which is also how the room-tab double-click points here.
   | { kind: "room"; roomId: string; part?: RoomPart | null }
@@ -1339,7 +1347,10 @@ export function UserSettingsView({
           }}
         >
           {selection.section === "signIn" && isOwner ? (
-            <OfficeSignInPane />
+            <OfficeSignInPane
+              fromCompanyTest={selection.fromCompanyTest === true}
+              closeRef={detailCloseRef}
+            />
           ) : selection.section === "sessions" && isOwner ? (
             <SessionsPane />
           ) : selection.section === "newDevice" && sessionContext ? (
@@ -1824,6 +1835,8 @@ function UserEditPanel({
   // The member's sign-in email, saved by the form's Save against the name
   // before a rename: an owner edits anyone's, a member reads their own.
   const email = useMemberEmail(user.name, !creating && (isOwner || isMe));
+  // They sign in only with their company account (CompanyAccountSection).
+  const [companyOnly, setCompanyOnly] = useState(false);
   // Your language, a preference that saves through its own route. The browser's
   // language shows while the record has none, and Save can store it, but it is
   // no edit of yours.
@@ -2472,12 +2485,21 @@ function UserEditPanel({
             mailTo={email.dirty ? null : (email.saved?.email ?? null)}
           />
         )}
+        {companySignInReady() && (isOwner || isMe) && !creating && (
+          <CompanyAccountSection
+            username={user.name}
+            isMe={isMe}
+            viewerIsOwner={isOwner}
+            onOnlyWayIn={setCompanyOnly}
+          />
+        )}
         {(isOwner || isMe) && !creating && (
           <MemberEmailField
             editor={email}
             pendingSignIn={!isMe && !!user.pendingSignIn}
             disabled={saving}
             readOnly={!isOwner}
+            noLinks={companyOnly}
           />
         )}
         {isMe && <MyDevicesPane />}

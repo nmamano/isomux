@@ -1716,3 +1716,4 @@ export * from "./contract-shapes/apps.ts";
 export * from "./contract-shapes/webhooks.ts";
 export * from "./contract-shapes/storage.ts";
 export * from "./contract-shapes/email.ts";
+export * from "./contract-shapes/company-sign-in.ts";

@@ -56,9 +56,7 @@ import {
   tryHandleAuthRoute,
 } from "./auth-middleware.ts";
 import {
-  browserSessionDiagnostic,
   buildPublicOrigin,
-  emitBrowserSessionDiagnostic,
   isProcessBoundLoopback,
   readSessionCookies,
   registerSocket,
@@ -68,6 +66,10 @@ import {
   validateSession,
   type SessionLookup,
 } from "./auth.ts";
+import {
+  browserSessionDiagnostic,
+  emitBrowserSessionDiagnostic,
+} from "./browser-session-log.ts";
 import { matchRoute } from "./routes/match.ts";
 import {
   officeLockedNow,

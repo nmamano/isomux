@@ -15,6 +15,11 @@ import type {
   MailTestRes,
   EmailSignInReq,
   EmailSignInWire,
+  CompanySignInDropDraftReq,
+  CompanySignInEnabledReq,
+  CompanySignInReq,
+  CompanySignInStartRes,
+  CompanySignInWire,
   AccessSettingsReq,
   AccessSettings,
   OfficeSettingsReq,
@@ -133,6 +138,41 @@ export const OFFICE_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: () => [] },
     method: "PUT",
     path: "/api/email-sign-in",
+    auth: cap("invite:manage", "officeOwner"),
+    emits: [],
+  }),
+  // Company sign-in (task ab6183d8). Human only: an agent that could point the
+  // office at another provider could sign itself in as anyone. The three POSTs
+  // answer the address the browser opens; none is a GET link, so another site
+  // cannot start one.
+  defineRoute<void, CompanySignInWire>({
+    opId: "companySignIn.get",
+    method: "GET",
+    path: "/api/company-sign-in",
+    auth: cap("invite:manage", "officeOwner"),
+    emits: [],
+  }),
+  defineRoute<CompanySignInReq | CompanySignInDropDraftReq, CompanySignInWire>({
+    opId: "companySignIn.set",
+    audit: { owner: "executor", targets: () => [] },
+    method: "PUT",
+    path: "/api/company-sign-in",
+    auth: cap("invite:manage", "officeOwner"),
+    emits: [],
+  }),
+  defineRoute<CompanySignInEnabledReq, CompanySignInWire>({
+    opId: "companySignIn.setEnabled",
+    audit: { owner: "executor", targets: () => [] },
+    method: "PUT",
+    path: "/api/company-sign-in/enabled",
+    auth: cap("invite:manage", "officeOwner"),
+    emits: [],
+  }),
+  defineRoute<void, CompanySignInStartRes>({
+    opId: "companySignIn.test",
+    audit: { owner: "executor", targets: () => [] },
+    method: "POST",
+    path: "/api/company-sign-in/test",
     auth: cap("invite:manage", "officeOwner"),
     emits: [],
   }),

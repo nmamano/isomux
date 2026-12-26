@@ -40,6 +40,7 @@ import {
   ROOT_MARKER_FILE,
   readLockState,
 } from "../server/lockdown.ts";
+import { writeCredentials } from "../server/test-support/credential-files.ts";
 
 // The wrapper waits a real 2 s between its TERM and KILL passes.
 setDefaultTimeout(30_000);
@@ -342,8 +343,7 @@ function lockdownAudits(stateRoot: string): string[] {
 
 test("lockdown as root: both markers, the stop, the audit, this office's leftovers ended, the credentials the stop flushed moved aside, started locked; status then exits 2", async () => {
   const r = rig();
-  for (const name of QUARANTINED_FILES)
-    writeFileSync(join(r.stateRoot, name), `before ${name}`);
+  writeCredentials(r.stateRoot, (name) => `before ${name}`);
   const ours = leftover(r, OFFICE_PID);
   // The marker near the start of a 1 MB environ: a reader that stops at the
   // match must still count it (task 8e6cd05d: `tr | grep -q` under pipefail

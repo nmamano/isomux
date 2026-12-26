@@ -108,6 +108,20 @@ export const BACKUP_EXCLUSIONS: readonly BackupExclusion[] = [
       `${root}/mail/settings.json.tmp`,
     ],
   },
+  // Company sign-in's client secret and the members' refresh tokens (task
+  // ab6183d8). Who is connected, and who was refused, stays in the backup.
+  // After a restore, an owner enters the secret again and the members sign in.
+  {
+    id: "company-sign-in-secrets",
+    archivePatterns: (root) =>
+      ["client-secret", "refresh-tokens.json"].flatMap((name) => [
+        `${root}/company-sign-in/${name}`,
+        `${root}/company-sign-in/${name}.tmp`,
+        // Where a lock, or the first start of a restored copy, moves them.
+        `${root}/lockdown-*/company-sign-in/${name}`,
+        `${root}/restored-*/company-sign-in/${name}`,
+      ]),
+  },
   // The HMAC key of the unknown-email seen hashes (task 3be8a01f part 4). A
   // restore or a move makes a new key: the old hashes stop matching, so at
   // worst an address gets one more owners' card. The hashes stay in the

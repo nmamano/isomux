@@ -1,0 +1,388 @@
+// Shared set-up for the company sign-in tests (task ab6183d8): an office at an
+// https Public URL, a test provider (oidc-test-provider.ts), and a browser with
+// its own cookie jar. Call resetCompanyFixture() from afterEach.
+
+import { expect } from "bun:test";
+import { readdirSync, readFileSync, statSync } from "fs";
+import { join } from "path";
+import type { SeededIdentity, TestServer } from "./harness.ts";
+import {
+  ORIGIN,
+  api,
+  code,
+  fx,
+  office,
+  resetEmailFixture,
+} from "./email-sign-in-fixture.ts";
+import {
+  INVITE_TTL_MS,
+  acceptInvite,
+  mintInvite,
+  sessionCookieName,
+  validateSession,
+} from "../auth.ts";
+import { getUserByName } from "../users.ts";
+import {
+  _testSetCompanySignInReady,
+  companySignInReady,
+} from "../../shared/company-sign-in.ts";
+import type {
+  CompanyAccountRes,
+  CompanySignInReq,
+  CompanySignInWire,
+} from "../../shared/contract-shapes.ts";
+import {
+  OidcTestProvider,
+  installProviders,
+  removeProviders,
+} from "./oidc-test-provider.ts";
+
+export const CALLBACK = `${ORIGIN}/auth/company/callback`;
+export const SECRET = "company-SECRET-41c9e0";
+export const OKTA = "https://acme.okta.com";
+export const GOOGLE = "https://accounts.google.com";
+export const TENANT = "3f1c0a52-7a41-4a8e-9d55-0c2b6a1e7f10";
+export const ENTRA = `https://login.microsoftonline.com/${TENANT}/v2.0`;
+
+export async function resetCompanyFixture(): Promise<void> {
+  _testSetCompanySignInReady(null);
+  removeProviders();
+  await resetEmailFixture();
+}
+
+// The first office and the first keys of a process take far longer than the
+// next ones. For beforeAll, so that no case pays for them.
+export async function warmUp(): Promise<void> {
+  await liveOffice();
+  await resetCompanyFixture();
+}
+
+export function newProvider(
+  issuer = OKTA,
+  over: { clientId?: string; secret?: string } = {},
+): OidcTestProvider {
+  const p = new OidcTestProvider(
+    issuer,
+    over.clientId ?? "office-client",
+    over.secret ?? SECRET,
+    CALLBACK,
+  );
+  if (issuer === GOOGLE) p.scopesSupported = ["openid", "email", "profile"];
+  return p;
+}
+
+export function requestOf(
+  p: OidcTestProvider,
+  over: Partial<CompanySignInReq> = {},
+): CompanySignInReq {
+  return {
+    issuer: p.issuer,
+    clientId: p.clientId,
+    clientSecret: p.clientSecret,
+    ...(p.issuer === GOOGLE ? { domain: "acme.example" } : {}),
+    ...over,
+  };
+}
+
+// The path and query a Location or a link names on this office, or null when
+// a browser would leave the office.
+export function officePath(location: string | null): string | null {
+  if (location === null) return null;
+  const url = new URL(location, ORIGIN);
+  return url.origin === ORIGIN ? url.pathname + url.search : null;
+}
+
+// A browser: it keeps the cookies the office sets, and sends no Origin on a
+// GET, as a real one that comes back from the provider.
+export class Browser {
+  readonly cookies = new Map<string, string>();
+  constructor(
+    private srv: TestServer,
+    session?: string,
+  ) {
+    if (session) this.cookies.set(sessionCookieName(), session);
+  }
+  // The same browser after the office restarted.
+  at(srv: TestServer): Browser {
+    const b = new Browser(srv);
+    for (const [k, v] of this.cookies) b.cookies.set(k, v);
+    return b;
+  }
+
+  keep(res: Response): Response {
+    for (const line of res.headers.getSetCookie()) {
+      const [pair, ...attrs] = line.split(";");
+      const eq = pair.indexOf("=");
+      const name = pair.slice(0, eq).trim();
+      const value = pair.slice(eq + 1);
+      const dead = attrs.some((a) => /^\s*max-age=(0|-\d+)\s*$/i.test(a));
+      if (dead || value === "") this.cookies.delete(name);
+      else this.cookies.set(name, value);
+    }
+    return res;
+  }
+
+  async request(path: string, init: RequestInit = {}): Promise<Response> {
+    const headers = new Headers(init.headers);
+    headers.set("Connection", "close");
+    if (this.cookies.size > 0)
+      headers.set(
+        "Cookie",
+        [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; "),
+      );
+    return this.keep(
+      await fetch(`${this.srv.baseUrl}${path}`, {
+        ...init,
+        headers,
+        redirect: "manual",
+      }),
+    );
+  }
+  get(path: string, headers: Record<string, string> = {}): Promise<Response> {
+    return this.request(path, { headers: { Accept: "text/html", ...headers } });
+  }
+  post(path: string, body?: unknown, origin = ORIGIN): Promise<Response> {
+    return this.request(path, {
+      method: "POST",
+      headers: {
+        Origin: origin,
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  }
+
+  // Who this browser is signed in as.
+  user(): string | null {
+    const raw = this.cookies.get(sessionCookieName());
+    return raw ? (validateSession(raw)?.username ?? null) : null;
+  }
+  // The cookies that are not a session's: the pending sign-in.
+  pending(): string[] {
+    return [...this.cookies.keys()].filter((k) => k !== sessionCookieName());
+  }
+
+  // The provider's half: opens the address there and returns the path of the
+  // office that the provider sends the browser back to.
+  back(p: OidcTestProvider, address: string | null): string {
+    expect(address).toBeTruthy();
+    const url = p.authorize(address!);
+    return url.pathname + url.search;
+  }
+  // The wall's link, up to the way back.
+  async start(p: OidcTestProvider, next = "/"): Promise<string> {
+    const res = await this.get(
+      `/auth/company?next=${encodeURIComponent(next)}`,
+    );
+    expect(res.status).toBe(303);
+    return this.back(p, res.headers.get("location"));
+  }
+  // The whole sign-in from the wall's link.
+  async signIn(p: OidcTestProvider, next = "/"): Promise<Response> {
+    return this.get(await this.start(p, next));
+  }
+}
+
+export function putSettings(
+  srv: TestServer,
+  owner: SeededIdentity,
+  body: unknown,
+) {
+  return api(srv, "/api/company-sign-in", {
+    method: "PUT",
+    session: owner.rawSessionId,
+    body,
+  });
+}
+export function putEnabled(
+  srv: TestServer,
+  owner: SeededIdentity,
+  enabled: boolean,
+) {
+  return api(srv, "/api/company-sign-in/enabled", {
+    method: "PUT",
+    session: owner.rawSessionId,
+    body: { enabled },
+  });
+}
+export async function settings(
+  srv: TestServer,
+  owner: SeededIdentity,
+): Promise<CompanySignInWire> {
+  const r = await api(srv, "/api/company-sign-in", {
+    session: owner.rawSessionId,
+  });
+  expect(r.status).toBe(200);
+  return r.body as unknown as CompanySignInWire;
+}
+
+// Runs Test sign-in in the owner's browser; the result is in settings().test.
+export async function runTest(
+  srv: TestServer,
+  owner: SeededIdentity,
+  p: OidcTestProvider,
+): Promise<Response> {
+  const b = new Browser(srv, owner.rawSessionId);
+  const res = await b.post("/api/company-sign-in/test");
+  expect(res.status).toBe(200);
+  const { url } = (await res.json()) as { url: string };
+  return b.get(b.back(p, url));
+}
+
+// Saves the provider, tests it and turns the switch on.
+export async function goLive(
+  srv: TestServer,
+  owner: SeededIdentity,
+  p: OidcTestProvider,
+  over: Partial<CompanySignInReq> = {},
+): Promise<void> {
+  const put = await putSettings(srv, owner, requestOf(p, over));
+  if (put.status !== 200)
+    throw new Error(`settings PUT: ${put.status} ${String(code(put))}`);
+  await runTest(srv, owner, p);
+  const test = (await settings(srv, owner)).test;
+  if (!test?.ok) throw new Error(`test failed: ${JSON.stringify(test)}`);
+  const on = await putEnabled(srv, owner, true);
+  if (on.status !== 200)
+    throw new Error(`enable: ${on.status} ${String(code(on))}`);
+}
+
+// Owner Morgan's office with mail (for the members' addresses), and the
+// feature shown.
+export async function shownOffice(
+  opts: Parameters<typeof office>[0] = {},
+): Promise<{ srv: TestServer; owner: SeededIdentity }> {
+  const made = await office({ switchOn: false, ...opts });
+  _testSetCompanySignInReady(true);
+  expect(companySignInReady()).toBe(true);
+  return made;
+}
+
+// The same, with company sign-in live at `p`. The owner's test signs in at the
+// provider as an account that no member has.
+export async function liveOffice(
+  p: OidcTestProvider = newProvider(),
+  opts: Parameters<typeof office>[0] = {},
+): Promise<{ srv: TestServer; owner: SeededIdentity; p: OidcTestProvider }> {
+  installProviders(p);
+  const made = await shownOffice(opts);
+  p.person = {
+    sub: "it-admin",
+    email: "it-admin@acme.example",
+    claims: {
+      hd: "acme.example",
+      email_verified: true,
+      tid: TENANT,
+      oid: "oid-it-admin",
+    },
+  };
+  await goLive(made.srv, made.owner, p);
+  p.requests.length = 0;
+  return { ...made, p };
+}
+
+export async function account(
+  srv: TestServer,
+  session: string,
+  name: string,
+): Promise<CompanyAccountRes> {
+  const r = await api(
+    srv,
+    `/api/users/${encodeURIComponent(name)}/company-account`,
+    { session },
+  );
+  expect(r.status).toBe(200);
+  return r.body as unknown as CompanyAccountRes;
+}
+
+// Connect company account in the member's own browser, up to the page that
+// names the account. Nothing is connected yet.
+export async function bringAccount(
+  srv: TestServer,
+  session: string,
+  name: string,
+  p: OidcTestProvider,
+): Promise<Response> {
+  const b = new Browser(srv, session);
+  const res = await b.post(
+    `/api/users/${encodeURIComponent(name)}/company-account/connect`,
+  );
+  expect(res.status).toBe(200);
+  const { url } = (await res.json()) as { url: string };
+  return b.get(b.back(p, url));
+}
+// The account that waits for the click, as the page reads it.
+export async function offered(
+  srv: TestServer,
+  session: string,
+  name: string,
+): Promise<{ id: string; name: string | null; email: string | null } | null> {
+  const wire = (await account(srv, session, name)) as unknown as {
+    offered: { id: string; name: string | null; email: string | null } | null;
+  };
+  return wire.offered;
+}
+// The click on "Connect this account": [status, code].
+export async function confirmOffer(
+  srv: TestServer,
+  session: string,
+  name: string,
+  offer: unknown,
+): Promise<[number, unknown]> {
+  const r = await api(
+    srv,
+    `/api/users/${encodeURIComponent(name)}/company-account/confirm`,
+    { method: "POST", session, body: { offer } },
+  );
+  return [r.status, code(r)];
+}
+export async function connect(
+  srv: TestServer,
+  session: string,
+  name: string,
+  p: OidcTestProvider,
+): Promise<void> {
+  await bringAccount(srv, session, name, p);
+  const offer = await offered(srv, session, name);
+  expect(await confirmOffer(srv, session, name, offer?.id)).toEqual([
+    204,
+    undefined,
+  ]);
+}
+
+// One more session of a member, by a sign-in link.
+export async function anotherSession(name: string): Promise<string> {
+  const mint = await mintInvite({
+    userId: idOf(name),
+    createdBy: null,
+    kind: "owner",
+    ttlMs: INVITE_TTL_MS,
+    callerSessionIdHash: null,
+  });
+  if (!mint.ok) throw new Error(`mint: ${mint.error}`);
+  const acc = await acceptInvite(mint.rawToken, { userAgent: "test" });
+  if (!acc.ok) throw new Error(`accept: ${acc.error}`);
+  return acc.rawSessionId;
+}
+
+export const idOf = (name: string) => getUserByName(name)!.id;
+
+// Every file under the company sign-in folder: path from the state root, mode
+// and text.
+export function storedFiles(
+  srv: TestServer,
+): { path: string; mode: number; text: string }[] {
+  const dir = join(srv.stateRoot, "company-sign-in");
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => {
+      const file = join(e.parentPath, e.name);
+      return {
+        path: file.slice(srv.stateRoot.length + 1),
+        mode: statSync(file).mode & 0o777,
+        text: readFileSync(file, "utf8"),
+      };
+    });
+}
+
+export { ORIGIN, api, code, fx };

@@ -23,6 +23,7 @@ export function MemberEmailField({
   pendingSignIn,
   disabled,
   readOnly = false,
+  noLinks = false,
 }: {
   editor: MemberEmailEditor;
   // The member never signed in: a save mails nothing.
@@ -31,6 +32,8 @@ export function MemberEmailField({
   disabled: boolean;
   // A member on their own record: the address and its state, no input.
   readOnly?: boolean;
+  // The member signs in with a company account: no link goes to the address.
+  noLinks?: boolean;
 }) {
   const { t, rich } = useI18n();
   const { saved } = editor;
@@ -59,9 +62,11 @@ export function MemberEmailField({
   return (
     <div data-member-email="" style={{ marginTop: 18 }}>
       <h5 style={settingsSectionTitle}>{t("settings.memberEmail.title")}</h5>
-      <p style={{ ...dialogHint, margin: "0 0 8px" }}>
-        {t("settings.memberEmail.hint")}
-      </p>
+      {!noLinks && (
+        <p style={{ ...dialogHint, margin: "0 0 8px" }}>
+          {t("settings.memberEmail.hint")}
+        </p>
+      )}
       {editor.loadFailed ? (
         <p style={{ ...dialogHint, margin: 0 }}>
           {t("settings.memberEmail.loadFailed")}

@@ -334,6 +334,7 @@ import { deniedCommandRunHandlers } from "./routes/handlers/denied-command-runs.
 import { officeAskHistory } from "./ask-history.ts";
 import { pagerSettingsHandlers } from "./routes/handlers/pager-settings.ts";
 import { memberEmailHandlers } from "./routes/handlers/member-email.ts";
+import { companySignInHandlers } from "./routes/handlers/company-sign-in.ts";
 import { setOnMailFailureStreak } from "./mail/mail-send.ts";
 import {
   openEmailCapPage,
@@ -3989,6 +3990,14 @@ function buildExecutorDeps(
       },
       hosted: () =>
         isHostedAccess(installKind, loadServerConfig().publicOrigin),
+    }),
+  );
+
+  register(
+    companySignInHandlers({
+      userIdForUsername: (username) =>
+        buildLiveGuardDeps().userIdForUsername(username),
+      switched: () => resendSessionContexts(),
     }),
   );
 

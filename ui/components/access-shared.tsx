@@ -264,6 +264,7 @@ const SESSION_SOURCE_LABEL: Record<SessionSource, PlainMessageKey> = {
   email: "settings.sessionSource.email",
   admin: "settings.sessionSource.admin",
   claim: "settings.sessionSource.claim",
+  company: "settings.sessionSource.company",
 };
 
 export function InvitesTable({

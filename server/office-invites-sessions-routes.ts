@@ -60,6 +60,20 @@ function mintErr(r: MintErr): {
   switch (r.code) {
     case "USER_NOT_FOUND":
       return { ok: false, status: 404, error: r.error };
+    case "COMPANY_ACCOUNT_ONLY":
+      return {
+        ok: false,
+        status: 409,
+        code: "company_account_only",
+        error: r.error,
+      };
+    case "RECORDS_UNREADABLE":
+      return {
+        ok: false,
+        status: 503,
+        code: "records_unreadable",
+        error: r.error,
+      };
     // The caller's session ended while the request ran (an admin revoke, a
     // member delete): the same answer as a request with no session.
     case "CALLER_SIGNED_OUT":

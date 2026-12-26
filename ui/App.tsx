@@ -93,6 +93,7 @@ import { isValidDesk, isBackSeat, hasBackRoom } from "../shared/desks.ts";
 import { cycleAgent, cycleListAgent } from "./agent-cycle.ts";
 import {
   pageForLocation,
+  settingsDoorForSearch,
   pageForPath,
   isOverviewPath,
   overviewPathFor,
@@ -298,7 +299,16 @@ export function App({ routing = true }: { routing?: boolean }) {
   // dialog - the bar's Theme and Room buttons, a room tab, the update
   // pill - now names a row instead, and the page opens there.
   const [settingsTarget, setSettingsTarget] = useState<SettingsTarget | null>(
-    null,
+    () => {
+      switch (settingsDoorForSearch(window.location.search)) {
+        case "company-sign-in":
+          return { kind: "section", section: "signIn", fromCompanyTest: true };
+        case "company-account":
+          return { kind: "self", part: "signIn" };
+        case null:
+          return null;
+      }
+    },
   );
   // Bumped by every door into Settings and used as the page's key, so a door
   // taken while Settings is open mounts a fresh page on its own target.

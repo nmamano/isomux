@@ -4,6 +4,7 @@
 // server/isomux-office.ts, which registers them and keeps their
 // userDeleteNotSelfOwner and userDeleteNotLastOwner preconditions.
 import { removeMemberEmail } from "./mail/member-emails.ts";
+import { dropCompanyToken } from "./company-sign-in/accounts.ts";
 import { hasMemberOsUser, memberOsUserState } from "./member-os-users.ts";
 import {
   memberOsUserView,
@@ -1211,6 +1212,9 @@ export function createUsersRoutes(
             if (wouldDeleteLeaveNoOwner(target.id)) return lastOwnerRecord;
             extensionService?.store.revoke(target.id);
             computerService?.store.revoke(target.id);
+            // The company account's record stays: it says whom an owner
+            // removed (company-sign-in/rules.ts).
+            dropCompanyToken(target.id);
             deleteUserById(target.id);
             return null;
           });

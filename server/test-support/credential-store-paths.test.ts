@@ -55,6 +55,16 @@ function seedStore(root: string) {
   const whatsapp = join(root, "whatsapp", "u-test", "auth", "creds.json");
   // A member's Discord bot tokens (task 7fd44c30).
   const discord = join(root, "discord", "u-test", "bots.json");
+  // Company sign-in's client secret, and the refresh tokens where a lock or a
+  // restored copy moves them (task ab6183d8).
+  const companySecret = join(root, "company-sign-in", "client-secret");
+  const locked = join(root, "lockdown-x", "company-sign-in", "client-secret");
+  const restored = join(
+    root,
+    "restored-x",
+    "company-sign-in",
+    "refresh-tokens.json",
+  );
   for (const path of [
     store,
     user,
@@ -64,6 +74,9 @@ function seedStore(root: string) {
     appToken,
     whatsapp,
     discord,
+    companySecret,
+    locked,
+    restored,
   ])
     mkdirSync(join(path, ".."), { recursive: true });
   // A one-line JSON store holds no "=": a dotenv parser would quote it.
@@ -83,6 +96,8 @@ function seedStore(root: string) {
     discord,
     `[{"id":"1","name":"b","token":"${FAKE}","addedAt":1}]`,
   );
+  for (const path of [companySecret, locked, restored])
+    writeFileSync(path, `{"id":"${FAKE}"}`);
   // The app's launcher, beside it: not a credential.
   writeFileSync(join(root, "apps", "units", "hello.sh"), "exec true\n");
   const linkDir = join(root, "linked");
@@ -100,6 +115,9 @@ function seedStore(root: string) {
     appToken,
     whatsapp,
     discord,
+    companySecret,
+    locked,
+    restored,
     link,
     viaDirLink: join(dirLink, "office.json"),
     dotDot: join(root, "linked", "..", "secrets", "office.json"),

@@ -23,7 +23,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 /** The state-root marker's file name. */
 export const LOCK_MARKER_FILE = "LOCKDOWN";
@@ -47,13 +47,16 @@ export const LOCKDOWN_DISABLED_APPS_FILE = "apps-disabled-by-lock.json";
 /** The prefix of the directory a lock moves the credential files into. */
 export const LOCKDOWN_DIR_PREFIX = "lockdown-";
 /** Credential files a lock moves aside: sign-in sessions, API tokens,
- *  invites, browser extension pairings, paired computers. */
+ *  invites, browser extension pairings, paired computers, and company
+ *  sign-in's client secret and refresh tokens. */
 export const QUARANTINED_FILES = [
   "sessions.json",
   "api-tokens.json",
   "invites.json",
   "browser-connections.json",
   "computers.json",
+  "company-sign-in/client-secret",
+  "company-sign-in/refresh-tokens.json",
 ] as const;
 
 /** A marker's body. */
@@ -215,6 +218,7 @@ export function quarantineCredentials(
   const dir = newQuarantineDir(stateRoot, now, prefix);
   const moved: string[] = [];
   for (const name of present) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true, mode: 0o700 });
     renameSync(join(stateRoot, name), join(dir, name));
     moved.push(name);
   }

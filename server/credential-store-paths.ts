@@ -28,6 +28,9 @@ const STORE_DIRS = [
   // The office's mail account (its password) and the members' sign-in
   // emails (task 3be8a01f).
   "mail",
+  // Company sign-in: the client secret, the refresh tokens and the members'
+  // company accounts (task ab6183d8).
+  "company-sign-in",
 ] as const;
 
 // The app token files: the .env files directly in this directory. The
@@ -59,6 +62,13 @@ function isAtOrBelow(path: string, root: string): boolean {
   return path === root || path.startsWith(root + "/");
 }
 
+// Where a path in a folder of a lock or a restored copy (lockdown.ts
+// quarantineCredentials) was before: company sign-in's secrets move there.
+function movedFrom(path: string, root: string): string {
+  const rest = path.slice(root.length + 1);
+  return join(root, rest.replace(/^(?:lockdown|restored)-[^/]+\//, ""));
+}
+
 // True when an absolute path names one of the credential directories or a
 // file below it, before or after symlinks are resolved. A relative path is
 // never one: callers resolve it against their own cwd first.
@@ -73,7 +83,9 @@ export function isCredentialStorePath(path: string): boolean {
       (root) =>
         // Most paths are outside the state root: they end here.
         isAtOrBelow(candidate, root) &&
-        (STORE_DIRS.some((dir) => isAtOrBelow(candidate, join(root, dir))) ||
+        (STORE_DIRS.some((dir) =>
+          isAtOrBelow(movedFrom(candidate, root), join(root, dir)),
+        ) ||
           (dirname(candidate) === join(root, APP_TOKEN_DIR) &&
             candidate.endsWith(".env"))),
     ),

@@ -235,6 +235,13 @@ describe("the MCP sign-in return", () => {
       "asks",
     );
   });
+
+  it("opens Settings on the way back from a company sign-in, for its two doors only", () => {
+    for (const door of ["company-sign-in", "company-account"])
+      expect(pageForLocation("/", `?settings=${door}`)).toBe("settings");
+    for (const search of ["?settings=elsewhere", "?settings=", "?settings"])
+      expect([search, pageForLocation("/", search)]).toEqual([search, null]);
+  });
 });
 
 describe("pathForPage", () => {

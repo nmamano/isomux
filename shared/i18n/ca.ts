@@ -1267,6 +1267,87 @@ Coses que pots fer per ell:
   "settings.members.newEmailHint": "(opcional)",
   "settings.members.newEmailShown": "Es desarà com a {email}",
   "settings.members.newEmailInvalid": "Escriu una sola adreça de correu.",
+  "settings.companySignIn.title": "Inici de sessió d'empresa",
+  "settings.companySignIn.hint":
+    "Els membres inicien la sessió amb el seu compte al proveïdor de la teva empresa. L'oficina troba un membre pel seu correu d'inici de sessió confirmat, o ell mateix connecta el compte a Configuració → Tu → Inici de sessió. Els propietaris han de connectar el seu.",
+  "settings.companySignIn.redirectAddress": "Adreça de redirecció",
+  "settings.companySignIn.redirectHint": "Registra-la al teu proveïdor.",
+  "settings.companySignIn.redirectNeedsUrl":
+    "Primer activa l'accés extern, amb un URL públic (Configuració → Oficina → Adreça).",
+  "settings.companySignIn.oktaAddress": "Adreça d'Okta",
+  "settings.companySignIn.issuerAddress": "Adreça de l'emissor (issuer)",
+  "settings.companySignIn.tenantId": "ID del directori (tenant)",
+  "settings.companySignIn.googleDomain": "Domini de l'empresa",
+  "settings.companySignIn.clientId": "ID de client",
+  "settings.companySignIn.clientSecret": "Secret de client",
+  "settings.companySignIn.test": "Prova l'inici de sessió",
+  "settings.companySignIn.saveAndTest": "Desa i prova l'inici de sessió",
+  "settings.companySignIn.testHint":
+    "Inicies la sessió al proveïdor i tornes aquí. Si el proveïdor mostra un error, revisa-hi l'adreça de redirecció.",
+  "settings.companySignIn.enable": "Habilita l'inici de sessió d'empresa",
+  "settings.companySignIn.needsProvider":
+    "Per activar-lo, primer introdueix els valors del proveïdor i prova'ls.",
+  "settings.companySignIn.needsTest":
+    "Per activar-lo, primer prova l'inici de sessió.",
+  "settings.companySignIn.newWaits":
+    "Els valors nous no s'utilitzen fins que els provis i facis clic a Utilitza els valors nous.",
+  "settings.companySignIn.useNew": "Utilitza els valors nous",
+  "settings.companySignIn.dropNew": "Descarta els valors nous",
+  "settings.companySignIn.notLive":
+    "Activat, però ningú pot iniciar la sessió així fins que es configurin els valors del proveïdor i l'URL públic.",
+  "settings.companySignIn.loadFailed":
+    "No s'ha pogut carregar la configuració de l'inici de sessió d'empresa.",
+  "settings.companySignIn.unreadable":
+    "L'oficina no pot llegir els seus fitxers d'inici de sessió d'empresa. Restaura'ls des d'una còpia de seguretat.",
+  "settings.companySignIn.passed": "Prova superada",
+  "settings.companySignIn.testFailed": "La prova ha fallat",
+  "settings.companySignIn.signedInAs": "Has iniciat la sessió com a {account}.",
+  "settings.companySignIn.notVerified":
+    "El proveïdor no confirma aquest correu, de manera que l'oficina no pot trobar els membres per correu. Ells connecten els seus comptes a Configuració → Tu → Inici de sessió.",
+  "settings.companySignIn.connectedToYou":
+    "Aquest compte està connectat amb tu.",
+  "settings.companySignIn.connectToMe": "Connecta aquest compte amb mi",
+  "settings.companySignIn.valuesChanged":
+    "Els valors han canviat després d'aquesta prova.",
+  "settings.companySignIn.reason.unreachable":
+    "El proveïdor no respon. Revisa l'adreça.",
+  "settings.companySignIn.reason.badIssuer":
+    "L'adreça o l'ID del proveïdor no és correcte.",
+  "settings.companySignIn.reason.badClient":
+    "L'ID de client o el secret de client és incorrecte, o el secret ha caducat.",
+  "settings.companySignIn.reason.notAssigned":
+    "El proveïdor ha rebutjat el teu compte. Dona-hi accés a l'aplicació.",
+  "settings.companySignIn.reason.noRefreshToken":
+    "El proveïdor no ha enviat cap refresh token, que l'oficina necessita. A Okta, activa el tipus de concessió Refresh Token de l'aplicació.",
+  "settings.companySignIn.reason.refreshFailed":
+    "L'inici de sessió ha funcionat, però el proveïdor s'ha negat a renovar-lo.",
+  "settings.companySignIn.reason.tooManyGroups":
+    "El teu compte és a més grups dels que envia Microsoft Entra. Configura l'aplicació perquè enviï només els grups que té assignats.",
+  "settings.companySignIn.reason.wrongDomain":
+    "Aquest compte no pertany al domini de l'empresa.",
+  "settings.companySignIn.reason.badToken":
+    "La resposta del proveïdor no ha passat una comprovació de seguretat.",
+  "settings.companySignIn.reason.providerError":
+    "El proveïdor ha respost amb un error.",
+  "settings.companyAccount.title": "Compte d'empresa",
+  "settings.companyAccount.hint":
+    "Inicia la sessió en aquesta oficina amb el teu compte d'empresa.",
+  "settings.companyAccount.none": "Sense connectar",
+  "settings.companyAccount.connect": "Connecta el compte d'empresa",
+  "settings.companyAccount.connected": "Connectat: {account}",
+  "settings.companyAccount.noAddress": "sense nom ni correu",
+  "settings.companyAccount.askOwner": "Un propietari el pot desconnectar.",
+  "settings.companyAccount.disconnect": "Desconnecta",
+  "settings.companyAccount.question": "Vols connectar {account} amb {member}?",
+  "settings.companyAccount.onlyWayIn":
+    "Mentre l'inici de sessió d'empresa estigui activat, només inicies la sessió en aquesta oficina amb aquest compte. Els teus enllaços d'inici de sessió sense fer servir deixen de funcionar.",
+  "settings.companyAccount.confirm": "Connecta",
+  "settings.companyAccount.loadFailed":
+    "No s'ha pogut carregar el compte d'empresa.",
+  "settings.devices.companyHint":
+    "Inicies la sessió amb el teu compte d'empresa. Obre {address} al dispositiu nou.",
+  "settings.invites.companyAccountOnly":
+    "{name} només inicia la sessió amb el seu compte d'empresa.",
   "settings.memberEmail.title": "Correu d'inici de sessió",
   "settings.memberEmail.placeholder": "nom@example.com",
   "settings.memberEmail.hint":
@@ -1297,6 +1378,7 @@ Coses que pots fer per ell:
   "settings.sessionSource.email": "Codi per correu",
   "settings.sessionSource.admin": "Ordre al servidor",
   "settings.sessionSource.claim": "Configuració de l'oficina",
+  "settings.sessionSource.company": "Compte d'empresa",
   "mail.confirm.subject":
     "Confirma el teu correu d'inici de sessió per a {office}",
   "mail.confirm.body":
@@ -5499,6 +5581,29 @@ Coses que pots fer per ell:
     "Aquest codi no funciona. Escriu el codi del correu més recent o demana'n un de nou.",
   "preAuth.emailCode.submit": "Inicia la sessió",
   "preAuth.emailCode.label": "Codi del correu",
+  "preAuth.company.button": "Inicia la sessió amb el teu compte d'empresa",
+  "preAuth.company.heading": "No has iniciat la sessió",
+  "preAuth.company.again":
+    "Aquest inici de sessió ja no és vàlid. Torna-ho a provar.",
+  "preAuth.company.changed":
+    "L'inici de sessió d'empresa està desactivat o la seva configuració ha canviat. Torna-ho a provar.",
+  "preAuth.company.busy":
+    "Ara mateix hi ha massa inicis de sessió. Torna-ho a provar d'aquí a un minut.",
+  "preAuth.company.unreachable":
+    "L'oficina no pot connectar amb el servei d'inici de sessió de la teva empresa. Torna-ho a provar més tard.",
+  "preAuth.company.notAllowed":
+    "El teu compte d'empresa no té accés a aquesta oficina. Pregunta-ho al teu equip d'IT.",
+  "preAuth.company.unknownPerson":
+    "Cap membre d'aquesta oficina té el teu compte d'empresa. Ja n'ets membre? Inicia la sessió d'una altra manera i connecta el compte a Configuració. Si no, demana a un propietari de l'oficina que t'hi afegeixi.",
+  "preAuth.company.setUp":
+    "L'inici de sessió d'empresa no està ben configurat. Avisa un propietari de l'oficina.",
+  "preAuth.company.records":
+    "L'oficina no pot llegir els seus registres d'inici de sessió. Avisa un propietari de l'oficina.",
+  "preAuth.company.notSaved":
+    "L'oficina no ha pogut desar el teu inici de sessió. Torna-ho a provar o avisa un propietari de l'oficina.",
+  "preAuth.company.conflictHeading": "Has iniciat la sessió com a {current}",
+  "preAuth.company.conflictBody":
+    "Per iniciar la sessió com a {other}, primer tanca la sessió.",
   "preAuth.login.title": "iniciar la sessió",
   "preAuth.login.openInvite":
     "Obre un enllaç d'invitació per iniciar la sessió en aquest dispositiu.",
@@ -5577,6 +5682,9 @@ Coses que pots fer per ell:
   "preAuth.confirmLinkError.expired": "Enllaç de confirmació caducat",
   "preAuth.confirmLinkError.consumed": "Enllaç de confirmació ja utilitzat",
   "preAuth.confirmLinkError.notFound": "L'enllaç de confirmació ja no és vàlid",
+  "preAuth.confirmEmail.signInFirstHeading": "Primer inicia la sessió",
+  "preAuth.confirmEmail.signInFirstBody":
+    "Per confirmar {address}, inicia la sessió a l'oficina i torna a obrir aquest enllaç.",
   "preAuth.confirmEmail.conflictHeading":
     "Aquest enllaç és per a un altre membre",
   "preAuth.confirmEmail.conflictBody":
