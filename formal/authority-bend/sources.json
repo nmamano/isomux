@@ -36,7 +36,7 @@
     {
       "path": "server/identity/agent-fit.ts",
       "symbols": {
-        "AGENT_WRITE_FIT_TABLE": "2e515c0a75fc6687347a38c7ac0ba232e04c5f4f4c5eb40a85dfd83b4d99bf02",
+        "AGENT_WRITE_FIT_TABLE": "acdc96888a01ad7ba2622af41f4b81caf002dba76c60057423590575092b495e",
         "FILE_FIT": "c31f591a4f45ff50052acb6c581ab43d563cdd9700897efd741e37beb74b85e7",
         "writesAsData": "5e9529ef0a963feec320089141e9776bc8ba5867d4c94839b29f33592eac0b65",
         "runMessageIsData": "126f859dcbc5440ed352c059bcca3b4c837e4aa1d3585c4eba11fcaedb680441",
@@ -83,8 +83,7 @@
     {
       "path": "server/office-apps.ts",
       "symbols": {
-        "appsMayRunFor": "b93a579316d291192ed0cfad2d56dca765f9b85fdd92b6af53fdc295254d8314",
-        "stopAppsThatMayNotRun": "994f7a4c94f88a38bfed81011e28fddc6d18d0b2a7733a829a759b07988c8108"
+        "stopAppsThatMayNotRun": "d35e16adee9aaebe9ad9ae4bd16e6647deb2eb2f118104f112845e0974f28a69"
       }
     },
     {
@@ -126,9 +125,9 @@
     {
       "path": "server/agent-manager.ts",
       "symbols": {
-        "createAgentManager.sendMessage": "487d164a9a70fa5fde4e71deed2b0b106be85c2c5e7b45e5bdc8fddded50db9d",
+        "createAgentManager.sendMessage": "67ce2d3b1e14a3a6da411726af2841d45664bc5d3f31c5ca07625b78e8b7ddcc",
         "createAgentManager.setAccess": "ea9b635878470fbd4765f549b824d3e77c2fd6500dc60d3a1a4d68ac4f742eb2",
-        "createAgentManager.setManager": "f6f81af486126998bf7a21608f44d6e44b88be4f24f46546bc74611d3afbf382",
+        "createAgentManager.setManager": "2145ffdb11997e45489ff18b6e2c82f08570abb7b499b8d789141dbe97805b72",
         "createAgentManager.setPrivileged": "aa126b8010cf7c0d1a905fc379ba1308031870c972ca4ac6b3a2ff58043c7da5"
       }
     },
@@ -163,6 +162,12 @@
     {
       "path": "server/policy/rules/target.cedar",
       "file": "2827eeb927a49147ce1833ca18a4a6a600646ef7d3a3cfa2ccecbd08e08923d0"
+    },
+    {
+      "path": "server/app-may-run.ts",
+      "symbols": {
+        "appsMayRunFor": "b54a3b3e6641f7662b47e1a783b76be21aa52a7733f2111882be215f9c17436c"
+      }
     }
   ]
 }

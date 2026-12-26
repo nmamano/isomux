@@ -5,7 +5,8 @@
 // move, so no app writes its data during the copy; the install on the new
 // host comes after, with a new token (the old one is never read back from
 // the member's home) and the secrets written again from the store. An app
-// starts on the new host only when it ran before. Its data moves with the
+// starts on the new host only when it ran before and may run now
+// (app-may-run.ts). Its data moves with the
 // member's other files (member-move.ts trees, member-move-out.ts sources).
 
 import { join } from "node:path";
@@ -59,7 +60,7 @@ export interface MemberAppMoveDeps {
     | "states"
     | "teardown"
     | "install"
-    | "regenerate"
+    | "installStopped"
     | "forget"
     | "canRun"
     | "ensureDataDir"
@@ -256,10 +257,10 @@ export function appsArrive(
     try {
       deps.supervisor.ensureDataDir(record);
       if (entry.running) deps.supervisor.install(record);
-      else deps.supervisor.regenerate(record);
+      else deps.supervisor.installStopped(record);
     } catch (error) {
       log(
-        `[apps] "${record.name}" could not be installed on its owner's new host: ${(error as Error).message}`,
+        `[apps] "${record.name}" does not run on its owner's new host: ${(error as Error).message}`,
       );
     }
   }

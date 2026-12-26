@@ -157,6 +157,18 @@ export class AppSupervisorError extends Error {
   }
 }
 
+const RUN_REFUSALS: ReadonlySet<AppErrorCode> = new Set<AppErrorCode>([
+  "owner_gone",
+  "owner_pack_no_apps",
+  "folder_not_allowed",
+]);
+
+// `error` says that the app may not run (appRunRefusal in app-may-run.ts). From
+// an install or a reinstall: its files are written, and it stays stopped.
+export function isRunRefusal(error: unknown): boolean {
+  return error instanceof AppSupervisorError && RUN_REFUSALS.has(error.code);
+}
+
 const failed = (what: string, detail: string): AppSupervisorError =>
   new AppSupervisorError(
     "supervisor_failed",

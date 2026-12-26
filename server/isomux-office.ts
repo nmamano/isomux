@@ -748,6 +748,7 @@ import { isolationStopping } from "./app-isolation.ts";
 import {
   appProcessStarted,
   refuseAppThatMayNotRun,
+  refuseMovingApp,
   stopAppsThatMayNotRun,
   appWidgetMetadata,
   appOwnerReachable,
@@ -4208,10 +4209,10 @@ function buildExecutorDeps(
       now: () => Date.now(),
       install: (record) => appSupervisor.install(record),
       // Each verb that runs a new process moves the widget's revision, so an
-      // open app frame reloads after the turn (task d7ac4f73). A member's app
-      // runs only while their pack has apps write.
+      // open app frame reloads after the turn (task d7ac4f73). An app that may
+      // not run gets its files and a refusal (app-supervisor-router.ts).
       reinstall: (record) => {
-        refuseAppThatMayNotRun(record.name);
+        refuseMovingApp(record);
         appSupervisor.reinstall(record);
         appProcessStarted(record.name);
       },
@@ -6869,12 +6870,8 @@ function runBackgroundBoot(
   agentManager.setMemberCeilingClamp(memberCeiling.clampedGrant);
   agentManager.setSessionFolderRefusal(sessionFolderRefusal);
   agentManager.setPlacementFolderRefusal(cwdFolderRefusal);
-  // The apps of a member whose pack has no apps write stay stopped across a
-  // reboot or a crash between a pack save and its stops. An isolated
-  // member's apps get both passes at their runner's connect
-  // (reconcileMemberApps).
-  stopAppsThatMayNotRun(appOwnerReachable);
-  // The first boot after an unlock starts the apps the lock stopped.
+  // The first boot after an unlock starts the apps the lock stopped. An
+  // isolated member's start at their runner's connect (reconcileMemberApps).
   startAppsAfterLock((name) => {
     const app = appRegistry.get(name);
     return !app || appOwnerReachable(app);

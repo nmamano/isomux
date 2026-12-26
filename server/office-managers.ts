@@ -95,6 +95,7 @@ import {
   createAppSupervisorRouter,
   type AppSupervisorRouter,
 } from "./app-supervisor-router.ts";
+import { appRunRefusal } from "./app-may-run.ts";
 import { appRegistry, setMemberAppData } from "./app-registry.ts";
 import { hostFor, memberAppRunner } from "./member-hosts.ts";
 import { memberRuntimeBinDir } from "./member-runtime.ts";
@@ -491,6 +492,10 @@ export function createManagers(
       };
     },
     memberName: (userId) => getUserById(userId)?.name ?? userId,
+    startRefusal: (name) => {
+      const app = appRegistry.get(name);
+      return app ? appRunRefusal(app) : null;
+    },
     isolation: officeIsolation,
     agentHost: hostFor,
     memberSupervisor: startOpts.memberAppSupervisor,

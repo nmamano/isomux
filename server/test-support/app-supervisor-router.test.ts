@@ -14,7 +14,9 @@
 // - the delete asks her host fresh, never the held answer;
 // - states ask each host once; appUid names the uid that runs the app;
 // - a lock disables and the unlock enables only the office's apps, and only
-//   where the office's supervisor has the enabled bit (task 367596bc).
+//   where the office's supervisor has the enabled bit (task 367596bc);
+// - an app that may not run is started by no verb, on either host, and its
+//   unit still follows its record (task 009f2031).
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -80,6 +82,8 @@ function setup(
     // The office's units that are enabled: the office's supervisor gets the
     // lock's enabled bit (a systemd host), with each query and change logged.
     enabled?: string[];
+    // The names of the apps that may not run now.
+    barred?: Set<string>;
   } = {},
 ) {
   const apps = opts.apps ?? [record(), OFFICE_APP];
@@ -140,6 +144,10 @@ function setup(
     anyIsolated: () => opts.isolated ?? true,
     target: (userId) => (userId === ALICE ? target() : { kind: "office" }),
     memberName: (userId) => (userId === ALICE ? "Alice" : userId),
+    startRefusal: (name) =>
+      opts.barred?.has(name)
+        ? new AppSupervisorError("owner_pack_no_apps", `${name} is barred`)
+        : null,
     memberHostCall: () => connect(),
     log: () => {},
   });
@@ -317,6 +325,111 @@ describe("the router sends each app to its owner's host", () => {
       ["start:hello"],
       0,
     ]);
+  });
+});
+
+// Task 009f2031. The one gate on every start: each path that starts an app
+// (register, a boot pass, a move, an unlock) calls one of these four verbs.
+describe("an app that may not run", () => {
+  const UNIT_DIR = join(HOME, ".config", "systemd", "user");
+  const unitOf = (runner: FakeMemberRunner) => {
+    const node = runner.fs.get(join(UNIT_DIR, unitNameOf(runner)));
+    return node?.kind === "file" ? node.text : "";
+  };
+  const unitNameOf = (runner: FakeMemberRunner) =>
+    runner
+      .appFiles("hello")
+      .find((p) => dirname(p) === UNIT_DIR)
+      ?.slice(UNIT_DIR.length + 1) ?? "none";
+  const linked = (runner: FakeMemberRunner) =>
+    runner.appFiles("hello").some((p) => p.includes(".wants/"));
+  const starts = (runner: FakeMemberRunner) =>
+    verbs(runner).filter((v) => /(?:start|restart)$/.test(v));
+
+  // MUTANTS: the gate left out of start or of restart (dies on that verb's
+  // code); the refusal thrown after the call (dies on the starts).
+  it.each(["start", "restart"] as const)(
+    "a %s throws the refusal and asks her systemd for nothing",
+    (verb) => {
+      const barred = new Set<string>();
+      const s = setup({ barred });
+      s.router.install(record());
+      s.router.stop("hello");
+      const runner = s.runner();
+      const before = runner.requests.length;
+      barred.add("hello");
+      expect(codeOf(() => s.router[verb]("hello"))).toBe("owner_pack_no_apps");
+      expect(runner.requests.length).toBe(before);
+      // The control: the same call when it may run again.
+      barred.clear();
+      s.router[verb]("hello");
+      expect(s.router.states(["hello"]).get("hello")?.state).toBe("running");
+    },
+  );
+
+  // Nothing of the app is on the host: after a move's teardown, or a
+  // register whose unit was never written.
+  // MUTANTS: the refusal before the files (dies on the unit); no enable, or
+  // the router's own enable, which skips a member's app (dies on the link:
+  // after a later Start the app would not survive a reboot of the box);
+  // install or reinstall called as is (dies on the starts).
+  it.each(["install", "reinstall"] as const)(
+    "a %s with no unit writes and enables the unit, starts nothing and throws the refusal",
+    (verb) => {
+      const barred = new Set(["hello"]);
+      const s = setup({ barred });
+      expect(codeOf(() => s.router[verb](record()))).toBe("owner_pack_no_apps");
+      const runner = s.runner();
+      expect(unitNameOf(runner)).not.toBe("none");
+      expect([linked(runner), starts(runner)]).toEqual([true, []]);
+      expect(s.router.states(["hello"]).get("hello")?.state).toBe("stopped");
+      // The right comes back: a Start is enough.
+      barred.clear();
+      s.router.start("hello");
+      expect(s.router.states(["hello"]).get("hello")?.state).toBe("running");
+    },
+  );
+
+  it("a reinstall gives a stopped app's unit the new limits", () => {
+    const barred = new Set<string>();
+    const s = setup({ barred });
+    s.router.install(record({ memoryMb: 256 }));
+    s.router.stop("hello");
+    const before = unitOf(s.runner());
+    barred.add("hello");
+    const starting = starts(s.runner()).length;
+    codeOf(() => s.router.reinstall(record({ memoryMb: 512 })));
+    const after = unitOf(s.runner());
+    expect([before.includes("512M"), after.includes("512M")]).toEqual([
+      false,
+      true,
+    ]);
+    expect(starts(s.runner()).length).toBe(starting);
+  });
+
+  // MUTANT: the gate only on the route to a member's host.
+  it("the office's apps: no verb starts one, and only the app that is barred is refused", () => {
+    const second = { ...OFFICE_APP, name: "office-two", port: 21002 };
+    const s = setup({
+      apps: [OFFICE_APP, second],
+      enabled: [],
+      barred: new Set(["office-app"]),
+    });
+    const app = OFFICE_APP;
+    for (const call of [
+      () => s.router.install(app),
+      () => s.router.reinstall(app),
+      () => s.router.start(app.name),
+      () => s.router.restart(app.name),
+    ])
+      expect(codeOf(call)).toBe("owner_pack_no_apps");
+    const running = (calls: string[]) =>
+      calls.filter((c) => /^(?:install|reinstall|start|restart):/.test(c));
+    expect(running(s.office.calls)).toEqual([]);
+    expect(s.office.unitFiles.has(app.name)).toBe(true);
+    expect(new Set(s.bit.changes)).toEqual(new Set(["enable:office-app"]));
+    s.router.install(second);
+    expect(running(s.office.calls)).toEqual(["install:office-two"]);
   });
 });
 

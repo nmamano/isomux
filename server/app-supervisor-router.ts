@@ -64,6 +64,9 @@ export interface AppSupervisorRouterDeps {
   anyIsolated: () => boolean;
   target: (userId: string) => AppOwnerTarget;
   memberName: (userId: string) => string;
+  // Why the app may not run now (app-may-run.ts), or null. Every start, restart,
+  // install and reinstall asks it.
+  startRefusal: (appName: string) => Error | null;
   // The member's host, for calls that do not block (hostFor).
   agentHost?: (userId: string) => AgentHost;
   // The sandbox of a member's app (app-isolation-host.ts officeIsolation): the
@@ -89,6 +92,9 @@ export interface AppSupervisorRouterDeps {
 }
 
 export interface AppSupervisorRouter extends AppSupervisor {
+  // The app's files and an enabled unit, with no start: what an installed app
+  // that was stopped has.
+  installStopped(app: AppRecord): void;
   // The uid whose listening socket the relay accepts for the app, or null
   // when there is none to accept (the relay refuses).
   appUid(appName: string): number | null;
@@ -267,6 +273,25 @@ export function createAppSupervisorRouter(
   }
   const byName = (appName: string) => supervisorFor(routeName(appName));
 
+  // On the app's own host: the enable of the router leaves out a member's app.
+  function installStopped(app: AppRecord): void {
+    const supervisor = supervisorFor(routeOwner(app.userId));
+    supervisor.regenerate(app);
+    supervisor.enable?.(app.name);
+  }
+  // An app that may not run is installed stopped, and the refusal is thrown.
+  function installAs(verb: "install" | "reinstall", app: AppRecord): void {
+    const refusal = deps.startRefusal(app.name);
+    if (!refusal) return supervisorFor(routeOwner(app.userId))[verb](app);
+    installStopped(app);
+    throw refusal;
+  }
+  function startAs(verb: "start" | "restart", appName: string): void {
+    const refusal = deps.startRefusal(appName);
+    if (refusal) throw refusal;
+    byName(appName)[verb](appName);
+  }
+
   // An app the office's own supervisor runs: no owner, or an owner with no
   // OS user of their own.
   const officeApp = (appName: string): boolean => {
@@ -298,8 +323,8 @@ export function createAppSupervisorRouter(
   return {
     ...enabledBit,
     unitName: (appName) => deps.office.unitName(appName),
-    install: (app: AppRecord) =>
-      supervisorFor(routeOwner(app.userId)).install(app),
+    install: (app: AppRecord) => installAs("install", app),
+    installStopped,
     provisionToken: (appName, raw) =>
       byName(appName).provisionToken(appName, raw),
     readToken: (appName) => byName(appName).readToken(appName),
@@ -340,7 +365,7 @@ export function createAppSupervisorRouter(
     regenerate: (app) => supervisorFor(routeOwner(app.userId)).regenerate(app),
     regenerateFiles: (app) =>
       supervisorFor(routeOwner(app.userId)).regenerateFiles(app),
-    reinstall: (app) => supervisorFor(routeOwner(app.userId)).reinstall(app),
+    reinstall: (app) => installAs("reinstall", app),
     // A member's app: what a failed move left on the office's host goes
     // first (each step is idempotent), then the member's host. A member
     // host with no user manager, asked now and proved by their runtime
@@ -365,9 +390,9 @@ export function createAppSupervisorRouter(
         );
       route.supervisor.removeFiles(appName);
     },
-    start: (appName) => byName(appName).start(appName),
+    start: (appName) => startAs("start", appName),
     stop: (appName) => byName(appName).stop(appName),
-    restart: (appName) => byName(appName).restart(appName),
+    restart: (appName) => startAs("restart", appName),
     states: (appNames) => {
       if (!deps.anyIsolated()) return deps.office.states(appNames);
       const owners = deps.owners(appNames);

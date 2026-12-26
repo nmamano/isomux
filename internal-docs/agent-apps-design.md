@@ -301,6 +301,13 @@ apps slow and nothing said why. An app from before that has no `CPUQuota`, and a
 `server/app-secrets.ts` brings its unit in line, and the daemon-reload gives the
 running app the new limits with no restart.
 
+An app runs only while its owner may run apps (`server/app-may-run.ts`). Every
+start goes through `server/app-supervisor-router.ts`, which asks that rule: an
+app that may not run gets its files and an enabled unit, and stays stopped. The
+first app step of a boot stops the ones that run. One start is outside the rule:
+systemd starts an enabled unit at a reboot of the server, before the office can
+check it.
+
 At its limit an app mostly swaps and gets slow, and the kernel kills nothing. So
 `memoryLimitHit` has two sources: the unit's stop hook, which notes a kill at the
 limit, and the app's cgroup counters, which show the time it waited for memory.

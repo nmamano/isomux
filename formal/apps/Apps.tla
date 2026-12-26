@@ -16,7 +16,7 @@
 (* invalidateAppRegistration), app-ws-relay.ts and app-proxy.ts (an open  *)
 (* connection and its recheck), the PATCH guard                            *)
 (* of routes/handlers/apps.ts, office-access-policy.ts canUserAccessApp,  *)
-(* office-apps.ts appsMayRunFor and the agent and member steps that       *)
+(* app-may-run.ts appsMayRunFor and the agent and member steps that       *)
 (* move apps (app-owner-move.ts, office-users-routes.ts delete). A public *)
 (* app is open to strangers from its sandbox: app-public.ts (the switch   *)
 (* and the door), app-isolation.ts (the move in and out, the boot pass).  *)
@@ -583,6 +583,9 @@ VARIABLES
                \* and a restart forgot it
     swKept,    \* a ghost: a removal found the app in a switch, and it stayed
                \* with the member (cleared by Delete)
+    pend,      \* a step that starts the app after a wait: "register" (the
+               \* folder check of a new app) or "move" (an app is torn down
+               \* until its files are on the new host; ran: it ran before)
     passThrew  \* at a removal, the pass of the app to the heir threw and
                \* left it with the member (a ghost, cleared by Delete)
 
@@ -590,12 +593,13 @@ vars == <<role, memLive, pack, grant, live, room, mgr, stop, ex, reg, lg,
           owner, creator, running, tok, cmdBy, cache, rows, olive, osid,
           booted, old, downPending, patch, codes, socks, recheck, n,
           restarts, rollbacks, last, passThrew,
-          pub, iso, unit, closed, sw, ssocks, holds, offLost, swKept>>
-pubVars == <<pub, iso, unit, closed, sw, ssocks, holds, offLost, swKept>>
+          pub, iso, unit, closed, sw, ssocks, holds, offLost, swKept, pend>>
+pubVars == <<pub, iso, unit, closed, sw, ssocks, holds, offLost, swKept, pend>>
 
 NoSwitch == [phase |-> "none", by |-> None, os |-> 0, was |-> FALSE,
              ran |-> FALSE, off |-> FALSE]
 NoEvent == [kind |-> "none"]
+NoPend == [kind |-> "none", ran |-> FALSE]
 NoPatch == [who |-> None, priv |-> FALSE, agent |-> None, ownerAtSet |-> None,
             ownerPrivAtSet |-> FALSE]
 
@@ -623,7 +627,7 @@ Init ==
     /\ passThrew = FALSE
     /\ pub = FALSE /\ iso = FALSE /\ unit = "plain" /\ closed = FALSE
     /\ sw = NoSwitch /\ ssocks = {} /\ holds = FALSE /\ offLost = FALSE
-    /\ swKept = FALSE
+    /\ swKept = FALSE /\ pend = NoPend
 
 -----------------------------------------------------------------------------
 (* Live facts *)
@@ -635,7 +639,7 @@ PackOf(u) == IF u = M /\ role = "member" /\ memLive[M] THEN pack ELSE "none"
 RoomReach(u, r) == memLive[u] /\ (RoleOf(u) = "owner" \/ r \in grant[u])
 Priv(x) == x \in Agents /\ stop[x] = "privileged"
 
-\* office-apps.ts appsMayRunFor: the app of a removed member (an owner id
+\* app-may-run.ts appsMayRunFor: the app of a removed member (an owner id
 \* with no record) may not run (task cfcb76f8).
 GoneMayRun == Bug("unknownMayRun")
 MayRunFor(u) ==
@@ -732,31 +736,80 @@ Bump == n' = n + 1
 
 \* register (apps.ts POST): by the owner member, or by agent A for its
 \* manager. A new createdAt; the label generation advances, except on an
-\* older server, which derives the deleted app's again.
-Register(by) ==
-    /\ Step /\ ~ex /\ memLive[M]
-    /\ by = "human" \/ (by = A /\ live[A] /\ mgr[A] = M
-                        /\ AgentLogic(stop[A], PackOf(M), TRUE, "manageApp"))
+\* older server, which derives the deleted app's again. `runs`: the install
+\* starts it.
+NewApp(by, runs) ==
     /\ ex' = TRUE /\ reg' = reg + 1
     /\ lg' = IF old THEN lg ELSE lg + 1
     /\ owner' = M
     /\ creator' = IF by = A THEN A ELSE None
-    /\ running' = MayRunFor(M) /\ tok' = TRUE
+    /\ running' = runs /\ tok' = TRUE
     /\ cmdBy' = [who |-> IF by = A THEN A ELSE "human",
                  priv |-> by = "human" \/ Priv(A), race |-> FALSE,
                  ownerAtSet |-> IF by = A THEN A ELSE None,
                  ownerPrivAtSet |-> by = A /\ Priv(A)]
     /\ cache' = [stop |-> stop[A], reach |-> by = A]
+AppRow == <<ex, reg, lg, owner, creator, running, tok, cmdBy, cache>>
+NotApp == <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, rows,
+            olive, osid, booted, old, downPending, patch, codes, socks,
+            recheck, restarts, rollbacks>>
+Register(by) ==
+    /\ Step /\ ~ex /\ memLive[M]
+    /\ by = "human" \/ (by = A /\ live[A] /\ mgr[A] = M
+                        /\ AgentLogic(stop[A], PackOf(M), TRUE, "manageApp"))
+    /\ NewApp(by, MayRunFor(M))
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<pubVars, passThrew, role, memLive, pack, grant, live, room, mgr, stop, rows,
-                   olive, osid, booted, old, downPending, patch, codes, socks,
-                   recheck, restarts, rollbacks>>
+    /\ UNCHANGED <<pubVars, NotApp>>
+
+\* The same with its wait (PublicOn): the route's check, then the folder
+\* check awaits, then authorizeAgain and the install in one turn. A refusal
+\* writes nothing. Bug noRegisterCheck: a member is not asked again.
+RegisterAsk ==
+    /\ Step /\ ~ex /\ booted /\ pend = NoPend /\ memLive[M] /\ MayRunFor(M)
+    /\ pend' = [NoPend EXCEPT !.kind = "register"]
+    /\ last' = NoEvent /\ Bump
+    /\ UNCHANGED <<AppRow, NotApp, pub, iso, unit, closed, sw, ssocks, holds,
+                   offLost, swKept>>
+RegisterWrite ==
+    /\ Step /\ pend.kind = "register"
+    /\ pend' = NoPend
+    /\ IF (memLive[M] /\ MayRunFor(M)) \/ Bug("noRegisterCheck")
+       THEN NewApp("human", TRUE) /\ last' = NoEvent
+       ELSE UNCHANGED AppRow /\ last' = [kind |-> "startRefused", at |-> "register"]
+    /\ Bump
+    /\ UNCHANGED <<NotApp, pub, iso, unit, closed, sw, ssocks, holds, offLost,
+                   swKept>>
+
+\* A host move (member-app-move.ts): appsLeave makes the app private, tears
+\* it down and takes it out of its sandbox; the files move, and the manager
+\* or the pack can change (SetManager, Pack); appsArrive installs an app that
+\* ran, through the check of every start (startRefusal of
+\* app-supervisor-router.ts, bug noArriveCheck).
+Leave ==
+    /\ Step /\ ~old /\ booted /\ ex /\ ~Changing /\ pend = NoPend
+    /\ memLive[owner]
+    /\ pend' = [kind |-> "move", ran |-> running]
+    /\ running' = FALSE /\ ssocks' = {}
+    /\ pub' = FALSE /\ iso' = FALSE /\ unit' = "plain" /\ closed' = FALSE
+    /\ holds' = FALSE /\ offLost' = FALSE
+    /\ last' = NoEvent /\ Bump
+    /\ UNCHANGED <<NotApp, ex, reg, lg, owner, creator, tok, cmdBy, cache, sw,
+                   swKept>>
+Arrive ==
+    /\ Step /\ pend.kind = "move"
+    /\ pend' = NoPend /\ tok' = TRUE
+    /\ running' = (pend.ran /\ (MayRunFor(owner) \/ Bug("noArriveCheck")))
+    /\ last' = IF pend.ran /\ ~running'
+               THEN [kind |-> "startRefused", at |-> "move"] ELSE NoEvent
+    /\ Bump
+    /\ UNCHANGED <<NotApp, ex, reg, lg, owner, creator, cmdBy, cache, pub, iso,
+                   unit, closed, sw, ssocks, holds, offLost, swKept>>
 
 \* delete: stop the unit, retire routes, purge codes and sessions
 \* (invalidateAppRegistration, by label and generation), revoke the token,
 \* then free the name. An older server knows no app-sessions.json.
 Delete ==
-    /\ Step /\ ex /\ ~Changing
+    /\ Step /\ ex /\ ~Changing /\ pend.kind # "move"
     /\ ex' = FALSE /\ running' = FALSE /\ tok' = FALSE
     /\ rows' = IF old \/ Bug("noPurge") THEN rows ELSE {s \in rows : s.lg # lg}
     /\ codes' = IF Bug("noPurge") THEN codes ELSE {c \in codes : c.lg # lg}
@@ -767,7 +820,7 @@ Delete ==
     /\ pub' = FALSE /\ iso' = FALSE /\ unit' = "plain" /\ closed' = FALSE
     /\ sw' = NoSwitch /\ ssocks' = {} /\ holds' = FALSE /\ offLost' = FALSE
     /\ swKept' = FALSE
-    /\ UNCHANGED <<role, memLive, pack, grant, live, room, mgr, stop, reg, lg,
+    /\ UNCHANGED <<pend, role, memLive, pack, grant, live, room, mgr, stop, reg, lg,
                    owner, creator, cmdBy, cache, olive, osid, booted, old,
                    downPending, recheck, restarts, rollbacks>>
 
@@ -777,6 +830,7 @@ Delete ==
 \* appsMayRunFor, plus an owner with a member record.
 StartApp ==
     /\ Step /\ ex /\ ~running /\ MayRunFor(owner) /\ ~Changing
+    /\ pend.kind # "move"
     \* the pass over the units runs before the first request
     /\ PublicOn => booted
     /\ running' = TRUE /\ last' = NoEvent /\ Bump
@@ -787,7 +841,7 @@ StartApp ==
 StopApp ==
     /\ Step /\ ex /\ running /\ ~Changing
     /\ running' = FALSE /\ ssocks' = {} /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<pub, iso, unit, closed, sw, holds, offLost, swKept, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<pub, iso, unit, closed, sw, holds, offLost, swKept, pend, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, tok, cmdBy, cache, rows, olive, osid,
                    booted, old, downPending, patch, codes, socks, recheck,
                    restarts, rollbacks>>
@@ -914,7 +968,7 @@ SetManager(x, to) ==
           /\ running' = IF moves /\ ~MayRunFor(to) THEN FALSE ELSE running
     /\ ssocks' = StrangersOf(running')
     /\ recheck' = TRUE /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<pub, iso, unit, closed, sw, holds, offLost, swKept, passThrew, role, memLive, pack, grant, live, room, stop, ex, reg, lg,
+    /\ UNCHANGED <<pub, iso, unit, closed, sw, holds, offLost, swKept, pend, passThrew, role, memLive, pack, grant, live, room, stop, ex, reg, lg,
                    creator, tok, cmdBy, cache, rows, olive, osid, booted, old,
                    downPending, patch, codes, socks, restarts, rollbacks>>
 
@@ -931,7 +985,7 @@ Pack(p) ==
                   THEN FALSE ELSE running
     /\ ssocks' = StrangersOf(running')
     /\ recheck' = TRUE /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<pub, iso, unit, closed, sw, holds, offLost, swKept, passThrew, role, memLive, grant, live, room, mgr, stop, ex, reg, lg,
+    /\ UNCHANGED <<pub, iso, unit, closed, sw, holds, offLost, swKept, pend, passThrew, role, memLive, grant, live, room, mgr, stop, ex, reg, lg,
                    owner, creator, tok, cmdBy, cache, rows, olive, osid,
                    booted, old, patch, codes, socks, restarts, rollbacks>>
 
@@ -997,7 +1051,7 @@ RemoveMember(u) ==
     /\ memLive' = [memLive EXCEPT ![u] = FALSE]
     /\ olive' = IF Bug("noEvict") THEN olive ELSE [olive EXCEPT ![u] = FALSE]
     /\ recheck' = TRUE /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<pub, iso, unit, closed, sw, holds, offLost, role, pack, grant, live, room, stop, ex, reg, lg, creator,
+    /\ UNCHANGED <<pend, pub, iso, unit, closed, sw, holds, offLost, role, pack, grant, live, room, stop, ex, reg, lg, creator,
                    tok, cmdBy, cache, rows, osid, booted, old,
                    downPending, patch, codes, socks, restarts, rollbacks>>
 
@@ -1137,7 +1191,7 @@ Recheck ==
     /\ last' = [kind |-> "recheck", closed |-> {s.via : s \in {k \in Ended : k.up}},
                 strangers |-> \E s \in ssocks' : ~(DoorOpen /\ s.reg = reg)]
     /\ Bump
-    /\ UNCHANGED <<pub, iso, unit, closed, sw, holds, offLost, swKept, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<pub, iso, unit, closed, sw, holds, offLost, swKept, pend, passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, restarts,
                    rollbacks>>
@@ -1177,7 +1231,7 @@ Restart ==
        \/ ~old /\ old' = FALSE /\ rollbacks' = rollbacks
        \/ ~old /\ rollbacks < MaxRollback /\ old' = TRUE /\ rollbacks' = rollbacks + 1
     /\ restarts' = restarts + 1 /\ last' = NoEvent /\ Bump
-    /\ sw' = NoSwitch /\ closed' = FALSE /\ ssocks' = {}
+    /\ sw' = NoSwitch /\ closed' = FALSE /\ ssocks' = {} /\ pend' = NoPend
     /\ offLost' = (offLost \/ (closed /\ pub))
     /\ UNCHANGED <<pub, iso, unit, holds, swKept, passThrew, role, memLive, pack,
                    grant, live, room, mgr, stop, ex, reg,
@@ -1187,24 +1241,35 @@ Restart ==
 \* setAppOwnerAgentResolver in the office's construction. With public apps
 \* also the boot passes: reconcileAppIsolation (a unit that is not of the
 \* record's kind is written again while the app is stopped; an isolated app
-\* that may not run isolated now stays stopped) and reconcileAppTokens. An
+\* that may not run isolated now stays stopped, and an app whose owner may
+\* not run apps gets its unit and no start, bug noBootStartCheck) and
+\* reconcileAppTokens. `again`: an update changed the settings of the sandbox,
+\* so an isolated app's unit is written again, and the app starts when it ran
+\* or its record says it should. The stop sweep comes before the passes. An
 \* older server knows no isolated app: its token pass gives every app a
 \* token and writes a plain unit for one whose unit does not carry it.
 Boot ==
     /\ Step /\ ~booted
-    /\ booted' = TRUE /\ last' = NoEvent /\ Bump
+    /\ booted' = TRUE /\ Bump
     /\ IF ~(PublicOn /\ ex)
-       THEN UNCHANGED <<running, tok, unit>>
+       THEN UNCHANGED <<running, tok, unit>> /\ last' = NoEvent
        ELSE IF old
        THEN /\ unit' = "plain" /\ tok' = TRUE /\ UNCHANGED running
-       ELSE LET kind == IF iso THEN "iso" ELSE "plain"
+            /\ last' = NoEvent
+       ELSE \E again \in BOOLEAN :
+            LET kind == IF iso THEN "iso" ELSE "plain"
+                writes == ~Bug("noBootPass") /\ (unit # kind \/ (again /\ iso))
+                may == MayRunFor(owner) \/ Bug("noBootStartCheck")
             IN /\ unit' = IF Bug("noBootPass") THEN unit ELSE kind
                /\ tok' = ~iso
-               /\ running' \in IF unit = kind THEN {running, running /\ ~iso}
-                               ELSE IF Bug("noBootPass") THEN {running}
-                               ELSE {FALSE, MayRunFor(owner)}
+               /\ running' \in IF writes THEN {FALSE, may}
+                               ELSE IF unit = kind THEN {running, running /\ ~iso}
+                               ELSE {running}
+               /\ last' = IF writes /\ ~may
+                          THEN [kind |-> "startRefused", at |-> "boot"]
+                          ELSE NoEvent
     /\ ssocks' = StrangersOf(running')
-    /\ UNCHANGED <<pub, iso, closed, sw, holds, offLost, swKept, passThrew, role,
+    /\ UNCHANGED <<pub, iso, closed, sw, holds, offLost, swKept, pend, passThrew, role,
                    memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, cmdBy, cache, rows, olive,
                    osid, old, downPending, patch, codes, socks, recheck,
@@ -1214,7 +1279,7 @@ Boot ==
 (* Public apps (app-public.ts, app-isolation.ts) *)
 
 \* What no step of the switch or of a stranger touches.
-PubRest == <<passThrew, swKept, role, memLive, pack, grant, live, room, mgr, stop,
+PubRest == <<pend, passThrew, swKept, role, memLive, pack, grant, live, room, mgr, stop,
              ex, reg, lg, owner, creator, cmdBy, cache, rows, olive, osid, booted,
              old, downPending, patch, codes, socks, recheck, restarts, rollbacks>>
 
@@ -1388,7 +1453,8 @@ BaseNext ==
 \* owns the app, whether it runs, or who may publish it. Rooms, the slider,
 \* PATCH, codes and app sessions touch none of that, and AppsBase has them.
 PublicNext ==
-    \/ Register("human") \/ Delete \/ StartApp \/ StopApp
+    \/ RegisterAsk \/ RegisterWrite \/ Leave \/ Arrive
+    \/ Delete \/ StartApp \/ StopApp
     \/ Kill(A)
     \/ \E to \in {O, V} : SetManager(A, to)
     \/ \E p \in Packs : Pack(p)
@@ -1412,6 +1478,7 @@ TypeOK ==
     /\ role \in {"owner", "member"} /\ pack \in AllPacks
     /\ stop \in [Agents -> AllStops] /\ mgr \in [Agents -> Members]
     /\ owner \in Members /\ creator \in {None, A, P}
+    /\ pend.kind \in {"none", "register", "move"}
 
 \* An allowed app call is one of the app's own (cut by its live owner's
 \* pack), or one its owner agent may make now with its own token.
@@ -1540,6 +1607,10 @@ W_StoppedByOff == ~(last.kind = "publishStopped" /\ last.why = "off")
 W_StoppedByCaller == ~(last.kind = "publishStopped" /\ last.why = "caller")
 W_StartRefused == ~(last.kind = "movedOut" /\ last.refused)
 W_OffForgotten == ~(last.kind = "stranger" /\ ~last.holds)
+\* Each start that a check refuses because the owner may not run apps.
+W_RegisterRefused == ~(last.kind = "startRefused" /\ last.at = "register")
+W_BootStartRefused == ~(last.kind = "startRefused" /\ last.at = "boot")
+W_ArriveRefused == ~(last.kind = "startRefused" /\ last.at = "move")
 W_SwitchKept == ~(ex /\ swKept /\ ~memLive[owner] /\ ~passThrew)
 W_PlainUnit == ~(ex /\ iso /\ unit = "plain" /\ running /\ ~old)
 =============================================================================

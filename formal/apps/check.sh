@@ -134,6 +134,8 @@ witnesses=(
   AppsPublic:W_Stranger AppsPublic:W_StrangerFrame AppsPublic:W_StoppedByOff
   AppsPublic:W_StoppedByCaller AppsPublic:W_StartRefused
   AppsPublic:W_OffForgotten AppsPublic:W_SwitchKept AppsPublic:W_PlainUnit
+  AppsPublic:W_RegisterRefused AppsPublic:W_BootStartRefused
+  AppsPublic:W_ArriveRefused
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>.
@@ -169,6 +171,9 @@ mutants=(
   'noPublishRecheck:"noPublishRecheck":AppsPublic:PublishByOwner'
   'noStartCheck:"noStartCheck":AppsPublic:KilledOrRemovedEnds'
   'noStartCheckPack:"noStartCheck":AppsPublic:OnlyWhoMayRun'
+  'noRegisterCheck:"noRegisterCheck":AppsPublic:OnlyWhoMayRun'
+  'noBootStartCheck:"noBootStartCheck":AppsPublic:OnlyWhoMayRun'
+  'noArriveCheck:"noArriveCheck":AppsPublic:OnlyWhoMayRun'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.

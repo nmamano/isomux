@@ -359,6 +359,8 @@ export interface IsolationReconcileDeps {
   skip?(app: AppRecord): boolean;
   // Why an isolated app may not run now (isolationPrecheck), or null.
   refusal(app: AppRecord): string | null;
+  // The app may run now (app-may-run.ts).
+  mayRun(app: AppRecord): boolean;
   tokens: Pick<AppTokenStore, "names" | "revoke">;
   supervisor: Pick<
     AppSupervisor,
@@ -373,9 +375,9 @@ export interface IsolationReconcileDeps {
 }
 
 // Boot, before every other app pass: an app whose unit and record disagree is
-// stopped, gets the unit of its record, and starts again when it ran. An
-// isolated app that may not run now is stopped and stays so. A second boot
-// changes nothing.
+// stopped, gets the unit of its record, and starts again when it ran and its
+// owner may run apps. An isolated app that has no sandbox now is stopped and
+// stays so. A second boot changes nothing.
 export function reconcileAppIsolation(deps: IsolationReconcileDeps): {
   fixed: string[];
   failed: string[];
@@ -412,8 +414,9 @@ export function reconcileAppIsolation(deps: IsolationReconcileDeps): {
       // shouldRun: a switch that a crash cut short had stopped the app.
       // A restart: a start would only take back a stop that is still queued,
       // and the old process would go on.
-      if (state === "running" || state === "starting" || app.shouldRun === true)
-        supervisor.restart(name);
+      const wanted =
+        state === "running" || state === "starting" || app.shouldRun === true;
+      if (wanted && deps.mayRun(app)) supervisor.restart(name);
       report.fixed.push(name);
     } catch (error) {
       if (!report.failed.includes(name)) report.failed.push(name);

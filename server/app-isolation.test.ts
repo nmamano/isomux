@@ -705,6 +705,7 @@ function bootDeps(worlds: World[], over: Partial<BootDeps> = {}): BootDeps {
   return {
     list: () => worlds.map((w) => ({ ...w.record })),
     refusal: () => null,
+    mayRun: () => true,
     tokens: {
       names: () =>
         worlds.filter((w) => w.hash !== null).map((w) => w.record.name),
@@ -791,6 +792,32 @@ describe("app-isolation: boot", () => {
     reconcileAppIsolation(bootDeps([cut, off]));
     expect(cut.facts()).toMatchObject(settled("isolated", true));
     expect(off.facts()).toMatchObject(settled("isolated", false));
+  });
+
+  // Task 009f2031: the owner lost the right to run apps, which stops the app
+  // and leaves its run mark. Its unit still gets the new sandbox settings.
+  // MUTANTS: the restart looks only at the mark or the state (dies: barred
+  // runs); a barred app skipped (dies: its unit stays plain); it is reported
+  // as failed.
+  it("gives an app that may not run its new unit, and does not start it", () => {
+    const stopped = named("stopped", new World("isolated", false));
+    stopped.unit = "plain";
+    stopped.record.shouldRun = true;
+    // After a reboot of the box, systemd started it.
+    const up = openApp("up");
+    const allowed = named("allowed", new World("isolated", false));
+    allowed.unit = "plain";
+    allowed.record.shouldRun = true;
+    const report = reconcileAppIsolation(
+      bootDeps([stopped, up, allowed], {
+        mayRun: (app) => app.name === "allowed",
+      }),
+    );
+    expect(report).toEqual({ fixed: ["stopped", "up", "allowed"], failed: [] });
+    expect(stopped.facts()).toMatchObject(settled("isolated", false));
+    expect(up.facts()).toMatchObject(settled("isolated", false));
+    expect(allowed.facts()).toMatchObject(settled("isolated", true));
+    expect([...stopped.steps, ...up.steps]).not.toContain("restart");
   });
 
   it("drops a token that an isolated app still has", () => {

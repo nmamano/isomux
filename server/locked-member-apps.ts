@@ -136,6 +136,8 @@ export function lockedAppSupervisor(
       return result;
     },
     memberName: (userId) => names.get(userId) ?? userId,
+    // Nothing starts while the office is locked.
+    startRefusal: () => new Error("the office is locked"),
     memberHostCall: (_userId, member) => call(member.socketPath, member.uid),
     ...(deps.log ? { log: deps.log } : {}),
   });

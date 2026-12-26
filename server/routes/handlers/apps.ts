@@ -83,6 +83,7 @@ import {
   AppSupervisorError,
   UNKNOWN_RUNTIME,
   type AppRuntime,
+  isRunRefusal,
 } from "../../app-supervisor.ts";
 import {
   APP_MESSAGE_MAX_CHARS,
@@ -875,12 +876,10 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
         userId: ctx.identity.userId,
       });
       if (movingNow) return movingNow;
-      if (maker.createdByAgentId) {
-        const again = ctx.authorizeAgain?.();
-        if (again && "refusal" in again) return again.refusal;
-        if (again && again.identity.userId !== ctx.identity.userId)
-          return fail(409, "move_in_progress", APP_MOVING);
-      }
+      const again = ctx.authorizeAgain?.();
+      if (again && "refusal" in again) return again.refusal;
+      if (again && again.identity.userId !== ctx.identity.userId)
+        return fail(409, "move_in_progress", APP_MOVING);
       const { createdBy, username } = deps.attributionFor(ctx.identity);
       try {
         const record = deps.register({
@@ -1220,11 +1219,13 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
             // was updated. The failure rides back on the body instead, as the
             // app's truthful state plus `startError`. Every error, not just
             // AppSupervisorError, so one unconverted throw cannot turn a
-            // committed update into a 500.
-            console.error(
-              `[apps] "${after.name}" updated but its unit was not brought in line:`,
-              err,
-            );
+            // committed update into a 500. An app that may not run has its new
+            // unit and stays stopped: no error.
+            if (!isRunRefusal(err))
+              console.error(
+                `[apps] "${after.name}" updated but not restarted into the change:`,
+                err,
+              );
           }
         }
         const wire = wireOf(after, runtimeOf(deps, after));

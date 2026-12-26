@@ -10,15 +10,15 @@ import { setMemberAppMoveDeps } from "./member-app-move.ts";
 import { onMemberConnected, memberRunnerSocketPath } from "./member-hosts.ts";
 import type { BootStep } from "./boot-timing.ts";
 import { bumpAppRestartSeq, requestAppReload } from "./app-revision.ts";
-import { isFolderFailure, stateFolderRefusal } from "./agent-folder-rules.ts";
 import {
-  FolderRulesFailedError,
-  type FolderFailure,
-} from "./policy/folders.ts";
+  appMayRun,
+  appOwnerGone,
+  appRunRefusal,
+  appsMayRunFor,
+} from "./app-may-run.ts";
 import { AppSupervisorError, type AppSupervisor } from "./app-supervisor.ts";
-import { resolveCwd } from "./cwd-utils.ts";
 import type { AppOsUserReach, AppRecord } from "../shared/types.ts";
-import { getUserById, usersFileReadable } from "./users.ts";
+import { getUserById } from "./users.ts";
 import { appRegistry, appRegistrationGeneration } from "./app-registry.ts";
 import { appHostDomain, appPublicUrl } from "./app-domain.ts";
 import { appTokens } from "./app-tokens.ts";
@@ -87,60 +87,20 @@ export function appProcessStarted(name: string): void {
   requestAppReload(name);
 }
 
-// Whether the apps of member `userId` may run: a live owner, a member with
-// no pack or a pack with apps write (an app runs code as the office's user),
-// or no owner. An owner id with no record (a member removed before their apps
-// passed to the heir, task cfcb76f8) may not, unless users.json did not read:
-// then every id looks gone.
-function appsMayRunFor(userId: string | null | undefined): boolean {
-  if (appOwnerGone(userId)) return false;
-  const user = userId ? getUserById(userId) : undefined;
-  return (
-    user?.role !== "member" || !user.pack || user.pack.areas.apps === "write"
-  );
+// Refuses while the app is part of a move to another host.
+export function refuseMovingApp(app: AppRecord): void {
+  if (appMoving(app))
+    throw new AppSupervisorError("move_in_progress", APP_MOVING);
 }
 
-function appOwnerGone(userId: string | null | undefined): boolean {
-  return !!userId && !getUserById(userId) && usersFileReadable();
-}
-
-// Whether app `app` may run: its owner's pack allows apps, and its folder is
-// not inside the office state (agent-folder-rules.ts). A FolderFailure: the
-// pack allows it and the folder rules made no choice (a policy core
-// failure): nothing starts it, and the stop sweep stops it.
-function appMayRun(app: {
-  userId?: string | null;
-  cwd: string;
-}): boolean | FolderFailure {
-  if (!appsMayRunFor(app.userId)) return false;
-  const inState = stateFolderRefusal(resolveCwd(app.cwd), STATE_ROOT);
-  if (isFolderFailure(inState)) return inState;
-  return inState === null;
-}
-
-// Refuses to run app `name` while it is part of a move to another host, when
-// its owner's pack has no apps write, or when its folder is inside
-// the office state.
+// Refuses to run app `name` while it is part of a move, or when it may not run
+// (app-may-run.ts).
 export function refuseAppThatMayNotRun(name: string): void {
   const app = appRegistry.get(name);
   if (!app) return;
-  if (appMoving(app))
-    throw new AppSupervisorError("move_in_progress", APP_MOVING);
-  if (appOwnerGone(app.userId))
-    throw new AppSupervisorError(
-      "owner_gone",
-      "This app's owner is no longer a member, so the app cannot run.",
-    );
-  if (!appsMayRunFor(app.userId))
-    throw new AppSupervisorError(
-      "owner_pack_no_apps",
-      "This app's owner has no apps write in their permission pack, so the app cannot run.",
-    );
-  const inState = stateFolderRefusal(resolveCwd(app.cwd), STATE_ROOT);
-  // The apps routes answer it with a 500 and the failure code.
-  if (isFolderFailure(inState))
-    throw new FolderRulesFailedError(inState.failure);
-  if (inState) throw new AppSupervisorError("folder_not_allowed", inState);
+  refuseMovingApp(app);
+  const refusal = appRunRefusal(app);
+  if (refusal) throw refusal;
 }
 
 // Stops each app among `which` whose owner's pack has no apps write, whose
@@ -169,6 +129,8 @@ export function stopAppsThatMayNotRun(
     try {
       appSupervisor.stop(app.name);
     } catch (err) {
+      // A stop of an app with no unit fails, and nothing runs.
+      if (appSupervisor.provablyNotRunning(app.name)) continue;
       console.error(`[ceiling] the app ${app.name} did not stop:`, err);
     }
   }
@@ -224,8 +186,10 @@ function reconcileMemberApps(userId: string, appSecrets: AppSecrets): void {
   // An app that is part of a move is the move's to stop and to start.
   const theirs = (app: AppRecord) => app.userId === userId && !appMoving(app);
   if (!appRegistry.list().some(theirs)) return;
+  // First, so no pass finds an app running that may not run.
+  stopAppsThatMayNotRun(theirs);
   const noUnit = appsWithoutUnitAtBoot(theirs);
-  // First: the pass after it stops an app that may not run in a sandbox now.
+  // Before the pass that stops an app that may not run in a sandbox now.
   moveOutPrivateApps(theirs);
   const settled = (app: AppRecord) =>
     theirs(app) && !isolationStopping(app.name);
@@ -234,7 +198,6 @@ function reconcileMemberApps(userId: string, appSecrets: AppSecrets): void {
   reconcileAppTokensAtBoot(settled);
   reconcileAppUrlsAtBoot(settled);
   appSecrets.syncNow({ boot: true });
-  stopAppsThatMayNotRun(theirs);
   restartAppsWithLostLaunchers(failedApps);
   startWantedAppsAtBoot(noUnit);
   startAppsAfterLock((name) => {
@@ -448,6 +411,7 @@ function reconcileAppIsolationAtBoot(
       list: () => appRegistry.list(),
       skip: (app) => !only(app),
       refusal: isolatedAppRefusal,
+      mayRun: (app) => appMayRun(app) === true,
       tokens: appTokens,
       supervisor: appSupervisor,
     });
@@ -665,8 +629,13 @@ export async function bootApps({
   step: BootStep;
   appSecrets: AppSecrets;
 }): Promise<void> {
-  // First, before any pass below writes a unit: the apps with none (a
-  // restore onto a new box). The ones meant to run start at the end.
+  // The apps that may not run: a box reboot starts their enabled units, and a
+  // crash can come between a pack save and its stops. First, so no pass below
+  // finds one running. An isolated member's apps get this at their runner's
+  // connect (reconcileMemberApps).
+  step("stopAppsThatMayNotRun", () => stopAppsThatMayNotRun(appOwnerReachable));
+  // Before any pass below writes a unit: the apps with none (a restore onto a
+  // new box). The ones meant to run start at the end.
   const noUnit = step("appsWithoutUnitAtBoot", appsWithoutUnitAtBoot);
   // Before anything can start an app: one that must run in a sandbox and does
   // not is stopped here.

@@ -8,6 +8,8 @@
 // - a host that cannot run apps: the app stays stopped and its token goes;
 // - a teardown that fails puts back what left and stops the move;
 // - a slow stop is tried again;
+// - an app whose owner may not run apps any more is not started on the new
+//   host (task 009f2031);
 // - a public app is private before the first teardown, and leaves its sandbox
 //   only after its own (task b7fb422c).
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
@@ -68,6 +70,7 @@ function setup(start: "office" | "member") {
   });
   let where = start;
   let key: object = {};
+  const barred = new Set<string>();
   const router = createAppSupervisorRouter({
     office,
     officeAppUid: () => 1000,
@@ -91,6 +94,10 @@ function setup(start: "office" | "member") {
             runtimeBinDir: "/share/alice/runtime/current",
           },
     memberName: () => "Alice",
+    startRefusal: (name) =>
+      barred.has(name)
+        ? new AppSupervisorError("owner_pack_no_apps", "barred")
+        : null,
     memberHostCall: () => runner.call,
     log: () => {},
   });
@@ -144,6 +151,7 @@ function setup(start: "office" | "member") {
     log,
     order,
     sandbox,
+    barred,
     moveTo: (next: "office" | "member") => {
       where = next;
       key = {};
@@ -160,7 +168,9 @@ const readsOfAppFiles = (runner: ReturnType<typeof createFakeMemberRunner>) =>
   ).length;
 
 describe("enable moves her apps onto her host", () => {
-  // MUTANT: appsArrive installs every app (dies on idle's state).
+  // MUTANTS: appsArrive installs every app (dies on idle's state); it only
+  // writes the files of an app that was stopped (dies on idle's enable link:
+  // started later, the app would not come back after a reboot of the box).
   it("tears them down on the office, then installs them on her host with new tokens; only the running one starts", async () => {
     const s = setup("office");
     s.office.install(s.apps[0]!);
@@ -179,6 +189,10 @@ describe("enable moves her apps onto her host", () => {
       "running",
       "stopped",
     ]);
+    // The old host's teardown disabled both.
+    const enabled = (name: string) =>
+      s.runner.appFiles(name).some((path) => path.includes(".wants/"));
+    expect([enabled("hello"), enabled("idle")]).toEqual([true, true]);
     // A new token, delivered into her agent space; the old hash is gone.
     const tokenFile = s.runner.fs.get(
       join(AGENT_ROOT, "apps", "units", "hello.env"),
@@ -243,6 +257,35 @@ describe("disable moves her apps back to the office", () => {
       s.office.tokenFiles.get("hello") === "her-copy",
     ]).toEqual([0, true, false]);
   });
+});
+
+// Task 009f2031. The move waits for the files, and in that time an office
+// owner can take the right to run apps from her.
+describe("an app whose owner lost the right to run apps during the move", () => {
+  // MUTANT: the gate left out of install (dies on hello's state).
+  it.each([
+    ["on", "office", "member"],
+    ["off", "member", "office"],
+  ] as const)(
+    "her OS user switched %s: the app is on the new host, stopped, and a Start runs it when the right is back",
+    async (_switch, from, to) => {
+      const s = setup(from);
+      s.router.install(s.apps[0]!);
+      const left = await appsLeave(ALICE, ["hello"]);
+      expect(left).toEqual([{ name: "hello", running: true }]);
+      s.barred.add("hello");
+      s.moveTo(to);
+      appsArrive(ALICE, left);
+      const state = () => s.router.states(["hello"]).get("hello")?.state;
+      expect(state()).not.toBe("running");
+      expect(s.router.readUnitFile("hello")).not.toBeNull();
+      s.barred.clear();
+      s.router.start("hello");
+      expect(state()).toBe("running");
+      // Its token came with the move, so it needs no other repair.
+      expect(s.router.readToken("hello")).toBe(s.hashes.get("hello")!);
+    },
+  );
 });
 
 describe("a host that cannot run apps", () => {
