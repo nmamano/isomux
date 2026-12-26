@@ -3191,7 +3191,6 @@ export const zh: Catalog = {
   "cards.terminalCommand.runHidden": "此命令含有看不见的字符，因此没有“运行”。",
   "cards.terminalCommand.runFailed": "无法运行该命令。",
   "cards.markdown.mermaidError": "Mermaid 错误",
-  "cards.markdown.mermaidLoadFailed": "加载 mermaid 失败",
   "cards.diff.status.added": "已添加",
   "cards.diff.status.deleted": "已删除",
   "cards.diff.status.renamed": "已重命名",

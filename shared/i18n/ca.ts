@@ -3590,7 +3590,6 @@ Coses que pots fer per ell:
     "Aquesta ordre té caràcters que no es veuen, així que no té Executa.",
   "cards.terminalCommand.runFailed": "No s'ha pogut executar l'ordre.",
   "cards.markdown.mermaidError": "Error de Mermaid",
-  "cards.markdown.mermaidLoadFailed": "No s'ha pogut carregar mermaid",
   "cards.diff.status.added": "afegit",
   "cards.diff.status.deleted": "eliminat",
   "cards.diff.status.renamed": "reanomenat",

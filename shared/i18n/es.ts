@@ -3595,7 +3595,6 @@ Cosas que puedes hacer por él:
     "Este comando tiene caracteres que no se ven, así que no tiene Ejecutar.",
   "cards.terminalCommand.runFailed": "No se pudo ejecutar el comando.",
   "cards.markdown.mermaidError": "Error de Mermaid",
-  "cards.markdown.mermaidLoadFailed": "No se ha podido cargar mermaid",
   "cards.diff.status.added": "añadido",
   "cards.diff.status.deleted": "eliminado",
   "cards.diff.status.renamed": "renombrado",

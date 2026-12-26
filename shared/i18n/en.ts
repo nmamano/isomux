@@ -3470,7 +3470,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "This command has characters that do not show, so it has no Run.",
   "cards.terminalCommand.runFailed": "Could not run the command.",
   "cards.markdown.mermaidError": "Mermaid error",
-  "cards.markdown.mermaidLoadFailed": "Failed to load mermaid",
   "cards.diff.status.added": "added",
   "cards.diff.status.deleted": "deleted",
   "cards.diff.status.renamed": "renamed",

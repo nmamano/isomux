@@ -9,11 +9,37 @@ import { createElement, useEffect, useState, type ComponentType } from "react";
 import { useI18n } from "./i18n.tsx";
 import { cardActionBtn } from "./components/dialog-styles.ts";
 
+/** The line and the Reload button for a module that did not load. */
+export function LoadFailed({
+  reload = () => location.reload(),
+}: {
+  reload?: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      data-chat-export="omit"
+      style={{
+        padding: 12,
+        fontSize: 12,
+        color: "var(--text-muted)",
+        display: "flex",
+        alignItems: "center",
+        gap: 8,
+      }}
+    >
+      <span>{t("lazyPanel.loadFailed")}</span>
+      <button type="button" onClick={reload} style={cardActionBtn}>
+        {t("lazyPanel.reload")}
+      </button>
+    </div>
+  );
+}
+
 export function lazyComponent<P>(
   load: () => Promise<ComponentType<P>>,
   opts: { reload?: () => void } = {},
 ): ComponentType<P> {
-  const reload = opts.reload ?? (() => location.reload());
   let loaded: ComponentType<P> | null = null;
   let failed = false;
   // One load for every mount.
@@ -30,7 +56,6 @@ export function lazyComponent<P>(
     ));
 
   function Lazy(props: P) {
-    const { t } = useI18n();
     const [, settled] = useState(0);
     useEffect(() => {
       if (loaded || failed) return;
@@ -52,23 +77,7 @@ export function lazyComponent<P>(
       );
     }
     if (!failed) return null;
-    return (
-      <div
-        style={{
-          padding: 12,
-          fontSize: 12,
-          color: "var(--text-muted)",
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-        }}
-      >
-        <span>{t("lazyPanel.loadFailed")}</span>
-        <button type="button" onClick={reload} style={cardActionBtn}>
-          {t("lazyPanel.reload")}
-        </button>
-      </div>
-    );
+    return <LoadFailed reload={opts.reload} />;
   }
   return Lazy;
 }

@@ -247,10 +247,11 @@ ${emitThemesCss()}
     font-size: 11px;
     color: var(--text-dim);
   }
-  /* Visible failure state. The Markdown effect sets data-mermaid-error on
-     the wrapper when a single diagram's parse fails so the user sees what
-     failed (and we get diagnostic info from a screenshot) instead of a
-     silently-blank wrapper. */
+  /* Visible failure state. The Markdown effect sets data-mermaid-error to
+     "true" on the wrapper when mermaid cannot draw a diagram, so the user
+     sees what failed (and we get diagnostic info from a screenshot) instead
+     of a silently-blank wrapper. A diagram whose files did not load has the
+     value "load" and keeps the normal look. */
   .md-content .mermaid-wrapper[data-mermaid-error="true"] {
     font-family: var(--font-mono);
     font-size: 11px;

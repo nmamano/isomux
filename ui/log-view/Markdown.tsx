@@ -5,7 +5,9 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { Marked, Renderer, type Token } from "marked";
 import { useI18n } from "../i18n.tsx";
 import type { Translator } from "../../shared/i18n/translate.ts";
@@ -46,6 +48,7 @@ import {
 } from "./task-links.tsx";
 import { AskRefs, askChipSuffix, askChipTitle } from "./ask-refs.tsx";
 import { writeClipboardText } from "../components/CopyButton.tsx";
+import { LoadFailed } from "../lazy-component.tsx";
 import { useRecordingRedactor } from "../recording-mode.ts";
 import { resetBetweenTestFiles } from "../test-file-resets.ts";
 
@@ -392,7 +395,9 @@ marked.use({
 });
 
 // Lazy singleton: mermaid is large, so we only fetch it the first time a
-// message containing a mermaid block reaches the renderer.
+// message containing a mermaid block reaches the renderer. A load that fails
+// is not kept: Firefox and Safari request a lost file again. Chrome does not,
+// until the page is loaded again.
 let mermaidPromise: Promise<typeof import("mermaid").default> | null = null;
 let katexPromise: Promise<typeof import("katex").default> | null = null;
 // Monotonically-unique per-render id. Mermaid uses the id we pass to render()
@@ -403,7 +408,7 @@ let katexPromise: Promise<typeof import("katex").default> | null = null;
 let mermaidIdCounter = 0;
 function getMermaid() {
   if (!mermaidPromise) {
-    mermaidPromise = import("mermaid").then((mod) => {
+    const load = import("mermaid").then((mod) => {
       const m = mod.default;
       const page = document.documentElement;
       // Mermaid measures text on a canvas, which cannot read var(--font-ui).
@@ -426,8 +431,24 @@ function getMermaid() {
       });
       return m;
     });
+    mermaidPromise = load;
+    load.catch(() => {
+      if (mermaidPromise === load) mermaidPromise = null;
+    });
   }
   return mermaidPromise;
+}
+
+// What a browser says when an import() fails: Chrome and Firefox, Safari, and
+// Safari when the office answers with its HTML page because the file is gone.
+const MODULE_LOST =
+  /dynamically imported module|Importing a module script failed|is not a valid JavaScript MIME type/;
+
+/** True when render() failed because a file of mermaid did not load. Mermaid
+ *  keeps the browser's error as the cause; a mistake in the source has none. */
+function isLostFile(e: unknown): boolean {
+  const cause = e instanceof Error ? e.cause : undefined;
+  return cause instanceof TypeError && MODULE_LOST.test(cause.message);
 }
 
 // A DOM test file gets a new window, while this module stays evaluated: a
@@ -613,6 +634,8 @@ export function Markdown({
   );
 
   const containerRef = useRef<HTMLDivElement>(null);
+  // The diagrams whose files did not load.
+  const [lost, setLost] = useState<{ node: HTMLElement; source: string }[]>([]);
 
   // We manage innerHTML manually (in a layout effect keyed on html) rather
   // than via React's dangerouslySetInnerHTML. Observed bug with the latter:
@@ -702,9 +725,9 @@ export function Markdown({
   // Three observable end states per node:
   //   - SVG inside .mermaid → success
   //   - .mermaid-wrapper[data-mermaid-error="true"] with "Mermaid error: …"
-  //     → mermaid loaded but the diagram source didn't parse
-  //   - same wrapper with "Failed to load mermaid: …" → the dynamic import
-  //     rejected (network, CSP, syntax-on-old-Safari etc.)
+  //     → mermaid loaded but could not draw the source
+  //   - .mermaid-wrapper[data-mermaid-error="load"] with a Reload button and
+  //     the source → mermaid, or a later file of it, did not load
   // Until any of those terminal states is reached, .mermaid is empty and CSS
   // shows the cards.markdown.rendering placeholder via ::before, from the
   // data-loading attribute the layout effect above puts on the node.
@@ -732,6 +755,14 @@ export function Markdown({
       node.textContent = `${prefix}: ${msg}\n\n${src}`;
       node.setAttribute("data-processed", "true");
     };
+    const markLost = (node: HTMLElement, source: string, e: unknown) => {
+      console.error("[mermaid] load failed:", e);
+      node
+        .closest<HTMLElement>(".mermaid-wrapper")
+        ?.setAttribute("data-mermaid-error", "load");
+      node.setAttribute("data-processed", "true");
+      setLost((all) => [...all, { node, source }]);
+    };
     getMermaid()
       .then(async (m) => {
         if (cancelled) return;
@@ -748,6 +779,11 @@ export function Markdown({
             node.innerHTML = svg;
             node.setAttribute("data-processed", "true");
           } catch (e) {
+            if (cancelled) return;
+            if (isLostFile(e)) {
+              markLost(node, sources[i], e);
+              continue;
+            }
             const msg = e instanceof Error ? e.message : String(e);
             markError(
               node,
@@ -760,18 +796,12 @@ export function Markdown({
       })
       .catch((e: unknown) => {
         if (cancelled) return;
-        const msg = e instanceof Error ? e.message : String(e);
-        nodes.forEach((node, i) => {
-          markError(
-            node,
-            i18n.t("cards.markdown.mermaidLoadFailed"),
-            msg,
-            sources[i],
-          );
-        });
+        nodes.forEach((node, i) => markLost(node, sources[i], e));
       });
     return () => {
       cancelled = true;
+      // The html is written again, so these nodes leave the page.
+      setLost([]);
     };
   }, [html, i18n]);
 
@@ -812,10 +842,24 @@ export function Markdown({
   }, [html]);
 
   return (
-    <div
-      ref={containerRef}
-      className="md-content"
-      onClick={(e) => void onClick(e)}
-    />
+    <>
+      <div
+        ref={containerRef}
+        className="md-content"
+        onClick={(e) => void onClick(e)}
+      />
+      {lost.map(({ node, source }, i) =>
+        createPortal(
+          <>
+            <LoadFailed />
+            <pre>
+              <code>{source}</code>
+            </pre>
+          </>,
+          node,
+          i,
+        ),
+      )}
+    </>
   );
 }
