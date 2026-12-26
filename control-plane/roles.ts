@@ -881,7 +881,8 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
       "identityForSignIn -> signup:bindGoogleSubject, signup:accountForEmailSignIn " +
       "(accountByGoogleSubject, accountByAddress, and the removed Google mark " +
       "before it creates an account); continueSignup -> " +
-      "stripe/billing-store:getAccount; ops:opsFloor, ops:opsInstance, " +
+      "stripe/billing-store:getAccount; dropUnpaidOffice, for an office with no " +
+      "recorded session -> stripe/billing-store:getAccount; ops:opsFloor, ops:opsInstance, " +
       "ops:acknowledgeInstance -> operator.ts isOperator; accountIsOperator -> " +
       "operator:isOperator, a plain select outside a transaction; accountSettings -> " +
       "stripe/billing-store:getAccount; emailChangeRefusalFor, changeAccountEmailFor " +
@@ -916,11 +917,13 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
     verb: "select",
     via:
       "signupPageState and officesForAccount -> signup:reservationsForAccount; " +
-      "continueSignup and officeRouteForAccount -> signup:reservationByName; " +
+      "continueSignup, dropUnpaidOffice and officeRouteForAccount -> " +
+      "signup:reservationByName; " +
       "reinstateOffice -> signup:instanceOwnedBy; signup:reserveOffice admission count, " +
       "its locked read of a held name (select ... for update) and its one-unpaid-office " +
-      "bound; signupPageState -> signup:heldUnpaidReservation; continueSignup -> " +
-      "signup:reservationIsDead; hostedPortalFor -> signup:reservationForInstance " +
+      "bound; signupPageState -> signup:heldUnpaidReservation; continueSignup and " +
+      "dropUnpaidOffice -> signup:reservationIsDead; hostedPortalFor -> " +
+      "signup:reservationForInstance " +
       "(the office page Stripe's portal returns to)",
   },
   {
@@ -932,9 +935,10 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
     table: "name_reservations",
     verb: "update",
     via:
-      "continueSignup and signUpOffice -> openReservedCheckout -> " +
+      "continueSignup, signUpOffice and dropUnpaidOffice -> openReservedCheckout -> " +
       "signup:recordOrdinaryCheckoutSession, signup:recordTerminalOrdinarySession, " +
       "signup:advanceExpiredOrdinaryCheckout; the 42501 of 2026-08-24; " +
+      "dropUnpaidOffice -> signup:recordTerminalOrdinarySession; " +
       "signUpOffice -> signup:reserveOffice takes over a dead reservation, and " +
       "locks the held row it reads",
   },
@@ -981,8 +985,8 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
       "progress:projectionFor (store.progressRows, store.getOperation); requests:" +
       "requestInvite, requests:confirmHandoff, requests:requestRestart -> " +
       "store.operationsFor / activeOperation; ops:opsFloor (store.overdueOperations); " +
-      "signup:reserveOffice, signupPageState -> signup:heldUnpaidReservation and " +
-      "continueSignup -> signup:reservationIsDead read whether a create exists",
+      "signup:reserveOffice, signupPageState -> signup:heldUnpaidReservation, and " +
+      "continueSignup and dropUnpaidOffice -> signup:reservationIsDead read whether a create exists",
   },
   {
     table: "operations",
@@ -1183,12 +1187,12 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
     table: "subscriptions",
     verb: "select",
     via:
-      "signupPageState and continueSignup -> stripe/billing-store:" +
+      "signupPageState, continueSignup and dropUnpaidOffice -> stripe/billing-store:" +
       "subscriptionForInstance; cancel:requestCancel and requests:requestRestart " +
       "-> reinstatement.ts currentSubscriptionForInstance; progress:projectionFor; " +
       "stripeCustomersFor -> signup:stripeCustomersForAccount; signup:reserveOffice, " +
-      "signupPageState -> signup:heldUnpaidReservation and continueSignup -> " +
-      "signup:reservationIsDead read whether a reservation is paid; " +
+      "signupPageState -> signup:heldUnpaidReservation, and continueSignup and " +
+      "dropUnpaidOffice -> signup:reservationIsDead read whether a reservation is paid; " +
       "enterprise-invoices:hostedPortalUrl -> reinstatement.ts " +
       "currentSubscriptionForInstance reads the office's customer",
   },
@@ -1435,6 +1439,7 @@ export const AUDITED_WEB_SURFACES: Readonly<Record<string, readonly string[]>> =
     "stripe/checkout": [
       "CheckoutCreationError",
       "couponRefusalReason",
+      "endCheckoutSession",
       "openCheckout",
       "verifyFullDiscount",
     ],
@@ -1513,6 +1518,8 @@ export const WEB_TABLE_FREE: Readonly<Record<string, string>> = {
   "store:close": "ends the pool after a failed identity proof",
   "stripe/checkout:CheckoutCreationError": "an error class",
   "stripe/checkout:couponRefusalReason": "formats a refusal sentence",
+  "stripe/checkout:endCheckoutSession":
+    "ends a Stripe Checkout session and reads it back; it writes nothing to the store",
   "stripe/checkout:openCheckout":
     "creates a Stripe Checkout session; it writes nothing to the store (stripe/checkout.ts)",
   "stripe/checkout:verifyFullDiscount":

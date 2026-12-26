@@ -58,8 +58,8 @@ export default async function Signup({
     plans(),
     signupPageState(session.accountId),
   ]);
-  // An account holds one unpaid office at a time, so its plan stands whatever
-  // plan the link names. A plan no longer on sale has no line.
+  // An account holds one unpaid office at a time, so the page offers that one
+  // whatever plan the link names. A plan no longer on sale has no line.
   const heldPlan =
     state.kind === "continue"
       ? options.find((option) => option.id === state.plan)
@@ -85,30 +85,43 @@ export default async function Signup({
         </p>
       )}
       {state.kind === "continue" && !settingUpAnother ? (
-        <ContinueSignupForm>
-          <input type="hidden" name="signupIntent" value="continue" />
-          <input type="hidden" name="officeName" value={state.officeName} />
-          <div className="held-plan" data-testid="held-plan">
-            <p className="address">
-              {state.officeName}.{OFFICE_DOMAIN}
-            </p>
-            {heldPlan && <p>{planLine(language, heldPlan)}</p>}
-            {heldPlan?.customerPrice && (
-              <p className="note" data-testid="tax-note">
-                {t("signup.taxNote")}
+        <>
+          <ContinueSignupForm>
+            <input type="hidden" name="signupIntent" value="continue" />
+            <input type="hidden" name="officeName" value={state.officeName} />
+            <div className="held-plan" data-testid="held-plan">
+              <p className="address">
+                {state.officeName}.{OFFICE_DOMAIN}
               </p>
-            )}
-            <p className="note">{t("signup.planChangeNote")}</p>
-          </div>
-          <PolicyNotice language={language} />
-          <button
-            className="btn-primary"
-            type="submit"
-            data-testid="signup-submit"
-          >
-            {t("signup.continue")}
-          </button>
-        </ContinueSignupForm>
+              {heldPlan && <p>{planLine(language, heldPlan)}</p>}
+              {heldPlan?.customerPrice && (
+                <p className="note" data-testid="tax-note">
+                  {t("signup.taxNote")}
+                </p>
+              )}
+            </div>
+            <PolicyNotice language={language} />
+            <button
+              className="btn-primary"
+              type="submit"
+              data-testid="signup-submit"
+            >
+              {t("signup.continue")}
+            </button>
+          </ContinueSignupForm>
+          <form method="post" action="/api/signup">
+            <input type="hidden" name="signupIntent" value="change" />
+            <input type="hidden" name="officeName" value={state.officeName} />
+            <input
+              type="hidden"
+              name="plan"
+              value={checkedPlan(options, plan) ?? state.plan}
+            />
+            <button type="submit" data-testid="change-office">
+              {t("signup.changeNameOrPlan")}
+            </button>
+          </form>
+        </>
       ) : (
         <SignupForm
           language={language}

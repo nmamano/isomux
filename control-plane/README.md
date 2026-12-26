@@ -1909,8 +1909,9 @@ sale, a supported language and a checked source are carried, never an address.
   sessionStorage has the plan of the sign-in it started.
 - **`/signup` signed out** redirects to `/signin` with the same values. An account
   with a paid office goes on to the dashboard, unless `another=1` or a name.
-- **An unpaid office** holds the account's one place, so its own plan stands and
-  the page names it.
+- **An unpaid office** holds the account's one place, so the page names it with
+  its own plan. "Choose another name or plan" lets it go and opens the form with
+  the chosen plan (`dropUnpaidOffice` in `web/lib/services.server.ts`).
 
 `/` signed out is the sign-in page with no plan.
 
@@ -2851,7 +2852,9 @@ certificate: paid ones (a subscription or a create operation) and unpaid ones
 whose Checkout can still be paid. An unpaid reservation is DEAD once Stripe
 confirms its session expired, or once it has recorded no session for
 `UNPAID_OPENING_HOLD_MS` (four days). A pending session past its expiry is not
-dead until the poll confirms it. An account may hold one live unpaid reservation
+dead until the poll confirms it. Its owner can end it earlier: the web app
+expires the Checkout session, reads it back, and records it as expired only when
+Stripe says that it is expired or does not exist. An account may hold one live unpaid reservation
 at a time; `reserveOffice` checks that under the admission lock and refuses a
 second name. Several accounts can still each hold one.
 
@@ -3876,13 +3879,14 @@ mode before dedupe, fetch, or database work.
 
 Issue one restricted key per deployment; never share one value between the web
 tier and the provisioner. The web call graph needs Coupons read, Customers
-write, Checkout Sessions write, and Subscriptions write. Checkout creates a
+write, Checkout Sessions write, and Subscriptions write. A visitor who changes an
+unpaid office's name or plan makes it expire a Checkout Session. Checkout creates a
 Customer when it starts a subscription without an existing customer id;
 cancel and un-cancel update the Subscription. Stripe's write permission
 includes read, as documented on 2026-08-20. The web key also needs Customer
 portal write for the enterprise Billing card (a portal configuration and its
 sessions). The provisioner has a broader call
-graph: it also expires Checkout Sessions, reads subscriptions and invoices
+graph: it reads subscriptions and invoices
 during reconciliation, and runs dunning and suspension. For the enterprise
 invoices it needs Customers write and Invoices write, which also covers invoice
 items (Stripe, 2026-11-07). Separate values keep a

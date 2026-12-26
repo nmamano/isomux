@@ -147,6 +147,7 @@ export const en = {
   // ------------------------------------------------------------- sign up
   "signup.heading": "Set up your office",
   "signup.continue": "Continue signup",
+  "signup.changeNameOrPlan": "Choose another name or plan",
   "signup.officeName": "Office name",
   "signup.addressPreview":
     "Your office will be <name>{hostname}</name>. It cannot be changed after setup.",

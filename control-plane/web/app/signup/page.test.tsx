@@ -195,11 +195,10 @@ test("signed in, a supported ?lang= is the language of the page", async () => {
 
 // An account may hold one unpaid office, so a visitor who now chose another
 // plan is still offered the held one. The page says which office and plan they
-// would pay for, and that the plan stays.
+// would pay for.
 test("a signup in progress names the held office's address, plan and price, whatever plan the link names", async () => {
   planOptions = PLANS;
   pageState = { kind: "continue", officeName: "acme", plan: "office" };
-  const { t } = translatorFor("en");
   const { html } = await visit({ plan: "poweruser" });
   const held = html.slice(html.indexOf('data-testid="held-plan"'));
   // The enabling condition: the block is there, in the form that pays.
@@ -211,7 +210,6 @@ test("a signup in progress names the held office's address, plan and price, what
   expect(text).toContain(
     customerPriceLine("en", PLANS[0].customerPrice, null) as string,
   );
-  expect(text).toContain(t("signup.planChangeNote"));
   // The price shows here too, so the tax line does, before the payment.
   expect(held.indexOf('data-testid="tax-note"')).toBeGreaterThan(0);
   expect(held.indexOf('data-testid="tax-note"')).toBeLessThan(
@@ -232,4 +230,54 @@ test("a held office on a plan no longer on sale names no plan and no price", asy
     expect(html).not.toContain(label);
     expect(html).not.toContain(customerPriceLine("en", customerPrice, null));
   }
+});
+
+/** The hidden fields of the form that holds the element with this test id. */
+function fieldsAround(html: string, testId: string): Record<string, string> {
+  const form = [...html.matchAll(/<form[\s\S]*?<\/form>/g)]
+    .map((match) => match[0])
+    .filter((markup) => markup.includes(`data-testid="${testId}"`));
+  expect(form.length).toBe(1);
+  expect(form[0]).toMatch(/^<form[^>]*method="post"/);
+  expect(form[0]).toMatch(/^<form[^>]*action="\/api\/signup"/);
+  return Object.fromEntries(
+    [...form[0].matchAll(/<input[^>]*>/g)].map(([tag]) => [
+      /name="([^"]*)"/.exec(tag)?.[1],
+      /value="([^"]*)"/.exec(tag)?.[1] ?? "",
+    ]),
+  );
+}
+
+// The way out of a held office (task 9dea2d4d). It opens the form with the plan
+// the visitor came with, and the note that plans cannot change would deny it.
+test("a held office can be let go for another name or plan", async () => {
+  planOptions = PLANS;
+  pageState = { kind: "continue", officeName: "acme", plan: "office" };
+  const note = translatorFor("en").t("signup.planChangeNote");
+  for (const [link, plan] of [
+    [{ plan: "poweruser" }, "poweruser"],
+    [{}, "office"],
+    [{ plan: "nope" }, "office"],
+    // Back from a refused drop.
+    [{ plan: "poweruser", error: "try again" }, "poweruser"],
+  ] as [Record<string, string>, string][]) {
+    const { html } = await visit(link);
+    expect(fieldsAround(html, "change-office")).toEqual({
+      signupIntent: "change",
+      officeName: "acme",
+      plan,
+    });
+    // It is not the form that pays.
+    expect(fieldsAround(html, "signup-submit")).toEqual({
+      signupIntent: "continue",
+      officeName: "acme",
+    });
+    expect(html).not.toContain(note);
+  }
+
+  // Only a held office has it. The new-office form keeps the note.
+  pageState = { kind: "new" };
+  const { html } = await visit({ plan: "poweruser" });
+  expect(html).not.toContain('data-testid="change-office"');
+  expect(html).toContain(note);
 });

@@ -89,6 +89,7 @@ describe("only one file reaches the store", () => {
       "continueSignup",
       "createAppGrantFor",
       "createEnterpriseFor",
+      "dropUnpaidOffice",
       "emailChangeRefusalFor",
       "enterpriseAccountFor",
       "enterprisePortalFor",

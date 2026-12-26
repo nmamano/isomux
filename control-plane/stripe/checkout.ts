@@ -16,6 +16,7 @@
 // subscription, never from a session or a success_url.
 
 import type { FormValue, StripeClient } from "./client.ts";
+import type { StripeObjectReader } from "./reader.ts";
 import { validateOfficeName } from "../office-name.ts";
 import { createOwnedCustomer } from "./test-clock.ts";
 import {
@@ -344,4 +345,51 @@ export async function openCheckout(
     args.idempotencyKeys.session,
   );
   return { ok: true, session, customerId };
+}
+
+// -------------------------------------------------------- ending a checkout
+
+export type CheckoutEnd =
+  /** Expired, or Stripe has no such session: nobody can pay it. */
+  | { kind: "over" }
+  /** Completed before we could end it. */
+  | { kind: "complete" }
+  /** No proof that it is closed. The caller must change nothing. */
+  | { kind: "unknown"; reason: string };
+
+/**
+ * End an open Checkout session, so that nobody can pay it.
+ *
+ * The verdict comes only from a read made AFTER the expire request: Stripe
+ * refuses to expire a session that is complete or already expired, and an
+ * ambiguous answer may have landed. The idempotency key is new for each call,
+ * because Stripe replays a saved 500 for the same key, and ending a session
+ * twice is harmless.
+ */
+export async function endCheckoutSession(
+  client: StripeClient,
+  reader: StripeObjectReader,
+  sessionId: string,
+): Promise<CheckoutEnd> {
+  const ended = await client.post(
+    `/v1/checkout/sessions/${encodeURIComponent(sessionId)}/expire`,
+    {},
+    `cp4-end-${sessionId}-${crypto.randomUUID()}`,
+  );
+  const read = await reader.getCheckoutSession(sessionId);
+  if (read.kind === "absent") return { kind: "over" };
+  if (read.kind === "unavailable")
+    return {
+      kind: "unknown",
+      reason: `could not read the Checkout session after ending it: ${read.reason}`,
+    };
+  const { status } = read.object;
+  if (status === "expired") return { kind: "over" };
+  if (status === "complete") return { kind: "complete" };
+  return {
+    kind: "unknown",
+    reason:
+      `the Checkout session is still ${status ?? "unreadable"} after ending it` +
+      (ended.kind === "ok" ? "" : `: ${ended.reason}`),
+  };
 }

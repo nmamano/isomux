@@ -149,6 +149,7 @@ describe("the subscription insert", () => {
       "stripe/cancellation-policy.test.ts",
       "stripe/reconcile.ts",
       "stripe/subscription-refresh.test.ts",
+      "web-drop-office.test.ts",
       "web-server-key.test.ts",
       "web-store-lifetime.test.ts",
       "web/e2e/handoff-local.e2e.ts",

@@ -111,6 +111,7 @@ export const zh: Catalog = {
     "你的 Hosted Isomux 电子邮箱现在是 {email}。如果这不是你本人操作的，请写信至 {support}。",
   "signup.heading": "设置办公室",
   "signup.continue": "继续注册",
+  "signup.changeNameOrPlan": "选择其他名称或套餐",
   "signup.officeName": "办公室名称",
   "signup.addressPreview":
     "办公室地址将为 <name>{hostname}</name>。设置后无法更改。",

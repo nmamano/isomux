@@ -586,6 +586,108 @@ export async function continueSignup(
   return openReservedCheckout({ language, ...owned });
 }
 
+export type DropOfficeResult =
+  /** The account holds no unpaid office of this name. */
+  | { kind: "form" }
+  | { kind: "paid" }
+  /** Nothing was dropped. */
+  | { kind: "refused"; reason: string };
+
+/**
+ * Let go of an unpaid office, so its owner can choose another name or plan.
+ *
+ * The payment page ends first, so nobody can pay the old price. The office is
+ * dropped only when Stripe says that page is over. A dropped reservation is a
+ * dead one (reservation-hold.ts): its name is free, the next signup for it
+ * takes it over, and the abandoned-office sweep ends its instance.
+ */
+export async function dropUnpaidOffice(
+  language: SupportedLanguageCode,
+  accountId: string,
+  officeName: string,
+): Promise<DropOfficeResult> {
+  const [
+    { recordTerminalOrdinarySession, reservationByName, reservationIsDead },
+    { getAccount, subscriptionForInstance },
+    { StripeClient },
+    { LiveStripeReader },
+    { endCheckoutSession },
+  ] = await Promise.all([
+    import("../../signup"),
+    import("../../stripe/billing-store"),
+    import("../../stripe/client"),
+    import("../../stripe/reader"),
+    import("../../stripe/checkout"),
+  ]);
+  // The one reading of the row, before Stripe and after every wait on it. A
+  // Continue in another tab, the poll, a webhook or a takeover can move the
+  // row meanwhile, so the answer never comes from what this call wrote.
+  const look = (reservationId?: string) =>
+    withStore(async (store) => {
+      const reservation = await reservationByName(store, officeName);
+      if (
+        !reservation ||
+        reservation.account_id !== accountId ||
+        (reservationId !== undefined && reservation.id !== reservationId)
+      )
+        return { kind: "form" as const };
+      if (await subscriptionForInstance(store, reservation.instance_id))
+        return { kind: "paid" as const };
+      if (await reservationIsDead(store, reservation, store.now()))
+        return { kind: "form" as const };
+      return { kind: "held" as const, reservation };
+    });
+  let seen = await look();
+  if (seen.kind !== "held") return seen;
+  const { id, instance_id: instanceId } = seen.reservation;
+  const refused = (detail: unknown): DropOfficeResult => ({
+    kind: "refused",
+    reason: customerFailure(language, "transient", "checkout_ending", detail, {
+      accountId,
+      instanceId,
+      officeName,
+    }),
+  });
+
+  try {
+    if (!seen.reservation.checkout_session_id) {
+      // Stripe can hold a session whose record failed here. Opening it again
+      // under its own key returns that session and records it, so a payment on
+      // it is known to the poll before we try to end it.
+      const account = await withStore((store) => getAccount(store, accountId));
+      if (!account) return refused("the reservation's account is missing");
+      const opened = await openReservedCheckout({
+        language,
+        reservation: seen.reservation,
+        account,
+      });
+      if (!opened.ok) return { kind: "refused", reason: opened.reason };
+      seen = await look(id);
+      if (seen.kind !== "held") return seen;
+    }
+    const sessionId = seen.reservation.checkout_session_id;
+    if (!sessionId) return refused("the reservation has no Checkout session");
+
+    const runtime = await stripeRuntime();
+    const client = new StripeClient(runtime);
+    const end = await endCheckoutSession(
+      client,
+      new LiveStripeReader(client, runtime.mode),
+      sessionId,
+    );
+    if (end.kind === "complete") return { kind: "paid" };
+    if (end.kind === "unknown") return refused(end.reason);
+    await withStore((store) =>
+      recordTerminalOrdinarySession(store, id, sessionId),
+    );
+    seen = await look(id);
+    if (seen.kind !== "held") return seen;
+    return refused("the reservation is still held after its Checkout ended");
+  } catch (err) {
+    return refused(err);
+  }
+}
+
 export async function reinstateOffice(
   language: SupportedLanguageCode,
   accountId: string,

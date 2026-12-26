@@ -143,6 +143,7 @@ export const ca: Catalog = {
 
   "signup.heading": "Configura la teva oficina",
   "signup.continue": "Continua el registre",
+  "signup.changeNameOrPlan": "Tria un altre nom o pla",
   "signup.officeName": "Nom de l'oficina",
   "signup.addressPreview":
     "La teva oficina serà <name>{hostname}</name>. No es pot canviar després de la configuració.",

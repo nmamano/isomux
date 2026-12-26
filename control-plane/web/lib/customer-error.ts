@@ -16,6 +16,7 @@ export interface CustomerFailureContext {
 
 export type CustomerFailureSurface =
   | "checkout_reserved"
+  | "checkout_ending"
   | "payments"
   | "reinstatement"
   | "billing_change"
@@ -62,6 +63,8 @@ function transientKey(surface: CustomerFailureSurface): PlainMessageKey {
   switch (surface) {
     case "checkout_reserved":
       return "errors.checkoutReservedTransient";
+    case "checkout_ending":
+      return "errors.checkoutSessionUnavailable";
     case "reinstatement":
       return "errors.reinstatementTransient";
     case "billing_change_ambiguous":

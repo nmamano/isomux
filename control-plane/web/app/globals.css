@@ -1113,7 +1113,7 @@ main .auth-head p {
     min-height: 2lh;
   }
 }
-/* The unpaid office a signup continues: address, plan, note. */
+/* The unpaid office a signup continues: address, plan, tax note. */
 .held-plan {
   margin-bottom: 16px;
 }
