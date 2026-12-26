@@ -14,6 +14,7 @@ import { msg } from "../shared/i18n/log-message.ts";
 
 const STOP_MODULE = `${import.meta.dir}/server-stop.ts`;
 const FAILURE_TEXT_MODULE = `${import.meta.dir}/backend-failure-text.ts`;
+const RESTART_WAKE_MODULE = `${import.meta.dir}/restart-wake.ts`;
 const SUPERVISOR_MODULE = `${import.meta.dir}/backends/opencode/supervisor.ts`;
 
 // Far past a green run (about 0.2 s). A process that never re-raises its
@@ -174,6 +175,40 @@ describe("the server's stop signal", () => {
       });
     },
   );
+
+  // The engines' deaths at a stop can keep the loop busy past the wait that
+  // tells a stop from a real end (restart-wake.ts, afterStopShows). A signal
+  // that arrives in a loop turn's immediates is handled only after the timers
+  // that are due by then.
+  test("a wait that ends while the signal waits for its handler still sees the stop", async () => {
+    const run = await runStop(
+      "SIGTERM",
+      `const { afterStopShows } = await import(${JSON.stringify(RESTART_WAKE_MODULE)});
+       // The hook keeps the process alive until the wait is over.
+       runAtServerStop(() => new Promise((resolve) => setTimeout(resolve, 200)));
+       afterStopShows({
+         setTimeout: (fn) => setTimeout(() => {
+           out({ phase: "timer", stopping: serverStopping() });
+           fn();
+         }, 20),
+         clearTimeout,
+       }, () => out({ phase: "waited", stopping: serverStopping() }));
+       setInterval(() => {}, 1000);
+       setImmediate(() => {
+         process.kill(process.pid, "SIGTERM");
+         const end = performance.now() + 60;
+         while (performance.now() < end);
+       });
+       // The signal is sent above, not by the helper.
+       await new Promise(() => {});`,
+    );
+    expect(run.lines).toEqual([
+      // The bad order, which the case needs.
+      { phase: "timer", stopping: false },
+      { phase: "waited", stopping: true },
+    ]);
+    expect(death(run).signalCode).toBe("SIGTERM");
+  });
 
   test("a hook that throws or rejects does not stop the other hooks or the re-raise", async () => {
     // The failing hooks register first, so a loop that stops at the first

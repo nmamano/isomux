@@ -199,6 +199,33 @@ describe("the agent failure record", () => {
     expect(agentOf(server, a.id).failure ?? null).toBeNull();
   });
 
+  // An engine killed by a signal could be the office's own stop, so its
+  // failure waits for that (server/restart-wake.ts, afterStopShows).
+  it("records an engine killed by a signal once, with its text and the turn's starter", async () => {
+    server = await startTestServer({ fakeBackend: scriptedBackend() });
+    const owner = await server.seedOwner("Morgan");
+    const sock = await server.connectWs(owner.rawSessionId);
+    await sock.waitFor("full_state");
+    const a = await spawnAgent(server);
+    await sendHuman(server, owner.rawSessionId, a.id, "park please");
+    await waitUntil(
+      () => agentOf(server!, a.id).state === "thinking",
+      "turn started",
+    );
+    server.fakeBackend
+      .sessionForAgent(a.id)!
+      .failStream(new Error("Claude Code process exited with code 137"));
+    await waitUntil(() => failureUpdates(sock, a.id).length > 0, "a failure");
+    const [failure] = failureUpdates(sock, a.id);
+    const errors = server.agentManager
+      .getAgentLogs(a.id)
+      .filter((e) => e.kind === "error");
+    expect(errors.map((e) => e.content)).toContain(failure!.content);
+    expect(failure!.memberIds).toEqual([getUserByName("Morgan")!.id]);
+    expect(failureUpdates(sock, a.id)).toHaveLength(1);
+    sock.close();
+  });
+
   // A failed permission answer writes its text as an ephemeral entry, not
   // through the log: the record must carry that text, not the error of an
   // earlier turn.

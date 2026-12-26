@@ -67,7 +67,7 @@ import {
   type PersistedAgent,
 } from "./persistence.ts";
 import {
-  RESTART_WAKE_CLEAR_DELAY_MS,
+  afterStopShows,
   RESTART_WAKE_TEXT,
   planRestartWakes,
   restartWakeDelayMs,
@@ -193,7 +193,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
   // is not sent yet. turns-in-flight.json mirrors both.
   const turnsInFlight = new Map<string, TurnInFlightRecord>();
   const wakesOwed = new Map<string, TurnInFlightRecord>();
-  const turnRecordClearTimers = new Map<string, unknown>();
+  const turnRecordClears = new Map<string, () => void>();
   // Turn deferreds a record clear already waits on.
   const watchedTurnEnds = new WeakSet<Promise<void>>();
   const restartWakeTimers = new Map<string, unknown>();
@@ -646,9 +646,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
   // mark of a woken turn does not carry over to the next one. Any turn drops
   // the agent's owed wake: the wake would speak of a turn that is over.
   function recordTurnStart(agentId: string, managed: ManagedAgent): void {
-    const timer = turnRecordClearTimers.get(agentId);
-    if (timer !== undefined) restartWakeClock.clearTimeout(timer);
-    turnRecordClearTimers.delete(agentId);
+    cancelTurnRecordClear(agentId);
     dropOwedRestartWake(agentId);
     turnsInFlight.set(agentId, {
       // Wall time: it orders the wakes at the next boot, in another process.
@@ -664,36 +662,52 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
   // The agent left the busy states. The entry goes after a delay, and only if
   // the turn is over by then and the server is not stopping: when the server
   // stops, every backend dies at once and ends its turn, in either order with
-  // the stop signal (server/server-stop.ts).
+  // the stop signal's handler (afterStopShows).
   function scheduleTurnRecordClear(agentId: string): void {
     if (!turnsInFlight.has(agentId)) return;
-    const prev = turnRecordClearTimers.get(agentId);
-    if (prev !== undefined) restartWakeClock.clearTimeout(prev);
-    const timer = restartWakeClock.setTimeout(() => {
-      turnRecordClearTimers.delete(agentId);
-      if (isServerStopping()) return;
-      const managed = agents.get(agentId);
-      if (
-        managed &&
-        (managed.info.state === "thinking" ||
-          managed.info.state === "tool_executing")
-      )
-        return;
-      // The turn is not over (a permission prompt, or a Stop whose abort is
-      // still draining), and its end may come with no further state change:
-      // try again when it settles. Attach to the deferred; never replace it.
-      const pending = managed?.sessionManager.pendingTurn;
-      if (pending) {
-        if (!watchedTurnEnds.has(pending.promise)) {
-          watchedTurnEnds.add(pending.promise);
-          const again = () => scheduleTurnRecordClear(agentId);
-          pending.promise.then(again, again);
-        }
-        return;
+    cancelTurnRecordClear(agentId);
+    const cancel = afterStopShows(restartWakeClock, () => {
+      turnRecordClears.delete(agentId);
+      // A timer callback: a throw here would end the server.
+      try {
+        clearTurnRecord(agentId);
+      } catch (err) {
+        console.error(
+          `Agent ${agentId}: the clear of its turn record failed:`,
+          errMessage(err),
+        );
       }
-      if (turnsInFlight.delete(agentId)) writeTurnsInFlight();
-    }, RESTART_WAKE_CLEAR_DELAY_MS);
-    turnRecordClearTimers.set(agentId, timer);
+    });
+    turnRecordClears.set(agentId, cancel);
+  }
+
+  function clearTurnRecord(agentId: string): void {
+    if (isServerStopping()) return;
+    const managed = agents.get(agentId);
+    if (
+      managed &&
+      (managed.info.state === "thinking" ||
+        managed.info.state === "tool_executing")
+    )
+      return;
+    // The turn is not over (a permission prompt, or a Stop whose abort is
+    // still draining), and its end may come with no further state change:
+    // try again when it settles. Attach to the deferred; never replace it.
+    const pending = managed?.sessionManager.pendingTurn;
+    if (pending) {
+      if (!watchedTurnEnds.has(pending.promise)) {
+        watchedTurnEnds.add(pending.promise);
+        const again = () => scheduleTurnRecordClear(agentId);
+        pending.promise.then(again, again);
+      }
+      return;
+    }
+    if (turnsInFlight.delete(agentId)) writeTurnsInFlight();
+  }
+
+  function cancelTurnRecordClear(agentId: string): void {
+    turnRecordClears.get(agentId)?.();
+    turnRecordClears.delete(agentId);
   }
 
   function dropOwedRestartWake(agentId: string): boolean {
@@ -705,9 +719,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
 
   // kill(): the agent's entries go now.
   function forgetTurnRecord(agentId: string): void {
-    const timer = turnRecordClearTimers.get(agentId);
-    if (timer !== undefined) restartWakeClock.clearTimeout(timer);
-    turnRecordClearTimers.delete(agentId);
+    cancelTurnRecordClear(agentId);
     const owed = dropOwedRestartWake(agentId);
     if (turnsInFlight.delete(agentId) || owed) writeTurnsInFlight();
   }

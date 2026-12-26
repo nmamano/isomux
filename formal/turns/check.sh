@@ -132,6 +132,7 @@ witnesses=(
   MCOpenCode:W_ServerRetry MCQueue:W_SendNowResent
   MCOpenCode:W_LateStop MCOpenCode:W_LateNow
   MCQueue:W_InPlaceResent
+  MCCrash:W_StopKill
   MCCrash:W_BootFromRecord MCCrash:W_BootNames MCQueue:W_ChangeBeforeReport
 )
 
@@ -167,6 +168,8 @@ mutants=(
   'bootIgnoresRecord:"bootIgnoresRecord":MCCrash:NoLoss'
   'bootSendsNameless:"bootSendsNameless":MCCrash:NoDuplicate'
   'changeKeepsOpen:"changeKeepsOpen":MCCrash:ClearedStaysCleared'
+  'stopUnseenWake:"stopUnseen":MCCrash:StopCutWoken'
+  'stopUnseenStart:"stopUnseen":MCCrash:StopStartsNothing'
   'changeKeepsNameless:"changeKeepsNameless":MCQueue:ClearedStaysCleared'
 )
 

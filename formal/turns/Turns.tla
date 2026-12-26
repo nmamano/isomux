@@ -100,6 +100,7 @@ VARIABLES
                   \* "none","member","release","boot","settings","died"
     failUsed,     \* failedTurnRecoveryUsed
     recoverDue,   \* recoverQueueAfterFailedTurn is scheduled
+    stopSent,     \* the server's stop ended the engine: only the boot follows
     \* Counters and ghosts.
     crashes, fails, memberActs, bgTurns, cancels, forced, lags,
     ended,      \* messages a conversation change ended with their conversation
@@ -113,7 +114,9 @@ VARIABLES
     wrongBlame,   \* a notice blamed a member for a cut they did not make
     nowCut,       \* messages a Send now cut before the engine saved them
     sentCancelled, \* messages that reached the engine after their sender took them back
-    reqErr        \* messages a drop put back in the queue of an errored agent
+    reqErr,       \* messages a drop put back in the queue of an errored agent
+    lostWake,     \* a boot sent no wake for a turn that the stop cut
+    badStart      \* a recovery ran in a server that stops
 
 office == <<queue, wakeQ, unsaved, unsavedSid, resumeId, turnRec, turnRecWake,
             state, swap, pending, waiter, fl, batch, rerun, flCancel, envStale,
@@ -125,7 +128,9 @@ ghost == <<crashes, fails, memberActs, bgTurns, cancels, forced, status, saves, 
 \* Only Report, CancelUnsaved, ConvChange and Restart write these; Quiet
 \* covers every other step.
 stored == <<recOpen, nameLag, undone, diskId, lags, ended>>
-vars == <<office, engine, ghost, stored>>
+\* Only StopKill, StopRecover and Restart write these.
+stopVars == <<stopSent, lostWake, badStart>>
+vars == <<office, engine, ghost, stored, stopVars>>
 ghostButCut == <<crashes, fails, memberActs, bgTurns, cancels, forced,
                  status, saves, dupWin,
                  gapLost, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
@@ -203,12 +208,13 @@ Disk(x) == IF crashes < MaxCrash THEN x ELSE NoSid
 \* A step that stores no session id. Its write of the queue or the record
 \* also stores the record's name. OfficeDrain opens the record it writes
 \* (recordUnsavedDelivery); a record that is gone is not open.
-Quiet ==
+QuietStore ==
     /\ recOpen' = (unsaved' # {} /\ (recOpen \/ (fl = "accepted" /\ fl' = "await"
                                                /\ unsaved' # unsaved)))
     /\ UNCHANGED <<diskId, lags, ended>>
     /\ nameLag' = (nameLag /\ UNCHANGED <<queue, unsaved, unsavedSid>>)
     /\ undone' = IF UNCHANGED <<queue, unsaved, unsavedSid>> THEN undone ELSE {}
+Quiet == QuietStore /\ UNCHANGED stopVars
 
 \* The notice a cut tool call arms, by cause. a930bbf4: a release that cut
 \* a call used to read as a member's rejection.
@@ -256,6 +262,7 @@ Init ==
     /\ dupWin = [m \in Msgs |-> FALSE] /\ gapLost = {} /\ reqErr = {}
     /\ cutBy = "none" /\ badRelease = FALSE /\ badTell = FALSE
     /\ wrongBlame = FALSE /\ nowCut = {} /\ sentCancelled = {}
+    /\ stopSent = FALSE /\ lostWake = FALSE /\ badStart = FALSE
 
 -----------------------------------------------------------------------------
 (* Senders *)
@@ -323,7 +330,7 @@ CancelUnsaved(m) ==
     /\ IF Bug("cancelIgnoresWrite")
        THEN TakeBack(m) /\ undone' = undone \cup {m}
        ELSE UNCHANGED <<queue, status, undone>>
-    /\ UNCHANGED <<recOpen, nameLag, diskId, ended>>
+    /\ UNCHANGED <<recOpen, nameLag, diskId, ended>> /\ UNCHANGED stopVars
 
 -----------------------------------------------------------------------------
 (* The flush (requestFlush, flushQueue, runAgentTurn) *)
@@ -559,6 +566,7 @@ Attach ==
 \* of is not the agent's.
 Report ==
   \E agentsOk, queueOk \in BOOLEAN :
+    /\ UNCHANGED stopVars
     /\ Atomic /\ proc # NoSid /\ resumeId = NoSid
     /\ LET failed == (IF agentsOk THEN 0 ELSE 1) + (IF queueOk THEN 0 ELSE 1)
        IN /\ failed > 0 => (crashes < MaxCrash /\ lags + failed <= MaxLag)
@@ -1054,6 +1062,7 @@ SendNow == Abort(FALSE)
 \* (gap convChangeEnds).
 ConvChange ==
   \E ok \in BOOLEAN :
+    /\ UNCHANGED stopVars
     \* the change's own write of agents.json may fail
     /\ ~ok => (crashes < MaxCrash /\ lags < MaxLag /\ diskId # NoSid)
     /\ lags' = lags + (IF ok THEN 0 ELSE 1)
@@ -1141,6 +1150,7 @@ Recover ==
 \* onSendAccepted ran is still queued: it goes again (at-least-once).
 Restart ==
     /\ crashes < MaxCrash
+    /\ stopSent' = FALSE /\ UNCHANGED badStart
     /\ crashes' = crashes + 1
     /\ dupWin' = [m \in Msgs |-> dupWin[m] \/ (fl = "accepted" /\ m \in batch)]
     \* agent-restore.ts: a stored session that reads as empty is dropped at
@@ -1166,6 +1176,8 @@ Restart ==
            wq == wakeQ \/ wake
            asks == Tells /\ left # {} /\ ~drop /\ r # NoSid /\ sid = r
        IN /\ queue' = q2
+          /\ lostWake' = (lostWake \/ (stopSent /\ ~turnRecWake /\ r # NoSid
+                                      /\ ~drop /\ ~wake))
           /\ unsaved' = left /\ unsavedSid' = sid
           /\ resumeId' = IF drop THEN NoSid ELSE r
           \* restoreAgents ends with a write of agents.json
@@ -1188,6 +1200,36 @@ Restart ==
     /\ UNCHANGED <<fails, memberActs, bgTurns, cancels, forced, status, saves,
                    gapLost, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
 
+\* The server's stop: the service manager signals the server and its engines
+\* together. The engine dies in an awaited turn before the office handles its
+\* own signal, so the death reads as a failure and its timers start. They
+\* decide only after the office handled a signal that arrived
+\* (afterStopShows), so the turn's record stays and no recovery runs. Before
+\* dbf4e5b7 they waited 1 s, and a blocked event loop ran them first.
+StopKill ==
+    /\ Atomic /\ Live /\ turn = "owned" /\ ~gone /\ pending /\ fl = "await"
+    /\ swap = "none" /\ crashes < MaxCrash
+    /\ stopSent' = TRUE /\ UNCHANGED <<lostWake, badStart>>
+    /\ proc' = NoSid /\ gone' = FALSE
+    /\ KillTurn
+    /\ Cut("died")
+    /\ pending' = FALSE /\ waiter' = FALSE
+    /\ state' = "error" /\ recoverDue' = TRUE
+    /\ turnRec' = (turnRec /\ ~Bug("stopUnseen"))
+    /\ UNCHANGED <<queue, wakeQ, unsaved, unsavedSid, resumeId, turnRecWake,
+                   swap, fl, batch, rerun, flCancel, envStale, released, failUsed>>
+    /\ UNCHANGED <<conv, file, used>>
+    /\ UNCHANGED <<crashes, fails, cancels, forced, memberActs, bgTurns, status, saves,
+                   dupWin, gapLost, badRelease, badTell, wrongBlame, nowCut,
+                   sentCancelled, reqErr>>
+    /\ QuietStore
+
+\* The recovery's timer ran before the office handled the signal.
+StopRecover ==
+    /\ Bug("stopUnseen") /\ stopSent /\ Recover /\ QuietStore
+    /\ badStart' = (badStart \/ state' # state \/ proc' # proc)
+    /\ UNCHANGED <<stopSent, lostWake>>
+
 -----------------------------------------------------------------------------
 OfficeStep ==
     \/ FlushWait \/ FlushSend \/ SendLost \/ SendRefused \/ OfficeDrain \/ FlushAwait \/ Attach
@@ -1204,8 +1246,11 @@ OutsideStep ==
     \/ Settings \/ Stop \/ SendNow \/ EnvChange
 
 Next ==
-    \/ (OfficeStep \/ EngineStep \/ OutsideStep) /\ Quiet
-    \/ Report \/ ConvChange \/ Restart \/ \E m \in Msgs : CancelUnsaved(m)
+    \/ /\ ~stopSent
+       /\ \/ (OfficeStep \/ EngineStep \/ OutsideStep) /\ Quiet
+          \/ Report \/ ConvChange \/ StopKill
+          \/ \E m \in Msgs : CancelUnsaved(m)
+    \/ Restart \/ StopRecover
 
 \* Fairness: the office's own steps, the engine's normal progress, and the
 \* engine's answer to a gone session. No fairness on arrivals, member
@@ -1221,6 +1266,7 @@ Fairness ==
     /\ WF_vars(TurnComplete /\ Quiet)
     /\ WF_vars(GoneFail /\ Quiet) /\ WF_vars(EngineOwnEnd /\ Quiet)
     /\ WF_vars(Report)
+    /\ WF_vars(stopSent /\ Restart)
 
 Spec == Init /\ [][Next]_vars
 LiveSpec == Spec /\ Fairness
@@ -1269,6 +1315,11 @@ ReleaseOnlyWhenQuiet == ~badRelease
 CutTold == ~badTell
 NoFalseBlame == ~wrongBlame
 
+\* A turn that the server's stop cut gets its wake at the boot, unless a wake
+\* started it or its conversation is gone. A stopping server starts nothing.
+StopCutWoken == ~lostWake
+StopStartsNothing == ~badStart
+
 \* An ask answer is never dropped: a cancel reopens the ask.
 AskNeverOrphaned == \A m \in AskMsgs : status[m] # "cancelled"
 
@@ -1283,7 +1334,7 @@ NoIdleStall == ~(state = "idle" /\ queue # {} /\ fl = "none" /\ swap = "none")
 Safety ==
     /\ TypeOK /\ NoLoss /\ NoDuplicate /\ ReleaseOnlyWhenQuiet /\ CutTold
     /\ NoFalseBlame /\ AskNeverOrphaned /\ CancelHonest /\ NoIdleStall
-    /\ ClearedStaysCleared
+    /\ ClearedStaysCleared /\ StopCutWoken /\ StopStartsNothing
 
 \* The cannotTell gap, as liveness: an engine that cannot tell what it
 \* saved leaves the record to the next turn end, and nothing wakes for it.
@@ -1306,6 +1357,7 @@ EveryQueuedGetsTurn ==
 
 \* Invariants: a state that must be reachable.
 W_IdleRelease == released # "idle"
+W_StopKill == ~(stopSent /\ turnRec /\ ~turnRecWake /\ unsaved # {})
 W_EnvRelease == released # "env"
 W_PreSendCancel == ~(swap # "none" /\ fl = "prep" /\ Cancelled)
 W_EngineTurnHoldsQueue == ~(turn = "engine" /\ queue # {} /\ fl = "none")

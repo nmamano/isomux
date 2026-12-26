@@ -13,8 +13,10 @@
 // exit 143 while the server still runs its stop hooks. serverStopping() lets
 // the death notice name the stop instead of out-of-memory protection
 // (backend-failure-text.ts, task e438f301). No ordering between the server's
-// signal handler and a backend's exit event is guaranteed; measured 2026-10-19,
-// the flag was already set in 10 of 10 runs, child killed first included.
+// signal handler and a backend's exit event is guaranteed. With a busy event
+// loop the office can handle the deaths, and the timers they started, before
+// this module's handler runs: what must tell a stop from a real death waits
+// with afterStopShows (restart-wake.ts).
 //
 // This module is the process's only SIGTERM/SIGINT/SIGHUP listener: a second
 // listener that re-raises on its own would kill the process before a slower

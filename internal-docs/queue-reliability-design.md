@@ -335,8 +335,10 @@ sent another message.
 Now `updateState` notes a turn that ended in error: the move into `error`
 from a live turn (busy, or parked on a prompt with `pendingTurn` still open;
 the backend `error` event enters `error` before it rejects the deferred).
-`recoverQueueAfterFailedTurn` runs `RESTART_WAKE_CLEAR_DELAY_MS` later on the
-restart-wake clock, so a server stop that killed the engine shows first, and
+`recoverQueueAfterFailedTurn` waits with `afterStopShows` (restart-wake.ts:
+`RESTART_WAKE_CLEAR_DELAY_MS` on the restart-wake clock, then two event loop
+turns), so a server stop that killed the engine shows first, also when the
+deaths blocked the loop past the clock wait. It
 starts the recovery an incoming message starts (`resumeIdOrDrop` +
 `claimAutoResume`). It does nothing when the agent left `error`, a recovery,
 abort or swap runs, the queue is held, nothing waits, the server stops, or a usage

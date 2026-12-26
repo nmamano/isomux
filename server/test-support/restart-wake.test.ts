@@ -8,7 +8,13 @@
 // manager that runs in the process rewrites the default record file.
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "fs";
 import { dirname, join } from "path";
 import { STATE_ROOT } from "../config.ts";
 import { claudeProjectDir } from "../cwd-utils.ts";
@@ -37,7 +43,12 @@ import {
   RESTART_WAKE_TEXT,
 } from "../restart-wake.ts";
 import type { EventHandler } from "../internal-types.ts";
-import type { AgentInfo, LogEntry, RoomWire } from "../../shared/types.ts";
+import type {
+  AgentFailure,
+  AgentInfo,
+  LogEntry,
+  RoomWire,
+} from "../../shared/types.ts";
 import { settle } from "./settle.ts";
 
 beforeEach(() => {
@@ -76,11 +87,15 @@ type Engine = AgentInfo["agentType"];
 const ENGINES: Engine[] = ["claude", "codex", "opencode"];
 
 // The timers' clock. advance() runs every timer due by the new time, in
-// order, as a real clock would.
+// order, as a real clock would. fireDue() runs them all in one loop turn, as
+// a loop that was blocked past them does.
 function fakeClock() {
   let now = Date.now();
   const timers: { at: number; fn: () => void; done: boolean }[] = [];
-  const clock: LimitResumeClock & { advance(ms: number): Promise<void> } = {
+  const clock: LimitResumeClock & {
+    advance(ms: number): Promise<void>;
+    fireDue(ms: number): number;
+  } = {
     now: () => now,
     setTimeout(fn, ms) {
       const t = { at: now + ms, fn, done: false };
@@ -104,6 +119,15 @@ function fakeClock() {
       }
       now = end;
     },
+    fireDue(ms) {
+      now += ms;
+      const due = timers.filter((t) => !t.done && t.at <= now);
+      for (const t of due.sort((a, b) => a.at - b.at)) {
+        t.done = true;
+        t.fn();
+      }
+      return due.length;
+    },
   };
   return clock;
 }
@@ -113,6 +137,8 @@ interface Harness {
   fake: FakeBackend;
   clock: ReturnType<typeof fakeClock>;
   logs: LogEntry[];
+  // Each failure record the clients were sent, null for a clear.
+  failures: (AgentFailure | null)[];
   stopping: { value: boolean };
 }
 
@@ -133,10 +159,17 @@ function makeHarness(
   });
   const clock = fakeClock();
   const logs: LogEntry[] = [];
+  const failures: (AgentFailure | null)[] = [];
   const stopping = { value: false };
   let thrown = false;
   const sink: EventHandler = (e) => {
-    const ev = e as { type?: string; entry?: LogEntry };
+    const ev = e as {
+      type?: string;
+      entry?: LogEntry;
+      changes?: { failure?: AgentFailure | null };
+    };
+    if (ev.type === "agent_updated" && ev.changes?.failure !== undefined)
+      failures.push(ev.changes.failure);
     if (ev.type !== "log_entry" || !ev.entry) return;
     if (!thrown && opts.sinkThrowsAt?.(ev.entry)) {
       thrown = true;
@@ -155,7 +188,7 @@ function makeHarness(
   });
   mgr.configureAgentTurnDeps();
   activeFakes.push(fake);
-  return { mgr, fake, clock, logs, stopping };
+  return { mgr, fake, clock, logs, failures, stopping };
 }
 
 async function spawn(
@@ -744,7 +777,8 @@ describe("background work a restart ended", () => {
       () => (h1.mgr.getAgent(id)?.backgroundTasks ?? null) === null,
       "work ended",
     );
-    await settleBeforeStop();
+    // An end this close to a stop could be the stop's own.
+    await pastClearDelay(h1);
     h1.stopping.value = true;
     session.failStream(new Error("process exited with code 143"));
     await settleBeforeStop();
@@ -1025,5 +1059,314 @@ describe("one line for a restart", () => {
         said,
         lines: [],
       });
+  });
+});
+
+// The stop ends the engines before the office knows of it (task dbf4e5b7).
+// The signal reaches the engines and the server at once. When the deaths keep
+// the event loop busy past the clear delay, its timers run first and the
+// signal's handler after them (server-stop.test.ts shows this order in a real
+// process). What waits for the stop must still see it.
+describe("a stop signal that is handled after the clear delay", () => {
+  const DEATH = "Claude Code process terminated by signal SIGTERM";
+  const TASKS = [
+    { id: "b1", kind: "command" as const, label: "bun run safe-push" },
+    { id: "a1", kind: "agent" as const, label: "Review the diff" },
+  ];
+  // Each engine's death, on the path it takes into the office.
+  const DEATHS: Record<Engine, (s: FakeSession) => void> = {
+    claude: (s) => s.failStream(new Error(DEATH)),
+    codex: (s) => {
+      s.completeTurn({
+        status: "failed",
+        error: "codex subprocess exited (signal SIGTERM) mid-turn",
+      });
+      s.endStream();
+    },
+    opencode: (s) => {
+      s.push({ kind: "error", message: OPENCODE_SERVER_STOPPED_FAILURE });
+      s.endStream();
+    },
+  };
+  // An engine that names its inputs and saved none of them: a failed turn
+  // here always has something to recover.
+  const SAVED_NOTHING: FakeSessionConfig = {
+    inputIds: true,
+    settleInputs: async () => new Set(),
+  };
+
+  const failureOf = (h: Harness, id: string) =>
+    h.mgr.getAgent(id)?.failure ?? null;
+  const savedAgent = (id: string) =>
+    loadAgents()
+      .flatMap((r) => r.agents)
+      .find((a) => a.id === id);
+  const savedTasks = (id: string) =>
+    (savedAgent(id)?.backgroundTasks ?? []).map((t) => t.id).sort();
+  const sessionsOf = (h: Harness, id: string) =>
+    h.fake.sessions.filter((s) => s.opts.agentId === id).length;
+  const linesOf = (h: Harness, id: string, from = 0) =>
+    h.logs
+      .slice(from)
+      .filter(
+        (e) => e.agentId === id && (e.kind === "error" || e.kind === "system"),
+      )
+      .map((e) => `${e.kind}: ${e.content}`);
+
+  async function working(h: Harness, engine: Engine = "claude", name = "Busy") {
+    if (engine === "claude")
+      setTestManagedOfficeEnv({ CLAUDE_CONFIG_DIR: claudeHome() });
+    const info = await spawn(h, engine, name);
+    const session = await memberTurn(h, info.id, "work");
+    if (engine === "claude") seedClaudeSession(session.sessionId);
+    return { id: info.id, session };
+  }
+  async function idle(h: Harness, engine: Engine = "claude", name = "Idle") {
+    const agent = await working(h, engine, name);
+    await endTurn(h, agent.id);
+    await pastClearDelay(h);
+    return agent;
+  }
+  async function runTasks(h: Harness, id: string, session: FakeSession) {
+    session.push({ kind: "background_tasks", tasks: TASKS });
+    await waitUntil(
+      () => h.mgr.getAgent(id)?.backgroundTasks?.length === TASKS.length,
+      "work running",
+    );
+    expect(savedTasks(id)).toEqual(["a1", "b1"]);
+  }
+  const errored = (h: Harness, id: string) =>
+    waitUntil(() => stateOf(h, id) === "error", "the death");
+  // The clear delay ends with the signal already in the process: its handler
+  // runs in the loop turn after the timers.
+  async function delayEndsBeforeSignal(h: Harness) {
+    setImmediate(() => {
+      h.stopping.value = true;
+    });
+    // The case's condition: something waited for the stop.
+    expect(h.clock.fireDue(RESTART_WAKE_CLEAR_DELAY_MS)).toBeGreaterThan(0);
+    expect(h.stopping.value).toBe(false);
+    await settle();
+    expect(h.stopping.value).toBe(true);
+  }
+
+  // MUTANTS: a user of the wait that runs in the timer itself (one per
+  // expectation: the record clear, the recovery, the held lines).
+  for (const engine of ENGINES)
+    it(`${engine}: the cut turn is woken after the boot; nothing starts, and the member reads no error`, async () => {
+      const h1 = makeHarness([], { session: SAVED_NOTHING });
+      const { id, session } = await working(h1, engine);
+      const from = h1.logs.length;
+      DEATHS[engine](session);
+      await errored(h1, id);
+      await delayEndsBeforeSignal(h1);
+      expect({
+        onRecord: id in onDisk(),
+        sessions: sessionsOf(h1, id),
+        lines: linesOf(h1, id, from),
+        failure: failureOf(h1, id),
+        savedFailure: savedAgent(id)?.failure ?? null,
+      }).toEqual({
+        onRecord: true,
+        sessions: 1,
+        lines: [],
+        failure: null,
+        savedFailure: null,
+      });
+
+      const h2 = await restart();
+      await toFirstWakes(h2);
+      await waitUntil(() => wakesTo(h2, id) === 1, "woken");
+    });
+
+  for (const order of ["signal first", "death first"] as const)
+    it(`${order}: an idle agent whose engine the stop ends has not failed`, async () => {
+      const h = makeHarness();
+      const { id, session } = await idle(h);
+      if (order === "signal first") h.stopping.value = true;
+      session.failStream(new Error(DEATH));
+      await errored(h, id);
+      if (order === "death first") await delayEndsBeforeSignal(h);
+      else await pastClearDelay(h);
+      expect(failureOf(h, id)).toBeNull();
+      expect(savedAgent(id)?.failure).toBeUndefined();
+    });
+
+  // The writes are what blocked the loop: about 60 ms for each engine in a
+  // large office.
+  it("the deaths write neither agents.json nor agent-history.json", async () => {
+    const h = makeHarness();
+    const busyOne = await working(h, "claude", "Busy");
+    const idleOne = await idle(h, "codex", "Idle");
+    const withWork = await idle(h, "claude", "With work");
+    await runTasks(h, withWork.id, withWork.session);
+    await settleBeforeStop();
+    const files = ["agents.json", "agent-history.json"].map((f) =>
+      join(STATE_ROOT, f),
+    );
+    // Each write is a new file moved into place, or at least a new time.
+    const stamp = () =>
+      files.map((f) => {
+        const { ino, mtimeNs } = statSync(f, { bigint: true });
+        return `${f} ${ino} ${mtimeNs}`;
+      });
+    const before = stamp();
+    DEATHS.claude(busyOne.session);
+    DEATHS.codex(idleOne.session);
+    withWork.session.push({ kind: "background_tasks", tasks: [] });
+    DEATHS.claude(withWork.session);
+    for (const { id } of [busyOne, idleOne, withWork]) await errored(h, id);
+    await delayEndsBeforeSignal(h);
+    expect(stamp()).toEqual(before);
+  });
+
+  it("a death with no stop: its lines, then one failure in its words, then the lost message goes again", async () => {
+    const h = makeHarness([], { session: SAVED_NOTHING });
+    const { id, session } = await working(h);
+    const from = h.logs.length;
+    h.failures.length = 0;
+    DEATHS.claude(session);
+    await errored(h, id);
+    // Until the wait is over, a stop could still be the cause.
+    expect(h.failures).toEqual([]);
+    expect(h.clock.fireDue(RESTART_WAKE_CLEAR_DELAY_MS)).toBeGreaterThan(0);
+    await waitUntil(() => sessionsOf(h, id) === 2 && busy(h, id), "recovery");
+    const errors = h.logs.slice(from).filter((e) => e.kind === "error");
+    expect(errors.length).toBeGreaterThan(0);
+    // One record, then the recovery's turn clears it.
+    expect(h.failures.map((f) => f?.content ?? null)).toEqual([
+      errors.at(-1)!.content,
+      null,
+    ]);
+    expect(savedAgent(id)?.failure).toBeUndefined();
+    expect(id in onDisk()).toBe(true);
+  });
+
+  it("an engine that dies after a failed turn, with no stop: the failure is the death, not the older one", async () => {
+    const h = makeHarness();
+    const { id, session } = await working(h);
+    session.completeTurn({ status: "failed", error: "boom-old" });
+    await errored(h, id);
+    expect(failureOf(h, id)?.content).toContain("boom-old");
+    await pastClearDelay(h);
+    const from = h.logs.length;
+    DEATHS.claude(session);
+    await waitUntil(
+      () => (h.mgr.getAgent(id)?.backgroundTasks ?? null) === null,
+      "death handled",
+    );
+    await settle();
+    await pastClearDelay(h);
+    const errors = h.logs.slice(from).filter((e) => e.kind === "error");
+    expect(errors.length).toBeGreaterThan(0);
+    expect(failureOf(h, id)?.content).toBe(errors.at(-1)!.content);
+  });
+
+  it("the process guard names the death within the wait: its line alone, and the turn still failed", async () => {
+    const h = makeHarness();
+    const { id, session } = await working(h);
+    const from = h.logs.length;
+    DEATHS.claude(session);
+    await errored(h, id);
+    h.mgr.processesStopped(
+      id,
+      {
+        stopId: "stop-1",
+        marker: "",
+        processes: 1234,
+        threads: 5678,
+        reason: "processes",
+        scope: "session",
+      },
+      undefined,
+    );
+    const guardLine = h.logs.slice(from).find((e) => e.kind === "error")!;
+    await pastClearDelay(h);
+    expect(h.logs.slice(from).filter((e) => e.kind === "error")).toEqual([
+      guardLine,
+    ]);
+    expect(failureOf(h, id)?.content).toBe(guardLine.content);
+  });
+
+  it("an agent that works again before the wait is over has no failure", async () => {
+    const h = makeHarness();
+    const { id, session } = await working(h);
+    DEATHS.claude(session);
+    await errored(h, id);
+    await memberTurn(h, id, "go on");
+    await pastClearDelay(h);
+    expect(busy(h, id)).toBe(true);
+    expect(failureOf(h, id)).toBeNull();
+    expect(savedAgent(id)?.failure).toBeUndefined();
+  });
+
+  // MUTANTS: the hold keeps the old turn's move; the hold also takes the new
+  // turn's failure; both.
+  it("a new turn that fails on its own before the wait is over: the failure is that turn's, at once and after the wait", async () => {
+    const h = makeHarness();
+    const { id, session } = await working(h, "opencode");
+    DEATHS.opencode(session);
+    await errored(h, id);
+    const next = await memberTurn(h, id, "go on");
+    next.completeTurn({ status: "failed", error: "boom-new" });
+    await errored(h, id);
+    expect(failureOf(h, id)?.content ?? "none").toContain("boom-new");
+    const from = h.logs.length;
+    await pastClearDelay(h);
+    // The condition: the death's lines were still held, and came after.
+    expect(linesOf(h, id, from).length).toBeGreaterThan(0);
+    expect(failureOf(h, id)?.content ?? "none").toContain("boom-new");
+  });
+
+  // MUTANT: the record at the end of the wait does not ask for the state.
+  it("a new conversation before the wait is over: the agent has no failure", async () => {
+    const h = makeHarness();
+    const { id, session } = await working(h, "opencode");
+    DEATHS.opencode(session);
+    await errored(h, id);
+    await h.mgr.newConversation(id);
+    expect(stateOf(h, id)).not.toBe("error");
+    expect(h.clock.fireDue(RESTART_WAKE_CLEAR_DELAY_MS)).toBeGreaterThan(0);
+    await settle();
+    expect(failureOf(h, id)).toBeNull();
+  });
+
+  // The Claude CLI ends its background work at the stop signal and reports an
+  // empty list some 20 ms before it dies (measured with SDK 0.3.354).
+  it("work that the engine reports ended just before it dies is named after the boot", async () => {
+    const h1 = makeHarness();
+    const { id, session } = await idle(h1);
+    await runTasks(h1, id, session);
+    session.push({ kind: "background_tasks", tasks: [] });
+    await waitUntil(
+      () => (h1.mgr.getAgent(id)?.backgroundTasks ?? null) === null,
+      "reported ended",
+    );
+    DEATHS.claude(session);
+    await errored(h1, id);
+    await delayEndsBeforeSignal(h1);
+    expect(savedTasks(id)).toEqual(["a1", "b1"]);
+
+    const h2 = await restart();
+    await memberTurn(h2, id, "after restart");
+    const woken = sentTo(h2, id).find((t) => t.includes("after restart"))!;
+    for (const task of TASKS) expect(woken).toContain(task.label);
+  });
+
+  it("with no stop, the saved work follows the list: a new task at once, an ended one after the wait", async () => {
+    const h = makeHarness();
+    const { id, session } = await idle(h);
+    await runTasks(h, id, session);
+    const [ended, stays] = TASKS;
+    const added = { id: "c1", kind: "command" as const, label: "bun test" };
+    session.push({ kind: "background_tasks", tasks: [stays] });
+    session.push({ kind: "background_tasks", tasks: [stays, added] });
+    const live = () =>
+      (h.mgr.getAgent(id)?.backgroundTasks ?? []).map((t) => t.id).sort();
+    await waitUntil(() => live().includes(added.id), "new task running");
+    expect(live()).toEqual([stays.id, added.id].sort());
+    expect(savedTasks(id)).toEqual([ended.id, stays.id, added.id].sort());
+    await pastClearDelay(h);
+    expect(savedTasks(id)).toEqual([stays.id, added.id].sort());
   });
 });

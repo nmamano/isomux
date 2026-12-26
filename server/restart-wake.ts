@@ -11,7 +11,7 @@
 //
 // The member reads one line for a restart (task 51c187f4): the queue's
 // "restarted during the turn" line. The backend deaths the stop causes write
-// no chat line (agent-manager's writeUnlessServerStop), and the wake's own
+// no chat line (stop-holds.ts), and the wake's own
 // restart sentence and interruption marker are left out; the agent still gets
 // the whole notice.
 
@@ -31,10 +31,42 @@ export const RESTART_WAKE_BATCH = 3;
 export const RESTART_WAKE_BOOT_DELAY_MS = 10_000;
 // The wait between two batches.
 export const RESTART_WAKE_INTERVAL_MS = 20_000;
-// A turn's record is removed this long after the turn ends, so a turn end
-// that the server's own stop causes (every backend dies at once) is not
-// mistaken for a real one before the stop signal is seen.
+// A turn's record is removed this long after the turn ends (afterStopShows),
+// so a turn end that the server's own stop causes (every backend dies at
+// once) is not mistaken for a real one before the stop signal is seen.
 export const RESTART_WAKE_CLEAR_DELAY_MS = 1_000;
+
+/**
+ * Runs `fn` once a server stop that ended a backend must have shown. `fn`
+ * asks serverStopping() itself. Returns the cancel, which holds until `fn`
+ * runs.
+ *
+ * The clock wait alone does not show it. The backends' deaths can keep the
+ * event loop busy past the wait while the stop signal waits for its handler,
+ * and the loop then runs the due timers first. So `fn` runs two loop turns
+ * after the timer. Bun promises no such order. Measured in Bun 1.5.0 over 100
+ * stops of a busy loop: the timer ran before the signal's handler in 77, the
+ * first setImmediate after it in none. The second turn is spare.
+ * server-stop.test.ts pins the order in a real process.
+ */
+export function afterStopShows(
+  clock: {
+    setTimeout(fn: () => void, ms: number): unknown;
+    clearTimeout(handle: unknown): void;
+  },
+  fn: () => void,
+): () => void {
+  let turn: ReturnType<typeof setImmediate> | undefined;
+  const timer = clock.setTimeout(() => {
+    turn = setImmediate(() => {
+      turn = setImmediate(fn);
+    });
+  }, RESTART_WAKE_CLEAR_DELAY_MS);
+  return () => {
+    clock.clearTimeout(timer);
+    if (turn !== undefined) clearImmediate(turn);
+  };
+}
 
 export type RestartWakeDropReason =
   "malformed" | "agent gone" | "already woken" | "no conversation";

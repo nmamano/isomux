@@ -224,7 +224,7 @@ export interface SessionManagerDeps<H extends SessionHost> {
   // turn_completed / error-event settle of pendingTurn (through this object).
   processNormalizedEvent: (agentId: string, ev: NormalizedEvent) => void;
   // Writes a backend death's chat lines, or holds them while a server stop
-  // may still show (agent-manager's writeUnlessServerStop). `raw` is the
+  // may still show (stop-holds.ts). `raw` is the
   // backend's own words. Absent: written at once.
   writeUnlessServerStop?: (
     agentId: string,

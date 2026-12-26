@@ -205,11 +205,11 @@ import {
 } from "./cwd-utils.ts";
 import {
   backendFailureMeta,
-  deathCouldBeServerStop,
   humanizeBackendFailure,
   type BackendFailureText,
 } from "./backend-failure-text.ts";
-import { RESTART_WAKE_CLEAR_DELAY_MS } from "./restart-wake.ts";
+import { afterStopShows } from "./restart-wake.ts";
+import { createStopHolds } from "./stop-holds.ts";
 import { registerAgentManagerStop } from "./agent-manager-stops.ts";
 import { buildSystemPrompt } from "./system-prompt.ts";
 import { sessionIsolationForm } from "./process-isolation-state.ts";
@@ -282,11 +282,7 @@ import { createSessionAccounts } from "./session-accounts.ts";
 import { createAgentSkills } from "./agent-skills.ts";
 import { measureStorageCached, type StorageRoots } from "./storage-usage.ts";
 import { productionStorageRoots } from "./storage-roots.ts";
-import {
-  PROCESS_STOP_DEATH_MS,
-  processStopLine,
-  processStopNote,
-} from "./process-stop-text.ts";
+import { processStopLine, processStopNote } from "./process-stop-text.ts";
 import type { ProcessStop } from "./process-guard.ts";
 import { pushStopArm, settleStopArm } from "./stop-notice-arms.ts";
 import {
@@ -299,7 +295,6 @@ import {
   autoHandoffTrigger,
   persistedAutoHandoffTokens,
 } from "./auto-handoff.ts";
-import { nextFailure } from "./agent-failure.ts";
 import { redactLogEntry } from "./log-redaction.ts";
 import { spawnTreeFields } from "./spawn-agent-limits.ts";
 import { createHandoffAndWake } from "./handoff-and-wake.ts";
@@ -1363,6 +1358,31 @@ export function createAgentManager(deps: ManagerDeps) {
   // before the extraction, reached through this object.
   // The sessions a move closed before a swap installed them.
   const movedAway = new WeakSet<BackendSession>();
+  const isServerStopping = deps.serverStopping ?? serverStopping;
+  const deathClock: LimitResumeClock = deps.restartWakeClock ?? {
+    now: () => Date.now(),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (handle) =>
+      clearTimeout(handle as ReturnType<typeof setTimeout>),
+  };
+  const {
+    writeUnlessServerStop,
+    dropHeldDeathLines,
+    failureOnMove,
+    backgroundSetChanged,
+    stopHolds,
+  } = createStopHolds({
+    agents,
+    clock: deathClock,
+    isServerStopping,
+    updateAgent: (agentId, changes) => {
+      for (const event of officeState.updateAgent(agentId, changes))
+        emit(event);
+    },
+    save: () => {
+      if (officeStatePersistenceEnabled) persistAll();
+    },
+  });
   const sessionManagerDeps: SessionManagerDeps<ManagedAgent> = {
     updateAgent: (agentId, changes) =>
       officeState.updateAgent(agentId, changes),
@@ -1507,80 +1527,8 @@ export function createAgentManager(deps: ManagerDeps) {
     // Derived by the model check and failed turns (setGoneModel).
     "goneModel",
   ]);
-  // Follows a change of an agent's live background list into its saved copy,
-  // and says whether the set of tasks changed, which the record must save: a
-  // restart or a crash ends that work, and the wake after it names it. After
-  // the stop signal the saved copy stays: the stop's kill clears the live
-  // list, and the record keeps what the restart ends.
-  const isServerStopping = deps.serverStopping ?? serverStopping;
-  // The chat lines of a backend death a server stop could have caused (task
-  // 51c187f4). The stop and the deaths come in either order, so such a line
-  // waits RESTART_WAKE_CLEAR_DELAY_MS, as the turn record's clear does, and
-  // goes to the console instead when the stop shows by then: the member reads
-  // the restart wake's one line. Any other death writes its line at once.
-  const deathClock: LimitResumeClock = deps.restartWakeClock ?? {
-    now: () => Date.now(),
-    setTimeout: (fn, ms) => setTimeout(fn, ms),
-    clearTimeout: (handle) =>
-      clearTimeout(handle as ReturnType<typeof setTimeout>),
-  };
   // Set by stop(). See stop() for what a stopped manager no longer writes.
   let managerStopped = false;
-  const heldDeathLines = new Map<
-    string,
-    { writes: (() => void)[]; timer: unknown }
-  >();
-  function writeUnlessServerStop(
-    agentId: string,
-    raw: string,
-    write: () => void,
-  ): void {
-    if (!deathCouldBeServerStop(raw)) {
-      write();
-      return;
-    }
-    // A stopped manager holds nothing: stop() cleared what it held.
-    if (managerStopped) return;
-    // The process guard's line says it already (processesStopped).
-    const saidByGuard = () => {
-      const at = agents.get(agentId)?.processesStoppedAt;
-      return at !== undefined && Date.now() - at < PROCESS_STOP_DEATH_MS;
-    };
-    const dropped = () =>
-      console.log(
-        `Agent ${agentId}: ${isServerStopping() ? "the server stops" : "the process guard stopped it"}, so the chat shows no line for: ${raw}`,
-      );
-    if (saidByGuard()) {
-      dropped();
-      return;
-    }
-    if (isServerStopping()) {
-      dropped();
-      return;
-    }
-    const held = heldDeathLines.get(agentId);
-    if (held) {
-      held.writes.push(write);
-      return;
-    }
-    const writes = [write];
-    const timer = deathClock.setTimeout(() => {
-      heldDeathLines.delete(agentId);
-      if (isServerStopping() || saidByGuard()) dropped();
-      else if (agents.has(agentId))
-        // A timer callback: a throw here would end the server.
-        for (const w of writes)
-          try {
-            w();
-          } catch (err) {
-            console.error(
-              `Agent ${agentId}: a held death line failed to write:`,
-              errMessage(err),
-            );
-          }
-    }, RESTART_WAKE_CLEAR_DELAY_MS);
-    heldDeathLines.set(agentId, { writes, timer });
-  }
   // The process guard stopped this agent's processes (process-guard.ts). One
   // line per stop, also for an idle agent, and a note for the agent itself.
   // `member`: whose runner says so. False when the agent is not here, or not
@@ -1598,28 +1546,6 @@ export function createAgentManager(deps: ManagerDeps) {
     addLogEntry(agentId, "error", processStopLine(stop));
     settleStopArm(managed, pushStopArm(managed, processStopNote(stop)), true);
     return true;
-  }
-  function dropHeldDeathLines(agentId: string): void {
-    const held = heldDeathLines.get(agentId);
-    if (!held) return;
-    deathClock.clearTimeout(held.timer);
-    heldDeathLines.delete(agentId);
-  }
-  function backgroundSetChanged(
-    agentId: string,
-    changes: Partial<AgentInfo>,
-  ): boolean {
-    if (!("backgroundTasks" in changes) || isServerStopping()) return false;
-    const managed = agents.get(agentId);
-    if (!managed) return false;
-    const ids = (tasks: BackgroundTask[] | null | undefined) =>
-      (tasks ?? [])
-        .map((t) => t.id)
-        .sort()
-        .join("\n");
-    const before = ids(managed.savedBackgroundTasks);
-    managed.savedBackgroundTasks = changes.backgroundTasks ?? null;
-    return ids(managed.savedBackgroundTasks) !== before;
   }
   officeState.onChange((event) => {
     if (event.type === "office_settings_updated") {
@@ -3192,27 +3118,13 @@ export function createAgentManager(deps: ManagerDeps) {
       prev === "thinking" ||
       prev === "tool_executing" ||
       managed.sessionManager.pendingTurn !== null;
-    // The failure record (AgentInfo.failure): set on entering error, cleared
-    // at a real turn start, else the same object and no write.
     const current = managed.info.failure ?? null;
-    const engineBusyNext =
-      (state === "thinking" || state === "tool_executing") && !ownedBusy;
-    const failure = engineBusyNext
-      ? current
-      : nextFailure({
-          current,
-          prevState: prev,
-          nextState: state,
-          lastError: managed.lastErrorText ?? null,
-          turnMemberIds: managed.info.turnMemberIds,
-          now: Date.now(),
-        });
+    const failure = failureOnMove(managed, state, ownedBusy);
     for (const event of officeState.updateAgent(
       agentId,
       failure === current ? { state } : { state, failure },
     ))
       emit(event);
-    if (failure !== current) persistAll();
     if (state !== "thinking" && state !== "tool_executing")
       scheduleTurnRecordClear(agentId);
 
@@ -3247,20 +3159,21 @@ export function createAgentManager(deps: ManagerDeps) {
   }
 
   // The recovery of a queue that a failed turn left (task 394d8430). It
-  // waits RESTART_WAKE_CLEAR_DELAY_MS, as a death line does, so a server
-  // stop that killed the engine shows first (the restart wake owns the queue
-  // then), and the turn owner's catch has settled. Then it starts what an
+  // waits as a death line does (afterStopShows), so a server stop that killed
+  // the engine shows first (the restart wake owns the queue then), and the
+  // turn owner's catch has settled. It waits after the death's lines and
+  // failure record, which its new turn clears. Then it starts what an
   // incoming message starts: once per failure streak, since a send the
   // engine never took, or a dropped session's requeue, leaves the queue as
   // long as it was.
-  const failedTurnRecoveryTimers = new Map<string, unknown>();
+  const failedTurnRecoveries = new Map<string, () => void>();
   function scheduleFailedTurnRecovery(
     agentId: string,
     managed: ManagedAgent,
   ): void {
-    if (managerStopped || failedTurnRecoveryTimers.has(agentId)) return;
-    const timer = deathClock.setTimeout(() => {
-      failedTurnRecoveryTimers.delete(agentId);
+    if (managerStopped || failedTurnRecoveries.has(agentId)) return;
+    const cancel = afterStopShows(deathClock, () => {
+      failedTurnRecoveries.delete(agentId);
       // A timer callback: a throw here would end the server.
       try {
         recoverQueueAfterFailedTurn(agentId, managed);
@@ -3270,8 +3183,8 @@ export function createAgentManager(deps: ManagerDeps) {
           errMessage(err),
         );
       }
-    }, RESTART_WAKE_CLEAR_DELAY_MS);
-    failedTurnRecoveryTimers.set(agentId, timer);
+    });
+    failedTurnRecoveries.set(agentId, cancel);
   }
 
   function recoverQueueAfterFailedTurn(
@@ -12158,12 +12071,9 @@ export function createAgentManager(deps: ManagerDeps) {
     managerStopped = true;
     stopPersisting();
     stopQueuePersisting();
-    for (const { timer } of heldDeathLines.values())
-      deathClock.clearTimeout(timer);
-    heldDeathLines.clear();
-    for (const timer of failedTurnRecoveryTimers.values())
-      deathClock.clearTimeout(timer);
-    failedTurnRecoveryTimers.clear();
+    for (const cancel of failedTurnRecoveries.values()) cancel();
+    failedTurnRecoveries.clear();
+    stopHolds();
     stopLimitResumeRetries();
     stopTurnRecordWrites();
   }

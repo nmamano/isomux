@@ -625,8 +625,9 @@ export interface ManagedAgent {
   // Saved with the agent until that wake reads it.
   releasedBackgroundTasks: BackgroundTask[] | null;
   // The live background list as the agent's record saves it. It follows
-  // info.backgroundTasks, except after the stop signal: the stop's kill
-  // clears the live list, and the record must keep what the restart ends.
+  // info.backgroundTasks, but a task that ends stays in it until no server
+  // stop shows as the cause (stop-holds.ts): the
+  // record must keep what a restart ends.
   savedBackgroundTasks: BackgroundTask[] | null;
 }
 
