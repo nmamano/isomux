@@ -29,6 +29,7 @@ import {
   type DiscordGuildSeen,
   type DiscordRoute,
 } from "../../shared/discord.ts";
+import { assertMemberOpen, memberClosed } from "../member-removal.ts";
 import { scrubPatterns, scrubText } from "../secret-proxy/scrub.ts";
 import type { DiscordBotView } from "./inbound.ts";
 import {
@@ -140,7 +141,9 @@ export interface DiscordSupervisor {
   // Checks the token (GET /users/@me): refused -> 400; not a bot -> 400; the
   // bot is another member's -> 409; DISCORD_BOTS_MAX -> 409. The same bot of
   // the same member: the token is replaced and the child restarted (it heals
-  // a dead bot).
+  // a dead bot). A disconnect while the old child stops wins (409
+  // disconnected); of two connects then, the last token wins. Throws
+  // MemberClosedError for a member who is being removed.
   connect(userId: string, token: string): Promise<DiscordConnectResult>;
   // Stops the child and deletes the token. False when no such bot.
   disconnect(userId: string, botId: string): Promise<boolean>;
@@ -185,6 +188,25 @@ interface GuildState {
   known: Set<string>;
 }
 
+// What a bot record is for. Its child starts, and restarts after an exit,
+// only while it runs.
+type BotPhase =
+  | { kind: "running" }
+  // Dead with no restart until the member connects the bot again: Discord
+  // refused the token on a REST call.
+  | { kind: "halted" }
+  // A connect of the same bot stops the old child to start one with this
+  // token. `done`: that connect ended, or the bot was removed. A failed save is
+  // a value: a rejection that no connect waits for would end the server.
+  | {
+      kind: "replacing";
+      token: string;
+      name: string;
+      done: Promise<{ failed: unknown } | null>;
+    }
+  // A disconnect or the member's removal. Final: nothing brings it back.
+  | { kind: "removed" };
+
 interface BotRecord {
   userId: string;
   stored: StoredBot;
@@ -196,11 +218,7 @@ interface BotRecord {
   // The servers of the current session; null before its first ready.
   guilds: Map<string, GuildState> | null;
   botUserId: string;
-  // A disconnect, a replacement or a shutdown ends the child: no restart.
-  removed: boolean;
-  // Dead with no restart until the member connects the bot again: Discord
-  // refused the token on a REST call.
-  halted: boolean;
+  phase: BotPhase;
 }
 
 const recordKey = (userId: string, botId: string) => `${userId}\n${botId}`;
@@ -295,7 +313,7 @@ export function createDiscordSupervisor(
   }
 
   function start(r: BotRecord): void {
-    if (r.removed || r.halted || shuttingDown || r.child) return;
+    if (r.phase.kind !== "running" || shuttingDown || r.child) return;
     let child: GatewayChild;
     try {
       child = deps.spawner({
@@ -444,7 +462,7 @@ export function createDiscordSupervisor(
     for (const w of rec.exitWaiters.splice(0)) guard("a stop", w);
     if (r.child !== rec) return;
     r.child = null;
-    if (r.removed || r.halted || shuttingDown) return;
+    if (r.phase.kind !== "running" || shuttingDown) return;
     void code;
     if (rec.closeCode === GATEWAY_CLOSE.authenticationFailed) {
       die(r, "token_invalid");
@@ -460,7 +478,7 @@ export function createDiscordSupervisor(
   // A failure: restart with a backoff; too many in the window is dead, and
   // it keeps trying at the longest backoff.
   function fail(r: BotRecord): void {
-    if (r.removed || r.halted || shuttingDown) return;
+    if (r.phase.kind !== "running" || shuttingDown) return;
     const now = clock.now();
     r.failures = r.failures.filter((t) => now - t < DISCORD_FAILURE_WINDOW_MS);
     r.failures.push(now);
@@ -522,8 +540,7 @@ export function createDiscordSupervisor(
       failures: [],
       guilds: null,
       botUserId: stored.id,
-      removed: false,
-      halted: false,
+      phase: { kind: "running" },
     };
     bots.set(recordKey(userId, stored.id), r);
     refreshPatterns();
@@ -531,11 +548,73 @@ export function createDiscordSupervisor(
   }
 
   async function removeRecord(r: BotRecord): Promise<void> {
-    r.removed = true;
+    r.phase = { kind: "removed" };
     await stopChild(r);
     bots.delete(recordKey(r.userId, r.stored.id));
     refreshPatterns();
     hook("a bot removal", (h) => h.onBotRemoved(r.userId, r.stored.id));
+  }
+
+  // The same bot again: a new token, and a new child once the old one ended.
+  // The first connect does it; one that comes meanwhile gives its token and
+  // waits for it. Both throw when the save failed. The caller reads the phase
+  // after it.
+  async function replaceToken(
+    r: BotRecord,
+    token: string,
+    name: string,
+  ): Promise<void> {
+    if (r.phase.kind === "replacing") {
+      r.phase.token = token;
+      r.phase.name = name;
+      const outcome = await r.phase.done;
+      if (outcome) throw outcome.failed;
+      return;
+    }
+    const before = r.phase;
+    // The old bot goes on as it was, with the old token.
+    const goOn = () => {
+      r.phase = before;
+      if (before.kind === "running") setStatus(r, { state: "connecting" });
+      start(r);
+    };
+    const done = Promise.withResolvers<{ failed: unknown } | null>();
+    const phase: BotPhase = {
+      kind: "replacing",
+      token,
+      name,
+      done: done.promise,
+    };
+    r.phase = phase;
+    try {
+      await stopChild(r);
+      // A disconnect or the member's removal took the bot meanwhile.
+      if (r.phase !== phase) return;
+      r.child = null;
+      const old = r.stored;
+      // The removal can still be refused before it comes to the bots.
+      if (memberClosed(r.userId)) {
+        goOn();
+        return;
+      }
+      try {
+        r.stored = { ...old, token: phase.token, name: phase.name };
+        saveBot(r);
+      } catch (error) {
+        r.stored = old;
+        goOn();
+        done.resolve({ failed: error });
+        throw error;
+      }
+      r.phase = { kind: "running" };
+      r.failures = [];
+      refreshPatterns();
+      setStatus(r, { state: "connecting" });
+      start(r);
+    } finally {
+      // After a failed save it is resolved already, and this does nothing.
+      done.resolve(null);
+    }
   }
 
   function textChannels(g: GuildState | undefined, route: DiscordRoute) {
@@ -603,6 +682,8 @@ export function createDiscordSupervisor(
         };
       token = token.trim();
       const me = await deps.rest.me(token);
+      // The removal can have dropped the member's bots meanwhile.
+      assertMemberOpen(userId);
       if (!me.ok)
         return {
           ok: false,
@@ -632,26 +713,16 @@ export function createDiscordSupervisor(
         };
       const existing = bots.get(recordKey(userId, me.id));
       if (existing) {
-        // The same bot again: a new token, and a new child.
-        existing.removed = true;
-        await stopChild(existing);
-        // A disconnect while the old child stopped: nothing to restart.
-        if (bots.get(recordKey(userId, me.id)) !== existing)
+        if (existing.phase.kind !== "removed")
+          await replaceToken(existing, token, me.name);
+        assertMemberOpen(userId);
+        if (existing.phase.kind === "removed")
           return {
             ok: false,
             status: 409,
             code: "disconnected",
             error: "the bot was disconnected",
           };
-        existing.removed = false;
-        existing.halted = false;
-        existing.child = null;
-        existing.failures = [];
-        existing.stored = { ...existing.stored, token, name: me.name };
-        refreshPatterns();
-        saveBot(existing);
-        setStatus(existing, { state: "connecting" });
-        start(existing);
         return { ok: true, bot: botOf(existing) };
       }
       if (membersBots(userId).length >= DISCORD_BOTS_MAX)
@@ -723,8 +794,9 @@ export function createDiscordSupervisor(
     tokenRefused(userId, botId) {
       guard("a refused token", () => {
         const r = bots.get(recordKey(userId, botId));
-        if (!r || r.removed || shuttingDown) return;
-        r.halted = true;
+        if (!r || shuttingDown) return;
+        if (r.phase.kind === "removed" || r.phase.kind === "replacing") return;
+        r.phase = { kind: "halted" };
         die(r, "token_invalid");
         void stopChild(r);
       });

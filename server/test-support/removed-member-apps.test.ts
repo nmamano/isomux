@@ -11,6 +11,7 @@ import { startTestServer, type TestServer } from "./harness.ts";
 import { getUserByName } from "../users.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { appRegistry } from "../app-registry.ts";
+import { reopenMember } from "../member-removal.ts";
 import { createSecretStore } from "../secret-store.ts";
 import type {
   MemberRestoreRes,
@@ -493,6 +494,8 @@ describe("an app whose owner has no user record", () => {
     srv.appSupervisor.stop("orphan-app");
     expect((await start(srv, "orphan-app", ownerSession)).status).toBe(200);
     await removeMember(srv, "Mia", ownerSession);
+    // A record from before the removal closed the member (member-removal.ts).
+    reopenMember(miaId);
     appRegistry.update("orphan-app", {
       owner: { userId: miaId, username: "Mia" },
     });

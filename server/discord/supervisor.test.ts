@@ -21,6 +21,8 @@ import {
   type GatewayChild,
   type GatewaySpawnSpec,
 } from "./supervisor.ts";
+import { MemberClosedError, beginMemberRemoval } from "../member-removal.ts";
+import * as store from "./store.ts";
 import {
   discordMemberDir,
   readBots,
@@ -98,8 +100,10 @@ class FakeClock {
   }
 }
 
-// A gateway child that answers stop and kill with an exit, as the real one.
+// A gateway child that answers stop and kill with an exit, as the real one. A
+// slow child ends its stop only when the test calls exit().
 class FakeChild implements GatewayChild {
+  slow = false;
   sent: GatewayCommand[] = [];
   kills = 0;
   exited = false;
@@ -108,7 +112,8 @@ class FakeChild implements GatewayChild {
   constructor(readonly pid: number) {}
   send(cmd: GatewayCommand): void {
     this.sent.push(cmd);
-    if (cmd.op === "stop" && !this.exited) queueMicrotask(() => this.exit(0));
+    if (cmd.op === "stop" && !this.exited && !this.slow)
+      queueMicrotask(() => this.exit(0));
   }
   kill(): void {
     this.kills++;
@@ -152,6 +157,8 @@ interface Harness {
   spawns: { spec: GatewaySpawnSpec; child: FakeChild }[];
   // The token check: each token's answer.
   me: Map<string, DiscordMe>;
+  // Set, the token check answers only when it resolves.
+  meWaits: Promise<void> | null;
   emits: { userId: string; bots: DiscordBot[] }[];
   rss: Map<number, number | null>;
   spawnFailures: number;
@@ -194,6 +201,7 @@ function harness(root?: string): Harness {
     clock,
     spawns: [],
     me: new Map([[TOKEN, meOf(BOT)]]),
+    meWaits: null,
     emits: [],
     rss: new Map(),
     spawnFailures: 0,
@@ -223,12 +231,16 @@ function harness(root?: string): Harness {
     clock,
     readRss: (p) => h.rss.get(p) ?? null,
     rest: {
-      me: async (token) =>
-        h.me.get(token) ?? {
-          ok: false,
-          reason: "unauthorized",
-          error: "401",
-        },
+      me: async (token) => {
+        if (h.meWaits) await h.meWaits;
+        return (
+          h.me.get(token) ?? {
+            ok: false,
+            reason: "unauthorized",
+            error: "401",
+          }
+        );
+      },
     },
     gatewayUrl: GATEWAY_URL,
     pager: {
@@ -660,6 +672,185 @@ describe("discord supervisor: failures", () => {
       error.mockRestore();
     }
     expect(h.spawns).toHaveLength(2);
+  });
+});
+
+// Task 8c96f4bc: a connect waits for the token check, and for the old child
+// when the bot is connected already. What the member or the removal does in
+// that time decides.
+describe("discord supervisor: a connect that waits", () => {
+  const NEW_TOKEN = "fake.Token+0002/y";
+  const SECOND_BOT = "1100000000000000002";
+  const running = (h: Harness) => h.spawns.filter((s) => !s.child.exited);
+  const stored = (h: Harness) =>
+    readBots(h.stateRoot, U).map((bot) => [bot.id, bot.token]);
+  function close() {
+    const begun = beginMemberRemoval(U, V);
+    if (!begun.ok) throw new Error("the member did not close");
+    return begun.removal;
+  }
+  const failure = (run: Promise<unknown>) =>
+    run.then(
+      () => null,
+      (error: unknown) => error,
+    );
+  // A connected bot whose child ends its stop only when told.
+  async function connectedSlow(h: Harness): Promise<FakeChild> {
+    const child = await connected(h);
+    child.slow = true;
+    h.me.set(NEW_TOKEN, meOf(BOT));
+    return child;
+  }
+
+  it("for the token check stores nothing once the member is being removed", async () => {
+    const h = harness();
+    const check = Promise.withResolvers<void>();
+    h.meWaits = check.promise;
+    const connecting = failure(h.sup.connect(U, TOKEN));
+    await settle();
+    const removal = close();
+    try {
+      await h.sup.removeMember(U);
+      check.resolve();
+      expect(await connecting).toBeInstanceOf(MemberClosedError);
+      expect(existsSync(discordMemberDir(h.stateRoot, U))).toBe(false);
+      expect(h.spawns).toHaveLength(0);
+      expect(h.sup.list(U)).toEqual([]);
+    } finally {
+      removal.end();
+    }
+  });
+
+  it("adds no second bot while the removal waits for the first to stop", async () => {
+    const h = harness();
+    const child = await connectedSlow(h);
+    h.me.set(NEW_TOKEN, meOf(SECOND_BOT));
+    const removal = close();
+    try {
+      const removing = h.sup.removeMember(U);
+      await settle();
+      expect(child.sent.at(-1)).toEqual({ op: "stop" });
+      expect(await failure(h.sup.connect(U, NEW_TOKEN))).toBeInstanceOf(
+        MemberClosedError,
+      );
+      child.exit(0);
+      await removing;
+      expect(running(h)).toHaveLength(0);
+      expect(h.sup.list(U)).toEqual([]);
+      expect(existsSync(discordMemberDir(h.stateRoot, U))).toBe(false);
+    } finally {
+      removal.end();
+    }
+  });
+
+  it("for the old child leaves nothing when the removal drops the bots then", async () => {
+    const h = harness();
+    const child = await connectedSlow(h);
+    const again = failure(h.sup.connect(U, NEW_TOKEN));
+    await settle();
+    expect(child.sent.at(-1)).toEqual({ op: "stop" });
+    const removal = close();
+    try {
+      const removing = h.sup.removeMember(U);
+      await settle();
+      child.exit(0);
+      await removing;
+      expect(await again).toBeInstanceOf(MemberClosedError);
+      await h.clock.advance(DISCORD_FAILURE_WINDOW_MS);
+      expect(running(h)).toHaveLength(0);
+      expect(h.sup.list(U)).toEqual([]);
+      expect(existsSync(discordMemberDir(h.stateRoot, U))).toBe(false);
+    } finally {
+      removal.end();
+    }
+  });
+
+  // The removal can still be refused before it comes to the bots.
+  it("for the old child starts the old bot again when the member is being removed and the bots are not dropped yet", async () => {
+    const h = harness();
+    const child = await connectedSlow(h);
+    // Two at once: the second leaves the first's work alone.
+    const both = [
+      failure(h.sup.connect(U, NEW_TOKEN)),
+      failure(h.sup.connect(U, NEW_TOKEN)),
+    ];
+    await settle();
+    const removal = close();
+    try {
+      child.exit(0);
+      for (const again of both)
+        expect(await again).toBeInstanceOf(MemberClosedError);
+    } finally {
+      removal.end();
+    }
+    await settle();
+    expect(running(h).map((s) => s.child.token)).toEqual([TOKEN]);
+    expect(stored(h)).toEqual([[BOT, TOKEN]]);
+    expect(h.sup.list(U).map((bot) => bot.status.state)).toEqual([
+      "connecting",
+    ]);
+  });
+
+  for (const first of ["connect", "disconnect"] as const)
+    it(`for the old child leaves nothing when the member disconnects the bot too, the ${first} first`, async () => {
+      const h = harness();
+      const child = await connectedSlow(h);
+      let again: Promise<unknown>;
+      let gone: Promise<boolean>;
+      if (first === "connect") {
+        again = h.sup.connect(U, NEW_TOKEN);
+        await settle();
+        gone = h.sup.disconnect(U, BOT);
+      } else {
+        gone = h.sup.disconnect(U, BOT);
+        await settle();
+        again = h.sup.connect(U, NEW_TOKEN);
+      }
+      await settle();
+      child.exit(0);
+      expect(await gone).toBe(true);
+      expect(await again).toMatchObject({ ok: false, code: "disconnected" });
+      await h.clock.advance(DISCORD_FAILURE_WINDOW_MS);
+      expect(running(h)).toHaveLength(0);
+      expect(stored(h)).toEqual([]);
+      expect(h.sup.list(U)).toEqual([]);
+    });
+
+  it("two connects of one bot at once leave one gateway, with the token of the last", async () => {
+    const h = harness();
+    const child = await connectedSlow(h);
+    const LAST_TOKEN = "fake.Token+0003/z";
+    h.me.set(LAST_TOKEN, meOf(BOT));
+    const both = [h.sup.connect(U, NEW_TOKEN), h.sup.connect(U, LAST_TOKEN)];
+    await settle();
+    expect(child.sent.at(-1)).toEqual({ op: "stop" });
+    child.exit(0);
+    expect((await Promise.all(both)).at(-1)).toMatchObject({ ok: true });
+    await settle();
+    expect(running(h).map((s) => s.child.token)).toEqual([LAST_TOKEN]);
+    expect(stored(h)).toEqual([[BOT, LAST_TOKEN]]);
+  });
+
+  it("two connects of one bot at once both fail when the new token cannot be saved, and the old bot goes on", async () => {
+    const h = harness();
+    const child = await connectedSlow(h);
+    const both = [
+      failure(h.sup.connect(U, NEW_TOKEN)),
+      failure(h.sup.connect(U, NEW_TOKEN)),
+    ];
+    await settle();
+    const save = spyOn(store, "writeBots").mockImplementation(() => {
+      throw new Error("simulated write failure");
+    });
+    try {
+      child.exit(0);
+      for (const again of both) expect(await again).toBeInstanceOf(Error);
+      expect(save).toHaveBeenCalled();
+    } finally {
+      save.mockRestore();
+    }
+    expect(running(h).map((s) => s.child.token)).toEqual([TOKEN]);
+    expect(stored(h)).toEqual([[BOT, TOKEN]]);
   });
 });
 

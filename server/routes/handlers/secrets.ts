@@ -34,6 +34,7 @@ import {
   type SecretStore,
 } from "../../secret-store.ts";
 import { hasCredentialShape } from "../../log-redaction.ts";
+import { MemberClosedError } from "../../member-removal.ts";
 import {
   SECRET_EXCHANGE_CHANGE_REFUSED,
   SECRET_FORM_CHANGE_REFUSED,
@@ -251,6 +252,7 @@ function guarded(handler: RouteHandler): RouteHandler {
     try {
       return await handler(ctx);
     } catch (err) {
+      if (err instanceof MemberClosedError) throw err;
       if (err instanceof SecretStoreUnreadableError)
         return fail(500, "secrets_unreadable", err.message);
       console.error("[secrets] a secrets request failed");

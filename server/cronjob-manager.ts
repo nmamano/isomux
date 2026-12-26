@@ -145,6 +145,7 @@ import {
   processIsolationPromptLine,
 } from "./system-prompt.ts";
 import { hasMemberOsUser, sameAgentHost } from "./member-os-users.ts";
+import { assertMemberOpen } from "./member-removal.ts";
 import type { IsolationForm } from "./process-isolation.ts";
 import { sessionIsolationForm } from "./process-isolation-state.ts";
 import { memoryStore, type MemoryScopeRef } from "./memory-store.ts";
@@ -718,6 +719,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   ): Cronjob | null {
     const idx = cronjobs.findIndex((c) => c.id === id);
     if (idx < 0) return null;
+    // A new name of the same owner is no new owner.
+    if (cronjobs[idx].userId !== userId) assertMemberOpen(userId);
     let next: Cronjob;
     if (sameAgentHost(cronjobs[idx].userId, userId))
       next = { ...cronjobs[idx], userId, username };
@@ -751,6 +754,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     folder: string;
     judged: readonly JudgedSchedule[];
   }): { moved: Cronjob[]; turnedOff: Cronjob[] } {
+    assertMemberOpen(input.to.id);
     const judged = new Map(input.judged.map((one) => [one.id, one]));
     const changes: { prev: Cronjob; next: Cronjob }[] = [];
     const turnedOff: Cronjob[] = [];
@@ -820,6 +824,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     const userId =
       input.userId ??
       (input.username ? (getUserByName(input.username)?.id ?? null) : null);
+    assertMemberOpen(userId);
     const cronjob: Cronjob = {
       id: generateCronjobId(cronjobs.map((c) => c.id)),
       name: input.name.trim() || "Untitled schedule",
@@ -2566,7 +2571,14 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     // resend of an attempt that was accepted but whose response was lost.
     // asData: the sender is not a member at the keyboard (an agent, app,
     // run or API token), so the text is defused before the engine reads it.
-    opts?: { messageId?: string; clientMessageId?: string; asData?: boolean },
+    // stillAllowed: asked after the last wait, right before the turn starts.
+    // The job can have passed to another owner meanwhile.
+    opts?: {
+      messageId?: string;
+      clientMessageId?: string;
+      asData?: boolean;
+      stillAllowed?: () => boolean;
+    },
   ): Promise<RunSendResult> {
     if (!opts?.clientMessageId)
       return sendRunMessageInner(jobId, runId, text, username, device, opts);
@@ -2612,7 +2624,13 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     text: string,
     username: string | undefined,
     device: string | undefined,
-    opts: { messageId?: string; asData?: boolean } | undefined,
+    opts:
+      | {
+          messageId?: string;
+          asData?: boolean;
+          stillAllowed?: () => boolean;
+        }
+      | undefined,
   ): Promise<UserSendAcceptance> {
     const notResumable = (message: string): UserSendAcceptance => ({
       ok: false,
@@ -2676,14 +2694,14 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
 
     const claim = checked.claim ?? slots.claim(runId);
     try {
+      const changed: UserSendAcceptance = {
+        ok: false,
+        status: 409,
+        code: "run_changed",
+        message: "The run changed before the message was sent.",
+      };
       const cap = await runTurnCap(run, username);
-      if (cap.kind === "abandon")
-        return {
-          ok: false,
-          status: 409,
-          code: "run_changed",
-          message: "The run changed before the message was sent.",
-        };
+      if (cap.kind === "abandon") return changed;
       if (cap.kind === "refused") {
         emitRunErrorEntry(jobId, runId, cap.text);
         return {
@@ -2697,6 +2715,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       // refuses the resume (before it, turnOffCronjob had no session to end).
       const late = runHostRefusal(run) ?? resumeRefusalFor(jobId);
       if (late) return refuse(late);
+      if (opts?.stillAllowed?.() === false) return changed;
       let session: BackendSession;
       try {
         session = getBackend(run.agentTypeSnapshot).resumeSession(
@@ -2967,8 +2986,12 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     newText: string,
     username?: string,
     device?: string,
-    // As sendRunMessage's asData.
-    opts?: { messageId?: string; asData?: boolean },
+    // As sendRunMessage's asData and stillAllowed.
+    opts?: {
+      messageId?: string;
+      asData?: boolean;
+      stillAllowed?: () => boolean;
+    },
   ): Promise<void> {
     const run = findRun(jobId, runId);
     // A run that sent a message to an agent has no session to edit; the
@@ -3059,7 +3082,11 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     leaf: string,
     username?: string,
     device?: string,
-    opts?: { messageId?: string; asData?: boolean },
+    opts?: {
+      messageId?: string;
+      asData?: boolean;
+      stillAllowed?: () => boolean;
+    },
   ): Promise<void> {
     const jobId = run.cronjobId;
     const runId = run.id;
@@ -3185,6 +3212,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       failEdit(late);
       return;
     }
+    // The run is no longer the sender's: no line in its chat.
+    if (opts?.stillAllowed?.() === false) return;
 
     // 4. Resume the new fork. If this fails, do NOT update currentSessionId -
     //    leave the run pointing at the old leaf so a retry can start over.

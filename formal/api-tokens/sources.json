@@ -4,7 +4,7 @@
       "path": "server/api-tokens.ts",
       "symbols": {
         "mutate": "bd77d330eefd92da753d931a18daef2d36dc83e0c09bdbc4b6b6bf8ee2dd7d56",
-        "mintApiToken": "5cd81578b6993dd7f8e3bb24cd62d8ce255789532c1f335030e4165c12ab32d1",
+        "mintApiToken": "872b9e0627d179a49205bd232230e56d861931e5e090d053321eccb07d36205b",
         "isLive": "9f7d2962a4b6e259aeac95d542f64dc7f2aa838485cceb5e1ccac42528a78db3",
         "isLiveApiTokenOwnedBy": "7d4b0e230d39fa3e1d9fac30c2668e70c55cf6d1fe6b587e443a988fde154c9c",
         "apiTokenRoomsById": "c8efe30eba97c36a957c005286c2cc73897aa167755c39665c059fa9808a81f0",
@@ -12,14 +12,11 @@
         "enqueueApiTokenInboxMessage": "7e27bb467dddd3fd7877327389307403dfb12d5bbaaabead6b73635fd1a51fa6",
         "sendApiTokenMessage": "ce8c7e9543ba1e0b46ca450bc687fe818483d1b8ec4b509e3d9cc8d2ccf7d127",
         "drainApiTokenInbox": "1a3df8650de953db82da704f9351fb5e61be8412b0f05a134fa74540c194a3a3",
-        "revokeApiToken": "d287e04d14c2e3901ea0bb22ef76dbc2b98b8df1337dc580134dc03c4f6f7148",
-        "revokeApiTokensOfUser": "756ef260c66640f49901ee3f99e69247f83ea06b039095bd1afe823f6afeb3f0",
-        "closeApiTokensOfUser": "41dc338685624ea892c6daa3addf7005cbe91eec86a9ae978df1cb64072b7723",
-        "reopenApiTokensOfUser": "40e2e8245d4f28ad63c421af6ef5e1cbd98d6757863a56bbb284e431acd52d08",
-        "revokeAllOf": "e0c4267814b6df7f7394fe3a0783af924b0d9320a9a934d68de6b42c89fd9f79",
+        "revokeApiToken": "f2d2904c9c2385ae857dcb1b881cb3a58349cfd3ab186d6e128b5ff1ba5136db",
+        "revokeApiTokensOfUser": "4d606f0439aa81b4c99e9f8faa1ac138ae391a07d343989322e2f4f8c4f0336c",
         "resolveApiToken": "cfaebd359e5b13c2217e2f5fd56d6f535af84d5c4334b77b913f22321005d303",
         "apiTokenInboxSenderOf": "ff929283108b8e6594a1f2fe80bbc137e99e1e08a4e1a34547c1cb21b951700d",
-        "ensureLoaded": "04100c55d4d60b6bec00a34a9105d49f38c6f943f2053c1b92b81fd493777393",
+        "ensureLoaded": "7cab1e04e06b0b8bfef315aa9ace0f4398162f1f971be6ab49f035411f0284dc",
         "appendLog": "5abff95035823efa1ff3f63e7d867be1852397ca24dd80da415deb3dd6bd4823",
         "refreshLog": "65ccf5722f63ccf45ea2359c03b26ea803ea1d9bb881ca71b0a2557e5f4448d8",
         "commitEntry": "2477342fc6793a2ecc31111e8ecd25bd6b76278bf7530931455ad982146bd981",
@@ -69,7 +66,7 @@
       "path": "server/routes/executor.ts",
       "symbols": {
         "authorizeRoute": "753f36471740ba8459a97d1a69c042b1d34525456889ac11f8fd38132346ab0c",
-        "executeRoute": "e030c2426d2e95a471460260749ec077ee63ad8efea1ac83219377f4e27bd017"
+        "executeRoute": "43b1f43b7cfbbed46989a0b1505cf8fec64e1703abe1d86592e63540a479b9ac"
       }
     },
     {
@@ -81,7 +78,7 @@
     {
       "path": "server/routes/handlers/conversation.ts",
       "symbols": {
-        "conversationHandlers": "bba45429250ca95abc40e168aeace17273ef367667a9937777f77717a5ecb05f"
+        "conversationHandlers": "50833a1d264129cf36035f2ef0f9b9d8cd177e0da8dcca1397b28eb0f21edf9e"
       }
     },
     {
@@ -106,6 +103,10 @@
     {
       "path": "server/policy/rules/fit.cedar",
       "file": "fdca61f4c522078bd335befa977d72a6b12461a244b6ff20243aa374727d62cf"
+    },
+    {
+      "path": "server/member-removal.ts",
+      "file": "f88f9b4497f955ab6f08d99403b80625d52e6481f27e2da397ba8a106b4e5bb5"
     }
   ]
 }

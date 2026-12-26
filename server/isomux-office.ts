@@ -623,6 +623,7 @@ import {
   migrateManagedEnvAtBoot,
 } from "./managed-env-migration.ts";
 import { readEnvFile } from "./persistence.ts";
+import { memberClosed, MemberClosedError } from "./member-removal.ts";
 import {
   memberUsageCap,
   officeAccountUsageReader,
@@ -3180,7 +3181,8 @@ async function transferAgentManager(
   changedBy: string,
 ): Promise<ManagerTransferResult> {
   const to = getUserById(toUserId);
-  if (!to) return "unknown_member";
+  // A member who is being removed gets no agent.
+  if (!to || memberClosed(toUserId)) return "unknown_member";
   const before = agentManager.getAgent(agentId);
   if (!before) return null;
   if (agentHostMoving(agentId))
@@ -3245,6 +3247,8 @@ async function transferOnOneHost(
     changedBy,
   );
   if (!info) return null;
+  // The member's removal began in between.
+  if (info === "unknown_member") return info;
   // The record changed between the check and the write.
   if (info === "other_host")
     return {
@@ -4445,7 +4449,7 @@ function buildExecutorDeps(
           // definite-string contract.
           username: input.username ?? "unknown",
         }),
-      updateCronjob: async (id, changes) => {
+      updateCronjob: async (id, changes, stillAllowed) => {
         const existing = cronjobManager
           .listCronjobs()
           .find((cronjob) => cronjob.id === id);
@@ -4464,6 +4468,7 @@ function buildExecutorDeps(
             ),
           };
         }
+        if (stillAllowed && !stillAllowed()) return null;
         return cronjobManager.updateCronjob(id, changes);
       },
       deleteCronjob: (id) => cronjobManager.deleteCronjob(id),
@@ -5160,6 +5165,7 @@ function buildExecutorDeps(
               bot: await telegramSupervisor.connect(userId, token),
             };
           } catch (error) {
+            if (error instanceof MemberClosedError) throw error;
             const failure = telegramConnectFailure(error);
             return {
               ok: false,

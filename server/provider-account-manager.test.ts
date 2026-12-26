@@ -12,7 +12,12 @@ import { ProviderAccountManager } from "./provider-account-manager.ts";
 import type { ClaudeCloudEntry, ProviderLoginWire } from "../shared/types.ts";
 import { ClaudeAccountClient } from "./backends/claude/account.ts";
 import { ISOMUX_CODEX_HOME } from "./backends/codex/native-bin.ts";
-import { writeManagedUserEnv, removeManagedUserEnv } from "./user-env.ts";
+import {
+  managedUserEnvExists,
+  removeManagedUserEnv,
+  writeManagedUserEnv,
+} from "./user-env.ts";
+import { MemberClosedError, beginMemberRemoval } from "./member-removal.ts";
 import { tagMemberEnv } from "./agent-host.ts";
 import { isMemberEnv } from "./member-hosts.ts";
 import { setMemberSwitchPhase } from "./agent-host-work.ts";
@@ -2140,6 +2145,8 @@ describe("signing out a removed member", () => {
   function fixture(clients: {
     claude?: (env: Record<string, string | undefined>) => Client | undefined;
     codex?: (env: Record<string, string | undefined>) => Client | undefined;
+    // The personal home is ready only when it resolves, as on a member's host.
+    homeReady?: () => Promise<void>;
   }) {
     const root = mkdtempSync(join(tmpdir(), "isomux-signout-"));
     const home = (userId: string, provider: "claude" | "codex") =>
@@ -2180,7 +2187,8 @@ describe("signing out a removed member", () => {
       () => ({}),
       () => [{ id: "user-a" }, { id: "user-b" }],
       home,
-      (userId, provider) => {
+      async (userId, provider) => {
+        await clients.homeReady?.();
         mkdirSync(home(userId, provider), { recursive: true });
         return home(userId, provider);
       },
@@ -2397,6 +2405,68 @@ describe("signing out a removed member", () => {
       rmSync(f.root, { recursive: true, force: true });
     }
   });
+
+  // Task 8c96f4bc: each of these waits for the member's provider home, and
+  // the removal can end in that time.
+  for (const [what, run] of [
+    [
+      "an API key",
+      (m: ProviderAccountManager) =>
+        m.setApiKey("user-a", "claude", "personal", "fake-key-after-removal"),
+    ],
+    [
+      "a cloud route",
+      (m: ProviderAccountManager) =>
+        m.setCloud("user-a", "personal", {
+          cloud: "bedrock",
+          region: "us-east-1",
+          credential: {
+            kind: "bedrock_api_key",
+            apiKey: "fake-bearer-after-removal",
+          },
+        }),
+    ],
+    [
+      "a sign-in",
+      (m: ProviderAccountManager) =>
+        m.startLogin("user-a", "codex", "personal", "device"),
+    ],
+  ] as const)
+    it(`${what} that waited for the home while the member was removed is neither stored nor started`, async () => {
+      const asked = Promise.withResolvers<void>();
+      const ready = Promise.withResolvers<void>();
+      const f = fixture({
+        homeReady: async () => {
+          asked.resolve();
+          await ready.promise;
+        },
+      });
+      try {
+        const pending = run(f.manager).then(
+          () => null,
+          (error: unknown) => error,
+        );
+        await asked.promise;
+        const begun = beginMemberRemoval("user-a", "user-b");
+        if (!begun.ok) throw new Error("the member did not close");
+        try {
+          expect(await f.settle(f.manager.signOutRemovedMember("user-a"))).toBe(
+            "done",
+          );
+          const before = f.created();
+          ready.resolve();
+          expect(await pending).toBeInstanceOf(MemberClosedError);
+          expect(managedUserEnvExists("user-a")).toBe(false);
+          expect(f.activated).toEqual([]);
+          expect(f.created()).toBe(before);
+        } finally {
+          begun.removal.end();
+        }
+      } finally {
+        removeManagedUserEnv("user-a");
+        rmSync(f.root, { recursive: true, force: true });
+      }
+    });
 
   it("a sign-in that finishes during the sign-out does not sign the member in again", async () => {
     let complete!: () => void;

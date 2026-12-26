@@ -40,9 +40,7 @@ import {
   API_TOKEN_LOG_DIR,
   apiTokenHeardFrom,
   claimApiTokenRefusalNotice,
-  closeApiTokensOfUser,
   loadApiTokens,
-  reopenApiTokensOfUser,
   sendApiTokenMessage,
   _testResetApiTokens,
   drainApiTokenInbox,
@@ -54,6 +52,7 @@ import {
   revokeApiTokensOfUser,
   setApiTokenStreamSinks,
 } from "./api-tokens.ts";
+import { beginMemberRemoval } from "./member-removal.ts";
 import * as redaction from "./log-redaction.ts";
 import type { ApiTokenLogEntry } from "../shared/contract-shapes.ts";
 
@@ -1266,30 +1265,25 @@ describe("a mint for a member with no record", () => {
   });
 });
 
-// The member delete closes the member's tokens before the record goes: the
-// member's browser session still works until then.
-describe("closing a member's tokens", () => {
-  it("revokes a mint asked before the close, refuses one asked after it, and a reopen lets the member mint again", async () => {
-    const before = mintApiToken({
+// The member's removal closes them before their tokens and the record go
+// (member-removal.ts): their browser session still works until then.
+describe("the tokens of a member who is being removed", () => {
+  it("a mint that waits in the lock when the removal begins is refused, and one after a refused removal works", async () => {
+    const pending = mintApiToken({
       userId: "u1",
-      name: "Before",
+      name: "Waiting",
       expiresInDays: null,
     });
-    const closing = closeApiTokensOfUser("u1");
-    const after = mintApiToken({
-      userId: "u1",
-      name: "After",
-      expiresInDays: null,
-    });
-    const minted = await before;
-    expect(await closing).toBe(1);
-    await expect(after).rejects.toBeInstanceOf(ApiTokenOwnerGoneError);
-    expect(resolveApiToken(minted.token)).toBeNull();
-    expect(listApiTokens("u1")).toEqual([]);
-    // Another member is not closed.
-    await mintApiToken({ userId: "u2", name: "Theirs", expiresInDays: null });
-
-    reopenApiTokensOfUser("u1");
+    const begun = beginMemberRemoval("u1", "u-heir");
+    if (!begun.ok) throw new Error("the member did not close");
+    try {
+      await expect(pending).rejects.toBeInstanceOf(ApiTokenOwnerGoneError);
+      expect(listApiTokens("u1")).toEqual([]);
+      // Another member is not closed.
+      await mintApiToken({ userId: "u2", name: "Theirs", expiresInDays: null });
+    } finally {
+      begun.removal.end();
+    }
     const again = await mintApiToken({
       userId: "u1",
       name: "Again",
@@ -1298,7 +1292,7 @@ describe("closing a member's tokens", () => {
     expect(resolveApiToken(again.token)?.userId).toBe("u1");
   });
 
-  it("a close whose write fails keeps the member's tokens and leaves them open", async () => {
+  it("a revoke whose write fails keeps the member's tokens", async () => {
     const kept = await mintApiToken({
       userId: "u1",
       name: "Kept",
@@ -1307,7 +1301,7 @@ describe("closing a member's tokens", () => {
     const before = readFileSync(file, "utf8");
     blockAtomicFileReplacement(file);
     try {
-      await expect(closeApiTokensOfUser("u1")).rejects.toBeInstanceOf(Error);
+      await expect(revokeApiTokensOfUser("u1")).rejects.toBeInstanceOf(Error);
     } finally {
       removeStateDir(file);
       writeFileSync(file, before);

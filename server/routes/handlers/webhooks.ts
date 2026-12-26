@@ -31,6 +31,7 @@ import {
   type RouteHandler,
   type RouteHandlerContext,
   memberIdOf,
+  refusalAfterWait,
 } from "../executor.ts";
 import {
   WEBHOOK_DELIVERY_LOG_MAX,
@@ -417,6 +418,9 @@ export function webhooksHandlers(
     "webhooks.update": guarded((ctx) => {
       const before = recordOr404(ctx.params.id);
       if (!before) return fail(404, "not_found");
+      // The precondition can wait, and the hook pass to another owner.
+      const late = refusalAfterWait(ctx);
+      if (late) return late;
       const fields = resolveWebhookFields(ctx.identity, ctx.body, before);
       const record = registry.update(before.id, fields);
       if (!record) return fail(404, "not_found");

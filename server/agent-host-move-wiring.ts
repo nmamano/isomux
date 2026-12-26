@@ -75,7 +75,7 @@ export function wireAgentHostMove(office: OfficeParts): void {
         changedBy,
         hostChange,
       );
-      return info && info !== "other_host" ? info : null;
+      return typeof info === "string" ? null : info;
     },
     agentApps: (agentId, fromUserId) =>
       appRegistry

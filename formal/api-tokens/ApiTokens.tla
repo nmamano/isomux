@@ -752,8 +752,8 @@ VARIABLES
     pack,      \* member -> holds the workWithAgents pack
     grants,    \* member -> rooms a member (not an owner) reaches
     epoch,     \* member -> how often the member was removed
-    delPh,     \* mA's delete: "none" | "revoking" | "revoked" (closed:
-               \* no mint for mA until the removal)
+    delPh,     \* mA's delete: "none" | "revoking" | "revoked". Not "none":
+               \* closed (server/member-removal.ts), no mint for mA
     agent,     \* agent -> [room, level, mgr, alive]
     tok,       \* token -> [st, heard, ep]; st "asking" (a mint
                \* request reads its body) and "queued" (its job waits in the
@@ -931,10 +931,10 @@ MintCall(t) ==
      /\ UNCHANGED <<role, pack, grants, epoch, delPh, agent, mintPack, sock,
                     req, inb, evs, steps>>
 
-\* mA's delete (office-users-routes.ts): the agents pass to the heir, then
-\* closeApiTokensOfUser (a lock job: the tokens go and mA is closed for
-\* mints), then an await, then the record goes (removeOwnerUnlessStranding)
-\* and reopenApiTokensOfUser. mA is no owner, so it never strands.
+\* mA's delete (office-users-routes.ts): mA closes (beginMemberRemoval), the
+\* agents pass to the heir, then revokeApiTokensOfUser (a lock job: the tokens
+\* go), then an await, then the record goes (removeOwnerUnlessStranding). mA
+\* is no owner, so it never strands.
 DelStart ==
   /\ Fam("delete") /\ Office /\ role["mA"] = "member" /\ delPh = "none"
   /\ IsOwner(Heir)
@@ -997,7 +997,7 @@ RunRevoke(t) ==
 RunMint(t) ==
   /\ Len(q) > 0 /\ q[1][1] = "mint" /\ q[1][2] = t /\ Pop
   /\ LET o == TokOwner(t)
-         closed == o = "mA" /\ delPh = "revoked"
+         closed == o = "mA" /\ delPh # "none"
          late == q[1][3] # epoch[o]
          tags == (IF closed THEN {"mintInGap"} ELSE {})
                  \cup (IF late THEN {"mintAfterRemoval"} ELSE {})

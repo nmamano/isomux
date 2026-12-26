@@ -63,6 +63,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync } from "fs";
 import { isAbsolute, join, resolve } from "path";
 import { STATE_ROOT } from "./config.ts";
+import { assertMemberOpen } from "./member-removal.ts";
 import { atomicWriteFileSync } from "./persistence.ts";
 import type { AppRecord } from "../shared/types.ts";
 import type { AppErrorCode } from "../shared/contract-shapes.ts";
@@ -945,6 +946,7 @@ export function createAppRegistry(
     },
 
     register(input) {
+      assertMemberOpen(input.userId);
       const nameError = checkAppName(input.name);
       if (nameError) throw nameError;
 
@@ -1102,6 +1104,7 @@ export function createAppRegistry(
     // position in the file so registration order still reads as registration
     // order.
     update(name, patch) {
+      if (patch.owner) assertMemberOpen(patch.owner.userId);
       // Validated BEFORE the snapshot, exactly as register does: a bad patch
       // must be refused the same way whether or not the registry is readable,
       // and a rejected patch must not have read anything to reject.

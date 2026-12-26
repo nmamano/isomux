@@ -12,6 +12,7 @@ import {
   createTelegramSupervisor,
   type TelegramSupervisorDeps,
 } from "./supervisor.ts";
+import { MemberClosedError, beginMemberRemoval } from "../member-removal.ts";
 import { readBot, telegramRoot, writeBot } from "./store.ts";
 import {
   TelegramApiError,
@@ -418,6 +419,50 @@ describe("telegram supervisor: connect", () => {
     expect(messages).toEqual(["plain"]);
     expect(uploads).toHaveLength(1);
   });
+});
+
+// Task 8c96f4bc: the removal drops the bot while a connect still waits for
+// Telegram's answer. The token must not come back.
+describe("telegram supervisor: a connect while the member is removed", () => {
+  for (const [answers, gone] of [
+    ["while the removal runs", false],
+    ["after the record went", true],
+  ] as const)
+    test(`stores no token and polls nothing when Telegram answers ${answers}`, async () => {
+      const asked = Promise.withResolvers<void>();
+      const reply = Promise.withResolvers<void>();
+      const fake = fakeBot({
+        getMe: async () => {
+          asked.resolve();
+          await reply.promise;
+          return { id: 555, is_bot: true, first_name: "Office" };
+        },
+      });
+      const h = harness(fake);
+      const connecting = h.supervisor.connect("tg-leaver", TOKEN_A).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      await asked.promise;
+
+      const begun = beginMemberRemoval("tg-leaver", "tg-heir");
+      if (!begun.ok) throw new Error("the member did not close");
+      try {
+        h.supervisor.disconnect("tg-leaver");
+        if (gone) {
+          begun.removal.removed();
+          begun.removal.end();
+        }
+        reply.resolve();
+        expect(await connecting).toBeInstanceOf(MemberClosedError);
+        await Bun.sleep(20);
+        expect(readBot(h.stateRoot, "tg-leaver")).toBeNull();
+        expect(h.supervisor.status("tg-leaver")).toBeNull();
+        expect(fake.polledBy).toEqual([]);
+      } finally {
+        begun.removal.end();
+      }
+    });
 });
 
 describe("telegram supervisor: what arrives", () => {

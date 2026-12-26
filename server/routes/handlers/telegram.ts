@@ -15,6 +15,7 @@ import {
   type TelegramRouteUpdateReq,
 } from "../../../shared/telegram.ts";
 import type { TelegramSupervisor } from "../../telegram/supervisor.ts";
+import { MemberClosedError } from "../../member-removal.ts";
 import type {
   TelegramRouteResult,
   TelegramRoutes,
@@ -147,6 +148,7 @@ export function telegramHandlers(
       try {
         return ok(await deps.supervisor.connect(userId, req.token));
       } catch (error) {
+        if (error instanceof MemberClosedError) throw error;
         const failure = telegramConnectFailure(error);
         return fail(failure.status, failure.code);
       }

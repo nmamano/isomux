@@ -28,11 +28,7 @@ import type {
   WebhookRecord,
 } from "../shared/types.ts";
 import type { MemberPack } from "../shared/pack-fit.ts";
-import {
-  closeApiTokensOfUser,
-  reopenApiTokensOfUser,
-  revokeApiTokensOfUser,
-} from "./api-tokens.ts";
+import { revokeApiTokensOfUser } from "./api-tokens.ts";
 import type { AppOwnerMove } from "./app-owner-move.ts";
 import type { AppVisibilityFacts } from "./app-visibility.ts";
 import { appRegistry } from "./app-registry.ts";
@@ -44,6 +40,14 @@ import {
   revokeInvitesForUser,
 } from "./auth.ts";
 import type { createMcpServerSources } from "./mcp-servers.ts";
+import {
+  beginMemberRemoval,
+  memberClosed,
+  REMOVAL_IN_PROGRESS,
+  removalInvolves,
+  reopenMember,
+  type MemberRemoval,
+} from "./member-removal.ts";
 import { dropOAuthTokensOfScope } from "./mcp-oauth-tokens.ts";
 import { removeMemberSkillFolders } from "./member-skill-folder.ts";
 import { versionOf } from "./memory-store.ts";
@@ -217,15 +221,45 @@ const OWNER_REMOVAL_LOCKOUT_REASON =
   "No other office owner is signed in, so no owner could sign in again from " +
   "a browser. Have another owner sign in first, then retry.";
 
-// The removal with no change of host around it: refused while one runs for
-// the member or for the owner who gets their agents, and none starts for
-// either until it ended.
-function withNoSwitch(remove: UsersDeps["delete"]): UsersDeps["delete"] {
+const LAST_OWNER_RECORD = {
+  ok: false as const,
+  status: 409 as const,
+  code: "would_strand_office",
+  error:
+    "This is the last owner record. Promote another user to owner first, then retry.",
+};
+
+// The member a removal closed, and the owner who gets their things.
+interface ClosedForRemoval {
+  target: UserRecord;
+  heir: UserRecord;
+  removal: MemberRemoval;
+}
+
+// The removal with the member closed (member-removal.ts) and no change of
+// host around it: nothing new is made for the member until it ended, also
+// when it is refused or throws. Refused while another removal runs that takes
+// or gives the member's things, and while files move for the member or for the
+// owner who gets their agents; none starts for either until it ended. No
+// await before the member is closed, so the heir chosen here cannot leave.
+function closedForRemoval(
+  remove: (
+    input: Parameters<UsersDeps["delete"]>[0],
+    closed: ClosedForRemoval | null,
+  ) => ReturnType<UsersDeps["delete"]>,
+): UsersDeps["delete"] {
   return async (input) => {
     const target = getUser(input.username);
-    if (!target) return remove(input);
-    const heir = heirOwnerFor(target.id);
-    const both = heir ? [target.id, heir.id] : [target.id];
+    if (!target) return remove(input, null);
+    const running = {
+      ok: false as const,
+      status: 409 as const,
+      code: REMOVAL_IN_PROGRESS,
+      error: memberClosed(target.id)
+        ? "This member is already being removed."
+        : "Another member is being removed. Try again when that has ended.",
+    };
+    if (removalInvolves(target.id)) return running;
     const refused = {
       ok: false as const,
       status: 409 as const,
@@ -233,16 +267,41 @@ function withNoSwitch(remove: UsersDeps["delete"]): UsersDeps["delete"] {
       error:
         "The files of this member's agents, or of the owner who gets them, are moving. Try again when the move has ended.",
     };
+    // Before the OS user: a switch that turns it off still has one.
     if (memberUserCallRunning(target.id)) return refused;
-    return withNoMemberSwitch(both, refused, () => remove(input));
+    if (hasMemberOsUser(target.id))
+      return {
+        ok: false as const,
+        status: 409 as const,
+        code: "member_os_user",
+        error: ISOLATED_REMOVAL_ERROR,
+      };
+    if (wouldDeleteLeaveNoOwner(target.id)) return LAST_OWNER_RECORD;
+    const heir = heirOwnerFor(target.id);
+    // Every other owner is being removed.
+    if (!heir) return running;
+    const begun = beginMemberRemoval(target.id, heir.id);
+    if (!begun.ok) return running;
+    const { removal } = begun;
+    try {
+      return await withNoMemberSwitch([target.id, heir.id], refused, () =>
+        remove(input, { target, heir, removal }),
+      );
+    } finally {
+      removal.end();
+    }
   };
 }
 
 // The owner who gets a deleted member's agents: the oldest office owner
-// other than the member (Nil, 2026-10-20). Ties go by id.
+// other than the member (Nil, 2026-10-20) who is not being removed. Ties go by
+// id.
 function heirOwnerFor(deletedUserId: string): UserRecord | undefined {
   return listUsers()
-    .filter((u) => u.role === "owner" && u.id !== deletedUserId)
+    .filter(
+      (u) =>
+        u.role === "owner" && u.id !== deletedUserId && !memberClosed(u.id),
+    )
     .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0];
 }
 
@@ -281,18 +340,15 @@ function turnOffCronjob(id: string): void {
 // did not move with an agent pass to the heir too (task 438900d2), turned
 // off. The member could read the secret of every hook they owned, so each of
 // `hookIds` (all the hooks they owned when the delete began, also those that
-// already moved with an agent) and each hook still theirs (made during the
-// transfers) passes with a secret they never saw. Off before the new secret
-// and the new owner: a throw part way must leave the record off.
+// already moved with an agent) passes with a secret they never saw. None is
+// made after that: the member is closed. Off before the new secret and the new
+// owner: a throw part way must leave the record off.
 function passMemberRecordsToHeir(
   memberId: string,
   hookIds: string[],
   heir: UserRecord,
 ): void {
-  const ids = new Set(hookIds);
-  for (const hook of webhookRegistry.list())
-    if (hook.userId === memberId) ids.add(hook.id);
-  for (const id of ids) {
+  for (const id of hookIds) {
     try {
       const hook = webhookRegistry.get(id);
       if (!hook) continue;
@@ -1049,8 +1105,10 @@ export function createUsersRoutes(
       if (pack !== undefined) afterMemberPackSaved(result.user.id);
       return { ok: true, user: result.user };
     },
-    delete: withNoSwitch(async ({ username, actor, stillAllowed }) => {
-      const target = getUser(username);
+    delete: closedForRemoval(async (input, closed) => {
+      const { username, actor, stillAllowed } = input;
+      const target = closed?.target;
+      const heir = closed?.heir;
       const appAudienceBefore = target
         ? snapshotAppVisibility(
             (app) =>
@@ -1064,31 +1122,17 @@ export function createUsersRoutes(
                 ),
           )
         : new Map<string, AppVisibilityFacts>();
-      const lastOwnerRecord = {
-        ok: false as const,
-        status: 409 as const,
-        code: "would_strand_office",
-        error:
-          "This is the last owner record. Promote another user to owner first, then retry.",
-      };
       const lastOwnerSession = {
         ok: false as const,
         status: 409 as const,
         code: "would_strand_office",
         error: OWNER_REMOVAL_LOCKOUT_REASON,
       };
-      // Both lockout checks before any side effect, so a refused delete
-      // moves nothing. They run again with the record removal below: the
-      // awaits between can let a sign-out or another delete land.
+      // Both lockout checks (the last owner record in closedForRemoval)
+      // before any side effect, so a refused delete moves nothing. They run
+      // again with the record removal below: the awaits between can let a
+      // sign-out or another delete land.
       // owner!=self is enforced by userDeleteNotSelfOwner upstream.
-      if (target && hasMemberOsUser(target.id))
-        return {
-          ok: false as const,
-          status: 409 as const,
-          code: "member_os_user",
-          error: ISOLATED_REMOVAL_ERROR,
-        };
-      if (target && wouldDeleteLeaveNoOwner(target.id)) return lastOwnerRecord;
       if (target && (await ownerRemovalWouldStrandOffice(target.id))) {
         return lastOwnerSession;
       }
@@ -1105,7 +1149,6 @@ export function createUsersRoutes(
         cronjobIds: [],
         webhookIds: [],
       };
-      const heir = target ? heirOwnerFor(target.id) : undefined;
       if (target && heir) {
         // Taken before the agent transfers move the hooks the agents made.
         const hookIds = webhookRegistry
@@ -1186,9 +1229,9 @@ export function createUsersRoutes(
         agentManager.releaseClaudeRoot(
           personalProviderHome(target.id, "claude"),
         );
-        // No mint lands for the member from here (task 1c27b906); the
-        // removal below reopens, in every outcome.
-        await closeApiTokensOfUser(target.id);
+        // No mint lands for the member any more: they are closed (task
+        // 1c27b906).
+        await revokeApiTokensOfUser(target.id);
       }
       // The lockout checks again, in one auth mutex link with the removal.
       // A refusal here leaves the member with the steps above done, like
@@ -1199,30 +1242,25 @@ export function createUsersRoutes(
       // between them, and after it the pair handlers find no record. A
       // device kept would connect again after a restore. A failed devices
       // write throws here and leaves the member, like a failed delete.
-      let refusal: typeof lastOwnerRecord | null = null;
-      if (target) {
-        let removed: typeof lastOwnerRecord | null | "would_strand_office";
-        try {
-          removed = await removeOwnerUnlessStranding(target.id, () => {
-            // The caller authorized again, in the link of the removal: the
-            // awaits above can let them lose the right (task 14968e3e). A
-            // refusal takes the lockout refusal's path; the handler
-            // answers with its own.
-            if (!stillAllowed()) return lastOwnerRecord;
-            if (wouldDeleteLeaveNoOwner(target.id)) return lastOwnerRecord;
-            extensionService?.store.revoke(target.id);
-            computerService?.store.revoke(target.id);
-            // The company account's record stays: it says whom an owner
-            // removed (company-sign-in/rules.ts).
-            dropCompanyToken(target.id);
-            deleteUserById(target.id);
-            return null;
-          });
-        } finally {
-          // Removed: mintApiToken finds no record. Refused or failed: the
-          // member stays and may mint again.
-          reopenApiTokensOfUser(target.id);
-        }
+      let refusal: typeof LAST_OWNER_RECORD | null = null;
+      if (closed && target) {
+        const removed = await removeOwnerUnlessStranding(target.id, () => {
+          // The caller authorized again, in the link of the removal: the
+          // awaits above can let them lose the right (task 14968e3e). A
+          // refusal takes the lockout refusal's path; the handler
+          // answers with its own.
+          if (!stillAllowed()) return LAST_OWNER_RECORD;
+          if (wouldDeleteLeaveNoOwner(target.id)) return LAST_OWNER_RECORD;
+          extensionService?.store.revoke(target.id);
+          computerService?.store.revoke(target.id);
+          // The company account's record stays: it says whom an owner
+          // removed (company-sign-in/rules.ts).
+          dropCompanyToken(target.id);
+          deleteUserById(target.id);
+          // The member stays closed: a request can still wait.
+          closed.removal.removed();
+          return null;
+        });
         if (removed === null) {
           // The extension also drops a gone member's sockets on its own
           // (revalidate); close them now, as the computers'.
@@ -1310,7 +1348,10 @@ export function createUsersRoutes(
         restoreArchivedFiles(id);
         mcpSources.secrets.importShapes(id, connections.secrets);
         mcpSources.servers.importFromArchive(id, connections.mcpServers);
-        return restoreUserRecord(member.user);
+        const back = restoreUserRecord(member.user);
+        // Only with the record: a refused restore leaves the member closed.
+        if (back.ok) reopenMember(id);
+        return back;
       });
       if (!seat.ok) return enterpriseRefusal(seat);
       const restored = seat.value;

@@ -63,6 +63,7 @@ import {
 import { renderReceptionistProfile } from "./receptionist-profile.ts";
 import type { RouteHandler } from "./routes/executor.ts";
 import { agentsHandlers } from "./routes/handlers/agents.ts";
+import { MemberClosedError } from "./member-removal.ts";
 import { listUsers } from "./users.ts";
 import type { ManagerTransferResult } from "./agent-host-move.ts";
 import { agentHostChanging } from "./agent-host-work.ts";
@@ -581,6 +582,7 @@ export function createAgentsRoutes(
               message: "The target room has no free desks.",
             };
       } catch (err) {
+        if (err instanceof MemberClosedError) throw err;
         if (err instanceof SpawnAccessRefusedError)
           return {
             ok: false,

@@ -26,6 +26,7 @@ import * as persistence from "../persistence.ts";
 import { getUserById, getUserByName, setUserRoleById } from "../users.ts";
 import { managedUserEnvNotesPath, managedUserEnvPath } from "../user-env.ts";
 import * as apiTokens from "../api-tokens.ts";
+import { MEMBER_BEING_REMOVED } from "../member-removal.ts";
 import {
   ApiTokenOwnerGoneError,
   _testResetApiTokens,
@@ -1089,15 +1090,15 @@ describe("provider homes at boot", () => {
 
 // Task 1c27b906: the delete revokes the member's tokens, and the record goes
 // after more awaits. The member's browser session still works in between, so
-// the revoke also closes the member for mints until the removal settles.
+// the removal closes the member until it settles (member-removal.ts).
 describe("API tokens while a member is being removed", () => {
-  const realClose = apiTokens.closeApiTokensOfUser;
+  const realRevokeAll = apiTokens.revokeApiTokensOfUser;
 
-  // Runs `step` right after the delete's real close of the member's tokens.
-  function afterClose(step: (userId: string) => Promise<void> | void) {
-    const spy = spyOn(apiTokens, "closeApiTokensOfUser").mockImplementation(
+  // Runs `step` right after the delete's real revoke of the member's tokens.
+  function afterRevoke(step: (userId: string) => Promise<void> | void) {
+    const spy = spyOn(apiTokens, "revokeApiTokensOfUser").mockImplementation(
       async (userId) => {
-        const n = await realClose(userId);
+        const n = await realRevokeAll(userId);
         await step(userId);
         return n;
       },
@@ -1125,7 +1126,7 @@ describe("API tokens while a member is being removed", () => {
     const mia = await srv.seedMember("Mia");
     const miaId = idOf("Mia");
     let gap: Res | null = null;
-    afterClose(async (userId) => {
+    afterRevoke(async (userId) => {
       if (userId !== miaId) return;
       expect(getUserById(miaId)).toBeDefined();
       gap = await mintWithSession(srv, mia.rawSessionId);
@@ -1133,8 +1134,8 @@ describe("API tokens while a member is being removed", () => {
 
     await removeMember(srv, "Mia", owner.rawSessionId);
     expect(gap).not.toBeNull();
-    expect(gap!.status).toBe(401);
-    expect(errCode(gap!)).toBe("unauthenticated");
+    expect(gap!.status).toBe(409);
+    expect(errCode(gap!)).toBe(MEMBER_BEING_REMOVED);
     expect(listApiTokens(miaId)).toEqual([]);
   });
 
@@ -1146,7 +1147,7 @@ describe("API tokens while a member is being removed", () => {
     expect(setUserRoleById(miaId, "owner")).toBe(true);
     // Morgan stops being an owner after the early checks: the removal's own
     // check refuses, as when a sign-out lands during the delete.
-    afterClose((userId) => {
+    afterRevoke((userId) => {
       if (userId === miaId) setUserRoleById(idOf("Morgan"), "member");
     });
 

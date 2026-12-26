@@ -20,6 +20,7 @@ import type { UserSendAcceptance } from "./internal-types.ts";
 import { join } from "path";
 import { STATE_ROOT } from "./config.ts";
 import { atomicWriteFileSync } from "./persistence.ts";
+import { memberClosed } from "./member-removal.ts";
 import { getUserById } from "./users.ts";
 import { redactLogEntry } from "./log-redaction.ts";
 import type {
@@ -92,8 +93,6 @@ interface LogHint {
 let logHints = new Map<string, LogHint>();
 let blockedLogs = new Set<string>();
 let storeLoadFailed = false;
-// Members whose delete has started: no mint for them (task 1c27b906).
-let closedUsers = new Set<string>();
 let mutexTail: Promise<unknown> = Promise.resolve();
 
 function mutate<T>(fn: () => Promise<T> | T): Promise<T> {
@@ -542,7 +541,7 @@ export function listApiTokens(userId: string): ApiTokenWire[] {
     .map(wire);
 }
 
-// mintApiToken found the member closed (their delete started) or without a
+// mintApiToken found the member closed (member-removal.ts) or without a
 // record (removed, maybe while the mint waited in the lock). The token route
 // answers it as signed out.
 export class ApiTokenOwnerGoneError extends Error {
@@ -564,7 +563,7 @@ export async function mintApiToken(input: {
     // In the lock: a mint asked before a member's delete can run after its
     // revoke or after the record went, and a token kept for a removed id
     // works again after a restore (task 1c27b906).
-    if (closedUsers.has(input.userId) || !getUserById(input.userId))
+    if (memberClosed(input.userId) || !getUserById(input.userId))
       throw new ApiTokenOwnerGoneError();
     ensureLoaded();
     const now = input.now ?? Date.now();
@@ -948,31 +947,10 @@ export async function revokeApiToken(
 // Every token of a member, at their removal (task 321e7b8e): a restore must
 // not bring one back. Returns how many went.
 export async function revokeApiTokensOfUser(userId: string): Promise<number> {
-  return revokeAllOf(userId);
-}
-
-// The member delete's revoke (task 1c27b906): every token of the member goes,
-// and no mint lands for them until reopenApiTokensOfUser. A mint job queued
-// before it runs first and its token goes here. A failed write leaves the
-// member open. Two deletes of one member at once: the first reopen comes
-// after the removal (the record check takes over) or after a refusal that
-// refuses the second delete too.
-export async function closeApiTokensOfUser(userId: string): Promise<number> {
-  return revokeAllOf(userId, true);
-}
-
-export function reopenApiTokensOfUser(userId: string): void {
-  closedUsers.delete(userId);
-}
-
-function revokeAllOf(userId: string, close = false): Promise<number> {
   return mutate(() => {
     ensureLoaded();
     const mine = [...tokens!.values()].filter((r) => r.userId === userId);
-    if (mine.length === 0) {
-      if (close) closedUsers.add(userId);
-      return 0;
-    }
+    if (mine.length === 0) return 0;
     for (const record of mine) {
       tokens!.delete(record.id);
       hashIndex!.delete(record.tokenHash);
@@ -986,7 +964,6 @@ function revokeAllOf(userId: string, close = false): Promise<number> {
       }
       throw err;
     }
-    if (close) closedUsers.add(userId);
     for (const record of mine) {
       lastUsedPersistedAt.delete(record.id);
       try {
@@ -1039,7 +1016,6 @@ export function _testResetApiTokens(): void {
   hashIndex = null;
   lastUsedPersistedAt = new Map();
   mutexTail = Promise.resolve();
-  closedUsers = new Set();
   logHints = new Map();
   blockedLogs = new Set();
   storeLoadFailed = false;

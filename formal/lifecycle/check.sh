@@ -52,6 +52,7 @@ module_of() {
   case $(basename "$1") in
     Life*) echo Lifecycle ;;
     Seats*) echo Seats ;;
+    Removal*) echo Removal ;;
     *) echo "check.sh: no spec for $1" >&2; exit 2 ;;
   esac
 }
@@ -136,7 +137,7 @@ expect() {
   fi
 }
 
-models=(LifeRevive LifeTasks LifeSched LifeRoutes LifeRoutesMembers LifeSpawn Seats)
+models=(LifeRevive LifeTasks LifeSched LifeRoutes LifeRoutesMembers LifeSpawn Seats Removal)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -151,6 +152,12 @@ witnesses=(
   Seats:W_Join Seats:W_OtherSeat Seats:W_RefuseAlive Seats:W_RefuseEntry
   Seats:W_RefuseHome Seats:W_RefuseLastRoom Seats:W_RefuseRoom
   Seats:W_RefuseDesk Seats:W_RefuseName
+  Removal:W_Delete Removal:W_DeleteHeir Removal:W_Refuse Removal:W_Refuse409
+  Removal:W_RestoreInTail Removal:W_GiveBack
+  Removal:W_Stayed Removal:W_RefusedCreate Removal:W_RefusedGive
+  Removal:W_RefusedUpdate Removal:W_RefusedUpdateOfAnother
+  Removal:W_RefusedBot Removal:W_RefusedCred Removal:W_RefusedAfterDelete
+  Removal:W_LandAfterRefuse
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -182,6 +189,21 @@ mutants=(
   'noRoomCheck:"room":Seats:LandsWhereAsked'
   'noDeskCheck:"desk":Seats:OneAtADesk'
   'noNameCheck:"name":Seats:OneName'
+  'noGateRecord:"noGate":Removal:NoOrphan'
+  'noGateCredential:"noGate":Removal:NoLeftCredential'
+  'noGateCreate:"noGate_create":Removal:NoOrphan'
+  'noGateGive:"noGate_give":Removal:NoOrphan'
+  'noGateGiveBack:"noGate_giveBack":Removal:NoOrphan'
+  'noGateUpdate:"noGate_update":Removal:HeirNotOn'
+  'noAuthorizeAgain:"noAuthorizeAgain":Removal:HeirNotOn'
+  'noGateBot:"noGate_bot":Removal:NoLeftCredential'
+  'noGateCred:"noGate_cred":Removal:NoLeftCredential'
+  'noDoor:"noDoor":Removal:NoLeftCredential'
+  'heirClosed:"heirClosed":Removal:NoOrphan'
+  'heirRemovable:"heirRemovable":Removal:NoOrphan'
+  'noReopen:"noReopen":Removal:OpenAgain'
+  'blindFinally:"blindFinally":Removal:OpenAgain'
+  'restoreOpensFirst:"restoreOpensFirst":Removal:NoOrphan'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.

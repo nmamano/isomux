@@ -32,6 +32,8 @@ import {
   fail,
   type RouteHandler,
   type HandlerErrorStatus,
+  type HandlerResult,
+  refusalAfterWait,
 } from "../executor.ts";
 import {
   instructionsConflict,
@@ -140,7 +142,13 @@ export interface CronDeps {
     roomId: string | undefined;
     createdByAgentId?: string;
   }): Promise<Cronjob>;
-  updateCronjob(id: string, changes: CronUpdateReq): Promise<Cronjob | null>;
+  // stillAllowed: asked after the last wait, right before the write; false
+  // writes nothing.
+  updateCronjob(
+    id: string,
+    changes: CronUpdateReq,
+    stillAllowed?: () => boolean,
+  ): Promise<Cronjob | null>;
   deleteCronjob(id: string): boolean;
   // The zone of the schedule times a caller with this userId writes
   // (timeZoneForUserId, task 2f7ee072). Absent: none, the server's.
@@ -168,7 +176,12 @@ export interface CronDeps {
     text: string,
     username: string | undefined,
     device: string | undefined,
-    opts: { messageId?: string; clientMessageId?: string; asData?: boolean },
+    opts: {
+      messageId?: string;
+      clientMessageId?: string;
+      asData?: boolean;
+      stillAllowed?: () => boolean;
+    },
   ): Promise<RunSendResult>;
   editRunMessage(
     jobId: string,
@@ -177,7 +190,11 @@ export interface CronDeps {
     newText: string,
     username: string | undefined,
     device: string | undefined,
-    opts: { messageId?: string; asData?: boolean },
+    opts: {
+      messageId?: string;
+      asData?: boolean;
+      stillAllowed?: () => boolean;
+    },
   ): void;
   emitCronjobRunReadFile(
     jobId: string,
@@ -730,12 +747,19 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
           existing?.schedule,
           deps.timeZoneFor?.(ctx.identity.userId) ?? null,
         );
-      const job = await deps.updateCronjob(ctx.params.id, {
-        ...rest,
-        ...(target !== undefined ? { target } : {}),
-        ...(command !== undefined ? { command } : {}),
-        ...(room.roomId !== undefined ? { roomId: room.roomId } : {}),
-      });
+      // The job can have passed to another owner during the waits above.
+      let late: HandlerResult | null = null;
+      const job = await deps.updateCronjob(
+        ctx.params.id,
+        {
+          ...rest,
+          ...(target !== undefined ? { target } : {}),
+          ...(command !== undefined ? { command } : {}),
+          ...(room.roomId !== undefined ? { roomId: room.roomId } : {}),
+        },
+        () => (late = refusalAfterWait(ctx)) === null,
+      );
+      if (late) return late;
       const projected = job ? deps.projectCronjobFor(ctx.identity, job) : null;
       return projected ? ok(projected) : fail(404, "not_found");
     },
@@ -746,6 +770,8 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
     "cron.runNow": async (ctx) => {
       const refusal = await runRefusal(ctx.identity, ctx.params.id);
       if (refusal) return refusal;
+      const late = refusalAfterWait(ctx);
+      if (late) return late;
       const { username } = deps.attributionFor(ctx.identity);
       let run: CronjobRun | null;
       try {
@@ -833,6 +859,8 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
       if (!deps.findRun(jobId, runId)) return fail(404, "not_found");
       const refusal = await resumeRefusal(ctx.identity, jobId);
       if (refusal) return refusal;
+      const late = refusalAfterWait(ctx);
+      if (late) return late;
       const messageId = crypto.randomUUID();
       const { username } = deps.attributionFor(ctx.identity);
       const device = typeof body.device === "string" ? body.device : undefined;
@@ -846,6 +874,7 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
           messageId,
           clientMessageId: body.clientMessageId,
           asData: runMessageIsData(ctx.identity),
+          stillAllowed: () => refusalAfterWait(ctx) === null,
         },
       );
       if (!r.ok) return fail(r.status, r.code, r.message);
@@ -862,6 +891,8 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
       if (!run) return fail(404, "not_found");
       const refusal = await resumeRefusal(ctx.identity, jobId);
       if (refusal) return refusal;
+      const late = refusalAfterWait(ctx);
+      if (late) return late;
       const noSession = runWithoutSession(run);
       if (noSession) return fail(409, "run_not_resumable", noSession);
       const messageId = crypto.randomUUID();
@@ -874,7 +905,11 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
         body.newText,
         username,
         device,
-        { messageId, asData: runMessageIsData(ctx.identity) },
+        {
+          messageId,
+          asData: runMessageIsData(ctx.identity),
+          stillAllowed: () => refusalAfterWait(ctx) === null,
+        },
       );
       return ok({ messageId });
     },

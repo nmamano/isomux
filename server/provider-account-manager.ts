@@ -6,6 +6,7 @@ import {
 import { unlinkSync } from "node:fs";
 import type { MemberProviderStatus } from "../shared/contract-shapes.ts";
 import { isAbsolute, resolve } from "node:path";
+import { assertMemberOpen, MemberClosedError } from "./member-removal.ts";
 import { managedUserEnvExists, readManagedUserEnv } from "./user-env.ts";
 import { listUsers } from "./users.ts";
 import {
@@ -1216,6 +1217,7 @@ export class ProviderAccountManager {
       return this.failure(422, "browser_login_unavailable", err);
     }
     if (target.autoPersonal) await this.ensurePersonalHome(userId, provider);
+    assertMemberOpen(userId);
     const existing = this.active.get(target.key);
     if (existing && existing.userId !== userId)
       return {
@@ -1575,12 +1577,14 @@ export class ProviderAccountManager {
       target = this.target(userId, provider, scope);
       if (scope === "personal" && target.autoPersonal)
         await this.ensurePersonalHome(userId, provider);
+      assertMemberOpen(userId);
       saveProviderApiKey(
         provider,
         scope === "office" ? { office: true } : { userId },
         key,
       );
     } catch (err) {
+      if (err instanceof MemberClosedError) throw err;
       return this.failure(422, "api_key_unavailable", err);
     }
     if (scope === "personal" && target.autoPersonal)
@@ -1607,11 +1611,13 @@ export class ProviderAccountManager {
       target = this.target(userId, "claude", scope);
       if (scope === "personal" && target.autoPersonal)
         await this.ensurePersonalHome(userId, "claude");
+      assertMemberOpen(userId);
       saveClaudeCloudEntry(
         scope === "office" ? { office: true } : { userId },
         entry,
       );
-    } catch {
+    } catch (err) {
+      if (err instanceof MemberClosedError) throw err;
       // The store's message never holds a credential; a fixed one is
       // still safer.
       return this.failure(422, "cloud_entry_unavailable", CLOUD_UNAVAILABLE);

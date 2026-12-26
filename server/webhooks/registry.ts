@@ -28,6 +28,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from "fs";
 import { join, resolve } from "path";
 import { STATE_ROOT } from "../config.ts";
 import { atomicWriteFileSync } from "../persistence.ts";
+import { assertMemberOpen } from "../member-removal.ts";
 import {
   WEBHOOK_ARG_NAME_PATTERN,
   WEBHOOK_MAX_ARGS,
@@ -508,6 +509,7 @@ export function createWebhookRegistry(
     get: (id) => loadHooks().find((hook) => hook.id === id) ?? null,
 
     create(input) {
+      assertMemberOpen(input.userId);
       const hooks = loadHooks();
       const secrets = loadSecrets();
       if (hooks.length >= WEBHOOK_MAX_HOOKS) {
@@ -572,6 +574,7 @@ export function createWebhookRegistry(
     },
 
     setOwner(id, userId, username) {
+      assertMemberOpen(userId);
       const hooks = loadHooks();
       const index = hooks.findIndex((hook) => hook.id === id);
       if (index === -1) return null;

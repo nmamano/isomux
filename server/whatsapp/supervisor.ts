@@ -36,6 +36,7 @@ import {
   type BridgeSendFile,
 } from "./protocol.ts";
 import type { BridgeInstaller } from "./installer.ts";
+import { assertMemberOpen } from "../member-removal.ts";
 import {
   ensureMemberDir,
   listMemberDirs,
@@ -151,6 +152,7 @@ export interface WhatsAppSupervisor {
   // link), then starts a child for each linked member.
   boot(): Promise<void>;
   status(userId: string): WhatsAppStatus;
+  // Throws MemberClosedError for a member who is being removed.
   link(userId: string, req: WhatsAppLinkReq): Promise<WhatsAppLinkResult>;
   // Logs the device out (best effort, WHATSAPP_LOGOUT_WAIT_MS), stops the
   // child and deletes the member's directory. Also cancels a link in progress.
@@ -740,6 +742,9 @@ export function createWhatsAppSupervisor(
     },
 
     async link(userId, req) {
+      // The removal goes on after its unlink. A link from before the unlink
+      // stops by `gen`.
+      assertMemberOpen(userId);
       let command: BridgeCommand;
       if (req.method === "code") {
         const phone = normaliseWhatsAppPhone(req.phone);

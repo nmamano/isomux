@@ -92,8 +92,7 @@ Entries 19 and later are "leave" (below).
 29. Ask answering (UI; `store.tsx:333-344`, `AskCard.tsx:414-432`): two recent fixes (`122d56e84`, `911cd8122`); secret and sudo cards never dispatch `ask_answer_started`.
 30. App WebSocket relay and upstream close (`app-ws-relay.ts`, `app-ws-upstream.ts`): explicit `state` plus duplicate flags; one `finish()`.
 31. Sudo request (`sudo-requests.ts`): the wrong-password count is memory-only, so a restart resets it.
-32. Discord bot (`discord/supervisor.ts`): `status` is a union; `halted`/`removed` beside it carry two meanings.
-33. Smaller, one owner each: task board status (PATCH and GitHub sync both write), office export job, extension socket handshake, GitHub link status, webhook delivery row, secret-proxy and PTY sidecar, terminal recorder, members chat page loading, draft attachment upload, dictation, spawn-dialog model catalog, ghost door transitions, WhatsApp route form.
+32. Smaller, one owner each: task board status (PATCH and GitHub sync both write), office export job, extension socket handshake, GitHub link status, webhook delivery row, secret-proxy and PTY sidecar, terminal recorder, members chat page loading, draft attachment upload, dictation, spawn-dialog model catalog, ghost door transitions, WhatsApp route form.
 
 ## Already explicit
 
@@ -104,5 +103,7 @@ Entries 19 and later are "leave" (below).
 - App runtime: derived from systemd per read (`app-supervisor.ts`); the registry stores no runtime state.
 - Scheduled messages: a persisted pending list and a tick loop, no phase (`scheduled-messages.ts:4-8`).
 - Step asks: derived by predicate (`step-asks.ts`).
+- Discord bot: `status` for the member, `BotPhase` for its child (`discord/supervisor.ts`).
+- Member removal: one state per member (`member-removal.ts`).
 - `WhatsAppStatus`, `DiscordBotStatus`, `OfficeUsageStatusWire`, `UpdateStatusWire`, `Schedule`, `AskEvent`: discriminated unions.
 - UI: `update-watch.ts`, `UpdatePane` phase, `AskActionBlock` phase, terminal command delivery (`advanceCommandDelivery`), `useConfirmStep`, the log outbox, `useRecordedDictation` (`move()`), `recording-mode.ts`.

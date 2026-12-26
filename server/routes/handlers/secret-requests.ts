@@ -13,6 +13,7 @@ import type {
 } from "../../secret-requests.ts";
 import { identityHasCapability, type Identity } from "../../identity/index.ts";
 import type { AskAudienceDeps } from "../../ask-audience.ts";
+import { MemberClosedError } from "../../member-removal.ts";
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -60,7 +61,8 @@ export function secretRequestHandlers(
           ctx.identity.scope === "user" || ctx.identity.scope === "api",
         );
         return result.ok ? ok({ name: result.name }) : failed(result);
-      } catch {
+      } catch (err) {
+        if (err instanceof MemberClosedError) throw err;
         console.error("[secret-requests] a save failed");
         return fail(500, "secrets_failed");
       }

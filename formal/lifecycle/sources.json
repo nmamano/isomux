@@ -5,10 +5,10 @@
       "symbols": {
         "createAgentManager.kill": "8138a936a59b2a68028abaad98abbc2e51bcbbf8e4a2c4f9a81eabc15c925792",
         "createAgentManager.revive": "cc15b3463f3de693b74a32afabf20602aa7b4fcf3fefa266065ac5d06336bfb7",
-        "createAgentManager.reviveTarget": "eeda9bbb4b3c261737589cf8b94db6261f971971ece0124d62b3fbe594dd280e",
+        "createAgentManager.reviveTarget": "616afb7e52d1496d73347997d3ddf9b0c592890448cccb3643e481939073bc24",
         "createAgentManager.reviveFolder": "d87d11914e933108198be8cc160b17b7a96e76a180dbee467659f6ee66419b84",
-        "createAgentManager.setManager": "2145ffdb11997e45489ff18b6e2c82f08570abb7b499b8d789141dbe97805b72",
-        "createAgentManager.reassignKilledAgents": "817ac3f9a4887a4fef33b3534eaffe7fdea96671a7af450d0ef1140cca83fed1",
+        "createAgentManager.setManager": "680fbfa59f201f8162f897589a64ca76abc3a97fa5e4d085c09fe676878c9456",
+        "createAgentManager.reassignKilledAgents": "777e826813d2c1625d4e0ae4cbc960e72cfd3e9cb936d5040cce3c902fb13742",
         "createAgentManager.setAccess": "ea9b635878470fbd4765f549b824d3e77c2fd6500dc60d3a1a4d68ac4f742eb2"
       }
     },
@@ -116,8 +116,8 @@
     {
       "path": "server/isomux-office.ts",
       "symbols": {
-        "transferAgentManager": "12cb11b35364703d63e2ecc3c8b57e8815734f94a6a9e21b3e61c99e0a5bbd52",
-        "transferOnOneHost": "62fe4e68c1dc9acf1f84e806c4e4cc05fb3ae8ac44c0c6bf9890a6938c7ce2fd",
+        "transferAgentManager": "71e077b9740b3d0609a2cc23b7b92ad02c9e5cbd44a370cbe9063a065ec7e220",
+        "transferOnOneHost": "0b3296b454c4d83fd1fd5af7d8bb8650c87f02272f2157aee9e49c3efcfc8c71",
         "madeRecordsMove": "8660dd74434b9374f79d83ad00f7b2abd6538b76026ff114cd8a6dfb6747e562",
         "registerBootHooks": "d52e89078eb12069a19aaefb81b7c87df583955f0a2bc9e2bc5e604b6faf03cc"
       }
@@ -131,6 +131,24 @@
     {
       "path": "server/policy/rules/guard.cedar",
       "file": "f46de612613bbe809d20fc989e83ecdbf4e0feb0472643f11d18055c221fb407"
+    },
+    {
+      "path": "server/member-removal.ts",
+      "file": "f88f9b4497f955ab6f08d99403b80625d52e6481f27e2da397ba8a106b4e5bb5"
+    },
+    {
+      "path": "server/office-users-routes.ts",
+      "symbols": {
+        "closedForRemoval": "9fdd4782235450acb700fad3501f1c61dc82ca0704d4f7daa795c9ebb5227c6e",
+        "heirOwnerFor": "07572c7afe65d24fb5f7e71b19e735b4cb34ae3f50cd441f19eb5a93804243ab"
+      }
+    },
+    {
+      "path": "server/routes/executor.ts",
+      "symbols": {
+        "closedToWrites": "f5e25eb5307407f99500f4fd8db7964e2e3ee21410ad6a179ba8225e6c4e96a0",
+        "refusalAfterWait": "ee38ac46ab7c61d0ee2ac93f3b2bb145b26cc38e63e4a8ce49f61f34259d9019"
+      }
     }
   ]
 }

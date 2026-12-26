@@ -42,6 +42,7 @@ import {
   writeLink,
   WHATSAPP_RUNTIME_DIR,
 } from "./store.ts";
+import { MemberClosedError, beginMemberRemoval } from "../member-removal.ts";
 import type { BridgeCommand, BridgeEvent } from "./protocol.ts";
 import { DISCONNECT } from "./protocol.ts";
 import type { InstallResult } from "./installer.ts";
@@ -776,6 +777,27 @@ describe("whatsapp supervisor: unlink, member removal and shutdown", () => {
     expect(h.sup.status(V)).toEqual({ state: "unlinked" });
     await h.clock.advance(10 * MINUTE);
     expect(h.spawns).toHaveLength(2);
+  });
+
+  // Task 8c96f4bc: the removal goes on after the logout (Discord, the
+  // sign-outs), and a new link then would leave a session that each boot
+  // starts.
+  it("a member who is being removed links no device, before the logout or after it, and may again when the removal ended without them going", async () => {
+    const h = harness();
+    const begun = beginMemberRemoval(U, V);
+    if (!begun.ok) throw new Error("the member did not close");
+    try {
+      const link = async () => h.sup.link(U, { method: "qr" });
+      await expect(link()).rejects.toBeInstanceOf(MemberClosedError);
+      await h.sup.removeMember(U);
+      await expect(link()).rejects.toBeInstanceOf(MemberClosedError);
+      expect(h.spawns).toHaveLength(0);
+      expect(h.sup.status(U)).toEqual({ state: "unlinked" });
+    } finally {
+      begun.removal.end();
+    }
+    expect((await h.sup.link(U, { method: "qr" })).ok).toBe(true);
+    expect(h.spawns).toHaveLength(1);
   });
 
   it("shutdown ends every child and keeps the links: no page, no restart", async () => {

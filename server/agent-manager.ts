@@ -411,6 +411,7 @@ import {
   revokeAgentToken,
   getAgentTokenRaw,
 } from "./identity/tokens.ts";
+import { assertMemberOpen, memberClosed } from "./member-removal.ts";
 import { getUserById, getUserByName, listUsers } from "./users.ts";
 import { managerOf } from "./agent-system-prompt.ts";
 // Backend-option validators live in agent-validators.ts so cron handlers can
@@ -5264,6 +5265,7 @@ export function createAgentManager(deps: ManagerDeps) {
   // route guard authorizes, and the office moves the agent's apps, schedules
   // and webhooks (transferAgentManager). `username` is the member's current
   // name. Returns the updated AgentInfo, or null for a killed/unknown agent.
+  // "unknown_member" when the new manager is being removed (member-removal.ts).
   // "other_host" when the new manager's agents run as another OS user
   // (member-os-user-design.md 2.4), or the OS user of either manager is
   // switched now, and no `hostChange` is given: nothing
@@ -5286,10 +5288,14 @@ export function createAgentManager(deps: ManagerDeps) {
     changedBy: string,
     // A move between hosts (agent-host-move.ts), after its files moved.
     hostChange?: AgentHostChange,
-  ): Promise<AgentInfo | null | "other_host"> {
+  ): Promise<AgentInfo | null | "other_host" | "unknown_member"> {
     const managed = agents.get(agentId);
     if (!managed) return null;
     if (managed.info.userId === userId) return managed.info;
+    // The files of a move between hosts went over: a throw makes the move put
+    // them back.
+    if (hostChange) assertMemberOpen(userId);
+    if (memberClosed(userId)) return "unknown_member";
     if (hostChange) {
       if (
         hostChange.from !== (managed.info.userId ?? null) ||
@@ -5429,7 +5435,8 @@ export function createAgentManager(deps: ManagerDeps) {
     to: { userId: string; manager: string },
     only?: ReadonlySet<string>,
   ): string[] {
-    if (!sameAgentHost(fromUserId, to.userId)) return [];
+    if (!sameAgentHost(fromUserId, to.userId) || memberClosed(to.userId))
+      return [];
     const history = loadAgentHistory();
     const changed: string[] = [];
     for (const [id, entry] of Object.entries(history)) {
@@ -7089,6 +7096,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // together see each other.
     const refusal = access?.refusal(name.trim(), resolvedCwd);
     if (refusal) throw new SpawnAccessRefusedError(refusal);
+    assertMemberOpen(ownerId);
     officeStatePersistenceEnabled = false;
     let spawned;
     try {
@@ -10135,6 +10143,11 @@ export function createAgentManager(deps: ManagerDeps) {
     if (!entry) {
       return { ok: false, error: "Killed agent not found in history." };
     }
+    if (memberClosed(entry.userId))
+      return {
+        ok: false,
+        error: `${entry.name} cannot come back: its manager is being removed from the office.`,
+      };
     // Legacy pre-revive entries have only name + lastRoom*. Missing fields
     // are defaulted below - agentType→claude, cwd→home, outfit→random - so
     // the member can recover the on-disk transcript. The fresh-fallback path

@@ -27,6 +27,7 @@ import {
 import { join } from "path";
 
 import { STATE_ROOT } from "./config.ts";
+import { assertMemberOpen } from "./member-removal.ts";
 import {
   SECRET_MAX_APPS,
   isAppReservedSecretName,
@@ -434,6 +435,7 @@ export function createSecretStore(
     // `input.apps`, when present, holds AppGrant pairs that the caller
     // resolved against the live app records.
     create(scope: SecretScope, input: Record<string, unknown>): SecretChange {
+      if (scope.kind === "user") assertMemberOpen(scope.userId);
       const nameError = checkSecretName(input.name);
       if (nameError) return { ok: false, kind: "invalid", error: nameError };
       const valueError = checkSecretValue(input.value);
@@ -498,6 +500,7 @@ export function createSecretStore(
     },
 
     rotate(scope: SecretScope, name: string, value: unknown): SecretChange {
+      if (scope.kind === "user") assertMemberOpen(scope.userId);
       const valueError = checkSecretValue(value);
       if (valueError) return { ok: false, kind: "invalid", error: valueError };
       const secrets = read(scope);

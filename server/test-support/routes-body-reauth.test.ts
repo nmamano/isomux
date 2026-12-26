@@ -27,6 +27,7 @@ import { listApiTokens } from "../api-tokens.ts";
 import { listActiveSessionsForUserId } from "../auth.ts";
 import { mintAgentToken, revokeAgentToken } from "../identity/tokens.ts";
 import { STATE_ROOT } from "../config.ts";
+import { beginMemberRemoval, MEMBER_BEING_REMOVED } from "../member-removal.ts";
 import { MEMBER_PACK_PRESETS, type MemberPack } from "../../shared/pack-fit.ts";
 import type { ApiTokenCreateRes } from "../../shared/contract-shapes.ts";
 import type { AgentInfo } from "../../shared/types.ts";
@@ -655,6 +656,38 @@ describe("a body the handler reads: the credential is read again at its end", ()
       area: "membersChat",
     });
     expect(savedWith("reauth-pack.txt")).toEqual([]);
+  });
+
+  it("membersChat.upload: a removal of the member that starts during the upload refuses it", async () => {
+    const o = await office();
+    const stamp = sessionStamp(o.caseyId);
+    const send = async (name: string, change: () => void) => {
+      const form = await multipart("files", name, "text/plain");
+      const req = await held(o, stamp, {
+        method: "POST",
+        path: "/api/members-chat/uploads",
+        bytes: form.bytes,
+        contentType: form.contentType,
+        session: o.casey,
+      });
+      change();
+      return req.finish();
+    };
+    const control = await send("reauth-removal-control.txt", () => {});
+    expect(control.status).toBe(200);
+
+    let end = () => {};
+    try {
+      const res = await send("reauth-removal.txt", () => {
+        const began = beginMemberRemoval(o.caseyId, o.ownerId);
+        if (!began.ok) throw new Error("the removal did not begin");
+        end = began.removal.end;
+      });
+      expect(outcome(res)).toEqual({ status: 409, code: MEMBER_BEING_REMOVED });
+    } finally {
+      end();
+    }
+    expect(savedWith("reauth-removal.txt")).toEqual([]);
   });
 
   describe("apps.setThumbnail", () => {

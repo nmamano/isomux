@@ -14,6 +14,7 @@
 
 import { readFileSync, renameSync } from "fs";
 import { atomicWriteFileSync } from "./persistence.ts";
+import { assertMemberOpen } from "./member-removal.ts";
 import { errMessage } from "../shared/errors.ts";
 import { base64UrlDecode, pushDeviceId } from "../shared/web-push.ts";
 import type {
@@ -291,6 +292,7 @@ export function createWebPushStore(
     async upsert(userId, input) {
       ensureAvailable();
       const id = await pushDeviceId(input.endpoint);
+      assertMemberOpen(userId);
       const record: PushDeviceRecord = {
         id,
         userId,

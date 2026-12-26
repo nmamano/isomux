@@ -48,6 +48,7 @@ import {
   type TelegramRouteProblem,
 } from "../../shared/telegram.ts";
 import type { PolicyFailure } from "../policy/core.ts";
+import { assertMemberOpen } from "../member-removal.ts";
 
 // A connect as a telegram-bot request's save answers it (server/secret-
 // requests.ts), with the route's codes (telegramConnectFailure).
@@ -122,7 +123,8 @@ export interface TelegramSupervisor {
   // Start a loop for every member with a stored bot.
   boot(): void;
   status(userId: string): TelegramBot | null;
-  // Validates the token with getMe, stores it, and starts the loop.
+  // Validates the token with getMe, stores it, and starts the loop. Throws
+  // MemberClosedError for a member who is being removed.
   connect(userId: string, token: string): Promise<TelegramBot>;
   disconnect(userId: string): void;
   // Whether the member has a bot that may send now: stored, and its loop
@@ -296,6 +298,8 @@ export function createTelegramSupervisor(
     async connect(userId, token) {
       const api = apiFor(token);
       const me = await api.getMe();
+      // The member's removal can have dropped their bot meanwhile.
+      assertMemberOpen(userId);
       const bot: StoredTelegramBot = {
         id: String(me.id),
         username: me.username ?? me.first_name,

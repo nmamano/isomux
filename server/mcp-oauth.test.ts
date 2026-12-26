@@ -16,6 +16,7 @@ import {
   mcpServersForUserId,
 } from "./mcp-servers.ts";
 import { createMcpOAuth } from "./mcp-oauth.ts";
+import { beginMemberRemoval } from "./member-removal.ts";
 import { oauthSecretNames } from "../shared/mcp-servers.ts";
 import { SECRET_MIN_VALUE_LENGTH } from "../shared/secret-hosts.ts";
 import {
@@ -337,6 +338,59 @@ describe("the sign-in", () => {
     ).toBe("member-own-value");
     expect(engineShapes(context.sources)).not.toContain("Bearer");
   });
+});
+
+// Task 8c96f4bc: the removal deletes the member's secrets while a token
+// request runs. Its answer holds a new refresh token, and the registration
+// already lists the secret, so nothing but the closed member stops the write.
+describe("a token answer that comes after the member's removal", () => {
+  for (const from of ["refresh", "sign-in"] as const)
+    it(`stores no refresh token (${from})`, async () => {
+      const asked = Promise.withResolvers<void>();
+      const reply = Promise.withResolvers<void>();
+      let held = false;
+      const rig = stubRig();
+      const sources = createMcpServerSources(root);
+      const oauth = createMcpOAuth({
+        servers: sources.servers,
+        secrets: sources.secrets,
+        fetch: async (url, init) => {
+          if (held && url === `${ISSUER}/token`) {
+            asked.resolve();
+            await reply.promise;
+          }
+          return rig.fetch(url, init);
+        },
+        redirectUri: () => REDIRECT,
+        now: () => clock,
+      });
+      const context = { rig, sources, oauth };
+      register(oauth);
+      await signIn(context);
+      const secret = oauthSecretNames("mail").refreshToken;
+      const names = () => sources.secrets.list(member).map((s) => s.name);
+      expect(names()).toContain(secret);
+
+      held = true;
+      let waiting: Promise<unknown>;
+      if (from === "refresh") {
+        clock += 3600_000 - 60_000;
+        waiting = oauth.refreshDue();
+      } else waiting = signIn(context).catch((error: unknown) => error);
+      await asked.promise;
+      const begun = beginMemberRemoval("u1", "u-heir");
+      if (!begun.ok) throw new Error("the member did not close");
+      try {
+        sources.secrets.removeMember("u1");
+        sources.servers.removeMember("u1");
+        reply.resolve();
+        await waiting;
+        expect(rig.tokenBodies).toHaveLength(2);
+        expect(names()).toEqual([]);
+      } finally {
+        begun.removal.end();
+      }
+    });
 });
 
 describe("the refresh", () => {

@@ -38,6 +38,7 @@ import type { SecretRequestReq } from "../shared/contract-shapes.ts";
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
 import { type AskStore } from "./asks.ts";
 import { AsksUnavailableError } from "./ask-persistence.ts";
+import { MemberClosedError } from "./member-removal.ts";
 import {
   askVisibleTo,
   askVisibleToChecked,
@@ -689,7 +690,8 @@ export function createSecretRequests(deps: SecretRequestDeps) {
         app === "discord"
           ? await deps.connectDiscordBot(ownerId, body.value)
           : await connectTelegram(ownerId, body.value);
-    } catch {
+    } catch (err) {
+      if (err instanceof MemberClosedError) throw err;
       console.error(`[secret-requests] a ${appName} bot connect failed`);
       result = {
         ok: false,

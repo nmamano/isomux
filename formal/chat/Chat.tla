@@ -610,7 +610,7 @@ SetRole(u) ==
                    aroom, mgr, priv, posts, nPosts, dms, nDms>>
 
 \* users delete (office-users-routes.ts), its first part: the member's API
-\* tokens close (closeApiTokensOfUser), the agents pass to the heir
+\* tokens go (revokeApiTokensOfUser), the agents pass to the heir
 \* (transferAgentManager, a re-mint), and deleteUserById drops the record.
 \* The sockets stay open until RemoveEvict.
 RemoveRecord(u) ==

@@ -55,6 +55,11 @@ import {
   type ApiTokenLimits,
 } from "../../shared/api-token-limits.ts";
 import type { DecisionAnswer } from "../policy/core.ts";
+import {
+  assertMemberOpen,
+  memberClosed,
+  MemberClosedError,
+} from "../member-removal.ts";
 import { isSafeId, type SafeId } from "../safe-id.ts";
 
 // A typed union so resource handlers do not construct a Response; the executor
@@ -223,6 +228,20 @@ export function authorizeAtWrite(ctx: RouteHandlerContext): {
     },
     refusal: () => refusal,
   };
+}
+
+// For a handler that waited since its authorization and now writes to a record
+// that can have passed to another owner meanwhile: the refusal of the caller
+// authorized again, or null. Throws MemberClosedError when the caller's member
+// is being removed: they can still own the record then, and it passes to the
+// heir as they leave it.
+export function refusalAfterWait(
+  ctx: RouteHandlerContext,
+): HandlerResult | null {
+  const again = ctx.authorizeAgain?.();
+  if (again && "refusal" in again) return again.refusal;
+  assertMemberOpen(ctx.identity.userId);
+  return null;
 }
 
 // The member a `member: true` route acts for. Its guard admits only an
@@ -624,6 +643,19 @@ function credentialRefusal(): HandlerResult {
   return fail(401, "unauthenticated", "unauthenticated");
 }
 
+function memberClosedRefusal(err = new MemberClosedError()): HandlerResult {
+  return fail(409, err.code, err.message);
+}
+
+// The front door of a member who is being removed: their browser, tokens and
+// agents write nothing, and may sign out. A first line only: a request that
+// waits passes here before the removal, so each write that can come after a
+// wait asks member-removal.ts itself. Outside authorizeRoute: the removal
+// authorizes its own caller again, who can be the member.
+function closedToWrites(route: { opId: string }, identity: Identity): boolean {
+  return route.opId !== "sessions.logout" && memberClosed(identity.userId);
+}
+
 // Execute a matched route for a resolved (non-null) identity. The caller
 // (server/office-front-door.ts fetch handler) is responsible for resolving identity and for
 // only dispatching routes that have a registered handler.
@@ -744,6 +776,8 @@ export async function executeRoute(
 
   const refused = authorize(identity);
   if (refused) return render(refused);
+  if (!isGet && closedToWrites(route, identity))
+    return render(memberClosedRefusal());
   // A member route's guard admits only an identity with a userId
   // (MEMBER_GUARDS): a null here is a bug, not a refusal.
   if (route.auth.member) {
@@ -785,7 +819,10 @@ export async function executeRoute(
         new TransformStream<Uint8Array, Uint8Array>({
           flush: (controller) => {
             const after = opts.resolveAgain();
-            const refusal = after ? authorize(after) : credentialRefusal();
+            const refusal = !after
+              ? credentialRefusal()
+              : (authorize(after) ??
+                (closedToWrites(route, after) ? memberClosedRefusal() : null));
             if (refusal) {
               bodyRefusal = refusal;
               controller.error(new Error("refused after the request body"));
@@ -901,6 +938,8 @@ export async function executeRoute(
     return response;
   } catch (err) {
     if (err instanceof HandlerErrorSignal) return render(err.result);
+    if (err instanceof MemberClosedError)
+      return render(memberClosedRefusal(err));
     console.error(`[executeRoute] ${route.opId} threw:`, err);
     return render(fail(500, "internal"));
   }

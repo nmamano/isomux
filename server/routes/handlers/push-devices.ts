@@ -25,6 +25,7 @@ import {
   type WebPushStore,
 } from "../../web-push-store.ts";
 import { isP256PublicKey } from "../../web-push-crypto.ts";
+import { MemberClosedError } from "../../member-removal.ts";
 
 export interface PushDevicesDeps {
   store: WebPushStore;
@@ -32,12 +33,14 @@ export interface PushDevicesDeps {
 }
 
 // Every failure is answered here, never rethrown: the executor logs a thrown
-// error in full, and an error here may quote an endpoint.
+// error in full, and an error here may quote an endpoint. MemberClosedError
+// goes on: the executor answers it and logs nothing.
 function guarded(handler: RouteHandler): RouteHandler {
   return async (ctx) => {
     try {
       return await handler(ctx);
     } catch (err) {
+      if (err instanceof MemberClosedError) throw err;
       if (err instanceof WebPushUnavailableError) {
         return fail(500, "web_push_unavailable", err.message);
       }

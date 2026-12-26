@@ -4,6 +4,8 @@
 
 `Seats.tla` is a second, small model: two revives at once, with a spawn, a kill, a move, a rename or a closed room between their steps ([Seats](#seats)).
 
+`Removal.tla` is a third one: the removal of a member step by step, with what the member, their agents and the owners write while it waits ([Removal](#removal)).
+
 ## Run it
 
 ```
@@ -118,7 +120,38 @@ The history entry is compared whole. The model's entry has the folder, the last 
 | `noDeskCheck`      | the desk is free       | `OneAtADesk`      | begin > spawn > join                      |
 | `noNameCheck`      | the name is free       | `OneName`         | begin > spawn > join                      |
 
+## Removal
+
+A member's removal waits several times: for the agents that pass to the heir, the WhatsApp logout, the bots and the sign-outs. The member's browser and agents still work then, and a request from before the removal can land after it. `Lifecycle.tla` takes a removal as one step; `Removal.tla` splits it: `Begin` (the member closes, the heir is chosen, the schedules and webhooks turn off), `Pass`, `Clean`, `Delete` or `Refuse`, and `Finish`. Two removals run at once, of M and of the owner who is M's heir, with a restore of M (`GiveBack` is one record that comes back) and a restart.
+
+A write is admitted (`Admit`), waits, and lands (`Land`). The gate of `server/member-removal.ts` is asked at both: by the front door of `executeRoute`, and by each write itself in the step that stores it. `GATED_WRITES` lists the writes that can wait: a new record of the member (an agent, a schedule, a webhook, an app), an owner who gives them an agent, a record that a restore gives back, a late update of a record, a bot token (Telegram, Discord, a WhatsApp link), and another credential (an MCP refresh token, a provider key, a push device). `Plain` is a write with no wait, which only the front door stops. `conformance-removal.test.ts` drives the server for each entry of `GATED_WRITES`.
+
+| Property           | Claim                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------------ |
+| `NoOrphan`         | No record is owned by a member who is gone.                                                      |
+| `NoLeftCredential` | No bot token, credential or setting of a member who is gone is stored.                           |
+| `OpenAgain`        | A live member with no removal of theirs under way is open: after a refusal, and after a restore. |
+| `HeirNotOn`        | Nothing that passed to another owner is on because of a late write of the member.                |
+
+At most two writes wait at once (`MaxWaits`): 12,368,362 distinct states, 2.3 min with three workers. Its mutants:
+
+| Mutant                                         | Taken out                                                 | Fails                          |
+| ---------------------------------------------- | --------------------------------------------------------- | ------------------------------ |
+| `noGateRecord`, `noGateCredential`             | the whole gate: the code before task 8c96f4bc             | `NoOrphan`, `NoLeftCredential` |
+| `noGateCreate`, `noGateGive`, `noGateGiveBack` | the check of that write                                   | `NoOrphan`                     |
+| `noGateBot`, `noGateCred`                      | the check of that write                                   | `NoLeftCredential`             |
+| `noGateUpdate`                                 | the check of a late update while the member still owns it | `HeirNotOn`                    |
+| `noAuthorizeAgain`                             | the owner check of a late update after a refused removal  | `HeirNotOn`                    |
+| `noDoor`                                       | the front door                                            | `NoLeftCredential`             |
+| `heirClosed`                                   | an owner under removal is no heir                         | `NoOrphan`                     |
+| `heirRemovable`                                | the heir of a running removal is not removed              | `NoOrphan`                     |
+| `noReopen`                                     | a refused removal opens the member                        | `OpenAgain`                    |
+| `blindFinally`                                 | the removal's end leaves a restored member alone          | `OpenAgain`                    |
+| `restoreOpensFirst`                            | a restore opens the member only with their record         | `NoOrphan`                     |
+
 ## Findings
+
+A removal passed what the member had, then waited, then deleted the record (task 8c96f4bc). What the member or a request of theirs made in that time stayed: a schedule that went on running, a webhook, an agent or an app with no owner, a bot token that each start used again. A late change could turn a schedule on after it passed to the heir, with the member's prompt. The gate is the fix; without it (`noGate`) `NoOrphan` and `NoLeftCredential` break.
 
 A revive checked nothing again after its wait (task 669f1537). So two revives of one agent opened two engine sessions, two agents got one desk or one name, and a revive into a room that closed in the wait put the agent in another room, which its caller never asked for. `JOIN_CHECKS` is the fix; the old code is the empty set, and it breaks every property of `Seats`.
 
@@ -161,5 +194,6 @@ Each witness is a step that must be reachable; `check.sh` checks it as an invari
 
 ## Left out
 
+- In `Removal`: how a Discord bot replaces its token while the old connection stops (`server/discord/supervisor.test.ts`), a record whose pass to the heir throws, and which records an agent transfer takes along (`Lifecycle.tla`).
 - In `Seats`: a room grant the caller loses during the wait (the route checks the caller once, as for a spawn), a kill that waits for the end of the agent's session while the agent comes back (task 24e57d96). In `Seats`: that a revive falls back to the home when the folder is gone.
 - Folder rules and the folder and web stops (the tables hold them; the model moves agents between chat, office, standard and privileged), engines and sessions (the turns model), host moves between OS users (same host only), app sessions (the apps model), webhook signatures and secrets (the webhooks model), the content and the Send of messaging routes, backup and restore, scheduled messages (`docs/security-audit.md` states the killed-sender rule), and the spawn rate limit.
