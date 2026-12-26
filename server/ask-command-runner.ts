@@ -7,7 +7,9 @@
 import { hostForEnv } from "./member-hosts.ts";
 import { Readable } from "node:stream";
 
-import type { AgentChild, SpawnChildOptions } from "./agent-host.ts";
+import type { AgentChild, AgentHost, SpawnChildOptions } from "./agent-host.ts";
+import type { HostWork } from "./agent-host-work.ts";
+import { RUNNER_KILL_GRACE_MS } from "./agent-runner/frames.ts";
 import { createOutputTail, superviseProcess } from "./command-supervisor.ts";
 import { createRedactingTextStream } from "./log-redaction.ts";
 import type { AskCommandRun, AskEntry } from "../shared/types.ts";
@@ -124,6 +126,43 @@ export async function startAskRun(
     };
   });
   return { done };
+}
+
+// startAskRun on `host`, with the work a host change ends
+// (agent-host-work.ts): its `end` signals the command's process group, and
+// its `done` is the end of that group once it was asked to end. Track the
+// work in the same synchronous step.
+export function startAskRunOn(
+  host: AgentHost,
+  what: string,
+  opts: Omit<AskRunOptions, "spawn">,
+): { run: Promise<{ done: Promise<AskRunResult> }>; work: HostWork } {
+  let child: AgentChild | null = null;
+  let ended = false;
+  const run = startAskRun({
+    ...opts,
+    spawn: (argv, options) => (child = host.spawnChild(argv, options)),
+  });
+  return {
+    run,
+    work: {
+      what,
+      done: run
+        .then(({ done }) => done)
+        .catch(() => {})
+        .then(async () => {
+          if (!ended) return;
+          // The rest of its group, when the command itself ended first. A
+          // runner ends that after the exit, within its own grace.
+          child?.signalGroup("SIGKILL");
+          if (host.kind === "runner") await Bun.sleep(RUNNER_KILL_GRACE_MS);
+        }),
+      end: (force) => {
+        ended = true;
+        child?.signalGroup(force ? "SIGKILL" : "SIGTERM");
+      },
+    },
+  };
 }
 
 // What the agent reads about a run, in English as every office notice.

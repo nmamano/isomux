@@ -5,8 +5,8 @@
 // the file moves of enable and disable (member-move.ts, member-move-out.ts)
 // for this one agent's sessions and the data of the apps it made.
 
-import { lstatSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { lstatSync, readlinkSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { AgentHost } from "./agent-host.ts";
 import { agentMoveRunning, setAgentMovePhase } from "./agent-host-work.ts";
 import { agentCwdProblem, agentHome } from "./agent-folder.ts";
@@ -52,7 +52,7 @@ import {
   accessGrantOf,
   type AgentAccessGrant,
 } from "../shared/agent-access.ts";
-import type { AgentInfo, AppRecord } from "../shared/types.ts";
+import type { AgentInfo, AppRecord, Cronjob } from "../shared/types.ts";
 import {
   FOLDER_RULES_UNCHECKED,
   type FolderFailure,
@@ -79,6 +79,20 @@ export interface AgentHostChange {
   appsStayed: string[];
 }
 
+// A schedule's folder as the move judged it by the new host's rule.
+export interface JudgedSchedule {
+  id: string;
+  cwd: string;
+  fits: boolean;
+}
+
+export interface JudgedSchedules {
+  judged: readonly JudgedSchedule[];
+  // The agent's folder under its new manager: it passed the rule, and a
+  // schedule whose folder did not gets it.
+  folder: string;
+}
+
 // What the agent manager and the office give the move (set at startup).
 export interface AgentHostMoveWiring {
   getAgent: (agentId: string) => AgentInfo | undefined;
@@ -100,14 +114,19 @@ export interface AgentHostMoveWiring {
   // The apps the agent made that `fromUserId` owns (the ones a manager
   // change moves).
   agentApps: (agentId: string, fromUserId: string | null) => AppRecord[];
+  // The schedules the agent made that `fromUserId` owns (the ones a manager
+  // change moves).
+  agentSchedules: (agentId: string, fromUserId: string | null) => Cronjob[];
   // The office part of a manager change after the agent's own: the apps,
   // schedules and webhooks to the new manager. Of the apps, only `apps`
-  // move; any other app the agent made stays with the old manager.
+  // move; any other app the agent made stays with the old manager. Every
+  // schedule moves, by the folders the move judged.
   transferMade: (
     agentId: string,
     fromUserId: string | null,
     toUserId: string,
     apps: readonly JudgedApp[],
+    schedules: JudgedSchedules,
   ) => void;
   // The chat line of a failed move, with its reason (the request may have
   // been cut, so the chat tells it too).
@@ -158,7 +177,7 @@ export interface AgentHostMoveDeps {
     cwd: string,
     userId: string | null,
   ) => Promise<CwdProblem | null>;
-  // The uids that own `path` and each of its ancestors (lstat).
+  // The uids that own `path` and each folder and link on the way to it.
   ownerUids: (path: string) => number[];
   // The uid of a member's own OS user (their record), or undefined.
   osUid: (userId: string) => number | undefined;
@@ -213,14 +232,36 @@ export function setAgentHostMoveWiring(next: AgentHostMoveWiring | null): void {
   wiring = next;
 }
 
-// The owners of `path` and of each folder above it; throws when one cannot
-// be read (the folder rule then fails closed).
+// More links than this in one path is a loop.
+const MAX_LINKS = 40;
+
+// The owners of each folder and link on the way to `path`, through every
+// link; throws when one cannot be read (the folder rule then fails closed).
 function lstatOwners(path: string): number[] {
-  const uids: number[] = [];
-  for (let at = resolve(path); ; at = dirname(at)) {
-    uids.push(lstatSync(at).uid);
-    if (dirname(at) === at) return uids;
+  const uids = [lstatSync("/").uid];
+  const rest = resolve(path).split("/").filter(Boolean);
+  let at = "/";
+  let links = 0;
+  while (rest.length > 0) {
+    const name = rest.shift()!;
+    if (name === ".") continue;
+    if (name === "..") {
+      at = dirname(at);
+      continue;
+    }
+    const next = join(at, name);
+    const stat = lstatSync(next);
+    uids.push(stat.uid);
+    if (!stat.isSymbolicLink()) {
+      at = next;
+      continue;
+    }
+    if (++links > MAX_LINKS) throw new Error(`too many links in ${path}`);
+    const target = readlinkSync(next);
+    if (isAbsolute(target)) at = "/";
+    rest.unshift(...target.split("/").filter(Boolean));
   }
+  return uids;
 }
 
 // The connected runner host of a member whose record is ready (not
@@ -283,8 +324,8 @@ function refused(
 }
 
 // Whether the agents of `toUserId` may use `cwd`, coming from `fromUserId`:
-// their host can enter it, and on the office's host no part of the path is
-// owned by the old member's OS user (its owner can rename what is in it,
+// their host can enter it, and on the office's host no part of the path, also
+// behind a link, is owned by the old member's OS user (its owner can rename what is in it,
 // and their code would run as the office user, design 3.2). A move to a
 // member needs only the enter: write sharing between members is fine.
 async function folderFits(
@@ -361,8 +402,8 @@ export async function moveAgentHost(
       "move_in_progress",
       "The files of the old or the new manager are moving. Try again later.",
     );
-  // Before the first await below: the folder and the apps are judged with
-  // nothing new starting for the agent.
+  // Before the first await below: the folders are judged with nothing new
+  // starting for the agent.
   setAgentMovePhase(agentId, "moving");
   try {
     return await move(w, {
@@ -409,7 +450,7 @@ async function move(
     agentType: agent.agentType,
     cwd: agent.cwd,
   };
-  // The folder and the apps, by the new host's rule.
+  // The folder, the apps and the schedules, by the new host's rule.
   const cwdFits = await folderFits(agent.cwd, from, to.id);
   const cwd = cwdFits ? null : { from: agent.cwd, to: deps.agentHome(to.id) };
   const apps = w.agentApps(agentId, from);
@@ -423,6 +464,13 @@ async function move(
     } else stayed.push(name);
   }
   stayed.sort();
+  const judgedSchedules: JudgedSchedule[] = [];
+  for (const { id, cwd: folder } of w.agentSchedules(agentId, from))
+    judgedSchedules.push({
+      id,
+      cwd: folder,
+      fits: await folderFits(folder, from, to.id),
+    });
 
   let left: LeftApp[] = [];
   let staged: StagedMove | null = null;
@@ -562,7 +610,10 @@ async function move(
     } catch {}
   }
   try {
-    w.transferMade(agentId, from, to.id, judged);
+    w.transferMade(agentId, from, to.id, judged, {
+      judged: judgedSchedules,
+      folder: cwd?.to ?? agent.cwd,
+    });
   } catch (error) {
     deps.log(
       `[agent-move] ${agentId}: what it made did not move: ${(error as Error).message}`,

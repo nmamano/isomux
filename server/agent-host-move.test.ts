@@ -14,17 +14,24 @@
 //     never from a new search;
 //   - a failure before the fields undoes the files, puts the apps back on
 //     the old host, releases the agent and writes one chat line;
-//   - the folder and each moved app's folder follow the new host's rule.
+//   - the folder and each moved app's folder follow the new host's rule;
+//   - each schedule goes on with its folder judged by that rule, and with
+//     the folder the agent has under the new manager.
 // Copy is never matched: the reason of a failure is checked to carry the
 // stand-in's own error text.
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   agentHostMoving,
   moveAgentHost,
   setAgentHostMoveDeps,
   setAgentHostMoveWiring,
   type AgentHostChange,
+  type AgentHostMoveDeps,
   type AgentHostMoveResult,
+  type JudgedSchedules,
 } from "./agent-host-move.ts";
 import { agentMovePhase, setAgentMovePhase } from "./agent-host-work.ts";
 import type { AgentHost } from "./agent-host.ts";
@@ -35,7 +42,7 @@ import type { MoveOutResult } from "./member-move-out.ts";
 import type { MoveLeft } from "./member-move-left.ts";
 import type { JudgedApp } from "./app-owner-move.ts";
 import { createMember, deleteUserById } from "./users.ts";
-import type { AgentInfo, AppRecord } from "../shared/types.ts";
+import type { AgentInfo, AppRecord, Cronjob } from "../shared/types.ts";
 
 const OFFICE_UID = 1000;
 const AGENT = "agent-host-move-1";
@@ -83,6 +90,9 @@ interface Options {
   // A folder that a member's host cannot enter: `${userId}:${path}`.
   problems?: () => string[];
   apps?: () => AppRecord[];
+  schedules?: () => Cronjob[];
+  // The owners of a folder are read from the disk.
+  realOwners?: boolean;
   // The apps of those that were public when they left.
   public?: string[];
   fail?: Partial<
@@ -113,6 +123,7 @@ function world(o: Options) {
   const planInTrees: string[][] = [];
   const planOutNames: string[][] = [];
   const made: JudgedApp[][] = [];
+  const madeSchedules: JudgedSchedules[] = [];
   // Whether the move still marked the agent, at each folder check and at
   // each release.
   const marked: { at: "folder" | "release"; moving: boolean }[] = [];
@@ -169,9 +180,12 @@ function world(o: Options) {
     },
     agentApps: (_id, fromUserId) =>
       apps.filter((app) => app.userId === fromUserId),
-    transferMade: (_id, _from, _to, judged) => {
+    agentSchedules: (_id, fromUserId) =>
+      (o.schedules?.() ?? []).filter((job) => job.userId === fromUserId),
+    transferMade: (_id, _from, _to, judged, schedules) => {
       events.push("transferMade");
       made.push([...judged]);
+      madeSchedules.push(schedules);
     },
     systemLine: (_id, text) => {
       lines.push(text);
@@ -181,7 +195,7 @@ function world(o: Options) {
       leftLines.push([...left]);
     },
   });
-  setAgentHostMoveDeps({
+  const deps: Partial<AgentHostMoveDeps> = {
     hasOsUser: (userId) => !!userId && isolated.has(userId),
     memberHost: (userId) => (connected.has(userId) ? host(userId) : undefined),
     claimMembers: (ids) => {
@@ -300,7 +314,12 @@ function world(o: Options) {
         ? ({ kind: "inaccessible", path: cwd } satisfies CwdProblem)
         : null;
     },
-    ownerUids: (path) => (o.owners ? o.owners(path) : [0, OFFICE_UID]),
+    ...(o.realOwners
+      ? {}
+      : {
+          ownerUids: (path: string) =>
+            o.owners ? o.owners(path) : [0, OFFICE_UID],
+        }),
     osUid: (userId) => uids[userId],
     agentHome: (userId) => `/home/of-${userId}`,
     removeShareFiles: (userId) => {
@@ -310,7 +329,8 @@ function world(o: Options) {
       events.push("skills");
     },
     log: () => {},
-  });
+  };
+  setAgentHostMoveDeps(deps);
   return {
     agent,
     events,
@@ -322,6 +342,7 @@ function world(o: Options) {
     planInTrees,
     planOutNames,
     made,
+    madeSchedules,
     marked,
     grants,
     out: () => ({ given: outGiven, seen: outSeen }),
@@ -373,6 +394,15 @@ const app = (name: string, userId: string, cwd: string): AppRecord =>
     createdAt: 7,
     createdByAgentId: AGENT,
   }) as unknown as AppRecord;
+
+const schedule = (id: string, userId: string, cwd: string): Cronjob =>
+  ({
+    id,
+    name: id,
+    cwd,
+    userId,
+    createdByAgentId: AGENT,
+  }) as unknown as Cronjob;
 
 describe("a refusal changes nothing and holds nothing", () => {
   // MUTANT: no connected check for the new member (dies on office->Alice:
@@ -988,6 +1018,141 @@ describe("the folder", () => {
       [{ name: "app-ok", createdAt: 7, cwd: "/srv/app-ok" }],
     ]);
     expect(w.changes[0].appsStayed).toEqual(["app-hers"]);
+  });
+
+  it("judges the folder of each schedule by the same rule, and gives the agent's new folder for the ones that fail", async () => {
+    const hers = "/home/os-alice-jobs";
+    const rows = [
+      {
+        label: "to the office, two folders are Alice's",
+        from: () => alice,
+        to: () => zoe,
+        owners: (path: string) =>
+          path.startsWith(hers) ? [0, ALICE_UID] : [0, OFFICE_UID],
+        cwd: CWD,
+        folder: () => CWD,
+        fits: false,
+      },
+      {
+        label: "to the office, the agent's folder is hers too",
+        from: () => alice,
+        to: () => zoe,
+        owners: (path: string) =>
+          path.startsWith(hers) ? [0, ALICE_UID] : [0, OFFICE_UID],
+        cwd: hers,
+        folder: () => `/home/of-${zoe}`,
+        fits: false,
+      },
+      {
+        label: "to Alice, who cannot enter one",
+        from: () => zoe,
+        to: () => alice,
+        problems: () => [`${alice}:${hers}/jobs`],
+        cwd: CWD,
+        folder: () => CWD,
+        fits: false,
+      },
+      {
+        label: "Alice to Bob, who can enter hers",
+        from: () => alice,
+        to: () => bob,
+        owners: () => [0, ALICE_UID],
+        cwd: CWD,
+        folder: () => CWD,
+        fits: true,
+      },
+    ];
+    for (const { label, folder, fits, ...row } of rows) {
+      const w = world({
+        ...row,
+        schedules: () => [
+          schedule("job-ok", row.from(), "/srv/jobs"),
+          schedule("job-hers", row.from(), `${hers}/jobs`),
+          schedule("job-of-another", "someone-else", "/srv/jobs"),
+        ],
+      });
+      expect([label, (await w.move()).ok]).toEqual([label, true]);
+      expect([label, w.madeSchedules]).toEqual([
+        label,
+        [
+          {
+            judged: [
+              { id: "job-ok", cwd: "/srv/jobs", fits: true },
+              { id: "job-hers", cwd: `${hers}/jobs`, fits },
+            ],
+            folder: folder(),
+          },
+        ],
+      ]);
+    }
+  });
+
+  // The links are the office's own. One points to what is Alice's; the other
+  // goes on through a link of hers to a folder of the office, and she can
+  // point hers somewhere else.
+  it("refuses a link into or through what the old member owns, for the agent, an app and a schedule", async () => {
+    const root = fs.realpathSync(
+      fs.mkdtempSync(join(tmpdir(), "host-move-link-")),
+    );
+    const hers = join(root, "hers");
+    const link = join(root, "link");
+    const through = join(root, "through");
+    const offices = join(root, "offices");
+    fs.mkdirSync(join(hers, "repo"), { recursive: true });
+    fs.mkdirSync(offices);
+    fs.symlinkSync(hers, link);
+    // Relative, and with a "..".
+    fs.symlinkSync("../offices", join(hers, "back"));
+    fs.symlinkSync("hers/back", through);
+    const real = fs.lstatSync;
+    // Only a file system with her uid can own a folder as her.
+    const owners = spyOn(fs, "lstatSync").mockImplementation(((
+      path: string,
+      ...rest: []
+    ) => {
+      const stat = real(path, ...rest);
+      return Object.assign(stat, {
+        uid: path === hers || path.startsWith(`${hers}/`) ? ALICE_UID : 0,
+      });
+    }) as never);
+    try {
+      const w = world({
+        from: () => alice,
+        to: () => zoe,
+        realOwners: true,
+        cwd: join(link, "repo"),
+        apps: () => [
+          app("app-ok", alice, root),
+          app("app-link", alice, join(link, "repo")),
+          app("app-through", alice, through),
+        ],
+        schedules: () => [
+          schedule("job-ok", alice, root),
+          schedule("job-link", alice, join(link, "repo")),
+          schedule("job-through", alice, through),
+          schedule("job-offices", alice, offices),
+        ],
+      });
+      expect((await w.move()).ok).toBe(true);
+      // The enabling condition: the stand-in answers, and an own folder fits.
+      expect(owners).toHaveBeenCalled();
+      expect(w.made[0].map((one) => one.name)).toEqual(["app-ok"]);
+      expect(w.changes[0].cwd).toEqual({
+        from: join(link, "repo"),
+        to: `/home/of-${zoe}`,
+      });
+      expect(
+        w.madeSchedules[0].judged.map((one) => [one.id, one.fits]),
+      ).toEqual([
+        ["job-ok", true],
+        ["job-link", false],
+        ["job-through", false],
+        ["job-offices", true],
+      ]);
+    } finally {
+      owners.mockRestore();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   // Task b7fb422c: nobody else says it; the request may be long over.

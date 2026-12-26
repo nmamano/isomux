@@ -21,6 +21,7 @@ import {
 } from "./backends/claude/engine-env.ts";
 import {
   agentCwdProblem,
+  agentHome,
   memberFolderHost,
   resolveAgentCwd,
 } from "./agent-folder.ts";
@@ -84,6 +85,7 @@ import {
   generateCronjobId,
   generateCronjobRunId,
   cronjobRunStreamId,
+  runsInFolder,
   MIN_INTERVAL_MINUTES,
   type AgentBackendType,
   type Attachment,
@@ -99,6 +101,13 @@ import { nextScheduledFire } from "../shared/schedule-next-fire.ts";
 import { validTimeZone } from "../shared/time-zone.ts";
 import { runWithoutSession } from "./cron-target.ts";
 import {
+  createCronjobHostHold,
+  sessionHostWork,
+  type ScheduleHold,
+} from "./cronjob-host-hold.ts";
+import type { JudgedSchedule } from "./agent-host-move.ts";
+import { createRunFiles } from "./cron-run-files.ts";
+import {
   fireCommandJob,
   fireToAgentJob,
   startScheduleCommand,
@@ -111,26 +120,14 @@ import {
 import { cwdProblem, resolveCwd, type CwdProblem } from "./cwd-utils.ts";
 import { defuseFileMentions, formatPrefix } from "../shared/identity.ts";
 import { errMessage } from "../shared/errors.ts";
-import {
-  loadOfficeConfig,
-  saveFile as savePersistedFile,
-} from "./persistence.ts";
+import { loadOfficeConfig } from "./persistence.ts";
 import {
   addBucket,
   emptyBucket,
   sessionUsageTotal,
   type UsageBucket,
 } from "./session-usage.ts";
-import { resolveEditorPath } from "./file-editor.ts";
-import {
-  isCredentialStorePath,
-  CREDENTIAL_PATH_MESSAGE,
-} from "./credential-store-paths.ts";
 import { officeAgentHost } from "./agent-host.ts";
-import { readHostFile } from "./agent-file-read.ts";
-import { mimeTypeForFilename } from "./mime-types.ts";
-import { existsSync, statSync, readFileSync } from "fs";
-import { basename } from "path";
 import { cronjobPromptCore } from "./cronjob-prompt-core.ts";
 import { getBackend as defaultResolveBackend } from "./backends/index.ts";
 import { stripOutboundEnvelope } from "./agent-turn.ts";
@@ -147,7 +144,7 @@ import {
   ownOsUserLine,
   processIsolationPromptLine,
 } from "./system-prompt.ts";
-import { hasMemberOsUser } from "./member-os-users.ts";
+import { hasMemberOsUser, sameAgentHost } from "./member-os-users.ts";
 import type { IsolationForm } from "./process-isolation.ts";
 import { sessionIsolationForm } from "./process-isolation-state.ts";
 import { memoryStore, type MemoryScopeRef } from "./memory-store.ts";
@@ -435,6 +432,41 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     if (updated) eventHandler({ type: "cronjob_run_updated", run: updated });
     return updated;
   }
+  // The runs of schedules whose host changes (cronjob-host-hold.ts).
+  const hostHold = createCronjobHostHold({
+    listJobs: () => cronjobs,
+    endRuns: (jobIds) => {
+      for (const id of jobIds)
+        endJobRuns(id, msg("systemEntries.scheduleRun.hostMoving"));
+    },
+  });
+
+  // Why a process may not start for `job`, a job as it was when its start
+  // began. Asked again after the last await, in the step of the start.
+  function startRefusal(job: Cronjob): LogText | null {
+    const now = cronjobs.find((value) => value.id === job.id);
+    if (!now) return msg("systemEntries.scheduleRun.jobDeleted");
+    if (hostHold.held(now)) return msg("systemEntries.scheduleRun.hostMoving");
+    return (now.hostChanges ?? 0) === (job.hostChanges ?? 0)
+      ? null
+      : msg("systemEntries.scheduleRun.oldHost");
+  }
+
+  // Why no follow-up or edit may go into `run`: its schedule's host changes,
+  // or changed since the run started. Of a deleted schedule only the history
+  // is left: with an owner who had their own OS user, the run's host is not
+  // known any more.
+  function runHostRefusal(run: CronjobRun): LogText | null {
+    const job = cronjobs.find((value) => value.id === run.cronjobId);
+    if (job && hostHold.held(job))
+      return msg("systemEntries.scheduleRun.hostMoving");
+    const past = job ? undefined : loadCronjobHistory()[run.cronjobId];
+    const hostChanges = (job ?? past)?.hostChanges ?? 0;
+    return hostChanges === (run.hostChanges ?? 0) && !past?.ownerIsolated
+      ? null
+      : msg("systemEntries.scheduleRun.oldHost");
+  }
+
   // Duplicate check for member run-messages that carry a clientMessageId, keyed
   // by run (task 44872c41). Same contract as agent sends: in memory only.
   const runSendDedupe = createUserSendDedupe();
@@ -628,7 +660,10 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     command?: string;
   }
 
-  // Give a job a new owner (an agent manager transfer, task 6a9deaba).
+  // Give a job a new owner (an agent manager transfer, task 6a9deaba), or a
+  // new name of its owner. An owner on another host (the heir of a removed
+  // member, a restore) has no move that judged the folder: its runs end, it
+  // gets the owner's home, and it is off when it runs in a folder.
   // Null when no job has that id.
   function setCronjobOwner(
     id: string,
@@ -637,12 +672,80 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   ): Cronjob | null {
     const idx = cronjobs.findIndex((c) => c.id === id);
     if (idx < 0) return null;
+    let next: Cronjob;
+    if (sameAgentHost(cronjobs[idx].userId, userId))
+      next = { ...cronjobs[idx], userId, username };
+    else {
+      stopJobRuns(id, msg("systemEntries.scheduleRun.oldHost"));
+      let folder = cronjobs[idx].cwd;
+      try {
+        folder = agentHome(userId);
+      } catch {
+        // The owner's host is not ready, so their home is not known. Their
+        // own OS user may use any folder that it can enter.
+      }
+      next = onNewHost(cronjobs[idx], { id: userId, name: username }, folder);
+    }
     const prev = cronjobs[idx];
-    const next: Cronjob = { ...prev, userId, username };
     cronjobs[idx] = next;
     saveCronjobs(cronjobs);
     eventHandler({ type: "cronjob_updated", cronjob: next, previous: prev });
     return next;
+  }
+
+  // A manager change between hosts (agent-host-move.ts): the schedules
+  // `ids` go to `to` in one save. One whose judged folder fits keeps it. Any
+  // other one (its folder does not fit, or it was made or edited after the
+  // move judged the folders) gets `folder`, and is turned off when it runs
+  // in a folder. Answers the schedules that moved, and of them those that
+  // run in a folder and got `folder`.
+  function moveCronjobsToHost(input: {
+    ids: readonly string[];
+    to: { id: string; name: string };
+    folder: string;
+    judged: readonly JudgedSchedule[];
+  }): { moved: Cronjob[]; turnedOff: Cronjob[] } {
+    const judged = new Map(input.judged.map((one) => [one.id, one]));
+    const changes: { prev: Cronjob; next: Cronjob }[] = [];
+    const turnedOff: Cronjob[] = [];
+    cronjobs = cronjobs.map((prev) => {
+      if (!input.ids.includes(prev.id)) return prev;
+      const verdict = judged.get(prev.id);
+      const fits = verdict?.fits === true && verdict.cwd === prev.cwd;
+      const next = onNewHost(prev, input.to, fits ? null : input.folder);
+      changes.push({ prev, next });
+      if (!fits && runsInFolder(next)) turnedOff.push(next);
+      return next;
+    });
+    saveCronjobs(cronjobs);
+    for (const { prev, next } of changes)
+      eventHandler({ type: "cronjob_updated", cronjob: next, previous: prev });
+    return { moved: changes.map(({ next }) => next), turnedOff };
+  }
+
+  // `job` of an owner on another host. `folder`: the folder it gets when it
+  // cannot keep its own.
+  function onNewHost(
+    job: Cronjob,
+    to: { id: string; name: string },
+    folder: string | null,
+  ): Cronjob {
+    // A hold keeps it: it is asked before the owner changes.
+    hostHold.held(job);
+    return {
+      ...job,
+      userId: to.id,
+      username: to.name,
+      hostChanges: (job.hostChanges ?? 0) + 1,
+      ...(folder === null
+        ? {}
+        : { cwd: folder, enabled: job.enabled && !runsInFolder(job) }),
+    };
+  }
+
+  // Holds the schedules that `mine` matches (cronjob-host-hold.ts).
+  function holdJobs(mine: (job: Cronjob) => boolean): ScheduleHold {
+    return hostHold.hold(mine);
   }
 
   // The folder a job of `userId` stores: an isolated member's `~` and
@@ -818,37 +921,53 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     cronjobs.splice(idx, 1);
     saveCronjobs(cronjobs);
     const history = loadCronjobHistory();
-    history[removed.id] = { lastName: removed.name };
+    history[removed.id] = {
+      lastName: removed.name,
+      ...(removed.hostChanges ? { hostChanges: removed.hostChanges } : {}),
+      ...(hasMemberOsUser(removed.userId) ? { ownerIsolated: true } : {}),
+    };
     saveCronjobHistory(history);
-    endJobRuns(id, msg("systemEntries.scheduleRun.jobDeleted"));
+    stopJobRuns(id, msg("systemEntries.scheduleRun.jobDeleted"));
     eventHandler({ type: "cronjob_deleted", id, cronjob: removed });
     return true;
   }
 
-  // Ends the session runs of job `id` with `reason`: a run token carries the
-  // creator's reach until endRun revokes it. A send to an agent ends by its
-  // answer: a message already queued cannot be taken back, and it holds no
-  // token. A command run has no kill handle: it ends at its own time limit.
+  // Ends the runs of job `id` with `reason`: a run token carries the
+  // creator's reach until endRun revokes it. A run whose command runs ends
+  // failed with `reason` once the command has ended (stopJobRuns, or the
+  // hold's own end of the work). A send to an agent ends by its answer: a
+  // message already queued cannot be taken back, and it holds no token.
   function endJobRuns(id: string, reason: LogText): void {
-    const inFlight = slots.sessionOwners().filter((a) => a.jobId === id);
-    for (const active of inFlight) {
-      writeLog(active, "error", reason);
-      endRun(active, { status: "failed", reason });
+    for (const owner of slots.ownersOf(id)) {
+      if (owner.kind === "delivery") continue;
+      if (owner.kind === "command" && owner.started) {
+        owner.stopped ??= reason;
+        continue;
+      }
+      // A run that prepares its start has no session log yet: its row
+      // carries the reason, and it starts nothing.
+      if (owner.kind === "session") {
+        writeLog(owner, "error", reason);
+        owner.stopTurn = true;
+      }
+      endRun(owner, { status: "failed", reason });
     }
-    // A run that prepares its start (an isolated member's) has no session
-    // log yet: its row carries the reason, and it starts nothing.
-    for (const preparing of slots.preparingOwners())
-      if (preparing.jobId === id)
-        endRun(preparing, { status: "failed", reason });
   }
 
-  // Turns job `id` off and ends its session and preparing runs with
-  // `reason`, also when it was already off (Run now can make a live run).
+  // endJobRuns, and the end of the processes: of a command its whole process
+  // group.
+  function stopJobRuns(id: string, reason: LogText): void {
+    endJobRuns(id, reason);
+    hostHold.end(id);
+  }
+
+  // Turns job `id` off and ends its runs with `reason`, also when it was
+  // already off (Run now can make a live run).
   function turnOffCronjob(id: string, reason: LogText): boolean {
     const job = cronjobs.find((c) => c.id === id);
     if (!job) return false;
     // The runs end first: a throw from the write's fan-out leaves none live.
-    endJobRuns(id, reason);
+    stopJobRuns(id, reason);
     if (job.enabled) updateCronjob(id, { enabled: false });
     return true;
   }
@@ -1537,7 +1656,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     // returns after the first turn_completed, so close() here is what actually
     // tears down the subprocess. Idempotent on the Backend contract.
     try {
-      active.session.close();
+      if (active.stopTurn) active.stop();
+      else active.session.close();
     } catch {}
     removeRunClaudeEnvFile(active);
   }
@@ -1576,6 +1696,9 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       if (run.status !== "running") afterRunEnd(run, true);
     },
     hold: (owner) => slots.hold(owner),
+    owns,
+    startRefusal,
+    track: (job, work) => hostHold.track(job, work),
     endRun: (owner, end, extra) => endRun(owner, end, extra),
     findRun,
     startCwdText: (problem) => runCwdText(problem, "start"),
@@ -1628,10 +1751,10 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     // run rather than an opaque backend process-exit message. A job that
     // reaches more than the ordinary agent that made it fails the same way,
     // whoever starts it (task c4233bfd).
-    let startable = true;
-    let startError: LogText | null = null;
+    let startError = startRefusal(job);
+    let startable = startError === null;
     try {
-      const problem = cwdProblem(job.cwd);
+      const problem = startable ? cwdProblem(job.cwd) : null;
       if (problem) {
         startable = false;
         startError = runCwdText(problem, "start");
@@ -1706,6 +1829,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       previewText: startState.errorReason ?? "",
       ...(extra.triggeredBy ? { triggeredBy: extra.triggeredBy } : {}),
       ...(extra.webhook ? { webhook: extra.webhook } : {}),
+      ...(job.hostChanges ? { hostChanges: job.hostChanges } : {}),
     };
   }
 
@@ -1750,7 +1874,9 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       trigger,
     };
     slots.hold(owner);
-    void startMemberRun(job, run, owner, prompt);
+    void hostHold.call(job, "a schedule's start", () =>
+      startMemberRun(job, run, owner, prompt),
+    );
     return run;
   }
 
@@ -1758,8 +1884,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   // start, all for the job as it was at the fire (the row's snapshot). After
   // each await it stops, starting nothing, when the run lost its slot (a
   // delete ended it) or the server is stopping (the next boot ends the row,
-  // start()); after the last, the limit checks run again. Any throw ends
-  // the run failed: nothing here rejects.
+  // start()); after the last, the host and limit checks run again. Any throw
+  // ends the run failed: nothing here rejects.
   async function startMemberRun(
     job: Cronjob,
     run: CronjobRun,
@@ -1777,6 +1903,11 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       !(deps.isStopping ?? serverStopping)() &&
       cronjobs.some((value) => value.id === job.id);
     try {
+      const refused = startRefusal(job);
+      if (refused !== null) {
+        fail(refused);
+        return;
+      }
       if (!memberHostConnected(job.userId!)) {
         const member = job.username ?? job.userId ?? "";
         fail(msg("systemEntries.scheduleRun.startNotReady", { member }));
@@ -1807,7 +1938,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       if (!goOn()) return;
       // The checks again after the last await, in the start's own step: an
       // owner may have demoted the maker or saved a pack meanwhile.
-      const late = check?.recheck() ?? null;
+      const late = startRefusal(job) ?? check?.recheck() ?? null;
       if (late !== null) {
         fail(late);
         return;
@@ -1915,10 +2046,12 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       if (updated) afterRunEnd(updated, true);
       return updated ?? run;
     }
+    const stop = trackSession(jobId, session);
 
     const streamId = cronjobRunStreamId(runId);
     const active: SessionRun = {
       kind: "session",
+      stop,
       jobId,
       runId,
       streamId,
@@ -1989,6 +2122,15 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     return run;
   }
 
+  // Tracks a session in the step that started it, and answers its stop. A
+  // run of a deleted schedule has no owner whose host can change.
+  function trackSession(jobId: string, session: BackendSession): () => void {
+    const job = cronjobs.find((value) => value.id === jobId);
+    const { work, stop } = sessionHostWork(session);
+    if (job) hostHold.track(job, work);
+    return stop;
+  }
+
   // The hard timeout of a session turn. Ends the turn only while it still
   // holds its run.
   function killOnTimeout(active: SessionRun): void {
@@ -2050,6 +2192,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     for (const job of cronjobs) {
       if (!job.enabled) continue;
       if (job.nextFireAt === null || now < job.nextFireAt) continue;
+      // Held: the slot stays, and one run takes it after the release.
+      if (runsInFolder(job) && hostHold.held(job)) continue;
       const slotAt = job.nextFireAt;
       try {
         if (hasInFlightScheduledRun(job.id)) {
@@ -2106,231 +2250,36 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     return fire(job, "webhook", { webhook, block });
   }
 
-  // Display cap mirrors agent-manager's MAX_READ_FILE_BYTES. Files larger than
-  // this surface a system note instead of being copied - the inline-display path
-  // is for plots / screenshots / logs, not arbitrary blobs.
-  const MAX_RUN_READ_FILE_BYTES = 20 * 1024 * 1024;
-
-  // Resolve a path against the run's cwdSnapshot, copy it into the run's files
-  // dir (hash-deduped via saveFile, namespaced by the synthetic cronrun-<runId>
-  // stream id), and emit a `file-view` log entry so the run transcript renders
-  // the attachment inline. Cronjob counterpart of emitAgentReadFile - cronjobs
-  // don't live in the agents Map, so they need their own lookup path. Only
-  // active runs qualify: the entry has to land on a live stream so a reviewer
-  // sees it in context.
-  async function emitCronjobRunReadFile(
-    jobId: string,
-    runId: string,
-    rawPath: string,
-  ): Promise<
-    { ok: true } | { ok: false; status: number; code?: string; error: string }
-  > {
-    const active = sessionOwner(runId);
-    if (!active || active.jobId !== jobId) {
-      return { ok: false, status: 404, error: "active run not found" };
-    }
-    const run = findRun(jobId, runId);
-    if (!run) return { ok: false, status: 404, error: "run not found" };
-    // The run's host is its job's owner's, as its env is (buildRunEnv). No
-    // job: no host to read as.
-    const job = cronjobs.find((value) => value.id === jobId);
-    if (!job) return { ok: false, status: 404, error: "run not found" };
-    const host = hostFor(job.userId ?? null);
-    const resolved = resolveEditorPath(rawPath, run.cwdSnapshot, host.home());
-    if (resolved.kind === "bad_path") {
-      return { ok: false, status: 400, error: "missing or empty path" };
-    }
-    const absPath = resolved.path;
-    if (isCredentialStorePath(absPath)) {
-      return {
-        ok: false,
-        status: 403,
-        code: "credential_path",
-        error: CREDENTIAL_PATH_MESSAGE,
-      };
-    }
-    // An isolated member's run: read through their runner, at most
-    // MAX_RUN_READ_FILE_BYTES (internal-docs/member-os-user-design.md, 1.4).
-    // Only the office's own local host reads with the office's fs below.
-    const onHost =
-      host.member === undefined && host.kind === "local"
-        ? null
-        : await readHostFile(host, absPath, MAX_RUN_READ_FILE_BYTES);
-    if (onHost && !onHost.ok) {
-      writeLog(
-        active,
-        "system",
-        onHost.kind === "not_found"
-          ? msg("systemEntries.pathRefusal.notFound", { path: absPath })
-          : onHost.kind === "not_file"
-            ? msg("systemEntries.pathRefusal.notFile", { path: absPath })
-            : onHost.kind === "too_large"
-              ? msg("systemEntries.fileTooLargeToDisplay", {
-                  path: absPath,
-                  size: { bytes: onHost.size ?? 0 },
-                  limit: {
-                    number: MAX_RUN_READ_FILE_BYTES / (1024 * 1024),
-                    digits: 0,
-                  },
-                })
-              : msg("systemEntries.fileReadFailed", {
-                  path: absPath,
-                  message: onHost.message ?? "",
-                }),
-      );
-      return { ok: true };
-    }
-    if (!onHost && !existsSync(absPath)) {
-      writeLog(
-        active,
-        "system",
-        msg("systemEntries.pathRefusal.notFound", { path: absPath }),
-      );
-      return { ok: true };
-    }
-    let data: Buffer;
-    if (onHost) data = onHost.data;
-    else {
-      let st;
-      try {
-        st = statSync(absPath);
-      } catch (err) {
-        writeLog(
-          active,
-          "system",
-          msg("systemEntries.fileReadFailed", {
-            path: absPath,
-            message: errMessage(err),
-          }),
-        );
-        return { ok: true };
-      }
-      if (!st.isFile()) {
-        writeLog(
-          active,
-          "system",
-          msg("systemEntries.pathRefusal.notFile", { path: absPath }),
-        );
-        return { ok: true };
-      }
-      if (st.size > MAX_RUN_READ_FILE_BYTES) {
-        writeLog(
-          active,
-          "system",
-          msg("systemEntries.fileTooLargeToDisplay", {
-            path: absPath,
-            size: { bytes: st.size },
-            limit: {
-              number: MAX_RUN_READ_FILE_BYTES / (1024 * 1024),
-              digits: 0,
-            },
-          }),
-        );
-        return { ok: true };
-      }
-      try {
-        data = readFileSync(absPath);
-      } catch (err) {
-        writeLog(
-          active,
-          "system",
-          msg("systemEntries.fileReadFailed", {
-            path: absPath,
-            message: errMessage(err),
-          }),
-        );
-        return { ok: true };
-      }
-    }
-    const originalName = basename(absPath);
-    const mediaType = mimeTypeForFilename(originalName);
-    const att = savePersistedFile(
-      active.streamId,
-      data,
-      mediaType,
-      originalName,
+  // The read-file and diff cards of a live run (cron-run-files.ts).
+  const runFiles = createRunFiles({
+    sessionOwner,
+    findRun,
+    findJob: (jobId) => cronjobs.find((value) => value.id === jobId),
+    writeLog,
+  });
+  const emitCronjobRunReadFile: typeof runFiles.emitCronjobRunReadFile = (
+    jobId,
+    ...rest
+  ) =>
+    runCall(jobId, "a file that a run shows", () =>
+      runFiles.emitCronjobRunReadFile(jobId, ...rest),
     );
-    if (!att) {
-      writeLog(
-        active,
-        "system",
-        msg("systemEntries.fileSaveFailed", { path: absPath }),
-      );
-      return { ok: true };
-    }
-    writeLog(active, "file-view", originalName, undefined, [att]);
-    return { ok: true };
-  }
+  const emitCronjobRunDiff: typeof runFiles.emitCronjobRunDiff = (
+    jobId,
+    ...rest
+  ) =>
+    runCall(jobId, "a diff that a run shows", () =>
+      runFiles.emitCronjobRunDiff(jobId, ...rest),
+    );
 
-  // Emit a styled diff card into the run transcript. Same shape as
-  // emitAgentDiff but writes through the cronjob log path. Optional `dir`
-  // targets a different directory (defaults to the run's cwd snapshot);
-  // optional `commit` shows a specific ref or range instead of uncommitted
-  // changes. See computeIsomuxDiff for the supported commit syntax.
-  async function emitCronjobRunDiff(
+  // A call for a run of job `jobId`, on its host: a hold waits for it.
+  function runCall<T>(
     jobId: string,
-    runId: string,
-    dir?: string,
-    commit?: string,
-  ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
-    const active = sessionOwner(runId);
-    if (!active || active.jobId !== jobId) {
-      return { ok: false, status: 404, error: "active run not found" };
-    }
-    const run = findRun(jobId, runId);
-    if (!run) return { ok: false, status: 404, error: "run not found" };
+    what: string,
+    start: () => Promise<T>,
+  ): Promise<T> {
     const job = cronjobs.find((value) => value.id === jobId);
-    const result = await hostFor(job?.userId ?? null).isomuxDiff({
-      dir,
-      agentCwd: run.cwdSnapshot,
-      commit,
-    });
-    switch (result.kind) {
-      case "bad_dir":
-        return {
-          ok: false,
-          status: 400,
-          error: `\`${result.attempted}\` is not a directory`,
-        };
-      case "not_repo":
-        writeLog(
-          active,
-          "system",
-          msg("systemEntries.diffNotRepo", { path: result.cwd }),
-        );
-        break;
-      case "git_error":
-        writeLog(active, "system", [
-          msg("systemEntries.diffFailed", { path: result.cwd }),
-          `\n\n\`\`\`\n${result.message}\n\`\`\``,
-        ]);
-        break;
-      case "bad_commit":
-        writeLog(
-          active,
-          "system",
-          msg("systemEntries.diffBadDir", {
-            path: result.attempted,
-            message: result.message,
-          }),
-        );
-        break;
-      case "clean":
-        writeLog(
-          active,
-          "system",
-          commit
-            ? msg("systemEntries.diffEmptyCommit", { commit })
-            : msg("systemEntries.diffClean", { path: result.cwd }),
-        );
-        break;
-      case "ok":
-        writeLog(active, "diff", result.summary, undefined, undefined, {
-          diff: result.payload,
-        });
-        break;
-    }
-    return { ok: true };
+    return hostHold.call(job, what, start);
   }
 
   // Append a one-off log entry without an active session. Used to surface
@@ -2456,12 +2405,14 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   function installResumedActive(
     run: CronjobRun,
     session: BackendSession,
+    stop: () => void,
     sessionId: string,
   ): SessionRun {
     const streamId = cronjobRunStreamId(run.id);
     const owner = cronjobs.find((c) => c.id === run.cronjobId)?.userId ?? null;
     const active: SessionRun = {
       kind: "session",
+      stop,
       jobId: run.cronjobId,
       runId: run.id,
       streamId,
@@ -2591,7 +2542,13 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     }
   }
 
-  async function sendRunMessageInner(
+  function sendRunMessageInner(
+    ...args: Parameters<typeof sendIntoRun>
+  ): Promise<UserSendAcceptance> {
+    return runCall(args[0], "a message into a run", () => sendIntoRun(...args));
+  }
+
+  async function sendIntoRun(
     jobId: string,
     runId: string,
     text: string,
@@ -2637,6 +2594,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     const leaf = run.currentSessionId ?? run.rootSessionId;
     if (leaf.startsWith("pending-") || leaf.startsWith("skipped-"))
       return refuse(msg("systemEntries.scheduleRun.resumeNoInit"));
+    const moved = runHostRefusal(run);
+    if (moved) return refuse(moved);
     // The office's checks stay synchronous up to its claim; an isolated
     // member's run claims first (memberRunFolderCheck).
     const memberUserId = memberRunUserId(run);
@@ -2676,10 +2635,10 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
           message: renderLogText(english, cap.text),
         };
       }
-      // After the last await: a pack saved meanwhile refuses the resume
-      // (before it, turnOffCronjob had no session to end).
-      const packed = resumeRefusalFor(jobId);
-      if (packed) return refuse(packed);
+      // After the last await: a change of host, or a pack saved meanwhile,
+      // refuses the resume (before it, turnOffCronjob had no session to end).
+      const late = runHostRefusal(run) ?? resumeRefusalFor(jobId);
+      if (late) return refuse(late);
       let session: BackendSession;
       try {
         session = getBackend(run.agentTypeSnapshot).resumeSession(
@@ -2705,6 +2664,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         };
       }
 
+      const stop = trackSession(jobId, session);
+
       // installResumedActive marks the row "running"; a refused send puts it
       // back.
       const before: RunTerminalFields = {
@@ -2715,7 +2676,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       };
       let active: SessionRun;
       try {
-        active = installResumedActive(run, session, leaf);
+        active = installResumedActive(run, session, stop, leaf);
       } catch (err) {
         // installResumedActive threw after the mint (possibly after it set
         // the slot): revoke the token, drop any half-registered active,
@@ -2935,7 +2896,13 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   // look identical to this layer. Per-backend fork mechanics (Claude: SDK
   // forkSession at predecessor; Codex: thread/fork with beforeTurnId;
   // OpenCode: HTTP session fork) hide behind backend.forkSessionBeforeMessage.
-  async function editRunMessage(
+  function editRunMessage(
+    ...args: Parameters<typeof editInRun>
+  ): Promise<void> {
+    return runCall(args[0], "an edit in a run", () => editInRun(...args));
+  }
+
+  async function editInRun(
     jobId: string,
     runId: string,
     logEntryId: string,
@@ -2970,6 +2937,11 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     const leaf = run.currentSessionId ?? run.rootSessionId;
     if (leaf.startsWith("pending-") || leaf.startsWith("skipped-")) {
       failEdit(msg("systemEntries.scheduleRun.editNoInit"));
+      return;
+    }
+    const moved = runHostRefusal(run);
+    if (moved) {
+      failEdit(moved);
       return;
     }
     // As in sendRunMessage: an isolated member's run claims first.
@@ -3101,6 +3073,12 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       return;
     }
 
+    const movedAtFork = runHostRefusal(run);
+    if (movedAtFork) {
+      failEdit(movedAtFork);
+      return;
+    }
+
     // 3. Ask the backend to fork before the target message (null: the
     //    backend never recorded it, keep the whole history). Each backend
     //    handles its own fork mechanics:
@@ -3142,10 +3120,11 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       return;
     }
 
-    // A pack saved during the awaits above refuses the resume.
-    const packed = resumeRefusalFor(jobId);
-    if (packed) {
-      failEdit(packed);
+    // A change of host, or a pack saved, during the awaits above refuses the
+    // resume.
+    const late = runHostRefusal(run) ?? resumeRefusalFor(jobId);
+    if (late) {
+      failEdit(late);
       return;
     }
 
@@ -3170,6 +3149,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       );
       return;
     }
+
+    const stop = trackSession(jobId, session);
 
     // Steps 5–8 run AFTER buildRunSessionOptions minted this turn's RUN token
     // (it rides the resumed session env created at step 4) but BEFORE
@@ -3229,7 +3210,12 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       }
 
       // 8. Wire up the active run, persist the new edited message, send it.
-      active = installResumedActive(updatedRun ?? run, session, newSessionId);
+      active = installResumedActive(
+        updatedRun ?? run,
+        session,
+        stop,
+        newSessionId,
+      );
       active.failedEditText = newText;
     } catch (err) {
       abortResumedRunToken(jobId, runId, session);
@@ -3448,6 +3434,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     addCronjob,
     updateCronjob,
     setCronjobOwner,
+    moveCronjobsToHost,
+    holdJobs,
     deleteCronjob,
     turnOffCronjob,
     getRunsForCronjob,

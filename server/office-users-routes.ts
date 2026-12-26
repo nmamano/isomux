@@ -11,10 +11,9 @@ import {
 } from "./member-os-user-view.ts";
 import type { MemberOsUserRun } from "./member-os-user-run.ts";
 import {
-  claimMemberMoves,
   memberUserCallRunning,
   memberUsersSupport,
-  releaseMemberMoves,
+  withNoMemberSwitch,
   takenOsUserNames,
 } from "./member-user-admin.ts";
 import type {
@@ -226,19 +225,15 @@ function withNoSwitch(remove: UsersDeps["delete"]): UsersDeps["delete"] {
     if (!target) return remove(input);
     const heir = heirOwnerFor(target.id);
     const both = heir ? [target.id, heir.id] : [target.id];
-    if (memberUserCallRunning(target.id) || !claimMemberMoves([], both))
-      return {
-        ok: false,
-        status: 409,
-        code: "move_in_progress",
-        error:
-          "The files of this member's agents, or of the owner who gets them, are moving. Try again when the move has ended.",
-      };
-    try {
-      return await remove(input);
-    } finally {
-      releaseMemberMoves([], both);
-    }
+    const refused = {
+      ok: false as const,
+      status: 409 as const,
+      code: "move_in_progress" as const,
+      error:
+        "The files of this member's agents, or of the owner who gets them, are moving. Try again when the move has ended.",
+    };
+    if (memberUserCallRunning(target.id)) return refused;
+    return withNoMemberSwitch(both, refused, () => remove(input));
   };
 }
 

@@ -21,6 +21,7 @@ import {
   memberMoveHost,
   setMemberConnectedHook,
 } from "./member-hosts.ts";
+import type { ScheduleHold } from "./cronjob-host-hold.ts";
 import {
   applyMemberMovePins,
   memberMovePlanIsEmpty,
@@ -177,6 +178,15 @@ export interface MemberMoveWiring {
   memberAgents: (userId: string) => MemberMoveAgent[];
 }
 let wiring: MemberMoveWiring | null = null;
+
+// What the schedules give the move: the hold of every schedule the member
+// owns (CronjobManager.holdJobs). It ends before the agents' own hold.
+export type HoldMemberSchedules = (userId: string) => ScheduleHold;
+let holdSchedules: HoldMemberSchedules | null = null;
+
+export function setMemberScheduleHold(next: HoldMemberSchedules | null): void {
+  holdSchedules = next;
+}
 
 // Startup: the agent manager's side of the move, and the check at each
 // connect for a move that did not finish. Null removes both (tests).
@@ -716,20 +726,30 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
   }
 }
 
-// The members whose agents a call holds now.
-const held = new Set<string>();
+// The members whose agents and schedules a call holds now.
+const held = new Map<string, ScheduleHold | null>();
 
+// The schedules first: the agents' hold stops the OpenCode servers last, and
+// a schedule's run that ends after it could start one again.
 async function holdAgents(userId: string): Promise<void> {
-  held.add(userId);
+  const schedules = holdSchedules?.(userId) ?? null;
+  held.set(userId, schedules);
+  await schedules?.ended;
   await deps.holdMember(userId);
 }
 
 function releaseAgents(userId: string): void {
-  if (held.delete(userId)) deps.releaseMember(userId);
+  const schedules = held.get(userId);
+  if (!held.delete(userId)) return;
+  try {
+    schedules?.release();
+  } finally {
+    deps.releaseMember(userId);
+  }
 }
 
 // The end of a go-on, a disable or a place job, also after a throw: no
-// agent of the member stays held.
+// agent or schedule of the member stays held.
 function endCall(userId: string, osUserName: string | null): void {
   clearMemberMoving(userId);
   try {
@@ -814,6 +834,22 @@ export function releaseMemberMoves(
   }
 }
 
+// Runs `work`, which gives agents or records of one of these members to
+// another with no change of host, so that no switch of theirs starts until it
+// ended. `refused`, and nothing runs, when one is busy.
+export async function withNoMemberSwitch<T>(
+  userIds: string[],
+  refused: T,
+  work: () => Promise<T>,
+): Promise<T> {
+  if (!claimMemberMoves([], userIds)) return refused;
+  try {
+    return await work();
+  } finally {
+    releaseMemberMoves([], userIds);
+  }
+}
+
 // The names of the members other than `except` whose record names the OS
 // user `name`.
 function memberNamesOnOsUser(name: string, except: string): string[] {
@@ -825,7 +861,7 @@ const privateAppWarnings = (left: readonly LeftApp[]): string[] => {
   return line ? [line] : [];
 };
 
-// disable (design 2.3): hold the member's agents, tear their apps down on
+// disable (design 2.3): hold the member's agents and schedules, tear their apps down on
 // their host, mark moving, read their files back through their runner and
 // write them into the office, write the pins, remove the member's copies,
 // forget the record, install the apps on the office's host and release. The

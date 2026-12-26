@@ -16,9 +16,10 @@
 import {
   ASK_RUN_OUTPUT_TAIL,
   ASK_RUN_TIMEOUT_MS,
-  startAskRun,
+  startAskRunOn,
   type AskRunResult,
 } from "./ask-command-runner.ts";
+import type { HostWork } from "./agent-host-work.ts";
 import { cwdProblem } from "./cwd-utils.ts";
 import { agentCwdProblem, memberFolderHost } from "./agent-folder.ts";
 import { errMessage } from "../shared/errors.ts";
@@ -47,9 +48,10 @@ import type { CwdProblem } from "./cwd-utils.ts";
 
 export type CommandJob = Cronjob & { command: string; target: CronjobTarget };
 
+// `track` gets the command as work, in the step that starts it.
 export type RunCommand = (
   job: Cronjob & { command: string },
-  opts: { cwd: string },
+  opts: { cwd: string; track: (work: HostWork) => void },
 ) => Promise<{ done: Promise<AskRunResult> }>;
 
 // `recheck`, when given, is the run start's limit check again on the job as
@@ -77,13 +79,14 @@ export function startScheduleCommand(
       buildEnvForUserId: deps.buildEnvForUserId,
       host,
     });
-    return startAskRun({
+    const { run, work } = startAskRunOn(host, "a schedule's command", {
       command: job.command,
       cwd: opts.cwd,
       env: { ...env, TERM: "dumb" },
       shell,
-      spawn: (argv, options) => host.spawnChild(argv, options),
     });
+    opts.track(work);
+    return run;
   };
 }
 
@@ -111,13 +114,23 @@ function fenced(text: string): string {
   return `${fence}\n${text}\n${fence}`;
 }
 
-function endLine(result: AskRunResult): string {
+function endLine(result: AskRunResult, stopped?: string): string {
+  return stopped !== undefined
+    ? `it was stopped before it finished. ${stopped}`
+    : `${howItEnded(result)}.`;
+}
+
+function howItEnded(result: AskRunResult): string {
   if (result.timedOut)
     return `it was stopped after ${ASK_RUN_TIMEOUT_MS / 60_000} minutes`;
   if (result.signal !== null) return `it was ended by ${result.signal}`;
   if (result.exitCode !== 0) return `it exited with code ${result.exitCode}`;
   return "it exited with code 0 and printed output";
 }
+
+// `stopped`: why the command was stopped from outside, a sentence.
+type CommandEnd =
+  { result: AskRunResult; stopped?: string } | { startError: string };
 
 // The message to the agent target. The prompt and a webhook's data come
 // first, as written; then how the command ended, the command, and its output.
@@ -126,12 +139,12 @@ export function commandMessage(input: {
   prompt: string;
   block?: string;
   command: string;
-  end: { result: AskRunResult } | { startError: string };
+  end: CommandEnd;
 }): string {
   const report =
     "result" in input.end
       ? [
-          `Schedule "${input.jobName}" ran its command, and ${endLine(input.end.result)}.`,
+          `Schedule "${input.jobName}" ran its command, and ${endLine(input.end.result, input.end.stopped)}`,
           `Command:\n${fenced(input.command)}`,
           ...(input.end.result.output.trim().length > 0
             ? [
@@ -175,6 +188,11 @@ export interface FireSlot {
 export interface AgentFireDeps {
   now: () => number;
   limitRefusal?: (job: Cronjob) => LogText | null;
+  // Why a process may not start for the job as it was at the fire: its host
+  // changes or changed, or the job is gone.
+  startRefusal: (job: Cronjob) => LogText | null;
+  // Tracks the work of a run on its host (cronjob-host-hold.ts).
+  track: (job: Cronjob, work: HostWork) => void;
   // limitRefusal for a job of an isolated member, whose folders resolve
   // through their runner (MemberLimitCheck).
   memberLimitCheck?: (job: Cronjob) => Promise<MemberLimitCheck>;
@@ -183,6 +201,7 @@ export interface AgentFireDeps {
   appendRun: (jobId: string, run: CronjobRun) => void;
   announce: (run: CronjobRun) => void;
   hold: (owner: RunOwner) => void;
+  owns: (owner: RunOwner) => boolean;
   endRun: (owner: RunOwner, end: RunEnd, extra?: Partial<CronjobRun>) => void;
   findRun: (jobId: string, runId: string) => CronjobRun | null;
   startCwdText: (problem: CwdProblem) => LogText;
@@ -210,7 +229,9 @@ export function fireCommandJob(
   // An isolated member's job is checked through their host, after the
   // record (below).
   const member = memberFolderHost(job.userId) !== null;
-  const refusal = member ? null : (deps.limitRefusal?.(job) ?? null);
+  const refusal =
+    deps.startRefusal(job) ??
+    (member ? null : (deps.limitRefusal?.(job) ?? null));
   const startState =
     refusal === null
       ? runStartFields()
@@ -249,7 +270,7 @@ export function fireCommandJob(
 
   const owner: CommandRun = { kind: "command", jobId, runId, trigger };
   deps.hold(owner);
-  const message = (end: { result: AskRunResult } | { startError: string }) =>
+  const message = (end: CommandEnd) =>
     commandMessage({
       jobName: job.name,
       prompt: job.prompt,
@@ -306,38 +327,32 @@ export function fireCommandJob(
     );
   };
 
-  // A start that fails: the run fails with the reason, and the agent is told.
-  const failStart = (reason: LogText) => {
-    const { content } = logTextFields(reason);
-    return send(
-      message({ startError: content }),
-      { status: "failed", reason },
-      {},
-    );
-  };
-
-  // A refusal ends the run with nobody told, as the office's limits do; a
-  // check that throws ends it failed too, so the slot never stays held.
-  const refused = (reason: LogText | null): boolean => {
-    if (reason === null) return false;
-    deps.endRun(owner, { status: "failed", reason });
-    return true;
-  };
   const brokenCheck = (err: unknown) =>
     errMessage(err) || "Cannot check the schedule's limits";
-
-  void (async () => {
+  // The checks and the start of the command. "refused": nothing ran and
+  // nobody is told, as for the office's limits. "failed": the agent is told.
+  type Refused = { kind: "refused"; reason: LogText };
+  type Failed = { kind: "failed"; reason: LogText };
+  type Start =
+    Refused | Failed | { kind: "started"; done: Promise<AskRunResult> };
+  const startFailed = (err: unknown) =>
+    failed(
+      msg("systemEntries.scheduleRun.commandStartFailed", {
+        error: errorText(err),
+      }),
+    );
+  const refused = (reason: LogText): Refused => ({ kind: "refused", reason });
+  const failed = (reason: LogText): Failed => ({ kind: "failed", reason });
+  const start = async (): Promise<Start> => {
     let recheck: (() => LogText | null) | null = null;
     if (member) {
-      let check: MemberLimitCheck | undefined;
       try {
-        check = await deps.memberLimitCheck?.(job);
+        const check = await deps.memberLimitCheck?.(job);
+        if (check && check.refusal !== null) return refused(check.refusal);
+        if (check) recheck = check.recheck;
       } catch (err) {
-        refused(brokenCheck(err));
-        return;
+        return refused(brokenCheck(err));
       }
-      if (check && refused(check.refusal)) return;
-      if (check?.refusal === null) recheck = check.recheck;
     }
     let problem: CwdProblem | null;
     try {
@@ -346,46 +361,80 @@ export function fireCommandJob(
         ? await agentCwdProblem(job.cwd, job.userId)
         : cwdProblem(job.cwd);
     } catch (err) {
-      await failStart(errMessage(err) || "Invalid cwd");
-      return;
+      return failed(errMessage(err) || "Invalid cwd");
     }
-    if (problem) {
-      await failStart(deps.startCwdText(problem));
-      return;
+    // After the last await, in the start's own step: the run may have ended,
+    // the host of the job may have changed, and an owner may have demoted an
+    // isolated member's maker or saved a pack meanwhile.
+    if (!deps.owns(owner)) return refused("The run ended before its start");
+    const moved = deps.startRefusal(job);
+    if (moved !== null) return refused(moved);
+    if (problem) return failed(deps.startCwdText(problem));
+    try {
+      const late = recheck?.() ?? null;
+      if (late !== null) return refused(late);
+    } catch (err) {
+      return refused(brokenCheck(err));
     }
-    // An isolated member's checks again after the last await, in the
-    // start's own step: an owner may have demoted the maker or saved a pack
-    // meanwhile.
-    if (recheck) {
-      let late: LogText | null;
-      try {
-        late = recheck();
-      } catch (err) {
-        late = brokenCheck(err);
-      }
-      if (refused(late)) return;
-    }
-    if (!deps.runCommand) {
-      await failStart(
+    if (!deps.runCommand)
+      return failed(
         msg("systemEntries.scheduleRun.commandStartFailed", {
           error: "this office cannot run schedule commands",
         }),
       );
+    try {
+      owner.started = true;
+      const run = await deps.runCommand(job, {
+        cwd: job.cwd,
+        track: (work) => deps.track(job, work),
+      });
+      return { kind: "started", done: run.done };
+    } catch (err) {
+      return startFailed(err);
+    }
+  };
+
+  const toTheEnd = async (): Promise<
+    Refused | Failed | { kind: "ended"; result: AskRunResult }
+  > => {
+    const starting = start();
+    deps.track(job, { what: "a schedule's start", done: starting });
+    const begun = await starting;
+    if (begun.kind !== "started") return begun;
+    try {
+      return { kind: "ended", result: await begun.done };
+    } catch (err) {
+      return startFailed(err);
+    }
+  };
+
+  void (async () => {
+    const begun = await toTheEnd();
+    // A run that was stopped before its command started has ended.
+    if (!deps.owns(owner)) return;
+    if (begun.kind === "refused") {
+      deps.endRun(owner, { status: "failed", reason: begun.reason });
       return;
     }
-    let result: AskRunResult;
-    try {
-      const started = await deps.runCommand(job, { cwd: job.cwd });
-      result = await started.done;
-    } catch (err) {
-      await failStart(
-        msg("systemEntries.scheduleRun.commandStartFailed", {
-          error: errorText(err),
-        }),
+    if (begun.kind === "failed") {
+      const reason = owner.stopped ?? begun.reason;
+      await send(
+        message({ startError: logTextFields(begun.reason).content }),
+        { status: "failed", reason },
+        {},
       );
       return;
     }
+    const { result } = begun;
     const kept = { commandResult: commandResultOf(result) };
+    if (owner.stopped !== undefined) {
+      await send(
+        message({ result, stopped: logTextFields(owner.stopped).content }),
+        { status: "failed", reason: owner.stopped },
+        kept,
+      );
+      return;
+    }
     if (quietEnd(result)) {
       deps.endRun(owner, { status: "completed", reason: null }, kept);
       return;

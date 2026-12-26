@@ -64,7 +64,6 @@ import { english, translatorForUserId } from "./i18n.ts";
 import {
   joinLogText,
   msg,
-  msgN,
   renderLogText,
   type LogText,
 } from "../shared/i18n/log-message.ts";
@@ -685,6 +684,7 @@ import {
   memberUsersSupport,
   setMemberUserVerbEnded,
   takenOsUserNames,
+  withNoMemberSwitch,
 } from "./member-user-admin.ts";
 import {
   memberOsUserView,
@@ -804,11 +804,12 @@ import { appListForm, type VisibilityMemo } from "./policy/visibility.ts";
 import {
   agentHostMoving,
   moveAgentHost,
-  setAgentHostMoveWiring,
+  type AgentHostMoveRefusal,
   type ManagerTransferResult,
+  type JudgedSchedules,
 } from "./agent-host-move.ts";
 import { memberSwitchRunning } from "./agent-host-work.ts";
-import { moveLeftReason } from "./member-move-left.ts";
+import { wireAgentHostMove } from "./agent-host-move-wiring.ts";
 import { identityFromSession } from "./identity/session.ts";
 
 // Wired when this module loads, not in startServer: runOfficeMain connects the
@@ -3159,18 +3160,31 @@ async function transferAgentManager(
     };
   const from = before.userId;
   if (from === toUserId) return before;
-  if (memberSwitchRunning(from) || memberSwitchRunning(toUserId))
-    return {
-      ok: false,
-      status: 409,
-      code: "move_in_progress",
-      reason:
-        "The files of the old or the new manager are moving. Try again later.",
-    };
+  const moving: AgentHostMoveRefusal = {
+    ok: false,
+    status: 409,
+    code: "move_in_progress",
+    reason:
+      "The files of the old or the new manager are moving. Try again later.",
+  };
+  if (memberSwitchRunning(from) || memberSwitchRunning(toUserId)) return moving;
   if (!sameAgentHost(from, toUserId)) {
     const moved = await moveAgentHost(agentId, toUserId, changedBy);
     return moved.ok ? moved.agent : moved;
   }
+  return withNoMemberSwitch<ManagerTransferResult>(
+    from ? [from, to.id] : [to.id],
+    moving,
+    () => transferOnOneHost(before, to, changedBy),
+  );
+}
+
+async function transferOnOneHost(
+  before: AgentInfo,
+  to: UserRecord,
+  changedBy: string,
+): Promise<ManagerTransferResult> {
+  const { id: agentId, userId: from } = before;
   // A member with a permission pack gets the agent at their agent ceiling: it
   // moves down first, so it never runs above it under them.
   const clamp = memberCeiling.clampFor(
@@ -3211,77 +3225,6 @@ async function transferAgentManager(
   return agentManager.getAgent(agentId) ?? info;
 }
 
-// A manager change between hosts (agent-host-move.ts): the agent manager's
-// hold and write, and the office's clamp and records.
-function wireAgentHostMove(): void {
-  setAgentHostMoveWiring({
-    getAgent: (agentId) => agentManager.getAgent(agentId) ?? undefined,
-    clampFor: (agent, toUserId) => {
-      const to = getUserById(toUserId);
-      return memberCeiling.clampFor(
-        agent,
-        to?.role === "member" ? to.pack : undefined,
-      );
-    },
-    setAccess: async (agentId, grant) => {
-      const moved = await agentManager.setAccess(agentId, grant);
-      if (moved === "engine_below_standard" || !moved)
-        throw new Error(
-          "the agent cannot run at the highest agent level of the new manager's permission pack",
-        );
-      return moved;
-    },
-    holdAgent: (agentId) => agentManager.holdAgentForMove(agentId),
-    releaseAgent: (agentId) => agentManager.releaseAgentMove(agentId),
-    setManager: async (agentId, toUserId, manager, changedBy, hostChange) => {
-      const info = await agentManager.setManager(
-        agentId,
-        toUserId,
-        manager,
-        changedBy,
-        hostChange,
-      );
-      return info && info !== "other_host" ? info : null;
-    },
-    agentApps: (agentId, fromUserId) =>
-      appRegistry
-        .list()
-        .filter(
-          (app) =>
-            app.createdByAgentId === agentId && app.userId === fromUserId,
-        ),
-    transferMade: (agentId, fromUserId, toUserId, apps) => {
-      const to = getUserById(toUserId);
-      if (!to) return;
-      madeRecordsMove(agentId, fromUserId).transfer(to, apps);
-    },
-    systemLine: (agentId, reason) =>
-      agentManager.addSystemNote(
-        agentId,
-        msg("systemEntries.hostMove.failed", { reason }),
-      ),
-    leftLine: (agentId, left) => {
-      const reasons = new Set(
-        left.flatMap((one) =>
-          one.kind === "conversation" ? [moveLeftReason(one.reason)] : [],
-        ),
-      );
-      const count = left.reduce(
-        (sum, one) => sum + ("count" in one ? one.count : 1),
-        0,
-      );
-      agentManager.addSystemNote(
-        agentId,
-        msgN("systemEntries.hostMove.left", count, {
-          reason: [...reasons].join("; ") || moveLeftReason("other"),
-        }),
-      );
-    },
-    // Both directions: the office's folder and menu, then a member's lists.
-    refreshSkills: (agentId) => agentManager.refreshSkillMenu(agentId),
-  });
-}
-
 // Moves `apps` (by name and registration) that `from` owns now to `to`, and
 // releases the grants of `from`'s secrets on each (app-owner-move.ts). Each
 // moved app is a target of the request's audit row.
@@ -3304,8 +3247,10 @@ function moveAppsBetween(
 // The apps, schedules and webhooks the agent made that its old manager
 // `from` still owns: a record the agent made that a third member owns now
 // is that member's and stays. Snapshot before the manager change, transfer
-// after it. `only`: the apps a host move judged for the new host; any other
-// app stays with `from`. Null: every app moves (a change on one host).
+// after it. `judged`: what a host move judged for the new host. An app it did
+// not judge stays with `from`; every schedule moves, and one whose folder does
+// not fit gets the agent's (moveCronjobsToHost). Null: all of them move as
+// they are (a change on one host).
 function madeRecordsMove(agentId: string, from: string | null) {
   const made = (record: { createdByAgentId?: string; userId: string | null }) =>
     record.createdByAgentId === agentId && record.userId === from;
@@ -3314,7 +3259,10 @@ function madeRecordsMove(agentId: string, from: string | null) {
   return {
     transfer(
       to: { id: string; name: string },
-      only: readonly JudgedApp[] | null,
+      judged: {
+        apps: readonly JudgedApp[];
+        schedules: JudgedSchedules;
+      } | null,
     ): void {
       // Each moved app and each secret it lost is a target of the manager
       // change's audit row.
@@ -3328,7 +3276,7 @@ function madeRecordsMove(agentId: string, from: string | null) {
               secretStore.releaseApp(userId, grant),
             noteTarget: noteAuditTarget,
           },
-          { agentId, from, to, only },
+          { agentId, from, to, only: judged?.apps ?? null },
         );
       } catch (err) {
         console.error(`[manager] the apps of ${agentId} did not move:`, err);
@@ -3341,11 +3289,27 @@ function madeRecordsMove(agentId: string, from: string | null) {
       );
       const movedJobs = new Set<string>();
       try {
-        for (const job of cronjobManager.listCronjobs())
-          if (job.userId === from && cronjobMadeBy(job, agentId)) {
-            cronjobManager.setCronjobOwner(job.id, to.id, to.name);
-            movedJobs.add(job.id);
-          }
+        const jobs = cronjobManager
+          .listCronjobs()
+          .filter((job) => job.userId === from && cronjobMadeBy(job, agentId));
+        for (const { id } of jobs) movedJobs.add(id);
+        if (judged) {
+          const { turnedOff } = cronjobManager.moveCronjobsToHost({
+            ids: [...movedJobs],
+            to,
+            ...judged.schedules,
+          });
+          if (turnedOff.length > 0)
+            agentManager.addSystemNote(
+              agentId,
+              msg("systemEntries.hostMove.schedulesOff", {
+                folder: judged.schedules.folder,
+                schedules: turnedOff.map((job) => job.name).join(", "),
+              }),
+            );
+        } else
+          for (const { id } of jobs)
+            cronjobManager.setCronjobOwner(id, to.id, to.name);
       } catch (err) {
         console.error(
           `[manager] the schedules of ${agentId} did not move:`,
@@ -7500,7 +7464,9 @@ export async function startServer(
   step("migrateOwnersToRuleBasedAccess", migrateOwnersToRuleBasedAccess);
   step("settleMemberSkillFolders", settleMemberSkillFolders);
   step("settleRemovedMembers", settleRemovedMembers);
-  step("wireAgentHostMove", wireAgentHostMove);
+  step("wireAgentHostMove", () =>
+    wireAgentHostMove({ memberCeiling, cronjobMadeBy, madeRecordsMove }),
+  );
   // After the managers (the supervisor is assigned in createManagers) and
   // before the listener: an app's token should be settled before anything can
   // present one.

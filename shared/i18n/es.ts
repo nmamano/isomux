@@ -4798,6 +4798,8 @@ Cosas que puedes hacer por él:
     "El agente no puede trabajar en {from} con su nuevo responsable, así que ahora trabaja en {to}.",
   "systemEntries.hostMove.appsStayed":
     "Estas aplicaciones se quedan con el responsable anterior, porque sus carpetas no se pueden usar con el nuevo responsable: {apps}.",
+  "systemEntries.hostMove.schedulesOff":
+    "Estas programaciones están desactivadas, porque sus carpetas no se pueden usar con el nuevo responsable: {schedules}. Su carpeta es ahora {folder}. Revísala y vuelve a activarlas.",
   "systemEntries.hostMove.failed":
     "El cambio de responsable falló, y no cambió nada: {reason}",
   "systemEntries.hostMove.moving":
@@ -5283,6 +5285,10 @@ Cosas que puedes hacer por él:
     "No se puede retomar esta ejecución de OpenCode porque su programación se eliminó y ya no se puede resolver su perfil de entorno compartido.",
   "systemEntries.scheduleRun.stoppedByPack":
     "Ejecución detenida: el paquete de permisos de {member} solo permite programaciones que envían un mensaje a un agente.",
+  "systemEntries.scheduleRun.hostMoving":
+    "Esta programación se está moviendo a otro usuario del sistema. Inténtalo de nuevo cuando termine.",
+  "systemEntries.scheduleRun.oldHost":
+    "Esta ejecución no puede continuar, porque se ejecutó como otro usuario del sistema.",
   "systemEntries.scheduleRun.jobDeleted":
     "Ejecución detenida: se eliminó la programación.",
   "systemEntries.scheduleRun.sendFailed": "No se pudo enviar: {error}",

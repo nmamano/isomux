@@ -4801,6 +4801,8 @@ Coses que pots fer per ell:
     "L'agent no pot treballar a {from} amb el seu nou responsable, així que ara treballa a {to}.",
   "systemEntries.hostMove.appsStayed":
     "Aquestes aplicacions es queden amb el responsable anterior, perquè les seves carpetes no es poden fer servir amb el nou responsable: {apps}.",
+  "systemEntries.hostMove.schedulesOff":
+    "Aquestes programacions estan desactivades, perquè les seves carpetes no es poden fer servir amb el nou responsable: {schedules}. La seva carpeta ara és {folder}. Revisa-la i torna-les a activar.",
   "systemEntries.hostMove.failed":
     "El canvi de responsable ha fallat, i no ha canviat res: {reason}",
   "systemEntries.hostMove.moving":
@@ -5290,6 +5292,10 @@ Coses que pots fer per ell:
     "No es pot reprendre aquesta execució d'OpenCode perquè la seva programació es va eliminar i ja no es pot resoldre el seu perfil d'entorn compartit.",
   "systemEntries.scheduleRun.stoppedByPack":
     "Execució aturada: el paquet de permisos de {member} només permet programacions que envien un missatge a un agent.",
+  "systemEntries.scheduleRun.hostMoving":
+    "Aquesta programació s'està movent a un altre usuari del sistema. Torna-ho a provar quan acabi.",
+  "systemEntries.scheduleRun.oldHost":
+    "Aquesta execució no pot continuar, perquè es va executar com un altre usuari del sistema.",
   "systemEntries.scheduleRun.jobDeleted":
     "Execució aturada: s'ha eliminat la programació.",
   "systemEntries.scheduleRun.sendFailed": "No s'ha pogut enviar: {error}",

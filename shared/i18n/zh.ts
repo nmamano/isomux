@@ -4282,6 +4282,8 @@ export const zh: Catalog = {
     "在新负责人下，智能体无法在 {from} 中工作，所以现在在 {to} 中工作。",
   "systemEntries.hostMove.appsStayed":
     "这些应用留给之前的负责人，因为在新负责人下无法使用它们的文件夹：{apps}。",
+  "systemEntries.hostMove.schedulesOff":
+    "这些定时任务已停用，因为在新负责人下无法使用它们的文件夹：{schedules}。它们的文件夹现在是 {folder}。请检查后重新启用。",
   "systemEntries.hostMove.failed": "更换负责人失败，没有任何更改：{reason}",
   "systemEntries.hostMove.moving":
     "智能体正在移动到另一个系统用户。请在移动结束后重试。",
@@ -4700,6 +4702,10 @@ export const zh: Catalog = {
     "无法继续此 OpenCode 运行：其定时任务已删除，共享环境配置文件也无法再解析。",
   "systemEntries.scheduleRun.stoppedByPack":
     "运行已停止：{member} 的权限包只允许向智能体发送消息的计划。",
+  "systemEntries.scheduleRun.hostMoving":
+    "此定时任务正在移动到另一个系统用户。请在移动结束后重试。",
+  "systemEntries.scheduleRun.oldHost":
+    "此运行无法继续，因为它是以另一个系统用户的身份运行的。",
   "systemEntries.scheduleRun.jobDeleted": "运行已停止：定时任务已删除。",
   "systemEntries.scheduleRun.sendFailed": "发送失败：{error}",
   "systemEntries.scheduleRun.commandStartFailed": "无法启动命令：{error}",

@@ -12,7 +12,7 @@
 // The rule: from the start of the switch no work starts for an agent of the
 // member, and what ran before has ENDED when the switch goes on. A switch
 // that fails leaves the agents as they were.
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -694,5 +694,95 @@ describe("the removal of a member", () => {
       w.alice.id,
       w.alice.id,
     ]);
+  }, 30_000);
+});
+
+// Both managers' agents run on the office's host, so no file moves.
+describe("a manager change on one host", () => {
+  // MUTANTS: a claim of one manager only (dies on the other one's go-on); a
+  // release before the made records pass (dies on the same, or on the owner).
+  it("lets no switch of either manager start until what the agent made has passed too", async () => {
+    const w = await world("on", { session: { hangOnClose: true } });
+    w.am._testSetConsumerDrainTimeout(20_000);
+    // A switch that does start fails soon, at its hold or right after it.
+    setHostWorkLimitsForTests({ forceAfterMs: 20, failAfterMs: 300 });
+    w.deps({
+      appsLeave: async () => {
+        throw new Error("stand-in: the switch started");
+      },
+    });
+    const bob = await w.inRoom("SwitchBob");
+    const job = w.srv.cronjobManager.addCronjob({
+      name: "Made",
+      schedule: { type: "interval", minutes: 60 },
+      prompt: "do the thing",
+      cwd: newFolder(),
+      agentType: "claude",
+      modelFamily: "opus",
+      effort: "medium",
+      permissionMode: "bypassPermissions",
+      username: w.alice.username,
+      userId: w.alice.id,
+      createdByAgentId: w.id,
+    });
+    const madeOf = () =>
+      w.srv.cronjobManager.listCronjobs().find((one) => one.id === job.id)!
+        .userId;
+    await w.say("HELLO");
+    const [engine] = w.sessionsOf(w.id);
+    const changed = call(
+      w.srv,
+      "PUT",
+      `/api/agents/${w.id}/manager`,
+      w.owner.auth,
+      { userId: bob.id },
+    );
+    // The enabling condition: the agent is Bob's, its schedule is not, and
+    // the change waits for the engine.
+    await until(() => engine.closed, "the change closed the engine");
+    expect([w.am.getAgent(w.id)!.userId, madeOf()]).toEqual([
+      bob.id,
+      w.alice.id,
+    ]);
+    for (const { id } of [w.alice, bob]) {
+      const { status, body } = await w.goOn(id);
+      expect([status, body.error]).toEqual(MOVING);
+    }
+    // Every session of the agent hangs at its close.
+    const end = setInterval(() => {
+      for (const s of w.sessionsOf(w.id)) if (s.closed) s.endStream();
+    }, 5);
+    unblock.push(() => clearInterval(end));
+    expect((await changed).status).toBe(200);
+    expect(madeOf()).toBe(bob.id);
+    w.deps();
+    const freed = w.goOn(w.alice.id);
+    w.appsLeft();
+    expect((await freed).body).toMatchObject({ ok: true });
+  }, 30_000);
+
+  // MUTANT: a release only after a change that worked (dies on the go-on).
+  it("that fails lets a switch start again", async () => {
+    const w = await world("on");
+    const bob = await w.inRoom("SwitchBob");
+    const write = spyOn(w.am, "setManager").mockImplementation(async () => {
+      throw new Error("stand-in: the write failed");
+    });
+    try {
+      const { status } = await call(
+        w.srv,
+        "PUT",
+        `/api/agents/${w.id}/manager`,
+        w.owner.auth,
+        { userId: bob.id },
+      );
+      expect([status, write.mock.calls.length]).toEqual([500, 1]);
+    } finally {
+      write.mockRestore();
+    }
+    expect(w.am.getAgent(w.id)!.userId).toBe(w.alice.id);
+    const freed = w.goOn(w.alice.id);
+    w.appsLeft();
+    expect((await freed).body).toMatchObject({ ok: true });
   }, 30_000);
 });

@@ -259,9 +259,9 @@ describe("an isolated member's session run, changed inside its start's await", (
 });
 
 describe("an isolated member's command run, with a pack saved inside its folder check", () => {
-  // A pack save turns her job off but cannot end a command run (it has no
-  // kill handle); the recheck after the folder check is what refuses it.
-  // MUTANT: a recheck with no pack term (dies: the command runs).
+  // A pack save turns her job off, which ends its run with the pack's reason:
+  // after the folder check nothing starts.
+  // MUTANT: endJobRuns that leaves a command run alone (dies on the key).
   for (const save of [false, true])
     it(`${save ? "is refused with the pack's reason and runs nothing" : "runs when no pack is saved"}`, async () => {
       const o = await office();
@@ -334,7 +334,7 @@ describe("an isolated member's command run, with a pack saved inside its folder 
           save
             ? {
                 ran: false,
-                key: "systemEntries.scheduleRun.aboveMemberCeiling",
+                key: "systemEntries.scheduleRun.stoppedByPack",
               }
             : { ran: true, key: null },
         );

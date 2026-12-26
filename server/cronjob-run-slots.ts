@@ -14,6 +14,11 @@ import type { BackendSession } from "./backends/types.ts";
 export interface SessionRun {
   // The process guard stopped the run's processes (process-guard.ts).
   processesStopped?: { at: number; line: LogText };
+  // Stops the turn, then closes the session (cronjob-host-hold.ts). A run
+  // that is stopped from outside sets stopTurn before its end; any other end
+  // closes the session.
+  stop: () => void;
+  stopTurn?: true;
   kind: "session";
   jobId: string;
   runId: string;
@@ -75,6 +80,10 @@ export interface CommandRun {
   jobId: string;
   runId: string;
   trigger: CronjobRun["trigger"];
+  // Its command was started: a run that is stopped ends with it.
+  started?: true;
+  // Why the command was stopped: the run fails with this.
+  stopped?: LogText;
 }
 
 // A session job's run of an isolated member from its record to its session
@@ -120,11 +129,11 @@ export function createRunSlots() {
         .map(sessionOwner)
         .filter((a): a is SessionRun => a !== null);
     },
-    // The runs that wait for their session start (PreparingRun).
-    preparingOwners(): PreparingRun[] {
-      const found: PreparingRun[] = [];
+    // The live runs of job `jobId`.
+    ownersOf(jobId: string): RunOwner[] {
+      const found: RunOwner[] = [];
       for (const slot of slots.values())
-        if (slot.kind === "running" && slot.owner.kind === "preparing")
+        if (slot.kind === "running" && slot.owner.jobId === jobId)
           found.push(slot.owner);
       return found;
     },

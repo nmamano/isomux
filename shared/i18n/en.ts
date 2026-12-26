@@ -4675,6 +4675,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The agent cannot work in {from} under its new manager, so it now works in {to}.",
   "systemEntries.hostMove.appsStayed":
     "These apps stay with the previous manager, because their folders cannot be used under the new manager: {apps}.",
+  "systemEntries.hostMove.schedulesOff":
+    "These schedules are off, because their folders cannot be used under the new manager: {schedules}. Their folder is now {folder}. Check it, then turn them on.",
   "systemEntries.hostMove.failed":
     "The manager change failed, and nothing changed: {reason}",
   "systemEntries.hostMove.moving":
@@ -5140,6 +5142,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Cannot resume this OpenCode run because its schedule was deleted and its shared environment profile can no longer be resolved.",
   "systemEntries.scheduleRun.stoppedByPack":
     "Run stopped: {member}'s permission pack allows only schedules that message an agent.",
+  "systemEntries.scheduleRun.hostMoving":
+    "This schedule is moving to another OS user. Try again when the move has ended.",
+  "systemEntries.scheduleRun.oldHost":
+    "This run cannot continue, because it ran as another OS user.",
   "systemEntries.scheduleRun.jobDeleted":
     "Run stopped: the schedule was deleted.",
   "systemEntries.scheduleRun.sendFailed": "Failed to send: {error}",

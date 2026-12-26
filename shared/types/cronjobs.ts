@@ -107,6 +107,10 @@ export interface Cronjob {
   // at a fire at or after it, and when a member changes the schedule or
   // turns the job on.
   limitWaitUntil?: number;
+  // How often its owner changed to a member whose agents run as another OS
+  // user (absent: never). The server's own count: a run of an older count
+  // takes no follow-up and no edit.
+  hostChanges?: number;
 }
 
 // A cronjob as its viewer receives it. canManage is the run/edit/delete
@@ -160,6 +164,8 @@ export interface CronjobRun {
   // ended (absent when it could not start).
   commandSnapshot?: string;
   commandResult?: CronjobCommandResult;
+  // The schedule's hostChanges at the start of the run.
+  hostChanges?: number;
 }
 
 // How a command job's command ended. output is the tail of stdout and

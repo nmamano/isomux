@@ -23,6 +23,7 @@ import {
   memberPlaceRunning,
   releaseMemberMoves,
   memberUsersSupport,
+  setMemberScheduleHold,
   setMemberUserAdminDeps,
   type MemberUserAdminDeps,
   type MovedInDeps,
@@ -154,6 +155,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setMemberUserAdminDeps(null);
+  setMemberScheduleHold(null);
   setMemberHostDeps(null);
   resetMemberHosts();
   rmSync(memberOsUsersPath(), { force: true });
@@ -841,6 +843,44 @@ describe("go-on moves the member's files", () => {
     for (const name of ["connect", "stage", "pins"])
       expect([name, seen[name]]).toEqual([name, "isolated"]);
     expect(memberOsUserState(alice).kind).toBe("isolated");
+  });
+
+  // The hold of the agents stops the OpenCode servers last: a schedule's work
+  // that ends after it could start one again on the old host.
+  it("holds the member's schedules at once, waits for their end before it holds the agents, and releases both, also when one of them fails", async () => {
+    for (const fail of [null, "schedules", "agents"]) {
+      const alice = member("Alice");
+      const ended = Promise.withResolvers<void>();
+      moveDeps(alice, undefined, [true], {
+        holdMember: async () => {
+          steps.push("hold");
+          if (fail === "agents") throw new Error("the agents did not end");
+        },
+      });
+      setMemberScheduleHold((userId) => {
+        steps.push(`hold schedules of ${userId === alice ? "her" : userId}`);
+        return {
+          ended: ended.promise,
+          release: () => void steps.push("release schedules"),
+        };
+      });
+      const answer = goOn(alice);
+      await Bun.sleep(20);
+      expect([fail, ...steps]).toEqual([fail, "hold schedules of her"]);
+      if (fail === "schedules")
+        ended.reject(new Error("a schedule did not end"));
+      else ended.resolve();
+      const { body } = await answer;
+      expect([fail, body.ok]).toEqual([fail, fail === null]);
+      expect([
+        fail,
+        steps.includes("plan"),
+        steps.filter((step) => step === "release schedules").length,
+        steps.filter((step) => step === "release").length,
+      ]).toEqual([fail, fail === null, 1, 1]);
+      if (fail) expect(String(body.reason)).toContain("did not end");
+      forgetMemberOsUser(alice);
+    }
   });
 
   // Task 0410d3d9: what stayed in the office is a warning of the answer, and

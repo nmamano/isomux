@@ -210,11 +210,7 @@ import { sessionIsolationForm } from "./process-isolation-state.ts";
 import { agentMakesSchedules } from "./cron-agent-limits.ts";
 import { memoryStore, type MemoryScopeRef } from "./memory-store.ts";
 import { randomOutfit } from "../shared/outfit-options.ts";
-import {
-  officeAgentHost,
-  type AgentChild,
-  type AgentHost,
-} from "./agent-host.ts";
+import { officeAgentHost, type AgentHost } from "./agent-host.ts";
 import {
   AgentMovingError,
   agentMovePhase,
@@ -224,7 +220,6 @@ import {
   setAgentMovePhase,
   setMemberSwitchPhase,
 } from "./agent-host-work.ts";
-import { RUNNER_KILL_GRACE_MS } from "./agent-runner/frames.ts";
 import { usageAccountKey } from "./usage-account.ts";
 import type { BrowserResult } from "./browser-actions.ts";
 import type { ComputerActResult } from "./computer-service.ts";
@@ -266,7 +261,7 @@ import {
   terminalEnv,
   type TerminalDeps,
 } from "./terminal.ts";
-import { startAskRun, type AskRunResult } from "./ask-command-runner.ts";
+import { startAskRunOn, type AskRunResult } from "./ask-command-runner.ts";
 import {
   createCommandHandling,
   type CommandSender,
@@ -11811,33 +11806,14 @@ export function createAgentManager(deps: ManagerDeps) {
     hostWork.assertMayStart(agentId);
     const { shell, env } = terminalEnv(managed, terminalDeps);
     const host = hostFor(managed.info.userId);
-    let child: AgentChild | null = null;
-    let ended = false;
-    // No await before the track: startAskRun spawns in this step.
-    const run = startAskRun({
+    // No await before the track: startAskRunOn spawns in this step.
+    const { run, work } = startAskRunOn(host, "a command run", {
       command,
       cwd: managed.info.cwd,
       env: { ...env, TERM: "dumb" },
       shell,
-      spawn: (argv, options) => (child = host.spawnChild(argv, options)),
     });
-    hostWork.track(agentId, {
-      what: "a command run",
-      done: run
-        .then(({ done }) => done)
-        .catch(() => {})
-        .then(async () => {
-          if (!ended) return;
-          // The rest of its group, when the command itself ended first. A
-          // runner ends that after the exit, within its own grace.
-          child?.signalGroup("SIGKILL");
-          if (host.kind === "runner") await Bun.sleep(RUNNER_KILL_GRACE_MS);
-        }),
-      end: (force) => {
-        ended = true;
-        child?.signalGroup(force ? "SIGKILL" : "SIGTERM");
-      },
-    });
+    hostWork.track(agentId, work);
     return run;
   }
 

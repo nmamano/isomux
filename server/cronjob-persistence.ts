@@ -3,7 +3,7 @@
 //
 //   ~/.isomux/cronjobs/
 //     cronjobs.json                    Cronjob[] config
-//     cronjob-history.json             { id -> { lastName } } for deleted-cronjob name preservation
+//     cronjob-history.json             { id -> { lastName, hostChanges?, ownerIsolated? } } of deleted cronjobs
 //     <jobId>/
 //       runs.json                      CronjobRun[] index
 //       <runId>/
@@ -144,7 +144,16 @@ export function saveCronjobsOrThrow(cronjobs: Cronjob[]) {
   atomicWriteFileSync(CRONJOBS_FILE, JSON.stringify(cronjobs, null, 2));
 }
 
-export type CronjobHistory = Record<string, { lastName: string }>;
+export type CronjobHistory = Record<
+  string,
+  {
+    lastName: string;
+    // Written at the delete, for a follow-up to an old run: the schedule's
+    // hostChanges, and whether its owner had an OS user of their own.
+    hostChanges?: number;
+    ownerIsolated?: true;
+  }
+>;
 
 export function loadCronjobHistory(): CronjobHistory {
   try {
