@@ -3,7 +3,6 @@
 // and app visibility facts with their audience-change announcements. Moved
 // out of server/isomux-office.ts, which creates it once at module load.
 import type { ServerWebSocket } from "bun";
-import { homedir } from "os";
 import {
   type AgentAccess,
   agentAccessOf,
@@ -31,8 +30,8 @@ import {
   roomFolderSharers,
   stateFolderRefusal,
   type FolderAnswer,
+  type FolderRuleOpts,
   type FolderRuleState,
-  providerHomesOf,
 } from "./agent-folder-rules.ts";
 import {
   folderRefusalOf,
@@ -40,6 +39,8 @@ import {
   roomChangeAnswer,
 } from "./policy/folders.ts";
 import { appOpenAllowed, loadAppOpenFacts } from "./policy/apps.ts";
+import { createRuleHomes, type RuleHomes } from "./folder-rule-homes.ts";
+import { createMemberRealPaths } from "./member-real-paths.ts";
 import type { SpawnAccessRefusal } from "./agent-manager.ts";
 import { resolveAgentEngineSettings } from "./agent-validators.ts";
 import {
@@ -317,6 +318,13 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     return user?.role === "member" && !!user.pack;
   }
 
+  // What confinedFolderRefusal needs to know of an agent's manager `userId`.
+  function folderRuleOptsFor(
+    userId: string | null | undefined,
+  ): FolderRuleOpts {
+    return { roomFolderOnly: roomFolderOnlyFor(userId), managerId: userId };
+  }
+
   // The stop an agent counts at in the folder rules: under its manager's
   // pack, at most the pack's agent ceiling, where the clamp puts it
   // (member-ceiling.ts). So agents the clamp moves down at once are judged
@@ -329,14 +337,36 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     return ceiling && !stopIncludes(ceiling, access) ? ceiling : access;
   }
 
+  const ruleHomes = createRuleHomes();
+  const memberRealPaths = createMemberRealPaths();
+
   // What the folder rules check against (agent-folder-rules.ts).
   function folderRuleState(): FolderRuleState & {
     agents: (AgentInfo & { access: AgentAccess })[];
   } {
+    let folders: RuleHomes | null = null;
+    const protectedFolders = () => (folders ??= ruleHomes.all());
     return {
       stateRoot: STATE_ROOT,
-      home: homedir(),
-      providerHomes: providerHomesOf(),
+      // Read only for an agent at the folder or web stop.
+      get homes() {
+        return protectedFolders().homes;
+      },
+      get providerHomes() {
+        return protectedFolders().engineHomes;
+      },
+      get homesComplete() {
+        return protectedFolders().complete;
+      },
+      memberPathsOf: (managerId) => {
+        const own = ruleHomes.ofOsUserOf(managerId);
+        return (
+          own && {
+            own: [...own.homes, ...own.engineHomes],
+            real: (paths) => memberRealPaths(managerId!, paths),
+          }
+        );
+      },
       agents: agentManager
         .getAllAgents()
         .map((agent) => ({ ...agent, access: ruleStopOf(agent) })),
@@ -371,9 +401,12 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
       };
     const state = folderRuleState();
     const message = stopHasFolder(access)
-      ? confinedFolderRefusal({ id: "", name, roomId }, cwd, state, {
-          roomFolderOnly: roomFolderOnlyFor(userId),
-        })
+      ? confinedFolderRefusal(
+          { id: "", name, roomId },
+          cwd,
+          state,
+          folderRuleOptsFor(userId),
+        )
       : folderOverlapRefusal(cwd, { id: "", roomId, access }, state);
     return message
       ? (folderRefusalOf(message, FOLDER_NOT_ALLOWED) as SpawnAccessRefusal)
@@ -392,7 +425,7 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
         agent,
         agent.cwd,
         folderRuleState(),
-        { roomFolderOnly: roomFolderOnlyFor(agent.userId) },
+        folderRuleOptsFor(agent.userId),
       );
       if (message)
         return folderRefusalOf(
@@ -444,9 +477,12 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     const state = folderRuleState();
     const access = agentAccessOf(agent);
     return stopHasFolder(access)
-      ? confinedFolderRefusal(agent, cwd, state, {
-          roomFolderOnly: roomFolderOnlyFor(agent.userId),
-        })
+      ? confinedFolderRefusal(
+          agent,
+          cwd,
+          state,
+          folderRuleOptsFor(agent.userId),
+        )
       : folderOverlapRefusal(
           cwd,
           { id: agent.id, roomId: agent.roomId, access },
@@ -465,9 +501,12 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     const inState = stateFolderRefusal(cwd, STATE_ROOT);
     if (inState) return inState;
     if (!stopHasFolder(agentAccessOf(agent))) return null;
-    return confinedFolderRefusal(agent, cwd, folderRuleState(), {
-      roomFolderOnly: roomFolderOnlyFor(agent.userId),
-    });
+    return confinedFolderRefusal(
+      agent,
+      cwd,
+      folderRuleState(),
+      folderRuleOptsFor(agent.userId),
+    );
   }
 
   // The refusal for `agent` to leave its room when it shares the room's

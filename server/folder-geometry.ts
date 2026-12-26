@@ -4,30 +4,38 @@
 // only their answers: Cedar never reads a path (task 00d83732 slice 14).
 
 import { realpathSync } from "fs";
-import { homedir } from "os";
-import { join, resolve, sep } from "path";
+import { basename, dirname, join, resolve, sep } from "path";
+import { errCode } from "../shared/errors.ts";
 
-// The provider homes of an environment: the Claude config dir, the Codex
-// home and the OpenCode config and data dirs.
-export function providerHomesOf(
-  env: Record<string, string | undefined> = process.env,
-  home: string = homedir(),
-): string[] {
-  return [
-    env.CLAUDE_CONFIG_DIR || join(home, ".claude"),
-    env.CODEX_HOME || join(home, ".codex"),
-    join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode"),
-    join(env.XDG_DATA_HOME || join(home, ".local", "share"), "opencode"),
-  ];
+// The real path, so a symlink is judged by where it points. The part of a
+// path that does not exist yet is added to the real path of its nearest
+// parent that does: a folder made there later is judged now. `seen` keeps the
+// answers of one check, which asks for many folders below the same homes.
+function real(path: string, seen?: Map<string, string>): string {
+  const at = resolve(path);
+  const known = seen?.get(at);
+  if (known !== undefined) return known;
+  let to: string;
+  try {
+    to = realpathSync(at);
+  } catch {
+    const up = dirname(at);
+    to = up === at ? at : join(real(up, seen), basename(at));
+  }
+  seen?.set(at, to);
+  return to;
 }
 
-// The real path, so a symlink is judged by where it points. A path that does
-// not exist yet is judged as written.
-function real(path: string): string {
+// The office cannot tell where the path leads: it may not look inside a
+// folder on the way (a member's private home). A path that is only not there
+// is known.
+export function officeCannotResolve(path: string): boolean {
   try {
-    return realpathSync(resolve(path));
-  } catch {
-    return resolve(path);
+    realpathSync(resolve(path));
+    return false;
+  } catch (error) {
+    const code = errCode(error);
+    return code !== "ENOENT" && code !== "ENOTDIR";
   }
 }
 
@@ -47,7 +55,8 @@ function overlaps(a: string, b: string): boolean {
 export interface FolderGeometry {
   // The path as written, made absolute.
   resolve: (path: string) => string;
-  real: (path: string) => string;
+  // `seen`: the answers given so far in the same check.
+  real: (path: string, seen?: Map<string, string>) => string;
   inside: (child: string, parent: string) => boolean;
   overlaps: (a: string, b: string) => boolean;
 }

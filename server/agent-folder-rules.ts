@@ -1,8 +1,9 @@
 // The folder rules of the folder and web stops (task e77304b1). An agent at
 // those stops keeps its files in its own folder, and its file tools reach
-// nothing outside it. The folder must therefore hold no office state, no
-// provider home and no other agent's, schedule's or app's folder, and no
-// other agent, schedule or app may work inside it. The one exception: agents
+// nothing outside it. The folder must therefore be no home, hold no office
+// state, no provider home of the office or of any member
+// (folder-rule-homes.ts) and no other agent's, schedule's or app's folder,
+// and no other agent, schedule or app may work inside it. The one exception: agents
 // below Standard of one room share that room's folder (task 329974fe). Under
 // a member's permission pack, a folder agent's folder is its room's folder.
 // No agent, schedule or app at any stop works inside the office state.
@@ -16,7 +17,6 @@ import {
   type FolderAnswer,
 } from "./policy/folders.ts";
 
-export { providerHomesOf } from "./folder-geometry.ts";
 export {
   FOLDER_RULES_UNCHECKED,
   folderText,
@@ -39,11 +39,34 @@ export interface FolderRuleWorkload {
   cwd: string;
 }
 
+export interface FolderRuleMemberPaths {
+  // The homes and engine folders of the members on that OS user. Only a path
+  // that overlaps one of them, and the folder under check, is asked.
+  own: string[];
+  // The real path of each, or null when the runner gave no answer.
+  real: (paths: readonly string[]) => ReadonlyMap<string, string> | null;
+}
+
+export interface FolderRuleOpts {
+  // The agent's manager is a member with a permission pack.
+  roomFolderOnly: boolean;
+  managerId: string | null | undefined;
+}
+
 export interface FolderRuleState {
   stateRoot: string;
-  home: string;
-  // The Claude, Codex and OpenCode homes of the server user.
+  // The homes of the server user and of every member with their own OS user.
+  homes: string[];
+  // The folders that hold an engine's settings, of the office and of every
+  // member (folder-rule-homes.ts).
   providerHomes: string[];
+  // False: `homes` or `providerHomes` may lack a path, so no folder passes.
+  homesComplete: boolean;
+  // How a folder of an agent that `managerId` manages is resolved where the
+  // office cannot read: null when the manager has no OS user of their own.
+  memberPathsOf: (
+    managerId: string | null | undefined,
+  ) => FolderRuleMemberPaths | null;
   agents: FolderRuleAgent[];
   // The resolved folder of room `roomId`, or null when it has none.
   roomCwd: (roomId: string) => string | null;
@@ -84,7 +107,7 @@ export function confinedFolderRefusal(
   agent: Pick<FolderRuleAgent, "id" | "name" | "roomId">,
   folder: string,
   state: FolderRuleState,
-  opts: { roomFolderOnly: boolean } = { roomFolderOnly: false },
+  opts: FolderRuleOpts,
 ): FolderAnswer {
   return keepAnswer(agent, folder, state, opts);
 }

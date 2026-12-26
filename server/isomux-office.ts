@@ -1637,6 +1637,7 @@ const memberCeiling = createMemberCeiling({
   folderRefusal: (agent) =>
     confinedFolderRefusal(agent, agent.cwd, folderRuleState(), {
       roomFolderOnly: true,
+      managerId: agent.userId,
     }),
   setAccess: (agentId, grant) => agentManager.moveAccessDown(agentId, grant),
 });

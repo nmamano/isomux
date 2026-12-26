@@ -6,13 +6,16 @@
 // only (and node's fs and path), so the oracle and its geometry do not move
 // with the live code. It is the oracle of the folder grid
 // (server/policy/folders.test.ts). A later change to a folder rule edits
-// rules/folder.cedar and this copy in the same commit.
+// rules/folder.cedar and this copy in the same commit. The copy judges what
+// the office can read and lists that are complete: a member's runner
+// (memberPathsOf) and homesComplete are not in it.
 
 import { realpathSync } from "fs";
-import { resolve, sep } from "path";
+import { basename, dirname, join, resolve, sep } from "path";
 import type { AgentAccess } from "../../shared/agent-access.ts";
 import type {
   FolderRuleAgent,
+  FolderRuleOpts,
   FolderRuleState,
 } from "../agent-folder-rules.ts";
 
@@ -37,13 +40,16 @@ function stopHasFolder(access: AgentAccess): boolean {
   return access === "folder" || access === "web";
 }
 
-// The real path, so a symlink is judged by where it points. A path that does
-// not exist yet is judged as written.
+// The real path, so a symlink is judged by where it points. The part of a
+// path that does not exist yet is added to the real path of its nearest
+// parent that does.
 function real(path: string): string {
+  const at = resolve(path);
   try {
-    return realpathSync(resolve(path));
+    return realpathSync(at);
   } catch {
-    return resolve(path);
+    const up = dirname(at);
+    return up === at ? at : join(real(up), basename(at));
   }
 }
 
@@ -83,17 +89,17 @@ export function frozenConfinedFolderRefusal(
   agent: Pick<FolderRuleAgent, "id" | "name" | "roomId">,
   folder: string,
   state: FolderRuleState,
-  opts: { roomFolderOnly: boolean } = { roomFolderOnly: false },
+  opts: FolderRuleOpts,
 ): string | null {
   const dir = real(folder);
   // The home folder first: it usually holds the office state too, and the
   // home folder is what the member picked.
-  if (dir === real(state.home))
-    return `The folder of ${agent.name} may not be the home folder.`;
+  if (state.homes.some((home) => dir === real(home)))
+    return `The folder of ${agent.name} may not be a home folder. Choose a project folder in it.`;
   if (overlaps(dir, real(state.stateRoot)))
     return `The folder of ${agent.name} may not hold the office state or sit inside it.`;
   if (state.providerHomes.some((home) => overlaps(dir, real(home))))
-    return `The folder of ${agent.name} may not hold a Claude, Codex or OpenCode home or sit inside one.`;
+    return `The folder of ${agent.name} may not hold a Claude, Codex or OpenCode home or sit inside one. Choose another folder.`;
   if (opts.roomFolderOnly) {
     const room = state.roomCwd(agent.roomId);
     if (room === null)

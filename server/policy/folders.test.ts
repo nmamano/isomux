@@ -41,17 +41,12 @@ import {
   confinedFolderRefusal,
   folderOverlapRefusal,
   isFolderFailure,
-  providerHomesOf as rulesProviderHomesOf,
   stateFolderRefusal,
   type FolderAnswer,
   type FolderRuleAgent,
   type FolderRuleState,
 } from "../agent-folder-rules.ts";
-import {
-  liveFolderGeometry,
-  providerHomesOf,
-  type FolderGeometry,
-} from "../folder-geometry.ts";
+import { liveFolderGeometry, type FolderGeometry } from "../folder-geometry.ts";
 import {
   frozenConfinedFolderRefusal,
   frozenFolderOverlapRefusal,
@@ -106,6 +101,7 @@ const T = realpathSync(mkdtempSync(join(tmpdir(), "folders-grid-")));
 afterAll(() => rmSync(T, { recursive: true, force: true }));
 
 const HOME = join(T, "home");
+const OTHER_HOME = join(T, "other-home");
 const STATE = join(HOME, "state");
 const PROVIDER = join(HOME, ".claude");
 const W = join(T, "w");
@@ -118,6 +114,7 @@ const APP = join(W, "app");
 const OTHER = join(W, "other");
 const MISSING = join(W, "missing");
 for (const dir of [
+  OTHER_HOME,
   join(STATE, "sub"),
   join(PROVIDER, "sub"),
   join(ROOM, "sub"),
@@ -221,13 +218,17 @@ const PLACES: Place[] = [
 
 const stateOf = (place: Place): FolderRuleState => ({
   stateRoot: STATE,
-  home: HOME,
+  homes: [OTHER_HOME, HOME],
   providerHomes: [PROVIDER, join(HOME, ".codex")],
+  homesComplete: true,
+  memberPathsOf: () => null,
   agents: place.agents,
   roomCwd: (roomId) => ROOM_CWD[roomId] ?? null,
   schedules: place.schedules,
   apps: place.apps,
 });
+
+const ANY_FOLDER = { roomFolderOnly: false, managerId: null };
 
 const FOLDERS = [
   T,
@@ -345,7 +346,7 @@ describe("folder.keep: the Cedar rules", () => {
       for (const actor of KEEP_ACTORS)
         for (const roomFolderOnly of [false, true])
           for (const folder of FOLDERS) {
-            const opts = { roomFolderOnly };
+            const opts = { roomFolderOnly, managerId: null };
             const cell = `${place.name} / ${actor.id}@${actor.roomId}${roomFolderOnly ? " rfo" : ""} / ${folder.slice(T.length) || "/"}`;
             const ts = frozenConfinedFolderRefusal(actor, folder, state, opts);
             const live = confinedFolderRefusal(actor, folder, state, opts);
@@ -395,11 +396,11 @@ describe("folder.keep: the Cedar rules", () => {
   test("a home folder apart from the state and the provider homes is refused", () => {
     const home = join(T, "home-apart");
     mkdirSync(home, { recursive: true });
-    const state = { ...stateOf(PLACES[0]), home };
+    const state = { ...stateOf(PLACES[0]), homes: [HOME, home] };
     const wrong: string[] = [];
     for (const actor of KEEP_ACTORS)
       for (const roomFolderOnly of [false, true]) {
-        const opts = { roomFolderOnly };
+        const opts = { roomFolderOnly, managerId: null };
         const ts = frozenConfinedFolderRefusal(actor, home, state, opts);
         const live = confinedFolderRefusal(actor, home, state, opts);
         if (ts === null || live !== ts)
@@ -409,9 +410,12 @@ describe("folder.keep: the Cedar rules", () => {
       }
     expect(wrong).toEqual([]);
     // Enabling condition: no other fact refuses it.
-    const { resource } = loadKeepFacts(KEEP_ACTORS[0], home, state, {
-      roomFolderOnly: false,
-    }).request;
+    const { resource } = loadKeepFacts(
+      KEEP_ACTORS[0],
+      home,
+      state,
+      ANY_FOLDER,
+    ).request;
     expect(resource).toEqual({
       isHome: true,
       insideState: false,
@@ -435,16 +439,49 @@ describe("folder.keep: the Cedar rules", () => {
       resolve(LINK_PROVIDER).startsWith(PROVIDER),
     ]).toEqual([false, false]);
     const facts = (folder: string) =>
-      loadKeepFacts(actor, folder, state, { roomFolderOnly: false }).request
-        .resource;
+      loadKeepFacts(actor, folder, state, ANY_FOLDER).request.resource;
     expect([
       facts(LINK_STATE).overlapsState,
       facts(LINK_PROVIDER).overlapsProviderHome,
       loadStateFacts(LINK_STATE, STATE).resource.insideState,
     ]).toEqual([true, true, true]);
     for (const folder of [LINK_STATE, LINK_PROVIDER])
-      expect(confinedFolderRefusal(actor, folder, state)).toBeString();
+      expect(
+        confinedFolderRefusal(actor, folder, state, ANY_FOLDER),
+      ).toBeString();
     expect(stateFolderRefusal(LINK_STATE, STATE)).toBeString();
+  });
+
+  // An engine folder that is not there yet, below a link: the folder the link
+  // leads to would hold it. MUTANT: a path that does not exist is judged as
+  // written, in the geometry or in the frozen copy.
+  test("a part that does not exist yet is judged below where its parent points", () => {
+    const target = join(T, "dotfiles", "config");
+    mkdirSync(target, { recursive: true });
+    const home = join(T, "linked-home");
+    mkdirSync(home);
+    symlinkSync(target, join(home, ".config"));
+    const engine = join(home, ".config", "opencode");
+    const state = { ...stateOf(PLACES[0]), providerHomes: [engine] };
+    // Enabling condition: the engine folder is not there.
+    expect(existsSync(engine)).toBe(false);
+    for (const [folder, refused] of [
+      [target, true],
+      [join(target, "opencode", "plugins"), true],
+      [join(target, "other"), false],
+      [join(home, "project"), false],
+    ] as const) {
+      const live = confinedFolderRefusal(
+        KEEP_ACTORS[0],
+        folder,
+        state,
+        ANY_FOLDER,
+      );
+      expect([folder, typeof live === "string"]).toEqual([folder, refused]);
+      expect(
+        frozenConfinedFolderRefusal(KEEP_ACTORS[0], folder, state, ANY_FOLDER),
+      ).toBe(live as string | null);
+    }
   });
 
   // C5 and the sharer rule, stated without the oracle. MUTANT: a rule edit
@@ -457,6 +494,7 @@ describe("folder.keep: the Cedar rules", () => {
         { id: "actor", name: "Actor", roomId },
         folder,
         place(agents),
+        ANY_FOLDER,
       ) === null;
     // Agents below Standard of one room share its folder.
     expect(keeps([agent("x", "office", "A", ROOM)])).toBe(true);
@@ -477,9 +515,7 @@ describe("folder.keep: the Cedar rules", () => {
         { id: "a", name: "A", roomId: "N" },
         OTHER,
         place([]),
-        {
-          roomFolderOnly: true,
-        },
+        { roomFolderOnly: true, managerId: null },
       ) === null,
     ).toBe(false);
     expect(
@@ -487,6 +523,7 @@ describe("folder.keep: the Cedar rules", () => {
         { id: "a", name: "A", roomId: "N" },
         OTHER,
         place([]),
+        ANY_FOLDER,
       ) === null,
     ).toBe(true);
   });
@@ -657,8 +694,10 @@ function lyingGeometry(lies: {
 
 const G_STATE: FolderRuleState = {
   stateRoot: "/g/state",
-  home: "/g/home",
+  homes: ["/g/home"],
   providerHomes: ["/g/prov"],
+  homesComplete: true,
+  memberPathsOf: () => null,
   agents: [agent("o", "folder", "B", "/g/other")],
   roomCwd: (roomId) => (roomId === "A" ? "/g/room" : null),
   schedules: [{ name: "s", cwd: "/g/sched" }],
@@ -666,8 +705,7 @@ const G_STATE: FolderRuleState = {
 };
 const G_ACTOR = { id: "actor", name: "Actor", roomId: "A" };
 const gKeep = (geo: FolderGeometry, folder = "/g/f") =>
-  loadKeepFacts(G_ACTOR, folder, G_STATE, { roomFolderOnly: false }, geo)
-    .request;
+  loadKeepFacts(G_ACTOR, folder, G_STATE, ANY_FOLDER, geo).request;
 
 describe("folder.*: the loader passes the geometry's answers straight to Cedar (P2)", () => {
   // Each lie flips one relation the geometry answers, against the truth of
@@ -754,35 +792,17 @@ describe("folder.*: the loader passes the geometry's answers straight to Cedar (
     });
     expect(gKeep(nested, "/g/state/x").resource.overlapsState).toBe(false);
     expect(
-      keepAnswer(
-        G_ACTOR,
-        "/g/state/x",
-        G_STATE,
-        { roomFolderOnly: false },
-        nested,
-      ),
+      keepAnswer(G_ACTOR, "/g/state/x", G_STATE, ANY_FOLDER, nested),
     ).toBeNull();
     expect(
-      keepAnswer(
-        G_ACTOR,
-        "/g/state/x",
-        G_STATE,
-        { roomFolderOnly: false },
-        lyingGeometry({}),
-      ),
+      keepAnswer(G_ACTOR, "/g/state/x", G_STATE, ANY_FOLDER, lyingGeometry({})),
     ).toBeString();
     const apart = lyingGeometry({ overlaps: [["/g/f", "/g/state", true]] });
     expect(
-      keepAnswer(
-        G_ACTOR,
-        "/g/f",
-        G_STATE,
-        { roomFolderOnly: false },
-        lyingGeometry({}),
-      ),
+      keepAnswer(G_ACTOR, "/g/f", G_STATE, ANY_FOLDER, lyingGeometry({})),
     ).toBeNull();
     expect(
-      keepAnswer(G_ACTOR, "/g/f", G_STATE, { roomFolderOnly: false }, apart),
+      keepAnswer(G_ACTOR, "/g/f", G_STATE, ANY_FOLDER, apart),
     ).toBeString();
   });
 
@@ -861,7 +881,7 @@ describe("folder.*: the loader passes the geometry's answers straight to Cedar (
     const keepIn = join(STATE, "sub");
     const state = stateOf(PLACES[0]);
     const answers = () => [
-      confinedFolderRefusal(KEEP_ACTORS[0], keepIn, state) === null,
+      confinedFolderRefusal(KEEP_ACTORS[0], keepIn, state, ANY_FOLDER) === null,
       folderOverlapRefusal(
         ROOM,
         null,
@@ -879,8 +899,6 @@ describe("folder.*: the loader passes the geometry's answers straight to Cedar (
       Object.assign(liveFolderGeometry, saved);
     }
     expect(answers()).toEqual([false, false, false]);
-    // The rules module's providerHomesOf is the geometry module's.
-    expect(rulesProviderHomesOf).toBe(providerHomesOf);
   });
 
   // C1: the oracle and its geometry do not move with the live code.
@@ -1129,7 +1147,7 @@ describe("folder.*: the text map only names a deny (C2)", () => {
     expect(text.includes(FOLDER_RULES)).toBe(true);
     // Enabling condition: the shipped rules refuse each.
     const refused = () => [
-      confinedFolderRefusal(KEEP_ACTORS[0], HOME, empty()),
+      confinedFolderRefusal(KEEP_ACTORS[0], HOME, empty(), ANY_FOLDER),
       folderOverlapRefusal(ROOM, null, withFolderAgent()),
       stateFolderRefusal(join(STATE, "sub"), STATE),
     ];
@@ -1146,7 +1164,7 @@ describe("folder.*: the text map only names a deny (C2)", () => {
   // MUTANT: a map that answers null when no fact names the deny.
   test("a deny no fact names is a refusal", () => {
     const allowed = () => [
-      confinedFolderRefusal(KEEP_ACTORS[0], OTHER, empty()),
+      confinedFolderRefusal(KEEP_ACTORS[0], OTHER, empty(), ANY_FOLDER),
       folderOverlapRefusal(OTHER, null, empty()),
       stateFolderRefusal(OTHER, STATE),
     ];
@@ -1180,8 +1198,8 @@ describe("folder.*: a failure of the policy core", () => {
     });
     return [
       // Allowed, then refused, at each decision.
-      confinedFolderRefusal(KEEP_ACTORS[0], OTHER, empty),
-      confinedFolderRefusal(KEEP_ACTORS[0], HOME, empty),
+      confinedFolderRefusal(KEEP_ACTORS[0], OTHER, empty, ANY_FOLDER),
+      confinedFolderRefusal(KEEP_ACTORS[0], HOME, empty, ANY_FOLDER),
       folderOverlapRefusal(OTHER, null, withFolderAgent),
       folderOverlapRefusal(ROOM, null, withFolderAgent),
       stateFolderRefusal(OTHER, STATE),

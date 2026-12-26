@@ -31,11 +31,12 @@
 //     agent-manager.ts createSession and applySessionCwdForResume, and
 //     cwd-utils.ts diagnoseProcessExit.
 //   B: office scope by design:
-//   - office-access-policy.ts folder rules (home, roomCwd,
-//     roomCwdChangeRefusal) and agent-folder-rules.ts's home: they compare
-//     stored paths, and a member's agent folder is absolute from its spawn
-//     on. A room folder `~` is the office's home there, a different folder
-//     from a member's home.
+//   - office-access-policy.ts folder rules (roomCwd,
+//     roomCwdChangeRefusal): they compare stored paths, and a member's agent
+//     folder is absolute from its spawn on. The homes they protect are every
+//     member's (folder-rule-homes.ts), and the manager's runner resolves what
+//     the office cannot read (member-real-paths.ts). A room folder `~` is the
+//     office's home there, a different folder from a member's home.
 //   - isomux-diff.ts resolveDiffCwd: it runs on the agent's host (the diff
 //     runner entry for a member), so its homedir() is the member's home.
 //   - homedir() for the office's own files: cwd-utils.ts, config.ts,

@@ -132,7 +132,10 @@ export function runnerSyncCall(socketPath: string, uid: number): SyncCall {
 
 // The member controls the answer, and it decides what an app may show to
 // strangers: only one absolute path or null for each path asked.
-function checkedRealPaths(text: string, count: number): (string | null)[] {
+export function checkedRealPaths(
+  text: string,
+  count: number,
+): (string | null)[] {
   const answer: unknown = JSON.parse(text);
   const fits = (path: unknown): path is string | null =>
     path === null ||

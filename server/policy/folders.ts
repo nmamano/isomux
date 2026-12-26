@@ -24,9 +24,14 @@ import {
 } from "../../shared/agent-access.ts";
 import type {
   FolderRuleAgent,
+  FolderRuleOpts,
   FolderRuleState,
 } from "../agent-folder-rules.ts";
-import { liveFolderGeometry, type FolderGeometry } from "../folder-geometry.ts";
+import {
+  liveFolderGeometry,
+  officeCannotResolve,
+  type FolderGeometry,
+} from "../folder-geometry.ts";
 import {
   decide,
   POLICY_ENGINE_ERROR,
@@ -157,13 +162,18 @@ export function loadKeepFacts(
   folder: string,
   state: FolderRuleState,
   opts: { roomFolderOnly: boolean },
-  geo: FolderGeometry = liveFolderGeometry,
+  geometry: FolderGeometry = liveFolderGeometry,
 ): {
   request: FolderRequest;
   firstAgent: string | null;
   firstSchedule: string | null;
   firstApp: string | null;
 } {
+  const seen = new Map<string, string>();
+  const geo: FolderGeometry = {
+    ...geometry,
+    real: (path) => geometry.real(path, seen),
+  };
   const dir = geo.real(folder);
   const room = state.roomCwd(agent.roomId);
   const roomReal = room === null ? null : geo.real(room);
@@ -187,7 +197,7 @@ export function loadKeepFacts(
       },
       resource: {
         ...NO_PLACE,
-        isHome: dir === geo.real(state.home),
+        isHome: state.homes.some((home) => dir === geo.real(home)),
         overlapsState: geo.overlaps(dir, geo.real(state.stateRoot)),
         overlapsProviderHome: state.providerHomes.some((home) =>
           geo.overlaps(dir, geo.real(home)),
@@ -291,13 +301,60 @@ function failureOf(answer: DecisionAnswer): FolderFailure | null {
     : null;
 }
 
-// confinedFolderRefusal's answer.
+// confinedFolderRefusal's answer. The paths as the office sees them decide
+// first: a refusal there is certain. Where they pass, a list that may lack a
+// path gives no choice, and a path in the manager's private home is judged
+// again by where the manager's runner says it leads. So the runner, which the
+// member controls, can only add a refusal.
 export function keepAnswer(
   agent: Pick<FolderRuleAgent, "id" | "name" | "roomId">,
   folder: string,
   state: FolderRuleState,
-  opts: { roomFolderOnly: boolean },
+  opts: FolderRuleOpts,
   geo: FolderGeometry = liveFolderGeometry,
+): FolderAnswer {
+  const answer = judgeKeep(agent, folder, state, opts, geo);
+  if (answer !== null) return answer;
+  if (!state.homesComplete) return { failure: POLICY_FACTS_INVALID };
+  const member = state.memberPathsOf(opts.managerId);
+  if (!member) return null;
+  const room = state.roomCwd(agent.roomId);
+  const asked = [
+    ...new Set(
+      [
+        folder,
+        ...member.own,
+        ...(room === null ? [] : [room]),
+        ...[...state.agents, ...state.schedules, ...state.apps].map(
+          (work) => work.cwd,
+        ),
+      ].map((path) => geo.resolve(path)),
+    ),
+  ].filter(
+    (path) =>
+      (path === geo.resolve(folder) ||
+        member.own.some((own) => geo.overlaps(path, own))) &&
+      officeCannotResolve(path),
+  );
+  if (asked.length === 0) return null;
+  const said = member.real(asked);
+  if (!said) return { failure: POLICY_FACTS_INVALID };
+  const known = new Set(asked);
+  return judgeKeep(agent, folder, state, opts, {
+    ...geo,
+    real: (path, seen) => {
+      const at = geo.resolve(path);
+      return (known.has(at) ? said.get(at) : undefined) ?? geo.real(path, seen);
+    },
+  });
+}
+
+function judgeKeep(
+  agent: Pick<FolderRuleAgent, "id" | "name" | "roomId">,
+  folder: string,
+  state: FolderRuleState,
+  opts: FolderRuleOpts,
+  geo: FolderGeometry,
 ): FolderAnswer {
   const facts = loadKeepFacts(agent, folder, state, opts, geo);
   const answer = allowed(facts.request);
@@ -308,11 +365,12 @@ export function keepAnswer(
   const name = agent.name;
   // The home folder first: it usually holds the office state too, and the
   // home folder is what the member picked.
-  if (r.isHome) return `The folder of ${name} may not be the home folder.`;
+  if (r.isHome)
+    return `The folder of ${name} may not be a home folder. Choose a project folder in it.`;
   if (r.overlapsState)
     return `The folder of ${name} may not hold the office state or sit inside it.`;
   if (r.overlapsProviderHome)
-    return `The folder of ${name} may not hold a Claude, Codex or OpenCode home or sit inside one.`;
+    return `The folder of ${name} may not hold a Claude, Codex or OpenCode home or sit inside one. Choose another folder.`;
   if (p.roomFolderOnly && !p.roomHasFolder)
     return `The room of ${name} has no folder, so it cannot work at Folder or Web.`;
   if (p.roomFolderOnly && !r.isRoomFolder)

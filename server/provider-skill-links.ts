@@ -16,22 +16,29 @@ function engineHome(env: object | undefined): string {
   return isMemberEnv(env) ? hostForEnv(env).home() : homedir();
 }
 
-export function claudeConfigDirOf(env?: {
-  [key: string]: string | undefined;
-}): string {
+export function claudeConfigDirOf(
+  env?: { [key: string]: string | undefined },
+  home = engineHome(env),
+): string {
   return (
     (env ?? officeAgentHost().baseEnv()).CLAUDE_CONFIG_DIR?.trim() ||
-    join(engineHome(env), ".claude")
+    join(home, ".claude")
   );
 }
 
-export function codexUserHomeOf(env?: {
-  [key: string]: string | undefined;
-}): string {
+export function codexUserHomeOf(
+  env?: { [key: string]: string | undefined },
+  home = engineHome(env),
+): string {
   return (
     (env ?? officeAgentHost().baseEnv()).CODEX_HOME?.trim() ||
-    join(engineHome(env), ".codex")
+    join(home, ".codex")
   );
+}
+
+// The folder in `home` whose skills every engine loads.
+export function agentsHomeIn(home: string): string {
+  return join(home, ".agents");
 }
 
 function officeEnvOrNull(): { [key: string]: string | undefined } | null {
@@ -121,7 +128,7 @@ export function agentUserSkillRoots(
   // The HOME the engine process gets: a member with no env file runs on the
   // host's base env (os.homedir() does not follow a HOME change).
   const home = (env ?? officeAgentHost().baseEnv()).HOME || homedir();
-  const agentsRoot = { root: join(home, ".agents"), includeCommands: false };
+  const agentsRoot = { root: agentsHomeIn(home), includeCommands: false };
   const roots =
     agentType === "codex"
       ? [...codexRoots, agentsRoot, ...claudeRoots]
