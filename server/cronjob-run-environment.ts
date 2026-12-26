@@ -43,7 +43,9 @@ import type {
   CreateSessionOptions,
   SessionAccessOptions,
 } from "./backends/types.ts";
-import { engineEnvOptions } from "./env-loader.ts";
+import { engineEnvOptions, type EnvBuildOptions } from "./env-loader.ts";
+import type { FallbackAccount } from "./provider-fallback.ts";
+import { effectiveProviderDirectory } from "./provider-folders.ts";
 import { getUserById } from "./users.ts";
 import type { RunSlots } from "./cronjob-run-slots.ts";
 import type { CronjobManagerDeps } from "./cronjob-manager-deps.ts";
@@ -97,6 +99,18 @@ export function runCwdText(
     path,
     message,
   });
+}
+
+// The account a session with `env` signs in on, as an agent's live session
+// (session-accounts.ts liveAccount).
+export function sessionAccount(
+  agentType: AgentBackendType,
+  env: Record<string, string | undefined> | undefined,
+): FallbackAccount | null {
+  const full = env ?? officeAgentHost().baseEnv();
+  if (agentType === "opencode")
+    return full.OPENCODE_API_KEY ? { apiKey: full.OPENCODE_API_KEY } : null;
+  return { dir: effectiveProviderDirectory(agentType, full) };
 }
 
 export type RunEnvironment = ReturnType<typeof createRunEnvironment>;
@@ -170,8 +184,25 @@ export function createRunEnvironment(ctx: {
     return prompt;
   }
 
+  // The member's env for `run`, on the sign-in the run uses: the office's
+  // folder when its row says so (CronjobRun.officeFallback). Every launch,
+  // check and preparation of a run goes through it.
+  function runEnv(
+    run: CronjobRun,
+    userId: string | null | undefined,
+    opts?: EnvBuildOptions,
+  ): Record<string, string | undefined> | undefined {
+    const env = buildEnvForUserId(userId, undefined, opts);
+    const agentType = run.agentTypeSnapshot;
+    if (!run.officeFallback || agentType === "opencode") return env;
+    const dir = deps.signInFallback?.officeDir(userId, agentType);
+    if (!dir) return env;
+    const name = agentType === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
+    return { ...(env ?? officeAgentHost().baseEnv()), [name]: dir };
+  }
+
   function resolveRunEnvironment(
-    agentType: AgentBackendType,
+    run: CronjobRun,
     userId: string | null | undefined,
   ): Pick<
     CreateSessionOptions,
@@ -183,11 +214,8 @@ export function createRunEnvironment(ctx: {
     | "skillFolder"
     | "officeAuth"
   > {
-    const env = buildEnvForUserId(
-      userId,
-      undefined,
-      engineEnvOptions(agentType),
-    );
+    const agentType = run.agentTypeSnapshot;
+    const env = runEnv(run, userId, engineEnvOptions(agentType));
     const mcpServers = deps.resolveMcpServers?.(userId) ?? [];
     if (agentType !== "opencode") {
       const skillFolder = deps.resolveSkillFolder?.(agentType, userId);
@@ -244,10 +272,7 @@ export function createRunEnvironment(ctx: {
     if (run.agentTypeSnapshot === "opencode" && !job) {
       throw openCodeDeletedJobError();
     }
-    const environment = resolveRunEnvironment(
-      run.agentTypeSnapshot,
-      job?.userId ?? null,
-    );
+    const environment = resolveRunEnvironment(run, job?.userId ?? null);
     environment.env = pinRunEnvironment(
       run,
       run.currentSessionId ?? run.rootSessionId,
@@ -326,7 +351,7 @@ export function createRunEnvironment(ctx: {
         const root = await resolveClaudeSessionRootOnHost(
           leaf,
           run.cwdSnapshot,
-          buildEnvForUserId(userId),
+          runEnv(run, userId),
           getRunSessionClaudeConfigDir(run.cronjobId, run.id, leaf),
           userId,
         );
@@ -340,7 +365,7 @@ export function createRunEnvironment(ctx: {
         runSync(),
         userId,
         run.agentTypeSnapshot,
-        () => pinRunEnvironment(run, leaf, buildEnvForUserId(userId)),
+        () => pinRunEnvironment(run, leaf, runEnv(run, userId)),
       );
     return { claim, problem };
   }
@@ -351,9 +376,9 @@ export function createRunEnvironment(ctx: {
   // null when the session looks resumable; otherwise returns the error
   // message to surface in the run transcript.
   //
-  // For Codex, CODEX_HOME is honored via the cronjob owner's env file, so
-  // the rollout-file lookup happens under the *same* sessions/ dir the
-  // actual session would use at resume - preventing a precheck pass under
+  // For Codex, CODEX_HOME is honored via the run's env (runEnv), so the
+  // rollout-file lookup happens under the *same* sessions/ dir the actual
+  // session would use at resume - preventing a precheck pass under
   // process.env's CODEX_HOME and a resume-time failure under the user's.
   function checkResumableSession(
     run: CronjobRun,
@@ -369,11 +394,7 @@ export function createRunEnvironment(ctx: {
     }
     let env: { [key: string]: string | undefined } | undefined;
     try {
-      env = pinRunEnvironment(
-        run,
-        leaf,
-        buildEnvForUserId(job?.userId ?? null),
-      );
+      env = pinRunEnvironment(run, leaf, runEnv(run, job?.userId ?? null));
     } catch (err) {
       return msg("systemEntries.scheduleRun.envFailed", {
         error: errorText(err),
@@ -389,6 +410,7 @@ export function createRunEnvironment(ctx: {
   return {
     runSync,
     buildCronjobSystemPrompt,
+    runEnv,
     resolveRunEnvironment,
     pinRunEnvironment,
     sessionAccessForRun,

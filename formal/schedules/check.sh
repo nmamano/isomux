@@ -131,7 +131,7 @@ expect() {
 }
 
 models=(MsgCrash MsgSave MsgFit MsgQuota MsgResume MsgResumeSave
-        RunTriggers RunCrash RunSave RunSaveNotice RunWait RunNotice RunOffice
+        RunTriggers RunCrash RunSave RunSaveNotice RunWait RunCover RunNotice RunOffice
         RunMemberSession RunMemberCommand RunTarget RunNone)
 
 # <base cfg>:<witness>
@@ -152,6 +152,7 @@ witnesses=(
   RunMemberSession:W_PackEnds RunMemberCommand:W_PackEnds
   RunOffice:W_Refused
   RunNone:W_Webhook RunWait:W_OnThenRan
+  RunCover:W_Lifted RunCover:W_DueHeld
   RunSaveNotice:W_LateEnd RunSaveNotice:W_LateNotice
 )
 
@@ -177,8 +178,12 @@ mutants=(
   'rowNotThrown:"rowNotThrown":RunSave:NoSlotLost'
   'noCatchUp:"noCatchUp":RunTriggers:NoSlotLost'
   'noSkip:"noSkip":RunTriggers:NoOverlap'
-  'ignoreWait:"ignoreWait":RunWait:WaitHolds'
-  'noRaise:"noRaise":RunWait:WaitHolds'
+  'ignoreWait:"ignoreWait":RunWait:WaitShown'
+  'noRaise:"noRaise","noRealign":RunWait:WaitHolds'
+  'noRealign:"noRealign":RunCover:WaitHolds'
+  'neverLift:"neverLift":RunCover:WaitShown'
+  'endMovesDue:"endMovesDue":RunCover:NoSlotLost'
+  'modelKeepsSlot:"modelKeepsSlot":RunCover:WaitShown'
   'turnOnKeepsSlot:"turnOnKeepsSlot":RunWait:NoCatchUpAfterOn'
   'noticeEveryFailure:"noticeEveryFailure":RunNotice:NoticeRule'
   'noFirstNotice:"noFirstNotice":RunNotice:NoticeRule'

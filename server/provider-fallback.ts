@@ -3,11 +3,16 @@
 // When the owner turns it on, an agent that runs on its member's own sign-in
 // and stops on a usage limit continues on the office sign-in until the
 // member's limit resets. The state is per member and provider: all of the
-// member's agents on that provider fall back, and a Claude stop that only
-// one model family's weekly limit caused covers only sessions on that family.
-// Schedule runs stay on the member's own sign-in, except OpenCode: one
-// OpenCode server serves all of a member's OpenCode work, so her OpenCode
-// schedule runs use the key her agents use.
+// member's agents and schedules on that provider fall back, and a Claude stop
+// that only one model family's weekly limit caused covers only sessions on
+// that family. Each family's stop and the stop of every model count apart: a
+// new one replaces only its own kind.
+//
+// Schedules (task a65eea34): each run's sign-in is chosen when it fires
+// (ScheduleFallback; CronjobRun.officeFallback) and a run a limit stopped
+// stays failed; the next slot runs on the office sign-in. OpenCode is the
+// exception: one OpenCode server serves all of a member's OpenCode work, so
+// her OpenCode schedule runs use the key her agents use.
 //
 // An entry also ends when the member's own account changes (a personal
 // sign-in, sign-out or personal-provider switch): a counter per member and
@@ -75,10 +80,17 @@ export const SIGN_IN_NOTICE_TEXT: Record<SignIn, string> = {
 export interface ProviderFallback {
   isEnabled(): boolean;
   setEnabled(enabled: boolean): void;
-  // The member's entry while it counts: its time is in the future and the
-  // member's account counter has not moved. Else null.
-  entry(userId: string, provider: FallbackProvider): FallbackEntry | null;
-  // A stop on the member's own sign-in. Replaces an entry that is there.
+  // The member's entry that covers a session on `modelFamily` and counts:
+  // its time is in the future and the member's account counter has not moved.
+  // Of two, the one that lasts longer. Else null. With no family, only a
+  // stop of every model covers.
+  entry(
+    userId: string,
+    provider: FallbackProvider,
+    modelFamily?: string,
+  ): FallbackEntry | null;
+  // A stop on the member's own sign-in. Replaces the entry of its own scope
+  // (every model, or one family) and leaves the others.
   start(
     userId: string,
     provider: FallbackProvider,
@@ -87,6 +99,40 @@ export interface ProviderFallback {
   // A personal sign-in, sign-out or personal-provider switch: the counter
   // goes up, so an entry that is there no longer counts.
   accountChanged(userId: string, provider: FallbackProvider): void;
+}
+
+// The sign-in a schedule's session on this engine and model starts on now.
+export type ScheduleSignIn =
+  // No fallback can apply: the switch is off, the member has no sign-in of
+  // their own, or the office has no other one.
+  | { kind: "none" }
+  // The member's own sign-in, with the office's to go to at a limit.
+  | { kind: "own" }
+  // The office's, until entry.until.
+  | { kind: "office"; entry: FallbackEntry };
+
+// What the schedules use of the fallback (server/session-accounts.ts).
+export interface ScheduleFallback {
+  signIn(
+    userId: string | null | undefined,
+    provider: FallbackProvider,
+    modelFamily: string | undefined,
+  ): ScheduleSignIn;
+  // The folder of the office sign-in for this member's sessions.
+  officeDir(
+    userId: string | null | undefined,
+    provider: "claude" | "codex",
+  ): string | null;
+  // A usage limit stopped a session that started on `account`. Says whose
+  // limit it is, whether the switch is on or not: the member's own sign-in
+  // (their entry starts), the office's while the member has their own, or
+  // neither.
+  stopped(
+    userId: string | null | undefined,
+    provider: FallbackProvider,
+    account: FallbackAccount | null,
+    stop: { resetsAtMs?: number; family?: FallbackFamily },
+  ): "member" | "office" | "other";
 }
 
 export interface ProviderFallbackDeps {
@@ -99,7 +145,18 @@ export interface ProviderFallbackDeps {
   now?: () => number;
 }
 
+// What a stop covers: every model, or one family.
+type FallbackScope = FallbackFamily | "general";
+
 type FallbackState = {
+  scopes: Record<
+    string,
+    Partial<
+      Record<FallbackProvider, Partial<Record<FallbackScope, FallbackEntry>>>
+    >
+  >;
+  // The last stop per member and provider: all that a release before
+  // `scopes` reads and writes.
   entries: Record<string, Partial<Record<FallbackProvider, FallbackEntry>>>;
   accounts: Record<string, Partial<Record<FallbackProvider, number>>>;
 };
@@ -111,30 +168,62 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function parseEntry(e: unknown): FallbackEntry | null {
+  if (
+    !isRecord(e) ||
+    typeof e.until !== "number" ||
+    !Number.isFinite(e.until) ||
+    typeof e.account !== "number"
+  )
+    return null;
+  const family = FAMILIES.find((f) => f === e.family);
+  return {
+    until: e.until,
+    account: e.account,
+    ...(family ? { family } : {}),
+    ...(e.guessed === true ? { guessed: true as const } : {}),
+  };
+}
+
+function scopeOf(entry: { family?: FallbackFamily }): FallbackScope {
+  return entry.family ?? "general";
+}
+
 // The stored state, keeping only well-formed entries and counters. Anything
 // else reads as no state.
 function parseState(raw: unknown): FallbackState {
-  const state: FallbackState = { entries: {}, accounts: {} };
+  const state: FallbackState = { scopes: {}, entries: {}, accounts: {} };
   if (!isRecord(raw)) return state;
+  const addScope = (
+    userId: string,
+    provider: FallbackProvider,
+    entry: FallbackEntry,
+  ) => {
+    const scopes = ((state.scopes[userId] ??= {})[provider] ??= {});
+    scopes[scopeOf(entry)] ??= entry;
+  };
+  if (isRecord(raw.scopes)) {
+    for (const [userId, byProvider] of Object.entries(raw.scopes)) {
+      if (!isRecord(byProvider)) continue;
+      for (const provider of PROVIDERS) {
+        const scopes = byProvider[provider];
+        if (!isRecord(scopes)) continue;
+        for (const value of Object.values(scopes)) {
+          const entry = parseEntry(value);
+          if (entry) addScope(userId, provider, entry);
+        }
+      }
+    }
+  }
   if (isRecord(raw.entries)) {
     for (const [userId, byProvider] of Object.entries(raw.entries)) {
       if (!isRecord(byProvider)) continue;
       for (const provider of PROVIDERS) {
-        const e = byProvider[provider];
-        if (
-          !isRecord(e) ||
-          typeof e.until !== "number" ||
-          !Number.isFinite(e.until) ||
-          typeof e.account !== "number"
-        )
-          continue;
-        const family = FAMILIES.find((f) => f === e.family);
-        (state.entries[userId] ??= {})[provider] = {
-          until: e.until,
-          account: e.account,
-          ...(family ? { family } : {}),
-          ...(e.guessed === true ? { guessed: true as const } : {}),
-        };
+        const entry = parseEntry(byProvider[provider]);
+        if (!entry) continue;
+        (state.entries[userId] ??= {})[provider] = entry;
+        // A file that an earlier release wrote has no scopes.
+        addScope(userId, provider, entry);
       }
     }
   }
@@ -180,40 +269,40 @@ export function createProviderFallback(
       enabled = next;
       deps.save?.(next);
     },
-    entry(userId, provider) {
-      const e = state.entries[userId]?.[provider];
-      if (!e) return null;
-      if (e.until <= now() || e.account !== account(userId, provider))
-        return null;
-      return { ...e };
+    entry(userId, provider, modelFamily) {
+      const scopes = state.scopes[userId]?.[provider];
+      if (!scopes) return null;
+      const family = FAMILIES.find((f) => f === modelFamily);
+      let covering: FallbackEntry | null = null;
+      for (const e of [scopes.general, family && scopes[family]]) {
+        if (!e || e.until <= now() || e.account !== account(userId, provider))
+          continue;
+        if (!covering || e.until > covering.until) covering = e;
+      }
+      return covering && { ...covering };
     },
     start(userId, provider, stop) {
-      (state.entries[userId] ??= {})[provider] = {
+      const entry: FallbackEntry = {
         until: stop.until,
         account: account(userId, provider),
         ...(stop.family ? { family: stop.family } : {}),
         ...(stop.guessed ? { guessed: true as const } : {}),
       };
+      ((state.scopes[userId] ??= {})[provider] ??= {})[scopeOf(entry)] = entry;
+      (state.entries[userId] ??= {})[provider] = entry;
       save();
     },
     accountChanged(userId, provider) {
       (state.accounts[userId] ??= {})[provider] = account(userId, provider) + 1;
-      const entries = state.entries[userId];
-      if (entries) {
-        delete entries[provider];
-        if (Object.keys(entries).length === 0) delete state.entries[userId];
+      for (const byUser of [state.scopes, state.entries]) {
+        const own = byUser[userId];
+        if (!own) continue;
+        delete own[provider];
+        if (Object.keys(own).length === 0) delete byUser[userId];
       }
       save();
     },
   };
-}
-
-/** Whether an entry covers a session that runs on `modelFamily`. */
-export function entryCovers(
-  entry: FallbackEntry,
-  modelFamily: string | undefined,
-): boolean {
-  return entry.family === undefined || entry.family === modelFamily;
 }
 
 /** The family of a model-scoped Claude stop, from the rate limit type the

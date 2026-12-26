@@ -839,7 +839,7 @@ Cosas que puedes hacer por él:
   "settings.office.providerFallback":
     "Usar la sesión de toda la oficina como respaldo",
   "settings.office.providerFallbackHint":
-    "Cuando la sesión propia de un miembro llega a su límite de uso, sus agentes siguen con la sesión de toda la oficina hasta que se restablece.",
+    "Cuando la sesión propia de un miembro llega a su límite de uso, sus agentes y programaciones siguen con la sesión de toda la oficina hasta que se restablece.",
   "settings.office.memberUsageShare":
     "Parte de los miembros del límite semanal",
   "settings.office.memberUsageShareOption": "{share} %",

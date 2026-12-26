@@ -162,7 +162,14 @@ import {
   createRunEnvironment,
   openCodeDeletedJobError,
   runCwdText,
+  sessionAccount,
 } from "./cronjob-run-environment.ts";
+import {
+  dropPastWaits,
+  hasLimitWait,
+  limitHold,
+} from "./cronjob-limit-wait.ts";
+import type { ScheduleSignIn } from "./provider-fallback.ts";
 import { createRunFollowUps } from "./cronjob-run-follow-ups.ts";
 import {
   createRunLog,
@@ -199,12 +206,7 @@ interface LeftFolder {
 
 export function createCronjobManager(deps: CronjobManagerDeps) {
   const getBackend = deps.resolveBackend;
-  const {
-    resolveEnv: buildEnvForUserId,
-    resolveUser: getUserByName,
-    clock,
-    scheduler,
-  } = deps;
+  const { resolveUser: getUserByName, clock, scheduler } = deps;
   // Bind the injected persistence surface to the same local names the body
   // already uses, so the run/config persistence call sites stay unchanged.
   const {
@@ -264,8 +266,14 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   // The run ends that wait for the disk (cronjob-run-ends.ts).
   const runEnds = createRunEnds(updateRunOrThrow);
   const notices = createRunNotices({
-    now: () => clock.now(),
     job: (jobId) => cronjobs.find((c) => c.id === jobId),
+    afterLimit: (job) => {
+      const signIn = signInOf(job);
+      return (
+        limitHold(job, signIn, clock.now()) ??
+        (signIn.kind === "office" ? "office" : null)
+      );
+    },
     report: (job, notice) => deps.reportFailure?.(job, notice),
   });
 
@@ -381,6 +389,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   const {
     runSync,
     buildCronjobSystemPrompt,
+    runEnv,
     resolveRunEnvironment,
     pinRunEnvironment,
   } = environment;
@@ -419,27 +428,84 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     return nextScheduledFire(schedule, anchor, now);
   }
 
+  // The sign-in a session of the job starts on now
+  // (server/provider-fallback.ts).
+  function signInOf(job: Cronjob): ScheduleSignIn {
+    return (
+      deps.signInFallback?.signIn(
+        job.userId,
+        job.agentType,
+        job.modelFamily,
+      ) ?? { kind: "none" }
+    );
+  }
+
+  // The usage-limit reset that the job's next fire waits for, after `now`.
+  function holdOf(job: Cronjob, now: number): number | null {
+    return hasLimitWait(job, now) ? limitHold(job, signInOf(job), now) : null;
+  }
+
   // The job's next slot after `now`, and not before its usage-limit wait:
   // then the first slot at or after the reset (task 420faed7).
   function nextSlot(job: Cronjob, anchor: number, now: number): number | null {
     const slot = computeNextFire(job.schedule, anchor, now);
-    const wait = job.limitWaitUntil;
-    if (slot === null || wait === undefined || wait <= now) return slot;
+    const wait = holdOf(job, now);
+    if (slot === null || wait === null) return slot;
     const afterReset = computeNextFire(job.schedule, anchor, wait - 1);
     return afterReset === null ? slot : Math.max(slot, afterReset);
   }
 
-  // A run stopped by a usage limit that resets at `resetsAt`: the job's next
-  // scheduled fire waits for it. The wait is kept on the job, so a restart
-  // keeps it.
-  function waitForLimitReset(job: Cronjob, resetsAt: number): void {
+  // Where the job's next fire belongs when one of its waits begins or ends
+  // between fires. A due slot that nothing holds stays: it still gets its run.
+  function alignedSlot(job: Cronjob, now: number): number | null {
+    const slot = job.nextFireAt;
+    if (slot !== null && slot <= now && holdOf(job, now) === null) return slot;
+    return nextSlot(job, job.lastFireAt ?? job.createdAt, now) ?? slot;
+  }
+
+  // A usage limit stopped `run` of the job. On the member's own sign-in it
+  // starts their fallback. The job's next scheduled fire waits for the reset
+  // while it would meet the same limit (cronjob-limit-wait.ts). The wait is
+  // kept on the job, so a restart keeps it.
+  function recordLimitStop(
+    job: Cronjob,
+    run: Pick<SessionRun, "agentType" | "account">,
+    stop: NonNullable<SessionRun["limitStop"]>,
+  ): void {
+    const whose = deps.signInFallback?.stopped(
+      job.userId,
+      run.agentType,
+      run.account,
+      stop,
+    );
     const now = clock.now();
-    if (resetsAt <= now || job.schedule.type === "none") return;
-    job.limitWaitUntil = Math.max(job.limitWaitUntil ?? 0, resetsAt);
-    const next = nextSlot(job, job.lastFireAt ?? job.createdAt, now);
-    if (next !== null && (job.nextFireAt === null || next > job.nextFireAt))
-      job.nextFireAt = next;
+    const resetsAt = stop.resetsAtMs;
+    if (resetsAt === undefined || resetsAt <= now) return;
+    if (job.schedule.type === "none") return;
+    if (whose === "office") {
+      // A run of the job's earlier engine, or a limit of one model family
+      // that the job left.
+      if (run.agentType !== job.agentType) return;
+      if (stop.family && stop.family !== job.modelFamily) return;
+      job.officeLimitWaitUntil = Math.max(
+        job.officeLimitWaitUntil ?? 0,
+        resetsAt,
+      );
+    } else job.limitWaitUntil = Math.max(job.limitWaitUntil ?? 0, resetsAt);
+    job.nextFireAt = alignedSlot(job, now);
     saveCronjobs(cronjobs);
+    eventHandler({ type: "cronjob_updated", cronjob: job });
+  }
+
+  // Moves the job's next slot when its wait began or ended without a run (the
+  // owner changed the fallback, a sign-in came or went): the tick does it
+  // before it looks for due slots.
+  function realignSlot(job: Cronjob, now: number): void {
+    if (job.nextFireAt === null || !hasLimitWait(job, now)) return;
+    const next = alignedSlot(job, now);
+    if (next === job.nextFireAt) return;
+    job.nextFireAt = next;
+    saveSlots();
     eventHandler({ type: "cronjob_updated", cronjob: job });
   }
 
@@ -815,6 +881,14 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       next.target = { kind: "agent", agentId: changes.target.agentId };
     if (changes.command === null) delete next.command;
     else if (changes.command !== undefined) next.command = changes.command;
+    // The office's limit was the earlier engine's or model's.
+    if (
+      next.officeLimitWaitUntil !== undefined &&
+      (engineChanged || next.modelFamily !== prev.modelFamily)
+    ) {
+      delete next.officeLimitWaitUntil;
+      next.nextFireAt = alignedSlot(next, clock.now());
+    }
     if (changes.enabled !== undefined) next.enabled = changes.enabled;
     // "" clears the room; the caller validated any other value.
     if (changes.roomId !== undefined) {
@@ -829,6 +903,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     // that passed while the job was off are not caught up (task 2c05920a).
     if (changes.schedule !== undefined || (next.enabled && !prev.enabled)) {
       delete next.limitWaitUntil;
+      delete next.officeLimitWaitUntil;
       next.nextFireAt = computeNextFire(
         next.schedule,
         next.lastFireAt ?? next.createdAt,
@@ -1049,12 +1124,11 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       restoredCostRolls.delete(owner.runId);
     }
     // The wait counts from the end, also while the row waits for the disk.
-    const resetsAt =
-      owner.kind === "session" ? owner.usageLimitResetsAt : undefined;
+    const limitStop = owner.kind === "session" ? owner.limitStop : undefined;
     const job = cronjobs.find((c) => c.id === owner.jobId);
-    if (job && resetsAt !== undefined) {
+    if (job && owner.kind === "session" && limitStop) {
       try {
-        waitForLimitReset(job, resetsAt);
+        recordLimitStop(job, owner, limitStop);
       } catch (err) {
         console.error(
           `[cron] the usage-limit wait of ${job.id} failed: ${errMessage(err)}`,
@@ -1066,7 +1140,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       owner.jobId,
       owner.runId,
       { kind: "end", end },
-      (row) => afterRunEnd(row, firstEnd, resetsAt !== undefined),
+      (row) => afterRunEnd(row, firstEnd, limitStop !== undefined),
       {
         ...(owner.kind === "session"
           ? {
@@ -1278,6 +1352,12 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       previewText: startState.errorReason ?? "",
       ...(extra.triggeredBy ? { triggeredBy: extra.triggeredBy } : {}),
       ...(extra.webhook ? { webhook: extra.webhook } : {}),
+      // Chosen once, here: the run and every turn into it stay there.
+      ...(startState.status === "running" &&
+      job.agentType !== "opencode" &&
+      signInOf(job).kind === "office"
+        ? { officeFallback: true as const }
+        : {}),
       ...(job.hostChanges ? { hostChanges: job.hostChanges } : {}),
     };
   }
@@ -1384,7 +1464,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
           `[cron] run ${run.id} of ${job.id} starts without the member's skills: their runner gave no skill folder`,
         );
       await prepareOfficeLoginFor(runSync(), job.userId, job.agentType, () =>
-        buildEnvForUserId(job.userId),
+        runEnv(run, job.userId),
       );
       if (!goOn()) return;
       // The checks again after the last await, in the start's own step: an
@@ -1442,7 +1522,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       "env" | "environmentKey" | "environmentRevision" | "mcpServers"
     >;
     try {
-      environment = resolveRunEnvironment(job.agentType, job.userId ?? null);
+      environment = resolveRunEnvironment(run, job.userId ?? null);
     } catch (err) {
       return failStart(
         msg("systemEntries.scheduleRun.envFailed", { error: errorText(err) }),
@@ -1498,6 +1578,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       streamId,
       agentType: job.agentType,
       session,
+      account: sessionAccount(job.agentType, opts.env),
       sessionId: null,
       launchedClaudeConfigDir:
         job.agentType === "claude" ? claudeConfigRoot(opts.env) : undefined,
@@ -1639,6 +1720,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       const paused = !!job.userId && deps.memberPaused?.(job.userId) === true;
       if (!paused) pausedRows.delete(job.id);
       if (!job.enabled) continue;
+      realignSlot(job, now);
       if (job.nextFireAt === null || now < job.nextFireAt) continue;
       // Held: the slot stays, and one run takes it after the release.
       if (runsInFolder(job) && hostHold.held(job)) continue;
@@ -1680,9 +1762,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   // for a run whose fields were not saved), saved.
   function setFireFields(job: Cronjob, at: number): void {
     job.lastFireAt = at;
-    // The fire the wait held back: the wait is over.
-    if (job.limitWaitUntil !== undefined && at >= job.limitWaitUntil)
-      delete job.limitWaitUntil;
+    // The fire a wait held back: the wait is over.
+    dropPastWaits(job, at);
     job.nextFireAt = nextSlot(job, at, at);
   }
 
@@ -1781,10 +1862,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     // caller's resume-failure catch (revokeRunToken) if resumeSession throws
     // before installResumedActive, otherwise endRun once the run's slot holds
     // the turn.
-    const environment = resolveRunEnvironment(
-      run.agentTypeSnapshot,
-      job?.userId ?? null,
-    );
+    const environment = resolveRunEnvironment(run, job?.userId ?? null);
     environment.env = pinRunEnvironment(run, resumeSessionId, environment.env);
     // A resumed Claude process reports cost counting on from the session's
     // last cost-state. The roll records the last report; the backend reads
@@ -2049,6 +2127,7 @@ export function createProductionCronjobManager(overrides?: {
   resolveOpenCodeSkillPaths?: CronjobManagerDeps["resolveOpenCodeSkillPaths"];
   resolveSkillFolder?: CronjobManagerDeps["resolveSkillFolder"];
   resolveOpenCodeLaunch?: CronjobManagerDeps["resolveOpenCodeLaunch"];
+  signInFallback?: CronjobManagerDeps["signInFallback"];
 }): CronjobManager {
   return createCronjobManager({
     ...(overrides?.limitRefusal
@@ -2086,6 +2165,9 @@ export function createProductionCronjobManager(overrides?: {
       : {}),
     ...(overrides?.resolveOpenCodeLaunch
       ? { resolveOpenCodeLaunch: overrides.resolveOpenCodeLaunch }
+      : {}),
+    ...(overrides?.signInFallback
+      ? { signInFallback: overrides.signInFallback }
       : {}),
     resolveUser: defaultResolveUser,
     memberPaused: (userId) => !companyAllows(userId, "schedule"),

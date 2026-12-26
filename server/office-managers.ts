@@ -814,6 +814,7 @@ export function createManagers(
       environmentRevision:
         agentManager.openCodeEnvironmentRevisionForUserId(userId),
     }),
+    signInFallback: agentManager.scheduleFallback,
     limitRefusal: (job) => {
       const before = limitRefusalBeforeMaker(job, resolveCwd(job.cwd));
       if (before !== null) return before;

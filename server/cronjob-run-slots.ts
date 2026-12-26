@@ -9,6 +9,7 @@ import type {
 } from "../shared/types.ts";
 import type { LogText } from "../shared/i18n/log-message.ts";
 import type { BackendSession } from "./backends/types.ts";
+import type { FallbackAccount, FallbackFamily } from "./provider-fallback.ts";
 
 // A session turn that holds its run (a first turn, a follow-up or an edit).
 export interface SessionRun {
@@ -60,9 +61,11 @@ export interface SessionRun {
   // reset time): the run ends failed with this line, whatever the turn
   // status says.
   usageLimitReason?: LogText;
-  // The reset time of that usage limit: the job's next scheduled fire waits
-  // for it.
-  usageLimitResetsAt?: number;
+  // That stop, also one with no reset time (the engine's own error is then
+  // the run's reason): read at the run's end (recordLimitStop).
+  limitStop?: { resetsAtMs?: number; family?: FallbackFamily };
+  // The account the session started on: whose limit stopped it.
+  account: FallbackAccount | null;
 }
 
 // A send to a job's agent target that holds its run while it is in flight.

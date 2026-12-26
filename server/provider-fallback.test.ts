@@ -50,26 +50,107 @@ describe("fallback entries", () => {
     expect(store.entry("alice", "claude")).toBeNull();
   });
 
-  it("are per member and provider, and keep the family of the stop", () => {
+  it("are per member and provider, and a family stop covers only its family", () => {
     const { clock, store } = memoryStore();
     const until = clock.now + HOUR;
     store.start("alice", "claude", { until, family: "opus" });
-    expect(store.entry("alice", "claude")).toMatchObject({
+    expect(store.entry("alice", "claude", "opus")).toMatchObject({
       until,
       family: "opus",
     });
-    expect(store.entry("alice", "codex")).toBeNull();
-    expect(store.entry("bob", "claude")).toBeNull();
+    expect(store.entry("alice", "claude", "sonnet")).toBeNull();
+    expect(store.entry("alice", "claude")).toBeNull();
+    expect(store.entry("alice", "codex", "opus")).toBeNull();
+    expect(store.entry("bob", "claude", "opus")).toBeNull();
   });
 
-  it("a later stop replaces the entry, family included", () => {
-    const { clock, store } = memoryStore();
-    store.start("alice", "claude", { until: clock.now + HOUR, family: "opus" });
-    const later = clock.now + 5 * HOUR;
-    store.start("alice", "claude", { until: later });
-    const entry = store.entry("alice", "claude");
-    expect(entry?.until).toBe(later);
-    expect(entry?.family).toBeUndefined();
+  // Task a65eea34: a general stop that ends first took the opus entry with
+  // it, and an opus stop took the cover of every other model.
+  for (const [order, stops] of [
+    ["the family's stop first", ["opus", "general"]],
+    ["the general stop first", ["general", "opus"]],
+  ] as const)
+    it(`stops of two scopes both count, ${order}, also after a reload`, () => {
+      const m = memoryStore();
+      const until = {
+        general: m.clock.now + HOUR,
+        opus: m.clock.now + 5 * HOUR,
+      };
+      for (const scope of stops)
+        m.store.start("alice", "claude", {
+          until: until[scope],
+          ...(scope === "opus" ? { family: "opus" as const } : {}),
+        });
+      const covered = (store: ReturnType<typeof m.open>) =>
+        ["opus", "sonnet", undefined].map(
+          (family) => store.entry("alice", "claude", family)?.until ?? null,
+        );
+      for (const store of [m.store, m.open()])
+        // For opus the one that lasts longer.
+        expect(covered(store)).toEqual([
+          until.opus,
+          until.general,
+          until.general,
+        ]);
+      m.clock.now = until.general;
+      for (const store of [m.store, m.open()])
+        expect(covered(store)).toEqual([until.opus, null, null]);
+      m.clock.now = until.opus;
+      expect(covered(m.store)).toEqual([null, null, null]);
+    });
+
+  it("a later stop replaces the entry of its own scope", () => {
+    for (const family of ["opus", undefined] as const) {
+      const { clock, store } = memoryStore();
+      const scope = family ? { family } : {};
+      store.start("alice", "claude", { until: clock.now + 5 * HOUR, ...scope });
+      const earlier = clock.now + HOUR;
+      store.start("alice", "claude", { until: earlier, ...scope });
+      expect(store.entry("alice", "claude", "opus")?.until).toBe(earlier);
+    }
+  });
+
+  it("an account change ends the entries of every scope", () => {
+    const m = memoryStore();
+    const until = m.clock.now + HOUR;
+    m.store.start("alice", "claude", { until, family: "opus" });
+    m.store.start("alice", "claude", { until, family: "sonnet" });
+    m.store.start("alice", "claude", { until });
+    expect(m.store.entry("alice", "claude", "opus")).not.toBeNull();
+    m.store.accountChanged("alice", "claude");
+    for (const store of [m.store, m.open()])
+      for (const family of ["opus", "sonnet", undefined])
+        expect(store.entry("alice", "claude", family)).toBeNull();
+  });
+
+  // The file of the release before the scopes, and that release on the file
+  // of this one (a rollback): `entries` holds one entry per provider.
+  it("loads a file with one entry per provider, and still writes the last stop there", () => {
+    const m = memoryStore();
+    const until = m.clock.now + 5 * HOUR;
+    m.disk.state = {
+      entries: {
+        alice: { claude: { until, account: 2, family: "opus" } },
+        bob: { claude: { until, account: 0 } },
+      },
+      accounts: { alice: { claude: 2 } },
+    };
+    const store = m.open();
+    expect(store.entry("alice", "claude", "opus")?.until).toBe(until);
+    expect(store.entry("alice", "claude", "sonnet")).toBeNull();
+    expect(store.entry("bob", "claude", "sonnet")?.until).toBe(until);
+
+    // A stop of another scope keeps the entry the old file held.
+    const general = m.clock.now + HOUR;
+    store.start("alice", "claude", { until: general });
+    expect(m.open().entry("alice", "claude", "opus")?.until).toBe(until);
+    expect(m.disk.state).toMatchObject({
+      entries: {
+        alice: { claude: { until: general, account: 2 } },
+        bob: { claude: { until, account: 0 } },
+      },
+      accounts: { alice: { claude: 2 } },
+    });
   });
 
   it("end when the member's own account changes, and a new stop counts again", () => {
@@ -128,15 +209,14 @@ describe("across a server restart", () => {
 
     resetProviderFallback();
     expect(providerFallback().isEnabled()).toBe(true);
-    expect(providerFallback().entry("alice", "claude")).toMatchObject({
-      until,
-      family: "sonnet",
-    });
+    expect(providerFallback().entry("alice", "claude", "sonnet")).toMatchObject(
+      { until, family: "sonnet" },
+    );
 
     // An account change still counts after the next restart.
     providerFallback().accountChanged("alice", "claude");
     resetProviderFallback();
-    expect(providerFallback().entry("alice", "claude")).toBeNull();
+    expect(providerFallback().entry("alice", "claude", "sonnet")).toBeNull();
     expect(providerFallback().entry("alice", "codex")?.until).toBe(until);
   });
 });

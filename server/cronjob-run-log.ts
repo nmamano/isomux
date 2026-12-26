@@ -252,10 +252,10 @@ export function createRunLog(ctx: {
         break;
       }
       case "usage_limit_stop": {
+        active.limitStop = { resetsAtMs: ev.resetsAtMs, family: ev.family };
         // The run's one error line and reason (OpenCode: the turn's error).
         if (ev.resetsAtMs === undefined) break;
         active.usageLimitReason = usageLimitStoppedText(ev.resetsAtMs);
-        active.usageLimitResetsAt = ev.resetsAtMs;
         writeLog(active, "error", active.usageLimitReason);
         break;
       }

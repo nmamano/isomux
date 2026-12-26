@@ -838,7 +838,7 @@ Coses que pots fer per ell:
   "settings.office.providerFallback":
     "Fer servir la sessió de tota l'oficina com a reserva",
   "settings.office.providerFallbackHint":
-    "Quan la sessió pròpia d'un membre arriba al límit d'ús, els seus agents continuen amb la sessió de tota l'oficina fins que es restableix.",
+    "Quan la sessió pròpia d'un membre arriba al límit d'ús, els seus agents i programacions continuen amb la sessió de tota l'oficina fins que es restableix.",
   "settings.office.memberUsageShare": "Part dels membres del límit setmanal",
   "settings.office.memberUsageShareOption": "{share} %",
   "settings.office.memberUsageWeekly":

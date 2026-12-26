@@ -68,7 +68,6 @@ import {
   setSessionClaudeConfigDir,
 } from "./persistence.ts";
 import {
-  entryCovers,
   FALLBACK_CONTINUE_TEXT,
   OPENCODE_FALLBACK_RETRY_MS,
   providerFallback,
@@ -77,6 +76,7 @@ import {
   type FallbackFamily,
   type FallbackProvider,
   type ProviderFallback,
+  type ScheduleFallback,
 } from "./provider-fallback.ts";
 import { personalProviderHome } from "./provider-homes.ts";
 import type { DormantReason } from "./session-manager.ts";
@@ -485,9 +485,8 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     // The entry first: it is nearly always absent, and the pair reads the
     // member's and the office's env.
     if (!userId || !fallbackState().isEnabled()) return null;
-    const entry = fallbackState().entry(userId, provider);
+    const entry = fallbackState().entry(userId, provider, modelFamily);
     if (!entry) return null;
-    if (provider === "claude" && !entryCovers(entry, modelFamily)) return null;
     const pair = fallbackPair(userId, provider);
     return pair ? { office: pair.office, entry } : null;
   }
@@ -766,7 +765,8 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     const { userId, agentType: provider, modelFamily } = managed.info;
     const state = fallbackState();
     const enabled = state.isEnabled();
-    const entry = userId && enabled ? state.entry(userId, provider) : null;
+    const entry =
+      userId && enabled ? state.entry(userId, provider, modelFamily) : null;
     const sessionId = managed.sessionManager.sessionId;
     return JSON.stringify([
       managed.officeFallback,
@@ -1050,34 +1050,76 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     const live = liveAccount(managed);
     if (!pair || !live || !userId) return today;
     if (sameAccount(live, pair.member)) {
-      fallbackState().start(userId, provider, {
-        until:
-          stop.resetsAtMs ??
-          limitResumeClock.now() + OPENCODE_FALLBACK_RETRY_MS,
-        ...(provider === "claude" && stop.family
-          ? { family: stop.family }
-          : {}),
-        ...(stop.resetsAtMs === undefined ? { guessed: true as const } : {}),
-      });
-      // Her agents on this engine with no live session start their next
-      // turn on the office sign-in from now on: their reading and label
-      // move together.
-      for (const other of agents.values())
-        if (other.info.userId === userId && other.info.agentType === provider) {
-          deps.syncUsageKey(other);
-          deps.refreshSignIn(other);
-        }
+      startFallback(userId, provider, stop);
       managed.turnFlags.limitStopFallback = true;
       return today;
     }
     // A guessed time is no reset: a resume armed from it would meet the
     // same limit every hour.
     if (managed.officeFallback && sameAccount(live, pair.office)) {
-      const entry = fallbackState().entry(userId, provider);
+      const entry = fallbackState().entry(
+        userId,
+        provider,
+        managed.info.modelFamily,
+      );
       if (entry && !entry.guessed)
         return today === null ? entry.until : Math.min(today, entry.until);
     }
     return today;
+  }
+
+  // The member's own sign-in is at its limit: their entry starts.
+  function startFallback(
+    userId: string,
+    provider: FallbackProvider,
+    stop: { resetsAtMs?: number; family?: FallbackFamily },
+  ): void {
+    fallbackState().start(userId, provider, {
+      until:
+        stop.resetsAtMs ?? limitResumeClock.now() + OPENCODE_FALLBACK_RETRY_MS,
+      ...(provider === "claude" && stop.family ? { family: stop.family } : {}),
+      ...(stop.resetsAtMs === undefined ? { guessed: true as const } : {}),
+    });
+    // Her agents on this engine with no live session start their next turn on
+    // the office sign-in from now on: their reading and label move together.
+    for (const other of agents.values())
+      if (other.info.userId === userId && other.info.agentType === provider) {
+        deps.syncUsageKey(other);
+        deps.refreshSignIn(other);
+      }
+  }
+
+  // The fallback as the schedules use it (server/cronjob-manager.ts).
+  const scheduleFallback: ScheduleFallback = {
+    signIn(userId, provider, modelFamily) {
+      const pair = fallbackPair(userId, provider);
+      if (!pair || !userId) return { kind: "none" };
+      const entry = fallbackState().entry(userId, provider, modelFamily);
+      return entry ? { kind: "office", entry } : { kind: "own" };
+    },
+    officeDir: (userId, provider) => officeAccountDir(provider, userId),
+    stopped(userId, provider, account, stop) {
+      const own = ownAccount(userId, provider);
+      if (!userId || !account || !own?.own) return "other";
+      if (sameAccount(account, own.account)) {
+        // Also with the switch off: the entry covers the member's work from
+        // the moment the owner turns it on.
+        startFallback(userId, provider, stop);
+        return "member";
+      }
+      const office = officeAccount(userId, provider);
+      return office && sameAccount(account, office) ? "office" : "other";
+    },
+  };
+
+  // The office account of the member's sessions, signed in or not.
+  function officeAccount(
+    userId: string,
+    provider: FallbackProvider,
+  ): FallbackAccount | null {
+    if (provider === "opencode") return officeFallbackAccount(provider, userId);
+    const dir = officeAccountDir(provider, userId);
+    return dir ? { dir } : null;
   }
 
   // The turn the fallback continues on the office sign-in. With the
@@ -1137,6 +1179,7 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     nextAccountDir,
     nextAccountStamp,
     fallbackStop,
+    scheduleFallback,
     queueFallbackContinue,
     refreshLimitedClaudeFamilies,
     prepareOfficeLogin,

@@ -212,7 +212,9 @@ describe("the topic and summary one-shots", () => {
     await endTurn(h, info.id, sessionWith(h, info.id, isContinue)!);
     // The entry does not cover the sonnet one-shot; the agent's turns are
     // on the office sign-in.
-    expect(h.office.store.entry(aliceId(), "claude")?.family).toBe("opus");
+    expect(h.office.store.entry(aliceId(), "claude", "opus")?.family).toBe(
+      "opus",
+    );
     expect(persisted(info.id)?.officeFallback).toBe(true);
 
     h.mgr.resetTopic(info.id);

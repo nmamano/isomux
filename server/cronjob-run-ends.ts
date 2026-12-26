@@ -7,7 +7,11 @@
 // not be saved wait here too (createRunNotices).
 import { errMessage } from "../shared/errors.ts";
 import type { Cronjob, CronjobRun } from "../shared/types.ts";
-import { failureNotice, type FailureNotice } from "./cronjob-failure-notice.ts";
+import {
+  failureNotice,
+  type AfterLimit,
+  type FailureNotice,
+} from "./cronjob-failure-notice.ts";
 import type { CronPersistence } from "./cronjob-manager-deps.ts";
 import { timeZoneForUserId } from "./env-loader.ts";
 
@@ -88,8 +92,9 @@ export interface RunNotice {
 // job: each tick sends it again, a completed run or a deleted job drops it,
 // and a newer one takes its place. Never throws.
 export function createRunNotices(deps: {
-  now: () => number;
   job: (jobId: string) => Cronjob | undefined;
+  // What the next run of a job that a limit stopped does (failureNotice).
+  afterLimit: (job: Cronjob) => AfterLimit;
   // False: the notice could not be saved.
   report: (job: Cronjob, notice: FailureNotice) => boolean | void;
 }) {
@@ -101,7 +106,6 @@ export function createRunNotices(deps: {
     const job = deps.job(jobId);
     if (!job) return;
     const { run, streak, limited } = notice;
-    const wait = limited ? (job.limitWaitUntil ?? 0) : 0;
     try {
       const sent = deps.report(
         job,
@@ -109,7 +113,7 @@ export function createRunNotices(deps: {
           job,
           run,
           streak,
-          wait > deps.now() ? wait : null,
+          limited ? deps.afterLimit(job) : null,
           timeZoneForUserId(job.userId),
         ),
       );

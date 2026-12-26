@@ -764,7 +764,7 @@ export const zh: Catalog = {
     "成员使用办公室通用登录的轮次会在每日上限处停止；该上限每天递增，最多到成员份额。",
   "settings.office.providerFallback": "回退到办公室通用登录",
   "settings.office.providerFallbackHint":
-    "成员自己的登录达到用量限制后，其智能体改用办公室通用登录继续，直到限制重置。",
+    "成员自己的登录达到用量限制后，其智能体和定时任务改用办公室通用登录继续，直到限制重置。",
   "settings.office.memberUsageShare": "成员可用的每周限额份额",
   "settings.office.memberUsageShareOption": "{share}%",
   "settings.office.memberUsageWeekly":

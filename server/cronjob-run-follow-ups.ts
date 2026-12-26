@@ -46,7 +46,11 @@ import type {
   CronjobEvent,
   CronjobManagerDeps,
 } from "./cronjob-manager-deps.ts";
-import { runCwdText, type RunEnvironment } from "./cronjob-run-environment.ts";
+import {
+  runCwdText,
+  sessionAccount,
+  type RunEnvironment,
+} from "./cronjob-run-environment.ts";
 import type { RunLog } from "./cronjob-run-log.ts";
 
 export function createRunFollowUps(ctx: {
@@ -156,6 +160,7 @@ export function createRunFollowUps(ctx: {
     session: BackendSession,
     stop: () => void,
     sessionId: string,
+    account: SessionRun["account"],
   ): SessionRun {
     const streamId = cronjobRunStreamId(run.id);
     const owner = jobOf(run.cronjobId)?.userId ?? null;
@@ -168,6 +173,7 @@ export function createRunFollowUps(ctx: {
       agentType: run.agentTypeSnapshot,
       ...(run.agentTypeSnapshot === "claude" ? { claudeEnvOwner: owner } : {}),
       session,
+      account,
       sessionId,
       rootSessionId: run.rootSessionId,
       consumerPromise: Promise.resolve(),
@@ -403,10 +409,13 @@ export function createRunFollowUps(ctx: {
       if (late) return refuse(late);
       if (opts?.stillAllowed?.() === false) return changed;
       let session: BackendSession;
+      let account: SessionRun["account"];
       try {
+        const options = buildRunSessionOptions(run, leaf);
+        account = sessionAccount(run.agentTypeSnapshot, options.env);
         session = getBackend(run.agentTypeSnapshot).resumeSession(
           leaf,
-          buildRunSessionOptions(run, leaf),
+          options,
         );
       } catch (err) {
         // buildRunSessionOptions minted this turn's RUN token before resume.
@@ -439,7 +448,7 @@ export function createRunFollowUps(ctx: {
       };
       let active: SessionRun;
       try {
-        active = installResumedActive(run, session, stop, leaf);
+        active = installResumedActive(run, session, stop, leaf, account);
       } catch (err) {
         // installResumedActive threw after the mint (possibly after it set
         // the slot): revoke the token, drop any half-registered active,
@@ -770,11 +779,11 @@ export function createRunFollowUps(ctx: {
     // 4. Resume the new fork. If this fails, do NOT update currentSessionId -
     //    leave the run pointing at the old leaf so a retry can start over.
     let session: BackendSession;
+    let account: SessionRun["account"];
     try {
-      session = backend.resumeSession(
-        newSessionId,
-        buildRunSessionOptions(run, newSessionId),
-      );
+      const options = buildRunSessionOptions(run, newSessionId);
+      account = sessionAccount(run.agentTypeSnapshot, options.env);
+      session = backend.resumeSession(newSessionId, options);
     } catch (err) {
       // Symmetric to sendRunMessage: buildRunSessionOptions minted the RUN token
       // before this fork resume; it failed before installResumedActive, so
@@ -854,6 +863,7 @@ export function createRunFollowUps(ctx: {
         session,
         stop,
         newSessionId,
+        account,
       );
       active.failedEditText = newText;
     } catch (err) {

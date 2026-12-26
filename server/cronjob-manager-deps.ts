@@ -21,6 +21,7 @@ import type {
   environmentSourceKeyForUserId as defaultResolveEnvironmentKey,
   environmentSourceRevisionForUserId as defaultResolveEnvironmentRevision,
 } from "./env-loader.ts";
+import type { ScheduleFallback } from "./provider-fallback.ts";
 import type { getUserByName as defaultResolveUser } from "./users.ts";
 import type * as cronPersistence from "./cronjob-persistence.ts";
 
@@ -86,6 +87,9 @@ export interface CronjobManagerDeps {
     env: Record<string, string | undefined> | undefined;
     environmentRevision: string;
   };
+  // The fallback to the office sign-in (the agent manager's, so a member's
+  // schedules follow the state of their agents). Omitted: no fallback.
+  signInFallback?: ScheduleFallback;
   // Owner lookup for env/identity (production: getUserByName).
   resolveUser: typeof defaultResolveUser;
   // The whole cron config/run persistence surface, injected as one unit.

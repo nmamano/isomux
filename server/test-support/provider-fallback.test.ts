@@ -505,7 +505,9 @@ describe("the member's other agents", () => {
     await endTurn(h, sonnet.id, s);
     const opus = await stopA(h, "opus");
     // The agent that stopped is on Opus, and moved.
-    expect(h.office.store.entry(aliceId(), "claude")?.family).toBe("opus");
+    expect(h.office.store.entry(aliceId(), "claude", "opus")?.family).toBe(
+      "opus",
+    );
     expect(accountOf(sessionWith(h, opus.id, isContinue))).toBe(
       officeDir("claude"),
     );

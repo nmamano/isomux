@@ -107,6 +107,12 @@ export interface Cronjob {
   // at a fire at or after it, and when a member changes the schedule or
   // turns the job on.
   limitWaitUntil?: number;
+  // A run on the office sign-in while the member's fallback was on
+  // (CronjobRun.officeFallback) stopped by the office's usage limit, which
+  // resets at this time. Holds the next fire only while the fallback covers
+  // the job. Dropped as limitWaitUntil is, and when the engine or the model
+  // changes.
+  officeLimitWaitUntil?: number;
   // How often it got another OS user, or lost a folder that its OS user may
   // not use (absent: never). The server's own count: a run of an older count
   // takes no follow-up and no edit.
@@ -164,6 +170,10 @@ export interface CronjobRun {
   // ended (absent when it could not start).
   commandSnapshot?: string;
   commandResult?: CronjobCommandResult;
+  // The run uses the office sign-in: at its start its member's own sign-in
+  // was at its usage limit (server/provider-fallback.ts). Claude and Codex
+  // sessions only. A follow-up or an edit stays there.
+  officeFallback?: true;
   // The schedule's hostChanges at the start of the run.
   hostChanges?: number;
 }

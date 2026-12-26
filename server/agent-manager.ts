@@ -1298,6 +1298,7 @@ export function createAgentManager(deps: ManagerDeps) {
     nextAccountDir,
     nextAccountStamp,
     fallbackStop,
+    scheduleFallback,
     queueFallbackContinue,
     refreshLimitedClaudeFamilies,
     prepareOfficeLogin,
@@ -7554,7 +7555,11 @@ export function createAgentManager(deps: ManagerDeps) {
         if (continues.size > 0) {
           drainQueueItems(agentId, managed, continues);
           const entry = managed.info.userId
-            ? fallbackState().entry(managed.info.userId, managed.info.agentType)
+            ? fallbackState().entry(
+                managed.info.userId,
+                managed.info.agentType,
+                managed.info.modelFamily,
+              )
             : null;
           if (entry) armLimitResume(agentId, managed, entry.until);
         }
@@ -12160,6 +12165,7 @@ export function createAgentManager(deps: ManagerDeps) {
     stop,
     agentUsageAccounts,
     officeClaudeMembers,
+    scheduleFallback,
     holdMember,
     releaseMember,
     memberAgents,

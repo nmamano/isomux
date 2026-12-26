@@ -838,7 +838,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Members' turns on the office sign-in stop at a line that rises each day of the week, up to the member share.",
   "settings.office.providerFallback": "Fall back to the office sign-in",
   "settings.office.providerFallbackHint":
-    "When a member's own sign-in reaches its usage limit, their agents continue on the office sign-in until it resets.",
+    "When a member's own sign-in reaches its usage limit, their agents and schedules continue on the office sign-in until it resets.",
   "settings.office.memberUsageShare": "Member share of the weekly limit",
   "settings.office.memberUsageShareOption": "{share}%",
   "settings.office.memberUsageWeekly":

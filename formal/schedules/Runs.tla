@@ -90,7 +90,11 @@ Statuses == {"none", "running", "completed", "failed", "skipped", "cut"}
 
 VARIABLES
     now, up,
-    jm,         \* the job in memory: [on, next, last, wait]
+    jm,         \* the job in memory: [on, next, last, wait, owait]: the resets
+                \* of the member's own limit and of the office's
+    cover,      \* the sign-in the job's next run starts on (Fam "cover",
+                \* provider-fallback.ts): "none" (no fallback can apply) |
+                \* "own" (the member's, the office's behind it) | "office"
     jd,         \* the job in cronjobs.json
     rowOf,      \* run -> its row in runs.json: [st, trig, slot, at] or none
     nRuns,      \* runs started (row or not)
@@ -131,7 +135,7 @@ VARIABLES
 
 noticeVars == <<unsaved, unsent, endSt, due, noticeBad, stuck, late>>
 
-vars == <<now, up, jm, jd, rowOf, nRuns, phase, trig, slotOf, pending,
+vars == <<now, up, cover, jm, jd, rowOf, nRuns, phase, trig, slotOf, pending,
           makerOk, noPack, badStart, lateBad, catchUp, caught,
           waitOver, refusedSeen, consumed, firedAt, waitBroken, lastFire,
           tooSoon, onAt, onCaught, notices, noticeVars, steps, restarts>>
@@ -143,20 +147,42 @@ NextAfter(anchor, t) ==
   IF ~Timed THEN Null
   ELSE IF t < anchor THEN anchor + Period
   ELSE anchor + ((t - anchor) \div Period + 1) * Period
+\* limitHold: the reset that the next run would meet, or Null. With "office"
+\* the code takes the earlier of the office's reset and the member's own; the
+\* member's own reset is here the step that ends "office" (Flip).
+Held(job) == IF cover = "none" THEN job.wait
+             ELSE IF cover = "own" THEN Null ELSE job.owait
 \* nextSlot: and not before the usage-limit wait.
 NextSlot(job, anchor, t) ==
   LET slot == NextAfter(anchor, t)
-      w == job.wait
+      w == Held(job)
   IN IF slot = Null \/ w = Null \/ w <= t \/ Bug("ignoreWait") THEN slot
      ELSE LET after == NextAfter(anchor, w - 1)
           IN IF after > slot THEN after ELSE slot
+Anchor(j) == IF j.last = Null THEN 1 ELSE j.last
+Past(w) == w = Null \/ w <= now
+\* A slot that is due and that nothing holds: it gets its run.
+DueFree(j) == j.next # Null /\ j.next <= now /\ Past(Held(j))
+\* alignedSlot: the job's next slot when a wait begins or ends between fires.
+AlignedSlot(j) ==
+  IF ~Timed \/ DueFree(j) THEN j.next ELSE NextSlot(j, Anchor(j), now)
+\* realignSlot, which tick() runs before it looks for a due slot: a wait that
+\* began or ended without a run moves the next slot.
+Realigned(j) ==
+  IF \/ ~Timed \/ ~j.on \/ j.next = Null
+     \/ Past(j.wait) /\ Past(j.owait)
+     \/ Bug("neverLift") /\ Past(Held(j))
+  THEN j
+  ELSE [j EXCEPT !.next = AlignedSlot(j)]
+Aligned == Bug("noRealign") \/ Realigned(jm) = jm
 
 Created == 1
 Init ==
   /\ now = 1
   /\ up = TRUE
   /\ jm = [on |-> TRUE, next |-> NextAfter(Created, Created), last |-> Null,
-           wait |-> Null]
+           wait |-> Null, owait |-> Null]
+  /\ cover = "none"
   /\ jd = jm
   /\ rowOf = [r \in Runs |-> NoRow]
   /\ nRuns = 0
@@ -307,13 +333,19 @@ EndRunAs(r, st, limitAt, ph) ==
      THEN \E okR, okN \in Oks : SetBook(TrySave(b2, trig, okR, okN))
      ELSE SetBook(Book)
   /\ UNCHANGED <<stuck, late>>
-  \* waitForLimitReset (a limit stop of a session that had a row).
+  \* recordLimitStop (a limit stop of a session that had a row): of the
+  \* member's own sign-in, or of the office's. Which one a run started on is
+  \* left open, so both can come at any time of Fam "cover".
   /\ IF has /\ limitAt # Null /\ Timed
-     THEN LET j1 == [jm EXCEPT !.wait = IF @ > limitAt THEN @ ELSE limitAt]
-              nx == NextSlot(j1, IF jm.last = Null THEN Created ELSE jm.last,
-                             now)
-              j2 == IF ~Bug("noRaise") /\ nx # Null /\ (jm.next = Null \/ nx > jm.next)
-                    THEN [j1 EXCEPT !.next = nx] ELSE j1
+     THEN \E office \in (IF Fam("cover") THEN BOOLEAN ELSE {FALSE}) :
+          LET j1 == IF office
+                    THEN [jm EXCEPT !.owait = IF @ > limitAt THEN @ ELSE limitAt]
+                    ELSE [jm EXCEPT !.wait = IF @ > limitAt THEN @ ELSE limitAt]
+              raised == NextSlot(j1, Anchor(j1), now)
+              j2 == IF Bug("noRaise") THEN j1
+                    ELSE IF Bug("endMovesDue")
+                    THEN [j1 EXCEPT !.next = IF raised > @ THEN raised ELSE @]
+                    ELSE [j1 EXCEPT !.next = AlignedSlot(j1)]
           IN /\ jm' = j2 /\ SaveJob(j2)
      ELSE UNCHANGED <<jm, jd>>
 
@@ -376,7 +408,8 @@ FireThrows == Limit("saveFail") /\ ~Bug("rowNotThrown")
 \* the end of a wait it held back, the next slot; saved.
 FireFields(j, t) ==
   LET j1 == [j EXCEPT !.last = t,
-               !.wait = IF @ # Null /\ t >= @ THEN Null ELSE @]
+               !.wait = IF @ # Null /\ t >= @ THEN Null ELSE @,
+               !.owait = IF @ # Null /\ t >= @ THEN Null ELSE @]
   IN [j1 EXCEPT !.next = NextSlot(j1, t, t)]
 Commit == jm' = FireFields(jm, now) /\ SaveJob(FireFields(jm, now))
 
@@ -387,13 +420,14 @@ Fired(sl) ==
   /\ waitOver' = (waitOver \/ (jm.wait # Null /\ now >= jm.wait))
   /\ consumed' = consumed \cup {sl}
   /\ firedAt' = [firedAt EXCEPT ![now] = @ + 1]
-  /\ waitBroken' = (waitBroken \/ (jm.wait # Null /\ now < jm.wait))
+  /\ waitBroken' = (waitBroken \/ (Held(jm) # Null /\ now < Held(jm)))
   /\ tooSoon' = (tooSoon \/ (lastFire # 0 /\ now - lastFire < Period))
   /\ lastFire' = now
 
 \* The member's check, after the first await (startMemberRun; for a
 \* command, inside fireCommandJob's async part).
 MemberCheck(r) ==
+  /\ UNCHANGED cover
   /\ up /\ pending = 0
   /\ phase[r] = "check"
   /\ IF ChecksPass
@@ -408,6 +442,7 @@ MemberCheck(r) ==
 \* The start after the last await: the checks again, in the start's own
 \* step; a refusal ends the run failed.
 LateStart(r) ==
+  /\ UNCHANGED cover
   /\ up /\ pending = 0
   /\ phase[r] = "await"
   /\ IF ~Bug("noRecheck") /\ ~ChecksPass
@@ -424,15 +459,21 @@ LateStart(r) ==
 \* A run ends: completed, failed, timed out (failed here), or stopped by a
 \* usage limit that resets at a later time.
 End(r) ==
+  /\ UNCHANGED cover
   /\ up /\ pending = 0
   /\ phase[r] = "running"
   /\ \/ EndRun(r, "completed", Null)
      \/ EndRun(r, "failed", Null)
      \/ /\ Kind = "session" /\ Fam("wait")
         /\ \E at \in (now + 1)..(now + Period) : EndRun(r, "failed", at)
+  \* A due slot that the end moves while nothing holds it: a slot the job is
+  \* past, for NoSlotLost.
+  /\ consumed' = IF jm.on /\ jm'.next # jm.next
+                      /\ DueFree([jm' EXCEPT !.next = jm.next])
+                 THEN consumed \cup {jm.next} ELSE consumed
   /\ UNCHANGED <<now, up, nRuns, trig, slotOf, pending, makerOk, noPack,
                  badStart, lateBad, catchUp, caught, waitOver,
-                 refusedSeen, consumed, firedAt, waitBroken, lastFire, tooSoon, onAt, onCaught,
+                 refusedSeen, firedAt, waitBroken, lastFire, tooSoon, onAt, onCaught,
                  steps, restarts>>
 
 \* ---------------------------------------------------------------------------
@@ -441,8 +482,10 @@ End(r) ==
 \* synchronous block (pending names its slot). A row write that throws
 \* (FireThrows) changes nothing: the slot stays for the next tick.
 Tick ==
+  /\ UNCHANGED cover
   /\ Idle
   /\ Timed
+  /\ Aligned
   /\ jm.on /\ jm.next # Null /\ now >= jm.next
   /\ onCaught' = (onCaught \/ (onAt.at # 0 /\ jm.next <= onAt.at))
   /\ IF InFlight /\ ~Bug("noSkip")
@@ -475,12 +518,36 @@ Tick ==
                  refusedSeen, notices, noticeVars, steps, restarts,
                  onAt>>
 
+\* The step of tick() before that (Realigned), saved.
+Realign ==
+  /\ Idle
+  /\ ~Aligned
+  /\ jm' = Realigned(jm) /\ SaveJob(Realigned(jm))
+  /\ UNCHANGED <<now, up, cover, rowOf, nRuns, phase, trig, slotOf, pending,
+                 makerOk, noPack, badStart, lateBad, catchUp, caught, waitOver,
+                 refusedSeen, consumed, firedAt, waitBroken, lastFire, tooSoon,
+                 onAt, onCaught, notices, noticeVars, steps, restarts>>
+
+\* The owner turns the fallback on or off, a sign-in comes or goes, or the
+\* member's limit starts or ends: at any step but inside a tick, also while
+\* the server is down.
+Flip ==
+  /\ Fam("cover") /\ pending = 0
+  /\ steps < MaxSteps
+  /\ steps' = steps + 1
+  /\ cover' \in {"none", "own", "office"} \ {cover}
+  /\ UNCHANGED <<now, up, jm, jd, rowOf, nRuns, phase, trig, slotOf, pending,
+                 makerOk, noPack, badStart, lateBad, catchUp, caught, waitOver,
+                 refusedSeen, consumed, firedAt, waitBroken, lastFire, tooSoon,
+                 onAt, onCaught, notices, noticeVars, restarts>>
+
 \* The fire of the slot `pending`: fire() writes the row, then commit
 \* (FireSlot.commit) moves the job past the slot and saves it, then the run
 \* starts; only a crash comes between the row and the commit (the boot slot
 \* check then finds the row). A row write that throws starts nothing and
 \* leaves the slot.
 TickFire ==
+  /\ UNCHANGED cover
   /\ up /\ pending # 0
   /\ pending' = 0
   /\ IF Bug("saveThenRow")
@@ -510,6 +577,7 @@ TickFire ==
 
 \* Run now (a member) and a webhook delivery: no on check, no skip.
 Trigger ==
+  /\ UNCHANGED cover
   /\ Idle
   /\ Fam("triggers")
   /\ \E tg \in {"manual", "webhook"} : Fire(tg, 0)
@@ -537,6 +605,7 @@ EndAll(b, r) ==
                       !.q = Append(@, [r |-> r, st |-> "failed"])]
               ELSE b, r + 1)
 Change ==
+  /\ UNCHANGED cover
   /\ Idle
   /\ steps < MaxSteps
   /\ steps' = steps + 1
@@ -556,9 +625,17 @@ Change ==
      \/ /\ Fam("edit")
         \* A change of the schedule: the wait ends, the next slot from the
         \* last fire.
-        /\ LET j2 == [jm EXCEPT !.wait = Null,
+        /\ LET j2 == [jm EXCEPT !.wait = Null, !.owait = Null,
                          !.next = NextAfter(IF jm.last = Null THEN Created
                                             ELSE jm.last, now)]
+           IN jm' = j2 /\ SaveJob(j2)
+        /\ UNCHANGED <<makerOk, noPack, rowOf, phase, notices, noticeVars>>
+     \/ /\ Fam("cover") /\ jm.owait # Null
+        \* A change of the engine or the model: the office's limit was the
+        \* earlier one's.
+        /\ LET j1 == [jm EXCEPT !.owait = Null]
+               j2 == IF Bug("modelKeepsSlot") THEN j1
+                     ELSE [j1 EXCEPT !.next = AlignedSlot(j1)]
            IN jm' = j2 /\ SaveJob(j2)
         /\ UNCHANGED <<makerOk, noPack, rowOf, phase, notices, noticeVars>>
      \/ /\ Fam("edit")
@@ -568,7 +645,7 @@ Change ==
                           \* mutant keeps the slot when there is no wait.
                           IF jm.wait = Null /\ Bug("turnOnKeepsSlot")
                           THEN [jm EXCEPT !.on = TRUE]
-                          ELSE [jm EXCEPT !.on = TRUE, !.wait = Null,
+                          ELSE [jm EXCEPT !.on = TRUE, !.wait = Null, !.owait = Null,
                                   !.next = NextAfter(IF jm.last = Null THEN Created
                                                      ELSE jm.last, now)]
                      ELSE [jm EXCEPT !.on = FALSE]
@@ -585,6 +662,7 @@ Change ==
 \* for the disk. `stuck` records a tick that found the disk working and left
 \* one behind.
 Retry ==
+  /\ UNCHANGED cover
   /\ Idle
   /\ unsaved # <<>> \/ unsent # 0
   /\ \E okR, okN \in Oks :
@@ -604,9 +682,10 @@ Retry ==
 \* The clock: between ticks (a tick runs every minute, a step is longer),
 \* and while the server is down.
 Advance ==
+  /\ UNCHANGED cover
   /\ \/ ~up
-     \/ Idle /\ ~(Timed /\ jm.on /\ jm.next # Null /\ now >= jm.next
-                  /\ Free)
+     \/ Idle /\ Aligned
+        /\ ~(Timed /\ jm.on /\ jm.next # Null /\ now >= jm.next /\ Free)
   /\ now < MaxTime
   /\ now' = now + 1
   /\ UNCHANGED <<up, jm, jd, rowOf, nRuns, phase, trig, slotOf, pending,
@@ -617,6 +696,7 @@ Advance ==
 
 \* A restart: with "crash" at any step, else between steps.
 Crash ==
+  /\ UNCHANGED cover
   /\ up
   /\ Limit("crash") \/ Idle
   /\ restarts < MaxRestarts
@@ -651,6 +731,7 @@ PastRows(j, k) ==
   IF k = 0 \/ j.next = Null \/ j.next > now \/ WithRow(j.next) = {}
   THEN j ELSE PastRows(PastRow(j), k - 1)
 Boot ==
+  /\ UNCHANGED cover
   /\ ~up
   /\ up' = TRUE
   /\ LET overdue == jd.on /\ Timed /\ jd.next # Null /\ jd.next <= now
@@ -677,6 +758,7 @@ Boot ==
 
 Next ==
   \/ Retry
+  \/ Realign \/ Flip
   \/ Tick \/ TickFire \/ Trigger \/ Change \/ Advance \/ Crash \/ Boot
   \/ \E r \in Runs : MemberCheck(r) \/ LateStart(r) \/ End(r)
 
@@ -710,8 +792,17 @@ MakerLimitsAtStart == ~badStart /\ ~lateBad
 \* passed while it was off get no row (a run or a skip).
 NoCatchUpAfterOn == ~onCaught
 
-\* No scheduled run starts while the usage-limit wait holds.
+\* No scheduled run starts while a usage-limit wait holds: the member's own,
+\* or, on the fallback, the office's.
 WaitHolds == ~waitBroken
+
+\* After a tick, a job shows its true next slot: at or after the reset that
+\* holds it, and no later than the first slot after now when nothing holds it
+\* (the fallback lifted the wait, or a change of the model ended it).
+WaitShown ==
+  Idle /\ Timed /\ jm.on /\ jm.next # Null /\ Aligned =>
+    IF Past(Held(jm)) THEN jm.next <= NextAfter(Anchor(jm), now)
+    ELSE jm.next >= Held(jm)
 
 \* A failed unattended run that starts a streak of real ends tells someone,
 \* once; no other run does, and no run is told twice. While the disk refuses
@@ -743,6 +834,11 @@ W_LateNotice == "notice" \notin late
 W_CatchUp == ~caught
 W_Wait == ~(jm.wait # Null)
 W_WaitOver == ~waitOver
+\* A slot fires on the fallback before the member's own reset.
+W_Lifted == ~(pending # 0 /\ jm.wait # Null /\ now < jm.wait)
+\* A slot is due when a wait begins: the tick moves it.
+W_DueHeld == ~(Idle /\ jm.on /\ jm.next # Null /\ jm.next <= now
+               /\ Held(jm) # Null /\ now < Held(jm))
 W_Cut == ~(\E r \in Runs : rowOf[r].st = "cut")
 W_Webhook == ~(\E r \in Runs : trig[r] = "webhook" /\ phase[r] = "running")
 W_LateStart == ~(Split /\ \E r \in Runs : phase[r] = "running")

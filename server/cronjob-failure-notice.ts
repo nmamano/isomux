@@ -62,13 +62,17 @@ export function noticeDue(streak: number): boolean {
   return streak >= 1 && (streak - 1) % NOTICE_EVERY === 0;
 }
 
-// The notice for `run` of `job`. waitUntil: the usage-limit reset the job's
-// next run waits for, or null.
+// The job's next run after a usage limit stopped one: it waits for this
+// reset, or runs on the office sign-in meanwhile (server/provider-fallback.ts),
+// or neither.
+export type AfterLimit = number | "office" | null;
+
+// The notice for `run` of `job`.
 export function failureNotice(
   job: Pick<Cronjob, "id" | "name">,
   run: Pick<CronjobRun, "id" | "status" | "errorReason">,
   streak: number,
-  waitUntil: number | null,
+  afterLimit: AfterLimit,
   // The zone the reset is written in (the member's text drops the weekday
   // and the year): the job owner's agents' TZ
   // (timeZoneForUserId); null: the server's (task 2f7ee072).
@@ -80,15 +84,18 @@ export function failureNotice(
     (run.status === "timed_out" ? "It ran out of time." : "No reason given.");
   const streakLine = streak > 1 ? [`${streak} runs in a row failed.`] : [];
   const again = `Isomux tells you again after ${NOTICE_EVERY} more failed runs in a row.`;
-  const resetLine = (at: string) => [
-    `The next run waits for the usage limit to reset at ${at}.`,
-  ];
+  const limitLine = (format: typeof formatZonedTime) => {
+    if (afterLimit === null) return [];
+    if (afterLimit === "office")
+      return ["The next runs use the office sign-in until the limit resets."];
+    return [
+      `The next run waits for the usage limit to reset at ${format(afterLimit, timeZone)}.`,
+    ];
+  };
   const agentBody = [
     `Run ${run.id} of schedule "${job.name}" (id ${job.id}) failed: ${reason}`,
     ...streakLine,
-    ...(waitUntil !== null
-      ? resetLine(formatZonedTime(waitUntil, timeZone))
-      : []),
+    ...limitLine(formatZonedTime),
     `Its runs are on the Runs tab of the Automations page (GET /api/cronjobs/${job.id}/runs).`,
     again,
   ];
@@ -96,9 +103,7 @@ export function failureNotice(
   const memberBody = [
     `A run of schedule "${job.name}" failed: ${reason}`,
     ...streakLine,
-    ...(waitUntil !== null
-      ? resetLine(formatShortZonedTime(waitUntil, timeZone))
-      : []),
+    ...limitLine(formatShortZonedTime),
     `Its runs are on the Runs tab of the Automations page.`,
     again,
   ];
