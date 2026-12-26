@@ -3,27 +3,18 @@
 // new tab at the address its label names (shared/office-links.ts
 // outsideLinkFor); a link it refuses draws nothing.
 
+import type { CSSProperties } from "react";
 import { outsideLinkFor } from "../../shared/office-links.ts";
-import { filledSecondaryBtn } from "../components/dialog-styles.ts";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
 
-/** The look of the buttons under an ask's prompt: its link, to an office page
- *  or an outside one, and Show original. */
-export const askLinkButton = (isMobile: boolean) =>
-  ({
-    ...filledSecondaryBtn,
-    display: "inline-block",
-    padding: isMobile ? "8px 14px" : "5px 14px",
-    fontSize: isMobile ? 13 : 12,
-  }) as const;
-
 export function OutsideLinkButton({
   link,
-  isMobile,
+  style,
 }: {
   link: string | undefined;
-  isMobile: boolean;
+  /** The secondary button of the card it is on. */
+  style: Readonly<CSSProperties>;
 }) {
   const { rich } = useI18n();
   const outside = outsideLinkFor(link);
@@ -34,7 +25,13 @@ export function OutsideLinkButton({
       href={outside.url}
       target="_blank"
       rel="noopener noreferrer"
-      style={{ ...askLinkButton(isMobile), textDecoration: "none" }}
+      style={{
+        ...style,
+        display: "inline-block",
+        // As a <button> has it; a link takes the card's.
+        lineHeight: "normal",
+        textDecoration: "none",
+      }}
     >
       {rich("asks.openSite", {
         site: <span {...noTranslate()}>{outside.site}</span>,

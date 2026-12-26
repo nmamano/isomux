@@ -500,7 +500,7 @@ export function SecretAskCard({
       </p>
       {outsideLinkFor(secret.link) && (
         <div style={{ margin: "0 0 8px" }}>
-          <OutsideLinkButton link={secret.link} isMobile={isMobile} />
+          <OutsideLinkButton link={secret.link} style={filledSecondaryBtn} />
         </div>
       )}
       {!known ? (

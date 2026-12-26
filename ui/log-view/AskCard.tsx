@@ -120,7 +120,7 @@ import { SudoAskCard } from "./SudoAskCard.tsx";
 import { ComputerAskCard } from "./ComputerAskCard.tsx";
 import { SecretAskCard } from "./SecretAskCard.tsx";
 import { askLinkFor, outsideLinkFor } from "../../shared/office-links.ts";
-import { askLinkButton, OutsideLinkButton } from "./OutsideLink.tsx";
+import { OutsideLinkButton } from "./OutsideLink.tsx";
 import { OfficeLinkOpener, officeLinkLabel } from "../office-link.tsx";
 import { AskAboutButton } from "./AskAboutButton.tsx";
 import { AskActionBlock } from "./AskActionBlock.tsx";
@@ -1784,9 +1784,8 @@ function ReplyAskCard({
               style={{
                 display: "flex",
                 flexWrap: "wrap",
-                alignItems: "baseline",
-                gap: "6px 14px",
-                marginTop: 6,
+                gap: 6,
+                marginTop: 7,
               }}
             >
               {link && linkLabel !== null && openLink && (
@@ -1794,7 +1793,7 @@ function ReplyAskCard({
                   type="button"
                   data-ask-office-link={entry.link}
                   onClick={() => openLink(link)}
-                  style={askLinkButton(isMobile)}
+                  style={secondaryButton}
                 >
                   {"askId" in link && link.askId
                     ? t("asks.openAsk", { id: link.askId })
@@ -1802,14 +1801,14 @@ function ReplyAskCard({
                 </button>
               )}
               {outside && (
-                <OutsideLinkButton link={entry.link} isMobile={isMobile} />
+                <OutsideLinkButton link={entry.link} style={secondaryButton} />
               )}
               {entry.originalPrompt !== undefined && (
                 <button
                   type="button"
                   data-ask-show-original=""
                   onClick={() => setShowOriginal((v) => !v)}
-                  style={askLinkButton(isMobile)}
+                  style={secondaryButton}
                 >
                   {showOriginal
                     ? t("asks.hideOriginal")

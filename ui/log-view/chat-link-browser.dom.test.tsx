@@ -149,7 +149,7 @@ describe("ChatLinksToBrowser", () => {
   });
 
   it("sends an ask's outside site", () => {
-    const view = mount(<OutsideLinkButton link={OUT} isMobile />);
+    const view = mount(<OutsideLinkButton link={OUT} style={{}} />);
     const button = view.container.querySelector<HTMLAnchorElement>(
       "a[data-ask-outside-link]",
     );
