@@ -9,7 +9,7 @@ import {
   pagerIdForSearch,
   pageForLocation,
   mcpSignInForSearch,
-  integrationsTabForPath,
+  pageLinkForPath,
   askIdForPath,
   presencePageFor,
   isOverviewPath,
@@ -18,7 +18,12 @@ import {
   type PageShortcutInput,
 } from "./routes.ts";
 import { pageStackAfter, topPage, type PageStack } from "./page-stack.ts";
-import { INTEGRATIONS_TABS, askLinkFor } from "../shared/office-links.ts";
+import {
+  INTEGRATIONS_TABS,
+  OFFICE_LINK_PATHS,
+  askLinkFor,
+  officeLinkFor,
+} from "../shared/office-links.ts";
 import type { PresencePage } from "../shared/presence-pages.ts";
 
 // Each page and its canonical path. The cronjobs page is "Automations" on
@@ -90,24 +95,37 @@ describe("pageForPath", () => {
   });
 });
 
-// A pasted /integrations/<tab> URL opens that tab (task df206fe3). The
-// address bar never shows one: the boot rewrites it to /integrations.
-describe("the Integrations tab paths", () => {
-  it("open the Integrations page on the tab they name", () => {
-    for (const tab of INTEGRATIONS_TABS) {
-      for (const path of [`/integrations/${tab}`, `/integrations/${tab}/`]) {
-        expect(pageForPath(path)).toBe("integrations");
-        expect(integrationsTabForPath(path)).toBe(tab);
+// A pasted URL of a tab or a section opens it (tasks df206fe3, aecb79f9). The
+// address bar never shows one: the boot rewrites it to the page's own path.
+describe("the tab and section paths", () => {
+  const INNER = OFFICE_LINK_PATHS.filter((path) =>
+    /^\/(integrations|automations|settings)\/./.test(path),
+  );
+
+  it("open the page on the tab or section an ask's link of that path names", () => {
+    for (const tab of INTEGRATIONS_TABS)
+      expect(INNER).toContain(`/integrations/${tab}`);
+    for (const path of [
+      "/automations/webhooks",
+      "/automations/runs",
+      "/settings/storage",
+    ])
+      expect(INNER).toContain(path);
+    for (const path of INNER) {
+      const link = officeLinkFor(path)!;
+      for (const typed of [path, `${path}/`]) {
+        expect([typed, pageForPath(typed)]).toEqual([typed, link.page]);
+        expect([typed, pageLinkForPath(typed)]).toEqual([typed, link]);
       }
     }
   });
 
-  it("name no tab for the page's own path or any other page", () => {
-    expect(integrationsTabForPath("/integrations")).toBeNull();
-    expect(integrationsTabForPath("/integrations/")).toBeNull();
+  it("name no tab or section for a page's own path, and nothing for the office", () => {
     for (const page of PAGES)
-      expect(integrationsTabForPath(PATHS[page])).toBeNull();
-    expect(integrationsTabForPath("/")).toBeNull();
+      for (const typed of [PATHS[page], `${PATHS[page]}/`])
+        expect([typed, pageLinkForPath(typed)]).toEqual([typed, { page }]);
+    expect(pageLinkForPath("/")).toBeNull();
+    expect(pageLinkForPath("")).toBeNull();
   });
 
   it("match segment by segment, like the other routes", () => {
@@ -120,9 +138,15 @@ describe("the Integrations tab paths", () => {
       "integrations/mcp",
       "/tasks/mcp",
       "/integrations/constructor",
+      "/automations/schedules",
+      "/automations/runs/x",
+      "/automations//runs",
+      "/settings/signIn",
+      "/settings/updates",
+      "/settings/constructor",
     ]) {
-      expect(pageForPath(path)).toBeNull();
-      expect(integrationsTabForPath(path)).toBeNull();
+      expect([path, pageForPath(path)]).toEqual([path, null]);
+      expect([path, pageLinkForPath(path)]).toEqual([path, null]);
     }
   });
 });

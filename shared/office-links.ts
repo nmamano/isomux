@@ -1,13 +1,14 @@
 // The office pages an ask can link to (task 3ea6fdb3), and the lists they
-// come from: the UI's full-page views (ui/routes.ts) and the Integrations
-// sidebar tabs (ui/integrations/IntegrationsView.tsx). The server checks a link
+// come from: the UI's full-page views (ui/routes.ts), the Integrations
+// sidebar tabs (ui/integrations/IntegrationsView.tsx), the Automations tabs
+// and some Settings sections (task aecb79f9). The server checks a link
 // against OFFICE_LINK_PATHS and the UI opens the page officeLinkFor names, so
 // a new page or tab is a link target with no second list.
 //
 // A link is an office page name in path form, an agent's chat as
 // /agents/<agentId> (task 9aaec0eb), or one ask as /inbox/asks/<askId>
-// (task 84aadfab). The Integrations tab forms
-// (/integrations/mcp) are also URL routes that the address bar accepts but
+// (task 84aadfab). The tab and section
+// forms (/integrations/mcp) are also URL routes that the address bar accepts but
 // never shows (ui/routes.ts, task df206fe3). The agent form is accepted the
 // same way: it opens that chat and the address bar shows "/" (agentIdForPath,
 // task 680747d8).
@@ -42,6 +43,21 @@ export const INTEGRATIONS_TABS = [
 ] as const;
 export type IntegrationsTab = (typeof INTEGRATIONS_TABS)[number];
 
+/** The Automations tabs a path names, beyond Schedules, which the page's own
+ *  path opens. */
+export const AUTOMATIONS_TABS = ["webhooks", "runs"] as const;
+export type AutomationsTab = (typeof AUTOMATIONS_TABS)[number];
+
+/** The Settings sections a path names: the path's last segment, and the
+ *  section it opens. */
+export const SETTINGS_SECTIONS = {
+  "sign-in": "signIn",
+  mail: "mail",
+  storage: "storage",
+} as const;
+export type LinkedSettingsSection =
+  (typeof SETTINGS_SECTIONS)[keyof typeof SETTINGS_SECTIONS];
+
 /** The canonical path for a page, or "/" for the office. */
 export function pathForPage(page: Page | null): string {
   if (page === null) return "/";
@@ -53,6 +69,8 @@ export function pathForPage(page: Page | null): string {
 export interface PageLink {
   page: Page;
   tab?: IntegrationsTab;
+  automationsTab?: AutomationsTab;
+  settingsSection?: LinkedSettingsSection;
   // The ask an /inbox/asks/<askId> link opens in the Asks tab (task 84aadfab).
   askId?: string;
   // The agent the Asks tab filters to (the chat's ask stack, task 586ebfe1).
@@ -77,6 +95,14 @@ const LINKS: ReadonlyArray<{ path: string; link: PageLink }> = [
   ...INTEGRATIONS_TABS.map((tab) => ({
     path: `${pathForPage("integrations")}/${tab}`,
     link: { page: "integrations" as const, tab },
+  })),
+  ...AUTOMATIONS_TABS.map((automationsTab) => ({
+    path: `${pathForPage("cronjobs")}/${automationsTab}`,
+    link: { page: "cronjobs" as const, automationsTab },
+  })),
+  ...Object.entries(SETTINGS_SECTIONS).map(([segment, settingsSection]) => ({
+    path: `${pathForPage("settings")}/${segment}`,
+    link: { page: "settings" as const, settingsSection },
   })),
 ];
 

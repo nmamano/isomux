@@ -1,3 +1,8 @@
+import {
+  AUTOMATIONS_TABS,
+  type AutomationsTab,
+} from "../../shared/office-links.ts";
+import { AUTOMATIONS_TAB_LABEL } from "../office-link.tsx";
 import { StatusShape } from "./StatusShape.tsx";
 import { localTimeZone } from "../../shared/time-zone.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -36,7 +41,10 @@ import {
   timeUntilFine,
 } from "../../shared/i18n/time.ts";
 import { scheduleText } from "../../shared/i18n/schedule.ts";
-import type { MessageKey, Translator } from "../../shared/i18n/translate.ts";
+import type {
+  PlainMessageKey,
+  Translator,
+} from "../../shared/i18n/translate.ts";
 import type { SupportedLanguageCode } from "../../shared/languages.ts";
 import { secondaryBorder, secondaryFill } from "./dialog-styles.ts";
 import { useCan } from "../hooks/useCan.ts";
@@ -45,14 +53,13 @@ import { isConfirmArmed } from "../hooks/useConfirmStep.ts";
 import { PageCloseButton } from "../page-close.tsx";
 
 // The two ways to start work, then the history of both (Nil, 2026-10-06).
-type Tab = "cronjobs" | "webhooks" | "runs";
-const TABS: Tab[] = ["cronjobs", "webhooks", "runs"];
+type Tab = "cronjobs" | AutomationsTab;
+const TABS: Tab[] = ["cronjobs", ...AUTOMATIONS_TABS];
 // Keys, not words: a table of finished text would freeze the language it was
 // built in (internal-docs/i18n-loop.md, the S5 id-to-key pattern).
-const TAB_LABEL: Record<Tab, Extract<MessageKey, `schedules.tab.${string}`>> = {
+const TAB_LABEL: Record<Tab, PlainMessageKey> = {
   cronjobs: "schedules.tab.cronjobs",
-  webhooks: "schedules.tab.webhooks",
-  runs: "schedules.tab.runs",
+  ...AUTOMATIONS_TAB_LABEL,
 };
 
 const STATUS_ICON: Record<CronjobRunStatus, React.ReactNode> = {
@@ -131,9 +138,14 @@ function formatStartedAt(language: SupportedLanguageCode, ts: number): string {
 export function CronjobsView({
   onClose,
   onFocusAgent,
+  request = null,
+  onRequestHandled,
 }: {
   onClose: () => void;
   onFocusAgent?: (agentId: string) => void;
+  // The tab a link or an address names. Read once, at mount.
+  request?: AutomationsTab | null;
+  onRequestHandled?: () => void;
 }) {
   const {
     cronjobs,
@@ -150,7 +162,7 @@ export function CronjobsView({
   } = useAppState();
   const { t } = useI18n();
   const dispatch = useDispatch();
-  const [tab, setTab] = useState<Tab>("cronjobs");
+  const [tab, setTab] = useState<Tab>(request ?? "cronjobs");
   const canWriteSchedules = useCan("schedules", "write");
   const canWriteWebhooks = useCan("webhooks", "write");
   // The open hook on the Webhooks tab, and a delivery row to point at when a
@@ -173,9 +185,18 @@ export function CronjobsView({
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<CronjobListWire | null>(null);
   const roomOptions = useEveryRoom();
+  // A link's tab starts on every room: what the link is about can be in
+  // another room than the one the office shows.
   const [chosenRoomFilter, setChosenRoomFilter] = useState(() =>
-    openingRoomFilter(currentRoomId, lobbyOpen, rooms),
+    request
+      ? ROOM_FILTER_ALL
+      : openingRoomFilter(currentRoomId, lobbyOpen, rooms),
   );
+  useEffect(() => {
+    if (request) onRequestHandled?.();
+    // Once, on mount: the page has what it needs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const roomFilter = effectiveRoomFilter(chosenRoomFilter, roomOptions);
   // A job's room, as this viewer can name it: a closed room reads as no room.
   const jobRoomId = (job: CronjobListWire) =>
@@ -393,7 +414,6 @@ export function CronjobsView({
                   fontSize: 11,
                   fontWeight: 600,
                   cursor: "pointer",
-                  textTransform: "capitalize",
                 }}
               >
                 {t(TAB_LABEL[name])}

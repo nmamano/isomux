@@ -1,12 +1,14 @@
 // The Automations page (task fe0c21fd): tabs Schedules | Webhooks | Runs, a
 // header that stays the same on every tab, each tab's own controls at the top
 // of its content, and the room filter on the Webhooks tab too (a hook's room
-// is its target's room).
+// is its target's room). A link or an address that names a tab opens the page
+// on it, over every room (task aecb79f9).
 import { afterAll, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
 setUpDomTestFile();
 const { act, fireEvent, render } = await import("@testing-library/react");
+const { Profiler } = await import("react");
 const { CronjobsView } = await import("./CronjobsView.tsx");
 const { setApiShim } = await import("../api.ts");
 const { onLanguage, stateWithSelfUser } =
@@ -72,7 +74,12 @@ setApiShim(async (method, path) => {
 });
 afterAll(() => setApiShim(null));
 
-function tree() {
+type Props = Partial<Parameters<typeof CronjobsView>[0]>;
+function tree(
+  props: Props = {},
+  extra: Partial<AppState> = {},
+  onCommit: () => void = () => {},
+) {
   const base = stateWithSelfUser("en");
   const state: Partial<AppState> = {
     rooms,
@@ -84,8 +91,15 @@ function tree() {
     webhooksLoaded: true,
     hydrationEpoch: 1,
     sessionContext: base.sessionContext,
+    ...extra,
   };
-  return onLanguage("en", <CronjobsView onClose={() => {}} />, state);
+  return onLanguage(
+    "en",
+    <Profiler id="page" onRender={onCommit}>
+      <CronjobsView onClose={() => {}} {...props} />
+    </Profiler>,
+    state,
+  );
 }
 
 type View = ReturnType<typeof render>;
@@ -167,5 +181,48 @@ it("the room filter narrows the Webhooks tab by the target's room; All keeps a h
   expect(shown()).toEqual([hookB.id]);
   await pick("none");
   expect(shown()).toEqual([hookHidden.id]);
+  view.unmount();
+});
+
+// The tab that reads as the open one: its label has the page's own colour.
+const openTabs = (root: ParentNode) =>
+  [...root.querySelectorAll<HTMLElement>("[data-schedules-tab]")]
+    .filter((tab) => tab.style.color === "var(--bg-base)")
+    .map((tab) => tab.dataset.schedulesTab);
+const filterValue = (view: View) =>
+  (q(view, "select[data-room-filter]") as HTMLSelectElement).value;
+
+it("a request opens the page on its tab from the first frame and over every room, once", async () => {
+  // Opened from Alpha: the page alone would show Alpha's rows only.
+  const inAlpha = { currentRoomId: ROOM_A, lobbyOpen: false };
+  for (const request of ["webhooks", "runs"] as const) {
+    const frames: unknown[] = [];
+    let handled = 0;
+    const view = render(
+      tree({ request, onRequestHandled: () => handled++ }, inAlpha, () =>
+        frames.push(openTabs(document)),
+      ),
+    );
+    await act(async () => {});
+    expect(frames.length).toBeGreaterThan(0);
+    expect([...new Set(frames.map((tab) => JSON.stringify(tab)))]).toEqual([
+      JSON.stringify([request]),
+    ]);
+    expect([request, handled]).toEqual([request, 1]);
+    expect([request, filterValue(view)]).toEqual([request, "all"]);
+    if (request === "webhooks")
+      expect(
+        view.container.querySelectorAll("tr[data-webhook-row]").length,
+      ).toBe(hooks.length);
+    // The member can leave the tab.
+    await openTab(view, "cronjobs");
+    expect(openTabs(document)).toEqual(["cronjobs"]);
+    view.unmount();
+  }
+  // With no request: Schedules, on the room the office shows.
+  const view = render(tree({ request: null }, inAlpha));
+  await act(async () => {});
+  expect(openTabs(document)).toEqual(["cronjobs"]);
+  expect(filterValue(view)).toBe(ROOM_A);
   view.unmount();
 });

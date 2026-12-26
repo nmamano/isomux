@@ -3,10 +3,11 @@
 // (ruling 6 of internal-docs/url-routing-loop.md): the table is unit-tested
 // here, and App's wiring is covered by the render tests instead.
 //
-// Agent chats and settings sections are deliberately NOT routes (ruling 3), so
-// a chat, a settings section and the office all share one path, "/". An
-// Integrations tab path (/integrations/mcp) opens its tab but is never
-// written: the address bar shows /integrations (task df206fe3). An agent's
+// Agent chats are deliberately NOT routes (ruling 3), so a chat and the office
+// share one path, "/". The path of a tab or a Settings section
+// (/integrations/mcp, /automations/runs, /settings/storage) opens it but is
+// never written: the address bar shows the page's own path (tasks df206fe3,
+// aecb79f9). An agent's
 // address (/agents/<agentId>) opens that chat the same way, and the address
 // bar shows "/" (task 680747d8).
 
@@ -16,8 +17,8 @@ import {
   askLinkFor,
   officeLinkFor,
   pathForPage,
-  type IntegrationsTab,
   type Page,
+  type PageLink,
 } from "../shared/office-links.ts";
 
 import { topPage, type PageStack, type PageStackAction } from "./page-stack.ts";
@@ -74,21 +75,20 @@ export function pageForPath(pathname: string): Page | null {
     // an old link keeps working, never produced.
     case "/cronjobs":
       return "cronjobs";
-    // One ask (/inbox/asks/<askId>, task 84aadfab) and the Integrations tab
-    // paths (/integrations/mcp), from the one tab list.
+    // One ask (/inbox/asks/<askId>, task 84aadfab) and the tab and section
+    // paths (/integrations/mcp), from the one link list.
     default:
       if (askIdForPath(pathname) !== null) return "asks";
       if (pathname.startsWith("/inbox/pages/")) return "asks";
-      return integrationsTabForPath(pathname) === null ? null : "integrations";
+      return pageLinkForPath(pathname)?.page ?? null;
   }
 }
 
-/** The Integrations tab a pathname names (`/integrations/<tab>`), or null.
- *  Accepted, never produced: the page writes /integrations. */
-export function integrationsTabForPath(
-  pathname: string,
-): IntegrationsTab | null {
-  return officeLinkFor(pathname.replace(/\/+$/, ""))?.tab ?? null;
+/** The page a pathname names, with its tab or section (`/integrations/<tab>`,
+ *  `/automations/<tab>`, `/settings/<section>`), or null. The tab and section
+ *  forms are accepted, never produced. A trailing slash is forgiven. */
+export function pageLinkForPath(pathname: string): PageLink | null {
+  return officeLinkFor(pathname.replace(/\/+$/, ""));
 }
 
 // The longest id the deep link accepts. Ids are 16 hex characters (8 on older

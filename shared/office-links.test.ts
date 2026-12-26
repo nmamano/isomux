@@ -1,5 +1,6 @@
-// The office pages an ask can link to: one per page and one per Integrations
-// tab, matched exactly. Pager and API tokens are Integrations tabs since task
+// The office pages an ask can link to: one per page, one per Integrations tab,
+// and the Automations tabs and Settings sections that Isomux's own asks name
+// (task aecb79f9), matched exactly. Pager and API tokens are Integrations tabs since task
 // db800fd8, so an ask can link to them.
 
 import { describe, it, expect } from "bun:test";
@@ -28,6 +29,22 @@ describe("office links", () => {
       });
   });
 
+  it("name the Automations tabs and the Settings sections that have a path", () => {
+    expect(
+      Object.fromEntries(
+        OFFICE_LINK_PATHS.filter((path) =>
+          /^\/(automations|settings)\/./.test(path),
+        ).map((path) => [path, officeLinkFor(path)]),
+      ),
+    ).toEqual({
+      "/automations/webhooks": { page: "cronjobs", automationsTab: "webhooks" },
+      "/automations/runs": { page: "cronjobs", automationsTab: "runs" },
+      "/settings/sign-in": { page: "settings", settingsSection: "signIn" },
+      "/settings/mail": { page: "settings", settingsSection: "mail" },
+      "/settings/storage": { page: "settings", settingsSection: "storage" },
+    });
+  });
+
   // Task 74e8fc07, slice 4: the Pages tab is gone. Its old path stays a
   // link, to the Asks view, so an ask that holds it keeps its button and an
   // agent that still sends it is not refused.
@@ -51,6 +68,17 @@ describe("office links", () => {
       "/integrations?tab=mcp",
       "/integrations/mcpx",
       "/integrations/constructor",
+      // The page's own path opens Schedules, so it has no path of its own.
+      "/automations/schedules",
+      "/automations/cronjobs",
+      "/automations/runs/",
+      "/automations/mcp",
+      "/cronjobs/runs",
+      // The path's word, not the section's id; and only the listed sections.
+      "/settings/signIn",
+      "/settings/updates",
+      "/settings/storage/x",
+      "/settings/constructor",
       "/users",
       "/cronjobs",
       "/pager",
@@ -173,8 +201,8 @@ describe("the ask-links reference", () => {
     // taught.
     const canonical = (path: string) => {
       const link = officeLinkFor(path)!;
-      return link.page === "integrations" && link.tab
-        ? `${pathForPage("integrations")}/${link.tab}`
+      return link.tab || link.automationsTab || link.settingsSection
+        ? path
         : pathForPage(link.page);
     };
     const taught = OFFICE_LINK_PATHS.filter((path) => canonical(path) === path);

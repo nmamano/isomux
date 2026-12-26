@@ -6,7 +6,9 @@
 import { createContext } from "react";
 import type { PlainMessageKey } from "../shared/i18n/translate.ts";
 import type {
+  AutomationsTab,
   IntegrationsTab,
+  LinkedSettingsSection,
   OfficeLink,
   Page,
   PageLink,
@@ -41,7 +43,21 @@ export const TAB_LABEL: Record<IntegrationsTab, PlainMessageKey> = {
   messaging: "integrations.tabs.messaging",
 };
 
-/** The catalog key of the page or tab a link opens. */
+// Also the Automations page's tabs.
+export const AUTOMATIONS_TAB_LABEL: Record<AutomationsTab, PlainMessageKey> = {
+  webhooks: "schedules.tab.webhooks",
+  runs: "schedules.tab.runs",
+};
+
+const SECTION_LABEL: Record<LinkedSettingsSection, PlainMessageKey> = {
+  signIn: "settings.part.signIn",
+  mail: "settings.sidebar.mail",
+  storage: "settings.sidebar.storage",
+};
+
+/** The catalog key of the page, tab or section a link opens. */
 export function officeLinkLabel(link: PageLink): PlainMessageKey {
+  if (link.automationsTab) return AUTOMATIONS_TAB_LABEL[link.automationsTab];
+  if (link.settingsSection) return SECTION_LABEL[link.settingsSection];
   return link.tab ? TAB_LABEL[link.tab] : PAGE_LABEL[link.page];
 }

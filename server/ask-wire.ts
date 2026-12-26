@@ -2,7 +2,7 @@
 // a reply brings to the agent.
 
 import { defuseFileMentions } from "../shared/identity.ts";
-import { CLAUDE_SIGN_IN_OFFICE } from "./claude-sign-in-end.ts";
+import { officeAskLink } from "./office-ask-links.ts";
 import { renewalPrefixOf } from "./sign-in-link-key.ts";
 import { unknownEmailCardKeyOf } from "./unknown-email-key.ts";
 import { isPausedCard } from "./company-sign-in/card-keys.ts";
@@ -33,13 +33,12 @@ export function askMemberWire(
   readerId?: string | null,
 ): AskMemberWire {
   const renewal = renewalPrefixOf({ office: entry.office, page });
+  const officeLink = officeAskLink({ office: entry.office, page });
   return {
     ...entry,
     // On the wire only: isAskEntry refuses a stored link on an ask with no
     // agent, and an older release sets the whole asks file aside for one.
-    ...(entry.office?.feature === CLAUDE_SIGN_IN_OFFICE.feature
-      ? { link: "/integrations/providers" }
-      : {}),
+    ...(officeLink !== null ? { link: officeLink } : {}),
     members: askMemberIds(entry, audience).map(
       (userId) => memberName(userId) ?? userId,
     ),

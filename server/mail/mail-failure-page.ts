@@ -6,7 +6,7 @@ import type { AskStore } from "../asks.ts";
 import { listUsers } from "../users.ts";
 
 export const MAIL_OFFICE = { feature: "mail", name: "Mail" } as const;
-const PAGE_KEY = "mail:failures";
+export const MAIL_FAILURE_PAGE_KEY = "mail:failures";
 
 // Never throws: a failed page must not break the send that reported it.
 export function openMailFailurePage(
@@ -26,14 +26,14 @@ export function openMailFailurePage(
         feature: MAIL_OFFICE.feature,
         memberUserId: owner.id,
       };
-      if (store.openPaged(source, PAGE_KEY)) continue;
+      if (store.openPaged(source, MAIL_FAILURE_PAGE_KEY)) continue;
       const made = store.create({
         agentId: "",
         memberUserId: owner.id,
         office: { ...MAIL_OFFICE },
         prompt,
         priority: "P1",
-        page: { recipients: [owner.id], key: PAGE_KEY },
+        page: { recipients: [owner.id], key: MAIL_FAILURE_PAGE_KEY },
       });
       if (!made.ok)
         console.error(`[mail] failed-mail page not opened: ${made.code}`);

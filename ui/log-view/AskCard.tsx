@@ -121,7 +121,7 @@ import { ComputerAskCard } from "./ComputerAskCard.tsx";
 import { SecretAskCard } from "./SecretAskCard.tsx";
 import { askLinkFor, outsideLinkFor } from "../../shared/office-links.ts";
 import { recordingProvider } from "../../shared/voice.ts";
-import { OutsideLinkButton } from "./OutsideLink.tsx";
+import { askLinkButton, OutsideLinkButton } from "./OutsideLink.tsx";
 import { OfficeLinkOpener, officeLinkLabel } from "../office-link.tsx";
 import { AskAboutButton } from "./AskAboutButton.tsx";
 import { AskActionBlock } from "./AskActionBlock.tsx";
@@ -1055,16 +1055,6 @@ function ReplyAskCard({
     cursor: "pointer",
     flexShrink: 0,
   } as const;
-  // Show original, a link under the prompt as the office link is.
-  const linkButton = {
-    background: "none",
-    border: "none",
-    padding: 0,
-    color: "var(--accent-text)",
-    fontSize: isMobile ? 13 : 12,
-    fontWeight: 600,
-    cursor: "pointer",
-  } as const;
   // An answer's refusal, else a rewrite request's, else an ack's, else a
   // priority pick's. A Send that
   // went out while its agent could not be told shows the server's words
@@ -1796,8 +1786,8 @@ function ReplyAskCard({
                 display: "flex",
                 flexWrap: "wrap",
                 alignItems: "baseline",
-                columnGap: 14,
-                marginTop: 2,
+                gap: "6px 14px",
+                marginTop: 6,
               }}
             >
               {link && linkLabel !== null && openLink && (
@@ -1805,15 +1795,7 @@ function ReplyAskCard({
                   type="button"
                   data-ask-office-link={entry.link}
                   onClick={() => openLink(link)}
-                  style={{
-                    background: "none",
-                    border: "none",
-                    padding: 0,
-                    color: "var(--accent-text)",
-                    fontSize: isMobile ? 13 : 12,
-                    fontWeight: 600,
-                    cursor: "pointer",
-                  }}
+                  style={askLinkButton(isMobile)}
                 >
                   {"askId" in link && link.askId
                     ? t("asks.openAsk", { id: link.askId })
@@ -1828,7 +1810,7 @@ function ReplyAskCard({
                   type="button"
                   data-ask-show-original=""
                   onClick={() => setShowOriginal((v) => !v)}
-                  style={linkButton}
+                  style={askLinkButton(isMobile)}
                 >
                   {showOriginal
                     ? t("asks.hideOriginal")

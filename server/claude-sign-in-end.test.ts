@@ -193,16 +193,6 @@ describe("the quiet card", () => {
     expect(JSON.parse(f.stored()).filter((e: object) => "link" in e)).toEqual(
       [],
     );
-    officePager(f.store, { feature: "backups", name: "Backups" }).raise(
-      "olga",
-      "backup:space",
-      "Backup skipped",
-      "",
-    );
-    const other = f.store
-      .listAll()
-      .find((e) => e.office?.feature === "backups")!;
-    expect(wire(other.id).link).toBeUndefined();
   });
 
   it("stays dismissed for its date: at the next checks, after a restart, and when a renewal moves the date by seconds", async () => {

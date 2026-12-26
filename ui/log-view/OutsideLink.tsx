@@ -8,6 +8,16 @@ import { filledSecondaryBtn } from "../components/dialog-styles.ts";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
 
+/** The look of the buttons under an ask's prompt: its link, to an office page
+ *  or an outside one, and Show original. */
+export const askLinkButton = (isMobile: boolean) =>
+  ({
+    ...filledSecondaryBtn,
+    display: "inline-block",
+    padding: isMobile ? "8px 14px" : "5px 14px",
+    fontSize: isMobile ? 13 : 12,
+  }) as const;
+
 export function OutsideLinkButton({
   link,
   isMobile,
@@ -24,13 +34,7 @@ export function OutsideLinkButton({
       href={outside.url}
       target="_blank"
       rel="noopener noreferrer"
-      style={{
-        ...filledSecondaryBtn,
-        display: "inline-block",
-        padding: isMobile ? "8px 14px" : "5px 14px",
-        fontSize: isMobile ? 13 : 12,
-        textDecoration: "none",
-      }}
+      style={{ ...askLinkButton(isMobile), textDecoration: "none" }}
     >
       {rich("asks.openSite", {
         site: <span {...noTranslate()}>{outside.site}</span>,

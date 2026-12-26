@@ -14,6 +14,11 @@ describe("the open label", () => {
       for (const path of OFFICE_LINK_PATHS) {
         const link = officeLinkFor(path)!;
         const label = t(officeLinkLabel(link));
+        // A label of its own right, as on the page: "Runs", not "runs".
+        expect([path, label[0]]).toEqual([
+          path,
+          label[0].toLocaleUpperCase(code),
+        ]);
         const text = t("asks.openLink", { page: label });
         expect(text).toContain(label);
         expect(text).not.toBe(label);
@@ -33,5 +38,21 @@ describe("the open label", () => {
     // A Chinese label, so the no-space case is the one exercised.
     expect(/[一-鿿]/.test(browser)).toBe(true);
     expect(browser).not.toBe(t(officeLinkLabel({ page: "integrations" })));
+  });
+
+  it("labels each Automations tab and Settings section apart from its page and from each other", () => {
+    for (const { code } of SUPPORTED_LANGUAGES) {
+      const { t } = translatorFor(code);
+      const labels = [
+        "/automations",
+        "/automations/webhooks",
+        "/automations/runs",
+        "/settings",
+        "/settings/sign-in",
+        "/settings/mail",
+        "/settings/storage",
+      ].map((path) => t(officeLinkLabel(officeLinkFor(path)!)));
+      expect([code, new Set(labels).size]).toEqual([code, labels.length]);
+    }
   });
 });

@@ -102,7 +102,7 @@ import {
   askIdForPath,
   pagerIdForSearch,
   mcpSignInForSearch,
-  integrationsTabForPath,
+  pageLinkForPath,
   pathForPage,
   presencePageFor,
   pageShortcut,
@@ -125,7 +125,7 @@ import { AskSignInResult, type AskSignIn } from "./log-view/ask-sign-in.ts";
 import { TaskOpener } from "./log-view/task-links.tsx";
 import { AskRefsProvider } from "./log-view/ask-refs.tsx";
 import { TaskLookupBridge } from "./task-lookup.ts";
-import type { OfficeLink } from "../shared/office-links.ts";
+import type { AutomationsTab, OfficeLink } from "../shared/office-links.ts";
 import { useCan } from "./hooks/useCan.ts";
 import {
   humanChatForPath,
@@ -306,8 +306,12 @@ export function App({ routing = true }: { routing?: boolean }) {
           return { kind: "section", section: "signIn", fromCompanyTest: true };
         case "company-account":
           return { kind: "self", part: "signIn" };
-        case null:
-          return null;
+        case null: {
+          const section = pageLinkForPath(
+            window.location.pathname,
+          )?.settingsSection;
+          return section ? { kind: "section", section } : null;
+        }
       }
     },
   );
@@ -327,15 +331,24 @@ export function App({ routing = true }: { routing?: boolean }) {
       // that ask's (askSignIn below).
       if (bootPage !== "integrations") return null;
       const signIn = mcpSignInForSearch(window.location.search);
-      const tab = integrationsTabForPath(window.location.pathname);
-      if (signIn === null && tab === null) return null;
+      const tab = pageLinkForPath(window.location.pathname)?.tab;
+      if (signIn === null && !tab) return null;
       return {
         ...(signIn === null ? {} : { signIn }),
-        ...(tab === null ? {} : { tab }),
+        ...(tab ? { tab } : {}),
       };
     });
   const clearIntegrationsRequest = useCallback(
     () => setIntegrationsRequest(null),
+    [],
+  );
+  // One-shot, the same way: the Automations tab a link or a URL names.
+  const [automationsRequest, setAutomationsRequest] =
+    useState<AutomationsTab | null>(
+      () => pageLinkForPath(window.location.pathname)?.automationsTab ?? null,
+    );
+  const clearAutomationsRequest = useCallback(
+    () => setAutomationsRequest(null),
     [],
   );
   // The ask pinned above the Asks list (task 84aadfab): an ask chip's, an
@@ -382,6 +395,8 @@ export function App({ routing = true }: { routing?: boolean }) {
   // the stack, whichever action took it out.
   if (!pageStack.includes("tasks") && taskOpenRequest !== null)
     setTaskOpenRequest(null);
+  if (!pageStack.includes("cronjobs") && automationsRequest !== null)
+    setAutomationsRequest(null);
   if (!pageStack.includes("integrations") && integrationsRequest !== null)
     setIntegrationsRequest(null);
   if (!pageStack.includes("settings")) {
@@ -781,7 +796,7 @@ export function App({ routing = true }: { routing?: boolean }) {
         },
       },
       tasks: { clear: () => setTaskOpenRequest(null) },
-      cronjobs: { clear: () => {} },
+      cronjobs: { clear: () => setAutomationsRequest(null) },
       apps: { clear: () => {} },
       skills: { clear: () => {} },
       integrations: { clear: () => setIntegrationsRequest(null) },
@@ -891,13 +906,18 @@ export function App({ routing = true }: { routing?: boolean }) {
         return;
       }
       pageState[link.page].clear();
+      if (link.settingsSection) {
+        openSettings({ kind: "section", section: link.settingsSection });
+        return;
+      }
+      if (link.automationsTab) setAutomationsRequest(link.automationsTab);
       if (link.tab)
         setIntegrationsRequest({ tab: link.tab, forCalls: link.forCalls });
       if (link.askId) setAskFocus(link.askId);
       if (link.onlyAgent) setAskAgentFilter(link.onlyAgent);
       changePages({ type: "open", page: link.page });
     },
-    [pageState, changePages, openAgentChat],
+    [pageState, changePages, openAgentChat, openSettings],
   );
 
   // An agent's address (/agents/<agentId>, the app widget's link) opens that
@@ -1875,7 +1895,12 @@ export function App({ routing = true }: { routing?: boolean }) {
         onFocusAgent={openAgentChat}
       />
     ) : page === "cronjobs" ? (
-      <CronjobsView onClose={closePage} onFocusAgent={openAgentChat} />
+      <CronjobsView
+        onClose={closePage}
+        onFocusAgent={openAgentChat}
+        request={automationsRequest}
+        onRequestHandled={clearAutomationsRequest}
+      />
     ) : page === "apps" ? (
       <AppsView onClose={closePage} onFocusAgent={openAgentChat} />
     ) : page === "skills" ? (
