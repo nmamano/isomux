@@ -389,7 +389,11 @@ function shellWriteFlow(
   // it may run.
   const pwdFolders = new Map<ShellSyntax, Set<string>>();
   let decision: PolicyDecision | null = null;
-  let systemdDenial: PolicyDecision | null = null;
+  // The last systemd refusal, and the same one with another target line.
+  let systemdDenial: {
+    decision: PolicyDecision;
+    shown: (word: string) => PolicyDecision;
+  } | null = null;
   const unchanged = (directories: DirectorySet): DirectoryFlow => ({
     success: directories,
     failure: directories,
@@ -445,8 +449,11 @@ function shellWriteFlow(
     if (target.shown !== undefined) {
       const before = decision;
       checkTarget({ ...target, shown: undefined }, directories, writer);
-      if (decision && decision !== before && decision !== systemdDenial)
-        decision = denyShellPath(target.shown, true, undefined, writer);
+      if (decision && decision !== before)
+        decision =
+          decision === systemdDenial?.decision
+            ? systemdDenial.shown(target.shown)
+            : denyShellPath(target.shown, true, undefined, writer);
       return;
     }
     if (
@@ -864,16 +871,28 @@ function shellWriteFlow(
         );
         return true;
       }
+      if (resolved === null || target.onlyRead) continue;
+      const named = protectedSystemdWrite(resolved, shell.units);
       const systemd =
-        resolved === null || target.onlyRead
-          ? null
-          : (protectedSystemdWrite(resolved, shell.units) ??
-            (glob
-              ? globSystemdWrite(resolved, shell.units, shell.home)
-              : null));
+        named ??
+        (glob ? globSystemdWrite(resolved, shell.units, shell.home) : null);
       if (systemd !== null) {
-        decision = denyMessage(protectedSystemdReason(systemd), command);
-        systemdDenial = decision;
+        // A pattern is refused with its word, and with the reason when only
+        // a match of it is protected (task 7db17d4a).
+        const shown = (word: string) =>
+          denyMessage(
+            protectedSystemdReason(systemd),
+            command,
+            "ask",
+            glob
+              ? `Bash target: ${word}${writtenBy(writer)}` +
+                  (named === null
+                    ? `\n\nThis pattern can match a protected file. Write the file names in full.`
+                    : "")
+              : undefined,
+          );
+        decision = shown(target.text);
+        systemdDenial = { decision, shown };
         return true;
       }
     }

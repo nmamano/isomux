@@ -1211,20 +1211,30 @@ export function systemctlReason(
   return null;
 }
 
-/**
- * True when some segment can be `name` and its text names it: a segment of
- * only wildcards (*, ?, a bracket) can be every name.
- */
+/** False for a segment of only wildcards (*, ?, a bracket): it can be every
+ *  name. */
 function pinsName(segment: string): boolean {
   return /[^*?]/.test(withoutBrackets(segment));
+}
+
+/**
+ * True when the text of a glob names a unit entry anywhere: 4 characters in a
+ * row that are no wildcard. `*b.service` does; `*.*`, `i*`
+ * and `*.d` can be isomux.service or its drop-in folder only by chance.
+ */
+function pinsUnitEntry(segment: string): boolean {
+  return withoutBrackets(segment)
+    .split(/[*?]/)
+    .some((run) => run.length >= 4);
 }
 
 /**
  * The directories whose systemd/ the user manager reads units and its own
  * environment from (systemd.unit(5) user search path), and those it reads
  * environment.d from (environment.d(5)). The user manager runs in the OS
- * user's home; the shell's home counts too. The XDG variables are read at
- * each call.
+ * user's home; the shell's home counts too. A folder of the user counts by
+ * its real path too: ~/.config can be a link to a dotfiles folder. The XDG
+ * variables are read at each call.
  */
 function systemdBases(home: string): { unit: string[]; environment: string[] } {
   const env = process.env;
@@ -1234,10 +1244,17 @@ function systemdBases(home: string): { unit: string[]; environment: string[] } {
       .filter((value) => value.startsWith("/"))
       .map((value) => normalize(value).replace(/\/+$/, "") || "/");
   const homes = [...new Set([home, homedir()])];
-  const configHomes = [
+  const withReal = (paths: string[]): string[] => [
+    ...new Set(paths.flatMap((path) => [path, realOrNearest(path)])),
+  ];
+  const configHomes = withReal([
     ...homes.map((one) => join(one, ".config")),
     ...absolute(env.XDG_CONFIG_HOME),
-  ];
+  ]);
+  const dataHomes = withReal([
+    ...homes.map((one) => join(one, ".local/share")),
+    ...absolute(env.XDG_DATA_HOME),
+  ]);
   const runtime = [
     ...(process.getuid ? [`/run/user/${process.getuid()}`] : []),
     ...absolute(env.XDG_RUNTIME_DIR),
@@ -1246,8 +1263,7 @@ function systemdBases(home: string): { unit: string[]; environment: string[] } {
   return {
     unit: [
       ...configHomes,
-      ...homes.map((one) => join(one, ".local/share")),
-      ...absolute(env.XDG_DATA_HOME),
+      ...dataHomes,
       ...runtime,
       ...absolute(env.XDG_CONFIG_DIRS || "/etc/xdg"),
       ...absolute(env.XDG_DATA_DIRS || "/usr/local/share:/usr/share"),
@@ -1281,14 +1297,15 @@ function globMayBeUnitEntry(segment: string, units: OfficeUnits): boolean {
 
 /**
  * protectedSystemdWrite for a glob path: the kind of some path it can match.
- * protectedSystemdWrite matches these names at any depth, so there a glob
- * counts only where its own text names one of them; else every glob would
- * match environment.d. Below a directory the user manager reads
- * (systemdBases), every glob counts, ** too (task ef364f13). In the unit
- * entry slot, a glob counts there and below a folder named systemd whatever
- * its text, since it can match a link to an office unit
- * (default.target.wants/); elsewhere only when it can match the name of an
- * office unit (task 6d7763ff).
+ * protectedSystemdWrite matches these names at any depth. There a glob must
+ * name one of them: `systemd`, `user.conf` or `user.conf.d` in full, or an
+ * office unit by its text (pinsUnitEntry). Else `*.*` in any folder would be
+ * environment.d (task 7db17d4a) and ** any unit (task 6d7763ff). Below a
+ * directory the user manager reads (systemdBases), every glob counts, ** too
+ * (task ef364f13); only a glob of wildcards alone directly in it does not
+ * count as environment.d. Below a folder named systemd, a glob in the unit
+ * entry slot counts whatever its text, since it can match a link to an office
+ * unit (default.target.wants/).
  */
 export function globSystemdWrite(
   pattern: string,
@@ -1316,12 +1333,23 @@ export function globSystemdWrite(
     [name("systemd"), name("user.conf", "user.conf.d")],
   ];
   const anyEntry = unitShape(() => true);
-  const shapes: [ProtectedSystemdWrite, Slot[]][] = [
-    ["environment", [name("environment.d")]],
-    environmentConf,
-    unitShape((segment) => globMayBeUnitEntry(segment, units)),
+  // Each shape with the segments that name it, by slot. `user` and
+  // `generator` are ordinary folder names, so a unit folder names nothing;
+  // the loop below takes a folder named systemd.
+  // protectedSystemdWrite takes an environment.d written in full.
+  const inFull: Slot = (segment) => !hasGlob(segment);
+  const shapes: [ProtectedSystemdWrite, Slot[], Slot[]][] = [
+    [...environmentConf, [inFull, inFull]],
+    [
+      ...unitShape((segment) => globMayBeUnitEntry(segment, units)),
+      [
+        () => false,
+        () => false,
+        (segment) => inFull(segment) || pinsUnitEntry(segment),
+      ],
+    ],
   ];
-  const matches = (parts: string[], slots: Slot[]): boolean => {
+  const matches = (parts: string[], slots: Slot[], pins: Slot[]): boolean => {
     // A state: how many slots are matched, and whether the text names one.
     let states = new Set<string>();
     for (const part of parts) {
@@ -1334,7 +1362,7 @@ export function globSystemdWrite(
           for (let k = at; k <= slots.length; k++)
             next.add(`${k}:${pinned ? "p" : ""}`);
         else if (slots[at](part))
-          next.add(`${at + 1}:${pinned || pinsName(part) ? "p" : ""}`);
+          next.add(`${at + 1}:${pinned || pins[at](part) ? "p" : ""}`);
       }
       states = next;
     }
@@ -1363,12 +1391,19 @@ export function globSystemdWrite(
       .map((segment) => name(segment)),
     ...rest,
   ];
+  const environmentFolder = name("environment.d");
   const anchored: [ProtectedSystemdWrite, Slot[]][] = [
-    // A file in environment.d: the directory alone is not one.
-    ...bases.environment.map((base): [ProtectedSystemdWrite, Slot[]] => [
-      "environment",
-      below(base, [name("environment.d"), () => true]),
-    ]),
+    // A file in environment.d. The directory itself counts only where the
+    // text of the glob names it: `touch ~/.config/*` passes.
+    ...bases.environment.flatMap((base) =>
+      [
+        [environmentFolder, () => true],
+        [(segment: string) => pinsName(segment) && environmentFolder(segment)],
+      ].map((slots): [ProtectedSystemdWrite, Slot[]] => [
+        "environment",
+        below(base, slots),
+      ]),
+    ),
     ...bases.unit.flatMap((base) =>
       [environmentConf, anyEntry].map(
         ([kind, slots]): [ProtectedSystemdWrite, Slot[]] => [
@@ -1380,7 +1415,8 @@ export function globSystemdWrite(
   ];
   for (const candidate of new Set([pattern, realOrNearest(pattern)])) {
     const parts = candidate.split("/").filter(Boolean);
-    for (const [kind, slots] of shapes) if (matches(parts, slots)) return kind;
+    for (const [kind, slots, pins] of shapes)
+      if (matches(parts, slots, pins)) return kind;
     if (
       parts.some(
         (part, i) =>

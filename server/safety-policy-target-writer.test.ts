@@ -26,6 +26,7 @@ const reasons = {
   changedCwd: refusal('cd "$(cat d)"; echo hi > rel').reason,
   namedCwd: refusal("$CMD; echo hi > rel").reason,
   missingCwd: refusal("echo hi > rel/.isomux/x", null).reason,
+  environment: refusal("echo hi > ~/.config/environment.d/x").reason,
 };
 
 /** `name` as a word, to find in the target line without the target text. */
@@ -115,6 +116,22 @@ const writes: Row[] = [
     target: "/tmp/.*/y",
     writer: "tee",
   },
+  // A pattern that may name a file systemd reads: the target is the only
+  // word that says what to change (task 7db17d4a).
+  {
+    name: "a copy by a pattern into a directory systemd reads",
+    command: "cp /tmp/s/$f.* ~/.config/",
+    reason: "environment",
+    target: "~/.config/</tmp/s/$f.*>",
+    writer: "cp",
+  },
+  {
+    name: "a pattern as the target itself",
+    command: "tee ~/.config/systemd/user.con? < /dev/null",
+    reason: "environment",
+    target: "~/.config/systemd/user.con?",
+    writer: "tee",
+  },
   {
     name: "script's default typescript after an unknown cd",
     command: 'cd "$(cat d)"; script',
@@ -173,8 +190,9 @@ const redirects: Row[] = [
 ];
 
 describe("refused write target names its writer", () => {
-  it("the reference reasons are four different refusals", () => {
-    expect(new Set(Object.values(reasons)).size).toBe(4);
+  it("the reference reasons are all different refusals", () => {
+    const all = Object.values(reasons);
+    expect(new Set(all).size).toBe(all.length);
     for (const reason of Object.values(reasons))
       expect(reason).toStartWith("Reason: ");
   });

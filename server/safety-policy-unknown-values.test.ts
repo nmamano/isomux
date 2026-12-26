@@ -298,6 +298,72 @@ describe("a glob in a systemd unit path", () => {
     expect(decide("touch docs/**/*.md", none).decision).toBe("allow");
   });
 
+  // Outside those directories a glob names no protected file by a chance
+  // match: `*.*` and `s*` can be environment.d, isomux.service and systemd,
+  // but their text names none of them (task 7db17d4a).
+  it.each([
+    "cp /tmp/s/$f.* /tmp/d/",
+    // With f empty this is /tmp/s/.*, which can match .., so mv needs a
+    // value for f.
+    'f=a; mv /tmp/s/"$f".* /tmp/d/',
+    "for f in a b; do cp /tmp/s/$f.* /tmp/d/; done",
+    "cp /tmp/s/$f.* /tmp/d/x.txt",
+    "cp /tmp/s/$f.* .",
+    "cp $f.* /tmp/d/",
+    "cp /tmp/s/*.* /tmp/d/",
+    "cp -r /tmp/s/*.* /tmp/d/",
+    "rsync -a /tmp/s/*.* /tmp/d/",
+    "install /tmp/s/*.* /tmp/d/",
+    "ln -s /tmp/s/*.* /tmp/d/",
+    "cp /tmp/s/*.* ~/.config/foo/",
+    // A folder in the glob: s* can be systemd, u* user.conf.
+    "cp -r /tmp/s/s* /tmp/d/",
+    "mv /tmp/s/s* /tmp/d/",
+    "git add src/**/u*/*.ts",
+    // Not only copies.
+    "rm /tmp/s/*.*",
+    "touch e*.*",
+    // ** and * above the name: systemd/user can be there, and the name can
+    // be isomux.service.
+    "git add docs/**/*.*",
+    "sed -i s/a/b/ src/**/*.*",
+    "rm src/*/*/*.*",
+    "rm -f build/**/*.d",
+    "git add src/**/i*",
+    // user and generator are ordinary folder names.
+    "git add src/*/user/*",
+    "cp /tmp/s/* src/*/user/",
+    "prettier --write src/**/generator/*",
+  ])("allows a glob whose text names nothing protected: %p", (command) => {
+    expect(decide(command, context).decision).toBe("allow");
+  });
+
+  it.each([
+    "cp /tmp/s/$f.* ~/.config/systemd/",
+    "cp /tmp/s/$f* ~/.config/systemd/",
+    "cp /tmp/s/$f ~/.config/systemd/",
+    "cp /tmp/s/$f.* ~/.config/systemd/user.conf.d/",
+    "cp /tmp/s/$f.* ~/.config/environment.d/",
+    // The name directly in a directory that holds environment.d.
+    "cp /tmp/s/$f.* ~/.config/",
+    "rsync -a /tmp/s/*.* ~/.config/",
+    "mv /tmp/s/e* ~/.config/",
+    "cp /tmp/s/*.* /etc/",
+    "d=~/.config; cp /tmp/s/*.* $d/",
+    "cd ~/.config; cp /tmp/s/*.* .",
+    "touch ~/.con*/*.*",
+    // A name in full counts anywhere.
+    "cp /tmp/s/*.* ~/dotfiles/systemd/",
+    "touch src/**/user.conf",
+    "cp /tmp/s/*.* /tmp/l*/environment.d/",
+  ])("denies a pattern that can name the environment: %p", (command) => {
+    expect(reason(command, context)).toBe(environment);
+  });
+
+  it("denies a copy by a pattern into a folder it cannot read", () => {
+    expect(reason("cp /tmp/s/$f.* $d/", context)).toBe(nonLiteral);
+  });
+
   // systemctl enable links each unit from default.target.wants, and a write
   // through a glob of that link has no literal path to resolve.
   it.each([
@@ -429,6 +495,63 @@ describe("a glob in a systemd unit path", () => {
       "cp -r /tmp/evil ~/.config/systemd/user.contro?",
     ])("denies %p", (command) => {
       expect(reason(command, existing)).toBe(unit);
+    });
+  });
+
+  // A link counts from both ends: a link to a directory systemd reads, and
+  // the folder behind a ~/.config that is a link (task 7db17d4a).
+  describe("with links to the directories systemd reads", () => {
+    const top = mkdtempSync(join(tmpdir(), "t-7db17d4a-links-"));
+    const plain = join(top, "plain");
+    mkdirSync(join(plain, ".config/systemd"), { recursive: true });
+    mkdirSync(join(plain, ".config/environment.d"));
+    symlinkSync(join(plain, ".config"), join(top, "to-config"));
+    symlinkSync(join(plain, ".config/systemd"), join(top, "to-units"));
+    symlinkSync(join(plain, ".config/environment.d"), join(top, "to-env"));
+    const stowed = join(top, "stowed");
+    mkdirSync(join(stowed, "dotfiles/config"), { recursive: true });
+    mkdirSync(join(stowed, "dotfiles/other"));
+    mkdirSync(join(stowed, "dotfiles/share"));
+    mkdirSync(join(stowed, ".local"));
+    symlinkSync(join(stowed, "dotfiles/config"), join(stowed, ".config"));
+    symlinkSync(join(stowed, "dotfiles/share"), join(stowed, ".local/share"));
+    const moved = join(top, "moved");
+    symlinkSync(plain, moved);
+    const at = (shellHome: string): PolicyContext => ({
+      ...context,
+      shellHome,
+    });
+    afterAll(() => rmSync(top, { recursive: true, force: true }));
+
+    it.each(["to-config", "to-units", "to-env"])(
+      "denies a copy by a pattern through the link %p",
+      (link) => {
+        const path = join(top, link);
+        expect(lstatSync(path).isSymbolicLink()).toBe(true);
+        expect(reason(`cp /tmp/s/*.* ${path}/`, at(plain))).toBe(environment);
+      },
+    );
+
+    it("denies a copy by a pattern into the folder behind ~/.config", () => {
+      expect(reason("cp /tmp/s/*.* ~/dotfiles/config/", at(stowed))).toBe(
+        environment,
+      );
+      expect(reason(`cp /tmp/s/*.* ${plain}/.config/`, at(moved))).toBe(
+        environment,
+      );
+    });
+
+    it("denies a tree copy by a pattern into the folder behind ~/.local/share", () => {
+      // s* can be systemd, with a unit below it.
+      expect([unit, environment]).toContain(
+        reason("cp -r /tmp/s/s* ~/dotfiles/share/", at(stowed)),
+      );
+    });
+
+    it("allows the same copy into a folder beside it", () => {
+      expect(
+        decide("cp /tmp/s/*.* ~/dotfiles/other/", at(stowed)).decision,
+      ).toBe("allow");
     });
   });
 
