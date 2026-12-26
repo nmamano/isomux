@@ -69,6 +69,8 @@ export function usePushDevices(username: string) {
 
   useEffect(() => {
     mounted.current = true;
+    // The viewer is not known yet (PagerSettingsPane.tsx).
+    if (!username) return;
     load().catch(() => {
       // The block stays hidden: the pager pane above reports a dead server.
     });

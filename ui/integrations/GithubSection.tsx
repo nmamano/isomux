@@ -78,11 +78,12 @@ const HELD_LINK: GithubLinkWire = {
 };
 
 // The names of the office secrets the sync may send to GitHub; null until
-// the list answered. A failed load offers none. Also the ask card's (task
-// e3d1bc63).
-export function useGithubSecrets(): string[] | null {
+// the list answered, and nothing is read while `waiting`. A failed load offers
+// none. Also the ask card's (task e3d1bc63).
+export function useGithubSecrets(waiting = false): string[] | null {
   const [usable, setUsable] = useState<string[] | null>(null);
   useEffect(() => {
+    if (waiting) return;
     let alive = true;
     // Only the newest load may set the list: an older answer can come last.
     let latest = 0;
@@ -106,12 +107,19 @@ export function useGithubSecrets(): string[] | null {
       alive = false;
       stop();
     };
-  }, []);
+  }, [waiting]);
   return usable;
 }
 
-// onSecrets switches the page to the Secrets tab.
-export function GithubSection({ onSecrets }: { onSecrets: () => void }) {
+// onSecrets switches the page to the Secrets tab. `waiting`: the role or the
+// rooms are still to come, so the card reads nothing and draws its held form.
+export function GithubSection({
+  onSecrets,
+  waiting = false,
+}: {
+  onSecrets: () => void;
+  waiting?: boolean;
+}) {
   const { t } = useI18n();
   const choices = ordinaryRooms(useEveryRoom());
   const shownIds = choices.map((room) => room.id).join(",");
@@ -129,7 +137,7 @@ export function GithubSection({ onSecrets }: { onSecrets: () => void }) {
     null,
   );
   const [picked, setPicked] = useState<string | null>(null);
-  const usable = useGithubSecrets();
+  const usable = useGithubSecrets(waiting);
   const [held] = useState(getGithubLayout);
 
   // The next load opens on a linked room when there is one (below), so that
@@ -144,6 +152,7 @@ export function GithubSection({ onSecrets }: { onSecrets: () => void }) {
   }, [links, usable]);
 
   useEffect(() => {
+    if (waiting) return;
     let cancelled = false;
     const roomIds = ids ? ids.split(",") : [];
     void Promise.all(
@@ -170,9 +179,9 @@ export function GithubSection({ onSecrets }: { onSecrets: () => void }) {
     return () => {
       cancelled = true;
     };
-  }, [ids]);
+  }, [ids, waiting]);
 
-  if (choices.length === 0)
+  if (choices.length === 0 && !waiting)
     return (
       <section style={card}>
         <p data-github-link-empty style={{ ...hintText, margin: 0 }}>
@@ -229,7 +238,7 @@ export function GithubSection({ onSecrets }: { onSecrets: () => void }) {
   if (!links || !picked || !usable) {
     // The room the live form opens on (above), as far as it is known: a
     // remembered link opens on a linked room, but not which one.
-    const opens = held.linked ? "" : choices[0].id;
+    const opens = held.linked ? "" : (choices[0]?.id ?? "");
     return (
       <section data-integrations-card="github" style={card}>
         <Reserved dim>

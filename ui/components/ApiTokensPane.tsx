@@ -97,8 +97,15 @@ export function ApiTokensPane() {
   // null until the list read answers.
   const [tokens, setTokens] = useState<ApiTokenWire[] | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const self = useAppState().sessionContext?.username ?? null;
-  const [heldCount] = useState(() => (self ? getApiTokensHeldCount(self) : 0));
+  const { sessionContext, hasReceivedInitialState } = useAppState();
+  const self = sessionContext?.username ?? null;
+  // The pane can draw before the session says who is viewing. An office that
+  // has loaded with nobody signed in holds no rows.
+  const nobody = self === null && hasReceivedInitialState;
+  const heldCount = useMemo(
+    () => (nobody ? 0 : getApiTokensHeldCount(self)),
+    [nobody, self],
+  );
   const [name, setName] = useState("");
   const [expiresInDays, setExpiresInDays] = useState<ExpiryChoice>(30);
   const [access, setAccess] = useState<AccessChoice>("full");

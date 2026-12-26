@@ -174,6 +174,30 @@ describe("a pack without environment", () => {
   });
 });
 
+// A cold load: the session comes one frame before the member's own record,
+// which holds the pack. A tab the pack lacks is not remembered in between
+// (task 482193cb).
+it("a cold load on a requested tab the pack lacks falls back to the remembered tab, and keeps it remembered", async () => {
+  window.localStorage.setItem("isomux-integrations-tab", "variables");
+  const settled = memberWith(allBut("pager"));
+  const session = {
+    ...settled,
+    hasReceivedInitialState: false,
+    users: new Map(),
+  } as typeof settled;
+  const before = { ...session, sessionContext: null } as typeof settled;
+  const view = await open(before, { request: { tab: "pager" } });
+  for (const state of [session, settled])
+    await act(async () => {
+      view.rerender(page(state));
+    });
+  expect(tabsShown(view)).not.toContain("pager");
+  expect(selectedTab(view)).toBe("variables");
+  expect(window.localStorage.getItem("isomux-integrations-tab")).toBe(
+    "variables",
+  );
+});
+
 describe("a pack without one area", () => {
   it.each([
     ["voice", ["voice"]],

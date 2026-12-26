@@ -15,8 +15,10 @@
 // The member choice lives in this component only. Each open starts on You.
 // The tab is remembered on the device: an open starts on the last one, except
 // an MCP sign-in that came back, which opens MCP servers on the scope of the
-// server it signed in to, and a request that names a tab. On a phone the list
-// shows first, like Settings, unless the open names a tab.
+// server it signed in to, and a request that names a tab. The page can mount
+// before the session: it then holds the tab the open asks for, and falls back
+// once it knows that the viewer may not have it. On a phone the list shows
+// first, like Settings, unless the open names a tab.
 
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { useAppState } from "../store.tsx";
@@ -148,7 +150,8 @@ function IntegrationsPage({
   request = null,
   onRequestHandled,
 }: IntegrationsProps) {
-  const { isMobile, sessionContext, users } = useAppState();
+  const { isMobile, sessionContext, users, hasReceivedInitialState } =
+    useAppState();
   const { t, rich } = useI18n();
   const role: Role = sessionContext?.role === "owner" ? "owner" : "member";
   const self = sessionContext?.username ?? "";
@@ -167,14 +170,16 @@ function IntegrationsPage({
   // Shared with the server, which checks an ask's link to a tab. Pager and
   // API tokens show only with a session, GitHub issues only to an owner, and
   // a tab outside the member's pack not at all; a remembered or requested one
-  // the viewer lacks falls back like an unknown tab.
+  // the viewer lacks falls back like an unknown tab. While the session is
+  // still to come, every tab is held as if the viewer may have it.
+  const waiting = !sessionContext && !hasReceivedInitialState;
   const selfUser = useSelfUser();
   // The list draws GitHub issues for a member too, disabled, so the rows
   // keep their place; `tabs` holds only what the viewer may open.
   const listed = INTEGRATIONS_TABS.filter((id) => {
     const area = TAB_AREA[id];
     return (
-      (sessionContext || !SELF_TABS.includes(id)) &&
+      (sessionContext || waiting || !SELF_TABS.includes(id)) &&
       (area === null || canUse(selfUser, area, "read"))
     );
   });
@@ -183,25 +188,34 @@ function IntegrationsPage({
 
   // Read once: the request is one-shot, and App clears it below.
   const [initial] = useState(() => request);
-  const requestedTab =
-    initial?.tab && tabs.includes(initial.tab) ? initial.tab : null;
-  const [chosen, setTabState] = useState<IntegrationsTab>(() =>
-    initial?.signIn && tabs.includes("mcp")
-      ? "mcp"
-      : (requestedTab ?? getIntegrationsTab(tabs) ?? tabs[0] ?? "providers"),
+  const requestedTab = initial?.tab ?? null;
+  // The tabs to open on, best first; a pick replaces them all. Not filtered
+  // here: the session, the role and the pack can arrive or change while the
+  // page is open, and the device keeps the choice.
+  const [wishes, setWishes] = useState<readonly IntegrationsTab[]>(() =>
+    [
+      initial?.signIn ? ("mcp" as const) : null,
+      requestedTab,
+      getIntegrationsTab(INTEGRATIONS_TABS),
+    ].filter((id) => id !== null),
   );
-  // The pack can arrive or change while the page is open: a chosen tab it
-  // no longer shows falls back to the first, and the device keeps the choice.
-  const tab = tabs.includes(chosen) ? chosen : (tabs[0] ?? chosen);
+  const tab =
+    wishes.find((id) => waiting || tabs.includes(id)) ?? tabs[0] ?? "providers";
+  // The panes of the viewer's own settings draw their held form meanwhile. A
+  // page that has loaded with no session draws none.
+  const ownPanes = !!sessionContext || waiting;
+  const onRequestedTab = requestedTab !== null && tab === requestedTab;
   // On a phone the list and a tab take turns, like Settings: the list shows
-  // first unless the open names a tab.
-  const [listShown, setListShown] = useState(
-    () => isMobile && !initial?.signIn && requestedTab === null,
-  );
+  // first unless the open names a tab the viewer may have. Null until the
+  // member goes to one of the two.
+  const [openedOnPhone] = useState(isMobile);
+  const [listChosen, setListShown] = useState<boolean | null>(null);
+  const listShown =
+    listChosen ?? (openedOnPhone && !initial?.signIn && !onRequestedTab);
   // The scope a link inside the page asks for; null opens the default one.
   const [door, setDoor] = useState<Scope | null>(null);
   const setTab = (next: IntegrationsTab, scope?: Scope) => {
-    setTabState(next);
+    setWishes([next]);
     setDoor(scope ?? null);
     setIntegrationsTab(next);
     setListShown(false);
@@ -251,9 +265,15 @@ function IntegrationsPage({
   const [gone, setGone] = useState<string | null>(null);
   const connectionsFailed = useMyConnectionsFailed();
 
+  // A named tab counts as picked, so the next open starts there too: once the
+  // viewer's own record, which carries the pack, says that they may have it.
+  const requestOpened =
+    onRequestedTab && (hasReceivedInitialState || selfUser !== null);
   useEffect(() => {
-    // A named tab counts as picked, so the next open starts there too.
-    if (requestedTab) setIntegrationsTab(requestedTab);
+    if (requestOpened && requestedTab) setIntegrationsTab(requestedTab);
+  }, [requestOpened, requestedTab]);
+
+  useEffect(() => {
     if (request) onRequestHandled?.();
     // Once, on mount: the page has what it needs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -346,8 +366,9 @@ function IntegrationsPage({
           />
         );
       case "pager":
-        // The pager is per signed-in member: its card waits for the session.
-        return sessionContext ? (
+        // The pager is per signed-in member: until the session names them, the
+        // pane reads nothing.
+        return ownPanes ? (
           <PagerSettingsPane
             key={key}
             username={target.kind === "office" ? self : target.username}
@@ -375,6 +396,8 @@ function IntegrationsPage({
       role={role}
       others={otherNames}
       onPick={pick}
+      // The roster comes after the session, before the office state.
+      waiting={!hasReceivedInitialState}
       gone={goneMember}
     >
       {personal.kind === "self" && <ChangedForYou tab={tab} items={changes} />}
@@ -484,19 +507,23 @@ function IntegrationsPage({
           personalCard
         ) : tab === "browser" ? (
           // Only a session has its own Chrome to pair.
-          sessionContext && <BrowserPane />
+          ownPanes && <BrowserPane />
         ) : tab === "computer" ? (
           // Only a session pairs its own computer.
-          sessionContext && <ComputerPane />
+          ownPanes && <ComputerPane />
         ) : tab === "github" ? (
-          // The token is an office secret.
-          <GithubSection onSecrets={() => setTab("secrets", "office")} />
+          // Its reads are an owner's, and its form needs the rooms. The token
+          // is an office secret.
+          <GithubSection
+            waiting={role !== "owner" || !hasReceivedInitialState}
+            onSecrets={() => setTab("secrets", "office")}
+          />
         ) : tab === "api-tokens" ? (
-          sessionContext && <ApiTokensPane />
+          ownPanes && <ApiTokensPane />
         ) : tab === "messaging" ? (
           // The viewer's own phone and bots, on a Personal card: never
           // another member's, so the card has no picker.
-          sessionContext && (
+          ownPanes && (
             <PersonalCard
               target={selfTarget}
               role={role}
@@ -590,6 +617,7 @@ function PersonalCard({
   role,
   others,
   onPick,
+  waiting = false,
   gone,
   children,
 }: {
@@ -598,6 +626,8 @@ function PersonalCard({
   others: string[];
   // Absent: the items are the viewer's own only, and the card has no picker.
   onPick?: (member: string | null) => void;
+  // The roster is still to come: the picker keeps its place.
+  waiting?: boolean;
   // A member who left while picked.
   gone: string | null;
   children: ReactNode;
@@ -605,7 +635,7 @@ function PersonalCard({
   const { t, rich } = useI18n();
   const other = target.kind === "member";
   const picker =
-    onPick && others.length > 0 ? (
+    onPick && (others.length > 0 || waiting) ? (
       <MemberPicker
         target={target}
         role={role}

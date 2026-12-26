@@ -183,7 +183,10 @@ it("with no signed-in member it draws the one Loading line and stores nothing", 
   // A count stored for a member must not be drawn when nobody is signed in.
   setApiTokensHeldCount(SELF, 2);
   const read = serve(tokens(2));
-  const root = await mount({ sessionContext: null });
+  const root = await mount({
+    sessionContext: null,
+    hasReceivedInitialState: true,
+  });
   expect(heldControls(root).length).toBe(0);
   expect(root.textContent).toContain(loading);
   await read.answer();
@@ -191,6 +194,20 @@ it("with no signed-in member it draws the one Loading line and stores nothing", 
   expect(getApiTokensHeldCount(SELF)).toBe(2);
   for (const id of ["null", "undefined", ""])
     expect(getApiTokensHeldCount(id)).toBe(0);
+});
+
+// A cold load (task 482193cb): with one known member the count is theirs; with
+// two it would be a guess.
+it("before the session arrives it holds the rows of the only member this device knows", async () => {
+  const early = { sessionContext: null, hasReceivedInitialState: false };
+  setApiTokensHeldCount(SELF, 2);
+  serve(tokens(2));
+  expect(heldControls(await mount(early)).length).toBe(2);
+  cleanup();
+
+  setApiTokensHeldCount("Zed", 4);
+  serve(tokens(2));
+  expect(heldControls(await mount(early)).length).toBe(0);
 });
 
 it("a failed first read drops the held cards, shows the error and keeps the stored count", async () => {

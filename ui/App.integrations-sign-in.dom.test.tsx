@@ -300,4 +300,27 @@ describe("a pasted tab URL", () => {
     // The tab counts as picked, so a reload of /integrations opens it again.
     expect(getIntegrationsTab(INTEGRATIONS_TABS)).toBe("variables");
   });
+
+  // App draws the page before the session arrives, and only the session
+  // brings the Pager row (task 482193cb).
+  it("opens a pasted tab that needs the session on a cold load", async () => {
+    localStorage.clear();
+    window.history.replaceState(null, "", "/integrations/pager");
+    const at = (state: typeof initialState) =>
+      createElement(StateCtx.Provider, { value: state }, createElement(App));
+    const view = render(at(initialState));
+    await act(async () => {});
+    expect(page(view)).not.toBeNull();
+    await act(async () => {
+      view.rerender(at(OWNER));
+    });
+    expect(
+      view.baseElement
+        .querySelector('[data-integrations-tab][aria-current="true"]')
+        ?.getAttribute("data-integrations-tab"),
+    ).toBe("pager");
+    expect(
+      view.baseElement.querySelector('[data-testid="pager-settings"]'),
+    ).not.toBeNull();
+  });
 });

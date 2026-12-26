@@ -820,8 +820,15 @@ function apiTokensCounts(): Record<string, number> {
   );
 }
 
-export function getApiTokensHeldCount(username: string): number {
+// Null: the session has not named the member yet. The count is then the one
+// member's this device knows; with more than one it is 0, and the rows come in
+// with the session.
+export function getApiTokensHeldCount(username: string | null): number {
   const counts = apiTokensCounts();
+  if (username === null) {
+    const known = Object.values(counts);
+    return known.length === 1 ? known[0] : 0;
+  }
   return Object.hasOwn(counts, username) ? counts[username] : 0;
 }
 

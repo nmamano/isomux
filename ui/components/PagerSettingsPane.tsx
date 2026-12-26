@@ -49,6 +49,8 @@ export const PAGER_FAILURE_KEYS = {
 } as const satisfies Record<PagerDeliveryFailure, MessageKey>;
 const NEVER = "never";
 
+// `username` is empty until the session names the viewer: the pane then draws
+// its held form and reads nothing.
 // `member`: the member's name when an owner sets another member's pager
 // (task 7a3b4114). The copy then names them, and this device's
 // notifications stay off the card: the member's devices are theirs.
@@ -99,6 +101,7 @@ export function PagerSettingsPane({
 
   useEffect(() => {
     mounted.current = true;
+    if (!username) return;
     apiFetch<PagerSettingsRes>("GET", path)
       .then((next) => {
         if (mounted.current) adopt(next);
@@ -109,7 +112,7 @@ export function PagerSettingsPane({
     return () => {
       mounted.current = false;
     };
-  }, [path]);
+  }, [username, path]);
 
   // The Discord fields save together; the repeat saves on its own.
   const change: PagerSettingsReq = {};
