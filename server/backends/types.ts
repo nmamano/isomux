@@ -317,6 +317,11 @@ export type NormalizedEvent =
       cost?: number;
       costMode?: "turn";
       usageId?: string;
+      // The engine ended work on an input of its own (Claude: a notice about
+      // background work) and answered no message of the office. It never ends
+      // a turn the office started, and it says nothing about what the engine
+      // saved (ManagedAgent.unsavedDelivery).
+      engineInput?: true;
       // Isomux's own words are a message; a provider's text stays a string.
       error?: LogText;
       // The backend stayed healthy, but the provider refused the turn after

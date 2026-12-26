@@ -185,9 +185,11 @@ const toolResult = (toolUseId: string): NormalizedEvent => ({
   content: "done",
 });
 const started: NormalizedEvent = { kind: "turn_started" };
+// Claude marks the end of a turn it started itself.
 const turnEnd: NormalizedEvent = {
   kind: "turn_completed",
   status: "completed",
+  engineInput: true,
 };
 
 // Background work runs, then ends with no owned turn.

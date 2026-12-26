@@ -1,5 +1,8 @@
 // The Claude SDKMessage -> NormalizedEvent translator.
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  SDKMessage,
+  SDKResultSuccess,
+} from "@anthropic-ai/claude-agent-sdk";
 import type { LogMessage } from "../../../shared/i18n/log-message.ts";
 import type { Attachment } from "../../../shared/types.ts";
 import type { NormalizedEvent, SubagentOrigin, TokenUsage } from "../types.ts";
@@ -315,7 +318,13 @@ export function* translateSDKMessage(
           : undefined;
       const cost = msg.total_cost_usd as number | undefined;
       if (subtype === "success") {
-        yield { kind: "turn_completed", status: "completed", usage, cost };
+        yield {
+          kind: "turn_completed",
+          status: "completed",
+          usage,
+          cost,
+          ...(answersOwnInput(msg) ? { engineInput: true } : {}),
+        };
       } else {
         const { errors } = msg;
         const errorText = `Agent stopped: ${subtype}. ${errors?.join(", ") || ""}`;
@@ -341,6 +350,20 @@ export function* translateSDKMessage(
     default:
       break;
   }
+}
+
+// The CLI ran on a notice about background work and answered no message sent
+// to it. Two cases: a turn it starts when background work ends, and the empty
+// result a resumed process sends when the last one ended with background work
+// in a cut turn (CLI checked 2026-12-26). A sent message that the CLI takes
+// into such a turn is named by its uuid, and so is a local command (/context),
+// whose result has no model call either.
+function answersOwnInput(msg: SDKResultSuccess): boolean {
+  return (
+    msg.origin?.kind === "task-notification" &&
+    !msg.user_message_uuid &&
+    !msg.user_message_uuids?.length
+  );
 }
 
 // The CLI's error result for a --resume whose transcript is gone or holds no

@@ -993,6 +993,84 @@ describe("a resumed session and the record of a dead process", () => {
   });
 });
 
+// Task ed291ac9: an end the engine reports for an input of its own says
+// nothing about what it saved of the office's messages.
+describe("an end of the engine's own input and the record", () => {
+  const markedEnd = {
+    kind: "turn_completed",
+    status: "completed",
+    engineInput: true,
+  } as const;
+
+  // MUTANT: the marked end clears the record, or ends the turn (dies on the
+  // stored record, and then on the resend).
+  it("during the turn that took a message: the message goes again when the process dies", async () => {
+    const room = "room-engine-input-owned";
+    const { fake, first } = namingBackend();
+    const clock = fakeClock();
+    const mgr = manager(fake, room, undefined, clock);
+    const id = await spawn(mgr, room);
+    expect(send(mgr, id, "first").ok).toBe(true);
+    await waitUntil(() => storedTexts(id)?.length === 1, "record stored");
+    first().push(markedEnd);
+    first().push({ kind: "system_text", text: "after-the-marked-end" });
+    await waitUntil(
+      () =>
+        mgr
+          .getAgentLogs(id)
+          .some((e) => e.content.includes("after-the-marked-end")),
+      "marked end processed",
+    );
+    expect(storedTexts(id)).toEqual(["first"]);
+    fake.setStoredSessionState(first().sessionId, "durable");
+    first().endStream();
+    await waitUntil(() => mgr.getAgent(id)?.state === "error", "process died");
+
+    await pastRecovery(clock);
+    await waitUntil(
+      () => sentCount(fake, "first") === 2,
+      "the message went again",
+    );
+    await waitUntil(() => stored(id).unsaved === undefined, "record cleared");
+    fake.sessions.forEach((s) => s.close());
+  });
+
+  // The resumed process reports the cut turn's end while the office asks it
+  // about the record, before any send. MUTANT: a marked end with no owned
+  // turn clears the record (dies on the stored record, and then on the
+  // resend).
+  it("while the engine is asked about the record: what it did not save still goes again, once", async () => {
+    const room = "room-engine-input-asked";
+    const answer = deferred<Set<string> | null>();
+    const { fake, first } = namingBackend({ settle: () => answer.promise });
+    const clock = fakeClock();
+    const mgr = manager(fake, room, undefined, clock);
+    const id = await spawn(mgr, room);
+    await killFirstTurn(mgr, fake, first, id, "durable");
+    await pastRecovery(clock);
+    await waitUntil(
+      () => (fake.sessions[1]?.settleCalls.length ?? 0) === 1,
+      "the question is open",
+    );
+    fake.sessions[1].push(markedEnd);
+    await waitUntil(
+      () => mgr.getAgent(id)?.state === "waiting_for_response",
+      "marked end processed",
+    );
+    expect(storedTexts(id)).toEqual(["first"]);
+
+    answer.resolve(new Set());
+    await waitUntil(
+      () => sentCount(fake, "first") === 2,
+      "the message went again",
+    );
+    await waitUntil(() => stored(id).unsaved === undefined, "record cleared");
+    await sleep(50);
+    expect(sentCount(fake, "first")).toBe(2);
+    fake.sessions.forEach((s) => s.close());
+  });
+});
+
 describe("an input the engine renamed", () => {
   // An OpenCode turn retried on a new server sends the text again under a
   // new prompt id (task 824be3df). The record follows the rename, on disk

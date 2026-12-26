@@ -247,8 +247,9 @@ conversation found". Two parts close that:
   the agent's record. runAgentTurn writes it at send-accept (in the drain's
   own store write); the system_init of a fresh session gives a record with no
   id that session's id, on disk just before agents.json gets it; every
-  `turn_completed` clears it, except an interrupted one, and a Stop takes its
-  own turn's send out. Every
+  `turn_completed` clears it, except an interrupted one and one that answers
+  the engine's own input (`engineInput`), and a Stop takes its own turn's send
+  out. Every
   site that installs a session calls `resumeIdOrDrop`: on a drop, the
   dropped session's items go back to the head of the queue, with one chat
   line, in one store write (`requeueUnsavedDelivery`); with no session id, a
@@ -317,8 +318,11 @@ Now:
   `turn/started`, a turn can end with no input in the thread, and Codex did not
   write it later.
 
-Known limits: a turn the engine starts on its own ends with `turn_completed`,
-which clears the record even when the CLI had only queued the send.
+A result of Claude that answers a notice about background work, and names no
+message sent to it, is marked `engineInput`. Claude sends one at the end of a
+turn it starts on its own, and an empty one when it resumes a session whose
+last process ended in a turn with background work. It never ends a turn the
+office started.
 
 Known limits: Codex writes an input to the model's history about a millisecond
 before its turn list shows it. A stop or a death between the two reads as "not

@@ -31,6 +31,7 @@ import {
   type CronDeps,
   type CronEvent,
 } from "./cronjob-manager-fixture.ts";
+import { settle } from "./settle.ts";
 
 // Phase 2.1 (ADDITIVE) - RUN-scope token wired into the primary Claude/Codex
 // lifecycle. OpenCode is excluded because its process is shared across runs.
@@ -465,6 +466,42 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
   // agentId the session got.
   // MUTANTS: releaseSession does not remove it; claudeEnvOwner not set at
   // the fire site, or in installResumedActive.
+  // Task ed291ac9: the resumed process first ends the cut turn (an input of
+  // its own), then answers. MUTANT: the marked end ends the run and closes
+  // its session (dies on the status, and then on the reply).
+  it("a resumed turn does not end at the engine's own end of the cut turn, but at its reply", async () => {
+    const fake = new FakeBackend({
+      session: {
+        onSend: (_t, _a, s) => {
+          if (!s.isResume) return s.completeTurn({ text: "primary" });
+          s.push({
+            kind: "turn_completed",
+            status: "completed",
+            engineInput: true,
+          });
+        },
+      },
+    });
+    const { mgr, job, run } = await primaryRunThenLeaf(fake);
+    const row = () => mgr.findRun(job.id, run.id)!;
+    try {
+      await mgr.sendRunMessage(job.id, run.id, "next", "Nil");
+      const resumed = fake.lastSession!;
+      expect(resumed.isResume).toBe(true);
+      await waitFor(() => resumed.sent.length === 1, "follow-up sent");
+      await settle();
+      expect(row().status).toBe("running");
+      expect(resumed.closed).toBe(false);
+
+      resumed.completeTurn({ text: "the reply" });
+      await waitFor(() => row().status === "completed", "run ended");
+      expect(resumed.closed).toBe(true);
+      expect(row().previewText).toBe("the reply");
+    } finally {
+      fake.sessions.forEach((session) => session.close());
+    }
+  });
+
   it("a Claude run's env file goes when the run ends, and again after a resumed turn", async () => {
     const written: string[] = [];
     const writeAtSpawn = (agentId: string | undefined) => {

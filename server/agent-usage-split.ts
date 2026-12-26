@@ -1,6 +1,6 @@
 // An agent's usage split (server/usage-split.ts) on its sessions.json ledger.
 import { accumulateSessionUsage, loadSessionsMap } from "./persistence.ts";
-import type { TokenUsage } from "./backends/types.ts";
+import type { NormalizedEvent, TokenUsage } from "./backends/types.ts";
 import {
   splitTrackerFor,
   turnStarterOf,
@@ -39,4 +39,16 @@ export function accumulateAgentUsage(
   writeWithSplit(tracker, agentId, turnStarterOf(managed), (split) =>
     accumulateSessionUsage(agentId, sessionId, tokens, cost, accounting, split),
   );
+}
+
+// The same for the usage a turn's end reports.
+export function accumulateTurnUsage(
+  managed: Agent,
+  end: Extract<NormalizedEvent, { kind: "turn_completed" }>,
+): void {
+  if (!end.usage) return;
+  accumulateAgentUsage(managed, end.usage, end.cost ?? 0, {
+    costMode: end.costMode,
+    usageId: end.usageId,
+  });
 }

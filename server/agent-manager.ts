@@ -158,6 +158,7 @@ import {
 import { starterOfItems } from "./usage-split.ts";
 import {
   accumulateAgentUsage,
+  accumulateTurnUsage,
   agentSplitTracker,
 } from "./agent-usage-split.ts";
 import { storedTopic } from "./stored-session-text.ts";
@@ -4191,6 +4192,18 @@ export function createAgentManager(deps: ManagerDeps) {
       return;
     }
     if (eventManaged) eventManaged.lastNormalizedEventAt = Date.now();
+    // The engine answered its own input while an owned turn runs or waits in
+    // the engine: the owned turn's end is still to come. Only what it used
+    // counts.
+    if (
+      ev.kind === "turn_completed" &&
+      ev.engineInput &&
+      eventManaged &&
+      eventManaged.turnStartedAt !== 0
+    ) {
+      accumulateTurnUsage(eventManaged, ev);
+      return;
+    }
     // The end of a turn the engine ran on its own while the desk showed it
     // busy. Its idle state is applied after the whole turn_completed
     // handling below, at the end of this function: the idle transition
@@ -4559,7 +4572,11 @@ export function createAgentManager(deps: ManagerDeps) {
           keepEngineSession(agentId, goneManaged);
         {
           const m = agents.get(agentId);
-          if (m && !sessionGone && clearUnsavedDeliveryOnTurnEnd(m, ev.status))
+          if (
+            m &&
+            !sessionGone &&
+            clearUnsavedDeliveryOnTurnEnd(m, ev.status, ev.engineInput)
+          )
             persistQueueState(agentId, m);
         }
         // Items delivered at this turn's tool boundaries leave the queue now,
@@ -4613,11 +4630,7 @@ export function createAgentManager(deps: ManagerDeps) {
         // Backends report token totals per turn. We accumulate them into
         // the session's `usage` in sessions.json (rule: session-usage.ts).
         const managed = agents.get(agentId);
-        if (managed && ev.usage)
-          accumulateAgentUsage(managed, ev.usage, ev.cost ?? 0, {
-            costMode: ev.costMode,
-            usageId: ev.usageId,
-          });
+        if (managed) accumulateTurnUsage(managed, ev);
         // Context-fullness sample at the turn boundary (all backends, any turn
         // status - the backend reading reflects whatever actually landed in
         // the transcript). Fire-and-forget: pendingTurn below still resolves

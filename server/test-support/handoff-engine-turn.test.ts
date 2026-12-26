@@ -274,9 +274,11 @@ const toolResult: NormalizedEvent = {
   toolUseId: "eng-1",
   content: "done",
 };
+// Claude marks the end of a turn it started itself.
 const turnEnd: NormalizedEvent = {
   kind: "turn_completed",
   status: "completed",
+  engineInput: true,
 };
 const bgRuns: NormalizedEvent = {
   kind: "background_tasks",
@@ -482,4 +484,22 @@ describe("background work that ends during the brief turn", () => {
     expect(fresh.sent[0].text).toContain(BRIEF);
     expectNoFailureLine(h);
   });
+});
+
+// Task ed291ac9: a resumed process ends the cut turn, or a turn about
+// background work ends, after the brief prompt went out. The end is not the
+// brief turn's. MUTANT: the marked end ends the owned turn (no brief: a retry
+// line, and no fresh session).
+it("an end of the engine's own input during the brief turn: the brief that follows hands off, with one brief turn", async () => {
+  const h = makeHarness({ ownTurnAfter: true, graceMs: 30_000 });
+  h.brief.answer = (s) => {
+    s.push(turnEnd);
+    s.completeTurn({ text: BRIEF });
+  };
+  const id = await spawn(h, "claude");
+  const old = await armAndSendNext(h, id);
+  const fresh = await freshSession(h, id, old);
+  expect(briefCount(old)).toBe(1);
+  expectInOrder(fresh.sent[0].text, [BRIEF, NEXT]);
+  expectNoFailureLine(h);
 });

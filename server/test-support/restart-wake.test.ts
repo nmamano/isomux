@@ -30,7 +30,11 @@ import {
 import { createAgentManager, type LimitResumeClock } from "../agent-manager.ts";
 import { OfficeState } from "../../shared/office-state.ts";
 import { translatorForLanguage } from "../i18n.ts";
-import { loadAgents, loadMessageQueuesRaw } from "../persistence.ts";
+import {
+  loadAgents,
+  loadMessageQueuesRaw,
+  loadSessionsMap,
+} from "../persistence.ts";
 import {
   FakeBackend,
   type FakeSession,
@@ -681,6 +685,63 @@ describe("wake after a restart", () => {
     await waitUntil(() => s.approvals.length === 1, "approved");
     await waitUntil(() => busy(h, "cut"), "busy again");
     expect(onDisk().cut?.restartWake).toBe(true);
+  });
+});
+
+// Task ed291ac9: a Claude process that resumes a session whose cut turn left
+// background work ends that turn after the office's first send. The end is
+// marked (turn_completed.engineInput), and the woken turn goes on.
+describe("an end of the engine's own input, after the wake went out", () => {
+  // MUTANTS: the marked end ends the owned turn (dies on busy); the first one
+  // only clears the turn's clock, so the second ends the turn (dies on busy);
+  // the usage is not counted (dies on the tokens).
+  it("does not end the woken turn: it stays busy, on record as woken, and a message waits for its own end", async () => {
+    const h = await boot(
+      { cut: { since: Date.now() - 1000 } },
+      [persisted("cut", "claude", "s-cut")],
+      { session: { inputIds: true } },
+    );
+    await toFirstWakes(h);
+    await waitUntil(() => busy(h, "cut"), "woken turn running");
+    const s = h.fake.sessionForAgent("cut")!;
+    await waitUntil(() => wakesTo(h, "cut") === 1, "wake accepted");
+    s.push({ kind: "system_init", sessionId: "s-cut" });
+    // Two: the empty end, then a turn about background work.
+    for (const inputTokens of [0, 7])
+      s.push({
+        kind: "turn_completed",
+        status: "completed",
+        engineInput: true,
+        usage: {
+          inputTokens,
+          outputTokens: 0,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+        },
+      });
+    s.push({ kind: "system_text", text: "after-the-marked-end" });
+    await waitUntil(
+      () => h.logs.some((e) => e.content.includes("after-the-marked-end")),
+      "marked end processed",
+    );
+    await pastClearDelay(h);
+    expect(busy(h, "cut")).toBe(true);
+    expect(onDisk().cut?.restartWake).toBe(true);
+    expect(loadSessionsMap("cut")["s-cut"]?.usage?.inputTokens).toBe(7);
+    void h.mgr.sendMessage("cut", "follow-up");
+    await waitUntil(() => queueOf(h, "cut").length === 1, "message waits");
+    await settle();
+    expect(sentTo(h, "cut").some((t) => t.includes("follow-up"))).toBe(false);
+
+    s.completeTurn({ text: "done" });
+    await waitUntil(
+      () => sentTo(h, "cut").some((t) => t.includes("follow-up")),
+      "delivered after the woken turn's own end",
+    );
+    expect(onDisk().cut?.restartWake).toBeUndefined();
+    await endTurn(h, "cut");
+    await pastClearDelay(h);
+    expect(onDisk().cut).toBeUndefined();
   });
 });
 

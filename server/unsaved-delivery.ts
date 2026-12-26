@@ -9,9 +9,10 @@
 // gets them.
 //
 // Lifetime: written when a send is accepted (runAgentTurn); cleared at every
-// turn end the process reports (turn_completed), except an interrupted one; a
-// Stop, which ends the turn on purpose, takes its own turn's send out;
-// replaced when a send goes to another session.
+// turn end the process reports (turn_completed), except an interrupted one and
+// one that answers the engine's own input (engineInput); a Stop, which ends
+// the turn on purpose, takes its own turn's send out; replaced when a send
+// goes to another session.
 //
 // `open`: the record's conversation is still the agent's. The record gets the
 // session id before agents.json does, so after a stop between the two writes,
@@ -142,13 +143,15 @@ export function renameUnsavedInput(
 
 // The installed session ended its turn: the engine saved what it accepted.
 // Not when the turn was interrupted: Codex can end it before it writes the
-// input, so the record stays and the reconcile asks. True when the record
-// changed.
+// input, so the record stays and the reconcile asks. Not when the turn
+// answered the engine's own input (engineInput): it says nothing about the
+// messages of the record. True when the record changed.
 export function clearUnsavedDeliveryOnTurnEnd(
   managed: ManagedAgent,
   status: TurnEndStatus,
+  engineInput = false,
 ): boolean {
-  if (status === "interrupted") return false;
+  if (status === "interrupted" || engineInput) return false;
   const current = managed.unsavedDelivery;
   if (!current) return false;
   const session = managed.sessionManager.session;

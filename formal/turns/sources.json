@@ -74,8 +74,14 @@
       }
     },
     {
+      "path": "server/backends/claude/translate.ts",
+      "symbols": {
+        "answersOwnInput": "5872cec68a458b0275b3ec4b2003f98ae1a09bd8e5871038a4a1b0e15fc40dba"
+      }
+    },
+    {
       "path": "server/unsaved-delivery.ts",
-      "file": "e716426f336f6b96b42fa52ea9727aca8d47654ca1d95ab422f9c33a663c9d5f"
+      "file": "f3d1eba67ad9e6e85232187253668b3ccc70186577bb26bd731fe13ea7c15475"
     },
     {
       "path": "server/idle-release.ts",
@@ -122,7 +128,7 @@
         "createHandoffAndWake.evaluateAutoHandoff": "f1c86d155e2b50ffd396dfa45a51cf31f2a9c3eb7d0301c8f30943d7826c3cb0",
         "createHandoffAndWake.armAutoHandoffFromEdit": "821a4f42fb605f7a6ed4b26019290a423fbfdef9862230dcb5bac863636fc518",
         "createHandoffAndWake.startAutoHandoffBrief": "9dc517fb382a26f1001b544018e82a78396b6660a824cf488fb247842970a041",
-        "createHandoffAndWake.runAutoHandoff": "0c0e01bc5da3991c2be9e323bf951c6eda31c6f77670db3875b38955eec29597",
+        "createHandoffAndWake.runAutoHandoff": "3bcd9f372b360ebe91073d5b73de947efe65eda95e7726094f82cacb97772df9",
         "createHandoffAndWake.failAutoHandoff": "2849a6f8cb6575f8ddc50e9084521986fc58726e09fac92c54b38e1388610343"
       }
     },

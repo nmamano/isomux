@@ -134,6 +134,7 @@ witnesses=(
   MCQueue:W_GoneRecovered MCQueue:W_GoneRefused MCQueue:W_DiedInTurn
   MCQueue:W_Normalized MCQueue:W_CleanEnd
   MCQueue:W_BusyArm MCQueue:W_ForcedArm
+  MCQueue:W_OwnInputInTurn MCQueue:W_OwnInputAtRecord
   MCQueue:W_FailRecovered MCQueue:W_CutTold
   MCCrash:W_AtLeastOnce MCCrash:W_RestartWake MCCrash:W_DropEmpty
   MCOpenCode:W_ServerRetry MCQueue:W_SendNowResent
@@ -163,6 +164,8 @@ mutants=(
   'noRequeueUnsaved:"noRequeueUnsaved":MCCrash:NoLoss'
   'releaseEngineTurn:"releaseEngineTurn":MCQueue:ReleaseOnlyWhenQuiet'
   'memberCutCause:"releaseEngineTurn", "memberCutCause":MCQueue:NoFalseBlame'
+  'ownInputEndsTurn:"ownInputEndsTurn":MCQueue:NoLoss'
+  'ownInputClears:"ownInputClears":MCQueue:NoLoss'
   'cancelDropsAsk:"cancelDropsAsk":MCQueue:AskNeverOrphaned'
   'retryAfterEffect:"retryAfterEffect":MCOpenCode:NoDuplicate'
   'cancelInFlight:"cancelInFlight":MCQueue:CancelHonest'

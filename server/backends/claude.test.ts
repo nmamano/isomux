@@ -592,6 +592,84 @@ describe("translateSDKMessage - result", () => {
     });
   });
 
+  // Task ed291ac9: a result of the CLI's own input (a notice about background
+  // work) is marked, so the office does not take it for the answer to a
+  // message it sent. The shapes are the bundled CLI's; the live check is
+  // claude-engine-input.live.test.ts. MUTANTS: the mark from num_turns or
+  // from zero tokens; the uuid check gone; either uuid field unread; an error
+  // marked.
+  it("marks the end of the CLI's own input, and no end that answers a send or fails", () => {
+    const notice = { kind: "task-notification" };
+    const uuid = "7a1b9c52-4e0f-4a55-9d3e-0c1f6b7d2a10";
+    const marked = (over: Record<string, unknown>) => {
+      const ends = translate({
+        type: "result",
+        subtype: "success",
+        usage: { input_tokens: 0, output_tokens: 0 },
+        ...over,
+      }).filter((ev) => ev.kind === "turn_completed");
+      expect(ends).toHaveLength(1);
+      return ends[0].engineInput === true;
+    };
+    const cases: Record<string, [Record<string, unknown>, boolean]> = {
+      "the empty end after a resume": [
+        { origin: notice, num_turns: 0, result: "" },
+        true,
+      ],
+      "a turn about ended background work": [
+        {
+          origin: { ...notice, producer: "session-task", runId: "r1" },
+          num_turns: 1,
+          usage: { input_tokens: 1000, output_tokens: 10 },
+        },
+        true,
+      ],
+      "the same, with an empty list of sends": [
+        { origin: notice, num_turns: 1, user_message_uuids: [] },
+        true,
+      ],
+      "a send folded into such a turn": [
+        {
+          origin: notice,
+          num_turns: 2,
+          user_message_uuid: uuid,
+          user_message_uuids: [uuid],
+        },
+        false,
+      ],
+      "the same, named only in the list": [
+        { origin: notice, num_turns: 2, user_message_uuids: [uuid] },
+        false,
+      ],
+      "the same, with no list": [
+        { origin: notice, num_turns: 2, user_message_uuid: uuid },
+        false,
+      ],
+      "a local command": [
+        {
+          num_turns: 0,
+          local_command: "context",
+          user_message_uuid: uuid,
+          user_message_uuids: [uuid],
+        },
+        false,
+      ],
+      "a send with no uuid": [{ num_turns: 0 }, false],
+      "a failure of the CLI's own input": [
+        { origin: notice, subtype: "error_during_execution", errors: ["x"] },
+        false,
+      ],
+    };
+    const got = Object.fromEntries(
+      Object.entries(cases).map(([name, [msg]]) => [name, marked(msg)]),
+    );
+    expect(got).toEqual(
+      Object.fromEntries(
+        Object.entries(cases).map(([name, [, want]]) => [name, want]),
+      ),
+    );
+  });
+
   it("error subtype -> turn_completed failed, naming the subtype and its errors", () => {
     const events = translate({
       type: "result",

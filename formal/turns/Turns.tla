@@ -25,7 +25,7 @@ CONSTANTS
     MaxCrash,     \* server restarts in a run
     MaxFail,      \* engine failures in a run (error, send throw, death, stall)
     MaxMember,    \* member steps that cut a turn (Stop, settings, new conversation)
-    MaxBg,        \* turns the engine starts on its own
+    MaxBg,        \* turns the engine starts on its own, and ends of its own input
     MaxCancel,    \* messages taken back by their sender
     MaxLag,       \* failed writes of agents.json or message-queues.json as a
                   \* session id is stored (a stop between the two writes
@@ -845,6 +845,37 @@ EngineOwnEnd ==
                    envStale, released, notice, failUsed, recoverDue>>
     /\ UNCHANGED ghost
 
+\* turn_completed with engineInput: Claude ended work on a notice about
+\* background work, and named no message of the office. A resumed process
+\* sends it, with nothing done, when the last one ended with background work in
+\* a cut turn; a turn of Claude's own that a send raced ends so too. The step
+\* is free in time, up to the point where Claude takes the running turn's
+\* input, which comes after that end. It ends no turn the office started, and
+\* it leaves the unsaved record alone: the reconcile still asks. Before
+\* ed291ac9 it did both. The engine goes on with the turn.
+OwnInputEnd ==
+    /\ ~OpenCode /\ Live /\ Told /\ ~gone /\ conv[proc] # {}
+    /\ turn \in {"none", "owned"} /\ ~tsaved /\ ~tool
+    /\ bgTurns < MaxBg /\ bgTurns' = bgTurns + 1
+    /\ LET owned == state = "busy"
+           ends == ~owned \/ Bug("ownInputEndsTurn")
+           clears == /\ unsavedSid = proc
+                     /\ \/ owned /\ Bug("ownInputEndsTurn")
+                        \/ ~owned /\ Bug("ownInputClears")
+       IN /\ IF ends
+             THEN /\ state' = "idle" /\ failUsed' = FALSE
+                  /\ pending' = FALSE /\ waiter' = FALSE /\ turnRec' = FALSE
+                  /\ Request("idle", queue, wakeQ)
+             ELSE UNCHANGED <<state, failUsed, pending, waiter, turnRec, fl,
+                              rerun>>
+          /\ IF clears THEN unsaved' = {} /\ unsavedSid' = NoSid
+             ELSE UNCHANGED <<unsaved, unsavedSid>>
+    /\ UNCHANGED <<queue, wakeQ, resumeId, turnRecWake, swap, batch, flCancel,
+                   envStale, released, notice, recoverDue>>
+    /\ UNCHANGED engine
+    /\ UNCHANGED <<crashes, cancels, forced, fails, memberActs, status, saves, dupWin, gapLost,
+                   cutBy, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
+
 -----------------------------------------------------------------------------
 (* Releases: the idle sweep (canDemote, demoteToLazy) and an environment *)
 (* change (canReleaseForEnv, releaseForEnvNow). Both close the process   *)
@@ -1251,6 +1282,7 @@ EngineStep ==
     \/ EngineAccept \/ EngineAcceptLate \/ SendThrow \/ ToolStart \/ ToolEnd \/ EngineSave
     \/ EngineMakeFile \/ TurnComplete \/ TurnError \/ GoneFail \/ GoneEnds \/ StreamEnds
     \/ Stall \/ ServerLost \/ EngineOwnTurn \/ EngineOwnEnd
+    \/ OwnInputEnd
 
 OutsideStep ==
     \/ \E m \in Msgs : Arrive(m) \/ Cancel(m)
@@ -1398,6 +1430,12 @@ W_CleanEnd == [][~(pending /\ proc # NoSid /\ proc' = NoSid /\ ~pending'
 \* A process that dies in an awaited turn fails that turn.
 W_DiedInTurn == [][~(pending /\ fl = "await" /\ proc # NoSid /\ proc' = NoSid
                      /\ fails' > fails /\ state' = "error")]_vars
+\* The end of the engine's own input comes in an owned turn that the engine
+\* did not save yet, and on an idle agent whose record waits for the reconcile.
+W_OwnInputInTurn == [][~(bgTurns' > bgTurns /\ pending /\ fl = "await"
+                         /\ unsaved # {})]_vars
+W_OwnInputAtRecord == [][~(bgTurns' > bgTurns /\ turn' = "none"
+                           /\ state = "idle" /\ UnsavedOnly # {})]_vars
 W_BusyArm == [][~(stalled /\ swap' # "none")]_vars
 W_ForcedArm == [][~(forced' > forced)]_vars
 W_FailRecovered == [][~(state = "error" /\ failUsed' /\ ~failUsed)]_vars

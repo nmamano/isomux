@@ -940,7 +940,9 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
           }
           return;
         }
-        if (ev.kind === "turn_completed") {
+        // An end that answers the engine's own input is not this turn's: a
+        // resumed session can report one first.
+        if (ev.kind === "turn_completed" && !ev.engineInput) {
           if (ev.status !== "completed") writeLoginHintIfAuthNeeded(active);
           endRun(
             active,
