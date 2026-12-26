@@ -4,7 +4,14 @@
 // office MCP server it gets, the checks that refuse a start, its
 // attachments, and the one-shot. The rules themselves are pinned in
 // access.test.ts; the tools the model sees, in opencode-access.live.test.ts.
-import { afterAll, afterEach, describe, expect, it } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -13,14 +20,24 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentAccess } from "../../../shared/agent-access.ts";
+import type { AgentFs } from "../../agent-host.ts";
 import { STATE_ROOT } from "../../config.ts";
+import { buildEnvForUserId } from "../../env-loader.ts";
+import { profileKeyForOwner } from "../../opencode-profile-keys.ts";
+import { createMember, deleteUserById } from "../../users.ts";
+import {
+  isolateMember,
+  type IsolatedMember,
+} from "../../test-support/member-host-fixture.ts";
 import { removeStateDir } from "../../test-support/temp-state.ts";
 import type { AgentMcpServer } from "../../mcp-servers.ts";
+import { ensureEmptyFolder } from "../empty-folder.ts";
 import type {
   BackendSession,
   CreateSessionOptions,
@@ -49,6 +66,7 @@ import {
   type FakeTurn,
   type Frame,
 } from "./fake-opencode-v2.ts";
+import { openCodeProfilePaths } from "./profile-paths.ts";
 import type { OpenCodeSupervisor } from "./supervisor.ts";
 import { OpenCodeTransport } from "./transport.ts";
 import { cleanUpProfileFixtures, fakeCli, profile } from "./profile-fixture.ts";
@@ -120,6 +138,7 @@ function newAgentId(): string {
 interface Routed {
   key: string;
   env: Record<string, string | undefined> | undefined;
+  revision: string | undefined;
   mcpServers: AgentMcpServer[] | undefined;
 }
 
@@ -151,6 +170,24 @@ async function harness(
     configDir,
   });
   const routed: Routed[] = [];
+  // One supervisor per key, as the office has: `acquired` names the server
+  // each request went to.
+  const acquired: string[] = [];
+  const byKey = new Map<string, OpenCodeSupervisor>();
+  const supervisorOf = (key: string): OpenCodeSupervisor => {
+    let own = byKey.get(key);
+    if (!own) {
+      own = Object.assign(Object.create(supervisor), {
+        profileDir: openCodeProfilePaths(key).profileDir,
+        acquire: () => {
+          acquired.push(key);
+          return supervisor.acquire();
+        },
+      }) as OpenCodeSupervisor;
+      byKey.set(key, own);
+    }
+    return own;
+  };
   // `supervisor` is only the fallback: supervisorForEnvironment wins when
   // given, so a test never starts a real OpenCode.
   const options = {
@@ -158,14 +195,21 @@ async function harness(
     supervisorForEnvironment: (
       key: string,
       env: Record<string, string | undefined> | undefined,
-      _revision: string | undefined,
+      revision: string | undefined,
       mcpServers: AgentMcpServer[] | undefined,
     ): OpenCodeSupervisor => {
-      routed.push({ key, env, mcpServers });
-      return supervisor;
+      routed.push({ key, env, revision, mcpServers });
+      return supervisorOf(key);
     },
   } as OpenCodeBackendOptions;
-  return { fake, backend: createOpenCodeBackend(options), routed, supervisor };
+  return {
+    fake,
+    backend: createOpenCodeBackend(options),
+    routed,
+    acquired,
+    supervisor,
+    supervisorOf,
+  };
 }
 
 function sessionOpts(
@@ -903,5 +947,355 @@ describe("OpenCode below Standard: a session across the Standard line", () => {
         cleanUpProfileFixtures();
       }
     }
+  });
+});
+
+// Task 2fc66d09: a member with their own OS user keeps both profiles in their
+// home. The office cannot look inside them, so where a session is stored is a
+// question for the member's runner, and only an answer counts: an error is
+// never "not there".
+describe("OpenCode sessions of a member with their own OS user", () => {
+  type Side = "standard" | "chat";
+  const otherOf = (side: Side): Side =>
+    side === "standard" ? "chat" : "standard";
+  const SIDES = ["standard", "chat"] as const;
+
+  let iso: IsolatedMember;
+  let userId: string;
+  let members = 0;
+  // What the member's files hold. The runner answers from it.
+  let stored: Partial<Record<Side, string>>;
+  let schema: "v1" | "v2";
+  let asked: { side: Side; schema: unknown }[];
+  // Awaited before each answer.
+  let answering: () => Promise<void>;
+  const denied: string[] = [];
+
+  const keyOf = (side: Side) =>
+    openCodeProfileKey(profileKeyForOwner(userId), side);
+  const dirOf = (side: Side) => openCodeProfilePaths(keyOf(side)).profileDir;
+  const sideOf = (path: string): Side | undefined =>
+    SIDES.find((side) => path.startsWith(`${dirOf(side)}/`));
+
+  beforeEach(async () => {
+    const made = createMember(`OpenCodeAlice${members++}`, { role: "member" });
+    if (!made.ok) throw new Error(made.error);
+    userId = made.user.id;
+    iso = await isolateMember(userId);
+    stored = {};
+    schema = "v2";
+    asked = [];
+    answering = async () => {};
+    const host = iso.member.host as unknown as {
+      fs: AgentFs;
+      runEntry: (name: string, input: unknown) => Promise<unknown>;
+    };
+    const { fs, runEntry } = host;
+    host.fs = {
+      ...fs,
+      exists: async (path) =>
+        sideOf(path)
+          ? schema === "v2" && path.endsWith(".ready")
+          : fs.exists(path),
+    };
+    host.runEntry = async (name, input) => {
+      if (name === "empty-folder") {
+        const { dir, roots } = input as { dir: string; roots: string[] };
+        return ensureEmptyFolder(dir, roots);
+      }
+      if (name !== "opencode-inspect") return runEntry(name, input);
+      const request = input as {
+        databasePath: string;
+        sessionId: string;
+        schema: unknown;
+      };
+      const side = sideOf(request.databasePath);
+      if (!side) throw new Error(`not a profile: ${request.databasePath}`);
+      asked.push({ side, schema: request.schema });
+      await answering();
+      return stored[side] === request.sessionId ? "durable" : "missing";
+    };
+    // The office gets EACCES on anything in them.
+    for (const side of SIDES) {
+      mkdirSync(dirOf(side), { recursive: true });
+      chmodSync(dirOf(side), 0o000);
+      denied.push(dirOf(side));
+      expect(() => statSync(join(dirOf(side), "data"))).toThrow(/EACCES/);
+    }
+  });
+
+  afterEach(async () => {
+    // The sessions end before their member's host goes.
+    await disposeAll();
+    for (const dir of denied.splice(0)) chmodSync(dir, 0o700);
+    iso.dispose();
+    deleteUserById(userId);
+    cleanUpProfileFixtures();
+  });
+
+  const optsAt = (
+    side: Side,
+    extra: Partial<CreateSessionOptions> = {},
+  ): CreateSessionOptions =>
+    sessionOpts(side, newAgentId(), agentFolder(), {
+      environmentKey: profileKeyForOwner(userId),
+      env: buildEnvForUserId(userId),
+      ...extra,
+    });
+
+  // The turn as the member sees it: a prompt, or a failed turn and its text.
+  const resume = async (side: Side, sessionId: string) => {
+    const h = await harness({ sessionId, messages: () => [{ id: "msg_1" }] });
+    const { sent, end } = await sendOnce(
+      h.backend.resumeSession(sessionId, optsAt(side)),
+      h.fake,
+    );
+    return {
+      h,
+      sent,
+      error:
+        end?.kind === "turn_completed" && end.status === "failed"
+          ? JSON.stringify(end.error)
+          : null,
+    };
+  };
+
+  it("resumes a session that is already on its side", async () => {
+    for (const side of SIDES) {
+      const cli = fakeCli();
+      asked = [];
+      stored = { [side]: "ses_own" };
+      const { sent, error } = await resume(side, "ses_own");
+      expect({ side, sent, error, exports: cli.exports, asked }).toEqual({
+        side,
+        sent: true,
+        error: null,
+        exports: [],
+        // Only the member's runner could say so.
+        asked: [{ side: otherOf(side), schema: "v2" }],
+      });
+    }
+  });
+
+  it("asks for the version 1 database of a profile that OpenCode 2 has not imported", async () => {
+    schema = "v1";
+    stored = { standard: "ses_own" };
+    const { sent, error } = await resume("standard", "ses_own");
+    expect({ sent, error, asked }).toEqual({
+      sent: true,
+      error: null,
+      asked: [{ side: "chat", schema: "v1" }],
+    });
+  });
+
+  it("moves a session from the other side before its turn", async () => {
+    for (const side of SIDES) {
+      const cli = fakeCli();
+      stored = { [otherOf(side)]: "ses_cross" };
+      const { sent, error } = await resume(side, "ses_cross");
+      expect({
+        side,
+        sent,
+        error,
+        exports: cli.exports,
+        imports: cli.imports.map((call) => call.profileDir),
+      }).toEqual({
+        side,
+        sent: true,
+        error: null,
+        exports: [{ profileDir: dirOf(otherOf(side)), sessionId: "ses_cross" }],
+        imports: [dirOf(side)],
+      });
+    }
+  });
+
+  // MUTANT: read an error as "missing". The turn then runs on this side
+  // without the messages the other side may hold.
+  it("refuses the turn with the runner's reason when the runner cannot answer", async () => {
+    const cli = fakeCli();
+    answering = () => Promise.reject(new Error("the runner is gone"));
+    for (const side of SIDES) {
+      const { sent, error } = await resume(side, "ses_unknown");
+      expect({ side, sent, error }).toEqual({
+        side,
+        sent: false,
+        error: expect.stringContaining("the runner is gone"),
+      });
+    }
+    expect(cli.exports).toEqual([]);
+  });
+
+  const reads = [
+    [
+      "a history read",
+      (h: Awaited<ReturnType<typeof harness>>, id: string, side: Side) =>
+        h.backend.getSessionMessages(id, "/tmp", {
+          ...optsAt(side),
+          cwd: "/tmp",
+        }),
+    ],
+    [
+      "a fork",
+      (h: Awaited<ReturnType<typeof harness>>, id: string, side: Side) =>
+        h.backend.forkSessionBeforeMessage(id, "msg_1", optsAt(side)),
+    ],
+  ] as const;
+
+  // After an office restart nothing is bound, and an edit reads and forks
+  // before any resume.
+  it("sends a history read and a fork to the side that holds the session", async () => {
+    for (const [what, read] of reads)
+      for (const side of SIDES)
+        for (const held of SIDES) {
+          stored = { [held]: "ses_read" };
+          const h = await harness({ sessionId: "ses_read" });
+          await read(h, "ses_read", side);
+          expect({ what, side, held, servers: h.acquired }).toEqual({
+            what,
+            side,
+            held,
+            servers: [keyOf(held)],
+          });
+        }
+  });
+
+  it("fails a history read and a fork with the runner's reason, and reads again later", async () => {
+    for (const [what, read] of reads) {
+      stored = { chat: "ses_read" };
+      const h = await harness({ sessionId: "ses_read" });
+      answering = () => Promise.reject(new Error("the runner is gone"));
+      const error = await read(h, "ses_read", "standard").then(
+        () => null,
+        (e: unknown) => String(e),
+      );
+      expect({ what, error, servers: h.acquired }).toEqual({
+        what,
+        error: expect.stringContaining("the runner is gone"),
+        servers: [],
+      });
+      answering = async () => {};
+      await read(h, "ses_read", "standard");
+      expect({ what, servers: h.acquired }).toEqual({
+        what,
+        servers: [keyOf("chat")],
+      });
+    }
+  });
+
+  // Holds the runner's first answer until `release`; `reached` when asked.
+  const holdAnswer = () => {
+    const reached = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    answering = () => {
+      reached.resolve();
+      return release.promise;
+    };
+    return { reached: reached.promise, release: release.resolve };
+  };
+
+  // The resume moves the session to its side; a read that looked before the
+  // move must not send later work to the side it left.
+  it("keeps the server of a resume that came during a slow history read", async () => {
+    stored = { chat: "ses_race" };
+    const h = await harness({ sessionId: "ses_race" });
+    const held = holdAnswer();
+    const opts = optsAt("standard");
+    const read = h.backend.getSessionMessages("ses_race", "/tmp", {
+      ...opts,
+      cwd: "/tmp",
+    });
+    await held.reached;
+    const session = h.backend.resumeSession("ses_race", opts);
+    cleanup.push(() => session.close());
+    held.release();
+    await read;
+    await h.backend.forkSessionBeforeMessage("ses_race", "msg_1", opts);
+    expect(h.acquired).toEqual([keyOf("standard"), keyOf("standard")]);
+  });
+
+  it("makes the binding again when the server of that resume closed too", async () => {
+    stored = { chat: "ses_race" };
+    const h = await harness({ sessionId: "ses_race" });
+    const held = holdAnswer();
+    const opts = optsAt("standard");
+    const read = h.backend.getSessionMessages("ses_race", "/tmp", {
+      ...opts,
+      cwd: "/tmp",
+    });
+    await held.reached;
+    const session = h.backend.resumeSession("ses_race", opts);
+    cleanup.push(() => session.close());
+    Object.assign(h.supervisorOf(keyOf("standard")), { isClosed: true });
+    held.release();
+    await read;
+    expect(h.acquired).toEqual([keyOf("chat")]);
+  });
+
+  // A supervisor takes the settings of the last call for it, whatever their
+  // age (updateLaunchEnvironment). A read or a resume that asks for its
+  // session's own server after the slow answer puts the old ones back.
+  it("leaves settings saved during the runner's answer in place", async () => {
+    fakeCli();
+    // The history is on the read's own side; the resume has a move to make.
+    const heldAt = { read: "standard", resume: "chat" } as const;
+    const work = {
+      read: (h: Awaited<ReturnType<typeof harness>>) =>
+        h.backend.getSessionMessages("ses_saved", "/tmp", {
+          ...optsAt("standard", { environmentRevision: "old" }),
+          cwd: "/tmp",
+        }),
+      resume: (h: Awaited<ReturnType<typeof harness>>) =>
+        sendOnce(
+          h.backend.resumeSession(
+            "ses_saved",
+            optsAt("standard", { environmentRevision: "old" }),
+          ),
+          h.fake,
+        ),
+    };
+    for (const what of ["read", "resume"] as const) {
+      stored = { [heldAt[what]]: "ses_saved" };
+      const h = await harness({
+        sessionId: "ses_saved",
+        messages: () => [{ id: "msg_1" }],
+      });
+      const held = holdAnswer();
+      const done = work[what](h);
+      await held.reached;
+      // Another agent of the member starts with the saved settings.
+      const session = h.backend.createSession(
+        optsAt("standard", { environmentRevision: "new" }),
+      );
+      cleanup.push(() => session.close());
+      held.release();
+      await done;
+      expect({
+        what,
+        last: h.routed.findLast((r) => r.key === keyOf("standard"))?.revision,
+      }).toEqual({ what, last: "new" });
+    }
+  });
+
+  // Its version 2 database is empty or partial until OpenCode 2 imports it.
+  it("does not export a session that only a version 1 profile holds", async () => {
+    const cli = fakeCli();
+    schema = "v1";
+    stored = { chat: "ses_old" };
+    const h = await harness({ sessionId: "ses_old" });
+    expect(
+      await h.backend.recoverStoredSession!("ses_old", optsAt("standard")),
+    ).toBe(false);
+    expect({ asked, exports: cli.exports }).toEqual({
+      asked: [{ side: "chat", schema: "v1" }],
+      exports: [],
+    });
+    // The control: the same session after the import.
+    schema = "v2";
+    expect(
+      await h.backend.recoverStoredSession!("ses_old", optsAt("standard")),
+    ).toBe(true);
+    expect(cli.exports).toEqual([
+      { profileDir: dirOf("chat"), sessionId: "ses_old" },
+    ]);
   });
 });

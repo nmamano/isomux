@@ -19,11 +19,11 @@ import {
 import { openCodeProfileKey } from "./access.ts";
 import { profileKeyForOwner } from "../../opencode-profile-keys.ts";
 import {
-  absent,
   inspectOpenCodeDatabaseInAgentSpace,
   inspectOpenCodeProfileSession,
 } from "./storage.ts";
 import type { OpenCodeSupervisor } from "./supervisor.ts";
+import type { StoredSessionState } from "../types.ts";
 
 export interface OpenCodeSessionCli {
   // The export JSON of a session, from a standalone OpenCode on the profile.
@@ -156,7 +156,8 @@ export async function moveOpenCodeSession(input: {
 }): Promise<OpenCodeSessionMoveResult> {
   const { sessionId, fromProfileDir, target } = input;
   try {
-    if (absent(`${openCodeDatabasePath(fromProfileDir, "v2")}.ready`))
+    const ready = `${openCodeDatabasePath(fromProfileDir, "v2")}.ready`;
+    if (!(await openCodeProfileHost(fromProfileDir).fs.exists(ready)))
       return "source-not-v2";
     const cli = cliOverride ?? openCodeCli;
     const exported = await withinStepLimit(
@@ -285,6 +286,26 @@ export async function moveOpenCodeSessionAcross(input: {
   return "moved";
 }
 
+// The state of a session in a profile, read through the host whose agent
+// space holds the profile: an isolated member's runner, else the office's.
+// Throws when that host cannot read it.
+export async function openCodeSessionStateOnHost(
+  profileDir: string,
+  sessionId: string,
+): Promise<StoredSessionState> {
+  const host = openCodeProfileHost(profileDir);
+  // The choice of inspectOpenCodeProfileSession (storage.ts).
+  const v2 = openCodeDatabasePath(profileDir, "v2");
+  return (await host.fs.exists(`${v2}.ready`))
+    ? inspectOpenCodeDatabaseInAgentSpace(v2, sessionId, "v2", host)
+    : inspectOpenCodeDatabaseInAgentSpace(
+        openCodeDatabasePath(profileDir, "v1"),
+        sessionId,
+        "v1",
+        host,
+      );
+}
+
 // Either owner: for an isolated member, the only other profile is their
 // own on the other side of the standard line, inspected through their host
 // (their runner reads the database). Others get findOpenCodeSessionProfile.
@@ -299,17 +320,8 @@ export async function findOpenCodeSessionProfileOnHost(
   const otherKey =
     exceptKey === memberKey ? openCodeProfileKey(memberKey, "chat") : memberKey;
   const { profileDir } = openCodeProfilePaths(otherKey);
-  const host = openCodeProfileHost(profileDir);
   try {
-    const v2 = openCodeDatabasePath(profileDir, "v2");
-    const state = (await host.fs.exists(`${v2}.ready`))
-      ? await inspectOpenCodeDatabaseInAgentSpace(v2, sessionId, "v2", host)
-      : await inspectOpenCodeDatabaseInAgentSpace(
-          openCodeDatabasePath(profileDir, "v1"),
-          sessionId,
-          "v1",
-          host,
-        );
+    const state = await openCodeSessionStateOnHost(profileDir, sessionId);
     return state === "durable" ? profileDir : null;
   } catch {
     // An unreadable profile is no source.

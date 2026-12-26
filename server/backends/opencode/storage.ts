@@ -146,7 +146,7 @@ export function inspectOpenCodeProfileSession(
 
 // Only a missing file is absent: a denied stat is for inspectOpenCodeDatabase
 // to report.
-export function absent(path: string): boolean {
+function absent(path: string): boolean {
   try {
     statSync(path);
     return false;
@@ -160,7 +160,7 @@ const STORED_STATES = new Set<unknown>(["missing", "empty", "durable"]);
 
 // The database is in agent space: in split mode the agent user inspects it
 // (server/agent-runner/entries/opencode-inspect.ts) and only the state comes
-// back. Slice 4 of task 01f5038c moves the Backend callers onto this.
+// back. The adapter's sync storedState does not come through here.
 export async function inspectOpenCodeDatabaseInAgentSpace(
   databasePath: string,
   sessionId: string,

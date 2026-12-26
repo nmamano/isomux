@@ -382,6 +382,12 @@ describe("the supervisor of a member's key", () => {
 
 it("a conversation read after the change asks for the server of the new host", async () => {
   switchOff();
+  // The member's runner says that their profile holds the session.
+  const { runEntry } = iso.member.host;
+  Object.assign(iso.member.host, {
+    runEntry: async (name: string, input: unknown) =>
+      name === "opencode-inspect" ? "durable" : runEntry(name, input),
+  });
   const asked: (string | undefined)[] = [];
   const backend = createOpenCodeBackend({
     supervisorForEnvironment: (key, env, revision) => {

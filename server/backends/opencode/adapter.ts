@@ -62,6 +62,7 @@ import {
   findOpenCodeSessionProfileOnHost,
   moveOpenCodeSession,
   moveOpenCodeSessionAcross,
+  openCodeSessionStateOnHost,
 } from "./session-transfer.ts";
 import {
   belowStandard,
@@ -558,44 +559,59 @@ export function createOpenCodeBackend(
   // The stop on the other side of the standard line.
   const otherSide = (access: AgentAccess | undefined): AgentAccess =>
     access !== undefined && belowStandard(access) ? "standard" : "chat";
+  const profileDirOf = (
+    environmentKey: string,
+    access: AgentAccess | undefined,
+  ): string =>
+    openCodeProfilePaths(openCodeProfileKey(environmentKey, access)).profileDir;
+  // Reads as the office user: only storedState, which skips a member's
+  // profile. Every other read goes through the profile's host.
   const sessionState = (
     sessionId: string,
     environmentKey: string,
     access: AgentAccess | undefined,
   ): StoredSessionState =>
     inspectOpenCodeProfileSession(
-      openCodeProfilePaths(openCodeProfileKey(environmentKey, access))
-        .profileDir,
+      profileDirOf(environmentKey, access),
       sessionId,
     );
   // A session is stored on the side of the stop it last ran at. At a start
   // or resume on this side, a copy on the other side is the latest: it moves
-  // here first, and a failed move refuses the start.
+  // here first, and a failed read or move refuses the start. `to`: this
+  // side's server, which the caller asked for before any wait: supervisorFor
+  // applies the settings in `opts`, which can be old after one.
   const moveHere = async (
     sessionId: string,
     opts: SessionEnvironmentOptions,
+    to: OpenCodeSupervisor,
   ): Promise<void> => {
     if (!opts.environmentKey) return;
     const other = otherSide(opts.access);
-    if (sessionState(sessionId, opts.environmentKey, other) === "missing")
-      return;
+    const state = await openCodeSessionStateOnHost(
+      profileDirOf(opts.environmentKey, other),
+      sessionId,
+    );
+    if (state === "missing") return;
     await moveOpenCodeSessionAcross({
       sessionId,
       from: supervisorFor({ ...opts, access: other, mcpServers: undefined }),
-      to: supervisorFor(opts),
+      to,
     });
   };
-  // Where and how a session at the stop of `opts` runs.
+  // Where and how a session at the stop of `opts` runs. `resumed`: the
+  // stored session it goes on with, and the server it runs on.
   const setupFor = (
     opts: CreateSessionOptions,
-    sessionId?: string,
+    resumed?: { sessionId: string; supervisor: OpenCodeSupervisor },
   ): OpenCodeSessionSetup => {
+    const move =
+      resumed && (() => moveHere(resumed.sessionId, opts, resumed.supervisor));
     const access = opts.access;
     if (access === undefined || !belowStandard(access))
       return {
         cwd: opts.cwd,
         agent: permissionAgent(opts),
-        ...(sessionId ? { prepare: () => moveHere(sessionId, opts) } : {}),
+        ...(move ? { prepare: move } : {}),
       };
     const folder = stopHasFolder(access);
     return {
@@ -619,7 +635,7 @@ export function createOpenCodeBackend(
         const refusal = openCodeBelowStandardRefusal(access);
         if (refusal) throw new Error(refusal);
         if (!folder) await openCodeEmptyCwd(opts.agentId, opts.env);
-        if (sessionId) await moveHere(sessionId, opts);
+        await move?.();
       },
       delivery: folder
         ? folderDelivery(opts.cwd, () => hostForEnv(opts.env))
@@ -643,48 +659,52 @@ export function createOpenCodeBackend(
       safeErrorSink,
     });
   };
-  const bindSession = (
+  // A binding of a server that is closed (the member's host changed) is
+  // made again.
+  const liveBinding = (sessionId: string) => {
+    const binding = bindings.get(sessionId);
+    return binding && !binding.supervisor.isClosed ? binding : undefined;
+  };
+  const bindSession = async (
     sessionId: string,
     cwd: string,
     access: SessionAccessOptions | undefined,
-  ): {
+  ): Promise<{
     cwd: string;
     supervisor: OpenCodeSupervisor;
     model: string;
     agent?: string;
-  } => {
-    // A binding of a server that is closed (the member's host changed) is
-    // made again.
-    const existing = bindings.get(sessionId);
-    if (existing && !existing.supervisor.isClosed) return existing;
+  }> => {
+    const existing = liveBinding(sessionId);
+    if (existing) return existing;
     if (!access) {
       throw new Error(
         "OpenCode session access requires its model and environment identity.",
       );
     }
+    const model = productionModel(access.modelFamily);
     const agent = permissionAgent(access);
+    // Before the reads, as in moveHere.
+    const ownSide = supervisorFor(access);
     // A history read or fork goes to the side that holds the session.
+    const { environmentKey } = access;
+    const other = otherSide(access.access);
+    const missingAt = async (key: string, side: AgentAccess | undefined) =>
+      (await openCodeSessionStateOnHost(profileDirOf(key, side), sessionId)) ===
+      "missing";
     const onOtherSide =
-      access.environmentKey !== undefined &&
-      sessionState(sessionId, access.environmentKey, access.access) ===
-        "missing" &&
-      sessionState(
-        sessionId,
-        access.environmentKey,
-        otherSide(access.access),
-      ) !== "missing";
+      environmentKey !== undefined &&
+      (await missingAt(environmentKey, access.access)) &&
+      !(await missingAt(environmentKey, other));
+    // A resume during the reads bound the session, and may move it.
+    const resumed = liveBinding(sessionId);
+    if (resumed) return resumed;
     const binding = {
       cwd,
-      supervisor: supervisorFor(
-        onOtherSide
-          ? {
-              ...access,
-              access: otherSide(access.access),
-              mcpServers: undefined,
-            }
-          : access,
-      ),
-      model: productionModel(access.modelFamily),
+      supervisor: onOtherSide
+        ? supervisorFor({ ...access, access: other, mcpServers: undefined })
+        : ownSide,
+      model,
       ...(agent ? { agent } : {}),
     };
     setBinding(sessionId, binding);
@@ -699,8 +719,8 @@ export function createOpenCodeBackend(
     // An isolated member's profile is in their agent space, which this sync
     // check does not read: trusted. The server's 404 for the session then
     // drops the id (transport notFoundIn, agent-manager
-    // recoverGoneSession). The rig cannot run OpenCode:
-    // transport-session-gone.test.ts proves it. An empty session resumes.
+    // recoverGoneSession; transport-session-gone.test.ts). An empty session
+    // resumes.
     if (isMemberEnv(opts.env)) return "durable";
     const own = sessionState(sessionId, opts.environmentKey, opts.access);
     if (own === "durable") return own;
@@ -802,7 +822,7 @@ export function createOpenCodeBackend(
     ): BackendSession {
       const model = productionModel(opts.modelFamily);
       const supervisor = supervisorFor(opts);
-      const setup = setupFor(opts, sessionId);
+      const setup = setupFor(opts, { sessionId, supervisor });
       const { cwd, agent } = setup;
       setBinding(sessionId, { cwd, supervisor, model, agent });
       return new OpenCodeServerSession(
@@ -853,7 +873,7 @@ export function createOpenCodeBackend(
       targetMessageId: string | null,
       access?: SessionAccessOptions,
     ): Promise<ForkSessionBeforeMessageResult> {
-      const parent = bindSession(sessionId, access?.cwd ?? "", access);
+      const parent = await bindSession(sessionId, access?.cwd ?? "", access);
       const transport = transportForSession(sessionId);
       try {
         const childId = await transport.forkAtMessage(targetMessageId);
@@ -872,7 +892,7 @@ export function createOpenCodeBackend(
       cwd: string,
       access?: SessionAccessOptions,
     ): Promise<NormalizedMessage[]> {
-      bindSession(sessionId, cwd, access);
+      await bindSession(sessionId, cwd, access);
       const transport = transportForSession(sessionId);
       try {
         return await transport.getSessionMessages();

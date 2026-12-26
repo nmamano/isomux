@@ -564,7 +564,13 @@ EOF
 // server/backends/opencode/fake-opencode-v2.ts. On a prompt it starts a child
 // process that sends one office request through the authority socket named in
 // the instructions, and reports the answer as the assistant's text. Sessions
-// live in memory. A route it does not know answers 404 with a line on stderr.
+// live in the profile's database, with the tables that
+// server/backends/opencode/storage.ts reads. Also `session export` and
+// `session import`, which move one between two profiles. A route it does not
+// know answers 404 with a line on stderr.
+import { Database } from "bun:sqlite";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 const args = process.argv.slice(2);
 const port = Number(args[args.indexOf("--port") + 1]);
 // install.ts writes the pinned version here: the office accepts no other.
@@ -572,8 +578,27 @@ const VERSION = "__OPENCODE_CLI_VERSION__";
 const AUTH = `Basic ${btoa(`opencode:${process.env.OPENCODE_SERVER_PASSWORD}`)}`;
 const SERVER_ONLY = ["SPLIT_RIG_SERVER_SENTINEL", "ISOMUX_HOME", "ISOMUX_AGENT_RUNNER"];
 const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}");
-// session id -> { agent, directory, instructions }
-const sessions = new Map();
+// The columns of storage.ts, which refuses a table that lacks one.
+const SESSION_COLUMNS =
+  "project_id workspace_id parent_id fork_session_id fork_boundary slug directory path title version share_url summary_additions summary_deletions summary_files summary_diffs metadata cost tokens_input tokens_output tokens_reasoning tokens_cache_read tokens_cache_write revert permission agent model time_created time_updated time_idle time_viewed idle_outcome time_compacting time_archived time_suspended resume_attempts".split(" ");
+const dataDir = join(process.env.XDG_DATA_HOME, "opencode");
+mkdirSync(dataDir, { recursive: true });
+const db = new Database(join(dataDir, process.env.OPENCODE_DB));
+db.exec("PRAGMA journal_mode = WAL");
+db.exec("PRAGMA busy_timeout = 5000");
+db.exec(`CREATE TABLE IF NOT EXISTS session_v2 (id TEXT PRIMARY KEY, ${SESSION_COLUMNS.join(", ")})`);
+db.exec("CREATE TABLE IF NOT EXISTS session_message (id TEXT PRIMARY KEY, session_id, type, seq INTEGER, time_created, time_updated, data)");
+const sessionRow = (id) => db.query("SELECT id, agent, directory FROM session_v2 WHERE id = ?").get(id);
+const addSession = (id, agent, directory, parent = null) =>
+  db.query("INSERT INTO session_v2 (id, agent, directory, fork_session_id) VALUES (?, ?, ?, ?)").run(id, agent, directory ?? null, parent);
+const messagesOf = (id) =>
+  db.query("SELECT id, type, data FROM session_message WHERE session_id = ? ORDER BY seq").all(id)
+    .map((row) => ({ id: row.id, type: row.type, ...JSON.parse(row.data) }));
+const addMessage = (sessionID, { id, type, ...data }) =>
+  db.query("INSERT INTO session_message (id, session_id, type, seq, data) SELECT ?, ?, ?, coalesce(max(seq), 0) + 1, ? FROM session_message WHERE session_id = ?")
+    .run(id, sessionID, type, JSON.stringify(data), sessionID);
+// session id -> its instructions, which the office sends at each start.
+const instructionsOf = new Map();
 const mcp = new Set();
 const streams = new Set();
 const encoder = new TextEncoder();
@@ -598,12 +623,13 @@ async function authorityCall(instructions) {
   return { socket, status, pid: child.pid };
 }
 
-async function run(sessionID, inboxID) {
-  const session = sessions.get(sessionID);
+async function run(sessionID, inboxID, said) {
+  const session = sessionRow(sessionID);
   emit("session.execution.started", { sessionID });
+  addMessage(sessionID, { id: inboxID, type: "user", text: said });
   emit("session.inbox.delivered", { sessionID, inboxID });
   const uid = Bun.spawnSync(["id", "-u"]).stdout.toString().trim();
-  const authority = await authorityCall(session.instructions);
+  const authority = await authorityCall(instructionsOf.get(sessionID) ?? "");
   const text = `RIG_REPORT ${JSON.stringify({
     backend: "opencode",
     uid,
@@ -612,6 +638,10 @@ async function run(sessionID, inboxID) {
     servePid: process.pid,
     serverEnv: SERVER_ONLY.filter((name) => name in process.env),
     authority,
+    sessionID,
+    // The profile that holds the session, and what the member said in it.
+    data: dataDir,
+    said: messagesOf(sessionID).filter((m) => m.type === "user").map((m) => m.text),
   })}`;
   const assistantMessageID = `msg_${crypto.randomUUID()}`;
   const step = { sessionID, assistantMessageID };
@@ -624,6 +654,7 @@ async function run(sessionID, inboxID) {
   emit("session.text.started", { ...step, ordinal: 0 });
   emit("session.text.delta", { ...step, ordinal: 0, delta: text });
   emit("session.text.ended", { ...step, ordinal: 0, text });
+  addMessage(sessionID, { id: assistantMessageID, type: "assistant", content: [{ type: "text", text }] });
   emit("session.step.ended", {
     ...step,
     finish: "stop",
@@ -663,25 +694,41 @@ function events() {
 }
 
 const none = () => new Response(null, { status: 204 });
+const newSessionId = () => `ses_${crypto.randomUUID().replaceAll("-", "")}`;
+
+const sessionInfo = (id, { agent, directory }) => ({
+  id, agent, time: { created: 1, updated: 1 }, location: { directory },
+});
 
 // The answer for a session's own route, or undefined for one it lacks.
 function sessionRoute(method, id, rest, body) {
-  const session = sessions.get(id);
+  const session = sessionRow(id);
   if (!session) return Response.json({ _tag: "SessionNotFoundError" }, { status: 404 });
   switch (`${method} ${rest}`) {
     case "GET ":
-      return Response.json({
-        data: { id, agent: session.agent, time: { created: 1, updated: 1 }, location: { directory: session.directory } },
-      });
+      return Response.json({ data: sessionInfo(id, session) });
+    case "DELETE ":
+      db.query("DELETE FROM session_message WHERE session_id = ?").run(id);
+      db.query("DELETE FROM session_v2 WHERE id = ?").run(id);
+      return none();
+    case "POST fork": {
+      const all = messagesOf(id);
+      const end = body.before === undefined ? all.length : all.findIndex((m) => m.id === body.before);
+      if (end < 0) return Response.json({ _tag: "MessageNotFoundError" }, { status: 404 });
+      const child = newSessionId();
+      addSession(child, session.agent, session.directory, id);
+      for (const message of all.slice(0, end)) addMessage(child, { ...message, id: `msg_${crypto.randomUUID()}` });
+      return Response.json({ data: { ...sessionInfo(child, session), fork: { sessionID: id } } });
+    }
     case "PATCH ":
     case "PUT environment":
     case "POST model":
       return none();
     case "POST agent":
-      session.agent = body.agent;
+      db.query("UPDATE session_v2 SET agent = ? WHERE id = ?").run(body.agent, id);
       return none();
     case "GET message":
-      return Response.json({ data: [], cursor: {} });
+      return Response.json({ data: messagesOf(id), cursor: {} });
     case "GET inbox":
     case "GET permission":
       return Response.json({ data: [] });
@@ -695,7 +742,7 @@ function sessionRoute(method, id, rest, body) {
         inboxID,
         item: { type: "user", payload: { text: body.text }, delivery },
       });
-      setTimeout(() => void run(id, inboxID), 50);
+      setTimeout(() => void run(id, inboxID, body.text), 50);
       return Response.json({
         data: { id: inboxID, sessionID: id, time: { created: 1 }, type: "user", payload: { text: body.text }, delivery },
       });
@@ -741,12 +788,19 @@ function route(method, url, body) {
     case "GET /api/session/active":
       return Response.json({ data: {} });
     case "POST /api/session": {
-      const id = `ses_${crypto.randomUUID().replaceAll("-", "")}`;
-      const session = { agent: body.agent ?? "build", directory: body.location?.directory, instructions: "" };
-      sessions.set(id, session);
-      return Response.json({
-        data: { id, agent: session.agent, time: { created: 1, updated: 1 }, location: { directory: session.directory } },
-      });
+      const id = newSessionId();
+      addSession(id, body.agent ?? "build", body.location?.directory);
+      return Response.json({ data: sessionInfo(id, sessionRow(id)) });
+    }
+    // The stub's own route, for its `session import`. As in 2.1.4, a session
+    // that is here already stays as it is.
+    case "POST /api/rig/import": {
+      const { info, messages } = body.exported;
+      if (!sessionRow(info.id)) {
+        addSession(info.id, info.agent, body.directory ?? info.location.directory);
+        for (const message of messages) addMessage(info.id, message);
+      }
+      return none();
     }
   }
   const server = /^\/api\/experimental\/mcp\/([^/]+)$/.exec(path);
@@ -760,12 +814,28 @@ function route(method, url, body) {
   }
   const instructions = /^\/api\/experimental\/session\/([^/]+)\/instructions\/entries\/[^/]+$/.exec(path);
   if (instructions && method === "PUT") {
-    const session = sessions.get(decodeURIComponent(instructions[1]));
-    if (session) session.instructions = String(body.value);
+    instructionsOf.set(decodeURIComponent(instructions[1]), String(body.value));
     return none();
   }
   const own = /^\/api\/session\/([^/]+)(?:\/([^/]+))?$/.exec(path);
   return own ? sessionRoute(method, decodeURIComponent(own[1]), own[2] ?? "", body) : undefined;
+}
+
+if (args[0] === "session") {
+  if (args[1] === "export") {
+    const session = sessionRow(args[2]);
+    if (!session) process.exit(1);
+    console.log(JSON.stringify({ info: sessionInfo(args[2], session), messages: messagesOf(args[2]) }));
+  } else {
+    const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+    const answer = await fetch(new URL("/api/rig/import", after("--server")), {
+      method: "POST",
+      headers: { authorization: AUTH },
+      body: JSON.stringify({ exported: JSON.parse(readFileSync(args[2], "utf8")), directory: after("--directory") }),
+    });
+    if (!answer.ok) throw new Error(`rig stub: the import answered ${answer.status}`);
+  }
+  process.exit(0);
 }
 
 Bun.serve({
