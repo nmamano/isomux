@@ -6,6 +6,7 @@
 // not as a hang.
 
 import { describe, expect, it } from "bun:test";
+import { stripHeredocBodies } from "./safety-policy-scan.ts";
 import { evaluateProposedAction } from "./safety-policy.ts";
 
 // These commands are classified only; none of them execute.
@@ -60,6 +61,28 @@ describe("the safety hook on crafted command text", () => {
     // Each may start a test (task 704de0c3).
     ["many [[ words", "echo [[ [[", `echo ${"[[ ".repeat(3000)}`],
     ["many tests bash refuses", "! [[ a b", "! [[ a b ".repeat(1000)],
+    // Each heredoc's body is taken out of the text (task d7ba5663).
+    [
+      "many heredocs closed on one line",
+      "echo $(cat <<E)\nE\n",
+      `echo ${"$(cat <<E)".repeat(500)}\n${"E\n".repeat(500)}`,
+    ],
+    ["many heredocs with no body", "cat <<E", `cat ${"<<E ".repeat(1000)}`],
+    [
+      "many heredocs before a string with no end",
+      'cat <<E; echo "a',
+      `cat ${"<<E ".repeat(1000)}; echo "${"a\n".repeat(10_000)}`,
+    ],
+    [
+      "many heredocs in the substitutions of one body",
+      "cat <<E\n$(cat <<F)\nF\nE",
+      `cat <<E\n${"$(cat <<F)\nF\n".repeat(500)}E`,
+    ],
+    [
+      "a long body of joined lines",
+      "cat <<E\na\\\nE\nE",
+      `cat <<E\n${"a\\\n".repeat(20_000)}E\nE`,
+    ],
   ])(
     "%s gets its short form's verdict, fast",
     (_, short, long) => {
@@ -74,6 +97,18 @@ describe("the safety hook on crafted command text", () => {
     // assertion above, not as a test timeout.
     30_000,
   );
+
+  // The scan alone: the rest of a decision takes far longer, and would hide a
+  // scan that starts again after each body (task d7ba5663).
+  it("takes out many bodies in one scan", () => {
+    const heredoc = `cat <<E; echo "a\nb"\nit's\nE\n`;
+    const expected = stripHeredocBodies(heredoc).repeat(3000);
+    const started = performance.now();
+    const stripped = stripHeredocBodies(heredoc.repeat(3000));
+    const elapsed = performance.now() - started;
+    expect(stripped === expected).toBe(true);
+    expect(elapsed).toBeLessThan(1000);
+  }, 30_000);
 
   it("still reads an absolute rm or git path as rm or git", () => {
     expect(decide(`${slashes(30)}x/bin/rm -rf /home/probe`)).toBe("deny");

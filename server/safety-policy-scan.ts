@@ -6,6 +6,7 @@
 import {
   ASSIGNMENT,
   assignsDefault,
+  LITERAL_NAME,
   PROMPT_REFERENCE,
 } from "./safety-policy-words.ts";
 
@@ -15,38 +16,28 @@ import {
 // had it blocked as a write to ~/.isomux/, because the report's prose was read
 // as commands.
 //
-// The shape that got through is the ordinary one: bash starts the body on the
-// line AFTER the operator's line, so the operator can be followed by the rest
-// of the pipeline. A regex that expects a newline right after the delimiter
-// misses exactly that. Bodies are therefore found the way bash finds them -
-// per line, with the delimiter matched on a line of its own.
+// The other way round is worse: a command read as body text is not checked.
+// Bodies are therefore found the way bash 5.2 finds them (task d7ba5663): the
+// body starts after the newline that ends the command, not after one in a
+// string, a $( ), arithmetic or a line continuation, so the rest of a
+// pipeline may follow the operator over several lines.
+
+/** The delimiter word after a <<. `expand` follows bash's rule: quoting any
+ *  part of it makes the body literal, and with none its substitutions run. */
+type Delimiter = { delimiter: string; stripTabs: boolean; expand: boolean };
+
+/** A heredoc that waits for its body: its delimiter, where its operator and
+ *  delimiter word stand in the text, [start, end), and whether it is in a
+ *  $( ) or <( ). */
+type Heredoc = Delimiter & { start: number; end: number; inList: boolean };
 
 /**
- * A heredoc opened on a line: `<<EOF`, `<<-EOF`, `<<'EOF'`, `<<"EOF"`, `<<\EOF`.
- * `expand` follows bash's rule - quoting any part of the delimiter makes the
- * body literal; an unquoted delimiter leaves substitutions in it live.
- */
-/** One heredoc: its delimiter, and where its operator and delimiter word
- *  stand on the line, [start, end). */
-type Heredoc = {
-  delimiter: string;
-  stripTabs: boolean;
-  expand: boolean;
-  start: number;
-  end: number;
-  /** In a backtick span: where the span ends in the text. The body ends
-   *  there too. */
-  until?: number;
-};
-
-/**
- * Where the scan stands: `'…'`, `"…"`, `$'…'`, `$( … )`, a bare `( … )`,
- * `${ … }` or a backtick span. A `"` inside `$( … )` within `"…"` opens a new
- * string, so the scan keeps a stack of these, not one quote character. A
- * `$( … )` or `( … )` frame, and the "list" frame of the text itself, read
- * their words for case and [[ (WordScan); a backtick frame holds the frames
- * its body, as bash reads it, leaves open. A "pattern" frame is a ( ) that is
- * part of a word of a [[ ]].
+ * Where the scan stands: `'…'`, `"…"`, `$'…'`, `$( … )` or `<( … )`, a bare
+ * `( … )` or `${ … }`. A `"` inside `$( … )` within `"…"` opens a new string,
+ * so the scan keeps a stack of these, not one quote character. "list" is the
+ * text itself; it, "command" and "paren" read their words for case and [[
+ * (WordScan). A "pattern" is a ( ) that is part of a word or of arithmetic,
+ * a "subscript" a [ ].
  */
 type ShellContext =
   | "single"
@@ -55,165 +46,185 @@ type ShellContext =
   | "command"
   | "paren"
   | "brace"
-  | "backtick"
   | "pattern"
+  | "subscript"
   | "list";
 type ScanFrame = {
   kind: ShellContext;
   words?: WordScan;
-  /** The last [[ of this frame's list as conditionEnd reads it, by its place
-   *  in the text. */
-  test?: Condition | FailedCondition;
-  /** Where a backtick span ends in the text. */
-  until?: number;
+  /** The heredocs that wait in a "list" or "command". A "paren" has none:
+   *  bash reads it with the list around it. */
+  docs?: Heredoc[];
+  /** The last [[ of this frame's list as conditionEnd reads it from `from`,
+   *  and how often it was read. */
+  test?: { from: number; read: Condition | FailedCondition; reads: number };
+  /** A ${ } inside double quotes, where a ' is a plain character. */
   quoted?: boolean;
-  inner?: ScanFrame[];
+  /** A $( ) or <( ) that starts with ((: bash finds its end before it parses
+   *  it, so a heredoc still open at that end takes no lines after it. */
+  whole?: boolean;
 };
 
+const listFrame = (kind: "list" | "command"): ScanFrame => ({
+  kind,
+  words: new WordScan(),
+  docs: [],
+});
+
+/** A part of a text, [start, end), and what stands there instead. */
+type Edit = { start: number; end: number; text: string };
+
+// The reads of one [[ ]] with heredocs in it before the command is refused.
+const TEST_READ_CAP = 32;
+
 /**
- * The heredocs opened on one line, in the order their bodies follow it, and
- * the contexts still open at its end. `open` is the stack the line starts in:
- * a string that spans lines (`python3 -c "…"`) leaves the next line inside it.
- * The line stands at `offset` of `text`: a [[ ]] may span lines too. `crosses`:
- * the line opens a heredoc and holds a [[ ]] that was read past its end, so
- * with the heredoc's body as part of the test. `atCommand`: a line put after
- * this one is read as a command, not as part of a string, a test or a word.
+ * The edits that turn each heredoc of a text into a here-string
+ * (stripHeredocBodies). Each command list holds the heredocs opened in it.
+ * Their bodies are the lines after the current line, and they are taken out
+ * of the text where bash reads them: at a newline that ends a command of that
+ * list, or at the ) that closes its $( ) or <( ). The scan then goes on in
+ * the text without them, so no body is read as part of a string, a test or
+ * arithmetic around it.
  *
- * Everything here exists to avoid a phantom: a `<<` read as an operator when
- * it is not one takes the lines below it out of view as though they were data.
- * So quotes are tracked across lines and through `"$( … )"`, `"${ … }"` and
- * backticks (`echo "$(echo "<<X")"`), a comment ends the scan, `<<<` is a
- * here-string with no body, and an arithmetic span is skipped whole because
- * `<<` inside it is a bit shift. A backtick body is read as bash reads it,
- * after backslash removal (backtickBody), and a case pattern's `)` does not
- * close a `$( … )` (CaseScan).
+ * It also avoids a phantom: a `<<` read as an operator when it is not one
+ * takes the lines below it out of view as though they were data. So quotes
+ * are tracked through `"$( … )"` and `"${ … }"`, a comment is skipped, `<<<`
+ * is a here-string with no body, and `<<` in arithmetic is a bit shift. A
+ * backtick body is read as bash reads it, after backslash removal
+ * (backtickBody), and a case pattern's `)` does not close a `$( … )`
+ * (CaseScan).
  */
-function heredocsOpenedOn(
-  line: string,
-  open: readonly ScanFrame[] = [listFrame()],
-  text = line,
-  offset = 0,
-): {
-  docs: Heredoc[];
-  open: ScanFrame[];
-  crosses: boolean;
-  atCommand: boolean;
-} {
-  const found: Heredoc[] = [];
-  const stack = [...open];
-  let continued = false;
-  // The body of the backtick span that opens at start (-1: the line goes
-  // on in one): its heredocs, at their place on the line. Returns the index
-  // after the span, or -1 when it goes on past the line.
-  const backtick = (start: number, frame: ScanFrame): number => {
-    const { end, body, at } = backtickBody(line, start, frame.quoted === true);
-    const inner = heredocsOpenedOn(body, frame.inner);
-    const place = (k: number) => (k < at.length ? at[k] : end);
-    for (const doc of inner.docs)
-      found.push({
-        ...doc,
-        start: place(doc.start),
-        end: place(doc.end),
-        until: frame.until,
-      });
-    // The next line of the span is a text of its own.
-    for (const one of inner.open) delete one.test;
-    frame.inner = inner.open;
-    return end < line.length ? end + 1 : -1;
+function heredocEdits(cmd: string): Edit[] {
+  const edits: Edit[] = [];
+  let text = cmd;
+  // What was taken out of cmd, in order: how much, and where text now goes on
+  // after it.
+  const cuts: { at: number; total: number }[] = [];
+  const original = (at: number): number => {
+    let k = cuts.length - 1;
+    while (k >= 0 && cuts[k].at > at) k--;
+    return at + (cuts[k]?.total ?? 0);
   };
-  // Whether a test was read past the end of the line.
-  let past = false;
-  const isPast = (test: ScanFrame["test"]) =>
-    test !== undefined &&
-    ("end" in test ? test.end : test.failed) > offset + line.length;
-  // At i, the end of a word: reads a test that starts there.
-  const readTest = (at: number) => {
-    const frame = stack.at(-1);
-    if (!frame?.words?.opensTest()) return;
-    frame.test = conditionEnd(text, offset + at);
-    if ("end" in frame.test) frame.words.scan.testRead();
-    if (isPast(frame.test)) past = true;
+  // Puts replacement in place of [from, to) of text.
+  const edit = (from: number, to: number, replacement: string) => {
+    const start = original(from);
+    const end = to > from ? original(to - 1) + 1 : start;
+    edits.push({ start, end, text: replacement });
   };
-  // The test the scan is in at a place of the line. One that fails on a
-  // later line counts up to there: a heredoc's body may be why.
-  const testAt = (at: number): Condition | FailedCondition | null => {
-    const test = stack.at(-1)?.test;
-    if (!test) return null;
-    const end = "end" in test ? test.end : isPast(test) ? test.failed : 0;
-    return offset + at < end ? test : null;
-  };
-  const result = (atCommand = false) => ({
-    docs: found,
-    open: stack,
-    atCommand,
-    crosses:
-      found.length > 0 && (past || stack.some((frame) => isPast(frame.test))),
-  });
+  const stack: ScanFrame[] = [listFrame("list")];
+  // The live substitutions of the bodies read so far: each goes on a line of
+  // its own at the next place for a command.
+  let live: string[] = [];
   let i = 0;
-  if (stack.at(-1)?.kind === "backtick") {
-    i = backtick(-1, stack.at(-1)!);
-    if (i === -1) return result();
-    stack.pop();
-  }
-  while (i < line.length) {
-    const ch = line[i];
-    const frame = stack.at(-1);
-    const context = frame?.kind;
-    const words = frame?.words;
+
+  const lineEnd = (at: number): number => {
+    const newline = text.indexOf("\n", at);
+    return newline === -1 ? text.length : newline;
+  };
+  const replaceOperator = (doc: Heredoc, body: string) =>
+    edit(doc.start, doc.end, `<<< '${body.replaceAll("'", "'\\''")}' `);
+  // Takes out the bodies of docs, which start after the line that at is on.
+  const takeBodies = (frame: ScanFrame, at: number) => {
+    const docs = frame.docs!;
+    if (docs.length === 0) return;
+    frame.docs = [];
+    const newline = lineEnd(at);
+    for (const doc of docs) {
+      const { end, body } = heredocBody(text, newline, doc);
+      replaceOperator(doc, body);
+      if (doc.expand) {
+        // Each as an argument of `:`, not as a command name: the body's
+        // text runs no command of its own (collectVariables reads a command
+        // name with an expansion as a possible setter).
+        // bash reads each one alone, so a heredoc in it ends there.
+        for (const part of substitutionsIn(body))
+          live.push(stripHeredocBodies(`: ${part}`));
+      }
+      // The newline before the body stays: the next body starts after it.
+      const from = newline + 1;
+      const to = Math.min(end + 1, text.length);
+      if (from >= to) continue;
+      edit(from, to, "");
+      text = text.slice(0, from) + text.slice(to);
+      cuts.push({ at: from, total: (cuts.at(-1)?.total ?? 0) + to - from });
+    }
+    const goesOn = ({ test }: ScanFrame) =>
+      test !== undefined && endOf(test.read) > newline;
+    if (!stack.some(goesOn)) return;
+    // A test reads what is left: the operators are gone from it too.
+    for (const { start, end } of docs)
+      text = `${text.slice(0, start)}<${"_".repeat(end - start - 1)}${text.slice(end)}`;
+    for (const { test, words } of stack.filter(goesOn)) {
+      if (++test!.reads > TEST_READ_CAP) throw new TooDeep();
+      test!.read = conditionEnd(text, test!.from);
+      words!.scan.testRead("end" in test!.read);
+    }
+  };
+  const endOf = (read: Condition | FailedCondition) =>
+    "end" in read ? read.end : read.failed;
+  // The test the scan is in at a place of the text. One that fails on a later
+  // line counts up to there: a heredoc's body may be why.
+  const testAt = (at: number): Condition | FailedCondition | null => {
+    const read = stack.at(-1)!.test?.read;
+    if (!read || at >= endOf(read)) return null;
+    return "end" in read || read.failed > lineEnd(at) ? read : null;
+  };
+
+  while (i < text.length) {
+    const ch = text[i];
+    const frame = stack.at(-1)!;
+    const context = frame.kind;
+    const words = frame.words;
     if (context === "single") {
       if (ch === "'") stack.pop();
       i++;
       continue;
     }
     if (context === "ansi") {
-      if (ch === "\\") i += 2;
-      else {
-        if (ch === "'") stack.pop();
-        i++;
-      }
+      if (ch === "'") stack.pop();
+      i += ch === "\\" ? 2 : 1;
       continue;
     }
     if (ch === "\\") {
-      // A backslash at the end of the line joins the next one to it: the
-      // word goes on there.
-      if (i === line.length - 1) continued = true;
-      else words?.part();
+      // A backslash before a newline joins the two lines: a word goes on.
+      if (text[i + 1] !== "\n") words?.part();
       i += 2;
       continue;
     }
     // Arithmetic, where `<<` is a bit shift: `$((1 << 20))`, `$[1 << 20]`.
     // `$((a) && cat <<X)` is a command substitution.
-    const arithmetic = arithmeticExpansion(line, i);
-    if (arithmetic) {
+    if (arithmeticExpansion(text, i)) {
       words?.part();
-      i = arithmetic.end + 1;
+      if (text[i + 1] === "[") {
+        stack.push({ kind: "subscript" });
+        i += 2;
+      } else {
+        stack.push({ kind: "pattern" }, { kind: "pattern" });
+        i += 3;
+      }
       continue;
     }
-    if (ch === "$" && line[i + 1] === "(") {
+    if (ch === "$" && text[i + 1] === "(") {
       words?.part();
-      stack.push({ kind: "command", words: new WordScan() });
+      stack.push({ ...listFrame("command"), whole: text[i + 2] === "(" });
       i += 2;
       continue;
     }
-    if (ch === "$" && line[i + 1] === "{") {
+    if (ch === "$" && text[i + 1] === "{") {
       words?.part();
-      stack.push({ kind: "brace" });
+      const quoted = context === "double" || frame.quoted === true;
+      stack.push({ kind: "brace", quoted });
       i += 2;
       continue;
     }
     if (ch === "`") {
       words?.part();
-      const span: ScanFrame = {
-        kind: "backtick",
-        quoted: context === "double",
-        until: backtickEnd(text, offset + i),
-        inner: [listFrame()],
-      };
-      i = backtick(i, span);
-      if (i === -1) {
-        stack.push(span);
-        return result();
-      }
+      const span = backtickBody(text, i, context === "double");
+      const place = (k: number) => (k === 0 ? i : span.at[k - 1]) + 1;
+      // Only the heredocs of the span change: some checks read raw text.
+      for (const { start, end, text: inner } of heredocEdits(span.body))
+        edit(place(start), place(end), inner.replace(/[\\`]/g, "\\$&"));
+      i = span.end + 1;
       continue;
     }
     if (context === "double") {
@@ -222,163 +233,178 @@ function heredocsOpenedOn(
       continue;
     }
     // Unquoted from here: the top level or inside a substitution.
-    if (ch === "$" && line[i + 1] === "'") {
+    if (!frame.quoted && ch === "$" && text[i + 1] === "'") {
       words?.part();
       stack.push({ kind: "ansi" });
       i += 2;
       continue;
     }
-    if (ch === "'" || ch === '"') {
+    if (ch === '"' || (ch === "'" && !frame.quoted)) {
       words?.part();
       stack.push({ kind: ch === "'" ? "single" : "double" });
       i++;
       continue;
     }
-    if (context === "brace") {
-      // `${x#pat}` and `${x:-<<X}` hold an operator and a word, not a
-      // comment or a heredoc.
-      if (ch === "}") stack.pop();
+    if (!words) {
+      // `${x#pat}`, `${x:-<<X}` and arithmetic hold an operator and a word,
+      // not a comment or a heredoc.
+      const [opener, closer] =
+        context === "brace"
+          ? ["", "}"]
+          : context === "pattern"
+            ? ["(", ")"]
+            : ["[", "]"];
+      if (ch === opener) stack.push({ kind: context });
+      else if (ch === closer) stack.pop();
       i++;
       continue;
     }
-    if (context === "pattern") {
-      if (ch === "(") stack.push({ kind: "pattern" });
-      else if (ch === ")") stack.pop();
+    if (" \t\n(".includes(ch) && words.opensTest()) {
+      const read = conditionEnd(text, i);
+      frame.test = { from: i, read, reads: 1 };
+      words.scan.testRead("end" in read);
+    }
+    if (ch === "\n") {
+      takeBodies(
+        stack.findLast((open) => open.docs)!,
+        i,
+      );
+      if (!testAt(i)) {
+        words.end();
+        words.scan.operator("\n");
+        if (live.length && i + 1 < text.length) {
+          edit(i + 1, i + 1, `${live.join("\n")}\n`);
+          live = [];
+        }
+      }
       i++;
       continue;
     }
-    if (" \t(".includes(ch)) readTest(i);
     const test = testAt(i);
-    if (test && !((ch === "<" || ch === ">") && line[i + 1] === "(")) {
+    if (test && !((ch === "<" || ch === ">") && text[i + 1] === "(")) {
       // No heredoc, and a # or a ( as conditionEnd reads it.
-      if (ch === "#" && test.comments.has(offset + i)) break;
-      if (ch === "(" && test.parts.has(offset + i))
-        stack.push({ kind: "pattern" });
+      if (ch === "#" && test.comments.has(i)) {
+        i = lineEnd(i);
+        continue;
+      }
+      if (ch === "(" && test.parts.has(i)) stack.push({ kind: "pattern" });
       i++;
       continue;
     }
-    if (ch === ")" && words) {
+    if (ch === ")") {
       words.end();
-      if (!words.scan.patternClose() && context !== "list") stack.pop();
+      if (!words.scan.patternClose() && context !== "list") {
+        stack.pop();
+        if (frame.whole)
+          for (const doc of frame.docs!) replaceOperator(doc, "");
+        else if (frame.docs) takeBodies(frame, i);
+      }
       i++;
       continue;
     }
-    if (ch === "#" && (i === 0 || /[\s;&|()]/.test(line[i - 1]))) {
-      break; // a comment: `# heredocs are written <<EOF` opens nothing
+    if (ch === "#" && !words.reading()) {
+      i = lineEnd(i); // a comment: `# heredocs are written <<EOF` opens nothing
+      continue;
     }
     if (ch === " " || ch === "\t") {
-      words?.end();
+      words.end();
       i++;
       continue;
     }
     if (ch === ";" || ch === "&" || ch === "|") {
-      words?.end();
+      words.end();
       // &> and &>> redirect.
-      if (ch === "&" && line[i + 1] === ">") {
+      if (ch === "&" && text[i + 1] === ">") {
         i++;
         continue;
       }
-      const op = OPERATOR.exec(line.slice(i, i + 3))![0];
-      words?.scan.operator(op);
+      const op = OPERATOR.exec(text.slice(i, i + 3))![0];
+      words.scan.operator(op);
       i += op.length;
       continue;
     }
-    if ((ch === "<" || ch === ">") && line[i + 1] === "(") {
+    if ((ch === "<" || ch === ">") && text[i + 1] === "(") {
       // A process substitution is a word that holds a command list.
-      words?.part();
-      stack.push({ kind: "paren", words: new WordScan() });
+      words.part();
+      stack.push({ ...listFrame("command"), whole: text[i + 2] === "(" });
       i += 2;
       continue;
     }
     if (ch === "(") {
-      const skip = words?.paren(line, i) ?? null;
+      const skip = words.paren(text, i);
       if (skip !== null) {
         i = skip;
         continue;
       }
-      if (arithmeticEnd(line, i) !== -1) {
-        // Arithmetic in the bare `(( x << 2 ))` spelling. `((a) && cat <<X)`
-        // is two subshells.
-        words?.scan.group();
-        i = arithmeticEnd(line, i) + 1;
+      if (arithmeticEnd(text, i) !== -1) {
+        // Arithmetic in the bare `(( x << 2 ))` spelling, also after for.
+        // `((a) && cat <<X)` is two subshells.
+        words.scan.group();
+        stack.push({ kind: "pattern" }, { kind: "pattern" });
+        i += 2;
         continue;
       }
-      // An extglob group in a word, or a subshell.
-      if (words?.reading()) words.part();
-      else words?.scan.group();
-      stack.push({ kind: "paren", words: new WordScan() });
+      // An extglob group in a word, the list of an array, or a subshell.
+      if (words.reading() && text[i - 1] !== "=") {
+        words.part();
+        stack.push({ kind: "pattern" });
+      } else {
+        if (words.reading()) words.part();
+        else words.scan.group();
+        stack.push({ kind: "paren", words: new WordScan() });
+      }
+      i++;
+      continue;
+    }
+    if (
+      ch === "[" &&
+      words.assigns() &&
+      matchClose(text, i, "word") < text.length
+    ) {
+      // `a[1 << 2]=x`: the subscript is arithmetic.
+      words.char(ch);
+      words.part();
+      stack.push({ kind: "subscript" });
       i++;
       continue;
     }
     if (ch !== "<" && ch !== ">") {
-      words?.char(ch);
+      words.char(ch);
       i++;
       continue;
     }
-    words?.end();
-    words?.scan.redirect();
-    if (ch !== "<" || line[i + 1] !== "<") {
+    words.end();
+    words.scan.redirect();
+    if (ch !== "<" || text[i + 1] !== "<") {
       i++;
-      while (/[<>&|]/.test(line[i] ?? "")) i++;
+      while (/[<>&|]/.test(text[i] ?? "")) i++;
       continue;
     }
-    if (line[i + 2] === "<") {
+    if (text[i + 2] === "<") {
       i += 3; // here-string: its word is data on the same line, not a body
       continue;
     }
-    const start = i;
-    i += 2;
-    let stripTabs = false;
-    if (line[i] === "-") {
-      stripTabs = true;
-      i++;
+    const doc = heredocDelimiter(text, i + 2);
+    if (!doc) {
+      i += 2;
+      continue;
     }
-    while (line[i] === " " || line[i] === "\t") i++;
-    // The delimiter word, which may be quoted in whole or in part.
-    let delimiter = "";
-    let expand = true;
-    let inner: string | null = null;
-    while (i < line.length) {
-      const c = line[i];
-      if (inner) {
-        if (c === inner) inner = null;
-        else delimiter += c;
-        i++;
-        continue;
-      }
-      if (c === "'" || c === '"') {
-        inner = c;
-        expand = false;
-        i++;
-        continue;
-      }
-      if (c === "\\") {
-        expand = false;
-        if (i + 1 < line.length) delimiter += line[i + 1];
-        i += 2;
-        continue;
-      }
-      if (/[\s;&|<>()]/.test(c)) break;
-      delimiter += c;
-      i++;
-    }
-    words?.scan.word(null);
-    if (delimiter) found.push({ delimiter, stripTabs, expand, start, end: i });
+    words.scan.word(null);
+    const list = stack.findLast((open) => open.docs)!;
+    list.docs!.push({ ...doc, start: i, inList: list.kind === "command" });
+    i = doc.end;
   }
-  // The end of the line ends a word, and is a newline to the list it is in.
-  if (!continued && !testAt(line.length)) {
-    readTest(line.length);
-    const last = testAt(line.length) ? undefined : stack.at(-1)?.words;
-    last?.end();
-    last?.scan.operator("\n");
-    return result(last !== undefined);
-  }
-  return result();
-}
-
-/** The frame of a text's own command list. */
-function listFrame(): ScanFrame {
-  return { kind: "list", words: new WordScan() };
+  // The end of the text: no lines are left for a body. In a string or list
+  // that never closes, bash runs nothing, and the text stays in view.
+  for (const { docs } of stack)
+    for (const doc of docs ?? []) replaceOperator(doc, "");
+  if (live.length)
+    edits.push({
+      start: cmd.length,
+      end: cmd.length,
+      text: `\n${live.join("\n")}`,
+    });
+  return edits;
 }
 
 /**
@@ -390,7 +416,11 @@ function listFrame(): ScanFrame {
  * `\$(pkill …)` is text an agent is quoting, not a command. `\\`
  * consumes itself and leaves the substitution after it live.
  */
-export function extractSubstitutions(text: string, prefix = ""): string {
+export function extractSubstitutions(text: string): string {
+  return substitutionsIn(text).join("\n");
+}
+
+function substitutionsIn(text: string): string[] {
   const parts: string[] = [];
   for (let i = 0; i < text.length; i++) {
     if (text[i] === "\\") {
@@ -425,7 +455,7 @@ export function extractSubstitutions(text: string, prefix = ""): string {
       i = stop;
     }
   }
-  return parts.map((part) => prefix + part).join("\n");
+  return parts;
 }
 
 /**
@@ -442,121 +472,29 @@ export function extractSubstitutions(text: string, prefix = ""): string {
  * does: it warns, closes the heredoc there, and runs the command anyway. The
  * lines below an unterminated `<<` are body, never commands, so keeping them
  * would only invent denials. Not opening a phantom heredoc in the first place
- * is `heredocsOpenedOn`'s job.
- *
- * A [[ ]] may go on after the body of a heredoc its first line opens. The
- * test is read without the body: the heredoc is replaced, and the text is
- * read again from its start.
+ * is `heredocEdits`'s job.
  */
 export function stripHeredocBodies(cmd: string): string {
   if (!cmd.includes("<<")) return cmd;
-  // The live substitutions of each replaced heredoc, by the last line of the
-  // text that replaced it. They follow it at the first place for a command.
-  const held = new Map<number, string[]>();
-  let text = cmd;
-  for (let reads = 0; reads <= TEST_HEREDOC_CAP; reads++) {
-    const stripped = stripBodies(text, held);
-    if (typeof stripped === "string") return stripped;
-    held.set(stripped.at, [...(held.get(stripped.at) ?? []), ...stripped.live]);
-    text = stripped.text;
-  }
-  throw new TooDeep();
+  if (stripMemo.cmd !== cmd)
+    stripMemo = { cmd, stripped: applyEdits(cmd, heredocEdits(cmd)) };
+  return stripMemo.stripped;
 }
 
-// The lines with a heredoc and a [[ ]] that goes on past them that
-// stripHeredocBodies replaces before it refuses the command.
-const TEST_HEREDOC_CAP = 32;
+// stripHeredocBodies' answer for the last text: one decision asks for the
+// same line many times.
+let stripMemo = { cmd: "", stripped: "" };
 
-/** stripHeredocBodies in one read, or at the first line that opens a heredoc
- *  in or before a test that goes on: the text with that heredoc replaced, the
- *  index of the last line it now takes and the live lines of its body. */
-function stripBodies(
-  cmd: string,
-  held: ReadonlyMap<number, string[]>,
-): string | { text: string; at: number; live: string[] } {
-  const lines = cmd.split("\n");
-  const kept: string[] = [];
-  let waiting: string[] = [];
-  // Where each line starts in cmd.
-  const starts: number[] = [];
-  let length = 0;
-  for (const line of lines) {
-    starts.push(length);
-    length += line.length + 1;
+function applyEdits(cmd: string, edits: Edit[]): string {
+  // Edits at one place keep their order.
+  edits.sort((a, b) => a.start - b.start);
+  let out = "";
+  let at = 0;
+  for (const edit of edits) {
+    out += cmd.slice(at, edit.start) + edit.text;
+    at = edit.end;
   }
-  let open: ScanFrame[] = [listFrame()];
-  for (let i = 0; i < lines.length; i++) {
-    const opened = heredocsOpenedOn(lines[i], open, cmd, starts[i]);
-    const at = i;
-    open = opened.open;
-    const bodies: string[] = [];
-    const live: string[] = [];
-    let next = i;
-    let unterminated = false;
-    for (const doc of opened.docs) {
-      let end = -1;
-      const until = doc.until ?? cmd.length;
-      let last = next + 1;
-      while (last < lines.length && starts[last] + lines[last].length < until)
-        last++;
-      // The text before the closing backtick, on the line that holds it.
-      const inSpan = doc.until !== undefined && last < lines.length;
-      for (let j = next + 1; j < (inSpan ? last : lines.length); j++) {
-        const line = doc.stripTabs ? lines[j].replace(/^\t+/, "") : lines[j];
-        if (line === doc.delimiter) {
-          end = j;
-          break;
-        }
-      }
-      const closed = end === -1 && inSpan;
-      const bodyEnd = end !== -1 ? end : closed ? last : lines.length;
-      const body = lines
-        .slice(next + 1, bodyEnd)
-        .map((line) => (doc.stripTabs ? line.replace(/^\t+/, "") : line));
-      if (closed && until > starts[last]) {
-        body.push(lines[last].slice(0, until - starts[last]));
-        lines[last] = lines[last].slice(until - starts[last]);
-        starts[last] = until;
-      }
-      bodies.push(body.length ? `${body.join("\n")}\n` : "");
-      if (doc.expand) {
-        // Each as an argument of `:`, not as a command name: the body's
-        // text runs no command of its own (collectVariables reads a command
-        // name with an expansion as a possible setter).
-        const substitutions = extractSubstitutions(body.join("\n"), ": ");
-        if (substitutions) live.push(substitutions);
-      }
-      // Body and terminator both drop out, not the line that ends a span.
-      next = closed ? bodyEnd - 1 : bodyEnd;
-      if (end === -1 && !closed) {
-        unterminated = true;
-        break; // nothing after an unterminated body
-      }
-    }
-    let line = lines[i];
-    for (let k = bodies.length - 1; k >= 0; k--) {
-      const doc = opened.docs[k];
-      const quoted = `'${bodies[k].replaceAll("'", "'\\''")}'`;
-      line = `${line.slice(0, doc.start)}<<< ${quoted} ${line.slice(doc.end)}`;
-    }
-    if (opened.crosses)
-      return {
-        text: [...lines.slice(0, at), line, ...lines.slice(next + 1)].join(
-          "\n",
-        ),
-        at: at + line.split("\n").length - 1,
-        live,
-      };
-    kept.push(line, ...live);
-    waiting.push(...(held.get(at) ?? []));
-    if (opened.atCommand) {
-      kept.push(...waiting);
-      waiting = [];
-    }
-    i = next;
-    if (unterminated) break;
-  }
-  return [...kept, ...waiting].join("\n");
+  return out + cmd.slice(at);
 }
 
 /** The first `{a,b}` group of a word: its bounds and its alternatives. */
@@ -621,16 +559,20 @@ export function matchClose(
   const key = `${open}:${mode}`;
   const known = closeMemo.ends.get(key);
   if (known !== undefined) return known;
+  const end = nested(() => scanClose(cmd, open, mode));
+  closeMemo.ends.set(key, end);
+  return end;
+}
+
+/** scan's result, one level of brackets deeper. */
+function nested(scan: () => number): number {
   if (closeDepth >= NESTING_CAP) throw new TooDeep();
   closeDepth++;
-  let end: number;
   try {
-    end = scanClose(cmd, open, mode);
+    return scan();
   } finally {
     closeDepth--;
   }
-  closeMemo.ends.set(key, end);
-  return end;
 }
 
 // matchClose's answers for the string it last scanned. A nested $(( is read
@@ -835,9 +777,15 @@ export class CaseScan {
   }
 
   /** conditionEnd read the test the last word starts: the scan goes on
-   *  after its ]]. */
-  testRead(): void {
-    this.test = false;
+   *  after its ]]. Or, with ended false, it reads none there. */
+  testRead(ended = true): void {
+    this.test = !ended;
+  }
+
+  /** Whether the next word is at a command start, so may be an assignment. */
+  atStart(): boolean {
+    const top = this.cases.at(-1);
+    return this.start && !this.test && (top === undefined || top === "arm");
   }
 
   /** Whether the word at this point is the regex of a =~ in [[ ]]: its ( )
@@ -900,6 +848,8 @@ class WordScan {
   private text = "";
   private inWord = false;
   private plain = true;
+  // The last word was an assignment at a command start.
+  private assigned = false;
 
   /** Part of the word that is not plain text: a quote, escape or
    *  expansion. */
@@ -915,7 +865,10 @@ class WordScan {
 
   /** The end of the word, if one is being read. */
   end(): void {
-    if (this.inWord) this.scan.word(this.plain ? this.text : null);
+    if (this.inWord) {
+      this.assigned = this.mayAssign() && /^\w+(?:\+?=|\[)/.test(this.text);
+      this.scan.word(this.plain ? this.text : null);
+    }
     this.text = "";
     this.inWord = false;
     this.plain = true;
@@ -926,6 +879,15 @@ class WordScan {
     if (!this.inWord || !this.plain || this.text !== "[[") return false;
     this.end();
     return this.scan.opensTest();
+  }
+
+  private mayAssign(): boolean {
+    return this.assigned || this.scan.atStart();
+  }
+
+  /** Whether a [ here starts the subscript of an assignment: NAME[i]=w. */
+  assigns(): boolean {
+    return this.plain && LITERAL_NAME.test(this.text) && this.mayAssign();
   }
 
   /** Whether a word is being read, and whether it is plain so far. */
@@ -956,12 +918,17 @@ class WordScan {
 /**
  * The index of the ) that closes the command list whose ( is at open, as
  * bash finds it: matchClose's "command" mode. A case pattern's ) does not
- * close it (CaseScan), and a heredoc body is not read (bash 5.2).
+ * close it (CaseScan), and a heredoc body is not read (heredocBody). A bare
+ * ( ) in the list is part of it, and shares its heredocs.
  */
-function scanCommandClose(cmd: string, open: number): number {
+function scanCommandClose(
+  cmd: string,
+  open: number,
+  heredocs: Delimiter[] = [],
+  inList = "$<>".includes(cmd[open - 1] || " "),
+): number {
   const words = new WordScan();
   const scan = words.scan;
-  let heredocs: { delimiter: string; stripTabs: boolean }[] = [];
   // Part of a word that is not plain text, up to end.
   const part = (end: number) => {
     words.part();
@@ -993,7 +960,12 @@ function scanCommandClose(cmd: string, open: number): number {
     else if (c === "`") i = part(backtickEnd(cmd, i));
     else if (c === "$" && (cmd[i + 1] === "(" || cmd[i + 1] === "{"))
       i = part(expansionEnd(cmd, i + 1, false));
-    else if ((c === "<" || c === ">") && cmd[i + 1] === "(")
+    else if (c === "$" && cmd[i + 1] === "[")
+      i = part(matchClose(cmd, i + 1, "word"));
+    else if (c === "[" && words.assigns()) {
+      words.char(c);
+      i = part(matchClose(cmd, i, "word"));
+    } else if ((c === "<" || c === ">") && cmd[i + 1] === "(")
       i = part(matchClose(cmd, i + 1, "command"));
     else if (c === "#" && !words.reading()) {
       const newline = cmd.indexOf("\n", i);
@@ -1002,8 +974,8 @@ function scanCommandClose(cmd: string, open: number): number {
     else if (c === "\n") {
       words.end();
       scan.operator("\n");
-      for (const doc of heredocs) i = heredocBodyEnd(cmd, i, doc);
-      heredocs = [];
+      for (const doc of heredocs.splice(0))
+        i = heredocBody(cmd, i, { ...doc, inList }).end;
     } else if (scan.inRegex() && c === "(")
       i = part(matchClose(cmd, i, "word"));
     else if (scan.inRegex() && c === "|") words.char(c);
@@ -1019,9 +991,9 @@ function scanCommandClose(cmd: string, open: number): number {
       scan.redirect();
       if (c === "<" && cmd[i + 1] === "<" && cmd[i + 2] !== "<") {
         const doc = heredocDelimiter(cmd, i + 2);
-        heredocs.push(doc);
+        if (doc) heredocs.push(doc);
         scan.word(null);
-        i = doc.end - 1;
+        i = doc ? doc.end - 1 : i + 1;
       } else while (/[<>&|]/.test(cmd[i + 1] ?? "")) i++;
     } else if (c === "(") {
       const skip = words.paren(cmd, i);
@@ -1029,7 +1001,10 @@ function scanCommandClose(cmd: string, open: number): number {
       if (skip !== null) i = skip - 1;
       else if (words.reading()) i = part(matchClose(cmd, i, "word"));
       else {
-        i = arithmetic !== -1 ? arithmetic : matchClose(cmd, i, "command");
+        i =
+          arithmetic !== -1
+            ? arithmetic
+            : nested(() => scanCommandClose(cmd, i, heredocs, inList));
         scan.group();
       }
     } else if (c === ")") {
@@ -1211,48 +1186,128 @@ function readCondition(cmd: string, at: number): Condition | FailedCondition {
 // A control operator at the start of a string.
 const OPERATOR = /^(?:;;&|;;|;&|&&|\|\||\|&|[;&|])/;
 
-/** The delimiter of the heredoc whose word starts after the << at at (a -
- *  first strips tabs), and the index after the word. */
+/**
+ * The delimiter word after the << that ends at `at` (a - first strips tabs),
+ * and the index after it: its text after quote removal. A substitution in it
+ * is text as written. Only a blank, a newline or an operator ends the word.
+ * Null when there is no word, or a quote in it never closes.
+ */
 function heredocDelimiter(
   cmd: string,
   at: number,
-): { delimiter: string; stripTabs: boolean; end: number } {
+): (Delimiter & { end: number }) | null {
   let i = at;
   const stripTabs = cmd[i] === "-";
   if (stripTabs) i++;
-  while (cmd[i] === " " || cmd[i] === "\t") i++;
+  while (/[ \t]/.test(cmd[i] ?? "") || cmd.startsWith("\\\n", i))
+    i += cmd[i] === "\\" ? 2 : 1;
+  const start = i;
   let delimiter = "";
-  let inner: string | null = null;
+  let expand = true;
   for (; i < cmd.length; i++) {
     const c = cmd[i];
-    if (inner) {
-      if (c === inner) inner = null;
-      else delimiter += c;
-    } else if (c === "'" || c === '"') inner = c;
-    else if (c === "\\") delimiter += cmd[++i] ?? "";
-    else if (/[\s;&|<>()]/.test(c)) break;
+    const next = cmd[i + 1] ?? "";
+    if (c === "\\") {
+      i++;
+      if (next === "\n") continue;
+      expand = false;
+      delimiter += next;
+    } else if (c === "'") {
+      const end = cmd.indexOf("'", i + 1);
+      if (end === -1) return null;
+      expand = false;
+      delimiter += cmd.slice(i + 1, end);
+      i = end;
+    } else if (c === "$" && next === "'") {
+      const { text, end } = decodeAnsiC(cmd, i + 2);
+      if (end >= cmd.length) return null;
+      expand = false;
+      delimiter += text;
+      i = end;
+    } else if (c === '"' || (c === "$" && next === '"')) {
+      const open = c === '"' ? i : i + 1;
+      const end = doubleQuoteEnd(cmd, open);
+      if (end >= cmd.length) return null;
+      expand = false;
+      delimiter += cmd
+        .slice(open + 1, end)
+        .replace(/\\([\s\S])/g, (pair, escaped: string) =>
+          escaped === "\n" ? "" : '$`"\\'.includes(escaped) ? escaped : pair,
+        );
+      i = end;
+    } else if (
+      c === "`" ||
+      (c === "$" && next !== "" && "({[".includes(next)) ||
+      ((c === "<" || c === ">") && next === "(")
+    ) {
+      const end =
+        c === "`"
+          ? backtickEnd(cmd, i)
+          : next === "["
+            ? matchClose(cmd, i + 1, "word")
+            : expansionEnd(cmd, i + 1, false);
+      if (end >= cmd.length) return null;
+      delimiter += cmd.slice(i, end + 1);
+      i = end;
+    } else if (" \t\n;&|<>()".includes(c)) break;
     else delimiter += c;
   }
-  return { delimiter, stripTabs, end: i };
+  return i === start ? null : { delimiter, stripTabs, expand, end: i };
 }
 
-/** The index of the newline that ends the heredoc body whose line ends at
- *  newline (the terminator's line), or the end of cmd. */
-function heredocBodyEnd(
+/**
+ * The heredoc body that starts after the newline at `newline`, and where the
+ * text goes on after it: after the index end, which is the newline of its
+ * last line or the end of cmd. The last line is the delimiter. In a $( ) or
+ * <( ) (`inList`) it may also be the delimiter with more text that holds a ):
+ * that text is command text again (`x=$(cat <<E … E); cmd`, bash 5.2). In a
+ * body that expands, a backslash before a newline joins two lines.
+ */
+function heredocBody(
   cmd: string,
   newline: number,
-  doc: { delimiter: string; stripTabs: boolean },
-): number {
-  let at = newline;
+  doc: Delimiter & { inList: boolean },
+): { body: string; end: number } {
+  let body = "";
+  let at = newline + 1;
   while (at < cmd.length) {
-    const next = cmd.indexOf("\n", at + 1);
-    const end = next === -1 ? cmd.length : next;
-    const line = cmd.slice(at + 1, end);
-    if ((doc.stripTabs ? line.replace(/^\t+/, "") : line) === doc.delimiter)
-      return end;
-    at = end;
+    // One line as bash compares it, and where each of its parts starts.
+    const parts: { from: number; to: number }[] = [];
+    let next = at;
+    let end: number;
+    for (;;) {
+      const stop = cmd.indexOf("\n", next);
+      end = stop === -1 ? cmd.length : stop;
+      let slashes = 0;
+      while (end - slashes > next && cmd[end - slashes - 1] === "\\") slashes++;
+      const joined = doc.expand && slashes % 2 === 1 && stop !== -1;
+      parts.push({ from: next, to: joined ? end - 1 : end });
+      if (!joined) break;
+      next = end + 1;
+    }
+    let line = parts.map(({ from, to }) => cmd.slice(from, to)).join("");
+    const tabs = doc.stripTabs ? /^\t*/.exec(line)![0].length : 0;
+    line = line.slice(tabs);
+    if (line === doc.delimiter) return { body, end };
+    if (
+      doc.inList &&
+      line.startsWith(doc.delimiter) &&
+      line.includes(")", doc.delimiter.length)
+    ) {
+      // The index in cmd of the first character after the delimiter.
+      let left = tabs + doc.delimiter.length;
+      const part = parts.find(({ from, to }) => {
+        if (left < to - from) return true;
+        left -= to - from;
+        return false;
+      })!;
+      return { body, end: part.from + left - 1 };
+    }
+    const raw = cmd.slice(at, end);
+    body += `${doc.stripTabs ? raw.replace(/^\t+/, "") : raw}\n`;
+    at = end + 1;
   }
-  return cmd.length;
+  return { body, end: cmd.length };
 }
 
 /** The index of the " that closes the string opened at open, or the end. */
