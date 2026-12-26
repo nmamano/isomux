@@ -9,6 +9,7 @@ import {
   releaseHold,
   type FlushRun,
 } from "./queue-flush.ts";
+import { isDeepStrictEqual } from "node:util";
 import { noteLoopActivity } from "./event-loop-stall.ts";
 import {
   hostFor,
@@ -140,6 +141,7 @@ import {
   saveOfficeConfig,
   readEnvFile,
   loadAgentHistory,
+  type AgentHistoryEntry,
   loadLimitResume,
   saveAgentHistory,
   type PersistedAgent,
@@ -10076,38 +10078,41 @@ export function createAgentManager(deps: ManagerDeps) {
     }
   }
 
-  // Revive a previously-killed agent. Same id/outfit/config, rehydrated
-  // from agent-history. Caller picks placement (target room + desk); the
-  // original lastRoomId is used only as an ACL provenance check.
-  //
-  // Read-only validation runs first; on session failure we roll the
-  // install back so the killed-agent chip stays available for retry.
-  async function revive(
+  type ReviveRefusal = {
+    ok: false;
+    error: string;
+    field?:
+      | "name"
+      | "desk"
+      | "room"
+      | "back_room"
+      | "room_full"
+      // Its engine cannot run at its manager's agent ceiling.
+      | "ceiling"
+      // The folder rules refuse its folder in the target room.
+      | "folder"
+      // The folder rules made no choice (a policy core failure): the
+      // route answers a 500.
+      | FolderFailure["failure"];
+  };
+
+  // Where a killed agent comes back, or why it cannot. revive() runs it before
+  // its look at the folder and again after it, with `looked`: what the look
+  // was made for (formal/lifecycle/Seats.tla, JOIN_CHECKS).
+  function reviveTarget(
     agentId: string,
     roomId: string,
-    // A front desk, or null / omitted for the first free back room seat. In
-    // the lobby, omitted is its one desk.
-    requestedDesk?: number | null,
-  ): Promise<
-    | { ok: true; agent: AgentInfo }
+    requestedDesk: number | null | undefined,
+    looked?: { entry: AgentHistoryEntry; home: string },
+  ):
     | {
-        ok: false;
-        error: string;
-        field?:
-          | "name"
-          | "desk"
-          | "room"
-          | "back_room"
-          | "room_full"
-          // Its engine cannot run at its manager's agent ceiling.
-          | "ceiling"
-          // The folder rules refuse its folder in the target room.
-          | "folder"
-          // The folder rules made no choice (a policy core failure): the
-          // route answers a 500.
-          | FolderFailure["failure"];
+        ok: true;
+        entry: AgentHistoryEntry;
+        home: string;
+        roomIdx: number;
+        desk: number;
       }
-  > {
+    | ReviveRefusal {
     // 1. Must be currently killed (not in live map).
     if (agents.has(agentId)) {
       return { ok: false, error: "That agent is already alive." };
@@ -10123,6 +10128,26 @@ export function createAgentManager(deps: ManagerDeps) {
     // in restoreOrReviveAgent kicks in when the SDK can't resume the legacy
     // session id (different project dir), and the log cache stays loaded
     // so the historical chat is visible against the fresh session.
+
+    // The revived agent's manager's home (agent-folder.ts). A member whose OS
+    // user is not ready has none.
+    let home: string;
+    try {
+      home = agentHome(entry.userId);
+    } catch (err) {
+      return { ok: false, error: errMessage(err) };
+    }
+    // Revived, changed and killed again during the look: its folder and its
+    // last room, which the route checked the caller for, may be others now.
+    if (
+      looked &&
+      (home !== looked.home || !isDeepStrictEqual(entry, looked.entry))
+    ) {
+      return {
+        ok: false,
+        error: "That killed agent is not available to revive.",
+      };
+    }
 
     // 2. Original room must still exist (don't re-key a private-room
     // agent into an unrelated room).
@@ -10203,17 +10228,18 @@ export function createAgentManager(deps: ManagerDeps) {
       };
     }
 
+    return { ok: true, entry, home, roomIdx, desk };
+  }
+
+  // The folder a killed agent comes back in, and the session it resumes. A
+  // member's folder is checked through their host, so this can wait.
+  async function reviveFolder(
+    agentId: string,
+    entry: AgentHistoryEntry,
+    home: string,
+  ): Promise<{ cwd: string; resumeFromSession: string | null }> {
     // 6. Resolve cwd; fall back to home if the saved path is gone or
     // missing entirely (legacy entries).
-    // The revived agent's manager's folder (agent-folder.ts): a member's
-    // home is theirs, and their folder is checked through their host. A
-    // member whose OS user is not ready has no home to fall back to.
-    let home: string;
-    try {
-      home = agentHome(entry.userId);
-    } catch (err) {
-      return { ok: false, error: errMessage(err) };
-    }
     const isolated = memberFolderHost(entry.userId) !== null;
     let resolvedCwd: string = entry.cwd ?? home;
     if (isolated) {
@@ -10262,6 +10288,35 @@ export function createAgentManager(deps: ManagerDeps) {
           }
       }
     }
+
+    return { cwd: resolvedCwd, resumeFromSession };
+  }
+
+  // Revive a previously-killed agent. Same id/outfit/config, rehydrated
+  // from agent-history. Caller picks placement (target room + desk); the
+  // original lastRoomId is used only as an ACL provenance check.
+  //
+  // Read-only validation runs first; on session failure we roll the
+  // install back so the killed-agent chip stays available for retry.
+  async function revive(
+    agentId: string,
+    roomId: string,
+    // A front desk, or null / omitted for the first free back room seat. In
+    // the lobby, omitted is its one desk.
+    requestedDesk?: number | null,
+  ): Promise<{ ok: true; agent: AgentInfo } | ReviveRefusal> {
+    const first = reviveTarget(agentId, roomId, requestedDesk);
+    if (!first.ok) return first;
+    const { cwd: resolvedCwd, resumeFromSession } = await reviveFolder(
+      agentId,
+      first.entry,
+      first.home,
+    );
+    // The office can change during that wait: the checks again, and no await
+    // from here to the join, so two revives started together see each other.
+    const target = reviveTarget(agentId, roomId, requestedDesk, first);
+    if (!target.ok) return target;
+    const { entry, roomIdx, desk } = target;
 
     const persisted: PersistedAgent = {
       id: agentId,

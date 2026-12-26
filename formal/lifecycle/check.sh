@@ -27,7 +27,6 @@ jar=$cache/tla2tools-$TLA_VERSION.jar
 workers=${TLC_WORKERS:-4}
 heap=${TLC_HEAP:-2g}
 disk_mb=${TLC_DISK_MB:-20000}
-module=Lifecycle
 
 command -v java >/dev/null || { echo "check.sh: java is not installed" >&2; exit 2; }
 
@@ -47,13 +46,23 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT TERM
 cp "$here"/*.tla "$work"/
 
+# module_of <cfg file>: the spec a cfg checks. A derived cfg is named after
+# its base.
+module_of() {
+  case $(basename "$1") in
+    Life*) echo Lifecycle ;;
+    Seats*) echo Seats ;;
+    *) echo "check.sh: no spec for $1" >&2; exit 2 ;;
+  esac
+}
+
 # tlc <cfg file> <log file>: runs TLC, echoes its exit code. A run whose
 # state files pass TLC_DISK_MB is stopped.
 tlc() {
   local code=0 meta="$work/states-$RANDOM" pid
   (cd "$work" && exec java -Xmx"$heap" -XX:+UseParallelGC -Djava.io.tmpdir="$work" \
     -cp "$jar" tlc2.TLC -workers "$workers" -metadir "$meta" \
-    -deadlock -config "$1" "$module".tla) >"$2" 2>&1 &
+    -deadlock -config "$1" "$(module_of "$1")".tla) >"$2" 2>&1 &
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     if [ -d "$meta" ] && [ "$(du -sm "$meta" | cut -f1)" -gt "$disk_mb" ]; then
@@ -127,7 +136,7 @@ expect() {
   fi
 }
 
-models=(LifeRevive LifeTasks LifeSched LifeRoutes LifeRoutesMembers LifeSpawn)
+models=(LifeRevive LifeTasks LifeSched LifeRoutes LifeRoutesMembers LifeSpawn Seats)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -139,6 +148,9 @@ witnesses=(
   LifeRoutesMembers:W_DeliverAfterDemote LifeRoutesMembers:W_DeliverOwnerBypass
   LifeSpawn:W_SpawnByAgent LifeSpawn:W_SpawnerKill
   LifeRevive:ReviveStrict LifeSched:ScheduleStrict
+  Seats:W_Join Seats:W_OtherSeat Seats:W_RefuseAlive Seats:W_RefuseEntry
+  Seats:W_RefuseHome Seats:W_RefuseLastRoom Seats:W_RefuseRoom
+  Seats:W_RefuseDesk Seats:W_RefuseName
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -162,6 +174,14 @@ mutants=(
   'noModeCheck:"noModeCheck":LifeSpawn:SpawnWithinSpawner'
   'spawnOtherRoom:"spawnOtherRoom":LifeSpawn:SpawnWithinSpawner'
   'noSpawnerMatch:"noSpawnerMatch":LifeSpawn:SpawnerKillsOwn'
+  'noAliveCheck:"alive", "entry", "name":Seats:OneSession'
+  'noEntryCheck:"entry":Seats:FolderLookedFor'
+  'noEntryCheckRoom:"entry":Seats:LastRoomAllowed'
+  'noHomeCheck:"home":Seats:FolderLookedFor'
+  'noLastRoomExists:"lastRoom":Seats:LastRoomAllowed'
+  'noRoomCheck:"room":Seats:LandsWhereAsked'
+  'noDeskCheck:"desk":Seats:OneAtADesk'
+  'noNameCheck:"name":Seats:OneName'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
@@ -172,6 +192,7 @@ gaps=()
 holds=(
   'noRouteRoomCheck:"noRouteRoomCheck":LifeRoutes'
   'noRouteRoomCheck:"noRouteRoomCheck":LifeRoutesMembers'
+  'noAliveCheckAlone:"alive":Seats'
 )
 
 if [ $# -gt 0 ]; then
