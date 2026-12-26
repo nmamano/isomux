@@ -32,8 +32,8 @@
         "refuseAppThatMayNotRun": "338c85709767d7d03351931185cccb741b3f6cc0419d646010a6b2c62a682d60",
         "switchAppIsolation": "0bf57d3955d41d773621a5a4cec6ed834fe4dc52ba235c08e273e5704a47e728",
         "updateAppOwner": "0d4dff320f3ad5396661cf525f28762e6ac559d91ea54c3f2b033450d8976dbe",
-        "bootApps": "45325ba29b7a19f052d197a4c45fd791ad09e9953b3e4528f278230fda39380a",
-        "reconcileMemberApps": "e9dbcb2cc2debe747d084b64687974d3d4a6a7cf977328800e01a1649ad7dcc5"
+        "bootApps": "268374f63d794eba64e78217a50224e720060a47e97dd6445b374900a2c1f433",
+        "reconcileMemberApps": "49ebbc1c6c71410a0afdeb943fd922ede8dc42bb8ed0afaacf99b0feacc966f7"
       }
     },
     {
@@ -46,7 +46,7 @@
     {
       "path": "server/agent-host-move.ts",
       "symbols": {
-        "moveAgentHost": "06d35ce9d956494267b239b47f6021311969598acd575bd47aeb03281970a367"
+        "moveAgentHost": "ad3a801fb49b2b30befb5d642340d0b5599b50f4ca46fbf5aeba29c82e03f903"
       }
     },
     {
@@ -161,8 +161,8 @@
     {
       "path": "server/member-app-move.ts",
       "symbols": {
-        "appsLeave": "985143a0337c3cffd21125684dd3c5f9c8ce6af274ef66001e96d014da2e0ac5",
-        "appsArrive": "15977e1221a02ff4a10e4899418ac9dc7dbaf5d72a83a4bad8813b56b2667602"
+        "appsLeave": "00a419044089c8ba987c6f241fe4ab381da11fc6f96e6b43377e3331fc1466a7",
+        "appsArrive": "f9ed13dca5325744559003b61c67ad1ef8a702809a6c867cc20e55e439649424"
       }
     }
   ]

@@ -25,6 +25,7 @@ import { basename, dirname, join } from "node:path";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { anAgentToken, registerApp } from "./app-host-test-kit.ts";
 import { createFakeAppSupervisor } from "./fake-app-supervisor.ts";
+import { appRegistry } from "../app-registry.ts";
 import { runBackupOnceForTest } from "../backup.ts";
 import { OFFICE_DATABASE } from "../audit-store.ts";
 
@@ -135,13 +136,18 @@ describe("the verbs that set the run intent", () => {
     const token = await anAgentToken(srv);
     await registerApp(srv, token, "hello");
     expect(intent(srv.stateRoot).hello).toBe(true);
+    // Nor is the note of a failed move (task 0e1af477).
+    appRegistry.update("hello", { ranBeforeMove: true });
+    expect(appRegistry.get("hello")?.ranBeforeMove).toBe(true);
     const auth = { headers: { Authorization: `Bearer ${token}` } };
     const list = (await (await srv.http("/api/apps", auth)).json()) as object[];
     expect(list.length).toBe(1);
     expect(list[0]).not.toHaveProperty("shouldRun");
+    expect(list[0]).not.toHaveProperty("ranBeforeMove");
     const one = await (await srv.http("/api/apps/hello", auth)).json();
     expect(one).toHaveProperty("name", "hello");
     expect(one).not.toHaveProperty("shouldRun");
+    expect(one).not.toHaveProperty("ranBeforeMove");
     const stopped = await (
       await post(srv, token, "/api/apps/hello/stop")
     ).json();
@@ -253,6 +259,37 @@ describe("a restore onto a new box", () => {
     server = again;
     expect(again.appSupervisor).toBe(newBox);
     expect(newBox.calls.filter((c) => c.startsWith("install:"))).toEqual([]);
+  });
+});
+
+// Task 0e1af477. An app on the office's own host has no runner whose connect
+// would put it back (member-apps-office.test.ts has the connect).
+describe("a boot after a move that left the office's apps down", () => {
+  // MUTANTS: the boot pass not wired (dies on ran); each app with the note
+  // started (dies on ended).
+  it("starts the app that ran, and leaves the one that did not", async () => {
+    const first = await startTestServer();
+    server = first;
+    const token = await anAgentToken(first);
+    const fake = first.appSupervisor;
+    for (const [name, ran] of [
+      ["ran", true],
+      ["ended", false],
+    ] as const) {
+      await registerApp(first, token, name);
+      fake.teardown(name);
+      appRegistry.update(name, { ranBeforeMove: ran });
+      expect(fake.unitFiles.has(name)).toBe(false);
+    }
+    expect(intent(first.stateRoot)).toEqual({ ran: true, ended: true });
+    const srv = await first.restart();
+    server = srv;
+    const after = await states(srv, await anAgentToken(srv));
+    expect(after.ran).toBe("running");
+    expect(after.ended).not.toBe("running");
+    expect(fake.unitFiles.has("ended")).toBe(true);
+    for (const name of ["ran", "ended"])
+      expect(appRegistry.get(name)).not.toHaveProperty("ranBeforeMove");
   });
 });
 

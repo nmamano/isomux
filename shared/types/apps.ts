@@ -69,6 +69,12 @@ export interface AppRecord {
   // true (server/app-run-intent.ts). Absent on a record from before it
   // existed, until the boot seeds it. Not on the wire.
   shouldRun?: boolean;
+  // Present while a move to another OS user has the app down, or tried to:
+  // whether it ran before (server/member-app-move.ts). The arrival on a host
+  // removes it, and so does each write of shouldRun: a person's word is newer.
+  // What stays is put back at a boot or at the runner's connect
+  // (putBackMovedApps in server/app-run-intent.ts). Not on the wire.
+  ranBeforeMove?: boolean;
   // The app runs in a sandbox, away from the office's files, sign-ins and
   // agents, and has no app token (server/app-isolation.ts). Any stored value
   // but absent and false counts as true. Not on the wire.

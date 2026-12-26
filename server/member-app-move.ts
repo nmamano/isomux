@@ -16,6 +16,14 @@ import type { AppSupervisorRouter } from "./app-supervisor-router.ts";
 import { isIsolated } from "./app-isolation.ts";
 import type { AppRecord } from "../shared/types.ts";
 
+// The refusals of a start that are an answer: the app stays stopped until a
+// person starts it (app-may-run.ts appRunRefusal).
+const MAY_NOT_RUN: ReadonlySet<string> = new Set([
+  "owner_gone",
+  "owner_pack_no_apps",
+  "folder_not_allowed",
+]);
+
 // The data folder of the office's apps (the production registry's,
 // app-registry.ts).
 export const OFFICE_APP_DATA_ROOT = join(STATE_ROOT, "apps", "data");
@@ -29,6 +37,8 @@ export interface LeftApp {
   name: string;
   // Ran (or was starting) before its teardown.
   running: boolean;
+  // Its teardown was tried and failed, so its old process may still run.
+  notStopped?: true;
   // Was public. It is private now, also when the move failed.
   madePrivate?: true;
 }
@@ -61,6 +71,7 @@ export interface MemberAppMoveDeps {
     | "teardown"
     | "install"
     | "installStopped"
+    | "restart"
     | "forget"
     | "canRun"
     | "ensureDataDir"
@@ -73,6 +84,8 @@ export interface MemberAppMoveDeps {
   // The record says that nobody asked for the app to run: no boot starts it
   // (app-run-intent.ts).
   notWanted: (appName: string) => void;
+  // Writes AppRecord.ranBeforeMove; null removes it.
+  noteRan: (appName: string, ran: boolean | null) => void;
   syncSecrets: () => void;
   // A move leaves no app public or in a sandbox. Every app that moves is
   // closed before the first teardown.
@@ -171,10 +184,34 @@ function makePrivate(
       }
 }
 
+const errorLine = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+// Writes back what each record said before the move.
+function restoreNotes(
+  deps: MemberAppMoveDeps,
+  notes: ReadonlyMap<string, boolean | null>,
+): void {
+  const log = deps.log ?? ((line: string) => console.error(line));
+  for (const [name, before] of notes)
+    try {
+      deps.noteRan(name, before);
+    } catch (error) {
+      log(
+        `[apps] the record of "${name}" still says that a move stopped it: ${errorLine(error)}`,
+      );
+    }
+}
+
 // Tear down every app of `userId` on the host that runs it now. A slow
 // stop on a member's host is tried again for up to LEAVE_WAIT_MS. When one
-// cannot be torn down, the apps already down go back up and this throws:
-// the move does not start while an app may still run.
+// cannot be torn down, it and the apps already down go back up and this
+// throws: the move does not start while an app may still run.
+// Before the first teardown each record says whether its app ran
+// (AppRecord.ranBeforeMove). It stays there until the app is installed again,
+// so a host that stops answering here gets its apps back when it is ready.
+// An app whose state is unknown gets no note, and is not put back when its
+// teardown fails.
 // `names`: only those apps of `userId` (an agent's host move).
 // No app stays public or in a sandbox: the new host has not proved one, and its
 // owner may not be allowed a public app. All are private before the first
@@ -205,14 +242,34 @@ export async function appsLeave(
       cause: error,
     });
   makePrivate(deps, apps, closed, stopped);
+  // What the move wrote, by app: what the record said before.
+  const notes = new Map<string, boolean | null>();
+  const ran = new Map<string, boolean>();
+  for (const app of apps) {
+    const state = states.get(app.name)?.state ?? "unknown";
+    const before = app.ranBeforeMove ?? null;
+    if (state === "unknown" && before === null) continue;
+    // `before`: an earlier move failed, and the app is not back yet.
+    const value =
+      state === "running" || state === "starting" || before === true;
+    try {
+      deps.noteRan(app.name, value);
+    } catch (error) {
+      restoreNotes(deps, notes);
+      throw stopped(app.name, error);
+    }
+    notes.set(app.name, before);
+    ran.set(app.name, value);
+  }
   const left: LeftApp[] = [];
   for (const app of apps) {
-    const state = states.get(app.name)?.state;
     const end = now() + LEAVE_WAIT_MS;
+    let tried = false;
     try {
       for (;;) {
         // Again: a publish can start while another app stops slowly.
         refuseBusy(deps, app.name);
+        tried = true;
         try {
           deps.supervisor.teardown(app.name);
           break;
@@ -226,12 +283,26 @@ export async function appsLeave(
       }
       left.push({
         name: app.name,
-        running: state === "running" || state === "starting",
+        running: ran.get(app.name) === true,
         ...wasClosed(closed, app.name),
       });
+      notes.delete(app.name);
       if (isIsolated(app)) deps.sandbox.left(app.name);
     } catch (error) {
-      appsArrive(userId, left);
+      const back = [...left];
+      if (tried) {
+        const known = notes.delete(app.name);
+        // A busy app is the publish's to stop and to start.
+        if (known && !deps.sandbox.busy(app.name))
+          back.push({
+            name: app.name,
+            running: ran.get(app.name) === true,
+            notStopped: true,
+          });
+      }
+      // The apps that the move did not reach go on as before.
+      restoreNotes(deps, notes);
+      appsArrive(userId, back);
       throw stopped(app.name, error);
     }
   }
@@ -312,9 +383,12 @@ export async function appsGiveUp(
   };
 }
 
-// Install the apps that left on the host that runs `userId`'s apps now.
+// Install the apps that left on the host that runs `userId`'s apps now. One
+// that ran starts, unless its record lost the note since: a person stopped it.
 // Never throws: an app that cannot be installed stays stopped, with a log
-// line; its next start provisions a token (ensureAppToken).
+// line, and keeps its note for putBackMovedApps (app-run-intent.ts); its next
+// start provisions a token (ensureAppToken). A refusal to run is final: that
+// app loses its note.
 // `userId` null: the apps of an agent with no manager (a legacy agent's
 // host move), which run on the office's host.
 export function appsArrive(
@@ -355,14 +429,24 @@ export function appsArrive(
   // The secrets files before the first start.
   deps.syncSecrets();
   for (const { entry, record } of records) {
+    const runs = entry.running && record.ranBeforeMove === true;
+    let settled = true;
     try {
       deps.supervisor.ensureDataDir(record);
-      if (entry.running) deps.supervisor.install(record);
-      else deps.supervisor.installStopped(record);
+      if (runs && !entry.notStopped) deps.supervisor.install(record);
+      else {
+        deps.supervisor.installStopped(record);
+        // A restart ends an old process that still runs with the old token.
+        if (runs) deps.supervisor.restart(record.name);
+      }
     } catch (error) {
+      settled =
+        error instanceof AppSupervisorError && MAY_NOT_RUN.has(error.code);
       log(
-        `[apps] "${record.name}" does not run on its owner's new host: ${(error as Error).message}`,
+        `[apps] "${record.name}" does not run on its owner's host: ${errorLine(error)}`,
       );
     }
+    if (settled && record.ranBeforeMove !== undefined)
+      restoreNotes(deps, new Map([[record.name, null]]));
   }
 }

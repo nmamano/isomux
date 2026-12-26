@@ -452,6 +452,7 @@ function isLegacyPersistedApp(
     thumbnailUpdatedAt,
     archived,
     shouldRun,
+    ranBeforeMove,
   } = value;
   return (
     // The name is the key AND a path component, so it is re-checked against the
@@ -488,7 +489,8 @@ function isLegacyPersistedApp(
       (Number.isSafeInteger(thumbnailUpdatedAt) &&
         (thumbnailUpdatedAt as number) >= 0)) &&
     (archived === undefined || typeof archived === "boolean") &&
-    (shouldRun === undefined || typeof shouldRun === "boolean")
+    (shouldRun === undefined || typeof shouldRun === "boolean") &&
+    (ranBeforeMove === undefined || typeof ranBeforeMove === "boolean")
   );
 }
 
@@ -864,6 +866,9 @@ export interface UpdateAppInput {
   archived?: boolean;
   // Sets the record's run intent (AppRecord.shouldRun).
   shouldRun?: boolean;
+  // AppRecord.ranBeforeMove; null removes the key. A patch with shouldRun
+  // removes it too.
+  ranBeforeMove?: boolean | null;
   // true sets the flag; false removes the key. Only setAppIsolated
   // (app-isolation.ts) passes it.
   isolated?: boolean;
@@ -1163,6 +1168,10 @@ export function createAppRegistry(
       // false is kept, not deleted: absent means "not seeded yet", which the
       // boot would overwrite from the runtime state (app-run-intent.ts).
       if (patch.shouldRun !== undefined) updated.shouldRun = patch.shouldRun;
+      if (patch.shouldRun !== undefined || patch.ranBeforeMove === null)
+        delete updated.ranBeforeMove;
+      else if (patch.ranBeforeMove !== undefined)
+        updated.ranBeforeMove = patch.ranBeforeMove;
       if (patch.isolated === true) updated.isolated = true;
       else if (patch.isolated === false) delete updated.isolated;
       if (patch.public === true) updated.public = true;

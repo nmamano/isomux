@@ -7,6 +7,9 @@
 //   never reads a file back from her host;
 // - a host that cannot run apps: the app stays stopped and its token goes;
 // - a teardown that fails puts back what left and stops the move;
+// - an app whose teardown fails comes back too: at once when its host
+//   answers, else its record keeps that it ran, for the next pass
+//   (putBackMovedApps, task 0e1af477);
 // - a slow stop is tried again;
 // - an app whose owner may not run apps any more is not started on the new
 //   host (task 009f2031);
@@ -32,6 +35,8 @@ import {
   madePrivateLine,
   setMemberAppMoveDeps,
 } from "../member-app-move.ts";
+import { POLICY_ENGINE_ERROR } from "../policy/core.ts";
+import { FolderRulesFailedError } from "../policy/folders.ts";
 import { createFakeAppSupervisor } from "./fake-app-supervisor.ts";
 import { createFakeMemberRunner } from "./fake-member-runner.ts";
 import type { AppRecord } from "../../shared/types.ts";
@@ -75,6 +80,8 @@ function setup(start: "office" | "member") {
   let where: "office" | "member" | "away" = start;
   let key: object = {};
   const barred = new Set<string>();
+  // The folder rules made no choice for these.
+  const unchecked = new Set<string>();
   const router = createAppSupervisorRouter({
     office,
     officeAppUid: () => 1000,
@@ -103,7 +110,9 @@ function setup(start: "office" | "member") {
     startRefusal: (name) =>
       barred.has(name)
         ? new AppSupervisorError("owner_pack_no_apps", "barred")
-        : null,
+        : unchecked.has(name)
+          ? new FolderRulesFailedError(POLICY_ENGINE_ERROR)
+          : null,
     memberHostCall: () => runner.call,
     log: () => {},
   });
@@ -116,6 +125,9 @@ function setup(start: "office" | "member") {
   // and the ones whose record cannot be written.
   const sandbox = { busy: new Set<string>(), stuck: new Set<string>() };
   const notWanted: string[] = [];
+  // Each write of the note, and why a write fails, by app.
+  const noted: [string, boolean | null][] = [];
+  const noteFails = new Map<string, "set" | "remove">();
   const flag = (name: string, patch: Partial<AppRecord>): AppRecord => {
     const at = apps.findIndex((app) => app.name === name);
     return (apps[at] = { ...apps[at]!, ...patch });
@@ -132,6 +144,13 @@ function setup(start: "office" | "member") {
     },
     revokeToken: (name) => void hashes.delete(name),
     notWanted: (name) => void notWanted.push(name),
+    // As the registry: null removes the key.
+    noteRan: (name, ran) => {
+      if (noteFails.get(name) === (ran === null ? "remove" : "set"))
+        throw new Error("the disk is full");
+      noted.push([name, ran]);
+      flag(name, { ranBeforeMove: ran ?? undefined });
+    },
     syncSecrets: () => void order.push("secrets"),
     sandbox: {
       busy: (name) => sandbox.busy.has(name),
@@ -160,7 +179,11 @@ function setup(start: "office" | "member") {
     order,
     sandbox,
     notWanted,
+    noted,
+    noteFails,
+    flag,
     barred,
+    unchecked,
     // "away": her runner is not connected.
     moveTo: (next: "office" | "member" | "away") => {
       where = next;
@@ -168,6 +191,10 @@ function setup(start: "office" | "member") {
     },
   };
 }
+
+// What the record says of the app during a move (AppRecord.ranBeforeMove).
+const noteOf = (s: ReturnType<typeof setup>, name: string) =>
+  s.apps.find((app) => app.name === name)?.ranBeforeMove;
 
 const readsOfAppFiles = (runner: ReturnType<typeof createFakeMemberRunner>) =>
   runner.requests.filter(
@@ -289,6 +316,8 @@ describe("an app whose owner lost the right to run apps during the move", () => 
       const state = () => s.router.states(["hello"]).get("hello")?.state;
       expect(state()).not.toBe("running");
       expect(s.router.readUnitFile("hello")).not.toBeNull();
+      // The refusal is final: no later pass starts it when the right is back.
+      expect(noteOf(s, "hello")).toBeUndefined();
       s.barred.clear();
       s.router.start("hello");
       expect(state()).toBe("running");
@@ -296,6 +325,20 @@ describe("an app whose owner lost the right to run apps during the move", () => 
       expect(s.router.readToken("hello")).toBe(s.hashes.get("hello")!);
     },
   );
+});
+
+describe("an app that the folder rules could not check at the arrival", () => {
+  // MUTANT: each refused start is final (dies on the note).
+  it("keeps its note, so a later pass starts it", async () => {
+    const s = setup("office");
+    s.router.install(s.apps[0]!);
+    const left = await appsLeave(ALICE, ["hello"]);
+    s.unchecked.add("hello");
+    s.moveTo("member");
+    appsArrive(ALICE, left);
+    expect(s.router.states(["hello"]).get("hello")?.state).toBe("stopped");
+    expect(noteOf(s, "hello")).toBe(true);
+  });
 });
 
 describe("a host that cannot run apps", () => {
@@ -337,6 +380,185 @@ describe("a teardown that fails", () => {
     expect(s.office.calls.filter((c) => c === "install:hello").length).toBe(2);
   });
 
+  const NAMES = ["hello", "idle", "later"];
+  // On her host: hello and later run, idle is stopped.
+  function three() {
+    const s = setup("member");
+    s.apps.push(record("later"));
+    for (const app of s.apps) {
+      s.router.install(app);
+      s.router.provisionToken(app.name, `old-${app.name}`);
+      s.hashes.set(app.name, `old-${app.name}`);
+    }
+    s.router.stop("idle");
+    expect(statesOf(s)).toEqual(["running", "stopped", "running"]);
+    s.runner.requests.length = 0;
+    return s;
+  }
+  const statesOf = (s: ReturnType<typeof setup>) => {
+    const states = s.router.states(NAMES);
+    return NAMES.map((name) => states.get(name)!.state);
+  };
+  const notes = (s: ReturnType<typeof setup>) =>
+    NAMES.map((name) => noteOf(s, name));
+  const failOn = (
+    s: ReturnType<typeof setup>,
+    name: string,
+    fail: () => void,
+  ) => {
+    const teardown = s.router.teardown;
+    s.router.teardown = (one) => {
+      if (one === name) fail();
+      teardown(one);
+    };
+  };
+  const nope = () => {
+    throw new AppSupervisorError("supervisor_failed", "nope");
+  };
+  const reasonOf = () =>
+    appsLeave(ALICE).then(
+      () => "",
+      (e: Error) => e.message,
+    );
+  // The index of the last write of the app's token file, and of the last
+  // systemctl restart of it; -1: none.
+  const lastRequest = (s: ReturnType<typeof setup>, name: string) => ({
+    token: s.runner.requests.findLastIndex(
+      (r) =>
+        r.op === "fs" &&
+        r.call === "writeText" &&
+        r.path.endsWith(`/${name}.env`),
+    ),
+    restart: s.runner.requests.findLastIndex(
+      (r) =>
+        r.op === "spawn" &&
+        r.argv.includes("restart") &&
+        r.argv.some((arg) => arg.endsWith(`-${name}.service`)),
+    ),
+  });
+
+  // Its old process may still run, with the token that this replaces.
+  // MUTANTS: the failed app not put back (dies on the token); a start and no
+  // restart (dies on the restart); the restart before the token (dies on the
+  // order); the app that was not reached gets a new token (dies on later's).
+  it("while its host answers, restarts the app on a new token", async () => {
+    const s = three();
+    failOn(s, "hello", nope);
+    expect(await reasonOf()).toContain("hello");
+    expect(statesOf(s)).toEqual(["running", "stopped", "running"]);
+    const token = s.router.readToken("hello");
+    expect(token).not.toBe("old-hello");
+    expect(token).toBe(s.hashes.get("hello")!);
+    const last = lastRequest(s, "hello");
+    expect(last.token).toBeGreaterThan(-1);
+    expect(last.restart).toBeGreaterThan(last.token);
+    expect([s.hashes.get("later"), lastRequest(s, "later").restart]).toEqual([
+      "old-later",
+      -1,
+    ]);
+    expect(notes(s)).toEqual([undefined, undefined, undefined]);
+  });
+
+  // MUTANT: every failed app restarted (dies on the state).
+  it("while its host answers, an app that was stopped stays stopped", async () => {
+    const s = three();
+    failOn(s, "idle", nope);
+    expect(await reasonOf()).toContain("idle");
+    expect(statesOf(s)).toEqual(["running", "stopped", "running"]);
+    expect(lastRequest(s, "idle").restart).toBe(-1);
+    expect(notes(s)).toEqual([undefined, undefined, undefined]);
+  });
+
+  // The runner is gone, so nothing can start now: the records tell the pass at
+  // its connect. later has a note from a move that failed before.
+  // MUTANTS: the failed app has no note (dies on the first of row 1); a note
+  // left on an app that the move did not reach (dies on idle in row 1: it
+  // would start after it ended by itself); an older note lost (dies on later).
+  it.each([
+    ["the first", "hello", [true, undefined, true]],
+    ["the second", "idle", [true, false, true]],
+  ] as const)(
+    "when her runner stops at %s app, the records keep what ran",
+    async (_which, name, expected) => {
+      const s = three();
+      s.flag("later", { ranBeforeMove: true });
+      failOn(s, name, () => {
+        s.moveTo("away");
+        throw new AppSupervisorError("member_os_user", "not ready");
+      });
+      expect(await reasonOf()).toContain(name);
+      expect(notes(s)).toEqual([...expected]);
+    },
+  );
+
+  // MUTANT: an app whose state nobody knows is put back as a stopped one (dies
+  // on the token: the running process keeps the old one).
+  it("an app whose state is not known is left alone", async () => {
+    const s = three();
+    s.router.states = () => {
+      throw new Error("systemd did not answer");
+    };
+    failOn(s, "hello", nope);
+    expect(await reasonOf()).toContain("hello");
+    expect(s.router.readToken("hello")).toBe("old-hello");
+    expect(s.hashes.get("hello")).toBe("old-hello");
+    expect(lastRequest(s, "hello")).toEqual({ token: -1, restart: -1 });
+    expect(notes(s)).toEqual([undefined, undefined, undefined]);
+  });
+
+  // A publish has it now. MUTANT: put back all the same (dies on the token).
+  it("an app that got busy during its slow stop is not put back, and keeps its note", async () => {
+    const s = three();
+    failOn(s, "hello", () => {
+      s.sandbox.busy.add("hello");
+      throw new AppSupervisorError("supervisor_failed", APP_STILL_STOPPING);
+    });
+    expect(await reasonOf()).toContain("hello");
+    expect(s.hashes.get("hello")).toBe("old-hello");
+    expect(notes(s)).toEqual([true, undefined, undefined]);
+  });
+
+  // MUTANTS: the note written after the teardown (dies on the units); the
+  // notes written before the failure stay (dies on hello's).
+  it("a note that cannot be written stops the move before any teardown", async () => {
+    const s = three();
+    s.noteFails.set("later", "set");
+    expect(await reasonOf()).toContain("later");
+    expect(s.runner.appFiles("hello")).not.toEqual([]);
+    expect(s.hashes.get("hello")).toBe("old-hello");
+    expect(statesOf(s)).toEqual(["running", "stopped", "running"]);
+    expect(notes(s)).toEqual([undefined, undefined, undefined]);
+    // The enabling condition: a note was there before the failure.
+    expect(s.noted).toContainEqual(["hello", true]);
+  });
+
+  // MUTANT: the state alone (dies on hello: it is down since the first try).
+  it("a second try brings back the app that the first one left down, and no note stays", async () => {
+    const s = three();
+    s.router.stop("hello");
+    s.flag("hello", { ranBeforeMove: true });
+    const left = await appsLeave(ALICE);
+    s.moveTo("office");
+    appsArrive(ALICE, left);
+    const states = s.router.states(NAMES);
+    expect(states.get("hello")?.state).toBe("running");
+    expect(states.get("idle")?.state).not.toBe("running");
+    expect(states.get("later")?.state).toBe("running");
+    expect(notes(s)).toEqual([undefined, undefined, undefined]);
+  });
+
+  // MUTANT: no catch around the removal (dies: appsArrive throws).
+  it("a note that cannot be removed stops no other app from arriving", async () => {
+    const s = three();
+    const left = await appsLeave(ALICE);
+    s.moveTo("office");
+    s.noteFails.set("hello", "remove");
+    appsArrive(ALICE, left);
+    expect(s.router.states(["later"]).get("later")?.state).toBe("running");
+    expect(notes(s)).toEqual([true, undefined, undefined]);
+    expect(s.log.some((line) => line.includes("hello"))).toBe(true);
+  });
+
   it("tries a slow stop again until it ends", async () => {
     const s = setup("office");
     s.office.install(s.apps[0]!);
@@ -349,6 +571,28 @@ describe("a teardown that fails", () => {
     const left = await appsLeave(ALICE);
     // hello three times, then idle once.
     expect([tries, left.map((a) => a.name)]).toEqual([4, ["hello", "idle"]]);
+  });
+});
+
+// A Stop is not refused while the app is part of a move, and the registry then
+// removes the note (app-registry.test.ts).
+describe("a Stop during the move", () => {
+  // MUTANT: the arrival reads only the state from before the move (dies on
+  // hello's).
+  it("the app arrives stopped", async () => {
+    const s = setup("office");
+    s.office.install(s.apps[0]!);
+    s.office.install(s.apps[1]!);
+    const left = await appsLeave(ALICE);
+    expect(noteOf(s, "hello")).toBe(true);
+    s.flag("hello", { shouldRun: false, ranBeforeMove: undefined });
+    s.moveTo("member");
+    appsArrive(ALICE, left);
+    const states = s.router.states(["hello", "idle"]);
+    expect([states.get("hello")?.state, states.get("idle")?.state]).toEqual([
+      "stopped",
+      "running",
+    ]);
   });
 });
 

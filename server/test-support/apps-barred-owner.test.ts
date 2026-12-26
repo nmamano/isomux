@@ -15,7 +15,7 @@ import { appRegistry } from "../app-registry.ts";
 import { appTokens } from "../app-tokens.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
 import { createMemberAppHost } from "../member-app-host.ts";
-import { connectMemberHost } from "../member-hosts.ts";
+import { connectMemberHost, forgetMemberHost } from "../member-hosts.ts";
 import type { MemberMovePlan } from "../member-move.ts";
 import { deleteUserById, getUserByName, updateUserById } from "../users.ts";
 import type { AgentInfo } from "../../shared/types.ts";
@@ -393,6 +393,64 @@ describe("an agent moves to a manager on another host", () => {
       );
     },
   );
+});
+
+describe("the runner of an agent's new manager is away when the apps arrive", () => {
+  // Task 0e1af477. The runner connects while the move still ends, and that
+  // connect leaves the apps of a move alone.
+  // MUTANTS: no put-back after the move (dies on the state); one before the
+  // agent is released (the same: the app is still part of the move); a start
+  // with no new token (dies on the token: no pass gave it one on this host).
+  it("its app runs when the move has ended", async () => {
+    const o = await withOsUser();
+    const bot = await spawnFor(o.srv, "Morgan", o.srv.workDir);
+    const token = mintAgentToken(bot.id, getUserByName("Morgan")!.id);
+    const reg = await register(
+      o.srv,
+      { bearer: token },
+      "bot-app",
+      o.srv.workDir,
+    );
+    expect(reg.status).toBe(201);
+    // What the end of the move saw: the app's starts before and after
+    // the connect.
+    const seen: { connected?: boolean; starts: number[] } = { starts: [] };
+    setAgentHostMoveDeps({
+      officeFolder: () => "fits",
+      cwdProblem: async () => null,
+      planIn: () => ({}) as MemberMovePlan,
+      stageIn: async () => ({
+        pins: [],
+        left: [],
+        undo: async () => {},
+        // After the apps' arrival.
+        done: async () => {
+          seen.starts.push(startsOf(o.theirs, "bot-app").length);
+          seen.connected = await connectMemberHost(maxId());
+          seen.starts.push(startsOf(o.theirs, "bot-app").length);
+        },
+        deleteOfficeCopies: () => {},
+      }),
+      // After the last step that needs the runner.
+      applyPins: () => forgetMemberHost(maxId()),
+      removeShareFiles: () => {},
+    });
+    const moved = await call(
+      o.srv,
+      "PUT",
+      `/api/agents/${bot.id}/manager`,
+      { rawSessionId: o.owner.rawSessionId },
+      { userId: maxId() },
+    );
+    expect(moved).toEqual({ status: 200, code: undefined });
+    expect(seen).toEqual({ connected: true, starts: [0, 0] });
+    expect(appRegistry.get("bot-app")?.userId).toBe(maxId());
+    expect(stateIn(o.theirs, "bot-app")).toBe("running");
+    expect(
+      appTokens.matches("bot-app", o.theirs.tokenFiles.get("bot-app") ?? ""),
+    ).toBe(true);
+    expect(appRegistry.get("bot-app")).not.toHaveProperty("ranBeforeMove");
+  });
 });
 
 describe("a PATCH of an app whose owner may not run apps", () => {

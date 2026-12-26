@@ -619,6 +619,30 @@ describe("app-registry: run intent (task e921f24d)", () => {
     expect(make().get("hello")?.shouldRun).toBe(true);
   });
 
+  // Task 0e1af477. MUTANTS: null stored, or read as "leave it" (dies on the
+  // null patch); a patch with shouldRun keeps it (dies on both values: a
+  // person's Stop, and a Start after which the app ends by itself).
+  it("ranBeforeMove stays until null or a run intent is written", () => {
+    make().register(registerInput("hello"));
+    const raw = () =>
+      JSON.parse(readFileSync(join(dir, "apps.json"), "utf8")).apps[0];
+    for (const ran of [true, false]) {
+      make().update("hello", { ranBeforeMove: ran });
+      make().update("hello", { command: "bun run other.ts" });
+      expect(raw().ranBeforeMove).toBe(ran);
+      expect(make().get("hello")?.ranBeforeMove).toBe(ran);
+      make().update("hello", { ranBeforeMove: null });
+      expect(raw()).not.toHaveProperty("ranBeforeMove");
+    }
+    for (const shouldRun of [false, true]) {
+      make().update("hello", { ranBeforeMove: true });
+      expect(raw().ranBeforeMove).toBe(true);
+      make().update("hello", { shouldRun });
+      expect(raw().shouldRun).toBe(shouldRun);
+      expect(raw()).not.toHaveProperty("ranBeforeMove");
+    }
+  });
+
   it("a record with no value loads with none", () => {
     writeFileSync(
       join(dir, "apps.json"),
@@ -883,6 +907,11 @@ describe("app-registry: corruption fails LOUD, never empty", () => {
     ],
     ["apps.json", "a non-boolean archived", envelope({ archived: "yes" })],
     ["apps.json", "a non-boolean shouldRun", envelope({ shouldRun: "yes" })],
+    [
+      "apps.json",
+      "a non-boolean ranBeforeMove",
+      envelope({ ranBeforeMove: "yes" }),
+    ],
     // An app's limits go into its unit. Absent is an old record, and fine.
     ["apps.json", "a memory limit of zero", good({ memoryMb: 0 })],
     ["apps.json", "a fractional memory limit", good({ memoryMb: 1.5 })],

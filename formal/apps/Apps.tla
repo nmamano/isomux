@@ -826,7 +826,8 @@ Delete ==
 
 \* start (refuseAppThatMayNotRun) and stop. StartApp also stands for the
 \* boot start of an app whose record says it should run and that has no
-\* unit (startWantedAppsAtBoot, office-apps.ts): its guard is the same
+\* unit (startWantedAppsAtBoot, office-apps.ts), and for the start of an app
+\* that a failed move left down (putBackMovedApps): the guard is the same
 \* appsMayRunFor, plus an owner with a member record.
 StartApp ==
     /\ Step /\ ex /\ ~running /\ MayRunFor(owner) /\ ~Changing

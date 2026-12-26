@@ -539,6 +539,9 @@ describe("the end of a member's OS user", () => {
         transferOut: async () => files,
         applyPins: applyMemberMovePins,
         appsLeave: async () => {
+          // As the real one: each record says first that its app ran.
+          for (const name of names)
+            appRegistry.update(name, { ranBeforeMove: true });
           for (const name of names) w.apps.teardown(name);
           return names.map((name) => ({ name, running: true }));
         },

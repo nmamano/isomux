@@ -1580,7 +1580,12 @@ function actionHandler(
       act(record.name);
       const patch: { archived?: false; shouldRun?: boolean } = {};
       if (after.unarchives && record.archived === true) patch.archived = false;
-      if (after.shouldRun !== undefined && record.shouldRun !== after.shouldRun)
+      // Also when only the note of a move is there: this write removes it.
+      if (
+        after.shouldRun !== undefined &&
+        (record.shouldRun !== after.shouldRun ||
+          record.ranBeforeMove !== undefined)
+      )
         patch.shouldRun = after.shouldRun;
       if (Object.keys(patch).length > 0) {
         // AFTER the verb, which has happened: a failure to write the record

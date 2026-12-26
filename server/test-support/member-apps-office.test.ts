@@ -12,7 +12,10 @@
 // - at her runner's connect, her app the lock stopped starts, and her app
 //   her pack does not allow stops;
 // - a disable that keeps the files stops her app, and no boot starts it in the
-//   office (task 0b07e33e).
+//   office (task 0b07e33e);
+// - after a disable that fails on an app's stop, each app that ran runs again,
+//   also when her runner was gone and the office started again in between, and
+//   no other app starts (task 0e1af477).
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { resetStateRoot } from "./temp-state.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -26,7 +29,8 @@ import { appRegistry } from "../app-registry.ts";
 import { appTokens } from "../app-tokens.ts";
 import { STATE_ROOT } from "../config.ts";
 import { LOCKDOWN_WAITING_APPS_FILE } from "../lockdown.ts";
-import { connectMemberHost } from "../member-hosts.ts";
+import { APP_STILL_STOPPING, AppSupervisorError } from "../app-supervisor.ts";
+import { connectMemberHost, forgetMemberHost } from "../member-hosts.ts";
 import { memberOsUserState } from "../member-os-users.ts";
 import {
   handleMemberUserAdmin,
@@ -473,6 +477,234 @@ describe("at her runner's connect", () => {
     expect(supervisor.calls.slice(before)).toContain(
       "regenerateFiles:alice-old",
     );
+  });
+});
+
+// Task 0e1af477. The stop of an app fails, so the switch fails and she keeps her
+// OS user.
+describe("a disable that fails on an app's stop", () => {
+  type Office = Awaited<ReturnType<typeof office>>;
+  async function withApps(names: string[]) {
+    const o = await office();
+    for (const name of names) {
+      const reg = await o.call("POST", "/api/apps", {
+        name,
+        command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
+        cwd: "~",
+      });
+      expect(reg.status).toBe(201);
+    }
+    const supervisor = o.hers.supervisor!;
+    // `fail` runs at each stop of the app `on`, before anything stops.
+    const failOn = (on: string, fail: () => void) => {
+      const teardown = supervisor.teardown;
+      supervisor.teardown = (name) => {
+        if (name === on) {
+          supervisor.calls.push(`teardown:${name}`);
+          fail();
+        } else teardown(name);
+      };
+      return () => void (supervisor.teardown = teardown);
+    };
+    return { ...o, supervisor, failOn };
+  }
+  async function disable(o: Office) {
+    setMemberUserAdminDeps({ support: { ok: true, shape: "installer" } });
+    try {
+      const res = await handleMemberUserAdmin("/admin/member-user/disable", {
+        member: o.alice,
+      });
+      return (await res.json()) as { ok: boolean; reason?: string };
+    } finally {
+      setMemberUserAdminDeps(null);
+    }
+  }
+  const endByItself = (sup: FakeAppSupervisor, name: string) =>
+    sup.setRuntime(name, { state: "stopped", restartCount: 0 });
+  const stateOf = (sup: FakeAppSupervisor, name: string) =>
+    sup.states([name]).get(name)?.state;
+  const startsOf = (sup: FakeAppSupervisor, name: string) =>
+    sup.calls.filter((c) =>
+      ["install", "reinstall", "start", "restart"].some(
+        (verb) => c === `${verb}:${name}`,
+      ),
+    );
+  // Her runner stops while systemd has the stop of `on`.
+  const runnerDies = (o: Awaited<ReturnType<typeof withApps>>, on: string) =>
+    o.failOn(on, () => {
+      endByItself(o.supervisor, on);
+      forgetMemberHost(o.alice);
+      throw new AppSupervisorError("member_os_user", "not ready");
+    });
+
+  // MUTANTS: the pass not run at the connect (dies on dies); the note only in
+  // memory (dies there after the boot); the apps with no unit still started by
+  // their run intent (dies on ended); the note kept after the put-back (dies
+  // at the end: dies starts after it ended by itself).
+  it.each([
+    ["her runner connects again", false],
+    ["the office starts again and then her runner connects", true],
+  ] as const)(
+    "runs again each app that ran, and no other, when %s",
+    async (_when, boot) => {
+      const o = await withApps(["a-ended", "a-off", "a-ran", "a-dies", "a-on"]);
+      const { supervisor } = o;
+      // Nobody stopped a-ended; a person stopped a-off.
+      endByItself(supervisor, "a-ended");
+      expect((await o.call("POST", "/api/apps/a-off/stop")).status).toBe(200);
+      const heal = runnerDies(o, "a-dies");
+      supervisor.calls.length = 0;
+      const answer = await disable(o);
+      expect(answer.ok).toBe(false);
+      expect(answer.reason).toContain("a-dies");
+      // It came as far as a-dies, and nothing could start.
+      expect(supervisor.calls.filter((c) => c.startsWith("teardown:"))).toEqual(
+        [
+          "teardown:a-ended",
+          "teardown:a-off",
+          "teardown:a-ran",
+          "teardown:a-dies",
+        ],
+      );
+      expect([
+        stateOf(supervisor, "a-ran"),
+        stateOf(supervisor, "a-dies"),
+      ]).not.toContain("running");
+      expect(memberOsUserState(o.alice).kind).toBe("isolated");
+      heal();
+      if (boot) server = await o.srv.restart();
+      supervisor.calls.length = 0;
+      expect(await connectMemberHost(o.alice)).toBe(true);
+      expect(
+        ["a-ran", "a-dies", "a-on"].map((name) => stateOf(supervisor, name)),
+      ).toEqual(["running", "running", "running"]);
+      for (const name of ["a-ended", "a-off"]) {
+        expect(stateOf(supervisor, name)).not.toBe("running");
+        expect(startsOf(supervisor, name)).toEqual([]);
+        // A Start finds its files.
+        expect(supervisor.unitFiles.has(name)).toBe(true);
+      }
+      for (const name of ["a-ran", "a-dies"])
+        expect(
+          appTokens.matches(name, supervisor.tokenFiles.get(name) ?? ""),
+        ).toBe(true);
+      endByItself(supervisor, "a-dies");
+      supervisor.calls.length = 0;
+      expect(await connectMemberHost(o.alice)).toBe(true);
+      expect(startsOf(supervisor, "a-dies")).toEqual([]);
+    },
+  );
+
+  // Her runner answers, and a-halt waits behind a slow stop (one real pause of
+  // the move, 1 s).
+  // MUTANTS: the note written at each app's own turn, or the state from the
+  // start of the move (each dies on a-halt); the failed app not put back (dies
+  // on a-stuck).
+  it("puts them back at once, and an app that a person stopped meanwhile stays stopped", async () => {
+    const o = await withApps(["a-slow", "a-halt", "a-stuck"]);
+    const { supervisor } = o;
+    const slow = Promise.withResolvers<void>();
+    let tries = 0;
+    o.failOn("a-stuck", () => {
+      throw new AppSupervisorError("supervisor_failed", "nope");
+    });
+    const teardown = supervisor.teardown;
+    supervisor.teardown = (name) => {
+      if (name === "a-slow" && ++tries === 1) {
+        slow.resolve();
+        throw new AppSupervisorError("supervisor_failed", APP_STILL_STOPPING);
+      }
+      teardown(name);
+    };
+    const answered = disable(o);
+    await slow.promise;
+    expect((await o.call("POST", "/api/apps/a-halt/stop")).status).toBe(200);
+    supervisor.calls.length = 0;
+    const answer = await answered;
+    expect(answer.ok).toBe(false);
+    expect(answer.reason).toContain("a-stuck");
+    expect([
+      stateOf(supervisor, "a-slow"),
+      stateOf(supervisor, "a-stuck"),
+    ]).toEqual(["running", "running"]);
+    // Down, with the files that a Start needs.
+    expect(supervisor.calls).toContain("teardown:a-halt");
+    expect(startsOf(supervisor, "a-halt")).toEqual([]);
+    expect(supervisor.unitFiles.has("a-halt")).toBe(true);
+    expect(startsOf(supervisor, "a-stuck")).toEqual(["restart:a-stuck"]);
+  });
+
+  // The record says shouldRun already, so only the note is there to write.
+  // MUTANT: the Start writes nothing when the run intent is the same (dies on
+  // the last connect).
+  it("a Start before the put-back works ends the wait for it", async () => {
+    const o = await withApps(["a-stuck"]);
+    const { supervisor } = o;
+    const heal = o.failOn("a-stuck", () => {
+      endByItself(supervisor, "a-stuck");
+      supervisor.failAction = "systemd said no";
+      throw new AppSupervisorError("supervisor_failed", "nope");
+    });
+    expect((await disable(o)).ok).toBe(false);
+    heal();
+    supervisor.failAction = null;
+    // The enabling conditions: it is down and waits.
+    expect(stateOf(supervisor, "a-stuck")).toBe("stopped");
+    expect(appRegistry.get("a-stuck")).toMatchObject({
+      shouldRun: true,
+      ranBeforeMove: true,
+    });
+    expect((await o.call("POST", "/api/apps/a-stuck/start")).status).toBe(200);
+    endByItself(supervisor, "a-stuck");
+    supervisor.calls.length = 0;
+    expect(await connectMemberHost(o.alice)).toBe(true);
+    expect(startsOf(supervisor, "a-stuck")).toEqual([]);
+  });
+
+  // MUTANT: an app that may not run keeps its note (dies on the last connect).
+  it("does not run an app when her pack gives no apps write any more, also after she gets it back", async () => {
+    const o = await withApps(["a-dies"]);
+    const { supervisor } = o;
+    const heal = runnerDies(o, "a-dies");
+    expect((await disable(o)).ok).toBe(false);
+    heal();
+    const setApps = (areas: { agents: "write" } | { apps: "write" }) =>
+      expect(
+        updateUserById(o.alice, { pack: { areas, agentCeiling: "office" } }).ok,
+      ).toBe(true);
+    setApps({ agents: "write" });
+    supervisor.calls.length = 0;
+    expect(await connectMemberHost(o.alice)).toBe(true);
+    setApps({ apps: "write" });
+    expect(await connectMemberHost(o.alice)).toBe(true);
+    expect(startsOf(supervisor, "a-dies")).toEqual([]);
+    expect(supervisor.unitFiles.has("a-dies")).toBe(true);
+  });
+
+  // MUTANT: the run intent seeded while the app waits (dies on the last state:
+  // it reads as stopped, which removes the note).
+  it("a put-back that fails is tried again at the next connect, also for a record with no run intent", async () => {
+    const o = await withApps(["a-dies"]);
+    const { supervisor } = o;
+    const file = join(STATE_ROOT, "apps", "apps.json");
+    const raw = JSON.parse(readFileSync(file, "utf8")) as {
+      apps: { shouldRun?: boolean }[];
+    };
+    for (const app of raw.apps) delete app.shouldRun;
+    writeFileSync(file, JSON.stringify(raw));
+    const heal = runnerDies(o, "a-dies");
+    expect((await disable(o)).ok).toBe(false);
+    heal();
+    supervisor.failAction = "systemd said no";
+    supervisor.calls.length = 0;
+    expect(await connectMemberHost(o.alice)).toBe(true);
+    expect(supervisor.calls).toContain("restart:a-dies");
+    expect(stateOf(supervisor, "a-dies")).toBe("stopped");
+    supervisor.failAction = null;
+    expect(await connectMemberHost(o.alice)).toBe(true);
+    expect(stateOf(supervisor, "a-dies")).toBe("running");
   });
 });
 

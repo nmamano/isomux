@@ -47,6 +47,7 @@ import {
 } from "./app-launcher-reconcile.ts";
 import {
   appsWithoutUnit,
+  putBackMovedApps,
   seedRunIntent,
   startWantedApps,
 } from "./app-run-intent.ts";
@@ -173,6 +174,8 @@ function appSettled(app: AppRecord): boolean {
   return appOwnerReachable(app) && !isolationStopping(app.name);
 }
 let stopMemberAppReconcile: (() => void) | null = null;
+// reconcileMemberApps with the office's secrets, from bootApps.
+let passMemberApps: ((userId: string) => void) | null = null;
 
 // A member's runner connected: their apps get the boot passes now. The
 // starts come last, after their tokens, URLs and secrets. Nothing while the
@@ -199,6 +202,7 @@ function reconcileMemberApps(userId: string, appSecrets: AppSecrets): void {
   reconcileAppUrlsAtBoot(settled);
   appSecrets.syncNow({ boot: true });
   restartAppsWithLostLaunchers(failedApps);
+  putBackAppsAfterMove(settled);
   startWantedAppsAtBoot(noUnit);
   startAppsAfterLock((name) => {
     const app = appRegistry.get(name);
@@ -503,6 +507,53 @@ function appsWithoutUnitAtBoot(
   }
 }
 
+// The apps that a move left down (putBackMovedApps, server/app-run-intent.ts).
+// Before the start of the apps with no unit. ADVISORY: never throws.
+function putBackAppsAfterMove(
+  only: (app: AppRecord) => boolean = appSettled,
+): void {
+  try {
+    const report = putBackMovedApps({
+      list: () => appRegistry.list(),
+      skip: (app) => !only(app),
+      locked: () => officeLockedNow(),
+      mayRun: (app) => {
+        const mayRun = appMayRun(app);
+        return typeof mayRun === "boolean" ? mayRun : null;
+      },
+      installStopped: (app) => {
+        appSupervisor.ensureDataDir(app);
+        appSupervisor.installStopped(app);
+      },
+      restart: (app) => {
+        appSupervisor.restart(app.name);
+        appProcessStarted(app.name);
+      },
+      done: (name) => void appRegistry.update(name, { ranBeforeMove: null }),
+    });
+    if (
+      report.started.length + report.stopped.length + report.failed.length >
+      0
+    )
+      console.log(
+        `[apps] after a move: ${report.started.length} app(s) started, ${report.stopped.length} left stopped, ${report.failed.length} failed`,
+      );
+  } catch (err) {
+    console.error("[apps] the apps a move left down could not be read:", err);
+  }
+}
+
+// At the end of a move, for the new manager `userId`: a runner that connected
+// while the move ran left the apps of the move to it (reconcileMemberApps), so
+// an app that is still down gets the whole pass now, with its token and
+// secrets.
+export function putBackAppsOf(userId: string): void {
+  const down = appRegistry
+    .list()
+    .some((app) => app.userId === userId && app.ranBeforeMove !== undefined);
+  if (down && appSupervisor.ownerReady(userId)) passMemberApps?.(userId);
+}
+
 // After the launcher, token, URL and secrets passes: the apps that had no
 // unit and whose record says they should run are installed (written,
 // enabled, started), unless the office is locked or the app may not run.
@@ -661,6 +712,8 @@ export async function bootApps({
   step("restartAppsWithLostLaunchers", () =>
     restartAppsWithLostLaunchers(failedApps),
   );
+  // Then the apps that a move left down.
+  step("putBackAppsAfterMove", () => putBackAppsAfterMove());
   // Then the apps that had no unit and were meant to run.
   step("startWantedAppsAtBoot", () => startWantedAppsAtBoot(noUnit));
   // A member's apps move with their OS user (member-app-move.ts).
@@ -671,6 +724,8 @@ export async function bootApps({
       provisionToken: provisionAppToken,
       revokeToken: (name) => appTokens.revoke(name),
       notWanted: (name) => void appRegistry.update(name, { shouldRun: false }),
+      noteRan: (name, ran) =>
+        void appRegistry.update(name, { ranBeforeMove: ran }),
       syncSecrets: () => appSecrets.syncNow(),
       sandbox: {
         busy: (name) => publicApps.busy(name),
@@ -682,9 +737,8 @@ export async function bootApps({
   // One listener per server, also when a test boots several.
   step("onMemberConnected(reconcileMemberApps)", () => {
     stopMemberAppReconcile?.();
-    stopMemberAppReconcile = onMemberConnected((userId) =>
-      reconcileMemberApps(userId, appSecrets),
-    );
+    passMemberApps = (userId) => reconcileMemberApps(userId, appSecrets);
+    stopMemberAppReconcile = onMemberConnected(passMemberApps);
   });
 }
 

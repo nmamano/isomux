@@ -371,11 +371,11 @@ const STAYS_PRIVATE = refused(
   "the app's owner has their own OS user on this server and is not an office owner, so the app cannot be public",
 );
 
-// The record as a client may see it: no run intent and no raw switches. What
+// The record as a client may see it: no run intent, no note of a move and no raw switches. What
 // only an office owner may see is added by forOfficeOwner.
 export function shownRecord(record: AppRecord): Omit<
   AppRecord,
-  "shouldRun" | "isolated" | "public"
+  "shouldRun" | "ranBeforeMove" | "isolated" | "public"
 > & {
   public?: true;
   sandboxed?: true;
@@ -383,6 +383,7 @@ export function shownRecord(record: AppRecord): Omit<
 } {
   const {
     shouldRun: _intent,
+    ranBeforeMove: _ran,
     isolated: _isolated,
     public: _public,
     ...shown

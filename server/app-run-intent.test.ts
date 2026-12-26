@@ -8,8 +8,10 @@
 import { describe, expect, it } from "bun:test";
 import {
   appsWithoutUnit,
+  putBackMovedApps,
   seedRunIntent,
   startWantedApps,
+  type PutBackMovedAppsDeps,
   type SeedRunIntentDeps,
   type StartWantedAppsDeps,
 } from "./app-run-intent.ts";
@@ -158,6 +160,117 @@ describe("startWantedApps", () => {
     expect(tried).toEqual(["bad", "good"]);
     expect(report.failed).toEqual(["bad"]);
     expect(report.started).toEqual(["good"]);
+  });
+});
+
+// Task 0e1af477: the apps that a failed move left down. The boot and the
+// connect of a member's runner are in test-support/member-apps-office.test.ts.
+function putBackDeps(
+  records: AppRecord[],
+  over: Partial<PutBackMovedAppsDeps> = {},
+) {
+  const calls: string[] = [];
+  const deps: PutBackMovedAppsDeps = {
+    list: () => records,
+    locked: () => false,
+    mayRun: () => true,
+    installStopped: (app) => void calls.push(`installStopped:${app.name}`),
+    restart: (app) => void calls.push(`restart:${app.name}`),
+    done: (name) => void calls.push(`done:${name}`),
+    ...over,
+  };
+  const of = (name: string) =>
+    calls.filter((c) => c.endsWith(`:${name}`)).map((c) => c.split(":")[0]!);
+  return { deps, calls, of };
+}
+
+describe("putBackMovedApps", () => {
+  const MOVED = { shouldRun: true, ranBeforeMove: true } as const;
+
+  // MUTANTS: every app with the field restarted (dies on rested: it had ended
+  // by itself); an app without it touched (dies on other); a restart with no
+  // files first, or the field removed before the restart (dies on ran's
+  // order); an absent run intent read as "do not run" (dies on unseeded);
+  // archived or shouldRun: false not read (dies on shelved, off).
+  it("restarts what ran before the move, writes the rest stopped, and then the record is done", () => {
+    const w = putBackDeps(
+      [
+        rec("ran", MOVED),
+        rec("rested", { ...MOVED, ranBeforeMove: false }),
+        rec("unseeded", { ranBeforeMove: true }),
+        rec("other", { shouldRun: true }),
+        rec("shelved", { ...MOVED, archived: true }),
+        rec("off", { ...MOVED, shouldRun: false }),
+        rec("elsewhere", MOVED),
+      ],
+      { skip: (app) => app.name === "elsewhere" },
+    );
+    const report = putBackMovedApps(w.deps);
+    expect(w.of("ran")).toEqual(["installStopped", "restart", "done"]);
+    expect(w.of("unseeded")).toEqual(["installStopped", "restart", "done"]);
+    expect(w.of("rested")).toEqual(["installStopped", "done"]);
+    expect([w.of("other"), w.of("elsewhere")]).toEqual([[], []]);
+    expect(w.calls).not.toContain("restart:shelved");
+    expect(w.calls).not.toContain("restart:off");
+    expect(report.started).toEqual(["ran", "unseeded"]);
+    expect(report.stopped).toContain("rested");
+    expect(report.failed).toEqual([]);
+  });
+
+  // MUTANTS: mayRun not asked (dies on barred); "no" and "not checked" read
+  // alike (dies on barred's done, or on unsure's).
+  it("an app that may not run is done, stopped; one that could not be checked waits", () => {
+    const w = putBackDeps([rec("barred", MOVED), rec("unsure", MOVED)], {
+      mayRun: (app) => (app.name === "barred" ? false : null),
+    });
+    const report = putBackMovedApps(w.deps);
+    expect(w.of("barred")).toEqual(["installStopped", "done"]);
+    expect(w.calls).not.toContain("restart:unsure");
+    expect(w.calls).not.toContain("done:unsure");
+    expect([report.started, report.stopped]).toEqual([[], ["barred"]]);
+  });
+
+  // MUTANT: no catch per app (dies: the throw escapes); the record done after
+  // a throw (dies on done: nothing would put the app back later).
+  it("an app that cannot be put back waits, and the others go on", () => {
+    const w = putBackDeps([
+      rec("nofiles", MOVED),
+      rec("nostart", MOVED),
+      rec("nowrite", MOVED),
+      rec("good", MOVED),
+    ]);
+    const failing =
+      (verb: "installStopped" | "restart", name: string) =>
+      (app: AppRecord) => {
+        w.calls.push(`${verb}:${app.name}`);
+        if (app.name === name) throw new Error(`${verb} failed`);
+      };
+    const report = putBackMovedApps({
+      ...w.deps,
+      installStopped: failing("installStopped", "nofiles"),
+      restart: failing("restart", "nostart"),
+      done: (name) => {
+        w.calls.push(`done:${name}`);
+        if (name === "nowrite") throw new Error("disk full");
+      },
+    });
+    expect(w.of("nofiles")).toEqual(["installStopped"]);
+    expect(w.of("nostart")).toEqual(["installStopped", "restart"]);
+    expect(w.of("good")).toEqual(["installStopped", "restart", "done"]);
+    expect(report.started).toContain("good");
+    expect(report.failed).toEqual(
+      expect.arrayContaining(["nofiles", "nostart"]),
+    );
+  });
+
+  // MUTANT: locked not read (dies: calls).
+  it("does nothing while the office is locked", () => {
+    const w = putBackDeps(
+      [rec("ran", MOVED), rec("rested", { ...MOVED, ranBeforeMove: false })],
+      { locked: () => true },
+    );
+    expect(putBackMovedApps(w.deps).started).toEqual([]);
+    expect(w.calls).toEqual([]);
   });
 });
 

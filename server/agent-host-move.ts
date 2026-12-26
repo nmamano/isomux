@@ -148,6 +148,9 @@ export interface AgentHostMoveWiring {
   leftLine?: (agentId: string, left: MoveLeft[]) => void;
   // The agent's Skill menu and skill folder, for its new host.
   refreshSkills?: (agentId: string) => void;
+  // After the release: the new manager's apps that a move left down and that
+  // no connect of their runner could put back while it ran.
+  putBackApps?: (userId: string) => void;
 }
 
 // The file and host steps; real functions by default, stand-ins in tests.
@@ -396,6 +399,13 @@ export async function moveAgentHost(
       w.releaseAgent(agentId);
     } finally {
       deps.releaseMembers(claimed, involved);
+      try {
+        w.putBackApps?.(toUserId);
+      } catch (error) {
+        deps.log(
+          `[agent-move] ${agentId}: the apps of ${toUserId} were not put back: ${(error as Error).message}`,
+        );
+      }
     }
   }
 }

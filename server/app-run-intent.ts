@@ -31,11 +31,14 @@ export interface AppsWithoutUnitDeps {
   readUnitFile(appName: string): string | null;
 }
 
-// Before the boot passes write any unit: the apps with no unit file.
+// Before the boot passes write any unit: the apps with no unit file that no
+// move took down.
 export function appsWithoutUnit(deps: AppsWithoutUnitDeps): string[] {
   const names: string[] = [];
   for (const app of deps.list()) {
     if (deps.skip?.(app)) continue;
+    // A move took it down: putBackMovedApps knows whether it ran.
+    if (app.ranBeforeMove !== undefined) continue;
     let unit: string | null;
     try {
       unit = deps.readUnitFile(app.name);
@@ -117,6 +120,64 @@ export function startWantedApps(
   return report;
 }
 
+export interface PutBackMovedAppsDeps {
+  list(): AppRecord[];
+  skip?(app: AppRecord): boolean;
+  // While the office is locked, nothing is put back.
+  locked(): boolean;
+  // null: it could not be checked, so the app waits for a later pass.
+  mayRun(app: AppRecord): boolean | null;
+  // The app's files and an enabled unit, with no start.
+  installStopped(app: AppRecord): void;
+  restart(app: AppRecord): void;
+  // The app is back: its record loses ranBeforeMove.
+  done(appName: string): void;
+}
+
+export interface PutBackMovedAppsReport {
+  started: string[];
+  stopped: string[];
+  failed: string[];
+}
+
+// The apps that a move to another OS user left down, because their host did not
+// answer (AppRecord.ranBeforeMove): one that ran runs again, and one that did
+// not gets its files and stays stopped. A restart, not a start: a stop can
+// still be queued, and a start would only take it back, so the old process
+// would go on with a token that no longer counts.
+export function putBackMovedApps(
+  deps: PutBackMovedAppsDeps,
+): PutBackMovedAppsReport {
+  const report: PutBackMovedAppsReport = {
+    started: [],
+    stopped: [],
+    failed: [],
+  };
+  if (deps.locked()) return report;
+  for (const app of deps.list()) {
+    const { name } = app;
+    if (app.ranBeforeMove === undefined || deps.skip?.(app)) continue;
+    try {
+      const wanted =
+        app.ranBeforeMove && app.shouldRun !== false && app.archived !== true;
+      const mayRun = wanted ? deps.mayRun(app) : false;
+      if (mayRun === null)
+        throw new Error("the folder rules made no choice for it");
+      deps.installStopped(app);
+      if (mayRun) deps.restart(app);
+      deps.done(name);
+      (mayRun ? report.started : report.stopped).push(name);
+    } catch (err) {
+      report.failed.push(name);
+      console.error(
+        `[apps] the app "${name}" could not be put back after a move:`,
+        err,
+      );
+    }
+  }
+  return report;
+}
+
 export interface SeedRunIntentDeps {
   list(): AppRecord[];
   skip?(app: AppRecord): boolean;
@@ -144,9 +205,13 @@ export interface SeedRunIntentReport {
 export function seedRunIntent(deps: SeedRunIntentDeps): SeedRunIntentReport {
   const report: SeedRunIntentReport = { seeded: [] };
   if (deps.locked()) return report;
-  const apps = deps
-    .list()
-    .filter((app) => app.shouldRun === undefined && !deps.skip?.(app));
+  const apps = deps.list().filter(
+    (app) =>
+      app.shouldRun === undefined &&
+      // Stopped by a move, not by a person.
+      app.ranBeforeMove === undefined &&
+      !deps.skip?.(app),
+  );
   if (apps.length === 0) return report;
   let states: Map<string, AppRuntime>;
   try {
