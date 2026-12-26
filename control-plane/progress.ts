@@ -174,7 +174,7 @@ export interface HandoffView {
 
 /** Where the office is on the probe ladder, and how many consecutive checks
  * have failed. Three strikes is the design's threshold for calling it
- * unreachable, and reboot is never automatic. */
+ * unreachable, and we never restart a ready office by ourselves. */
 export interface LivenessView {
   rung: string;
   words: string;
@@ -254,6 +254,7 @@ const LABELS: Record<OperationKind, string> = {
   wait_for_package_manager: "Waiting for the server's package manager",
   set_dns: "Setting your office's address",
   run_installer: "Installing Isomux",
+  restart_for_updates: "Finishing your server's updates",
   verify_https: "Checking your office over HTTPS",
   mint_invite: "Preparing your owner invite",
   revoke_access: "Removing our access",
@@ -791,7 +792,15 @@ export async function projectionFor(
   const goal = instance.goal as Goal;
   const origin = await originOf(operations, asset);
   const ladder = ladderFor(goal).filter(
-    (kind) => !(origin === "adopted" && kind === "create_instance"),
+    (kind) =>
+      !(origin === "adopted" && kind === "create_instance") &&
+      // An office that went past this step without a row never gets one: it
+      // is older than the step, or the CLI's finish set it up.
+      !(
+        kind === "restart_for_updates" &&
+        byKind.has("verify_https") &&
+        !byKind.has(kind)
+      ),
   );
   const inLadder = new Set<string>(ladder);
   const others = [...byKind.keys()]

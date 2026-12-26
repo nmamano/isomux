@@ -143,7 +143,7 @@ export interface SshTarget {
 
 /** ssh's own failures use this exit status; anything else came from the remote
  * command, which means authentication had already succeeded. */
-const SSH_INTERNAL_EXIT = 255;
+export const SSH_INTERNAL_EXIT = 255;
 
 /**
  * What may appear as a token in a remote command line: no whitespace and no

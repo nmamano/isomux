@@ -433,7 +433,7 @@ Four state axes that must not be collapsed into one, because they diverge:
 
 Fine-grained progress does **not** live in the service state. It lives in typed
 **operation** rows - `create_instance`, `wait_for_address`, `set_dns`,
-`run_installer`, `arm_revocation`, `verify_https`, `mint_invite`, `revoke_access`, `reboot`,
+`run_installer`, `restart_for_updates`, `arm_revocation`, `verify_https`, `mint_invite`, `revoke_access`, `reboot`,
 `power_off`, `power_on`, `remove_dns`, `cancel_asset` - each with: its own
 durable id, status
 (`pending`, `running`, `succeeded`, `failed`, `ambiguous`), attempt count,
@@ -934,8 +934,9 @@ accept, does TLS complete, does `GET /readyz` return 200 (unauthenticated,
 rate-limited at 30/min per caller, so a 5-minute poll is well inside budget).
 Each rung fails differently - our DNS, their cert, a dead service - and the
 distinction is what makes the support answer right. Three strikes before we
-call it unreachable, and **reboot is never automatic**: a box that fails
-liveness gets a human, because the failure may be ours.
+call it unreachable, and **we never reboot a ready office by ourselves**: a box
+that fails liveness gets a human, because the failure may be ours. (Setup may
+reboot a new box once, before its office is ready, to load a new kernel.)
 
 A failed check is also tested against the prober's own network: right after it,
 the watcher sends an HTTPS request to the outside hosts in `CONTROL_HOSTS`

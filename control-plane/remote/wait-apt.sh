@@ -17,7 +17,10 @@
 # image, and a check that silently cannot run would report a busy box as ready:
 #   1. /proc/locks - always present, and it is the actual kernel lock table;
 #   2. fuser, when psmisc is installed;
-#   3. the process names, as a last resort.
+#   3. the process names, as a last resort;
+#   4. cloud-init's boot-finished file, for the moments of a first boot when no
+#      apt runs: before cloud-init starts it, and between its update and its
+#      upgrade.
 # Any one of them saying "busy" means busy. Only agreement means ready.
 #
 # NOTE: `flock` is deliberately NOT used to test this. dpkg takes an fcntl
@@ -53,9 +56,19 @@ if [ -n "${ISOMUX_APT_LOCKS:-}" ]; then
   read -r -a LOCKS <<<"$ISOMUX_APT_LOCKS"
   PROCESS_CHECK=0
 else
-  LOCKS=(/var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock)
+  # The last one is held for a whole unattended-upgrade run. Its process name is
+  # no use: pgrep cuts names at 15 characters, and the cut name also matches a
+  # service that always runs.
+  LOCKS=(
+    /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock
+    /var/run/unattended-upgrades.lock
+  )
   PROCESS_CHECK=1
 fi
+# Test seams too. With only ISOMUX_APT_LOCKS set, the cloud-init check is off.
+CLOUD_DIR=${ISOMUX_CLOUD_DIR:-${ISOMUX_APT_LOCKS:+/nonexistent}}
+CLOUD_DIR=${CLOUD_DIR:-/var/lib/cloud/instance}
+UPTIME_FILE=${ISOMUX_UPTIME_FILE:-/proc/uptime}
 deadline=$(($(date +%s) + TIMEOUT))
 waited=0
 
@@ -70,6 +83,15 @@ held_by_kernel() {
   } END { exit !found }' /proc/locks
 }
 
+# cloud-init deletes boot-finished at each boot and writes it when it ends. The
+# 10 minutes are for one that never does: it must not stop a setup for good.
+cloud_init_unfinished() {
+  local up
+  [ -d "$CLOUD_DIR" ] && [ ! -e "$CLOUD_DIR/boot-finished" ] || return 1
+  read -r up _ <"$UPTIME_FILE" || return 1
+  [ "${up%%.*}" -lt 600 ]
+}
+
 busy_reason() {
   local f
   for f in "${LOCKS[@]}"; do
@@ -82,14 +104,19 @@ busy_reason() {
       return 0
     fi
   done
-  [ "$PROCESS_CHECK" -eq 1 ] || return 1
-  local p
-  for p in apt-get apt dpkg unattended-upgrade; do
-    if pgrep -x "$p" >/dev/null 2>&1; then
-      printf 'process %s is running\n' "$p"
-      return 0
-    fi
-  done
+  if [ "$PROCESS_CHECK" -eq 1 ]; then
+    local p
+    for p in apt-get apt dpkg; do
+      if pgrep -x "$p" >/dev/null 2>&1; then
+        printf 'process %s is running\n' "$p"
+        return 0
+      fi
+    done
+  fi
+  if cloud_init_unfinished; then
+    printf 'cloud-init has not finished\n'
+    return 0
+  fi
   return 1
 }
 

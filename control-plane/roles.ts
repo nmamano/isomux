@@ -1558,6 +1558,10 @@ export const WEB_TABLE_FREE: Readonly<Record<string, string>> = {
  * attention summary, `sequences` UPDATE through the audit sequence, and
  * audit_events INSERT. The matrix already carries every one, so no term of it
  * depends on this handler. Its Cloudflare writes are not database verbs.
+ *
+ * `restart_for_updates` reads the instance and its operations and writes its
+ * own operation and audit rows, which every handler here already does, so the
+ * matrix covers it.
  */
 export const AUDITED_HANDLER_KINDS = [
   "wait_for_ssh",
@@ -1568,6 +1572,7 @@ export const AUDITED_HANDLER_KINDS = [
   "set_dns",
   "repoint_dns",
   "run_installer",
+  "restart_for_updates",
   "verify_https",
   "mint_invite",
   "revoke_access",

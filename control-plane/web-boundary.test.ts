@@ -387,6 +387,7 @@ describe("the privileged half of the control plane is unreachable", () => {
       "first_contact",
       "arm_revocation",
       "run_installer",
+      "restart_for_updates",
       "verify_https",
       "mint_invite",
       "revoke_access",

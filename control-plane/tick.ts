@@ -141,8 +141,9 @@ export type HandlerResult =
 export interface Handler {
   kind: OperationKind;
   /**
-   * Read-only remote work may downgrade a timeout to a plain retry. Everything
-   * else treats RemoteTimeoutError as AMBIGUOUS: a killed child proves nothing
+   * Read-only remote work may downgrade a timeout to a plain retry, and so may
+   * restart_for_updates, where the box itself refuses a repeat. Everything else
+   * treats RemoteTimeoutError as AMBIGUOUS: a killed child proves nothing
    * about whether the remote side acted.
    */
   timeoutIsRetryable?: boolean;
@@ -646,7 +647,7 @@ export class Ticker {
   private classifyThrow(err: unknown, handler: Handler): HandlerResult {
     if (err instanceof RemoteTimeoutError) {
       // A killed child proves nothing about whether the remote side acted, so
-      // the default is ambiguous. Only read-only work opts out.
+      // the default is ambiguous (see timeoutIsRetryable).
       return handler.timeoutIsRetryable
         ? { kind: "retry", reason: `remote timeout: ${err.message}` }
         : { kind: "ambiguous", reason: `remote timeout: ${err.message}` };

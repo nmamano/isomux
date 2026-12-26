@@ -7,6 +7,7 @@ export const RUNTIME_REPO_FILES = {
   installCustomerKey: "control-plane/remote/install-customer-key.sh",
   installer: "deploy/install.sh",
   mintInvite: "control-plane/remote/mint-invite.sh",
+  restartForUpdates: "control-plane/remote/restart-for-updates.sh",
   revokeKey: "control-plane/remote/revoke-key.sh",
   rewriteKey: "control-plane/remote/rewrite-key.sh",
   waitApt: "control-plane/remote/wait-apt.sh",

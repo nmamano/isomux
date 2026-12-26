@@ -133,3 +133,53 @@ describe("waiting for the box's own package work", () => {
     expect(r.stdout).not.toContain("waited 0s");
   }, 20_000);
 });
+
+// The locks alone miss two moments of a first boot: before cloud-init starts
+// apt, and between its update and its upgrade. Both answered "ready".
+describe("a first boot that cloud-init has not finished", () => {
+  type Cloud = "none" | "unfinished" | "finished";
+  async function check(cloud: Cloud, uptimeS: number) {
+    const cloudDir = path.join(dir, "cloud");
+    if (cloud !== "none") fs.mkdirSync(cloudDir);
+    if (cloud === "finished")
+      fs.writeFileSync(path.join(cloudDir, "boot-finished"), "");
+    const uptimeFile = path.join(dir, "uptime");
+    fs.writeFileSync(uptimeFile, `${uptimeS}.37 12.04\n`);
+    return collectWait(
+      Bun.spawn(["bash", script, "once"], {
+        env: {
+          ...process.env,
+          ISOMUX_APT_LOCKS: lockFile,
+          ISOMUX_CLOUD_DIR: cloudDir,
+          ISOMUX_UPTIME_FILE: uptimeFile,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      }),
+    );
+  }
+
+  test.each([
+    ["unfinished", 90, "busy"],
+    ["unfinished", 599, "busy"],
+    // A cloud-init that never writes its file must not stop a setup for good.
+    ["unfinished", 601, "ready"],
+    ["finished", 90, "ready"],
+    ["none", 90, "ready"],
+  ] as const)("%s after %i s is %s", async (cloud, uptimeS, verdict) => {
+    const r = await check(cloud, uptimeS);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toStartWith(`RESULT: ${verdict}`);
+  });
+
+  // The reason is the step's evidence of progress, so the closest one wins, and
+  // a lock counts at any uptime.
+  test.each([90, 601])("a held lock is the reason at %i s", async (uptimeS) => {
+    const holder = holdPosixLock();
+    await waitForLock(holder);
+    const r = await check("unfinished", uptimeS);
+    holder.kill();
+    await holder.exited;
+    expect(r.stdout).toStartWith("RESULT: busy (kernel lock");
+  });
+});

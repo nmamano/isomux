@@ -304,7 +304,9 @@ to reuse a generation directory is what stops two installers, not our bookkeepin
 
 A killed child throws `RemoteTimeoutError`, which is **ambiguous by default**
 rather than a clean failure: it proves nothing about whether the remote side
-acted. Only read-only probes opt down to a plain retry.
+acted. Only read-only probes opt down to a plain retry, and
+`restart_for_updates`: the box compares its boot id with the stored one before
+it restarts, so a repeated command cannot restart it twice.
 
 Each retry writes one journal line (`<op id> retry <attempt>: <reason>`) and
 keeps the last reason in the operation evidence as `retry`. A handler's result
@@ -1418,6 +1420,11 @@ rule, set the hold before the commit reaches `main` and deploy it by hand.
 When that is too slow: create the hold file, run `deploy.sh <good commit>` by
 hand, and remove the hold once `main` is fixed.
 
+**An office in a step that the older release does not know** (after a rollback)
+waits in setup. The older provisioner throws on that row and starts again, about
+once per 5-minute lease; other offices go on in between. The repair is to go
+forward: a release that knows the step takes the row up where it stopped.
+
 **The status file** is replaced on every run. business-health reads it.
 
 | Field                      | Value                                                                                                                                                                                                                                                           |
@@ -1792,11 +1799,13 @@ a provisioner started without one refuses to serve the seam at all, and says so.
   only a later `ok` clears it - an office failing dns, then tls, then tcp would
   otherwise look like it keeps recovering. The due test and the claim are one
   UPDATE, so two overlapping provisioners cannot count one outage twice.
-- **Reboot is never automatic.** It is the customer's button and nothing else,
-  because the failure may be ours. The customer-facing word is RESTART
-  everywhere: the boundary test forbids any file under `web/` from containing an
-  operation kind, so the app asks through a named verb and cannot spell
-  `reboot`.
+- **We never restart a ready office by ourselves.** From then on it is the
+  customer's button and nothing else, because the failure may be ours. Before
+  that, setup restarts a new server once when Ubuntu asks for it
+  (`restart_for_updates`), so that the office opens on the updated kernel. The
+  customer-facing word is RESTART everywhere: the boundary test forbids any file
+  under `web/` from containing an operation kind, so the app asks through a
+  named verb and cannot spell `reboot`.
 - **Confirmation is not a column.** "Remove Hosted Isomux Provisioning access" opens a
   `revoke_access` row stamped `via: "dashboard"`, and that stamp is what makes
   it the customer's confirmation. A row opened by an operator or the chain still

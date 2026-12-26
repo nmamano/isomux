@@ -180,6 +180,7 @@ const CHAIN: OperationKind[] = [
   "wait_for_package_manager",
   "set_dns",
   "run_installer",
+  "restart_for_updates",
   "verify_https",
 ];
 
@@ -280,7 +281,11 @@ async function bed() {
   const view = async () =>
     (await projectionFor(store, { accountId, instanceId }))!;
   let ops = 0;
-  const op = (kind: OperationKind, status: OperationStatus = "succeeded") =>
+  const op = (
+    kind: OperationKind,
+    status: OperationStatus = "succeeded",
+    evidence: unknown = {},
+  ) =>
     store.enqueue({
       id: `op-seed-${kind}-${ops++}`,
       instance_id: instanceId,
@@ -290,6 +295,7 @@ async function bed() {
       next_attempt_at: status === "succeeded" ? undefined : now() + 365 * DAY,
       inactivity_deadline_at: now() + 365 * DAY,
       absolute_deadline_at: now() + 365 * DAY,
+      evidence,
     });
 
   return {
@@ -847,6 +853,72 @@ describe("one path puts the key on the server", () => {
       return seen.has("installed") && (await isServing(b));
     });
     expect([...seen]).toEqual(["installing", "installed"]);
+    await expectInstalled(b);
+  });
+});
+
+// Setup restarts a new server once (restart-for-updates.test.ts). Without a
+// wait, the install would meet a box that is down and warn an operator.
+describe("a key while setup restarts the server", () => {
+  const RESTARTING = {
+    phase: "restarting",
+    bootId: "0f3c1f0a-6f5b-4c55-9d5e-1b7a3c2d4e01",
+  };
+  const settingUp = async () => {
+    const b = await bed();
+    await b.pay();
+    await b.link();
+    for (const step of CHAIN.slice(0, CHAIN.indexOf("restart_for_updates")))
+      await b.op(step);
+    await b.patch({ run_id: runIdForSignup(b.instanceId) });
+    return b;
+  };
+
+  test.each([
+    ["before the key is on the server", "running", false],
+    ["before the key is on the server", "ambiguous", false],
+    ["after the key is on the server", "running", true],
+  ] as const)(
+    "a restart that begins %s (%s) holds the install, warns nobody, and the install then ends",
+    async (_when, status, keyFirst) => {
+      const b = await settingUp();
+      if (keyFirst) {
+        await b.save(KEY);
+        await b.drive(async () => b.box.has(blobOf(1)).onServer);
+        expect(b.box.has(blobOf(1)).inCleanup).toBe(false);
+      }
+      await b.op("restart_for_updates", status, RESTARTING);
+      if (!keyFirst) await b.save(KEY);
+
+      const calls = b.box.calls;
+      // Past the 3 minutes in which an install with no progress warns.
+      for (let i = 0; i < 9; i++) {
+        await b.pass();
+        b.clock.at += 25_000;
+      }
+      expect(b.box.calls).toBe(calls);
+      const [install] = await b.operations("install_customer_key");
+      expect(install.status).toBe("running");
+      expect(await b.store.openReasons(b.instanceId)).toEqual([]);
+
+      await b.store.sqlRun(
+        "update operations set status = 'succeeded' where kind = $1",
+        ["restart_for_updates"],
+      );
+      await b.drive();
+      await expectInstalled(b);
+      // "existing" would mean that the wait lost the install's place.
+      const [ended] = await b.operations("install_customer_key");
+      expect(JSON.parse(ended.evidence)).toMatchObject({ line: "added" });
+      expect(await b.store.openReasons(b.instanceId)).toEqual([]);
+    },
+  );
+
+  test("the step alone holds nothing: a key installs while it still waits for an update run", async () => {
+    const b = await settingUp();
+    await b.op("restart_for_updates", "running");
+    await b.save(KEY);
+    await b.drive();
     await expectInstalled(b);
   });
 });

@@ -25,6 +25,7 @@ import {
   installFile,
   installText,
   parseLaunch,
+  parseRestart,
   parseTick,
   parseTimerEvidence,
   probeAndPinOnce,
@@ -61,8 +62,11 @@ import { loadAnyRun, loadRun, saveRun, type RunRecord } from "./run-record.ts";
 import {
   ObserverWriteFailed,
   RemoteTimeoutError,
+  SSH_INTERNAL_EXIT,
   SshClient,
+  classifyAuth,
   type Exec,
+  type ExecResult,
   type SshTarget,
 } from "./ssh.ts";
 import {
@@ -72,7 +76,7 @@ import {
 } from "./tick.ts";
 import type { HandlerContext, Handler, HandlerResult } from "./tick.ts";
 import type { CreateRequest, InstanceView } from "./provider.ts";
-import type { InstanceRow } from "./store.ts";
+import { ACTIVE_STATUSES, type InstanceRow } from "./store.ts";
 import {
   issueCertificateCredential,
   revokeCertificateCredentials,
@@ -588,6 +592,16 @@ export function installCustomerKeyHandler(deps: HandlerDeps): Handler {
       }
       const rec = runFor(ctx, deps);
       const ev = evidenceOf(ctx);
+      // Setup is about to restart the box, or it is down. Progress, not
+      // waiting: nothing is stuck, and that step has deadlines of its own.
+      const restarting = (await ctx.store.operationsFor(ctx.instance.id)).some(
+        (op) =>
+          op.kind === "restart_for_updates" &&
+          ACTIVE_STATUSES.includes(op.status) &&
+          (JSON.parse(op.evidence) as { phase?: unknown }).phase ===
+            "restarting",
+      );
+      if (restarting) return { kind: "progress", evidence: ev };
       if (ev.phase !== "on_server") {
         let line: "added" | "existing";
         try {
@@ -993,6 +1007,102 @@ export function runInstallerHandler(deps: HandlerDeps): Handler {
           ),
         },
       };
+    },
+  };
+}
+
+// ----------------------------------------------------- restart_for_updates
+
+/**
+ * Restart a new server once, before the customer gets in, when Ubuntu asks for
+ * it: its first boot installs a kernel that only a restart loads.
+ *
+ * The boot id is the proof and the guard. It is stored before any restart
+ * command, and the box itself compares it before it restarts, so a crash, a
+ * timeout or a lost answer can repeat the command and never the restart. That
+ * is why a timeout here is a plain retry although the step changes the box.
+ */
+export function restartForUpdatesHandler(deps: HandlerDeps): Handler {
+  return {
+    kind: "restart_for_updates",
+    timeoutIsRetryable: true,
+    async run(ctx): Promise<HandlerResult> {
+      const rec = runFor(ctx, deps);
+      const ev = evidenceOf(ctx);
+      const call = (label: string, file: "waitApt" | "restartForUpdates") => {
+        const ssh = sshFor(ctx, rec, deps, label);
+        return (...args: string[]) =>
+          remote(ctx, label, () =>
+            ssh.pipe(
+              [...privilegeArgvFor(rec.loginUser), "bash", "-s", "--", ...args],
+              fs.readFileSync(runtimeRepoFile(file), "utf8"),
+            ),
+          );
+      };
+      const probeApt = call("package_manager_probe", "waitApt");
+      const read = call("restart_read", "restartForUpdates");
+      const restart = call("restart_for_updates", "restartForUpdates");
+      // ssh's own failure: the box is down, or it is going down as planned.
+      // Never progress: ssh words one outage in several ways, and a box that
+      // stays down must reach its deadline.
+      const noAnswer = (res: ExecResult): HandlerResult => {
+        const auth = classifyAuth(res);
+        const last = auth.kind === "inconclusive" ? auth.reason : auth.kind;
+        return { kind: "waiting", evidence: { ...ev, last } };
+      };
+      const unreadable = (res: ExecResult, what: string): HandlerResult => ({
+        kind: "retry",
+        reason: `unreadable ${what} (exit ${res.code})`,
+      });
+
+      const bootId = str(ev.bootId);
+      if (str(ev.phase) === "restarting") {
+        // Before the package manager: a box on its new boot is done, also while
+        // that boot is still at its own package work.
+        const res = await read();
+        if (res.code === SSH_INTERNAL_EXIT) return noAnswer(res);
+        const now = parseRestart(res.stdout);
+        if (now.kind !== "needed" && now.kind !== "not-needed")
+          return unreadable(res, "restart check");
+        if (now.bootId !== bootId)
+          return { kind: "done", evidence: { restarted: true } };
+      }
+
+      const apt = await probeApt("once");
+      if (apt.code === SSH_INTERNAL_EXIT) return noAnswer(apt);
+      const busy = apt.stdout.trim();
+      if (busy.startsWith("RESULT: busy")) {
+        // As in wait_for_package_manager, a new reason is progress. Not after
+        // the boot id is stored: from there the step has one deadline.
+        return {
+          kind: bootId || busy === ev.busy ? "waiting" : "progress",
+          evidence: { ...ev, busy },
+        };
+      }
+      if (!busy.startsWith("RESULT: ready"))
+        return unreadable(apt, "package-manager probe");
+
+      if (!bootId) {
+        const res = await read();
+        if (res.code === SSH_INTERNAL_EXIT) return noAnswer(res);
+        const now = parseRestart(res.stdout);
+        if (now.kind === "not-needed")
+          return { kind: "done", evidence: { restarted: false } };
+        if (now.kind !== "needed") return unreadable(res, "restart check");
+        return {
+          kind: "progress",
+          evidence: { phase: "restarting", bootId: now.bootId },
+        };
+      }
+
+      const res = await restart(bootId);
+      if (res.code === SSH_INTERNAL_EXIT) return noAnswer(res);
+      const answer = parseRestart(res.stdout);
+      if (answer.kind === "restarted")
+        return { kind: "done", evidence: { restarted: true } };
+      if (answer.kind !== "restarting")
+        return unreadable(res, "restart command");
+      return { kind: "waiting", evidence: ev };
     },
   };
 }
@@ -1676,6 +1786,7 @@ export function boxHandlers(deps: HandlerDeps): Handler[] {
     setDnsHandler(deps),
     repointDnsHandler(deps),
     runInstallerHandler(deps),
+    restartForUpdatesHandler(deps),
     verifyHttpsHandler(deps),
     mintInviteHandler(deps),
     revokeAccessHandler(deps),

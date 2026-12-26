@@ -524,6 +524,27 @@ export function parseLaunch(result: {
   };
 }
 
+export type RestartAnswer =
+  | { kind: "not-needed"; bootId: string }
+  | { kind: "needed"; bootId: string }
+  | { kind: "restarting" }
+  | { kind: "restarted" }
+  | { kind: "unreadable" };
+
+/** The answer of remote/restart-for-updates.sh. */
+export function parseRestart(stdout: string): RestartAnswer {
+  const answer = stdout.trim();
+  if (answer === "RESULT: restarting") return { kind: "restarting" };
+  if (answer === "RESULT: restarted") return { kind: "restarted" };
+  const read =
+    /^RESULT: (needed|not-needed) ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(
+      answer,
+    );
+  return read
+    ? { kind: read[1] as "needed" | "not-needed", bootId: read[2] }
+    : { kind: "unreadable" };
+}
+
 export type TickState =
   | { state: "none" }
   | { state: "running"; runId: string; pid: string; step: string }

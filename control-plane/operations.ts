@@ -17,6 +17,10 @@ export type OperationKind =
   | "arm_revocation"
   | "set_dns"
   | "run_installer"
+  /** One restart before the office opens, only when Ubuntu asks for it, so that
+   * a new server runs the kernel its first boot installed. Not the customer's
+   * `reboot`: the cancellation lifecycle reads each of those as a repower. */
+  | "restart_for_updates"
   | "verify_https"
   | "mint_invite"
   | "revoke_access"
@@ -158,6 +162,13 @@ export const DEADLINES: Record<OperationKind, Deadlines> = {
     absoluteMs: 40 * MINUTE,
     maxRemoteMs: 120_000,
   },
+  // Measured: a restart took about 25s from the request to a ready office. The
+  // rest is room for an update run that still holds the package manager.
+  restart_for_updates: {
+    inactivityMs: 5 * MINUTE,
+    absoluteMs: 15 * MINUTE,
+    maxRemoteMs: 60_000,
+  },
   // Measured: install exit to HTTPS 200 in 16s. The binding constraint on this
   // rung is the A record existing before Caddy attempts HTTP-01, not the delay.
   verify_https: {
@@ -292,7 +303,9 @@ export function nextKind(
     case "set_dns":
       return "run_installer";
     case "run_installer":
-      return goal === "installed" ? null : "verify_https";
+      return goal === "installed" ? null : "restart_for_updates";
+    case "restart_for_updates":
+      return "verify_https";
     case "verify_https":
       // A HOSTED OFFICE STOPS HERE AND WAITS FOR THE CUSTOMER TO ASK.
       //

@@ -176,6 +176,10 @@ describe("the chain", () => {
     expect(nextKind("wait_for_package_manager", "live")).toBe("set_dns");
     expect(nextKind("set_dns", "live")).toBe("run_installer");
     expect(nextKind("run_installer", "installed")).toBeNull();
+    for (const goal of ["live", "handed_off"] as const) {
+      expect(nextKind("run_installer", goal)).toBe("restart_for_updates");
+      expect(nextKind("restart_for_updates", goal)).toBe("verify_https");
+    }
     expect(nextKind("mint_invite", "live")).toBeNull();
     expect(nextKind("mint_invite", "handed_off")).toBe("revoke_access");
   });
@@ -1330,13 +1334,13 @@ describe("service state", () => {
     const ticker = new Ticker({
       store,
       handlers: [
-        fakeHandler("run_installer", async () => ({ kind: "done" })),
+        fakeHandler("restart_for_updates", async () => ({ kind: "done" })),
         fakeHandler("verify_https", async () => ({ kind: "done" })),
       ],
       holder: "a",
       now: c.now,
     });
-    await ticker.enqueue(inst, "run_installer");
+    await ticker.enqueue(inst, "restart_for_updates");
     await ticker.once();
     expect((await store.getInstance(inst))?.service_state).toBe("provisioning");
     c.advance(POLL);

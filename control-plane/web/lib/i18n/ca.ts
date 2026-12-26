@@ -194,6 +194,8 @@ export const ca: Catalog = {
     "Esperant el gestor de paquets del servidor",
   "steps.labelSetDns": "Configurant l'adreça de la teva oficina",
   "steps.labelRunInstaller": "Instal·lant Isomux",
+  "steps.labelRestartForUpdates":
+    "Acabant les actualitzacions del teu servidor",
   "steps.labelVerifyHttps": "Comprovant la teva oficina per HTTPS",
   "steps.labelMintInvite": "Preparant la teva invitació de propietari",
   "steps.labelRevokeAccess": "Retirant el nostre accés",

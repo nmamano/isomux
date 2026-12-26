@@ -125,6 +125,7 @@ describe("the ladder is walked, not written down", () => {
       "wait_for_package_manager",
       "set_dns",
       "run_installer",
+      "restart_for_updates",
       "verify_https",
     ]);
     // The OPERATOR's deliberate one-command flow still mints and revokes: it is
@@ -308,6 +309,31 @@ describe("it does not invent progress", () => {
     }))!;
     expect(done.ready).toBe(true);
   });
+});
+
+// An office from before this step has no row for it and never gets one. The
+// CLI's `finish` opens the HTTPS check without it too.
+test("the restart step shows during setup, and not on an office that passed it by", async () => {
+  const store = await tempStore();
+  const { reservation, account } = await signedUp(store);
+  const id = reservation.instance_id;
+  const read = async () => {
+    const view = (await projectionFor(store, {
+      accountId: account.id,
+      instanceId: id,
+    }))!;
+    expect(view.steps.at(-1)?.kind).toBe("verify_https");
+    return view.steps.find((s) => s.kind === "restart_for_updates")?.state;
+  };
+  await addOp(store, id, "run_installer", "running");
+  expect(await read()).toBe("waiting");
+  for (const status of ["running", "succeeded"] as const) {
+    await store.sqlRun("delete from operations where kind = 'verify_https'");
+    await addOp(store, id, "verify_https", status);
+    expect([status, await read()]).toEqual([status, undefined]);
+  }
+  await addOp(store, id, "restart_for_updates", "succeeded");
+  expect(await read()).toBe("done");
 });
 
 describe("a deleted office", () => {

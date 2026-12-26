@@ -153,6 +153,7 @@ export const zh: Catalog = {
   "steps.labelWaitForPackageManager": "正在等待服务器的软件包管理器",
   "steps.labelSetDns": "正在设置办公室地址",
   "steps.labelRunInstaller": "正在安装 Isomux",
+  "steps.labelRestartForUpdates": "正在完成服务器更新",
   "steps.labelVerifyHttps": "正在通过 HTTPS 检查办公室",
   "steps.labelMintInvite": "正在准备所有者邀请",
   "steps.labelRevokeAccess": "正在移除我们的访问权限",

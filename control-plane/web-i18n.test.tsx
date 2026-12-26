@@ -149,6 +149,7 @@ describe("the step ladder", () => {
       "wait_for_package_manager",
       "set_dns",
       "run_installer",
+      "restart_for_updates",
       "verify_https",
       "mint_invite",
       "revoke_access",

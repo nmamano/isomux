@@ -6,9 +6,10 @@
 // has and also the only remote one. It earns its place by fixing a real share
 // of "it stopped responding".
 //
-// It is NEVER automatic. A box failing liveness gets a person, because the
-// failure may be ours; restarting somebody's server on a probe we got wrong is
-// worse than an alert nobody needed.
+// It is NEVER automatic. The one restart of our own is in setup, before the
+// office is ready (restart_for_updates). A box failing liveness gets a person,
+// because the failure may be ours; restarting somebody's server on a probe we
+// got wrong is worse than an alert nobody needed.
 //
 // The provider call is INJECTED, exactly as suspension.ts does it, so the stub
 // tier needs no account and no command in a process without an adapter can

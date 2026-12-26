@@ -200,6 +200,7 @@ export const en = {
     "Waiting for the server's package manager",
   "steps.labelSetDns": "Setting your office's address",
   "steps.labelRunInstaller": "Installing Isomux",
+  "steps.labelRestartForUpdates": "Finishing your server's updates",
   "steps.labelVerifyHttps": "Checking your office over HTTPS",
   "steps.labelMintInvite": "Preparing your owner invite",
   "steps.labelRevokeAccess": "Removing our access",

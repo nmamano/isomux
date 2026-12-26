@@ -196,6 +196,8 @@ export const es: Catalog = {
     "Esperando al gestor de paquetes del servidor",
   "steps.labelSetDns": "Configurando la dirección de tu oficina",
   "steps.labelRunInstaller": "Instalando Isomux",
+  "steps.labelRestartForUpdates":
+    "Terminando las actualizaciones de tu servidor",
   "steps.labelVerifyHttps": "Comprobando tu oficina por HTTPS",
   "steps.labelMintInvite": "Preparando tu invitación de propietario",
   "steps.labelRevokeAccess": "Retirando nuestro acceso",
