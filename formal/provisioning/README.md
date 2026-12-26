@@ -1,8 +1,8 @@
 # Hosted provisioning in TLA+
 
-`Provisioning.tla` is a model of one Hosted order from Checkout to the end of its subscription: the storefront opens a Checkout session and records it, the customer pays, Stripe sends webhooks (late, twice, out of order or never), the checkout poll covers a missed webhook, a daily refresh re-fetches every linked subscription of an office that is not deprovisioned, the provisioner arms and sends the one paid create, the provider answers created, ambiguous or rejected, `find` recovers an unanswered create, the SSH chain installs the customer's key, and the cancellation lifecycle powers the box off. Processes crash between any two steps, and a lease can run out under a hung worker.
+`Provisioning.tla` is a model of one Hosted order from Checkout to the end of its subscription: the storefront opens a Checkout session and records it, the customer pays, Stripe sends webhooks (late, twice, out of order or never), the checkout poll covers a missed webhook, a daily refresh re-fetches every linked subscription of an office that is not deprovisioned, the provisioner arms and sends the one paid create, the provider answers created, ambiguous or rejected, `find` recovers an unanswered create, the SSH chain installs the customer's key, the cancellation lifecycle powers the box off, and the end of Stripe's retries powers it off until the customer pays. Processes crash between any two steps, and a lease can run out under a hung worker.
 
-TLC checks that one paid order makes at most one box, that no box runs without a payment, that an office's key reaches only its own box, and that an ended subscription leaves no running box. It found three ways for a box to keep running after its subscription ended with nobody told and one way for a paid order to end with no box and nobody told (Findings; all four are fixed).
+TLC checks that one paid order makes at most one box, that no box runs without a payment, that an office's key reaches only its own box, that an ended subscription leaves no running box, and that a paying customer's box comes back on. It found three ways for a box to keep running after its subscription ended with nobody told, one way for a paid order to end with no box and nobody told, and one way for a paying customer's box to stay off for good (Findings; all are fixed).
 
 ## Run it
 
@@ -23,11 +23,14 @@ One action is one database transaction or one call to Stripe or the provider, ne
 - **Stale guard:** every fetch records the row version it read before the GET, and every apply refuses a snapshot whose row moved since (`StaleStripeSnapshot`): nothing is written, and the event stays unclaimed.
 - **Create:** the handler's read of the operation's evidence and the intent under its lease, the arm transaction (intent insert and the CAS fenced on that lease), the provider call, the settle transaction (intent CAS, operation CAS, `adoptAssetIn`), and the tick's finish (operation status and attention). Each lease has its own worker slot, so a hung holder whose lease ran out goes on beside the next holder.
 - **Find:** the provider call, then `adoptAsset`, then the finish.
+- **Dunning:** the end of the retries asks for the power_off in the webhook's transaction; the tick's lease, the provider call and the finish (succeeded and suspended) are one action each. The payment's transaction cancels a power_off that still waits, or asks for the resume of a suspended office. The lifecycle tick's repair is one transaction, and the resume's provider call and finish are one action each.
 - **Storefront:** Stripe's session create, then `recordOrdinaryCheckoutSession`; the web's read of an expired session, then the terminal mark and the advance.
 
 ## What the model leaves out
 
-The clock (an order of steps, not dates; the retention and grace periods collapse to "later"), reinstatement checkouts, enterprise billing, the operator CLI's checkout, DNS, TLS and installer steps other than "the key goes to the box the asset row names", reboots and the customer's restart, provider term renewals, the payment lifecycle's mails and dates (an end by Stripe reuses the power-off and deletion steps of a cancellation), and the host key pinning of first contact.
+The clock (an order of steps, not dates; the retention and grace periods collapse to "later"), reinstatement checkouts, enterprise billing, the operator CLI's checkout, DNS, TLS and installer steps other than "the key goes to the box the asset row names", reboots and the customer's restart, provider term renewals, the payment lifecycle's mails and dates (an end by Stripe reuses the power-off and deletion steps of a cancellation), the deletion of an office that never pays again, and the host key pinning of first contact.
+
+Of dunning it also leaves out a second episode's own power_off (so the rule that an office has one live power_on), a cancellation that a restart replaced (it needs a reinstatement), the refusal to resume a cancelled office (in the model a cancelled subscription never becomes healthy again, so nothing can break it; `control-plane/paid-in-power-off.test.ts` and `resume.test.ts` cover it), and a resume that still waits when the subscription ends (the model's cancellation powers the box off whenever it runs; the code's does so once).
 
 ## Properties
 
@@ -41,6 +44,8 @@ The clock (an order of steps, not dates; the retention and grace periods collaps
 | `EndedStops`         | liveness | An ended subscription leaves no running box, or a person is told.                                              |
 | `NoOrphanBox`        | liveness | A box at the provider is adopted, or a person is told.                                                         |
 | `NoOrphanCharge`     | liveness | A paid office gets its box, or a person is told, or its subscription ended (a refund is an operator's cancel). |
+| `PaidComesBack`      | liveness | A paying office whose box is off gets it on again, or stops paying.                                            |
+| `ResumeOnlyPaid`     | safety   | The repair opens a power_on only for a subscription that is paid up.                                           |
 
 "A person is told" is an attention row about the property's condition, raised at one of the code's raise sites: an ambiguous or fatal create result (`tick.ts` finish, and for a rejected create also the settle), a deadline (`evaluateDeadlines`), a refused adoption (`persistAdoptionRefusal`), a subscription that expired with a dunning episode open (`dunning.ts` decide), a power_off that failed because the office has no box (the tick's finish), a link refused for prior-customer data (`applyFetchedStripeTruth`), and a paid office with no operation after 30 minutes (`sweepProvisioningStalls`). The model has no free raise action. Each liveness property accepts only the reasons about its own condition:
 
@@ -48,7 +53,7 @@ The clock (an order of steps, not dates; the retention and grace periods collaps
 - `NoOrphanBox`: an ambiguous create or find, a deadline, a refused adoption.
 - `NoOrphanCharge`: a create, find, deadline or stall reason, or a refused link for prior-customer data.
 
-Fairness: weak fairness on every server step (the record, the advance, the webhook processors, the poll, the refresh, the provisioning sweep, the create, find and finish steps, the SSH chain, the lifecycle) and on the provider listing a new box and on the stall sweep; strong fairness on the deadline pass, which looks only at an unleased operation. None on the customer, Stripe's changes, Crash, Drop, Steal, the abandoned-office sweep or a takeover.
+Fairness: weak fairness on every server step (the record, the advance, the webhook processors, the poll, the refresh, the provisioning sweep, the create, find and finish steps, the SSH chain, the lifecycle, the dunning power_off, the repair and the resume) and on the provider listing a new box and on the stall sweep; strong fairness on the deadline pass, which looks only at an unleased operation. None on the customer, Stripe's changes, Crash, Drop, Steal, the abandoned-office sweep or a takeover.
 
 ## Configs
 
@@ -66,6 +71,8 @@ Fairness: weak fairness on every server step (the record, the advance, the webho
 | `MCDropEnd`      | Stripe may give up on `customer.subscription.deleted`.                                              |
 | `MCPollRace`     | Stripe may change a subscription while a poll is between its fetch and its write.                   |
 | `MCTwoProcs`     | Two webhook processes, as in a deploy overlap.                                                      |
+| `MCDunning`      | Stripe may stop its retries; the office is already served at the start (`StartServed`); a crash.    |
+| `MCDunningEarly` | Stripe may stop its retries before the office has its box.                                          |
 
 ## Findings
 
@@ -76,6 +83,8 @@ F1 to F3 end the same way: the subscription has ended at Stripe, the box keeps r
 - **F3, an older fetch can overwrite a newer one** (`MCPollRace`, `MCTwoProcs`). FIXED (task be694469) twice over: every apply now refuses a snapshot whose row moved after its version was read (`StaleStripeSnapshot`), and the refresh repairs a stale write within a day. `EndedStops` holds (`poll-race`, `two-procs`), and holds with either fix removed (M14, M15 below). Before: the poll fetches, the customer or an operator cancels, the webhooks link and cancel the row, and the poll then writes the `active` it fetched. Two webhook processes do the same with fetch-fetch-apply-apply. The CAS compared against the version that the same transaction had just read, so an older snapshot that committed second won, and nothing repaired it.
 
 - **F4, a rejected create can end with nobody told** (`MCRejectCrash`). FIXED (task 7bf37e76): the handler's settle callback raises the critical attention row in the settle transaction, with the reason the finish raises, so the finish's raise adds no second row. `NoOrphanCharge` holds (`reject-crash-orphan-charge`). Before: `settleOutcome` wrote a rejected create as `failed` in its own transaction, and the tick's finish raised the critical attention row in the next one. A crash, or a lease that ran out, between the two left a paid office with a terminal create and no attention row. The deadline pass looks only at live operations, and the stall sweep only at an office with no operation at all, so neither caught it.
+
+- **F5, a paying customer's box stays off for good** (`MCDunning`; found by a second model of the billing code, checked against the real store). FIXED (task 4ba2d321): a payment cancels a dunning power_off that still waits (`cancelPendingSuspension`), and the lifecycle tick asks for the resume of an office that is suspended while the subscription on its power_off is paid up (`decidePaymentLifecycle`). `PaidComesBack` holds (`dunning-comes-back`), and M17 + M18 bring the fault back. Before: the customer paid after Stripe stopped its retries and before the power_off ran. The payment closed the episode, and its resume request was refused, because the office was not suspended yet. The power_off then ran without a look at the subscription, and nothing repaired it.
 
 ## Known gaps by design
 
@@ -93,20 +102,23 @@ F1 to F3 end the same way: the subscription has ended at Stripe, the box keeps r
 
 Each one is a code change written into the spec as a flag; `check.sh` expects its named property violated.
 
-| Mutant    | Code it stands for                                                                        | Breaks                                    |
-| --------- | ----------------------------------------------------------------------------------------- | ----------------------------------------- |
-| M1 + M2   | The intent insert without its primary key, and the handler without its evidence check.    | `AtMostOneBox`                            |
-| M1 + M13  | The intent insert without its primary key, and the arm's CAS without its fence.           | `AtMostOneBox`                            |
-| M5        | Linkage of a never-paid subscription and a gate without its status check.                 | `NoBoxWithoutCharge`                      |
-| M7        | A Checkout URL before the session is recorded.                                            | `NoOrphanCharge`                          |
-| M8        | No power-off and no raise for a subscription Stripe ended.                                | `EndedStops`                              |
-| M9        | A null find read as "never created", and the create opened again.                         | `AtMostOneBox`                            |
-| M10       | No checkout poll.                                                                         | `PaidGetsBox`                             |
-| M11       | A find that ignores the stamp.                                                            | `KeysOnlyToOwnBox`                        |
-| M12       | A new generation while the old session is still open.                                     | `OneChargePerOffice`                      |
-| M14       | No subscription refresh.                                                                  | `EndedStops` (`MCDropEnd`)                |
-| M14 + M15 | No refresh, and an apply that compares against the version it just read (no stale guard). | `EndedStops` (`MCPollRace`, `MCTwoProcs`) |
-| M16       | A rejected create raised only by the finish, not in the settle.                           | `NoOrphanCharge` (`MCRejectCrash`)        |
+| Mutant    | Code it stands for                                                                         | Breaks                                    |
+| --------- | ------------------------------------------------------------------------------------------ | ----------------------------------------- |
+| M1 + M2   | The intent insert without its primary key, and the handler without its evidence check.     | `AtMostOneBox`                            |
+| M1 + M13  | The intent insert without its primary key, and the arm's CAS without its fence.            | `AtMostOneBox`                            |
+| M5        | Linkage of a never-paid subscription and a gate without its status check.                  | `NoBoxWithoutCharge`                      |
+| M7        | A Checkout URL before the session is recorded.                                             | `NoOrphanCharge`                          |
+| M8        | No power-off and no raise for a subscription Stripe ended.                                 | `EndedStops`                              |
+| M9        | A null find read as "never created", and the create opened again.                          | `AtMostOneBox`                            |
+| M10       | No checkout poll.                                                                          | `PaidGetsBox`                             |
+| M11       | A find that ignores the stamp.                                                             | `KeysOnlyToOwnBox`                        |
+| M12       | A new generation while the old session is still open.                                      | `OneChargePerOffice`                      |
+| M14       | No subscription refresh.                                                                   | `EndedStops` (`MCDropEnd`)                |
+| M14 + M15 | No refresh, and an apply that compares against the version it just read (no stale guard).  | `EndedStops` (`MCPollRace`, `MCTwoProcs`) |
+| M16       | A rejected create raised only by the finish, not in the settle.                            | `NoOrphanCharge` (`MCRejectCrash`)        |
+| M17 + M18 | No cancel of a waiting power_off at the payment, and no repair (the code before F5's fix). | `PaidComesBack` (`MCDunning`)             |
+| M18       | No repair: a payment while the power_off runs.                                             | `PaidComesBack` (`MCDunning`)             |
+| M19       | A repair that does not check that the subscription is paid up.                             | `ResumeOnlyPaid` (`MCDunning`)            |
 
 Mutants that do not die alone, and why. For each, `check.sh` first reaches a state that only the mutated branch makes (`W_FiredM1` and the others), so the hold is not on a mutant that never fired.
 
@@ -114,6 +126,7 @@ Mutants that do not die alone, and why. For each, `check.sh` first reaches a sta
 - **M13 alone.** The stale handler's CAS passes, and the primary key refuses its insert, or it arms first and the next holder's insert is refused.
 - **M14 alone** in `MCPollRace` and `MCTwoProcs`. The stale guard refuses the older snapshot, so the row keeps the end (`W_FiredM14`: a refusal with no refresh). It dies alone in `MCDropEnd`, where only the refresh can learn of the end.
 - **M15 alone** in `MCPollRace` and `MCTwoProcs`. The older snapshot writes `active` back (`W_FiredM15`), and the next refresh writes the end again. The model's refresh fetches only when Stripe differs from the row, which is exact only without mutants: under M15 it leaves out the refresh's own stale write (a snapshot equal to the row when fetched, applied after a webhook moved the row), which the next refresh would repair too.
+- **M17 alone.** The power_off that waited runs (`W_FiredM17`), and the repair turns the box on again. The cancel spares the customer that stop.
 - **M2 alone.** The handler reaches the arm with an intent already latched, and the primary key refuses the insert.
 - **M3 alone.** An unproven find still matches the stamp, so with at most one box per stamp it can only adopt the office's own box.
 - **M4** (the gate without its "any create row" check): the gate opens the create again after a rejection, and the handler finds the rejected intent and stops.

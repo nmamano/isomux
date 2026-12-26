@@ -6,6 +6,11 @@
 // prevents is a PAYING customer's office staying switched off - which is a worse
 // outcome than any automation risk it carries.
 //
+// Two callers: the payment itself (stripe/reconcile.ts), and the lifecycle tick
+// for a payment that landed while the power-off ran (decidePaymentLifecycle).
+// The work schedule's `due` (paymentScheduleSql) repeats every refusal below as
+// SQL: change both, or the tick wakes for work this function refuses.
+//
 // FOUR PREDICATES, all required, all evaluated inside the transaction that
 // writes. The fourth is the one that matters most: a box inside its
 // cancellation-retention month is also `suspended` and also has a succeeded
@@ -20,7 +25,7 @@ import {
   resumeOperationId,
 } from "./lifecycle.ts";
 import { openerStamp } from "./stripe/suspension.ts";
-import type { Store } from "./store.ts";
+import type { OperationRow, Store } from "./store.ts";
 import type { SubscriptionRow } from "./stripe/billing-store.ts";
 import type { Handler, HandlerContext, HandlerResult } from "./tick.ts";
 
@@ -88,7 +93,18 @@ export async function requestResume(
   // cancellation-retention box is suspended and recovered-looking too. Any
   // lifecycle row at all - power_off, cancel_asset, remove_dns, in any status -
   // means this office is on its way out and is never resumed.
-  if (operations.some(isLifecycleRow)) {
+  //
+  // Except the rows of a subscription the customer has since replaced with a
+  // restart: that cancellation is over, and the office runs on the new one.
+  const replaced = operations.some(isLifecycleRow)
+    ? await replacedSubscriptions(store, sub.instance_id)
+    : new Set<string>();
+  if (
+    operations.some(
+      (op) =>
+        isLifecycleRow(op) && !replaced.has(stampedSubscription(op) ?? ""),
+    )
+  ) {
     return { ok: false, code: "cancellation_in_progress" };
   }
   if (sub.ended_at !== null) {
@@ -107,7 +123,17 @@ export async function requestResume(
   if (!episodeId) return { ok: false, code: "no_dunning_suspension" };
 
   const opId = resumeOperationId(episodeId);
-  if (await store.getOperation(opId))
+  // Or the power-on of an earlier episode still runs: one office has at most one
+  // live power_on (operations_one_active), and a second insert would fail the
+  // caller's whole transaction.
+  if (
+    (await store.getOperation(opId)) ||
+    operations.some(
+      (op) =>
+        op.kind === "power_on" &&
+        ["pending", "running", "ambiguous"].includes(op.status),
+    )
+  )
     return { ok: false, code: "already_open" };
 
   const d = deadlinesFor("power_on");
@@ -128,6 +154,25 @@ export async function requestResume(
     detail: `dunning episode ${episodeId} recovered`,
   });
   return { ok: true, operationId: opId };
+}
+
+/** The subscriptions an accepted restart replaced on this office. */
+async function replacedSubscriptions(
+  store: Store,
+  instanceId: string,
+): Promise<Set<string>> {
+  const rows = await store.sqlAll<{ id: string }>(
+    "select closed_subscription_id as id from reinstatement_attempts " +
+      "where instance_id = $1 and state = 'accepted'",
+    [instanceId],
+  );
+  return new Set(rows.map((r) => r.id));
+}
+
+/** The subscription an operation's opener stamped, or null. */
+function stampedSubscription(op: OperationRow): string | null {
+  const id = openerStamp(op.evidence).subscription;
+  return typeof id === "string" ? id : null;
 }
 
 export interface ResumeDeps {

@@ -335,6 +335,9 @@ export interface LifecycleDecision {
    * the term must be renewed while the data is already gone.
    */
   attention: AttentionAction[];
+  /** Ask requestResume to power the office back on. It re-checks every
+   * predicate and may refuse. */
+  resume?: true;
   phase: LifecyclePhase;
   note: string;
 }
@@ -1212,7 +1215,13 @@ export function decidePaymentLifecycle(
     return none("the dunning suspension was resumed");
   }
   if (PAID_UP.has(subscription.status)) {
-    return none(`the subscription is ${subscription.status} again`);
+    const paid = none(`the subscription is ${subscription.status} again`);
+    // The payment landed while the power-off ran: the office was not suspended
+    // yet, so the payment's own resume request was refused.
+    return instance.service_state === "suspended" &&
+      !(asset && GONE_STATES.has(asset.asset_state))
+      ? { ...paid, resume: true }
+      : paid;
   }
   // No proven power-off, no clock: a box that might still serve is never
   // deleted.
@@ -1419,6 +1428,19 @@ export function decidePaymentLifecycle(
 }
 
 /**
+ * For the work schedule: decideLifecycle still has the deletion of this
+ * launch-policy cancellation to open, once its 14 days are over. Not after an
+ * accepted restart, which it never deletes. Over subscriptions `s` and
+ * instances `i`.
+ */
+export const CANCELLATION_DELETES_SQL =
+  "i.service_state = 'suspended' and s.cancellation_policy = 'launch' " +
+  "and not exists (select 1 from reinstatement_attempts ra " +
+  "where ra.closed_subscription_id = s.id and ra.state = 'accepted') " +
+  "and not exists (select 1 from operations o " +
+  "where o.id = 'op-cancel_asset-cancel-' || s.id || '-' || s.ended_at::text)";
+
+/**
  * The work schedule's view of the payment lifecycle (store.workSchedule), as
  * SQL over the caller's placeholders. Clause for clause the same rule as
  * decidePaymentLifecycle, so a pass the schedule wakes does work, and handled
@@ -1436,7 +1458,9 @@ export function decidePaymentLifecycle(
  * Checkout's expiry once its fence passed; the reminder from 3 days before
  * that instant until it, once; the held row's raise once the date came with
  * no mail sent, and its clear once that stopped being true; the clear of the
- * billing rows of a reinstated office or one whose asset is gone.
+ * billing rows of a reinstated office or one whose asset is gone; the resume
+ * of a suspended office whose stamped subscription is paid up, until
+ * requestResume (resume.ts) would refuse it.
  * `times`: the next instants the deletion, a restart fence, the reminder or
  * the held raise fall due.
  */
@@ -1497,6 +1521,7 @@ export function paymentScheduleSql(p: {
   // decidePaymentLifecycle's restart hold: before the fence, and past it
   // until the Checkout's expiry is proven.
   const free = `not (p.checkout_pending and (${p.now} < p.fence or not p.expiry_proven))`;
+  const cancels = `o.evidence like '%"reason":"${LIFECYCLE_REASON}"%'`;
   const due =
     "(exists (select 1 from payment p where p.notice_status is null " +
     `or (p.sent_at is not null and not p.deleting and ${free} and ${p.now} >= ${deleteAt}) ` +
@@ -1510,7 +1535,27 @@ export function paymentScheduleSql(p: {
     // reinstated or its asset is gone.
     "or exists (select 1 from owned d join attention_reasons r on r.instance_id = d.instance_id " +
     "and r.cleared_at is null and r.source_op_id = d.subscription " +
-    "where d.reinstated or d.asset_gone))";
+    "where d.reinstated or d.asset_gone) " +
+    // The resume, over `dunning`: `owned` leaves out a paid-up subscription.
+    "or exists (select 1 from dunning d " +
+    "join subscriptions s on s.id = d.subscription and s.instance_id = d.instance_id " +
+    "join instances i on i.id = d.instance_id " +
+    "where i.service_state = 'suspended' and s.status in ('active', 'trialing') " +
+    "and s.ended_at is null " +
+    "and coalesce((select pa.asset_state from provider_assets pa where pa.instance_id = d.instance_id " +
+    "order by pa.created_at limit 1) not in ('cancelled', 'absent'), true) " +
+    "and not exists (select 1 from operations o where o.id = 'op-power_on-' || d.episode) " +
+    "and not exists (select 1 from operations o where o.instance_id = d.instance_id and (" +
+    "(o.kind = 'power_on' and o.status in ('pending', 'running', 'ambiguous')) " +
+    "or (o.kind in ('cancel_asset', 'remove_dns') " +
+    `and o.evidence like '%"reason":"${PAYMENT_LIFECYCLE_REASON}"%') ` +
+    // A cancellation blocks, unless an accepted restart replaced its
+    // subscription.
+    `or (${cancels} ` +
+    "and not exists (select 1 from reinstatement_attempts ra " +
+    "where ra.instance_id = o.instance_id and ra.state = 'accepted' " +
+    `and ra.closed_subscription_id = case when ${cancels} ` +
+    "then o.evidence::jsonb ->> 'subscription' end))))))";
   const times =
     `union all select ${deleteAt} from payment p where ${p.enabled} = 1 ` +
     "and p.sent_at is not null and not p.deleting " +

@@ -33,8 +33,12 @@ import {
   type LifecyclePhase,
   type PaymentLifecycleInputs,
 } from "./lifecycle.ts";
+import { requestResume } from "./resume.ts";
 import type { InstanceRow, Store } from "./store.ts";
-import type { SubscriptionRow } from "./stripe/billing-store.ts";
+import {
+  getSubscription,
+  type SubscriptionRow,
+} from "./stripe/billing-store.ts";
 import { reinstatementFactsFor } from "./reinstatement.ts";
 
 const LIFECYCLE_TICK_ACTOR = "lifecycle-tick";
@@ -400,12 +404,21 @@ export async function lifecycleTick(
           { lock: true },
         );
         if (!inputs) return null;
-        return applyDecision(
+        const decision = decidePaymentLifecycle(inputs);
+        const applied = await applyDecision(
           store,
           inputs.instance,
-          decidePaymentLifecycle(inputs),
+          decision,
           now,
         );
+        if (!decision.resume) return applied;
+        const sub = await getSubscription(store, inputs.subscription.id);
+        const asked = sub
+          ? await requestResume(store, sub, now, LIFECYCLE_TICK_ACTOR)
+          : null;
+        return asked?.ok
+          ? { ...applied, opened: [...applied.opened, asked.operationId] }
+          : applied;
       });
     } catch (err) {
       summary.failed++;

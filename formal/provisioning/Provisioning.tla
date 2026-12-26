@@ -51,10 +51,16 @@ CONSTANTS
   PollRace,         \* Stripe may change a subscription while a poll is in flight
   TimingHolds,      \* the hold outlasts a session and Stripe's retries
   CrashPoints,      \* where a crash or a lost lease may land (see AtPoint)
+  RetriesEnd,       \* Stripe may stop its retries: a dunning power-off
+  StartServed,      \* start with every office paid for and on its box
   Mutants           \* the code changes to try (README, Mutants)
 
 ASSUME Reasons \subseteq CANCELLATION_REASONS
 ASSUME CrashPoints \subseteq {"before_call", "after_reject"}
+\* dun keeps one episode's power_off and power_on. A second episode may open
+\* but must not reach its own end of the retries (fail, end, pay, fail, end
+\* would be five Stripe steps).
+ASSUME RetriesEnd => MaxStripe <= 4
 CompletedEvent == "checkout.session.completed"
 CreatedEvent == "customer.subscription.created"
 UpdatedEvent == "customer.subscription.updated"
@@ -113,6 +119,11 @@ VARIABLES
   lc,         \* [o]: the power_off row of the cancellation lifecycle or of
               \* an end by Stripe (dunning.ts decide): none, power_off,
               \* fatal, cancel_asset
+  dun,        \* [o]: the dunning episode's two operations: off, its
+              \* power_off (none, pending, running, done, cancelled, fatal),
+              \* on, its power_on (none, pending, done), and k, the
+              \* subscription stamped on them
+  wrongOn,    \* offices whose power_on was opened when it must not be
   attn,       \* [o]: open attention reasons
   epoch,      \* [o]: the create operation's lease generation (the fence)
   \* ---- process memory, lost on Crash
@@ -133,7 +144,7 @@ VARIABLES
 
 vars == <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc, lsub,
   claimed, op, intent, asset, lc, attn, epoch, web, adv, wh, poll, pm, fm, fin,
-  boxes, crashes, steals, drops, adoptedVia, fired, rf>>
+  boxes, crashes, steals, drops, adoptedVia, fired, rf, dun, wrongOn>>
 
 Subs == Offices \X Sessions
 \* ver: the subscriptions row version read before the fetch (billing-store.ts
@@ -141,7 +152,11 @@ Subs == Offices \X Sessions
 NoSnap == [st |-> "none", why |-> "none", sess |-> "none", paid |-> FALSE,
            ver |-> 0]
 
-Init ==
+\* run-preparation.ts prepareCreateRun and contabo/adapter.ts intentStamp:
+\* the box's displayName is the stamp of the office's one intent id.
+Stamp(o) == INTENT_STAMP_PREFIX \o INTENT_PREFIX \o o
+
+OrderInit ==
   /\ sess = [o \in Offices |-> [k \in Sessions |-> "none"]]
   /\ url = [o \in Offices |-> {}]
   /\ sub = [s \in Subs |-> [st |-> "none", why |-> "none"]]
@@ -159,6 +174,8 @@ Init ==
   /\ intent = [o \in Offices |-> "none"]
   /\ asset = [o \in Offices |-> NoBox]
   /\ lc = [o \in Offices |-> "none"]
+  /\ dun = [o \in Offices |-> [off |-> "none", on |-> "none", k |-> 0]]
+  /\ wrongOn = {}
   /\ attn = [o \in Offices |-> {}]
   /\ epoch = [o \in Offices |-> 0]
   /\ web = [o \in Offices |-> 0]
@@ -178,6 +195,59 @@ Init ==
   /\ adoptedVia = [o \in Offices |-> "none"]
   /\ fired = {}
 
+\* An office that Checkout, the create and the SSH chain already served: every
+\* step before the first renewal is done and its events are claimed (and left
+\* out). The dunning configs start here, so their states are dunning's own.
+\* One office only: ServedBox gives it box 1.
+ASSUME StartServed => Cardinality(Offices) = 1
+ServedBox(o) == 1
+ServedInit ==
+  /\ sess = [o \in Offices |-> [k \in Sessions |->
+               IF k = 1 THEN "complete" ELSE "none"]]
+  /\ url = [o \in Offices |-> {1}]
+  /\ sub = [s \in Subs |-> [st |-> IF s[2] = 1 THEN "active" ELSE "none",
+                           why |-> "none"]]
+  /\ paid = [s \in Subs |-> s[2] = 1]
+  /\ events = {}
+  /\ dropped = {}
+  /\ stripeSteps = 0
+  /\ res = [o \in Offices |-> [st |-> "pending", k |-> 1, rec |-> TRUE,
+                               exists |-> TRUE]]
+  /\ svc = [o \in Offices |-> "provisioning"]
+  /\ lsub = [s \in Subs |-> [row |-> s[2] = 1, linked |-> s[2] = 1,
+                             st |-> IF s[2] = 1 THEN "active" ELSE "none",
+                             why |-> "none", ep |-> "none",
+                             ver |-> IF s[2] = 1 THEN 1 ELSE 0]]
+  /\ claimed = {}
+  /\ op = [o \in Offices |-> "done"]
+  /\ intent = [o \in Offices |-> "created"]
+  /\ asset = [o \in Offices |-> ServedBox(o)]
+  /\ lc = [o \in Offices |-> "none"]
+  /\ dun = [o \in Offices |-> [off |-> "none", on |-> "none", k |-> 0]]
+  /\ wrongOn = {}
+  /\ attn = [o \in Offices |-> {}]
+  /\ epoch = [o \in Offices |-> 0]
+  /\ web = [o \in Offices |-> 0]
+  /\ adv = [o \in Offices |-> 0]
+  /\ wh = [p \in Procs |-> [e |-> 0, snap |-> NoSnap]]
+  /\ poll = [o \in Offices |-> [k |-> 0, snap |-> NoSnap]]
+  /\ rf = [s \in Subs |-> NoSnap]
+  /\ pm = [o \in Offices |-> [w \in Workers |-> IdlePm]]
+  /\ fm = [o \in Offices |-> [w \in Workers |-> IdleFm]]
+  /\ fin = [o \in Offices |-> [w \in Workers |-> "none"]]
+  /\ boxes = [b \in Boxes |->
+       LET own == {o \in Offices : ServedBox(o) = b} IN
+       [used |-> own # {},
+        stamp |-> IF own = {} THEN "" ELSE Stamp(CHOOSE o \in own : TRUE),
+        listed |-> own # {}, power |-> "running", keys |-> own]]
+  /\ crashes = 0
+  /\ steals = 0
+  /\ drops = 0
+  /\ adoptedVia = [o \in Offices |-> "create"]
+  /\ fired = {}
+
+Init == IF StartServed THEN ServedInit ELSE OrderInit
+
 -----------------------------------------------------------------------------
 (* Helpers *)
 
@@ -190,9 +260,6 @@ Emit2(kind1, kind2, o, k) ==
   {[id |-> Cardinality(events) + 1, kind |-> kind1, o |-> o, k |-> k],
    [id |-> Cardinality(events) + 2, kind |-> kind2, o |-> o, k |-> k]}
 
-\* run-preparation.ts prepareCreateRun and contabo/adapter.ts intentStamp:
-\* the box's displayName is the stamp of the office's one intent id.
-Stamp(o) == INTENT_STAMP_PREFIX \o INTENT_PREFIX \o o
 BoxesOf(o) == {b \in Boxes : boxes[b].used /\ boxes[b].stamp = Stamp(o)}
 OwnerOf(b) == CHOOSE o \in Offices : boxes[b].stamp = Stamp(o)
 Running(b) == b # NoBox /\ boxes[b].used /\ boxes[b].power = "running"
@@ -242,11 +309,13 @@ LinkVerdict(o, k, st) ==
 
 \* dunning.ts decide: the episode after a fetched status, and whether the
 \* expired-with-an-open-episode raise fires. "requested" is
-\* suspension_requested, which only the end-by-Stripe arm writes here (the
-\* model has no retry exhaustion).
+\* suspension_requested, which the end-by-Stripe arm and the end of Stripe's
+\* retries write. "unpaid" stands for an unpaid status whose invoice has no
+\* next attempt (dunning.ts observedExhaustion).
 \* code: control-plane/stripe/dunning.ts decide
 EpisodeAfter(ep, st) ==
   IF st \in HEALTHY_STATUSES THEN "none"
+  ELSE IF st = "unpaid" THEN "requested"
   ELSE IF st \in UNPAID_STATUSES THEN IF ep = "requested" THEN ep ELSE "open"
   ELSE ep
 DunningRaise(ep, st) == st = "incomplete_expired" /\ ep # "none"
@@ -264,6 +333,36 @@ EndArm(o, snap) ==
   /\ snap.st = "canceled" /\ snap.why # Requested
   /\ ~OfficeGone(o)
   /\ "M8" \notin Mutants
+
+\* The end of the retries asks for the episode's power_off, once (decide with
+\* observedExhaustion, then requestSuspension).
+Exhausts(s, snap) == snap.st = "unpaid" /\ lsub[s].ep # "requested"
+\* One office has at most one live power_off (the operations_one_active
+\* index): a second one fails the whole transaction, and the event or the
+\* refresh comes again.
+DunBusy(o) == dun[o].off \in {"pending", "running"}
+PowerOffClash(o, s, snap) ==
+  /\ DunBusy(o)
+  /\ Exhausts(s, snap) \/ (EndArm(o, snap) /\ lsub[s].ep # "requested")
+
+\* resume.ts requestResume, inside the caller's transaction: the office is
+\* suspended by the episode's proven power_off, was not resumed, and no
+\* cancellation started. The caller names the subscription stamped on that
+\* power_off. M19 drops the healthy check.
+\* code: control-plane/resume.ts requestResume
+Suspended(o) == dun[o].off = "done" /\ dun[o].on # "done"
+MayResume(o, st) ==
+  /\ Suspended(o) /\ dun[o].on = "none"
+  /\ st \in HEALTHY_STATUSES \/ "M19" \in Mutants
+  /\ lc[o] = "none"
+
+\* suspension.ts cancelPendingSuspension: the recovery that closes an episode
+\* ends its power_off when no worker leased it yet. M17 leaves it out.
+\* code: control-plane/stripe/suspension.ts cancelPendingSuspension
+CancelsOff(o, s, snap) ==
+  /\ snap.st \in HEALTHY_STATUSES /\ lsub[s].ep = "requested"
+  /\ dun[o].off = "pending" /\ dun[o].k = s[2]
+  /\ "M17" \notin Mutants
 
 \* The subscription row after one fetched snapshot is applied
 \* (applyFetchedStripeTruth + casEpisodeBookkeeping). Every write moves the
@@ -291,7 +390,9 @@ FiredStale(s, snap) ==
 
 \* What a fetched snapshot's decision writes, shared by the webhook and the
 \* refresh (reconcile.ts applyDecision): the row, the dunning raise, the
-\* end-by-Stripe arm (the episode, the power_off once, the warning) and the
+\* end-by-Stripe arm (the episode, the power_off once, the warning), the
+\* dunning power_off at the end of the retries, the recovery (the cancel of a
+\* waiting power_off, the resume of a suspended office) and the
 \* prior-customer-data raise.
 \* code: control-plane/stripe/reconcile.ts applyDecision
 ApplyDecision(o, s, snap, verdict) ==
@@ -309,6 +410,15 @@ ApplyDecision(o, s, snap, verdict) ==
        \cup (IF verdict = "blocked" THEN {"prior_data"} ELSE {})]
   /\ lc' = IF told /\ lsub[s].ep # "requested" /\ lc[o] = "none"
            THEN [lc EXCEPT ![o] = "power_off"] ELSE lc
+  /\ dun' =
+       IF Exhausts(s, snap) /\ row.linked
+       THEN [dun EXCEPT ![o] = [off |-> "pending", on |-> "none", k |-> s[2]]]
+       ELSE IF CancelsOff(o, s, snap) THEN [dun EXCEPT ![o].off = "cancelled"]
+       ELSE IF /\ snap.st \in HEALTHY_STATUSES /\ lsub[s].ep # "none"
+               /\ row.linked /\ MayResume(o, snap.st)
+       THEN [dun EXCEPT ![o].on = "pending"]
+       ELSE dun
+  /\ UNCHANGED wrongOn
 
 -----------------------------------------------------------------------------
 (* Storefront: services.server.ts startCheckout and signup.ts *)
@@ -327,7 +437,8 @@ OpenCheckout(o) ==
             ELSE url
   /\ UNCHANGED <<sub, paid, events, dropped, stripeSteps, res, svc, lsub,
        claimed, op, intent, asset, lc, attn, epoch, adv, wh, poll, pm, fm, fin,
-       boxes, crashes, steals, drops, adoptedVia, fired, rf>>
+       boxes, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* services.server.ts:510-529 recordOrdinaryCheckoutSession (signup.ts:1050):
 \* the customer gets the URL only when the session is the recorded one.
@@ -346,7 +457,8 @@ RecordSession(o) ==
   /\ web' = [web EXCEPT ![o] = 0]
   /\ UNCHANGED <<sess, sub, paid, events, dropped, stripeSteps, svc, lsub,
        claimed, op, intent, asset, lc, attn, epoch, adv, wh, poll, pm, fm, fin,
-       boxes, crashes, steals, drops, adoptedVia, fired, rf>>
+       boxes, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* services.server.ts:398-417: the web reads the recorded session from Stripe
 \* and finds it expired (or the reservation already says expired).
@@ -359,7 +471,8 @@ AdvanceFetch(o) ==
   /\ adv' = [adv EXCEPT ![o] = res[o].k]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, op, intent, asset, lc, attn, epoch, web, wh, poll, pm, fm,
-       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf>>
+       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* signup.ts recordTerminalOrdinarySession + advanceExpiredOrdinaryCheckout
 \* (:1072-1118), one store call each; the second re-checks the instance.
@@ -377,7 +490,8 @@ AdvanceApply(o) ==
   /\ adv' = [adv EXCEPT ![o] = 0]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, svc, lsub,
        claimed, op, intent, asset, lc, attn, epoch, web, wh, poll, pm, fm, fin,
-       boxes, crashes, steals, drops, adoptedVia, fired, rf>>
+       boxes, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* The customer pays on Checkout: the session completes and makes its
 \* subscription. Stripe sends checkout.session.completed and
@@ -391,7 +505,8 @@ Pay(o, k) ==
   /\ events' = events \cup Emit2(CompletedEvent, CreatedEvent, o, k)
   /\ UNCHANGED <<url, dropped, stripeSteps, res, svc, lsub, claimed, op, intent,
        asset, lc, attn, epoch, web, adv, wh, poll, pm, fm, fin, boxes, crashes,
-       steals, drops, adoptedVia, fired, rf>>
+       steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* Stripe ends an unpaid session at its expires_at.
 Expire(o, k) ==
@@ -399,7 +514,8 @@ Expire(o, k) ==
   /\ sess' = [sess EXCEPT ![o][k] = "expired"]
   /\ UNCHANGED <<url, sub, paid, events, dropped, stripeSteps, res, svc, lsub,
        claimed, op, intent, asset, lc, attn, epoch, web, adv, wh, poll, pm, fm,
-       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf>>
+       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* abandoned-office.ts endOffice: one transaction, the reservation locked,
 \* abandonedSql re-read. "Opening with no session for the hold" carries no
@@ -420,7 +536,8 @@ Sweep(o) ==
   /\ svc' = [svc EXCEPT ![o] = "deprovisioned"]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, lsub,
        claimed, op, intent, asset, lc, attn, epoch, web, adv, wh, poll, pm, fm,
-       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf>>
+       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* signup.ts takeOverReservation + releaseOffice: another account's signup
 \* takes the dead name; the row now names another instance.
@@ -431,7 +548,8 @@ Takeover(o) ==
   /\ res' = [res EXCEPT ![o].exists = FALSE]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, lsub,
        claimed, op, intent, asset, lc, attn, epoch, web, adv, wh, poll, pm, fm,
-       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf>>
+       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 -----------------------------------------------------------------------------
 (* Stripe's side of a subscription after Checkout *)
@@ -445,7 +563,8 @@ StripeChange(s, st, why, kind) ==
   /\ PollRace \/ \A o \in Offices : poll[o].k = 0
   /\ UNCHANGED <<sess, url, dropped, res, svc, lsub, claimed, op, intent, asset,
        lc, attn, epoch, web, adv, wh, poll, pm, fm, fin, boxes, crashes, steals,
-       drops, adoptedVia, fired, rf>>
+       drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* A delayed payment settles, or fails for good.
 Settles(s) ==
@@ -461,8 +580,14 @@ PaymentFails(s) ==
   /\ op[s[1]] # "none"
   /\ StripeChange(s, "past_due", "none", FailedEvent)
 
-Recovers(s) ==
+\* The last retry fails: the invoice has no next attempt.
+RetriesStop(s) ==
+  /\ RetriesEnd
   /\ sub[s].st = "past_due"
+  /\ StripeChange(s, "unpaid", "none", FailedEvent)
+
+Recovers(s) ==
+  /\ sub[s].st \in UNPAID_STATUSES
   /\ StripeChange(s, "active", "none", UpdatedEvent)
 
 \* The subscription ends: customer.subscription.deleted. A customer's own
@@ -470,11 +595,11 @@ Recovers(s) ==
 \* cancellation_requested; a dunning cancel says payment_failed; a dispute
 \* setting says payment_disputed.
 Cancels(s) ==
-  /\ sub[s].st \in {"active", "past_due"}
+  /\ sub[s].st \in {"active"} \cup UNPAID_STATUSES
   /\ \E why \in Reasons :
        /\ why = "payment_failed" =>
-            /\ sub[s].st = "past_due"
-            /\ StaleDunning \/ lsub[s].ep = "open"
+            /\ sub[s].st \in UNPAID_STATUSES
+            /\ StaleDunning \/ lsub[s].ep # "none"
        /\ StripeChange(s, "canceled", why, DeletedEvent)
 
 \* Stripe stops retrying an event (3 days of failed deliveries).
@@ -486,7 +611,8 @@ Drop(id) ==
   /\ drops' = drops + 1
   /\ UNCHANGED <<sess, url, sub, paid, events, stripeSteps, res, svc, lsub,
        claimed, op, intent, asset, lc, attn, epoch, web, adv, wh, poll, pm, fm,
-       fin, boxes, crashes, steals, adoptedVia, fired, rf>>
+       fin, boxes, crashes, steals, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 -----------------------------------------------------------------------------
 (* Webhooks: stripe/webhook.ts and stripe/reconcile.ts applyEvent *)
@@ -507,7 +633,8 @@ WhFetch(p, id) ==
                           ver |-> lsub[<<e.o, e.k>>].ver]]]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, op, intent, asset, lc, attn, epoch, web, adv, poll, pm, fm,
-       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf>>
+       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* reconcile.ts applyEvent, one transaction: the event-id check, the row,
 \* the stale guard, the fetched truth, the linkage, the episode, the dunning
@@ -527,10 +654,11 @@ WhApply(p) ==
                   /\ GateOpens(e.o, row.linked, snap.st)
      IN
      IF wh[p].e \in claimed
-     THEN UNCHANGED <<lsub, claimed, op, attn, lc, fired>>
+        \/ PowerOffClash(e.o, s, snap)
+     THEN UNCHANGED <<lsub, claimed, op, attn, lc, fired, dun, wrongOn>>
      ELSE IF Stale(s, snap)
      THEN /\ fired' = FiredStale(s, snap)
-          /\ UNCHANGED <<lsub, claimed, op, attn, lc>>
+          /\ UNCHANGED <<lsub, claimed, op, attn, lc, dun, wrongOn>>
      ELSE
        /\ ApplyDecision(e.o, s, snap, verdict)
        /\ claimed' = claimed \cup {wh[p].e}
@@ -558,7 +686,8 @@ PollFetch(o) ==
                             ver |-> lsub[<<o, k>>].ver]]]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, op, intent, asset, lc, attn, epoch, web, adv, wh, pm, fm,
-       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf>>
+       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* checkout-poll.ts:40-70: an expired session -> recordTerminalOrdinarySession;
 \* a complete one -> applyPolledCheckout (reconcile.ts:142-216), one
@@ -593,7 +722,8 @@ PollApply(o) ==
   /\ poll' = [poll EXCEPT ![o] = [k |-> 0, snap |-> NoSnap]]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, svc,
        claimed, intent, asset, lc, epoch, web, adv, wh, pm, fm, fin, boxes,
-       crashes, steals, drops, adoptedVia, rf>>
+       crashes, steals, drops, adoptedVia, rf,
+       dun, wrongOn>>
 
 \* provisioning-start.ts sweepProvisioningStarts: the cadence calls the
 \* same gate from each linked active subscription, one transaction each.
@@ -605,7 +735,8 @@ ProvSweep(o) ==
   /\ op' = [op EXCEPT ![o] = "pending"]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, intent, asset, lc, attn, epoch, web, adv, wh, poll, pm, fm,
-       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf>>
+       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 -----------------------------------------------------------------------------
 (* The subscription refresh: stripe/subscription-refresh.ts *)
@@ -630,7 +761,8 @@ RefreshFetch(s) ==
                               ver |-> lsub[s].ver]]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, op, intent, asset, lc, attn, epoch, web, adv, wh, poll, pm,
-       fm, fin, boxes, crashes, steals, drops, adoptedVia, fired>>
+       fm, fin, boxes, crashes, steals, drops, adoptedVia, fired,
+       dun, wrongOn>>
 
 \* applyRefreshedSubscription, one transaction: the stale guard, then the
 \* webhook's own decision with no event claimed and no Checkout start. A
@@ -642,8 +774,8 @@ RefreshApply(s) ==
          changes == \/ snap.st # lsub[s].st \/ snap.why # lsub[s].why
                     \/ EpisodeAfter(lsub[s].ep, snap.st) # lsub[s].ep
      IN
-     IF Stale(s, snap) \/ ~changes
-     THEN UNCHANGED <<lsub, attn, lc, fired>>
+     IF Stale(s, snap) \/ ~changes \/ PowerOffClash(s[1], s, snap)
+     THEN UNCHANGED <<lsub, attn, lc, fired, dun, wrongOn>>
      ELSE /\ ApplyDecision(s[1], s, snap, "linked")
           /\ fired' = FiredStale(s, snap)
   /\ rf' = [rf EXCEPT ![s] = NoSnap]
@@ -672,7 +804,8 @@ HandlerRead(o) ==
        /\ fired' = IF via = "M2" THEN fired \cup {"M2"} ELSE fired
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, op, intent, asset, lc, attn, epoch, web, adv, wh, poll, fm,
-       fin, boxes, crashes, steals, drops, adoptedVia, rf>>
+       fin, boxes, crashes, steals, drops, adoptedVia, rf,
+       dun, wrongOn>>
 
 \* CreateLatch.armOnce (create-latch.ts:104-158), one transaction: the intent
 \* INSERT, whose primary key is the arbiter, and the CAS of the operation to
@@ -700,7 +833,8 @@ Arm(o, w) ==
              /\ UNCHANGED <<intent, op>>
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, asset, lc, attn, epoch, web, adv, wh, poll, fm, boxes,
-       crashes, steals, drops, adoptedVia, rf>>
+       crashes, steals, drops, adoptedVia, rf,
+       dun, wrongOn>>
 
 \* create-coordinator.ts:76 adapter.create, the one paid call. It goes out
 \* whether or not the lease moved meanwhile. A box may exist after an
@@ -721,7 +855,8 @@ Call(o, w) ==
         /\ UNCHANGED boxes
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, op, intent, asset, lc, attn, epoch, web, adv, wh, poll, fm,
-       fin, crashes, steals, drops, adoptedVia, fired, rf>>
+       fin, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* create-coordinator.ts settleOutcome (:177-238), one transaction, fenced:
 \* the intent CAS, the operation CAS, and the handler's settle callback:
@@ -764,7 +899,8 @@ Settle(o, w) ==
   /\ pm' = [pm EXCEPT ![o][w] = IdlePm]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, lc, epoch, web, adv, wh, poll, fm, boxes, crashes,
-       steals, drops, rf>>
+       steals, drops, rf,
+       dun, wrongOn>>
 
 \* tick.ts finish (:690-830): the handler's result, written in its own
 \* transaction under the fence. done clears the operation's own reasons;
@@ -791,7 +927,8 @@ Finish(o, w) ==
   /\ fin' = [fin EXCEPT ![o][w] = "none"]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, intent, asset, lc, epoch, web, adv, wh, poll, pm, fm,
-       boxes, crashes, steals, drops, adoptedVia, fired, rf>>
+       boxes, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* Every later run of the handler with a settled intent, whatever the
 \* evidence phase (handlers.ts:1320-1346): a created intent re-adopts its
@@ -808,7 +945,8 @@ Recover(o) ==
        ELSE IF asset[o] # NoBox THEN "done" ELSE "refused"]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, op, intent, asset, lc, attn, epoch, web, adv, wh, poll, pm,
-       fm, boxes, crashes, steals, drops, adoptedVia, fired, rf>>
+       fm, boxes, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* quarantineFind's call (create-coordinator.ts:127 adapter.find,
 \* contabo/adapter.ts:306-351), reached by every armed or unresolved state:
@@ -832,7 +970,8 @@ FindCall(o) ==
                   b |-> IF ans \in FIND_CONFIDENCES THEN b ELSE NoBox]]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, op, intent, asset, lc, attn, epoch, web, adv, wh, poll, pm,
-       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf>>
+       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* quarantineFind's verdict (handlers.ts:1400-1445): exact adopts (adoptAsset,
 \* its own transaction with no fence: handlers.ts:1513-1526); unproven and
@@ -868,7 +1007,8 @@ FindApply(o, w) ==
   /\ fm' = [fm EXCEPT ![o][w] = IdleFm]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, lc, attn, epoch, web, adv, wh, poll, pm, boxes, crashes,
-       steals, drops, rf>>
+       steals, drops, rf,
+       dun, wrongOn>>
 
 \* tick.ts evaluateDeadlines (:910-960): an unleased live operation past its
 \* deadline raises, in its own transaction.
@@ -880,7 +1020,8 @@ Deadline(o) ==
   /\ attn' = [attn EXCEPT ![o] = @ \cup {"deadline"}]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, op, intent, asset, lc, epoch, web, adv, wh, poll, pm, fm,
-       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf>>
+       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* code: control-plane/provisioning-stall.ts sweepProvisioningStalls
 \* A paid office with no operation at all after 30 minutes raises; the
@@ -895,7 +1036,8 @@ StallSweep(o) ==
                                  ELSE @ \ {"stall"}]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, op, intent, asset, lc, epoch, web, adv, wh, poll, pm, fm,
-       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf>>
+       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* The lease runs out under a hung holder (lease_until passes): the next
 \* tick may lease the operation, and the old holder's fence is lost.
@@ -907,7 +1049,8 @@ Steal(o) ==
   /\ steals' = steals + 1
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, op, intent, asset, lc, attn, web, adv, wh, poll, pm, fm,
-       fin, boxes, crashes, drops, adoptedVia, fired, rf>>
+       fin, boxes, crashes, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* The provider's list catches up with a box (eventual consistency).
 Listed(b) ==
@@ -915,7 +1058,8 @@ Listed(b) ==
   /\ boxes' = [boxes EXCEPT ![b].listed = TRUE]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, op, intent, asset, lc, attn, epoch, web, adv, wh, poll, pm,
-       fm, fin, crashes, steals, drops, adoptedVia, fired, rf>>
+       fm, fin, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* The SSH chain after adoption (wait_for_address, run_installer,
 \* mint_invite): the customer's key, the installer's secrets and the invite
@@ -927,7 +1071,8 @@ Install(o) ==
   /\ boxes' = [boxes EXCEPT ![asset[o]].keys = @ \cup {o}]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, op, intent, asset, lc, attn, epoch, web, adv, wh, poll, pm,
-       fm, fin, crashes, steals, drops, adoptedVia, fired, rf>>
+       fm, fin, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 -----------------------------------------------------------------------------
 (* The end of a subscription: lifecycle.ts and lifecycle-tick.ts *)
@@ -937,7 +1082,7 @@ Install(o) ==
 \* transaction, from the cached subscription row.
 \* code: control-plane/lifecycle.ts decideLifecycle
 LcOpen(o) ==
-  /\ lc[o] = "none"
+  /\ lc[o] = "none" /\ ~DunBusy(o)
   /\ asset[o] # NoBox
   /\ \E k \in Sessions :
        /\ lsub[<<o, k>>].linked
@@ -946,7 +1091,8 @@ LcOpen(o) ==
   /\ lc' = [lc EXCEPT ![o] = "power_off"]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, op, intent, asset, attn, epoch, web, adv, wh, poll, pm, fm,
-       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf>>
+       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* stripe/suspension.ts powerOffHandler: the provider call.
 \* code: control-plane/stripe/suspension.ts powerOffHandler
@@ -956,7 +1102,8 @@ LcPowerOff(o) ==
   /\ boxes' = [boxes EXCEPT ![asset[o]].power = "stopped"]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, op, intent, asset, lc, attn, epoch, web, adv, wh, poll, pm,
-       fm, fin, crashes, steals, drops, adoptedVia, fired, rf>>
+       fm, fin, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* powerOffHandler on an office whose asset row names no box: a fatal
 \* result, and the tick's finish raises attention for it.
@@ -968,7 +1115,8 @@ LcPowerOffFatal(o) ==
   /\ attn' = [attn EXCEPT ![o] = @ \cup {"poweroff_fatal"}]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, op, intent, asset, epoch, web, adv, wh, poll, pm, fm,
-       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf>>
+       fin, boxes, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
 
 \* deprovision.ts cancelAssetHandler at deprovision_due: the provider ends
 \* the box (Contabo: at the end of its term).
@@ -981,7 +1129,89 @@ LcCancelAsset(o) ==
   /\ lc' = [lc EXCEPT ![o] = "cancel_asset"]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, op, intent, asset, attn, epoch, web, adv, wh, poll, pm,
-       fm, fin, crashes, steals, drops, adoptedVia, fired, rf>>
+       fm, fin, crashes, steals, drops, adoptedVia, fired, rf,
+       dun, wrongOn>>
+
+-----------------------------------------------------------------------------
+(* The dunning power_off and the resume: two operations of the tick *)
+
+\* tick.ts dispatch: the lease moves a pending row to running. From here a
+\* payment no longer cancels it.
+\* code: control-plane/tick.ts dispatch
+DunLease(o) ==
+  /\ dun[o].off = "pending"
+  /\ dun' = [dun EXCEPT ![o].off = "running"]
+  /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
+       lsub, claimed, op, intent, asset, epoch, web, adv, wh, poll, pm, fm,
+       fin, crashes, steals, drops, adoptedVia, rf,
+       lc, attn, boxes, fired, wrongOn>>
+
+\* powerOffHandler's provider call. After a lost answer the row stays live and
+\* the call goes out again, so the box may be off long before the row says so.
+\* code: control-plane/stripe/suspension.ts powerOffHandler
+DunPowerOff(o) ==
+  /\ dun[o].off = "running" /\ Running(asset[o])
+  /\ boxes' = [boxes EXCEPT ![asset[o]].power = "stopped"]
+  /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
+       lsub, claimed, op, intent, asset, epoch, web, adv, wh, poll, pm, fm,
+       fin, crashes, steals, drops, adoptedVia, rf,
+       lc, attn, fired, dun, wrongOn>>
+
+\* tick.ts finish of a done power_off: succeeded and suspended, in one
+\* transaction. On an office with no box the result is fatal and raises.
+\* code: control-plane/tick.ts finish
+DunOffDone(o) ==
+  /\ dun[o].off = "running" /\ ~Running(asset[o])
+  /\ dun' = [dun EXCEPT ![o].off =
+       IF asset[o] = NoBox THEN "fatal" ELSE "done"]
+  /\ attn' = IF asset[o] = NoBox
+             THEN [attn EXCEPT ![o] = @ \cup {"poweroff_fatal"}] ELSE attn
+  /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
+       lsub, claimed, op, intent, asset, epoch, web, adv, wh, poll, pm, fm,
+       fin, crashes, steals, drops, adoptedVia, rf,
+       lc, boxes, fired, wrongOn>>
+
+\* lifecycle-tick.ts, the payment arm: the office is suspended while the
+\* subscription stamped on its power_off is paid up, so the pass asks
+\* requestResume. It covers a payment that landed while the power_off ran: the
+\* office was not suspended yet, so the webhook's own request was refused. M18
+\* leaves the repair out.
+\* code: control-plane/lifecycle.ts decidePaymentLifecycle
+DunRepair(o) ==
+  /\ "M18" \notin Mutants
+  /\ Suspended(o)
+  /\ boxes[asset[o]].power \notin GONE_STATES
+  /\ LET st == lsub[<<o, dun[o].k>>].st IN
+     /\ MayResume(o, st)
+     /\ wrongOn' = IF st \notin HEALTHY_STATUSES
+                   THEN wrongOn \cup {o} ELSE wrongOn
+  /\ dun' = [dun EXCEPT ![o].on = "pending"]
+  /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
+       lsub, claimed, op, intent, asset, epoch, web, adv, wh, poll, pm, fm,
+       fin, crashes, steals, drops, adoptedVia, rf,
+       lc, attn, boxes, fired>>
+
+\* powerOnHandler's provider call.
+\* code: control-plane/resume.ts powerOnHandler
+DunPowerOn(o) ==
+  /\ dun[o].on = "pending"
+  /\ boxes[asset[o]].power = "stopped"
+  /\ boxes' = [boxes EXCEPT ![asset[o]].power = "running"]
+  /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
+       lsub, claimed, op, intent, asset, epoch, web, adv, wh, poll, pm, fm,
+       fin, crashes, steals, drops, adoptedVia, rf,
+       lc, attn, fired, dun, wrongOn>>
+
+\* tick.ts finish of a done power_on: the office is live again.
+\* code: control-plane/tick.ts finish
+DunOnDone(o) ==
+  /\ dun[o].on = "pending"
+  /\ boxes[asset[o]].power # "stopped"
+  /\ dun' = [dun EXCEPT ![o].on = "done"]
+  /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
+       lsub, claimed, op, intent, asset, epoch, web, adv, wh, poll, pm, fm,
+       fin, crashes, steals, drops, adoptedVia, rf,
+       lc, attn, boxes, fired, wrongOn>>
 
 -----------------------------------------------------------------------------
 
@@ -1002,7 +1232,8 @@ Crash ==
   /\ fin' = [o \in Offices |-> [w \in Workers |-> "none"]]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
        lsub, claimed, op, intent, asset, lc, attn, epoch, boxes, steals, drops,
-       adoptedVia, fired>>
+       adoptedVia, fired,
+       dun, wrongOn>>
 
 Server(o) ==
   \/ RecordSession(o) \/ AdvanceApply(o) \/ PollFetch(o) \/ PollApply(o)
@@ -1012,13 +1243,16 @@ Server(o) ==
   \/ Deadline(o) \/ Install(o)
   \/ StallSweep(o)
   \/ LcOpen(o) \/ LcPowerOff(o) \/ LcPowerOffFatal(o) \/ LcCancelAsset(o)
+  \/ DunLease(o) \/ DunPowerOff(o) \/ DunOffDone(o) \/ DunRepair(o)
+  \/ DunPowerOn(o) \/ DunOnDone(o)
 
 Environment ==
   \/ \E o \in Offices :
        \/ OpenCheckout(o) \/ AdvanceFetch(o) \/ Sweep(o) \/ Takeover(o)
        \/ Steal(o)
        \/ \E k \in Sessions : Pay(o, k) \/ Expire(o, k)
-  \/ \E s \in Subs : Settles(s) \/ PaymentFails(s) \/ Recovers(s) \/ Cancels(s)
+  \/ \E s \in Subs : Settles(s) \/ PaymentFails(s) \/ RetriesStop(s)
+                        \/ Recovers(s) \/ Cancels(s)
   \/ \E id \in EventIds : Drop(id)
   \/ Crash
 
@@ -1054,6 +1288,9 @@ Fairness ==
        /\ WF_vars(LcOpen(o)) /\ WF_vars(LcPowerOff(o))
        /\ WF_vars(LcPowerOffFatal(o))
        /\ WF_vars(LcCancelAsset(o))
+       /\ WF_vars(DunLease(o)) /\ WF_vars(DunPowerOff(o))
+       /\ WF_vars(DunOffDone(o)) /\ WF_vars(DunRepair(o))
+       /\ WF_vars(DunPowerOn(o)) /\ WF_vars(DunOnDone(o))
   /\ \A p \in Procs : WF_vars(WhApply(p))
   /\ \A p \in Procs : WF_vars(\E id \in EventIds : WhFetch(p, id))
   /\ \A s \in Subs : WF_vars(RefreshFetch(s)) /\ WF_vars(RefreshApply(s))
@@ -1129,6 +1366,16 @@ NoOrphanCharge ==
   \A o \in Offices :
     Charged(o) ~> (asset[o] # NoBox \/ OrphanChargeTold(o) \/ Ended(o))
 
+\* P9: a paying office whose box is off gets it on again, or stops paying.
+PaysNow(o) == \E k \in Sessions : sub[<<o, k>>].st \in HEALTHY_STATUSES
+BoxOff(o) == asset[o] # NoBox /\ ~Running(asset[o])
+PaidComesBack ==
+  \A o \in Offices :
+    (PaysNow(o) /\ BoxOff(o)) ~> (Running(asset[o]) \/ ~PaysNow(o))
+
+\* P10: the repair opens no power_on for a subscription that is not paid up.
+ResumeOnlyPaid == wrongOn = {}
+
 -----------------------------------------------------------------------------
 (* Witnesses: each must be reachable (TLC reports it violated). *)
 
@@ -1151,6 +1398,26 @@ W_PolledStart ==
 W_Swept == ~\E o \in Offices : svc[o] = "deprovisioned"
 W_EndedWithBox == ~\E o \in Offices : Ended(o) /\ asset[o] # NoBox
 W_SecondGeneration == ~\E o \in Offices : res[o].k = 2 /\ res[o].st = "pending"
+
+\* The retries ended before the office had a box, and the failed power_off
+\* told a person.
+W_DunNoBox ==
+  ~\E o \in Offices : dun[o].off = "fatal" /\ "poweroff_fatal" \in attn[o]
+\* The payment ended a power_off that waited.
+W_OffCancelled == ~\E o \in Offices : dun[o].off = "cancelled"
+\* The office came back after its suspension.
+W_CameBack == ~\E o \in Offices : dun[o].on = "done" /\ Running(asset[o])
+\* Paid, then failed again: the office stays suspended with no resume open.
+W_FailedAgain ==
+  ~\E o \in Offices :
+      /\ Suspended(o) /\ dun[o].on = "none"
+      /\ lsub[<<o, dun[o].k>>].st = "past_due"
+      /\ lsub[<<o, dun[o].k>>].ep = "open"
+\* M17: the payment was applied and the power_off still waits.
+W_FiredM17 ==
+  ~\E o \in Offices :
+      /\ dun[o].off = "pending"
+      /\ lsub[<<o, dun[o].k>>].st \in HEALTHY_STATUSES
 
 \* Each surviving mutant's changed branch is taken: without these, a
 \* survivor check could hold on a mutant that never fired.

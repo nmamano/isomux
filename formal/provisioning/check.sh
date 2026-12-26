@@ -80,7 +80,7 @@ tlc() {
 # The spec's temporal properties; every other name is an invariant.
 temporal() {
   case $1 in
-    PaidGetsBox | EndedStops | NoOrphanBox | NoOrphanCharge) return 0 ;;
+    PaidGetsBox | EndedStops | NoOrphanBox | NoOrphanCharge | PaidComesBack) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -221,6 +221,11 @@ holds=(
   dropped-end:MCDropEnd:EndedStops
   poll-race:MCPollRace:EndedStops
   two-procs:MCTwoProcs:EndedStops
+  dunning-type:MCDunning:TypeOK
+  dunning-only-paid:MCDunning:ResumeOnlyPaid
+  dunning-comes-back:MCDunning:PaidComesBack
+  dunning-ended:MCDunning:EndedStops
+  dunning-early-type:MCDunningEarly:TypeOK
 )
 
 # <base cfg>:<witness> that TLC must reach.
@@ -235,6 +240,10 @@ witnesses=(
   MCSafe:W_PolledStart
   MCSafe:W_Swept
   MCSafe:W_SecondGeneration
+  MCDunning:W_OffCancelled
+  MCDunningEarly:W_DunNoBox
+  MCDunning:W_CameBack
+  MCDunning:W_FailedAgain
 )
 
 # <label>:<base cfg>:<property>: known gaps (README "Known gaps by design").
@@ -257,6 +266,9 @@ mutants=(
   'M16:"M16":MCRejectCrash:NoOrphanCharge'
   'M14M15-poll:"M14", "M15":MCPollRace:EndedStops'
   'M14M15-procs:"M14", "M15":MCTwoProcs:EndedStops'
+  'M17M18:"M17", "M18":MCDunning:PaidComesBack'
+  'M18:"M18":MCDunning:PaidComesBack'
+  'M19:"M19":MCDunning:ResumeOnlyPaid'
 )
 
 # <label>:<mutants>:<base cfg>:<property>:<witness>: the property still
@@ -274,6 +286,7 @@ survivors=(
   'M14-procs:"M14":MCTwoProcs:EndedStops:W_FiredM14'
   'M15-poll:"M15":MCPollRace:EndedStops:W_FiredM15'
   'M15-procs:"M15":MCTwoProcs:EndedStops:W_FiredM15'
+  'M17-alone:"M17":MCDunning:PaidComesBack:W_FiredM17'
 )
 
 selected() { [ $# -eq 0 ] || [[ " $* " == *" $label "* ]]; }

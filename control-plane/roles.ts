@@ -690,7 +690,9 @@ export const PROVISIONER_REACHABLE: readonly ReachableVerb[] = [
   {
     table: "operations",
     verb: "update",
-    via: "store.tryLease / renewLease / casOperation / flagDeadline",
+    via:
+      "store.tryLease / renewLease / casOperation / flagDeadline; " +
+      "stripe/suspension.ts cancelPendingSuspension, from the webhook and the refresh",
   },
   {
     table: "create_intents",

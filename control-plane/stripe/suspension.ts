@@ -9,6 +9,7 @@
 // ticker's no-handler-registered condition - a failed operation with attention
 // raised.
 
+import { clearAttentionIn } from "../attention.ts";
 import { deadlinesFor } from "../operations.ts";
 import type { Store } from "../store.ts";
 import type { SubscriptionRow } from "./billing-store.ts";
@@ -88,6 +89,66 @@ export async function requestSuspension(
     detail: `dunning episode ${episodeId}`,
   });
   return opId;
+}
+
+/**
+ * End the episode's suspension when it has not started, because the customer
+ * paid. Returns whether it did.
+ *
+ * Only a `pending` row: the ticker's lease moves it to `running` before the
+ * provider call, and one UPDATE decides which of the two came first. A
+ * suspension that started is left to finish, because the server may be off
+ * already; decidePaymentLifecycle then asks for the resume.
+ *
+ * Must run inside the caller's transaction, before anything there writes the
+ * instance row: the ticker locks an operation first and its instance second.
+ */
+export async function cancelPendingSuspension(
+  store: Store,
+  args: {
+    instanceId: string;
+    subscriptionId: string;
+    episodeId: string;
+    now: number;
+    actor: string;
+  },
+): Promise<boolean> {
+  if (!store.inTransaction()) {
+    throw new Error("cancelPendingSuspension must run inside a transaction");
+  }
+  const { instanceId, subscriptionId, episodeId, now, actor } = args;
+  const opId = suspensionOperationId(episodeId);
+  const cancelled = await store.sqlGet<{ id: string }>(
+    "update operations set status = 'failed', evidence = $1, evidence_at = $2, " +
+      "inactivity_flagged = 0, absolute_flagged = 0, updated_at = $2, " +
+      "version = version + 1 " +
+      "where id = $3 and instance_id = $4 and status = 'pending' returning id",
+    [
+      JSON.stringify({
+        reason: "superseded_by_payment",
+        subscription: subscriptionId,
+        episode: episodeId,
+      }),
+      now,
+      opId,
+      instanceId,
+    ],
+  );
+  if (!cancelled) return false;
+  // A deadline raise from a ticker that was down: nothing is overdue any more.
+  for (const open of await store.openReasons(instanceId)) {
+    if (open.source_op_id !== opId) continue;
+    await clearAttentionIn(store, instanceId, open.id, actor);
+  }
+  await store.appendAudit({
+    actor,
+    instance_id: instanceId,
+    action: "suspension_cancelled",
+    target: opId,
+    outcome: "succeeded",
+    detail: `dunning episode ${episodeId} recovered before the power-off ran`,
+  });
+  return true;
 }
 
 export interface SuspensionDeps {

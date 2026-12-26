@@ -2363,6 +2363,12 @@ insert permanently, terminal or not. An episode is reset only by an
 authoritative recovery, so a genuine second failure sequence months later gets a
 new identity and may suspend again.
 
+The recovery also ends the episode's `power_off` when it still waits
+(`cancelPendingSuspension`: `failed`, with the reason `superseded_by_payment`).
+One that a worker already leased is left to finish, because the server may be
+off by then; the lifecycle tick turns it on again (see "Resume, and the box that
+must never be resumed").
+
 ### Comped accounts and the lapse diversion
 
 A coupon ID IS NOT PROOF of a full discount. `payment_method_collection:
@@ -3381,8 +3387,17 @@ dunning-driven, the cached Stripe status is healthy, the instance is
 `suspended`, and no cancellation lifecycle has started. The fourth is the one
 that matters - a cancellation-retention box is ALSO suspended and ALSO has a
 succeeded power_off, and resuming it would restart a server the customer
-cancelled. The resume's id is derived from the dunning episode, so a redelivered
-recovery event cannot open a second one.
+cancelled. The cancellation of a subscription that an accepted restart replaced
+does not count: the office runs on the new one. The resume's id is derived from
+the dunning episode, so a redelivered recovery event cannot open a second one.
+
+Two callers ask for it. The payment does, in the webhook's or the refresh's
+transaction. The lifecycle tick's payment arm does too, for a payment that landed
+while the `power_off` ran: the office was not suspended yet, so the payment's own
+request was refused. The arm names the subscription stamped on that `power_off`,
+never another one of the office. The work schedule wakes the tick for it
+(`paymentScheduleSql`) and repeats every refusal of `requestResume` as SQL, so an
+office that must stay off does not keep the loop awake.
 
 The suspension it selects is the LATEST succeeded dunning power_off, decided by
 the `poweredOffAt` the handler recorded rather than by row order. Row order was

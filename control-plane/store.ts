@@ -48,6 +48,7 @@ import { invoiceDue } from "./enterprise-ddl.ts";
 import { WELCOME_MAILS_APPROVED } from "./welcome-mail-copy.ts";
 import {
   ASSET_GONE_REASON,
+  CANCELLATION_DELETES_SQL,
   LIFECYCLE_ASSET_GONE,
   LIFECYCLE_PROVIDER_CANCEL,
   PAYING_SQL,
@@ -2306,9 +2307,7 @@ export class Store {
         "and s.ended_at + case when s.cancellation_policy = 'launch' then 0 else $2 end <= $1 " +
         "and not exists (select 1 from operations o where o.id = " +
         "'op-power_off-cancel-' || s.id || '-' || s.ended_at::text)) " +
-        "or (i.service_state = 'suspended' and s.cancellation_policy = 'launch' " +
-        "and s.ended_at + $3 <= $1 and not exists (select 1 from operations o where o.id = " +
-        "'op-cancel_asset-cancel-' || s.id || '-' || s.ended_at::text)) " +
+        `or (${CANCELLATION_DELETES_SQL} and s.ended_at + $3 <= $1) ` +
         "or (a.asset_state in ('cancelled', 'absent') and i.service_state != 'deprovisioned'))) " +
         // lifecycle-asset-gone work the next pass would do: assetGoneAction on
         // every linked subscription that isCustomerCancellation rejects
@@ -2392,8 +2391,7 @@ export class Store {
         "(select 1 from operations o where o.id = 'op-power_off-cancel-' || s.id || '-' || s.ended_at::text) " +
         "union all select s.ended_at + $3 from subscriptions s join instances i on i.id = s.instance_id " +
         "where $10 = 1 and s.ended_at is not null and s.cancellation_reason = 'cancellation_requested' " +
-        "and s.cancellation_policy = 'launch' and i.service_state = 'suspended' and not exists " +
-        "(select 1 from operations o where o.id = 'op-cancel_asset-cancel-' || s.id || '-' || s.ended_at::text) " +
+        `and ${CANCELLATION_DELETES_SQL} ` +
         `${payment.times} ` +
         "union all select fence_expires_at from reinstatement_attempts r where $10 = 1 and state = 'opening' " +
         "and not exists (select 1 from operations o where o.id = 'op-checkout_expire-' || r.id) " +

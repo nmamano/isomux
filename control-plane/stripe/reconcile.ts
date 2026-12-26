@@ -34,7 +34,7 @@ import {
 import { decide, ownedFrom } from "./dunning.ts";
 import { GONE_STATES, PAYMENT_AFTER_DELETION } from "../lifecycle.ts";
 import { requestResume } from "../resume.ts";
-import { requestSuspension } from "./suspension.ts";
+import { cancelPendingSuspension, requestSuspension } from "./suspension.ts";
 import type {
   InvoiceSnapshot,
   SessionSnapshot,
@@ -505,6 +505,20 @@ async function applyDecision(
       );
     }
     current = afterEpisode;
+  }
+
+  // `row`, not `current`: the recovery has just cleared the episode's id.
+  if (decision.resume && row.episode_id && current.instance_id) {
+    const cancelled = await cancelPendingSuspension(store, {
+      instanceId: current.instance_id,
+      subscriptionId: current.id,
+      episodeId: row.episode_id,
+      now: input.now,
+      actor,
+    });
+    if (cancelled) {
+      report(`suspension cancelled for ${current.instance_id}: paid in time`);
+    }
   }
 
   await mirrorToInstance(store, current);

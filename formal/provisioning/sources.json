@@ -6,7 +6,7 @@
         "CUSTOMER_CANCELLATION_REASON": "aa319b73e0f654c1240b0c4fe42f566bb1aec1a4c7142b755acfdd6c4e58f34f",
         "GONE_STATES": "f9b981e5a270c2bd4d11ca34ac8fb18bc4f9a4ebd8777f64bd35e6c50c69d18c",
         "decideLifecycle": "4d3c5a53a83f2b1166a5a215780b2407c879cca82d45eba1fe2b8f78212cdf5c",
-        "decidePaymentLifecycle": "d11eb903df96cfa2a3e60a0cfd6841408e454ec0b2e78ac678d41da441259f9b"
+        "decidePaymentLifecycle": "059243e4686363b5d09ff65a3386c2150ee1fc03954d6c0716e444365c7ca85c"
       }
     },
     {
@@ -41,7 +41,7 @@
         "adoptAsset": "e48b41eded2afcb3cc22363561d254a4265cbb80121ebb7cf0f61e9a82bc9ae4",
         "adoptAssetIn": "0ffae1cef2ce9c5c799dcb750a486c8f18836df87487e7a3101d57cad3abe52b",
         "createInstanceHandler": "7585202094eeabe7856cc5b3debf5190ac8508c264a727672af8f31088f74a00",
-        "installCustomerKeyHandler": "03f5208794ac10104c3872a85a345392634865959bbb0b996aac68dbd0df33cd",
+        "installCustomerKeyHandler": "fe9251fd123583f6cabbe73f8c2a8897182c71bf9345701a19cae5c032b789bb",
         "persistAdoptionRefusal": "f9be3c80d9cb16d06a4a1309d72aa4829bef912eecaab42b944a0c3043c207b2",
         "quarantineFind": "0e352c4efc79b0c9960675f980fe069f911bced11dad086d828e2f24a8622354"
       }
@@ -66,6 +66,7 @@
     {
       "path": "control-plane/stripe/reconcile.ts",
       "symbols": {
+        "applyDecision": "d09acfdd7548b310005135bda36f011ec62588a46c17a3cb65b455615b713df1",
         "applyEvent": "a8ee5701f8e9275ecddaf0eabcd6de89c4fe722deeec151c311f4d1431de71cb",
         "applyFetchedStripeTruth": "aabe2e13d2600f6c1c362626c94f474acad7c61b7ae7af4fa998f79e33c842f7",
         "applyPolledCheckout": "090357e8074b2e1239e75f9057fd5bc3d1765fc4ae26a28afe4c84a3fac36e99",
@@ -102,7 +103,9 @@
     {
       "path": "control-plane/tick.ts",
       "symbols": {
-        "Ticker.evaluateDeadlines": "18325f51b8cdbcc1df9282529ec3a18f37069f3f58a452bd39df6ff9567c497b"
+        "Ticker.dispatch": "811353239f701d3f46cb69e43ed1d06f8a6b1152f03c26fb0ce4e130d04e7f6d",
+        "Ticker.evaluateDeadlines": "18325f51b8cdbcc1df9282529ec3a18f37069f3f58a452bd39df6ff9567c497b",
+        "Ticker.finish": "3d1591692985d1c1f0e8774de60485e2aa45832503e3715c0bba8402f97ad35a"
       }
     },
     {
@@ -126,6 +129,7 @@
     {
       "path": "control-plane/stripe/suspension.ts",
       "symbols": {
+        "cancelPendingSuspension": "b9c989518f58158f2a476545c8891ffc4106f3ef45322f429ff56067b3dc3b24",
         "powerOffHandler": "ab9c9fda378156407240672350b8f8dcc9ad38b68f9eb3ace5ae79ae5494a91e",
         "requestSuspension": "dfe6a4078d9b44175b4ffbf16a10fd7e2ed1118e59f07708f0c7caca778d3bd9"
       }
@@ -140,6 +144,19 @@
       "path": "control-plane/provisioning-stall.ts",
       "symbols": {
         "sweepProvisioningStalls": "673a121ab2bdfc63f15795247fc9550a7aa4ec627fd8b38afd726a645cf3cd82"
+      }
+    },
+    {
+      "path": "control-plane/resume.ts",
+      "symbols": {
+        "powerOnHandler": "f628dcd622eca58e632dea286a19afa32b60947b0e6c9a288425b1bde33c352e",
+        "requestResume": "395e76b25179a093f8e2ecf9e8e2fb08bb00999bbb72f361a1f6aeb81961b561"
+      }
+    },
+    {
+      "path": "control-plane/stripe/dunning.ts",
+      "symbols": {
+        "decide": "c405c475a52866105c9a3c2f09a8157b397169a5c9dda2e375f9053cb2b6ec07"
       }
     }
   ]

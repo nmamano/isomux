@@ -132,6 +132,7 @@ describe("the subscription insert", () => {
       "enterprise-invoices.test.ts",
       "exercises/cancel-live.ts",
       "lifecycle-tick.test.ts",
+      "paid-in-power-off.test.ts",
       "payment-lifecycle-tick.test.ts",
       "payment-notice.test.ts",
       "plan-price-check.test.ts",
