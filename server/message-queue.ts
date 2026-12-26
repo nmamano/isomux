@@ -1367,7 +1367,9 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       text: msg.text,
       ...(msg.sdkText ? { sdkText: msg.sdkText } : {}),
       ...(msg.native ? { native: true } : {}),
-      ...(queuedDuringBusyTurn ? { queuedDuringBusyTurn: true } : {}),
+      ...(queuedDuringBusyTurn
+        ? { queuedDuringBusyTurn: opts?.callWords ? "own_call" : true }
+        : {}),
       ...(msg.scheduledFor !== undefined
         ? { scheduledFor: msg.scheduledFor }
         : {}),

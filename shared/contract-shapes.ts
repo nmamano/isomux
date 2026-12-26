@@ -404,9 +404,9 @@ export interface SendMessageReq {
   // any other call → 400 call_not_supported.
   call?: boolean;
   // With `call: true` only (else 400 call_not_supported): the member spoke
-  // over the agent's answer, and these are about the last words of it that
-  // they heard. "" when they heard almost nothing. At most
-  // MAX_CALL_HEARD_CHARS (shared/voice.ts).
+  // over an answer of the agent, or before it was read, and these are about the
+  // last words of the agent that they heard. "" when they heard almost nothing
+  // on this call. At most MAX_CALL_HEARD_CHARS (shared/voice.ts).
   callHeard?: string;
   // AGENT branch only: interrupt the receiver's in-flight turn
   // so this message lands now instead of after it. Enqueue and interrupt happen

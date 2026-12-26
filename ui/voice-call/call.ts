@@ -46,8 +46,8 @@ export const RESEND_AFTER_MS = 1_000;
 export const MAX_SPOKEN_CHARS = 2_000;
 // A turn's end counts after this, when its last entries are in.
 export const TURN_SETTLE_MS = 300;
-// An answer that is ready while newer words are with the agent waits this long
-// for the newer answer, so that both are told as one.
+// An answer that comes after the member's newest words went, and is not the
+// answer to them, waits this long for that one, so that both are told as one.
 export const JOIN_WAIT_MS = 6_000;
 export const MAX_HEARD_CHARS = MAX_CALL_HEARD_CHARS;
 
@@ -147,9 +147,9 @@ export interface CallDeps {
   // Resolves when the session is ready to take sound.
   connect(events: VoiceSessionEvents): Promise<VoiceSession>;
   // The member's words to the agent, marked as spoken. Rejects when the office
-  // did not take them; a second call with the same id is safe. heard: the
-  // member spoke over an answer, and these are about the last words of it that
-  // they heard ("": almost nothing).
+  // did not take them; a second call with the same id is safe. heard: an answer
+  // was cut or not read, because the member spoke, and these are about the last
+  // words of the agent that they heard ("": almost nothing on this call).
   send(text: string, clientMessageId: string, heard?: string): Promise<void>;
   read(text: string, events: ReadingEvents): Reading;
   // The short sign that the member was heard.
@@ -235,9 +235,17 @@ interface Outgoing {
   id: string;
   text: string;
   heard?: string;
+  // The answers that it makes old: they are not read when the office takes it.
+  skipped: Answer[];
   tried: boolean;
   // Set after a failure: when to try again.
   retryAt: number | null;
+}
+
+// What waits to be read in the place of a turn's end. line: of the office.
+interface Answer {
+  text: string;
+  line: boolean;
 }
 
 // Texts of a turn that still runs, to read out now.
@@ -351,12 +359,14 @@ export class VoiceCall {
   // The tone is to come, and it came with nothing read out since.
   private toneDue = false;
   private toned = false;
-  // Of the last answer that was cut, for the member's next message.
-  private heard: string | undefined;
+  // How far the member heard the agent's own words on this call, and whether
+  // they spoke over an answer and the agent does not know it yet.
+  private heardTo: Place | null = null;
+  private spokenOver = false;
   // What waits to be read: the office's lines, and the ends of the agent's
   // turns in order.
   private lines: string[] = [];
-  private answers: { text: string; line: boolean }[] = [];
+  private answers: Answer[] = [];
   private answersSince = -Infinity;
 
   private outgoing: Outgoing[] = [];
@@ -453,7 +463,11 @@ export class VoiceCall {
     // A subagent's steps are not the agent's own.
     if (entry.metadata?.subagent) return;
     if (entry.kind === "user_message") {
-      const { clientMessageId: id, starts } = entry.metadata ?? {};
+      const {
+        clientMessageId: id,
+        starts,
+        lastAnswerUnread,
+      } = entry.metadata ?? {};
       const mine = typeof id === "string" && this.mine.has(id);
       if (mine && (starts === "nothing" || starts === "handoffNote"))
         this.unanswered.delete(id);
@@ -468,6 +482,7 @@ export class VoiceCall {
         this.turn.engineCommand = starts === "engineCommand";
         this.turn.ends = false;
         this.turn.ids.push(id);
+        if (lastAnswerUnread) this.takeAnswers();
       } else if (!entry.metadata?.handoff) this.turn.others = true;
       // Else it is the agent's own note, which starts its new session.
       return;
@@ -517,6 +532,9 @@ export class VoiceCall {
   chatCleared(): void {
     if (this.ended) return;
     this.noteNext = false;
+    // The new session did not write what the member heard.
+    this.heardTo = null;
+    this.spokenOver = false;
     this.finishTurn(this.turn.endedAt === null);
   }
 
@@ -859,7 +877,9 @@ export class VoiceCall {
     if (
       this.words.length === 0 ||
       this.memberSpeaks(now) ||
-      now - this.wordsAt < WORDS_SETTLE_MS
+      now - this.wordsAt < WORDS_SETTLE_MS ||
+      // The answer of a turn that just ended counts as ready before them.
+      this.turn.endedAt !== null
     )
       return;
     this.sendWords();
@@ -871,10 +891,26 @@ export class VoiceCall {
     const id = this.deps.newId();
     this.mine.add(id);
     this.unanswered.set(id, this.deps.now());
-    const { heard } = this;
-    this.heard = undefined;
-    this.outgoing.push({ id, text, heard, tried: false, retryAt: null });
+    const skipped = this.takeAnswers();
+    const heard =
+      this.spokenOver || skipped.length > 0 ? this.lastHeard() : undefined;
+    this.spokenOver = false;
+    this.outgoing.push({
+      id,
+      text,
+      heard,
+      skipped,
+      tried: false,
+      retryAt: null,
+    });
     this.sendNext();
+  }
+
+  // The agent's answers that wait, to be read no more. The office's lines stay.
+  private takeAnswers(): Answer[] {
+    const taken = this.answers.filter(({ line }) => !line);
+    this.answers = this.answers.filter(({ line }) => line);
+    return taken;
   }
 
   // One at a time, so the words arrive in order.
@@ -894,6 +930,7 @@ export class VoiceCall {
           this.outgoing.shift();
           this.unanswered.delete(next.id);
           this.deps.draft(next.text);
+          this.notTaken(next);
           if (!this.ended) this.lines.push(this.deps.line("notSent"));
         } else {
           next.tried = true;
@@ -903,6 +940,16 @@ export class VoiceCall {
         this.sendNext();
       },
     );
+  }
+
+  // The agent does not learn from it what was not read: the message behind it
+  // says so, or the answers are read.
+  private notTaken({ heard, skipped }: Outgoing): void {
+    const behind = this.outgoing[0];
+    if (behind) {
+      behind.skipped.unshift(...skipped);
+      behind.heard ??= heard;
+    } else this.answers.unshift(...skipped);
   }
 
   private retrySend(now: number): void {
@@ -949,12 +996,28 @@ export class VoiceCall {
       return;
     }
     if (telling.line) return;
-    const text = endAtWord(telling.text, at);
-    this.heard =
-      text.length <= MAX_HEARD_CHARS
-        ? text
-        : // Not from the middle of a word.
-          text.slice(-MAX_HEARD_CHARS).replace(/^\S{0,30}\s+/, "");
+    this.spokenOver = true;
+    this.heardUpTo(telling.text, at);
+  }
+
+  // Less than a word is nothing.
+  private heardUpTo(text: string, at: number): void {
+    if (endAtWord(text, at)) this.heardTo = { text, at };
+  }
+
+  // About the last words of the agent that the member heard.
+  private lastHeard(): string {
+    if (!this.heardTo) return "";
+    const { text, at } = this.heardTo;
+    // cut() ends a long answer with a line of the office.
+    const rest = `\n\n${this.deps.line("rest")}`;
+    const from = text.lastIndexOf(rest, at);
+    const inRest = from >= 0 && at <= from + rest.length;
+    const heard = endAtWord(text, inRest ? from : at);
+    return heard.length <= MAX_HEARD_CHARS
+      ? heard
+      : // Not from the middle of a word.
+        heard.slice(-MAX_HEARD_CHARS).replace(/^\S{0,30}\s+/, "");
   }
 
   // An update that made no sound yet. While its turn runs it can be due again;
@@ -1010,7 +1073,7 @@ export class VoiceCall {
 
   // The answers that wait, as one text, as far as one request takes them. An
   // office line among them is read by itself.
-  private nextAnswers(): { text: string; line: boolean } {
+  private nextAnswers(): Answer {
     const first = this.answers.shift()!;
     let { text } = first;
     while (!first.line && this.answers[0]?.line === false) {
@@ -1055,6 +1118,7 @@ export class VoiceCall {
     this.telling = null;
     this.saidAt = this.deps.now();
     if (at > 0) this.lastPlace = { text, at };
+    if (!line) this.heardUpTo(text, at);
     if (whole) {
       if (this.view.voice === "none") this.setVoice("browser");
     } else if (at === 0) this.setVoice("none");
@@ -1082,7 +1146,8 @@ export class VoiceCall {
     this.deps.tone();
   }
 
-  // Newer words are with the agent, in a turn that has not turned into work.
+  // The member's newest words are with the agent, in a turn that has not turned
+  // into work.
   private newerAnswerComes(now: number): boolean {
     if (this.turn.tools || this.unanswered.size === 0) return false;
     const since = Math.max(this.answersSince, ...this.unanswered.values());

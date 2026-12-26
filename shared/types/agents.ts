@@ -221,8 +221,10 @@ export interface QueuedMessage {
   native?: boolean;
   // True when the message landed while the agent was busy (thinking /
   // tool_executing). Used at flush time to warn the agent that the sender
-  // hadn't yet seen its most recent reply when sending this.
-  queuedDuringBusyTurn?: boolean;
+  // hadn't yet seen its most recent reply when sending this. "own_call": spoken
+  // words that waited behind that member's own call turn, so what the call had
+  // not read of its answer is not read (CALL_UNREAD_NOTE).
+  queuedDuringBusyTurn?: boolean | "own_call";
   // Set when this message was created by the scheduled-message scheduler (a
   // sender agent's earlier POST with deliverAt): the epoch-ms time it was
   // scheduled to fire. Used at flush time to mark the message as scheduled -

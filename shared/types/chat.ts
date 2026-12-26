@@ -169,6 +169,10 @@ export type LogEntryMetadata = Record<string, unknown> & {
   // The sign-in cards that notice shows the agent's owner.
   providerLogins?: ("claude" | "codex")[];
   starts?: UserEntryStarts;
+  // On the entries of a turn that starts with a member's spoken words: the
+  // agent was told that what a call had not yet read of its last answer is not
+  // read (CALL_UNREAD_NOTE). So the call drops it.
+  lastAnswerUnread?: true;
 };
 
 // metadata.starts of a user_message entry whose turn is not an ordinary answer

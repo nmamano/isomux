@@ -88,6 +88,7 @@ import {
 } from "../shared/types.ts";
 import { askReplyNote } from "./ask-wire.ts";
 import {
+  CALL_UNREAD_NOTE,
   formatPrefix,
   defuseFileMentions,
   defuseSenderLabels,
@@ -814,6 +815,7 @@ export const CARRIED_NOTE_ONE =
 export const CARRIED_NOTE_OTHER =
   "[Note: these messages were sent before a conversation change, so they may refer to context you do not have.]";
 export { TOOL_BOUNDARY_NOTE } from "./message-queue.ts";
+export { CALL_UNREAD_NOTE };
 
 export function createAgentManager(deps: ManagerDeps) {
   const getBackend = deps.resolveBackend;
@@ -7770,22 +7772,28 @@ export function createAgentManager(deps: ManagerDeps) {
           carriedCount === 1 ? CARRIED_NOTE_ONE : CARRIED_NOTE_OTHER,
         );
       const causes = new Set(noteItems.map((m) => m.interruptCause));
+      let lastAnswerUnread = false;
       if (causes.has("member_send_now")) {
         promptParts.push(MEMBER_INTERRUPT_NOTE);
       } else if (causes.has("agent_steer")) {
         promptParts.push(AGENT_INTERRUPT_NOTE);
       } else if (causes.has("call_words")) {
         promptParts.push(CALL_WORDS_NOTE);
-      } else if (
-        busyCount > 0 &&
-        // On a call each answer is read to the member (CALL_NOTE).
-        !noteItems.every((m) => m.sender.kind === "user" && m.sender.call)
-      ) {
-        const note =
-          busyCount === 1
-            ? `[Note: this message was queued while you were processing your previous turn - the sender had not seen your most recent reply when they sent it.]`
-            : `[Note: these messages were queued while you were processing your previous turn - the sender had not seen your most recent reply when they sent them.]`;
-        promptParts.push(note);
+      } else if (busyCount > 0) {
+        // A call reads the answer of any other turn to the member (CALL_NOTE).
+        if (
+          !noteItems.every((m) => m.sender.kind === "user" && m.sender.call)
+        ) {
+          const note =
+            busyCount === 1
+              ? `[Note: this message was queued while you were processing your previous turn - the sender had not seen your most recent reply when they sent it.]`
+              : `[Note: these messages were queued while you were processing your previous turn - the sender had not seen your most recent reply when they sent them.]`;
+          promptParts.push(note);
+        }
+        lastAnswerUnread = noteItems.some(
+          (m) => m.queuedDuringBusyTurn === "own_call",
+        );
+        if (lastAnswerUnread) promptParts.push(CALL_UNREAD_NOTE);
       }
       for (const m of items) {
         promptParts.push(native ? m.text : queuedItemText(m, agentId));
@@ -7818,7 +7826,12 @@ export function createAgentManager(deps: ManagerDeps) {
             // A cancel cannot take them out meanwhile (run.batch), so every
             // item logged here reached the SDK. Runs synchronously inside
             // runAgentTurn after session.send resolves.
-            logDeliveredItems(agentId, managed, items);
+            logDeliveredItems(
+              agentId,
+              managed,
+              items,
+              lastAnswerUnread ? { lastAnswerUnread } : undefined,
+            );
             drainQueueItems(agentId, managed, new Set(items));
             if (usageHeadsUp) logUsageHeadsUp(managed, usageHeadsUp);
           },

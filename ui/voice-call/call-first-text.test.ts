@@ -204,7 +204,8 @@ describe("the first text after the member's words", () => {
   });
 
   // It is read, with no sound yet, when the turn ends. Then the member speaks,
-  // and the next turn answers them: what is told with that answer.
+  // and the next turn answers them. "": the agent learns that an answer was not
+  // heard. A text that is no answer goes with no word about it.
   const bye = () => [tool(), system("systemEntries.callEnding"), result()];
   const stop = () => system("systemEntries.interrupted");
   const ends = (d: Desk) => d.agent(false);
@@ -212,34 +213,32 @@ describe("the first text after the member's words", () => {
     d.call.chatCleared();
     d.agent(false);
   };
-  const over: [string, Entry[], (d: Desk) => void, string[]][] = [
-    ["it was the answer", [], ends, [`${ANSWER} ${NEWER}`]],
+  const over: [string, Entry[], (d: Desk) => void, "" | undefined, string[]][] =
     [
-      "it was a part of the answer",
-      [text("And eggs.")],
-      ends,
-      [`${ANSWER} And eggs. ${NEWER}`],
-    ],
-    [
-      "a tool ran after it",
-      [tool(), result(), text("Two eggs.")],
-      ends,
-      [`Two eggs. ${NEWER}`],
-    ],
-    ["the turn was stopped", [stop()], ends, [NEWER]],
-    ["the turn failed", [error()], ends, [lineOf("failed"), NEWER]],
-    ["the chat was cleared", [], clears, [NEWER]],
-    ["the agent ended the call", bye(), ends, [`${ANSWER} ${NEWER}`]],
-    [
-      "the agent ended the call and its session",
-      bye(),
-      clears,
-      [`${ANSWER} ${NEWER}`],
-    ],
-  ];
+      ["it was the answer", [], ends, "", [NEWER]],
+      ["it was a part of the answer", [text("And eggs.")], ends, "", [NEWER]],
+      [
+        "a tool ran after it",
+        [tool(), result(), text("Two eggs.")],
+        ends,
+        "",
+        [NEWER],
+      ],
+      ["the turn was stopped", [stop()], ends, undefined, [NEWER]],
+      [
+        "the turn failed",
+        [error()],
+        ends,
+        undefined,
+        [lineOf("failed"), NEWER],
+      ],
+      ["the chat was cleared", [], clears, undefined, [NEWER]],
+      ["the agent ended the call", bye(), ends, "", [NEWER]],
+      ["the agent ended the call and its session", bye(), clears, "", [NEWER]],
+    ];
   it.each(over)(
-    "is told with the newer answer only as a part of an answer, when the member spoke before it sounded: %s",
-    async (_what, entries, end, told) => {
+    "is not told again when the member spoke before it sounded and its turn was over: %s",
+    async (_what, entries, end, heard, told) => {
       const d = await begun(ANSWER);
       for (const e of entries) d.entry(e);
       end(d);
@@ -247,6 +246,7 @@ describe("the first text after the member's words", () => {
       expect(d.said()).toEqual([ANSWER]);
       const id = await d.ask("And where are you");
       expect(d.readings[0].stopped).toBe(true);
+      expect(d.sent[1].heard).toBe(heard);
       await d.turn(user({ clientMessageId: id }), text(NEWER));
       for (const _ of told) {
         await d.tells();

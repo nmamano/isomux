@@ -10,11 +10,11 @@
 // conversation that is still on screen must not count.
 
 import type { LogEntry } from "../shared/types.ts";
-import { formatPrefix } from "../shared/identity.ts";
+import { CALL_UNREAD_NOTE, formatPrefix } from "../shared/identity.ts";
 
-// The text a log user message was sent to the backend with: the sender
-// prefix plus `metadata.sdkText` (the expanded prompt of a skill slash
-// command) or else the content.
+// The text a log user message was sent to the backend with: the note about an
+// answer that was not read, if any, the sender prefix, and `metadata.sdkText`
+// (the expanded prompt of a skill slash command) or else the content.
 export function editLogUserText(entry: LogEntry): string {
   const username = entry.metadata?.username as string | undefined;
   const device = entry.metadata?.device as string | undefined;
@@ -22,7 +22,10 @@ export function editLogUserText(entry: LogEntry): string {
     (entry.metadata?.sdkText as string | undefined) ?? entry.content;
   const call = entry.metadata?.call === true;
   const callHeard = entry.metadata?.callHeard as string | undefined;
-  return `${formatPrefix({ username, device, call, callHeard })}${sdkText}`;
+  const note = entry.metadata?.lastAnswerUnread
+    ? `${CALL_UNREAD_NOTE}\n\n`
+    : "";
+  return `${note}${formatPrefix({ username, device, call, callHeard })}${sdkText}`;
 }
 
 export interface EditLogUser {

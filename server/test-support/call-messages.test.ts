@@ -38,7 +38,11 @@ import {
   clearTestManagedOfficeEnv,
   setTestManagedOfficeEnv,
 } from "./managed-office-env.ts";
-import { CALL_WORDS_NOTE, MEMBER_INTERRUPT_NOTE } from "../agent-manager.ts";
+import {
+  CALL_UNREAD_NOTE,
+  CALL_WORDS_NOTE,
+  MEMBER_INTERRUPT_NOTE,
+} from "../agent-manager.ts";
 import { CALL_NOTE, formatPrefix } from "../../shared/identity.ts";
 import { MAX_CALL_HEARD_CHARS, VOICE_KEY_NAMES } from "../../shared/voice.ts";
 import type { AgentInfo, LogEntry } from "../../shared/types.ts";
@@ -156,6 +160,34 @@ const entryOf = (o: Office, id: string, text: string): LogEntry | undefined =>
   o.srv.agentManager
     .getAgentLogs(id)
     .find((e) => e.kind === "user_message" && e.content === text);
+
+// The agent knows that the call reads its last answer no more, and the page
+// knows that it does: never one without the other.
+function unread(o: Office, id: string, text: string) {
+  const sent = sentTexts(o.srv, id).findLast((t) => t.endsWith(text))!;
+  return {
+    note: sent.includes(CALL_UNREAD_NOTE),
+    mark: entryOf(o, id, text)!.metadata?.lastAnswerUnread,
+  };
+}
+const TOLD = { note: true, mark: true as const };
+const UNTOLD = { note: false, mark: undefined };
+
+// The running turn runs a tool.
+const runTool = async (o: Office, id: string, session: FakeSession) => {
+  session.push({
+    kind: "tool_call",
+    toolUseId: "t1",
+    name: "Bash",
+    input: { command: "ls" },
+  });
+  session.push({ kind: "tool_result", toolUseId: "t1", content: "done" });
+  await waitUntil(
+    () =>
+      o.srv.agentManager.getAgentLogs(id).some((e) => e.kind === "tool_result"),
+    "the tool ran",
+  );
+};
 
 // `text` waits: the running turn goes on, and the text goes out at its end.
 async function expectWaits(
@@ -348,49 +380,77 @@ describe("the mark of a call message", () => {
 
   // The edit finds its message in the engine's own history by the whole text
   // that was sent, note included.
-  it("lets the member correct the words later: the edit finds the message and is typed text", async () => {
-    const claudeHome = join(STATE_ROOT, "claude-home-call");
-    setTestManagedOfficeEnv({ CLAUDE_CONFIG_DIR: claudeHome });
-    const o = await office({
-      session: { onSend: (_t, _a, s) => s.completeTurn({ text: "ok" }) },
-      forkResult: {
-        kind: "fork",
-        sessionId: "call-fork",
-        forkedFromSessionId: "call-parent",
-      },
-    });
-    const agent = await o.spawn("Asker", "claude");
-    await say(o, agent.id, "Book the bass", { callHeard: "milk and" });
-    await idle(o, agent.id);
-    const [recorded] = sentTexts(o.srv, agent.id);
-    o.backend.sessionMessages = [
-      { uuid: "u-1", role: "user", text: recorded },
-      { uuid: "a-1", role: "assistant", text: "ok" },
-    ];
-    const dir = claudeProjectDir(agent.cwd, { CLAUDE_CONFIG_DIR: claudeHome });
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "call-fork.jsonl"), "");
+  it.each([
+    ["sent to an agent at rest", false],
+    ["that waited behind the call's turn", true],
+  ])(
+    "lets the member correct words %s later: the edit finds the message and is typed text",
+    async (_when, waits) => {
+      const claudeHome = join(STATE_ROOT, "claude-home-call");
+      setTestManagedOfficeEnv({ CLAUDE_CONFIG_DIR: claudeHome });
+      const o = await office({
+        session: {
+          onSend: (text, _a, s) => {
+            if (!text.endsWith("Look in the list"))
+              s.completeTurn({ text: "ok" });
+          },
+        },
+        forkResult: {
+          kind: "fork",
+          sessionId: "call-fork",
+          forkedFromSessionId: "call-parent",
+        },
+      });
+      const agent = await o.spawn("Asker", "claude");
+      if (waits) {
+        await say(o, agent.id, "Look in the list");
+        const session = await running(o, agent.id, "Look in the list");
+        await runTool(o, agent.id, session);
+        await say(o, agent.id, "Book the bass", { callHeard: "milk and" });
+        expect(attemptsOf(o, agent.id)).toHaveLength(1);
+        session.completeTurn({ text: "ok" });
+        await waitUntil(
+          () => entryOf(o, agent.id, "Book the bass") !== undefined,
+          "the words went out",
+        );
+      } else await say(o, agent.id, "Book the bass", { callHeard: "milk and" });
+      await idle(o, agent.id);
+      expect(unread(o, agent.id, "Book the bass")).toEqual(
+        waits ? TOLD : UNTOLD,
+      );
+      const sent = sentTexts(o.srv, agent.id);
+      const target = `u-${sent.length - 1}`;
+      o.backend.sessionMessages = sent.flatMap((text, i) => [
+        { uuid: `u-${i}`, role: "user" as const, text },
+        { uuid: `a-${i}`, role: "assistant" as const, text: "ok" },
+      ]);
+      const dir = claudeProjectDir(agent.cwd, {
+        CLAUDE_CONFIG_DIR: claudeHome,
+      });
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "call-fork.jsonl"), "");
 
-    const r = await call(
-      o.srv,
-      "PATCH",
-      `/api/agents/${agent.id}/messages/${entryOf(o, agent.id, "Book the bass")!.id}`,
-      { rawSessionId: o.owner.rawSessionId },
-      { json: { newText: "Book the bus" } },
-    );
-    expect(r.status).toBe(200);
-    await waitUntil(
-      () => has(sentTexts(o.srv, agent.id), "Book the bus"),
-      "the edited message went out",
-    );
-    // Found in the history, not taken for one the engine never got (null).
-    expect(o.srv.fakeBackend.lastForkTarget).toBe("u-1");
-    expect(sentTexts(o.srv, agent.id).at(-1)).toBe(
-      `${formatPrefix({ username: o.owner.username })}Book the bus`,
-    );
-    const { metadata } = entryOf(o, agent.id, "Book the bus")!;
-    expect(metadata?.call).toBeUndefined();
-  });
+      const r = await call(
+        o.srv,
+        "PATCH",
+        `/api/agents/${agent.id}/messages/${entryOf(o, agent.id, "Book the bass")!.id}`,
+        { rawSessionId: o.owner.rawSessionId },
+        { json: { newText: "Book the bus" } },
+      );
+      expect(r.status).toBe(200);
+      await waitUntil(
+        () => has(sentTexts(o.srv, agent.id), "Book the bus"),
+        "the edited message went out",
+      );
+      // Found in the history, not taken for one the engine never got (null).
+      expect(o.srv.fakeBackend.lastForkTarget).toBe(target);
+      expect(sentTexts(o.srv, agent.id).at(-1)).toBe(
+        `${formatPrefix({ username: o.owner.username })}Book the bus`,
+      );
+      const { metadata } = entryOf(o, agent.id, "Book the bus")!;
+      expect(metadata?.call).toBeUndefined();
+    },
+  );
 });
 
 describe("a call message is only text", () => {
@@ -476,23 +536,6 @@ describe("a call message is only text", () => {
 });
 
 describe("a call message to a working agent", () => {
-  const runTool = async (o: Office, id: string, session: FakeSession) => {
-    session.push({
-      kind: "tool_call",
-      toolUseId: "t1",
-      name: "Bash",
-      input: { command: "ls" },
-    });
-    session.push({ kind: "tool_result", toolUseId: "t1", content: "done" });
-    await waitUntil(
-      () =>
-        o.srv.agentManager
-          .getAgentLogs(id)
-          .some((e) => e.kind === "tool_result"),
-      "the tool ran",
-    );
-  };
-
   it("interrupts a turn of the same member's call messages, again and again, and waits once a tool ran", async () => {
     const o = await office();
     const agent = await o.spawn("Asker");
@@ -507,23 +550,22 @@ describe("a call message to a working agent", () => {
       const text = sentTexts(o.srv, agent.id).at(-1)!;
       expect(text.startsWith(CALL_WORDS_NOTE)).toBe(true);
       expect(text).not.toContain(MEMBER_INTERRUPT_NOTE);
+      expect(unread(o, agent.id, words)).toEqual(UNTOLD);
     }
     // This engine takes nothing inside a turn, so the words must not cut it.
     await runTool(o, agent.id, session);
     await say(o, agent.id, "also the cellar");
     await expectWaits(o, agent.id, session, "also the cellar");
-    // Every answer is read out, so no note says that the last one was not seen.
-    expect(
-      sentTexts(o.srv, agent.id)
-        .at(-1)!
-        .startsWith(
-          formatPrefix({ username: o.owner.username, call: true }).trimEnd(),
-        ),
-    ).toBe(true);
+    expect(unread(o, agent.id, "also the cellar")).toEqual(TOLD);
+    // One note about it, not the general one too.
+    const label = formatPrefix({ username: o.owner.username, call: true });
+    const waited = sentTexts(o.srv, agent.id).at(-1)!;
+    expect(waited.startsWith(`${CALL_UNREAD_NOTE}\n\n${label}`)).toBe(true);
 
     // The tool was the last turn's: this one has run none.
     await say(o, agent.id, "and the garage");
     await running(o, agent.id, "and the garage");
+    expect(unread(o, agent.id, "and the garage")).toEqual(UNTOLD);
   });
 
   // The first words never ran, so nothing was stopped and no note says so.
@@ -654,6 +696,8 @@ describe("a call message to a working agent", () => {
     expect(inside).toContain(CALL_NOTE);
     expect(inside).toContain('"I will"');
     expect(inside.endsWith("No, keep them")).toBe(true);
+    // The answer of this turn is the answer to them too.
+    expect(inside).not.toContain(CALL_UNREAD_NOTE);
     // The page knows its own turn by the attempt id, and the chat offers no
     // edit on an entry with this delivery.
     expect(entryOf(o, agent.id, "No, keep them")!.metadata).toMatchObject({
@@ -661,6 +705,9 @@ describe("a call message to a working agent", () => {
       clientMessageId: "at-1",
       delivery: "tool_boundary",
     });
+    expect(entryOf(o, agent.id, "No, keep them")!.metadata).not.toHaveProperty(
+      "lastAnswerUnread",
+    );
     expect([session.abortCount, session.closed]).toEqual([0, false]);
     session.completeTurn();
     await idle(o, agent.id);
@@ -671,12 +718,41 @@ describe("a call message to a working agent", () => {
     // No next step in the turn: the words start the next one.
     await say(o, agent.id, "What is left");
     const next = await running(o, agent.id, "What is left");
+    // The agent was at rest: whether the answer was heard is in callHeard.
+    expect(unread(o, agent.id, "What is left")).toEqual(UNTOLD);
     await runTool(o, agent.id, next);
     await say(o, agent.id, "In the fridge");
     await sleep(50);
     expect([next.abortCount, next.closed]).toEqual([0, false]);
     next.completeTurn();
     await running(o, agent.id, "In the fridge");
+    expect(unread(o, agent.id, "In the fridge")).toEqual(TOLD);
+  });
+
+  it("starts the next turn together with another message, and both notes are there", async () => {
+    const o = await office();
+    const agent = await o.spawn("Asker");
+    const other = await o.spawn("Other");
+    await say(o, agent.id, "What is left");
+    const session = await running(o, agent.id, "What is left");
+    await runTool(o, agent.id, session);
+    await say(o, agent.id, "In the fridge");
+    await send(
+      o,
+      agent.id,
+      { text: "from an agent" },
+      { bearer: getAgentTokenRaw(other.id)! },
+    );
+    session.completeTurn();
+    await running(o, agent.id, "from an agent");
+    const text = sentTexts(o.srv, agent.id).at(-1)!;
+    expect(text).toContain("In the fridge");
+    expect(text).toContain(CALL_UNREAD_NOTE);
+    // The agent's message did not see that answer either.
+    expect(text).toContain("the sender had not seen your most recent reply");
+    expect(
+      entryOf(o, agent.id, "In the fridge")!.metadata?.lastAnswerUnread,
+    ).toBe(true);
   });
 
   // Codex: a long command can run on, so the words do not wait for the next
@@ -759,6 +835,12 @@ describe("a call message to a working agent", () => {
           inside: null,
         });
         await expectWaits(o, agent.id, session, "new words", what);
+        // That turn's answer is not to older words of this call.
+        expect({ what, tool, ...unread(o, agent.id, "new words") }).toEqual({
+          what,
+          tool,
+          ...UNTOLD,
+        });
       }
     }
 
@@ -775,6 +857,7 @@ describe("a call message to a working agent", () => {
     );
     await say(o, agent.id, "new words");
     await expectWaits(o, agent.id, session, "new words");
+    expect(unread(o, agent.id, "new words")).toEqual(UNTOLD);
   });
 
   it("is not cut by typed words", async () => {

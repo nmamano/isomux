@@ -7,18 +7,25 @@ import { messagingAppName } from "./messaging.ts";
 
 // After the label of a message that was spoken on a call (task d49f6630).
 export const CALL_NOTE =
-  "[Spoken on a call: words can be misheard. For something hard to undo, or that goes outside the office, wait for a typed or clicked OK, never a spoken one. Your text is read to them word for word, and nothing else is said in your name. Before your first tool call, write one short line: it is read at once, while you work. When the work takes long, write a new one. The text after your last tool call is your answer: put all they need in it, in about 3 to 5 spoken sentences with no lists, and do not repeat the short line. If you need no tool, just answer. Do not repeat an answer from an earlier turn, unless they ask for it. When they say that the call is over, end it (your end_call tool, or POST /api/agents/<your id>/end-call) with no line before it, then say goodbye: the call ends when that is read. If you have neither, ask them to press Hang up.]";
+  "[Spoken on a call: words can be misheard. For something hard to undo, or that goes outside the office, wait for a typed or clicked OK, never a spoken one. Your text is read to them word for word, and nothing else is said in your name. Before your first tool call, write one short line: it is read at once, while you work. When the work takes long, write a new one. The text after your last tool call is your answer: put all they need in it, in about 3 to 5 spoken sentences with no lists, and do not repeat the short line. If you need no tool, just answer. Do not repeat an answer from an earlier turn, unless they ask for it or did not hear it. When they say that the call is over, end it (your end_call tool, or POST /api/agents/<your id>/end-call) with no line before it, then say goodbye: the call ends when that is read. If you have neither, ask them to press Hang up.]";
 
-// SendMessageReq.callHeard: what the member heard of an answer that they
-// spoke over. The words can come from a page the agent read, so they are data:
-// one line, quoted, and never a label.
+// Words of a call that found no next step in the running call turn, so they
+// start the next one (task 64774c51). The call reads no older answer after
+// newer words: their entry says so to the page (metadata.lastAnswerUnread). It
+// stands before the sender label.
+export const CALL_UNREAD_NOTE =
+  "[Isomux: these words came before your last answer was read out. The part that was not read yet is left out. If something in it still matters, put it in your new answer in a few words.]";
+
+// SendMessageReq.callHeard: up to where the member heard the agent, when they
+// spoke over an answer or before it was read. The words can come from a page the
+// agent read, so they are data: one line, quoted, and never a label.
 export function callHeardNote(heard: string): string {
   const quote = defuseSenderLabels(
     heard.replace(/[\s\p{C}\p{Zl}\p{Zp}]+/gu, " ").trim(),
   );
   return quote
-    ? `[They spoke over the reading of your answer. They heard about up to: ${JSON.stringify(quote)}, and nothing after it.]`
-    : "[They spoke over the reading of your answer, and heard almost nothing of it.]";
+    ? `[They heard your answers up to about: ${JSON.stringify(quote)}, and nothing after it. If something after it still matters, put it in your answer in a few words.]`
+    : "[They have heard almost nothing of your answers on this call. If something in them still matters, put it in your answer in a few words.]";
 }
 
 // `timeZone`: the sending device's zone, given only when it differs from the

@@ -340,9 +340,10 @@ describe("what is read out at the end of a turn", () => {
     d.agent(true);
     d.entry(text("Milk."));
     d.agent(false);
-    await d.speak("I mean the small fridge", 1_500);
+    // Their turn gives no words, so it drops no answer.
+    await d.speak("", 1_500);
     expect(d.said()).toEqual([]);
-    await d.run(JOIN_WAIT_MS + SENT_MS);
+    await d.run(SAID_MS);
     expect(d.said()).toEqual(["Milk."]);
   });
 
@@ -486,14 +487,15 @@ describe("what is read out at the end of a turn", () => {
   });
 });
 
-// The member speaks when an answer is ready and not told yet. Only the newest
-// words' answer can follow it, so both are read as one text; it never
-// waits for an answer that takes long or does not come.
+// The answer was not ready when the newer words went, and nothing told the agent
+// that it is not read (call-older-answers.test.ts has the others). It is read as
+// one text with the newer answer; it never waits for an answer that takes long
+// or does not come.
 describe("an answer that waits while newer words are with the agent", () => {
   const FIRST = "The fridge is fine.";
   const SECOND = "I am in the office.";
 
-  // The first answer is ready, and the newer words have just gone.
+  // The newer words have just gone when the page hears of the first turn's end.
   async function crossed() {
     const d = desk();
     await d.start();
@@ -501,13 +503,11 @@ describe("an answer that waits while newer words are with the agent", () => {
     d.entry(user({ clientMessageId: first }));
     d.agent(true);
     d.entry(text(FIRST));
-    d.voice.events.onSound();
-    d.voice.events.onHearing("And");
+    await d.speak("And where are you");
+    for (let i = 0; i < 20 && d.sent.length < 2; i++) await d.run(TICK_MS);
     d.agent(false);
-    await d.run(800, () => d.voice.events.onSound());
-    d.voice.events.onWords("And where are you");
-    await d.run(SENT_MS);
-    expect(d.sent).toHaveLength(2);
+    await d.run(TURN_SETTLE_MS);
+    expect(d.sent.map((m) => m.heard)).toEqual([undefined, undefined]);
     expect(d.said()).toEqual([]);
     return d;
   }
@@ -533,12 +533,12 @@ describe("an answer that waits while newer words are with the agent", () => {
     expect(d.readings.map((r) => r.text)).toHaveLength(1);
   });
 
-  // The words found no next step in the running turn, so they start their own.
+  // The words wait behind a turn that a typed message started.
   it("waits its whole time also when the words were there long before it", async () => {
     const d = desk();
     await d.start();
-    const first = await d.ask("How is the fridge");
-    d.entry(user({ clientMessageId: first }));
+    d.call.typed("typed");
+    d.entry(user({ clientMessageId: "typed" }));
     d.agent(true);
     d.entry(tool());
     d.entry(result());
@@ -662,23 +662,6 @@ describe("an answer that waits while newer words are with the agent", () => {
     expect(d.said().toSorted()).toEqual([lineOf("notSent"), FIRST].toSorted());
   });
 
-  // The words came in two parts: the second part stops the first one's turn.
-  it("still waits when newer words stopped the newer turn", async () => {
-    const d = await crossed();
-    begins(d);
-    await d.ask("I mean which room");
-    d.entry(system("systemEntries.interrupted"));
-    d.agent(false);
-    await d.run(800);
-    begins(d);
-    await untilOf(d, JOIN_WAIT_MS - 1_000);
-    expect(d.said()).toEqual([]);
-    d.entry(text(SECOND));
-    d.agent(false);
-    await d.run(SAID_MS);
-    expect(d.readings.map((r) => r.text)).toEqual([`${FIRST}\n\n${SECOND}`]);
-  });
-
   // The agent is told what was heard of its words, never of the office's.
   it("is not in one text with an office line, and the order stays", async () => {
     const d = desk();
@@ -742,7 +725,6 @@ describe("an answer that waits while newer words are with the agent", () => {
   });
 });
 
-// Everything the agent wrote is read, unless the member speaks over it.
 describe("a member who speaks while an answer is read", () => {
   const ANSWER = "You have milk and two eggs";
   const heardOf = (d: ReturnType<typeof desk>) => d.sent.map((m) => m.heard);
@@ -854,30 +836,24 @@ describe("a member who speaks while an answer is read", () => {
   });
 
   // The words come between the request for the sound and the sound.
-  it("puts it back when nothing of it sounded yet: it is told with the newer answer, or after noise at once", async () => {
+  it("ends it also when nothing of it sounded yet, but a noise does not", async () => {
     const d = await answered();
-    // One more answer is ready behind it.
-    await d.turn(null, text("The build is done."));
     d.begins();
     expect(d.reading.paused).toBe(true);
-    await d.speak("And where are you");
+    await d.ask("And where are you");
     expect(d.readings[0].stopped).toBe(true);
-    await d.run(SENT_MS);
-    expect(d.sent).toHaveLength(2);
-    // The agent need not know: it is told to the member yet.
-    expect(d.sent[1].heard).toBeUndefined();
+    expect(heardOf(d)).toEqual([undefined, ""]);
     await d.turn(user({ clientMessageId: d.sent[1].id }), text("At home."));
-    expect(d.readings.map((r) => r.text)).toEqual([
-      ANSWER,
-      `${ANSWER}\n\nThe build is done.\n\nAt home.`,
-    ]);
+    await d.tells();
+    await d.run(JOIN_WAIT_MS + SAID_MS);
+    expect(d.said()).toEqual([ANSWER, "At home."]);
 
     const noise = await answered();
     await noise.speak("", 500);
     expect([noise.reading.paused, noise.readings.length]).toEqual([false, 1]);
   });
 
-  it("puts an office line back too, before the answers that wait", async () => {
+  it("puts an office line back, and the answer behind it is not read", async () => {
     const d = desk();
     await d.start();
     d.agent(true);
@@ -888,11 +864,12 @@ describe("a member who speaks while an answer is read", () => {
     d.entry(text("It is gone."));
     d.agent(false);
     await d.ask("What is it");
+    expect(heardOf(d)).toEqual([""]);
     await d.run(SAID_MS);
     await d.tells();
     await d.run(JOIN_WAIT_MS + SAID_MS);
     const line = lineOf("prompt");
-    expect(d.said()).toEqual([line, line, "It is gone."]);
+    expect(d.said()).toEqual([line, line]);
   });
 
   // The agent has its whole answer in the chat. The next message says how much
@@ -984,7 +961,7 @@ describe("while the member talks", () => {
     expect(d.texts().join(" ")).toEndWith("and then the prices at the end");
   });
 
-  it("an answer and an office line that are ready in a paragraph wait for its end", async () => {
+  it("an office line that is ready in a paragraph waits for its end, and an answer is not read after it", async () => {
     const d = desk();
     await d.start();
     await paragraph(d, () => {
@@ -998,7 +975,10 @@ describe("while the member talks", () => {
     expect(d.said()).toEqual([lineOf("prompt")]);
     await d.tells();
     await d.run(JOIN_WAIT_MS + SAID_MS);
-    expect(d.said()).toEqual([lineOf("prompt"), "The build is done"]);
+    expect(d.said()).toEqual([lineOf("prompt")]);
+    // The agent learns it once, with the first words that went after it.
+    const told = d.sent.map((m) => m.heard).filter((h) => h !== undefined);
+    expect(told).toEqual([""]);
   });
 });
 
