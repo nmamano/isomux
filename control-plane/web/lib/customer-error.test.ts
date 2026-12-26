@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { customerReason } from "../../signup.ts";
 import {
   customerFailure,
   refusedResult,
@@ -135,31 +134,6 @@ describe("customer payment failures", () => {
     expect(tag).toContain("PAY-3F0A9C21B7");
     expect(tag).toContain("account=acct-empty");
     expect(tag).toContain(`office=${JSON.stringify("empty-office")}`);
-  });
-
-  test("makes an unknown coupon-provider refusal opaque and traceable", () => {
-    const raw =
-      "invalid_request_error (more_permissions_required): Permission denied for acct_private. Manage keys at https://dashboard.stripe.com/apikeys.";
-    const wrapped = `--coupon SECRET cannot be used as a full discount: ${raw}`;
-    const translated = customerReason(wrapped);
-    const shown = translated
-      ? safeCustomerReason("en", translated, CONTEXT)
-      : customerFailure(
-          "en",
-          "configuration",
-          "checkout_reserved",
-          wrapped,
-          CONTEXT,
-          {
-            newReference: () => "PAY-3F0A9C21B7",
-            log: () => {},
-          },
-        );
-
-    expect(shown).toContain(SUPPORT_EMAIL);
-    expect(shown).not.toContain("acct_");
-    expect(shown).not.toContain("dashboard.stripe.com");
-    expect(shown).toContain("PAY-3F0A9C21B7");
   });
 
   test("a failure is worded by its kind and surface in the request's language, then the reference", () => {

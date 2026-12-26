@@ -6,6 +6,9 @@
 // THE RULE UNDER TEST: the payment page ends first, and the office goes only
 // when Stripe says that page is over. So a visitor never pays the old price for
 // a dropped office, and never loses an office they paid for.
+//
+// The last part is an unpaid office whose promotional code stops working
+// (task b736939a), which "Continue signup" meets too.
 
 import {
   afterAll,
@@ -40,7 +43,9 @@ import {
   testDsn,
 } from "./testing/pg.ts";
 import { translatorFor } from "./web/lib/i18n/translate.ts";
+import { SUPPORT_EMAIL } from "./web/lib/support-email.ts";
 import {
+  continueSignup,
   dropUnpaidOffice,
   signUpOffice,
   signupPageState,
@@ -69,6 +74,8 @@ class FakeStripe {
   expire: "works" | "lost" | "fails" | "forbidden" = "works";
   read: "works" | "down" | "live-mode" = "works";
   create: "works" | "refused" = "works";
+  /** What a read of any promotional code gives. */
+  coupon: "works" | "gone" | "down" = "works";
   /** Another request's work, just before Stripe answers this call. */
   during: ((call: string) => Promise<void>) | null = null;
   private saved = new Map<string, { sent: string; answer: Answer }>();
@@ -109,6 +116,14 @@ class FakeStripe {
   };
 
   private answer(method: string, path: string, sent: URLSearchParams): Answer {
+    if (method === "GET" && path.startsWith("/v1/coupons/")) {
+      if (this.coupon === "down") return refusal(503, "down");
+      if (this.coupon === "gone") return refusal(404, "no such coupon");
+      return {
+        status: 200,
+        body: { livemode: false, valid: true, percent_off: 100 },
+      };
+    }
     if (method === "POST" && path === "/v1/customers")
       return this.create === "refused"
         ? refusal(400, "no customer for you")
@@ -232,12 +247,13 @@ async function row(name = "acme"): Promise<ReservationRow> {
 }
 
 /** A visitor chose Entry and left the payment page `cs_1` open. */
-async function unpaidOffice(): Promise<ReservationRow> {
+async function unpaidOffice(couponId?: string): Promise<ReservationRow> {
   const made = await signUpOffice({
     language: "en",
     accountId: mine,
     officeName: "acme",
     plan: "office",
+    couponId,
   });
   expect(made.ok).toBe(true);
   const held = await row();
@@ -251,8 +267,8 @@ async function unpaidOffice(): Promise<ReservationRow> {
 }
 
 /** The same office when our save failed after Stripe made `cs_1`. */
-async function unrecordedOffice(): Promise<ReservationRow> {
-  await unpaidOffice();
+async function unrecordedOffice(couponId?: string): Promise<ReservationRow> {
+  await unpaidOffice(couponId);
   await owner.sqlRun(
     "update name_reservations set checkout_state='opening', checkout_session_id=null, " +
       "checkout_expires_at=null, checkout_next_check_at=null where name='acme'",
@@ -543,4 +559,187 @@ describe("another request runs while Stripe answers", () => {
       expect(await row()).toEqual(taken!);
     },
   );
+});
+
+// The office keeps the code it was reserved with, and "Continue signup" has no
+// code field. So the reader hears either to set the office up again, only when
+// the name is free for that, or to write to support, with a reference.
+describe("the promotional code of an unpaid office stops working", () => {
+  const CODE = "LAUNCH 50";
+  const COUPON_READ = "GET /v1/coupons/LAUNCH%2050";
+  const es = translatorFor("es").t;
+  const SET_UP_AGAIN = {
+    ok: false,
+    reason: es("errors.couponRefusedSetUpAgain"),
+  } as const;
+  const goOn = () => continueSignup("es", mine, "acme");
+
+  /** The words for a code that only support can help with. No refusal code: it
+   * would send a form to a code field that this office does not read. */
+  function expectSupport(
+    result: Awaited<ReturnType<typeof continueSignup>>,
+  ): void {
+    if (result.ok || !("reason" in result)) throw new Error("not refused");
+    expect(Object.keys(result).sort()).toEqual(["ok", "reason"]);
+    expectSupportWords(result.reason);
+  }
+  function expectSupportWords(reason: string): void {
+    expect(reason).toStartWith(
+      `${es("errors.couponRefusedHeld", { support: SUPPORT_EMAIL })} `,
+    );
+    const reference = /PAY-[0-9A-F]{10}/.exec(reason)?.[0];
+    expect(reference).toBeDefined();
+    const line = logged.find((entry) => entry.includes(reference!));
+    expect(line).toContain(CODE);
+    expect(line).toContain("no such coupon");
+    expect(line).toContain(mine);
+  }
+  const created = () => stripe.calls.filter((call) => call.startsWith("POST"));
+
+  test.each([
+    ["expired", () => void (stripe.sessions.get("cs_1")!.status = "expired")],
+    ["is gone", () => void stripe.sessions.delete("cs_1")],
+  ])(
+    "the payment page %s: the name is free, and the office can be set up without the code",
+    async (_name, end) => {
+      const old = await unpaidOffice(CODE);
+      end();
+      stripe.coupon = "gone";
+      expect(await goOn()).toEqual(SET_UP_AGAIN);
+      expect(await signupPageState(mine)).toEqual({ kind: "new" });
+      expect(created()).toEqual([]);
+
+      const again = await signUpOffice({
+        language: "es",
+        accountId: mine,
+        officeName: "acme",
+        plan: "office",
+      });
+      expect(again).toMatchObject({ ok: true });
+      const next = await row();
+      expect(next).toMatchObject({ account_id: mine, coupon_id: null });
+      expect(next.id).not.toBe(old.id);
+    },
+  );
+
+  test("the payment page expired and Stripe cannot read the code: nothing changes, and the next Continue opens a page", async () => {
+    const before = await unpaidOffice(CODE);
+    stripe.sessions.get("cs_1")!.status = "expired";
+    stripe.coupon = "down";
+    const refused = await goOn();
+    expect(refused).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining(es("errors.checkoutReservedTransient")),
+    });
+    expect(stripe.calls).toContain(COUPON_READ);
+    expect(await row()).toEqual(before);
+    expect(created()).toEqual([]);
+
+    stripe.coupon = "works";
+    expect(await goOn()).toMatchObject({
+      ok: true,
+      checkoutUrl: "https://checkout.stripe.test/cs_2",
+    });
+    expect(await row()).toMatchObject({
+      id: before.id,
+      checkout_state: "pending",
+      checkout_session_id: "cs_2",
+    });
+  });
+
+  test("the payment page is still open: it opens, and the code is not read again", async () => {
+    await unpaidOffice(CODE);
+    stripe.coupon = "gone";
+    expect(await goOn()).toMatchObject({
+      ok: true,
+      checkoutUrl: "https://checkout.stripe.test/cs_1",
+    });
+    expect(stripe.calls).not.toContain(COUPON_READ);
+  });
+
+  // Stripe can still hold a page that can be paid, so the name is not let go.
+  test("with no recorded payment page, Continue and another name both send to support, and the office is kept", async () => {
+    const before = await unrecordedOffice(CODE);
+    stripe.coupon = "gone";
+    expectSupport(await goOn());
+    const dropped = await drop("es");
+    if (dropped.kind !== "refused") throw new Error(dropped.kind);
+    expectSupportWords(dropped.reason);
+    expect(await row()).toEqual(before);
+    expect(await signupPageState(mine)).toEqual(HELD);
+    expect(created()).toEqual([]);
+  });
+
+  test("it stops between the two reads of one signup: the office is reserved, so the form gets no refusal of the code", async () => {
+    let reads = 0;
+    stripe.during = async (call) => {
+      if (call === COUPON_READ && ++reads === 2) stripe.coupon = "gone";
+    };
+    const result = await signUpOffice({
+      language: "es",
+      accountId: mine,
+      officeName: "acme",
+      plan: "office",
+      couponId: CODE,
+    });
+    expect(reads).toBe(2);
+    expectSupport(result);
+    expect(await row()).toMatchObject({
+      coupon_id: CODE,
+      checkout_state: "opening",
+    });
+  });
+
+  // The answer comes from the row as it is after the wait on Stripe.
+  describe("another request moves the office while Stripe answers", () => {
+    async function goOnWhile(work: () => Promise<void>) {
+      await unpaidOffice(CODE);
+      stripe.sessions.get("cs_1")!.status = "expired";
+      stripe.coupon = "gone";
+      let ran = false;
+      stripe.during = async (call) => {
+        if (ran || call !== COUPON_READ) return;
+        ran = true;
+        await work();
+      };
+      const result = await goOn();
+      expect(ran).toBe(true);
+      return result;
+    }
+
+    test("another Continue opened the next page: the office is still held", async () => {
+      let rearmed: ReservationRow | undefined;
+      const result = await goOnWhile(async () => {
+        const held = await row();
+        await recordTerminalOrdinarySession(owner, held.id, "cs_1");
+        const next = await advanceExpiredOrdinaryCheckout(owner, held.id);
+        await recordOrdinaryCheckoutSession(owner, next!, {
+          id: "cs_next",
+          expiresAt: Date.now() + 86_400_000,
+        });
+        rearmed = await row();
+      });
+      expectSupport(result);
+      expect(rearmed).toMatchObject({ checkout_session_id: "cs_next" });
+      expect(await row()).toEqual(rearmed!);
+      expect(await signupPageState(mine)).toEqual(HELD);
+    });
+
+    test("the name went to another account, whose office stays as it is", async () => {
+      const taker = (await accountForDevSignIn(owner, "you@example.com")).id;
+      let taken: ReservationRow | undefined;
+      const result = await goOnWhile(async () => {
+        await recordTerminalOrdinarySession(owner, (await row()).id, "cs_1");
+        const made = await reserveOffice(owner, {
+          accountId: taker,
+          officeName: "acme",
+          plan: "poweruser",
+        });
+        if (made.ok) taken = made.reservation;
+      });
+      expect(result).toEqual(SET_UP_AGAIN);
+      expect(taken).toMatchObject({ account_id: taker });
+      expect(await row()).toEqual(taken!);
+    });
+  });
 });

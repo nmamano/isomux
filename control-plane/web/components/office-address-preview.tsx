@@ -11,6 +11,7 @@ import {
 import type { SupportedLanguageCode } from "../lib/i18n/languages";
 import { derivedKey } from "../lib/i18n/refusal-text";
 import { webTranslatorFor } from "../lib/i18n/rich";
+import { FieldNote } from "./field-note";
 
 /** The example hostname shown before a name is typed. It stays English in every
  * language: it is a DNS label the customer is about to replace, not copy. */
@@ -139,31 +140,17 @@ export function OfficeAddressPreview({
           />
         </label>
       </p>
-      {/* The problem stands in the place of the address, which stays behind it
-          unseen and keeps the height: a problem that appears as the person
-          presses the button must not move the button away. */}
-      <div className="office-address">
-        <p
-          className="note"
-          data-testid={problemKey ? undefined : "office-address-preview"}
-          aria-hidden={problemKey ? true : undefined}
-        >
-          {rich("signup.addressPreview", {
-            hostname: `${name || EXAMPLE_NAME}.${domain}`,
-            name: (chunk) => <strong>{chunk}</strong>,
-          })}
-        </p>
-        {problemKey && (
-          <p
-            id={PROBLEM_ID}
-            className="field-problem"
-            data-testid="office-name-error"
-            role="alert"
-          >
-            {t(problemKey)}
-          </p>
-        )}
-      </div>
+      <FieldNote
+        noteTestId="office-address-preview"
+        problem={problemKey ? t(problemKey) : null}
+        problemId={PROBLEM_ID}
+        problemTestId="office-name-error"
+      >
+        {rich("signup.addressPreview", {
+          hostname: `${name || EXAMPLE_NAME}.${domain}`,
+          name: (chunk) => <strong>{chunk}</strong>,
+        })}
+      </FieldNote>
     </>
   );
 }

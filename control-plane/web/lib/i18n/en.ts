@@ -435,6 +435,10 @@ export const en = {
     "Payments are down on our side. Your name is reserved, so try again later, or write to {support}.",
   "errors.paymentsConfiguration":
     "Payments are down on our side. Try again later, or write to {support}.",
+  "errors.couponRefusedHeld":
+    "The promotional code for this office no longer works. Write to {support}.",
+  "errors.couponRefusedSetUpAgain":
+    "The promotional code for this office no longer works. Set up the office again without it.",
   "errors.checkoutReservedTransient":
     "We could not open a payment page just now. Your name is reserved, so try again in a moment.",
   "errors.reinstatementTransient":
@@ -520,6 +524,8 @@ export const en = {
   "refusals.signupNamePunycode": "A name cannot start with xn--.",
   "refusals.signupNameReserved": "This name is reserved. Choose another one.",
   "refusals.signupNameTaken": "This name is taken. Choose another one.",
+  "refusals.signupCouponRefused":
+    "This code does not work. Check it, or leave the field empty.",
   "refusals.signupHeldCheckout":
     "You already started this office with another plan or promotional code. Complete that payment from Your offices.",
   "refusals.signupUnpaidOffice":

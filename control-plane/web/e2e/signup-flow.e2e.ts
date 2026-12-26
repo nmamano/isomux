@@ -110,7 +110,7 @@ async function submitSignup(
       timeout: 60_000,
     }),
     page.waitForSelector(
-      '[data-testid="signup-error"], [data-testid="office-name-error"]',
+      '[data-testid="signup-error"], [data-testid="office-name-error"], [data-testid="coupon-error"]',
       { timeout: 60_000 },
     ),
   ]).catch(() => {});
@@ -161,6 +161,11 @@ async function refusedName(
     );
   });
   return { shown: await nameProblem(page), sent, inView };
+}
+
+async function codeProblem(page: Page): Promise<string> {
+  const node = await page.$('[data-testid="coupon-error"]');
+  return node ? ((await node.textContent()) ?? "").trim() : "";
 }
 
 async function main(): Promise<void> {
@@ -309,15 +314,15 @@ async function main(): Promise<void> {
     );
 
     // ---- the refusals, with their actual copy
-    // Without a price the server refuses at the button; with one, the form
-    // has no promotional code of this name.
-    const firstRequest = await submitSignup(page, "My Office", "NO-SUCH-CODE");
+    // Without a price the server refuses at the button; with one, Stripe has
+    // no promotional code of this name, and the refusal is at the code field.
+    const firstRequest = await submitSignup(page, "My Office", "NO SUCH CODE");
     check(
       "the form sends the name in its valid form",
       firstRequest.includes("my-office") && !firstRequest.includes("My Office"),
     );
     const refusalBox = await page
-      .locator('[data-testid="signup-error"]')
+      .locator('[data-testid="signup-error"], [data-testid="coupon-error"]')
       .boundingBox();
     const viewportHeight = await page.evaluate(() => window.innerHeight);
     const scrollTop = await page.evaluate(() => window.scrollY);
@@ -334,7 +339,18 @@ async function main(): Promise<void> {
       !/ssh-ed25519|OPENSSH|customerSshKey/.test(firstRequest) &&
         (await page.$(".server-key-box")) === null,
     );
-    say(`refusal (at the button): ${await errorCopy(page)}`);
+    const atButton = await errorCopy(page);
+    const atCode = await codeProblem(page);
+    say(`refusal (at the button): ${atButton}`);
+    say(`refusal (at the code field): ${atCode}`);
+    check(
+      stripeLegs
+        ? "a code Stripe does not know is refused at its field only"
+        : "a missing price is refused at the button only",
+      stripeLegs
+        ? atCode !== "" && atButton === ""
+        : atCode === "" && atButton !== "",
+    );
 
     for (const [label, name] of [
       ["no Latin letters", "你好"],

@@ -346,6 +346,9 @@ export const zh: Catalog = {
     "由于我们这边的问题，付款功能暂时无法使用。名称已保留，请稍后再试，或写信至 {support}。",
   "errors.paymentsConfiguration":
     "由于我们这边的问题，付款功能暂时无法使用。请稍后再试，或写信至 {support}。",
+  "errors.couponRefusedHeld": "此办公室的优惠码已失效。请写信至 {support}。",
+  "errors.couponRefusedSetUpAgain":
+    "此办公室的优惠码已失效。请不使用优惠码，重新设置办公室。",
   "errors.checkoutReservedTransient":
     "暂时无法打开付款页面。名称已保留，请稍后重试。",
   "errors.reinstatementTransient": "暂时无法打开恢复付款页面。请稍后重试。",
@@ -413,6 +416,7 @@ export const zh: Catalog = {
   "refusals.signupNamePunycode": "名称不能以 xn-- 开头。",
   "refusals.signupNameReserved": "此名称为保留名称。请换一个。",
   "refusals.signupNameTaken": "此名称已被使用。请换一个。",
+  "refusals.signupCouponRefused": "此优惠码无效。请检查，或将此栏留空。",
   "refusals.signupHeldCheckout":
     "你已使用其他套餐或优惠码开始设置此办公室。请从“你的办公室”完成该付款。",
   "refusals.signupUnpaidOffice":

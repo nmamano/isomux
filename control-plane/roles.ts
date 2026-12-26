@@ -917,12 +917,12 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
     verb: "select",
     via:
       "signupPageState and officesForAccount -> signup:reservationsForAccount; " +
-      "continueSignup, dropUnpaidOffice and officeRouteForAccount -> " +
-      "signup:reservationByName; " +
+      "continueSignup, dropUnpaidOffice, officeRouteForAccount, and signUpOffice " +
+      "after a refused code -> signup:reservationByName; " +
       "reinstateOffice -> signup:instanceOwnedBy; signup:reserveOffice admission count, " +
       "its locked read of a held name (select ... for update) and its one-unpaid-office " +
-      "bound; signupPageState -> signup:heldUnpaidReservation; continueSignup and " +
-      "dropUnpaidOffice -> signup:reservationIsDead; hostedPortalFor -> " +
+      "bound; signupPageState -> signup:heldUnpaidReservation; continueSignup, " +
+      "signUpOffice and dropUnpaidOffice -> signup:reservationIsDead; hostedPortalFor -> " +
       "signup:reservationForInstance " +
       "(the office page Stripe's portal returns to)",
   },
@@ -986,7 +986,8 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
       "requestInvite, requests:confirmHandoff, requests:requestRestart -> " +
       "store.operationsFor / activeOperation; ops:opsFloor (store.overdueOperations); " +
       "signup:reserveOffice, signupPageState -> signup:heldUnpaidReservation, and " +
-      "continueSignup and dropUnpaidOffice -> signup:reservationIsDead read whether a create exists",
+      "continueSignup, signUpOffice and dropUnpaidOffice -> signup:reservationIsDead " +
+      "read whether a create exists",
   },
   {
     table: "operations",
@@ -1191,8 +1192,9 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
       "subscriptionForInstance; cancel:requestCancel and requests:requestRestart " +
       "-> reinstatement.ts currentSubscriptionForInstance; progress:projectionFor; " +
       "stripeCustomersFor -> signup:stripeCustomersForAccount; signup:reserveOffice, " +
-      "signupPageState -> signup:heldUnpaidReservation, and continueSignup and " +
-      "dropUnpaidOffice -> signup:reservationIsDead read whether a reservation is paid; " +
+      "signupPageState -> signup:heldUnpaidReservation, and continueSignup, " +
+      "signUpOffice and dropUnpaidOffice -> signup:reservationIsDead read whether a " +
+      "reservation is paid; " +
       "enterprise-invoices:hostedPortalUrl -> reinstatement.ts " +
       "currentSubscriptionForInstance reads the office's customer",
   },
@@ -1417,10 +1419,10 @@ export const AUDITED_WEB_SURFACES: Readonly<Record<string, readonly string[]>> =
       "bindGoogleSubject",
       "changeAccountEmail",
       "checkoutInputsFor",
-      "customerReason",
       "emailChangeRefusal",
       "heldUnpaidReservation",
       "instanceOwnedBy",
+      "nameTakenRefusal",
       "originIsTrusted",
       "recordOrdinaryCheckoutSession",
       "recordTerminalOrdinarySession",
@@ -1510,7 +1512,7 @@ export const WEB_TABLE_FREE: Readonly<Record<string, string>> = {
   "signup:SubjectBindingConflict": "an error class",
   "signup:checkoutInputsFor":
     "builds Checkout arguments from rows the caller read",
-  "signup:customerReason": "maps a refusal to a customer sentence",
+  "signup:nameTakenRefusal": "builds a refusal from its argument",
   "signup:originIsTrusted": "compares two origins",
   "signup:validateSignup": "validates the form without touching anything",
   "store:Store":

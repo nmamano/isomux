@@ -430,6 +430,10 @@ export const ca: Catalog = {
     "Els pagaments no funcionen per un problema nostre. El teu nom està reservat, així que torna-ho a provar més tard o escriu a {support}.",
   "errors.paymentsConfiguration":
     "Els pagaments no funcionen per un problema nostre. Torna-ho a provar més tard o escriu a {support}.",
+  "errors.couponRefusedHeld":
+    "El codi promocional d'aquesta oficina ja no funciona. Escriu a {support}.",
+  "errors.couponRefusedSetUpAgain":
+    "El codi promocional d'aquesta oficina ja no funciona. Torna a configurar l'oficina sense el codi.",
   "errors.checkoutReservedTransient":
     "No hem pogut obrir una pàgina de pagament ara mateix. El teu nom està reservat, així que torna-ho a provar d'aquí a un moment.",
   "errors.reinstatementTransient":
@@ -513,6 +517,8 @@ export const ca: Catalog = {
   "refusals.signupNamePunycode": "Un nom no pot començar per xn--.",
   "refusals.signupNameReserved": "Aquest nom està reservat. Tria'n un altre.",
   "refusals.signupNameTaken": "Aquest nom ja està en ús. Tria'n un altre.",
+  "refusals.signupCouponRefused":
+    "Aquest codi no funciona. Revisa'l o deixa el camp buit.",
   "refusals.signupHeldCheckout":
     "Ja has començat aquesta oficina amb un altre pla o un altre codi promocional. Completa aquell pagament des de Les teves oficines.",
   "refusals.signupUnpaidOffice":

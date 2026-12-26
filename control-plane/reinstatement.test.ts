@@ -830,7 +830,12 @@ describe("the office page's reinstate request", () => {
    * lands while the facade waits on Stripe. */
   async function facadeOver(
     f: Awaited<ReturnType<typeof fixture>>,
-    stripe?: { status: string; meanwhile?: () => Promise<void> },
+    stripe?: {
+      status: string;
+      meanwhile?: () => Promise<void>;
+      /** The answer to every read of a coupon. */
+      coupon?: () => Response;
+    },
   ): Promise<string[]> {
     (globalThis as { [STORE_SLOT]?: { opening?: Promise<Store> } })[
       STORE_SLOT
@@ -848,6 +853,8 @@ describe("the office page's reinstate request", () => {
         typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
       calls.push(`${init?.method ?? "GET"} ${new URL(requestUrl).pathname}`);
       if (!stripe) return new Response("unexpected", { status: 400 });
+      if (stripe.coupon && calls.at(-1)!.startsWith("GET /v1/coupons/"))
+        return stripe.coupon();
       await stripe.meanwhile?.();
       return new Response(
         JSON.stringify({
@@ -977,6 +984,38 @@ describe("the office page's reinstate request", () => {
       expect(line).toContain(`instance=${f.instanceId}`);
     },
   );
+
+  // The office keeps the code it was set up with, and there is no field to
+  // change it in, so only support can help (task b736939a).
+  test("a promotional code that no longer works sends the reader to support, with a reference", async () => {
+    const f = await fixture();
+    await f.store.sqlRun(
+      "update name_reservations set coupon_id='LAUNCH 50' where instance_id=$1",
+      [f.instanceId],
+    );
+    await withEarlierSession(f);
+    const calls = await facadeOver(f, {
+      status: "expired",
+      coupon: () => Response.json({ error: {} }, { status: 404 }),
+    });
+    const { result, logged } = await reinstate(f);
+    expect(calls).toEqual([
+      "GET /v1/checkout/sessions/cs_earlier",
+      "GET /v1/coupons/LAUNCH%2050",
+    ]);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(Object.keys(result).sort()).toEqual(["ok", "reason"]);
+    expect(result.reason).toStartWith(
+      `${translatorFor("es").t("errors.couponRefusedHeld", { support: SUPPORT_EMAIL })} `,
+    );
+    const reference = /PAY-[0-9A-F]{10}/.exec(result.reason)?.[0];
+    expect(reference).toBeDefined();
+    const line = logged.find((l) => l.includes(reference!));
+    expect(line).toContain("LAUNCH 50");
+    expect(line).toContain("no such coupon");
+    expect(line).toContain(`instance=${f.instanceId}`);
+  });
 
   test("a payment Stripe already completed is still being reconciled, in the reader's language", async () => {
     const f = await fixture();

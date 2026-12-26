@@ -2854,7 +2854,10 @@ confirms its session expired, or once it has recorded no session for
 `UNPAID_OPENING_HOLD_MS` (four days). A pending session past its expiry is not
 dead until the poll confirms it. Its owner can end it earlier: the web app
 expires the Checkout session, reads it back, and records it as expired only when
-Stripe says that it is expired or does not exist. An account may hold one live unpaid reservation
+Stripe says that it is expired or does not exist. "Continue signup" opens a new
+session after an expired one only when the reservation's coupon still passes;
+when the coupon is refused, the reservation stays expired and its name is free.
+An account may hold one live unpaid reservation
 at a time; `reserveOffice` checks that under the admission lock and refuses a
 second name. Several accounts can still each hold one.
 

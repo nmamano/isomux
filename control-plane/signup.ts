@@ -634,9 +634,22 @@ export interface SignupDeps {
 /** The code beside a signup refusal; the form words it in the reader's
  * language (refusals.signup* in web/lib/i18n). */
 export type SignupRefusalCode =
-  OfficeNameCode | "held_checkout" | "unpaid_office" | "office_limit";
+  | OfficeNameCode
+  | "coupon_refused"
+  | "held_checkout"
+  | "unpaid_office"
+  | "office_limit";
 
 export type SignupRefusal = Refusal & { code?: SignupRefusalCode };
+
+export function nameTakenRefusal(officeName: string): SignupRefusal {
+  return {
+    ok: false,
+    kind: "customer",
+    code: "name_taken",
+    reason: `"${officeName}" is taken`,
+  };
+}
 
 export type SignupValidation = { ok: true; plan: Plan } | SignupRefusal;
 
@@ -875,12 +888,7 @@ export async function reserveOffice(
           throw err;
         }
         if (held.account_id !== account.id) {
-          return {
-            ok: false,
-            kind: "customer",
-            code: "name_taken",
-            reason: `"${req.officeName}" is taken`,
-          };
+          return nameTakenRefusal(req.officeName);
         }
         // The owner's own retry. Checkout inputs come from the row, so the only
         // question is whether this request AGREES with it: silently using the
@@ -999,31 +1007,6 @@ export async function reserveOffice(
     return { ok: true, reservation: made, account, reused: false };
   };
   return store.tx(reserve).catch(admissionOutcome);
-}
-
-/**
- * Turn a Checkout refusal into something a customer can act on.
- *
- * `openCheckout` is shared with the operator CLI, so its refusals name CLI
- * flags: "--coupon X cannot be used as a full discount: no such coupon". That
- * is the right message for the command and the wrong one for a form. The
- * translation lives here rather than in the web app so it is a tested function
- * rather than a string built in a route handler, and checkout.ts keeps its own
- * wording unchanged.
- */
-export function customerReason(reason: string): string | null {
-  const coupon =
-    /^--coupon \S+ cannot be used as a full discount: ([\s\S]*)$/.exec(reason);
-  if (!coupon) return null;
-  const detail = coupon[1];
-  const safe =
-    detail === "no such coupon" ||
-    detail === "the coupon is not valid (expired, or fully redeemed)" ||
-    /^this is (?:\d+(?:\.\d+)?% off|an amount-off coupon|no percentage), not a 100% discount, so Checkout must still collect a card; pass it as an ordinary discount or use a full-discount coupon$/.test(
-      detail,
-    );
-  if (safe) return `that code cannot be applied: ${detail}`;
-  return null;
 }
 
 // ----------------------------------------------------------------- checkout

@@ -430,6 +430,10 @@ export const es: Catalog = {
     "Los pagos no funcionan por un problema nuestro. Tu nombre está reservado, así que inténtalo más tarde o escribe a {support}.",
   "errors.paymentsConfiguration":
     "Los pagos no funcionan por un problema nuestro. Inténtalo más tarde o escribe a {support}.",
+  "errors.couponRefusedHeld":
+    "El código promocional de esta oficina ya no funciona. Escribe a {support}.",
+  "errors.couponRefusedSetUpAgain":
+    "El código promocional de esta oficina ya no funciona. Vuelve a configurar la oficina sin él.",
   "errors.checkoutReservedTransient":
     "No hemos podido abrir una página de pago ahora mismo. Tu nombre está reservado, así que vuelve a intentarlo en un momento.",
   "errors.reinstatementTransient":
@@ -511,6 +515,8 @@ export const es: Catalog = {
   "refusals.signupNamePunycode": "Un nombre no puede empezar por xn--.",
   "refusals.signupNameReserved": "Este nombre está reservado. Elige otro.",
   "refusals.signupNameTaken": "Este nombre ya está en uso. Elige otro.",
+  "refusals.signupCouponRefused":
+    "Este código no funciona. Revísalo o deja el campo vacío.",
   "refusals.signupHeldCheckout":
     "Ya has empezado esta oficina con otro plan u otro código promocional. Completa ese pago desde Tus oficinas.",
   "refusals.signupUnpaidOffice":

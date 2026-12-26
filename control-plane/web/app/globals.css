@@ -1216,24 +1216,25 @@ main .auth-or {
   font-weight: 600;
 }
 /* The top bar stays over the page, so a scroll to a card stops below it. */
-.signup-step {
+.signup-step,
+.signup-coupon {
   scroll-margin-block: calc(var(--topbar-height) + 16px) 16px;
 }
-/* The address line and the name's problem share one place, as tall as the
-   taller of the two. */
-.office-address {
+/* A field's note and its problem share one place, as tall as the taller of the
+   two. */
+.field-note {
   display: grid;
 }
-.office-address > p {
+.field-note > p {
   grid-area: 1 / 1;
   min-width: 0;
   margin-bottom: 0;
   overflow-wrap: anywhere;
 }
-.office-address > .note[aria-hidden="true"] {
+.field-note > .note[aria-hidden="true"] {
   visibility: hidden;
 }
-main .office-address > .field-problem {
+main .field-note > .field-problem {
   color: var(--danger);
   font-size: 0.9rem;
   font-weight: 600;
@@ -1244,6 +1245,12 @@ main .office-address > .field-problem {
 }
 .signup-step fieldset {
   margin-bottom: 14px;
+}
+.signup-coupon {
+  margin-bottom: 14px;
+}
+.signup-coupon > p {
+  margin-bottom: 8px;
 }
 .signup-pay {
   margin-top: 6px;

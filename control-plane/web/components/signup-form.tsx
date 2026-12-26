@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { CouponField, useCoupon } from "./coupon-field";
 import { OfficeAddressPreview, useOfficeName } from "./office-address-preview";
 import { isOfficeNameCode } from "../../office-name";
 import type { CustomerPrice } from "../../plans";
@@ -29,7 +30,8 @@ type SignupResponse = {
  * the server: its code picks our words, and the server's sentence is what shows
  * when there is no code or no words for it.
  *
- * A problem with the office name is not here: it shows at the name field.
+ * A problem with the office name or the promotional code is not here: it shows
+ * at its field.
  */
 type FormErrorKey = "signup.checkoutError" | "signup.refusedError";
 
@@ -71,7 +73,9 @@ export function SignupForm({
   const [submitting, setSubmitting] = useState(false);
   const errorRef = useRef<HTMLParagraphElement | null>(null);
   const nameCardRef = useRef<HTMLElement | null>(null);
+  const couponRef = useRef<HTMLDivElement | null>(null);
   const officeName = useOfficeName(initialName);
+  const coupon = useCoupon();
   const i18n = webTranslatorFor(language);
   const { t } = i18n;
 
@@ -79,23 +83,29 @@ export function SignupForm({
     if (error) errorRef.current?.scrollIntoView({ block: "nearest" });
   }, [error]);
 
-  /** The name card is at the top of a long form, and the button at its end. */
-  function goToName(): void {
-    officeName.inputRef.current?.focus({ preventScroll: true });
-    nameCardRef.current?.scrollIntoView({ block: "nearest" });
+  /** The form is long, and the button is at its end. */
+  function goTo(
+    input: HTMLInputElement | null,
+    section: HTMLElement | null,
+  ): void {
+    input?.focus({ preventScroll: true });
+    section?.scrollIntoView({ block: "nearest" });
   }
+  const goToName = () => goTo(officeName.inputRef.current, nameCardRef.current);
 
   async function submit(
     event: React.FormEvent<HTMLFormElement>,
   ): Promise<void> {
     event.preventDefault();
     setError(null);
+    coupon.clear();
     // Before the form is read: this puts the finished name in the field.
     const name = officeName.finish("submit");
     if (name === null) {
       goToName();
       return;
     }
+    const sentCoupon = coupon.held();
     setSubmitting(true);
     const form = new FormData(event.currentTarget);
     for (const [name, value] of signupSourceFields()) form.set(name, value);
@@ -125,6 +135,11 @@ export function SignupForm({
       if (!response.ok || !result?.ok || !result.checkoutUrl) {
         if (isOfficeNameCode(result?.code)) {
           if (officeName.refuse(name, result.code)) goToName();
+          return;
+        }
+        if (result?.code === "coupon_refused") {
+          if (coupon.refuse(sentCoupon))
+            goTo(coupon.inputRef.current, couponRef.current);
           return;
         }
         const relayed =
@@ -198,13 +213,9 @@ export function SignupForm({
           )}
           <span className="note">{t("signup.planChangeNote")}</span>
         </fieldset>
-        <p>
-          <label>
-            {t("signup.couponLabel")}{" "}
-            <input name="couponId" data-testid="coupon" autoComplete="off" />
-          </label>
-          <span className="note">{t("signup.couponHint")}</span>
-        </p>
+        <div ref={couponRef} className="signup-coupon">
+          <CouponField language={language} field={coupon} />
+        </div>
       </section>
       <div className="signup-pay">
         <PolicyNotice language={language} />

@@ -17,7 +17,6 @@ import {
   instanceOwnedBy,
   planById,
   reservationByName,
-  customerReason,
   originIsTrusted,
   recordOrdinaryCheckoutSession,
   recordTerminalOrdinarySession,
@@ -682,32 +681,6 @@ describe("email sign-in and Google share one account per address", () => {
   });
 });
 
-describe("refusal copy", () => {
-  test("a CLI-shaped coupon refusal becomes something a form can show", async () => {
-    expect(
-      customerReason(
-        "--coupon SmON9aoN cannot be used as a full discount: no such coupon",
-      ),
-    ).toBe("that code cannot be applied: no such coupon");
-    expect(
-      customerReason(
-        "--coupon HALF cannot be used as a full discount: this is 30.5% off, not a 100% discount, so Checkout must still collect a card; pass it as an ordinary discount or use a full-discount coupon",
-      ),
-    ).toContain("this is 30.5% off");
-  });
-
-  test("anything else is refused at the opaque customer boundary", async () => {
-    expect(customerReason('"acme" is taken')).toBeNull();
-    const rawStripe =
-      "invalid_request_error (more_permissions_required): Permission denied for acct_private. Manage keys at https://dashboard.stripe.com/apikeys.";
-    expect(
-      customerReason(
-        `--coupon SECRET cannot be used as a full discount: ${rawStripe}`,
-      ),
-    ).toBeNull();
-  });
-});
-
 describe("several offices per account", () => {
   test("a second name for an account whose first office is paid creates an independent office", async () => {
     const store = await tempStore();
@@ -1316,7 +1289,11 @@ describe("the web facade shows a reservation refusal by its kind", () => {
     store: Store,
     accountId: string,
     officeName: string,
-    opts: { couponId?: string; stripeKey?: string } = {},
+    opts: {
+      couponId?: string;
+      stripeKey?: string;
+      language?: "en" | "es";
+    } = {},
   ) {
     (globalThis as { [STORE_SLOT]?: { opening?: Promise<Store> } })[
       STORE_SLOT
@@ -1332,7 +1309,7 @@ describe("the web facade shows a reservation refusal by its kind", () => {
     };
     try {
       const result = await signUpOffice({
-        language: "en",
+        language: opts.language ?? "en",
         accountId,
         officeName,
         plan: "office",
@@ -1407,67 +1384,138 @@ describe("the web facade shows a reservation refusal by its kind", () => {
     expect(logged.filter((l) => l.includes("customer-error"))).toEqual([]);
   });
 
+  const NO_SUCH_COUPON = () =>
+    Response.json(
+      {
+        error: {
+          type: "invalid_request_error",
+          code: "resource_missing",
+          message: "No such coupon",
+        },
+      },
+      { status: 404 },
+    );
+  const couponOf = (over: Record<string, unknown>) => () =>
+    Response.json({
+      id: "promo",
+      object: "coupon",
+      livemode: false,
+      valid: true,
+      percent_off: 100,
+      ...over,
+    });
+  /** What the code field shows for every wrong code. */
+  const WRONG_CODE = {
+    ok: false,
+    code: "coupon_refused",
+    // In the reader's language here already: a post with no script shows it.
+    reason: translatorFor("es").t("refusals.signupCouponRefused"),
+  } as const;
+
   // A coupon is read before the reservation is written, so a refused coupon
   // holds no name, no account place and no admission place (task b390cb25).
-  test("a coupon the provider does not know is refused before anything is reserved", async () => {
+  // One answer for each wrong code, whatever is wrong with it (task b736939a).
+  test.each([
+    ["the provider does not know", "nope-not-a-coupon", NO_SUCH_COUPON],
+    // It was read as a failure of ours: "Payments are down on our side".
+    ["with a space in it", "LAUNCH 50", NO_SUCH_COUPON],
+    ["that is used up", "promo", couponOf({ valid: false })],
+    ["that is half off", "promo", couponOf({ percent_off: 50 })],
+    ["of the other Stripe mode", "promo", couponOf({ livemode: true })],
+  ])(
+    "a code %s is refused as the code, before anything is reserved",
+    async (_name, couponId, answer) => {
+      const store = await tempStore();
+      const account = await accountFor(store);
+      const requests = fakeStripe(answer);
+      const { result, logged } = await viaFacade(store, account.id, "acme", {
+        couponId,
+        language: "es",
+      });
+      expect(result).toEqual(WRONG_CODE);
+      expect(logged.filter((l) => l.includes("customer-error"))).toEqual([]);
+      expect(requests).toEqual([
+        `GET /v1/coupons/${encodeURIComponent(couponId)}`,
+      ]);
+      expect(await reservationByName(store, "acme")).toBeNull();
+      expect(await store.listInstances()).toEqual([]);
+      // The customer corrects the code: the same name is theirs at once.
+      expect(await signup(store)).toMatchObject({ ok: true, reused: false });
+    },
+  );
+
+  // The name field is the first one of the form, so its problem comes first.
+  // Only the reservation finds a taken name, and that comes after the code.
+  test("a wrong code with a name another account holds is refused as the name", async () => {
     const store = await tempStore();
-    const account = await accountFor(store);
-    const requests = fakeStripe(() =>
-      Response.json(
-        {
-          error: {
-            type: "invalid_request_error",
-            code: "resource_missing",
-            message: "No such coupon",
-          },
-        },
-        { status: 404 },
-      ),
+    const held = await signup(store);
+    if (!held.ok) throw new Error("signup failed");
+    const other = await accountFor(store, "other@example.com");
+    fakeStripe(NO_SUCH_COUPON);
+    const taken = await viaFacade(store, other.id, "acme", {
+      couponId: "nope",
+      language: "es",
+    });
+    // The same answer as with no code at all.
+    const { result: plain } = await viaFacade(store, other.id, "acme", {
+      language: "es",
+    });
+    expect(plain).toMatchObject({ ok: false, code: "name_taken" });
+    expect(taken.result).toEqual(plain);
+    expect(await reservationByName(store, "acme")).toEqual(held.reservation);
+
+    // The holder's own name is not taken for them.
+    const own = await viaFacade(store, held.account.id, "acme", {
+      couponId: "nope",
+      language: "es",
+    });
+    expect(own.result).toEqual(WRONG_CODE);
+
+    // Its payment page is over, so the name is free for anyone.
+    await store.sqlRun(
+      "update name_reservations set checkout_state='expired' where name='acme'",
     );
-    const { result } = await viaFacade(store, account.id, "acme", {
-      couponId: "nope-not-a-coupon",
+    const freed = await viaFacade(store, other.id, "acme", {
+      couponId: "nope",
+      language: "es",
     });
-    // The same refusal Checkout gave for this coupon when it ran after the
-    // reservation.
-    const coupon = customerReason(
-      "--coupon nope-not-a-coupon cannot be used as a full discount: no such coupon",
-    );
-    expect(coupon).not.toBeNull();
-    expect(result).toEqual({
-      ok: false,
-      reason: safeCustomerReason("en", coupon!, { accountId: account.id }),
-    });
-    expect(requests).toEqual(["GET /v1/coupons/nope-not-a-coupon"]);
-    expect(await reservationByName(store, "acme")).toBeNull();
-    expect(await store.listInstances()).toEqual([]);
-    // The customer corrects the code: the same name is theirs at once.
-    expect(await signup(store)).toMatchObject({
-      ok: true,
-      reused: false,
-    });
+    expect(freed.result).toEqual(WRONG_CODE);
   });
 
-  test("a coupon the provider cannot read now is refused before anything is reserved, as a provider failure", async () => {
-    const store = await tempStore();
-    const account = await accountFor(store);
-    const requests = fakeStripe(() => new Response(null, { status: 503 }));
-    const { result } = await viaFacade(store, account.id, "acme", {
-      couponId: "maybe",
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    // No name is reserved yet, so the sentence must not say one is.
-    expect(result.reason).toStartWith(
-      `${translatorFor("en").t("errors.providerTransient")} `,
-    );
-    expect(requests).toEqual(["GET /v1/coupons/maybe"]);
-    expect(await reservationByName(store, "acme")).toBeNull();
-    expect(await store.listInstances()).toEqual([]);
-    expect(await signup(store)).toMatchObject({
-      ok: true,
-      reused: false,
-    });
-  });
+  test.each([
+    ["is down", 503, {}],
+    [
+      "refuses our key",
+      403,
+      { error: { message: "Permission denied for acct_private" } },
+    ],
+  ])(
+    "a coupon read while the provider %s is a provider failure, before anything is reserved",
+    async (_name, status, body) => {
+      const store = await tempStore();
+      const account = await accountFor(store);
+      const requests = fakeStripe(() => Response.json(body, { status }));
+      const { result, logged } = await viaFacade(store, account.id, "acme", {
+        couponId: "maybe",
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      // No code: the form keeps it at the button, away from the code field.
+      expect(Object.keys(result).sort()).toEqual(["ok", "reason"]);
+      // No name is reserved yet, so the sentence must not say one is.
+      expect(result.reason).toStartWith(
+        `${translatorFor("en").t("errors.providerTransient")} `,
+      );
+      expect(result.reason).not.toContain("acct_");
+      const reference = /PAY-[0-9A-F]{10}/.exec(result.reason)?.[0];
+      expect(reference).toBeDefined();
+      expect(logged.some((l) => l.includes(reference!))).toBe(true);
+      expect(requests).toEqual(["GET /v1/coupons/maybe"]);
+      expect(await reservationByName(store, "acme")).toBeNull();
+      expect(await store.listInstances()).toEqual([]);
+      expect(await signup(store)).toMatchObject({ ok: true, reused: false });
+    },
+  );
 
   test("a full-discount coupon still reserves the office before Checkout opens", async () => {
     const store = await tempStore();

@@ -230,6 +230,8 @@ test("after the session ended, the form goes to the sign-in page for the selecte
 
 const nameField = () =>
   button('[data-testid="office-name"]') as unknown as HTMLInputElement;
+const codeField = () =>
+  button('[data-testid="coupon"]') as unknown as HTMLInputElement;
 const submit = () => click(button('[data-testid="signup-submit"]'));
 
 /** The text of the element with this test id, or null when there is none. */
@@ -240,10 +242,10 @@ function textOf(testId: string): string | null {
   );
 }
 const problem = () => textOf("office-name-error");
+const codeProblem = () => textOf("coupon-error");
 
 /** Puts text in the field the way a browser does before its input event. */
-function put(text: string, caret = text.length): void {
-  const field = nameField();
+function put(text: string, caret = text.length, field = nameField()): void {
   // The prototype's setter, not the element's: React tracks the value it last
   // wrote on the element, and an assignment there reads as no change.
   Reflect.set(Object.getPrototypeOf(field) as object, "value", text, field);
@@ -253,11 +255,11 @@ function put(text: string, caret = text.length): void {
 /** One edit: the field holds `text` and the caret stands at `caret`. */
 async function edit(
   text: string,
-  { caret = text.length, isComposing = false } = {},
+  { caret = text.length, isComposing = false, field = nameField() } = {},
 ): Promise<void> {
   await act(async () => {
-    put(text, caret);
-    nameField().dispatchEvent(
+    put(text, caret, field);
+    field.dispatchEvent(
       new InputEvent("input", { bubbles: true, isComposing }),
     );
   });
@@ -373,7 +375,7 @@ test("leaving the field takes the hyphen off the end, and an empty field is no p
 
 // The card with the name is at the top of a long form on a phone, and the
 // button is at its end.
-describe("a name problem at the button goes to the name field", () => {
+describe("a problem at the button goes to its field", () => {
   let scrolled: Element[] = [];
   const scroll = spyOn(Element.prototype, "scrollIntoView");
   beforeEach(() => {
@@ -447,6 +449,112 @@ describe("a name problem at the button goes to the name field", () => {
     expect(document.activeElement === nameField()).toBe(false);
   });
 
+  // The promotional code (task b736939a), by the same rules as the name.
+  describe("a refused code", () => {
+    const REFUSED_CODE = {
+      ok: false,
+      code: "coupon_refused",
+      reason: "Server sentence 5d0c.",
+    };
+    const WORDS = translatorFor("es").t("refusals.signupCouponRefused");
+    const typeCode = (text: string) => edit(text, { field: codeField() });
+
+    function expectAtCode(): void {
+      expect([codeProblem(), problem(), textOf("signup-error")]).toEqual([
+        WORDS,
+        null,
+        null,
+      ]);
+      expect(document.activeElement === codeField()).toBe(true);
+      expect(scrolled.some((element) => element.contains(codeField()))).toBe(
+        true,
+      );
+      // A screen reader hears the problem with the field.
+      expect(codeField().getAttribute("aria-invalid")).toBe("true");
+      const described = codeField().getAttribute("aria-describedby") ?? "";
+      expect(document.getElementById(described)?.textContent?.trim()).toBe(
+        WORDS,
+      );
+    }
+
+    test("shows at the code field, in the reader's language, until it is edited", async () => {
+      answer = () => refusal(REFUSED_CODE);
+      await render({ language: "es" });
+      await typeCode(" LAUNCH 50 ");
+      await submit();
+      expect(posts).toHaveLength(1);
+      expectAtCode();
+      // The route drops the spaces around a code, so this is the same code.
+      await typeCode("LAUNCH 50");
+      expectAtCode();
+
+      await typeCode("LAUNCH 5");
+      expect(codeProblem()).toBeNull();
+      expect(codeField().getAttribute("aria-invalid")).not.toBe("true");
+      // The same wrong code again.
+      await typeCode("LAUNCH 50");
+      scrolled = [];
+      await submit();
+      expect(posts).toHaveLength(2);
+      expectAtCode();
+
+      await typeCode("");
+      expect(codeProblem()).toBeNull();
+      await submit();
+      expect(posts[2].body.get("couponId")).toBe("");
+    });
+
+    // As for the name below: no event of it reaches the script.
+    test("shows for a code typed before the page is live", async () => {
+      answer = () => refusal(REFUSED_CODE);
+      container = document.createElement("div");
+      document.body.appendChild(container);
+      container.innerHTML = renderToString(form({ language: "es" }));
+      put("LAUNCH 50", 9, codeField());
+      await act(async () => {
+        root = hydrateRoot(container, form({ language: "es" }));
+      });
+      await settle();
+      await submit();
+      expect(posts.map((post) => post.body.get("couponId"))).toEqual([
+        "LAUNCH 50",
+      ]);
+      expectAtCode();
+    });
+
+    test("is not shown when the person changed the code meanwhile", async () => {
+      let refuse = (_: Response) => {};
+      answer = () =>
+        new Promise<Response>((resolve) => {
+          refuse = resolve;
+        });
+      await render({ language: "es" });
+      await typeCode("LAUNCH 50");
+      await submit();
+      expect(posts).toHaveLength(1);
+      await typeCode("LAUNCH 60");
+      await act(async () => refuse(refusal(REFUSED_CODE)));
+      await settle();
+      expect(button('[data-testid="signup-submit"]').disabled).toBe(false);
+      expect([codeProblem(), textOf("signup-error")]).toEqual([null, null]);
+      expect(document.activeElement === codeField()).toBe(false);
+      expect(scrolled).toEqual([]);
+    });
+
+    test("goes when the form is sent again, so a taken name then stands alone", async () => {
+      answer = () => refusal(REFUSED_CODE);
+      await render({ language: "es" });
+      await typeCode("LAUNCH 50");
+      await submit();
+      expectAtCode();
+      answer = () => refusal({ ok: false, code: "name_taken", reason: "x" });
+      await submit();
+      expect(posts).toHaveLength(2);
+      expect(codeProblem()).toBeNull();
+      expectAtField("es", "refusals.signupNameTaken");
+    });
+  });
+
   test.each([
     ["held_checkout", translatorFor("es").t("refusals.signupHeldCheckout")],
     ["unpaid_office", translatorFor("es").t("refusals.signupUnpaidOffice")],
@@ -460,7 +568,11 @@ describe("a name problem at the button goes to the name field", () => {
     await render({ language: "es" });
     await submit();
     expect(posts).toHaveLength(1);
-    expect([textOf("signup-error"), problem()]).toEqual([shown, null]);
+    expect([textOf("signup-error"), problem(), codeProblem()]).toEqual([
+      shown,
+      null,
+      null,
+    ]);
     expect(document.activeElement === nameField()).toBe(false);
   });
 });

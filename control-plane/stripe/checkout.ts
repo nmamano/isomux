@@ -49,8 +49,9 @@ export interface FullDiscount {
 
 export type DiscountVerdict =
   | { ok: true; discount: FullDiscount }
-  /** The coupon exists and is not a full discount. Retrying changes nothing. */
-  | { ok: false; retryable: false; reason: string }
+  /** Stripe answered, and this is no live full discount. Retrying changes
+   * nothing. The code lets the web app word it for the customer. */
+  | { ok: false; retryable: false; code: "coupon_refused"; reason: string }
   /** We could not establish what the coupon is. NO session may be created. */
   | { ok: false; retryable: true; reason: string };
 
@@ -76,7 +77,12 @@ export async function verifyFullDiscount(
   }
   if (res.kind === "rejected") {
     return res.status === 404
-      ? { ok: false, retryable: false, reason: "no such coupon" }
+      ? {
+          ok: false,
+          retryable: false,
+          code: "coupon_refused",
+          reason: "no such coupon",
+        }
       : { ok: false, retryable: true, reason: res.reason };
   }
   const coupon = res.body;
@@ -84,6 +90,7 @@ export async function verifyFullDiscount(
     return {
       ok: false,
       retryable: false,
+      code: "coupon_refused",
       reason: `the coupon does not match configured ${client.mode} mode`,
     };
   }
@@ -91,6 +98,7 @@ export async function verifyFullDiscount(
     return {
       ok: false,
       retryable: false,
+      code: "coupon_refused",
       reason: "the coupon is not valid (expired, or fully redeemed)",
     };
   }
@@ -104,6 +112,7 @@ export async function verifyFullDiscount(
     return {
       ok: false,
       retryable: false,
+      code: "coupon_refused",
       reason:
         `this is ${seen}, not a 100% discount, so Checkout must still collect a ` +
         `card; pass it as an ordinary discount or use a full-discount coupon`,
@@ -264,8 +273,8 @@ async function createCheckoutSession(
 
 // ------------------------------------------------------- opening a checkout
 
-/** How a refused coupon reads in a Checkout refusal. The signup form
- * translates it for the customer (customerReason in signup.ts). */
+/** How a refused coupon reads to an operator: in the CLI and in the web app's
+ * log. A customer reads the words of its code. */
 export function couponRefusalReason(couponId: string, reason: string): string {
   return `--coupon ${couponId} cannot be used as a full discount: ${reason}`;
 }
@@ -286,7 +295,13 @@ export interface OpenCheckoutArgs extends Omit<
 
 export type OpenCheckoutResult =
   | { ok: true; session: CheckoutSessionCreated; customerId: string }
-  | { ok: false; retryable: boolean; reason: string };
+  | {
+      ok: false;
+      retryable: boolean;
+      /** Set when the coupon is what was refused. */
+      code?: "coupon_refused";
+      reason: string;
+    };
 
 /**
  * The whole sequence, in the one order that leaves nothing behind:
@@ -316,6 +331,7 @@ export async function openCheckout(
       return {
         ok: false,
         retryable: coupon.retryable,
+        ...(coupon.retryable ? {} : { code: coupon.code }),
         reason: couponRefusalReason(args.couponId, coupon.reason),
       };
     }

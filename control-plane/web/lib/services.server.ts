@@ -255,23 +255,20 @@ export async function signupPageState(
 }
 
 /**
- * The customer's answer to a refused Checkout or coupon. A coupon refusal says
- * what is wrong with the code; anything else is a failure on `surface`,
- * transient when a retry may work.
+ * The customer's answer to a Checkout that did not open for a reserved office:
+ * a failure on `surface`, transient when a retry may work. A refused coupon has
+ * its own words, because the office keeps the code it was reserved with.
  */
-async function checkoutRefusal(
+function checkoutRefusal(
   language: SupportedLanguageCode,
   surface: CustomerFailureSurface,
-  refusal: { retryable: boolean; reason: string },
+  refusal: { retryable: boolean; code?: "coupon_refused"; reason: string },
   context: CustomerFailureContext,
-): Promise<string> {
-  const { customerReason } = await import("../../signup");
-  const couponReason = customerReason(refusal.reason);
-  if (couponReason) return safeCustomerReason(language, couponReason, context);
+): string {
   return customerFailure(
     language,
     refusal.retryable ? "transient" : "configuration",
-    surface,
+    refusal.code === "coupon_refused" ? "held_coupon" : surface,
     refusal.reason,
     context,
   );
@@ -295,11 +292,17 @@ async function openReservedCheckout(args: {
       recordOrdinaryCheckoutSession,
       recordTerminalOrdinarySession,
       reservationByName,
+      reservationIsDead,
     },
     { planById, resolveStripePrice },
     { StripeClient },
     { LiveStripeReader },
-    { CheckoutCreationError, openCheckout },
+    {
+      CheckoutCreationError,
+      couponRefusalReason,
+      openCheckout,
+      verifyFullDiscount,
+    },
   ] = await Promise.all([
     import("../../signup"),
     import("../../plans"),
@@ -389,14 +392,55 @@ async function openReservedCheckout(args: {
     return true;
   };
 
-  if (
-    reservation.checkout_state === "expired" &&
-    !(await advanceTerminalGeneration())
-  ) {
+  /**
+   * The refusal when the office's coupon does not pass, or null. Asked before
+   * each new generation: one that opens no session holds the office for days
+   * (UNPAID_OPENING_HOLD_MS). With a refused coupon the ended session is
+   * recorded, which frees the name.
+   */
+  const couponRefusal = async (
+    sessionId?: string,
+  ): Promise<SignupResult | null> => {
+    const { id, name, coupon_id: couponId } = reservation;
+    if (!couponId) return null;
+    const coupon = await verifyFullDiscount(client, couponId);
+    if (coupon.ok) return null;
+    if (!coupon.retryable) {
+      // Read back: another request can have moved the row meanwhile.
+      const free = await withStore(async (store) => {
+        if (sessionId)
+          await recordTerminalOrdinarySession(store, id, sessionId);
+        const current = await reservationByName(store, name);
+        return (
+          current?.id !== id ||
+          (await reservationIsDead(store, current, store.now()))
+        );
+      });
+      if (free)
+        return {
+          ok: false,
+          reason: translatorFor(language).t("errors.couponRefusedSetUpAgain"),
+        };
+    }
     return {
       ok: false,
-      reason: translatorFor(language).t("errors.checkoutSessionUnavailable"),
+      reason: checkoutRefusal(
+        language,
+        "checkout_reserved",
+        { ...coupon, reason: couponRefusalReason(couponId, coupon.reason) },
+        context,
+      ),
     };
+  };
+
+  if (reservation.checkout_state === "expired") {
+    const refused = await couponRefusal();
+    if (refused) return refused;
+    if (!(await advanceTerminalGeneration()))
+      return {
+        ok: false,
+        reason: translatorFor(language).t("errors.checkoutSessionUnavailable"),
+      };
   }
   if (
     reservation.checkout_state === "pending" &&
@@ -413,6 +457,8 @@ async function openReservedCheckout(args: {
       };
     }
     if (existing.kind === "absent" || existing.object.status === "expired") {
+      const refused = await couponRefusal(reservation.checkout_session_id);
+      if (refused) return refused;
       if (!(await advanceTerminalGeneration(reservation.checkout_session_id))) {
         return {
           ok: false,
@@ -484,12 +530,7 @@ async function openReservedCheckout(args: {
   if (!opened.ok) {
     return {
       ok: false,
-      reason: await checkoutRefusal(
-        language,
-        "checkout_reserved",
-        opened,
-        context,
-      ),
+      reason: checkoutRefusal(language, "checkout_reserved", opened, context),
     };
   }
   if (!opened.session.url)
@@ -899,7 +940,7 @@ export async function reinstateOffice(
     );
     return {
       ok: false,
-      reason: await checkoutRefusal(language, "reinstatement", opened, context),
+      reason: checkoutRefusal(language, "reinstatement", opened, context),
     };
   }
   if (!opened.session.url) {
@@ -946,7 +987,13 @@ export async function signUpOffice(args: {
     accountId: args.accountId,
     officeName: args.officeName,
   };
-  const { reserveOffice, validateSignup } = await import("../../signup");
+  const {
+    nameTakenRefusal,
+    reservationByName,
+    reservationIsDead,
+    reserveOffice,
+    validateSignup,
+  } = await import("../../signup");
   const { resolveStripePrice } = await import("../../plans");
 
   // WHAT THE CUSTOMER TYPED IS JUDGED FIRST. Checking our own configuration
@@ -1013,19 +1060,42 @@ export async function signUpOffice(args: {
     const { couponRefusalReason, verifyFullDiscount } =
       await import("../../stripe/checkout");
     const coupon = await verifyFullDiscount(client, args.couponId);
-    if (!coupon.ok)
-      return {
-        ok: false,
-        reason: await checkoutRefusal(
+    if (!coupon.ok) {
+      if (coupon.retryable)
+        return {
+          ok: false,
+          reason: checkoutRefusal(
+            language,
+            "payments",
+            {
+              retryable: true,
+              reason: couponRefusalReason(args.couponId, coupon.reason),
+            },
+            context,
+          ),
+        };
+      // The form shows one problem at a time, the name's first.
+      const taken = await withStore(async (store) => {
+        const held = await reservationByName(store, args.officeName);
+        return (
+          held !== null &&
+          held.account_id !== args.accountId &&
+          !(await reservationIsDead(store, held, store.now()))
+        );
+      });
+      if (taken)
+        return refusedResult(
           language,
           "payments",
-          {
-            retryable: coupon.retryable,
-            reason: couponRefusalReason(args.couponId, coupon.reason),
-          },
+          nameTakenRefusal(args.officeName),
           context,
-        ),
+        );
+      return {
+        ok: false,
+        code: coupon.code,
+        reason: translatorFor(language).t("refusals.signupCouponRefused"),
       };
+    }
   }
 
   const reserved = await withStore((store) =>

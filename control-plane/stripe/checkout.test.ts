@@ -181,6 +181,14 @@ describe("verifying a coupon before trusting it", () => {
     });
   }
 
+  /** A coupon that Stripe answered for and that cannot be used. The signup form
+   * shows every one of them at the code field, by this code. */
+  const REFUSED = {
+    ok: false,
+    retryable: false,
+    code: "coupon_refused",
+  } as const;
+
   test("a partial discount is refused, and says what it saw", async () => {
     const verdict = await verifyFullDiscount(
       couponClient({
@@ -191,7 +199,7 @@ describe("verifying a coupon before trusting it", () => {
       }),
       "co_half",
     );
-    expect(verdict).toMatchObject({ ok: false, retryable: false });
+    expect(verdict).toMatchObject(REFUSED);
     if (!verdict.ok) expect(verdict.reason).toContain("50% off");
   });
 
@@ -206,7 +214,7 @@ describe("verifying a coupon before trusting it", () => {
       }),
       "co_five",
     );
-    expect(verdict).toMatchObject({ ok: false, retryable: false });
+    expect(verdict).toMatchObject(REFUSED);
     if (!verdict.ok) expect(verdict.reason).toContain("amount-off");
   });
 
@@ -220,7 +228,7 @@ describe("verifying a coupon before trusting it", () => {
       }),
       "co_old",
     );
-    expect(verdict).toMatchObject({ ok: false, retryable: false });
+    expect(verdict).toMatchObject(REFUSED);
     if (!verdict.ok) expect(verdict.reason).toContain("not valid");
   });
 
@@ -234,7 +242,7 @@ describe("verifying a coupon before trusting it", () => {
       }),
       "co_live",
     );
-    expect(verdict).toMatchObject({ ok: false, retryable: false });
+    expect(verdict).toMatchObject(REFUSED);
     if (!verdict.ok)
       expect(verdict.reason).toContain("does not match configured test mode");
   });
@@ -246,7 +254,7 @@ describe("verifying a coupon before trusting it", () => {
       { id: "co_y", percent_off: "100", valid: true, livemode: false },
     ]) {
       const verdict = await verifyFullDiscount(couponClient(body), "co_x");
-      expect(verdict.ok).toBe(false);
+      expect(verdict).toMatchObject(REFUSED);
     }
   });
 
@@ -256,8 +264,7 @@ describe("verifying a coupon before trusting it", () => {
       "co_nope",
     );
     expect(verdict).toMatchObject({
-      ok: false,
-      retryable: false,
+      ...REFUSED,
       reason: "no such coupon",
     });
   });
@@ -268,6 +275,8 @@ describe("verifying a coupon before trusting it", () => {
       "co_full",
     );
     expect(verdict).toMatchObject({ ok: false, retryable: true });
+    // It says nothing about the coupon, so it must not read as a wrong code.
+    expect(verdict).not.toHaveProperty("code");
   });
 });
 
@@ -517,6 +526,7 @@ describe("the order a checkout is opened in", () => {
     ]);
     const out = await openCheckout(client, opening);
     expect(out).toMatchObject({ ok: false, retryable: false });
+    expect(out).not.toHaveProperty("code");
     expect(paths).toEqual(["/v1/customers"]);
   });
 
@@ -529,8 +539,24 @@ describe("the order a checkout is opened in", () => {
       },
     ]);
     const out = await openCheckout(client, { ...opening, couponId: "co_half" });
-    expect(out).toMatchObject({ ok: false, retryable: false });
+    expect(out).toMatchObject({
+      ok: false,
+      retryable: false,
+      code: "coupon_refused",
+      // The command line tool prints this.
+      reason: expect.stringMatching(/^--coupon co_half .*50% off/),
+    });
     expect(paths).toEqual(["/v1/coupons/co_half"]);
+  });
+
+  test("a coupon Stripe cannot read now is no coupon refusal, and creates nothing", async () => {
+    const { client, paths } = scriptedClient([
+      { status: 403, body: { error: { message: "injected" } } },
+    ]);
+    const out = await openCheckout(client, { ...opening, couponId: "co_x" });
+    expect(out).toMatchObject({ ok: false, retryable: true });
+    expect(out).not.toHaveProperty("code");
+    expect(paths).toEqual(["/v1/coupons/co_x"]);
   });
 
   test("a bad office name reaches Stripe not at all", async () => {

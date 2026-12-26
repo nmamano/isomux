@@ -16,6 +16,7 @@ export interface CustomerFailureContext {
 
 export type CustomerFailureSurface =
   | "checkout_reserved"
+  | "held_coupon"
   | "checkout_ending"
   | "payments"
   | "reinstatement"
@@ -49,14 +50,21 @@ function friendlySentence(
   const { t } = translatorFor(language);
   // A configuration failure is ours, so it names where to write.
   if (kind === "configuration") {
-    return t(
-      surface === "checkout_reserved"
-        ? "errors.checkoutReservedConfiguration"
-        : "errors.paymentsConfiguration",
-      { support: SUPPORT_EMAIL },
-    );
+    return t(configurationKey(surface), { support: SUPPORT_EMAIL });
   }
   return t(transientKey(surface));
+}
+
+function configurationKey(surface: CustomerFailureSurface) {
+  switch (surface) {
+    case "checkout_reserved":
+      return "errors.checkoutReservedConfiguration";
+    // The office keeps the code it was reserved with: only we can help.
+    case "held_coupon":
+      return "errors.couponRefusedHeld";
+    default:
+      return "errors.paymentsConfiguration";
+  }
 }
 
 function transientKey(surface: CustomerFailureSurface): PlainMessageKey {
@@ -71,6 +79,7 @@ function transientKey(surface: CustomerFailureSurface): PlainMessageKey {
       return "errors.billingChangeAmbiguous";
     case "billing_change":
       return "errors.providerTransient";
+    case "held_coupon":
     case "payments":
       return "errors.providerTransient";
   }
@@ -117,8 +126,7 @@ export function customerFailure(
  * tables (cancel.ts, reinstatement.ts, signup.ts) goes out with its code beside
  * it, and the page words the code in the reader's language (refusalText in
  * lib/i18n/refusal-text.ts), so this sentence is only its fallback. A refusal
- * with no code (a coupon the provider would not verify) is English prose with
- * no id to key on, and reads as this. The wrapper's own
+ * with no code is English prose with no id to key on, and reads as this. The wrapper's own
  * punctuation is what this adds, and it is the same in every language.
  * `language` is here for the one branch that produces copy of our own: an empty
  * refusal, which becomes an opaque failure sentence.
