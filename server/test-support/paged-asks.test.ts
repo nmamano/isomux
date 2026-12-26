@@ -8,7 +8,7 @@
 // and webPushFetch. FakeBackend only, no Discord, no push service.
 
 import { describe, it, expect, afterEach } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { FakeBackend } from "./fake-backend.ts";
@@ -748,6 +748,31 @@ describe("a failing schedule's ask", () => {
     expect(r.status).toBe(200);
     return (r.body as { askId?: string }[]).map((e) => e.askId);
   };
+
+  // The caller tries an unsaved ask again (task 1a0756f5). MUTANT: true from
+  // raise's catch (dies on the first and the third answer).
+  it("answers whether the ask was saved, for a new ask and for an open one", async () => {
+    const w = await world();
+    const tmp = join(w.srv.stateRoot, "asks.json.tmp");
+    // A directory in the place of the temp file: each write of asks.json fails.
+    const full = (raise: () => boolean) => {
+      mkdirSync(tmp);
+      try {
+        return raise();
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    };
+    const answers = [
+      full(() => raiseSchedule(w.pat.id, "first")),
+      raiseSchedule(w.pat.id, "first"),
+      full(() => raiseSchedule(w.pat.id, "second")),
+    ];
+    expect((await scheduleAsk(w)).prompt).toContain("first");
+    answers.push(raiseSchedule(w.pat.id, "second"));
+    expect((await scheduleAsk(w)).prompt).toContain("second");
+    expect(answers).toEqual([false, true, false, true]);
+  });
 
   it("opens a P2 ask for the member with no alarm on the wire, stored as a page with no recipients", async () => {
     const w = await world();

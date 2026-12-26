@@ -131,7 +131,7 @@ expect() {
 }
 
 models=(MsgCrash MsgSave MsgFit MsgQuota MsgResume MsgResumeSave
-        RunTriggers RunCrash RunSave RunWait RunNotice RunOffice
+        RunTriggers RunCrash RunSave RunSaveNotice RunWait RunNotice RunOffice
         RunMemberSession RunMemberCommand RunTarget RunNone)
 
 # <base cfg>:<witness>
@@ -149,8 +149,10 @@ witnesses=(
   RunMemberSession:W_LateStart RunMemberCommand:W_LateStart
   RunTarget:W_LateStart RunMemberSession:W_LateRefused
   RunMemberCommand:W_LateRefused RunTarget:W_LateRefused
-  RunMemberSession:W_PackEnds RunOffice:W_Refused
+  RunMemberSession:W_PackEnds RunMemberCommand:W_PackEnds
+  RunOffice:W_Refused
   RunNone:W_Webhook RunWait:W_OnThenRan
+  RunSaveNotice:W_LateEnd RunSaveNotice:W_LateNotice
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -180,6 +182,11 @@ mutants=(
   'turnOnKeepsSlot:"turnOnKeepsSlot":RunWait:NoCatchUpAfterOn'
   'noticeEveryFailure:"noticeEveryFailure":RunNotice:NoticeRule'
   'noFirstNotice:"noFirstNotice":RunNotice:NoticeRule'
+  'endNotRetried:"endNotRetried":RunSaveNotice:NoticeRule'
+  'endNotRetried:"endNotRetried":RunSaveNotice:EndKept'
+  'noticeNotKept:"noticeNotKept":RunSaveNotice:NoticeRule'
+  'rowBeforeEnds:"rowBeforeEnds":RunSaveNotice:NoticeRule'
+  'noRetryAfterRestart:"noRetryAfterRestart":RunSaveNotice:NoticeRule'
   'noCheck:"noCheck":RunOffice:MakerLimitsAtStart'
   'noRecheck:"noRecheck":RunMemberSession:MakerLimitsAtStart'
   'noRecheck:"noRecheck":RunMemberCommand:MakerLimitsAtStart'

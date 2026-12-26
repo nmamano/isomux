@@ -369,7 +369,8 @@ describe("CronjobManager: a command job", () => {
 
   // A run row write that throws at the run's end (a full disk) must not
   // escape the fire as an unhandled rejection: Bun ends the server on one.
-  it("a run end whose row write throws is caught, for a quiet and a loud run", async () => {
+  // The end waits with what the command left (task 1a0756f5).
+  it("a run end whose row write throws is caught, and a later tick saves it whole, for a quiet and a loud run", async () => {
     const escaped: unknown[] = [];
     const onEscape = (err: unknown) => escaped.push(err);
     process.on("unhandledRejection", onEscape);
@@ -377,24 +378,39 @@ describe("CronjobManager: a command job", () => {
     try {
       for (const end of [result(), result({ exitCode: 1 })]) {
         const persistence = makeFakeCronPersistence();
+        const sched = fakeScheduler();
+        let full = true;
         let writes = 0;
-        const throwing = {
-          ...persistence,
-          updateRun: (...args: Parameters<typeof persistence.updateRun>) => {
-            if (args[2].status !== undefined && args[2].status !== "running")
-              throw new Error(`ENOSPC ${++writes}`);
-            return persistence.updateRun(...args);
-          },
-        };
         const { mgr } = manager({
-          persistence: throwing,
+          persistence: {
+            ...persistence,
+            updateRunOrThrow: (...args) => {
+              if (full) throw new Error(`ENOSPC ${++writes}`);
+              return persistence.updateRunOrThrow(...args);
+            },
+          },
+          scheduler: sched.scheduler,
           runCommand: commandStub(ending(end)).runCommand,
           deliverToAgent: deliverStub().deliverToAgent,
         });
-        mgr.runCronjobNow(mgr.addCronjob(commandInput()).id, "Nil");
-        await settle();
+        mgr.startCronjobScheduler();
+        const job = mgr.addCronjob(commandInput());
+        const run = await runNow(mgr, job);
         // The enabling condition: the end's write was attempted and threw.
-        expect([end.exitCode, writes > 0]).toEqual([end.exitCode, true]);
+        expect([end.exitCode, writes > 0, run.status]).toEqual([
+          end.exitCode,
+          true,
+          "running",
+        ]);
+        full = false;
+        sched.intervals[0]!.fn();
+        const saved = mgr.findRun(job.id, run.id)!;
+        expect(saved.status).toBe("completed");
+        expect(saved.commandResult?.exitCode).toBe(end.exitCode);
+        // Only a loud run messages the agent.
+        expect(saved.targetAgentSnapshot?.agentName).toBe(
+          end.exitCode === 0 ? undefined : "Pat",
+        );
       }
       await settle();
       expect(escaped.map(String)).toEqual([]);

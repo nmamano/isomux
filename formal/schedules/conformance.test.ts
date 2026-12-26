@@ -600,6 +600,69 @@ describe("Runs conformance", () => {
     w.fake.sessions.forEach((s) => s.close());
   });
 
+  // RunSave. The end of a run whose row write fails, and a notice that its
+  // reader could not save (reportFailure answers false): each waits in memory
+  // and a tick tries it again, so the notice goes out once. MUTANT: afterRunEnd
+  // on the failed write, with no list of waiting ends (dies on END_SAVE); the
+  // answer of reportFailure ignored (dies on NOTICE_SAVE).
+  it("END_SAVE and NOTICE_SAVE: a tick saves a run's end again, and sends its notice again, until each works", async () => {
+    let takes = false;
+    let tries = 0;
+    let taken = 0;
+    const w = runsWorld({
+      persistence: cronPersistence,
+      resolveBackend: () =>
+        new FakeBackend({
+          session: {
+            onSend: (_t, _a, s) =>
+              s.completeTurn({ status: "failed", error: "boom" }),
+          },
+        }),
+      reportFailure: () => {
+        tries++;
+        if (takes) taken++;
+        return takes;
+      },
+    });
+    const made = w.mgr.addCronjob(job());
+    w.mgr.startCronjobScheduler();
+    const slot = made.nextFireAt!;
+    let now = slot;
+    const tick = () => {
+      w.setNow((now += 60_000));
+      w.tick();
+    };
+    const status = () => w.mgr.getRunsForCronjob(made.id).at(-1)?.status;
+    w.setNow(slot);
+    w.tick();
+    const unblock = blockWrite(join(CRON_DIR, made.id, "runs.json"));
+    try {
+      await settle();
+      tick();
+      // The enabling condition: the end did not reach the disk.
+      expect({ status: status(), tries }).toEqual({
+        status: "running",
+        tries: 0,
+      });
+    } finally {
+      unblock();
+    }
+    tick();
+    const endSave = status() === "failed" && tries > 0 ? "retried" : "lost";
+    const refused = tries;
+    takes = true;
+    tick();
+    tick();
+    const noticeSave =
+      refused > 0 && tries === refused + 1 && taken === 1 ? "retried" : "lost";
+    expect({ endSave, noticeSave }).toEqual({
+      endSave: "retried",
+      noticeSave: "retried",
+    });
+    expect(endSave).toBe(str(runsDef("END_SAVE"), "END_SAVE"));
+    expect(noticeSave).toBe(str(runsDef("NOTICE_SAVE"), "NOTICE_SAVE"));
+  });
+
   // RunCrash with the boot check. A crash after a run's row and before its
   // slot's save (a failed slot write leaves the same disk) leaves an overdue
   // nextFireAt whose row is on disk (slotAt). A manager booted from that disk

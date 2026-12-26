@@ -308,7 +308,7 @@ export let discordSupervisor: DiscordSupervisor;
 export let officePagers: Record<
   "whatsapp" | "discord" | "schedules" | "webhooks" | "backups",
   {
-    raise(userId: string, key: string, title: string, body: string): void;
+    raise(userId: string, key: string, title: string, body: string): boolean;
     close(userId: string, key: string): void;
   }
 >;
@@ -399,7 +399,8 @@ export function officePager(
         console.error(`[asks] ${office.feature} page could not be closed`);
       }
     },
-    raise(userId: string, key: string, title: string, body: string) {
+    // False when the ask could not be saved: the caller may try again.
+    raise(userId: string, key: string, title: string, body: string): boolean {
       const prompt = body ? `${title}\n\n${body}` : title;
       try {
         const open = store.openPaged(
@@ -408,7 +409,7 @@ export function officePager(
         );
         if (open) {
           store.reraise(open.id, prompt, { office: office.feature });
-          return;
+          return true;
         }
         const made = store.create({
           agentId: "",
@@ -422,8 +423,10 @@ export function officePager(
           console.error(
             `[asks] ${office.feature} page not opened: ${made.code}`,
           );
+        return true;
       } catch {
         console.error(`[asks] ${office.feature} page could not be opened`);
+        return false;
       }
     },
   };
@@ -822,17 +825,20 @@ export function createManagers(
     // A failing schedule tells the agent that made it, else its member with
     // an ask (cronjob-failure-notice.ts).
     reportFailure: (job, notice) => {
-      routeFailureNotice(job, notice, {
-        messageAgent: (agentId, current, text) =>
-          agentManager.getAgent(agentId) !== undefined &&
-          agentManager.enqueueMessage(agentId, {
+      const told = routeFailureNotice(job, notice, {
+        messageAgent: (agentId, current, text) => {
+          if (agentManager.getAgent(agentId) === undefined) return false;
+          const sent = agentManager.enqueueMessage(agentId, {
             sender: {
               kind: "cronjob",
               cronjobId: current.id,
               cronjobName: current.name,
             },
             text,
-          }).ok,
+          });
+          if (sent.ok) return true;
+          return sent.error === "persist_failed" ? "unsaved" : false;
+        },
         pageMember: (userId, key, title, body) =>
           officePagers.schedules.raise(userId, key, title, body),
         undeliverable: (current) =>
@@ -840,6 +846,7 @@ export function createManagers(
             `[cron] schedule ${current.id} failed, and it has no member or agent to tell`,
           ),
       });
+      return told !== "unsaved";
     },
     clearFailure: (job) => {
       if (job.userId)

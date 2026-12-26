@@ -265,6 +265,24 @@ export function updateRun(
   return runs[idx];
 }
 
+// One read-modify-write of a run row: `change` gets the row as the file has
+// it and answers the patch, or null to leave the row as it is. Returns the
+// saved row, or null when the row is gone or `change` answered null. THROWS
+// when runs.json cannot be read or written.
+export function updateRunOrThrow(
+  jobId: string,
+  runId: string,
+  change: (row: CronjobRun) => Partial<CronjobRun> | null,
+): CronjobRun | null {
+  const runs = loadRunsStrict(jobId);
+  const idx = runs.findIndex((r) => r.id === runId);
+  const patch = idx < 0 ? null : change(runs[idx]);
+  if (!patch) return null;
+  runs[idx] = { ...runs[idx], ...patch };
+  atomicWriteFileSync(runsFile(jobId), JSON.stringify(runs, null, 2));
+  return runs[idx];
+}
+
 export function findRun(jobId: string, runId: string): CronjobRun | null {
   return loadRuns(jobId).find((r) => r.id === runId) ?? null;
 }

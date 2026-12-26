@@ -225,7 +225,10 @@ describe("routeFailureNotice", () => {
     agentBody: "A-canary",
     memberBody: "M-canary",
   };
-  function rig(agentTakes: boolean | "throws") {
+  function rig(
+    agentTakes: boolean | "throws" | "unsaved",
+    askSaved: boolean | void = undefined,
+  ) {
     const messaged: { agentId: string; text: string }[] = [];
     const paged: {
       userId: string;
@@ -249,8 +252,13 @@ describe("routeFailureNotice", () => {
           key: string,
           title: string,
           body: string,
-        ) => paged.push({ userId, key, title, body }),
-        undeliverable: (job: Cronjob) => undeliverable.push(job.id),
+        ) => {
+          paged.push({ userId, key, title, body });
+          return askSaved;
+        },
+        undeliverable: (job: Cronjob) => {
+          undeliverable.push(job.id);
+        },
       },
     };
   }
@@ -310,6 +318,31 @@ describe("routeFailureNotice", () => {
       expect(routeFailureNotice(job(over), notice, r.deps)).toBe("nobody");
       expect(r.paged.length).toBe(0);
       expect(r.undeliverable).toEqual(["job-1"]);
+    }
+  });
+
+  // Who got it, and whether the ask and the "nobody to tell" log line were
+  // tried, when a save failed on the way (a full disk).
+  it("is unsaved only when nobody got the notice and a save failed", () => {
+    const maker = { createdByAgentId: "agent-maker" };
+    const cases = [
+      { over: maker, agent: "unsaved", ask: true, to: "member", paged: 1 },
+      { over: maker, agent: "unsaved", ask: false, to: "unsaved", paged: 1 },
+      { over: maker, agent: false, ask: false, to: "unsaved", paged: 1 },
+      { over: {}, agent: true, ask: false, to: "unsaved", paged: 1 },
+      {
+        over: { ...maker, userId: null },
+        agent: "unsaved",
+        ask: true,
+        to: "unsaved",
+        paged: 0,
+      },
+    ] as const;
+    for (const c of cases) {
+      const r = rig(c.agent, c.ask);
+      const to = routeFailureNotice(job(c.over), notice, r.deps);
+      expect({ ...c, to, paged: r.paged.length }).toEqual(c);
+      expect(r.undeliverable).toEqual([]);
     }
   });
 });

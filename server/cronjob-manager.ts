@@ -38,7 +38,6 @@ import { endLeftCommands, leftCommandsWork } from "./left-commands.ts";
 import { LocalizedError, errorText } from "./localized-error.ts";
 import { usageLimitStoppedText } from "./limit-resume.ts";
 import {
-  failureNotice,
   failureStreak,
   noticeDue,
   unattended,
@@ -180,7 +179,6 @@ import {
   engineEnvOptions,
   environmentSourceKeyForUserId as defaultResolveEnvironmentKey,
   environmentSourceRevisionForUserId as defaultResolveEnvironmentRevision,
-  timeZoneForUserId,
 } from "./env-loader.ts";
 import { mintRunToken, revokeRunToken } from "./identity/tokens.ts";
 import { createUserSendDedupe } from "./user-send-dedupe.ts";
@@ -206,6 +204,7 @@ import {
   type RunOwner,
   type SessionRun,
 } from "./cronjob-run-slots.ts";
+import { createRunEnds, createRunNotices } from "./cronjob-run-ends.ts";
 
 export type CronjobEvent =
   | { type: "cronjob_added"; cronjob: Cronjob }
@@ -334,8 +333,9 @@ export interface CronjobManagerDeps {
   deliverToAgent?: DeliverToAgent;
   // An unattended run failed and a notice is due (cronjob-failure-notice.ts):
   // production sends it to the agent that made the job, else opens an ask
-  // for its member. Omitted: nobody is told.
-  reportFailure?: (job: Cronjob, notice: FailureNotice) => void;
+  // for its member. False: the notice could not be saved, and the manager
+  // tries it again at the next tick. Omitted: nobody is told.
+  reportFailure?: (job: Cronjob, notice: FailureNotice) => boolean | void;
   // A run of the job completed: production closes the member's failure
   // ask. Omitted: nothing.
   clearFailure?: (job: Cronjob) => void;
@@ -372,6 +372,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     saveRuns,
     appendRun,
     updateRun,
+    updateRunOrThrow,
     findRun,
     appendRunLog,
     loadRunLog,
@@ -416,23 +417,60 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   const slots = createRunSlots();
   const { owns, sessionOwner } = slots;
 
-  // The one writer of a run row's state after its first append: the row's
-  // own state decides whether `t` applies (cronjob-run-state.ts). A refused
-  // transition writes nothing and announces nothing.
-  function transitionRun(
-    jobId: string,
-    runId: string,
-    t: RunTransition,
-    extra: Omit<Partial<CronjobRun>, keyof RunTerminalFields> = {},
-  ): CronjobRun | null {
-    const row = findRun(jobId, runId);
-    if (!row) return null;
-    const patch = runTransitionPatch(row, t, clock.now());
-    if (!patch) return null;
-    const updated = updateRun(jobId, runId, { ...extra, ...patch });
+  // The run ends that wait for the disk (cronjob-run-ends.ts).
+  const runEnds = createRunEnds(updateRunOrThrow);
+  const notices = createRunNotices({
+    now: () => clock.now(),
+    job: (jobId) => cronjobs.find((c) => c.id === jobId),
+    report: (job, notice) => deps.reportFailure?.(job, notice),
+  });
+
+  // A run that a follow-up or an edit may not start on: a turn or a claim
+  // holds it, or its last end is not saved.
+  const runBusy = (runId: string): boolean =>
+    slots.busy(runId) || runEnds.waits(runId);
+
+  // With endRow, the one writer of a run row's state after its first append:
+  // the row's own state decides whether the transition applies
+  // (cronjob-run-state.ts). A refused transition writes nothing and announces
+  // nothing. THROWS when the row cannot be saved: nothing resumes then.
+  function reopenRun(jobId: string, runId: string): CronjobRun | null {
+    const now = clock.now();
+    const updated = updateRunOrThrow(jobId, runId, (row) =>
+      runTransitionPatch(row, { kind: "reopen" }, now),
+    );
     if (updated) eventHandler({ type: "cronjob_run_updated", run: updated });
     return updated;
   }
+
+  // Ends the row of a running run, or gives it back its end after a refused
+  // follow-up. A row that cannot be saved waits (cronjob-run-ends.ts); the
+  // event and `after` come once it is saved. Returns the saved row, or null.
+  function endRow(
+    jobId: string,
+    runId: string,
+    t: Exclude<RunTransition, { kind: "reopen" }>,
+    after: (row: CronjobRun) => void = () => {},
+    extra: Omit<Partial<CronjobRun>, keyof RunTerminalFields> = {},
+  ): CronjobRun | null {
+    const now = clock.now();
+    return runEnds.add({
+      jobId,
+      runId,
+      change: (row) => {
+        const patch = runTransitionPatch(row, t, now);
+        return patch && { ...extra, ...patch };
+      },
+      saved: (row) => {
+        try {
+          eventHandler({ type: "cronjob_run_updated", run: row });
+        } finally {
+          after(row);
+        }
+      },
+    });
+  }
+
   // Whose marker a session of the job's runs carried.
   const runOwners = (job: Cronjob) =>
     loadRuns(job.id).map((run) => cronjobRunStreamId(run.id));
@@ -557,25 +595,22 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     eventHandler({ type: "cronjob_updated", cronjob: job });
   }
 
-  // After a run's end: a usage-limit wait, a cleared failure ask on a
+  // After the row of an ended run is saved: a cleared failure ask on a
   // completed run, and a failure notice when one is due
   // (cronjob-failure-notice.ts). firstEnd: the run's own end, not the end of
-  // a follow-up into it. A deleted job gets nothing. Never throws: run ends
-  // happen in stream consumers and timers.
+  // a follow-up into it. limited: a usage limit stopped the run. A deleted
+  // job gets nothing. Never throws: run ends happen in stream consumers and
+  // timers.
   function afterRunEnd(
     row: CronjobRun,
     firstEnd: boolean,
-    limitResetsAt?: number,
+    limited = false,
   ): void {
     try {
       const job = cronjobs.find((c) => c.id === row.cronjobId);
       if (!job) return;
-      let waitUntil: number | null = null;
-      if (limitResetsAt !== undefined) {
-        waitForLimitReset(job, limitResetsAt);
-        waitUntil = job.limitWaitUntil ?? null;
-      }
       if (row.status === "completed") {
+        notices.drop(job.id);
         deps.clearFailure?.(job);
         return;
       }
@@ -583,19 +618,10 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       if (row.status !== "failed" && row.status !== "timed_out") return;
       const streak = failureStreak(loadRuns(job.id));
       if (!noticeDue(streak)) return;
-      deps.reportFailure?.(
-        job,
-        failureNotice(
-          job,
-          row,
-          streak,
-          waitUntil,
-          timeZoneForUserId(job.userId),
-        ),
-      );
+      notices.send(job.id, { run: row, streak, limited });
     } catch (err) {
       console.error(
-        `[cron] the failure notice of run ${row.id} of ${row.cronjobId} failed: ${errMessage(err)}`,
+        `[cron] after the end of run ${row.id} of ${row.cronjobId}: ${errMessage(err)}`,
       );
     }
   }
@@ -1627,10 +1653,25 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       releaseSession(owner);
       restoredCostRolls.delete(owner.runId);
     }
-    const ended = transitionRun(
+    // The wait counts from the end, also while the row waits for the disk.
+    const resetsAt =
+      owner.kind === "session" ? owner.usageLimitResetsAt : undefined;
+    const job = cronjobs.find((c) => c.id === owner.jobId);
+    if (job && resetsAt !== undefined) {
+      try {
+        waitForLimitReset(job, resetsAt);
+      } catch (err) {
+        console.error(
+          `[cron] the usage-limit wait of ${job.id} failed: ${errMessage(err)}`,
+        );
+      }
+    }
+    const firstEnd = !(owner.kind === "session" && owner.isResume);
+    endRow(
       owner.jobId,
       owner.runId,
       { kind: "end", end },
+      (row) => afterRunEnd(row, firstEnd, resetsAt !== undefined),
       {
         ...(owner.kind === "session"
           ? {
@@ -1643,12 +1684,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         ...extra,
       },
     );
-    if (ended)
-      afterRunEnd(
-        ended,
-        !(owner.kind === "session" && owner.isResume),
-        owner.kind === "session" ? owner.usageLimitResetsAt : undefined,
-      );
     // A scheduled fire set lastFireAt and nextFireAt right after its row
     // (FireSlot.commit) - no further schedule update needed here.
   }
@@ -1744,6 +1779,9 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   ): CronjobRun {
     const jobId = job.id;
     noteLoopActivity("schedule", `${jobId} ${trigger}`);
+    // First the ends that wait: a start that is refused counts the failure
+    // streak at once.
+    runEnds.save(jobId);
     const { triggeredBy, webhook } = extra;
     const prompt =
       extra.block === undefined
@@ -1992,6 +2030,14 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     const jobId = job.id;
     const runId = run.id;
     const placeholderSessionId = run.rootSessionId;
+    // The run has no owner yet, so endRun cannot end it.
+    const failStart = (reason: LogText): CronjobRun =>
+      endRow(
+        jobId,
+        runId,
+        { kind: "end", end: { status: "failed", reason } },
+        (row) => afterRunEnd(row, true),
+      ) ?? run;
     // One decision for the spawn and the prompt line (task 8db21c8b).
     const isolation = sessionIsolationForm({
       agentType: job.agentType,
@@ -2013,17 +2059,9 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     try {
       environment = resolveRunEnvironment(job.agentType, job.userId ?? null);
     } catch (err) {
-      const updated = transitionRun(jobId, runId, {
-        kind: "end",
-        end: {
-          status: "failed",
-          reason: msg("systemEntries.scheduleRun.envFailed", {
-            error: errorText(err),
-          }),
-        },
-      });
-      if (updated) afterRunEnd(updated, true);
-      return updated ?? run;
+      return failStart(
+        msg("systemEntries.scheduleRun.envFailed", { error: errorText(err) }),
+      );
     }
     // For Claude and Codex, mint this run's bearer after cwd and env validation
     // and inject it as ISOMUX_AGENT_TOKEN. OpenCode shares one server process,
@@ -2058,17 +2096,11 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       // Session never started; revoke the run token minted above (the run has
       // no owner yet, so endRun does not run for it).
       revokeRunToken(jobId, runId);
-      const updated = transitionRun(jobId, runId, {
-        kind: "end",
-        end: {
-          status: "failed",
-          reason: msg("systemEntries.scheduleRun.sessionFailed", {
-            error: errorText(err),
-          }),
-        },
-      });
-      if (updated) afterRunEnd(updated, true);
-      return updated ?? run;
+      return failStart(
+        msg("systemEntries.scheduleRun.sessionFailed", {
+          error: errorText(err),
+        }),
+      );
     }
     const stop = trackSession(jobId, session);
 
@@ -2213,6 +2245,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     noteLoopActivity("timer", "schedules");
     const now = clock.now();
     if (slotSaveDirty) saveSlots();
+    runEnds.save();
+    notices.sendWaiting();
     for (const job of cronjobs) {
       if (!job.enabled) continue;
       if (job.nextFireAt === null || now < job.nextFireAt) continue;
@@ -2473,7 +2507,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       : null;
     try {
       // The run row goes back to "running" until endRun.
-      if (!transitionRun(run.cronjobId, run.id, { kind: "reopen" }))
+      if (!reopenRun(run.cronjobId, run.id))
         throw new Error("the run cannot be reopened");
       active.consumerPromise = consumeUntilTurnCompleted(active);
       active.hardTimeoutTimer = scheduler.setTimeout(
@@ -2484,7 +2518,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       // A throw after the reopen wrote (its event, the consumer, the timer)
       // would leave the row "running" with no owner: put the ended fields back.
       if (before)
-        transitionRun(run.cronjobId, run.id, { kind: "restore", to: before });
+        endRow(run.cronjobId, run.id, { kind: "restore", to: before });
       throw err;
     }
     return active;
@@ -2600,7 +2634,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     // send/edit for the same runId bails immediately. installResumedActive
     // replaces the claim with the turn; the `finally` below releases a claim
     // that is still there.
-    if (slots.busy(runId))
+    if (runBusy(runId))
       return {
         ok: false,
         status: 409,
@@ -2742,7 +2776,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         // Nothing was sent: undo the resume so the run is as it was, and the
         // member can send the same attempt again.
         abortResumedRunToken(jobId, runId, session);
-        transitionRun(jobId, runId, { kind: "restore", to: before });
+        endRow(jobId, runId, { kind: "restore", to: before });
         return {
           ok: false,
           status: 500,
@@ -2950,7 +2984,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     // Synchronous claim - see sendRunMessage. Without this,
     // getSessionMessages + forkSessionBeforeMessage below would race against
     // a second concurrent submission.
-    if (slots.busy(runId)) {
+    if (runBusy(runId)) {
       failEdit(msg("systemEntries.scheduleRun.editBusy"));
       return;
     }

@@ -25,6 +25,7 @@ import { cronjobRunStreamId, type CronjobRun } from "../../shared/types.ts";
 import { createCronjobManager } from "../cronjob-manager.ts";
 import {
   baseDeps,
+  fakeScheduler,
   intervalInput,
   waitFor,
   type CronDeps,
@@ -578,6 +579,7 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
       backendUsers: string[],
       // What the session does with send #3 (the edited follow-up) and later.
       onLaterSend?: (s: FakeSession, send: number) => void,
+      over: Partial<CronDeps> = {},
     ) {
       let sends = 0;
       // FakeBackend keeps its config by reference: the transcript and fork
@@ -598,6 +600,7 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
       // Real run persistence: the edit reads the run log from disk.
       const { mgr, job, run } = await primaryRunThenLeaf(fake, {
         persistence: cronPersistence,
+        ...over,
       });
       const leaf = () => {
         const r = mgr.findRun(job.id, run.id)!;
@@ -745,6 +748,48 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
       );
       await mgr.editRunMessage(job.id, run.id, followId, "kept while busy");
       expect(failedEdits(mgr, job.id, run.id)).toEqual(["kept while busy"]);
+      fake.sessions.forEach((s) => s.close());
+    });
+
+    // The turn is over, but the disk refused its end (task 1a0756f5): the
+    // row still says running, so a turn resumed on it would have no state to
+    // go back to. MUTANT: no busy check on a waiting end (dies on the counts).
+    it("a run whose end waits for the disk is busy for a send and an edit, with no engine session, until a tick saves it", async () => {
+      const sched = fakeScheduler();
+      let jobId = "";
+      let ended: FakeSession | null = null;
+      const tmp = () => join(STATE_ROOT, "cronjobs", jobId, "runs.json.tmp");
+      const { fake, mgr, job, run, followId } = await stoppedFollowUp(
+        [],
+        (s, send) => {
+          if (send !== 3) return;
+          // A directory in the place of the temp file: each write fails.
+          mkdirSync(tmp(), { recursive: true });
+          s.completeTurn({ text: "third done" });
+          ended = s;
+        },
+        { scheduler: sched.scheduler },
+      );
+      jobId = job.id;
+      mgr.startCronjobScheduler();
+      try {
+        await mgr.sendRunMessage(job.id, run.id, "third", "Nil");
+        await waitFor(() => ended?.closed === true, "third turn over");
+        const engine = () => [fake.resumeSessionCount, fake.forkCount];
+        const before = engine();
+        const sent = await mgr.sendRunMessage(job.id, run.id, "4th", "Nil");
+        expect(sent).toMatchObject({ ok: false, code: "run_busy" });
+        await mgr.editRunMessage(job.id, run.id, followId, "kept while waits");
+        expect(engine()).toEqual(before);
+        expect(failedEdits(mgr, job.id, run.id)).toEqual(["kept while waits"]);
+      } finally {
+        rmSync(tmp(), { recursive: true, force: true });
+      }
+      expect(mgr.findRun(job.id, run.id)?.status).toBe("running");
+      sched.intervals[0].fn();
+      expect(mgr.findRun(job.id, run.id)?.status).toBe("completed");
+      const sent = await mgr.sendRunMessage(job.id, run.id, "4th", "Nil");
+      expect(sent.ok).toBe(true);
       fake.sessions.forEach((s) => s.close());
     });
   });

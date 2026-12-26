@@ -445,9 +445,9 @@ export function fireCommandJob(
       kept,
     );
   })().catch((err: unknown) => {
-    // A row write that throws (a full disk) must not reach the process: Bun
-    // ends the server on an unhandled rejection. endRun dropped the slot
-    // before the write.
+    // Nothing here may reach the process: Bun ends the server on an
+    // unhandled rejection. A row that cannot be saved does not throw
+    // (cronjob-run-ends.ts), and endRun dropped the slot before the write.
     console.error(`Cronjob run ${runId} end failed:`, errMessage(err));
   });
   return deps.findRun(jobId, runId) ?? run;

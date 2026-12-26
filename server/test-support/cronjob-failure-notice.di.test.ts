@@ -6,11 +6,12 @@
 // route are in ../cronjob-failure-notice.test.ts.
 
 import { describe, it, expect, afterEach } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { FakeBackend, type FakeSession } from "./fake-backend.ts";
 import { makeFakeCronPersistence } from "./fake-cron-persistence.ts";
+import * as cronPersistence from "../cronjob-persistence.ts";
 import { _testResetTokens } from "../identity/tokens.ts";
 import { STATE_ROOT } from "../config.ts";
 import { expectWordedText } from "./worded.ts";
@@ -134,7 +135,9 @@ function office(opts: {
     scheduler: sched.scheduler,
     renderMemoryForPrompt: () => null,
     eventSink: (e) => events.push(clone(e)),
-    reportFailure: (job, notice) => reports.push({ jobId: job.id, notice }),
+    reportFailure: (job, notice) => {
+      reports.push({ jobId: job.id, notice });
+    },
     clearFailure: (job) => clears.push(job.id),
     ...opts.over,
   });
@@ -585,5 +588,472 @@ describe("a run a usage limit stopped makes the job wait for the reset", () => {
     expect(o.jobNow(job.id).limitWaitUntil).toBe(resetsAt);
     // A manual failure tells nobody.
     expect(o.reports.length).toBe(0);
+  });
+});
+
+// A disk that refuses a write (a full disk) at the end of a run (task
+// 1a0756f5): the end of the row waits in memory and each tick saves it again,
+// and only then the run shows as ended and its notice goes out. The store is
+// the real one, on the test's state folder.
+const CRON_DIR = join(STATE_ROOT, "cronjobs");
+const runsFile = (jobId: string) => join(CRON_DIR, jobId, "runs.json");
+
+// Fails each write of the file: a directory stands where the atomic write
+// puts its temp file. The file stays readable. Returns the undo.
+function blockWrite(path: string): () => void {
+  mkdirSync(`${path}.tmp`, { recursive: true });
+  return () => rmSync(`${path}.tmp`, { recursive: true, force: true });
+}
+// Fails each read of the file. Returns the undo.
+function blockRead(path: string): () => void {
+  renameSync(path, `${path}.aside`);
+  mkdirSync(path);
+  return () => {
+    rmSync(path, { recursive: true, force: true });
+    renameSync(`${path}.aside`, path);
+  };
+}
+
+const MINUTE = 60_000;
+type Office = ReturnType<typeof office>;
+
+// A tick one minute later: before the next slot of an hourly job.
+function tickLater(o: Office) {
+  o.clock.t += MINUTE;
+  o.tick();
+}
+// The scheduled run of the job's next slot, in flight: no step is scripted.
+async function liveScheduled(o: Office, jobId: string) {
+  o.clock.t = o.jobNow(jobId).nextFireAt! + 1;
+  o.tick();
+  const run = o.lastRun(jobId);
+  expect(run.status).toBe("running");
+  const session = o.fake.sessions.at(-1)!;
+  await waitFor(() => session.sent.length === 1, "prompt sent");
+  return { run, session };
+}
+async function liveWebhook(o: Office, jobId: string) {
+  const run = o.mgr.runCronjobFromWebhook(jobId, LINK, BLOCK)!;
+  const session = o.fake.sessions.at(-1)!;
+  await waitFor(() => session.sent.length === 1, "prompt sent");
+  return { run, session };
+}
+// Ends the turn and waits until the manager closed the run's session.
+async function endTurn(session: FakeSession, status: "failed" | "completed") {
+  session.completeTurn(
+    status === "failed"
+      ? { status, text: "partial", error: "boom" }
+      : { text: "done" },
+  );
+  await waitFor(() => session.closed, "the run ended");
+  await settle();
+}
+const announced = (o: Office, runId: string) =>
+  o.events.flatMap((e) =>
+    e.type === "cronjob_run_updated" && e.run.id === runId
+      ? [e.run.status]
+      : [],
+  );
+
+describe("the end of a run that the disk refuses is saved at a later tick", () => {
+  afterEach(() => rmSync(CRON_DIR, { recursive: true, force: true }));
+  const onDisk = (opts: Omit<Parameters<typeof office>[0], "persistence">) =>
+    office({ persistence: cronPersistence, ...opts });
+
+  for (const [what, block] of [
+    ["written", blockWrite],
+    ["read", blockRead],
+  ] as const)
+    it(`runs.json cannot be ${what}: the run reads running and tells nobody, then one tick saves its end and one notice goes out`, async () => {
+      const o = onDisk({});
+      const job = o.mgr.addCronjob(jobInput());
+      const { run, session } = await liveScheduled(o, job.id);
+      const endedAt = o.clock.t;
+      const unblock = block(runsFile(job.id));
+      await endTurn(session, "failed");
+      tickLater(o);
+      tickLater(o);
+      expect(announced(o, run.id)).not.toContain("failed");
+      expect(o.reports.length).toBe(0);
+      unblock();
+      expect(o.lastRun(job.id).status).toBe("running");
+
+      tickLater(o);
+      // The end as it was, not as the tick found it.
+      expect(o.lastRun(job.id)).toMatchObject({
+        id: run.id,
+        status: "failed",
+        endedAt,
+        errorReason: "boom",
+        previewText: "partial",
+      });
+      expect(o.reports.length).toBe(1);
+      expect(o.reports[0].notice.agentBody).toContain(run.id);
+      tickLater(o);
+      tickLater(o);
+      expect(announced(o, run.id).filter((s) => s === "failed").length).toBe(1);
+      expect(o.reports.length).toBe(1);
+    });
+
+  it("a session that cannot start while the disk is full: its end waits too", async () => {
+    for (const stage of ["environment", "session"] as const) {
+      let unblock: (() => void) | null = null;
+      let jobId = "";
+      const failStart = () => {
+        unblock = blockWrite(runsFile(jobId));
+        throw new Error("no start");
+      };
+      const broken = Object.create(new FakeBackend()) as FakeBackend;
+      broken.createSession = failStart;
+      const o = onDisk({
+        over:
+          stage === "environment"
+            ? { resolveEnv: failStart }
+            : { resolveBackend: () => broken },
+      });
+      jobId = o.mgr.addCronjob(jobInput()).id;
+      o.clock.t = o.jobNow(jobId).nextFireAt! + 1;
+      o.tick();
+      await settle();
+      expect([stage, o.reports.length]).toEqual([stage, 0]);
+      unblock!();
+      expect([stage, o.lastRun(jobId).status]).toEqual([stage, "running"]);
+      tickLater(o);
+      expect([stage, o.lastRun(jobId).status, o.reports.length]).toEqual([
+        stage,
+        "failed",
+        1,
+      ]);
+    }
+  });
+
+  it("the ends of a job are saved in the order they came: one notice for two failures, then the completed run clears", async () => {
+    const calls: string[] = [];
+    const o = onDisk({
+      over: {
+        reportFailure: () => void calls.push("report"),
+        clearFailure: () => void calls.push("clear"),
+      },
+    });
+    const job = o.mgr.addCronjob(jobInput());
+    const a = await liveScheduled(o, job.id);
+    const b = await liveWebhook(o, job.id);
+    const c = await liveWebhook(o, job.id);
+    const unblock = blockWrite(runsFile(job.id));
+    await endTurn(a.session, "failed");
+    await endTurn(b.session, "failed");
+    await endTurn(c.session, "completed");
+    expect(calls).toEqual([]);
+    unblock();
+    tickLater(o);
+    expect(o.runs(job.id).map((r) => r.status)).toEqual([
+      "failed",
+      "failed",
+      "completed",
+    ]);
+    expect(calls).toEqual(["report", "clear"]);
+  });
+
+  // An almost full disk can refuse a long row and take a short one. MUTANT:
+  // no `blocked` in createRunEnds (dies on the first calls check: the clear
+  // comes before the report).
+  it("an end that cannot be saved holds back the later ends of its job", async () => {
+    const calls: string[] = [];
+    let refused = "";
+    const o = office({
+      persistence: {
+        ...cronPersistence,
+        updateRunOrThrow: (jobId, runId, change) => {
+          if (runId === refused) throw new Error("ENOSPC");
+          return cronPersistence.updateRunOrThrow(jobId, runId, change);
+        },
+      },
+      over: {
+        reportFailure: () => void calls.push("report"),
+        clearFailure: () => void calls.push("clear"),
+      },
+    });
+    const job = o.mgr.addCronjob(jobInput());
+    const a = await liveWebhook(o, job.id);
+    const b = await liveWebhook(o, job.id);
+    refused = a.run.id;
+    await endTurn(a.session, "failed");
+    await endTurn(b.session, "completed");
+    tickLater(o);
+    expect(calls).toEqual([]);
+    refused = "";
+    tickLater(o);
+    expect(calls).toEqual(["report", "clear"]);
+  });
+
+  it("a run that starts before the next tick saves the waiting end first, so its own failure counts from it", async () => {
+    let refusal: string | null = null;
+    const o = onDisk({
+      steps: ["fail"],
+      over: { limitRefusal: () => refusal },
+    });
+    const job = o.mgr.addCronjob(jobInput());
+    await o.fireScheduled(job.id);
+    expect(o.reports.length).toBe(1);
+    const { session } = await liveWebhook(o, job.id);
+    const unblock = blockWrite(runsFile(job.id));
+    await endTurn(session, "completed");
+    expect(o.clears.length).toBe(0);
+    unblock();
+    refusal = "Refused by the limits.";
+    const refused = o.mgr.runCronjobFromWebhook(job.id, LINK, BLOCK)!;
+    expect(refused.status).toBe("failed");
+    expect(o.runs(job.id).map((r) => r.status)).toEqual([
+      "failed",
+      "completed",
+      "failed",
+    ]);
+    // The refused run is the first failure after a completed one.
+    expect(o.clears).toEqual([job.id]);
+    expect(o.reports.length).toBe(2);
+  });
+
+  it("a job whose file stays blocked does not hold back the end of another job", async () => {
+    const o = onDisk({});
+    const stuck = o.mgr.addCronjob(jobInput({ name: "Stuck" }));
+    const free = o.mgr.addCronjob(jobInput({ name: "Free" }));
+    const a = await liveWebhook(o, stuck.id);
+    const b = await liveWebhook(o, free.id);
+    const unblockStuck = blockWrite(runsFile(stuck.id));
+    const unblockFree = blockWrite(runsFile(free.id));
+    await endTurn(a.session, "failed");
+    await endTurn(b.session, "failed");
+    unblockFree();
+    tickLater(o);
+    expect(o.lastRun(stuck.id).status).toBe("running");
+    expect(o.lastRun(free.id).status).toBe("failed");
+    expect(o.reports.map((r) => r.jobId)).toEqual([free.id]);
+    unblockStuck();
+    tickLater(o);
+    expect(o.lastRun(stuck.id).status).toBe("failed");
+    expect(o.reports.map((r) => r.jobId)).toEqual([free.id, stuck.id]);
+  });
+
+  it("a listener that throws at a late save stops neither the other ends nor the due slots, and the end is not sent again", async () => {
+    let throwFor = "";
+    let thrown = 0;
+    const o = onDisk({
+      over: {
+        eventSink: (e) => {
+          if (
+            e.type === "cronjob_run_updated" &&
+            e.run.id === throwFor &&
+            e.run.status === "failed"
+          ) {
+            thrown++;
+            throw new Error("listener down");
+          }
+        },
+      },
+    });
+    const first = o.mgr.addCronjob(jobInput({ name: "First" }));
+    const second = o.mgr.addCronjob(jobInput({ name: "Second" }));
+    const a = await liveWebhook(o, first.id);
+    const b = await liveWebhook(o, second.id);
+    throwFor = a.run.id;
+    const unblock = [first, second].map((j) => blockWrite(runsFile(j.id)));
+    await endTurn(a.session, "failed");
+    await endTurn(b.session, "failed");
+    expect(thrown).toBe(0);
+    for (const undo of unblock) undo();
+    // Both jobs' first slot is due at this tick.
+    o.clock.t = o.jobNow(second.id).nextFireAt! + 1;
+    o.tick();
+    expect(thrown).toBe(1);
+    for (const j of [first, second])
+      expect(o.runs(j.id).map((r) => [r.trigger, r.status])).toEqual([
+        ["webhook", "failed"],
+        ["scheduled", "running"],
+      ]);
+    // The job whose listener threw is told about too.
+    expect(o.reports.map((r) => r.jobId)).toEqual([first.id, second.id]);
+    tickLater(o);
+    expect(thrown).toBe(1);
+    expect(o.reports.length).toBe(2);
+  });
+
+  it("the end of a deleted job's run is still saved, and tells nobody", async () => {
+    for (const endedBy of ["turn", "delete"] as const) {
+      const o = onDisk({});
+      const job = o.mgr.addCronjob(jobInput());
+      const { run, session } = await liveScheduled(o, job.id);
+      const unblock = blockWrite(runsFile(job.id));
+      if (endedBy === "turn") await endTurn(session, "failed");
+      expect(o.mgr.deleteCronjob(job.id)).toBe(true);
+      await settle();
+      expect([endedBy, session.closed]).toEqual([endedBy, true]);
+      unblock();
+      expect(o.mgr.findRun(job.id, run.id)?.status).toBe("running");
+      tickLater(o);
+      expect([endedBy, o.mgr.findRun(job.id, run.id)?.status]).toEqual([
+        endedBy,
+        "failed",
+      ]);
+      expect(o.reports.length).toBe(0);
+    }
+  });
+
+  it("a usage-limit stop holds the job back at once, before its row is saved", async () => {
+    const o = onDisk({});
+    const job = o.mgr.addCronjob(jobInput());
+    const { session } = await liveScheduled(o, job.id);
+    const resetsAt = o.clock.t + 5.5 * HOUR;
+    const unblock = blockWrite(runsFile(job.id));
+    session.push({ kind: "usage_limit_stop", resetsAtMs: resetsAt });
+    await endTurn(session, "failed");
+    expect(o.lastRun(job.id).status).toBe("running");
+    expect(o.jobNow(job.id).limitWaitUntil).toBe(resetsAt);
+    expect(o.jobNow(job.id).nextFireAt!).toBeGreaterThanOrEqual(resetsAt);
+    unblock();
+    tickLater(o);
+    expect(o.reports.length).toBe(1);
+    expect(o.reports[0].notice.agentBody).toContain(
+      formatZonedTime(resetsAt, null),
+    );
+  });
+
+  it("a follow-up whose reopen cannot be saved is refused: nothing is sent and the run stays as it was", async () => {
+    const o = onDisk({ steps: ["fail"] });
+    const job = o.mgr.addCronjob(jobInput());
+    const before = await o.fireScheduled(job.id);
+    const unblock = blockWrite(runsFile(job.id));
+    const sent = await o.mgr.sendRunMessage(job.id, before.id, "again", "Nil");
+    await settle();
+    unblock();
+    expect(sent.ok).toBe(false);
+    expect(
+      o.fake.sessions.filter((s) => s.isResume).flatMap((s) => s.sent),
+    ).toEqual([]);
+    tickLater(o);
+    expect(o.lastRun(job.id)).toEqual(before);
+    expect(o.reports.length).toBe(1);
+    // The run is free again.
+    const retry = await o.mgr.sendRunMessage(job.id, before.id, "again", "Nil");
+    expect(retry.ok).toBe(true);
+  });
+
+  it("a refused follow-up whose run cannot be put back is put back at a later tick, with no notice", async () => {
+    let unblock: (() => void) | null = null;
+    const o = office({
+      persistence: {
+        ...cronPersistence,
+        // The disk fills after the reopen: the message is not saved, and the
+        // ended fields cannot be written back.
+        appendRunLog: (jobId, runId, sessionId, entry) => {
+          if (entry.kind === "user_message") {
+            unblock ??= blockWrite(runsFile(jobId));
+            return false;
+          }
+          return cronPersistence.appendRunLog(jobId, runId, sessionId, entry);
+        },
+      },
+      steps: ["fail"],
+    });
+    const job = o.mgr.addCronjob(jobInput());
+    const before = await o.fireScheduled(job.id);
+    o.clock.t += 1_000;
+    const sent = await o.mgr.sendRunMessage(job.id, before.id, "again", "Nil");
+    expect(sent.ok).toBe(false);
+    unblock!();
+    expect(o.lastRun(job.id).status).toBe("running");
+    tickLater(o);
+    expect(o.lastRun(job.id)).toEqual(before);
+    expect(o.reports.length).toBe(1);
+    expect(o.clears.length).toBe(0);
+  });
+});
+
+// The notice needs the disk too (the agent's queue, the member's ask):
+// reportFailure answers false when it could not be saved.
+describe("a notice that cannot be saved goes out at a later tick", () => {
+  // `take` answers each try.
+  function noticeOffice(take: () => boolean, steps: Step[] = ["fail"]) {
+    const tries: { job: Cronjob; notice: FailureNotice; taken: boolean }[] = [];
+    const o = office({
+      steps,
+      over: {
+        reportFailure: (job, notice) => {
+          const taken = take();
+          tries.push({ job: clone(job), notice, taken });
+          return taken;
+        },
+      },
+    });
+    return { o, tries };
+  }
+
+  it("tries once per tick until it is taken, for the job as it is then, and never again", async () => {
+    let free = false;
+    const { o, tries } = noticeOffice(() => free);
+    const job = o.mgr.addCronjob(jobInput());
+    const run = await o.fireScheduled(job.id);
+    expect(run.status).toBe("failed");
+    expect(tries.length).toBe(1);
+    tickLater(o);
+    expect(tries.length).toBe(2);
+    o.mgr.updateCronjob(job.id, { name: "Renamed" });
+    free = true;
+    tickLater(o);
+    expect(tries.map((t) => [t.job.name, t.taken])).toEqual([
+      ["Mark main", false],
+      ["Mark main", false],
+      ["Renamed", true],
+    ]);
+    expect(tries[2].notice.agentBody).toContain(run.id);
+    tickLater(o);
+    expect(tries.length).toBe(3);
+  });
+
+  it("a completed run and a deleted job drop the waiting notice", async () => {
+    for (const end of ["completed", "deleted"] as const) {
+      const { o, tries } = noticeOffice(() => false, ["fail", "ok"]);
+      const job = o.mgr.addCronjob(jobInput());
+      await o.fireScheduled(job.id);
+      tickLater(o);
+      expect([end, tries.length]).toEqual([end, 2]);
+      if (end === "completed")
+        expect((await o.fireScheduled(job.id)).status).toBe("completed");
+      else expect(o.mgr.deleteCronjob(job.id)).toBe(true);
+      const before = tries.length;
+      tickLater(o);
+      tickLater(o);
+      expect([end, tries.length]).toEqual([end, before]);
+    }
+  });
+
+  it("a newer notice of the job takes the place of the waiting one", async () => {
+    let free = false;
+    const { o, tries } = noticeOffice(() => free, Array(6).fill("fail"));
+    const job = o.mgr.addCronjob(jobInput());
+    let last: CronjobRun | null = null;
+    for (let i = 0; i < 6; i++) last = await o.fireScheduled(job.id);
+    free = true;
+    tickLater(o);
+    tickLater(o);
+    const taken = tries.filter((t) => t.taken);
+    expect(taken.length).toBe(1);
+    expect(taken[0].notice.agentBody).toContain(last!.id);
+  });
+
+  it("names the usage-limit reset only while the reset is still to come", async () => {
+    const { o, tries } = noticeOffice(() => false, []);
+    const job = o.mgr.addCronjob(jobInput());
+    const resetsAt = o.jobNow(job.id).nextFireAt! + 1 + 5.5 * HOUR;
+    o.steps.push({ limitResetsAt: resetsAt });
+    await o.fireScheduled(job.id);
+    const reset = formatZonedTime(resetsAt, null);
+    tickLater(o);
+    expect(tries.at(-1)!.notice.agentBody).toContain(reset);
+    // After the reset and before the slot the job waits for.
+    o.clock.t = resetsAt + MINUTE;
+    const before = tries.length;
+    o.tick();
+    expect(tries.length).toBe(before + 1);
+    expect(tries.at(-1)!.notice.agentBody).not.toContain(reset);
   });
 });

@@ -46,6 +46,13 @@ export function makeFakeCronPersistence(): CronPersistence {
       Object.assign(run, patch);
       return run;
     },
+    updateRunOrThrow: (jobId, runId, change) => {
+      const run = (runsByJob.get(jobId) ?? []).find((r) => r.id === runId);
+      const patch = run ? change(run) : null;
+      if (!run || !patch) return null;
+      Object.assign(run, patch);
+      return run;
+    },
     findRun: (jobId, runId) =>
       (runsByJob.get(jobId) ?? []).find((r) => r.id === runId) ?? null,
     listAllCronjobIdsOnDisk: () => [...runsByJob.keys()],

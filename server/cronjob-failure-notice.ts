@@ -111,15 +111,21 @@ export function failureNotice(
 
 export interface FailureRouteDeps {
   // Sends the notice to this agent as a message from the job. False when the
-  // agent does not exist or does not take the message.
-  messageAgent: (agentId: string, job: Cronjob, text: string) => boolean;
-  // Opens or re-raises the member's ask with this key.
+  // agent does not exist or does not take the message, "unsaved" when the
+  // message could not be saved.
+  messageAgent: (
+    agentId: string,
+    job: Cronjob,
+    text: string,
+  ) => boolean | "unsaved";
+  // Opens or re-raises the member's ask with this key. False when the ask
+  // could not be saved.
   pageMember: (
     userId: string,
     key: string,
     title: string,
     body: string,
-  ) => void;
+  ) => boolean | void;
   // A notice nobody can get (a job with no member and no live maker).
   undeliverable?: (job: Cronjob) => void;
 }
@@ -130,14 +136,15 @@ export function failurePageKey(jobId: string): string {
 }
 
 // Sends `notice` to the agent that made `job`, else to the job's member.
-// Returns who got it.
+// Returns who got it, or "unsaved" when nobody did and a save failed: the
+// same notice can go out later.
 export function routeFailureNotice(
   job: Pick<Cronjob, "id" | "userId" | "createdByAgentId">,
   notice: FailureNotice,
   deps: FailureRouteDeps,
-): "agent" | "member" | "nobody" {
+): "agent" | "member" | "nobody" | "unsaved" {
   if (job.createdByAgentId) {
-    let taken = false;
+    let taken: boolean | "unsaved" = false;
     try {
       taken = deps.messageAgent(
         job.createdByAgentId,
@@ -147,16 +154,17 @@ export function routeFailureNotice(
     } catch {
       taken = false;
     }
-    if (taken) return "agent";
+    if (taken === true) return "agent";
+    if (taken === "unsaved" && !job.userId) return "unsaved";
   }
   if (job.userId) {
-    deps.pageMember(
+    const paged = deps.pageMember(
       job.userId,
       failurePageKey(job.id),
       notice.title,
       notice.memberBody,
     );
-    return "member";
+    return paged === false ? "unsaved" : "member";
   }
   deps.undeliverable?.(job as Cronjob);
   return "nobody";
