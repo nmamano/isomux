@@ -184,17 +184,22 @@ export function stillRunning(
   });
 }
 
-// ProcRow.starttime of a process that starts now. The kernel gives it in
-// 1/100 s on every platform that Isomux runs on.
+// ProcRow.starttime of a process that starts now.
 export function bootTicksNow(): string | undefined {
   try {
-    const seconds = Number(readFileSync("/proc/uptime", "utf8").split(" ")[0]);
-    return Number.isFinite(seconds)
-      ? String(Math.floor(seconds * 100))
-      : undefined;
+    return uptimeTicks(readFileSync("/proc/uptime", "utf8"));
   } catch {
     return undefined;
   }
+}
+
+// The first number of /proc/uptime, in the unit of ProcRow.starttime. The
+// kernel gives both in 1/100 s on every platform that Isomux runs on.
+export function uptimeTicks(text: string): string | undefined {
+  const digits = /^(\d+)\.(\d\d)\s/.exec(text);
+  if (!digits) return undefined;
+  // As digits: 66632.26 * 100 is 6663225.99… in floating point.
+  return String(BigInt(digits[1] + digits[2]));
 }
 
 const TICKS = /^\d{1,20}$/;

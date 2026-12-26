@@ -12,6 +12,7 @@ import {
   endMarkedProcesses,
   setMarkedProcessDepsForTests,
   stillRunning,
+  uptimeTicks,
 } from "./marked-process-end.ts";
 import {
   mintProcessMarker,
@@ -291,6 +292,25 @@ describe("the messages about marked programs", () => {
   });
 });
 
+describe("the text of /proc/uptime", () => {
+  it("gives the exact count of 1/100 s, in the form of a start time", () => {
+    const ticks = (seconds: string) => uptimeTicks(`${seconds} 1234.56\n`);
+    // As a float, 66632.26 * 100 is 6663225.999999999.
+    expect(ticks("66632.26")).toBe("6663226");
+    expect(ticks("100.00")).toBe("10000");
+    expect(ticks("0.05")).toBe("5");
+    expect(ticks("0.00")).toBe("0");
+  });
+
+  it("gives nothing in any other form, never a count in another unit", () => {
+    for (const text of ["", "up 12.34\n", "66632 1234\n", "66632.2 1234.5\n"])
+      expect({ text, ticks: uptimeTicks(text) ?? null }).toEqual({
+        text,
+        ticks: null,
+      });
+  });
+});
+
 describe.skipIf(process.platform !== "linux")("real processes", () => {
   // Each ends by itself when its input closes.
   const program = (env: Record<string, string>) =>
@@ -337,8 +357,7 @@ describe.skipIf(process.platform !== "linux")("real processes", () => {
     }
   }, 15_000);
 
-  // Quarantined (task e901212f): bootTicksNow() is one tick low for some values.
-  it.skip("start between two readings of the clock of their start times", async () => {
+  it("start between two readings of the clock of their start times", async () => {
     const before = Number(bootTicksNow());
     const one = program({});
     try {
