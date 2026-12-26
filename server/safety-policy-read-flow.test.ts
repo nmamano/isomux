@@ -207,6 +207,7 @@ describe("an agent in the home folder", () => {
       "cd ~/proj && rg x",
       "cd proj && cd sub && rg x src ../other",
       "(cd proj && rg x)",
+      "if true; then D=proj; cd $D && rg x; fi",
       "bash -c 'cd proj && rg x'",
       "env -C proj rg x",
       // These read their input or the files it names.
@@ -249,7 +250,7 @@ describe("an agent in the home folder", () => {
       // agent's own.
       "cd proj && cd - && rg x",
       'cd "$X" && rg x',
-      "if true; then D=proj; cd $D && rg x; fi",
+      "if true; then D=proj; fi; cd $D && rg x",
       "if cd proj; then rg x; fi",
       'for d in a b; do (cd "$d" && rg x); done',
       "f() { cd proj; }; f; rg x",

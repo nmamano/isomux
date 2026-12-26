@@ -8,7 +8,10 @@ import {
   BRACED_REFERENCE,
   declarationOptions,
   DEFAULT_OPERATOR,
+  DECLARATION_OPERAND,
   type EffectiveCommand,
+  expands,
+  LITERAL_NAME,
   positionalAt,
   maskBracedReferences,
   type ShellSyntax,
@@ -27,6 +30,7 @@ import {
 } from "./safety-policy-scan.ts";
 import { parseCommands } from "./safety-policy-shell.ts";
 import { commandCandidates } from "./safety-policy-wrappers.ts";
+import { setBeforeRead } from "./safety-policy-set-before-read.ts";
 import {
   DECLARATION_BUILTINS,
   ANY_NAME_SETTERS,
@@ -65,12 +69,8 @@ const UNFOLLOWED_SETTERS = [
   "getopts",
   "coproc",
 ];
-const LITERAL_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // NAME or an element NAME[i].
 const ELEMENT_NAME = /^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?$/;
-// A declaration operand: NAME, NAME[i], NAME=w, NAME+=w, NAME[i]=w.
-const DECLARATION_OPERAND =
-  /^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?(?:\+?=|$)/;
 /**
  * Commands that set a name or run a line in this shell. A command named by
  * an expansion that may be one of them may set any name.
@@ -325,8 +325,8 @@ function mayDeclareInteger(syntax: ShellSyntax[], depth = 0): boolean {
 /** Every value given to a variable on the line. `outer`: the line an eval
  *  payload runs in, whose names its arithmetic reads.
  *  The line is read in source order. A name the line sets also holds its
- *  value from before the line, the empty value, unless its first mention is
- *  an assignment that always runs (alwaysSetFirst). A line with a loop or a
+ *  value from before the line, the empty value, unless each read of it comes
+ *  after an assignment that ran (setBeforeRead). A line with a loop or a
  *  function is read again until no name gains a value or a flag: a body can
  *  run after a later command of the line. The whole line is read again, not
  *  only the bodies, so a name derived from itself (d=$d/x) on such a line
@@ -963,8 +963,8 @@ export function collectVariables(
     readArithmeticNames();
   };
   pass();
-  // The names the line sets whose first mention may come before a value.
-  const safe = alwaysSetFirst(syntax);
+  // The names the line sets that a read may find empty.
+  const safe = setBeforeRead(syntax);
   const empty = [...variables.keys()].filter(
     (name) => !inherited.has(name) && !safe.has(name),
   );
@@ -1151,11 +1151,6 @@ function unfollowedSetter(candidate: EffectiveCommand): boolean {
   );
 }
 
-/** True when a word has an expansion or a command output in it. */
-function expands(word: ShellWord): boolean {
-  return Boolean(word.refs?.length || word.outputAt?.length);
-}
-
 /**
  * The words a builtin reads as names it sets (read, mapfile, readarray,
  * getopts, wait -p, printf -v), and its -C callback lines.
@@ -1212,140 +1207,7 @@ function commandMaySetNames(word: ShellWord, variables: Variables): boolean {
   });
 }
 
-const BLOCK_OPENERS = ["if", "case", "for", "select", "while", "until", "{"];
-const BLOCK_CLOSERS = ["fi", "esac", "done", "}"];
 export const BLOCK_PARTS = ["then", "else", "elif", "do", "!"];
-
-/**
- * The names whose first mention on the line, in the order bash runs it, is
- * an assignment that always runs in this shell: a statement of only
- * assignments (not +=), or declare, typeset, export or readonly with NAME=w
- * words, at the top level (not in ( ), $( ), { }, a compound command or a
- * function), not after && or ||, and not a pipeline part or a background job.
- * A reference in a statement comes before the names it sets. The variable of
- * a for loop over literal words counts too where each mention of it is in
- * the loop's body. Any other name the line sets may still hold its value
- * from before the line at a use.
- */
-function alwaysSetFirst(syntax: ShellSyntax[]): Set<string> {
-  const mentioned = new Set<string>();
-  const safe = new Set<string>();
-  // The variables of for loops over literal words (the first mention of
-  // each): open, how many of its loops the walk is in; outside, a mention
-  // outside them, where it may hold its value from before the line.
-  const loops = new Map<string, { open: number; outside: boolean }>();
-  const mention = (name: string) => {
-    mentioned.add(name);
-    const body = loops.get(name);
-    if (body && body.open === 0) body.outside = true;
-  };
-  // Every $NAME in a word's text counts, quoted or not: an eval or trap
-  // line, or a shell's -c payload, reads it when it runs.
-  const readWord = (word: ShellWord) => {
-    for (const match of word.text.matchAll(VARIABLE_REFERENCE)) {
-      const name = match[2] ?? match[3];
-      if (name) mention(name);
-    }
-  };
-  const operator = (other: ShellSyntax | undefined) =>
-    other && "operator" in other ? other.operator : undefined;
-  const walk = (nodes: ShellSyntax[], nested: boolean) => {
-    const blocks: string[] = [];
-    // The loop variable each open block sets (loops), or null.
-    const loopNames: (string | null)[] = [];
-    let parens = 0;
-    for (let n = 0; n < nodes.length; n++) {
-      const node = nodes[n];
-      if (!("words" in node)) {
-        // A case pattern ends with a ) of its own.
-        if (blocks.at(-1) === "case") continue;
-        if (node.operator === "(") parens++;
-        else if (node.operator === ")") parens--;
-        continue;
-      }
-      for (const substitution of node.substitutions) walk(substitution, true);
-      for (const word of node.words) readWord(word);
-      for (const body of node.arithmetic ?? [])
-        for (const match of body.matchAll(/[A-Za-z_][A-Za-z0-9_]*/g))
-          mention(match[0]);
-      const words = node.words.filter((word) => !word.redirect);
-      const before = operator(nodes[n - 1]);
-      // `for NAME in WORD...` with literal words, NAME's first mention:
-      // NAME holds one of them in the body (task 84e05fad).
-      // The loop may follow `do`, `then` or the like: `do for f in a b`.
-      const at = words.findIndex(
-        (word) => word.quoted || !BLOCK_PARTS.includes(word.text),
-      );
-      const loop =
-        at !== -1 &&
-        words[at].text === "for" &&
-        !words[at].quoted &&
-        LITERAL_NAME.test(words[at + 1]?.text ?? "") &&
-        words[at + 2]?.text === "in" &&
-        words.length > at + 3 &&
-        words
-          .slice(at + 3)
-          .every(
-            (word) =>
-              (word.raw ?? word.text) === word.text &&
-              !/[$`*?[\]{}~]/.test(word.text),
-          )
-          ? words[at + 1].text
-          : null;
-      if (loop !== null && !mentioned.has(loop) && !loops.has(loop))
-        loops.set(loop, { open: 0, outside: false });
-      let k = 0;
-      for (; k < words.length && !words[k].quoted; k++) {
-        const text = words[k].text;
-        if (BLOCK_OPENERS.includes(text) || text === "function") {
-          blocks.push(text);
-          const body = k === at && loop !== null ? loops.get(loop) : undefined;
-          if (body) body.open++;
-          loopNames.push(body ? loop : null);
-        } else if (BLOCK_CLOSERS.includes(text)) {
-          blocks.pop();
-          const name = loopNames.pop();
-          const body = name ? loops.get(name) : undefined;
-          if (body) body.open--;
-        } else if (!BLOCK_PARTS.includes(text)) break;
-      }
-      const rest = words.slice(k);
-      const after = operator(nodes[n + 1]);
-      // NAME=( ... ): the elements are read before NAME is set.
-      const elements = nodes[n + 2];
-      if (after === "(" && elements && "words" in elements)
-        for (const word of elements.words) readWord(word);
-      let always =
-        !nested &&
-        parens === 0 &&
-        blocks.length === 0 &&
-        (before === undefined || [";", "\n", "&"].includes(before)) &&
-        !["|", "|&", "&"].includes(after ?? "");
-      let assignments = rest.filter((word) => ASSIGNMENT.test(word.text));
-      if (
-        ["declare", "typeset", "export", "readonly"].includes(
-          rest[0]?.text ?? "",
-        ) &&
-        !expands(rest[0])
-      ) {
-        assignments = rest
-          .slice(1)
-          .filter((word) => ASSIGNMENT.test(word.text));
-        if (rest.slice(1).some((word) => /^[-+][A-Za-z]*n/.test(word.text)))
-          always = false;
-      } else if (assignments.length !== rest.length) always = false;
-      for (const word of assignments) {
-        const match = ASSIGNMENT.exec(word.text)!;
-        if (always && !mentioned.has(match[1]) && !match[0].endsWith("+="))
-          safe.add(match[1]);
-        mentioned.add(match[1]);
-      }
-    }
-  };
-  walk(syntax, false);
-  for (const [name, body] of loops) if (!body.outside) safe.add(name);
-  return safe;
-}
 
 /**
  * True when the line may run a command after one that comes later in it: a

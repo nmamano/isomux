@@ -15,8 +15,8 @@ import type { MountKind } from "./safety-policy-mounts.ts";
 export type ShellWord = {
   text: string;
   quoted: boolean;
-  /** The word `time` after a redirect of its command: bash reads the program
-   *  there, not its keyword. */
+  /** The word comes after a redirect of its command: bash reads no reserved
+   *  word there (`> f time` runs the program). */
   afterRedirect?: true;
   /** `string`: a here-string or heredoc body (stdin data, or a shell's
    *  script), or the literal text piped into the command (parseCommands). */
@@ -493,6 +493,11 @@ export function positionalAt(
   return at?.has(node) ? at.get(node) : variables.positional;
 }
 export const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\+?=/;
+/** A word that is a variable name. */
+export const LITERAL_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** A declaration operand: NAME, NAME[i], NAME=w, NAME+=w, NAME[i]=w. */
+export const DECLARATION_OPERAND =
+  /^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?(?:\+?=|$)/;
 
 // The parts of a braced reference: ${!NAME[i]<rest>}.
 export const BRACED_REFERENCE =
@@ -529,4 +534,9 @@ export function maskBracedReferences(word: ShellWord): string {
       masked.slice(0, ref.at) + "_".repeat(end - ref.at) + masked.slice(end);
   }
   return masked;
+}
+
+/** True when a word has an expansion or a command output in it. */
+export function expands(word: ShellWord): boolean {
+  return Boolean(word.refs?.length || word.outputAt?.length);
 }

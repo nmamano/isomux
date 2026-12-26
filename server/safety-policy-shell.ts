@@ -218,7 +218,7 @@ function parseUncached(
         dynamic: curDynamic,
         raw,
         ...(span ? { span } : {}),
-        ...(redirected && cur === "time" ? { afterRedirect: true } : {}),
+        ...(redirected ? { afterRedirect: true } : {}),
         ...expansion,
       });
     else if (

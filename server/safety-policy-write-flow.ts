@@ -31,6 +31,7 @@ import {
   denyPatchText,
   denyRunnerText,
   denySedScript,
+  denyEmptyStart,
   denyShellPath,
   denySqliteArchive,
   denySqliteNonce,
@@ -674,12 +675,20 @@ function shellWriteFlow(
           results: [{ text, raws: [] }],
         };
     // A ~ bash leaves as a name is also that name in the folder; the home
-    // reading stays (task 3a80e07f).
-    const named = literalTilde(target)
-      ? results
-          .filter((result) => result.text.startsWith("~"))
-          .map((result) => ({ ...result, text: `./${result.text}` }))
-      : [];
+    // reading stays (task 3a80e07f). So is one in a value (D='~').
+    const literal = literalTilde(target);
+    const named = results
+      .filter(
+        ({ text: value, raws }) =>
+          value.startsWith("~") &&
+          (literal ||
+            raws.some(
+              (raw) =>
+                raw.includes("~") &&
+                literalTilde({ text: value, quoted: false, raw }),
+            )),
+      )
+      .map((result) => ({ ...result, text: `./${result.text}` }));
     const tilde = expandTilde([...results, ...named], variables);
     if (state || tilde.state) {
       decision = denyStateRoot();
@@ -689,6 +698,17 @@ function shellWriteFlow(
       decision = denyShellPath(target.text, true, undefined, writer);
       return;
     }
+    // The target when the variable it starts with is empty: only a glob
+    // there reaches office state, so its refusal comes after the others.
+    const start = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))(?=\/)/.exec(text);
+    const afterStart =
+      start &&
+      variables
+        .get(start[1] ?? start[2])
+        ?.values.some((value) => value.text === "")
+        ? text.slice(start[0].length)
+        : null;
+    let emptyStart = false;
     for (const result of tilde.results) {
       // Do not turn a shell expansion into a fictitious literal directory.
       // This tightening is bounded to .isomux; a variable that holds a path
@@ -712,9 +732,19 @@ function shellWriteFlow(
         decision = denyShellPath(target.text, true, undefined, writer);
         return;
       }
+      if (
+        glob &&
+        result.text === afterStart &&
+        !isAtOrBelowStateRoot(afterStart) &&
+        globMayReachStateRoot(afterStart, shell.home)
+      ) {
+        emptyStart = true;
+        continue;
+      }
       if (checkResolved(result.text, target, directories, glob, false, writer))
         return;
     }
+    if (emptyStart) decision = denyEmptyStart(target.text, start![0], writer);
   };
   // text is the target after expansion; messages name the target as written.
   const checkResolved = (

@@ -117,6 +117,10 @@ describe("a ~ that bash does not expand is a name in the folder", () => {
       [`${IN} bash -c "touch '~'"`, `${IN} bash -c "touch ./~"`],
       // A word an unlisted program may write.
       [`${IN} ./tool '~/x'`, `${IN} ./tool ./~/x`],
+      // The value of a variable is not expanded again.
+      [`cd ${S}; D='~'; touch "$D"`, `cd ${S}; touch ./~`],
+      [`cd ${S}; D='~/x'; touch $D`, `cd ${S}; touch ./~/x`],
+      [`cd ${S}; D='~'; E=$D; touch "$E"`, `cd ${S}; touch ./~`],
       // Known text before a value the hook does not know.
       [`${IN} ./tool '~/'"$f"`, `${IN} ./tool ./~/"$f"`],
     ],
@@ -205,6 +209,7 @@ describe("a ~ that bash expands stays home", () => {
     [
       [`${IN} touch ~`, `${IN} touch ${HOME}`],
       [`${IN} touch ~/t-x`, `${IN} touch ${HOME}/t-x`],
+      [`cd ${S}; D=~/t-x; touch $D`, `cd ${S}; touch ${HOME}/t-x`],
       // A quote after the first / does not stop the expansion.
       [`${IN} touch ~/'t-x'`, `${IN} touch ${HOME}/t-x`],
       [`${IN} cd ~ && touch t-x`, `${IN} cd ${HOME} && touch t-x`],

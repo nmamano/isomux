@@ -35,6 +35,22 @@ export function denyShellPath(
   );
 }
 
+/** A target that starts with a variable a read may find empty
+ *  (setBeforeRead): with it empty, the command writes anywhere below /.
+ *  name: the reference as written. */
+export function denyEmptyStart(
+  filePath: string,
+  name: string,
+  writer?: string,
+): PolicyDecision {
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      `Reason: ${name} may be empty when this command runs, and the command would then write below /.\n\n` +
+      `Bash target: ${filePath}${writtenBy(writer)}\n\n` +
+      `Set the variable right before the command, in the same block and without \`local\`, or write a literal path.`,
+  );
+}
+
 /** A word the hook cannot read, in a command that may write or run what
  *  it names. The reason is the same for each word, so a caller can compare
  *  it; the word line names the word as written and its command. */
