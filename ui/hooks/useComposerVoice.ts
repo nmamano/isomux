@@ -4,6 +4,8 @@
 // Google or OpenAI, a clip records and the office server gets its text on stop.
 // A spoken "submit" sends the draft: said alone on the browser path, at the end
 // of the clip on the others. Ctrl+Space holds the mic while pushToTalk is on.
+// A clip that records, uploads or waits for Retry stays in charge of the mic,
+// and a new choice counts from the next recording.
 // On WebKit the page asks for the mic itself before the recognizer starts
 // (mic-permission.ts).
 //
@@ -37,7 +39,7 @@ import {
 import { claimMic, micIsHeld, releaseMic, useMicIsHeld } from "../mic-claim.ts";
 import { voiceInputErrorMessage } from "../voice-input-error.ts";
 import { useI18n } from "../i18n.tsx";
-import { recordingProvider, type VoiceInput } from "../../shared/voice.ts";
+import { recordingProvider } from "../../shared/voice.ts";
 import {
   useRecordedDictation,
   type RecordedDictation,
@@ -62,7 +64,8 @@ export interface ComposerVoiceOptions {
 }
 
 export interface ComposerVoice {
-  voiceInput: VoiceInput;
+  // What the mic button and the line above the composer stand for now.
+  path: "browser" | "recorded";
   // A working mic, and a mic this browser would have but for plain HTTP.
   micShown: boolean;
   micNeedsHttps: boolean;
@@ -111,23 +114,8 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     typeof MediaRecorder !== "undefined" && navigator.mediaDevices
       ? pickRecorderMimeType((type) => MediaRecorder.isTypeSupported(type))
       : null;
-  const recording = recordingProvider(voiceInput) !== null;
   // A call has the mic.
   const held = useMicIsHeld();
-  const micShown =
-    !held &&
-    choice !== null &&
-    micAvailable({
-      speechRecognition: Boolean(SpeechRecognition),
-      voiceInput,
-      secureContext: window.isSecureContext,
-      recorderMimeType,
-    });
-  const micNeedsHttps =
-    choice !== null &&
-    !window.isSecureContext &&
-    (recording ? recorderMimeType !== null : Boolean(SpeechRecognition));
-  const micShownRef = useRef(micShown);
 
   function showDictated(text: string) {
     optsRef.current.setDraft(text);
@@ -150,9 +138,32 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
       showDictated(dictated);
     },
   });
-  const listening = recording
-    ? recorded.state === "recording"
-    : browserMic === "listening";
+  // The member can pick the browser on another device while a clip records,
+  // uploads or is kept: that clip keeps its line and its button.
+  const path =
+    recordingProvider(voiceInput) !== null || recorded.state !== "idle"
+      ? "recorded"
+      : "browser";
+  const micShown =
+    !held &&
+    choice !== null &&
+    micAvailable({
+      speechRecognition: Boolean(SpeechRecognition),
+      recorded: path === "recorded",
+      secureContext: window.isSecureContext,
+      recorderMimeType,
+    });
+  const micNeedsHttps =
+    choice !== null &&
+    !window.isSecureContext &&
+    (path === "recorded"
+      ? recorderMimeType !== null
+      : Boolean(SpeechRecognition));
+  const micShownRef = useRef(micShown);
+  const listening =
+    path === "recorded"
+      ? recorded.state === "recording"
+      : browserMic === "listening";
 
   // The latest start and stop, for Ctrl+Space and for another mic's start.
   const startRef = useRef(start);
@@ -164,9 +175,9 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   function start() {
     // The latest state: a press can come before the button goes.
     if (micIsHeld()) return;
-    if (recording) {
-      if (recorded.state !== "recording" && recorded.state !== "transcribing")
-        claimMic(stopFromOther);
+    if (path === "recorded") {
+      // Any other state starts no recording, a kept clip too.
+      if (recorded.state === "idle") claimMic(stopFromOther);
       recorded.start();
       return;
     }
@@ -301,7 +312,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   }
 
   function toggle() {
-    if (recording) {
+    if (path === "recorded") {
       if (recorded.state === "recording") recorded.stop();
       else if (recorded.state !== "transcribing") start();
     } else if (browserMicRef.current === "listening") stop();
@@ -323,16 +334,15 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     stopRef.current = stop;
   });
   // The engine can change while the mic runs: the member picks another one on
-  // another device, or an owner changes the office default. Between the browser
-  // and an engine the button no longer stands for what runs, so that stops and
-  // its words stay. Between engines the recording goes on, for the new one.
-  const engineRef = useRef(voiceInput);
+  // another device, or an owner changes the office default. A recording goes on.
+  // The recognizer stops, since the button no longer stands for it, and its
+  // words stay.
+  const pathRef = useRef(path);
   useEffect(() => {
-    const before = engineRef.current;
-    engineRef.current = voiceInput;
-    if (before !== voiceInput && [before, voiceInput].includes("browser"))
-      stopRef.current();
-  }, [voiceInput]);
+    const before = pathRef.current;
+    pathRef.current = path;
+    if (before === "browser" && path === "recorded") stopRef.current();
+  }, [path]);
   const { pushToTalk } = opts;
   useEffect(() => {
     if (!pushToTalk || !window.isSecureContext) return;
@@ -373,7 +383,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   );
 
   return {
-    voiceInput,
+    path,
     micShown,
     micNeedsHttps,
     listening,

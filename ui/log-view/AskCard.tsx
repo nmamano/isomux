@@ -120,7 +120,6 @@ import { SudoAskCard } from "./SudoAskCard.tsx";
 import { ComputerAskCard } from "./ComputerAskCard.tsx";
 import { SecretAskCard } from "./SecretAskCard.tsx";
 import { askLinkFor, outsideLinkFor } from "../../shared/office-links.ts";
-import { recordingProvider } from "../../shared/voice.ts";
 import { askLinkButton, OutsideLinkButton } from "./OutsideLink.tsx";
 import { OfficeLinkOpener, officeLinkLabel } from "../office-link.tsx";
 import { AskAboutButton } from "./AskAboutButton.tsx";
@@ -467,8 +466,7 @@ function ReplyAskCard({
     pushToTalk: false,
   });
   const voiceHolds =
-    recordingProvider(voice.voiceInput) !== null &&
-    (voice.listening || voice.transcribing);
+    voice.path === "recorded" && (voice.listening || voice.transcribing);
   const answerOff = busy || voiceHolds;
 
   // On a touch screen the focus opens the keyboard, which moves the option
@@ -1996,7 +1994,7 @@ function ReplyAskCard({
               marginTop: 7,
             }}
           >
-            {recordingProvider(voice.voiceInput) ? (
+            {voice.path === "recorded" ? (
               <VoiceInputAlert dictation={voice.recorded} isMobile={isMobile} />
             ) : (
               voice.error && (

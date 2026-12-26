@@ -1,6 +1,5 @@
 // The parts of the chat's composer around its textarea.
 import { useState } from "react";
-import { recordingProvider } from "../../shared/voice.ts";
 import { MicIcon } from "../components/MicIcon.tsx";
 import { secondaryBorder, secondaryFill } from "../components/dialog-styles.ts";
 import type { useComposerVoice } from "../hooks/useComposerVoice.ts";
@@ -76,7 +75,7 @@ export function ComposerNotices({
   isMobile: boolean;
 }) {
   const i18n = useI18n();
-  const { voiceInput, recorded } = voice;
+  const { path, recorded } = voice;
   return (
     <>
       {editError !== null && (
@@ -146,10 +145,10 @@ export function ComposerNotices({
           <span>{i18n.t("logView.outbox.saveFailed")}</span>
         </div>
       )}
-      {recordingProvider(voiceInput) && (
+      {path === "recorded" && (
         <VoiceInputAlert dictation={recorded} isMobile={isMobile} />
       )}
-      {!recordingProvider(voiceInput) && voice.error && (
+      {path === "browser" && voice.error && (
         <div
           role="alert"
           style={{

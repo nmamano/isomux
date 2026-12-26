@@ -1,7 +1,5 @@
 // Voice input helpers for the composer mic (task 4481e64b).
 
-import { recordingProvider, type VoiceInput } from "../shared/voice.ts";
-
 // Recorder types in order of preference, with the file extension the
 // transcribe route reads each one's format from.
 const RECORDER_TYPES: ReadonlyArray<readonly [string, string]> = [
@@ -30,12 +28,12 @@ export function audioExtensionFor(mimeType: string): string {
 // context; Google and OpenAI need a recorder type, the browser its recognizer.
 export function micAvailable(opts: {
   speechRecognition: boolean;
-  voiceInput: VoiceInput;
+  recorded: boolean;
   secureContext: boolean;
   recorderMimeType: string | null;
 }): boolean {
   if (!opts.secureContext) return false;
-  return recordingProvider(opts.voiceInput)
+  return opts.recorded
     ? opts.recorderMimeType !== null
     : opts.speechRecognition;
 }

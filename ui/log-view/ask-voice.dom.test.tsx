@@ -582,3 +582,26 @@ it("runs one OpenAI recording at a time: a second card's mic ends the first's, w
   expect(micOf(card(view, "q2"))!.getAttribute("aria-pressed")).toBe("true");
   view.unmount();
 });
+
+// A press that records nothing must not take the mic from the card that does.
+it("a press on a card with a kept clip leaves another card's recording on", async () => {
+  installBrowser({ speechRecognition: false });
+  const view = inbox([ask("q1", "a1", 5), ask("q2", "a2", 3)], "google");
+  voice.replies.push(failure(502, "voice_provider_failed", { status: 503 }));
+  for (const id of ["q1", "q1", "q2"]) {
+    fireEvent.click(micOf(card(view, id))!);
+    await settle();
+  }
+  // Enabling condition: the first card keeps its clip, the second records.
+  expect(
+    card(view, "q1")!.querySelector('[data-voice-action="retry"]') !== null,
+  ).toBe(true);
+  expect(FakeRecorder.instances.at(-1)!.state).toBe("recording");
+  fireEvent.click(micOf(card(view, "q1"))!);
+  await settle();
+  expect(FakeRecorder.instances.map((r) => r.state)).toEqual([
+    "inactive",
+    "recording",
+  ]);
+  view.unmount();
+});

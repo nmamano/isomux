@@ -205,36 +205,170 @@ it("a pick while a clip is on its way changes neither where it went nor whom the
 });
 
 // The clip goes where the page says at the stop. The browser's recognizer
-// takes no clip, so there the engine of the press keeps it, and the recording
-// ends at the pick: the button now stands for the recognizer.
+// takes no clip, so there the engine of the press keeps it. No pick ends the
+// recording.
 it("a pick during the recording sends the clip to that engine, and one of the browser to the engine of the press", async () => {
   installBrowser({ speechRecognition: true });
-  for (const [press, pick, sent] of [
-    ["google", "openai", "openai"],
-    ["google", "browser", "google"],
-    ["openai", "browser", "openai"],
+  for (const [press, picks, sent] of [
+    ["google", ["openai"], "openai"],
+    ["google", ["browser"], "google"],
+    ["openai", ["browser"], "openai"],
+    // There and back: the recording that runs is still the picked engine's.
+    ["google", ["browser", "google"], "google"],
   ] as const) {
     voice.uploads = [];
     const recognizers = CountingRecognition.constructed;
     const view = render(page(press));
     await clickMic(view);
-    expect(FakeRecorder.instances.at(-1)!.state).toBe("recording");
+    for (const pick of picks) {
+      await pickMic(pick);
+      await settle();
+      expect([press, pick, FakeRecorder.instances.at(-1)!.state]).toEqual([
+        press,
+        pick,
+        "recording",
+      ]);
+    }
     voice.replies.push(ok("spoken"));
-    await pickMic(pick);
-    await settle();
-    expect([press, pick, FakeRecorder.instances.at(-1)!.state]).toEqual([
-      press,
-      pick,
-      pick === "browser" ? "inactive" : "recording",
-    ]);
     // Ctrl+Space's release stops whatever runs.
     fireEvent.keyUp(window, { code: "Space", key: " " });
     await settle();
-    expect({ press, pick, sent: voice.uploads.map((u) => u.provider) }).toEqual(
-      { press, pick, sent: [sent] },
-    );
+    expect({
+      press,
+      picks,
+      sent: voice.uploads.map((u) => u.provider),
+    }).toEqual({ press, picks, sent: [sent] });
     expect(draftOf(view.container)).toBe("spoken");
     expect(CountingRecognition.constructed).toBe(recognizers);
+    view.unmount();
+  }
+});
+
+// The member picks the browser on another device while this page records. The
+// clip keeps its line, its button and its Retry until it is gone; the pick
+// counts from the next press. In Firefox (no recognizer) the button goes only
+// then, or nothing could stop the recorder.
+it("after a pick of the browser, a clip keeps its line, its button and Retry, and the next press is the browser's", async () => {
+  for (const speechRecognition of [true, false]) {
+    for (const end of ["retry", "discard"] as const) {
+      const at = { speechRecognition, end };
+      installBrowser({ speechRecognition });
+      voice.uploads = [];
+      FakeRecorder.instances = [];
+      CountingRecognition.constructed = 0;
+      const view = render(page("google"));
+      const idleLines = view.queryAllByRole("status").length;
+      // lit: the button's look while the mic is on; null with no button.
+      const lit = () => {
+        const button = micButton(view.container);
+        return button && button.style.animation !== "none";
+      };
+      expect(lit()).toBe(false);
+      const seen = () => ({
+        ...at,
+        lines: view.queryAllByRole("status").length - idleLines,
+        lit: lit(),
+        recorders: FakeRecorder.instances.map((r) => r.state),
+        recognizers: CountingRecognition.constructed,
+      });
+      await clickMic(view);
+      await pickMic("browser");
+      await settle();
+      const recording: ReturnType<typeof seen> = {
+        ...at,
+        lines: 1,
+        lit: true,
+        recorders: ["recording"],
+        recognizers: 0,
+      };
+      expect(seen()).toEqual(recording);
+
+      // The button stops it, and the line goes on to the upload.
+      let answer: (r: Response) => void = () => {};
+      voice.replies.push(() => new Promise((resolve) => (answer = resolve)));
+      await clickMic(view);
+      const over: typeof recording = {
+        ...recording,
+        lit: false,
+        recorders: ["inactive"],
+      };
+      expect(seen()).toEqual(over);
+      expect(voice.uploads.map((u) => u.provider)).toEqual(["google"]);
+      const failed = await (end === "retry" ? outage : refusedClip)();
+      await act(async () => answer(failed));
+      await settle();
+
+      // Kept: a press starts neither mic, and the alert says what waits.
+      await clickMic(view);
+      expect(seen()).toEqual({ ...over, lines: 0 });
+      const discard = view
+        .getByRole("alert")
+        .querySelector('[data-voice-action="discard"]')!;
+      expect(discard !== null).toBe(true);
+      if (end === "retry") {
+        await retry(view, ok("kept words"));
+        expect(voice.uploads.map((u) => u.provider)).toEqual([
+          "google",
+          "google",
+        ]);
+      } else {
+        // Google refused it, and a Retry goes to Google.
+        expect(retryOf(view) === null).toBe(true);
+        fireEvent.click(discard);
+        fireEvent.click(discard);
+        await settle();
+      }
+      expect(draftOf(view.container)).toBe(end === "retry" ? "kept words" : "");
+      expect(view.queryByRole("alert") === null).toBe(true);
+
+      if (speechRecognition) await clickMic(view);
+      else expect(micButton(view.container) === null).toBe(true);
+      expect([
+        FakeRecorder.instances.length,
+        CountingRecognition.constructed,
+      ]).toEqual([1, speechRecognition ? 1 : 0]);
+      view.unmount();
+    }
+  }
+});
+
+// The browser's question for the mic is open when the pick comes. The press
+// stays the engine's until the question has an answer, or the key check ends
+// the press.
+it("a pick of the browser while the mic is asked for starts no recognizer beside the recorder", async () => {
+  installBrowser({ speechRecognition: true });
+  for (const answer of ["granted", "denied", "no key"] as const) {
+    FakeRecorder.instances = [];
+    CountingRecognition.constructed = 0;
+    voice.uploads = [];
+    voice.holdMic = true;
+    voice.micDenied = answer === "denied";
+    const check = heldStatus(
+      keysFor(answer === "no key" ? "openai" : "google"),
+    );
+    voice.statusReplies.push(check.reply);
+    const view = render(page("google"));
+    await clickMic(view);
+    await pickMic("browser");
+    await clickMic(view);
+    expect([answer, CountingRecognition.constructed]).toEqual([answer, 0]);
+
+    check.release();
+    await settle();
+    voice.releaseMic();
+    await settle();
+    expect([answer, FakeRecorder.instances.map((r) => r.state)]).toEqual([
+      answer,
+      answer === "granted" ? ["recording"] : [],
+    ]);
+    if (answer === "granted") {
+      voice.replies.push(ok("spoken"));
+      await clickMic(view);
+      expect(draftOf(view.container)).toBe("spoken");
+    }
+    // Nothing is left of that press: the next one is the browser's.
+    await clickMic(view);
+    expect([answer, CountingRecognition.constructed]).toEqual([answer, 1]);
     view.unmount();
   }
 });

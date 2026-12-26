@@ -12,7 +12,8 @@
 // and the upload reports as before.
 //
 // The member can pick another provider meanwhile. The key check stays about
-// the one of the press; an upload, a Retry too, goes to the one picked then.
+// the one of the press; an upload, a Retry too, goes to the one picked then,
+// or to the one of the press while the browser's recognizer is picked.
 
 import {
   useCallback,
@@ -35,8 +36,10 @@ import { micProblemOf, type MicProblem } from "../mic-permission.ts";
 import { audioExtensionFor, pickRecorderMimeType } from "../voice-input.ts";
 import { voiceFailureOf, type VoiceFailureKind } from "../voice-errors.ts";
 
+// starting: the browser has not answered for the mic yet. failed: a clip is
+// kept for Retry.
 export type RecordedDictationState =
-  "idle" | "recording" | "transcribing" | "failed";
+  "idle" | "starting" | "recording" | "transcribing" | "failed";
 
 // What went wrong, for the error line. keyMissing, keySecret and keyRejected
 // link to the Variables tab; rejected means Retry on that provider cannot help.
@@ -48,7 +51,8 @@ export type RecordedDictationError =
   | { kind: "limitReached" };
 
 export interface RecordedDictation {
-  // Where a clip goes now, a Retry too; null with the browser's recognizer.
+  // Where a clip goes now, a Retry too; null with the browser's recognizer
+  // picked and no clip.
   provider: VoiceProvider | null;
   state: RecordedDictationState;
   error: RecordedDictationError | null;
@@ -61,8 +65,8 @@ export interface RecordedDictation {
 }
 
 interface Clip {
-  // The provider picked at the press, for a member who has gone back to the
-  // browser's recognizer since.
+  // The provider picked at the press. The clip goes there while the browser's
+  // recognizer is picked, which takes no clip.
   provider: VoiceProvider;
   blob: Blob;
   name: string;
@@ -76,7 +80,8 @@ export function useRecordedDictation(opts: {
 }): RecordedDictation {
   const [state, setState] = useState<RecordedDictationState>("idle");
   const [error, setError] = useState<RecordedDictationError | null>(null);
-  const [hasClip, setHasClip] = useState(false);
+  // The kept clip's own provider.
+  const [clipProvider, setClipProvider] = useState<VoiceProvider | null>(null);
   const optsRef = useRef(opts);
   useLayoutEffect(() => {
     optsRef.current = opts;
@@ -86,8 +91,9 @@ export function useRecordedDictation(opts: {
   const streamRef = useRef<MediaStream | null>(null);
   const clipRef = useRef<Clip | null>(null);
   const limitRef = useRef<number | null>(null);
-  // Set while getUserMedia is pending; a stop() meanwhile (a short Ctrl+Space)
-  // ends the recording as soon as it starts.
+  // Set while getUserMedia is pending, also after the key check ended the press
+  // and the state is idle again. A stop() meanwhile (a short Ctrl+Space) ends
+  // the recording as soon as it starts.
   const startingRef = useRef(false);
   const stopSoonRef = useRef(false);
   const mountedRef = useRef(true);
@@ -147,7 +153,7 @@ export function useRecordedDictation(opts: {
       return;
     }
     clipRef.current = null;
-    setHasClip(false);
+    setClipProvider(null);
     // The limit notice stays until the next recording; any other error goes.
     setError((prev) => (prev?.kind === "limitReached" ? prev : null));
     move("idle");
@@ -209,6 +215,7 @@ export function useRecordedDictation(opts: {
     }
     startingRef.current = true;
     stopSoonRef.current = false;
+    move("starting");
     const attempt = ++attemptRef.current;
     liveAttemptRef.current = attempt;
     void checkKey(attempt, provider);
@@ -239,7 +246,7 @@ export function useRecordedDictation(opts: {
             blob: new Blob(parts, { type }),
             name: `dictation.${audioExtensionFor(type)}`,
           };
-          setHasClip(true);
+          setClipProvider(provider);
           void upload();
         });
         recorderRef.current = recorder;
@@ -257,6 +264,7 @@ export function useRecordedDictation(opts: {
         // The recorder can throw after the grant: the mic must not stay open.
         recorderRef.current = null;
         releaseMic();
+        if (stateRef.current === "starting") move("idle");
         const problem = await micProblemOf((err as Error).name);
         // A missing key wins: a mic grant cannot help without one. A newer
         // press has its own line.
@@ -284,7 +292,7 @@ export function useRecordedDictation(opts: {
   const discard = useCallback(() => {
     if (stateRef.current === "transcribing") return;
     clipRef.current = null;
-    setHasClip(false);
+    setClipProvider(null);
     setError(null);
     move("idle");
   }, [move]);
@@ -303,10 +311,10 @@ export function useRecordedDictation(opts: {
   }, [releaseMic]);
 
   return {
-    provider: recordingProvider(opts.voiceInput),
+    provider: recordingProvider(opts.voiceInput) ?? clipProvider,
     state,
     error,
-    hasClip,
+    hasClip: clipProvider !== null,
     start,
     stop,
     retry,
