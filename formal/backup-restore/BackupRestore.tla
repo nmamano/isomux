@@ -52,17 +52,21 @@ IN_BACKUP_FILES == {
 \* State-root paths the model says a copy leaves out: the secret store (with
 \* its placeholder key), the removed members' archive (variables and secret
 \* shapes), the webhook secrets, the MCP server registrations, the Web Push
-\* devices and a member's managed variables.
+\* devices, a member's managed variables, and the client secret and the refresh
+\* tokens of company sign-in.
 EXCLUDED_PATHS == {
   "secrets/office.json", "secrets/users/u1.json", "secrets/placeholder.key",
   "removed-members/u1/connections.json", "removed-members/u1/user.env",
   "webhooks/secrets.json", "mcp-servers/users/u1.json", "web-push.json",
-  "user-env/u1.env"
+  "user-env/u1.env", "company-sign-in/client-secret",
+  "company-sign-in/refresh-tokens.json"
 }
-\* The files a lockdown moves aside (QUARANTINED_FILES).
+\* The files a lockdown moves aside (QUARANTINED_FILES). No kind has the two of
+\* company sign-in.
 LOCK_FILES == {
   "sessions.json", "api-tokens.json", "invites.json",
-  "browser-connections.json", "computers.json"
+  "browser-connections.json", "computers.json",
+  "company-sign-in/client-secret", "company-sign-in/refresh-tokens.json"
 }
 \* END CONFORMANCE
 

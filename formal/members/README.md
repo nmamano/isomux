@@ -84,6 +84,8 @@ Every branch of the model has a witness, a model in which it runs (`check.sh`). 
 
 - The network attacker, link secrecy, email links, email codes and the confirm link: `formal/sign-in`.
 - A backup restore: `formal/backup-restore`. API tokens: `formal/api-tokens`.
+- Company sign-in: `formal/company-sign-in`. It refuses more links, and an owner whom it keeps out does not count as one who can come in. It also makes members, through the same `takeSeat`. Its owners group makes and ends owners at a check or a sign-in: `OwnerByRules` does not cover that.
+- The gate of a member whose removal runs (`server/member-removal.ts`): `formal/lifecycle/Removal.tla`. It only refuses more.
 - The message lock of a box that is on with no secret accepted (the `officeNotEnterpriseLocked` precondition).
 - The license rule of COMMERCIAL-LICENSE.md (an organization of at most 10 people may use Isomux without a commercial license). It counts people in the organization, which the office cannot know; no code checks it. The only member count the code keeps is the seat count.
 - The peek of the accept page (`inviteCreatesMember` outside the mutex): `acceptRow` checks again inside it.

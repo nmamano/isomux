@@ -214,9 +214,11 @@ Deliveries == UNCHANGED <<proc, log, epoch, excused, cuts, msgs, sent>>
 \* --- the hook routes ---------------------------------------------------------
 
 \* webhooks.create with webhookTargetAllowed: the owner (the caller's user)
-\* reaches the target. The creator gets the secret in the answer.
+\* reaches the target. The creator gets the secret in the answer. A member who
+\* is being removed gets no new hook (assertMemberOpen in the registry).
 Create(p, t) ==
   /\ ~hook.made
+  /\ delPhase[ActsFor(p)] = "none"
   /\ MayDo(CreatorRole(p), "createSecret")
   /\ TargetOk(ActsFor(p), t)
   /\ hook' = [exists |-> TRUE, made |-> TRUE, owner |-> ActsFor(p),
@@ -362,14 +364,14 @@ DelTransfer(m, a) ==
                  delPhase, delIds>>
   /\ Deliveries
 
-\* passMemberRecordsToHeir: each hook of delIds and each hook still theirs
-\* turns off, gets a new secret (Bug "noRotateAtPass": without) and, when
-\* still theirs, a new owner; their jobs pass too. Then the record goes,
-\* and the killed agents they managed pass to the heir.
+\* passMemberRecordsToHeir: each hook of delIds turns off, gets a new secret
+\* (Bug "noRotateAtPass": without) and, when still theirs, a new owner; their
+\* jobs pass too. Then the record goes, and the killed agents they managed pass
+\* to the heir.
 DelPass(m) ==
   /\ delPhase[m] = "transfer"
   /\ \A a \in Agents : Alive(a) => manager[a] # m
-  /\ LET passes == hook.exists /\ ("h" \in delIds[m] \/ hook.owner = m)
+  /\ LET passes == hook.exists /\ "h" \in delIds[m]
      IN hook' = IF passes
                 THEN [hook EXCEPT !.enabled = FALSE,
                         !.gen = IF Bug("noRotateAtPass") THEN @ ELSE @ + 1,

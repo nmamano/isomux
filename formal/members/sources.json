@@ -4,7 +4,7 @@
       "path": "server/auth/accept.ts",
       "symbols": {
         "acceptInvite": "49ec767c613a76107b1eadeaced391fa3c699629a3b0246cf5796e6ff63bb42c",
-        "acceptRow": "6e88d2587b377578ea07c8f5abb3b8ccc089e5a896fd16ba67a549bb358b626f",
+        "acceptRow": "e9fbad54c0ce00ec4723d0422f60d8a8a7c44b464d7b876eb98940b2e795a6df",
         "claimOwnership": "b997b6c6c6322d8514dc02a716a62e36bdff2a37b41169b3c32aa05bb1ddd8df",
         "commitBootstrapOwnerUser": "70590df544803a73ded4b9f2960f70f06f171f14a62735f57db636e65c2fd8af",
         "markAllUnconsumedBootstrapInvitesConsumed": "19a21ce2299174e17c9b4aad00a03b47cfe697fa423ba2f3bfe81aac33c8c67f"
@@ -13,28 +13,28 @@
     {
       "path": "server/auth/invites.ts",
       "symbols": {
-        "mintInvite": "b55c3d84e8571b2a9fbcbc8abe262c45ee4d202e75eeb36d1d4b9f8ce8198d00",
+        "mintInvite": "6f9cbebdc1cb59be55f35b5f94c0c115b08a141642b8befd5e31f1f5bdab1439",
         "inviteCreatesMember": "9589ef11042dfaaa6a92159d4d78737a55ca53e1e3cfd53a48b31fb3a022c843",
         "inviteTarget": "8adebaf97db70dcb4c9df4cd8b487fe7da0968108dd718873ebc744f5b9bc18f",
-        "removeInvitesOf": "f717d76d5db11fc98f24ed018b4e4ffbe1e483b0ff111743027172e6c099807e",
+        "removeInvitesOf": "ab63d1ffdb900fd39758f941efc16104991078cb173ef6b07bd8d4eb28caa85d",
         "revokeInvitesForUser": "8c38146e6d0ffe0b34799b4566e28aac8b3a48e151d7295a348886327a5ffbf5",
         "revokeInviteByPrefix": "4bc6627ca40a05f2c724e37f5830ab3c78716e06fbc5fb21aa50cbb6831f7668",
         "olderUnconsumedKeys": "1524302ede461e0b9a01480c8ce64630768b2ee7a4d1f4e76bcecd5f457fb673",
         "extendRefusal": "159f7fa3a5ff27a8902b4af48ecaabe56d43e3a1f6ba2f93bd32fca6f0568b4d",
-        "extendInvite": "34dfda77b79f873dccb47ff35d9a994dc23d373946537432e85c1e605159ba13"
+        "extendInvite": "8642388a07f04e064866ae1bb34cc4245b067852909761fd92a5b9f77444584c"
       }
     },
     {
       "path": "server/auth/refusal.ts",
       "symbols": {
-        "revokeSignIns": "e49266b7e11fe467b046bc9af468e42f9c24dde8c94c1681b7c76ad810a49dec"
+        "revokeSignIns": "47f40385c00096c8927a7bfd14c836287873ad12d1fbeb85fdf4f12a85d1ce88"
       }
     },
     {
       "path": "server/auth/sessions.ts",
       "symbols": {
-        "evictSessionsOf": "7f83b6daea8b0ba11ea061ba207f348be49de22f1ad3c2b88ca0d48f45029b10",
-        "wouldRemovingOwnerStrandOffice": "937a8d32624a2a4959368b29a910f5518fd13d2f42e15b608d668f1e1e3e2c16",
+        "evictSessionsOf": "13f94acbca7505f444f55d78365f7347d148b24b6f12ddd4ed0d64f54cf81a72",
+        "wouldRemovingOwnerStrandOffice": "a4f99cb00017a2deaf6f8b43a9dcacba3469ac0afbc1f90fc68e56fc6c7b901c",
         "removeOwnerUnlessStranding": "017bfe11763ba6703982c0481c55d72b3fcbbf8b6703179363b2a946e699cc30"
       }
     },
@@ -48,13 +48,14 @@
     {
       "path": "server/office-users-routes.ts",
       "symbols": {
-        "createUsersRoutes": "691150e19e11c1a8bb4621bf90e1ccd74838ae2d6574c879889d7dbc60635696"
+        "closedForRemoval": "a98934af14ac6aa76194d742fb0fbc3a74d720f3dd7435baa164853183028ef2",
+        "createUsersRoutes": "b29a7e421a2c7be0c9c48f0e050e73837597cae641ffbc384a4d25b168d6ab5b"
       }
     },
     {
       "path": "server/auth-middleware.ts",
       "symbols": {
-        "handleAccept": "c544ea0aa5adb3f5669b4ea8c6399a2fe8f9463d57e0e6a023a492b16a22dd8d"
+        "handleAccept": "1823fee97905834d69b6428f6c82e012c3b90d72bc2c827b21537915d1115c33"
       }
     },
     {

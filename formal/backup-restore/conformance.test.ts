@@ -24,7 +24,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { runBackupOnceForTest } from "../../server/backup.ts";
-import { quarantineCredentials } from "../../server/lockdown.ts";
+import {
+  QUARANTINED_FILES,
+  quarantineCredentials,
+} from "../../server/lockdown.ts";
 import {
   endSignInsOfRestoredCopy,
   RESTORED_MARKER_FILE,
@@ -45,6 +48,13 @@ const KIND_FILE = stringMap(def("KIND_FILE"), "KIND_FILE");
 const IN_BACKUP = stringSet(def("IN_BACKUP_FILES"), "IN_BACKUP_FILES");
 const EXCLUDED = stringSet(def("EXCLUDED_PATHS"), "EXCLUDED_PATHS");
 const LOCK_FILES = stringSet(def("LOCK_FILES"), "LOCK_FILES");
+
+// Every file a lock could meet. The server's own list is part of it, so a file
+// that only the server's list names is there to be moved, and shows.
+const LOCK_ROOT = [
+  ...new Set([...IN_BACKUP, ...EXCLUDED, ...QUARANTINED_FILES]),
+];
+const KEPT = LOCK_ROOT.filter((file) => !LOCK_FILES.includes(file));
 
 const roots: string[] = [];
 afterEach(() => {
@@ -87,8 +97,10 @@ describe("the block itself", () => {
     }
   });
 
-  it("locks only files a copy holds", () => {
-    for (const file of LOCK_FILES) expect(IN_BACKUP).toContain(file);
+  // So the real backup below shows what a copy does with each locked file.
+  it("puts each locked file in one of the two lists", () => {
+    const listed = [...IN_BACKUP, ...EXCLUDED];
+    expect(LOCK_FILES.filter((file) => !listed.includes(file))).toEqual([]);
   });
 });
 
@@ -125,10 +137,10 @@ describe("a real backup", () => {
 });
 
 describe("a lockdown", () => {
-  // A root holding every in-backup file (computers.json and the members'
-  // records among them): the lockdown must move exactly the lock set.
+  // The members' records and the secret store are in the root too: the
+  // lockdown must move exactly the lock set.
   it("moves aside exactly the lock set", () => {
-    const { state } = stateRootWith(IN_BACKUP);
+    const { state } = stateRootWith(LOCK_ROOT);
     const { dir, moved } = quarantineCredentials(state, new Date());
     expect(dir).not.toBeNull();
     expect([...moved].sort()).toEqual(LOCK_FILES);
@@ -136,15 +148,14 @@ describe("a lockdown", () => {
       expect(existsSync(join(state, file))).toBe(false);
       expect(existsSync(join(dir!, file))).toBe(true);
     }
-    for (const file of IN_BACKUP.filter((f) => !LOCK_FILES.includes(f)))
-      expect(existsSync(join(state, file))).toBe(true);
+    for (const file of KEPT) expect(existsSync(join(state, file))).toBe(true);
   });
 });
 
 describe("the first boot of a restored copy", () => {
   // RestoredBootKinds is the lock set: the boot must move exactly it.
   it("moves aside exactly the lock set", () => {
-    const { state } = stateRootWith(IN_BACKUP);
+    const { state } = stateRootWith(LOCK_ROOT);
     writeFileSync(join(state, RESTORED_MARKER_FILE), "");
     const result = endSignInsOfRestoredCopy(state, new Date());
     expect(result).not.toBeNull();
@@ -153,7 +164,6 @@ describe("the first boot of a restored copy", () => {
       expect(existsSync(join(state, file))).toBe(false);
       expect(existsSync(join(result!.dir, file))).toBe(true);
     }
-    for (const file of IN_BACKUP.filter((f) => !LOCK_FILES.includes(f)))
-      expect(existsSync(join(state, file))).toBe(true);
+    for (const file of KEPT) expect(existsSync(join(state, file))).toBe(true);
   });
 });

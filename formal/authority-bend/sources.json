@@ -10,7 +10,7 @@
     },
     {
       "path": "shared/pack-fit.ts",
-      "file": "c78ad178d869f1cd444439b9b712bf4323cb75f6d2df410ceb4aad0d2395f823"
+      "file": "3bd53d06466f895391b3a02980169afdd5542b93d4389482008d513b8d572498"
     },
     {
       "path": "server/identity/index.ts",
@@ -52,7 +52,7 @@
         "withManagerRooms": "75bf60638d9006385161f5583d2197a37160ca3a6082980b35b88dab5725752c",
         "agentStopRefusal": "e6fffc6caac1ffd5960718553fca4308146262d7223d32b35fe2bef7c78a9dd6",
         "ceilingRefusal": "1c43e676d4dcd3f5086337542071adfd4e40a008fad63ffc33103759ee440fce",
-        "agentWriteRefusal": "3c3c8ed375ed4ba7e874153296de323fe52a8efbaadf422ed5042a3c3e24e77d"
+        "agentWriteRefusal": "b221f64fbed0326237c2258a894d77cd9331394f6d9b17a8f3224453ce1245ab"
       }
     },
     {
@@ -113,7 +113,7 @@
     {
       "path": "server/routes/handlers/memory.ts",
       "symbols": {
-        "memoryTarget": "9ac7ebcc44d40e66b293369f5c6f2b679e5497a88eb3e7db2147611a716481c8"
+        "memoryTarget": "47c44cfcbc17abaa4a7723becb3eb77d8187e16dbb43651da74adb0b94593295"
       }
     },
     {
@@ -126,9 +126,9 @@
       "path": "server/agent-manager.ts",
       "symbols": {
         "createAgentManager.sendMessage": "67ce2d3b1e14a3a6da411726af2841d45664bc5d3f31c5ca07625b78e8b7ddcc",
-        "createAgentManager.setAccess": "ea9b635878470fbd4765f549b824d3e77c2fd6500dc60d3a1a4d68ac4f742eb2",
-        "createAgentManager.setManager": "2145ffdb11997e45489ff18b6e2c82f08570abb7b499b8d789141dbe97805b72",
-        "createAgentManager.setPrivileged": "aa126b8010cf7c0d1a905fc379ba1308031870c972ca4ac6b3a2ff58043c7da5"
+        "createAgentManager.setAccess": "ada5986afa408554c704ac082435b120f9773a28f4e04517ba57be84dce67c4b",
+        "createAgentManager.setManager": "680fbfa59f201f8162f897589a64ca76abc3a97fa5e4d085c09fe676878c9456",
+        "createAgentManager.setPrivileged": "8952b5d326e77e02c48a324e81ede6ba7e4a065a1e5bc90e2f7d2dd4951f5f79"
       }
     },
     {

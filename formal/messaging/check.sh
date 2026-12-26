@@ -145,7 +145,7 @@ models=(MRInboundWa MRInboundDc MRCatchUpDc MRCatchUpRoutesDc MRCatchUpMembersDc
   MRDraftsWa MRDraftsDc MRDelegateDc MRRaceWa
   MRRaceDc MRMembersWa MRMembersDc MRMembersOwnerWa
   MRInboundTg MRDraftsTg MRDelegateTg MRRaceTg MRMembersTg
-  TPChange TPBatch MCCards MCNow DSSend)
+  TPChange TPBatch TPPause MCCards MCNow DSSend)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -175,6 +175,7 @@ witnesses=(
   TPChange:W_HandOver TPChange:W_OldBatch TPChange:W_LeftToNewLoop
   TPChange:W_SeenSince TPChange:W_SameBot TPChange:W_NewBotHeard
   TPChange:W_Restart TPChange:W_RestartInConnect
+  TPPause:W_KeptOver TPPause:W_KeptResumed
   MCNow:W_Now MCCards:W_Pressed MCCards:W_Again MCCards:W_Edited MCCards:W_Deleted
   MCCards:W_CardWithPending MCCards:W_MayHave MCCards:W_RefusedRoute
   MCCards:W_RefusedPlace MCCards:W_RefusedText MCCards:W_AppRefused
@@ -254,6 +255,9 @@ mutants=(
   'noSecondLook:"noSecondLook":TPChange:HeardOnce'
   'noDisconnectCheck:"noDisconnectCheck":TPChange:NothingAfterDisconnect'
   'retiredPolls:"retiredPolls":TPChange:OnePoll'
+  'pauseSkips:"pauseSkips":TPPause:NoneForgotten'
+  'noPauseCheck:"noPauseCheck":TPPause:NothingWhilePaused'
+  'resumeStarts:"resumeStarts":TPPause:OnePoll'
   'noAuthor:"noAuthor":MCNow:OnlyOwn'
   'noAsk:"noAsk":MCNow:AfterYes'
   'noCheckAtPress:"noCheckAtPress":MCCards:OnLiveRoute'

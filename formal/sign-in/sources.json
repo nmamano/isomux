@@ -5,7 +5,7 @@
       "symbols": {
         "acceptEmailCode": "7385e567b657eb2e6a6206d6c8c0f6bc7679c4472448cdc20f25c0f6474115ba",
         "acceptInvite": "49ec767c613a76107b1eadeaced391fa3c699629a3b0246cf5796e6ff63bb42c",
-        "acceptRow": "6e88d2587b377578ea07c8f5abb3b8ccc089e5a896fd16ba67a549bb358b626f"
+        "acceptRow": "e9fbad54c0ce00ec4723d0422f60d8a8a7c44b464d7b876eb98940b2e795a6df"
       }
     },
     {
@@ -16,8 +16,8 @@
         "confirmEmailInvite": "30942f7909ad509872ace91a67e7b5ff89753df23491808f3db9683eec4ab646",
         "emailLinkUsable": "125f934d6f1196b5909aa32abc2970e0f0cf27c17e9aec45641dec2249e8b1f1",
         "extendRefusal": "159f7fa3a5ff27a8902b4af48ecaabe56d43e3a1f6ba2f93bd32fca6f0568b4d",
-        "mintInvite": "b55c3d84e8571b2a9fbcbc8abe262c45ee4d202e75eeb36d1d4b9f8ce8198d00",
-        "peekInvite": "444184c7fcd1ab97bbec3634f549c56550ae6c50df9f447dcdec8914b53e5312",
+        "mintInvite": "6f9cbebdc1cb59be55f35b5f94c0c115b08a141642b8befd5e31f1f5bdab1439",
+        "peekInvite": "a76995942013234aedc89096f69189d7e2ba306d8314d7bc0045517763ddea74",
         "revokeAddressBoundInvites": "21d76d43c1f938cee60e5d022912c02b91d1cddd8aa00414fa1fbb1c7a22ac2e",
         "revokeInvitesForUser": "8c38146e6d0ffe0b34799b4566e28aac8b3a48e151d7295a348886327a5ffbf5"
       }
@@ -25,13 +25,13 @@
     {
       "path": "server/auth/refusal.ts",
       "symbols": {
-        "revokeSignIns": "e49266b7e11fe467b046bc9af468e42f9c24dde8c94c1681b7c76ad810a49dec"
+        "revokeSignIns": "47f40385c00096c8927a7bfd14c836287873ad12d1fbeb85fdf4f12a85d1ce88"
       }
     },
     {
       "path": "server/auth/sessions.ts",
       "symbols": {
-        "callerLive": "a355977f0e6a7d3f569fe8aa3b9a396b6c70dd9f3d63d478163164f6ad1031db",
+        "callerLive": "b7cf2e9603ffb3c9363e141afb6d81210cc1afbbb35e669e3993f976e1b86a74",
         "evictSessionsForUserId": "6884705f5b7ebb147905f2982529746eb8b1953d612a47fed230bb47f21acac5",
         "validateByHash": "d26a5f7fe86947c7182c2d949a23d1ea2cc0c04dee809fa9896ce017a4cf6c19"
       }
@@ -39,16 +39,16 @@
     {
       "path": "server/auth-middleware.ts",
       "symbols": {
-        "handleAccept": "c544ea0aa5adb3f5669b4ea8c6399a2fe8f9463d57e0e6a023a492b16a22dd8d",
+        "handleAccept": "1823fee97905834d69b6428f6c82e012c3b90d72bc2c827b21537915d1115c33",
         "handleEmailCodeSubmit": "9da65ebab3d4bddcc4a406c8a782dde848d894ea2f82e7715a545d1daa6da3a8",
-        "handleEmailLinkRequest": "6adc8d0408644511698a0c556e7d969694ea33b48f04de317f7f0822166329d2",
+        "handleEmailLinkRequest": "ac4395a45039da45a8bd00e3d50c27bc5fe6ffb431a17cb635dff12351117851",
         "inviteIdentityConflict": "fd7709d9986bdd501d067c88234744f34362121862e60c000cc68ec11fb3a7c3"
       }
     },
     {
       "path": "server/admin-socket.ts",
       "symbols": {
-        "handleRevoke": "59b574eb33694bcfc99fb20ce89260db4452361b68cca9d584016a54d2a76040"
+        "handleRevoke": "dd86f9ff753d5c72a128ee437205f457af59eab70e6d5761d41f1c5a235a2389"
       }
     },
     {
@@ -59,7 +59,7 @@
     },
     {
       "path": "server/device-pairing.ts",
-      "file": "289579409ce9394393c31a886c63e22c1f93d9b23a2077b9ca41e745436d4451"
+      "file": "fbb1205f93814e7bb291734bb36c0cdb22e827f771e6a878470c51582837599a"
     },
     {
       "path": "server/mail/email-code.ts",

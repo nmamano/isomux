@@ -123,6 +123,7 @@ Two tests read the conformance blocks of both specs and check each fact against 
 - The slot math (time zones, DST, the monthly clamp): `shared/schedule-next-fire.ts` and its tests.
 - The relation between a schedule and its maker's limits, and the kill-time limits: the lifecycle model (`ScheduleWithinMaker`).
 - A change of the host a schedule runs on (`server/cronjob-host-hold.ts`): meanwhile its runs end, a due slot waits, and any other start is refused. `server/test-support/schedule-host-hold.di.test.ts` and `schedule-host-change.test.ts` own it.
+- The pause of company sign-in (`formal/company-sign-in`). It bends two claims. `NoSlotLost`: only the first slot of a pause gets a row (a skip). `NoLeapfrog`: the due entry of a paused member waits, and holds back no other member's entry to the same receiver. `server/test-support/schedule-pause.di.test.ts` and `scheduled-messages.di.test.ts` own it.
 - Engines and sessions (the turns model), follow-up messages and edits in a run (the route checks the caller; the authority model), webhook signatures (the webhooks model), the content and the labels of messages (the authority model).
 - A corrupt `runs.json` at the boot (the code counts it as holding a row for every overdue slot).
 - The 24 h life of a dedupe key: no model step outlives it.

@@ -69,15 +69,15 @@
     },
     {
       "path": "server/computer-service.ts",
-      "file": "771c11d4135c671453aec8e54927abf919251bf57c3a2ba47a3fd504c2683d88"
+      "file": "5b16db052f44ed846de25ec9f1f39c15eef1ad7767be3260ba2c69d2456a36bc"
     },
     {
       "path": "server/device-pairing.ts",
-      "file": "289579409ce9394393c31a886c63e22c1f93d9b23a2077b9ca41e745436d4451"
+      "file": "fbb1205f93814e7bb291734bb36c0cdb22e827f771e6a878470c51582837599a"
     },
     {
       "path": "server/computer-store.ts",
-      "file": "41b5c89fb9ac2fba8ec54b7db4e1a9e11cc6bf37b7a233f090a063789455b950"
+      "file": "b08dc84e3258b918d27bd712dae7c00476bd29fb44e42e52983904ecb7fb87dc"
     },
     {
       "path": "server/computer-prompts.ts",

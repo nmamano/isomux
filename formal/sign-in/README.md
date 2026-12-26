@@ -121,6 +121,7 @@ To find a trace again after a rule change: run `tamarin-prover interactive forma
 ## What the model leaves out
 
 - **API tokens.** A token has no `device:manage`, but it has `agent:manage`: it can spawn an agent, and that agent mints pairing codes. The model counts a stolen token as a compromised agent.
+- **Company sign-in** (`formal/company-sign-in`), a way in of its own. In the steps of this model it refuses links and wall mails, which only takes traces away, and a revoke also disconnects the member's company account.
 - **Failed writes.** Paths where a write to the state files fails and the code rolls back.
 - **The peek.** The accept page reads a link outside the auth mutex (`peekInvite`) to choose what to show. The model has only the check that `acceptInvite` does inside the mutex, as one step.
 - **Owners made later.** Owners exist from the start (`CreateMember(o, 'owner')`); there is no promotion.

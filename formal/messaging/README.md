@@ -8,7 +8,7 @@
 - Only the member takes the Send step away.
 - On Discord, a delivery never passes a message that people posted while the office was down, unless the delivery says that messages are missing.
 
-`TelegramPoll.tla` is a second, small model: the Telegram poll loop, its read position and its seen list while a member changes the bot. TLC checks that the new bot's messages reach the agent, each one once ([below](#the-telegram-poll-model)).
+`TelegramPoll.tla` is a second, small model: the Telegram poll loop, its read position and its seen list while a member changes the bot or company sign-in pauses the member. TLC checks that the new bot's messages and those of the pause reach the agent, each one once ([below](#the-telegram-poll-model)).
 
 `MessageChange.tla` is a third, small model: an agent's edit or delete of a message it posted on its Discord or Telegram route. TLC checks that an agent changes only its own message, with the Send step only after its member's press, and as the card showed ([below](#the-message-change-model)).
 
@@ -44,7 +44,7 @@ A cfg whose name starts with `TP` checks `TelegramPoll.tla`, `MC` checks `Messag
 - **Answers:** six kinds of caller, the member's and o's: session, API token, privileged agent, standard agent, schedule run, app. Every answer (`SEND_ANSWERS`) goes through the delivering lock. A Send re-checks the draft's route as it is at that moment (`SEND_AFTER`). On Discord, the place check reads the dead mark: `forPlace` skips dead routes. A send ends as ok, failed, or no answer in time (it went out or it did not). Right before the reply leaves, the draft is marked "may have gone out". Only a known failure clears the mark, and only a mark that this Send set. A later answer that sends nothing then tells the agent that the reply may have gone out, or that it went out when `ask:<id>` is in the sent ring. The delivery of the answer to the agent can be refused (a usage cap, a full queue). The ask then stays open and marked, and nothing is told. For an answer that sends nothing, or that says again that the reply went out, this changes nothing, so the model leaves it out. The sent ring (`ask:<id>`) is on disk. In the race models its write after a send can fail (family `disk`): the office then keeps the key in memory (`server/messaging/sent-ids.ts`) until it restarts, and the send is still ok. The code's next write also saves the waiting keys; the race models have one draft, so the model leaves that out. The WhatsApp bridge remembers the ask ids it sent, and Discord remembers the nonce. Telegram remembers no send. The agent can withdraw an open draft, and the withdrawal waits for the lock.
 - **Route changes** by the principals in `WHO_MAY`: the agent, the mode (the Send step), the prefix, and a removal. A messaging-route step ask is a second way to make a change: any agent proposes it, and only the member applies it. On Discord and Telegram the member's privileged agent and its app may also change a route (limit delegate). On Discord a channel can stop going to the route.
 - **Agents:** a kill, a revive (same id and manager), a new manager, Chat stop.
-- **Member removal**, as `office-users-routes.ts` runs it: m's agents go to the heir, then the messaging state goes (routes, bursts, the bridge and the bots), then the record. The removal can be refused after some agents went over, when an agent's move to another OS user is refused: in the model that is a new manager for those agents (`Transfer`) and no removal. A restore brings back the record and the agents the heir still has, but not the routes: the removal deleted the member's WhatsApp, Discord and Telegram folders. An old draft is then refused at Send.
+- **Member removal**, as `office-users-routes.ts` runs it: m's agents go to the heir, then the messaging state goes (routes, bursts, the bridge and the bots), then the record. The removal can be refused after some agents went over, when an agent's move is refused: in the model that is a new manager for those agents (`Transfer`) and no removal. A restore brings back the record and the agents the heir still has, but not the routes: the removal deleted the member's WhatsApp, Discord and Telegram folders. An old draft is then refused at Send.
 
 | Model                | Families                           | Limits                         | Distinct states | Time                |
 | -------------------- | ---------------------------------- | ------------------------------ | --------------- | ------------------- |
@@ -122,19 +122,21 @@ The route records who last set its mode and who last set its prefix. A reply at 
 
 ## The Telegram poll model
 
-`TelegramPoll.tla` copies the loop of `server/telegram/transport.ts`, the hand-over and `updateKey` of `server/telegram/inbound.ts`, and `connect`, `disconnect` and `mayHandOver` of `server/telegram/supervisor.ts`. The chat's route exists at every step: `MessagingRoutes.tla` has the route rules.
+`TelegramPoll.tla` copies the loop of `server/telegram/transport.ts`, the hand-over and `updateKey` of `server/telegram/inbound.ts`, `boot`, `connect`, `disconnect`, `pause`, `resume` and `mayHandOver` of `server/telegram/supervisor.ts`, and when `followPause` of `server/company-sign-in/office-checks.ts` calls the pause and its end. The chat's route exists at every step: `MessagingRoutes.tla` has the route rules.
 
 - **Telegram** keeps the updates of each bot until a poll asks from a higher position, then forgets the lower ones. It ends an open poll of a bot when another poll of that bot starts. It numbers private messages per bot, and the posts of a supergroup once for all bots (`KEY_SCOPE`).
 - **The loop** polls, gets a batch, looks at each message, downloads its file, looks again and hands it over. Then it writes the position.
 - **The member** connects another bot or the same one again, and disconnects, at any step. A replaced loop that holds a batch goes on: it hands the batch over when another bot took its place, and leaves it to the new loop when the bot is the same.
 - **The office** restarts at any step, also between the two writes of a connect.
+- **A pause** of company sign-in shows at the hand-over first (`paused()`); `pause()` ends the loop later, or never when the pause ends before. From the first moment no message goes out. A loop that kept a message back writes no position, so its next poll, or the loop that starts after the pause, gets the batch again. A connect waits for the end of the pause, a disconnect does not, and a restart in the pause starts no loop.
 
-| Model      | Private messages per bot | Changes | Loops at once | Distinct states | Time |
-| ---------- | ------------------------ | ------- | ------------- | --------------- | ---- |
-| `TPChange` | 1                        | 3       | 4             | 4,423,124       | 43 s |
-| `TPBatch`  | 2                        | 2       | 3             | 2,762,144       | 28 s |
+| Model      | Private messages per bot | Changes | Pauses | Loops at once | Distinct states | Time  |
+| ---------- | ------------------------ | ------- | ------ | ------------- | --------------- | ----- |
+| `TPChange` | 1                        | 3       | 0      | 4             | 4,423,124       | 43 s  |
+| `TPBatch`  | 2                        | 2       | 0      | 3             | 2,762,144       | 28 s  |
+| `TPPause`  | 1                        | 1       | 2      | 4             | 10,625,401      | 3 min |
 
-A change is a connect, a disconnect or a restart. Both models have 2 bots and 1 supergroup post that both get. `TPChange` with 2 private messages per bot also passed (103,067,237 states, 22 minutes); `check.sh` leaves it out.
+A change is a connect, a disconnect or a restart. Each model has 2 bots and 1 supergroup post that both get. `TPChange` with 2 private messages per bot also passed (103,067,237 states, 22 minutes), and `TPPause` with 2 changes and 1 pause (15,850,117 states, 4 minutes); `check.sh` leaves both out.
 
 | Property                 | What it says                                                                                 |
 | ------------------------ | -------------------------------------------------------------------------------------------- |
@@ -142,6 +144,7 @@ A change is a connect, a disconnect or a restart. Both models have 2 bots and 1 
 | `HeardOnce`              | A message reaches the agent at most once between two disconnects.                            |
 | `NothingAfterDisconnect` | After a disconnect, the old loop hands nothing over.                                         |
 | `OnePoll`                | No two polls of one bot are open. Telegram would end one with a 409, and the bot would stop. |
+| `NothingWhilePaused`     | No agent gets a message while the member is paused.                                          |
 
 Each fault that task 7826d9bd fixed is a mutant:
 
@@ -152,6 +155,8 @@ Each fault that task 7826d9bd fixed is a mutant:
 - `noDisconnectCheck`: a loop hands its batch over after the disconnect.
 - `botFirst`: a connect writes `bot.json` before the position, and a restart between the two leaves the new bot with the old position.
 
+The mutants of the pause: `pauseSkips` (the loop writes its position past a message that it kept back), `noPauseCheck` (the hand-over does not ask for the pause) and `resumeStarts` (the end of a pause starts a loop also when `pause()` never came). The witnesses `W_KeptOver` and `W_KeptResumed` show a message that a pause kept back and that the agent gets after it, for a pause that ends before `pause()` and after it. `server/telegram/supervisor.test.ts` ("telegram: a pause of the member") pins the same cases on the code.
+
 `botInSharedKey` is the opposite mistake: with the bot in a supergroup's key, a post that both bots got arrives twice. The hold `oldLoopKeeps` lets a replaced loop of the same bot hand over too. Every property holds, because the seen list keeps it to one. The code still leaves the message to the new loop, because the old token may be revoked, and then the old loop cannot get the file. The model has no files that fail; `server/telegram/bot-change.test.ts` pins that case.
 
 Limits:
@@ -159,6 +164,7 @@ Limits:
 - A basic group that holds both bots numbers its messages per bot. A message that the old bot handed over and that still waits for the new bot arrives twice, and nothing in the two updates links them. The model has no such group.
 - An office restart during the last batch of a replaced bot, or a change to another bot right after the same bot was connected again, leaves that batch at Telegram with the old bot. It arrives when that bot is connected again within the time that Telegram keeps updates.
 - A disconnect deletes the position and the seen list. A bot connected again after it can repeat a message that Telegram still holds.
+- Telegram keeps updates for a limited time, so a longer pause loses its oldest messages. The model has no clock.
 - How Telegram numbers messages comes from its API documentation. The answer of the real Bot API to a position that is too high was not tried.
 
 ## The message change model
@@ -250,6 +256,7 @@ Other tests already pin these:
 ## What it leaves out
 
 - What the agent does with the text (prompt injection).
+- The pause of company sign-in (`formal/company-sign-in`), except in `TelegramPoll.tla`: it only refuses more. On WhatsApp a burst whose flush falls in the pause is dropped. On Discord the cursors stay, and the catch-up after the pause reads its messages.
 - A connect of a bot, or a WhatsApp link, that waits while its member is removed: `formal/lifecycle/Removal.tla`.
 - How the WhatsApp bridge, Discord and the Telegram Bot API work inside, and the Telegram bot's token (security audit 4.10).
 - The rate limits (20 sends in 10 minutes, 5 drafts per route), beyond the slot bounds.

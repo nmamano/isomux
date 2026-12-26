@@ -54,7 +54,7 @@
     {
       "path": "server/whatsapp/inbound.ts",
       "symbols": {
-        "createWhatsAppInbound": "6dddc50592c9b39e4bc5633750b9588c8e9496f9c17e2605a3d0424f85ea7c79"
+        "createWhatsAppInbound": "71007883df4c4704bf01389790e61f4d4d41fc2952998e0a1e7d6cb2989830b3"
       }
     },
     {
@@ -91,7 +91,7 @@
     {
       "path": "server/telegram/supervisor.ts",
       "symbols": {
-        "createTelegramSupervisor": "e93d211c5babd29b946973cb527b262b2151970e990dd1cdfd78ff931c712ee2"
+        "createTelegramSupervisor": "c57b25f02f54bd4f784fb4f6c2feed7ce1fac60af0cbc86fbaa813e7bb656993"
       }
     },
     {
@@ -130,8 +130,14 @@
     {
       "path": "server/office-users-routes.ts",
       "symbols": {
-        "createUsersRoutes": "1a131defea865dbe94d4052e42c1c28976a6e6b69dfa4d0d4a9ddc2d7d6c9342",
-        "createUsersRoutes.giveBackFromHeir": "8a9e6c041441518bae1a4647c5c97d2f897c11583bd9f77c74b456e739caceaf"
+        "createUsersRoutes": "b29a7e421a2c7be0c9c48f0e050e73837597cae641ffbc384a4d25b168d6ab5b",
+        "createUsersRoutes.giveBackFromHeir": "a63260c8f5534f9db7e0e175e22094407cb4ab33770afd973881769b7a70cafa"
+      }
+    },
+    {
+      "path": "server/company-sign-in/office-checks.ts",
+      "symbols": {
+        "followPause": "809cd6b551df8a8fea5e4ce742df8f378b91554e536a454169d3243a1b803912"
       }
     },
     {

@@ -4,7 +4,7 @@
       "path": "server/persistence/sessions.ts",
       "symbols": {
         "loadSessionsMap": "8cac8a14a51cb6a4bbc2ea8a929df53a36883cc5cac6d22e5c715aaeb278e1fd",
-        "saveSessionsMap": "6677f754124540f6aedf3f69585c8d744e0a624efcadeb0853a9de569061b826",
+        "saveSessionsMap": "33741be3c0d02d14d6e324e137501c15e121c0c668bfc103e944f1bed46ce88a",
         "persistSessionFork": "cf2437deb83e9a16b6dc530c706887e39a47d7d1cd27277c43f6237c3e4a4407",
         "accumulateSessionUsage": "15795be31ef04b8d320dccf69fc7a476ac1249efebe9bd74e4149652259e4665",
         "rollSessionUsageOnResume": "c3a43c9039974fdf627346ee5e9fb53e4cc06323c72af03dacfe6f256c2ed32d",
@@ -17,7 +17,7 @@
       "path": "server/cronjob-persistence.ts",
       "symbols": {
         "loadRunSessionsMap": "e2520c16a30301624301efaee1f5792fb67757538e058745981930b1b9b6e4ef",
-        "saveRunSessionsMap": "256122a02b62891ddf89605871fb3b64741f88ee2313887b9ca900247d55d4f7",
+        "saveRunSessionsMap": "c15d0ca9b11a2630e135021a00bf182db7b41908765d6f86a28a471a5687d1ed",
         "accumulateRunSessionUsage": "13f5a4e3aa62a35d7f76a7c9efdbc67acbb26cd5b1822f2a2c31f4d9663a8cab",
         "rollRunSessionUsageOnResume": "90a763d8f87bdd426f6b9fa95962333fc04e62e73193def9367720587080bdd1",
         "persistRunSessionFork": "77f10b535d2911ce4a25268f2200fe3f8bed4ccb2ef1f8239eee88ba488c6249",
@@ -35,13 +35,13 @@
       "symbols": {
         "createCronjobManager.readCronjobLifetimeUsage": "8b8d854004c1c562c810aee91b6a7cace7076989d393851d1d5e0281b6da0512",
         "createCronjobManager.buildRunSessionOptions": "c295c80521a50166e08b6bffb6e3997c1908ae1629d38b87eedc8cc9236f0a61",
-        "createCronjobManager.consumeUntilTurnCompleted": "8fa766b729d9ff33d4f121bedb85215b55e5c62951bfde857eb1417d6e8fcc2f"
+        "createCronjobManager.consumeUntilTurnCompleted": "23d52698ac2eb3de65bbb58dcdc4acdce2c7e37bedada76776deb8ef39124a0b"
       }
     },
     {
       "path": "server/agent-manager.ts",
       "symbols": {
-        "createAgentManager.createSession": "37a8a3a2ca6d6499467f06f24bec7bb5bca5ad9fbcb479010500616ca302727e"
+        "createAgentManager.createSession": "6cd4d9b4d7858a77f62b3c0752b051c624797ca29b2a6d41d3cf520776fbce23"
       }
     },
     {
@@ -59,7 +59,7 @@
     {
       "path": "server/backends/claude/translate.ts",
       "symbols": {
-        "translateSDKMessage": "522514f4d9375c83299fcaea9541b5c28393f3b06b0f4f32b6f54b457edf56d3"
+        "translateSDKMessage": "19219770aac9d85a7150f664dbf2991ef03d6491b00a87410f857d5b8ee961e2"
       }
     },
     {
@@ -86,7 +86,7 @@
       "symbols": {
         "handleRequest": "a7a3672817bec73c0db2003d7221e0f171ae3a554a88255565fbccc7703f3a5a",
         "startChild": "958d594b9f43892d7b991bfa8b9ac6a107d27a3451171a3ebbb380d047cc66f2",
-        "startRunner": "c83776937ea85d4b4ed2fdc888317d20d069cdc3dea48e0f292ab8079351b939",
+        "startRunner": "7bd5ec09b5b55ac4cd59490141c5847f7d3101071372eb5c5230f15e1f28fb98",
         "stopGroup": "c303482e3f18064538549115f13937e556548aae8ebfe0e08c971a8e48f27c76"
       }
     },

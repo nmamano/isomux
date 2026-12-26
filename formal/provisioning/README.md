@@ -28,7 +28,7 @@ One action is one database transaction or one call to Stripe or the provider, ne
 
 ## What the model leaves out
 
-The clock (an order of steps, not dates; the retention and grace periods collapse to "later"), reinstatement checkouts, enterprise billing, the operator CLI's checkout, DNS, TLS and installer steps other than "the key goes to the box the asset row names", reboots and the customer's restart, provider term renewals, the payment lifecycle's mails and dates (an end by Stripe reuses the power-off and deletion steps of a cancellation), the deletion of an office that never pays again, and the host key pinning of first contact.
+The clock (an order of steps, not dates; the retention and grace periods collapse to "later"), reinstatement checkouts, enterprise billing, the operator CLI's checkout, DNS, TLS and installer steps other than "the key goes to the box the asset row names", reboots and the customer's restart (the key step waits while the box restarts for updates), provider term renewals, the payment lifecycle's mails and dates (an end by Stripe reuses the power-off and deletion steps of a cancellation), the deletion of an office that never pays again, and the host key pinning of first contact.
 
 Of dunning it also leaves out a second episode's own power_off (so the rule that an office has one live power_on), a cancellation that a restart replaced (it needs a reinstatement), the refusal to resume a cancelled office (in the model a cancelled subscription never becomes healthy again, so nothing can break it; `control-plane/paid-in-power-off.test.ts` and `resume.test.ts` cover it), and a resume that still waits when the subscription ends (the model's cancellation powers the box off whenever it runs; the code's does so once).
 

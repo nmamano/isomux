@@ -21,7 +21,7 @@
     {
       "path": "server/isomux-office.ts",
       "symbols": {
-        "transferAgentManager": "12cb11b35364703d63e2ecc3c8b57e8815734f94a6a9e21b3e61c99e0a5bbd52",
+        "transferAgentManager": "1bb06e237807d806d514aae9ee15fadc36fbf69dcaf1ddb349fe4cf8e2ddf093",
         "afterMemberPackSaved": "4d16a6540d86de893e9c5ee27e5433cb8f33f2a69767bc8445e97d8202b36705"
       }
     },
@@ -32,21 +32,21 @@
         "refuseAppThatMayNotRun": "338c85709767d7d03351931185cccb741b3f6cc0419d646010a6b2c62a682d60",
         "switchAppIsolation": "0bf57d3955d41d773621a5a4cec6ed834fe4dc52ba235c08e273e5704a47e728",
         "updateAppOwner": "0d4dff320f3ad5396661cf525f28762e6ac559d91ea54c3f2b033450d8976dbe",
-        "bootApps": "27e5d15dd394539292aac6ef2555e591be9c5aa1549376906ee35636e5a48d66",
+        "bootApps": "45325ba29b7a19f052d197a4c45fd791ad09e9953b3e4528f278230fda39380a",
         "reconcileMemberApps": "e9dbcb2cc2debe747d084b64687974d3d4a6a7cf977328800e01a1649ad7dcc5"
       }
     },
     {
       "path": "server/agent-manager.ts",
       "symbols": {
-        "createAgentManager.setAccess": "ea9b635878470fbd4765f549b824d3e77c2fd6500dc60d3a1a4d68ac4f742eb2",
-        "createAgentManager.setManager": "2145ffdb11997e45489ff18b6e2c82f08570abb7b499b8d789141dbe97805b72"
+        "createAgentManager.setAccess": "ada5986afa408554c704ac082435b120f9773a28f4e04517ba57be84dce67c4b",
+        "createAgentManager.setManager": "680fbfa59f201f8162f897589a64ca76abc3a97fa5e4d085c09fe676878c9456"
       }
     },
     {
       "path": "server/agent-host-move.ts",
       "symbols": {
-        "moveAgentHost": "ff7abcacaac8bfb43a1d2d7cca9bf5a61d254882e0c1f88cfa2551ed84c1f261"
+        "moveAgentHost": "06d35ce9d956494267b239b47f6021311969598acd575bd47aeb03281970a367"
       }
     },
     {
@@ -64,9 +64,9 @@
     {
       "path": "server/office-users-routes.ts",
       "symbols": {
-        "heirOwnerFor": "5148944b339d563d496290ede0af4da82549bc143e20f57472f92b74cde7b372",
-        "passMemberRecordsToHeir": "be002a94b622d2cb711d91abd706c7197fa45bf1838370f663202b741bacf396",
-        "createUsersRoutes.passMemberAppsToHeir": "9676cd4b91b905128c5f72c4497830eb89087e6e9c50b698254b479fc351669f"
+        "heirOwnerFor": "bc0a024c4601bea7ca6f391b83c97d383ef62e4e2043f4822201842054e81eed",
+        "passMemberRecordsToHeir": "2d2d7ff12ef491d52e9674970dc1da049815d07fd1040dbea215c7e462ee168b",
+        "createUsersRoutes.passMemberAppsToHeir": "51bdbbd7b9a3932c49061f20b4f953cc2629bc946288a001b594f6c2f77aec99"
       }
     },
     {
@@ -161,7 +161,7 @@
     {
       "path": "server/member-app-move.ts",
       "symbols": {
-        "appsLeave": "1bf597728977c9cbc3bf3f340e1cfe1b478991918316bfe2ab9aea61337ee7f4",
+        "appsLeave": "985143a0337c3cffd21125684dd3c5f9c8ce6af274ef66001e96d014da2e0ac5",
         "appsArrive": "15977e1221a02ff4a10e4899418ac9dc7dbaf5d72a83a4bad8813b56b2667602"
       }
     }

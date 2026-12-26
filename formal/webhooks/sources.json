@@ -9,7 +9,7 @@
     },
     {
       "path": "server/webhooks/ingress.ts",
-      "file": "34cfa1c22edffb85dd30ea402d2de9d290d283d7fdf75556d01084c39b505ffd"
+      "file": "694183461a875dacbfbfff555b36c9923decfc6de07abec0505d154408e9ff7b"
     },
     {
       "path": "server/webhooks/deliveries.ts",
@@ -25,7 +25,7 @@
     {
       "path": "server/isomux-office.ts",
       "symbols": {
-        "madeRecordsMove": "e1927cd98dfe25f3a23279e85c054ccf988ed715d1598179553d6400b92ad197"
+        "madeRecordsMove": "8660dd74434b9374f79d83ad00f7b2abd6538b76026ff114cd8a6dfb6747e562"
       }
     },
     {
@@ -37,10 +37,10 @@
     {
       "path": "server/office-users-routes.ts",
       "symbols": {
-        "heirOwnerFor": "5148944b339d563d496290ede0af4da82549bc143e20f57472f92b74cde7b372",
+        "heirOwnerFor": "bc0a024c4601bea7ca6f391b83c97d383ef62e4e2043f4822201842054e81eed",
         "turnOffMemberRecords": "794ba579bb64ce0538e10cad70f40d6b5f7b10eb90b73d6b36027e630dee7bc5",
         "turnOffWebhook": "0c1d811a73d2a5d78f30cd8b09ce19b48031d8ea42df2d997ac7ca62d49e2994",
-        "passMemberRecordsToHeir": "be002a94b622d2cb711d91abd706c7197fa45bf1838370f663202b741bacf396"
+        "passMemberRecordsToHeir": "2d2d7ff12ef491d52e9674970dc1da049815d07fd1040dbea215c7e462ee168b"
       }
     },
     {

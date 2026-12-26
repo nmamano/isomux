@@ -15,15 +15,15 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 
 ## What the model holds
 
-- **The office:** office owners mO (the oldest, the heir of a deleted member) and mB, member mA with a grant on room r1. Agent a1 (mA's) in r1, agent a2 (mB's) in r2. Schedule j1 is mA's, j2 is mO's. API token t1 of mA with the webhooks area. One hook, made at most once.
+- **The office:** office owners mO (the heir of a deleted member: the oldest owner who is not being removed, and a paused one only when all are paused) and mB, member mA with a grant on room r1. Agent a1 (mA's) in r1, agent a2 (mB's) in r2. Schedule j1 is mA's, j2 is mO's. API token t1 of mA with the webhooks area. One hook, made at most once.
 - **Who knows a secret:** the creator gets it in the create answer (a member, an agent or a token), the owner and an office owner read it, the owner, an office owner and the maker agent rotate it. Each holder can sign. An office owner's agent at Standard (a2) may change or delete a member's hook but never gets its secret. Anyone can send a signed request again (a replay); nobody signs without the secret.
 - **A delivery:** stages 1 to 3 (the hook exists and is on), the body read (an await), stages 1 and 3 again, the signature against the current secret, the claim and the dispatch in one step (no await from the re-read to a run start or to the agent check), then for an agent `prepareAgent` (an await) and the checks again before the enqueue.
-- **Office changes**, in families a model turns on: hook edits (`edit`), secret reads and rotates (`secret`), room grants and agent moves and kills (`rooms`), an office owner made a member (`roles`), access and token changes (`access`), agent manager changes (`manager`), member deletes as their steps (`delete`).
+- **Office changes**, in families a model turns on: hook edits (`edit`), secret reads and rotates (`secret`), room grants and agent moves and kills (`rooms`), an office owner made a member (`roles`), access and token changes (`access`), agent manager changes (`manager`), member deletes as their steps (`delete`). From the start of their delete a member gets no new hook. Their other changes stay free in the model, and the server refuses them (`server/member-removal.ts`), so the model allows more than the code.
 
 | Model            | Families                                                       | In flight | Bodies | Distinct states | Time    |
 | ---------------- | -------------------------------------------------------------- | --------- | ------ | --------------- | ------- |
-| `WebhooksOwners` | edit, secret, roles, manager, delete                           | 1         | 1      | 2,331,305       | 1.5 min |
-| `WebhooksDelete` | edit, delete (5 changes: the heir turns a passed hook back on) | 1         | 1      | 60,248          | 2 s     |
+| `WebhooksOwners` | edit, secret, roles, manager, delete                           | 1         | 1      | 2,220,962       | 1.5 min |
+| `WebhooksDelete` | edit, delete (5 changes: the heir turns a passed hook back on) | 1         | 1      | 49,477          | 2 s     |
 | `WebhooksReach`  | edit, rooms, access                                            | 1         | 1      | 156,194         | 5 s     |
 | `WebhooksDedup`  | edit                                                           | 2         | 2      | 124,333         | 5 s     |
 | `WebhooksClaim`  | none; one signed body sent twice at once                       | 2         | 1      | 703             | 0 s     |
@@ -94,4 +94,4 @@ Each limit is documented in `internal-docs/webhooks-design.md` section 5; `check
 
 ## What it leaves out
 
-The rule language and the data block (unit tests); the rate limits, except that a limited dispatch ends retryable; a schedule run's own checks (`fire()` and its `limitRefusal`, and the authority model); a member restore (the hooks come back off, with the heir's secret); a write that fails or throws part way (a rotate that throws in `madeRecordsMove` leaves the hook with its old owner and secret, as its comment says); the payload parse; room-limited tokens.
+The pause of company sign-in (`formal/company-sign-in`): the hook of a paused owner answers as one that is off. The rule language and the data block (unit tests); the rate limits, except that a limited dispatch ends retryable; a schedule run's own checks (`fire()` and its `limitRefusal`, and the authority model); a member restore (the hooks come back off, with the heir's secret); a write that fails or throws part way (a rotate that throws in `madeRecordsMove` leaves the hook with its old owner and secret, as its comment says); the payload parse; room-limited tokens.

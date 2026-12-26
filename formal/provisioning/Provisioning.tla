@@ -461,7 +461,9 @@ RecordSession(o) ==
        dun, wrongOn>>
 
 \* services.server.ts:398-417: the web reads the recorded session from Stripe
-\* and finds it expired (or the reservation already says expired).
+\* and finds it expired (or the reservation already says expired). With a coupon
+\* that Stripe refuses it stops after the terminal mark: the state that the
+\* poll's own terminal mark makes.
 \* code: control-plane/web/lib/services.server.ts openReservedCheckout
 AdvanceFetch(o) ==
   /\ res[o].exists /\ adv[o] = 0
