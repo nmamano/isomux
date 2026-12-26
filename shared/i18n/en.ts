@@ -482,6 +482,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "common.memoryEditorHint":
     "This editor rewrites the file exactly as shown. Use one memory per line.",
   "common.saveFailed": "Save failed",
+  "common.noConnection": "No connection to your office.",
+  "common.unexpectedError": "Something went wrong.",
   "common.memoryConflict":
     "Memory changed since you opened this - reopen the dialog to edit the latest.",
   "common.memorySaveFailed": "Memory save failed",
@@ -2917,7 +2919,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.page.ackTitle": "Stop the alerts. The ask stays open.",
   "asks.badge.one": "{count} ask",
   "asks.badge.other": "{count} asks",
-  "asks.answerFailed": "Not sent: {error}",
+  "asks.answerFailed": "Not sent. {error}",
   "asks.empty": "No open asks.",
   "asks.agentItem.permission": "Waiting for permission",
   "asks.agentItem.failed": "Failed",
@@ -3675,7 +3677,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "logView.outbox.sending": "Sending",
   "logView.outbox.notSent": "Not sent",
   "logView.outbox.resend": "Resend",
-  "logView.outbox.networkError": "The server could not be reached.",
   "logView.outbox.interrupted":
     "The page reloaded before the server confirmed it.",
   "logView.outbox.saveFailed":

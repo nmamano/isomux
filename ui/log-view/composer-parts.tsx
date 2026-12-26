@@ -3,6 +3,7 @@ import { useState } from "react";
 import { MicIcon } from "../components/MicIcon.tsx";
 import { secondaryBorder, secondaryFill } from "../components/dialog-styles.ts";
 import type { useComposerVoice } from "../hooks/useComposerVoice.ts";
+import { reasonText } from "../error-text.ts";
 import { useI18n } from "../i18n.tsx";
 import { sendFailureNode } from "../send-failure-node.tsx";
 import type { DraftAttachment } from "./draft-attachments.ts";
@@ -230,7 +231,7 @@ export function StagedAttachments({
                   ? i18n.t("logView.uploadFailed", {
                       status: att.error.status,
                     })
-                  : att.error.text}
+                  : reasonText(i18n.t, att.error)}
             </span>
           )}
           <button

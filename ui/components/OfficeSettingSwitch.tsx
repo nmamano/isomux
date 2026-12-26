@@ -4,6 +4,8 @@
 // switch's own write moves the pane's version.
 import { useState, type ReactElement } from "react";
 import { apiFetch, ApiError } from "../api.ts";
+import { errorText } from "../error-text.ts";
+import { useI18n } from "../i18n.tsx";
 import type { OfficeSettingsRes } from "../../shared/contract-shapes.ts";
 import { SavedMarkRow, useSavedMark } from "./SavedMark.tsx";
 
@@ -33,6 +35,7 @@ export function OfficeSettingSwitch({
 }): ReactElement | null {
   const [busy, setBusy] = useState(false);
   const mark = useSavedMark();
+  const { t } = useI18n();
   const change = async (value: boolean) => {
     if (version === null) return;
     setBusy(true);
@@ -45,7 +48,7 @@ export function OfficeSettingSwitch({
     } catch (err) {
       if (err instanceof ApiError && err.code === "version_conflict")
         onConflict();
-      else mark.failed(err instanceof ApiError ? err.message : String(err));
+      else mark.failed(errorText(t, err));
       setBusy(false);
       return;
     }
@@ -53,7 +56,7 @@ export function OfficeSettingSwitch({
       onSaved(await apiFetch<OfficeSettingsRes>("GET", "/api/office/settings"));
       mark.saved();
     } catch (err) {
-      mark.failed(err instanceof ApiError ? err.message : String(err));
+      mark.failed(errorText(t, err));
     } finally {
       setBusy(false);
     }

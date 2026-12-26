@@ -4,7 +4,7 @@
 // apiFetch so the demo shim can answer it; the multipart upload is a raw
 // fetch, like the agent chat's, because apiFetch only speaks JSON.
 
-import { apiFetch, ApiError } from "../api.ts";
+import { apiFetch, ApiError, officeFetch } from "../api.ts";
 import type { Attachment, MembersChatMessage } from "../../shared/types.ts";
 import type {
   MemberDmPageRes,
@@ -74,7 +74,7 @@ function apiAt<P>(base: string) {
     upload: async (files: File[]): Promise<Attachment[]> => {
       const formData = new FormData();
       for (const f of files) formData.append("files", f);
-      const res = await fetch(`${base}/uploads`, {
+      const res = await officeFetch(`${base}/uploads`, {
         method: "POST",
         body: formData,
         credentials: "same-origin",

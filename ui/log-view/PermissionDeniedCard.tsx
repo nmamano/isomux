@@ -1,6 +1,7 @@
 // A command that the permission check refused, with the button to run it.
 import { useState } from "react";
 import type { LogEntry } from "../../shared/types.ts";
+import { errorText } from "../error-text.ts";
 import { useI18n } from "../i18n.tsx";
 import { commandForPermissionDenial } from "../../shared/permission-denial.ts";
 import { isRunnableCommand } from "../../shared/runnable-command.ts";
@@ -55,7 +56,7 @@ export function PermissionDeniedCard({
       await onRunDeniedCommand(denial.toolUseId, command);
       setConfirming(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(t, err));
       setConfirming(false);
     } finally {
       setSending(false);

@@ -141,6 +141,30 @@ it("keeps an attachment with the agent's draft while the member is in another ag
   expect(loadUserDraftAttachments("member")).toEqual({});
 });
 
+// Task c7fadbcf: the chip showed the browser's own words.
+it("says on the attachment that the office gave no answer to its upload", async () => {
+  addRanger();
+  setAsks([ask("q1", "a1")]);
+  uploads = spyOn(globalThis, "fetch").mockImplementation((async () => {
+    throw new TypeError("Load failed");
+  }) as unknown as typeof fetch);
+  const view = await boot();
+  await toChat(view, "a1");
+  await act(async () =>
+    fireEvent.change(officeFileInput(view), {
+      target: {
+        files: [new File(["png"], "shot.png", { type: "image/png" })],
+      },
+    }),
+  );
+  await act(async () => {});
+  expect(uploads.mock.calls).toHaveLength(1);
+  expect(shows(view, "shot.png")).toBe(true);
+  expect(shows(view, en["logView.attachUploading"])).toBe(false);
+  expect(shows(view, en["common.noConnection"])).toBe(true);
+  expect(shows(view, "Load failed")).toBe(false);
+});
+
 it("brings a draft's attachments back after a reload, and the Inbox chat panel shows, removes, sends and adds the same ones", async () => {
   setAsks([ask("q1", "a1")]);
   // What the member left in Scout's chat before the reload, and in the chat

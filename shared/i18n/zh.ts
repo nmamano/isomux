@@ -451,6 +451,8 @@ export const zh: Catalog = {
   "common.memorySize": "{size} / {cap} 个字符",
   "common.memoryEditorHint": "此编辑器会按显示的内容重写文件。每行写一条记忆。",
   "common.saveFailed": "保存失败",
+  "common.noConnection": "无法连接到你的办公室。",
+  "common.unexpectedError": "出了点问题。",
   "common.memoryConflict":
     "记忆在打开后发生了变化。请重新打开对话框以编辑最新版本。",
   "common.memorySaveFailed": "记忆保存失败",
@@ -2661,7 +2663,7 @@ export const zh: Catalog = {
   "asks.page.ackTitle": "停止提醒。请示保持打开。",
   "asks.badge.one": "{count} 条请示",
   "asks.badge.other": "{count} 条请示",
-  "asks.answerFailed": "未发送：{error}",
+  "asks.answerFailed": "未发送。{error}",
   "asks.empty": "没有待处理的请示。",
   "asks.agentItem.permission": "正在等待权限批准",
   "asks.agentItem.failed": "失败",
@@ -3382,7 +3384,6 @@ export const zh: Catalog = {
   "logView.outbox.sending": "发送中",
   "logView.outbox.notSent": "未发送",
   "logView.outbox.resend": "重新发送",
-  "logView.outbox.networkError": "无法连接服务器。",
   "logView.outbox.interrupted": "服务器确认之前页面已重新加载。",
   "logView.outbox.saveFailed":
     "未发送：浏览器无法先保存一份副本。消息仍在输入框中。",

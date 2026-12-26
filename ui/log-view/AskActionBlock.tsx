@@ -34,6 +34,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { apiFetch, ApiError } from "../api.ts";
+import { errorText } from "../error-text.ts";
 import { useAppState, useDispatch, type AskResult } from "../store.tsx";
 import { updateScreen } from "../update-watch.ts";
 import { useI18n } from "../i18n.tsx";
@@ -541,7 +542,7 @@ export function AskActionBlock({
       }
     } catch (err) {
       setPhase("idle");
-      setError(err instanceof ApiError ? err.message : String(err));
+      setError(errorText(t, err));
     } finally {
       running.current = false;
     }
@@ -561,7 +562,7 @@ export function AskActionBlock({
         (err.code === "result_changed" || err.code === "not_runnable") &&
         !!osUserPath &&
         (await readOsUser(osUserPath));
-      if (!stale) setError(err instanceof ApiError ? err.message : String(err));
+      if (!stale) setError(errorText(t, err));
     } finally {
       setClosing(false);
     }
@@ -628,9 +629,7 @@ export function AskActionBlock({
       setError(
         step.kind === "member-os-user"
           ? runErrorLine(err, t)
-          : err instanceof ApiError
-            ? err.message
-            : String(err),
+          : errorText(t, err),
       );
     }
   }

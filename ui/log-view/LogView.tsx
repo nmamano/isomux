@@ -21,8 +21,8 @@ import { LiveCharacter } from "../office/LiveCharacter.tsx";
 import { ghostBodyBottomOffset } from "../office/Ghost.tsx";
 import { MiniGhostCluster } from "../office/MiniGhostCluster.tsx";
 import { useComposerVoice } from "../hooks/useComposerVoice.ts";
-import { apiFetch, ApiError } from "../api.ts";
-import { sendFailureText } from "../send-failure.ts";
+import { apiFetch } from "../api.ts";
+import { errorText } from "../error-text.ts";
 import type { AgentSettingsSection } from "../components/EditAgentDialog.tsx";
 import { sessionResumeLabel } from "../../shared/session-label.ts";
 import { useAppState, useDispatch, useFeatures } from "../store.tsx";
@@ -40,7 +40,6 @@ import {
 import { sendAttempt, takeAttempt } from "./outbox.ts";
 import { OutboxRows } from "./OutboxRows.tsx";
 import { AsksStack, MOBILE_VISIBLE_SHARE } from "./AsksStack.tsx";
-import { errMessage } from "../../shared/errors.ts";
 import { useSwipeLeftRight } from "../hooks/useSwipeLeftRight.ts";
 import { getDevice } from "../device-settings.ts";
 import { useSelectionCite } from "./useSelectionCite.ts";
@@ -598,11 +597,7 @@ export function LogView({
         device: device || undefined,
       }).catch((err: unknown) => {
         restoreFailedEditRef.current(newText);
-        setEditError(
-          err instanceof ApiError
-            ? sendFailureText(i18n.t, err)
-            : errMessage(err),
-        );
+        setEditError(errorText(i18n.t, err));
       });
     },
     [agent.id, device, i18n.t],

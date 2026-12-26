@@ -4,6 +4,7 @@
 // section never reads it back.
 import { useEffect, useState, type FormEvent } from "react";
 import { apiFetch, ApiError } from "../api.ts";
+import { errorText } from "../error-text.ts";
 import { useI18n } from "../i18n.tsx";
 import type {
   EnterpriseProblem,
@@ -133,10 +134,9 @@ export function EnterpriseContractSection() {
   }, [view]);
 
   const messageOf = (err: unknown) => {
-    if (!(err instanceof ApiError)) return String(err);
-    return Object.hasOwn(ERROR_KEYS, err.code)
-      ? t(ERROR_KEYS[err.code as keyof typeof ERROR_KEYS])
-      : err.message;
+    if (err instanceof ApiError && Object.hasOwn(ERROR_KEYS, err.code))
+      return t(ERROR_KEYS[err.code as keyof typeof ERROR_KEYS]);
+    return errorText(t, err);
   };
 
   const setEnabled = async (enabled: boolean) => {

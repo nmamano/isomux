@@ -75,6 +75,61 @@ it("closes an outside menu, closes Edit, and closes confirmed Delete even when i
   );
 });
 
+// Task c7fadbcf: an upload and a call through apiFetch, both with no answer.
+it("says that the office gave no answer to an upload or a send, in none of the browser's words, and keeps the text", async () => {
+  const sent: string[] = [];
+  const realFetch = globalThis.fetch;
+  setApiShim(null);
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    if (init?.method !== "POST" || String(input).endsWith("/read"))
+      return new Response(null, { status: 204 });
+    sent.push(String(input).split("/").at(-1)!);
+    throw new TypeError("Load failed");
+  }) as typeof fetch;
+  try {
+    const view = render(
+      onLanguage("en", createElement(MembersChatPanel), {
+        roomChats: lobbyChats({
+          messages: [],
+          loaded: true,
+          hasMore: false,
+          readPointer: null,
+          unread: 0,
+        }),
+      }),
+    );
+    const field = view.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: "lunch at noon?" } });
+    await act(async () => {
+      fireEvent.keyDown(field, { key: "Enter" });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(sent).toEqual(["chat"]);
+    const alert = view.getByRole("alert").textContent ?? "";
+    expect(alert).toContain(en.t("common.noConnection"));
+    expect(field.value).toBe("lunch at noon?");
+
+    const shown = () =>
+      (view.container.textContent ?? "").split(en.t("common.noConnection"))
+        .length - 1;
+    const before = shown();
+    await act(async () => {
+      fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+        target: { files: [new File(["x"], "x.txt", { type: "text/plain" })] },
+      });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(sent).toEqual(["chat", "uploads"]);
+    expect(shown()).toBe(before + 1);
+    expect(view.container.textContent).not.toMatch(
+      /Load failed|TypeError|no connection/,
+    );
+    view.unmount();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 // The row of the first message's actions menu that carries this action.
 function action(container: HTMLElement, name: string): HTMLElement {
   const row = container.querySelector<HTMLElement>(

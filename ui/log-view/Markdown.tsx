@@ -795,6 +795,8 @@ export function Markdown({
               markLost(node, sources[i], e);
               continue;
             }
+            // Mermaid's own words: they say what is wrong in the diagram.
+            // eslint-disable-next-line no-restricted-syntax
             const msg = e instanceof Error ? e.message : String(e);
             markError(
               node,

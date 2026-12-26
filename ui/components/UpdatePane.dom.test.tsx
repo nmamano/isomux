@@ -67,7 +67,7 @@ function fixture(
     posts,
     failPost: () => {
       post = async () => {
-        throw new Error("polkit denied");
+        throw new ApiError(500, "update_failed", "polkit denied");
       };
     },
     async start() {

@@ -7,6 +7,23 @@ import { requireInstalledPackages } from "./scripts/installed-packages.mjs";
 // Here, not only in scripts/lint.ts: `bunx eslint <file>` skips that script.
 requireInstalledPackages();
 
+const NOT_TO_THROW = {
+  selector:
+    "CallExpression[callee.property.name=/^toThrow(Error)?$/][callee.object.property.name='not']",
+  message:
+    "Call the function directly: a throw fails the test, and expect(fn).not.toThrow() also hides a promise rejection the call creates.",
+};
+
+// The ways a caught error's raw text gets out: String(err),
+// `err instanceof Error ? err.message : ...`, (err as Error).message, and the
+// server's errMessage.
+const RAW_ERROR_TEXT = [
+  "CallExpression[callee.name='String'][arguments.0.name=/^(e|ex|err|error|caught|cause|reason)$/]",
+  "ConditionalExpression[test.operator='instanceof'][test.right.name='Error'][consequent.property.name='message']",
+  "MemberExpression[property.name='message'][object.type='TSAsExpression'][object.typeAnnotation.typeName.name='Error']",
+  "ImportSpecifier[imported.name='errMessage']",
+];
+
 export default tseslint.config(
   {
     ignores: [
@@ -149,14 +166,29 @@ export default tseslint.config(
     // is in control-plane/web/eslint.config.mjs, which this config ignores.
     files: ["**/*.{ts,tsx,js,mjs,cjs}"],
     rules: {
+      "no-restricted-syntax": ["error", NOT_TO_THROW],
+    },
+  },
+  {
+    // A page shows errorText(t, err) (ui/error-text.ts): a raw error holds the
+    // browser's own words, such as "TypeError: Load failed". This replaces the
+    // block above for these files, so it repeats that rule.
+    files: ["ui/**/*.{ts,tsx}"],
+    ignores: [
+      "ui/**/*.test.{ts,tsx}",
+      "ui/test-support/**",
+      // A tool for us: it shows its author the raw error.
+      "ui/office/lobby/LobbyEditor.tsx",
+    ],
+    rules: {
       "no-restricted-syntax": [
         "error",
-        {
-          selector:
-            "CallExpression[callee.property.name=/^toThrow(Error)?$/][callee.object.property.name='not']",
+        NOT_TO_THROW,
+        ...RAW_ERROR_TEXT.map((selector) => ({
+          selector,
           message:
-            "Call the function directly: a throw fails the test, and expect(fn).not.toThrow() also hides a promise rejection the call creates.",
-        },
+            "A page never shows a raw error. Use errorText(t, err) from ui/error-text.ts, or errorReason(err) to keep it in state.",
+        })),
       ],
     },
   },

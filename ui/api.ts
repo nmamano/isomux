@@ -13,7 +13,7 @@ import { LOCKED_HEADER } from "../shared/errors.ts";
 
 export type ApiMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-// Thrown for any non-2xx /api response. Carries the server's error envelope
+// Thrown for a non-2xx answer of the office. Carries the server's error envelope
 // ({ error: { code, message } }) so call sites can branch on `code` and render
 // `message` - the same strings the retired `*_response.error` fields carried.
 // `detail` is the FULL error object (code + message + any extra fields the server
@@ -31,6 +31,41 @@ export class ApiError extends Error {
   ) {
     super(message);
     this.name = "ApiError";
+  }
+}
+
+// The office gave no answer: the request did not arrive, or its reply was
+// lost, so its outcome is unknown. Not an ApiError, which is an answer.
+// `cause` is the browser's own error, for the console only: errorText
+// (error-text.ts) has the words a member reads. `kind` as in OutboxError.
+export class NoConnectionError extends Error {
+  readonly kind = "network";
+  constructor(cause?: unknown) {
+    super("no connection", { cause });
+    this.name = "NoConnectionError";
+  }
+}
+
+// The caller's own abort stays what it is; every other failure of a fetch, or
+// of reading its body, is no answer.
+function noAnswer(err: unknown): unknown {
+  return err instanceof DOMException && err.name === "AbortError"
+    ? err
+    : new NoConnectionError(err);
+}
+
+// What a proxy answers while the office behind it is stopped.
+const GATEWAY_STATUSES: readonly number[] = [502, 503, 504];
+
+// fetch, with NoConnectionError for a request that got no answer.
+export async function officeFetch(
+  path: string,
+  init?: RequestInit,
+): Promise<Response> {
+  try {
+    return await fetch(path, init);
+  } catch (err) {
+    throw noAnswer(err);
   }
 }
 
@@ -53,7 +88,7 @@ export function setApiShim(fn: ApiShim | null): void {
 // Issue a request against the same-origin /api surface. `path` is an app-relative
 // path beginning with "/api/". A JSON body is sent only when `body !== undefined`
 // (queries send none). Returns the parsed JSON body, or undefined for an empty /
-// 204 response. Throws ApiError on any non-2xx response.
+// 204 response. Throws ApiError on a non-2xx answer, NoConnectionError on none.
 export async function apiFetch<T = unknown>(
   method: ApiMethod,
   path: string,
@@ -85,27 +120,30 @@ export async function apiFetch<T = unknown>(
   if (Object.keys(headers).length > 0) init.headers = headers;
   if (opts?.keepalive) init.keepalive = true;
 
-  const res = await fetch(path, init);
+  const res = await officeFetch(path, init);
 
   // 204 (and any empty body) carries nothing to parse.
-  const text = res.status === 204 ? "" : await res.text();
+  const text =
+    res.status === 204
+      ? ""
+      : await res.text().catch((err: unknown) => {
+          throw noAnswer(err);
+        });
   const data = text.length > 0 ? safeParse(text) : undefined;
 
   if (!res.ok) {
     const env = data as
       { error?: { code?: string; message?: string } } | undefined;
+    // A locked or moving office answers with a page too, and says so.
+    const locked = res.headers.get(LOCKED_HEADER) === "1";
+    if (!env?.error && !locked && GATEWAY_STATUSES.includes(res.status))
+      throw new NoConnectionError(`HTTP ${res.status}`);
     const code = env?.error?.code ?? `http_${res.status}`;
     const message =
       env?.error?.message || res.statusText || `Request failed (${res.status})`;
     // Carry the full error object as `detail` so structured failures (e.g. the
     // editor's 409 { code:"stale", currentMtime }) reach the call site.
-    throw new ApiError(
-      res.status,
-      code,
-      message,
-      env?.error,
-      res.headers.get(LOCKED_HEADER) === "1",
-    );
+    throw new ApiError(res.status, code, message, env?.error, locked);
   }
 
   return data as T;

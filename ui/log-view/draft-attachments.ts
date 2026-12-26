@@ -5,18 +5,19 @@
 // after the composer is gone still lands in the draft.
 import { MAX_UPLOAD_BYTES, type Attachment } from "../../shared/types.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
+import { officeFetch } from "../api.ts";
+import { errorReason, type ErrorReason } from "../error-text.ts";
 
 export type DraftAttachment = Attachment & {
   id: string;
   uploading: boolean;
   // Language-independent: the words are chosen at render time, so a language
   // switch with a failed upload on screen re-reads it. `status` is Isomux's
-  // own "upload failed" case; `raw` is whatever the browser threw, passed
-  // through as delivered.
+  // own "upload failed" case.
   error?:
     | { kind: "key"; key: PlainMessageKey }
     | { kind: "status"; status: number }
-    | { kind: "raw"; text: string };
+    | ErrorReason;
 };
 
 // The store actions on draft attachments. An empty list deletes the agent's
@@ -87,7 +88,7 @@ export function uploadDraftFiles(
     });
     const formData = new FormData();
     formData.append("file", file);
-    fetch(`/api/upload/${agentId}`, { method: "POST", body: formData })
+    officeFetch(`/api/upload/${agentId}`, { method: "POST", body: formData })
       .then((res) => {
         if (!res.ok) throw new UploadStatusError(res.status);
         return res.json();
@@ -112,7 +113,7 @@ export function uploadDraftFiles(
             error:
               err instanceof UploadStatusError
                 ? { kind: "status", status: err.status }
-                : { kind: "raw", text: (err as Error).message },
+                : errorReason(err),
           },
         });
       });

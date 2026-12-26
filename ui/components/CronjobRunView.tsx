@@ -2,8 +2,8 @@ import { StatusShape } from "./StatusShape.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppState, useDispatch } from "../store.tsx";
 import { LogEntryCard } from "../log-view/LogEntryCard.tsx";
-import { apiFetch, ApiError } from "../api.ts";
-import { sendFailureText } from "../send-failure.ts";
+import { apiFetch } from "../api.ts";
+import { errorText } from "../error-text.ts";
 import { sendFailureNode } from "../send-failure-node.tsx";
 import { Data } from "./Data.tsx";
 import {
@@ -21,7 +21,6 @@ import { noTranslate } from "../no-translate.ts";
 import { appendBlockToDraft } from "../log-view/draft-append.ts";
 import { sendAttempt, takeAttempt } from "../log-view/outbox.ts";
 import { OutboxRows } from "../log-view/OutboxRows.tsx";
-import { errMessage } from "../../shared/errors.ts";
 import { useWebhookList } from "./WebhooksView.tsx";
 import {
   COMPOSER_MOBILE_FONT_SIZE,
@@ -390,9 +389,7 @@ export function CronjobRunView({
       { newText, device: device || undefined },
     ).catch((err: unknown) => {
       restoreFailedEdit(newText);
-      setEditError(
-        err instanceof ApiError ? sendFailureText(t, err) : errMessage(err),
-      );
+      setEditError(errorText(t, err));
     });
     setAutoScroll(true);
   }

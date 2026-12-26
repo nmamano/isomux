@@ -91,7 +91,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { apiFetch, ApiError } from "../api.ts";
-import { sendFailureText } from "../send-failure.ts";
+import { errorText } from "../error-text.ts";
 import { sendFailureNode } from "../send-failure-node.tsx";
 import { useAsksClosedHere } from "../ask-closed.ts";
 import { useAppState, useDispatch } from "../store.tsx";
@@ -778,7 +778,7 @@ function ReplyAskCard({
       dispatch({
         type: "ask_answer_failed",
         id: entry.id,
-        error: err instanceof ApiError ? sendFailureText(t, err) : String(err),
+        error: errorText(t, err),
         ...(err instanceof ApiError && err.code ? { code: err.code } : {}),
       });
     }
@@ -920,9 +920,7 @@ function ReplyAskCard({
       armBanner();
       return true;
     } catch (err) {
-      setSimplifyError(
-        err instanceof ApiError ? sendFailureText(t, err) : String(err),
-      );
+      setSimplifyError(errorText(t, err));
       return false;
     } finally {
       setSimplifying(false);
@@ -938,7 +936,7 @@ function ReplyAskCard({
     try {
       await apiFetch("POST", `/api/asks/${entry.id}/ack`);
     } catch (err) {
-      setAckError(err instanceof ApiError ? err.message : String(err));
+      setAckError(errorText(t, err));
     } finally {
       setAcking(false);
     }
@@ -953,7 +951,7 @@ function ReplyAskCard({
     try {
       await apiFetch("POST", `/api/asks/${entry.id}/priority`, body);
     } catch (err) {
-      setPriorityError(err instanceof ApiError ? err.message : String(err));
+      setPriorityError(errorText(t, err));
     } finally {
       setPickedPriority(null);
     }
@@ -970,9 +968,7 @@ function ReplyAskCard({
     try {
       await apiFetch("POST", `/api/asks/${entry.id}/simplify/undo`, body);
     } catch (err) {
-      setSimplifyError(
-        err instanceof ApiError ? sendFailureText(t, err) : String(err),
-      );
+      setSimplifyError(errorText(t, err));
     } finally {
       setUndoingSimplify(false);
     }

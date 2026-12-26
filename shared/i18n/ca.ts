@@ -475,6 +475,8 @@ Coses que pots fer per ell:
   "common.memoryEditorHint":
     "Aquest editor reescriu el fitxer tal com es mostra. Fes servir una memòria per línia.",
   "common.saveFailed": "No s'ha pogut desar",
+  "common.noConnection": "No hi ha connexió amb la teva oficina.",
+  "common.unexpectedError": "Alguna cosa ha fallat.",
   "common.memoryConflict":
     "La memòria ha canviat des que has obert això: torna a obrir el diàleg per editar-ne la darrera versió.",
   "common.memorySaveFailed": "No s'ha pogut desar la memòria",
@@ -2999,7 +3001,7 @@ Coses que pots fer per ell:
   "asks.page.ackTitle": "Atura els avisos. La petició es queda oberta.",
   "asks.badge.one": "{count} petició",
   "asks.badge.other": "{count} peticions",
-  "asks.answerFailed": "No enviat: {error}",
+  "asks.answerFailed": "No enviat. {error}",
   "asks.empty": "No hi ha peticions obertes.",
   "asks.agentItem.permission": "Esperant un permís",
   "asks.agentItem.failed": "Ha fallat",
@@ -3801,7 +3803,6 @@ Coses que pots fer per ell:
   "logView.outbox.sending": "Enviant",
   "logView.outbox.notSent": "No enviat",
   "logView.outbox.resend": "Reenviar",
-  "logView.outbox.networkError": "No s'ha pogut contactar amb el servidor.",
   "logView.outbox.interrupted":
     "La pàgina s'ha recarregat abans que el servidor ho confirmés.",
   "logView.outbox.saveFailed":

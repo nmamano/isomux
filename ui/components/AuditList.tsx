@@ -1,6 +1,7 @@
 import { dialogInput, dialogLabel, dialogCancelBtn } from "./dialog-styles.ts";
 import { useEffect, useId, useMemo, useState } from "react";
-import { apiFetch, ApiError } from "../api.ts";
+import { apiFetch } from "../api.ts";
+import { errorText } from "../error-text.ts";
 import { SavedMarkRow, useSavedMark } from "./SavedMark.tsx";
 import { useI18n } from "../i18n.tsx";
 import { RECORDING_PRIVATE_ATTR } from "../recording-mode.ts";
@@ -238,7 +239,7 @@ function AuditRows({
                     `/api/tasks/${encodeURIComponent(entry.deletedTask!.id)}/restore`,
                   )
                     .then(() => setRestored((old) => [...old, entry.sequence]))
-                    .catch((error) => onError(String(error)));
+                    .catch((error) => onError(errorText(t, error)));
                 }}
               >
                 {restored.includes(entry.sequence)
@@ -280,12 +281,12 @@ function RecordTerminalsSwitch() {
         if (live) setOn(settings.recordTerminals === true);
       })
       .catch((err) => {
-        if (live) setError(String(err));
+        if (live) setError(errorText(t, err));
       });
     return () => {
       live = false;
     };
-  }, []);
+  }, [t]);
   const mark = useSavedMark();
   const change = async (value: boolean) => {
     setBusy(true);
@@ -303,7 +304,7 @@ function RecordTerminalsSwitch() {
       setOn(value);
       mark.saved();
     } catch (err) {
-      mark.failed(err instanceof ApiError ? err.message : String(err));
+      mark.failed(errorText(t, err));
     } finally {
       setBusy(false);
     }
@@ -366,7 +367,7 @@ export function AuditPane() {
         }
       })
       .catch((error) => {
-        if (live) setError(String(error));
+        if (live) setError(errorText(t, error));
       })
       .finally(() => {
         if (live) setLoadedQuery(requestKey);
@@ -374,7 +375,7 @@ export function AuditPane() {
     return () => {
       live = false;
     };
-  }, [query, requestKey]);
+  }, [query, requestKey, t]);
   return (
     <section style={{ fontSize: 12 }}>
       <h2 className="agent-settings-group-title">{t("audit.title")}</h2>
@@ -608,12 +609,12 @@ function TaskHistoryContent({ id }: { id: string }) {
         if (live) setHistory(value);
       })
       .catch((error) => {
-        if (live) setError(String(error));
+        if (live) setError(errorText(t, error));
       });
     return () => {
       live = false;
     };
-  }, [id, before]);
+  }, [id, before, t]);
   return (
     <div style={{ marginTop: 6 }}>
       {error && (

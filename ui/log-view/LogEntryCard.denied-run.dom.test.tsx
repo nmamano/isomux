@@ -7,6 +7,7 @@ import { setUpDomTestFile } from "../test-support/dom.ts";
 setUpDomTestFile();
 
 const { render, fireEvent, act } = await import("@testing-library/react");
+const { ApiError } = await import("../api.ts");
 const { LogEntryCard } = await import("./LogEntryCard.tsx");
 const { onLanguage } = await import("../test-support/language-fixture.tsx");
 type LogEntry = import("../../shared/types.ts").LogEntry;
@@ -126,7 +127,9 @@ it("the confirm's Run sends the denial's id and the command, once", async () => 
 
 it("a refused run says why, and Run command can be pressed again", async () => {
   const r = recorder(() =>
-    Promise.reject(new Error("You cannot use this agent's terminal.")),
+    Promise.reject(
+      new ApiError(403, "forbidden", "You cannot use this agent's terminal."),
+    ),
   );
   const view = renderCard({ onRun: r.run });
   fireEvent.click(q(view, "open")[0]);

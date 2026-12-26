@@ -12,6 +12,7 @@ import { UpdateOutcomeNotes } from "./UpdateOverlay.tsx";
 import { LoadingDots } from "./LoadingDots.tsx";
 import { Btn } from "../integrations/kit.tsx";
 import { ApiError, apiFetch } from "../api.ts";
+import { errorText } from "../error-text.ts";
 import type { UpdateStatusWire } from "../../shared/types.ts";
 import {
   buildCommitNotice,
@@ -343,10 +344,10 @@ function ReleaseBody({
       dispatch({ type: "update_clicked" });
       setPhase("started");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(t, err));
       setPhase("confirm");
     }
-  }, [latest, canTrigger, dispatch]);
+  }, [latest, canTrigger, dispatch, t]);
 
   return (
     <>
@@ -566,10 +567,10 @@ function RestartDue() {
       await apiFetch("POST", "/api/office/restart");
       setPhase("started");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(t, err));
       setPhase("confirm");
     }
-  }, []);
+  }, [t]);
 
   const asking = phase === "confirm" || phase === "starting";
   return (

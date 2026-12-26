@@ -17,6 +17,7 @@ import {
   type ReactNode,
 } from "react";
 import { apiFetch, ApiError } from "../api.ts";
+import { errorReason, reasonText, type ErrorReason } from "../error-text.ts";
 import { useI18n } from "../i18n.tsx";
 import { Data } from "./Data.tsx";
 import { useAppState } from "../store.tsx";
@@ -29,7 +30,6 @@ import { useConfirmStep } from "../hooks/useConfirmStep.ts";
 import { reloadBrowser } from "../reload-browser.ts";
 import { absoluteTime } from "../../shared/i18n/time.ts";
 import { formatNumber } from "../../shared/i18n/number.ts";
-import { errMessage } from "../../shared/errors.ts";
 import type {
   MintMoveCodeRes,
   MoveBoxInfo,
@@ -130,14 +130,14 @@ function useStatusPoll<S>(
 // ---- shared bits ----
 
 interface CardError {
-  message: string;
+  reason: ErrorReason;
   detail?: Record<string, unknown>;
 }
 
-const toCardError = (e: unknown): CardError =>
-  e instanceof ApiError
-    ? { message: e.message, ...(e.detail ? { detail: e.detail } : {}) }
-    : { message: errMessage(e) };
+const toCardError = (e: unknown): CardError => ({
+  reason: errorReason(e),
+  ...(e instanceof ApiError && e.detail ? { detail: e.detail } : {}),
+});
 
 const text: React.CSSProperties = {
   fontSize: 12,
@@ -189,11 +189,17 @@ const secondaryBtn: React.CSSProperties = {
   fontSize: 12,
 };
 
-function ErrorLine({ error }: { error: CardError | null }) {
+// A caught error, or one that the move's status names in the server's words.
+function ErrorLine({
+  error,
+}: {
+  error: CardError | { message: string } | null;
+}) {
+  const { t } = useI18n();
   if (!error) return null;
   return (
     <p data-testid="move-error" role="alert" style={warning}>
-      {error.message}
+      {"reason" in error ? reasonText(t, error.reason) : error.message}
     </p>
   );
 }

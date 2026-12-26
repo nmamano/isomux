@@ -32,7 +32,11 @@ export function held<A extends unknown[], R>(
         try {
           resolve(fn(...args) as Awaited<R>);
         } catch (err) {
-          reject(err instanceof Error ? err : new Error(String(err)));
+          reject(
+            err instanceof Error
+              ? err
+              : new Error("the demo's answer failed", { cause: err }),
+          );
         }
       });
     });

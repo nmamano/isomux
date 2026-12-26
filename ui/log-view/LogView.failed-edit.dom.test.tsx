@@ -10,7 +10,7 @@ const { act, render, fireEvent, waitFor } =
   await import("@testing-library/react");
 const { LogView } = await import("./LogView.tsx");
 const { StateCtx, StoreProvider, useAppState } = await import("../store.tsx");
-const { setApiShim } = await import("../api.ts");
+const { ApiError, setApiShim } = await import("../api.ts");
 const { setShim, connect } = await import("../ws.ts");
 const { FAILED_EDIT_TEXT_KEY } = await import("../../shared/failed-edit.ts");
 const { layOutTextareas, scrolledToEnd } =
@@ -140,7 +140,8 @@ it("shows the text but no restore action to a viewer who cannot edit", async () 
 
 it("puts the text back in the composer with an inline error when the edit request is rejected", async () => {
   setApiShim(async (method) => {
-    if (method === "PATCH") throw new Error("edit request refused");
+    if (method === "PATCH")
+      throw new ApiError(409, "edit_refused", "edit request refused");
     return { counts: {} };
   });
   const view = render(

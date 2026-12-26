@@ -3,7 +3,7 @@
 // a failed row says it was not sent, why, and offers Resend / Edit / Discard.
 
 import { useI18n } from "../i18n.tsx";
-import { sendFailureText } from "../send-failure.ts";
+import { reasonText } from "../error-text.ts";
 import { sendFailureNode } from "../send-failure-node.tsx";
 import {
   discardAttempt,
@@ -36,10 +36,9 @@ export function OutboxRows({
   const reason = (attempt: OutboxAttempt): string | null => {
     const error = attempt.error;
     if (!error) return null;
-    if (error.kind === "network") return i18n.t("logView.outbox.networkError");
     if (error.kind === "interrupted")
       return i18n.t("logView.outbox.interrupted");
-    return sendFailureText(i18n.t, error);
+    return reasonText(i18n.t, error);
   };
 
   const button = (danger?: boolean) => ({

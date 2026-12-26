@@ -4,7 +4,7 @@
 // (globalThis.fetch); the demo shim is exercised without any demo-server import.
 
 import { describe, it, expect, afterEach } from "bun:test";
-import { apiFetch, ApiError, setApiShim } from "./api.ts";
+import { apiFetch, ApiError, NoConnectionError, setApiShim } from "./api.ts";
 import { LOCKED_HEADER } from "../shared/errors.ts";
 
 const realFetch = globalThis.fetch;
@@ -177,21 +177,79 @@ describe("apiFetch", () => {
     expect((err as ApiError).code).toBe("stale");
     expect((err as ApiError).detail?.currentMtime).toBe(42);
   });
-  it("marks an answer of a locked office (LOCKED_HEADER) as locked, and only that answer", async () => {
-    const fail = async (headers: Record<string, string>) => {
-      mockFetch(
-        new Response("<!doctype html><p>locked</p>", { status: 503, headers }),
+  // Task c7fadbcf: no answer from the office is one known error, whatever the
+  // browser throws for it. An answer of the office, a locked one too, is an
+  // ApiError.
+  it("turns a request with no answer into NoConnectionError, with the browser's error as its cause", async () => {
+    const loadFailed = new TypeError("Load failed");
+    globalThis.fetch = (async () => {
+      throw loadFailed;
+    }) as unknown as typeof fetch;
+    const noReply = await apiFetch("POST", "/api/x", {}).catch(
+      (e: unknown) => e,
+    );
+    expect(noReply).toBeInstanceOf(NoConnectionError);
+    expect(noReply).not.toBeInstanceOf(ApiError);
+    expect((noReply as Error).cause).toBe(loadFailed);
+
+    // The headers came, the body did not: the outcome is as unknown.
+    for (const status of [200, 409]) {
+      const lostBody = new Response("{}", { status });
+      lostBody.text = async () => {
+        throw loadFailed;
+      };
+      mockFetch(lostBody);
+      const lost = await apiFetch("POST", "/api/x", {}).catch(
+        (e: unknown) => e,
       );
-      return apiFetch("GET", "/api/office/move-in").catch((e: unknown) => e);
+      expect([status, lost instanceof NoConnectionError]).toEqual([
+        status,
+        true,
+      ]);
+    }
+  });
+
+  it("passes the caller's own abort through as it is", async () => {
+    const aborted = new DOMException("stopped", "AbortError");
+    globalThis.fetch = (async () => {
+      throw aborted;
+    }) as unknown as typeof fetch;
+    expect(await apiFetch("GET", "/api/x").catch((e: unknown) => e)).toBe(
+      aborted,
+    );
+  });
+
+  it("tells a proxy's answer for a stopped office from an answer of the office", async () => {
+    const thrown = async (
+      status: number,
+      body: string,
+      headers: Record<string, string> = {},
+    ) => {
+      mockFetch(new Response(body, { status, headers }));
+      const e = await apiFetch("GET", "/api/x").catch((e: unknown) => e);
+      if (e instanceof NoConnectionError) return "no connection";
+      if (e instanceof ApiError)
+        return { status: e.status, code: e.code, locked: e.locked };
+      return e;
     };
-    const locked = await fail({ [LOCKED_HEADER]: "1" });
-    const plain = await fail({});
-    expect(locked).toBeInstanceOf(ApiError);
-    expect(plain).toBeInstanceOf(ApiError);
-    expect({
-      locked: (locked as ApiError).locked,
-      plain: (plain as ApiError).locked,
-      status: (locked as ApiError).status,
-    }).toEqual({ locked: true, plain: false, status: 503 });
+    const page = "<!doctype html><p>gateway</p>";
+    const envelope = JSON.stringify({
+      error: { code: "upstream_failed", message: "The app gave no answer." },
+    });
+    for (const status of [502, 503, 504]) {
+      expect(await thrown(status, page)).toBe("no connection");
+      expect(await thrown(status, "")).toBe("no connection");
+      expect(await thrown(status, envelope)).toEqual({
+        status,
+        code: "upstream_failed",
+        locked: false,
+      });
+    }
+    // A locked or moving office answers /api with a page too: the move page
+    // reads it (OfficeMovePane).
+    expect(await thrown(503, page, { [LOCKED_HEADER]: "1" })).toMatchObject({
+      status: 503,
+      locked: true,
+    });
   });
 });

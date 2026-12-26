@@ -474,6 +474,8 @@ Cosas que puedes hacer por él:
   "common.memoryEditorHint":
     "Este editor reescribe el archivo tal como se muestra. Usa una memoria por línea.",
   "common.saveFailed": "No se pudo guardar",
+  "common.noConnection": "No hay conexión con tu oficina.",
+  "common.unexpectedError": "Algo salió mal.",
   "common.memoryConflict":
     "La memoria cambió desde que abriste esto: vuelve a abrir el diálogo para editar la última versión.",
   "common.memorySaveFailed": "No se pudo guardar la memoria",
@@ -2998,7 +3000,7 @@ Cosas que puedes hacer por él:
   "asks.page.ackTitle": "Detén los avisos. La petición sigue abierta.",
   "asks.badge.one": "{count} petición",
   "asks.badge.other": "{count} peticiones",
-  "asks.answerFailed": "No enviado: {error}",
+  "asks.answerFailed": "No enviado. {error}",
   "asks.empty": "No hay peticiones abiertas.",
   "asks.agentItem.permission": "Esperando un permiso",
   "asks.agentItem.failed": "Falló",
@@ -3806,7 +3808,6 @@ Cosas que puedes hacer por él:
   "logView.outbox.sending": "Enviando",
   "logView.outbox.notSent": "No enviado",
   "logView.outbox.resend": "Reenviar",
-  "logView.outbox.networkError": "No se ha podido contactar con el servidor.",
   "logView.outbox.interrupted":
     "La página se recargó antes de que el servidor lo confirmara.",
   "logView.outbox.saveFailed":

@@ -34,6 +34,7 @@ import type {
 } from "../../shared/i18n/translate.ts";
 import type { SupportedLanguageCode } from "../../shared/languages.ts";
 import { ApiError } from "../api.ts";
+import { errorReason, reasonText, type ErrorReason } from "../error-text.ts";
 import { LOBBY_ROOM_ID, MEMBERS_CHAT_MAX_CHARS } from "../../shared/types.ts";
 import { formatIdentity } from "../../shared/identity.ts";
 import { defaultGhostColorForUserId } from "../../shared/avatar.ts";
@@ -529,7 +530,7 @@ export function MembersChatPanel({
       .catch((err: unknown) =>
         setError(
           err instanceof ApiError && err.code === "reply_not_found"
-            ? { key: "membersChat.replyMissing", message: "" }
+            ? { key: "membersChat.replyMissing" }
             : chatError(err, "membersChat.sendFailed"),
         ),
       )
@@ -1105,7 +1106,7 @@ export function MembersChatPanel({
                 fontSize: isMobile ? 12 : 11,
               }}
             >
-              {error ? errorText(error, t) : t("membersChat.loadFailed")}
+              {error ? chatErrorText(error, t) : t("membersChat.loadFailed")}
               {loadFailed && onRetry && (
                 <button
                   onClick={onRetry}
@@ -1174,7 +1175,7 @@ export function MembersChatPanel({
                   )}
                   {att.error && (
                     <span style={{ fontSize: isMobile ? 11 : 10 }}>
-                      {errorText(att.error, t)}
+                      {chatErrorText(att.error, t)}
                     </span>
                   )}
                   <button
@@ -1406,25 +1407,24 @@ const EMPTY_CHAT: MembersChatState = {
 
 type ChatError = {
   key: Extract<PlainMessageKey, `membersChat.${string}`>;
-  message: string;
+  // Absent: the key says all there is.
+  reason?: ErrorReason;
   status?: number;
 };
 
 function chatError(err: unknown, key: ChatError["key"]): ChatError {
-  return {
-    key,
-    message: err instanceof Error ? err.message : "",
-    ...(err instanceof ApiError && err.code === "upload_failed"
-      ? { status: err.status }
-      : {}),
-  };
+  if (err instanceof ApiError && err.code === "upload_failed")
+    return { key, status: err.status };
+  return { key, reason: errorReason(err) };
 }
 
-function errorText(error: ChatError, t: Translator["t"]): string {
+function chatErrorText(error: ChatError, t: Translator["t"]): string {
   const fallback = t(error.key);
   const message =
-    error.status === undefined
-      ? error.message
-      : t("membersChat.uploadStatus", { status: error.status });
+    error.status !== undefined
+      ? t("membersChat.uploadStatus", { status: error.status })
+      : error.reason
+        ? reasonText(t, error.reason, "")
+        : "";
   return message ? `${fallback}: ${message}` : fallback;
 }

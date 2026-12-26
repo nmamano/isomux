@@ -822,7 +822,8 @@ it("a lock error goes away when a status brings a new check, whatever its code, 
     const m = await mount();
     await click(m.q("move-lock"));
     expect(writesTo("/api/office/move-in/lock").length).toBe(1);
-    const shown = () => m.q("move-error") !== null;
+    const shown = () =>
+      (m.q("move-error")?.textContent ?? "").includes("LOCK-REFUSED");
     // The refresh after the write and the next poll: the same check.
     const reads = inReads;
     const sameId: boolean[] = [shown()];
