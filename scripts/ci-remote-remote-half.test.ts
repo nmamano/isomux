@@ -1,10 +1,11 @@
 // scripts/ci-remote.sh: the remote half of a CI run (--remote) and of a gate
 // run (--remote-gate), run for real on a stub toolchain.
 
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { spawnSync } from "child_process";
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,7 +18,7 @@ import {
 } from "fs";
 import { connect } from "net";
 import { tmpdir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
 import {
   SCRIPT,
   REMOTE_ROOT,
@@ -30,6 +31,10 @@ import {
 import { STALL_MARK, stallLines } from "./test-shards.ts";
 
 afterEach(removeDirs);
+afterAll(() => {
+  for (const { dir } of commits.values())
+    rmSync(dir, { recursive: true, force: true });
+});
 
 // --- remote half --------------------------------------------------------
 
@@ -58,6 +63,40 @@ function connectOutcome(port: number): Promise<string> {
   });
 }
 
+type Commit = { dir: string; bare: string; sha: string };
+const commits = new Map<string, Commit>();
+
+/** The commit under test, for one bun pin, and a bare repo with no ref. */
+function commitUnderTest(pin: string): Commit {
+  const known = commits.get(pin);
+  if (known) return known;
+  const dir = mkdtempSync(join(tmpdir(), "isomux-ci-remote-commit-"));
+  const [src, bare] = [join(dir, "src"), join(dir, "repo.git")];
+  // No template: each case copies the repo, and needs no sample hooks.
+  git(dir, "init", "-q", "--template=", "-b", "main", src);
+  git(src, "config", "user.email", "probe@probe");
+  git(src, "config", "user.name", "Probe");
+  writeFileSync(
+    join(src, "package.json"),
+    JSON.stringify({ packageManager: `bun@${pin}` }),
+  );
+  mkdirSync(join(src, "server"));
+  writeFileSync(join(src, "server", "a.test.ts"), "// a\n");
+  // The gate runs its tests through the commit's own runner.
+  mkdirSync(join(src, "scripts"));
+  for (const file of ["scripts/gate-bun-test.ts", "scripts/test-shards.ts"])
+    copyFileSync(join(import.meta.dir, "..", file), join(src, file));
+  git(src, "add", ".");
+  git(src, "commit", "-qm", "commit under test");
+  const sha = git(src, "rev-parse", "HEAD");
+  git(dir, "init", "-q", "--template=", "--bare", bare);
+  git(src, "push", "-q", bare, `${sha}:refs/seed/one`);
+  git(bare, "update-ref", "-d", "refs/seed/one");
+  const commit = { dir, bare, sha };
+  commits.set(pin, commit);
+  return commit;
+}
+
 type Remote = {
   home: string;
   root: string;
@@ -68,7 +107,7 @@ type Remote = {
   bunCalls(): string[];
   /** The directory each bun call ran in, in call order. */
   bunDirs(): string[];
-  /** Nanosecond timestamps of the bun calls, in call order. */
+  /** Microsecond timestamps of the bun calls, in call order. */
   bunTimes(): bigint[];
   /**
    * The TMPDIR of each bun call that could write a file there, in call
@@ -94,7 +133,10 @@ type Remote = {
     id: string,
     args: string[],
     flags?: string[],
-    /** The caller reads one line and is gone, as after a dropped ssh. */
+    /**
+     * The caller reads one line and is gone, as after a dropped ssh. The file
+     * gate-<id>.left shows that nobody reads the gate's output any more.
+     */
     leaves?: boolean,
   ): Promise<{ status: number; out: string }>;
   gateOut(id: string): string;
@@ -133,10 +175,16 @@ async function remote(opts: {
   /** This bun call kills its process group: timeout and the gate's shell. */
   killsGroup?: string;
   /**
-   * The process that waits for the gate's `bun test` stops for 2.5 s while
-   * the tests run, as a paused box stops it. The file "stalled" shows it.
+   * The clock of the process that waits for the gate's `bun test` jumps 2.5 s
+   * while the tests run, as after a pause of the box. The file "stalled" shows
+   * it. It needs realRunner.
    */
   stall?: boolean;
+  /**
+   * The gate's test runner (gate-bun-test.ts) runs for real. By default the
+   * stub takes its call as the `bun test` that the runner would start.
+   */
+  realRunner?: boolean;
   /** `bun run typecheck` writes this to stderr and exits with this code. */
   tsc?: { stderr: string; exit: number };
   /** Replaces the script's GATE_NOTE_EVERY (seconds). */
@@ -175,8 +223,7 @@ async function remote(opts: {
   const root = join(home, REMOTE_ROOT);
   const tools = join(root, "toolchain");
   const bin = join(dir, "bin");
-  const src = join(dir, "src");
-  for (const d of [bin, src]) mkdirSync(d, { recursive: true });
+  mkdirSync(bin);
   // The toolchain versions come from the script, so a bump edits the script only.
   const text = readFileSync(SCRIPT, "utf8");
   const pinOf = (name: string) => {
@@ -186,25 +233,18 @@ async function remote(opts: {
   };
   const bunVersion = pinOf("BUN_VERSION");
 
-  // The commit under test.
-  git(dir, "init", "-q", "-b", "main", src);
-  git(src, "config", "user.email", "probe@probe");
-  git(src, "config", "user.name", "Probe");
-  writeFileSync(
-    join(src, "package.json"),
-    JSON.stringify({ packageManager: `bun@${opts.pin ?? bunVersion}` }),
-  );
-  mkdirSync(join(src, "server"));
-  writeFileSync(join(src, "server", "a.test.ts"), "// a\n");
-  // The gate runs its tests through the commit's own runner.
-  mkdirSync(join(src, "scripts"));
-  for (const file of ["scripts/gate-bun-test.ts", "scripts/test-shards.ts"])
-    copyFileSync(join(import.meta.dir, "..", file), join(src, file));
-  git(src, "add", ".");
-  git(src, "commit", "-qm", "commit under test");
-  const sha = git(src, "rev-parse", "HEAD");
+  const { bare: seed, sha } = commitUnderTest(opts.pin ?? bunVersion);
   const bare = join(root, "repo.git");
-  git(dir, "init", "-q", "--bare", bare);
+  cpSync(seed, bare, { recursive: true });
+  // What the local half's push leaves. Renamed into place from outside refs/:
+  // another gate can read the refs now.
+  const writeRef = (ref: string) => {
+    const path = join(bare, ref);
+    const ready = join(bare, `new-ref-${ref.replaceAll("/", "-")}`);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(ready, `${sha}\n`);
+    renameSync(ready, path);
+  };
 
   const nodeBin = join(tools, `node-${pinOf("NODE_VERSION")}-linux-x64`, "bin");
   const bunDir = join(tools, `bun-${bunVersion}`);
@@ -286,18 +326,21 @@ case $action in
 esac`;
   stub(join(nodeBin, "docker"), docker);
   stub(join(bin, "docker"), docker);
-  // Blocks the event loop of the process that preloads it, once the tests run:
-  // its timers come late, as after a pause of the box, with no real signal.
+  // Moves the monotonic clock of the process that preloads it, once the tests
+  // run: its next timer tick reads a gap, as after a pause of the box.
   const testStarted = join(dir, "test-started");
   const stalled = join(dir, "stalled");
   const preload = join(dir, "stall.ts");
   writeFileSync(
     preload,
     `import { existsSync, writeFileSync } from "node:fs";
+const now = performance.now.bind(performance);
+let jump = 0;
+performance.now = () => now() + jump;
 const poll = setInterval(() => {
   if (!existsSync(${JSON.stringify(testStarted)})) return;
   clearInterval(poll);
-  Bun.sleepSync(2_500);
+  jump = 2_500;
   writeFileSync(${JSON.stringify(stalled)}, "");
 }, 20).unref();
 `,
@@ -305,12 +348,18 @@ const poll = setInterval(() => {
   stub(
     join(bunDir, "bun"),
     `[[ $1 == --version ]] && { echo ${bunVersion}; exit 0; }
-# The gate's test runner is real; the bun test it starts is this stub.
-[[ $1 == scripts/gate-bun-test.ts ]] && exec "${process.execPath}" ${opts.stall ? `--preload "${preload}" ` : ""}"$@"
-echo "$* $(pwd)" >> "${dir}/bun.log"
-date +%s%N >> "${dir}/bun-times"
+# The bun test that the real runner starts is this stub too.
+if [[ $1 == scripts/gate-bun-test.ts ]]; then
+  ${
+    opts.realRunner
+      ? `exec "${process.execPath}" ${opts.stall ? `--preload "${preload}" ` : ""}"$@"`
+      : 'shift; set -- test "$@"'
+  }
+fi
+echo "$* $PWD" >> "${dir}/bun.log"
+echo "\${EPOCHREALTIME//[.,]/}" >> "${dir}/bun-times"
 # A suite writes temp files; record only a TMPDIR that took one.
-touch "$TMPDIR/bun-was-here" && echo "$*|$TMPDIR" >> "${dir}/bun-tmpdirs"
+: > "$TMPDIR/bun-was-here" && echo "$*|$TMPDIR" >> "${dir}/bun-tmpdirs"
 # What CI is told to label its smoke resources with, and any labelled
 # resource that is already there when CI starts.
 if [[ $* == "run ci" ]]; then
@@ -333,32 +382,40 @@ fi
 [[ $* == "run typecheck" && -e "${dir}/tsc-stderr" ]] && cat "${dir}/tsc-stderr" >&2
 # With block-tsc, tsc waits for unblock (at most 20 s).
 if [[ $* == "run typecheck" && -e "${dir}/block-tsc" ]]; then
-  for _ in $(seq 200); do [[ -e "${dir}/unblock" ]] && break; sleep 0.1; done
+  for _ in {1..400}; do [[ -e "${dir}/unblock" ]] && break; sleep 0.05; done
 fi
 ${
   opts.stall
     ? `# The tests outlast the stall (they wait at most 10 s for it).
 if [[ $1 == test ]]; then
-  touch "${testStarted}"
-  for _ in $(seq 100); do [[ -e "${stalled}" ]] && break; sleep 0.1; done
+  : > "${testStarted}"
+  for _ in {1..200}; do [[ -e "${stalled}" ]] && break; sleep 0.05; done
 fi`
     : ""
 }
 if [[ $* == "test ./control-plane/"* ]]; then
   # The server the tests use runs, and its data is in this step's TMPDIR.
   for pid in "$TMPDIR"/*/postmaster.pid; do
-    [[ -d /proc/$(head -n1 "$pid") ]] && echo "$*" >> "${dir}/pg-was-up"
+    read -r server < "$pid" && [[ -d /proc/$server ]] && echo "$*" >> "${dir}/pg-was-up"
   done
-  readlink /proc/self/ns/net > "${dir}/cp-net"
-  df -B1 --output=size "$TMPDIR" | tail -n1 > "${dir}/cp-tmp-size"
   ${opts.pgDies ? `touch "${dir}/pg-die"; sleep 0.3` : ":"}
-  ${opts.leak ? `(while [[ -d "${dir}" ]]; do touch "${dir}/leak-beat"; sleep 0.05; done) </dev/null >/dev/null 2>&1 &` : ":"}
+  ${
+    opts.leak
+      ? `readlink /proc/self/ns/net > "${dir}/cp-net"
+  df -B1 --output=size "$TMPDIR" | tail -n1 > "${dir}/cp-tmp-size"
+  (while [[ -d "${dir}" ]]; do touch "${dir}/leak-beat"; sleep 0.05; done) </dev/null >/dev/null 2>&1 &`
+      : ":"
+  }
 fi
 if [[ $* == "run ci:web" ]]; then
-  df -B1 --output=size "$TMPDIR" | tail -n1 > "${dir}/web-tmp-size"
+  ${
+    opts.leak
+      ? `df -B1 --output=size "$TMPDIR" | tail -n1 > "${dir}/web-tmp-size"
   rm -f "${dir}/leak-beat"; sleep 0.3
-  [[ -e "${dir}/leak-beat" ]] && touch "${dir}/leaked"
-  ls -d "$TMPDIR"/*/postmaster.pid > "${dir}/web-saw-pg" 2>/dev/null
+  [[ -e "${dir}/leak-beat" ]] && touch "${dir}/leaked"`
+      : ":"
+  }
+  compgen -G "$TMPDIR/*/postmaster.pid" > "${dir}/web-saw-pg"
 fi
 ${(opts.fail ?? []).map((c) => `[[ $* == "${c}" ]] && exit 1`).join("\n")}
 ${(opts.killed ?? []).map((c) => `[[ $* == "${c}" ]] && kill -KILL $$`).join("\n")}
@@ -402,15 +459,15 @@ while (($#)); do
   shift
 done
 echo "$action" >> "${dir}/pg-ctl.log"
-alive() { [[ -e $data/postmaster.pid && -d /proc/$(head -n1 "$data/postmaster.pid") ]]; }
+alive() { local pid; [[ -e $data/postmaster.pid ]] && read -r pid < "$data/postmaster.pid" && [[ -d /proc/$pid ]]; }
 case $action in
   start)
-    ${opts.pgLogLines ? `seq -f "pg log line %g" ${opts.pgLogLines} | tee "${dir}/pg-log-written" >"$log"` : ":"}
+    ${opts.pgLogLines ? `printf 'pg log line %d\\n' {1..${opts.pgLogLines}} | tee "${dir}/pg-log-written" >"$log"` : ":"}
     ${opts.pgFull ? `echo "PANIC:  could not write: No space left on device" >>"$log"` : ":"}
     ((${opts.pg ?? 0})) && exit ${opts.pg ?? 0}
     (
       exec 7>&- 8>&- 9>&-
-      for _ in $(seq 600); do
+      for _ in {1..600}; do
         [[ -e $data/PG_VERSION && ! -e $data/stopped && ! -e "${dir}/pg-die" ]] || break
         sleep 0.05
       done
@@ -419,8 +476,8 @@ case $action in
     ;;
   stop)
     alive || exit 1
-    touch "$data/stopped"
-    for _ in $(seq 100); do alive || break; sleep 0.05; done
+    : > "$data/stopped"
+    for _ in {1..100}; do alive || break; sleep 0.05; done
     rm -f "$data/postmaster.pid"
     ;;
   status) alive || exit 3 ;;
@@ -463,6 +520,9 @@ exit 0`,
   for (const [name, value] of [
     ["GATE_NOTE_EVERY", opts.noteEvery],
     ["GATE_RUN_LIMIT", opts.runLimit],
+    // No case waits for the real length of these two.
+    ["GATE_POLL_EVERY", 0.05],
+    ["GATE_WRITE_GAP", 0.05],
   ] as const) {
     if (value === undefined) continue;
     const before = patched;
@@ -506,7 +566,7 @@ exit 0`,
       // The script's own cleanup removes this; a test whose cleanup is meant
       // to fail must not leave it behind.
       dirs.push(`/dev/shm/icr-${id.split("-")[1]}`);
-      git(src, "push", "-q", bare, `${sha}:refs/ci/${id}`);
+      writeRef(`refs/ci/${id}`);
       const r = spawnSync("bash", ["-s", "--", "--remote", sha, id], {
         cwd: home,
         input: readFileSync(script),
@@ -548,7 +608,7 @@ exit 0`,
       read(join(dir, "pg-datadirs")).split("\n").filter(Boolean),
     gate(id, args, flags = []) {
       dirs.push(`/dev/shm/igr-${id.split("-")[1]}`);
-      git(src, "push", "-q", bare, `${sha}:refs/gate/${id}`);
+      writeRef(`refs/gate/${id}`);
       const r = spawnSync(
         "bash",
         [
@@ -576,13 +636,13 @@ exit 0`,
     },
     async gateAsync(id, args, flags = [], leaves = false) {
       dirs.push(`/dev/shm/igr-${id.split("-")[1]}`);
-      git(src, "push", "-q", bare, `${sha}:refs/gate/${id}`);
+      writeRef(`refs/gate/${id}`);
       const proc = Bun.spawn(
         [
           "bash",
           "-c",
           leaves
-            ? `bash "$@" 2>&1 | head -n1 >"${dir}/gate-${id}.out"; exit "\${PIPESTATUS[0]}"`
+            ? `bash "$@" 2>&1 | { head -n1 >"${dir}/gate-${id}.out"; exec <&-; : >"${dir}/gate-${id}.left"; }; exit "\${PIPESTATUS[0]}"`
             : `exec bash "$@" >"${dir}/gate-${id}.out" 2>&1`,
           "_",
           "-s",
@@ -622,8 +682,49 @@ function runId(): string {
 }
 
 describe("ci-remote, the remote half", () => {
-  it("exits 0 for a green run and leaves only its cache", async () => {
-    const r = await remote({ ci: 0 });
+  /**
+   * The suite's temp files and the database are most of a run's writes: they
+   * stay in memory, off the remote's disk, and go with the run.
+   */
+  function expectInMemory(r: Remote): void {
+    const tmp = r
+      .bunTmpdirs()
+      .filter(([call]) => call === "run ci")
+      .map(([, t]) => t);
+    const pg = r.pgDataDirs();
+    // bun run ci wrote to its TMPDIR, and initdb created its directory.
+    expect({ tmp: tmp.length, pg: pg.length }).toEqual({ tmp: 1, pg: 1 });
+    expect([...tmp, ...pg].filter((d) => !d.startsWith("/dev/shm/"))).toEqual(
+      [],
+    );
+    expect([...tmp, ...pg].filter((d) => existsSync(d))).toEqual([]);
+  }
+
+  /** Each line of /proc/loadavg ("0.52 0.58 0.59 1/467 12345") and of pg.log. */
+  const boxReport = (out: string) => ({
+    loadavg: out.match(/\d+\.\d+ \d+\.\d+ \d+\.\d+ \d+\/\d+ \d+/g) ?? [],
+    pgLines: out.match(/^pg log line \d+$/gm) ?? [],
+  });
+
+  /**
+   * A red run on a loaded remote must say whether the box stalled: the load
+   * and pressure before and after the run, and the end of the Postgres log,
+   * which the run's cleanup deletes.
+   */
+  function expectBoxReport(out: string): void {
+    const { loadavg, pgLines } = boxReport(out);
+    expect(loadavg.length, out).toBe(2);
+    // The end of the log, bounded: never the whole file.
+    expect(pgLines).toContain("pg log line 1000");
+    expect(pgLines).not.toContain("pg log line 1");
+    // Whole pressure lines (total= included) in both snapshots, when the
+    // kernel has them; this box's kernel decides which branch runs.
+    const io = out.match(/\bio\b.*\bavg10=.*\btotal=\d+/g) ?? [];
+    expect(io.length, out).toBe(existsSync("/proc/pressure/io") ? 4 : 0);
+  }
+
+  it("exits 0 for a green run, leaves only its cache and reports no load", async () => {
+    const r = await remote({ ci: 0, pgLogLines: 1000 });
     const id = runId();
     const res = r.run(id);
     expect(res.status, res.out).toBe(0);
@@ -639,14 +740,12 @@ describe("ci-remote, the remote half", () => {
     expect(git(bare, "for-each-ref", "--format=%(refname)")).toBe(
       "refs/ci-base",
     );
-  });
-
-  // The policy proofs stage fails, not skips, on the remote: CI gets the
-  // pinned tools on PATH and POLICY_PROOFS_REQUIRED=1 (task 00d83732).
-  it("gives CI the pinned Cedar CLI and cvc5, and requires the policy proofs", async () => {
-    const r = await remote({ ci: 0 });
-    const res = r.run(runId());
-    expect(res.status, res.out).toBe(0);
+    expectInMemory(r);
+    // Postgres wrote a log, and a green run does not show it.
+    expect(read(join(r.dir, "pg-log-written"))).toContain("pg log line 1000");
+    expect(boxReport(res.out)).toEqual({ loadavg: [], pgLines: [] });
+    // The policy proofs stage fails, not skips, on the remote: CI gets the
+    // pinned tools on PATH and POLICY_PROOFS_REQUIRED=1 (task 00d83732).
     const [required, cedar, cvc5] = read(join(r.dir, "ci-proof-tools")).split(
       "\n",
     );
@@ -655,39 +754,19 @@ describe("ci-remote, the remote half", () => {
     expect(cvc5!.startsWith(join(r.root, "toolchain", "cvc5-"))).toBe(true);
   });
 
-  // The suite's temp files and the database are most of a run's writes:
-  // they stay in memory, off the remote's disk.
-  it.each([0, 1])(
-    "keeps the suite's TMPDIR and the database in memory, and deletes both after a run (ci exit %d)",
-    async (code) => {
-      const r = await remote({ ci: code });
-      const res = r.run(runId());
-      expect(res.status, res.out).toBe(code);
-      const tmp = r
-        .bunTmpdirs()
-        .filter(([call]) => call === "run ci")
-        .map(([, t]) => t);
-      const pg = r.pgDataDirs();
-      // bun run ci wrote to its TMPDIR, and initdb created its directory.
-      expect({ tmp: tmp.length, pg: pg.length }).toEqual({ tmp: 1, pg: 1 });
-      expect([...tmp, ...pg].filter((d) => !d.startsWith("/dev/shm/"))).toEqual(
-        [],
-      );
-      expect([...tmp, ...pg].filter((d) => existsSync(d))).toEqual([]);
-    },
-  );
-
   // 3 from CI is red, not "no verdict"; 124 is red and names the time limit.
   it.each([3, 124])(
-    "exits 1 when bun run ci ran and exited %d",
+    "exits 1 and reports the load when bun run ci ran and exited %d",
     async (code) => {
-      const r = await remote({ ci: code });
+      const r = await remote({ ci: code, pgLogLines: 1000 });
       const res = r.run(runId());
       expect(res.status, res.out).toBe(1);
       const limit = /^RUN_LIMIT=(\S+)$/m.exec(readFileSync(SCRIPT, "utf8"));
       expect(limit).not.toBeNull();
       expect(res.out.includes(limit![1]!)).toBe(code === 124);
+      expectBoxReport(res.out);
     },
+    30_000,
   );
 
   // A green: a failed cleanup must turn it neither red nor into no verdict.
@@ -703,42 +782,6 @@ describe("ci-remote, the remote half", () => {
     expect(res.stderr).toContain(run);
     expect(res.status, res.out).toBe(0);
   }, 30_000);
-
-  // A red run on a loaded remote must say whether the box stalled: the load
-  // and pressure before and after the run, and the end of the Postgres log,
-  // which the run's cleanup deletes.
-  it.each([0, 1, 124])(
-    "prints load, pressure and the end of pg.log only for a red run (ci exit %d)",
-    async (code) => {
-      const r = await remote({ ci: code, pgLogLines: 1000, ciSleep: "1.2" });
-      const res = r.run(runId());
-      expect(res.status, res.out).toBe(code === 0 ? 0 : 1);
-      // Each line of /proc/loadavg: "0.52 0.58 0.59 1/467 12345".
-      const loadavg = res.out.match(/\d+\.\d+ \d+\.\d+ \d+\.\d+ \d+\/\d+ \d+/g);
-      const pgLines = res.out.match(/^pg log line \d+$/gm) ?? [];
-      // Postgres wrote its log in every case, green included.
-      expect(read(join(r.dir, "pg-log-written"))).toContain("pg log line 1000");
-      if (code === 0) {
-        expect({ loadavg, pgLines }).toEqual({ loadavg: null, pgLines: [] });
-        return;
-      }
-      expect(loadavg?.length, res.out).toBe(2);
-      // The end of the log, bounded: never the whole file.
-      expect(pgLines).toContain("pg log line 1000");
-      expect(pgLines).not.toContain("pg log line 1");
-      // The start snapshot is taken before bun run ci, the end one after it:
-      const stamps = res.out.match(/\b\d\d:\d\d:\d\d\b/g) ?? [];
-      expect(stamps.length, res.out).toBe(2);
-      // ciSleep puts more than a second between them, and the end stamp of
-      // a run that crosses midnight wraps.
-      expect(stamps[0]! < stamps[1]! || stamps[1]! < "00:00:02").toBe(true);
-      // Whole pressure lines (total= included) in both snapshots, when the
-      // kernel has them; this box's kernel decides which branch runs.
-      const io = res.out.match(/\bio\b.*\bavg10=.*\btotal=\d+/g) ?? [];
-      expect(io.length, res.out).toBe(existsSync("/proc/pressure/io") ? 4 : 0);
-    },
-    30_000,
-  );
 
   it.each([
     ["Docker is not running", { docker: 1 }],
@@ -775,8 +818,13 @@ describe("ci-remote, the remote half", () => {
       "volumes/isomux-smoke-container-hand-data",
     ];
 
-    it("removes what the run's own CI left, and keeps a run by hand", async () => {
-      const r = await remote({ ci: 1, ciLeavesSmoke: true });
+    it("removes what a red run's own CI left, keeps a run by hand, and reports the load before and after", async () => {
+      const r = await remote({
+        ci: 1,
+        ciLeavesSmoke: true,
+        pgLogLines: 1000,
+        ciSleep: "1.1",
+      });
       for (const resource of hand) seed(r, resource, "");
       seed(r, "containers/isomux-smoke-other", "other.label=1");
       const res = r.run(runId());
@@ -786,7 +834,15 @@ describe("ci-remote, the remote half", () => {
       expect(resources(r)).toEqual(
         [...hand, "containers/isomux-smoke-other"].sort(),
       );
-    });
+      expectInMemory(r);
+      expectBoxReport(res.out);
+      // The start snapshot is taken before bun run ci, the end one after it.
+      const stamps = res.out.match(/\b\d\d:\d\d:\d\d\b/g) ?? [];
+      expect(stamps.length, res.out).toBe(2);
+      // ciSleep puts more than a second between them, and the end stamp of
+      // a run that crosses midnight wraps.
+      expect(stamps[0]! < stamps[1]! || stamps[1]! < "00:00:02").toBe(true);
+    }, 30_000);
 
     it("removes what a killed run left before CI starts", async () => {
       const r = await remote({ ci: 0 });
@@ -802,27 +858,22 @@ describe("ci-remote, the remote half", () => {
       ])
         seed(r, resource, label);
       for (const resource of hand) seed(r, resource, "");
+      // Its directories: it was killed before its own cleanup.
+      const stale = runId();
+      const staleTmp = `/dev/shm/icr-${stale.split("-")[1]}`;
+      mkdirSync(join(r.root, "runs", stale, "src"), { recursive: true });
+      mkdirSync(staleTmp);
+      dirs.push(staleTmp);
 
       const res = r.run(runId());
       expect(res.status, res.out).toBe(0);
+      expect(readdirSync(join(r.root, "runs"))).toEqual([]);
+      expect(existsSync(staleTmp)).toBe(false);
       // CI itself found none of them: the sweep ran before it, not only at
       // the end.
       expect(existsSync(join(r.dir, "ci-saw-smoke"))).toBe(false);
       expect(resources(r)).toEqual([...hand].sort());
     });
-  });
-
-  it("removes a run that was killed before its own cleanup", async () => {
-    const r = await remote({ ci: 0 });
-    const stale = runId();
-    const staleTmp = `/dev/shm/icr-${stale.split("-")[1]}`;
-    mkdirSync(join(r.root, "runs", stale, "src"), { recursive: true });
-    mkdirSync(staleTmp);
-    dirs.push(staleTmp);
-    const res = r.run(runId());
-    expect(res.status, res.out).toBe(0);
-    expect(readdirSync(join(r.root, "runs"))).toEqual([]);
-    expect(existsSync(staleTmp)).toBe(false);
   });
 });
 
@@ -850,9 +901,9 @@ const LINT = "run lint ./server/a.ts ./ui/a b.tsx";
 const ALL_STEPS = [TSC, LINT, ...BUILDS, TEST, CP_TEST, CP_DOM, "run ci:web"];
 
 async function until(cond: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 1000; i++) {
     if (cond()) return;
-    await Bun.sleep(50);
+    await Bun.sleep(10);
   }
   throw new Error(`timed out waiting for ${what}`);
 }
@@ -871,7 +922,7 @@ async function holdCiLock(r: Remote): Promise<{ exited: Promise<number> }> {
     join(r.root, "lock"),
     "bash",
     "-c",
-    `touch "${held}"; for _ in $(seq 200); do [[ -e "${r.dir}/unblock" ]] && break; sleep 0.1; done; date +%s%N > "${r.dir}/lock-released"`,
+    `touch "${held}"; for _ in {1..400}; do [[ -e "${r.dir}/unblock" ]] && break; sleep 0.05; done; echo "\${EPOCHREALTIME//[.,]/}" > "${r.dir}/lock-released"`,
   ]);
   await until(() => existsSync(held), "the CI lock");
   return { exited: proc.exited };
@@ -889,12 +940,21 @@ async function fillSlots(
 }
 
 describe("ci-remote --remote-gate, the remote half", () => {
-  // Memory is the limit there: one step after the other, never two.
-  it("runs every step it is asked for, in order", async () => {
-    const r = await remote({});
+  // Memory is the limit there: one step after the other, never two. Every step
+  // is as real as the stubs allow: this is the one green gate that runs the
+  // gate's own test runner, for the tests and for the control-plane tests.
+  it("runs every step it is asked for, in order, the control-plane tests on a Postgres of their own", async () => {
+    const r = await remote({ realRunner: true });
     const res = r.gate(runId(), ["server/a.test.ts"], ALL_FLAGS);
     expect(res.status, res.out).toBe(0);
     expect(r.bunCalls()).toEqual([...INSTALLS, ...ALL_STEPS]);
+    // One server for both control-plane calls, and none after them.
+    const lines = (name: string) => read(join(r.dir, name)).trim().split("\n");
+    expect(lines("pg-was-up")).toEqual([CP_TEST, CP_DOM]);
+    expect(r.pgDataDirs()).toHaveLength(1);
+    expect(r.pgDataDirs()[0]).toStartWith("/dev/shm/");
+    expect(lines("pg-ctl.log")).toContain("stop");
+    expect(lines("web-saw-pg")).toEqual([""]);
   });
 
   it("installs, runs tsc, builds the UI and tests the given paths, then cleans up", async () => {
@@ -934,6 +994,8 @@ describe("ci-remote --remote-gate, the remote half", () => {
     const res = r.gate(runId(), args, ["--web"]);
     expect(res.status, res.out).toBe(0);
     expect(r.bunCalls()).toEqual([...INSTALLS, ...steps, "run ci:web"]);
+    // No control-plane tests, no Postgres.
+    expect(r.pgDataDirs()).toEqual([]);
   });
 
   // Every step but build:ui, which the tests need (its rows are below): red is
@@ -945,6 +1007,9 @@ describe("ci-remote --remote-gate, the remote half", () => {
     // The red one is the first of the step's two calls.
     { killed: [CP_DOM], fail: [CP_TEST], exit: 1 },
     { killed: [CP_TEST], fail: [CP_DOM], exit: 1 },
+    // In two steps: a kill hides neither a later red nor an earlier one.
+    { killed: [TSC], fail: [TEST], exit: 1 },
+    { killed: ["run ci:web"], fail: [TSC], exit: 1 },
   ])(
     "exits $exit, after every step, when $killed is killed and $fail is red",
     async ({ killed, fail, exit }) => {
@@ -958,31 +1023,6 @@ describe("ci-remote --remote-gate, the remote half", () => {
   describe("the control-plane step", () => {
     const flags = ["--web", "--cp", "control-plane/store.test.ts"];
     const read1 = (r: Remote, name: string) => read(join(r.dir, name)).trim();
-
-    it("runs its tests against a Postgres of its own, and stops it", async () => {
-      const r = await remote({});
-      const res = r.gate(
-        runId(),
-        [],
-        [...flags, ...["--cp", "control-plane/web/page.dom.test.tsx"]],
-      );
-      expect(res.status, res.out).toBe(0);
-      // One server for both calls.
-      expect(read1(r, "pg-was-up").split("\n")).toEqual([CP_TEST, CP_DOM]);
-      expect(r.pgDataDirs()).toHaveLength(1);
-      expect(r.pgDataDirs()[0]).toStartWith("/dev/shm/");
-      expect(read1(r, "pg-ctl.log").split("\n")).toContain("stop");
-      expect(r.bunCalls()).toContain("run ci:web");
-      expect(read1(r, "web-saw-pg")).toBe("");
-    });
-
-    it("starts no Postgres without control-plane tests", async () => {
-      const r = await remote({});
-      const res = r.gate(runId(), ["server/a.test.ts"], ["--web"]);
-      expect(res.status, res.out).toBe(0);
-      expect(r.bunCalls()).toContain("run ci:web");
-      expect(r.pgDataDirs()).toEqual([]);
-    });
 
     // The box, not the commit: no verdict, unless another step is red. The
     // step says why, and the later steps still run.
@@ -1076,7 +1116,7 @@ describe("ci-remote --remote-gate, the remote half", () => {
   it.each([
     { fail: ["run build:ui"], killed: [], exit: 1 },
     { fail: [], killed: ["run build:ui"], exit: 3 },
-    { fail: [TSC], killed: ["run build:ui"], exit: 1 },
+    { fail: ["run ci:web"], killed: ["run build:ui"], exit: 1 },
   ])(
     "exits $exit, without the tests that need the UI, when $killed is killed and $fail is red",
     async ({ fail, killed, exit }) => {
@@ -1096,7 +1136,7 @@ describe("ci-remote --remote-gate, the remote half", () => {
   ])(
     "reports a box stall during the tests (stall $stall, red $fail)",
     async ({ stall, fail, exit, marked }) => {
-      const r = await remote({ stall, fail });
+      const r = await remote({ realRunner: true, stall, fail });
       const res = r.gate(runId(), ["server/a.test.ts"]);
       const marks = res.out
         .split("\n")
@@ -1122,17 +1162,10 @@ describe("ci-remote --remote-gate, the remote half", () => {
 
   // Bash's own report of the kill says "Killed".
   it("names the signal that stopped a step", async () => {
-    const r = await remote({ killed: [TEST] });
+    const r = await remote({ realRunner: true, killed: [TEST] });
     const res = r.gate(runId(), ["server/a.test.ts"]);
     expect(res.status, res.out).toBe(3);
     expect(res.out).toMatch(/\bKILL\b/);
-  });
-
-  // The red one ran first or last: the kill does not hide it.
-  it("is red when one step is killed and another is red", async () => {
-    const r = await remote({ killed: [TSC], fail: [TEST] });
-    const res = r.gate(runId(), ["server/a.test.ts"]);
-    expect(res.status, res.out).toBe(1);
   });
 
   // Go's runtime ends with exit 2 and a goroutine dump.
@@ -1174,7 +1207,7 @@ describe("ci-remote --remote-gate, the remote half", () => {
   it("gives no verdict when the gate's processes are killed together", async () => {
     // As the OOM killer does to a whole scope: the shell that runs the steps
     // gives no exit of its own.
-    const r = await remote({ killsGroup: TEST });
+    const r = await remote({ realRunner: true, killsGroup: TEST });
     const res = r.gate(runId(), ["server/a.test.ts"]);
     expect(res.status, res.out).toBe(3);
     expect(r.bunCalls()).toEqual([...INSTALLS, TSC, ...BUILDS, TEST]);
@@ -1239,10 +1272,15 @@ describe("ci-remote --remote-gate, the remote half", () => {
   it("takes no slot for a caller that went while it waited", async () => {
     const r = await remote({});
     const released = await holdCiLock(r);
-    const gone = r.gateAsync(runId(), [], [], true);
+    const goneId = runId();
+    const gone = r.gateAsync(goneId, [], [], true);
     const id = runId();
     const alive = r.gateAsync(id, []);
     await until(() => r.gateOut(id) !== "", "the other gate to wait");
+    await until(
+      () => existsSync(join(r.dir, `gate-${goneId}.left`)),
+      "the caller to go",
+    );
     expect(r.bunCalls()).toEqual([]);
     writeFileSync(join(r.dir, "unblock"), "");
     expect(await released.exited).toBe(0);
@@ -1341,7 +1379,7 @@ describe("ci-remote --remote-gate, the remote half", () => {
   // A caller that is gone (a tool's time limit, a stopped agent) reads nothing.
   // Its gate would take a slot later and run for nobody.
   it("stops waiting when its caller is gone, and only then", async () => {
-    const r = await remote({ noteEvery: 1 });
+    const r = await remote({ noteEvery: 0 });
     const released = await holdCiLock(r);
     const id = runId();
     const alive = r.gateAsync(id, []);
@@ -1363,15 +1401,22 @@ describe("ci-remote --remote-gate, the remote half", () => {
     expect(count(r.bunCalls(), TSC)).toBe(1);
   }, 20_000);
 
-  it("clears what a killed run left in its slot before it checks out", async () => {
+  // The slot's note names the temp directory of the killed run.
+  it("clears what a killed run left in its slot, its temp directory too, before it checks out", async () => {
     const r = await remote({});
-    const stale = join(r.root, "gate-runs", "slot-1", "src");
+    const slot = join(r.root, "gate-runs", "slot-1");
+    const stale = join(slot, "src");
     mkdirSync(stale, { recursive: true });
     writeFileSync(join(stale, "left-behind"), "");
+    const named = `/dev/shm/igr-${runId().split("-")[1]}`;
+    mkdirSync(named);
+    dirs.push(named);
+    writeFileSync(join(slot, "tmpdir"), `${named}\n`);
     const res = r.gate(runId(), []);
     expect(res.status, res.out).toBe(0);
     expect(r.bunCalls()).toEqual([...INSTALLS, TSC, ...BUILDS]);
     expect(existsSync(join(stale, "left-behind"))).toBe(false);
+    expect(existsSync(named)).toBe(false);
     expect(
       r
         .systemctlCalls()
@@ -1379,25 +1424,16 @@ describe("ci-remote --remote-gate, the remote half", () => {
     ).toBe(true);
   });
 
-  // The slot's note names the temp directory of a killed run. The next holder
-  // deletes it, and deletes nothing the note names outside the gate's own.
-  it.each([
-    ["deletes the killed run's temp directory that its note names", true],
-    ["keeps a directory the note names outside the gate's own", false],
-  ])("the next holder of a slot %s", async (_, own) => {
+  it("keeps a directory that the slot's note names outside the gate's own", async () => {
     const r = await remote({});
     const slot = join(r.root, "gate-runs", "slot-1");
-    const named = own
-      ? `/dev/shm/igr-${runId().split("-")[1]}`
-      : join(r.dir, "igr-deadbeef");
+    const named = join(r.dir, "igr-deadbeef");
     mkdirSync(named);
-    dirs.push(named);
-    writeFileSync(join(named, "left-behind"), "");
     mkdirSync(slot, { recursive: true });
     writeFileSync(join(slot, "tmpdir"), `${named}\n`);
     const res = r.gate(runId(), []);
     expect(res.status, res.out).toBe(0);
-    expect(existsSync(join(named, "left-behind"))).toBe(!own);
+    expect(existsSync(named)).toBe(true);
   });
 
   it("gives no verdict and keeps the slot's files while a killed run's processes live", async () => {

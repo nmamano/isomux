@@ -123,6 +123,11 @@ GATE_WAIT=1800
 # A waiting gate prints a line this often (seconds). When the line cannot be
 # written, its caller is gone, and it stops waiting.
 GATE_NOTE_EVERY=60
+# A waiting gate looks for a free slot this often (seconds).
+GATE_POLL_EVERY=2
+# Seconds between a waited gate's last two lines: time for ssh to see that the
+# caller is gone.
+GATE_WRITE_GAP=1
 # More than twice the longest run seen: 1,000 test files, all control-plane tests
 # and ci:web took 13 minutes beside two other such gates and CI runs.
 GATE_RUN_LIMIT=30m
@@ -926,7 +931,7 @@ take_gate_slot() {
           # The caller can go between two notes, and the ssh server can still
           # take the first write after that: only the second one fails.
           [[ -z $said_ci$said_slot ]] || {
-            say "  waited $(($(date +%s) - start))s" && sleep 1 &&
+            say "  waited $(($(date +%s) - start))s" && sleep "$GATE_WRITE_GAP" &&
               say "  runs in gate slot $n"
           } 2>/dev/null || return 3
           return 0
@@ -945,7 +950,7 @@ take_gate_slot() {
       noted=$now
       say "  still waiting, $((now - start))s of ${GATE_WAIT}s" 2>/dev/null || return 3
     fi
-    sleep 2
+    sleep "$GATE_POLL_EVERY"
   done
 }
 
