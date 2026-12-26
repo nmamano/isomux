@@ -14,6 +14,12 @@
 #   scripts/release.sh --security v2026.7.19 # marked security release, explicit tag
 #   scripts/release.sh --notes-file note.md  # hand-written note above the generated notes
 #
+# --security is only for something serious: a hole that someone outside the
+# office can use, or a hacked dependency. The office then tells every member
+# that it is a security update to install soon. A gap that only members of an
+# office can use gets no mark: cut an ordinary release and say it calmly in its
+# notes.
+#
 # The flags go before the tag, in any order. --notes-file takes the file
 # verbatim; with --security the marker line follows the note. The note itself
 # may not hold a marker line: only --security makes a security release.

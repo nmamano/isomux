@@ -31,6 +31,11 @@ Three things are missing, and only the second is really about mechanism:
 Nil Mamano owns vulnerability response. Reports go privately to
 `llc@isomux.com` as documented in `SECURITY.md`.
 
+Mark a release only for something serious: a hole that someone outside the
+office can use, or a hacked dependency. A gap that only members of an office
+can use gets no mark: it ships in an ordinary release, and the notes say it
+calmly.
+
 `scripts/release.sh --security [tag]` creates the ordinary annotated CalVer tag
 and GitHub Release, and adds one exact line to the Release body:
 
@@ -39,15 +44,17 @@ isomux-severity: security
 ```
 
 The release checker treats only that complete, case-sensitive line as the
-marker. On updater-managed boxes it walks published, non-draft,
-non-prerelease CalVer release history to a complete short page. It exposes the
-newest marked release after the running tag as sticky data, even when a later
-ordinary release exists. `releases/latest` remains the existing banner target.
-The banner and update behavior do not consume the new field. A failed page or
-malformed response does not publish a new result. The hourly scan uses two
-GitHub calls normally, three at 100 releases, and refuses after 21, below the
-anonymous 60/hour budget. At 2,000 releases it keeps the prior whole status
-until the mechanism changes rather than publishing an incomplete all-clear.
+marker. On updater-managed boxes it walks published, non-draft, non-prerelease
+CalVer release history to a complete short page. It exposes the newest marked
+release after the running tag as sticky data, even when a later ordinary
+release exists. `releases/latest` remains the existing banner target. While
+that data is set, the header notice, Settings > Updates and the card of an ask
+to update the office say that the update is a security update. Update behavior
+does not consume the field. A failed page or malformed response does not
+publish a new result. The hourly scan uses two GitHub calls normally, three at
+100 releases, and refuses after 21, below the anonymous 60/hour budget. At
+2,000 releases it keeps the prior whole status until the mechanism changes
+rather than publishing an incomplete all-clear.
 
 This baseline does not remove the owner from the update loop. It creates no
 control-plane route, credential, box check-in, SSH path, or remote command
@@ -106,11 +113,12 @@ publishes the vulnerability and withholds the remedy. There is also no
 
 ## Reaching the fleet: the candidates
 
-**A. Banner only (today).** Zero work, zero reach. Fine for features.
+**A. Banner only.** Zero work, zero reach. Fine for features.
 
-**B. Escalated banner.** A marked release turns the banner red and
-persistent, with a modal on load. Small change, honest, and still entirely
-dependent on someone opening the office.
+**B. Escalated banner.** A marked release turns the banner to the warning
+colour and names it a security update (today). A persistent banner and a modal
+on load do not exist. Small change, honest, and still entirely dependent on
+someone opening the office.
 
 **C. Auto-apply, security releases only.** The box applies a marked release
 itself after a grace period, during which the owner can click sooner or

@@ -600,7 +600,8 @@ Shipped (the shell-drivable slice):
   body. Release-mode checks preserve `releases/latest` as the banner target and
   scan published, stable CalVer release history to a complete short page. They
   expose the newest marked release after the running tag on the update-status
-  wire. The existing banner and updater do not consume this new field. A
+  wire. The header notice, the Updates page and the office-update ask card say
+  that it is a security update; the updater does not consume the field. A
   malformed or incomplete scan publishes nothing. The scan uses 2 GitHub calls
   normally and 3 once history reaches 100 releases. It refuses after 21 in one
   check. The hourly check and the Refresh button (`POST

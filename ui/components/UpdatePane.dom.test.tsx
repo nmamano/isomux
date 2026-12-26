@@ -961,3 +961,87 @@ describe("the release check button", () => {
     expect(p.error()).toBe("none");
   });
 });
+
+// Task 8891d32a: the page of a marked release says what the release fixes,
+// and an ordinary release has no extra line.
+describe("a security update on the page", () => {
+  const notes = (tag: string) => `https://example.com/releases/${tag}`;
+  const release = (tag: string) => ({
+    tag,
+    publishedAt: null,
+    url: notes(tag),
+  });
+  const LATEST = "v2026.9.8";
+  const MARKED = "v2026.9.5";
+  const ordinary = { ...oldStatus, latest: release(LATEST) };
+
+  async function page(status: Status, role: "owner" | "member" = "owner") {
+    const { view } = fixture(status, role);
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text: string) => void (copied = text) },
+    });
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: t("common.copy") }));
+    });
+    const line = view.container.querySelector("[data-security-update]");
+    const heading = (name: string) =>
+      view.queryAllByRole("heading", { name }).length;
+    const seen = {
+      line: line?.textContent?.includes(t("settings.update.securityLine")),
+      links: [...(line?.querySelectorAll("a") ?? [])].map((a) =>
+        a.getAttribute("href"),
+      ),
+      headings: [
+        heading(t("updateNotice.title.securityUpdate")),
+        heading(t("settings.update.newRelease")),
+      ],
+    };
+    view.unmount();
+    return { seen, copied };
+  }
+
+  it("names the security update to owners and members, on a host and on an image", async () => {
+    for (const [role, apply] of [
+      ["owner", { kind: "host" }],
+      ["member", { kind: "host" }],
+      ["owner", { kind: "image", guide: "render" }],
+    ] as const) {
+      const { seen, copied } = await page(
+        { ...ordinary, securityUpdate: release(LATEST), apply },
+        role,
+      );
+      // The latest release's own notes link is in the list below the line.
+      expect(seen).toEqual({ line: true, links: [], headings: [1, 0] });
+      // The copied text is English, so it holds the page's English strings.
+      expect(copied).toContain(t("updateNotice.title.securityUpdate"));
+      expect(copied).toContain(t("settings.update.securityLine"));
+      expect(copied).not.toContain(t("settings.update.newRelease"));
+    }
+  });
+
+  it("behind a newer ordinary release, points at the marked release's notes", async () => {
+    const { seen, copied } = await page({
+      ...ordinary,
+      securityUpdate: release(MARKED),
+    });
+    expect(seen).toEqual({
+      line: true,
+      links: [notes(MARKED)],
+      headings: [1, 0],
+    });
+    const named = copied.split("\n").filter((l) => l.includes(MARKED));
+    expect(named.length).toBe(1);
+    expect(named[0]).toContain(notes(MARKED));
+    // The update still goes to the latest release.
+    expect(copied).toContain(`isomux-update ${LATEST}`);
+  });
+
+  it("an ordinary release has no security line, on the page or in the copy", async () => {
+    const { seen, copied } = await page(ordinary);
+    expect(seen).toEqual({ line: undefined, links: [], headings: [0, 1] });
+    expect(copied).toContain(t("settings.update.newRelease"));
+    expect(copied).not.toContain(t("settings.update.securityLine"));
+  });
+});

@@ -13,6 +13,7 @@ import { LoadingDots } from "../components/LoadingDots.tsx";
 import type { AppWire } from "../../shared/types.ts";
 import { formatNumber } from "../../shared/i18n/number.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
+import { securityUpdateDue } from "../../shared/update-notice.ts";
 import type {
   ActionContext,
   ActionView,
@@ -329,8 +330,8 @@ export function officeUpdateView(
         : updateInfo.current.sha.slice(0, 7)))
     : null;
   const busy = (fetched as { busyAgents?: number } | undefined)?.busyAgents;
-  const notes =
-    updateInfo?.latest?.tag === s.tag ? updateInfo.latest.url : null;
+  const latest = updateInfo?.latest?.tag === s.tag ? updateInfo.latest : null;
+  const notes = latest?.url;
   const started = phase === "ran";
   return {
     name: "Isomux",
@@ -338,6 +339,19 @@ export function officeUpdateView(
     loading: !updateInfo,
     requested: { value: s.tag, label: s.tag },
     lines: [
+      latest && securityUpdateDue(updateInfo) && (
+        <div
+          key="security"
+          data-security-update=""
+          style={{
+            fontSize: small,
+            fontWeight: 600,
+            color: "var(--orange-text)",
+          }}
+        >
+          {t("settings.update.securityLine")}
+        </div>
+      ),
       <div key="restart" style={{ fontSize: small }}>
         {t("settings.update.restartWarning")}
       </div>,

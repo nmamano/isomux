@@ -3795,8 +3795,8 @@ Nil Mamano owns vulnerability response. Private reports use the address and
 process in `SECURITY.md`. A release carrying the exact GitHub Release body line
 `isomux-severity: security` produces sticky security-floor data on an
 updater-managed office that still runs an older tag. A later ordinary release
-does not bury that data. The existing banner does not consume the field, and
-this slice changes no update behavior.
+does not bury that data. The header notice and the Updates page then say that it
+is a security update; update behavior does not change.
 
 This is release machinery, not fleet enforcement. The customer still starts
 the update. The control plane has no release-version check-in, update

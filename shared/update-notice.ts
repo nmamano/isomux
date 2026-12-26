@@ -44,6 +44,15 @@ export function restartNotice(
   return s.restartDue ? "office" : null;
 }
 
+// Whether the offered release is a security update: a marked release, or a
+// newer one that follows a marked one this office does not have. Source
+// checkouts do not know it.
+export function securityUpdateDue(s: UpdateStatusWire | null): boolean {
+  return (
+    s?.mode === "release" && s.updateAvailable && s.securityUpdate !== null
+  );
+}
+
 // Null when the status carries no notice (quiet states).
 export function buildCommitNotice(
   i18n: Translator,

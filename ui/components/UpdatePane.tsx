@@ -16,6 +16,7 @@ import type { UpdateStatusWire } from "../../shared/types.ts";
 import {
   buildCommitNotice,
   restartNotice,
+  securityUpdateDue,
   type CommitNotice,
 } from "../../shared/update-notice.ts";
 
@@ -94,8 +95,30 @@ function latestLine(latest: {
   return `- Latest release: ${latest.tag}${latest.publishedAt ? ` (${formatDate(DEFAULT_LANGUAGE, latest.publishedAt)})` : ""}${latest.url ? `: ${latest.url}` : ""}`;
 }
 
+// The marked release when the latest one is another release: the notes of the
+// latest one do not say what the marked one fixes.
+function earlierSecurityRelease(
+  s: ReleaseStatus,
+): ReleaseStatus["securityUpdate"] {
+  return s.securityUpdate?.tag === s.latest?.tag ? null : s.securityUpdate;
+}
+
 function buildReleasePlainText(s: ReleaseStatus): string {
-  const lines = ["New Release Available", "", runningLine(s)];
+  const marked = earlierSecurityRelease(s);
+  const lines = securityUpdateDue(s)
+    ? [
+        "Security Update Available",
+        "",
+        "This update fixes a serious security problem. Install it soon.",
+        "",
+        runningLine(s),
+        ...(marked
+          ? [
+              `- Security release: ${marked.tag}${marked.url ? `: ${marked.url}` : ""}`,
+            ]
+          : []),
+      ]
+    : ["New Release Available", "", runningLine(s)];
   if (s.latest) {
     lines.push(latestLine(s.latest));
     if (s.apply.kind === "image") {
@@ -308,6 +331,7 @@ function ReleaseBody({
     (commit ? t("updateNotice.running", { sha: commit }) : null) ??
     status.current.version;
   const latest = status.latest;
+  const markedUrl = earlierSecurityRelease(status)?.url;
 
   const trigger = useCallback(async () => {
     if (!latest || !canTrigger) return;
@@ -326,6 +350,32 @@ function ReleaseBody({
 
   return (
     <>
+      {securityUpdateDue(status) && (
+        <p
+          data-security-update=""
+          style={{
+            ...textStyle,
+            margin: "16px 0 0",
+            fontWeight: 600,
+            color: "var(--orange-text)",
+          }}
+        >
+          {t("settings.update.securityLine")}
+          {markedUrl && (
+            <>
+              {" "}
+              <a
+                href={markedUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: "var(--accent-text)", textDecoration: "none" }}
+              >
+                {t("settings.update.releaseNotesParen")}
+              </a>
+            </>
+          )}
+        </p>
+      )}
       <ul style={{ ...textStyle, margin: "16px 0 0", paddingLeft: 20 }}>
         <li>
           {rich("settings.update.runningOn", {
@@ -785,7 +835,11 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
         >
           <h3 style={{ font: "inherit", margin: 0 }}>
             {release
-              ? t("settings.update.newRelease")
+              ? t(
+                  securityUpdateDue(release)
+                    ? "updateNotice.title.securityUpdate"
+                    : "settings.update.newRelease",
+                )
               : (notice?.title ??
                 (unchecked
                   ? t("settings.sidebar.updates")

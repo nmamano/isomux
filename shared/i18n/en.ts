@@ -922,6 +922,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.devices.generateFailed": "Failed to generate device link",
 
   "settings.update.newRelease": "New Release Available",
+  "settings.update.securityLine":
+    "This update fixes a serious security problem. Install it soon.",
   "settings.update.upToDateTitle": "Up to date",
   "settings.update.upToDate": "This office is up to date.",
   "settings.update.refresh": "Refresh",
@@ -5579,8 +5581,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   // whichever client renders it, not by the update checker.
   "updateNotice.pill.updateAvailable": "update available",
   "updateNotice.pill.newRelease": "new release",
+  "updateNotice.pill.securityUpdate": "security update",
   "updateNotice.pill.mainAhead": "main +{count}",
   "updateNotice.title.newRelease": "New Release Available",
+  "updateNotice.title.securityUpdate": "Security Update Available",
   "updateNotice.title.mainAhead": "Newer Commits on main",
   "updateNotice.pill.restartDue": "restart due",
   "updateNotice.title.restartDue": "Restart Due",

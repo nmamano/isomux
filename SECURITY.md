@@ -31,5 +31,6 @@ you test a production system beyond passive public checks.
 ## Supported versions
 
 Isomux uses a rolling release channel. Security fixes ship in a new CalVer
-release whose GitHub Release carries a machine-readable security marker. The
-owner still chooses when to apply each release.
+release. For a serious one, the GitHub Release carries a machine-readable
+security marker, and the office shows it as a security update. The owner still
+chooses when to apply each release.

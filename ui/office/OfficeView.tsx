@@ -69,6 +69,7 @@ import { BackRoomScreen } from "./back-room/BackRoomScreen.tsx";
 import {
   buildCommitNotice,
   restartNotice,
+  securityUpdateDue,
 } from "../../shared/update-notice.ts";
 import { askCounts, openAsks } from "../asks-sync.ts";
 import {
@@ -194,6 +195,7 @@ export function OfficeView({
   // An available update wins the pill: it restarts the office too, and the
   // Updates pane it opens also shows a due restart of the server.
   const restart = restartNotice(updateInfo, sessionContext?.role);
+  const security = securityUpdateDue(updateInfo);
   const askCountByAgent = useMemo(
     () => askCounts(openAsks(asks, answeredAsks)),
     [asks, answeredAsks],
@@ -514,6 +516,7 @@ export function OfficeView({
           dotHold={dotHold}
           actions={officeActions}
           updateAvailable={updateAvailable}
+          security={security}
           restart={restart}
           onOpenUpdate={onOpenUpdate}
           onShowSidebar={onShowSidebar}
@@ -613,6 +616,7 @@ export function OfficeView({
             {(updateAvailable || restart) && (
               <span
                 onClick={onOpenUpdate}
+                data-security-notice={security ? "" : undefined}
                 title={
                   !updateAvailable
                     ? restart === "server"
@@ -620,12 +624,16 @@ export function OfficeView({
                       : t("updateNotice.title.restartDue")
                     : updateInfo?.mode === "commit"
                       ? buildCommitNotice(i18n, updateInfo)?.notice
-                      : t("updateNotice.title.newRelease")
+                      : t(
+                          security
+                            ? "updateNotice.title.securityUpdate"
+                            : "updateNotice.title.newRelease",
+                        )
                 }
                 style={{
                   fontSize: 11,
                   fontWeight: 600,
-                  color: "var(--accent-text)",
+                  color: security ? "var(--orange-text)" : "var(--accent-text)",
                   fontFamily: "var(--font-ui)",
                   letterSpacing: "0.02em",
                   cursor: "pointer",
@@ -639,8 +647,12 @@ export function OfficeView({
                     width: 7,
                     height: 7,
                     borderRadius: "50%",
-                    background: "var(--blue, #58a6ff)",
-                    boxShadow: "0 0 8px var(--blue, #58a6ff)",
+                    background: security
+                      ? "var(--orange)"
+                      : "var(--blue, #58a6ff)",
+                    boxShadow: security
+                      ? "0 0 8px var(--orange)"
+                      : "0 0 8px var(--blue, #58a6ff)",
                   }}
                 />
                 {!updateAvailable
@@ -650,7 +662,11 @@ export function OfficeView({
                   : updateInfo?.mode === "commit"
                     ? (buildCommitNotice(i18n, updateInfo)?.pill ??
                       t("updateNotice.pill.updateAvailable"))
-                    : t("updateNotice.pill.newRelease")}
+                    : t(
+                        security
+                          ? "updateNotice.pill.securityUpdate"
+                          : "updateNotice.pill.newRelease",
+                      )}
               </span>
             )}
           </div>

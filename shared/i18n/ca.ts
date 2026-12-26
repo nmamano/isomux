@@ -930,6 +930,8 @@ Coses que pots fer per ell:
     "No s'ha pogut generar l'enllaç de dispositiu",
 
   "settings.update.newRelease": "Nova versió disponible",
+  "settings.update.securityLine":
+    "Aquesta actualització corregeix un problema de seguretat greu. Instal·la-la aviat.",
   "settings.update.upToDateTitle": "Actualitzat",
   "settings.update.upToDate": "Aquesta oficina està actualitzada.",
   "settings.update.refresh": "Comprova",
@@ -5733,8 +5735,10 @@ Coses que pots fer per ell:
   "systemEntries.runInTerminal": "Executa `{command}` al terminal integrat.",
   "updateNotice.pill.updateAvailable": "hi ha una actualització",
   "updateNotice.pill.newRelease": "versió nova",
+  "updateNotice.pill.securityUpdate": "actualització de seguretat",
   "updateNotice.pill.mainAhead": "main +{count}",
   "updateNotice.title.newRelease": "Hi ha una versió nova",
+  "updateNotice.title.securityUpdate": "Hi ha una actualització de seguretat",
   "updateNotice.title.mainAhead": "Hi ha commits més nous a main",
   "updateNotice.pill.restartDue": "reinici pendent",
   "updateNotice.title.restartDue": "Reinici pendent",

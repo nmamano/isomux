@@ -641,6 +641,41 @@ it("an office-update card shows the release now and the one asked for; after the
   view.unmount();
 });
 
+// Task 8891d32a: the member decides here, so the card says it too. A card for
+// another tag than the latest says nothing: the status does not cover it.
+it("an office-update card says that the latest release is a security update, and only then", async () => {
+  const [LATEST, OTHER] = ["v2026.11.2", "v2026.10.20"];
+  const ids = ["upd00003", "upd00004"];
+  const { view, block } = await mount([
+    memberAsk(ids[0], { kind: "office-update", tag: LATEST }),
+    memberAsk(ids[1], { kind: "office-update", tag: OTHER }),
+  ]);
+  const release = (tag: string) => ({ tag, publishedAt: null, url: null });
+  const seen = async (security: string | null) => {
+    await act(async () => {
+      seeded({
+        type: "update_status",
+        mode: "release",
+        updateAvailable: true,
+        current: { release: "v2026.10.1", version: "v2026.10.1" },
+        latest: release(LATEST),
+        securityUpdate: security && release(security),
+        apply: { kind: "host" },
+      } as never);
+    });
+    return ids.map(
+      (id) =>
+        block(id)!.querySelector("[data-security-update]")?.textContent ?? null,
+    );
+  };
+  const line = en["settings.update.securityLine"];
+  expect(await seen(null)).toEqual([null, null]);
+  expect(await seen(LATEST)).toEqual([line, null]);
+  // An ordinary release that follows a marked one holds its fix.
+  expect(await seen("v2026.10.25")).toEqual([line, null]);
+  view.unmount();
+});
+
 // Task 895baf2a: an action that runs freezes the whole card, as a pending
 // Rewrite does. A kind the server closes after its run is frozen only while
 // its POST is out: in this file no close comes, and the card must not stay

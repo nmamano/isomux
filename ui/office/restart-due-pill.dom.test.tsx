@@ -12,6 +12,7 @@ setUpDomTestFile();
 const { act, fireEvent, render } = await import("@testing-library/react");
 const { createElement } = await import("react");
 const { OfficeView } = await import("./OfficeView.tsx");
+const { MobileHeader } = await import("../components/MobileHeader.tsx");
 const { initialState, reducer } = await import("../store.tsx");
 const { onLanguage } = await import("../test-support/language-fixture.tsx");
 const { setApiShim } = await import("../api.ts");
@@ -173,6 +174,97 @@ describe("the restart-due notice in the office header", () => {
     ] as const)
       expect(phone.view.queryByTitle(t(key))).toBeNull();
     phone.view.unmount();
+  });
+});
+
+// Task 8891d32a: a marked release says that it is a security update; an
+// ordinary one looks as before.
+describe("the security update notice in the office header", () => {
+  const release = (tag: string) => ({ tag, publishedAt: null, url: null });
+  const LATEST = release("v2026.9.10");
+  const ordinary: Status = { ...quiet, updateAvailable: true, latest: LATEST };
+  const marked: Status = { ...ordinary, securityUpdate: LATEST };
+  const newRelease = t("updateNotice.title.newRelease");
+  const notice = (view: ReturnType<typeof office>["view"]) =>
+    view.container.querySelector<HTMLElement>("[data-security-notice]");
+
+  it("shows the words on desktop and on a phone, also behind a newer ordinary release and over a due restart, and opens the Updates pane", async () => {
+    const behind: Status = {
+      ...ordinary,
+      securityUpdate: release("v2026.9.9"),
+      restartDue: true,
+      serverRestartDue: true,
+    };
+    for (const status of [marked, behind])
+      for (const isMobile of [false, true]) {
+        const { view, opened } = office(status, isMobile);
+        const el = notice(view);
+        expect([isMobile, el?.textContent]).toEqual([
+          isMobile,
+          t("updateNotice.pill.securityUpdate"),
+        ]);
+        expect(
+          view.queryAllByTitle(t("updateNotice.title.securityUpdate")).length,
+        ).toBe(1);
+        expect(view.queryAllByTitle(newRelease).length).toBe(0);
+        await act(async () => {
+          fireEvent.click(el!);
+        });
+        expect(opened()).toBe(1);
+        view.unmount();
+      }
+  });
+
+  it("has its own colour on desktop, and an ordinary release says nothing of security", () => {
+    const plain = office(ordinary, false).view;
+    expect(notice(plain) === null).toBe(true);
+    const color = plain.getByTitle(newRelease).style.color;
+    expect(color).not.toBe("");
+    plain.unmount();
+    const phone = office(ordinary, true).view;
+    expect(notice(phone) === null).toBe(true);
+    // A phone shows an ordinary release as a dot, with no words.
+    expect(phone.getByTitle(newRelease).textContent).toBe("");
+    phone.unmount();
+    const { view } = office(marked, false);
+    const own = notice(view)?.style.color;
+    expect(own).toBeTruthy();
+    expect(own).not.toBe(color);
+    view.unmount();
+  });
+
+  // The notice needs the room of the counts' words at 320 px.
+  it("on a phone, moves the counts' words to their titles while the notice shows", () => {
+    const labels = [
+      t("office.status.working"),
+      t("office.status.errShort"),
+    ] as const;
+    const counts = (security: boolean) => {
+      const view = render(
+        onLanguage(
+          null,
+          createElement(MobileHeader, {
+            counts: { working: 12, error: 3 },
+            actions: [],
+            updateAvailable: true,
+            security,
+          }),
+          {},
+        ),
+      );
+      const row = view.container.querySelector("[data-bar-counts]")!;
+      const titles = [...row.querySelectorAll("[title]")].map((el) =>
+        el.getAttribute("title")!,
+      );
+      const seen = {
+        text: row.textContent!.replace(/\s/g, ""),
+        titled: labels.map((l) => titles.some((title) => title.includes(l))),
+      };
+      view.unmount();
+      return seen;
+    };
+    expect(counts(true)).toEqual({ text: "123", titled: [true, true] });
+    expect(counts(false).text).toBe(`12${labels[0]}3${labels[1]}`);
   });
 });
 

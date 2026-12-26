@@ -930,6 +930,8 @@ Cosas que puedes hacer por él:
     "No se pudo generar el enlace de dispositivo",
 
   "settings.update.newRelease": "Nueva versión disponible",
+  "settings.update.securityLine":
+    "Esta actualización corrige un problema de seguridad grave. Instálala pronto.",
   "settings.update.upToDateTitle": "Actualizado",
   "settings.update.upToDate": "Esta oficina está actualizada.",
   "settings.update.refresh": "Comprobar",
@@ -5729,8 +5731,10 @@ Cosas que puedes hacer por él:
     "Ejecuta `{command}` en el terminal integrado.",
   "updateNotice.pill.updateAvailable": "hay una actualización",
   "updateNotice.pill.newRelease": "nueva versión",
+  "updateNotice.pill.securityUpdate": "actualización de seguridad",
   "updateNotice.pill.mainAhead": "main +{count}",
   "updateNotice.title.newRelease": "Hay una versión nueva",
+  "updateNotice.title.securityUpdate": "Hay una actualización de seguridad",
   "updateNotice.title.mainAhead": "Hay commits más nuevos en main",
   "updateNotice.pill.restartDue": "reinicio pendiente",
   "updateNotice.title.restartDue": "Reinicio pendiente",

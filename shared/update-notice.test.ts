@@ -1,6 +1,14 @@
 import { describe, expect, it } from "bun:test";
-import { computeCommitStatus } from "../server/update-checker.ts";
-import { buildCommitNotice, type CommitNotice } from "./update-notice.ts";
+import {
+  computeCommitStatus,
+  computeReleaseStatus,
+  computeSecurityFloor,
+} from "../server/update-checker.ts";
+import {
+  buildCommitNotice,
+  securityUpdateDue,
+  type CommitNotice,
+} from "./update-notice.ts";
 import { translatorFor } from "./i18n/translate.ts";
 import {
   SUPPORTED_LANGUAGES,
@@ -123,5 +131,69 @@ describe("commit-mode notice decisions", () => {
         translatorFor(code).tn("updateNotice.drift.bleedingEdge", 1),
       );
     }
+  });
+});
+
+// Task 8891d32a. The status comes from the server's own rule, so the two ends
+// of `securityUpdate` are checked together.
+describe("securityUpdateDue", () => {
+  // The releases that exist, newest last: [tag, marked].
+  function status(running: string, releases: [string, boolean][]) {
+    const latest = releases[releases.length - 1][0];
+    return computeReleaseStatus(
+      { release: running, version: running },
+      { tag: latest, publishedAt: null, url: null },
+      computeSecurityFloor(
+        running,
+        releases.map(([tag, security]) => ({
+          tag,
+          security,
+          publishedAt: null,
+          url: null,
+        })),
+      ),
+    );
+  }
+
+  it("is true for a marked release this office does not have, also behind a newer ordinary one", () => {
+    const [old, next, last] = ["v2026.9.1", "v2026.9.8", "v2026.9.9"];
+    const due = (running: string, releases: [string, boolean][]) =>
+      securityUpdateDue(status(running, releases));
+    expect({
+      marked: due(old, [[next, true]]),
+      markedBehindOrdinary: due(old, [
+        [next, true],
+        [last, false],
+      ]),
+      ordinary: due(old, [[next, false]]),
+      // It runs the marked release, and an ordinary one is out.
+      hasTheMarkedOne: due(next, [
+        [next, true],
+        [last, false],
+      ]),
+      upToDate: due(next, [[next, true]]),
+    }).toEqual({
+      marked: true,
+      markedBehindOrdinary: true,
+      ordinary: false,
+      hasTheMarkedOne: false,
+      upToDate: false,
+    });
+  });
+
+  it("is false with no update to offer, for a source checkout, and with no status", () => {
+    const marked = status("v2026.9.1", [["v2026.9.8", true]]);
+    expect(securityUpdateDue({ ...marked, updateAvailable: false })).toBe(
+      false,
+    );
+    const checkout = computeCommitStatus(
+      { release: "v2026.9.1", sha },
+      "v2026.9.1",
+      rel("v2026.9.8"),
+      cmp(2),
+    );
+    expect(checkout.updateAvailable).toBe(true);
+    expect(securityUpdateDue(checkout)).toBe(false);
+    expect(securityUpdateDue(null)).toBe(false);
   });
 });
