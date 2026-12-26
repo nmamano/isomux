@@ -7,12 +7,8 @@
 import { describe, it, expect } from "bun:test";
 import { Marked } from "marked";
 import type { LogEntry } from "../../shared/types.ts";
-import {
-  chatCopyText,
-  describeMessageSender,
-  senderIsHuman,
-  serializeEntries,
-} from "./LogEntryCard.tsx";
+import { chatCopyText, serializeEntries } from "./chat-copy.ts";
+import { describeMessageSender, senderIsHuman } from "./message-sender.tsx";
 import { translatorFor } from "../../shared/i18n/translate.ts";
 import { formatApiTokenDevice } from "../../shared/identity.ts";
 import { NO_UPDATE } from "../../shared/no-update.ts";

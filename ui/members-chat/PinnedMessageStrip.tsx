@@ -6,7 +6,7 @@ import {
 } from "../../shared/members-chat.ts";
 import { formatNumber } from "../../shared/i18n/number.ts";
 import { useI18n } from "../i18n.tsx";
-import { UserMessage } from "../log-view/LogEntryCard.tsx";
+import { UserMessage } from "../log-view/MessageCards.tsx";
 import { InlineMarkdown } from "./InlineMarkdown.tsx";
 import { ReplyQuote } from "./ReplyQuote.tsx";
 import { MessageActions } from "./MessageActions.tsx";

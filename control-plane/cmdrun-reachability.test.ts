@@ -1,6 +1,6 @@
 // The audit's premise, pinned to the code the audit was about.
 //
-// `PROVISIONER_REACHABLE` in `roles.ts` says which verbs the deployed command
+// `PROVISIONER_REACHABLE` in `roles-reachable.ts` says which verbs the deployed command
 // reaches, and the grant matrix is derived from it. That claim rests on a
 // SET - which handlers the tick loop registers, and which non-handler surfaces
 // `cmdRun` drives - and a verb list cannot state its own premise. Before this
@@ -30,7 +30,7 @@ import {
   AUDITED_PROVIDER_HANDLER_KINDS,
   AUDITED_MAIL_HANDLER_KINDS,
   AUDITED_STRIPE_HANDLER_KINDS,
-} from "./roles.ts";
+} from "./roles-audited.ts";
 import {
   PROVIDER_DEPENDENT_KINDS,
   type ProviderVerbs,

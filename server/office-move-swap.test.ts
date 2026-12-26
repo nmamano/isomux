@@ -1070,11 +1070,16 @@ describe("finish's dry run", () => {
 });
 
 describe("D7: every office-config.json key is classed", () => {
-  // The keys persistence.ts reads or writes, found in its source: a key a
+  // The keys server/persistence/ reads or writes, found in its source: a key a
   // later change adds must go in one of the two lists, or a move silently
   // carries a machine's value to another machine (or drops an office's).
-  it("each key persistence.ts reads or writes is in exactly one list", () => {
-    const src = readFileSync(join(import.meta.dir, "persistence.ts"), "utf8");
+  it("each key server/persistence reads or writes is in exactly one list", () => {
+    const parts = readdirSync(join(import.meta.dir, "persistence"))
+      .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
+      .map((name) => join("persistence", name));
+    const src = ["persistence.ts", ...parts]
+      .map((name) => readFileSync(join(import.meta.dir, name), "utf8"))
+      .join("\n");
     const keys = new Set<string>();
     for (const m of src.matchAll(/\braw\.(\w+)\b(?!\s*\()/g)) keys.add(m[1]);
     for (const m of src.matchAll(/readOfficeConfigRaw\(\)\.(\w+)/g))

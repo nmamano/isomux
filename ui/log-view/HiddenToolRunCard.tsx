@@ -19,7 +19,8 @@ import { StatusShape } from "../components/StatusShape.tsx";
 import { useI18n } from "../i18n.tsx";
 import { AgentAvatar } from "./chat-avatars.tsx";
 import type { HiddenRunTurn } from "./ChatTranscript.tsx";
-import { LogEntryCard, TurnCopyButton } from "./LogEntryCard.tsx";
+import { LogEntryCard } from "./LogEntryCard.tsx";
+import { TurnCopyButton } from "./bubble-corner.tsx";
 import {
   hiddenRunCounts,
   hiddenRunPeers,

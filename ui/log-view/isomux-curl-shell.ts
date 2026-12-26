@@ -435,9 +435,9 @@ export const TRAILING_COMMANDS = new Set([
 ]);
 
 // Characters of the raw command an UNCARDED Bash row shows in its collapsed
-// summary (extractToolSummary in LogEntryCard.tsx, which imports this).
+// summary (extractToolSummary in ToolCallCards.tsx, which imports this).
 // It lives here, not there, because MAX_TAIL_DISPLAY below is derived from it
-// and the dependency only points this way - LogEntryCard already imports this
+// and the dependency only points this way - ToolCallCards already imports this
 // module, so the reverse would be a cycle.
 export const BASH_RAW_SUMMARY_CHARS = 80;
 

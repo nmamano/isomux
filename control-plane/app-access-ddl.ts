@@ -1,10 +1,10 @@
 // The tables of app access: the OAuth grants that let an outside app (Claude,
 // ChatGPT, an agent) use the Isomux Cloud MCP at /mcp for one account (task
-// 9889a8f9). Kept out of store.ts for its size. store.ts splices APP_ACCESS_DDL
-// into SCHEMA, and bootstrap.ts migrateAppAccessTables runs it on an existing
-// database.
+// 9889a8f9). Kept out of store-schema.ts for its size. store-schema.ts splices
+// APP_ACCESS_DDL into SCHEMA, and bootstrap.ts migrateAppAccessTables runs it
+// on an existing database.
 
-/** The tables APP_ACCESS_DDL creates, for store.ts PRODUCT_TABLES. */
+/** The tables APP_ACCESS_DDL creates, for store-schema.ts PRODUCT_TABLES. */
 export const APP_ACCESS_TABLES = [
   "app_grants",
   "app_codes",

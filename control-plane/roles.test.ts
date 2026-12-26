@@ -11,33 +11,35 @@
 import { describe, expect, test } from "bun:test";
 import {
   ALL_VERBS,
+  provisionerMatrixAgainstReachable,
+  webMatrixAgainstReachable,
+  boundsAreExact,
+  failedClaims,
+  governedRoleCount,
+  judgeEffective,
+  readRolePosture,
+  residueIsInert,
+} from "./roles-readback.ts";
+import {
   PROVISIONER_BUDGET,
   PROVISIONER_GRANTS,
   PROVISIONER_POOL,
-  PROVISIONER_REACHABLE,
   PROVISIONER_ROLE,
-  provisionerMatrixAgainstReachable,
   UNALLOCATED_RESERVE,
   USABLE_CEILING,
   WEB_BUDGET,
   WEB_GRANTS,
   WEB_ROLE,
-  webMatrixAgainstReachable,
   WORST_CASE_AGGREGATE,
   assertIdentifier,
-  boundsAreExact,
-  failedClaims,
   grantKeys,
   grantMatrixStatements,
-  governedRoleCount,
-  judgeEffective,
-  readRolePosture,
-  residueIsInert,
   rolePostureStatements,
   type Bound,
-  type RolePosture,
   type TableGrant,
 } from "./roles.ts";
+import { PROVISIONER_REACHABLE } from "./roles-reachable.ts";
+import type { RolePosture } from "./roles-audited.ts";
 import { GOVERNED_SETTINGS } from "./store.ts";
 
 const BOUNDS = GOVERNED_SETTINGS;
@@ -505,7 +507,9 @@ describe("effective privilege, which is what the boundary is about", () => {
 });
 
 describe("the bootstrap report counts only EXACT governance", () => {
-  const facts = (over: Partial<import("./roles.ts").RoleFacts> = {}) => ({
+  const facts = (
+    over: Partial<import("./roles-readback.ts").RoleFacts> = {},
+  ) => ({
     present: true,
     connectionLimit: WEB_BUDGET,
     boundsExact: true,
@@ -518,7 +522,7 @@ describe("the bootstrap report counts only EXACT governance", () => {
     new Map([
       [WEB_ROLE, web],
       [PROVISIONER_ROLE, prov],
-    ] as [string, import("./roles.ts").RoleFacts][]);
+    ] as [string, import("./roles-readback.ts").RoleFacts][]);
 
   // A wrong limit, a stale role setting and an absent role each show the state
   // the old loose count could not see: SOME governance, not the right one.

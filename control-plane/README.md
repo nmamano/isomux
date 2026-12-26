@@ -665,7 +665,7 @@ grants are per table and per verb, and the absences are the point:
   correction the live run forced (see below).
 
 **The provisioner's matrix is EXACT, and a test says so in both directions.**
-`PROVISIONER_REACHABLE` in `roles.ts` is the audited call graph of the deployed
+`PROVISIONER_REACHABLE` in `roles-reachable.ts` is the audited call graph of the deployed
 command - every verb, with the line that issues it - and
 `provisionerMatrixAgainstReachable` compares it against the matrix at
 table-and-verb precision. MISSING is a 42501 waiting on a live path; EXCESS is a
@@ -713,13 +713,13 @@ half matters, because the verb the 2026-08-12 run was refused is reached from a
 surface rather than from a handler.
 
 **The web's matrix is EXACT the same way, since 2026-10-20.** `WEB_REACHABLE`
-is the audited call graph of the web app, and `webMatrixAgainstReachable`
+(`roles-reachable.ts`) is the audited call graph of the web app, and `webMatrixAgainstReachable`
 compares it with `WEB_GRANTS` in both directions. Before it, a facade change
 that called `recordOrdinaryCheckoutSession` reached `name_reservations` UPDATE
 without the grant, passed every suite, and failed in production on 2026-08-24.
 Its premise is pinned in `web-reachability.test.ts`: the test parses every
 shipped app file and requires the control-plane names it uses to equal
-`AUDITED_WEB_SURFACES`, and the facade's own `Store` calls to equal
+`AUDITED_WEB_SURFACES` (`roles-audited.ts`), and the facade's own `Store` calls to equal
 `AUDITED_WEB_STORE_CALLS`. Each pinned name is either cited in a
 `WEB_REACHABLE` entry or listed in `WEB_TABLE_FREE` with a reason.
 
@@ -787,7 +787,7 @@ ambiguous or unreadable all refuse.
 columns.** The required-COLUMN list names five tables; asking only about those
 would leave eight - `name_reservations` among them - able to be absent while a
 runtime process booted cleanly and failed at first use, which is the exact shape
-of the 2026-08-12 incident. The roster is `PRODUCT_TABLES` in `store.ts`, and
+of the 2026-08-12 incident. The roster is `PRODUCT_TABLES` in `store-schema.ts`, and
 `bootstrap.ts` re-exports it as `EXPECTED_TABLES` rather than keeping a second
 copy: the open-time check, the bootstrap evidence and the grant sweeps all read
 one list.

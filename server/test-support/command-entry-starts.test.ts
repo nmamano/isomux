@@ -1,7 +1,7 @@
 // What the chat entry of a member's typed command tells the page (task
 // 946a5301): metadata.clientMessageId, the send that it shows, and
 // metadata.starts, what it starts. A call reads both to know whose turn runs
-// (ui/voice-call/call.test.ts).
+// (ui/voice-call/call-commands.test.ts).
 //
 // Seam: the DI manager with FakeBackend. The entries and the agent's states
 // are the frames that a page gets.

@@ -7,7 +7,7 @@ import { setUpDomTestFile } from "../test-support/dom.ts";
 setUpDomTestFile();
 const { fireEvent, render } = await import("@testing-library/react");
 const { createElement } = await import("react");
-const { EditableUserMessage, UserMessage } = await import("./LogEntryCard.tsx");
+const { EditableUserMessage, UserMessage } = await import("./MessageCards.tsx");
 const { setRecording, setRecordingRules } =
   await import("../recording-mode.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");

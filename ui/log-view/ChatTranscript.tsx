@@ -11,12 +11,9 @@ import {
 } from "react";
 import type { AgentState, LogEntry } from "../../shared/types.ts";
 import { isNoUpdateReply } from "../../shared/no-update.ts";
-import {
-  LogEntryCard,
-  type RunDeniedCommand,
-  RawToolCallGroupCard,
-  senderIsHuman,
-} from "./LogEntryCard.tsx";
+import { LogEntryCard, RawToolCallGroupCard } from "./LogEntryCard.tsx";
+import type { RunDeniedCommand } from "./PermissionDeniedCard.tsx";
+import { senderIsHuman } from "./message-sender.tsx";
 import {
   buildToolEntryIndex,
   DetachedSubagentSteps,

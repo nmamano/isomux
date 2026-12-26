@@ -15,7 +15,7 @@ const { act, fireEvent, render, waitFor } =
   await import("@testing-library/react");
 const { createElement } = await import("react");
 const { LogView } = await import("./LogView.tsx");
-const { chatCopyText } = await import("./LogEntryCard.tsx");
+const { chatCopyText } = await import("./chat-copy.ts");
 const { onLanguage } = await import("../test-support/language-fixture.tsx");
 const { setApiShim } = await import("../api.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");

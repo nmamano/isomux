@@ -236,7 +236,7 @@ describe("parseIsomuxCurl", () => {
   // The safety property the removed length cap used to provide, now pinned
   // directly: whatever the card elides, the raw row it replaces would have
   // elided too. This reads BASH_RAW_SUMMARY_CHARS rather than restating 80, so
-  // widening the raw summary in LogEntryCard.tsx without revisiting
+  // widening the raw summary in ToolCallCards.tsx without revisiting
   // MAX_TAIL_DISPLAY fails here instead of silently narrowing the card.
   test("displayed tail never shows less than the raw collapsed row would", () => {
     const longTail = `| jq '${"x".repeat(300)}'`;

@@ -4,7 +4,7 @@ import {
   describeMessageSender,
   isViewerMessage,
   senderIsHuman,
-} from "./LogEntryCard.tsx";
+} from "./message-sender.tsx";
 
 export interface VerticalRect {
   top: number;

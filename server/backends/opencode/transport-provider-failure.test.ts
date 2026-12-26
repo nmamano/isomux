@@ -1,6 +1,6 @@
 // How the transport words a failed provider turn (T10): the provider's refusal,
 // the sign-in, and a model that is gone or not served. Usage limits:
-// transport-usage-limit.test.ts. A lost server: transport-failure.test.ts.
+// transport-usage-limit.test.ts. A lost server: transport-deadlines.test.ts.
 
 import { afterEach, describe, expect, it } from "bun:test";
 import {

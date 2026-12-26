@@ -112,7 +112,7 @@ still ask. The edge rules (the managed Caddyfile, the Kubernetes ingress) stay.
 | Self-hosted with an operator's own proxy | `same-host` | The operator sets the key. `docs/hosting-reference.md` says so, and says that the proxy must send `X-Forwarded-For`. |
 
 The server reads `trustedProxy` once at boot from `office-config.json`
-(`server/persistence.ts`, next to `networkBind`). An unknown value counts as
+(`server/persistence/office-config.ts`, next to `networkBind`). An unknown value counts as
 `none` and the server logs it.
 
 ## What breaks, and for whom

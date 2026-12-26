@@ -9,7 +9,8 @@ import { setUpDomTestFile } from "../test-support/dom.ts";
 setUpDomTestFile();
 
 const { render } = await import("@testing-library/react");
-const { LogEntryCard, UserMessage } = await import("./LogEntryCard.tsx");
+const { LogEntryCard } = await import("./LogEntryCard.tsx");
+const { UserMessage } = await import("./MessageCards.tsx");
 const { PinnedMessageStrip } =
   await import("../members-chat/PinnedMessageStrip.tsx");
 const { ReplyQuote } = await import("../members-chat/ReplyQuote.tsx");

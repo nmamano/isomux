@@ -29,14 +29,16 @@ import {
   PROVISIONER_ROLE,
   WEB_ROLE,
   grantKeys,
+  runtimeRoles,
+} from "./roles.ts";
+import {
   matrixSql,
   residueIsInert,
   roleIdentitySql,
-  runtimeRoles,
   type RoleIdentity,
   type MatrixRow,
-  type RolePosture,
-} from "./roles.ts";
+} from "./roles-readback.ts";
+import type { RolePosture } from "./roles-audited.ts";
 import {
   LOCAL_DATABASE_URL,
   PG_DROP_DATABASE_HOOK_TIMEOUT_MS,

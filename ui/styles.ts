@@ -93,7 +93,7 @@ ${emitThemesCss()}
     font-size: 13px; line-height: 1.7; color: var(--text-secondary);
     transform: translate(0); overflow: clip; overflow-clip-margin: 2px;
   }
-  /* The corner (BubbleCorner in ui/log-view/LogEntryCard.tsx) paints above
+  /* The corner (BubbleCorner in ui/log-view/bubble-corner.tsx) paints above
      the reply, and an open Speak error above the next bubble's corner. */
   .bubble-corner { position: relative; z-index: 1; }
   .bubble-corner:has([role="alert"]) { z-index: 2; }
@@ -120,7 +120,7 @@ ${emitThemesCss()}
     background: var(--bg-code-block); border-radius: 8px; border: 1px solid var(--border-subtle);
   }
   /* A chat bubble floats its date and buttons top right (BubbleCorner in
-     ui/log-view/LogEntryCard.tsx). A box that scrolls is a block formatting
+     ui/log-view/bubble-corner.tsx). A box that scrolls is a block formatting
      context, and a browser narrows one beside a float, so these blocks start
      below the float and keep the full width. */
   .code-block-wrapper, .md-content .table-wrapper, .md-content .mermaid-wrapper,

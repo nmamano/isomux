@@ -1,8 +1,9 @@
 // The tables of Hosted Isomux's mail relay (task 3be8a01f part 6), kept out of
-// store.ts for its size. store.ts splices MAIL_RELAY_DDL into SCHEMA, and
-// bootstrap.ts migrateMailRelayTables runs it on an existing database.
+// store-schema.ts for its size. store-schema.ts splices MAIL_RELAY_DDL into
+// SCHEMA, and bootstrap.ts migrateMailRelayTables runs it on an existing
+// database.
 
-/** The tables MAIL_RELAY_DDL creates, for store.ts PRODUCT_TABLES. */
+/** The tables MAIL_RELAY_DDL creates, for store-schema.ts PRODUCT_TABLES. */
 export const MAIL_RELAY_TABLES = [
   "mail_relay_keys",
   "mail_relay_days",

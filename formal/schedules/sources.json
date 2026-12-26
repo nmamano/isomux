@@ -45,7 +45,7 @@
       }
     },
     {
-      "path": "server/persistence.ts",
+      "path": "server/persistence/agents.ts",
       "symbols": {
         "saveAgents": "59a94cc95fe36c0dbc47d1c5d32efb96ecc94218b1528d3056d62070a8ee2a7e"
       }

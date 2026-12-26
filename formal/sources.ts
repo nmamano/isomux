@@ -3,7 +3,7 @@
 // (formal/nightly.ts) compares the fingerprints with main and files a task
 // when the code moved; formal/sources.test.ts checks that every listed path
 // and symbol still resolves, and that a commit that changes a manifest
-// carries the fingerprints of its own code (staleRecords). formal/README.md,
+// leaves no new stale fingerprint in it (staleRecords). formal/README.md,
 // "How a model stays in step with the code".
 //
 //   bun formal/sources.ts record <model> [--at <rev>]
@@ -426,16 +426,41 @@ export function gitRead(
   };
 }
 
-// A manifest the last commit changed whose fingerprints are not those of its
-// own tree: drift items, or a recordedAt that is not in HEAD's history.
+// A manifest the last commit changed and left with new stale fingerprints:
+// drift items, or a recordedAt that is not in HEAD's history.
 export type StaleRecord =
   | { model: string; items: DriftItem[] }
   | { model: string; recordedAt: string; notInHistory: true };
+
+// What a drift item was compared with: the symbol ("" for a whole file) and
+// the fingerprint the manifest gives it, without the path.
+function recordKey(manifest: Manifest, item: DriftItem): string {
+  const { symbol } = item;
+  const fps = manifest.sources
+    .filter((s) => s.path === item.path)
+    .map((s) => (symbol === undefined ? s.file : s.symbols?.[symbol]));
+  return JSON.stringify([symbol ?? "", fps.find((fp) => fp !== undefined)]);
+}
+
+// The records of a model's manifest at HEAD^ that HEAD^'s own code did not
+// match.
+async function staleBefore(dir: string, model: string): Promise<Set<string>> {
+  const read = gitRead("HEAD^", {}, dir);
+  const text = read(undefined, `formal/${model}/sources.json`);
+  if (text === null) return new Set();
+  const manifest = JSON.parse(text) as Manifest;
+  const items = await drift(manifest, read, dir);
+  return new Set(items.map((d) => recordKey(manifest, d)));
+}
 
 // The CI check of the records: for each model of this repository whose
 // formal/<model>/sources.json differs between HEAD^ and the working tree of
 // <dir>, the drift against the working tree (or at its recordedAt). At the
 // merge the squash is one commit on main, so HEAD^..HEAD is the whole task.
+// A record that was already stale at HEAD^ and keeps its fingerprint is left
+// out, at any path: a commit that only moves listed code edits the manifest's
+// paths, and the drift from before stays the nightly's. A manifest with a
+// recordedAt gets no such pass: it claims a read at that commit.
 // Throws when <dir> is not a git work tree or HEAD has no parent.
 export async function staleRecords(dir: string): Promise<StaleRecord[]> {
   const git = (...args: string[]) =>
@@ -494,7 +519,11 @@ export async function staleRecords(dir: string): Promise<StaleRecord[]> {
         continue;
       }
     }
-    const items = await drift(manifest, gitRead(rev, {}, dir), dir);
+    let items = await drift(manifest, gitRead(rev, {}, dir), dir);
+    if (items.length > 0 && rev === undefined) {
+      const before = await staleBefore(dir, model);
+      items = items.filter((d) => !before.has(recordKey(manifest, d)));
+    }
     if (items.length > 0) out.push({ model, items });
   }
   return out;

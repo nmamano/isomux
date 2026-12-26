@@ -2,6 +2,8 @@
 // fake server, for the tests of the stream deadline, its recovery, a dropped
 // stream and the progress check. Nothing here is product code.
 import {
+  OPENCODE_EVENT_STREAM_LOST_FAILURE,
+  OPENCODE_SERVER_UNRESPONSIVE_FAILURE,
   OpenCodeTransport,
   type OpenCodeErrorContext,
   type OpenCodeStreamDrop,
@@ -20,6 +22,7 @@ import {
   type FakeLeaseOptions,
   type FakeOptions,
 } from "./fake-opencode-v2.ts";
+import { OPENCODE_ADOPTION_HEALTH_TIMEOUT_MS as PROBE_MS } from "./server-health.ts";
 import type { NormalizedEvent } from "../types.ts";
 import { evaluateProposedAction } from "../../safety-policy.ts";
 import type { LogText } from "../../../shared/i18n/log-message.ts";
@@ -160,4 +163,24 @@ export async function stepClockUntil(
     await settleUntil(done, 50);
   }
   await settleUntil(() => false);
+}
+
+// How a turn ends on a server that stopped answering, and on a lost stream.
+export const unresponsive = {
+  kind: "turn_completed",
+  status: "failed",
+  error: OPENCODE_SERVER_UNRESPONSIVE_FAILURE,
+} as const;
+export const streamLost = {
+  kind: "turn_completed",
+  status: "failed",
+  error: OPENCODE_EVENT_STREAM_LOST_FAILURE,
+} as const;
+
+// The pre-stream deadline on a frozen server: the bound, and then the bound
+// of the health probe it sends.
+export async function missPreStreamDeadline(turn: Driven): Promise<void> {
+  turn.clock.advance(DEADLINE_MS);
+  await settleUntil(() => false);
+  turn.clock.advance(PROBE_MS);
 }

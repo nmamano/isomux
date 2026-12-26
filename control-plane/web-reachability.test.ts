@@ -1,6 +1,6 @@
 // The web audit's premise, pinned to the code the audit was about.
 //
-// `WEB_REACHABLE` in `roles.ts` says which verbs the web app reaches, and
+// `WEB_REACHABLE` in `roles-reachable.ts` says which verbs the web app reaches, and
 // `WEB_GRANTS` is compared to it. That claim rests on a SET - the
 // control-plane names the shipped app calls - and a verb list cannot state its
 // own premise. On 2026-08-24 the facade started to call
@@ -24,9 +24,9 @@ import ts from "typescript";
 import {
   AUDITED_WEB_STORE_CALLS,
   AUDITED_WEB_SURFACES,
-  WEB_REACHABLE,
   WEB_TABLE_FREE,
-} from "./roles.ts";
+} from "./roles-audited.ts";
+import { WEB_REACHABLE } from "./roles-reachable.ts";
 import { Store } from "./store.ts";
 
 const CONTROL_PLANE = import.meta.dir;

@@ -1,7 +1,7 @@
-// The tables of the enterprise accounts, kept out of store.ts for its size.
-// store.ts splices ENTERPRISE_DDL into SCHEMA.
+// The tables of the enterprise accounts, kept out of store-schema.ts for
+// its size. store-schema.ts splices ENTERPRISE_DDL into SCHEMA.
 
-/** The tables ENTERPRISE_DDL creates, for store.ts PRODUCT_TABLES. */
+/** The tables ENTERPRISE_DDL creates, for store-schema.ts PRODUCT_TABLES. */
 export const ENTERPRISE_TABLES = [
   "enterprise_accounts",
   "enterprise_offices",

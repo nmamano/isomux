@@ -39,7 +39,7 @@ export function ExternalAccessPane({
   // unsaved state). The parent page calls `closeRef.current(after?)` before
   // navigating away; the card gates on its own "Discard unsaved changes?"
   // prompt and runs `after` once the close is committed. Same contract as
-  // UserSettingsView's UserEditPanel.
+  // UserEditPanel.
   closeRef?: React.MutableRefObject<((after?: () => void) => void) | null>;
 }) {
   return <ExternalAccessSection closeRef={closeRef} />;

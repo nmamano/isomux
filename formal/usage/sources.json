@@ -1,7 +1,7 @@
 {
   "sources": [
     {
-      "path": "server/persistence.ts",
+      "path": "server/persistence/sessions.ts",
       "symbols": {
         "loadSessionsMap": "8cac8a14a51cb6a4bbc2ea8a929df53a36883cc5cac6d22e5c715aaeb278e1fd",
         "saveSessionsMap": "6677f754124540f6aedf3f69585c8d744e0a624efcadeb0853a9de569061b826",

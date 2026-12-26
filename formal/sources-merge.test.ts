@@ -290,6 +290,53 @@ describe("staleRecords", () => {
     ]);
   });
 
+  // A task that moves listed code edits only the paths of a manifest. The
+  // drift that main already had stays the nightly's task: a new fingerprint
+  // would say that someone read the change against the model.
+  const MOVED = "server/x/y.ts";
+  async function driftedRepo() {
+    const r = gitRepo();
+    r.commit({ [CODE]: F, "formal/m/sources.json": await recorded(r.dir, F) });
+    r.commit({ [CODE]: MAIN });
+    const moved = (await recorded(r.dir, F)).replace(CODE, MOVED);
+    return { ...r, moved };
+  }
+
+  it("passes a commit that only moves listed code, with a symbol that was stale before it", async () => {
+    const r = await driftedRepo();
+    r.commit({
+      [CODE]: null,
+      [MOVED]: MAIN,
+      "formal/m/sources.json": r.moved,
+    });
+    expect(await staleRecords(r.dir)).toEqual([]);
+  });
+
+  it("reports a symbol that the move itself changed, and not the one that was stale before it", async () => {
+    const r = await driftedRepo();
+    r.commit({
+      [CODE]: null,
+      [MOVED]: SQUASH,
+      "formal/m/sources.json": r.moved,
+    });
+    expect(await staleRecords(r.dir)).toEqual([
+      { model: "m", items: [{ path: MOVED, symbol: "beta", kind: "changed" }] },
+    ]);
+  });
+
+  it("reports a new wrong fingerprint of a symbol that was stale before", async () => {
+    const r = await driftedRepo();
+    r.commit({
+      "formal/m/sources.json": await recorded(
+        r.dir,
+        F.replace("x + 1", "x + 3"),
+      ),
+    });
+    expect(await staleRecords(r.dir)).toEqual([
+      { model: "m", items: [{ path: CODE, symbol: "alpha", kind: "changed" }] },
+    ]);
+  });
+
   it("throws outside a git work tree, and when HEAD has no parent", async () => {
     const plain = tempDir();
     write(plain, CODE, F);

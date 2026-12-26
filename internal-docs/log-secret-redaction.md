@@ -6,7 +6,7 @@ It does not rewrite history or change the safety hook or system prompt.
 ## Entry paths
 
 The pure scanner is in server/log-redaction.ts. The failure wrapper is
-prepareLogEntry in server/persistence.ts. It returns the original entry on
+prepareLogEntry in server/persistence/transcripts.ts. It returns the original entry on
 failure and logs one fixed sentence with the entry id and kind, without the
 exception or payload.
 
@@ -59,7 +59,7 @@ not a guarantee that logs are free of secrets.
 The audit searched server sources for appendFile, writeFile, Bun.write,
 JSON.stringify(entry), appendLog and appendRunLog, then followed the manager
 callers and cache/event writes. It found two conversation JSONL writers:
-server/persistence.ts:appendLog and
+server/persistence/transcripts.ts:appendLog and
 server/cronjob-persistence.ts:appendRunLog.
 
 Other surfaces checked:
@@ -72,7 +72,7 @@ Other surfaces checked:
 - Permission audit: AgentManager sends permission summaries through addLogEntry
   as system entries. Claude's bypass notice becomes a system_text event.
   These are covered by the normal log path.
-- Attachments: persistence.ts:saveFile writes the original file bytes.
+- Attachments: persistence/uploads.ts:saveFile writes the original file bytes.
   The scanner checks attachment metadata on entries, not file contents.
 - Backups: server/backup.ts copies existing state as it is. It copies logs and
   backend transcripts without transforming them; old secrets can remain.

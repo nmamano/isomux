@@ -1,6 +1,6 @@
 // The subscriptions columns behind the price-against-plan check (task
-// 644649b3), kept out of store.ts for its size. store.ts splices the DDL into
-// SCHEMA after the subscriptions table, and bootstrap.ts
+// 644649b3), kept out of store-schema.ts for its size. store-schema.ts splices
+// the DDL into SCHEMA after the subscriptions table, and bootstrap.ts
 // migrateSubscriptionItemPriceColumns runs the same text on an existing
 // database.
 

@@ -1,9 +1,9 @@
 // A stream that drops mid-turn, by a reset or a clean end (task ae32f2e9,
 // GitHub #103). One OpenCode server serves many agents, so one reset must not
 // fail every turn on it. A turn that OpenCode took moves to a new stream, as
-// after a silence (transport-failure.test.ts), at most twice. A drop is no
+// after a silence (transport-silence.test.ts), at most twice. A drop is no
 // evidence that the server froze: it never marks the server. The cleanup of a
-// turn that a drop fails is in transport-failure.test.ts.
+// turn that a drop fails is in transport-turn-end.test.ts.
 import { afterEach, expect, it } from "bun:test";
 import {
   OPENCODE_EVENT_STREAM_LOST_FAILURE,

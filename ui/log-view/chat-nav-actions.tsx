@@ -35,7 +35,7 @@ import {
   chatCopyEntries,
   chatCopyText,
   type ChatCopyScope,
-} from "./LogEntryCard.tsx";
+} from "./chat-copy.ts";
 import type { ChatCopyFormat } from "./plain-copy.ts";
 import type { useSidePanels } from "./side-panels.tsx";
 

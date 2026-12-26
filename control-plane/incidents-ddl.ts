@@ -1,7 +1,8 @@
-// The tables of the critical-issue status pages, kept out of store.ts for its
-// size. store.ts splices INCIDENTS_DDL into SCHEMA.
+// The tables of the critical-issue status pages, kept out of
+// store-schema.ts for its size. store-schema.ts splices INCIDENTS_DDL into
+// SCHEMA.
 
-/** The tables INCIDENTS_DDL creates, for store.ts PRODUCT_TABLES. */
+/** The tables INCIDENTS_DDL creates, for store-schema.ts PRODUCT_TABLES. */
 export const INCIDENT_TABLES = [
   "status_customers",
   "incidents",

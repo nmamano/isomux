@@ -12,7 +12,7 @@ import {
 } from "../components/dialog-styles.ts";
 import { AskLink, askAnswerText } from "./ask-link.tsx";
 import { fillTakenBackAnswer, givesAnswerBack } from "./ask-take-back.ts";
-import { SenderDevice, messagingSenderLabel } from "./LogEntryCard.tsx";
+import { SenderDevice, messagingSenderLabel } from "./message-sender.tsx";
 import { QueueChipText } from "./QueueChipText.tsx";
 import { sendQueueNow } from "./send-now.ts";
 

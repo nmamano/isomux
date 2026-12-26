@@ -75,7 +75,7 @@
       }
     },
     {
-      "path": "server/persistence.ts",
+      "path": "server/persistence/uploads.ts",
       "symbols": {
         "saveFile": "970a225cf0f2b3af4b28df61d08ca12df24e66978f3665a80dceb0a8e7614410"
       }

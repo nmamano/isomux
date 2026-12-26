@@ -12,7 +12,7 @@ setUpDomTestFile();
 
 const { act, fireEvent, render } = await import("@testing-library/react");
 const { FileViewCard } = await import("./FileViewCard.tsx");
-const { UserMessage } = await import("./LogEntryCard.tsx");
+const { UserMessage } = await import("./MessageCards.tsx");
 const { onLanguage } = await import("../test-support/language-fixture.tsx");
 const { asDevice, IPHONE_HOME_SCREEN, stubShareSheet } =
   await import("../test-support/ios-home-screen.ts");

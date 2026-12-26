@@ -41,10 +41,8 @@ import {
   type MatrixRow,
   type MatrixVerdict,
   type RoleIdentity,
-  type RolePosture,
   boundsAreExact,
   effectivePrivilegeSql,
-  grantMatrixStatements,
   judgeEffective,
   judgeMatrix,
   matrixSql,
@@ -55,6 +53,10 @@ import {
   roleIdentitySql,
   governedRoleCount,
   readRolePosture,
+} from "./roles-readback.ts";
+import type { RolePosture } from "./roles-audited.ts";
+import {
+  grantMatrixStatements,
   rolePostureStatements,
   runtimeRoles,
   validateRuntimeRoster,

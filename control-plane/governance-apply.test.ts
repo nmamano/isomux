@@ -37,19 +37,21 @@ import {
   ALL_VERBS,
   type EffectiveRow,
   type MatrixRow,
-  PROVISIONER_BUDGET,
-  PROVISIONER_GRANTS,
-  PROVISIONER_ROLE,
-  type RolePosture,
-  WEB_BUDGET,
-  WEB_GRANTS,
-  WEB_ROLE,
   boundsAreExact,
   effectivePrivilegeSql,
   judgeEffective,
   judgeMatrix,
   matrixSql,
+} from "./roles-readback.ts";
+import {
+  PROVISIONER_BUDGET,
+  PROVISIONER_GRANTS,
+  PROVISIONER_ROLE,
+  WEB_BUDGET,
+  WEB_GRANTS,
+  WEB_ROLE,
 } from "./roles.ts";
+import type { RolePosture } from "./roles-audited.ts";
 import { GOVERNED_SETTINGS } from "./store.ts";
 import {
   LOCAL_DATABASE_URL,

@@ -45,7 +45,7 @@ import { useConfirmStep } from "../hooks/useConfirmStep.ts";
 import { ReplyQuote } from "./ReplyQuote.tsx";
 import { InlineMarkdown } from "./InlineMarkdown.tsx";
 import { ThumbsUpReaction } from "./ThumbsUpReaction.tsx";
-import { UserMessage, EditableUserMessage } from "../log-view/LogEntryCard.tsx";
+import { UserMessage, EditableUserMessage } from "../log-view/MessageCards.tsx";
 import { GhostGraphic } from "../office/ghostVariants.tsx";
 import { getDevice } from "../device-settings.ts";
 import {
