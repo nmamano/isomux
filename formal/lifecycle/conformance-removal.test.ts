@@ -103,6 +103,7 @@ function telegram() {
   cleanups.push(() => rmSync(stateRoot, { recursive: true, force: true }));
   const supervisor = createTelegramSupervisor({
     stateRoot,
+    paused: () => false,
     clock: {
       now: () => Date.now(),
       setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms),

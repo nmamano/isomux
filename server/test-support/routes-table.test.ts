@@ -887,8 +887,10 @@ const SPEC_ROUTE_CONTRACT: Record<
   // Company sign-in (task ab6183d8): invite:manage, so no agent, app or API
   // token points the office at another provider or connects an account.
   "companySignIn.get": { caps: ["invite:manage"], emits: [] },
+  "companySignIn.paused": { caps: ["invite:manage"], emits: [] },
   "companySignIn.set": { caps: ["invite:manage"], emits: [] },
   "companySignIn.setEnabled": { caps: ["invite:manage"], emits: [] },
+  "companySignIn.startEmpty": { caps: ["invite:manage"], emits: [] },
   "companySignIn.test": { caps: ["invite:manage"], emits: [] },
   "companyAccount.get": { caps: ["invite:manage"], emits: [] },
   "companyAccount.connect": { caps: ["invite:manage"], emits: [] },

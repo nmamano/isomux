@@ -170,12 +170,15 @@ interface Saved {
 function harness(
   bot: FakeBot,
   opts: {
+    clock?: typeof CLOCK;
     stateRoot?: string;
     routes?: TelegramRoute[];
     // The route's live check, read at each call.
     check?: (route: TelegramRoute) => TelegramRouteProblem | null;
     // The office's save fails (a disk error).
     saveThrows?: boolean;
+    // The members whom company sign-in paused, now.
+    paused?: Set<string>;
   } = {},
 ) {
   const stateRoot = opts.stateRoot ?? root();
@@ -188,12 +191,13 @@ function harness(
   const saved: Saved[] = [];
   const statuses: string[] = [];
   const moves: string[][] = [];
+  const paused = opts.paused ?? new Set<string>();
   // The member's routes, as the routes module would hold them: a move
   // rewrites the route's chat.
   let routes = opts.routes ?? [ROUTE];
   const deps = {
     stateRoot,
-    clock: CLOCK,
+    clock: opts.clock ?? CLOCK,
     api: bot.api,
     deliver: (
       userId: string,
@@ -205,6 +209,7 @@ function harness(
       return true;
     },
     routes: () => routes,
+    paused: (userId: string) => paused.has(userId),
     check: (_userId: string, route: TelegramRoute) =>
       opts.check?.(route) ?? null,
     moveChat: (userId: string, from: string, to: string) => {
@@ -243,6 +248,7 @@ function harness(
     saved,
     statuses,
     moves,
+    paused,
     setRoutes,
   };
 }
@@ -855,5 +861,248 @@ describe("telegram supervisor: what arrives", () => {
     h.supervisor.boot();
     await waitUntil(() => h.delivered.length === 1, "one delivery");
     expect(blockOf(h.delivered[0].text).messages[0].text).toBe("hi");
+  });
+});
+
+// Company sign-in paused the member (task ab6183d8).
+describe("telegram: a pause of the member", () => {
+  // As the real Bot API: each update from the offset on comes again until the
+  // offset passes it, and a poll with none waits for the next one.
+  function botApi(over: Partial<TelegramApi> = {}) {
+    const updates: TelegramUpdate[] = [];
+    const polls = new Set<() => void>();
+    const calls = { most: 0, polls: 0, sent: 0 };
+    const bot = fakeBot({
+      getUpdates: (offset, _seconds, signal) => {
+        calls.polls += 1;
+        const due = () => updates.filter((u) => u.update_id >= offset);
+        if (due().length > 0) return Promise.resolve(due());
+        return new Promise<TelegramUpdate[]>((resolve, reject) => {
+          const answer = () => {
+            polls.delete(answer);
+            resolve(due());
+          };
+          polls.add(answer);
+          calls.most = Math.max(calls.most, polls.size);
+          const abort = () => {
+            polls.delete(answer);
+            reject(new TelegramApiError("network", "aborted"));
+          };
+          if (signal?.aborted) abort();
+          else signal?.addEventListener("abort", abort, { once: true });
+        });
+      },
+      sendMessage: async () => {
+        calls.sent += 1;
+        return { messageId: 1 };
+      },
+      ...over,
+    });
+    let id = 0;
+    return {
+      bot,
+      calls,
+      open: () => polls.size,
+      say(text: string, more: Partial<TelegramMessage> = {}) {
+        id += 1;
+        updates.push({
+          update_id: id,
+          message: message(GROUP, id, text, more),
+        });
+        for (const answer of [...polls]) answer();
+      },
+    };
+  }
+  const texts = (h: { delivered: { text: string }[] }) =>
+    h.delivered.map((d) => blockOf(d.text).messages[0].text);
+  // The member's standing changes, and the office hears of it.
+  const begins = (h: ReturnType<typeof harness>) => {
+    h.paused.add("u1");
+    h.supervisor.pause("u1");
+  };
+  const ends = (h: ReturnType<typeof harness>) => {
+    h.paused.delete("u1");
+    h.supervisor.resume("u1");
+  };
+  const quiet = () => Bun.sleep(30);
+
+  test("ends the poll and refuses a send; the messages of the pause arrive once after it", async () => {
+    const tg = botApi();
+    const h = harness(tg.bot);
+    await h.supervisor.connect("u1", TOKEN_A);
+    tg.say("before");
+    await waitUntil(() => h.delivered.length === 1, "the first message");
+    begins(h);
+    await waitUntil(() => tg.open() === 0, "the poll ends");
+    expect(h.supervisor.status("u1")?.status).toEqual({ state: "connecting" });
+    tg.say("in the pause");
+    await quiet();
+    expect(texts(h)).toEqual(["before"]);
+    expect(h.supervisor.canSend("u1")).toBe(false);
+    await expect(h.supervisor.send("u1", ROUTE, "hello")).rejects.toThrow();
+    expect(tg.calls.sent).toBe(0);
+    ends(h);
+    await waitUntil(() => h.delivered.length === 2, "the missed message");
+    await waitUntil(() => tg.open() === 1, "the poll after it");
+    await quiet();
+    expect(texts(h)).toEqual(["before", "in the pause"]);
+    expect(h.supervisor.canSend("u1")).toBe(true);
+    await h.supervisor.send("u1", ROUTE, "hello");
+    expect([tg.calls.sent, tg.calls.most]).toEqual([1, 1]);
+  });
+
+  test("a message that comes before the office hears of the pause waits for its end", async () => {
+    const tg = botApi();
+    const h = harness(tg.bot);
+    await h.supervisor.connect("u1", TOKEN_A);
+    await waitUntil(() => tg.open() === 1, "the poll");
+    h.paused.add("u1");
+    tg.say("just after");
+    await quiet();
+    expect(texts(h)).toEqual([]);
+    h.supervisor.pause("u1");
+    await quiet();
+    ends(h);
+    await waitUntil(() => h.delivered.length === 1, "the message");
+    expect(texts(h)).toEqual(["just after"]);
+  });
+
+  test("a message whose file still loads when the pause begins waits for its end", async () => {
+    const file = Promise.withResolvers<Uint8Array>();
+    let downloads = 0;
+    const tg = botApi({
+      downloadFile: () => {
+        downloads += 1;
+        return file.promise as Promise<Uint8Array<ArrayBuffer>>;
+      },
+    });
+    const h = harness(tg.bot);
+    await h.supervisor.connect("u1", TOKEN_A);
+    tg.say("", {
+      text: undefined,
+      caption: "the plan",
+      document: { file_id: "f1", file_name: "plan.pdf" },
+    } as Partial<TelegramMessage>);
+    await waitUntil(() => downloads === 1, "the download");
+    begins(h);
+    file.resolve(new Uint8Array([7]));
+    await quiet();
+    expect([texts(h), h.saved]).toEqual([[], []]);
+    ends(h);
+    await waitUntil(() => h.delivered.length === 1, "the message");
+    await quiet();
+    expect([texts(h), h.saved.length]).toEqual([["the plan"], 1]);
+  });
+
+  test("the last of several calls wins, with one poll at most", async () => {
+    const tg = botApi();
+    const h = harness(tg.bot);
+    await h.supervisor.connect("u1", TOKEN_A);
+    // Not paused: nothing to start again.
+    ends(h);
+    await quiet();
+    expect([tg.open(), tg.calls.most]).toEqual([1, 1]);
+    begins(h);
+    ends(h);
+    begins(h);
+    begins(h);
+    await quiet();
+    expect(tg.open()).toBe(0);
+    const { polls } = tg.calls;
+    await quiet();
+    expect(tg.calls.polls).toBe(polls);
+    begins(h);
+    ends(h);
+    ends(h);
+    await waitUntil(() => tg.open() === 1, "the poll");
+    await quiet();
+    expect([tg.open(), tg.calls.most]).toEqual([1, 1]);
+  });
+
+  test("a start of the office in the pause starts no poll, and its end does", async () => {
+    const tg = botApi();
+    const h = harness(tg.bot, { paused: new Set(["u1"]) });
+    writeBot(h.stateRoot, "u1", {
+      id: "555",
+      username: "office_bot",
+      name: "Office",
+      token: TOKEN_A,
+      addedAt: 1,
+    });
+    h.supervisor.boot();
+    await quiet();
+    expect([tg.calls.polls, h.supervisor.canSend("u1")]).toEqual([0, false]);
+    expect(h.supervisor.status("u1")).toMatchObject({
+      id: "555",
+      status: { state: "connecting" },
+    });
+    ends(h);
+    tg.say("hello");
+    await waitUntil(() => h.delivered.length === 1, "the message");
+  });
+
+  test("a connect that is allowed before the pause and answers in it changes nothing; a disconnect works", async () => {
+    const me = Promise.withResolvers<void>();
+    let asked = 0;
+    const tg = botApi({
+      getMe: async () => {
+        asked += 1;
+        if (asked > 1) await me.promise;
+        return {
+          id: 555,
+          is_bot: true,
+          first_name: "Office",
+          username: "office_bot",
+        };
+      },
+    });
+    const h = harness(tg.bot);
+    await h.supervisor.connect("u1", TOKEN_A);
+    const late = h.supervisor.connect("u1", TOKEN_B).then(
+      () => "connected",
+      () => "refused",
+    );
+    begins(h);
+    me.resolve();
+    expect(await late).toBe("refused");
+    await quiet();
+    expect([readBot(h.stateRoot, "u1")?.token, tg.open()]).toEqual([
+      TOKEN_A,
+      0,
+    ]);
+    h.supervisor.disconnect("u1");
+    ends(h);
+    await quiet();
+    expect([readBot(h.stateRoot, "u1"), tg.open()]).toEqual([null, 0]);
+  });
+
+  test("a pause that ends before the office hears of it loses no message and stops nothing", async () => {
+    const tg = botApi();
+    // A failed hand-over waits before the next poll: 100 times faster here.
+    const setFast = (fn: () => void, ms: number) =>
+      CLOCK.setTimeout(fn, ms / 100);
+    const h = harness(tg.bot, { clock: { ...CLOCK, setTimeout: setFast } });
+    await h.supervisor.connect("u1", TOKEN_A);
+    await waitUntil(() => tg.open() === 1, "the poll");
+    h.paused.add("u1");
+    tg.say("in the pause");
+    await quiet();
+    expect(texts(h)).toEqual([]);
+    h.paused.delete("u1");
+    await waitUntil(() => h.delivered.length === 1, "the message");
+    // The position passed it.
+    await waitUntil(() => tg.open() === 1, "the poll after it");
+    expect(texts(h)).toEqual(["in the pause"]);
+  });
+
+  test("the end of a pause starts no poll in an office that stops", async () => {
+    const tg = botApi();
+    const h = harness(tg.bot);
+    await h.supervisor.connect("u1", TOKEN_A);
+    begins(h);
+    await h.supervisor.shutdown();
+    ends(h);
+    await quiet();
+    expect(tg.open()).toBe(0);
   });
 });

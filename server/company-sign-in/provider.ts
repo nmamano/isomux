@@ -5,7 +5,11 @@
 
 import { GOOGLE_ISSUER } from "../../shared/company-sign-in.ts";
 import * as oidc from "openid-client";
-import type { CompanySignInReason } from "../../shared/contract-shapes.ts";
+import type {
+  CompanyCheckFailure,
+  CompanySignInReason,
+} from "../../shared/contract-shapes.ts";
+import { isJson, type Json } from "./files.ts";
 import type { Groups } from "./rules.ts";
 import { entraTenant, providerHash, type CompanyProvider } from "./settings.ts";
 
@@ -23,12 +27,19 @@ export interface CompanyIdentity {
 export type ProviderFailure = {
   ok: false;
   reason: CompanySignInReason;
-  // The provider's error text, for an owner's test result only.
+  // The provider's error text, for owners only.
   detail: string | null;
 };
 
 export type ExchangeResult =
-  | { ok: true; identity: CompanyIdentity; refreshToken: string | null }
+  | {
+      ok: true;
+      identity: CompanyIdentity;
+      refreshToken: string | null;
+      // When the provider ends this sign-in, whatever the checks do; null when
+      // nobody knows. Of exchangeCode only: a refresh does not change it.
+      endsAt: number | null;
+    }
   | ProviderFailure;
 
 export interface AuthorizationRequest {
@@ -41,6 +52,10 @@ export interface AuthorizationRequest {
 }
 
 const TIMEOUT_SEC = 10;
+// Okta's own server ends each sign-in "strictly 90 days" after it, whatever the
+// refreshes do. An hour less, so that the office is first: a refusal of the
+// provider would pause the member as somebody who was removed.
+const OKTA_SIGN_IN_MS = (90 * 24 - 1) * 60 * 60 * 1000;
 const KEEP_DOCUMENT_MS = 60 * 60 * 1000;
 const MAX_DETAIL = 300;
 
@@ -94,6 +109,15 @@ function configOf(provider: CompanyProvider): Promise<oidc.Configuration> {
   return config;
 }
 
+// In the body when the provider takes it there. The header form
+// percent-encodes "-" and "_", and Okta then refuses a correct secret.
+const secretOf =
+  ({ clientSecret }: CompanyProvider): oidc.ClientAuth =>
+  (as, client, body, headers) =>
+    (as.token_endpoint_auth_methods_supported?.includes("client_secret_post")
+      ? oidc.ClientSecretPost(clientSecret)
+      : oidc.ClientSecretBasic(clientSecret))(as, client, body, headers);
+
 async function readDocument(
   provider: CompanyProvider,
 ): Promise<oidc.Configuration> {
@@ -101,17 +125,7 @@ async function readDocument(
     new URL(provider.issuer),
     provider.clientId,
     undefined,
-    // In the body when the provider takes it there. The header form
-    // percent-encodes "-" and "_", and Okta then refuses a correct secret.
-    (as, client, body, headers) =>
-      (as.token_endpoint_auth_methods_supported?.includes("client_secret_post")
-        ? oidc.ClientSecretPost(provider.clientSecret)
-        : oidc.ClientSecretBasic(provider.clientSecret))(
-        as,
-        client,
-        body,
-        headers,
-      ),
+    secretOf(provider),
     {
       execute: [oidc.enableNonRepudiationChecks],
       timeout: TIMEOUT_SEC,
@@ -235,8 +249,136 @@ export async function exchangeCode(
   } catch (err) {
     return whyOf(err);
   }
-  return identityOf(provider, config, answer, answer.claims()?.sub ?? null);
+  const endsAt = endOfSignIn(provider, config);
+  const sub = answer.claims()?.sub ?? null;
+  const result = await identityOf(provider, config, answer, sub);
+  return result.ok ? { ...result, endsAt } : result;
 }
+
+// Okta's own server has this token address. An authorization server that a
+// company made there has its id in the path, and IT sets its times.
+function endOfSignIn(
+  { issuer }: CompanyProvider,
+  config: oidc.Configuration,
+): number | null {
+  return config.serverMetadata().token_endpoint === `${issuer}/oauth2/v1/token`
+    ? Date.now() + OKTA_SIGN_IN_MS
+    : null;
+}
+
+export type CheckResultOfProvider =
+  | { kind: "groups"; groups: Groups }
+  // The provider refused the token itself.
+  | { kind: "refused"; detail: string | null }
+  | {
+      kind: "unknown";
+      reason: CompanyCheckFailure;
+      detail: string | null;
+    };
+
+// access_denied is Okta's answer for a person who has the app no more.
+const REFUSALS = ["invalid_grant", "interaction_required", "access_denied"];
+
+export interface CheckOptions {
+  // Whether a rule reads the groups. Only then the userinfo is asked for the
+  // groups that the ID token lacks.
+  needsGroups: boolean;
+  // Asked before each call that a stop of the office must not begin.
+  goesOn(): boolean;
+  // Runs as soon as the token answer is there and names no other account,
+  // before any other call, and also when the office then refuses the answer:
+  // the token that was sent works no more.
+  gotToken(token: string): void;
+}
+
+// One check: whether the provider still lets this account in.
+export async function checkRefresh(
+  provider: CompanyProvider,
+  refreshToken: string,
+  accountId: string,
+  options: CheckOptions,
+): Promise<CheckResultOfProvider> {
+  const unknown = ({ reason, detail }: ProviderFailure) =>
+    ({ kind: "unknown", reason, detail }) as const;
+  const opened = await open(provider);
+  if (!opened.ok) return unknown(opened);
+  if (!options.goesOn()) return unknown(failure("unreachable"));
+  const { config, tokenAnswer } = refreshConfig(provider, opened.config);
+  let answer: Tokens | null = null;
+  let failed = failure("provider_error");
+  try {
+    answer = await oidc.refreshTokenGrant(config, refreshToken);
+  } catch (err) {
+    failed = whyOf(err);
+    if (err instanceof oidc.ResponseBodyError && REFUSALS.includes(err.error))
+      return { kind: "refused", detail: failed.detail };
+  }
+  const { id_token: idToken, refresh_token: next } = tokenAnswer() ?? {};
+  const named = claimsIn(idToken);
+  if (named && accountIdOf(provider, named, String(named.sub)) !== accountId)
+    return { kind: "unknown", reason: "other_account", detail: null };
+  if (typeof next === "string" && next) options.gotToken(next);
+  if (!answer) return unknown(failed);
+  const lacks =
+    options.needsGroups &&
+    answer.claims()?.[provider.groupsClaim] === undefined;
+  if (lacks && !options.goesOn()) return unknown(failure("unreachable"));
+  const sub = subOfRefresh(provider, answer, accountId);
+  const result = await identityOf(provider, config, answer, sub, lacks);
+  return result.ok
+    ? { kind: "groups", groups: result.identity.groups }
+    : unknown(result);
+}
+
+// The configuration of one refresh. It keeps the token answer as it came: the
+// library throws an answer away that fails one of its checks. It does not read
+// the provider's keys: the ID token comes from the token endpoint itself over
+// TLS, which proves its sender (OpenID Connect Core, 3.1.3.7).
+function refreshConfig(provider: CompanyProvider, opened: oidc.Configuration) {
+  const config = new oidc.Configuration(
+    opened.serverMetadata(),
+    provider.clientId,
+    undefined,
+    secretOf(provider),
+  );
+  config.timeout = TIMEOUT_SEC;
+  let answer: Json | null = null;
+  config[oidc.customFetch] = async (url, options) => {
+    const response = await callProvider(url, options);
+    // The first good answer is the token endpoint's.
+    if (response.ok && !answer) {
+      const body: unknown = await response
+        .clone()
+        .json()
+        .catch(() => null);
+      if (isJson(body)) answer = body;
+    }
+    return response;
+  };
+  return { config, tokenAnswer: () => answer };
+}
+
+// What an ID token says, with no check of it.
+function claimsIn(idToken: unknown): Json | null {
+  if (typeof idToken !== "string") return null;
+  try {
+    const claims: unknown = JSON.parse(
+      Buffer.from(idToken.split(".")[1] ?? "", "base64url").toString(),
+    );
+    return isJson(claims) ? claims : null;
+  } catch {
+    return null;
+  }
+}
+
+// With no ID token in the answer, the userinfo names the person. Entra's says
+// no object id, and Entra always sends an ID token.
+const subOfRefresh = (
+  provider: CompanyProvider,
+  answer: Tokens,
+  accountId: string,
+): string | null =>
+  answer.claims()?.sub ?? (entraTenant(provider.issuer) ? null : accountId);
 
 // The answer must name `accountId`, the same account.
 export async function refreshIdentity(
@@ -253,10 +395,7 @@ export async function refreshIdentity(
   } catch (err) {
     return whyOf(err);
   }
-  // With no ID token the userinfo names the person. Entra's says no object id,
-  // and Entra always sends an ID token.
-  const sub =
-    answer.claims()?.sub ?? (entraTenant(provider.issuer) ? null : accountId);
+  const sub = subOfRefresh(provider, answer, accountId);
   const result = await identityOf(provider, config, answer, sub);
   if (result.ok && result.identity.accountId !== accountId)
     return failure("bad_token");
@@ -266,11 +405,28 @@ export async function refreshIdentity(
 const word = (v: unknown): string | null =>
   typeof v === "string" && v.trim() !== "" ? v.trim() : null;
 
+// The provider's permanent id of the person; null when an Entra token names no
+// person of this tenant.
+function accountIdOf(
+  { issuer }: CompanyProvider,
+  claims: Record<string, unknown>,
+  sub: string,
+): string | null {
+  const tenant = entraTenant(issuer);
+  if (!tenant) return sub;
+  const oid = word(claims.oid)?.toLowerCase();
+  return oid && word(claims.tid)?.toLowerCase() === tenant
+    ? `${tenant}:${oid}`
+    : null;
+}
+
+// `lacks`: whether the ID token misses something that the caller needs.
 async function identityOf(
   provider: CompanyProvider,
   config: oidc.Configuration,
   answer: Tokens,
   sub: string | null,
+  lacks?: boolean,
 ): Promise<ExchangeResult> {
   if (!sub) return failure("bad_token");
   const { issuer, groupsClaim } = provider;
@@ -278,7 +434,7 @@ async function identityOf(
   let claims: Record<string, unknown> = { ...answer.claims() };
   // Okta's ID token has no email_verified. Entra's and Google's userinfo know
   // nothing that their ID token lacks.
-  const lacks =
+  lacks ??=
     claims.email_verified === undefined || claims[groupsClaim] === undefined;
   if (
     lacks &&
@@ -298,13 +454,8 @@ async function identityOf(
       const why = whyOf(err);
       return why.reason === "bad_client" ? failure("provider_error") : why;
     }
-  let accountId = sub;
-  if (tenant) {
-    const oid = word(claims.oid)?.toLowerCase();
-    if (!oid || word(claims.tid)?.toLowerCase() !== tenant)
-      return failure("bad_token");
-    accountId = `${tenant}:${oid}`;
-  }
+  const accountId = accountIdOf(provider, claims, sub);
+  if (!accountId) return failure("bad_token");
   if (
     issuer === GOOGLE_ISSUER &&
     word(claims.hd)?.toLowerCase() !== provider.domain
@@ -323,6 +474,7 @@ async function identityOf(
       groups: groupsOf(claims, groupsClaim),
     },
     refreshToken: answer.refresh_token ?? null,
+    endsAt: null,
   };
 }
 

@@ -208,6 +208,8 @@ export function discordWorld(routes: DiscordRoute[] = [discordRoute()]) {
     agentTakes: "yes" as "yes" | "refuses" | "throws",
     notTaken: 0,
     agentLives: true,
+    // Company sign-in paused the member, now.
+    paused: false,
     cursorsFail: false,
     cursors: () => readCursors(root, MEMBER, BOT),
     setRoutes: (rows: DiscordRoute[]) => writeDiscordRoutes(root, MEMBER, rows),
@@ -355,6 +357,7 @@ export function discordWorld(routes: DiscordRoute[] = [discordRoute()]) {
       readRss: () => null,
       rest,
       gatewayUrl: gatewayUrl ?? "ws://127.0.0.1:9/",
+      paused: () => w.paused,
       emitStatus: () => {},
       hooks: {
         onMessage: (userId, botId, msg) =>

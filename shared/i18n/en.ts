@@ -63,6 +63,7 @@ export const en = {
   "audit.kind.githubSync": "GitHub sync",
   "audit.kind.updater": "Updater",
   "audit.kind.officeMove": "Office move",
+  "audit.kind.companySignIn": "Company sign-in",
   "audit.update.phaseTime": "{phase} {seconds} s",
   "audit.update.ok": "Done",
   "audit.update.okIn": "Done in {seconds} s",
@@ -1273,12 +1274,25 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The new values are not in use until you test them and click Use the new values.",
   "settings.companySignIn.useNew": "Use the new values",
   "settings.companySignIn.dropNew": "Discard the new values",
+  "settings.companySignIn.newClient":
+    "When you use the new values, everyone with a company account must sign in again within 24 hours.",
+  "settings.companySignIn.newIssuer":
+    "This is a different provider. First remove the members who left your company. After you use the new values, owners must connect their new account in Settings → You → Sign-in.",
   "settings.companySignIn.notLive":
     "On, but nobody can sign in with it until the provider's values and the Public URL are set.",
   "settings.companySignIn.loadFailed":
     "Could not load the company sign-in setting.",
-  "settings.companySignIn.unreadable":
-    "The office cannot read its company sign-in files. Restore them from a backup.",
+  "settings.companySignIn.damaged.hint":
+    "The office can't read its company sign-in files, so members can't sign in. Restore {files} from a backup. You don't need to restart the office.",
+  "settings.companySignIn.damaged.noBackup":
+    "No backup? Start with empty records. You lose:",
+  "settings.companySignIn.damaged.records":
+    "Which company account belongs to which member, removed members too, and who is paused. Members whom the provider refused can use the office again, so first remove the ones who left. The audit log lists the pauses.",
+  "settings.companySignIn.damaged.settings":
+    "The provider's values. Company sign-in goes off until you set it up again.",
+  "settings.companySignIn.damaged.accountsStay":
+    "The members' accounts stay, and members whom the provider refused stay paused.",
+  "settings.companySignIn.damaged.start": "Start with empty records",
   "settings.companySignIn.passed": "Test passed",
   "settings.companySignIn.testFailed": "Test failed",
   "settings.companySignIn.signedInAs": "You signed in as {account}.",
@@ -1307,12 +1321,64 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The provider's answer failed a security check.",
   "settings.companySignIn.reason.providerError":
     "The provider answered with an error.",
+  "settings.companySignIn.offAsk":
+    "If you turn it off, a person whom your provider removes later keeps their access. Members whom the provider refused stay paused.",
+  "settings.companySignIn.offHold.one":
+    "{count} member is paused only because the office could not check them. They can come in again.",
+  "settings.companySignIn.offHold.other":
+    "{count} members are paused only because the office could not check them. They can come in again.",
+  "settings.companySignIn.offConfirm": "Turn off",
+  "settings.companySignIn.onHold.one":
+    "When you turn it on, {count} member is paused until the office checks them, in about a minute.",
+  "settings.companySignIn.onHold.other":
+    "When you turn it on, {count} members are paused until the office checks them, in about a minute.",
+  "settings.companySignIn.onHoldSignIn.one":
+    "{count} member must sign in again when you turn it on.",
+  "settings.companySignIn.onHoldSignIn.other":
+    "{count} members must sign in again when you turn it on.",
+  "settings.companySignIn.onHoldYou": "This includes you.",
+  "settings.companySignIn.failing.members.one":
+    "Since {since}, the office cannot check {count} member.",
+  "settings.companySignIn.failing.members.other":
+    "Since {since}, the office cannot check {count} members.",
+  "settings.companySignIn.failing.until.one":
+    "If this goes on, they are paused on {time}.",
+  "settings.companySignIn.failing.until.other":
+    "If this goes on, the first of them is paused on {time}.",
+  "settings.companySignIn.failing.tooManyGroups":
+    "They are in more groups than Microsoft Entra sends. Set the app to send only the groups that are assigned to it.",
+  "settings.companySignIn.failing.wrongDomain":
+    "Their account is not in the company domain.",
+  "settings.companySignIn.failing.otherAccount":
+    "The provider answered with another account than the one they connected.",
+  "settings.companySignIn.failing.noProvider":
+    "The client secret or the Public URL is missing.",
+  "settings.companySignIn.failing.earlierClient":
+    "They last signed in before you changed the provider's values. They must sign in again.",
+  "settings.companySignIn.paused.title": "Paused members",
+  "settings.companySignIn.paused.provider":
+    "The provider does not let them in.",
+  "settings.companySignIn.paused.groups":
+    "They are in none of the allowed groups.",
+  "settings.companySignIn.paused.notChecked":
+    "The office could not check them for 24 hours.",
+  "settings.companySignIn.paused.signInAgain": "They must sign in again.",
+  "settings.companySignIn.paused.since": "Paused since {time}.",
+  "settings.companySignIn.paused.waits": "Waiting: {things}.",
+  "settings.companySignIn.paused.schedules.one": "{count} schedule",
+  "settings.companySignIn.paused.schedules.other": "{count} schedules",
+  "settings.companySignIn.paused.webhooks.one": "{count} webhook",
+  "settings.companySignIn.paused.webhooks.other": "{count} webhooks",
+  "settings.companySignIn.paused.messages.one": "{count} scheduled message",
+  "settings.companySignIn.paused.messages.other": "{count} scheduled messages",
   "settings.companyAccount.title": "Company account",
   "settings.companyAccount.hint":
     "Sign in to this office with your account at your company.",
   "settings.companyAccount.none": "Not connected",
   "settings.companyAccount.connect": "Connect company account",
   "settings.companyAccount.connected": "Connected: {account}",
+  "settings.companyAccount.earlier":
+    "Connected: {account}, from an earlier provider",
   "settings.companyAccount.noAddress": "no name or email",
   "settings.companyAccount.askOwner": "An owner can disconnect it.",
   "settings.companyAccount.disconnect": "Disconnect",
@@ -3798,6 +3864,15 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "app.reconnecting": "Reconnecting…",
   "app.uiBuild.outOfDate": "This page is out of date",
   "app.uiBuild.ids": "This page {own} · server {server}",
+  "app.companyNotice.signInAgain": "Your company sign-in ends on {time}.",
+  "app.companyNotice.connectAgain":
+    "Connect your new company account by {time} to keep access.",
+  "app.companyNotice.takeNewValues":
+    "Your company account needs the new sign-in values. Use them by {time} to keep access.",
+  "app.companyNotice.recordsDamaged":
+    "The office can't read its company sign-in files, so members can't sign in.",
+  "app.companyNotice.again": "Sign in again",
+  "app.companyNotice.settings": "Open settings",
   "themes.dark": "Dark",
   "themes.light": "Light",
   "themes.nord": "Nord",
@@ -5312,6 +5387,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Run stopped: it ran longer than {minutes} minutes.",
   "systemEntries.scheduleRun.skippedInFlight":
     "Skipped: the previous run of this schedule was still running.",
+  "systemEntries.scheduleRun.skippedPaused":
+    "Skipped: company sign-in could not confirm this schedule's manager.",
   "systemEntries.scheduleRun.startNotReady":
     "Cannot start: {member}'s own OS user is not ready. If this happens again, ask an office owner.",
   "systemEntries.scheduleRun.serverRestarted":
@@ -5461,6 +5538,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "preAuth.emailCode.label": "Code from the email",
   "preAuth.company.button": "Sign in with your company account",
   "preAuth.company.heading": "You are not signed in",
+  "preAuth.company.hold":
+    "The office couldn't confirm your company account. Sign in again to continue.",
   "preAuth.company.again": "This sign-in is no longer valid. Try again.",
   "preAuth.company.changed":
     "Company sign-in is off, or its settings changed. Try again.",
@@ -5470,7 +5549,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "preAuth.company.notAllowed":
     "Your company account has no access to this office. Ask your IT team.",
   "preAuth.company.unknownPerson":
-    "No member of this office has your company account. Already a member? Sign in another way and connect the account in Settings. Otherwise, ask an office owner to add you.",
+    "No member of this office has your company account. If you are a member, sign in another way and connect the account in Settings. If you can't, or if you are new, ask an office owner.",
   "preAuth.company.setUp":
     "Company sign-in is not set up correctly. Tell an office owner.",
   "preAuth.company.records":
@@ -5563,6 +5642,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "preAuth.inviteRenewal.heading": "Request sent",
   "preAuth.inviteRenewal.sent":
     "The owner got your request. When they re-enable the invite, open the same link again.",
+  "preAuth.inviteRenewal.noOwnerHeading": "Request not sent",
+  "preAuth.inviteRenewal.noOwner": "No owner can answer now. Try again later.",
   "preAuth.conflict.heading": "This invite is for a different member",
   "preAuth.conflict.body":
     "You are signed in as {current}. This invite is for {invitee}: open it on their device or in a separate browser profile.",

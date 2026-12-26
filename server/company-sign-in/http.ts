@@ -10,6 +10,7 @@ import {
   readSessionCookie,
   validateSession,
   type AcceptOk,
+  type CompanyEnds,
 } from "../auth.ts";
 import { clientLimitApplies } from "../mail/email-sign-in-limits.ts";
 import { getUserById } from "../users.ts";
@@ -19,7 +20,9 @@ import {
   holdsCompanyToken,
   saveCompanyAccount,
   whoHolds,
+  type KeptToken,
 } from "./accounts.ts";
+import { refuseMember } from "./check.ts";
 import { dropOffer, putOffer, putTestResult } from "./offers.ts";
 import {
   PENDING_TTL_MS,
@@ -43,7 +46,6 @@ import {
   entryOf,
   settleCallback,
   type CallbackPurpose,
-  type StoredToken,
 } from "./rules.ts";
 import {
   clientKeyOf,
@@ -262,6 +264,7 @@ interface Back {
   pages: CompanyPages;
   identity: CompanyIdentity;
   refreshToken: string | null;
+  endsAt: number | null;
 }
 
 // rules.ts, with everything read now: the exchange waited for the provider.
@@ -291,11 +294,11 @@ function settle(
 // The refresh token to save, or null to keep the one that the office holds for
 // this account already: Google gives one only at its consent page. "none": the
 // office has none either.
-function tokenFor(back: Back, member: string): StoredToken | null | "none" {
-  const { identity, provider, refreshToken } = back;
+function tokenFor(back: Back, member: string): KeptToken | null | "none" {
+  const { identity, provider, refreshToken, endsAt } = back;
   const account = accountKeyOf(identity);
   const clientKey = clientKeyOf(provider);
-  if (refreshToken) return { token: refreshToken, account, clientKey };
+  if (refreshToken) return { token: refreshToken, account, clientKey, endsAt };
   return holdsCompanyToken(member, account, clientKey) ? null : "none";
 }
 // No refresh token: once more through Google's consent page, else the end.
@@ -359,7 +362,7 @@ async function endTest(
     return seeOffice(COMPANY_SETTINGS_PAGE);
   };
   if (!answer.ok) return fail(answer);
-  const { identity, refreshToken } = answer;
+  const { identity, refreshToken, endsAt } = answer;
   if (!refreshToken) return fail({ reason: "no_refresh_token", detail: null });
   const refreshed = await refreshIdentity(
     provider,
@@ -384,6 +387,7 @@ async function endTest(
         token: refreshed.refreshToken ?? refreshToken,
         account: accountKeyOf(identity),
         clientKey: clientKeyOf(provider),
+        endsAt,
       },
       providerHash: hash,
       at,
@@ -397,7 +401,10 @@ async function endSignIn(back: Back): Promise<Response | Started> {
   type Refused = CompanyPage | "consent" | { conflict: string };
   // Decides and saves inside the step that makes the session: nothing comes
   // between them.
-  const decide = (): { userId: string } | { refused: Refused } => {
+  const decide = ({
+    endRefused,
+    endBeforeReturn,
+  }: CompanyEnds): { userId: string } | { refused: Refused } => {
     const settled = settle(req, pending.purpose, provider, identity);
     if (!settled) return { refused: "records" };
     const { result, session } = settled;
@@ -405,9 +412,15 @@ async function endSignIn(back: Back): Promise<Response | Started> {
       return { refused: { conflict: session.username } };
     if (result.do === "newcomer") return { refused: "unknownPerson" };
     if (result.do === "provider_changed") return { refused: "changed" };
+    // The refresh token stays: the provider did not refuse it.
+    if (result.do === "refuse") {
+      const why = { by: "groups", detail: null } as const;
+      refuseMember(result.member, false, why, endRefused);
+    }
     if (result.do !== "sign-in") return { refused: "notAllowed" };
     const token = tokenFor(back, result.member);
     if (token === "none") return { refused: "consent" };
+    endBeforeReturn(result.member);
     saveCompanyAccount(result.member, identity, token, Date.now());
     return { userId: result.member };
   };

@@ -12,6 +12,7 @@ import {
   afterSignIn,
   entryOf,
   HOLD_AFTER_MS,
+  keepsNewToken,
   mayCheck,
   mayUse,
   settleCallback,
@@ -91,6 +92,8 @@ let minted = 0;
 // Ghost in it: whether Anna might enter then, and the sign-ins before it.
 let check: {
   sent: StoredToken;
+  // The new token, which comes first; null when it came or there is none.
+  next: StoredToken | null;
   answer: CheckAnswer;
   fine: boolean;
   signIns: number;
@@ -134,7 +137,11 @@ let sessionsMade = 0;
 let ending: number[] = []; // sessions that a refusal or a revoke ends
 let ended: number[] = []; // the same, when that is saved
 let adminIn = false; // Anna came in with an admin socket link
-let lostAnswer = false;
+let lostAnswer = false; // a new token was lost
+// The provider refused the refresh token itself, and the office had the time to
+// write that down: the token is gone, or the record had its try.
+let tokenRefused = false;
+let mustStayOut = false;
 let wrong = false; // a check refused Anna, who might enter
 let madeWhileClosed = false;
 let letIn = false; // signed in without the group
@@ -179,13 +186,20 @@ const change = (next: Partial<Office>, order: Part[]) => {
   mem = { ...mem, ...next };
   writes = order;
 };
-const refuse = () => {
+const refuse = (dropToken: boolean) => {
   ending = mem.sessions;
-  change({ record: afterRefusal(mem.record!), sessions: [], link: false }, [
-    "record",
-    "session",
-    "ways",
-  ]);
+  const token = dropToken ? null : mem.token;
+  change(
+    { token, record: afterRefusal(mem.record!), sessions: [], link: false },
+    dropToken
+      ? ["token", "record", "session", "ways"]
+      : ["record", "session", "ways"],
+  );
+};
+// A sign-in, the mark or a fresh start.
+const forgetRefusal = () => {
+  tokenRefused = false;
+  mustStayOut = false;
 };
 const learn = (news: Partial<Facts>) => {
   fact = { ...fact, ...news };
@@ -201,6 +215,8 @@ export const write = (saved: boolean) => {
   const part = writes[0];
   if (!part || (!saved && count.failed === FAILED_WRITES)) return;
   writes = writes.slice(1);
+  if (tokenRefused && (part === "record" || (part === "token" && saved)))
+    mustStayOut = true;
   if (!saved) {
     bump("failed");
     // Nobody is signed in whose account was not saved. What the disk has
@@ -218,6 +234,7 @@ export const write = (saved: boolean) => {
       // The provider let Anna in just now, so the hold may end here already.
       fact = { ...fact, mustSignIn: false };
       savedFact = { ...savedFact, mustSignIn: false };
+      forgetRefusal();
     }
     if (part === "record")
       fact = {
@@ -229,6 +246,11 @@ export const write = (saved: boolean) => {
       };
   }
   disk = { ...disk, ...partOf(mem, part) };
+  // Without its token the member must sign in, also after a restart.
+  if (part === "token" && !mem.token && fact.connected) {
+    fact = { ...fact, mustSignIn: true };
+    savedFact = { ...savedFact, mustSignIn: true };
+  }
   if (part === "record") savedFact = fact;
   if (part === "session" || (part === "record" && fact.refused)) {
     ended = [...ended, ...ending.filter((id) => !ended.includes(id))];
@@ -236,10 +258,15 @@ export const write = (saved: boolean) => {
   }
   if (writes.length === 0) signingIn = null;
 };
-// The timer finds a refusal that is not saved.
+// The timer finds a token or a refusal that is not saved.
 export const writeAgain = () => {
-  if (!idle() || !mem.record?.refused || disk.record?.refused) return;
-  writes = ["record", "session", "ways"];
+  if (!idle()) return;
+  const token: Part[] = mem.token?.token === disk.token?.token ? [] : ["token"];
+  const refusal: Part[] =
+    mem.record?.refused && !disk.record?.refused
+      ? ["record", "session", "ways"]
+      : [];
+  if (token.length + refusal.length > 0) writes = [...token, ...refusal];
 };
 export const restart = () => {
   if (count.restarts === RESTARTS) return;
@@ -251,6 +278,7 @@ export const restart = () => {
   fact = savedFact;
   ending = [];
   adminIn = false;
+  tokenRefused = false;
   writes = refused ? ["session", "ways"] : [];
   signingIn = null;
   check = null;
@@ -283,19 +311,29 @@ export const checkSent = () => {
   bump("checks");
   const ghost = { fine: mayEnter(), signIns };
   if (!person.active || !valid.includes(token!.token)) {
-    check = { sent: token!, answer: { kind: "refused" }, ...ghost };
+    check = { sent: token!, next: null, answer: { kind: "refused" }, ...ghost };
     return;
   }
   valid = valid.filter((t) => t !== token!.token);
   const next = mint(token!.clientKey);
   check = {
     sent: token!,
-    answer: { kind: "tokens", refreshToken: next.token, groups: groupsNow() },
+    next,
+    answer: { kind: "groups", groups: groupsNow() },
     ...ghost,
   };
 };
+// Its new token comes first, and is saved at once.
+export const newTokenArrives = () => {
+  if (!check?.next || !idle()) return;
+  const { sent, next } = check;
+  const keep = keepsNewToken({ sent, stored: mem.token });
+  check = { ...check, sent: keep ? next : sent, next: null };
+  if (keep) change({ token: next }, ["token"]);
+};
+// The rest of the answer. It can also stay away, before the token or after it.
 export const checkAnswers = (arrives: boolean) => {
-  if (!check || !idle()) return;
+  if (!check || !idle() || (arrives && check.next)) return;
   const { sent, fine } = check;
   const answer: CheckAnswer = arrives ? check.answer : { kind: "unknown" };
   // An answer is news only about the account, the client and the sign-in that
@@ -307,13 +345,14 @@ export const checkAnswers = (arrives: boolean) => {
     !fact.refused &&
     sent.clientKey === rules.clientKey &&
     check.signIns === signIns;
-  const yes = answer.kind === "tokens" && answer.groups.includes("users");
-  if (!arrives) lostAnswer = true;
+  const yes = answer.kind === "groups" && answer.groups.includes("users");
+  if (check.next) lostAnswer = true;
   if (news && yes) learn({ okAt: now() });
   if (news && !yes) {
     learn({ refused: true });
     adminIn = false;
     if (fine) wrong = true;
+    if (answer.kind === "refused") tokenRefused = true;
   }
   check = null;
   const result = settleCheck({
@@ -323,13 +362,9 @@ export const checkAnswers = (arrives: boolean) => {
     record: mem.record ?? undefined,
     rules,
   });
-  if (result.do === "nothing") return;
-  if (result.token)
-    mem = { ...mem, token: { ...mem.token!, token: result.token } };
   if (result.do === "good")
-    change({ record: afterGood(mem.record!, now()) }, ["token", "record"]);
-  else if (result.do === "refuse") refuse();
-  else if (result.token) writes = ["token"];
+    change({ record: afterGood(mem.record!, now()) }, ["record"]);
+  if (result.do === "refuse") refuse(result.dropToken);
 };
 
 // ---- A sign-in with the company account ----
@@ -363,7 +398,7 @@ export const signInSettles = () => {
     learn({ refused: true });
     adminIn = false;
   }
-  if (result.do === "refuse" && !mem.record!.refused) refuse();
+  if (result.do === "refuse" && !mem.record!.refused) refuse(false);
   if (result.do !== "sign-in") return;
   if (!groups.includes("users")) letIn = true;
   signingIn = {
@@ -449,8 +484,10 @@ export const revoke = () => {
     ["session", "ways", "record", "token"],
   );
 };
-const marked = () =>
+const marked = () => {
+  forgetRefusal();
   learn({ refused: false, connected: false, mark: true, mustSignIn: false });
+};
 export const exempt = () => {
   if (mem.record?.exempt || !act()) return;
   marked();
@@ -503,6 +540,7 @@ export const backupRestored = () => {
     mustSignIn: true,
   };
   savedFact = fact;
+  forgetRefusal();
   adminIn = false;
   check = null;
   exchange = null;
@@ -512,6 +550,7 @@ export const startsEmpty = () => {
   if (!unreadable || !idle() || !mem.adminSession) return;
   unreadable = false;
   // It forgets who was refused; the page says so.
+  forgetRefusal();
   learn({ refused: false, connected: false, mark: false, mustSignIn: false });
   change({ record: null, token: null }, ["record", "token"]);
 };
@@ -551,6 +590,9 @@ const closed = () => unreadable || fact.refused || stale();
 export const refusedIsOut = (): boolean =>
   !fact.refused ||
   (allShut([...LINKS, ...OTHERS]) && (unreadable || !opens("session", true)));
+// A refusal of the token holds although one write fails and the office restarts.
+export const refusalStays = (): boolean =>
+  !mustStayOut || !checked() || allShut([...LINKS, ...OTHERS]);
 // Whom the provider lets in no longer has no way in after a day, whatever
 // fails: a check, a write, the office itself.
 export const goneInADay = (): boolean =>

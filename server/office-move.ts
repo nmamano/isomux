@@ -76,6 +76,8 @@ interface MoveStateBase {
   redeemBy: number;
   /** Who minted it: the member's name. */
   by: string;
+  /** Their id. Absent in a state of an earlier release. */
+  byId?: string;
 }
 
 export interface MoveStateCode extends MoveStateBase {
@@ -137,7 +139,7 @@ export interface MintedMoveCode {
  *  Throws MoveStateError("move_paired") in "paired" or "move". */
 export function mintMoveCode(
   stateRoot: string,
-  input: { origin: string; by: string; now: Date },
+  input: { origin: string; by: string; byId?: string; now: Date },
 ): MintedMoveCode {
   const { current } = readMoveState(stateRoot, input.now);
   if (current && current.state !== "code")
@@ -156,6 +158,7 @@ export function mintMoveCode(
     mintedAt,
     redeemBy: mintedAt + MOVE_CODE_TTL_MS,
     by: input.by,
+    ...(input.byId ? { byId: input.byId } : {}),
   };
   writeMoveState(stateRoot, state);
   const body = Buffer.from(
@@ -322,6 +325,8 @@ export function redeemMoveCode(
     /** This box's own state root on disk (moveStateRootRefusal), checked by
      *  the caller; told only to a valid token holder. */
     oursOnDisk?: MoveRedeemRefusal | null;
+    /** Company sign-in paused the member of this id: the code waits. */
+    paused?(memberId: string): boolean;
     now: Date;
   },
 ): RedeemMoveResult {
@@ -329,7 +334,8 @@ export function redeemMoveCode(
   if (
     !current ||
     current.state !== "code" ||
-    !hashEquals(sha256(input.token), current.tokenHash)
+    !hashEquals(sha256(input.token), current.tokenHash) ||
+    (current.byId !== undefined && input.paused?.(current.byId))
   )
     return CODE_INVALID;
   const refusal: MoveRedeemRefusal | null =
@@ -556,6 +562,20 @@ export function cancelMove(stateRoot: string, now: Date): MoveState | null {
     );
   rmSync(join(stateRoot, MOVE_STATE_FILE), { force: true });
   return current;
+}
+
+/** Company sign-in refused this member: ends their "code" or "paired", and
+ *  returns the state it ended. Null in every other case, also in "move". */
+export function cancelMoveOf(
+  stateRoot: string,
+  userId: string,
+  now: Date,
+): MoveState | null {
+  const { current } = readMoveState(stateRoot, now);
+  return current?.byId === userId &&
+    (current.state === "code" || current.state === "paired")
+    ? cancelMove(stateRoot, now)
+    : null;
 }
 
 /** The cancel by code in "move" or "moved": a code whose token hash matches

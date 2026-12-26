@@ -19,6 +19,8 @@
 //     exists at fire time - the stored snapshot identifies the schedule-time
 //     sender and the receiver is told the sender is gone (receiver decides
 //     what that means).
+//   - One exception: while company sign-in pauses the sender's member, an
+//     entry waits, and is dropped once it is 24 h late.
 //   - After handoff the message lives in the receiver's queue, which is
 //     itself DURABLE (~/.isomux/message-queues.json,
 //     replayed on boot) - the old "crash before the flush loses it" window is
@@ -105,6 +107,11 @@ export interface ScheduledMessageManagerDeps {
   // Live display lookup (production: agentManager.getAgentDisplay). Snapshot
   // source at schedule time; freshness source at fire time.
   getAgentDisplay(agentId: string): { name: string; roomName: string } | null;
+  // The live manager of an agent, or null when it is gone (or has none).
+  managerOf?(agentId: string): string | null;
+  // Company sign-in paused this member: what their agents scheduled waits, and
+  // is dropped once it is DELIVERY_DEADLINE_MS late. Omitted: nobody is.
+  memberPaused?(userId: string): boolean;
   // Best-effort failure notice into the SENDER's chat (production: a system
   // log entry - member-visible, burns no turn). Failures here are swallowed.
   notifySender(senderAgentId: string, text: string): void;
@@ -158,6 +165,7 @@ function isValidEntry(e: unknown): e is ScheduledMessageEntry {
     typeof r.senderAgentId === "string" &&
     typeof r.senderName === "string" &&
     typeof r.senderRoomName === "string" &&
+    (r.senderUserId === undefined || typeof r.senderUserId === "string") &&
     typeof r.receiverAgentId === "string" &&
     typeof r.text === "string" &&
     (r.clientMessageId === undefined ||
@@ -313,11 +321,13 @@ export function createScheduledMessageManager(
         message: `Sender already has ${MAX_PENDING_PER_SENDER} pending scheduled messages.`,
       };
     }
+    const senderUserId = deps.managerOf?.(input.senderAgentId);
     const entry: ScheduledMessageEntry = {
       id: generateScheduledId(entries),
       senderAgentId: input.senderAgentId,
       senderName: senderDisplay.name,
       senderRoomName: senderDisplay.roomName,
+      ...(senderUserId ? { senderUserId } : {}),
       receiverAgentId: input.receiverAgentId,
       text: input.text,
       ...(input.clientMessageId
@@ -423,6 +433,20 @@ export function createScheduledMessageManager(
     }
   }
 
+  // The member the entry goes out for: the sender's manager now, or the one it
+  // had when the sender is gone.
+  const memberOf = (entry: ScheduledMessageEntry) =>
+    deps.managerOf?.(entry.senderAgentId) ?? entry.senderUserId;
+  // Company sign-in paused that member.
+  function memberPaused(entry: ScheduledMessageEntry): boolean {
+    const userId = memberOf(entry);
+    return !!userId && deps.memberPaused?.(userId) === true;
+  }
+  function countForMember(userId: string): number {
+    return entries.filter((e) => memberOf(e) === userId && !delivered(e))
+      .length;
+  }
+
   function tick() {
     noteLoopActivity("timer", "scheduled-messages");
     // Reentrancy guard: enqueue can synchronously kick a queue flush whose
@@ -451,6 +475,17 @@ export function createScheduledMessageManager(
       // not attempted this tick - no leapfrogging.
       const blockedReceivers = new Set<string>();
       for (const entry of due) {
+        // It waits, and holds up nobody else's message to this receiver.
+        if (memberPaused(entry)) {
+          if (now - entry.deliverAt > DELIVERY_DEADLINE_MS) {
+            removeAndPersistBestEffort(entry);
+            notify(
+              entry.senderAgentId,
+              `Scheduled message ${entry.id} to agent ${entry.receiverAgentId} was dropped: it is more than 24h late, because company sign-in cannot confirm your manager.`,
+            );
+          }
+          continue;
+        }
         if (blockedReceivers.has(entry.receiverAgentId)) continue;
         noteLoopActivity("scheduled-message", entry.receiverAgentId);
         const liveSender = deps.getAgentDisplay(entry.senderAgentId);
@@ -546,6 +581,7 @@ export function createScheduledMessageManager(
   return {
     schedule,
     listBySender,
+    countForMember,
     cancel,
     tick,
     start,

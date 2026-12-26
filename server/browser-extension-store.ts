@@ -258,6 +258,14 @@ export class BrowserExtensionStore {
     );
     return browser.hash;
   }
+  // Whose pending code this is. It stays good.
+  memberOfCode(code: unknown): string | undefined {
+    return this.codes.memberOf(code);
+  }
+  // The member's pending code goes; what they paired stays.
+  dropCode(member: string): void {
+    this.codes.revoke(member);
+  }
   // Revokes this member's pending code, then every browser of the member,
   // and returns how many browsers went. A failed write throws and leaves the
   // browsers; the code is gone either way.

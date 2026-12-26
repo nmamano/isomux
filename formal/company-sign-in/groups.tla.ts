@@ -122,7 +122,7 @@ export const checked = (id: Id) => {
   if (records[id]?.account && allowed(id) === "no")
     refused = { ...refused, [id]: true };
   const result = settleCheck({
-    answer: { kind: "tokens", refreshToken: null, groups: claims(id) },
+    answer: { kind: "groups", groups: claims(id) },
     sent: token,
     stored: token,
     record: records[id] ?? undefined,

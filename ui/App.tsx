@@ -68,6 +68,7 @@ import {
 } from "./inbox.ts";
 import { useAsksSync, useOthersAsksSync } from "./asks-sync.ts";
 import { useRouteAskPrefetch } from "./route-ask-data.ts";
+import { CompanyNotice } from "./components/CompanyNotice.tsx";
 import { ConnectionBanner } from "./components/ConnectionBanner.tsx";
 import { UpdateOverlay } from "./components/UpdateOverlay.tsx";
 import { UiBuildNotice } from "./components/UiBuildNotice.tsx";
@@ -2073,6 +2074,17 @@ export function App({ routing = true }: { routing?: boolean }) {
                 <ConnectionBanner />
                 <UpdateOverlay />
                 <UiBuildNotice />
+                <CompanyNotice
+                  onOpenSettings={(page) =>
+                    leaveThen(() =>
+                      openSettings(
+                        page === "account"
+                          ? { kind: "self", part: "signIn" }
+                          : { kind: "section", section: "signIn" },
+                      ),
+                    )
+                  }
+                />
                 <PhoneTopBar isMobile={isMobile && !features.embed} />
                 <CallBar
                   onOpenAgent={(id) => leaveThen(() => openAgentChatAs(id))}

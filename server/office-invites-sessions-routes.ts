@@ -147,6 +147,7 @@ export function createInvitesRoutes(
         userId,
         kind: "owner",
         createdBy,
+        createdById: identity.userId,
         ttlMs: INVITE_TTL_MS,
         callerSessionIdHash,
       });
@@ -173,6 +174,7 @@ export function createInvitesRoutes(
         userId: me.id,
         kind: "self",
         createdBy: me.name,
+        createdById: me.id,
         ttlMs: SELF_INVITE_TTL_MS,
         callerSessionIdHash,
       });
@@ -204,8 +206,11 @@ export function createInvitesRoutes(
     // Another 3 days for an owner-made link (task 1492af52). The owners see
     // the new expiry, and an open renewal page for it closes (reconcile in
     // emitInvitesList).
-    extend: async (tokenPrefix) => {
-      const r = await extendInvite(tokenPrefix);
+    extend: async (tokenPrefix, identity) => {
+      const r = await extendInvite(
+        tokenPrefix,
+        getUserById(identity.userId ?? ""),
+      );
       if (r.ok) {
         emitInvitesList();
         return { ok: true, invite: ownerInviteWire(r.invite) };

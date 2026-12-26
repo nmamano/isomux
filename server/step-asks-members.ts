@@ -28,6 +28,7 @@ import {
 } from "../shared/avatar.ts";
 import { parseMemberPack, samePack } from "../shared/pack-fit.ts";
 import { resolveVoice } from "../shared/voice.ts";
+import { lastOwnerReason } from "./open-owners.ts";
 import { parsePreferenceChange } from "./routes/handlers/preferences.ts";
 import type {
   MemberSettings,
@@ -891,7 +892,7 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
               ok: false,
               status: 409,
               code: "last_owner",
-              message: "the office must have at least one office owner",
+              message: lastOwnerReason(step.userId),
             }
           : null;
       }

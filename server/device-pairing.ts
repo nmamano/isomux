@@ -33,6 +33,12 @@ export class PairingCodes<Meta> {
     this.codes.set(credentialHash(code), { member, expiresAt, meta });
     return { code, expiresAt };
   }
+  // Whose code this is, while it is good. It stays good.
+  memberOf(code: unknown): string | undefined {
+    if (!validDeviceSecret(code)) return undefined;
+    const entry = this.codes.get(credentialHash(code));
+    return entry && entry.expiresAt > this.now() ? entry.member : undefined;
+  }
   // Single use. Undefined for an unknown, expired or malformed code, or a
   // member that no longer exists.
   redeem(

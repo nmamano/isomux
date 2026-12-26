@@ -7,14 +7,18 @@
 // leave no way in open, and the model stops after each one.
 //   sign-in:    refresh token, account record (it ends a pause), session.
 //               The same for a Connect, without the session.
-//   refusal:    memory first (the ways in close at once), then the account
+//   refusal:    memory first (the ways in close at once), then the refresh
+//               token goes when the provider refused it, then the account
 //               record, then sessions, links and codes. A failed write opens
-//               nothing again; the check timer writes again until it is saved.
+//               nothing again and stops no later write; the check timer writes
+//               again until all is saved. With the token gone, a stop before
+//               the record leaves the member on hold.
 //   start:      the sessions, links and codes of each refused member end again:
 //               a stop can have come before they were saved, and the next
 //               sign-in would open them. The same when damaged records are put
 //               back while the office runs, at the first good read.
-//   check good: refresh token, account record.
+//   check:      a new refresh token at once when it arrives (keepsNewToken),
+//               before the groups are known; then the account record.
 //   disconnect: account record (a refused pause stays), refresh token.
 //   revoke:     sessions, links, email, account record, refresh token, devices.
 //   delete:     refresh token, member record, in one step with no await, after
@@ -116,9 +120,10 @@ const LINKS_AND_CODES: readonly WayIn[] = [
   "email-code",
 ];
 
-// Asked at each use, and again in the step that writes a new way in (a link, a
-// token, a pairing, a schedule): the request can have waited since it was
-// allowed. For a way that a member makes for somebody else, both are asked.
+// Asked at each use, and again in the step that writes a new credential (a
+// link, a token, a pairing): the request can have waited since it was allowed.
+// A schedule, a webhook and a scheduled message ask only at each use. For a way
+// that a member makes for somebody else, both are asked.
 export function mayUse(input: {
   way: WayIn;
   standing: Standing;
@@ -417,7 +422,7 @@ export function roleAfter(input: {
 // ---- The check ----
 
 export type CheckAnswer =
-  | { kind: "tokens"; refreshToken: string | null; groups: Groups }
+  | { kind: "groups"; groups: Groups }
   // invalid_grant, interaction_required, or access_denied: Okta's answer for a
   // person who is not assigned to the app any more.
   | { kind: "refused" }
@@ -427,15 +432,30 @@ export type CheckAnswer =
 
 export type CheckResult =
   | { do: "nothing" }
-  // Saves the token first, then the record; `entry` for roleAfter().
-  | { do: "good"; token: string; inOwnersGroup: boolean }
-  // `token`: the refresh spent the old one, so the new one is saved also when
-  // the answer does not count as good.
-  | { do: "refuse"; token: string | null }
-  | { do: "cannot-tell"; token: string | null };
+  // For roleAfter().
+  | { do: "good"; inOwnersGroup: boolean }
+  // `dropToken`: the provider refused the token itself. Kept, it would count at
+  // a later sign-in that brings no new one (Google).
+  | { do: "refuse"; dropToken: boolean }
+  | { do: "cannot-tell" };
+
+// A check gets a new refresh token, and the old one is spent. Asked and saved
+// before anything else, whatever the switch and the groups say: an answer that
+// is lost after this costs nothing.
+export function keepsNewToken(input: {
+  sent: StoredToken;
+  stored: StoredToken | null;
+}): boolean {
+  const { sent, stored } = input;
+  return (
+    stored?.token === sent.token &&
+    stored.account === sent.account &&
+    stored.clientKey === sent.clientKey
+  );
+}
 
 // When the answer arrives, with everything read again then. `sent` is the token
-// that the check used.
+// that the check used, or the new one that it got and saved.
 export function settleCheck(input: {
   answer: CheckAnswer;
   sent: StoredToken;
@@ -451,15 +471,13 @@ export function settleCheck(input: {
   if (sent.clientKey !== rules.clientKey) return { do: "nothing" };
   // A refusal ends only by a sign-in or an owner.
   if (record.refused) return { do: "nothing" };
-  if (answer.kind === "refused") return { do: "refuse", token: null };
-  if (answer.kind === "unknown") return { do: "cannot-tell", token: null };
+  if (answer.kind === "refused") return { do: "refuse", dropToken: true };
+  if (answer.kind === "unknown") return { do: "cannot-tell" };
   const entry = entryOf(answer.groups, rules);
-  const token = answer.refreshToken ?? sent.token;
-  if (entry.ok)
-    return { do: "good", token, inOwnersGroup: entry.inOwnersGroup };
+  if (entry.ok) return { do: "good", inOwnersGroup: entry.inOwnersGroup };
   return entry.reason === "too_many_groups"
-    ? { do: "cannot-tell", token }
-    : { do: "refuse", token };
+    ? { do: "cannot-tell" }
+    : { do: "refuse", dropToken: false };
 }
 
 // A check asks only for a member whom an answer can change.

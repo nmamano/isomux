@@ -1,6 +1,7 @@
 // Users: records, sessions, invites and presence.
 // Imported through shared/types.ts.
 
+import type { CompanyNoticeWire } from "../contract-shapes/company-sign-in.ts";
 import type { GhostVariant } from "../avatar.ts";
 import type { SupportedLanguageCode } from "../languages.ts";
 import type { MemberPack } from "../pack-fit.ts";
@@ -191,6 +192,8 @@ export interface SessionContext {
   // Company sign-in is live: the sign-in page of a member then keeps the place
   // of their company account while it loads. Sent again when the switch turns.
   companySignIn?: boolean;
+  // Of this connection's session. Sent again when it changes.
+  companyNotice?: CompanyNoticeWire;
 }
 
 // Wire shape for an outstanding invite (owner UI). Raw token never crosses

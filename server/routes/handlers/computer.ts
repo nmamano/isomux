@@ -2,6 +2,7 @@ import { fail, ok, noContent, file, type RouteHandler } from "../executor";
 import type { CompanionBinary } from "../../companion-build";
 import type { ComputerService } from "../../computer-service";
 import { callerLive } from "../../auth";
+import { callerRefusal } from "../../company-sign-in/caller-refusal";
 
 export function computerHandlers(
   service: ComputerService,
@@ -21,7 +22,7 @@ export function computerHandlers(
     "computer.pair": (ctx) => {
       // Checked at the mint, as browser.pair.
       if (!callerLive(ctx.identity.userId, ctx.callerSessionIdHash))
-        return fail(401, "unauthenticated", "unauthenticated");
+        return callerRefusal(ctx);
       const { code, expiresAt } = service.store.pair(ctx.identity.userId!);
       return ok({ key: `${options.origin()}#${code}`, expiresAt });
     },

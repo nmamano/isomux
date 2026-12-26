@@ -27,13 +27,17 @@ import {
   removeMemberEmail,
 } from "./mail/member-emails.ts";
 import {
+  adminLinkUsed,
   companyAccountsUnreadable,
+  companyAllows,
   companyLetsLink,
+  companyStanding,
   disconnectCompanyAccount,
 } from "./company-sign-in/accounts.ts";
 import { companySignInLive } from "./company-sign-in/settings.ts";
 import { isRemovedMemberName } from "./removed-members.ts";
 import { discardSetupKey } from "./setup-key.ts";
+import { _testResetBootState, buildPublicOrigin } from "./public-origin.ts";
 import { officeIdFile, readOrCreateOfficeId } from "./office-id.ts";
 import {
   EMAIL_CODE_WRONG_TRIES,
@@ -55,6 +59,18 @@ import {
   hasOwner,
   updateUserById,
 } from "./users.ts";
+
+export {
+  _testResetBootState,
+  buildPublicOrigin,
+  freezeBootState,
+  isOutsideReachabilityBlocked,
+  isProcessBoundLoopback,
+  isProcessPreClaim,
+  loopbackPort,
+  setLoopbackOriginPort,
+  setPublicOriginFallback,
+} from "./public-origin.ts";
 
 // Injected by server/isomux-office.ts at boot. New owners need a snapshot of
 // every current room id as their initial allowedRooms (the strict
@@ -98,6 +114,9 @@ interface StoredInvite {
   memberPrompt?: string | null;
   role: UserRole;
   createdBy: string | null; // null for bootstrap
+  // The member behind createdBy, an agent's manager too. Absent on rows of
+  // earlier versions and where no member made the link.
+  createdById?: string;
   createdAt: number;
   expiresAt: number;
   consumed: boolean;
@@ -328,6 +347,7 @@ function persistInvites() {
   const obj: Record<string, StoredInvite> = {};
   for (const [k, v] of invites) obj[k] = v;
   atomicWriteFileSync(INVITES_FILE, JSON.stringify(obj, null, 2));
+  unsavedEnds.invites = false;
 }
 
 function persistSessions() {
@@ -335,6 +355,24 @@ function persistSessions() {
   const obj: Record<string, StoredSession> = {};
   for (const [k, v] of sessions) obj[k] = v;
   atomicWriteFileSync(SESSIONS_FILE, JSON.stringify(obj, null, 2));
+  unsavedEnds.sessions = false;
+}
+
+// Sessions and links that ended in memory and are still in the file: a restart
+// would bring them back. Each good write of the file clears its mark.
+const unsavedEnds = { invites: false, sessions: false };
+function saveEnds(): boolean {
+  for (const [file, persist] of [
+    ["invites", persistInvites],
+    ["sessions", persistSessions],
+  ] as const)
+    if (unsavedEnds[file])
+      try {
+        persist();
+      } catch {
+        // Logged when it first failed.
+      }
+  return !unsavedEnds.invites && !unsavedEnds.sessions;
 }
 
 // Boot hook: load (and so migrate) the auth state before the office serves
@@ -426,7 +464,7 @@ function randomToken(): { raw: string; hash: string; prefix: string } {
   return { raw, hash, prefix: raw.slice(0, PREFIX_LEN) };
 }
 
-function hashOf(rawToken: string): string {
+export function hashOf(rawToken: string): string {
   return createHash("sha256").update(rawToken).digest("hex");
 }
 
@@ -515,6 +553,8 @@ export interface MintOptions {
   kind: InviteKind;
   addressHash?: string;
   createdBy: string | null;
+  // StoredInvite.createdById.
+  createdById?: string | null;
   // Acceptance window. Server-side only, never taken from a client wire:
   // INVITE_TTL_MS for owner-issued links, SELF_INVITE_TTL_MS for self-invites,
   // 15min for the admin-socket owner-login.
@@ -545,13 +585,24 @@ export interface MintErr {
     | "RECORDS_UNREADABLE";
 }
 
-// A link of the admin socket always works (company-sign-in/rules.ts).
-const letsLink = (row: Pick<StoredInvite, "userId" | "kind" | "createdBy">) =>
+type LinkMaker = Pick<StoredInvite, "createdBy" | "createdById">;
+// A link of the admin socket always works (company-sign-in/rules.ts). Any other
+// one needs its maker too: a paused owner could come in as somebody else.
+const letsLink = (row: Pick<StoredInvite, "userId" | "kind"> & LinkMaker) =>
   companyLetsLink(
     row.userId ?? null,
     row.kind,
     row.createdBy === ADMIN_CLI_CREATED_BY,
-  );
+  ) && makerOpen(row);
+// Rows from before createdById have only the name of the time. A maker who left
+// the office is not asked: their links work until they expire.
+function makerOpen({ createdBy, createdById }: LinkMaker): boolean {
+  if (createdBy === null || createdBy === ADMIN_CLI_CREATED_BY) return true;
+  const maker = createdById
+    ? getUserById(createdById)
+    : getUserByName(createdBy);
+  return !maker || companyStanding(maker.id) === "open";
+}
 
 // True when an invite row signs in as `user`. Every such row carries a
 // userId: the load binds legacy rows (loadInvitesFromDisk).
@@ -581,9 +632,15 @@ export async function mintInvite(
 ): Promise<MintResult | MintErr> {
   return mutate(() => {
     ensureLoaded();
+    const maker = {
+      createdBy: opts.createdBy,
+      createdById: opts.createdById ?? undefined,
+    };
+    // With no session, an agent or an API token of the maker asks.
     if (
-      opts.callerSessionIdHash !== null &&
-      !isSessionHashLive(opts.callerSessionIdHash)
+      opts.callerSessionIdHash !== null
+        ? !isSessionHashLive(opts.callerSessionIdHash)
+        : !makerOpen(maker)
     )
       return {
         ok: false,
@@ -595,7 +652,10 @@ export async function mintInvite(
       return { ok: false, error: "User not found.", code: "USER_NOT_FOUND" };
     // A confirm link is for every member: where it may not sign in, it only
     // confirms, in the member's own browser (peekInvite).
-    if (opts.kind !== "confirm" && !letsLink({ ...opts, userId: user.id }))
+    if (
+      opts.kind !== "confirm" &&
+      !letsLink({ userId: user.id, kind: opts.kind, ...maker })
+    )
       return companyAccountsUnreadable()
         ? {
             ok: false,
@@ -625,6 +685,7 @@ export async function mintInvite(
       username: user.name,
       role: user.role,
       createdBy: opts.createdBy,
+      ...(opts.createdById ? { createdById: opts.createdById } : {}),
       createdAt: now,
       expiresAt: now + opts.ttlMs,
       consumed: false,
@@ -742,7 +803,8 @@ export async function revokeSignIns<T>(
 }
 
 // Whether the caller of a request is still signed in when the request acts:
-// the member's record exists and, for a cookie caller, its session is live.
+// the member's record exists and, for a cookie caller, its session is live;
+// for another caller, company sign-in did not pause the member.
 // A request can finish after an admin revoke or a member delete that started
 // once its identity was resolved (the body arrives later).
 export function callerLive(
@@ -750,7 +812,9 @@ export function callerLive(
   callerSessionIdHash: string | null | undefined,
 ): boolean {
   if (!userId || !getUserById(userId)) return false;
-  return !callerSessionIdHash || isSessionHashLive(callerSessionIdHash);
+  return callerSessionIdHash
+    ? isSessionHashLive(callerSessionIdHash)
+    : companyStanding(userId) === "open";
 }
 
 // Look up an invite without consuming it. Used by GET /i/<token> so link
@@ -1145,6 +1209,9 @@ function acceptRow(
   }
   if (!chosenName) return { ok: false, error: "invalid_name" };
 
+  // The use of this link ends the member's refusal (adminLinkUsed).
+  if (target && sessionSourceOf(invite) === "admin") endBeforeReturn(target.id);
+
   // Idempotent upsert of user record. The role-preservation rule applies
   // to *member* invites: accepting one for an existing user must not flip
   // their role. Bootstrap is the one exception - it's the first-owner
@@ -1259,6 +1326,8 @@ function acceptRow(
     if (userRollback) userRollback();
     throw err;
   }
+  // Before the session, as company-sign-in/rules.ts orders it.
+  if (session.source === "admin") adminLinkUsed(userRecord.id);
   sessions!.set(sessionHash, session);
   try {
     persistSessions();
@@ -1634,7 +1703,11 @@ export type ExtendResult =
 // Give an owner-made sign-in link another INVITE_TTL_MS from now, live or
 // expired. The token and its URL stay the same. A live link never gets
 // shorter.
-export async function extendInvite(prefix: string): Promise<ExtendResult> {
+export async function extendInvite(
+  prefix: string,
+  // The owner who extends it.
+  by?: { id: string; name: string },
+): Promise<ExtendResult> {
   return mutate((): ExtendResult => {
     ensureLoaded();
     const matches: StoredInvite[] = [];
@@ -1647,12 +1720,16 @@ export async function extendInvite(prefix: string): Promise<ExtendResult> {
     const row = matches[0];
     const refusal = extendRefusal(row);
     if (refusal) return { ok: false, error: refusal };
-    const prev = row.expiresAt;
-    row.expiresAt = Math.max(prev, Date.now() + INVITE_TTL_MS);
+    const prev = { ...row };
+    row.expiresAt = Math.max(prev.expiresAt, Date.now() + INVITE_TTL_MS);
+    // The link becomes theirs: a link works only while its maker is not paused
+    // (makerOpen). One of the admin socket works in every pause, and stays so.
+    if (by && row.createdBy !== null && row.createdBy !== ADMIN_CLI_CREATED_BY)
+      Object.assign(row, { createdBy: by.name, createdById: by.id });
     try {
       persistInvites();
     } catch (err) {
-      row.expiresAt = prev;
+      invites!.set(row.tokenHash, prev);
       throw err;
     }
     return { ok: true, invite: { ...row } };
@@ -1794,6 +1871,7 @@ function evictSessionsOf(userId: string): { count: number; saved: boolean } {
     persistSessions();
   } catch (err) {
     saved = false;
+    unsavedEnds.sessions = true;
     console.error(
       `[auth] evictSessionsForUserId persist failed (userId=${userId}, count=${hashes.length}):`,
       err,
@@ -1878,6 +1956,10 @@ function sessionLiveness(hash: string, now: number): SessionLiveness {
   // flows the new display name through without disrupting the session.
   const user = getUserById(session.userId);
   if (!user) return { live: false, stale: true };
+  // A pause (company-sign-in/rules.ts). Never stale: a session works again
+  // after a hold, and a refusal ends its sessions itself.
+  if (!companyAllows(user.id, "session", session.source === "admin"))
+    return { live: false, stale: false };
   return { live: true, session, user };
 }
 
@@ -2215,14 +2297,16 @@ export function wouldRevokeLeaveOfficeUnreachable(
   if (!target) return false; // revoking nothing can't lock anyone out
   const targetUser = getUserById(target.userId);
   if (targetUser?.role !== "owner") return false; // target isn't owner-bearing
-  const now = Date.now();
-  for (const [hash, s] of sessions!) {
-    if (hash === sessionIdHash) continue;
-    if (s.expiresAt < now || s.absoluteExpiresAt < now) continue;
-    const u = getUserById(s.userId);
-    if (u?.role === "owner") return false; // another active owner session exists
-  }
+  for (const hash of sessions!.keys())
+    if (hash !== sessionIdHash && ownerSignedIn(hash)) return false;
   return true;
+}
+
+// The owner whose session works now. A paused one's does not
+// (company-sign-in/rules.ts): it is no way back in.
+function ownerSignedIn(hash: string): string | null {
+  const found = sessionLiveness(hash, Date.now());
+  return found.live && found.user.role === "owner" ? found.user.id : null;
 }
 
 // The same check for the member's own live session with this prefix: false
@@ -2250,12 +2334,11 @@ export function wouldRevokeMemberSessionStrandOffice(
 export function wouldRemovingOwnerStrandOffice(userId: string): boolean {
   ensureLoaded();
   if (getUserById(userId)?.role !== "owner") return false;
-  const now = Date.now();
   let targetSignedIn = false;
-  for (const s of sessions!.values()) {
-    if (s.expiresAt < now || s.absoluteExpiresAt < now) continue;
-    if (s.userId === userId) targetSignedIn = true;
-    else if (getUserById(s.userId)?.role === "owner") return false;
+  for (const hash of sessions!.keys()) {
+    const owner = ownerSignedIn(hash);
+    if (owner === userId) targetSignedIn = true;
+    else if (owner) return false;
   }
   return targetSignedIn;
 }
@@ -2282,10 +2365,6 @@ export async function removeOwnerUnlessStranding<T>(
       : apply(),
   );
 }
-
-// Note: wouldDeleteLeaveNoOwner() lives in users.ts.
-// isomux-office.ts imports it directly from there; we don't re-export through
-// auth.ts to keep the user-record predicates close to the data.
 
 // The base of each office's session cookie names. Every office on a host wrote
 // these names bare before task c9f250af; browsers scope cookies by host, not
@@ -2344,112 +2423,6 @@ const SESSION_COOKIE_NAME_PATTERN =
   /^(?:__Host-)?isomux_session(?:_[0-9a-f]{12})?$/;
 export function isSessionCookieName(name: string): boolean {
   return SESSION_COOKIE_NAME_PATTERN.test(name);
-}
-
-// Precedence: office-config.json's `publicOrigin` (registered via
-// setPublicOriginFallback at boot) > localhost fallback. The config value is
-// operator-authored; we never infer the origin from request headers.
-let cachedFallbackOrigin: string | null = null;
-
-export function setPublicOriginFallback(origin: string | null): void {
-  cachedFallbackOrigin = origin;
-}
-
-// The actual bound loopback port. Production sets this to server.port (== PORT,
-// so the localhost fallback stays byte-for-byte unchanged); the in-process test
-// harness boots on an ephemeral port and sets it to that port, so origin checks
-// (WS upgrade + HTTP form posts) and minted localhost URLs match the real
-// listener instead of a hardcoded 4000. Null until startServer sets it, in
-// which case the legacy process.env.PORT || "4000" fallback applies.
-let boundLoopbackPort: number | null = null;
-export function setLoopbackOriginPort(port: number | null): void {
-  boundLoopbackPort = port;
-}
-// The effective loopback port: the actual bound port when startServer set it
-// (tests use an ephemeral port), else process.env.PORT, else 4000.
-export function loopbackPort(): string {
-  return String(boundLoopbackPort ?? process.env.PORT ?? "4000");
-}
-function loopbackOrigin(): string {
-  return `http://localhost:${loopbackPort()}`;
-}
-
-// Captured once at boot via freezeBootState(). Three predicates derive from
-// the captured values:
-//   isProcessPreClaim()     - true if this process started before any owner
-//                             existed. Drives the setup banner and the
-//                             setup key.
-//   isOutsideReachabilityBlocked() - true before claim or while external
-//                             access is disabled. Drives public-origin,
-//                             cookie, invite-URL, and Access-pane policy.
-//   isProcessBoundLoopback() - true when outside reachability is blocked or
-//                             networkBind explicitly selects loopback. Drives
-//                             only the OS listener.
-// Both decisions are locked at boot. A restart applies access or bind changes,
-// and a successful claim cannot change either policy mid-process.
-let bootHadOwner: boolean | null = null;
-let bootExternalAccess: boolean | null = null;
-let bootNetworkBind: "auto" | "loopback" | "all" | null = null;
-
-export function freezeBootState(opts: {
-  externalAccess: boolean;
-  networkBind: "auto" | "loopback" | "all";
-}): void {
-  bootHadOwner = hasOwner();
-  bootExternalAccess = opts.externalAccess;
-  bootNetworkBind = opts.networkBind;
-}
-
-// Auto-init safety net: if freezeBootState() wasn't called (e.g. tests
-// importing auth.ts standalone), default to the strictest interpretation
-// - pre-claim, loopback-only - so callers can't accidentally mint a
-// Secure-flagged cookie over an HTTP connection.
-function ensureBootCaptured(): void {
-  if (bootHadOwner === null) bootHadOwner = hasOwner();
-  if (bootExternalAccess === null) bootExternalAccess = false;
-  if (bootNetworkBind === null) bootNetworkBind = "loopback";
-}
-
-export function isProcessPreClaim(): boolean {
-  ensureBootCaptured();
-  return bootHadOwner === false;
-}
-
-export function isProcessBoundLoopback(): boolean {
-  return isOutsideReachabilityBlocked() || bootNetworkBind === "loopback";
-}
-
-export function isOutsideReachabilityBlocked(): boolean {
-  ensureBootCaptured();
-  return bootHadOwner === false || bootExternalAccess !== true;
-}
-
-export function buildPublicOrigin(): {
-  origin: string;
-  isHttps: boolean;
-  source: "config" | "localhost";
-} {
-  // Outside reachability blocked (pre-claim, or external access off): the
-  // configured public origin can't be reached anyway. Using it here would
-  // mismatch the connection: the cookie's Secure flag would be set
-  // (configured origin is HTTPS) and the browser would reject the cookie on
-  // the actual HTTP loopback connection. Force the localhost fallback so
-  // cookie attributes, allowed-origin checks, and minted URLs all match the
-  // connection. The JSON value re-engages on the next process boot when
-  // external access can be turned on. The listener bind is separate policy.
-  if (isOutsideReachabilityBlocked()) {
-    const fallback = loopbackOrigin();
-    return { origin: fallback, isHttps: false, source: "localhost" };
-  }
-  if (cachedFallbackOrigin) {
-    return {
-      origin: cachedFallbackOrigin,
-      isHttps: cachedFallbackOrigin.startsWith("https://"),
-      source: "config",
-    };
-  }
-  const fallback = loopbackOrigin();
-  return { origin: fallback, isHttps: false, source: "localhost" };
 }
 
 // Which of this office's names a freshly written cookie carries. `__Host-`
@@ -2813,22 +2786,11 @@ export function _testResetState() {
   mutexTail = Promise.resolve();
   sessionsNeedsPersist = false;
   invitesNeedsPersist = false;
+  unsavedEnds.invites = unsavedEnds.sessions = false;
   lastPersist = 0;
   _testResetBootState();
   // Re-read from the state root on next use, as a restart does.
   officeId = undefined;
-}
-
-// Return the boot captures and the origin/port to the state of a process
-// that never booted; the next read falls back to the strict pre-boot default.
-// Tests only: the harness calls it on stop(), so a later test file in the same
-// process does not inherit the last boot's public origin.
-export function _testResetBootState(): void {
-  bootHadOwner = null;
-  bootExternalAccess = null;
-  bootNetworkBind = null;
-  cachedFallbackOrigin = null;
-  boundLoopbackPort = null;
 }
 
 export function _testResetOwnerClaimedInThisProcess(): void {
@@ -2869,11 +2831,11 @@ export async function connectCompanyAccount<R>(
 // member, or says why not, and nothing is made. No invite row is written.
 export async function acceptCompanyAccount<R>(
   userAgent: string | null,
-  decide: () => { userId: string } | { refused: R },
+  decide: (ends: CompanyEnds) => { userId: string } | { refused: R },
 ): Promise<AcceptOk | { ok: false; refused: R }> {
   return mutate(() => {
     ensureLoaded();
-    const decided = decide();
+    const decided = decide({ endRefused, endBeforeReturn });
     if ("refused" in decided) return { ok: false, refused: decided.refused };
     const user = getUserById(decided.userId);
     if (!user) throw new Error("the member is gone");
@@ -2900,6 +2862,82 @@ export async function acceptCompanyAccount<R>(
       inviteNeedsName: false,
     };
   });
+}
+
+// Ends what a refused member has: their sessions, their unused links and codes
+// but a link of the admin socket, and the unused links that they made for
+// others. Memory first; false when a write failed, and the caller asks again
+// later. Caller holds the mutex.
+export type EndRefused = (userId: string) => boolean;
+export interface CompanyEnds {
+  endRefused: EndRefused;
+  endBeforeReturn: (userId: string) => void;
+}
+function endRefused(userId: string): boolean {
+  evictSessionsOf(userId);
+  const name = getUserById(userId)?.name;
+  const keys: string[] = [];
+  for (const [k, v] of invites!) {
+    if (v.consumed || v.createdBy === ADMIN_CLI_CREATED_BY) continue;
+    const made = v.createdById
+      ? v.createdById === userId
+      : name !== undefined && v.createdBy === name;
+    if (made || v.userId === userId) keys.push(k);
+  }
+  if (keys.length > 0) {
+    for (const k of keys) invites!.delete(k);
+    dropCodeBindings(keys);
+    unsavedEnds.invites = true;
+    try {
+      persistInvites();
+    } catch (err) {
+      console.error("[auth] a refused member's links were not saved:", err);
+    }
+    try {
+      onInviteConsumedHook();
+    } catch (err) {
+      console.error("[auth] onInviteConsumedHook threw:", err);
+    }
+  }
+  return saveEnds();
+}
+
+// Before a sign-in ends a member's refusal: what the refusal ended must be gone
+// from the disk too, also when no turn of the check ended it yet. Else it works
+// again with the member. Throws when it cannot be saved. Caller holds the mutex.
+function endBeforeReturn(userId: string): void {
+  if (companyStanding(userId) === "refused" && !endRefused(userId))
+    throw new Error("ended sessions or links are not saved");
+}
+
+// One step of company sign-in under the auth mutex: `step` reads everything,
+// decides and writes with no await.
+export async function companyStep<T>(
+  step: (endRefused: EndRefused) => T,
+): Promise<T> {
+  return mutate(() => {
+    ensureLoaded();
+    saveEnds();
+    return step(endRefused);
+  });
+}
+
+// Whether this session ended for good: signed out, revoked, expired, or its
+// member is gone. False on a hold, after which it works again.
+export function isSessionGone(sessionIdHash: string): boolean {
+  ensureLoaded();
+  if (!sessions!.has(sessionIdHash)) return true;
+  const liveness = sessionLiveness(sessionIdHash, Date.now());
+  return !liveness.live && liveness.stale;
+}
+
+// Closes the open sockets of the member's sessions that work no more, or not
+// for now.
+export function closeUnusableSockets(userId: string): void {
+  ensureLoaded();
+  for (const [hash, { userId: id }] of sessions!)
+    if (id === userId && !isSessionHashLive(hash))
+      forceExpireSocketsForSession(hash);
 }
 
 export type EmailCodeResult =

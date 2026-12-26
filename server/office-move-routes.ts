@@ -106,6 +106,9 @@ export interface OfficeMoveRouteDeps {
   /** Stops the process after the answer, with the move stop step. The
    *  harness injects a recorder. */
   requestStop(units: AgentUnit[]): void;
+  /** Company sign-in paused the member of this id: their code and the new
+   *  office that paired with it wait. */
+  paused?(memberId: string): boolean;
   /** Off-box rate limit (allowReadyRequest's posture, its own budget). */
   allow(source: { onBox: boolean; client: string }): boolean;
   now(): Date;
@@ -257,6 +260,7 @@ export function createOfficeMoveFrontDoor(
       newBox,
       ours,
       oursOnDisk: moveStateRootRefusal(ours),
+      ...(deps.paused ? { paused: (id: string) => deps.paused!(id) } : {}),
       now: deps.now(),
     });
     if (res.ok) {
@@ -496,6 +500,21 @@ export function createOfficeMoveFrontDoor(
     return json({ locked: true }, 202);
   };
 
+  // The state that the request's move session opens. While the member who made
+  // the code is paused, a pairing opens nothing; a locked office goes on.
+  const sessionOf = (req: Request) => {
+    const state = checkMoveSession(
+      deps.stateRoot,
+      req.headers.get("authorization"),
+      deps.now(),
+    );
+    const paused =
+      state?.state === "paired" &&
+      state.byId !== undefined &&
+      deps.paused?.(state.byId);
+    return paused ? null : state;
+  };
+
   return {
     sweep: () => {
       currentState();
@@ -512,11 +531,7 @@ export function createOfficeMoveFrontDoor(
       if (pullRoute) {
         if (!deps.pull) return fail(404, "not_found", "No such move route.");
         currentState();
-        const paired = checkMoveSession(
-          deps.stateRoot,
-          req.headers.get("authorization"),
-          deps.now(),
-        );
+        const paired = sessionOf(req);
         if (!paired) return sessionInvalid();
         return servePull(req, pullRoute, {
           stateRoot: deps.stateRoot,
@@ -552,11 +567,7 @@ export function createOfficeMoveFrontDoor(
       if (!route) return fail(404, "not_found", "No such move route.");
 
       currentState();
-      const state = checkMoveSession(
-        deps.stateRoot,
-        req.headers.get("authorization"),
-        deps.now(),
-      );
+      const state = sessionOf(req);
       if (!state) return sessionInvalid();
 
       switch (route) {

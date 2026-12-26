@@ -450,6 +450,9 @@ export type AskMemberWire = Omit<AskEntry, "sessionId" | "page"> & {
   // the page key. The address is not on any ask wire; an owner's browser
   // reads it from GET /api/unknown-email-cards/:askId.
   unknownEmailCard?: true;
+  // The owners' card about members whom company sign-in paused: the card reads
+  // the list from GET /api/company-sign-in/paused.
+  companyPausedCard?: true;
   // The agent's suggested rule as the card offers it with the answer (task
   // 4898c572): where it would be saved now, and the names of the ask's
   // members who may change those instructions. Derived, never stored.

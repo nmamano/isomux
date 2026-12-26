@@ -3,6 +3,7 @@
 // server/isomux-office.ts, which reads these bindings and calls createManagers.
 // An ES live binding can be assigned only by its own module, so the state and
 // its one writer live here together.
+import { companyAllows } from "./company-sign-in/accounts.ts";
 import { companionBuild, companionBuilder } from "./companion-build";
 import { reconcileUnknownEmailCards } from "./mail/unknown-email.ts";
 import { BACKUPS_OFFICE } from "./backup-space-page.ts";
@@ -638,6 +639,7 @@ export function createManagers(
     new BrowserExtensionStore(join(STATE_ROOT, "browser-connections.json")),
     {
       memberExists: (member) => !!getUserById(member),
+      memberPaused: (member) => !companyAllows(member, "pairing"),
       paired: stepsChanged,
       accessChanged: stepsChanged,
       mayUse: mayUseExtension,
@@ -663,6 +665,7 @@ export function createManagers(
     new ComputerStore(join(STATE_ROOT, "computers.json")),
     {
       memberExists: (member) => !!getUserById(member),
+      memberPaused: (member) => !companyAllows(member, "pairing"),
       memberName: (member) => getUserById(member)?.name ?? "",
     },
     {
@@ -869,6 +872,8 @@ export function createManagers(
   // skipSchedulers next to the cron scheduler. Firing/validation edge cases
   // are unit-tested against createScheduledMessageManager with fakes.
   scheduledMessageManager = createScheduledMessageManager({
+    managerOf: (agentId) => agentManager.getAgent(agentId)?.userId ?? null,
+    memberPaused: (userId) => !companyAllows(userId, "scheduled-message"),
     enqueue: (receiverId, { dedupeKey, ...msg }) =>
       agentManager.enqueueMessage(receiverId, {
         ...msg,
@@ -1007,6 +1012,7 @@ export function createManagers(
   pagerDelivery = createPagerDelivery({
     store: pageItems,
     settings: (userId) => pagerSettings.get(userId),
+    paused: (userId) => !companyAllows(userId, "push"),
     setHoldUntil: (userId, at) => pagerSettings.setHoldUntil(userId, at),
     translator: (userId) => translatorForUserId(userId).t,
     fetch: startOpts.pagerFetch ?? ((url, init) => fetch(url, init)),
@@ -1052,6 +1058,7 @@ export function createManagers(
   webPushDelivery = createWebPushDelivery({
     store: webPushStore,
     pages: pageItems,
+    paused: (userId) => !companyAllows(userId, "push"),
     repeatMinutes: (userId) => pagerSettings.get(userId).repeatMinutes,
     pushRooms: (userId) => getUserById(userId)?.pushRooms ?? null,
     roomAudience: (roomId) =>
@@ -1067,6 +1074,8 @@ export function createManagers(
     roomName: (roomId) => agentManager.roomById(roomId)?.name ?? null,
     isLobby: (roomId) => isLobbyRoom(roomId),
   });
+  const bridgePaused = (userId: string) =>
+    !companyAllows(userId, "chat-bridge");
   whatsappRoutes = createWhatsAppRoutes({
     stateRoot: STATE_ROOT,
     now: () => Date.now(),
@@ -1114,6 +1123,7 @@ export function createManagers(
     seen: (userId) => openIdRing(STATE_ROOT, userId, "seen"),
     sent: (userId) => whatsappSent.of(userId),
     chatLog: (userId, chat) => openChatLog(STATE_ROOT, userId, chat),
+    paused: bridgePaused,
     check: (userId, route) => routes.check(userId, route),
     memberName: (userId) => getUserById(userId)?.name ?? "the member",
     deliver: (_userId, route, text) =>
@@ -1128,6 +1138,7 @@ export function createManagers(
       }).ok,
   });
   whatsappSupervisor = createWhatsAppSupervisor({
+    paused: bridgePaused,
     stateRoot: STATE_ROOT,
     bridgeEntry: WHATSAPP_BRIDGE_ENTRY,
     bunPath: process.execPath,
@@ -1252,6 +1263,7 @@ export function createManagers(
       }).ok,
   });
   discordSupervisor = createDiscordSupervisor({
+    paused: bridgePaused,
     stateRoot: STATE_ROOT,
     gatewayEntry: DISCORD_GATEWAY_ENTRY,
     bunPath: process.execPath,
@@ -1334,6 +1346,7 @@ export function createManagers(
     checkAgent: (agentId) => telegramRoutes.checkAgent(agentId),
   });
   telegramSupervisor = createTelegramSupervisor({
+    paused: bridgePaused,
     stateRoot: STATE_ROOT,
     clock: telegramClock,
     // The supervisor checks the chat's route again at each delivery.

@@ -861,7 +861,9 @@ export function createFrontDoor(deps: FrontDoorDeps) {
                         "unauthenticated",
                         apiAuth.missingCredentials
                           ? "no bearer token or session cookie"
-                          : "unauthenticated",
+                          : apiAuth.memberPaused
+                            ? "the token's member must sign in to the office again; the token itself is good"
+                            : "unauthenticated",
                       );
                 }
                 // Sampled before the call: a self handoff or new-conversation

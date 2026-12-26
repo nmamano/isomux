@@ -18,6 +18,8 @@ import { listUsers, getUserById } from "./users.ts";
 import { homedir, userInfo } from "os";
 import { join } from "path";
 import { buildPublicOrigin } from "./auth.ts";
+import { companyAllows } from "./company-sign-in/accounts.ts";
+import { COMPANY_SIGN_IN_ACTOR } from "./company-sign-in/card-keys.ts";
 import { appRegistry } from "./app-registry.ts";
 import { RECEPTIONIST_NAME } from "./welcome-opencode-model.ts";
 import {
@@ -52,6 +54,7 @@ import {
   type UnitRunner,
 } from "./office-move-units.ts";
 import {
+  cancelMoveOf,
   clearMoveCancelled,
   MOVE_SCRATCH_DIR,
   MOVE_STATE_FILE,
@@ -150,6 +153,17 @@ export function endOfficeMovePull(): void {
 export function clearOfficeMovePairing(): void {
   officeMovePreflights?.clear();
   endOfficeMovePull();
+}
+/** Company sign-in refused this member: the move that they began ends. */
+export function cancelOfficeMoveOf(userId: string): void {
+  if (!cancelMoveOf(STATE_ROOT, userId, new Date())) return;
+  clearOfficeMovePairing();
+  recordAudit({
+    actor: COMPANY_SIGN_IN_ACTOR,
+    operation: "office.cancelMove",
+    targets: ["office"],
+    fields: [],
+  });
 }
 /** Per boot: the harness boots several offices in one process. */
 export function resetOfficeMove(seams: MoveSeams): void {
@@ -414,6 +428,7 @@ function buildOfficeMoveFrontDoor(seams: MoveSeams): OfficeMoveFrontDoor {
       now: () => new Date(),
     }),
     stateRoot: STATE_ROOT,
+    paused: (id) => !companyAllows(id, "move-code"),
     ours: () => ({
       release: version.release,
       commit: version.commit,

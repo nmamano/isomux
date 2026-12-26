@@ -16,7 +16,9 @@ import type {
   CompanyAccountRes,
   CompanySignInStartRes,
 } from "../../shared/contract-shapes.ts";
+import { formatDateTime } from "../../shared/i18n/time.ts";
 import { cardStyle } from "./access-shared.tsx";
+import { signInAgainHref } from "./CompanyNotice.tsx";
 import { Data } from "./Data.tsx";
 import { LoadingDots } from "./LoadingDots.tsx";
 import {
@@ -44,7 +46,7 @@ export function CompanyAccountSection({
   // company sign-in is on.
   onOnlyWayIn: (only: boolean) => void;
 }) {
-  const { t, rich } = useI18n();
+  const { t, rich, language } = useI18n();
   const path = `/api/users/${encodeURIComponent(username)}/company-account`;
   const [account, setAccount] = useState<CompanyAccountRes | null>(null);
   const [busy, setBusy] = useState(false);
@@ -53,7 +55,9 @@ export function CompanyAccountSection({
   const step = useConfirmStep();
   // Then the section keeps its place while it loads. An account that is still
   // connected with the switch off can come late.
-  const inUse = useAppState().sessionContext?.companySignIn === true;
+  const { sessionContext } = useAppState();
+  const inUse = sessionContext?.companySignIn === true;
+  const notice = isMe ? sessionContext?.companyNotice : undefined;
 
   function load() {
     return apiFetch<CompanyAccountRes>("GET", path).then((next) => {
@@ -112,24 +116,61 @@ export function CompanyAccountSection({
     });
 
   if (account ? !account.available && !account.connected : !inUse) return null;
-  const offered = isMe && !account?.connected ? account?.offered : null;
+  // An account of an earlier provider goes only when the new one is there.
+  const earlier = account?.connected === true && account.earlier;
+  const offered =
+    isMe && (earlier || !account?.connected) ? account?.offered : null;
+  const connectButton = isMe && (
+    <button
+      type="button"
+      data-company-account-connect=""
+      disabled={busy || !account}
+      onClick={() => void connect()}
+      style={{ ...cardActionBtn, marginTop: 8 }}
+    >
+      {t("settings.companyAccount.connect")}
+    </button>
+  );
   const line = { ...dialogHint, margin: "8px 0 0" };
 
   return (
     <div data-company-account="" style={{ marginTop: 18, marginBottom: 18 }}>
       <h5 style={settingsSectionTitle}>{t("settings.companyAccount.title")}</h5>
       <div style={BODY}>
-        {account?.connected ? (
+        {account?.connected && !offered ? (
           <>
-            <p style={line} data-company-account-state="connected">
-              {rich("settings.companyAccount.connected", {
-                account: (
-                  <Data>
-                    {account.email ?? t("settings.companyAccount.noAddress")}
-                  </Data>
-                ),
-              })}
+            <p
+              style={line}
+              data-company-account-state={earlier ? "earlier" : "connected"}
+            >
+              {rich(
+                earlier
+                  ? "settings.companyAccount.earlier"
+                  : "settings.companyAccount.connected",
+                {
+                  account: (
+                    <Data>
+                      {account.email ?? t("settings.companyAccount.noAddress")}
+                    </Data>
+                  ),
+                },
+              )}
             </p>
+            {notice?.kind === "sign-in-again" && (
+              <p style={line}>
+                {t("app.companyNotice.signInAgain", {
+                  time: formatDateTime(language, notice.at, "monthDayTime"),
+                })}{" "}
+                <a
+                  data-company-account-again=""
+                  href={signInAgainHref()}
+                  style={{ color: "var(--accent-text)" }}
+                >
+                  {t("app.companyNotice.again")}
+                </a>
+              </p>
+            )}
+            {earlier && connectButton}
             {viewerIsOwner ? (
               <button
                 {...step.bind("disconnect")}
@@ -152,7 +193,9 @@ export function CompanyAccountSection({
                 )}
               </button>
             ) : (
-              <p style={line}>{t("settings.companyAccount.askOwner")}</p>
+              !earlier && (
+                <p style={line}>{t("settings.companyAccount.askOwner")}</p>
+              )
             )}
           </>
         ) : offered ? (
@@ -216,17 +259,7 @@ export function CompanyAccountSection({
                 <LoadingDots />
               )}
             </p>
-            {isMe && (
-              <button
-                type="button"
-                data-company-account-connect=""
-                disabled={busy || !account}
-                onClick={() => void connect()}
-                style={{ ...cardActionBtn, marginTop: 8 }}
-              >
-                {t("settings.companyAccount.connect")}
-              </button>
-            )}
+            {connectButton}
           </div>
         ) : null}
         {error && (

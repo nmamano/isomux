@@ -21,6 +21,8 @@ export type BearerRefusal =
         | "empty"
         | "malformed"
         | "unknown"
+        // A good API token of a member whom company sign-in paused.
+        | "paused"
         | "off_box"
         | "caller_closed";
     }

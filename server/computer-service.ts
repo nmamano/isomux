@@ -208,6 +208,9 @@ export class ComputerService {
     readonly store: ComputerStore,
     private access: {
       memberExists(member: string): boolean;
+      // Company sign-in paused the member. Their computers get no "refused",
+      // so they connect again by themselves after the pause.
+      memberPaused?(member: string): boolean;
       memberName?(member: string): string;
     },
     private options: {
@@ -541,11 +544,18 @@ export class ComputerService {
       this.refuse(ws);
     }
   }
-  // Drops connections whose member is gone.
+  // Company sign-in paused the member: their computers connect again after it.
+  pause(member: string): void {
+    for (const ws of [...this.sockets])
+      if (ws.data.member === member) ws.close(1008);
+  }
+  // Drops connections whose member is gone or paused.
   revalidate(): void {
     for (const ws of [...this.sockets])
       if (ws.data.member && !this.access.memberExists(ws.data.member))
         this.refuse(ws);
+      else if (ws.data.member && this.access.memberPaused?.(ws.data.member))
+        ws.close(1008);
   }
 
   open(ws: ServerWebSocket<ComputerWsData>): void {
@@ -659,6 +669,15 @@ export class ComputerService {
       }
     } catch {
       m = undefined;
+    }
+    // The code or the credential of a paused member stays good.
+    const whose =
+      m && m.kind === "hello"
+        ? (this.store.memberOfCode(m.code) ?? this.paired(m.credential)?.member)
+        : undefined;
+    if (whose !== undefined && this.access.memberPaused?.(whose)) {
+      ws.close(1008);
+      return;
     }
     let member: string | undefined;
     let computer: string | undefined;

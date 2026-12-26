@@ -103,10 +103,17 @@ export function memberEmailHandlers(
     return userId ? (getUserById(userId) ?? null) : null;
   }
 
-  function callerName(ctx: Ctx): string | null {
-    return ctx.identity.userId
-      ? (getUserById(ctx.identity.userId)?.name ?? null)
-      : null;
+  // Who makes a link (mintInvite).
+  interface Maker {
+    createdBy: string | null;
+    createdById: string | null;
+  }
+  function makerOf(ctx: Ctx): Maker {
+    const id = ctx.identity.userId;
+    return {
+      createdBy: id ? (getUserById(id)?.name ?? null) : null,
+      createdById: id,
+    };
   }
 
   // The caller's cookie session, for a mint that checks it is still live.
@@ -125,7 +132,7 @@ export function memberEmailHandlers(
   async function mailConfirm(
     member: UserRecord,
     email: string,
-    createdBy: string | null,
+    maker: Maker,
     callerSessionIdHash: string | null,
   ): Promise<
     | { ok: true; mailed: boolean }
@@ -136,7 +143,7 @@ export function memberEmailHandlers(
     const minted = await mintInvite({
       userId: member.id,
       kind: "confirm",
-      createdBy,
+      ...maker,
       ttlMs: INVITE_TTL_MS,
       addressHash: addressHash(email),
       callerSessionIdHash,
@@ -232,7 +239,7 @@ export function memberEmailHandlers(
       const sent = await mailConfirm(
         member,
         email,
-        callerName(ctx),
+        makerOf(ctx),
         callerSession(ctx),
       );
       if (!sent.ok)
@@ -366,7 +373,7 @@ export function memberEmailHandlers(
         const sent = await mailConfirm(
           me,
           mine.email,
-          me.name,
+          makerOf(ctx),
           callerSession(ctx),
         );
         if (!sent.ok)

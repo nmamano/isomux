@@ -719,3 +719,26 @@ describe("discord catch-up: chatter the office has seen", () => {
     ]);
   });
 });
+
+describe("discord catch-up: a pause of company sign-in", () => {
+  it("a burst that waits when the pause begins, and what people post in it, come once after it", async () => {
+    const w = world();
+    const office = w.open();
+    await office.connect();
+    office.say(GENERAL, "before");
+    await w.quiet();
+    expect(w.take()).toEqual([got(GENERAL, ["before"])]);
+    office.say(GENERAL, "waits");
+    w.paused = true;
+    office.sup.pause(MEMBER);
+    w.post(GENERAL, "in the pause");
+    await w.quiet();
+    expect(w.take()).toEqual([]);
+    w.paused = false;
+    office.sup.resume(MEMBER);
+    await settle();
+    await office.connect();
+    await w.quiet();
+    expect(w.take()).toEqual([got(GENERAL, ["waits", "in the pause"])]);
+  });
+});

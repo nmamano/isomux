@@ -1,6 +1,7 @@
 // Durable personal API tokens. Raw secrets are returned once at mint and never
 // persisted; api-tokens.json stores only SHA-256 hashes plus display metadata.
 
+import { companyAllows } from "./company-sign-in/accounts.ts";
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import {
   appendFileSync,
@@ -541,8 +542,9 @@ export function listApiTokens(userId: string): ApiTokenWire[] {
     .map(wire);
 }
 
-// mintApiToken found the member closed (member-removal.ts) or without a
-// record (removed, maybe while the mint waited in the lock). The token route
+// mintApiToken found the member closed (member-removal.ts), paused by company
+// sign-in, or without a record (removed, maybe while the mint waited in the
+// lock). The token route
 // answers it as signed out.
 export class ApiTokenOwnerGoneError extends Error {
   constructor() {
@@ -563,7 +565,11 @@ export async function mintApiToken(input: {
     // In the lock: a mint asked before a member's delete can run after its
     // revoke or after the record went, and a token kept for a removed id
     // works again after a restore (task 1c27b906).
-    if (memberClosed(input.userId) || !getUserById(input.userId))
+    if (
+      memberClosed(input.userId) ||
+      !getUserById(input.userId) ||
+      !companyAllows(input.userId, "api-token")
+    )
       throw new ApiTokenOwnerGoneError();
     ensureLoaded();
     const now = input.now ?? Date.now();

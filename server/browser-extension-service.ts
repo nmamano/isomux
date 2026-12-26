@@ -44,7 +44,14 @@ export interface ExtensionWsData extends DeviceSocketData {
 export const EXTENSION_SOCKET_PATH = "/browser-extension/ws";
 // The check a refused hello failed; "hello" is a first frame that is none.
 type HelloCheck =
-  "hello" | "version" | "origin" | "package" | "code" | "credential" | "member";
+  | "hello"
+  | "version"
+  | "origin"
+  | "package"
+  | "code"
+  | "credential"
+  | "member"
+  | "paused";
 const REFUSED_HELLO_LOG_MS = 60_000;
 export { EXTENSION_MAX_BYTES };
 
@@ -89,6 +96,9 @@ export class BrowserExtensionService {
     readonly store: BrowserExtensionStore,
     private access: {
       memberExists(member: string): boolean;
+      // Company sign-in paused the member. Their browsers get no "refused"
+      // and never 4003, so they connect again by themselves after the pause.
+      memberPaused?(member: string): boolean;
       mayUse(member: string, agent: string): boolean;
       mayReach?(member: string, agent: string): boolean;
       managerOf?(agent: string): string | undefined;
@@ -330,6 +340,10 @@ export class BrowserExtensionService {
       this.end(ws, cause, terminal ? 4003 : 1000);
     }
   }
+  // Company sign-in paused the member: their browsers connect again after it.
+  pause(member: string): void {
+    this.disconnect(member, false, undefined, "paused");
+  }
   // The member changed their room order: their browsers get the share picker
   // in the new order.
   roomOrderChanged(member: string): void {
@@ -371,6 +385,8 @@ export class BrowserExtensionService {
       if (!connection) continue;
       if (!this.access.memberExists(connection.memberId))
         this.disconnect(connection.memberId, true, undefined, "member_removed");
+      else if (this.access.memberPaused?.(connection.memberId))
+        this.pause(connection.memberId);
       else connection.revalidate();
     }
   }
@@ -404,6 +420,11 @@ export class BrowserExtensionService {
       } catch {
         this.end(ws, "receive_error", 1008, { bytes });
       }
+      return;
+    }
+    // Refused would make the extension forget a pairing that stays.
+    if (this.access.memberPaused?.(live.memberId)) {
+      this.end(ws, "paused", 1008);
       return;
     }
     try {
@@ -441,7 +462,8 @@ export class BrowserExtensionService {
   }
   // The first frame. Refused and 4003 stop the extension until the member
   // pairs again, so only a hello that fails a check gets them. A fault of the
-  // office ends the socket with a code the extension reconnects after.
+  // office, or a pause of the member, ends the socket with a code the extension
+  // reconnects after.
   private hello(
     ws: ServerWebSocket<ExtensionWsData>,
     data: string | Buffer,
@@ -451,6 +473,10 @@ export class BrowserExtensionService {
       const check = this.takeHello(ws, data, bytes);
       if (!check) return;
       this.logRefusedHello(check);
+      if (check === "paused") {
+        this.end(ws, "paused", 1008);
+        return;
+      }
       ws.send(JSON.stringify({ kind: "refused" }));
       this.end(ws, "refused", 4003);
     } catch (err) {
@@ -478,6 +504,17 @@ export class BrowserExtensionService {
     if (!extensionOrigin(ws.data.origin)) return "origin";
     if (msg.package !== undefined && !validExtensionPackage(msg.package))
       return "package";
+    // The code or the credential of a paused member stays good.
+    const whose =
+      this.store.memberOfCode(msg.code) ??
+      (validDeviceSecret(msg.credential)
+        ? this.store.memberForHash(
+            browserCredentialHash(msg.credential),
+            ws.data.origin,
+          )
+        : undefined);
+    if (whose !== undefined && this.access.memberPaused?.(whose))
+      return "paused";
     let credential: string;
     if (typeof msg.code === "string" && msg.credential === undefined) {
       let paired: ReturnType<BrowserExtensionStore["redeem"]>;

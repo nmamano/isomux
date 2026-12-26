@@ -29,11 +29,13 @@ export interface TokenError {
   error: string;
   description?: string;
   status?: number;
+  // This text in place of the JSON of an error.
+  text?: string;
 }
 
 export interface Faults {
-  // Network error on every request, or on the token endpoint only.
-  down?: "all" | "token";
+  // Network error on every request, or on one endpoint only.
+  down?: "all" | "token" | "userinfo" | "keys";
   // Fields over the discovery document.
   document?: Record<string, unknown>;
   // The provider sends the browser back with an error, not a code.
@@ -44,6 +46,8 @@ export interface Faults {
   noRefreshToken?: boolean;
   // Google: a refresh token only with prompt=consent.
   refreshTokenOnlyWithConsent?: boolean;
+  // Google: a refresh gives no new refresh token, and the old one goes on.
+  refreshKeepsToken?: boolean;
   // Claims over the ID token's (iss, aud, nonce, exp...). undefined drops one.
   idToken?: Record<string, unknown>;
   // Signed with a key that the keys endpoint does not list, or not signed.
@@ -95,12 +99,17 @@ const providerKeys = () =>
 export class OidcTestProvider {
   faults: Faults = {};
   scopesSupported: string[] = ["openid", "profile", "email", "offline_access"];
+  // On the issuer's own host.
+  tokenAddress: string;
   // Who is signed in at the provider in the test's browser.
   person: TestPerson = { sub: "person-1" };
   readonly requests: SeenRequest[] = [];
   // Set to a promise to hold every token answer until it settles.
   holdToken: Promise<void> | null = null;
   tokenRequestsHeld = 0;
+  // The same for these two endpoints.
+  hold: { discovery?: Promise<void>; userinfo?: Promise<void> } = {};
+  requestsHeld = { discovery: 0, userinfo: 0 };
 
   private codes = new Map<string, Grant>();
   private refreshTokens = new Map<string, TestPerson>();
@@ -111,7 +120,9 @@ export class OidcTestProvider {
     readonly clientId: string,
     public clientSecret: string,
     readonly redirectUri: string,
-  ) {}
+  ) {
+    this.tokenAddress = `${issuer}/token`;
+  }
 
   seen(endpoint: SeenRequest["endpoint"]): SeenRequest[] {
     return this.requests.filter((r) => r.endpoint === endpoint);
@@ -119,6 +130,17 @@ export class OidcTestProvider {
   // The refresh tokens that still work.
   liveRefreshTokens(): string[] {
     return [...this.refreshTokens.keys()];
+  }
+
+  refreshTokensOf(sub: string): string[] {
+    return [...this.refreshTokens]
+      .filter(([, person]) => person.sub === sub)
+      .map(([token]) => token);
+  }
+  // The company removed the person: their refresh tokens end.
+  endRefreshTokensOf(sub: string): void {
+    for (const token of this.refreshTokensOf(sub))
+      this.refreshTokens.delete(token);
   }
 
   owns(url: URL): boolean {
@@ -182,26 +204,29 @@ export class OidcTestProvider {
         ? new URLSearchParams(await req.text())
         : url.searchParams;
     const endpoint =
-      (
-        {
-          "/.well-known/openid-configuration": "discovery",
-          "/keys": "keys",
-          "/token": "token",
-          "/userinfo": "userinfo",
-        } as const
-      )[path] ?? "other";
+      url.href === this.tokenAddress
+        ? "token"
+        : ((
+            {
+              "/.well-known/openid-configuration": "discovery",
+              "/keys": "keys",
+              "/userinfo": "userinfo",
+            } as const
+          )[path] ?? "other");
     this.requests.push({ endpoint, params });
-    if (
-      this.faults.down === "all" ||
-      (this.faults.down === "token" && endpoint === "token")
-    )
+    if (this.faults.down === "all" || this.faults.down === endpoint)
       throw new TypeError("fetch failed");
+    if (endpoint === "discovery" || endpoint === "userinfo") {
+      this.requestsHeld[endpoint]++;
+      await this.hold[endpoint];
+      this.requestsHeld[endpoint]--;
+    }
     switch (endpoint) {
       case "discovery":
         return Response.json({
           issuer: this.issuer,
           authorization_endpoint: `${this.issuer}/authorize`,
-          token_endpoint: `${this.issuer}/token`,
+          token_endpoint: this.tokenAddress,
           userinfo_endpoint: `${this.issuer}/userinfo`,
           jwks_uri: `${this.issuer}/keys`,
           response_types_supported: ["code"],
@@ -263,10 +288,12 @@ export class OidcTestProvider {
     params: URLSearchParams,
   ): Promise<Response> {
     const refuse = (e: TokenError) =>
-      Response.json(
-        { error: e.error, error_description: e.description },
-        { status: e.status ?? 400 },
-      );
+      e.text === undefined
+        ? Response.json(
+            { error: e.error, error_description: e.description },
+            { status: e.status ?? 400 },
+          )
+        : new Response(e.text, { status: e.status ?? 400 });
     if (!this.clientOk(req, params))
       return refuse({
         error: "invalid_client",
@@ -299,7 +326,8 @@ export class OidcTestProvider {
       const token = params.get("refresh_token") ?? "";
       const person = this.refreshTokens.get(token);
       if (!person) return refuse({ error: "invalid_grant" });
-      this.refreshTokens.delete(token);
+      const keeps = this.faults.refreshKeepsToken === true;
+      if (!keeps) this.refreshTokens.delete(token);
       return this.answer(
         this.faults.refreshSub
           ? { ...person, sub: this.faults.refreshSub }
@@ -307,7 +335,7 @@ export class OidcTestProvider {
         {
           nonce: null,
           idToken: !this.faults.refreshWithoutIdToken,
-          refreshToken: true,
+          refreshToken: !keeps,
         },
       );
     }

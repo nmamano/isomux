@@ -126,6 +126,7 @@ import { OfficeLinkOpener, officeLinkLabel } from "../office-link.tsx";
 import { AskAboutButton } from "./AskAboutButton.tsx";
 import { AskActionBlock } from "./AskActionBlock.tsx";
 import { AskRenewLinkBlock } from "./AskRenewLinkBlock.tsx";
+import { CompanyPausedList } from "../components/CompanyPausedList.tsx";
 import {
   UnknownEmailAddPicker,
   UnknownEmailAddressLine,
@@ -1879,6 +1880,9 @@ function ReplyAskCard({
             tokenPrefix={entry.signInLinkRenewal.tokenPrefix}
             isMobile={isMobile}
           />
+        )}
+        {entry.companyPausedCard && (
+          <CompanyPausedList isMobile={isMobile} loading />
         )}
         {entry.unknownEmailCard && (
           <UnknownEmailAddressLine

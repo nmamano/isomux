@@ -18,7 +18,10 @@ import {
   it,
   spyOn,
 } from "bun:test";
-import type { CompanyAccountRes } from "../../shared/contract-shapes.ts";
+import type {
+  CompanyAccountRes,
+  CompanyNoticeWire,
+} from "../../shared/contract-shapes.ts";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
 setUpDomTestFile();
@@ -30,7 +33,8 @@ const { CompanyAccountSection } = await import("./CompanyAccountSection.tsx");
 const { NewDevicePane } = await import("./MyDevicesPane.tsx");
 const { _testSetCompanySignInReady } =
   await import("../../shared/company-sign-in.ts");
-const { onLanguage } = await import("../test-support/language-fixture.tsx");
+const { onLanguage, stateWithSelfUser } =
+  await import("../test-support/language-fixture.tsx");
 const { apiCalls, click, mount, resetDrillIn, setRoute, settle, writes } =
   await import("../test-support/drill-in-fixture.tsx");
 type View = Awaited<ReturnType<typeof mount>>;
@@ -62,12 +66,14 @@ let onlyWayIn: boolean | null = null;
 async function memberPage(
   state: Partial<CompanyAccountRes>,
   who: "own" | "owner-own" | "owner-other" = "own",
+  notice?: CompanyNoticeWire,
 ): Promise<View> {
   account = {
     available: true,
     connected: false,
     email: null,
     connectedAt: null,
+    earlier: false,
     offered: null,
     ...state,
   };
@@ -99,6 +105,12 @@ async function memberPage(
         viewerIsOwner: who !== "own",
         onOnlyWayIn: (only: boolean) => void (onlyWayIn = only),
       }),
+      {
+        sessionContext: {
+          ...stateWithSelfUser("en").sessionContext!,
+          companyNotice: notice,
+        },
+      },
     ),
   );
   await settle();
@@ -330,6 +342,58 @@ describe("a member's company account", () => {
         [["DELETE", `/api/users/${name}/company-account`, null]],
       ]);
       expect(state(view)).toBe("none");
+      view.unmount();
+    }
+  });
+
+  // The account of an earlier provider goes only when the new one is there.
+  it("of an earlier provider offers the new one to the member alone", async () => {
+    const earlier = { connected: true, email: OFFER.email, earlier: true };
+    let view = await memberPage(earlier);
+    expect(state(view)).toBe("earlier");
+    expect(find(view, "account")?.textContent).toContain(OFFER.email);
+    await click(button(view, "account-connect"));
+    expect(assign.mock.calls).toEqual([[AT_PROVIDER]]);
+    view.unmount();
+
+    // Back from the provider: the offer, with the old account still connected.
+    resetDrillIn();
+    view = await memberPage({ ...earlier, offered: OFFER });
+    await click(button(view, "offer-connect"));
+    expect(sent()).toEqual([
+      [
+        "POST",
+        "/api/users/Tester/company-account/confirm",
+        { offer: "offer-7" },
+      ],
+    ]);
+    view.unmount();
+
+    view = await memberPage(earlier, "owner-other");
+    expect(state(view)).toBe("earlier");
+    expect(there(view, "account-connect")).toBe(false);
+    view.unmount();
+  });
+
+  it("says when the member must sign in again, on their own page only", async () => {
+    const connected = { connected: true, email: OFFER.email };
+    const notice = {
+      kind: "sign-in-again",
+      at: Date.UTC(2030, 4, 17, 12),
+    } as const;
+    let view = await memberPage(connected, "owner-own", notice);
+    const link = find(view, "account-again");
+    expect(link?.getAttribute("href")).toStartWith("/auth/company?next=");
+    expect(find(view, "account")?.textContent).toContain("17");
+    view.unmount();
+    for (const [who, other] of [
+      // The notice is the owner's, and the page is Stephen's.
+      ["owner-other", notice],
+      ["own", undefined],
+      ["own", { ...notice, kind: "take-new-values" }],
+    ] as const) {
+      view = await memberPage(connected, who, other);
+      expect([who, there(view, "account-again")]).toEqual([who, false]);
       view.unmount();
     }
   });

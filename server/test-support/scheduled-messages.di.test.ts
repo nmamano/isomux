@@ -851,3 +851,118 @@ describe("production persistence (temp STATE_ROOT)", () => {
     expect(loadScheduledMessagesRaw()).toEqual([]);
   });
 });
+
+// Company sign-in paused the sender's member (task ab6183d8).
+describe("firing: a paused member", () => {
+  // Alice's agent belongs to "u-alice", Bob's to "u-bob".
+  function office(opts: { entries?: ScheduledMessageEntry[] } = {}) {
+    const managers = new Map([
+      ["agent-a", "u-alice"],
+      ["agent-b", "u-bob"],
+      ["agent-c", "u-carol"],
+    ]);
+    const paused = new Set<string>();
+    const w = makeWorld({
+      managerOf: (id) => managers.get(id) ?? null,
+      memberPaused: (userId) => paused.has(userId),
+    });
+    w.agents.set("agent-c", { name: "Carol", roomName: "Room 1" });
+    w.store.saved = opts.entries ?? [];
+    const m = createScheduledMessageManager(w.deps);
+    const remove = (id: string) => {
+      managers.delete(id);
+      w.agents.delete(id);
+    };
+    const sent = () => w.enqueueCalls.map((c) => c.msg.text);
+    return { w, m, managers, paused, remove, sent };
+  }
+
+  it("waits in the pause, holds up no other sender, and goes once after it", () => {
+    const o = office();
+    scheduleOk(o.m, { text: "hers" });
+    scheduleOk(o.m, {
+      senderAgentId: "agent-c",
+      text: "another",
+      deliverAt: IN_1H + 1,
+    });
+    const tick = makeTicker(o.m, o.w.sched);
+    o.paused.add("u-alice");
+    // The receiver's pause stops nobody.
+    o.paused.add("u-bob");
+    o.w.setNow(IN_1H + 2);
+    tick();
+    expect(o.sent()).toEqual(["another"]);
+    o.w.setNow(IN_1H + DELIVERY_DEADLINE_MS);
+    tick();
+    expect([o.sent().length, o.w.notices, o.w.store.saved.length]).toEqual([
+      1,
+      [],
+      1,
+    ]);
+    o.paused.delete("u-alice");
+    tick();
+    tick();
+    expect(o.sent()).toEqual(["another", "hers"]);
+  });
+
+  it("is dropped with one notice once it is over 24 hours late in the pause, and not after it", () => {
+    const o = office();
+    const entry = scheduleOk(o.m);
+    const tick = makeTicker(o.m, o.w.sched);
+    o.paused.add("u-alice");
+    o.w.setNow(IN_1H + DELIVERY_DEADLINE_MS + 1);
+    tick();
+    expect([o.sent(), o.w.store.saved]).toEqual([[], []]);
+    expect(o.w.notices.map((n) => n.senderAgentId)).toEqual(["agent-a"]);
+    expect(o.w.notices[0].text).toContain(entry.id);
+    o.paused.delete("u-alice");
+    tick();
+    expect([o.sent(), o.w.notices.length]).toEqual([[], 1]);
+    // As today: late after a stopped server, and nobody is paused.
+    const late = scheduleOk(o.m, {
+      deliverAt: IN_1H + DELIVERY_DEADLINE_MS + 2,
+    });
+    o.w.setNow(late.deliverAt + 2 * DELIVERY_DEADLINE_MS);
+    tick();
+    expect(o.sent()).toHaveLength(1);
+  });
+
+  it("asks the agent's manager of now, and for a deleted agent the one of the schedule", () => {
+    const o = office();
+    const kept = scheduleOk(o.m, { text: "moved to Carol" });
+    scheduleOk(o.m, { senderAgentId: "agent-c", text: "deleted" });
+    expect(o.w.store.saved.find((e) => e.id === kept.id)?.senderUserId).toBe(
+      "u-alice",
+    );
+    // A restart keeps who they were.
+    const after = office({ entries: structuredClone(o.w.store.saved) });
+    after.managers.set("agent-a", "u-dan");
+    after.remove("agent-c");
+    const tick = makeTicker(after.m, after.w.sched);
+    after.w.setNow(IN_1H + 1);
+    after.paused.add("u-dan");
+    after.paused.add("u-carol");
+    tick();
+    expect(after.sent()).toEqual([]);
+    after.paused.delete("u-dan");
+    after.paused.add("u-alice");
+    tick();
+    expect(after.sent()).toEqual(["moved to Carol"]);
+    after.paused.delete("u-carol");
+    tick();
+    expect(after.sent()).toEqual(["moved to Carol", "deleted"]);
+  });
+
+  it("goes out when nobody knows the member: an entry of before, of a deleted agent", () => {
+    const first = office();
+    scheduleOk(first.m);
+    const [entry] = first.w.store.saved;
+    delete entry.senderUserId;
+    const o = office({ entries: [entry] });
+    o.remove("agent-a");
+    o.paused.add("u-alice");
+    o.w.setNow(IN_1H + 1);
+    makeTicker(o.m, o.w.sched)();
+    expect(o.sent()).toHaveLength(1);
+  });
+});

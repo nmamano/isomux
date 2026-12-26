@@ -10,11 +10,11 @@ import { apiFetch, ApiError } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { useAppState } from "../store.tsx";
 import type {
+  CompanyDamageWire,
   CompanyProviderWire,
   CompanySignInBlockerWire,
   CompanySignInDropDraftReq,
   CompanySignInEnabledReq,
-  CompanySignInReason,
   CompanySignInReq,
   CompanySignInStartRes,
   CompanySignInTestWire,
@@ -28,6 +28,16 @@ import {
   subLabel,
   subsectionHeader,
 } from "./access-shared.tsx";
+import { CompanyDamaged } from "./CompanyDamaged.tsx";
+import { CompanyPausedList } from "./CompanyPausedList.tsx";
+import {
+  CompanyFailingNote,
+  CompanyNewClientNote,
+  CompanyOffQuestion,
+  CompanyOnHoldNote,
+  ProviderDetail,
+  REASON_KEYS,
+} from "./CompanySignInStatus.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { Data } from "./Data.tsx";
 import {
@@ -48,19 +58,6 @@ const BLOCKER_KEYS = {
   provider_needed: "settings.companySignIn.needsProvider",
   test_needed: "settings.companySignIn.needsTest",
 } as const satisfies Record<CompanySignInBlockerWire, string>;
-
-const REASON_KEYS = {
-  unreachable: "settings.companySignIn.reason.unreachable",
-  bad_issuer: "settings.companySignIn.reason.badIssuer",
-  bad_client: "settings.companySignIn.reason.badClient",
-  not_assigned: "settings.companySignIn.reason.notAssigned",
-  no_refresh_token: "settings.companySignIn.reason.noRefreshToken",
-  refresh_failed: "settings.companySignIn.reason.refreshFailed",
-  too_many_groups: "settings.companySignIn.reason.tooManyGroups",
-  wrong_domain: "settings.companySignIn.reason.wrongDomain",
-  bad_token: "settings.companySignIn.reason.badToken",
-  provider_error: "settings.companySignIn.reason.providerError",
-} as const satisfies Record<CompanySignInReason, string>;
 
 type Kind = "okta" | "entra" | "google" | "other";
 interface Form {
@@ -104,6 +101,15 @@ function isWire(v: unknown): v is CompanySignInWire {
   return typeof s.enabled === "boolean" && Array.isArray(s.blockers);
 }
 
+// Null for an error of another kind.
+function damageOf(e: unknown): CompanyDamageWire | null {
+  if (!(e instanceof ApiError) || e.code !== "records_unreadable") return null;
+  const lost = e.detail?.damaged as Partial<CompanyDamageWire> | undefined;
+  return lost
+    ? { records: lost.records === true, settings: lost.settings === true }
+    : null;
+}
+
 const messageOf = (e: unknown, otherwise: string) =>
   e instanceof ApiError ? e.message : otherwise;
 
@@ -118,9 +124,11 @@ export function CompanySignInCard({
   const { t } = useI18n();
   const [state, setState] = useState<CompanySignInWire | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [damage, setDamage] = useState<CompanyDamageWire | null>(null);
   const [form, setForm] = useState<Form>(EMPTY);
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
+  const [askOff, setAskOff] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mark = useSavedMark();
   const mounted = useRef(true);
@@ -145,25 +153,25 @@ export function CompanySignInCard({
     setError(null);
   }
 
-  useEffect(() => {
-    mounted.current = true;
+  function load() {
     apiFetch<unknown>("GET", "/api/company-sign-in")
       .then((next) => {
         if (!mounted.current) return;
+        setDamage(null);
         if (isWire(next)) adopt(next);
         else setFailed(t("settings.companySignIn.loadFailed"));
       })
       .catch((e) => {
         if (!mounted.current) return;
-        const code = e instanceof ApiError ? e.code : null;
-        setFailed(
-          t(
-            code === "records_unreadable"
-              ? "settings.companySignIn.unreadable"
-              : "settings.companySignIn.loadFailed",
-          ),
-        );
+        const lost = damageOf(e);
+        setDamage(lost);
+        if (!lost) setFailed(t("settings.companySignIn.loadFailed"));
       });
+  }
+
+  useEffect(() => {
+    mounted.current = true;
+    load();
     return () => {
       mounted.current = false;
     };
@@ -225,8 +233,14 @@ export function CompanySignInCard({
     }
   }
 
-  const setEnabled = (enabled: boolean) =>
-    put("/enabled", { enabled } satisfies CompanySignInEnabledReq, setState);
+  const setEnabled = (enabled: boolean) => {
+    setAskOff(false);
+    return put(
+      "/enabled",
+      { enabled } satisfies CompanySignInEnabledReq,
+      setState,
+    );
+  };
   // Typed values that are not saved go too: the form shows the live ones.
   const dropNew = () =>
     put("", { draft: null } satisfies CompanySignInDropDraftReq, adopt);
@@ -291,7 +305,7 @@ export function CompanySignInCard({
   return (
     <div
       style={{ ...cardStyle, marginTop: 12 }}
-      aria-busy={!state && !failed}
+      aria-busy={!state && !failed && !damage}
       data-company-sign-in=""
     >
       <h5 style={{ ...subsectionHeader, margin: "0 0 6px" }}>
@@ -300,6 +314,16 @@ export function CompanySignInCard({
       <p style={hint}>{t("settings.companySignIn.hint")}</p>
       {failed ? (
         <p style={{ ...hint, color: "var(--red-text)" }}>{failed}</p>
+      ) : damage ? (
+        <CompanyDamaged
+          damage={damage}
+          onStarted={(next) => {
+            if (!mounted.current) return;
+            setDamage(null);
+            adopt(next);
+          }}
+          onChanged={load}
+        />
       ) : (
         <fieldset
           disabled={!state}
@@ -441,16 +465,33 @@ export function CompanySignInCard({
                 data-company-enable=""
                 disabled={busy || blocked}
                 checked={!!state?.enabled}
-                onChange={(e) => void setEnabled(e.target.checked)}
+                onChange={(e) => {
+                  if (e.target.checked) void setEnabled(true);
+                  else setAskOff(true);
+                }}
               />
               <span style={{ opacity: blocked ? 0.5 : 1 }}>
                 {t("settings.companySignIn.enable")}
               </span>
             </label>
           </SavedMarkRow>
+          {askOff && state?.enabled && (
+            <CompanyOffQuestion
+              onHold={state.onHold}
+              busy={busy}
+              onConfirm={() => void setEnabled(false)}
+              onCancel={() => setAskOff(false)}
+            />
+          )}
           <p style={hint} data-company-line="">
             {line}
           </p>
+          {state && !state.enabled && (
+            <CompanyOnHoldNote onHold={state.onHold} />
+          )}
+          {state && <CompanyNewClientNote state={state} />}
+          {state?.failing && <CompanyFailingNote failing={state.failing} />}
+          {state && <CompanyPausedList isMobile={false} titled after={state} />}
           {waiting && (
             <div
               style={{
@@ -595,16 +636,7 @@ function TestResult({
       ) : (
         <>
           <p style={lineStyle}>{t(REASON_KEYS[result.reason])}</p>
-          {result.detail && (
-            <details style={{ marginTop: 6 }}>
-              <summary style={{ ...hint, cursor: "pointer" }}>
-                {t("settings.osUser.failedDetails")}
-              </summary>
-              <p style={{ ...codeStyle, margin: "4px 0 0" }} {...noTranslate()}>
-                {result.detail}
-              </p>
-            </details>
-          )}
+          <ProviderDetail detail={result.detail} />
         </>
       )}
       {outdated && (

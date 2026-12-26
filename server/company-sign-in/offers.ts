@@ -5,7 +5,7 @@
 import { randomBytes } from "crypto";
 import type { CompanySignInReason } from "../../shared/contract-shapes.ts";
 import type { CompanyIdentity } from "./provider.ts";
-import type { StoredToken } from "./rules.ts";
+import type { KeptToken } from "./accounts.ts";
 
 const OFFER_TTL_MS = 10 * 60 * 1000;
 const RESULT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -16,7 +16,7 @@ export interface Offer {
   from: "connect" | "test";
   identity: CompanyIdentity;
   // Null: the provider gave none, and the office holds one for this account.
-  token: StoredToken | null;
+  token: KeptToken | null;
   // providerHash of the provider that named the account.
   providerHash: string;
   // When the provider answered.

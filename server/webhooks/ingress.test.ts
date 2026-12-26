@@ -70,6 +70,8 @@ interface Rig {
   started: { cronjobId: string; deliveryRowId: string; block: string }[];
   // Replaces startCronjobRun's answer when set.
   onStart: { fn: (() => { runId: string } | null) | null };
+  // Company sign-in paused the owner, now.
+  ownerPaused: { value: boolean };
   // What onRefused and onAccepted heard, in order.
   heard: string[];
 }
@@ -114,6 +116,7 @@ function rig(
     runnable: { value: "ok" },
     started: [],
     onStart: { fn: null },
+    ownerPaused: { value: false },
     heard: [],
   };
   const deps: WebhookIngressDeps = {
@@ -125,6 +128,7 @@ function rig(
       atomicWriteFileSync(path, data);
     },
     agentReachableByUser: () => r.reach.value,
+    ownerPaused: (userId) => userId === "user-1" && r.ownerPaused.value,
     prepareAgent: () => r.onPrepare.fn(),
     enqueueToAgent: (_agentId, _sender, text) => {
       if (r.refuse.code !== null) return { ok: false, code: r.refuse.code };
@@ -776,5 +780,69 @@ describe("webhook ingress: which answers are a refusal or an acceptance", () => 
     r.registry.update(r.hook.id, { ...r.hook, enabled: false });
     expect(await send(request(r, encode("{}"), BAD))).toBe(404);
     expect(r.heard).toEqual([]);
+  });
+});
+
+// Company sign-in paused the hook's owner (task ab6183d8).
+describe("webhook ingress: a paused owner", () => {
+  const full = async (answer: Response | Promise<Response>) => {
+    const res = await answer;
+    return [res.status, await res.text()];
+  };
+  const unsigned = (r: Rig) => {
+    const body = encode(prBody(1));
+    return r.ingress.handle(request(r, body, "sha256=00"), r.hook.id);
+  };
+
+  it.each(["agent", "cronjob"] as const)(
+    "answers as a hook that is off, signed or not, starts and records nothing, and works again after it (%s)",
+    async (target) => {
+      const r = rig(target);
+      const { id, userId, username, createdBy, createdAt, ...fields } = r.hook;
+      void [id, userId, username, createdBy, createdAt];
+      r.registry.update(r.hook.id, { ...fields, enabled: false });
+      const off = [await full(deliver(r, 1)), await full(unsigned(r))];
+      r.registry.update(r.hook.id, { ...fields, enabled: true });
+      r.ownerPaused.value = true;
+      expect([await full(deliver(r, 1)), await full(unsigned(r))]).toEqual(off);
+      expect([r.enqueued, r.started, rows(r), r.heard]).toEqual([
+        [],
+        [],
+        [],
+        [],
+      ]);
+      r.ownerPaused.value = false;
+      expect((await deliver(r, 1)).status).toBe(202);
+      expect(r.enqueued.length + r.started.length).toBe(1);
+    },
+  );
+
+  it("starts nothing when the pause begins while the body streams or the agent gets ready", async () => {
+    const r = rig();
+    const bytes = encode(prBody(1));
+    const held = heldBody(bytes);
+    const streaming = r.ingress.handle(
+      request(r, held.stream, sign(r.secret, bytes)),
+      r.hook.id,
+    );
+    await held.reading;
+    r.ownerPaused.value = true;
+    held.release();
+    expect((await streaming).status).toBe(404);
+    expect(rows(r)).toEqual([]);
+
+    r.ownerPaused.value = false;
+    const gate = deferred();
+    const entered = deferred();
+    r.onPrepare.fn = async () => {
+      entered.resolve();
+      await gate.promise;
+    };
+    const waiting = deliver(r, 2);
+    await entered.promise;
+    r.ownerPaused.value = true;
+    gate.resolve();
+    expect((await waiting).status).toBeGreaterThanOrEqual(400);
+    expect(r.enqueued).toEqual([]);
   });
 });

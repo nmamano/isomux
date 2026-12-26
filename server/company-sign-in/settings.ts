@@ -11,7 +11,7 @@ import {
   companySignInReady,
   GOOGLE_ISSUER,
 } from "../../shared/company-sign-in.ts";
-import { buildPublicOrigin } from "../auth.ts";
+import { buildPublicOrigin } from "../public-origin.ts";
 import {
   isJson,
   readCompanyFile,
@@ -188,6 +188,20 @@ function save(next: CompanySignInSettings): CompanySignInSettings {
   return next;
 }
 
+// In place of a damaged file (start-empty.ts): off, with no provider. Throws
+// when it cannot be written, and then nothing changed. `hasRecords`: the caller
+// made links.json, or it is there. The secrets go last: nothing names them now.
+export function emptyCompanySettings(): void {
+  const settings = { ...NOTHING, hasRecords: true };
+  writeCompanyFile("settings.json", settings);
+  cache = { settings, ids: { live: null, draft: null } };
+  try {
+    writeCompanyFile("client-secret", {});
+  } catch {
+    console.error("[company-sign-in] an old client secret was not removed");
+  }
+}
+
 // ---- The draft ----
 
 function readIssuer(
@@ -343,6 +357,23 @@ export function liveProvider(): CompanyProvider | null {
 }
 export function companySignInLive(): boolean {
   return liveProvider() !== null;
+}
+
+// The client whose refresh tokens count while the switch is on; while it is
+// off, the one that would go live with it.
+export function clientKeyWithSwitchOn(): string {
+  const now = loadCompanySignIn();
+  if (now === "unreadable") return "";
+  const { live, draft } = now;
+  const tested = draft && providerHash(draft) === now.testedHash;
+  const next = !now.enabled && tested ? draft : live;
+  return next ? clientKeyOf(next) : "";
+}
+
+// The client of the saved values that are not live yet.
+export function draftClientKey(): string | null {
+  const now = loadCompanySignIn();
+  return now !== "unreadable" && now.draft ? clientKeyOf(now.draft) : null;
 }
 
 // The rules as rules.ts reads them. `on` is the switch: without a secret no

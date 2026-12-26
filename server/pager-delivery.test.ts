@@ -188,6 +188,8 @@ function setup(
       ? { ...NO_WEBHOOK }
       : { ...WITH_WEBHOOK, ...(opts.settings ?? {}) },
     settingsError: null as Error | null,
+    // Company sign-in paused the member, now.
+    paused: false,
   };
   let svc: PagerDeliveryService;
   const store: PageBook = createPageBook({
@@ -206,6 +208,7 @@ function setup(
         if (state.settingsError) throw state.settingsError;
         return state.settings;
       },
+      paused: (userId) => userId === "u1" && state.paused,
       setHoldUntil: (_userId, at) => {
         holds.push(at);
         state.settings = { ...state.settings, holdUntil: at };
@@ -915,5 +918,39 @@ describe("pager delivery: message", () => {
     });
     await settle();
     expect(s.net.calls[0].body.embeds![0].footer!.text).toContain("room-gone");
+  });
+});
+
+// Company sign-in paused the member (task ab6183d8).
+describe("pager delivery: a paused member", () => {
+  it("gets no first send, repeat or resolved note in the pause, also after a restart; what is owed goes out once after it", async () => {
+    const s = setup();
+    const known = s.raise("known", { key: "known" });
+    const closed = s.raise("closed", { key: "closed" });
+    await s.time.advance(GAP);
+    expect(s.net.calls).toHaveLength(2);
+    s.state.paused = true;
+    const fresh = s.raise("fresh", { key: "fresh" });
+    s.store.resolve(closed.id, "Morgan");
+    await s.time.advance(60 * MIN);
+    expect(s.net.calls).toHaveLength(2);
+    // Not a failure: nobody tried.
+    expect(s.store.get(fresh.id)!.delivery.lastFailure).toBeUndefined();
+    s.restart();
+    await s.time.advance(60 * MIN);
+    expect(s.net.calls).toHaveLength(2);
+    s.state.paused = false;
+    s.svc.rescheduleMember("u1");
+    await s.time.advance(4 * GAP);
+    const sent = s.net.calls
+      .slice(2)
+      .map((c) =>
+        ["known", "closed", "fresh"].find((t) =>
+          JSON.stringify(c.body).includes(t),
+        ),
+      )
+      .sort();
+    expect(sent).toEqual(["closed", "fresh", "known"]);
+    expect(s.store.get(known.id)!.delivery.sends).toBe(2);
   });
 });

@@ -79,7 +79,7 @@ export interface InvitesDeps {
   revoke(identity: Identity, tokenPrefix: string): Promise<RevokeOutcome>;
   // Extend (officeOwner guard already enforced); on ok the seam fans out
   // emitInvitesList().
-  extend(tokenPrefix: string): Promise<ExtendOutcome>;
+  extend(tokenPrefix: string, identity: Identity): Promise<ExtendOutcome>;
   // A member's links an owner sees, by username, for an agent (task
   // 8852553c). The table's guard already ran.
   listForMember(username: string): MemberSignInLinkWire[];
@@ -145,7 +145,7 @@ export function invitesHandlers(
       ok({ links: deps.listForMember(ctx.params.username) }),
 
     "invites.extend": async (ctx) => {
-      const r = await deps.extend(ctx.params.tokenPrefix);
+      const r = await deps.extend(ctx.params.tokenPrefix, ctx.identity);
       return r.ok
         ? ok({ invite: r.invite })
         : fail(r.status, r.code, r.message);

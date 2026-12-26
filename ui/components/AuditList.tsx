@@ -43,6 +43,7 @@ const ACTOR_KIND_LABEL: Record<AuditActorKind, PlainMessageKey> = {
   github_sync: "audit.kind.githubSync",
   updater: "audit.kind.updater",
   office_move: "audit.kind.officeMove",
+  company_sign_in: "audit.kind.companySignIn",
 };
 // Keyed by the scope in a memory:<scope>:<id> target. Rows written before
 // task f41c93e9 name the member scope "boss".
@@ -182,6 +183,13 @@ function AuditRows({
                       : phase,
                   )
                   .join(", ")}
+              </div>
+            )}
+            {typeof entry.companyPause?.cause === "string" && (
+              <div style={{ ...HINT, wordBreak: "break-word" }}>
+                {[entry.companyPause.cause, entry.companyPause.detail]
+                  .filter(Boolean)
+                  .join(" · ")}
               </div>
             )}
             {typeof entry.update?.message === "string" && (

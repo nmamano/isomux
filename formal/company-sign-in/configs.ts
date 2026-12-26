@@ -172,7 +172,7 @@ export const CONFIGS: Record<string, Config> = {
       "backupRestored",
       "startsEmpty",
     ],
-    atLeast: 30400,
+    atLeast: 43400,
   },
   // Two checks and a sign-in in any order.
   check: {
@@ -195,7 +195,7 @@ export const CONFIGS: Record<string, Config> = {
       "backupRestored",
       "startsEmpty",
     ],
-    atLeast: 14900,
+    atLeast: 19500,
   },
   switch: {
     model: "check",
@@ -221,7 +221,7 @@ export const CONFIGS: Record<string, Config> = {
       "backupRestored",
       "startsEmpty",
     ],
-    atLeast: 20600,
+    atLeast: 25400,
   },
   owners: {
     model: "check",
@@ -246,7 +246,7 @@ export const CONFIGS: Record<string, Config> = {
       "backupRestored",
       "startsEmpty",
     ],
-    atLeast: 7100,
+    atLeast: 10700,
   },
   ownerWrites: {
     model: "check",
@@ -270,7 +270,7 @@ export const CONFIGS: Record<string, Config> = {
       "backupRestored",
       "startsEmpty",
     ],
-    atLeast: 9700,
+    atLeast: 13900,
   },
   requests: {
     model: "check",
@@ -296,7 +296,7 @@ export const CONFIGS: Record<string, Config> = {
       "backupRestored",
       "startsEmpty",
     ],
-    atLeast: 7900,
+    atLeast: 9700,
   },
   onlyCompany: {
     model: "check",
@@ -326,7 +326,7 @@ export const CONFIGS: Record<string, Config> = {
       "backupRestored",
       "startsEmpty",
     ],
-    atLeast: 1100,
+    atLeast: 1570,
   },
   damage: {
     model: "check",
@@ -349,7 +349,7 @@ export const CONFIGS: Record<string, Config> = {
       "revoke",
       "exempt",
     ],
-    atLeast: 17800,
+    atLeast: 22700,
   },
   groups: {
     model: "groups",

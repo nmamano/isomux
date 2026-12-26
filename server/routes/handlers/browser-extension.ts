@@ -4,6 +4,7 @@ import type { BrowserExtensionService } from "../../browser-extension-service";
 import { storeOutdated } from "../../browser-extension-display";
 import { BROWSER_NAME_MAX, browserName } from "../../browser-extension-store";
 import { callerLive } from "../../auth";
+import { callerRefusal } from "../../company-sign-in/caller-refusal";
 import {
   validBrowserAccess,
   type BrowserSetAccessReq,
@@ -50,7 +51,7 @@ export function browserExtensionHandlers(
       // after an admin revoke or a member delete that started once its
       // identity was resolved.
       if (!callerLive(ctx.identity.userId, ctx.callerSessionIdHash))
-        return fail(401, "unauthenticated", "unauthenticated");
+        return callerRefusal(ctx);
       return ok(service.store.pair(ctx.identity.userId!, name));
     },
     "browser.revoke": (ctx) => {

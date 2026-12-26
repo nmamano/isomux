@@ -60,6 +60,7 @@ Small new module (`server/scheduled-messages.ts`) mirroring cronjob-manager: inj
 - Ordering: due entries fire in `deliverAt` order (createdAt tiebreak). Per recipient, if an entry fails with `queue_full`, later entries for that recipient are NOT attempted that tick - no leapfrogging.
 - Failure handling:
   - Recipient deleted → drop entry + best-effort notice to sender.
+  - The sender's member is paused by company sign-in (`company-sign-in-design.md`) → the entry waits, does not block later entries of others, and is dropped with a notice once it is more than 24 h late. The member is the sender's manager now, or `senderUserId` of the entry when the sender is gone.
   - Recipient `stopped`/`error` or `queue_full` → entry stays pending; retried each tick (a refused enqueue is a cheap no-op call - no turn starts, no logging per attempt). `stopped` is a deliberate human action, so this can persist: give up **24h after `deliverAt`** → drop + best-effort notice to sender. (State-change-triggered immediate retry is a possible later optimization; the 30s tick bounds staleness well enough for v1.)
   - Pending-but-past-due entries still count against the sender quota until delivered/expired; cancel frees quota.
 

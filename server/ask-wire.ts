@@ -5,6 +5,7 @@ import { defuseFileMentions } from "../shared/identity.ts";
 import { CLAUDE_SIGN_IN_OFFICE } from "./claude-sign-in-end.ts";
 import { renewalPrefixOf } from "./sign-in-link-key.ts";
 import { unknownEmailCardKeyOf } from "./unknown-email-key.ts";
+import { isPausedCard } from "./company-sign-in/card-keys.ts";
 import type {
   AppOsUserReach,
   AskEntry,
@@ -50,6 +51,9 @@ export function askMemberWire(
       : {}),
     ...(unknownEmailCardKeyOf({ office: entry.office, page }) !== null
       ? { unknownEmailCard: true as const }
+      : {}),
+    ...(isPausedCard({ office: entry.office, page })
+      ? { companyPausedCard: true as const }
       : {}),
     ...automateRuleWire(entry, memberName, audience),
     ...appOsUserWire(entry, audience, readerId),

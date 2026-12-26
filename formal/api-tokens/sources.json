@@ -4,7 +4,7 @@
       "path": "server/api-tokens.ts",
       "symbols": {
         "mutate": "bd77d330eefd92da753d931a18daef2d36dc83e0c09bdbc4b6b6bf8ee2dd7d56",
-        "mintApiToken": "872b9e0627d179a49205bd232230e56d861931e5e090d053321eccb07d36205b",
+        "mintApiToken": "defe93dd79ae8fbdf538d68c6c480d3256cc4bfebc891b859a4f0f052ba42922",
         "isLive": "9f7d2962a4b6e259aeac95d542f64dc7f2aa838485cceb5e1ccac42528a78db3",
         "isLiveApiTokenOwnedBy": "7d4b0e230d39fa3e1d9fac30c2668e70c55cf6d1fe6b587e443a988fde154c9c",
         "apiTokenRoomsById": "c8efe30eba97c36a957c005286c2cc73897aa167755c39665c059fa9808a81f0",
@@ -43,7 +43,7 @@
     {
       "path": "server/auth-middleware.ts",
       "symbols": {
-        "resolveBearerIdentityUncapped": "ea017ada22159f21442cc07854005f74eee3d3dbc355d7005d2e05af6d8dfeff",
+        "resolveBearerIdentityUncapped": "a5c390e6277076f788a2e7fd729e786c09e31a8f852f4dbc45646732ce8f5ff8",
         "authenticateAgain": "955874b12d9aa456cd280fb31c6de54184010d39cde978c6eda1c359ea7287d9"
       }
     },
@@ -89,9 +89,14 @@
       }
     },
     {
+      "path": "server/api-token-connections.ts",
+      "symbols": {
+        "liveTokenSocket": "9d8caed495ddd2e37aa7494ce5ecc597e0e0903ed45ecbfb9190e560c2b54036"
+      }
+    },
+    {
       "path": "server/isomux-office.ts",
       "symbols": {
-        "liveTokenSocket": "3f9da2dcf42266680b2d119a4f3711564ec8e784f45ecb6bbddefa3ecd50a52c",
         "apiTokenInboxSender": "15c657d2dc39198b6042df8934d7e755fa5fb30f78a091bdf9ca651c4d3faebe",
         "memberHasRoomAccess": "fc11031945b6d70656d75ed87d0d1eed27481bdf502a2ff80e4cbd2bb8d01431"
       }

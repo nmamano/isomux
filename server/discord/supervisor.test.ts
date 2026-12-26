@@ -170,6 +170,8 @@ interface Harness {
   // The pages raised (slice 2), and a pager that throws.
   pages: { userId: string; key: string; title: string; body: string }[];
   pagerThrows: boolean;
+  // The members whom company sign-in paused, now.
+  paused: Set<string>;
   childrenOf(token: string): FakeChild[];
 }
 
@@ -211,6 +213,7 @@ function harness(root?: string): Harness {
     emitThrows: false,
     pages: [],
     pagerThrows: false,
+    paused: new Set(),
     childrenOf: (token) =>
       h.spawns.filter((s) => s.child.token === token).map((s) => s.child),
   };
@@ -243,6 +246,7 @@ function harness(root?: string): Harness {
       },
     },
     gatewayUrl: GATEWAY_URL,
+    paused: (userId) => h.paused.has(userId),
     pager: {
       raise: (userId, key, title, body) => {
         if (h.pagerThrows) throw new Error("pager down");
@@ -1123,5 +1127,216 @@ describe("discord supervisor: redaction", () => {
     expect(
       readFileSync(join(discordMemberDir(h.stateRoot, U), "bots.json"), "utf8"),
     ).toContain(TOKEN);
+  });
+});
+
+// Company sign-in paused the member (task ab6183d8).
+describe("discord supervisor: a pause of the member", () => {
+  const begins = (h: Harness) => {
+    h.paused.add(U);
+    h.sup.pause(U);
+  };
+  const ends = (h: Harness) => {
+    h.paused.delete(U);
+    h.sup.resume(U);
+  };
+  const alive = (h: Harness) => h.spawns.filter((s) => !s.child.exited).length;
+  const online = async (h: Harness) => {
+    const child = last(h.childrenOf(TOKEN));
+    child.emit({ ev: "ready", user: { id: BOT, name: "Office Bot" } });
+    await until(() => h.sup.view(U, BOT) !== null, "the view");
+    return child;
+  };
+
+  it("ends the child and the view, and keeps the bot; its end starts one with the same token", async () => {
+    const h = harness();
+    await connected(h);
+    const child = await online(h);
+    const stored = readBots(h.stateRoot, U);
+    begins(h);
+    // At once, also while the child still ends and still speaks.
+    expect(h.sup.view(U, BOT)).toBeNull();
+    child.emit({ ev: "resumed" });
+    expect(h.sup.list(U)[0].status.state).toBe("connecting");
+    await h.clock.advance(20 * MINUTE);
+    expect([alive(h), h.spawns.length]).toEqual([0, 1]);
+    expect(h.sup.list(U).map((b) => b.id)).toEqual([BOT]);
+    expect(readBots(h.stateRoot, U)).toEqual(stored);
+    expect(h.hookCalls.filter((c) => c.startsWith("removed"))).toEqual([]);
+    ends(h);
+    await until(() => h.spawns.length === 2, "the new child");
+    expect((await online(h)).token).toBe(TOKEN);
+    expect(h.pages).toEqual([]);
+  });
+
+  type Call = "pause" | "resume";
+  it.each<[Call[], number]>([
+    [["resume"], 1],
+    [["pause", "resume"], 1],
+    [["pause", "resume", "pause"], 0],
+    [["pause", "pause", "resume", "resume"], 1],
+  ])(
+    "%p while a child is slow to end: one child at most, then %p",
+    async (calls, left) => {
+      const h = harness();
+      const child = await connected(h);
+      // Only the kill ends it.
+      child.send = (cmd) => void child.sent.push(cmd);
+      for (const call of calls) (call === "pause" ? begins : ends)(h);
+      for (let i = 0; i < 40; i++) {
+        expect(alive(h)).toBeLessThanOrEqual(1);
+        await h.clock.advance(1_000);
+      }
+      expect(alive(h)).toBe(left);
+      const { exited } = child;
+      expect(exited).toBe(calls.length > 1);
+    },
+  );
+
+  it("a child that crashed before the pause is not started in it", async () => {
+    const h = harness();
+    const child = await connected(h);
+    child.exit(1);
+    begins(h);
+    await h.clock.advance(20 * MINUTE);
+    expect(h.spawns).toHaveLength(1);
+    ends(h);
+    await h.clock.advance(20 * MINUTE);
+    expect([alive(h), h.spawns.length]).toEqual([1, 2]);
+  });
+
+  it("a start of the office in the pause starts no child, and its end does", async () => {
+    const first = harness();
+    await connected(first);
+    await first.sup.shutdown();
+    const h = harness(first.stateRoot);
+    h.paused.add(U);
+    await h.sup.boot();
+    await h.clock.advance(20 * MINUTE);
+    expect([h.spawns.length, h.sup.list(U).length]).toEqual([0, 1]);
+    ends(h);
+    await until(() => h.spawns.length === 1, "the child");
+  });
+
+  it("a connect that is allowed before the pause and checked in it changes nothing", async () => {
+    const h = harness();
+    const added = h.sup.connect(U, TOKEN);
+    begins(h);
+    expect(await added).toMatchObject({ ok: false, status: 409 });
+    expect([readBots(h.stateRoot, U), h.spawns.length]).toEqual([[], 0]);
+    ends(h);
+    await connected(h);
+    const stored = readBots(h.stateRoot, U);
+    h.me.set("another-token", meOf(BOT));
+    const changed = h.sup.connect(U, "another-token");
+    begins(h);
+    expect(await changed).toMatchObject({ ok: false, status: 409 });
+    await h.clock.advance(MINUTE);
+    expect([readBots(h.stateRoot, U), alive(h)]).toEqual([stored, 0]);
+    // The bot still comes back.
+    ends(h);
+    await until(() => alive(h) === 1, "the child");
+    // The pause begins while the connect waits for the old child to end.
+    const child = last(h.childrenOf(TOKEN));
+    child.send = (cmd) => void child.sent.push(cmd);
+    const waits = h.sup.connect(U, "another-token");
+    await until(() => child.sent.some((c) => c.op === "stop"), "the stop");
+    begins(h);
+    await h.clock.advance(MINUTE);
+    expect(await waits).toMatchObject({ ok: false, status: 409 });
+    expect([readBots(h.stateRoot, U), alive(h)]).toEqual([stored, 0]);
+    ends(h);
+    await until(() => alive(h) === 1, "the child");
+    expect(last(h.spawns).child.token).toBe(TOKEN);
+  });
+
+  it("a connect that a pause refuses leaves the bot at work when the office never hears of the pause", async () => {
+    const h = harness();
+    const child = await connected(h);
+    child.send = (cmd) => void child.sent.push(cmd);
+    h.me.set("another-token", meOf(BOT));
+    const changed = h.sup.connect(U, "another-token");
+    await until(() => child.sent.some((c) => c.op === "stop"), "the stop");
+    h.paused.add(U);
+    child.exit(0);
+    expect(await changed).toMatchObject({ ok: false, status: 409 });
+    h.paused.delete(U);
+    await h.clock.advance(MINUTE);
+    expect(alive(h)).toBe(1);
+    expect(last(h.spawns).child.token).toBe(TOKEN);
+  });
+
+  it("a dead bot raises no second page, and a bot disconnected in the pause stays away", async () => {
+    const h = harness();
+    await connected(h);
+    h.sup.tokenRefused(U, BOT);
+    await h.clock.advance(MINUTE);
+    expect(h.pages).toHaveLength(1);
+    begins(h);
+    expect(h.sup.list(U)[0].status.state).toBe("dead");
+    ends(h);
+    await h.clock.advance(MINUTE);
+    expect([h.pages.length, h.sup.list(U)[0].status.state]).toEqual([
+      1,
+      "dead",
+    ]);
+    begins(h);
+    const spawned = h.spawns.length;
+    expect(await h.sup.disconnect(U, BOT)).toBe(true);
+    ends(h);
+    await h.clock.advance(20 * MINUTE);
+    expect([readBots(h.stateRoot, U), h.spawns.length]).toEqual([[], spawned]);
+  });
+
+  it("the end of a child for a pause is no failure, whatever their number", async () => {
+    const h = harness();
+    await connected(h);
+    for (let i = 0; i <= DISCORD_MAX_FAILURES; i++) {
+      begins(h);
+      await h.clock.advance(1);
+      ends(h);
+      await h.clock.advance(1);
+      expect([i, alive(h)]).toEqual([i, 1]);
+    }
+    expect([h.sup.list(U)[0].status.state, h.pages]).toEqual([
+      "connecting",
+      [],
+    ]);
+  });
+
+  it("after it, a bot that kept failing is tried again, and one that needs the member is not", async () => {
+    const h = harness();
+    await connected(h);
+    const state = () => h.sup.list(U)[0].status;
+    while (state().state !== "dead") {
+      last(h.spawns).child.exit(1);
+      await h.clock.advance(
+        DISCORD_BACKOFF_FIRST_MS * 2 ** DISCORD_MAX_FAILURES,
+      );
+    }
+    begins(h);
+    await h.clock.advance(20 * MINUTE);
+    expect(alive(h)).toBe(0);
+    ends(h);
+    await until(() => alive(h) === 1, "the child");
+    const child = last(h.spawns).child;
+    child.emit({ ev: "closed", code: GATEWAY_CLOSE.disallowedIntents });
+    child.exit(0);
+    expect(state()).toEqual({ state: "dead", reason: "intent_off" });
+    begins(h);
+    ends(h);
+    await h.clock.advance(20 * MINUTE);
+    expect(alive(h)).toBe(0);
+  });
+
+  it("an office that stops in a pause waits for a slow child, and starts none", async () => {
+    const h = harness();
+    const child = await connected(h);
+    child.send = (cmd) => void child.sent.push(cmd);
+    begins(h);
+    const stopped = h.sup.shutdown().then(() => child.exited);
+    ends(h);
+    await h.clock.advance(MINUTE);
+    expect([await stopped, alive(h)]).toEqual([true, 0]);
   });
 });

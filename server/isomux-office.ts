@@ -231,7 +231,6 @@ import {
   getUserByName,
   pruneStaleRoomRefs,
   updateUserById,
-  wouldDeleteLeaveNoOwner,
   setOnUserAccessChanged,
   setOnMemberPromptChanged,
   noteUserTimeZone,
@@ -567,6 +566,12 @@ import {
   createAccountUsageService,
 } from "./account-usage.ts";
 import { usageAccountKey, usageKeyDirectory } from "./usage-account.ts";
+import {
+  companyNoticeOn,
+  companySignInDeps,
+  startOfficeCompanyChecks,
+} from "./company-sign-in/office-checks.ts";
+import { lastOwnerReason, wouldDeleteLeaveNoOwner } from "./open-owners.ts";
 import { buildConnectionsList } from "./connections-list.ts";
 import { buildAgentConnections } from "./agent-connections.ts";
 import { connectionsHandlers } from "./routes/handlers/connections.ts";
@@ -652,12 +657,17 @@ import {
   claimApiTokenRefusalNotice,
   enqueueApiTokenInboxMessage,
   apiTokenInboxSenderOf,
-  isLiveApiTokenOwnedBy,
   listApiTokens,
   mintApiToken,
   revokeApiToken,
   type ApiTokenInboxSender,
 } from "./api-tokens.ts";
+import {
+  apiTokenSockets,
+  liveTokenSocket,
+  waitForTokenLogEntry,
+  wakeTokenLogWaiters,
+} from "./api-token-connections.ts";
 import { getRemovedMember } from "./removed-members.ts";
 import { roomsHandlers } from "./routes/handlers/rooms.ts";
 import { conversationHandlers } from "./routes/handlers/conversation.ts";
@@ -1412,8 +1422,6 @@ export type WsData =
   | ComputerWsData;
 type EventSocket =
   ServerWebSocket<OfficeWsData> | ServerWebSocket<ApiTokenWsData>;
-const apiTokenSockets = new Set<ServerWebSocket<ApiTokenWsData>>();
-
 // The agent that may write to this token now (apiTokenInboxSenderOf), read
 // from the live office.
 function apiTokenInboxSender(
@@ -1444,17 +1452,6 @@ const REFUSED_IN_LOCK = {
   code: "forbidden",
   message: "Refused.",
 } as const satisfies UserSendAcceptance;
-
-function liveTokenSocket(ws: ServerWebSocket<ApiTokenWsData>): boolean {
-  if (
-    getUserById(ws.data.userId) &&
-    isLiveApiTokenOwnedBy(ws.data.tokenId, ws.data.userId)
-  )
-    return true;
-  ws.close(1008, "API token unavailable");
-  apiTokenSockets.delete(ws);
-  return false;
-}
 
 let connectionIdCounter = 0;
 function nextConnectionId(): string {
@@ -1777,6 +1774,7 @@ function sendSessionContext(ws: ServerWebSocket<OfficeWsData>): void {
       type: "session_context",
       context: {
         ...sessionContextFor(ws.data.session, ws.data.connectionId),
+        ...companyNoticeOn(ws),
         limitedClaudeFamilies: limitedClaudeFamiliesForUserId(
           ws.data.session.userId,
         ),
@@ -1883,15 +1881,6 @@ const idempotencyCache = createIdempotencyCache();
 // The HTTP executor's deps for the migrated /api surface. Assembled in
 // startServer once the managers exist; read by the fetch handler at request time.
 let executorDeps: ExecutorDeps;
-// read_replies waiters (server/mcp-endpoint.ts), by token id. The token
-// log's entry sink (wireEventSinks, server/office-event-fanout.ts) wakes them.
-const tokenLogWaiters = new Map<string, Set<() => void>>();
-function wakeTokenLogWaiters(tokenId: string): void {
-  const waiters = tokenLogWaiters.get(tokenId);
-  if (!waiters) return;
-  for (const wake of [...waiters]) wake();
-}
-
 // One office route run in process as a caller: the /mcp endpoint's tool
 // calls and a member's run of an ask's action.
 const dispatchInProcess = createInProcessDispatch(() => executorDeps);
@@ -1903,27 +1892,7 @@ const mcpEndpointDeps: McpEndpointDeps = {
       via: "mcp",
       resolveAgain,
     }),
-  waitForTokenLogEntry: (tokenId, timeoutMs, signal) =>
-    new Promise<void>((resolve) => {
-      let waiters = tokenLogWaiters.get(tokenId);
-      if (!waiters) {
-        waiters = new Set();
-        tokenLogWaiters.set(tokenId, waiters);
-      }
-      const set = waiters;
-      const done = () => {
-        clearTimeout(timer);
-        signal.removeEventListener("abort", done);
-        set.delete(done);
-        if (set.size === 0 && tokenLogWaiters.get(tokenId) === set)
-          tokenLogWaiters.delete(tokenId);
-        resolve();
-      };
-      const timer = setTimeout(done, timeoutMs);
-      set.add(done);
-      if (signal.aborted) done();
-      else signal.addEventListener("abort", done);
-    }),
+  waitForTokenLogEntry,
 };
 // The /mcp/files endpoint's seams: the agent record at the time of each
 // request, and the child process that runs a call.
@@ -4033,11 +4002,7 @@ function buildExecutorDeps(
   );
 
   register(
-    companySignInHandlers({
-      userIdForUsername: (username) =>
-        buildLiveGuardDeps().userIdForUsername(username),
-      switched: () => resendSessionContexts(),
-    }),
+    companySignInHandlers(companySignInDeps(browsers, sendSessionContext)),
   );
 
   register(
@@ -5367,11 +5332,7 @@ function buildExecutorDeps(
   preconditions.set("userDeleteNotLastOwner", (ctx) => {
     const target = getUser(ctx.params.username);
     if (target && wouldDeleteLeaveNoOwner(target.id)) {
-      return fail(
-        409,
-        "would_strand_office",
-        "This is the last owner record. Promote another user to owner first, then retry.",
-      );
+      return fail(409, "would_strand_office", lastOwnerReason(target.id));
     }
     return null;
   });
@@ -7047,12 +7008,11 @@ function runBackgroundBoot(
         console.error("[move] the expiry sweep failed:", err);
       }
     }, 60_000).unref();
-  }
-  if (!startOpts.skipSchedulers) {
     pagerDelivery.start();
     webPushDelivery.start();
     githubSync.start();
     claudeSignInEnds.start();
+    startOfficeCompanyChecks();
   }
 
   // OAuth MCP servers: a refresh pass now (the access tokens are in memory

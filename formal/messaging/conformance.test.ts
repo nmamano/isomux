@@ -624,6 +624,7 @@ function tgRig(): Rig {
     addedAt: T0,
   });
   const supervisor = createTelegramSupervisor({
+    paused: () => false,
     stateRoot: root,
     clock: {
       now: () => T0,

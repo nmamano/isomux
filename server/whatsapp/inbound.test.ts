@@ -124,6 +124,8 @@ function harness(from?: { root: string; seen: Ring; sent: Ring; t: number }) {
     dead: null as WhatsAppRouteDead | null | { failure: string },
     linkedAt: LINKED_AT as number | null,
     deliverThrows: false,
+    // Company sign-in paused the member, now.
+    paused: false,
     deliveries: [] as {
       userId: string;
       routeId: string;
@@ -145,6 +147,7 @@ function harness(from?: { root: string; seen: Ring; sent: Ring; t: number }) {
       return h.dead as WhatsAppRouteDead | null;
     },
     memberName: () => "Morgan",
+    paused: () => h.paused,
     deliver: (userId, route, text) => {
       if (h.deliverThrows) throw new Error("queue full");
       h.heads.push(text.split("<messaging-data>")[0]);
@@ -773,6 +776,33 @@ describe("whatsapp inbound: a failure at the agent's-own-send check", () => {
       ["m-late", false, true],
       ["m-b", true, false],
       ["m-c", true, false],
+    ]);
+  });
+});
+
+describe("whatsapp inbound: a pause of company sign-in", () => {
+  it("a burst that waits when the pause begins is not delivered, and goes as context with the next message after it", () => {
+    const { h, inbound, msg, logged } = harness();
+    inbound.onMessage(U, msg({ text: "waits" }));
+    h.paused = true;
+    h.clock.advance(WHATSAPP_BURST_MAX_MS);
+    // The bridge had it before it ended.
+    inbound.onMessage(U, msg({ text: "in the pause" }));
+    h.clock.advance(WHATSAPP_BURST_MAX_MS);
+    expect(h.deliveries).toEqual([]);
+    expect(logged().map((l) => [l.text, !!l.delivered])).toEqual([
+      ["waits", false],
+      ["in the pause", false],
+    ]);
+    h.paused = false;
+    inbound.onMessage(U, msg({ text: "after" }));
+    h.clock.advance(WHATSAPP_BURST_MAX_MS);
+    expect(h.deliveries.map((d) => d.lines)).toEqual([
+      [
+        { from: "Mom", text: "waits", context: true },
+        { from: "Mom", text: "in the pause", context: true },
+        { from: "Mom", text: "after" },
+      ],
     ]);
   });
 });

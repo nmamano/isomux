@@ -117,6 +117,9 @@ export interface WebhookIngressDeps {
   // The delivery log directory; tests point it elsewhere.
   dir?: string;
   writeFile?: (path: string, data: string) => void;
+  // Company sign-in paused the hook's owner: each delivery is answered as for
+  // a hook that is off. Omitted: nobody is.
+  ownerPaused?(userId: string): boolean;
   // The hook owner (not a caller) reaches the agent's room: the rule the
   // webhookTargetAllowed precondition applies, checked again per dispatch.
   // A PolicyFailure: the rules made no choice.
@@ -273,6 +276,8 @@ const CRONJOB_DETAIL = {
 const UNCHECKED_DETAIL = "Isomux could not check the target";
 
 export function createWebhookIngress(deps: WebhookIngressDeps): WebhookIngress {
+  const isOn = (hook: WebhookRecord) =>
+    hook.enabled && !deps.ownerPaused?.(hook.userId);
   const { registry } = deps;
   const now = deps.now ?? (() => Date.now());
   const store = createWebhookDeliveryStore({
@@ -477,7 +482,7 @@ export function createWebhookIngress(deps: WebhookIngressDeps): WebhookIngress {
         const current = registry.get(record.id);
         if (
           !current ||
-          !current.enabled ||
+          !isOn(current) ||
           current.target.kind !== "agent" ||
           current.target.agentId !== target.agentId ||
           registry.readSecret(record.id) !== secret
@@ -533,7 +538,7 @@ export function createWebhookIngress(deps: WebhookIngressDeps): WebhookIngress {
       try {
         record = registry.get(hookId);
         if (!record) return reply(404, "not_found");
-        if (!record.enabled) {
+        if (!isOn(record)) {
           bump(hookId, "disabled");
           return reply(404, "not_found");
         }
@@ -579,7 +584,7 @@ export function createWebhookIngress(deps: WebhookIngressDeps): WebhookIngress {
       try {
         record = registry.get(hookId);
         if (!record) return reply(404, "not_found");
-        if (!record.enabled) {
+        if (!isOn(record)) {
           bump(hookId, "disabled");
           return reply(404, "not_found");
         }

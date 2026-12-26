@@ -1,3 +1,4 @@
+import type { RenewalRequest } from "./sign-in-link-renewal.ts";
 import { recordAudit } from "./audit-store.ts";
 // HTTP middleware + WS upgrade auth + /auth/* routes.
 //
@@ -57,6 +58,11 @@ import {
   handleCompanyStart,
   type CompanyPages,
 } from "./company-sign-in/http.ts";
+import { companyAllows } from "./company-sign-in/accounts.ts";
+import {
+  browserOnHold,
+  companyRecordsDamaged,
+} from "./company-sign-in/wall.ts";
 import { companySignInLive } from "./company-sign-in/settings.ts";
 import {
   clearPendingCookieHeader,
@@ -117,12 +123,11 @@ export function setInviteSeatGate(gate: (() => InviteSeatGate | null) | null) {
 }
 
 // Opens the owner pages for a guest's renewal request (task 1492af52):
-// server/sign-in-link-renewal.ts with the office's ask store. False when the
-// token is no expired link an owner can extend. `null` resets for repeated
-// test boots.
-let inviteRenewalRequest: ((rawToken: string) => boolean) | null = null;
+// server/sign-in-link-renewal.ts with the office's ask store. `null` resets
+// for repeated test boots.
+let inviteRenewalRequest: ((rawToken: string) => RenewalRequest) | null = null;
 export function setInviteRenewalRequest(
-  request: ((rawToken: string) => boolean) | null,
+  request: ((rawToken: string) => RenewalRequest) | null,
 ) {
   inviteRenewalRequest = request;
 }
@@ -280,6 +285,8 @@ export interface AuthRejected {
   // Set on a 401 when the request sent no usable bearer (none, empty or
   // malformed) and no session cookie, so the /api envelope can say so.
   missingCredentials?: true;
+  // Set on a 401 when the bearer is a good API token of a paused member.
+  memberPaused?: true;
   response: Response;
 }
 
@@ -313,6 +320,7 @@ function unauthorized(
       onBox,
       readPendingCookie(req) !== null,
       nextOf(req),
+      browserOnHold(req),
     ),
     {
       status: 401,
@@ -427,6 +435,7 @@ export function authenticate(
       kind: "rejected",
       response: unauthorized(req, opts?.officeName ?? null, source.onBox),
       ...(missing ? { missingCredentials: true as const } : {}),
+      ...(refusal.state === "paused" ? { memberPaused: true as const } : {}),
     };
   }
   return {
@@ -533,6 +542,8 @@ function resolveBearerIdentityUncapped(
   // deletion or demotion therefore changes authorization on the next request.
   const user = getUserById(apiToken.userId);
   if (!user) return { refusal: { state: "unknown" } };
+  if (!companyAllows(user.id, "api-token"))
+    return { refusal: { state: "paused" } };
   const identity: Identity = {
     scope: "api",
     userId: user.id,
@@ -625,14 +636,17 @@ export async function handleInviteRenewal(
   if (!read.ok) return authFormRefusal(read.status);
   const i18n = translatorForVisitor(req, onBox);
   const token = read.form.get("token") ?? "";
-  if (!token || !inviteRenewalRequest?.(token))
+  const asked = (token && inviteRenewalRequest?.(token)) || "not_renewable";
+  if (asked === "not_renewable")
     return renderInviteError(i18n, "not_found", officeName);
   const { t } = i18n;
   return new Response(
     baseHtml(
       i18n.language,
       authPageTitle(officeName, t("common.titleInvite")),
-      `<h1>${t("preAuth.inviteRenewal.heading")}</h1><p>${escapeHtml(t("preAuth.inviteRenewal.sent"))}</p>`,
+      asked === "no_owner"
+        ? `<h1>${t("preAuth.inviteRenewal.noOwnerHeading")}</h1><p>${escapeHtml(t("preAuth.inviteRenewal.noOwner"))}</p>`
+        : `<h1>${t("preAuth.inviteRenewal.heading")}</h1><p>${escapeHtml(t("preAuth.inviteRenewal.sent"))}</p>`,
     ),
     {
       status: 200,
@@ -858,6 +872,8 @@ function renderConfirmEmailPage(
       { current: viewer.username, invitee: member },
       officeName,
     );
+  if (!viewer && !peek.confirm?.signsIn && companyRecordsDamaged())
+    return recordsDamagedPage(i18n, officeName);
   // A member with a company account: the link signs nobody in, and confirms
   // once they are signed in.
   if (!viewer && !peek.confirm?.signsIn)
@@ -1172,6 +1188,9 @@ export async function handleEmailLinkRequest(
   }
   const read = await readAuthForm(req);
   if (!read.ok) return authFormRefusal(read.status);
+  // Before the address is read: the same page for everybody.
+  if (companyRecordsDamaged())
+    return companyPages(req, officeName).page("records");
   const raw = read.form.get("email");
   const email = raw ? normalizeEmail(raw) : null;
   const admitted = admitEmailLinkRequest({
@@ -1209,6 +1228,8 @@ function renderEmailCodePage(
   officeName: string | null,
   refused: boolean,
 ): Response {
+  if (companyRecordsDamaged())
+    return companyPages(req, officeName).page("records");
   const i18n = translatorForRequest(null, req.headers.get("accept-language"));
   const { t } = i18n;
   const office = escapeHtml(officeName || "Isomux");
@@ -1304,7 +1325,17 @@ export async function handleEmailCodeSubmit(
 // The pages of company sign-in (company-sign-in/http.ts). In the visitor's
 // browser language: the page must not tell who is signed in.
 function companyPages(req: Request, officeName: string | null): CompanyPages {
-  const i18n = translatorForRequest(null, req.headers.get("accept-language"));
+  return companyPagesIn(
+    translatorForRequest(null, req.headers.get("accept-language")),
+    officeName,
+  );
+}
+const recordsDamagedPage = (i18n: Translator, officeName: string | null) =>
+  companyPagesIn(i18n, officeName).page("records");
+function companyPagesIn(
+  i18n: Translator,
+  officeName: string | null,
+): CompanyPages {
   const { t } = i18n;
   const card = (heading: string, body: string, status: number) =>
     htmlResponse(
@@ -1345,6 +1376,11 @@ function companyLinkHtml(t: Translator["t"], next: string): string {
     ? `<p class="company"><a class="primary" href="/auth/company?next=${escapeAttr(encodeURIComponent(next))}">${escapeHtml(t("preAuth.company.button"))}</a></p>`
     : "";
 }
+
+// In place of every way in, while the office cannot read the records of company
+// sign-in: none works then but a link of the admin socket.
+const recordsDamagedHtml = (t: Translator["t"]): string =>
+  `<p data-company-unreadable="">${escapeHtml(t("preAuth.company.records"))}</p>`;
 
 // Top-level router used by isomux-office.ts: returns null when the path isn't an
 // /auth/* path, so the caller falls through to its normal dispatch.
@@ -1648,6 +1684,8 @@ function renderLoginPage(
   pendingCookie: boolean,
   // The path and query the wall stands on.
   next: string,
+  // The browser's session is on hold (company sign-in).
+  onHold: boolean,
 ): string {
   const { t } = i18n;
   // The backdrop is a baked screenshot of the office UI served from
@@ -1669,20 +1707,30 @@ function renderLoginPage(
   // its own: sign in in Safari, then add the icon again from there.
   const companyLink = companyLinkHtml(t, next);
   const standalone =
-    emailLive || companyLink
+    emailLive || companyLink || onHold
       ? ""
       : `<p class="app-only" data-standalone-hint="">${t("preAuth.login.homeScreenApp")}</p>`;
+  // With no button there is nothing to sign in with: only an owner can help.
+  const holdLine = onHold
+    ? `<p data-company-hold="">${escapeHtml(t(companyLink ? "preAuth.company.hold" : "preAuth.company.setUp"))}</p>`
+    : "";
+  // No invite link signs in a member on hold. The mail form stays: another
+  // member can use this browser.
+  const inviteLines = onHold
+    ? ""
+    : `<p class="browser-only">${t("preAuth.login.openInvite")}</p>
+      <p class="browser-only">${t("preAuth.login.alreadySignedIn")}</p>
+      <p class="muted">${t("preAuth.login.askOwner")}</p>`;
+  const waysIn = companyRecordsDamaged()
+    ? recordsDamagedHtml(t)
+    : `${holdLine}${companyLink}${emailLive ? emailLinkFormHtml(t) : ""}${codeLink}${standalone}${inviteLines}`;
   const body = `
     <div class="login-bg" aria-hidden="true"></div>
     <main class="card">
       <h1>${heading}</h1>
       ${
         hasOfficeOwner
-          ? `${companyLink}${emailLive ? emailLinkFormHtml(t) : ""}${codeLink}${standalone}<p class="browser-only">${t("preAuth.login.openInvite")}</p>
-      <p class="browser-only">${t("preAuth.login.alreadySignedIn")}</p>
-      <p class="muted">${t("preAuth.login.askOwner")}</p>${
-        onBox ? ownerCommandHtml(t) : ""
-      }`
+          ? `${waysIn}${onBox ? ownerCommandHtml(t) : ""}`
           : `<p>${t("preAuth.login.noOwner")}</p>
       <p>${t("preAuth.login.claimHere", {
         link: `<a href="/">${t("preAuth.login.claimHereLink")}</a>`,
@@ -2145,7 +2193,8 @@ function renderSpentLinkPage(
   },
 ): Response {
   const { t } = i18n;
-  const emailLive = emailSignInLive();
+  const damaged = companyRecordsDamaged();
+  const emailLive = emailSignInLive() && !damaged;
   const iPhone = /(?:iPhone|iPad|iPod)/.test(opts.userAgent ?? "");
   const heading = t("preAuth.inviteError.heading");
   const reason = `<p>${escapeHtml(t(kind === "expired" ? "preAuth.inviteError.expired" : "preAuth.inviteError.consumed"))}</p>`;
@@ -2157,15 +2206,16 @@ function renderSpentLinkPage(
     iPhone && emailLive
       ? `<p data-home-screen-hint="">${escapeHtml(t("preAuth.spentLink.homeScreen"))}</p>`
       : "";
-  const company = companyLinkHtml(t, "/");
+  const company = damaged ? recordsDamagedHtml(t) : companyLinkHtml(t, "/");
   // One way leads: signing in here works at once, an owner's answer does not.
   const renewClass = emailLive || company ? "quiet" : "primary";
-  const renew = opts.renewToken
-    ? `<form method="POST" action="/auth/invite-renewal">
+  const renew =
+    opts.renewToken && !damaged
+      ? `<form method="POST" action="/auth/invite-renewal">
       <input type="hidden" name="token" value="${escapeAttr(opts.renewToken)}" />
       <button type="submit" class="${renewClass}">${escapeHtml(t("preAuth.inviteError.askOwner"))}</button>
     </form>`
-    : "";
+      : "";
   const next = emailLive
     ? company + emailLinkFormHtml(t)
     : company
@@ -2203,6 +2253,9 @@ function renderInviteError(
   link?: { confirmLink?: true },
   req?: Request,
 ): Response {
+  // A link that works again when the records can be read is "not found" too.
+  if (kind === "not_found" && companyRecordsDamaged())
+    return recordsDamagedPage(i18n, officeName);
   if (link?.confirmLink)
     return renderConfirmLinkError(
       i18n,

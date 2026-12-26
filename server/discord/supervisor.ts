@@ -13,6 +13,9 @@
 // A 401 on a REST call (tokenRefused) is dead token_invalid too, and stops
 // the child. Each dead state raises one page to the bot's member.
 //
+// While company sign-in pauses the member, no child runs and view() is null.
+// The cursors stay, so the catch-up after it reads the messages of the pause.
+//
 // It runs from timers and child exits in the office server, where a throw
 // ends the server: every callback has its own try/catch. Every text from a
 // child, from REST or from an exception passes through redact() (each stored
@@ -124,6 +127,8 @@ export interface DiscordSupervisorDeps {
   // stable per (member, bot, reason), so one dead state raises one page.
   pager?: DiscordPager;
   hooks?: DiscordHooks;
+  // Company sign-in paused this member, now.
+  paused(userId: string): boolean;
 }
 
 export interface DiscordPager {
@@ -147,6 +152,11 @@ export interface DiscordSupervisor {
   connect(userId: string, token: string): Promise<DiscordConnectResult>;
   // Stops the child and deletes the token. False when no such bot.
   disconnect(userId: string, botId: string): Promise<boolean>;
+  // The member's pause begins: their children stop, and view() is null, so
+  // nothing is delivered or sent. The tokens, routes and cursors stay. resume
+  // starts them again. The last call wins, whatever a stop takes.
+  pause(userId: string): void;
+  resume(userId: string): void;
   // The member was deleted: every bot stops and the directory goes.
   removeMember(userId: string): Promise<void>;
   shutdown(): Promise<void>;
@@ -174,6 +184,8 @@ interface ChildRecord {
   // without one.
   closeCode: number | undefined;
   exited: boolean;
+  // A pause stops it: its exit is no failure.
+  ending: boolean;
   exitWaiters: (() => void)[];
   rssTimer: unknown;
 }
@@ -240,6 +252,12 @@ export function createDiscordSupervisor(
   const bots = new Map<string, BotRecord>();
   let patterns: string[] = [];
   let shuttingDown = false;
+  // The members whose bridge does not run: from the boot, then from pause and
+  // resume alone. What acts for a member asks isPaused, which is also right
+  // before pause is called.
+  const paused = new Set<string>();
+  const isPaused = (userId: string) =>
+    paused.has(userId) || deps.paused(userId);
 
   const redact = (text: string) => scrubText(text, patterns);
 
@@ -314,6 +332,7 @@ export function createDiscordSupervisor(
 
   function start(r: BotRecord): void {
     if (r.phase.kind !== "running" || shuttingDown || r.child) return;
+    if (paused.has(r.userId)) return;
     let child: GatewayChild;
     try {
       child = deps.spawner({
@@ -332,6 +351,7 @@ export function createDiscordSupervisor(
       child,
       closeCode: undefined,
       exited: false,
+      ending: false,
       exitWaiters: [],
       rssTimer: null,
     };
@@ -361,7 +381,7 @@ export function createDiscordSupervisor(
   }
 
   function onEvent(r: BotRecord, rec: ChildRecord, event: GatewayEvent): void {
-    if (r.child !== rec) return;
+    if (r.child !== rec || rec.ending) return;
     switch (event.ev) {
       case "ready":
         r.botUserId = event.user.id;
@@ -464,6 +484,11 @@ export function createDiscordSupervisor(
     r.child = null;
     if (r.phase.kind !== "running" || shuttingDown) return;
     void code;
+    if (rec.ending) {
+      // The pause can be over by now.
+      start(r);
+      return;
+    }
     if (rec.closeCode === GATEWAY_CLOSE.authenticationFailed) {
       die(r, "token_invalid");
       return;
@@ -597,6 +622,12 @@ export function createDiscordSupervisor(
         goOn();
         return;
       }
+      if (isPaused(r.userId)) {
+        r.phase = before;
+        // For a pause that ends before pause() is called: no resume comes.
+        start(r);
+        return;
+      }
       try {
         r.stored = { ...old, token: phase.token, name: phase.name };
         saveBot(r);
@@ -662,11 +693,21 @@ export function createDiscordSupervisor(
     };
   }
 
+  // A connect that the pause of the member overtook: the stored bot stays.
+  const PAUSED: DiscordConnectResult = {
+    ok: false,
+    status: 409,
+    code: "disconnected",
+    error: "company sign-in paused the member",
+  };
+
   return {
     async boot() {
-      for (const userId of listDiscordMembers(deps.stateRoot))
+      for (const userId of listDiscordMembers(deps.stateRoot)) {
+        if (deps.paused(userId)) paused.add(userId);
         for (const stored of readBots(deps.stateRoot, userId))
           if (!bots.has(recordKey(userId, stored.id))) track(userId, stored);
+      }
       for (const r of bots.values()) guard("a gateway start", () => start(r));
     },
 
@@ -701,6 +742,7 @@ export function createDiscordSupervisor(
           code: "not_a_bot",
           error: "this is not a bot token",
         };
+      if (isPaused(userId)) return PAUSED;
       const others = [...bots.values()].find(
         (r) => r.stored.id === me.id && r.userId !== userId,
       );
@@ -723,6 +765,7 @@ export function createDiscordSupervisor(
             code: "disconnected",
             error: "the bot was disconnected",
           };
+        if (isPaused(userId)) return PAUSED;
         return { ok: true, bot: botOf(existing) };
       }
       if (membersBots(userId).length >= DISCORD_BOTS_MAX)
@@ -758,6 +801,29 @@ export function createDiscordSupervisor(
       return true;
     },
 
+    pause(userId) {
+      if (paused.has(userId)) return;
+      paused.add(userId);
+      for (const r of membersBots(userId)) {
+        if (r.status.state === "connected")
+          setStatus(r, { state: "connecting" });
+        if (r.child) r.child.ending = true;
+        stopChild(r).catch(() =>
+          console.error("[discord] the child of a paused bot did not stop"),
+        );
+      }
+    },
+
+    resume(userId) {
+      if (!paused.delete(userId)) return;
+      for (const r of membersBots(userId)) {
+        // Dead for a reason that only a new connect ends.
+        if (r.status.state === "dead" && r.status.reason !== "crash_loop")
+          continue;
+        guard("a gateway start", () => start(r));
+      }
+    },
+
     async removeMember(userId) {
       await Promise.all(membersBots(userId).map((r) => removeRecord(r)));
       try {
@@ -786,7 +852,7 @@ export function createDiscordSupervisor(
 
     view(userId, botId) {
       const r = bots.get(recordKey(userId, botId));
-      return r?.guilds ? makeView(r) : null;
+      return r?.guilds && !isPaused(userId) ? makeView(r) : null;
     },
 
     redact,

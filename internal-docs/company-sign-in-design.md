@@ -59,9 +59,9 @@ External access is on with a configured https Public URL. Google also refuses a 
 
 The values are saved as a draft. **Test sign-in** runs the whole flow in the owner's browser with the draft, then one refresh, and changes nobody. The result page shows: the name, the email, each group the provider sent (a click adds it to the allowed groups, which spares IT the Entra object ids), whether this person would get in and as what, and whether the refresh worked and named the same person with the same groups. The switch turns on only for exactly the values that passed. A later change of issuer, client or secret is again a draft with its own test, and the live values work until the owner takes the tested ones. The owner can also discard the draft.
 
-The result page has a button **Connect this account to me**. It is not automatic: IT people often test with a separate admin account. The time of the test, not of the click, is the last good answer.
+The result page has a button **Connect this account to me**. It is not automatic: IT people often test with a separate admin account. The time of the test, not of the click, is the last good answer. An owner who connects it before the values go live has a notice that they wait: their token is of a client that no check asks yet.
 
-A refresh token belongs to its client. So each stored token carries the issuer and client ID it came from (not the secret or the groups), and a token of an earlier client counts as "cannot tell" (below), never as a refusal: everyone signs in once more within 24 hours, and the page says so before the change goes live. A new issuer (Okta to Entra) also makes every account id unknown, those of removed people too, so the page says to remove first the people who left. Then a member whose account is from the earlier issuer counts as one without an account for the email rule below, and for nothing else: links and codes stay off for them. Owners connect the new account while they are signed in; an owner who missed it gets the mark "Signs in without a company account" from another owner, or uses the admin socket.
+A refresh token belongs to its client. So each stored token carries the issuer and client ID it came from (not the secret or the groups), and a token of an earlier client counts as "cannot tell" (below), never as a refusal: everyone signs in once more within 24 hours. The page says so before the change goes live, and each member has a notice in the office with the time. A new issuer (Okta to Entra) also makes every account id unknown, those of removed people too, so the page says to remove first the people who left. Then a member whose account is from the earlier issuer counts as one without an account for the email rule below, and for nothing else: links and codes stay off for them. The members' notice then leads to Connect: the page of the account offers it beside the earlier one. Owners connect the new account while they are signed in; an owner who missed it gets the mark "Signs in without a company account" from another owner, or uses the admin socket.
 
 What IT sees when it fails is one line for each cause, with the value to compare:
 
@@ -143,12 +143,15 @@ When an answer has no ID token, or one without groups or (at a sign-in) without 
 
 The office holds one refresh token per linked member, the newest. Every 15 minutes, and first at each start, it refreshes each one, spread over the interval, one at a time per member, and reads the groups from the answer. For 1,000 members that is about 70 calls a minute. A result counts only when the stored token is still the one that was sent: else a refusal of an old token could pause a person who signed in a moment ago.
 
+**A stop of the office.** A refresh token works once, so the office must not end between a call and the write of the new token. From the stop signal on, no check sends a token, and the stop waits for the answers of the ones that are sent. After a move, the old office checks nobody while it is locked. One rest: an owner who cancels the move after the new office began its checks opens an office with spent tokens. Its members sign in again.
+
 | Answer | What the office does |
 | --- | --- |
-| New tokens, groups allow | Stores the new refresh token first, then goes on. Ends a hold. |
-| New tokens, groups do not allow (or none came) | Refused: pauses the member now. |
-| `invalid_grant`, `interaction_required` or `access_denied` | Refused: pauses the member now. Okta answers `access_denied` for a person who is not assigned to the app any more (tested). |
-| `invalid_client`, any other error, or an answer with another `sub` | Cannot tell. The owners get a card at once. |
+| New tokens | Stores the new refresh token at once, before it looks at the groups: the old one is spent, and an answer that is lost after this costs nothing. |
+| Groups allow | Ends a hold. |
+| Groups do not allow (or none came) | Refused: pauses the member now. |
+| `invalid_grant`, `interaction_required` or `access_denied` | Refused: deletes the refresh token and pauses the member now. Okta answers `access_denied` for a person who is not assigned to the app any more (tested). |
+| `invalid_client`, any other error, or an answer with another `sub` | Cannot tell. For `invalid_client` the owners get a card at once (below). |
 | No answer, 5xx, 429, the Entra "too many groups" marker, a token of an earlier client | Cannot tell. |
 
 There are two kinds of pause:
@@ -158,19 +161,19 @@ There are two kinds of pause:
 
 The hold is computed at each use from the time of the last good answer, not set by the timer: an office that was off for two days lets nobody in before their check.
 
-**Work in flight.** A request can be allowed, wait, and act after the pause. So whatever makes a way in (a link, a token, a pairing, a schedule) asks again in the same step that writes it. A link that an owner made before their pause and that someone already used is not found: that session belongs to another member.
+**Work in flight.** A request can be allowed, wait, and act after the pause. So whatever makes a credential (a link, a token, a pairing) asks again in the same step that writes it. A schedule, a webhook and a scheduled message ask their owner at each use, so one that a running agent of a paused member writes does nothing until the pause ends. A link that an owner made before their pause and that someone already used is not found: that session belongs to another member.
 
-**A failed write.** The office closes in memory first and writes after, and a failed write opens nothing again; the next check writes again. One limit: when the write of a refusal fails and the office restarts before the next try, the person is in until the first check after the start.
+**A failed write.** The office closes in memory first and writes after, and a failed write opens nothing again; the next check writes again. One limit: when the groups refuse a person, the write fails and the office restarts before the next try, the person is in until the first check after the start. Ended sessions and links that could not be saved are written again too. The person's own sign-in, and the use of an admin socket link, first end them again and work only when that is saved: they end the refusal, and what is left would open with it. When the provider refuses the refresh token itself, the office deletes the token before it writes the refusal, so one of the two writes is enough: a member without a token is on hold.
 
 So a provider outage does not empty the office, and a blocked network does not keep a removed person in for longer than a day. An office that was off for longer than that starts with everyone on hold. At a start these members are checked first and without the spread, so the hold ends in about a minute. The page shows the last good check.
 
 An answer counts with the settings of the moment it arrives: when the switch is off or the client is another one by then, it changes nothing.
 
-`invalid_grant` pauses at once although it does not say why: it cannot tell a removal from a harmless cause, and waiting would keep removed people in. Some causes hit everyone at once (IT edits the Okta app, or revokes all sessions). So the owners get **one** card for all paused members, never one each.
+`invalid_grant` pauses at once although it does not say why: it cannot tell a removal from a harmless cause, and waiting would keep removed people in. Some causes hit everyone at once (IT edits the Okta app, or revokes all sessions). So the owners get **one** card for all paused members, never one each, and at most one new card in 15 minutes.
 
 What the providers do:
 
-- **Okta** ends the token when the user is suspended or deactivated, or an admin revokes it: `invalid_grant` at the next refresh, and the old token stays dead after an unsuspend. A person who leaves the group that assigns the app gets `access_denied`; back in the group, the same token works again. A person who leaves an allowed group but keeps the app gets a good answer without the group. A renamed app, and an admin who clears the person's sessions, end nothing (all tested). Okta's page says that other changes of the app end the token ([docs](https://developer.okta.com/docs/api/openapi/okta-oauth/guides/overview)). Each refresh gives a new token, and a spent token that is sent again ends the newest one too (tested): so one refresh at a time for a member, also across a quick restart. The token of the org server lives "strictly 90 days", and a refreshed token keeps the end date of the first one ([Okta](https://support.okta.com/help/s/article/refresh-token-expiration-behavior)). So without a new sign-in each Okta member would be paused once in 90 days. The office cannot renew it in the background: without a session at Okta, `prompt=none` ends on an Okta error page and never comes back (tested). So from day 60 after the sign-in the member sees a notice with a **Sign in again** button, an ordinary sign-in, for most people one click. Who ignores it until day 90 is paused. The notice shows only for the org server, which the office knows by the token endpoint in the provider's document: `/oauth2/v1/token`, where a custom authorization server has `/oauth2/<id>/v1/token` (tested). The guide names a custom server, where IT sets the lifetime.
+- **Okta** ends the token when the user is suspended or deactivated, or an admin revokes it: `invalid_grant` at the next refresh, and the old token stays dead after an unsuspend. A person who leaves the group that assigns the app gets `access_denied`; back in the group, the same token works again. A person who leaves an allowed group but keeps the app gets a good answer without the group. A renamed app, and an admin who clears the person's sessions, end nothing (all tested). Okta's page says that other changes of the app end the token ([docs](https://developer.okta.com/docs/api/openapi/okta-oauth/guides/overview)). Each refresh gives a new token, and a spent token that is sent again ends the newest one too (tested): so one refresh at a time for a member, also across a quick restart. The token of the org server lives "strictly 90 days", and a refreshed token keeps the end date of the first one ([Okta](https://support.okta.com/help/s/article/refresh-token-expiration-behavior)). So without a new sign-in each Okta member would be paused once in 90 days. The office cannot renew it in the background: without a session at Okta, `prompt=none` ends on an Okta error page and never comes back (tested). So from day 60 after the sign-in the member sees a notice with a **Sign in again** button, an ordinary sign-in, for most people one click. Who ignores it until day 90 is on hold until they sign in, not refused: the office stores the end with the token and reads the token as none one hour before it, so it never asks Okta with a token that is dead. The notice shows only for the org server, which the office knows by the token endpoint in the provider's document: `<issuer>/oauth2/v1/token`, where a custom authorization server has `/oauth2/<id>/v1/token` (tested). The guide names a custom server, where IT sets the lifetime.
 - **Entra** checks its policies again at each refresh ([docs](https://learn.microsoft.com/en-us/entra/identity/users/users-revoke-access)). A disabled account, a revoked session and a removed assignment fail. A sign-in frequency rule does not fail the check: for a server app Microsoft defers it to the next sign-in ([docs](https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-session-lifetime)). Whether a location rule judges the office's own address: to test.
 - **Google** documents neither a suspended nor a deleted user: to test. Google gives a refresh token only at the first consent, so the office asks again with `prompt=consent` when it holds none, once per sign-in.
 
@@ -184,24 +187,42 @@ A pause is one flag on the member, read where each action is authorized. Nothing
 | --- | --- |
 | Sessions, app sessions, open terminal panels | Ended |
 | Their unused sign-in and device links, pending email codes and pairing codes | Deleted, except a link of the admin socket (also at the moment an account is connected, but then the link that confirms a new address stays) |
-| Links that a paused owner made for others, and their open office move code | Deleted: a link they kept would let them in as someone else |
-| API tokens, paired browsers and computers | Refused and disconnected, not deleted |
-| Chat bridges, push, mail to the member | Stopped |
-| Their schedules and webhooks, also those their agents made | Wait. A due run is skipped and logged. A webhook call gets the answer of a turned-off webhook. |
-| Scheduled messages of their agents | Wait. One that is more than 24 hours late at the end of the pause is dropped, as after a stopped server. |
+| Links that a paused owner made for others, and their open office move (its code, or the new office that paired with it) | Deleted: a link they kept would let them in as someone else |
+| API tokens, paired browsers and computers | Refused and disconnected, not deleted. A device is not told to forget its pairing, and connects again after the pause. |
+| Chat bridges | Stopped. The link, the bot and the routes stay, and the bridge connects again after the pause. |
+| Push, pages to Discord, mail to the member | Nothing is sent. A page of the pause that is still owed goes to Discord after it. |
+| Their schedules and webhooks, also those their agents made | Wait. A due run is skipped. The first one of a pause is logged, the later ones are not: a pause can last for months. Run now, or a webhook of another member, still starts the schedule. A webhook call gets the answer of a turned-off webhook. |
+| Scheduled messages of their agents | Wait. One that gets more than 24 hours late in the pause is dropped, and its agent is told. |
 | Their agents | Stay, and other members can use them. A running turn ends normally. |
 | Their apps | Keep running for the others |
 | Their seat | Still taken |
 
+What people wrote to a bridge in the pause: Telegram gives the bot what it kept (a day at most), and on Discord the catch-up reads up to a day back, as after a stopped server. Both reach the agent then. On WhatsApp, what the phone sends again when the bridge connects arrives. Lines that waited for a delivery when the pause began go as context with the next message.
+
+A paused member who writes in a bridge of another member counts as an outsider: a bridge knows a phone number or a Discord name, never a member. The bridge's owner chose the agent and its limits, and the owner's standing decides. A stranger in that chat can do the same (known limit).
+
 Schedules, scheduled messages and webhooks wait because each is a way in: a person who knows a webhook secret, or owns a page that a scheduled run reads, can still steer an agent with a shell. Deleting a member turns them off for the same reason.
 
-The owners' card lists each paused member: who, since when, the provider's error and what waits, with **Remove member** on each line and one Dismiss. It goes to owners who are not paused. Removing is the normal delete: it passes the agents on, deletes the secrets and frees the seat. The office never does it by itself, because it cannot be undone completely.
+The owners' card lists each paused member: who, since when, the provider's error and what waits. It goes to owners who are not paused, rings nobody and has one Dismiss; the list also stands on the settings page. **Remove member** is on the lines of refused members only: a hold is an outage, and a button there would invite an owner to delete people who still work there. Removing is the normal delete: it passes the agents on, deletes the secrets and frees the seat. The office never does it by itself, because it cannot be undone completely. A refusal opens the card once, however often the refused person comes back to the wall. A hold opens it only when a check of that member could not tell, so nothing opens at a start after two days off, or when the switch goes on.
+
+A second card says that the office cannot check its members. It rings, because after 24 hours the office is closed for everybody who is connected.
+
+| What fails | The card |
+| --- | --- |
+| The provider does not accept the client or its secret. Or no check can run: the switch is on, and the secret or the Public URL is gone, also when the refresh tokens went with it (a restored backup, a lockdown). | At once |
+| No answer, 5xx, 429, any other error | When a member's last good answer is more than an hour old, and it is not their first failed answer since the start. One lost packet rings nobody. |
+| An answer about another account, too many groups | None: it concerns one member. The settings page counts them, and the first card lists them when they are on hold. |
+| A token of an earlier client | None: the owner changed the client. The same as the line above. |
+
+It closes when nothing of the first two lines fails and a check was good since the start, or when nobody is left to check. A restart in an outage opens a dismissed card once more.
 
 A sign-in with the company account ends the pause at once, and the schedules go on from their next time.
 
-A paused owner does not count as an owner where the office picks or protects one: the heir of a removed member's agents (`heirOwnerFor`), the last-owner rule (`wouldDeleteLeaveNoOwner`), and the owners' cards.
+A paused owner does not count as an owner where the office picks or protects one: the heir of a removed member's agents (`heirOwnerFor`), the last-owner rule (`wouldDeleteLeaveNoOwner`), the rule about the last signed-in owner (`wouldRemovingOwnerStrandOffice`), and the two cards above. When no owner is open, the oldest one is the heir all the same: a member can delete themselves then, and their agents need an owner. An owner who re-enables an expired sign-in link becomes its maker, since a link works only while its maker is not paused.
 
-Known limit, for the security audit: an app, a running agent or a process that the person started from a shell keeps working, and can hold a copy of what the person could read. A removal in Isomux has the same limit today.
+The audit log has one line for each pause, with its cause, and one for its end. A hold that a start finds has no first line: an office that was off for two days would write one for everybody.
+
+Known limit, for the security audit: an app, a running agent or a process that the person started from a shell keeps working, and can hold a copy of what the person could read. A removal in Isomux has the same limit today. An answer of the office that has begun, such as a file or an export, goes to its end.
 
 ## The other ways to sign in
 
@@ -212,14 +233,14 @@ Known limit, for the security audit: an app, a running agent or a process that t
 
 ### Turning it off
 
-Off stops the checks and the wall button. Members with an account can use links and codes again, so the page warns that a person removed at the provider from now on stays in. **A refused pause stays**: only an owner ends it, with the mark or by removing the member. A hold ends, because no check would ever end it, and the page says how many people that lets in. Turning it on again takes up the same links.
+Off stops the checks and the wall button. Members with an account can use links and codes again, so the page warns that a person removed at the provider from now on stays in. **A refused pause stays**: only an owner ends it, with the mark or by removing the member. A hold ends, because no check would ever end it, and the page says how many people that lets in. Turning it on again takes up the same links. After more than a day off all of them are on hold at first: the office checks them at once, which takes about a minute, and who has no refresh token of this client signs in again. The page says so first, and whether the owner is one of them.
 
 ## Never locked out
 
 - The switch needs a passed test.
 - `POST /admin/owner-login` and `/admin/sign-in-link` always work. They need root, or the recovery container on Kubernetes. They open for a refused member too. When such a link is **used** (not when it is made), the person gets the mark "Signs in without a company account" and a pause ends. The page shows the mark, and connecting an account again removes it. On Hosted, the customer runs it with their administrator key.
 - A pause can take the last signed-in owner's session. This is the one place where the "last owner session" rule does not hold: the rule would keep a removed owner in. The page advises one owner without a company account, for emergencies.
-- When the provider or the secret fails, sessions last 24 hours more, and the owners have a card from the first failure.
+- When the provider or the secret fails, sessions last 24 hours more, and the owners have a card within about an hour, or at once when the client or its secret is wrong or gone.
 
 ## What is stored
 
@@ -230,13 +251,19 @@ In `~/.isomux/company-sign-in/`, mode 0600, on the safety hooks' sensitive list:
 | `settings.json` | Issuer, client ID, groups, switches, draft, new member defaults | Both |
 | `client-secret` | The client secret | Move only |
 | `links.json` | Member id, issuer, account id, accounts of before, email, last good check, pause and its cause, the marks, hashes of removed accounts | Both |
-| `refresh-tokens.json` | One refresh token per linked member, with its account and client | Move only |
+| `refresh-tokens.json` | One refresh token per linked member, with its account, its client and the end of the sign-in when the provider has one | Move only |
+| `links.json.damaged`, `settings.json.damaged` | A file that an owner replaced with empty records, for 30 days | Both |
 
 A refresh token cannot be a hash, because the office must send it. It is worth little alone: it needs the client secret, and it reads only the person's name, email and groups. No agent-facing wire has any of these, nor the account id or email. An agent at Standard runs as the office's OS user and can read the files, as `sessions.json` today; member OS users are the hard boundary.
 
 After the restore of a backup or a lockdown the client secret and the refresh tokens are gone, and all sign-ins have ended, so nobody can sign in with a company account at first. The way back: an owner comes in through the admin socket, enters the client secret and runs the test; then the members sign in. `docs/hosting-reference.md` says so. A lockdown moves both files to quarantine with the other credentials (`QUARANTINED_FILES`).
 
-**Damaged files fail closed.** When `links.json` or `settings.json` cannot be read, or `links.json` is missing while the switch is on, every member is on hold, the wall says that the office cannot read its sign-in records, and only the admin socket lets an owner in. That session works although the mark cannot be saved. The page then offers two ways out: put the file back from a backup, or **Start with empty records**, which says that it forgets who was refused and lists nobody, so the owner first removes the people who left. Read as empty without asking, the file would make each refused person a member without an account.
+**Damaged files fail closed.** When `links.json` or `settings.json` cannot be read, or `links.json` is missing although the office had it, every member is on hold, and only the admin socket lets an owner in. Every page before a sign-in says that the office cannot read its sign-in records and offers no other way in. No link is spent, and all of it works again when the file is back. The owner's session works although the mark cannot be saved, and a notice leads to the settings page. It offers two ways out:
+
+- Put the file back from a backup. No restart is needed.
+- **Start with empty records.** The page names what is lost. Without `links.json` the office forgets who has which account, who was refused and which accounts belong to removed members, so the owner first removes the people who left; every owner counts for the last-owner rule then, because nobody knows who is paused. Without `settings.json` company sign-in goes off, and the accounts and the refused pauses stay. The office takes only the damage that the page named, so a file that was put back meanwhile is not lost. The order is `links.json`, the refresh tokens, `settings.json`, the client secret: a stop between two of them opens nothing that the owner did not agree to. A copy of the damaged file stays for 30 days, as long as a removed member does: without a backup nothing else says who was refused.
+
+Read as empty without asking, the file would make each refused person a member without an account.
 
 **An older version** of the office ignores the folder: after a downgrade, paused people's sessions stay ended, but their API tokens, schedules, email codes and links work again, and nobody is checked. The release note tells owners to remove paused members before a downgrade.
 

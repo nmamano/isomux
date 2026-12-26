@@ -49,6 +49,7 @@ export const ca: Catalog = {
   "audit.kind.githubSync": "Sincronització amb GitHub",
   "audit.kind.updater": "Actualitzador",
   "audit.kind.officeMove": "Trasllat d'oficina",
+  "audit.kind.companySignIn": "Inici de sessió d'empresa",
   "audit.update.phaseTime": "{phase} {seconds} s",
   "audit.update.ok": "Completat",
   "audit.update.okIn": "Completat en {seconds} s",
@@ -1297,12 +1298,25 @@ Coses que pots fer per ell:
     "Els valors nous no s'utilitzen fins que els provis i facis clic a Utilitza els valors nous.",
   "settings.companySignIn.useNew": "Utilitza els valors nous",
   "settings.companySignIn.dropNew": "Descarta els valors nous",
+  "settings.companySignIn.newClient":
+    "Quan utilitzis els valors nous, tothom que tingui un compte d'empresa ha de tornar a iniciar la sessió en 24 hores.",
+  "settings.companySignIn.newIssuer":
+    "Aquest proveïdor és un altre. Elimina primer els membres que han marxat de l'empresa. Quan utilitzis els valors nous, els propietaris han de connectar el seu compte nou a Configuració → Tu → Inici de sessió.",
   "settings.companySignIn.notLive":
     "Activat, però ningú pot iniciar la sessió així fins que es configurin els valors del proveïdor i l'URL públic.",
   "settings.companySignIn.loadFailed":
     "No s'ha pogut carregar la configuració de l'inici de sessió d'empresa.",
-  "settings.companySignIn.unreadable":
-    "L'oficina no pot llegir els seus fitxers d'inici de sessió d'empresa. Restaura'ls des d'una còpia de seguretat.",
+  "settings.companySignIn.damaged.hint":
+    "L'oficina no pot llegir els seus fitxers d'inici de sessió d'empresa i els membres no poden iniciar la sessió. Restaura {files} des d'una còpia de seguretat. No cal reiniciar l'oficina.",
+  "settings.companySignIn.damaged.noBackup":
+    "No tens cap còpia? Comença amb registres buits. Perds:",
+  "settings.companySignIn.damaged.records":
+    "Quin compte d'empresa té cada membre, també els eliminats, i qui està en pausa. Els membres que el proveïdor va rebutjar poden tornar a utilitzar l'oficina: elimina abans els que han marxat. El registre d'auditoria mostra les pauses.",
+  "settings.companySignIn.damaged.settings":
+    "Els valors del proveïdor. L'inici de sessió d'empresa queda desactivat fins que el tornis a configurar.",
+  "settings.companySignIn.damaged.accountsStay":
+    "Els comptes dels membres es mantenen, i els membres que el proveïdor va rebutjar continuen en pausa.",
+  "settings.companySignIn.damaged.start": "Comença amb registres buits",
   "settings.companySignIn.passed": "Prova superada",
   "settings.companySignIn.testFailed": "La prova ha fallat",
   "settings.companySignIn.signedInAs": "Has iniciat la sessió com a {account}.",
@@ -1333,12 +1347,64 @@ Coses que pots fer per ell:
     "La resposta del proveïdor no ha passat una comprovació de seguretat.",
   "settings.companySignIn.reason.providerError":
     "El proveïdor ha respost amb un error.",
+  "settings.companySignIn.offAsk":
+    "Si ho desactives, una persona que el teu proveïdor tregui després conserva l'accés. Els membres que el proveïdor ha rebutjat continuen en pausa.",
+  "settings.companySignIn.offHold.one":
+    "{count} membre està en pausa només perquè l'oficina no l'ha pogut comprovar. Podrà tornar a entrar.",
+  "settings.companySignIn.offHold.other":
+    "{count} membres estan en pausa només perquè l'oficina no els ha pogut comprovar. Podran tornar a entrar.",
+  "settings.companySignIn.offConfirm": "Desactiva",
+  "settings.companySignIn.onHold.one":
+    "Quan ho activis, {count} membre queda en pausa fins que l'oficina el comprova, en un minut aproximadament.",
+  "settings.companySignIn.onHold.other":
+    "Quan ho activis, {count} membres queden en pausa fins que l'oficina els comprova, en un minut aproximadament.",
+  "settings.companySignIn.onHoldSignIn.one":
+    "{count} membre ha de tornar a iniciar la sessió quan ho activis.",
+  "settings.companySignIn.onHoldSignIn.other":
+    "{count} membres han de tornar a iniciar la sessió quan ho activis.",
+  "settings.companySignIn.onHoldYou": "Això t'inclou a tu.",
+  "settings.companySignIn.failing.members.one":
+    "Des de {since}, l'oficina no pot comprovar {count} membre.",
+  "settings.companySignIn.failing.members.other":
+    "Des de {since}, l'oficina no pot comprovar {count} membres.",
+  "settings.companySignIn.failing.until.one":
+    "Si això continua, quedarà en pausa el {time}.",
+  "settings.companySignIn.failing.until.other":
+    "Si això continua, el primer quedarà en pausa el {time}.",
+  "settings.companySignIn.failing.tooManyGroups":
+    "Són en més grups dels que Microsoft Entra envia. Configura l'aplicació perquè enviï només els grups que té assignats.",
+  "settings.companySignIn.failing.wrongDomain":
+    "El seu compte no és al domini de l'empresa.",
+  "settings.companySignIn.failing.otherAccount":
+    "El proveïdor ha respost amb un compte diferent del que van connectar.",
+  "settings.companySignIn.failing.noProvider":
+    "Falta el secret de client o l'URL públic.",
+  "settings.companySignIn.failing.earlierClient":
+    "Van iniciar la sessió per última vegada abans que canviessis els valors del proveïdor. Han de tornar a iniciar la sessió.",
+  "settings.companySignIn.paused.title": "Membres en pausa",
+  "settings.companySignIn.paused.provider": "El proveïdor no el deixa entrar.",
+  "settings.companySignIn.paused.groups": "No és a cap dels grups permesos.",
+  "settings.companySignIn.paused.notChecked":
+    "L'oficina no l'ha pogut comprovar durant 24 hores.",
+  "settings.companySignIn.paused.signInAgain":
+    "Ha de tornar a iniciar la sessió.",
+  "settings.companySignIn.paused.since": "En pausa des de {time}.",
+  "settings.companySignIn.paused.waits": "En espera: {things}.",
+  "settings.companySignIn.paused.schedules.one": "{count} programació",
+  "settings.companySignIn.paused.schedules.other": "{count} programacions",
+  "settings.companySignIn.paused.webhooks.one": "{count} webhook",
+  "settings.companySignIn.paused.webhooks.other": "{count} webhooks",
+  "settings.companySignIn.paused.messages.one": "{count} missatge programat",
+  "settings.companySignIn.paused.messages.other":
+    "{count} missatges programats",
   "settings.companyAccount.title": "Compte d'empresa",
   "settings.companyAccount.hint":
     "Inicia la sessió en aquesta oficina amb el teu compte d'empresa.",
   "settings.companyAccount.none": "Sense connectar",
   "settings.companyAccount.connect": "Connecta el compte d'empresa",
   "settings.companyAccount.connected": "Connectat: {account}",
+  "settings.companyAccount.earlier":
+    "Connectat: {account}, d'un proveïdor anterior",
   "settings.companyAccount.noAddress": "sense nom ni correu",
   "settings.companyAccount.askOwner": "Un propietari el pot desconnectar.",
   "settings.companyAccount.disconnect": "Desconnecta",
@@ -3929,6 +3995,16 @@ Coses que pots fer per ell:
   "app.reconnecting": "S'està reconnectant…",
   "app.uiBuild.outOfDate": "Aquesta pàgina no està actualitzada",
   "app.uiBuild.ids": "Aquesta pàgina {own} · servidor {server}",
+  "app.companyNotice.signInAgain":
+    "El teu inici de sessió d'empresa acaba el {time}.",
+  "app.companyNotice.connectAgain":
+    "Connecta el teu compte d'empresa nou abans del {time} per mantenir l'accés.",
+  "app.companyNotice.takeNewValues":
+    "El teu compte d'empresa necessita els valors nous d'inici de sessió. Utilitza'ls abans del {time} per mantenir l'accés.",
+  "app.companyNotice.recordsDamaged":
+    "L'oficina no pot llegir els seus fitxers d'inici de sessió d'empresa i els membres no poden iniciar la sessió.",
+  "app.companyNotice.again": "Torna a iniciar la sessió",
+  "app.companyNotice.settings": "Obre la configuració",
   "themes.dark": "Fosc",
   "themes.light": "Clar",
   "themes.nord": "Nord",
@@ -5467,6 +5543,8 @@ Coses que pots fer per ell:
     "Execució aturada: ha durat més de {minutes} minuts.",
   "systemEntries.scheduleRun.skippedInFlight":
     "Omesa: l'execució anterior d'aquesta programació encara estava en curs.",
+  "systemEntries.scheduleRun.skippedPaused":
+    "Omesa: l'inici de sessió d'empresa no ha pogut confirmar qui gestiona aquesta programació.",
   "systemEntries.scheduleRun.startNotReady":
     "No es pot iniciar: l'usuari del sistema propi de {member} no està llest. Si torna a passar, pregunta a un propietari de l'oficina.",
   "systemEntries.scheduleRun.serverRestarted":
@@ -5614,6 +5692,8 @@ Coses que pots fer per ell:
   "preAuth.emailCode.label": "Codi del correu",
   "preAuth.company.button": "Inicia la sessió amb el teu compte d'empresa",
   "preAuth.company.heading": "No has iniciat la sessió",
+  "preAuth.company.hold":
+    "L'oficina no ha pogut confirmar el teu compte d'empresa. Torna a iniciar la sessió per continuar.",
   "preAuth.company.again":
     "Aquest inici de sessió ja no és vàlid. Torna-ho a provar.",
   "preAuth.company.changed":
@@ -5625,7 +5705,7 @@ Coses que pots fer per ell:
   "preAuth.company.notAllowed":
     "El teu compte d'empresa no té accés a aquesta oficina. Pregunta-ho al teu equip d'IT.",
   "preAuth.company.unknownPerson":
-    "Cap membre d'aquesta oficina té el teu compte d'empresa. Ja n'ets membre? Inicia la sessió d'una altra manera i connecta el compte a Configuració. Si no, demana a un propietari de l'oficina que t'hi afegeixi.",
+    "Cap membre d'aquesta oficina té el teu compte d'empresa. Si n'ets membre, inicia la sessió d'una altra manera i connecta el compte a Configuració. Si no pots, o si ets nou, pregunta-ho a un propietari de l'oficina.",
   "preAuth.company.setUp":
     "L'inici de sessió d'empresa no està ben configurat. Avisa un propietari de l'oficina.",
   "preAuth.company.records":
@@ -5723,6 +5803,9 @@ Coses que pots fer per ell:
   "preAuth.inviteRenewal.heading": "Sol·licitud enviada",
   "preAuth.inviteRenewal.sent":
     "El propietari ha rebut la teva sol·licitud. Quan torni a activar la invitació, obre el mateix enllaç un altre cop.",
+  "preAuth.inviteRenewal.noOwnerHeading": "Sol·licitud no enviada",
+  "preAuth.inviteRenewal.noOwner":
+    "Cap propietari pot respondre ara. Torna-ho a provar més tard.",
   "preAuth.conflict.heading": "Aquesta invitació és per a un altre membre",
   "preAuth.conflict.body":
     "Has iniciat la sessió com a {current}. Aquesta invitació és per a {invitee}: obre-la al seu dispositiu o en un altre perfil del navegador.",

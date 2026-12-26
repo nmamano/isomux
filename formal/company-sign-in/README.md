@@ -1,4 +1,4 @@
-# The company sign-in models in TypeScript
+# The company sign-in models
 
 Company sign-in lets members sign in with their company account (OpenID Connect; `internal-docs/company-sign-in-design.md`). Its decisions are pure functions in `server/company-sign-in/rules.ts`, and the server and these models call the same ones. So the models hold no copy of a decision: what they add is the order of the steps, the provider, the disk, and an attacker.
 
@@ -14,22 +14,33 @@ Each model is a TypeScript file with a state, steps and rules. `search.ts` runs 
 ## Run it
 
 ```
-formal/company-sign-in/check.sh              # everything, about 3 minutes on a busy machine
+formal/company-sign-in/check.sh              # everything, with TLC: about 8 minutes, needs java 11
 bun test ./formal/company-sign-in/people.test.ts   # one model
 ```
 
-CI runs the same tests on each merge, in one file for each model. They need only bun.
+CI runs the TypeScript models on each merge, in one file for each model. They need only bun. The nightly runs everything.
 
 - **Rules.** Each configuration of `configs.ts` is searched to its end, and every rule holds in every state. A configuration also names the steps that never run in it, and a floor for its number of states, so a step that stops working is seen.
 - **Planted bugs.** `bugs.ts` takes one check out of `rules.ts`, or changes one step, and names the rule that must break.
 - **Reached states.** `models.ts` lists states that must be possible, so a rule does not hold only because its case never comes.
 - `server/company-sign-in/rules.test.ts` tests the few checks that no model reaches.
 
-The files are written so that [tla-ts](https://github.com/aidenybai/tla-ts) can read them too.
+## The same models in TLA+
+
+`tla/` holds the four models again in TLA+, with the same names of steps and rules, and TLC checks them. TLC is not our program, so this also tests `search.ts`: both must find the same number of states in each configuration (`tla/check.sh` holds the numbers; in `people`, two states that differ only in the order of a list or of keys count as one). The planted bugs and the reached states run there too.
+
+`tla/Rules.tla` is a copy of `rules.ts` by hand, so a change of `rules.ts`, of a model, of `configs.ts` or of `bugs.ts` needs the same change there. `tla/conformance.test.ts` runs in CI and compares the names, the constants and the tables, not the logic. The nightly compares the logic, by the numbers of states.
+
+```
+formal/company-sign-in/tla/check.sh           # all of it, needs java 11
+formal/company-sign-in/tla/check.sh address   # one configuration, with its bugs
+```
+
+The TypeScript files are written so that [tla-ts](https://github.com/aidenybai/tla-ts) can read them too.
 
 ## What it checks
 
-The search finds no state that breaks one of these rules, within the bounds below. That is a check, not a proof: `search.ts` is our own program.
+`search.ts` and TLC try every order of the steps within the bounds below, and find no state that breaks one of these rules. They check the rules of `rules.ts`, not the code around them.
 
 - **The callback.** An account comes into a browser only where its own person was at the provider. A sign-in opens only the member who holds the account. No session gives way to another member's without a question. Connect and Test end in the session that started them, and Connect never replaces an account. Nothing counts from a provider that the office no longer uses, nor after the 10 minutes.
 - **The person.** An address links a member only when it is theirs, and never an owner, a refused member, or a member with an account or the mark. An account has one holder, and an address one member. The owners' card connects an account to no owner, no connected member and no removed one. The office makes no second person with a name that is taken. Whom an owner removed comes back only by an owner.
@@ -47,7 +58,7 @@ The search finds no state that breaks one of these rules, within the bounds belo
 
 ## Known limits
 
-- The write of a refusal fails, and the office restarts before it tries again: the person is in until the first check. The same holds for an answer of a sign-in that the provider gave just before a refusal and that arrives after it.
+- The write of a refusal by the groups fails, and the office restarts before it tries again: the person is in until the first check. When the provider refused the token itself, the token goes first, so it takes two failed writes. An answer to a sign-in that the provider gave just before a refusal, and that arrives after it, also lets the person in until the first check.
 - The write of the ended sessions fails, the person signs in again, and the office restarts before the next try: the old sessions work too.
 - After a new issuer the office knows no removed person, and an address that moved before the change links the new holder. The page that changes the issuer says to remove first the people who left.
 - A removed member who never had a company account can come back as a new, empty member, under another name.

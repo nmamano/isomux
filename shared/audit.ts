@@ -1,3 +1,4 @@
+import type { CompanyPauseCause } from "./contract-shapes.ts";
 import type { TaskItem } from "./types.ts";
 
 export const AUDIT_ACTOR_KINDS = [
@@ -26,6 +27,10 @@ export const AUDIT_ACTOR_KINDS = [
   // and the lock it asks for (operations office.pairMove, office.lockForMove).
   // id is "move", name the new office's origin when known.
   "office_move",
+  // Company sign-in, for each pause of a member and its end (operations
+  // companyAccount.pause and companyAccount.resume), and for what a pause
+  // ends, such as an office move.
+  "company_sign_in",
 ] as const;
 export type AuditActorKind = (typeof AUDIT_ACTOR_KINDS)[number];
 export interface AuditActor {
@@ -58,6 +63,12 @@ export interface AuditEntry {
   update?: UpdateAudit;
   // office.lockdown and office.unlock (task cdd7883d): why, as given.
   lockdown?: { reason: string };
+  // companyAccount.pause: why. `detail` is the provider's text, at most 300
+  // characters.
+  companyPause?: {
+    cause: CompanyPauseCause | "records_unreadable";
+    detail: string | null;
+  };
 }
 export interface UpdateAudit {
   attempt: string;

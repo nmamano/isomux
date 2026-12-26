@@ -70,6 +70,9 @@ export interface WebPushDeliveryDeps {
   // The rooms whose turn ends push to the member, or null when the member
   // is gone. May throw.
   pushRooms: (userId: string) => readonly string[] | null;
+  // Company sign-in paused this member: they count as one with no devices.
+  // Omitted: nobody is.
+  paused?: (userId: string) => boolean;
   // The members who can see a room (its access rule), for turn ends.
   roomAudience: (roomId: string) => readonly string[];
   // The receptionist's lobby: its turn ends push nobody (Lead ruling).
@@ -218,6 +221,9 @@ export function createWebPushDelivery(
     }
   };
 
+  const devicesOf = (userId: string) =>
+    deps.paused?.(userId) ? [] : deps.store.list(userId);
+
   const subject = () => {
     const origin = deps.officeOrigin();
     return origin.startsWith("https://") ? origin : FALLBACK_SUBJECT;
@@ -280,7 +286,7 @@ export function createWebPushDelivery(
     const userId = entry.targetUserId;
     // A gone member has no settings; a page ignores the room filter.
     if (deps.notifRooms(userId) === null) return;
-    const devices = deps.store.list(userId);
+    const devices = devicesOf(userId);
     if (devices.length === 0) return;
     const payload = encodePayload(
       buildPagePayload(entry, kind, {
@@ -316,7 +322,7 @@ export function createWebPushDelivery(
     agent: { id: string; name: string },
     roomId: string,
   ) => {
-    const devices = deps.store.list(userId);
+    const devices = devicesOf(userId);
     if (devices.length === 0) return;
     const payload = encodePayload({
       title: deps.translator(userId)("push.turnEnd.title", {
@@ -393,7 +399,7 @@ export function createWebPushDelivery(
     onDirectMessage(message) {
       guard(() => {
         if (stopped) return;
-        const devices = deps.store.list(message.recipientId);
+        const devices = devicesOf(message.recipientId);
         if (devices.length === 0) return;
         const payload = encodePayload({
           title: message.title,
@@ -450,7 +456,8 @@ export function createWebPushDelivery(
 
     async sendTest(userId, deviceId) {
       const device = deps.store.get(deviceId);
-      if (!device || device.userId !== userId) return null;
+      if (!device || device.userId !== userId || deps.paused?.(userId))
+        return null;
       if (stopped) return { delivered: false, failure: "unreachable" };
       const payload = encodePayload({
         title: deps.translator(userId)("push.test"),

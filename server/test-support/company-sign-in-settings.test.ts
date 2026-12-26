@@ -20,6 +20,7 @@ import { _testResetProviderCache } from "../company-sign-in/provider.ts";
 import { _testSetCompanySignInReady } from "../../shared/company-sign-in.ts";
 import { wallPage } from "./email-sign-in-fixture.ts";
 import {
+  adminSession,
   Browser,
   CALLBACK,
   ENTRA,
@@ -41,6 +42,7 @@ import {
   runTest,
   settings,
   shownOffice,
+  signedIn,
   storedFiles,
   warmUp,
 } from "./company-sign-in-fixture.ts";
@@ -586,11 +588,13 @@ describe("company sign-in: the test", () => {
 
 it("fails closed when the settings cannot be read, and keeps the file", async () => {
   const { srv: before, owner, p } = await liveOffice();
+  // Nobody else is in then.
+  const session = await adminSession(before, "Morgan");
   const file = join(before.stateRoot, "company-sign-in/settings.json");
   const good = readFileSync(file, "utf8");
   writeFileSync(file, good.slice(0, -20));
   const srv = await before.restart();
-  const session = owner.rawSessionId;
+  expect(signedIn(owner.rawSessionId)).toBeNull();
   for (const [method, path, body] of [
     ["GET", "/api/company-sign-in"],
     ["PUT", "/api/company-sign-in", requestOf(p)],

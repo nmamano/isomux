@@ -194,6 +194,7 @@ function office() {
   const cards: { bot: string | null; state: string }[] = [];
   const supervisor = createTelegramSupervisor({
     stateRoot,
+    paused: () => false,
     clock: {
       now: () => 1000,
       setTimeout: (run: () => void, ms: number) => {

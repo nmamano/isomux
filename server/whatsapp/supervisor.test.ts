@@ -186,6 +186,8 @@ interface Harness {
     | { hook: "onShutdown"; childrenRunning: number }
   )[];
   onMessageThrows: boolean;
+  // The members whom company sign-in paused, now.
+  paused: Set<string>;
   childOf(userId: string): FakeChild[];
 }
 
@@ -229,6 +231,7 @@ function harness(root?: string): Harness {
     allow: new Map(),
     hookCalls: [],
     onMessageThrows: false,
+    paused: new Set(),
     childOf: (userId) =>
       h.spawns
         .filter((s) => s.spec.cwd === memberDir(stateRoot, userId))
@@ -269,6 +272,7 @@ function harness(root?: string): Harness {
       },
     },
     renderQr: svgOf,
+    paused: (userId) => h.paused.has(userId),
     emitStatus: (userId, status) => {
       h.emits.push({ userId, status: structuredClone(status) });
     },
@@ -1582,5 +1586,199 @@ describe("whatsapp supervisor: a reply send with files", () => {
       done: true,
       value: { ok: false, reason: "failed" },
     });
+  });
+});
+
+// Company sign-in paused the member (task ab6183d8).
+describe("whatsapp supervisor: a pause of the member", () => {
+  const begins = (h: Harness) => {
+    h.paused.add(U);
+    h.sup.pause(U);
+  };
+  const ends = (h: Harness) => {
+    h.paused.delete(U);
+    h.sup.resume(U);
+  };
+  const HOUR = 60 * 60_000;
+  const alive = (h: Harness) => h.spawns.filter((s) => !s.child.exited).length;
+  const commands = (child: FakeChild) => child.sent.map((c) => c.op);
+  const text = {
+    requestId: "s-1",
+    chat: "447700900123@s.whatsapp.net",
+    text: "hi",
+  };
+
+  it("ends the bridge with no logout and keeps the link and its session; its end connects again", async () => {
+    const h = harness();
+    const first = await bootLinked(h);
+    first.emit({ ev: "open" });
+    const session = join(memberDir(h.stateRoot, U), "session-file");
+    writeFileSync(session, "keys");
+    // Before the office hears of the pause, and while the child still ends.
+    const refused = { ok: false, reason: "not_linked" };
+    h.paused.add(U);
+    const early = h.sup.send(U, text);
+    expect(commands(first)).toEqual(["routes"]);
+    expect(await early).toEqual(refused as never);
+    h.sup.pause(U);
+    expect(h.sup.status(U)).toMatchObject({
+      state: "linked",
+      connected: false,
+    });
+    expect(await h.sup.send(U, text)).toEqual(refused as never);
+    await h.clock.advance(HOUR);
+    expect(commands(first)).toEqual(["routes", "stop"]);
+    expect([alive(h), h.spawns.length]).toEqual([0, 1]);
+    expect(readLink(h.stateRoot, U)?.phone).toBe(PHONE);
+    expect(existsSync(session)).toBe(true);
+    ends(h);
+    await until(() => h.spawns.length === 2, "the new bridge");
+    const second = h.childOf(U)[1];
+    expect(commands(second)).toEqual(["routes"]);
+    second.emit({ ev: "open" });
+    expect(h.sup.status(U)).toMatchObject({ state: "linked", connected: true });
+    void h.sup.send(U, text);
+    expect(commands(second)).toEqual(["routes", "send"]);
+    expect(h.pages).toEqual([]);
+    expect(h.hookCalls.filter((c) => c.hook === "onUnlinked")).toEqual([]);
+  });
+
+  type Call = "pause" | "resume";
+  it.each<[Call[], number]>([
+    [["resume"], 1],
+    [["pause", "resume"], 1],
+    [["pause", "resume", "pause"], 0],
+    [["pause", "pause", "resume", "resume"], 1],
+  ])(
+    "%p while a bridge is slow to end: one bridge at most, then %p",
+    async (calls, left) => {
+      const h = harness();
+      const child = await bootLinked(h);
+      child.deaf = true;
+      for (const call of calls) (call === "pause" ? begins : ends)(h);
+      for (let i = 0; i < 40; i++) {
+        expect(alive(h)).toBeLessThanOrEqual(1);
+        await h.clock.advance(1_000);
+      }
+      expect(alive(h)).toBe(left);
+      const { exited } = child;
+      expect(exited).toBe(calls.length > 1);
+    },
+  );
+
+  it("a bridge that crashed before the pause is not started in it", async () => {
+    const h = harness();
+    const child = await bootLinked(h);
+    child.exit(1);
+    begins(h);
+    await h.clock.advance(HOUR);
+    expect(h.spawns).toHaveLength(1);
+    ends(h);
+    await h.clock.advance(HOUR);
+    expect([alive(h), h.spawns.length]).toEqual([1, 2]);
+  });
+
+  it("a link that another connection took stays dead, with one page", async () => {
+    const h = harness();
+    const child = await bootLinked(h);
+    child.close(DISCONNECT.connectionReplaced);
+    expect(h.pages).toHaveLength(1);
+    begins(h);
+    await h.clock.advance(HOUR);
+    ends(h);
+    await h.clock.advance(HOUR);
+    expect([h.sup.status(U).state, h.pages.length, h.spawns.length]).toEqual([
+      "dead",
+      1,
+      1,
+    ]);
+  });
+
+  it("a start of the office starts no bridge in the pause, also when it begins while the package loads", async () => {
+    for (const when of ["before the start", "while it loads"]) {
+      const h = harness();
+      writeLink(h.stateRoot, U, { phone: PHONE, linkedAt: 5 });
+      if (when === "before the start") h.paused.add(U);
+      const booted = h.sup.boot();
+      if (when === "while it loads") begins(h);
+      await booted;
+      await h.clock.advance(HOUR);
+      expect([when, h.spawns.length]).toEqual([when, 0]);
+      ends(h);
+      await until(() => h.spawns.length === 1, "the bridge");
+      await h.sup.shutdown();
+      rmSync(h.stateRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("a link in progress ends and its session goes, at each step; a new one waits for the end", async () => {
+    // A bridge shows its QR.
+    const h = harness();
+    await h.sup.link(U, { method: "qr" });
+    h.childOf(U)[0].emit({ ev: "qr", code: "QR-1" });
+    const session = join(memberDir(h.stateRoot, U), "session-file");
+    writeFileSync(session, "keys");
+    begins(h);
+    await h.clock.advance(HOUR);
+    const expired = { state: "unlinked", reason: "link_expired" } as const;
+    expect([h.sup.status(U), alive(h)]).toEqual([expired, 0]);
+    expect(existsSync(session)).toBe(false);
+    expect(await h.sup.link(U, { method: "qr" })).toMatchObject({
+      ok: false,
+      status: 409,
+    });
+    ends(h);
+    await h.clock.advance(HOUR);
+    expect([h.sup.status(U), h.spawns.length]).toEqual([expired, 1]);
+    // The package still loads.
+    const late = h.sup.link(U, { method: "qr" });
+    begins(h);
+    await late;
+    await h.clock.advance(HOUR);
+    expect([h.sup.status(U), alive(h)]).toEqual([expired, 0]);
+    ends(h);
+    expect((await h.sup.link(U, { method: "qr" })).ok).toBe(true);
+    expect(alive(h)).toBe(1);
+  });
+
+  it("an unlink in the pause goes through, and nothing starts after it", async () => {
+    const h = harness();
+    await bootLinked(h);
+    begins(h);
+    await h.clock.advance(HOUR);
+    await h.sup.unlink(U);
+    ends(h);
+    await h.clock.advance(HOUR);
+    expect([readLink(h.stateRoot, U), h.spawns.length]).toEqual([null, 1]);
+    expect(h.sup.status(U).state).toBe("unlinked");
+  });
+
+  it("a bridge that kept failing is tried again after it", async () => {
+    const h = harness();
+    await bootLinked(h);
+    while (h.sup.status(U).state !== "dead") {
+      h.childOf(U).at(-1)!.exit(1);
+      if (h.sup.status(U).state !== "dead")
+        await h.clock.advance(
+          WHATSAPP_BACKOFF_FIRST_MS * 2 ** WHATSAPP_MAX_FAILURES,
+        );
+    }
+    begins(h);
+    await h.clock.advance(HOUR);
+    expect(alive(h)).toBe(0);
+    ends(h);
+    await until(() => alive(h) === 1, "the bridge");
+    expect(h.pages).toHaveLength(1);
+  });
+
+  it("an office that stops in a pause waits for a slow bridge, and starts none", async () => {
+    const h = harness();
+    const child = await bootLinked(h);
+    child.deaf = true;
+    begins(h);
+    const stopped = h.sup.shutdown().then(() => child.exited);
+    ends(h);
+    await h.clock.advance(MINUTE);
+    expect([await stopped, alive(h)]).toEqual([true, 0]);
   });
 });

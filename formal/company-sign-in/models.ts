@@ -47,6 +47,10 @@ export const REACHED: Record<string, [config: string, when: string]> = {
     "writes",
     `count.lostRefusals > 0 && !person.active && opens("session")`,
   ],
+  "a refusal without its record is a hold after a restart": [
+    "writes",
+    `mustStayOut && !fact.refused && !mem.record!.refused && standing() === "hold"`,
+  ],
   "the admin socket gets in while the records are damaged": [
     "damage",
     `unreadable && adminIn`,

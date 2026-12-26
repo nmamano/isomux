@@ -134,6 +134,8 @@ async function setup(
     pushRooms?: Record<string, string[] | null>;
     audience?: Record<string, string[]>;
     pages?: PagerEntry[];
+    // The members whom company sign-in paused, now.
+    paused?: Set<string>;
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "web-push-delivery-"));
@@ -163,6 +165,7 @@ async function setup(
     pushRooms: (userId) => opts.pushRooms?.[userId] ?? null,
     roomAudience: (roomId) => opts.audience?.[roomId] ?? [],
     isLobby: (roomId) => roomId === LOBBY_ROOM_ID,
+    paused: (userId) => opts.paused?.has(userId) === true,
     notifRooms: (userId) =>
       Object.hasOwn(notifRooms, userId) ? notifRooms[userId] : null,
     translator: () => en,
@@ -601,5 +604,59 @@ describe("encodePayload", () => {
     const parsed = JSON.parse(new TextDecoder().decode(bytes));
     expect(parsed.title).toBe("t");
     expect(parsed.body.length).toBeGreaterThan(0);
+  });
+});
+
+// Company sign-in paused the member (task ab6183d8).
+describe("web push delivery: a paused member", () => {
+  it("gets nothing of any kind, others do, and the device and its repeats go on after it", async () => {
+    const paused = new Set(["u-morgan"]);
+    const { store, calls, service, time, pages } = await setup({
+      paused,
+      notifRooms: { "u-morgan": [], "u-other": [] },
+      pushRooms: { "u-morgan": ["room-a"], "u-other": ["room-a"] },
+      audience: { "room-a": ["u-morgan", "u-other"] },
+    });
+    const hers = (await browserDevice(1)).input;
+    const theirs = (await browserDevice(2)).input;
+    await store.upsert("u-morgan", hers);
+    await store.upsert("u-other", theirs);
+    // Each kind once, to both members.
+    const all = async () => {
+      for (const [n, to] of ["u-morgan", "u-other"].entries()) {
+        const entry = page({ id: `${n}`.repeat(16), targetUserId: to });
+        pages.set(entry.id, entry);
+        service.onRaised(entry, "created");
+        service.onDirectMessage({
+          recipientId: to,
+          senderId: "u-peer",
+          title: "Peer",
+          preview: "hello",
+        });
+      }
+      service.onTurnEnd({
+        id: "agent-1",
+        name: "Bot",
+        roomId: "room-a",
+        memberIds: ["u-morgan", "u-other"],
+      });
+      await time.advance(0);
+    };
+    const to = (device: { endpoint: string }) =>
+      calls.filter((c) => c.url === device.endpoint).length;
+    await all();
+    expect([to(hers), to(theirs)]).toEqual([0, 3]);
+    // The repeats of both open pages.
+    await time.advance(6 * MIN);
+    expect([to(hers), to(theirs)]).toEqual([0, 4]);
+    const [device] = store.list("u-morgan");
+    expect(await service.sendTest("u-morgan", device.id)).toBeNull();
+    expect(to(hers)).toBe(0);
+    paused.clear();
+    await time.advance(5 * MIN);
+    expect(to(hers)).toBe(1);
+    calls.length = 0;
+    await all();
+    expect([to(hers), to(theirs)]).toEqual([3, 3]);
   });
 });

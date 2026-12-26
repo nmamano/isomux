@@ -49,6 +49,7 @@ export const es: Catalog = {
   "audit.kind.githubSync": "Sincronización con GitHub",
   "audit.kind.updater": "Actualizador",
   "audit.kind.officeMove": "Traslado de oficina",
+  "audit.kind.companySignIn": "Inicio de sesión de empresa",
   "audit.update.phaseTime": "{phase} {seconds} s",
   "audit.update.ok": "Completado",
   "audit.update.okIn": "Completado en {seconds} s",
@@ -1300,12 +1301,25 @@ Cosas que puedes hacer por él:
     "Los valores nuevos no se usan hasta que los pruebes y hagas clic en Usar los valores nuevos.",
   "settings.companySignIn.useNew": "Usar los valores nuevos",
   "settings.companySignIn.dropNew": "Descartar los valores nuevos",
+  "settings.companySignIn.newClient":
+    "Cuando uses los valores nuevos, todos los que tengan una cuenta de empresa deben volver a iniciar sesión en 24 horas.",
+  "settings.companySignIn.newIssuer":
+    "Este proveedor es otro. Elimina primero a los miembros que se fueron de la empresa. Cuando uses los valores nuevos, los propietarios deben conectar su nueva cuenta en Ajustes → Tú → Inicio de sesión.",
   "settings.companySignIn.notLive":
     "Activado, pero nadie puede iniciar sesión así hasta que se configuren los valores del proveedor y la URL pública.",
   "settings.companySignIn.loadFailed":
     "No se pudo cargar el ajuste de inicio de sesión de empresa.",
-  "settings.companySignIn.unreadable":
-    "La oficina no puede leer sus archivos de inicio de sesión de empresa. Restáuralos desde una copia de seguridad.",
+  "settings.companySignIn.damaged.hint":
+    "La oficina no puede leer sus archivos de inicio de sesión de empresa y los miembros no pueden iniciar sesión. Restaura {files} desde una copia de seguridad. No hace falta reiniciar la oficina.",
+  "settings.companySignIn.damaged.noBackup":
+    "¿No tienes copia? Empieza con registros vacíos. Pierdes:",
+  "settings.companySignIn.damaged.records":
+    "Qué cuenta de empresa tiene cada miembro, también los eliminados, y quién está en pausa. Los miembros que el proveedor rechazó pueden volver a usar la oficina: elimina antes a los que se fueron. El registro de auditoría muestra las pausas.",
+  "settings.companySignIn.damaged.settings":
+    "Los valores del proveedor. El inicio de sesión de empresa queda desactivado hasta que lo configures de nuevo.",
+  "settings.companySignIn.damaged.accountsStay":
+    "Las cuentas de los miembros se mantienen, y los miembros que el proveedor rechazó siguen en pausa.",
+  "settings.companySignIn.damaged.start": "Empezar con registros vacíos",
   "settings.companySignIn.passed": "Prueba superada",
   "settings.companySignIn.testFailed": "La prueba ha fallado",
   "settings.companySignIn.signedInAs": "Has iniciado sesión como {account}.",
@@ -1336,12 +1350,65 @@ Cosas que puedes hacer por él:
     "La respuesta del proveedor no ha pasado una comprobación de seguridad.",
   "settings.companySignIn.reason.providerError":
     "El proveedor ha respondido con un error.",
+  "settings.companySignIn.offAsk":
+    "Si lo desactivas, una persona que tu proveedor quite después conserva su acceso. Los miembros que el proveedor rechazó siguen en pausa.",
+  "settings.companySignIn.offHold.one":
+    "{count} miembro está en pausa solo porque la oficina no pudo comprobarlo. Podrá volver a entrar.",
+  "settings.companySignIn.offHold.other":
+    "{count} miembros están en pausa solo porque la oficina no pudo comprobarlos. Podrán volver a entrar.",
+  "settings.companySignIn.offConfirm": "Desactivar",
+  "settings.companySignIn.onHold.one":
+    "Al activarlo, {count} miembro queda en pausa hasta que la oficina lo comprueba, en un minuto aproximadamente.",
+  "settings.companySignIn.onHold.other":
+    "Al activarlo, {count} miembros quedan en pausa hasta que la oficina los comprueba, en un minuto aproximadamente.",
+  "settings.companySignIn.onHoldSignIn.one":
+    "{count} miembro debe volver a iniciar sesión cuando lo actives.",
+  "settings.companySignIn.onHoldSignIn.other":
+    "{count} miembros deben volver a iniciar sesión cuando lo actives.",
+  "settings.companySignIn.onHoldYou": "Esto te incluye a ti.",
+  "settings.companySignIn.failing.members.one":
+    "Desde {since}, la oficina no puede comprobar a {count} miembro.",
+  "settings.companySignIn.failing.members.other":
+    "Desde {since}, la oficina no puede comprobar a {count} miembros.",
+  "settings.companySignIn.failing.until.one":
+    "Si esto continúa, quedará en pausa el {time}.",
+  "settings.companySignIn.failing.until.other":
+    "Si esto continúa, el primero quedará en pausa el {time}.",
+  "settings.companySignIn.failing.tooManyGroups":
+    "Están en más grupos de los que Microsoft Entra envía. Configura la aplicación para que envíe solo los grupos que tiene asignados.",
+  "settings.companySignIn.failing.wrongDomain":
+    "Su cuenta no está en el dominio de la empresa.",
+  "settings.companySignIn.failing.otherAccount":
+    "El proveedor respondió con una cuenta distinta de la que conectaron.",
+  "settings.companySignIn.failing.noProvider":
+    "Falta el secreto de cliente o la URL pública.",
+  "settings.companySignIn.failing.earlierClient":
+    "Iniciaron sesión por última vez antes de que cambiaras los valores del proveedor. Deben volver a iniciar sesión.",
+  "settings.companySignIn.paused.title": "Miembros en pausa",
+  "settings.companySignIn.paused.provider":
+    "El proveedor no le permite entrar.",
+  "settings.companySignIn.paused.groups":
+    "No está en ninguno de los grupos permitidos.",
+  "settings.companySignIn.paused.notChecked":
+    "La oficina no pudo comprobarlo durante 24 horas.",
+  "settings.companySignIn.paused.signInAgain": "Debe volver a iniciar sesión.",
+  "settings.companySignIn.paused.since": "En pausa desde {time}.",
+  "settings.companySignIn.paused.waits": "En espera: {things}.",
+  "settings.companySignIn.paused.schedules.one": "{count} programación",
+  "settings.companySignIn.paused.schedules.other": "{count} programaciones",
+  "settings.companySignIn.paused.webhooks.one": "{count} webhook",
+  "settings.companySignIn.paused.webhooks.other": "{count} webhooks",
+  "settings.companySignIn.paused.messages.one": "{count} mensaje programado",
+  "settings.companySignIn.paused.messages.other":
+    "{count} mensajes programados",
   "settings.companyAccount.title": "Cuenta de empresa",
   "settings.companyAccount.hint":
     "Inicia sesión en esta oficina con tu cuenta de empresa.",
   "settings.companyAccount.none": "Sin conectar",
   "settings.companyAccount.connect": "Conectar cuenta de empresa",
   "settings.companyAccount.connected": "Conectada: {account}",
+  "settings.companyAccount.earlier":
+    "Conectada: {account}, de un proveedor anterior",
   "settings.companyAccount.noAddress": "sin nombre ni correo",
   "settings.companyAccount.askOwner": "Un propietario puede desconectarla.",
   "settings.companyAccount.disconnect": "Desconectar",
@@ -3928,6 +3995,16 @@ Cosas que puedes hacer por él:
   "app.reconnecting": "Reconectando…",
   "app.uiBuild.outOfDate": "Esta página no está actualizada",
   "app.uiBuild.ids": "Esta página {own} · servidor {server}",
+  "app.companyNotice.signInAgain":
+    "Tu inicio de sesión de empresa termina el {time}.",
+  "app.companyNotice.connectAgain":
+    "Conecta tu nueva cuenta de empresa antes del {time} para mantener el acceso.",
+  "app.companyNotice.takeNewValues":
+    "Tu cuenta de empresa necesita los nuevos valores de inicio de sesión. Úsalos antes del {time} para mantener el acceso.",
+  "app.companyNotice.recordsDamaged":
+    "La oficina no puede leer sus archivos de inicio de sesión de empresa y los miembros no pueden iniciar sesión.",
+  "app.companyNotice.again": "Volver a iniciar sesión",
+  "app.companyNotice.settings": "Abrir ajustes",
   "themes.dark": "Oscuro",
   "themes.light": "Claro",
   "themes.nord": "Nord",
@@ -5460,6 +5537,8 @@ Cosas que puedes hacer por él:
     "Ejecución detenida: duró más de {minutes} minutos.",
   "systemEntries.scheduleRun.skippedInFlight":
     "Omitida: la ejecución anterior de esta programación seguía en curso.",
+  "systemEntries.scheduleRun.skippedPaused":
+    "Omitida: el inicio de sesión de empresa no pudo confirmar a quien gestiona esta programación.",
   "systemEntries.scheduleRun.startNotReady":
     "No se puede iniciar: el usuario del sistema propio de {member} no está listo. Si vuelve a pasar, pregunta a un propietario de la oficina.",
   "systemEntries.scheduleRun.serverRestarted":
@@ -5607,6 +5686,8 @@ Cosas que puedes hacer por él:
   "preAuth.emailCode.label": "Código del correo",
   "preAuth.company.button": "Iniciar sesión con tu cuenta de empresa",
   "preAuth.company.heading": "No has iniciado sesión",
+  "preAuth.company.hold":
+    "La oficina no pudo confirmar tu cuenta de empresa. Vuelve a iniciar sesión para continuar.",
   "preAuth.company.again":
     "Este inicio de sesión ya no es válido. Inténtalo de nuevo.",
   "preAuth.company.changed":
@@ -5618,7 +5699,7 @@ Cosas que puedes hacer por él:
   "preAuth.company.notAllowed":
     "Tu cuenta de empresa no tiene acceso a esta oficina. Pregunta a tu equipo de IT.",
   "preAuth.company.unknownPerson":
-    "Ningún miembro de esta oficina tiene tu cuenta de empresa. ¿Ya eres miembro? Inicia sesión de otra forma y conecta la cuenta en Ajustes. Si no, pide a un propietario de la oficina que te añada.",
+    "Ningún miembro de esta oficina tiene tu cuenta de empresa. Si eres miembro, inicia sesión de otra forma y conecta la cuenta en Ajustes. Si no puedes, o si no eres miembro todavía, pregunta a un propietario de la oficina.",
   "preAuth.company.setUp":
     "El inicio de sesión de empresa no está bien configurado. Avisa a un propietario de la oficina.",
   "preAuth.company.records":
@@ -5717,6 +5798,9 @@ Cosas que puedes hacer por él:
   "preAuth.inviteRenewal.heading": "Solicitud enviada",
   "preAuth.inviteRenewal.sent":
     "El propietario ha recibido tu solicitud. Cuando vuelva a activar la invitación, abre el mismo enlace otra vez.",
+  "preAuth.inviteRenewal.noOwnerHeading": "Solicitud no enviada",
+  "preAuth.inviteRenewal.noOwner":
+    "Ningún propietario puede responder ahora. Inténtalo más tarde.",
   "preAuth.conflict.heading": "Esta invitación es para otro miembro",
   "preAuth.conflict.body":
     "Has iniciado sesión como {current}. Esta invitación es para {invitee}: ábrela en su dispositivo o en otro perfil del navegador.",

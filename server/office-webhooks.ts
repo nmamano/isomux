@@ -28,6 +28,7 @@ import {
   type WebhookNoticeDeps,
 } from "./webhook-notice.ts";
 import { translatorForUserId } from "./i18n.ts";
+import { companyAllows } from "./company-sign-in/accounts.ts";
 import {
   agentManager,
   cronjobManager,
@@ -89,6 +90,7 @@ export function startWebhookIngress({
     createWebhookIngress({
       registry: webhookRegistry,
       now,
+      ownerPaused: (userId) => !companyAllows(userId, "webhook"),
       agentReachableByUser: webhookAgentReachable,
       prepareAgent: (agentId) => agentManager.prepareEnqueue(agentId),
       // As sendAsApp: no steer, so a delivery never interrupts a turn.

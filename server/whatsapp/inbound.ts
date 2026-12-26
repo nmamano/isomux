@@ -53,6 +53,9 @@ export interface WhatsAppInboundDeps {
     userId: string,
     route: WhatsAppRoute,
   ): WhatsAppRouteDead | null | PolicyFailure;
+  // Company sign-in paused this member: nothing is delivered, and the lines
+  // stay undelivered in the chat log.
+  paused(userId: string): boolean;
   memberName(userId: string): string;
   // Queues the text to the row's agent; false when the agent refused it.
   deliver(userId: string, route: WhatsAppRoute, text: string): boolean;
@@ -134,6 +137,7 @@ export function createWhatsAppInbound(
       const lines = all.filter((_, i) => answers[i] === true);
       // Nothing counts: the context waits for the next line that does.
       if (!lines.some((l) => p.counted.has(l.id))) return;
+      if (deps.paused(p.userId)) return;
       const route = deps.route(p.userId, p.chat);
       if (!route || deps.check(p.userId, route) !== null) return;
       const text = buildWhatsAppBlock({

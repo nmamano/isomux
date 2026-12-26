@@ -63,6 +63,9 @@ export interface PagerDeliveryDeps {
   // The target member's settings. May throw when the settings store is
   // unavailable; the send is then skipped.
   settings: (userId: string) => PagerMemberSettings;
+  // Company sign-in paused this member: nothing is sent, and what is owed goes
+  // out at rescheduleMember. Omitted: nobody is.
+  paused?: (userId: string) => boolean;
   // Save the member's 429 hold. May throw.
   setHoldUntil: (userId: string, at: number) => void;
   // The member's language (server/i18n.ts translatorForUserId).
@@ -87,7 +90,8 @@ export interface PagerDeliveryService {
   // Boot: arm the repeat of every open page from its saved lastAttemptAt and
   // queue every pending "resolved" message.
   start(): void;
-  // The member changed their settings: re-arm their open pages.
+  // The member changed their settings, or their pause ended: re-arm their open
+  // pages, and send what is owed.
   rescheduleMember(userId: string): void;
   // Throws when the settings store is unavailable.
   sendTest(userId: string): Promise<PagerTestRes>;
@@ -304,7 +308,7 @@ export function createPagerDelivery(
 
   const settingsFor = (userId: string): PagerMemberSettings | null => {
     try {
-      return deps.settings(userId);
+      return deps.paused?.(userId) ? null : deps.settings(userId);
     } catch {
       log("cannot read the pager settings");
       return null;
@@ -603,6 +607,18 @@ export function createPagerDelivery(
     }
   };
 
+  // The resolved messages that a restart or a pause left pending.
+  const sendOwedNotices = (filter: (e: PageItem) => boolean) => {
+    const owed = pages(
+      (e) =>
+        e.state === "resolved" &&
+        e.delivery.resolvedNotice === "pending" &&
+        filter(e),
+    );
+    for (const entry of owed)
+      enqueue(entry.targetUserId, { kind: "resolved", pageId: entry.id });
+  };
+
   return {
     onRaised(entry, kind) {
       guard(() => {
@@ -626,21 +642,16 @@ export function createPagerDelivery(
     start() {
       guard(() => {
         for (const entry of pages((e) => e.state === "open")) arm(entry);
-        const owed = pages(
-          (e) =>
-            e.state === "resolved" && e.delivery.resolvedNotice === "pending",
-        );
-        for (const entry of owed) {
-          enqueue(entry.targetUserId, { kind: "resolved", pageId: entry.id });
-        }
+        sendOwedNotices(() => true);
       });
     },
 
     // A page the member never received goes out now (they may have just
-    // added or fixed the webhook); the others keep their schedule under the
-    // new interval.
+    // added or fixed the webhook, or their pause ended); the others keep their
+    // schedule under the new interval.
     rescheduleMember(userId) {
       guard(() => {
+        sendOwedNotices((e) => e.targetUserId === userId);
         const open = pages(
           (e) => e.state === "open" && e.targetUserId === userId,
         );

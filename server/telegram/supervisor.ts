@@ -15,6 +15,9 @@
 // example during a download. The old loop hands that batch over when its bot
 // is another one (Telegram gives it to nobody else), and leaves it to the new
 // loop when the bot is the same. After a disconnect it hands nothing over.
+//
+// While company sign-in pauses the member, no loop runs and the offset stays,
+// so Telegram gives the messages of the pause to the loop that starts after it.
 
 import type { Attachment } from "../../shared/types.ts";
 import type { TelegramApi, TelegramSendFile, TelegramUpdate } from "./api.ts";
@@ -93,6 +96,8 @@ export interface TelegramSupervisorDeps {
   // A group became a supergroup: the member's route of chat `from` moves to
   // chat `to`.
   moveChat(userId: string, from: string, to: string): void;
+  // Company sign-in paused this member, now.
+  paused(userId: string): boolean;
   // The member's name for the block's head; the user id when absent.
   memberName?(userId: string): string;
   // The member's bot as it now stands, for the live event stream. Null means
@@ -127,6 +132,10 @@ export interface TelegramSupervisor {
   // MemberClosedError for a member who is being removed.
   connect(userId: string, token: string): Promise<TelegramBot>;
   disconnect(userId: string): void;
+  // The member's pause begins: the loop ends and nothing is delivered or sent.
+  // The bot, its routes and its position stay. resume starts it again.
+  pause(userId: string): void;
+  resume(userId: string): void;
   // Whether the member has a bot that may send now: stored, and its loop
   // not dead (a refused token or another poller).
   canSend(userId: string): boolean;
@@ -149,6 +158,13 @@ export function createTelegramSupervisor(
   deps: TelegramSupervisorDeps,
 ): TelegramSupervisor {
   const records = new Map<string, MemberRecord>();
+  let shuttingDown = false;
+  // The members whose bridge does not run: from the boot, then from pause and
+  // resume alone. What acts for a member asks isPaused, which is also right
+  // before pause is called.
+  const paused = new Set<string>();
+  const isPaused = (userId: string) =>
+    paused.has(userId) || deps.paused(userId);
   const apiFor = deps.api ?? ((token: string) => createTelegramApi(token));
 
   function botView(member: MemberRuntime): TelegramBot {
@@ -194,11 +210,20 @@ export function createTelegramSupervisor(
     const api = apiFor(bot.token);
     const seen =
       records.get(userId)?.seen ?? openSeenRing(deps.stateRoot, userId);
+    // A pause kept a message back: the position must not pass it.
+    let kept = false;
     const inbound = createTelegramInbound({
       botId: bot.id,
-      mayHandOver: () =>
-        records.get(userId) === record &&
-        (record.current === member || record.current.bot.id !== bot.id),
+      mayHandOver: () => {
+        if (isPaused(userId)) {
+          kept = true;
+          return false;
+        }
+        return (
+          records.get(userId) === record &&
+          (record.current === member || record.current.bot.id !== bot.id)
+        );
+      },
       route: (chat) => routeOf(userId, chat),
       seen,
       deliver: (route, line, attachments) =>
@@ -239,7 +264,9 @@ export function createTelegramSupervisor(
         poll: (offset, seconds, signal) =>
           api.getUpdates(offset, seconds, signal),
         deliver: async (updates: readonly TelegramUpdate[]) => {
+          kept = false;
           await inbound.handle(updates);
+          if (kept) throw new Error("company sign-in paused the member");
         },
         readOffset: () => readOffset(deps.stateRoot, userId),
         writeOffset: (offset) => writeOffset(deps.stateRoot, userId, offset),
@@ -276,7 +303,8 @@ export function createTelegramSupervisor(
     boot() {
       for (const userId of listBotMembers(deps.stateRoot)) {
         const bot = readBot(deps.stateRoot, userId);
-        if (bot) start(userId, bot);
+        if (deps.paused(userId)) paused.add(userId);
+        else if (bot) start(userId, bot);
       }
     },
 
@@ -290,7 +318,9 @@ export function createTelegramSupervisor(
             username: bot.username,
             name: bot.name,
             addedAt: bot.addedAt,
-            status: { state: "dead", reason: "crash_loop" },
+            status: isPaused(userId)
+              ? { state: "connecting" }
+              : { state: "dead", reason: "crash_loop" },
           }
         : null;
     },
@@ -300,6 +330,8 @@ export function createTelegramSupervisor(
       const me = await api.getMe();
       // The member's removal can have dropped their bot meanwhile.
       assertMemberOpen(userId);
+      if (isPaused(userId))
+        throw new Error("company sign-in paused the member");
       const bot: StoredTelegramBot = {
         id: String(me.id),
         username: me.username ?? me.first_name,
@@ -329,7 +361,25 @@ export function createTelegramSupervisor(
       emit(userId, null);
     },
 
+    pause(userId) {
+      if (paused.has(userId)) return;
+      paused.add(userId);
+      const member = records.get(userId)?.current;
+      if (!member) return;
+      retire(userId);
+      if (member.status.state !== "connected") return;
+      member.status = { state: "connecting" };
+      emit(userId, member);
+    },
+
+    resume(userId) {
+      if (!paused.delete(userId) || shuttingDown) return;
+      const bot = readBot(deps.stateRoot, userId);
+      if (bot) start(userId, bot);
+    },
+
     canSend(userId) {
+      if (isPaused(userId)) return false;
       const member = records.get(userId)?.current;
       if (member) return member.status.state !== "dead";
       return readBot(deps.stateRoot, userId) !== null;
@@ -340,6 +390,7 @@ export function createTelegramSupervisor(
     },
 
     async send(userId, route, text, replyTo, files) {
+      if (isPaused(userId)) throw new Error("telegram bot is not connected");
       const member = records.get(userId)?.current;
       const api =
         member?.api ??
@@ -365,6 +416,7 @@ export function createTelegramSupervisor(
     },
 
     async shutdown() {
+      shuttingDown = true;
       const loops = [...records.values()].flatMap((r) => [...r.loops]);
       for (const loop of loops) loop.stop();
       await Promise.all(loops.map((loop) => loop.settled()));

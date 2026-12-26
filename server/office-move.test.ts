@@ -27,6 +27,7 @@ import {
 import {
   cancelMove,
   cancelMoveByCode,
+  cancelMoveOf,
   checkMoveSession,
   killMoveForLockdown,
   markMoveDone,
@@ -506,6 +507,37 @@ describe("the lock and the cancels", () => {
       err = e;
     }
     expect((err as MoveStateError | null)?.code).toBe("move_locked");
+    expect(readMoveState(root, at(5_000)).current?.state).toBe("move");
+  });
+
+  it("the refusal of its maker ends a code or a pairing, and nothing else", () => {
+    const root = stateRoot();
+    const made = (by: object) =>
+      writeFileSync(
+        stateFile(root),
+        JSON.stringify({
+          ...(JSON.parse(readFileSync(stateFile(root), "utf8")) as object),
+          ...by,
+        }),
+      );
+    const cancel = () => cancelMoveOf(root, "olga", at(3_000))?.state ?? null;
+    expect(cancel()).toBeNull();
+    mint(root);
+    // A state of an earlier release does not name the member's id.
+    expect(cancel()).toBeNull();
+    made({ byId: "morgan" });
+    expect(cancel()).toBeNull();
+    expect(existsSync(stateFile(root))).toBe(true);
+    made({ byId: "olga" });
+    expect(cancel()).toBe("code");
+    expect(existsSync(stateFile(root))).toBe(false);
+
+    pair(root, at(2_000));
+    made({ byId: "olga" });
+    expect(cancel()).toBe("paired");
+    lockMove(root, at(2_000));
+    made({ byId: "olga" });
+    expect(cancel()).toBeNull();
     expect(readMoveState(root, at(5_000)).current?.state).toBe("move");
   });
 

@@ -36,11 +36,7 @@ import { join } from "node:path";
 import { APP_MINT_PATH } from "./browser-office-gate.ts";
 import { appRegistry } from "./app-registry.ts";
 import { appRegistrationGeneration } from "./app-registry.ts";
-import {
-  buildPublicOrigin,
-  isSessionHashLive,
-  revalidateByHash,
-} from "./auth.ts";
+import { buildPublicOrigin, isSessionGone, revalidateByHash } from "./auth.ts";
 import type { SessionLookup } from "./auth.ts";
 import type { AppRecord } from "../shared/types.ts";
 import type { AppMember } from "./app-proxy.ts";
@@ -592,7 +588,7 @@ export function startAppSession(
     // First drop the rows whose office session has ended (a sign-out does not
     // delete them). The check only reads, so it does not extend any session.
     for (const [key, row] of appSessions) {
-      if (!isSessionHashLive(row.officeSessionHash)) appSessions.delete(key);
+      if (isSessionGone(row.officeSessionHash)) appSessions.delete(key);
     }
   }
   if (appSessions.size >= MAX_APP_SESSIONS) {
@@ -662,10 +658,13 @@ export function validateAppSession(
     return null;
   const office = revalidateByHash(row.officeSessionHash);
   if (office === null) {
-    // The office session is gone. The app session is orphaned and will never
-    // be valid again, so drop the row rather than re-checking it forever.
-    appSessions.delete(tokenHash);
-    persistAppSessions(appSessions);
+    // With the office session gone, the app session is orphaned and will never
+    // be valid again, so drop the row rather than re-checking it forever. On a
+    // hold (company sign-in) both only wait.
+    if (isSessionGone(row.officeSessionHash)) {
+      appSessions.delete(tokenHash);
+      persistAppSessions(appSessions);
+    }
     return null;
   }
   return { userId: office.userId, officeSessionHash: row.officeSessionHash };

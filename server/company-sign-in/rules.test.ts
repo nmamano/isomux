@@ -96,7 +96,7 @@ it("makes no member when company sign-in went off meanwhile", () => {
 it("ends no refusal with a good answer that comes late", () => {
   const answer = (refused: boolean) =>
     settleCheck({
-      answer: { kind: "tokens", refreshToken: "t2", groups: ["users"] },
+      answer: { kind: "groups", groups: ["users"] },
       sent: stored,
       stored,
       record: refused ? afterRefusal(record) : record,

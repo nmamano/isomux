@@ -17,6 +17,8 @@
 //                     `open` heals it.
 // A child above WHATSAPP_RSS_LIMIT is killed, which counts as a failure.
 //
+// While company sign-in pauses the member, no child runs and the link stays.
+//
 // It runs from timers and child exits in the office server, where a throw
 // ends the server: a failed spawn counts as a failure, and a failed page or
 // file removal is logged.
@@ -109,6 +111,8 @@ export interface WhatsAppSupervisorDeps {
   // Slice 2: the contact rows and the inbound path. Absent, the bridge gets
   // an empty allowlist and messages go nowhere.
   hooks?: WhatsAppHooks;
+  // Company sign-in paused this member, now.
+  paused(userId: string): boolean;
 }
 
 // The cap of the chats-seen list per member (the Add picker).
@@ -157,6 +161,11 @@ export interface WhatsAppSupervisor {
   // Logs the device out (best effort, WHATSAPP_LOGOUT_WAIT_MS), stops the
   // child and deletes the member's directory. Also cancels a link in progress.
   unlink(userId: string): Promise<void>;
+  // The member's pause begins: the bridge stops and a send is not_linked. The
+  // link, its session and the rows stay; a link in progress ends. resume
+  // starts the bridge again. The last call wins, whatever a stop takes.
+  pause(userId: string): void;
+  resume(userId: string): void;
   // The member was deleted: the same as unlink.
   removeMember(userId: string): Promise<void>;
   shutdown(): Promise<void>;
@@ -250,6 +259,12 @@ export function createWhatsAppSupervisor(
   const timesDue = new Map<string, unknown>();
   let runtimeDir: string | null = null;
   let shuttingDown = false;
+  // The members whose bridge does not run: from the boot, then from pause and
+  // resume alone. What acts for a member asks isPaused, which is also right
+  // before pause is called.
+  const paused = new Set<string>();
+  const isPaused = (userId: string) =>
+    paused.has(userId) || deps.paused(userId);
 
   function memberOf(userId: string): MemberRecord {
     let m = members.get(userId);
@@ -477,6 +492,7 @@ export function createWhatsAppSupervisor(
 
   // A spawn that throws (the Bun binary moved, a full disk) is a failure.
   function startOrFail(m: MemberRecord): void {
+    if (paused.has(m.userId)) return;
     try {
       spawn(m);
     } catch {
@@ -676,6 +692,33 @@ export function createWhatsAppSupervisor(
     }
   }
 
+  // Ends the bridge of a paused member. The link stays; a link in progress
+  // ends with its session.
+  async function stopForPause(m: MemberRecord): Promise<void> {
+    const linking = m.status.state === "linking";
+    // Ends the link() that waits for the old child or the download.
+    if (linking) m.gen++;
+    const gen = m.gen;
+    cancelRestart(m);
+    if (m.status.state === "linked" && m.status.connected)
+      setStatus(m, { ...m.status, connected: false });
+    await stopChild(m, "stop");
+    if (m.gen !== gen) return;
+    if (linking) {
+      clearSessionOrLog(m.userId);
+      setStatus(m, { state: "unlinked", reason: "link_expired" });
+    }
+    // The pause can be over by now.
+    startAgain(m);
+  }
+
+  // Without the package the boot still loads it, and starts the bridge after.
+  function startAgain(m: MemberRecord): void {
+    if (shuttingDown || m.child || m.restartTimer !== null || !runtimeDir)
+      return;
+    if (m.status.state === "linked" || retrying(m)) startOrFail(m);
+  }
+
   async function unlink(userId: string): Promise<void> {
     const m = memberOf(userId);
     m.gen++;
@@ -700,6 +743,7 @@ export function createWhatsAppSupervisor(
         if (!link) continue;
         const m = memberOf(d.userId);
         m.link = link;
+        if (deps.paused(d.userId)) paused.add(d.userId);
         // The saved times, the newest up to the cap.
         const saved = [...readChatTimes(deps.stateRoot, d.userId)];
         if (saved.length > 0)
@@ -763,6 +807,12 @@ export function createWhatsAppSupervisor(
       }
       if (shuttingDown)
         return { ok: false, status: 409, error: "the office is stopping" };
+      if (isPaused(userId))
+        return {
+          ok: false,
+          status: 409,
+          error: "company sign-in paused the member",
+        };
       const m = memberOf(userId);
       if (m.status.state === "linking" || m.status.state === "linked")
         return {
@@ -825,6 +875,24 @@ export function createWhatsAppSupervisor(
 
     unlink,
 
+    pause(userId) {
+      if (paused.has(userId)) return;
+      paused.add(userId);
+      const m = members.get(userId);
+      if (m)
+        stopForPause(m).catch(() =>
+          console.error(
+            "[whatsapp] the bridge of a paused member did not stop",
+          ),
+        );
+    },
+
+    resume(userId) {
+      if (!paused.delete(userId)) return;
+      const m = members.get(userId);
+      if (m) startAgain(m);
+    },
+
     async removeMember(userId) {
       await unlink(userId);
       members.delete(userId);
@@ -851,7 +919,14 @@ export function createWhatsAppSupervisor(
     send(userId, req) {
       const m = members.get(userId);
       const rec = m?.child;
-      if (!m || !rec || rec.exited || m.stopping || m.status.state !== "linked")
+      if (
+        !m ||
+        !rec ||
+        rec.exited ||
+        m.stopping ||
+        m.status.state !== "linked" ||
+        isPaused(userId)
+      )
         return Promise.resolve({ ok: false, reason: "not_linked" });
       // A retry while the first still waits shares its answer.
       const waiting = rec.sends.get(req.requestId);

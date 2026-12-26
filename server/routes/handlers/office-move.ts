@@ -48,6 +48,7 @@ export function officeMoveHandlers(
         const minted = mintMoveCode(deps.stateRoot, {
           origin: deps.origin(ctx.req),
           by: deps.byName(ctx.identity),
+          ...(ctx.identity.userId ? { byId: ctx.identity.userId } : {}),
           now: deps.now(),
         });
         return ok(minted);

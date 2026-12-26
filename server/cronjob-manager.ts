@@ -1,4 +1,5 @@
 import { PROCESS_STOP_DEATH_MS, processStopLine } from "./process-stop-text.ts";
+import { companyAllows } from "./company-sign-in/accounts.ts";
 import type { ProcessStop } from "./process-guard.ts";
 import {
   claudeConfigRoot,
@@ -303,6 +304,9 @@ export interface CronjobManagerDeps {
   // Null to start. A refusal makes a failed run, like a missing folder.
   // Omitted: no limit.
   limitRefusal?: (job: Cronjob) => LogText | null;
+  // Company sign-in paused the job's member: the tick starts no run of the job.
+  // Run now and a webhook of another member still do. Omitted: nobody is.
+  memberPaused?: (userId: string) => boolean;
   // Why a follow-up turn may not resume a run of this job (the CURRENT job
   // record): the owner's permission pack allows no session at Standard.
   // Checked after the last await of the resume, before its session starts.
@@ -2205,7 +2209,11 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   }
 
   // Throws when the row cannot be written (the tick then keeps the slot).
-  function recordSkippedRun(job: Cronjob, slotAt: number): CronjobRun {
+  function recordSkippedRun(
+    job: Cronjob,
+    slotAt: number,
+    reason: LogText,
+  ): CronjobRun {
     const runId = generateCronjobRunId();
     const now = clock.now();
     // Skipped runs never open a session, so there's deliberately no
@@ -2220,13 +2228,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       trigger: "scheduled",
       slotAt,
       startedAt: now,
-      ...runEndFields(
-        {
-          status: "skipped",
-          reason: msg("systemEntries.scheduleRun.skippedInFlight"),
-        },
-        now,
-      ),
+      ...runEndFields({ status: "skipped", reason }, now),
       promptSnapshot: job.prompt,
       agentTypeSnapshot: job.agentType,
       modelFamilySnapshot: job.modelFamily,
@@ -2246,10 +2248,16 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     return slots.scheduledInFlight(jobId);
   }
 
-  // Each due slot gets exactly one row (a run or a skip, with slotAt): the
-  // row is written first, then the job moves past the slot. A row that
-  // cannot be written starts nothing and leaves the slot for the next tick;
-  // a crash after the row is caught by the boot slot check.
+  // The jobs of paused members whose pause has its row. In memory: a restart
+  // in the pause gives one more.
+  const pausedRows = new Set<string>();
+
+  // Each due slot gets one row (a run or a skip, with slotAt): the row is
+  // written first, then the job moves past the slot. A row that cannot be
+  // written starts nothing and leaves the slot for the next tick; a crash
+  // after the row is caught by the boot slot check. While company sign-in
+  // pauses the job's member, only the first slot gets a row: a pause can last
+  // for months.
   function tick() {
     noteLoopActivity("timer", "schedules");
     const now = clock.now();
@@ -2257,14 +2265,29 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     runEnds.save();
     notices.sendWaiting();
     for (const job of cronjobs) {
+      const paused = !!job.userId && deps.memberPaused?.(job.userId) === true;
+      if (!paused) pausedRows.delete(job.id);
       if (!job.enabled) continue;
       if (job.nextFireAt === null || now < job.nextFireAt) continue;
       // Held: the slot stays, and one run takes it after the release.
       if (runsInFolder(job) && hostHold.held(job)) continue;
       const slotAt = job.nextFireAt;
       try {
-        if (hasInFlightScheduledRun(job.id)) {
-          recordSkippedRun(job, slotAt);
+        if (paused || hasInFlightScheduledRun(job.id)) {
+          if (!paused)
+            recordSkippedRun(
+              job,
+              slotAt,
+              msg("systemEntries.scheduleRun.skippedInFlight"),
+            );
+          else if (!pausedRows.has(job.id)) {
+            recordSkippedRun(
+              job,
+              slotAt,
+              msg("systemEntries.scheduleRun.skippedPaused"),
+            );
+            pausedRows.add(job.id);
+          }
           job.nextFireAt = nextSlot(job, job.lastFireAt ?? job.createdAt, now);
           saveSlots();
           eventHandler({ type: "cronjob_updated", cronjob: job });
@@ -3602,6 +3625,7 @@ export function createProductionCronjobManager(overrides?: {
       ? { resolveOpenCodeLaunch: overrides.resolveOpenCodeLaunch }
       : {}),
     resolveUser: defaultResolveUser,
+    memberPaused: (userId) => !companyAllows(userId, "schedule"),
     runCommand: startScheduleCommand({ buildEnvForUserId: defaultResolveEnv }),
     persistence: cronPersistence,
     clock: { now: Date.now },

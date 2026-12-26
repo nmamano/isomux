@@ -66,6 +66,7 @@ import {
   SECRET,
   TENANT,
   account,
+  adminSession,
   api,
   code,
   connect,
@@ -76,6 +77,7 @@ import {
   officePath,
   resetCompanyFixture,
   settings,
+  signedIn,
   storedFiles,
   warmUp,
 } from "./company-sign-in-fixture.ts";
@@ -748,7 +750,7 @@ describe("what company sign-in stores", () => {
   ])(
     "lets nobody in while %s is %s, and overwrites nothing",
     async (name, how) => {
-      const { srv: before, owner, p } = await withAnna();
+      const { srv: before, owner, p, anna } = await withAnna();
       // Links from before the damage: Bo's own, and one of the admin socket.
       await before.seedMember("Bo");
       const link = async (kind: "owner" | "self", createdBy: string) => {
@@ -764,6 +766,7 @@ describe("what company sign-in stores", () => {
       };
       const own = await link("self", "Bo");
       const admin = await link("owner", ADMIN_CLI_CREATED_BY);
+      const session = await adminSession(before, "Morgan");
       const file = join(before.stateRoot, "company-sign-in", name);
       const good = readFileSync(file, "utf8");
       if (how === "gone") rmSync(file);
@@ -789,13 +792,16 @@ describe("what company sign-in stores", () => {
       const at = res.headers.get("location");
       if (at) await b.get(b.back(p, at));
       expect(b.user()).toBeNull();
+      // Only a session that began at the admin socket works, an owner's too.
+      const sessions = [anna, owner.rawSessionId];
+      expect(sessions.map(signedIn)).toEqual([null, null]);
       const read = await api(srv, "/api/users/Anna/company-account", {
-        session: owner.rawSessionId,
+        session,
       });
       expect([read.status, code(read)]).toEqual([503, "records_unreadable"]);
       const drop = await api(srv, "/api/users/Anna/company-account", {
         method: "DELETE",
-        session: owner.rawSessionId,
+        session,
       });
       expect([drop.status, code(drop)]).toEqual([503, "records_unreadable"]);
       // Nobody's link works now, but the admin socket's: it is the way back.
@@ -809,7 +815,7 @@ describe("what company sign-in stores", () => {
       // The owner has no company account to blame.
       const minted = await api(srv, "/api/invites/self", {
         method: "POST",
-        session: owner.rawSessionId,
+        session,
       });
       expect([minted.status, code(minted)]).toEqual([
         503,
@@ -817,7 +823,9 @@ describe("what company sign-in stores", () => {
       ]);
       expect(now()).toBe(harmed);
 
+      // Put back while the office runs, all works again.
       writeFileSync(file, good);
+      expect(sessions.map(signedIn)).toEqual(["Anna", "Morgan"]);
       const again = new Browser(await srv.restart());
       await again.signIn(p);
       expect(again.user()).toBe("Anna");

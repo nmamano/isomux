@@ -95,8 +95,14 @@ import {
   pruneStaleRoomRefs,
   restoreUserRecord,
   updateUserById,
-  wouldDeleteLeaveNoOwner,
 } from "./users.ts";
+import {
+  isOpenOwner,
+  lastOwnerReason,
+  lastSignedInOwnerReason,
+  wouldDeleteLeaveNoOwner,
+} from "./open-owners.ts";
+import { noteStandings } from "./company-sign-in/check.ts";
 import { webhookRegistry } from "./webhooks/registry.ts";
 import {
   ENTERPRISE_ERROR_CODES,
@@ -214,20 +220,12 @@ function archivedConnectionsOf(
   return { secrets, mcpServers };
 }
 
-// Lockout reason of users.update (an owner demoted) and users.delete, for the
-// invariant "the office must always keep one owner with an active session, so
-// an operator can recover from inside the browser".
-const OWNER_REMOVAL_LOCKOUT_REASON =
-  "No other office owner is signed in, so no owner could sign in again from " +
-  "a browser. Have another owner sign in first, then retry.";
-
-const LAST_OWNER_RECORD = {
+const lastOwnerRecord = (userId: string) => ({
   ok: false as const,
   status: 409 as const,
   code: "would_strand_office",
-  error:
-    "This is the last owner record. Promote another user to owner first, then retry.",
-};
+  error: lastOwnerReason(userId),
+});
 
 // The member a removal closed, and the owner who gets their things.
 interface ClosedForRemoval {
@@ -241,7 +239,9 @@ interface ClosedForRemoval {
 // when it is refused or throws. Refused while another removal runs that takes
 // or gives the member's things, and while files move for the member or for the
 // owner who gets their agents; none starts for either until it ended. No
-// await before the member is closed, so the heir chosen here cannot leave.
+// await before the member is closed, so the heir chosen here cannot leave. They
+// are found once: a check of company sign-in can change the answer while the
+// removal waits.
 function closedForRemoval(
   remove: (
     input: Parameters<UsersDeps["delete"]>[0],
@@ -276,7 +276,7 @@ function closedForRemoval(
         code: "member_os_user",
         error: ISOLATED_REMOVAL_ERROR,
       };
-    if (wouldDeleteLeaveNoOwner(target.id)) return LAST_OWNER_RECORD;
+    if (wouldDeleteLeaveNoOwner(target.id)) return lastOwnerRecord(target.id);
     const heir = heirOwnerFor(target.id);
     // Every other owner is being removed.
     if (!heir) return running;
@@ -295,14 +295,16 @@ function closedForRemoval(
 
 // The owner who gets a deleted member's agents: the oldest office owner
 // other than the member (Nil, 2026-10-20) who is not being removed. Ties go by
-// id.
+// id. One whom company sign-in paused gets them only when all are paused: a
+// member can delete themselves then, and the agents need a manager.
 function heirOwnerFor(deletedUserId: string): UserRecord | undefined {
-  return listUsers()
+  const owners = listUsers()
     .filter(
       (u) =>
         u.role === "owner" && u.id !== deletedUserId && !memberClosed(u.id),
     )
-    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0];
+    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  return owners.find(isOpenOwner) ?? owners[0];
 }
 
 // A deleted member's webhooks and schedules turn off before their agents pass
@@ -775,7 +777,7 @@ export function createUsersRoutes(
           ok: false,
           status: 409,
           code: "last_owner",
-          error: "The office must have at least one office owner.",
+          error: lastOwnerReason(target.id),
         };
       }
       // The checks, the snapshots and the write, on the record as it is
@@ -810,7 +812,7 @@ export function createUsersRoutes(
             ok: false as const,
             status: 409 as const,
             code: "last_owner",
-            error: "The office must have at least one office owner.",
+            error: lastOwnerReason(pre.id),
           };
         }
         const role = changes.role ?? pre.role;
@@ -924,7 +926,7 @@ export function createUsersRoutes(
           ok: false,
           status: 409,
           code: "would_strand_office",
-          error: OWNER_REMOVAL_LOCKOUT_REASON,
+          error: lastSignedInOwnerReason(target.id),
         };
       }
       if (!written.ok) return written;
@@ -1019,6 +1021,7 @@ export function createUsersRoutes(
       // As setAccess: the member's agents move down, their apps stop and
       // their pages reload.
       if (changes.pack !== undefined) afterMemberPackSaved(user.id);
+      if (roleChanged) noteStandings();
       return { ok: true, user };
     },
     setAccess: async ({ username, allowedRooms, pack }) => {
@@ -1126,7 +1129,7 @@ export function createUsersRoutes(
         ok: false as const,
         status: 409 as const,
         code: "would_strand_office",
-        error: OWNER_REMOVAL_LOCKOUT_REASON,
+        error: lastSignedInOwnerReason(target?.id ?? ""),
       };
       // Both lockout checks (the last owner record in closedForRemoval)
       // before any side effect, so a refused delete moves nothing. They run
@@ -1149,6 +1152,14 @@ export function createUsersRoutes(
         cronjobIds: [],
         webhookIds: [],
       };
+      if (heir && getUserById(heir.id)?.role !== "owner")
+        return {
+          ok: false as const,
+          status: 409 as const,
+          code: "heir_changed",
+          error:
+            "The owner who gets this member's agents is no owner any more. Try again.",
+        };
       if (target && heir) {
         // Taken before the agent transfers move the hooks the agents made.
         const hookIds = webhookRegistry
@@ -1242,15 +1253,16 @@ export function createUsersRoutes(
       // between them, and after it the pair handlers find no record. A
       // device kept would connect again after a restore. A failed devices
       // write throws here and leaves the member, like a failed delete.
-      let refusal: typeof LAST_OWNER_RECORD | null = null;
+      let refusal: ReturnType<typeof lastOwnerRecord> | null = null;
       if (closed && target) {
         const removed = await removeOwnerUnlessStranding(target.id, () => {
           // The caller authorized again, in the link of the removal: the
           // awaits above can let them lose the right (task 14968e3e). A
           // refusal takes the lockout refusal's path; the handler
           // answers with its own.
-          if (!stillAllowed()) return LAST_OWNER_RECORD;
-          if (wouldDeleteLeaveNoOwner(target.id)) return LAST_OWNER_RECORD;
+          if (!stillAllowed()) return lastOwnerRecord(target.id);
+          if (wouldDeleteLeaveNoOwner(target.id))
+            return lastOwnerRecord(target.id);
           extensionService?.store.revoke(target.id);
           computerService?.store.revoke(target.id);
           // The company account's record stays: it says whom an owner
@@ -1282,6 +1294,7 @@ export function createUsersRoutes(
       if (!refusal) {
         emitUsersList();
         emitRemovedMembers();
+        noteStandings();
         if (target) enterpriseSeats().release();
       }
       if (target) {
@@ -1367,6 +1380,7 @@ export function createUsersRoutes(
         agentManager.getOrdinaryRooms().map((room) => room.id),
       );
       dropRemovedMember(id);
+      noteStandings();
       const result = await giveBackFromHeir(member, agents, actor);
       emitUsersList();
       emitRemovedMembers();

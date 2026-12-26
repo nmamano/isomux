@@ -325,6 +325,9 @@ export interface ScheduledMessageEntry {
   senderAgentId: string;
   senderName: string;
   senderRoomName: string;
+  // The sender's manager at the time of the schedule, for a sender that is
+  // gone since. Entries from before this field have none.
+  senderUserId?: string;
   receiverAgentId: string;
   text: string;
   // Optional retry-dedup key, scoped per sender. Persisted so idempotency

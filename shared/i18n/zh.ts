@@ -45,6 +45,7 @@ export const zh: Catalog = {
   "audit.kind.githubSync": "GitHub 同步",
   "audit.kind.updater": "更新程序",
   "audit.kind.officeMove": "办公室迁移",
+  "audit.kind.companySignIn": "公司登录",
   "audit.update.phaseTime": "{phase} {seconds} 秒",
   "audit.update.ok": "已完成",
   "audit.update.okIn": "已完成，用时 {seconds} 秒",
@@ -1157,11 +1158,24 @@ export const zh: Catalog = {
     "新的信息在你测试并点击“使用新的信息”之前不会生效。",
   "settings.companySignIn.useNew": "使用新的信息",
   "settings.companySignIn.dropNew": "放弃新的信息",
+  "settings.companySignIn.newClient":
+    "使用新的信息后，所有关联了公司账号的人都必须在 24 小时内重新登录。",
+  "settings.companySignIn.newIssuer":
+    "这是另一个服务商。请先移除已离开公司的成员。使用新的信息后，所有者必须在“设置 → 你 → 登录”中关联其新账号。",
   "settings.companySignIn.notLive":
     "已开启，但在设置好服务商信息和公开网址之前，无法用它登录。",
   "settings.companySignIn.loadFailed": "无法加载公司登录设置。",
-  "settings.companySignIn.unreadable":
-    "办公室无法读取公司登录文件。请从备份中恢复。",
+  "settings.companySignIn.damaged.hint":
+    "办公室无法读取公司登录文件，因此成员无法登录。请从备份中恢复 {files}。无需重启办公室。",
+  "settings.companySignIn.damaged.noBackup":
+    "没有备份？可以从空记录开始。你会失去：",
+  "settings.companySignIn.damaged.records":
+    "每个成员（包括已移除的成员）对应的公司账号，以及谁处于暂停状态。被服务商拒绝的成员可以再次使用办公室，因此请先移除已离开的成员。审计日志列出了所有暂停。",
+  "settings.companySignIn.damaged.settings":
+    "服务商的信息。公司登录会关闭，直到你重新设置。",
+  "settings.companySignIn.damaged.accountsStay":
+    "成员的账号会保留，被服务商拒绝的成员仍处于暂停状态。",
+  "settings.companySignIn.damaged.start": "从空记录开始",
   "settings.companySignIn.passed": "测试通过",
   "settings.companySignIn.testFailed": "测试失败",
   "settings.companySignIn.signedInAs": "你以 {account} 登录。",
@@ -1184,11 +1198,57 @@ export const zh: Catalog = {
   "settings.companySignIn.reason.wrongDomain": "此账号不属于公司域名。",
   "settings.companySignIn.reason.badToken": "服务商的响应未通过安全检查。",
   "settings.companySignIn.reason.providerError": "服务商返回了错误。",
+  "settings.companySignIn.offAsk":
+    "关闭后，服务商之后移除的人仍可访问办公室。被服务商拒绝的成员保持暂停。",
+  "settings.companySignIn.offHold.one":
+    "有 {count} 名成员仅因办公室无法核实而暂停。他们将可以重新进入。",
+  "settings.companySignIn.offHold.other":
+    "有 {count} 名成员仅因办公室无法核实而暂停。他们将可以重新进入。",
+  "settings.companySignIn.offConfirm": "关闭",
+  "settings.companySignIn.onHold.one":
+    "开启后，{count} 名成员会暂停，直到办公室完成核实，大约需要一分钟。",
+  "settings.companySignIn.onHold.other":
+    "开启后，{count} 名成员会暂停，直到办公室完成核实，大约需要一分钟。",
+  "settings.companySignIn.onHoldSignIn.one":
+    "开启后，{count} 名成员必须重新登录。",
+  "settings.companySignIn.onHoldSignIn.other":
+    "开启后，{count} 名成员必须重新登录。",
+  "settings.companySignIn.onHoldYou": "其中包括你。",
+  "settings.companySignIn.failing.members.one":
+    "自{since}起，办公室无法核实 {count} 名成员。",
+  "settings.companySignIn.failing.members.other":
+    "自{since}起，办公室无法核实 {count} 名成员。",
+  "settings.companySignIn.failing.until.one":
+    "如果持续下去，最早将于{time}有成员被暂停。",
+  "settings.companySignIn.failing.until.other":
+    "如果持续下去，最早将于{time}有成员被暂停。",
+  "settings.companySignIn.failing.tooManyGroups":
+    "他们所属的组数超过 Microsoft Entra 发送的上限。请将应用设置为只发送分配给它的组。",
+  "settings.companySignIn.failing.wrongDomain": "他们的账号不在公司域名中。",
+  "settings.companySignIn.failing.otherAccount":
+    "服务商返回的账号与他们连接的账号不同。",
+  "settings.companySignIn.failing.noProvider": "缺少客户端密钥或公开网址。",
+  "settings.companySignIn.failing.earlierClient":
+    "他们上次登录是在你更改服务商信息之前。他们必须重新登录。",
+  "settings.companySignIn.paused.title": "已暂停的成员",
+  "settings.companySignIn.paused.provider": "服务商不允许其进入。",
+  "settings.companySignIn.paused.groups": "其不在任何允许的组中。",
+  "settings.companySignIn.paused.notChecked": "办公室已有 24 小时无法核实。",
+  "settings.companySignIn.paused.signInAgain": "必须重新登录。",
+  "settings.companySignIn.paused.since": "自{time}起暂停。",
+  "settings.companySignIn.paused.waits": "等待中：{things}。",
+  "settings.companySignIn.paused.schedules.one": "{count} 个定时任务",
+  "settings.companySignIn.paused.schedules.other": "{count} 个定时任务",
+  "settings.companySignIn.paused.webhooks.one": "{count} 个 Webhook",
+  "settings.companySignIn.paused.webhooks.other": "{count} 个 Webhook",
+  "settings.companySignIn.paused.messages.one": "{count} 条定时消息",
+  "settings.companySignIn.paused.messages.other": "{count} 条定时消息",
   "settings.companyAccount.title": "公司账号",
   "settings.companyAccount.hint": "使用你在公司的账号登录此办公室。",
   "settings.companyAccount.none": "未关联",
   "settings.companyAccount.connect": "关联公司账号",
   "settings.companyAccount.connected": "已关联：{account}",
+  "settings.companyAccount.earlier": "已关联：{account}（来自之前的服务商）",
   "settings.companyAccount.noAddress": "无姓名和邮箱",
   "settings.companyAccount.askOwner": "所有者可以取消关联。",
   "settings.companyAccount.disconnect": "取消关联",
@@ -3504,6 +3564,15 @@ export const zh: Catalog = {
   "app.reconnecting": "正在重新连接…",
   "app.uiBuild.outOfDate": "此页面不是最新版本",
   "app.uiBuild.ids": "此页面 {own} · 服务器 {server}",
+  "app.companyNotice.signInAgain": "你的公司登录将于{time}失效。",
+  "app.companyNotice.connectAgain":
+    "请在{time}之前关联你的新公司账号，以保留访问权限。",
+  "app.companyNotice.takeNewValues":
+    "你的公司账号需要新的登录信息。请在{time}之前使用新的信息，以保留访问权限。",
+  "app.companyNotice.recordsDamaged":
+    "办公室无法读取公司登录文件，因此成员无法登录。",
+  "app.companyNotice.again": "重新登录",
+  "app.companyNotice.settings": "打开设置",
   "themes.dark": "深色",
   "themes.light": "浅色",
   "themes.nord": "Nord",
@@ -4855,6 +4924,8 @@ export const zh: Catalog = {
     "运行已停止：运行时间超过 {minutes} 分钟。",
   "systemEntries.scheduleRun.skippedInFlight":
     "已跳过：此定时任务的上一次运行仍在进行。",
+  "systemEntries.scheduleRun.skippedPaused":
+    "已跳过：公司登录未能确认此定时任务的管理者。",
   "systemEntries.scheduleRun.startNotReady":
     "无法启动：{member} 自己的系统用户尚未就绪。如果再次发生，请联系办公室所有者。",
   "systemEntries.scheduleRun.serverRestarted":
@@ -4984,6 +5055,7 @@ export const zh: Catalog = {
   "preAuth.emailCode.label": "邮件中的验证码",
   "preAuth.company.button": "使用公司账号登录",
   "preAuth.company.heading": "你尚未登录",
+  "preAuth.company.hold": "办公室无法确认你的公司账号。请重新登录以继续。",
   "preAuth.company.again": "这次登录已失效。请重试。",
   "preAuth.company.changed": "公司登录已关闭，或其设置已更改。请重试。",
   "preAuth.company.busy": "当前登录人数过多。请一分钟后重试。",
@@ -4992,7 +5064,7 @@ export const zh: Catalog = {
   "preAuth.company.notAllowed":
     "你的公司账号无权访问此办公室。请联系你的 IT 团队。",
   "preAuth.company.unknownPerson":
-    "此办公室没有成员使用你的公司账号。已经是成员？请用其他方式登录，然后在设置中关联该账号。否则，请让办公室所有者添加你。",
+    "此办公室没有成员使用你的公司账号。如果你是成员，请用其他方式登录，然后在设置中关联该账号。如果无法登录，或你还不是成员，请联系办公室所有者。",
   "preAuth.company.setUp": "公司登录未正确设置。请告知办公室所有者。",
   "preAuth.company.records": "办公室无法读取其登录记录。请告知办公室所有者。",
   "preAuth.company.notSaved":
@@ -5077,6 +5149,8 @@ export const zh: Catalog = {
   "preAuth.inviteRenewal.heading": "请求已发送",
   "preAuth.inviteRenewal.sent":
     "所有者已收到你的请求。所有者重新启用邀请后，请再次打开同一链接。",
+  "preAuth.inviteRenewal.noOwnerHeading": "请求未发送",
+  "preAuth.inviteRenewal.noOwner": "现在没有所有者可以回应。请稍后再试。",
   "preAuth.conflict.heading": "此邀请属于其他成员",
   "preAuth.conflict.body":
     "当前以 {current} 身份登录。此邀请属于 {invitee}，请在对方设备上或独立的浏览器配置档案中打开。",

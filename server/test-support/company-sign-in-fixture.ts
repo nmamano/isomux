@@ -2,12 +2,14 @@
 // https Public URL, a test provider (oidc-test-provider.ts), and a browser with
 // its own cookie jar. Call resetCompanyFixture() from afterEach.
 
-import { expect } from "bun:test";
+import { expect, setSystemTime } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "fs";
 import { join } from "path";
 import type { SeededIdentity, TestServer } from "./harness.ts";
+import { handleSignInLink } from "../admin-socket.ts";
 import {
   ORIGIN,
+  acceptForm,
   api,
   code,
   fx,
@@ -21,13 +23,21 @@ import {
   sessionCookieName,
   validateSession,
 } from "../auth.ts";
-import { getUserByName } from "../users.ts";
+import { getUserById, getUserByName } from "../users.ts";
+import {
+  _testResetCompanyChecks,
+  companyCheckTurn,
+  startCompanyChecks,
+} from "../company-sign-in/check.ts";
+import type { Standing } from "../company-sign-in/rules.ts";
 import {
   _testSetCompanySignInReady,
   companySignInReady,
 } from "../../shared/company-sign-in.ts";
+import type { SessionContext } from "../../shared/types.ts";
 import type {
   CompanyAccountRes,
+  CompanyNoticeWire,
   CompanySignInReq,
   CompanySignInWire,
 } from "../../shared/contract-shapes.ts";
@@ -35,6 +45,7 @@ import {
   OidcTestProvider,
   installProviders,
   removeProviders,
+  type TestPerson,
 } from "./oidc-test-provider.ts";
 
 export const CALLBACK = `${ORIGIN}/auth/company/callback`;
@@ -45,6 +56,7 @@ export const TENANT = "3f1c0a52-7a41-4a8e-9d55-0c2b6a1e7f10";
 export const ENTRA = `https://login.microsoftonline.com/${TENANT}/v2.0`;
 
 export async function resetCompanyFixture(): Promise<void> {
+  _testResetCompanyChecks();
   _testSetCompanySignInReady(null);
   removeProviders();
   await resetEmailFixture();
@@ -152,6 +164,10 @@ export class Browser {
     });
   }
 
+  // The value of the session cookie; empty when it has none.
+  get session(): string {
+    return this.cookies.get(sessionCookieName()) ?? "";
+  }
   // Who this browser is signed in as.
   user(): string | null {
     const raw = this.cookies.get(sessionCookieName());
@@ -365,10 +381,126 @@ export async function anotherSession(name: string): Promise<string> {
   return acc.rawSessionId;
 }
 
+// Opens a link in a new browser.
+export async function accept(srv: TestServer, token: string): Promise<Browser> {
+  const b = new Browser(srv);
+  b.keep(await acceptForm(srv, token));
+  return b;
+}
+// The token of a link that the admin socket makes.
+export async function adminLink(name: string): Promise<string> {
+  const res = await handleSignInLink({ name }, undefined);
+  const { url } = (await res.json()) as { url: string };
+  return officePath(url)!.slice("/i/".length);
+}
+export async function adminSession(
+  srv: TestServer,
+  name: string,
+): Promise<string> {
+  return (await accept(srv, await adminLink(name))).session;
+}
+
 export const idOf = (name: string) => getUserByName(name)!.id;
 
-// Every file under the company sign-in folder: path from the state root, mode
-// and text.
+// ---- The check ----
+
+// A person whom each kind of provider names well.
+export const staff = (sub: string): TestPerson => ({
+  sub,
+  name: sub,
+  email: `${sub}@acme.example`,
+  claims: {
+    email_verified: true,
+    hd: "acme.example",
+    tid: TENANT,
+    oid: `oid-${sub}`,
+    groups: ["staff"],
+  },
+});
+
+// A live office whose members `names` are connected, each to the account of
+// staff(<name in lower case>). `people` are the provider's own records: a test
+// changes a person there.
+export async function connectedOffice(
+  names: string[],
+  p: OidcTestProvider = newProvider(),
+  opts: Parameters<typeof office>[0] = {},
+) {
+  const made = await liveOffice(p, opts);
+  const sessions: Record<string, string> = {};
+  const people: Record<string, TestPerson> = {};
+  for (const name of names) {
+    sessions[name] = (await made.srv.seedMember(name)).rawSessionId;
+    people[name] = p.person = staff(name.toLowerCase());
+    await connect(made.srv, sessions[name], name, p);
+  }
+  p.requests.length = 0;
+  return { ...made, sessions, people };
+}
+
+export const later = (minutes: number) =>
+  setSystemTime(new Date(Date.now() + minutes * 60_000));
+// One turn of the check's timer, `minutes` from now. After 16 minutes every
+// connected member is due.
+export async function turnAfter(minutes: number): Promise<void> {
+  later(minutes);
+  await companyCheckTurn();
+}
+
+export async function until(ready: () => boolean): Promise<void> {
+  for (let i = 0; i < 400; i++) {
+    if (ready()) return;
+    await Bun.sleep(5);
+  }
+  throw new Error("it never came");
+}
+
+// Starts the checks as a boot does (the harness does not), and lists each
+// reported change: name, before, now.
+type Change = [string | undefined, Standing | null, Standing];
+export function startChecks(): Change[] {
+  const changes: Change[] = [];
+  startCompanyChecks({
+    standingChanged: (userId, now, before) =>
+      void changes.push([getUserById(userId)?.name, before, now]),
+    settled: () => {},
+  });
+  return changes;
+}
+
+// The refresh tokens of the person that the office holds, of those that work.
+export function heldTokens(
+  srv: TestServer,
+  p: OidcTestProvider,
+  sub: string,
+): string[] {
+  const files = storedFiles(srv);
+  return p
+    .refreshTokensOf(sub)
+    .filter((token) => files.some(({ text }) => text.includes(token)));
+}
+
+// What the office tells the page of this session to do (SessionContext).
+export type Socket = Awaited<ReturnType<TestServer["connectWs"]>>;
+export const noticesOn = (socket: Socket): (CompanyNoticeWire | null)[] =>
+  (socket.messages as { type: string; context: SessionContext }[])
+    .filter((m) => m.type === "session_context")
+    .map((m) => m.context.companyNotice ?? null);
+export async function notice(
+  srv: TestServer,
+  session: string,
+): Promise<CompanyNoticeWire | null> {
+  const socket = await srv.connectWs(session);
+  await socket.waitFor("session_context");
+  socket.close();
+  return noticesOn(socket)[0];
+}
+
+export const signedIn = (session: string): string | null =>
+  validateSession(session)?.username ?? null;
+
+// Every file under the company sign-in folder, by path: path from the state
+// root, mode and text.
 export function storedFiles(
   srv: TestServer,
 ): { path: string; mode: number; text: string }[] {
@@ -382,7 +514,8 @@ export function storedFiles(
         mode: statSync(file).mode & 0o777,
         text: readFileSync(file, "utf8"),
       };
-    });
+    })
+    .sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
 export { ORIGIN, api, code, fx };

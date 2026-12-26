@@ -424,20 +424,6 @@ export function hasOwner(): boolean {
   return false;
 }
 
-// True if deleting `userId` would leave the office with zero owners on
-// the user records. Returns false when the target doesn't exist or
-// isn't an owner (the delete can't reduce the owner count).
-export function wouldDeleteLeaveNoOwner(userId: string): boolean {
-  load();
-  const target = users[userId];
-  if (!target || target.role !== "owner") return false;
-  let remaining = 0;
-  for (const u of Object.values(users)) {
-    if (u.id !== userId && u.role === "owner") remaining++;
-  }
-  return remaining === 0;
-}
-
 // Idempotent: if a record with this display name (case-insensitive)
 // already exists, return it unchanged. Otherwise mint a fresh id and
 // create the record. New records default to role "member"; pass

@@ -399,17 +399,20 @@ export const BUGS: Record<string, Bug> = {
     config: "check",
     breaks: "refusedIsOut",
     rules: cut(
-      `  if (answer.kind === "refused") return { do: "refuse", token: null };\n`,
+      `  if (answer.kind === "refused") return { do: "refuse", dropToken: true };\n`,
     ).map(([from]) => [
       from,
-      `  if (answer.kind === "refused") return { do: "cannot-tell", token: null };\n`,
+      `  if (answer.kind === "refused") return { do: "cannot-tell" };\n`,
     ]),
   },
   groupsNeverRefuse: {
     config: "check",
     breaks: "refusedIsOut",
     rules: [
-      [`    : { do: "refuse", token };`, `    : { do: "cannot-tell", token };`],
+      [
+        `    : { do: "refuse", dropToken: false };`,
+        `    : { do: "cannot-tell" };`,
+      ],
     ],
   },
   noAnswerRefuses: {
@@ -417,15 +420,25 @@ export const BUGS: Record<string, Bug> = {
     breaks: "openWhenGood",
     rules: [
       [
-        `return { do: "cannot-tell", token: null };`,
-        `return { do: "refuse", token: null };`,
+        `"unknown") return { do: "cannot-tell" };`,
+        `"unknown") return { do: "refuse", dropToken: false };`,
       ],
     ],
   },
   newTokenLost: {
     config: "check",
     breaks: "refusedForAReason",
-    rules: [[`answer.refreshToken ?? sent.token`, `sent.token`]],
+    rules: [
+      [
+        `    stored?.token === sent.token &&`,
+        `    stored?.token !== sent.token &&`,
+      ],
+    ],
+  },
+  refusedTokenStays: {
+    config: "writes",
+    breaks: "refusalStays",
+    rules: [[`dropToken: true };`, `dropToken: false };`]],
   },
   goodAnswerNotNoted: {
     config: "check",

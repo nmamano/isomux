@@ -1,5 +1,5 @@
-// Company sign-in handlers (task ab6183d8): opIds companySignIn.{get,set,
-// setEnabled,test} and companyAccount.{get,connect,confirm,remove}.
+// Company sign-in handlers (task ab6183d8): opIds companySignIn.{get,
+// paused,set,setEnabled,startEmpty,test} and companyAccount.{get,connect,confirm,remove}.
 // Human-only (invite:manage), checked by the route table. Every one answers
 // 404 while the feature is hidden (shared/company-sign-in.ts), and 503
 // while the files it needs cannot be read.
@@ -13,22 +13,39 @@ import {
 } from "../executor.ts";
 import type {
   CompanyAccountRes,
+  CompanyCheckFailure,
+  CompanyDamageWire,
+  CompanyFailingWire,
+  CompanyPausedMemberWire,
+  CompanyPausedRes,
   CompanySignInBlockerWire,
   CompanySignInReq,
   CompanySignInStartRes,
   CompanySignInTestWire,
   CompanySignInWire,
 } from "../../../shared/contract-shapes.ts";
-import { callerLive, connectCompanyAccount } from "../../auth.ts";
+import { callerLive, companyStep, connectCompanyAccount } from "../../auth.ts";
 import {
   accountKeyOf,
   companyAccountsUnreadable,
+  companyDamage,
+  companyStanding,
   disconnectCompanyAccount,
   getCompanyAccount,
   makeCompanyRecords,
   saveCompanyAccount,
   whoHolds,
 } from "../../company-sign-in/accounts.ts";
+import {
+  checkNow,
+  failingChecks,
+  noteStandings,
+} from "../../company-sign-in/check.ts";
+import {
+  onHoldWithSwitchOn,
+  pausedMembers,
+} from "../../company-sign-in/paused.ts";
+import { getUserById } from "../../users.ts";
 import {
   COMPANY_ACCOUNT_PAGE,
   COMPANY_SETTINGS_PAGE,
@@ -40,8 +57,10 @@ import {
   offerOf,
   testResultOf,
 } from "../../company-sign-in/offers.ts";
+import { startWithEmptyRecords } from "../../company-sign-in/start-empty.ts";
 import { companySignInReady } from "../../../shared/company-sign-in.ts";
 import {
+  HOLD_AFTER_MS,
   decideConnect,
   entryOf,
   type ConnectRefusal,
@@ -52,6 +71,7 @@ import {
   companySignInBlockers,
   companySignInLive,
   dropCompanyDraft,
+  liveProvider,
   loadCompanySignIn,
   providerHash,
   saveCompanyDraft,
@@ -62,17 +82,20 @@ import {
 
 export interface CompanySignInDeps {
   userIdForUsername(username: string): string | null;
+  // What is on and waits while this member is paused.
+  waits(userId: string): CompanyPausedMemberWire["waits"];
   // The switch turned: the open pages hear it (SessionContext.companySignIn).
   switched(): void;
 }
 
 type Ctx = Parameters<RouteHandler>[0];
 
-const unreadable = () =>
+const unreadable = (detail?: { damaged: CompanyDamageWire }) =>
   fail(
     503,
     "records_unreadable",
     "The office cannot read its company sign-in files.",
+    detail,
   );
 
 const notOffered = () =>
@@ -108,7 +131,44 @@ const CONNECT_MESSAGES: Record<ConnectRefusal, string> = {
     "You have a company account already. An owner can disconnect it.",
 };
 
+const isEarlier = (issuer: string | null): boolean => {
+  const live = liveProvider();
+  return live !== null && live.issuer !== issuer;
+};
+
 const sessionOf = (ctx: Ctx): string | null => ctx.callerSessionIdHash ?? null;
+
+// The gravest failure names the others too: first what stops every check, then
+// what an owner can mend.
+const GRAVEST: readonly CompanyCheckFailure[] = [
+  "no_provider",
+  "bad_client",
+  "bad_issuer",
+  "provider_error",
+  "bad_token",
+  "unreachable",
+  "earlier_client",
+];
+function failingWire(): CompanyFailingWire | null {
+  const failing = failingChecks();
+  if (failing.length === 0) return null;
+  const place = (reason: CompanyCheckFailure) =>
+    (GRAVEST.indexOf(reason) + 100) % 100;
+  const [{ reason, detail }] = [...failing].sort(
+    (a, b) => place(a.reason) - place(b.reason),
+  );
+  const open = failing.filter((f) => companyStanding(f.userId) === "open");
+  return {
+    reason,
+    detail,
+    members: failing.length,
+    since: Math.min(...failing.map((f) => f.since)),
+    pausesAt:
+      open.length > 0
+        ? Math.min(...open.map((f) => f.lastGoodAt)) + HOLD_AFTER_MS
+        : null,
+  };
+}
 
 export function companySignInHandlers(
   deps: CompanySignInDeps,
@@ -149,7 +209,8 @@ export function companySignInHandlers(
 
   function wire(ctx: Ctx): HandlerResult {
     const now = loadCompanySignIn();
-    if (now === "unreadable") return unreadable();
+    if (now === "unreadable" || companyAccountsUnreadable())
+      return unreadable({ damaged: companyDamage() });
     const tested = now.draft ?? now.live;
     return ok({
       enabled: now.enabled,
@@ -159,6 +220,8 @@ export function companySignInHandlers(
       draft: toCompanyProviderWire(now.draft),
       blockers: companySignInBlockers(now),
       test: testWire(ctx, tested && providerHash(tested)),
+      onHold: onHoldWithSwitchOn(ctx.identity.userId ?? null),
+      failing: failingWire(),
     } satisfies CompanySignInWire);
   }
 
@@ -260,6 +323,25 @@ export function companySignInHandlers(
   return {
     "companySignIn.get": shown(wire),
 
+    "companySignIn.paused": shown(() => {
+      if (companyAccountsUnreadable()) return unreadable();
+      const members = pausedMembers().flatMap((paused) => {
+        const user = getUserById(paused.userId);
+        if (!user) return [];
+        const { standing, since, cause, detail } = paused;
+        return {
+          username: user.name,
+          owner: user.role === "owner",
+          refused: standing === "refused",
+          since,
+          cause,
+          detail,
+          waits: deps.waits(user.id),
+        };
+      });
+      return ok({ members } satisfies CompanyPausedRes);
+    }),
+
     "companySignIn.set": shown((ctx) => {
       if (loadCompanySignIn() === "unreadable") return unreadable();
       const { body } = ctx;
@@ -268,6 +350,7 @@ export function companySignInHandlers(
       if ("draft" in body) {
         if (body.draft !== null) return fail(422, "invalid_request");
         dropCompanyDraft();
+        noteStandings();
         return wire(ctx);
       }
       const saved = saveCompanyDraft(body as CompanySignInReq);
@@ -289,6 +372,31 @@ export function companySignInHandlers(
         makeCompanyRecords();
       }
       setCompanySignInEnabled(enabled);
+      noteStandings();
+      if (enabled) checkNow();
+      deps.switched();
+      return wire(ctx);
+    }),
+
+    "companySignIn.startEmpty": shown(async (ctx) => {
+      const { records, settings } = (ctx.body ?? {}) as Record<string, unknown>;
+      const lost = { records: records === true, settings: settings === true };
+      const { userId } = ctx.identity;
+      if (!userId || (!lost.records && !lost.settings))
+        return fail(422, "invalid_request");
+      try {
+        if (!(await companyStep(() => startWithEmptyRecords(lost, userId))))
+          return fail(
+            409,
+            "changed",
+            "The damage is not the same any more. Look again.",
+          );
+      } catch {
+        // No error text: it can name a file.
+        console.error("[company-sign-in] empty records could not be saved");
+        return fail(500, "not_saved", "The office could not save this.");
+      }
+      checkNow();
       deps.switched();
       return wire(ctx);
     }),
@@ -309,6 +417,7 @@ export function companySignInHandlers(
         connected,
         email: connected ? account.email : null,
         connectedAt: connected ? account.connectedAt : null,
+        earlier: connected && isEarlier(account.issuer),
         offered:
           offer?.from === "connect"
             ? {

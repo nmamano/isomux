@@ -188,6 +188,14 @@ export class ComputerStore {
     );
     return computer.hash;
   }
+  // Whose pending code this is. It stays good.
+  memberOfCode(code: unknown): string | undefined {
+    return this.codes.memberOf(code);
+  }
+  // The member's pending code goes; what they paired stays.
+  dropCode(member: string): void {
+    this.codes.revoke(member);
+  }
   // The member's pending code, then every computer of the member; returns
   // how many computers went. A failed write throws and leaves the computers;
   // the code is gone either way.

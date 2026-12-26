@@ -4,7 +4,8 @@
 //   - values go to the provider only by a test, and the switch takes only
 //     tested values;
 //   - a stored secret is offered only for its own issuer and client;
-//   - a click connects the account that the result named.
+//   - a click connects the account that the result named;
+//   - off asks first, and the card says what fails and who is paused.
 //
 // What the routes do is in server/test-support/company-sign-in*.test.ts.
 
@@ -58,6 +59,8 @@ const OKTA: CompanyProviderWire = {
 const NOTHING: CompanySignInWire = {
   enabled: false,
   live: false,
+  onHold: { members: 0, signInAgain: 0, you: null },
+  failing: null,
   redirectUri: "https://office.example.test/auth/company/callback",
   provider: null,
   draft: null,
@@ -105,6 +108,7 @@ async function card(
   state: Partial<CompanySignInWire> = {},
   inSettings = false,
   cannotStart: InstanceType<typeof ApiError> | null = null,
+  paused: string[] = [],
 ): Promise<View> {
   office = { ...NOTHING, ...state };
   setRoute((method, path, body) => {
@@ -124,6 +128,18 @@ async function card(
       return office;
     }
     if (path.endsWith("/company-account/confirm")) return null;
+    if (path === "/api/company-sign-in/paused")
+      return {
+        members: paused.map((username) => ({
+          username,
+          owner: false,
+          refused: true,
+          since: 1,
+          cause: "provider",
+          detail: null,
+          waits: { schedules: 0, webhooks: 0, scheduledMessages: 0 },
+        })),
+      };
     if (path !== "/api/company-sign-in") return undefined;
     if (method === "PUT" && (body as { draft?: null }).draft === null)
       office = { ...office, draft: null, blockers: [], test: null };
@@ -311,8 +327,77 @@ describe("the switch", () => {
       false,
     ]);
     await click(enable(view));
+    await click(button(view, "off-confirm"));
     expect(sent()[0][2]).toEqual({ enabled: false });
+    expect(enable(view)?.checked).toBe(false);
     view.unmount();
+  });
+
+  it("asks before it goes off, and says how many people that lets in", async () => {
+    const on = { enabled: true, live: true, provider: OKTA, blockers: [] };
+    const asked = async (members: number) => {
+      const view = await card({
+        ...on,
+        onHold: { members, signInAgain: 0, you: null },
+      });
+      expect(there(view, "off-ask")).toBe(false);
+      await click(enable(view));
+      return view;
+    };
+    let view = await asked(0);
+    const nobody = find(view, "off-ask")?.textContent ?? "";
+    expect(nobody).not.toBe("");
+    expect(sent()).toEqual([]);
+    await click(button(view, "off-cancel"));
+    expect([there(view, "off-ask"), enable(view)?.checked]).toEqual([
+      false,
+      true,
+    ]);
+    expect(sent()).toEqual([]);
+    view.unmount();
+
+    view = await asked(47);
+    const text = find(view, "off-ask")?.textContent ?? "";
+    expect(text).toContain("47");
+    expect(nobody).not.toMatch(/\d/);
+    view.unmount();
+  });
+
+  it("says before it goes on who is on hold first, and whether the owner is", async () => {
+    const said = async (
+      onHold: CompanySignInWire["onHold"],
+      enabled = false,
+    ) => {
+      const view = await card({
+        enabled,
+        live: enabled,
+        provider: OKTA,
+        blockers: [],
+        onHold,
+      });
+      const text = find(view, "on-hold")?.textContent ?? null;
+      // It is a line, not a question.
+      if (!enabled) expect(enable(view)?.disabled).toBe(false);
+      view.unmount();
+      return text;
+    };
+    expect(await said({ members: 0, signInAgain: 0, you: null })).toBeNull();
+    const others = await said({ members: 47, signInAgain: 0, you: null });
+    const again = await said({ members: 47, signInAgain: 12, you: null });
+    const all = await said({ members: 12, signInAgain: 12, you: null });
+    // Whom the office checks by itself, and who must sign in: nobody is in both.
+    const numbers = (text: string | null) => text?.match(/\d+/g);
+    expect([others, again, all].map(numbers)).toEqual([
+      ["47"],
+      ["35", "12"],
+      ["12"],
+    ]);
+    const mine = await said({ members: 47, signInAgain: 12, you: "check" });
+    const signIn = await said({ members: 47, signInAgain: 12, you: "sign-in" });
+    expect(new Set([again, mine, signIn]).size).toBe(3);
+    expect(
+      await said({ members: 47, signInAgain: 0, you: null }, true),
+    ).toBeNull();
   });
 
   it("holds new values back while it is on, until they are tested and the owner takes them", async () => {
@@ -340,6 +425,42 @@ describe("the switch", () => {
       false,
     ]);
     view.unmount();
+  });
+
+  // What the owner must know before the values go live.
+  it("says that everybody signs in again for another client, and more for another provider", async () => {
+    const other = { ...OKTA, clientId: "next-client" };
+    const entra = { ...other, issuer: "https://login.example.test/v2.0" };
+    const again = { members: 3, signInAgain: 2, you: null };
+    const none = { members: 0, signInAgain: 0, you: null };
+    const says = async (state: Partial<CompanySignInWire>) => {
+      const view = await card({ provider: OKTA, blockers: [], ...state });
+      const note = find(view, "new-client");
+      const said = [note?.dataset.companyNewClient ?? null, note?.textContent];
+      view.unmount();
+      return said;
+    };
+    for (const enabled of [true, false]) {
+      const at = { enabled, live: enabled, onHold: none };
+      const client = await says({ ...at, draft: other });
+      const issuer = await says({ ...at, draft: entra });
+      expect([enabled, client[0], issuer[0]]).toEqual([
+        enabled,
+        "client",
+        "issuer",
+      ]);
+      expect(issuer[1]).not.toBe(client[1]);
+      // A new secret, or no live values, changes nothing for anybody.
+      expect((await says({ ...at, draft: { ...OKTA } }))[0]).toBeNull();
+      expect((await says({ ...at, draft: null }))[0]).toBeNull();
+      expect(
+        (await says({ ...at, provider: null, draft: other }))[0],
+      ).toBeNull();
+    }
+    // Off, and somebody would be paused at once: that line speaks alone.
+    const off = { enabled: false, live: false, onHold: again };
+    expect((await says({ ...off, draft: other }))[0]).toBeNull();
+    expect((await says({ ...off, draft: entra }))[0]).toBe("issuer");
   });
 
   it("drops the new values by a click, with what the page says and holds of them", async () => {
@@ -374,6 +495,94 @@ describe("the switch", () => {
     ]).toEqual([OKTA.clientId, "", true, false, false]);
     // The address that the reason speaks of is gone.
     expect(text()).not.toContain(reason);
+    view.unmount();
+  });
+});
+
+describe("what goes wrong while it is on", () => {
+  const on = { enabled: true, live: true, provider: OKTA, blockers: [] };
+
+  it("says which checks fail, for how many, with the provider's own words under Details", async () => {
+    let view = await card(on);
+    expect(there(view, "failing")).toBe(false);
+    view.unmount();
+    const said: string[] = [];
+    const reasons = ["bad_client", "unreachable", "no_provider"] as const;
+    for (const reason of reasons) {
+      view = await card({
+        ...on,
+        failing: {
+          reason,
+          detail: "AADSTS7000222: expired",
+          members: 47,
+          since: Date.UTC(2026, 0, 2),
+          pausesAt: Date.UTC(2026, 0, 3),
+        },
+      });
+      const box = find(view, "failing");
+      expect(box?.textContent).toContain("47");
+      expect(box?.querySelector("details")?.textContent).toContain(
+        "AADSTS7000222: expired",
+      );
+      said.push(box?.textContent ?? "");
+      view.unmount();
+    }
+    expect(new Set(said).size).toBe(reasons.length);
+  });
+
+  it("offers the way out in place of the card while its files cannot be read", async () => {
+    let damaged = true;
+    setRoute((method, path) => {
+      const error = new ApiError(503, "records_unreadable", "fixture", {
+        code: "records_unreadable",
+        damaged: { records: true, settings: false },
+      });
+      if (path === "/api/company-sign-in/start-empty") {
+        damaged = false;
+        return { ...NOTHING, ...on };
+      }
+      if (path === "/api/company-sign-in/paused") return { members: [] };
+      if (path !== "/api/company-sign-in" || method !== "GET") return undefined;
+      if (damaged) throw error;
+      return { ...NOTHING, ...on };
+    });
+    const view = render(onLanguage("en", createElement(CompanySignInCard)));
+    await settle();
+    expect(there(view, 'lost="records"')).toBe(true);
+    expect([there(view, 'lost="settings"'), there(view, "enable")]).toEqual([
+      false,
+      false,
+    ]);
+    await click(button(view, "start-empty"));
+    await click(button(view, "start-empty"));
+    expect(there(view, "damaged")).toBe(false);
+    expect(enable(view)?.checked).toBe(true);
+    view.unmount();
+  });
+
+  it("lists the paused members, also while the switch is off", async () => {
+    for (const state of [on, { ...on, enabled: false, live: false }]) {
+      const view = await card(state, false, null, ["Anna"]);
+      expect(there(view, 'paused-member="Anna"')).toBe(true);
+      view.unmount();
+    }
+  });
+
+  // Whom the office could not check comes in again when it goes off.
+  it("loads the list again when the switch turns", async () => {
+    const paused = ["Anna", "Bea"];
+    const view = await card(on, false, null, paused);
+    expect(there(view, 'paused-member="Bea"')).toBe(true);
+    paused.pop();
+    await click(enable(view));
+    await click(button(view, "off-confirm"));
+    expect([
+      there(view, 'paused-member="Anna"'),
+      there(view, 'paused-member="Bea"'),
+    ]).toEqual([true, false]);
+    paused.push("Bea");
+    await click(enable(view));
+    expect(there(view, 'paused-member="Bea"')).toBe(true);
     view.unmount();
   });
 });
