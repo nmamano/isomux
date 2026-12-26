@@ -84,3 +84,20 @@ test.each([
 ])("reads %s as exact: %p", (spec, exact) => {
   expect(isExact(spec)).toBe(exact);
 });
+
+// Task 69bff5c8. bun links the commands that bun.lock names in "bin". When an
+// update from v2026.12.25 or older goes back, the old release's install leaves
+// node_modules/.bin/mermaid with no target, and the old release then starts no
+// runner for members with their own OS user. Isomux does not use the command.
+test("bun.lock gives mermaid no command", () => {
+  const { packages } = Bun.JSONC.parse(
+    readFileSync(join(ROOT, "bun.lock"), "utf8"),
+  ) as { packages: Record<string, [string, string, { bin?: unknown }]> };
+  // Where bun.lock names a command, it does so here.
+  expect(packages.prettier[2].bin).toBeDefined();
+  expect(packages.mermaid[0]).toStartWith("mermaid@");
+  expect(
+    packages.mermaid[2].bin,
+    'delete the "bin" field of the mermaid entry in bun.lock: the way back to v2026.12.25 breaks with it (task 69bff5c8)',
+  ).toBeUndefined();
+});

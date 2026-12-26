@@ -6,7 +6,7 @@
 // Each failure names its check. The ids are stable; the rig asserts on them.
 
 import { lstatSync, readdirSync, readlinkSync } from "fs";
-import { dirname, isAbsolute, join, relative, sep } from "path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "path";
 import {
   ACL_GROUP,
   ACL_GROUP_OBJ,
@@ -134,6 +134,19 @@ export function agentAccess(
   return acl.find((entry) => entry.tag === ACL_OTHER)?.perm ?? 0;
 }
 
+// A link in node_modules/.bin, by its real path: a command of a package.
+const isCommandLink = (path: string): boolean => {
+  const bin = dirname(path);
+  return basename(bin) === ".bin" && basename(dirname(bin)) === "node_modules";
+};
+
+// The lstat errors that say nothing is there. Any other error leaves open what
+// is there.
+const saysMissing = (error: unknown): boolean => {
+  const { code } = error as NodeJS.ErrnoException;
+  return code === "ENOENT" || code === "ENOTDIR";
+};
+
 export type FailFn = (check: CheckId, detail: string, path?: string) => void;
 
 // The checks of private paths: owned by root or `ownerUid`, with no write for
@@ -218,7 +231,12 @@ export function privateChecks(
   // the front of the queue as raw components. Thus `..` always applies to the
   // real directory reached so far, after the link before it is resolved,
   // as in the kernel.
-  const resolvePrivate = (path: string): string | null => {
+  // With `mayBeBroken`, a link that ends at a missing name is no failure:
+  // `bun install` of an older release leaves the command link of a package
+  // that had a command only in the newer one. Every folder and link before the
+  // missing name is still checked, so the agent cannot make the name appear.
+  // That null is not kept: another way to the same path names the failure.
+  const resolvePrivate = (path: string, mayBeBroken = false): string | null => {
     const known = resolved.get(path);
     if (known !== undefined) return known;
     const done = (real: string | null) => {
@@ -239,8 +257,14 @@ export function privateChecks(
         continue;
       }
       const next = join(at, part);
-      const entry = facts(next);
-      if (!entry) return done(null);
+      let entry: FileFacts;
+      try {
+        entry = fs.lstat(next);
+      } catch (error) {
+        if (mayBeBroken && links > 0 && saysMissing(error)) return null;
+        fail("missing", (error as Error).message, next);
+        return done(null);
+      }
       checkEntry(next, entry);
       if (entry.kind !== "symlink") {
         at = next;
@@ -270,7 +294,7 @@ export function privateChecks(
     remaining: number,
     visited: Map<string, number>,
   ): void => {
-    const real = resolvePrivate(path);
+    const real = resolvePrivate(path, isCommandLink(path));
     if (real === null || remaining <= 0) return;
     if ((visited.get(real) ?? -1) >= remaining) return;
     const entry = facts(real);

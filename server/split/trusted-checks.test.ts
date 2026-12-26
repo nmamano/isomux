@@ -159,10 +159,13 @@ function cleanTree(): Map<string, FakeEntry> {
   ]);
 }
 
+const fsError = (code: string, path: string) =>
+  Object.assign(new Error(`${code} ${path}`), { code });
+
 function probe(tree: Map<string, FakeEntry>): FsProbe {
   const get = (path: string) => {
     const entry = tree.get(path);
-    if (!entry) throw new Error(`ENOENT ${path}`);
+    if (!entry) throw fsError("ENOENT", path);
     return entry;
   };
   return {
@@ -703,6 +706,190 @@ describe("reach", () => {
     t.get("/srv/server")!.mode = 0o750;
     t.get("/srv/server/.isomux")!.mode = 0o755;
     expect(named(run(t))).toContain("state-root-closed /srv/server/.isomux");
+  });
+});
+
+// Task 69bff5c8: `bun install` of an older release leaves the command link of a
+// package that lost its command. Such a link must not stop the runners.
+describe("a link in node_modules/.bin that ends at a missing name", () => {
+  const link = (target: string, uid = 0): FakeEntry => ({
+    uid,
+    gid: uid,
+    mode: 0o777,
+    kind: "symlink",
+    target,
+  });
+  const BIN = "/opt/code/node_modules/.bin";
+  function tree(links: Record<string, FakeEntry> = {}) {
+    const t = cleanTree();
+    for (const d of [
+      "/opt/code/node_modules",
+      BIN,
+      "/opt/code/node_modules/tool",
+      "/opt/code/node_modules/tool/node_modules",
+      "/opt/code/node_modules/tool/node_modules/.bin",
+    ])
+      t.set(d, dir(0, 0, 0o755));
+    for (const [path, entry] of Object.entries(links)) t.set(path, entry);
+    return t;
+  }
+
+  it("is no failure, and the walk goes on", () => {
+    const links = {
+      [`${BIN}/tool`]: link("../tool/dist/cli.js"),
+      [`${BIN}/chain`]: link("tool"),
+      "/opt/code/node_modules/tool/node_modules/.bin/inner":
+        link("../inner/cli.js"),
+    };
+    expect(check(tree(links), Infinity)).toEqual([]);
+    // The links were read, and an entry after them is still judged.
+    const t = tree({ ...links, [`${BIN}/writable`]: file(0, 0, 0o666) });
+    expect(check(t, Infinity)).toEqual([`private-agent-write ${BIN}/writable`]);
+  });
+
+  it("is a failure for a link anywhere else", () => {
+    const missing = "missing /opt/code/node_modules/tool/dist";
+    const target = "/opt/code/node_modules/tool/dist/cli.js";
+    const cases: Record<string, FakeEntry>[] = [
+      { "/opt/code/server/tool": link(target) },
+      { "/opt/code/node_modules/tool/main.js": link(target) },
+      {
+        "/opt/code/.bin": dir(0, 0, 0o755),
+        "/opt/code/.bin/tool": link(target),
+      },
+      { [`${BIN}/sub`]: dir(0, 0, 0o755), [`${BIN}/sub/tool`]: link(target) },
+      // Through a link in .bin that is itself no failure.
+      {
+        [`${BIN}/tool`]: link(target),
+        "/opt/code/server/via": link(`${BIN}/tool`),
+      },
+    ];
+    for (const links of cases)
+      expect([Object.keys(links), check(tree(links), Infinity)]).toEqual([
+        Object.keys(links),
+        [missing],
+      ]);
+  });
+
+  it("still names what lets the agent make the missing name appear", () => {
+    const cases: [Record<string, FakeEntry>, string][] = [
+      [
+        { "/tmp": dir(0, 0, 0o1777), [`${BIN}/tool`]: link("/tmp/cli.js") },
+        "private-agent-write /tmp",
+      ],
+      [
+        {
+          "/opt/mine": dir(1000, 1000, 0o555),
+          [`${BIN}/tool`]: link("/opt/mine/cli.js"),
+        },
+        "private-owner /opt/mine",
+      ],
+      [
+        {
+          "/opt/hop": link("/opt/code/node_modules/tool/cli.js", 1000),
+          [`${BIN}/tool`]: link("/opt/hop"),
+        },
+        "private-owner /opt/hop",
+      ],
+      [
+        { [`${BIN}/tool`]: link("../tool/cli.js", 1000) },
+        `private-owner ${BIN}/tool`,
+      ],
+    ];
+    for (const [links, expected] of cases)
+      expect(check(tree(links), Infinity)).toContain(expected);
+    // The agent can write .bin itself, so it can replace the link.
+    const t = tree({ [`${BIN}/tool`]: link("../tool/cli.js") });
+    t.get(BIN)!.mode = 0o777;
+    expect(check(t, Infinity)).toEqual([`private-agent-write ${BIN}`]);
+  });
+
+  it("does not excuse a cycle or an entry that cannot be read", () => {
+    const cycle = tree({ [`${BIN}/a`]: link("b"), [`${BIN}/b`]: link("a") });
+    expect(check(cycle, Infinity)).toContain(`missing ${BIN}/a`);
+
+    // The target is outside the code tree: only the link leads to it.
+    const t = tree({
+      "/opt/cli.js": file(0, 0, 0o755),
+      [`${BIN}/tool`]: link("/opt/cli.js"),
+    });
+    const run = (over: (base: FsProbe) => Partial<FsProbe>) => {
+      const base = probe(t);
+      return runTrustedChecks({
+        serverUid: SERVER,
+        serverGid: SERVER,
+        agent: AGENT,
+        stateRoot: "/srv/server/.isomux",
+        shareRoot: "/srv/server/share",
+        codeRoot: "/opt/code",
+        codeDepth: Infinity,
+        fs: { ...base, ...over(base) },
+      }).map((f) => `${f.check} ${f.path ?? ""}`.trim());
+    };
+    expect(run(() => ({}))).toEqual([]);
+    // The last case is the entry in .bin itself, not what a link ends at.
+    for (const [code, broken] of [
+      ["EACCES", "/opt/cli.js"],
+      ["ENOENT", `${BIN}/tool`],
+    ])
+      expect(
+        run((base) => ({
+          lstat: (path) => {
+            if (path === broken) throw fsError(code, path);
+            return base.lstat(path);
+          },
+        })),
+      ).toEqual([`missing ${broken}`]);
+    expect(
+      run((base) => ({
+        readlink: (path) => {
+          if (path === `${BIN}/tool`) throw fsError("EIO", path);
+          return base.readlink(path);
+        },
+      })),
+    ).toEqual([`missing ${BIN}/tool`]);
+  });
+
+  it("is known by the errors of the real file system", () => {
+    const root = mkdtempSync(join(tmpdir(), "split-bin-"));
+    try {
+      const at = (name: string) => join(root, name);
+      chmodSync(root, 0o755);
+      for (const d of [
+        "state",
+        "code",
+        "code/node_modules",
+        "code/node_modules/.bin",
+      ])
+        mkdirSync(at(d), { mode: 0o755 });
+      chmodSync(at("state"), 0o700);
+      writeFileSync(at("code/node_modules/file.js"), "x");
+      const run = () =>
+        runTrustedChecks({
+          serverUid: process.getuid!(),
+          serverGid: process.getgid!(),
+          agent: { uid: 4242, gid: 4242, groups: [4242] },
+          stateRoot: at("state"),
+          shareRoot: at("state"),
+          codeRoot: at("code"),
+          codeDepth: Infinity,
+        })
+          .filter((f) => f.path?.startsWith(at("code")))
+          .map((f) => `${f.check} ${f.path}`);
+      // ENOENT, then ENOTDIR.
+      symlinkSync("../gone/cli.js", at("code/node_modules/.bin/gone"));
+      symlinkSync("../file.js/cli.js", at("code/node_modules/.bin/below-file"));
+      expect(run()).toEqual([]);
+      // The same targets from outside .bin: the walk does reach them.
+      symlinkSync("./gone/cli.js", at("code/node_modules/gone-link"));
+      symlinkSync("./file.js/cli.js", at("code/node_modules/file-link"));
+      expect(run().sort()).toEqual([
+        `missing ${at("code/node_modules/file.js/cli.js")}`,
+        `missing ${at("code/node_modules/gone")}`,
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
