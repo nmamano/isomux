@@ -272,6 +272,27 @@ function renderedText(html: string): string {
     .trim();
 }
 
+/** The text a reader sees, where a tag inside a word (`<wbr />`) adds no space. */
+function shownText(html: string): string {
+  return withoutComments(html)
+    .replace(/<[^>]+>/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** The insides of every `<name>`, whatever its attributes. */
+function insidesOf(html: string, name: string): string[] {
+  const pattern = `<${name}\\b[^>]*>([\\s\\S]*?)</${name}\\s*>`;
+  return [...html.matchAll(new RegExp(pattern, "gi"))].map((m) => m[1]);
+}
+
+/** The content of every meta tag that `key` (a name or a property) names. */
+function metaContents(html: string, key: string): string[] {
+  return tags(html, "meta")
+    .filter((m) => m.name === key || m.property === key)
+    .map((m) => m.content);
+}
+
 type SemanticText = { tag: string; text: string };
 
 function sectionText(html: string): SemanticText[][] {
@@ -375,6 +396,69 @@ describe("public site in four languages", () => {
       expect(og[0].content).toBe(row.url);
       expect(tw[0].content).toBe(row.url);
     });
+
+    it(`${name} names one preview picture that the site serves, with its real size`, async () => {
+      const html = read(row);
+      const pictures = ["og:image", "twitter:image"].map((key) =>
+        metaContents(html, key),
+      );
+      const [picture] = pictures[0];
+      expect(pictures).toStrictEqual([[picture], [picture]]);
+      // Full address: a preview reader does not resolve a relative one.
+      expect(picture).toStartWith(`${ORIGIN}/`);
+      const file = servedFile(new URL(picture).pathname);
+      expect(file, picture).not.toBeNull();
+
+      const { width, height } = await new Bun.Image(
+        readFileSync(file!),
+      ).metadata();
+      const sizes = ["og:image:width", "og:image:height"].map((key) =>
+        metaContents(html, key),
+      );
+      expect(sizes).toStrictEqual([[`${width}`], [`${height}`]]);
+    });
+
+    if (row.family === "index") {
+      // The headline changed once and search results and link previews kept
+      // the old one.
+      it(`${name} shows its hero's own text in search results and link previews`, () => {
+        const html = read(row);
+        const [head] = insidesOf(html, "head");
+        const headlines = insidesOf(html, "h1").map(shownText);
+        const lines = blocksOf(html, "p", "hero-line").map(shownText);
+        expect([headlines.length, lines.length]).toEqual([1, 1]);
+        expect(headlines[0]).not.toBe("");
+        expect(lines[0]).not.toBe("");
+
+        const titles = [
+          insidesOf(head, "title").map(shownText),
+          metaContents(html, "og:title"),
+          metaContents(html, "twitter:title"),
+        ];
+        const [title] = titles[0];
+        expect(titles).toStrictEqual([[title], [title], [title]]);
+        expect(title).toStartWith("Isomux");
+        expect(title).toEndWith(headlines[0]);
+
+        const app = insidesOf(head, "script")
+          .filter((text) => text.includes('"SoftwareApplication"'))
+          .map((text) => JSON.parse(text).description);
+        const descriptions = [
+          metaContents(html, "description"),
+          metaContents(html, "og:description"),
+          metaContents(html, "twitter:description"),
+          app,
+        ];
+        const [description] = descriptions[0];
+        expect(descriptions).toStrictEqual([
+          [description],
+          [description],
+          [description],
+          [description],
+        ]);
+        expect(description).toStartWith(lines[0]);
+      });
+    }
 
     it(`${name} carries the five alternate links of its family, once each`, () => {
       const alternates = tags(read(row), "link").filter(
