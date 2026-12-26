@@ -50,6 +50,7 @@ import {
   socketPath,
   type DriverSupervisor,
 } from "./driver-daemon";
+import { removeOrEmpty } from "./files";
 import { GrantStore, NEVER_LIST, type AppIdentity } from "./grants";
 import { createResolver } from "./identity";
 import { endedWithoutStop, releaseLock, takeLock } from "./lock";
@@ -143,12 +144,19 @@ function logEndWithoutStop(): void {
   );
 }
 
+// True once the shutdown began.
+let stopping = () => false;
+
 // An error no code catches: logged, then a non-zero exit, so the watchdog or
-// launchd starts the companion again.
-function crashed(error: unknown): never {
-  log(
-    `The companion stopped on an error: ${error instanceof Error ? error.message : String(error)}`,
-  );
+// launchd starts the companion again. During a shutdown only logged: the
+// shutdown goes on to exit 0, and the companion stays stopped.
+function crashed(error: unknown): void {
+  const text = error instanceof Error ? error.message : String(error);
+  if (stopping()) {
+    log(`An error while the companion stopped: ${text}`);
+    return;
+  }
+  log(`The companion stopped on an error: ${text}`);
   process.exit(1);
 }
 
@@ -220,12 +228,24 @@ const platform = createPlatform({
 
 // The running companion passes its own store, so its memory is cleared
 // too; `--unpair` has none.
-async function uninstall(grants = new GrantStore(grantsPath)): Promise<void> {
+const forget = (grants: GrantStore) =>
   forgetPairing({
     clearGrants: () => grants.clear(),
-    removeCredential: () => rmSync(configPath, { force: true }),
+    removeCredential: () => removeOrEmpty(configPath),
+    log,
   });
-  await platform.uninstall();
+
+// True when the saved credential is gone.
+async function uninstall(
+  grants = new GrantStore(grantsPath),
+): Promise<boolean> {
+  const forgot = forget(grants);
+  try {
+    await platform.uninstall();
+  } catch (error) {
+    log(`Could not remove the start at sign-in: ${(error as Error).message}`);
+  }
+  return forgot;
 }
 
 // Null when the member cancels.
@@ -374,8 +394,9 @@ async function main(): Promise<void> {
         await driverSupervisor(driverPath(home)).stop();
       },
       uninstall,
-      removeLock: () => releaseLock(home),
+      removeLock: () => releaseLock(home, log),
       say,
+      log,
     });
     return;
   }
@@ -411,7 +432,7 @@ async function main(): Promise<void> {
   } else {
     const key = await askPairingKey();
     if (!key) {
-      releaseLock(home);
+      releaseLock(home, log);
       return;
     }
     origin = key.origin;
@@ -447,11 +468,12 @@ async function main(): Promise<void> {
     closeWindows: () => runner.killAll(),
     closeGrants: () => grants.close(),
     uninstall: () => uninstall(grants),
-    removeLock: () => releaseLock(home),
+    removeLock: () => releaseLock(home, log),
     say,
     log,
     exit: () => process.exit(0),
   });
+  stopping = () => sd.started();
   const shutdown = (after?: ShutdownAfter) => sd.shutdown(after);
   // The start goes on after each await only when no shutdown began: the
   // shutdown stopped only what had started then (formal/companion F8). The
@@ -489,7 +511,7 @@ async function main(): Promise<void> {
         log("Agent use stopped from the companion's menu.");
         void shutdown();
       } else if (command === "unpair") {
-        log("Unpaired from the companion's menu.");
+        log("Unpair selected in the companion's menu.");
         void shutdown({ unpair: true, tellOffice: true });
       } else
         showLog({
@@ -627,11 +649,7 @@ async function main(): Promise<void> {
         // With only a pairing code, the connection stops and says why.
         if (config) checkForUpdate(true);
       },
-      refused: () =>
-        forgetPairing({
-          clearGrants: () => grants.clear(),
-          removeCredential: () => rmSync(configPath, { force: true }),
-        }),
+      refused: () => void forget(grants),
       status: (s) => {
         state.connection = s;
         refresh();
@@ -741,11 +759,15 @@ if (import.meta.main) {
     const message = `The companion stopped: ${(error as Error).message}`;
     log(message);
     if (stopWith) await stopWith(message);
-    await say(message);
+    try {
+      await say(message);
+    } catch (sayError) {
+      log(`Could not show a message: ${(sayError as Error).message}`);
+    }
     // Told: exit 0, as every stop the companion makes (shutdown), which
     // frees the lock: a lock left behind reads as a run that ended with no
     // stop, and the scheduled task would start it again.
-    releaseLock(home);
+    releaseLock(home, log);
     process.exit(0);
   });
 }

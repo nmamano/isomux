@@ -29,6 +29,9 @@ TRAY_COMMANDS == {"stop", "unpair", "open-log"}
 \* companion/lock.ts LOCK_FILE and HANDOVER_FILE.
 LOCK_FILE == "companion.pid"
 HANDOVER_FILE == "companion.updating"
+\* companion/lock.ts STOPPED_FILE: names a companion that stopped on purpose
+\* but could not free LOCK_FILE.
+STOPPED_FILE == "companion.stopped"
 \* The socket frames the model uses: "call" (office -> companion), "unpair"
 \* (companion -> office), "unpaired" and "refused" (office -> companion), and
 \* the prompt card's "prompt" and "promptClosed" (companion -> office) and
@@ -64,6 +67,14 @@ CONSTANTS
     MaxTaps,       \* answers the member taps on cards
     CardBugs,      \* ablations: "anyId" (an answer for any id of the app),
                    \* "noExpiry" (an answer for an expired card of the prompt)
+    \* Failed file steps (task 047761b1): a file that cannot be removed.
+    \* MaxFails = 0 turns them off.
+    MaxFails,      \* failed removals of each process
+    FailBugs,      \* ablations: "uncaught" (a failed step ends the process
+                   \* non-zero), "unmarked" (no STOPPED_FILE),
+                   \* "saysUnpaired" (never told that the credential stayed),
+                   \* "askedOnly" (told only when the office was asked),
+                   \* "answeredOnly" (told also after the office refused)
     \* Assumptions with an ablation each.
     ClickAtAwait,  \* A3: a tray click is handled only at an await
     FifoSocket     \* A4: the socket keeps the order of frames
@@ -71,9 +82,11 @@ CONSTANTS
 ASSUME Platform \in {"win", "mac"}
 ASSUME KillTreeOn \in BOOLEAN
 ASSUME CardBugs \subseteq {"anyId", "noExpiry"}
+ASSUME FailBugs \subseteq {"uncaught", "unmarked", "saysUnpaired",
+                          "askedOnly", "answeredOnly"}
 CardsOn == MaxCards > 0
-\* The model keeps the lock and the hand-over as two files.
-ASSUME LOCK_FILE # HANDOVER_FILE
+\* The model keeps the lock, the hand-over and the stop mark apart.
+ASSUME Cardinality({LOCK_FILE, HANDOVER_FILE, STOPPED_FILE}) = 3
 \* The menu picks the model takes ("open-log" changes nothing it holds).
 Picks == TRAY_COMMANDS \ {"open-log"}
 ASSUME Picks = {"stop", "unpair"}
@@ -126,7 +139,13 @@ Blank == [
     cids |-> [a \in Apps |-> {}],
     \* the update (update.ts attempt)
     upd |-> "idle",
-    driver |-> "none"]
+    driver |-> "none",
+    \* failed file steps so far; the last removal of office.json failed; the
+    \* shutdown asked the office to unpair; STOPPED_FILE names this process
+    \* (lock.ts releaseLock); the member read a wrong outcome of an Unpair
+    \* (ghost, UnpairTold)
+    fails |-> 0, kept |-> FALSE, asked |-> FALSE, marked |-> FALSE,
+    lied |-> FALSE]
 
 VARIABLES
     P,           \* Procs -> process record
@@ -252,6 +271,7 @@ Shutdown(r, unpair, tell, keep) ==
     \* in the same step.
     ELSE IF tell /\ r.conn = "open"
     THEN [r EXCEPT !.stopping = TRUE, !.sdUnpair = unpair, !.sdKeep = keep,
+                   !.asked = MaxFails > 0,
                    !.sd = "unpw", !.conn = "unpairing"]
     ELSE [Stopped(r) EXCEPT !.stopping = TRUE, !.sdUnpair = unpair,
                             !.sdKeep = keep, !.sd = "drv",
@@ -691,15 +711,55 @@ LkX(p) ==
 
 \* An exit: zero (on purpose) or non-zero (a crash). The watchdog and
 \* launchd read the code.
-\* A dead process keeps only its kind and exit code (one state per exit).
+\* A dead process keeps only its kind and exit code (one state per exit),
+\* and what a failed file step left.
 ExitRec(r, zero) ==
     [Blank EXCEPT !.kind = r.kind,
-                  !.code = IF zero THEN "zero" ELSE "nonzero"]
+                  !.code = IF zero THEN "zero" ELSE "nonzero",
+                  !.marked = r.marked, !.lied = r.lied]
 
-ExitVars(p, zero) ==
-    /\ P' = [P EXCEPT ![p] = ExitRec(@, zero)]
+\* p exits with its record as r.
+ExitAs(p, r, zero) ==
+    /\ P' = [P EXCEPT ![p] = ExitRec(r, zero)]
     /\ osock' = [osock EXCEPT ![p] = IF @ = "none" THEN "none" ELSE "closed"]
     /\ unpairPending' = unpairPending \ {p}
+
+ExitVars(p, zero) == ExitAs(p, P[p], zero)
+
+-----------------------------------------------------------------------------
+(* Failed file steps (files.ts removeOrEmpty): a removal that fails also   *)
+(* after its retries, with the file neither removed nor emptied.           *)
+
+\* Whether the next removal of p fails: there is a file, and p has failures
+\* left.
+MayFail(p, there) ==
+    IF there /\ P[p].fails < MaxFails THEN BOOLEAN ELSE {FALSE}
+Uncaught(fail) == fail /\ "uncaught" \in FailBugs
+Failed(r, fail) == IF fail THEN [r EXCEPT !.fails = @ + 1] ELSE r
+
+\* releaseLock when companion.pid stays: STOPPED_FILE names p, so the
+\* scheduled task does not take the dead pid for a crash (A14: the mark
+\* itself is written).
+Marked(r, fail) ==
+    IF fail /\ "unmarked" \notin FailBugs
+    THEN [Failed(r, fail) EXCEPT !.marked = TRUE] ELSE Failed(r, fail)
+
+\* The end of an Unpair (shutdown.ts, unpairCommand): "still paired" when
+\* office.json stayed, unless the office forgot this computer (it answered,
+\* or it refused the credential).
+SaysPaired(r) ==
+    /\ r.kept
+    /\ "saysUnpaired" \notin FailBugs
+    /\ "askedOnly" \in FailBugs => r.asked
+    /\ IF "answeredOnly" \in FailBugs THEN ~r.told \/ r.refused ELSE ~r.told
+
+\* UnpairTold's ghost: a credential stayed that the office still accepts and
+\* the member was not told, or the member was told so after a refusal.
+Outcome(r) ==
+    [r EXCEPT !.lied = \/ /\ configFile # None /\ configFile \in creds
+                          /\ ~SaysPaired(r)
+                       \/ SaysPaired(r) /\ r.refused,
+              !.msg = @ \/ SaysPaired(r)]
 
 \* "Already running": a message, then exit 0.
 LkFail(p) ==
@@ -967,16 +1027,21 @@ HandleFrame(p) ==
 \* The rest of hooks.refused, then stop("refused").
 Refused2(p) ==
     /\ Alive(p) /\ P[p].busy = "rf2"
-    /\ configFile' = None
     /\ UNCHANGED grantsFile
-    /\ P' = [P EXCEPT ![p] = [Stopped(@) EXCEPT !.busy = "none",
-                                 !.sess = {}, !.mem = {}]]
-    /\ osock' = [osock EXCEPT ![p] = "closed"]
+    /\ \E fail \in MayFail(p, configFile # None) :
+        /\ configFile' = IF fail THEN configFile ELSE None
+        /\ IF Uncaught(fail)
+           THEN ExitVars(p, FALSE)
+           ELSE /\ P' = [P EXCEPT ![p] = [Stopped(Failed(@, fail)) EXCEPT
+                              !.busy = "none", !.sess = {}, !.mem = {},
+                              !.kept = fail]]
+                /\ osock' = [osock EXCEPT ![p] = "closed"]
+                /\ UNCHANGED unpairPending
     /\ UNCHANGED <<cv, nProcs, lockFile, handover, installed, runEntry,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
                    ocred, outbox, nCalls, nLogins, nStarts, nChecks, nCrashes,
                    nUpdates, nRevokes, memberAlways, reqClick, reqHandled,
-                   crashAfterReq, unpairPending, revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq,
+                   crashAfterReq, revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq,
                    badAdmit, badGrant, badPair, wit>>
 
 \* The unpair's 5 s timer (office.ts unpair): the connection stops.
@@ -1116,14 +1181,15 @@ Killed(r) == [r EXCEPT !.prm = [a \in Apps |-> IF @[a] = "shown" THEN "deny"
 
 \* The end of the shutdown: exit 0, or first `await say(message)`, a
 \* message box that stays until the member closes it.
-ExitOrSay(p) ==
-    IF P[p].msg
+\* r: the record of p with what its last file steps left.
+ExitOrSay(p, r) ==
+    IF r.msg
     THEN \* The lock is gone already: this process no longer holds it.
-         /\ P' = [P EXCEPT ![p] = [Killed(@) EXCEPT !.tray = "none",
+         /\ P' = [P EXCEPT ![p] = [Killed(r) EXCEPT !.tray = "none",
                                      !.clicks = {}, !.sd = "say",
                                      !.held = @ /\ P[p].sdKeep]]
          /\ UNCHANGED <<cv, osock, unpairPending>>
-    ELSE ExitVars(p, TRUE)
+    ELSE ExitAs(p, r, TRUE)
 
 \* `await connection.unpair()` settled (answer, close, timer, or not sent).
 SdUnpw(p) ==
@@ -1165,11 +1231,17 @@ SdTray(p) ==
             /\ grantsFile' = {} /\ UNCHANGED configFile
             /\ UNCHANGED <<cv, lockFile, osock, unpairPending, badUnpair>>
             /\ UNCHANGED <<cv, reqN, alwaysAtReq>>
-       ELSE /\ lockFile' = IF P[p].sdKeep THEN lockFile ELSE None
-            /\ ExitOrSay(p)
-            \* An Unpair this process took ends with the credential kept.
+       ELSE /\ \E fail \in MayFail(p, ~P[p].sdKeep /\ lockFile = p) :
+                 /\ lockFile' = IF P[p].sdKeep \/ fail THEN lockFile
+                                ELSE None
+                 /\ IF Uncaught(fail) THEN ExitVars(p, FALSE)
+                    ELSE ExitOrSay(p, Marked(P[p], fail))
+            \* An Unpair this process took ends with the credential kept:
+            \* lost, unless its removal failed on the refused path and the
+            \* office no longer accepts it.
             /\ badUnpair' = (badUnpair \/ (p \in unpairPending
-                                            /\ configFile # None))
+                                 /\ configFile # None
+                                 /\ ~(P[p].kept /\ configFile \notin creds)))
             /\ UNCHANGED <<cv, reqN, alwaysAtReq>>
             /\ UNCHANGED <<cv, configFile, grantsFile>>
     /\ UNCHANGED <<cv, nProcs, handover, installed, runEntry, jobLoaded,
@@ -1183,24 +1255,37 @@ SdTray(p) ==
 \* closed store writes nothing in between).
 SdU2(p) ==
     /\ Alive(p) /\ P[p].busy = "u2"
-    /\ configFile' = None /\ UNCHANGED grantsFile
-    /\ P' = [P EXCEPT ![p].busy = "none", ![p].sd = "uninst",
-                      ![p].mem = {}, ![p].sess = {}]
+    /\ UNCHANGED grantsFile
+    /\ \E fail \in MayFail(p, configFile # None) :
+        /\ configFile' = IF fail THEN configFile ELSE None
+        /\ IF Uncaught(fail)
+           THEN ExitVars(p, FALSE)
+           ELSE /\ P' = [P EXCEPT ![p] = [Failed(@, fail) EXCEPT
+                              !.busy = "none", !.sd = "uninst",
+                              !.mem = {}, !.sess = {}, !.kept = fail]]
+                /\ UNCHANGED <<osock, unpairPending>>
     /\ UNCHANGED <<cv, nProcs, lockFile, handover, installed, runEntry,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
-                   osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
+                   ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
-                   reqHandled, crashAfterReq, unpairPending, revoked,
+                   reqHandled, crashAfterReq, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
 \* `await platform.uninstall()` done: no Run entry or plist. Then the lock
 \* goes and the companion exits 0.
 SdUninst(p) ==
     /\ Free(p) /\ P[p].sd = "uninst"
-    /\ runEntry' = FALSE
-    /\ lockFile' = IF P[p].sdKeep THEN lockFile ELSE None
-    /\ ExitOrSay(p)
+    /\ \E re \in MayFail(p, runEntry),
+          lf \in MayFail(p, ~P[p].sdKeep /\ lockFile = p) :
+        LET r == Outcome(Marked(Failed(P[p], re), lf))
+        IN /\ r.fails <= MaxFails
+           /\ runEntry' = re
+           /\ lockFile' = IF P[p].sdKeep \/ lf \/ Uncaught(re) THEN lockFile
+                          ELSE None
+           /\ IF Uncaught(re \/ lf) THEN ExitVars(p, FALSE)
+              ELSE ExitOrSay(p, r)
     /\ wit' = wit \cup {"unpairDone"}
+                  \cup (IF SaysPaired(P[p]) THEN {"saysPaired"} ELSE {})
     /\ alwaysAtReq' = {}
     /\ UNCHANGED <<cv, nProcs, handover, configFile, grantsFile, installed,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
@@ -1467,21 +1552,33 @@ Cli1(p) ==
 Cli2(p) ==
     /\ Alive(p) /\ P[p].kind = "cli" /\ P[p].main \in {"c2", "c3"}
     /\ LET first == P[p].main = "c2"
-       IN /\ IF first THEN grantsFile' = {} /\ UNCHANGED configFile
-                    ELSE configFile' = None /\ UNCHANGED grantsFile
-          /\ P' = [P EXCEPT ![p].main = IF first THEN "c3" ELSE "c4"]
+       IN \E fail \in MayFail(p, ~first /\ configFile # None) :
+          /\ IF first THEN grantsFile' = {} /\ UNCHANGED configFile
+             ELSE /\ configFile' = IF fail THEN configFile ELSE None
+                  /\ UNCHANGED grantsFile
+          /\ IF Uncaught(fail)
+             THEN ExitVars(p, FALSE)
+             ELSE /\ P' = [P EXCEPT ![p] = [Failed(@, fail) EXCEPT
+                               !.main = IF first THEN "c3" ELSE "c4",
+                               !.kept = fail]]
+                  /\ UNCHANGED <<osock, unpairPending>>
     /\ UNCHANGED <<cv, nProcs, lockFile, handover, installed, runEntry,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
-                   osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
+                   ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
-                   reqHandled, crashAfterReq, unpairPending, revoked,
+                   reqHandled, crashAfterReq, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
 Cli4(p) ==
     /\ Alive(p) /\ P[p].kind = "cli" /\ P[p].main = "c4"
-    /\ runEntry' = FALSE
-    /\ lockFile' = IF lockFile = p THEN None ELSE lockFile
-    /\ ExitVars(p, TRUE)
+    /\ \E re \in MayFail(p, runEntry), lf \in MayFail(p, lockFile = p) :
+        LET r == Outcome(Marked(Failed(P[p], re), lf))
+        IN /\ r.fails <= MaxFails
+           /\ runEntry' = re
+           /\ lockFile' = IF lockFile = p /\ ~lf /\ ~Uncaught(re) THEN None
+                          ELSE lockFile
+           /\ IF Uncaught(re \/ lf) THEN ExitVars(p, FALSE)
+              ELSE ExitAs(p, r, TRUE)
     /\ UNCHANGED <<cv, nProcs, handover, configFile, grantsFile, installed,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
                    ocred, outbox, nCalls, nLogins, nStarts, nChecks, nCrashes,
@@ -1549,7 +1646,7 @@ KillTree(w) ==
 TaskCheck ==
     /\ Win /\ runEntry /\ nChecks < MaxChecks
     /\ configFile # None
-    /\ lockFile # None /\ ~Alive(lockFile)
+    /\ lockFile # None /\ ~Alive(lockFile) /\ ~P[lockFile].marked
     /\ \E fresh \in BOOLEAN : ~(fresh /\ handover = lockFile)
     /\ CanSpawn
     /\ nChecks' = nChecks + 1
@@ -1564,6 +1661,22 @@ TaskCheck ==
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq,
                    badAdmit, badGrant, badPair>>
 
+\* The same check when STOPPED_FILE names the dead pid of companion.pid: a
+\* stop on purpose, so it starts nothing.
+TaskCheckStopped ==
+    /\ Win /\ runEntry /\ nChecks < MaxChecks
+    /\ configFile # None
+    /\ lockFile # None /\ ~Alive(lockFile) /\ P[lockFile].marked
+    /\ nChecks' = nChecks + 1
+    /\ wit' = wit \cup {"stopKept"}
+    /\ UNCHANGED <<cv, P, nProcs, lockFile, handover, configFile, grantsFile,
+                   installed, runEntry, jobLoaded, jobProc, creds, nCreds,
+                   codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
+                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   reqClick, reqHandled, crashAfterReq, unpairPending,
+                   revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq,
+                   badAdmit, badGrant, badPair>>
+
 -----------------------------------------------------------------------------
 
 \* Nothing runs, and the bounded member steps are used up.
@@ -1574,7 +1687,7 @@ Done ==
 
 Next ==
     \/ Login \/ MemberStart \/ IssueCode \/ ExpireCode \/ CliStart
-    \/ TaskCheck
+    \/ TaskCheck \/ TaskCheckStopped
     \/ \E c \in creds : Revoke(c)
     \/ \E c \in cv.cards, ans \in PROMPT_ANSWERS : CardTap(c, ans)
     \/ \E p \in Procs :
@@ -1621,8 +1734,9 @@ GrantedOnly == ~badGrant
 
 \* No call admitted after a handled Stop, Unpair or --unpair acts, no
 \* companion connects with a credential after a click, until the member
-\* starts it again or signs in, and an Unpair never ends with the
-\* credential kept; a crash after the request is excused (A5).
+\* starts it again or signs in, and an Unpair is never lost: it ends with
+\* the credential kept only when its removal failed (UnpairTold holds what
+\* the member reads then); a crash after the request is excused (A5).
 StopWins == ~badAdmit /\ ~badStart /\ ~badUnpair
 
 \* StopWins with no excuse for a crash (the ablation of A5).
@@ -1635,6 +1749,11 @@ StopWinsStrict == ~badStrict
 AlwaysEndsAtUnpair ==
     (configFile = None /\ unpairPending = {})
         => grantsFile \subseteq memberAlways
+
+\* An Unpair that leaves a credential the office still accepts tells the
+\* member that this computer is still paired, and never says so after the
+\* office refused it.
+UnpairTold == \A p \in Procs : ~P[p].lied
 
 \* The prompt card: an allow comes from the member's answer to that very
 \* prompt, at the computer or on one of its cards (never an answer to an
@@ -1678,4 +1797,6 @@ W_LaunchdRestart == W("launchdRestart")
 W_Refused == W("refused")
 W_CliUnpair == W("cliUnpair")
 W_UnpairDone == W("unpairDone")
+W_SaysPaired == W("saysPaired")
+W_StopKept == W("stopKept")
 =============================================================================

@@ -19,7 +19,13 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { driverPath } from "./driver";
-import { LOCK_FILE } from "./lock";
+import {
+  endedWithoutStop,
+  LOCK_FILE,
+  OS_LOCK_FILE,
+  STOPPED_FILE,
+} from "./lock";
+import { OFFICE_KEEPS_COMPUTER, STILL_PAIRED } from "./shutdown";
 import { RESTART_FLAG, SIGN_IN_FLAG, SUPERVISED_FLAG } from "./supervise";
 import { companionHome, createPlatform } from "./platform";
 import { siblingPath } from "./update";
@@ -96,6 +102,17 @@ process.stdin.on("data", (d) => {
 });
 process.stdin.on("end", () => process.exit(0));
 `;
+
+// The same, but once the companion stops it (the ordered stop has begun) it
+// writes <driver>-stopping and holds the stop until <driver>-go is there. The
+// companion kills it after 2 s.
+const HELD_DRIVER = MCP_DRIVER.replace(
+  `process.stdin.on("end", () => process.exit(0));`,
+  `process.stdin.on("end", () => {
+  fs.writeFileSync(marker + "-stopping", "");
+  setInterval(() => { if (fs.existsSync(marker + "-go")) process.exit(0); }, 10);
+});`,
+);
 
 async function until(done: () => boolean, ms: number): Promise<boolean> {
   const end = Date.now() + ms;
@@ -343,4 +360,149 @@ test.skipIf(!linux)(
       expect(linesWith(join(c.home, "activity.log"), token)).toBe(1);
     }
   },
+);
+
+// Task 047761b1: a Stop or an Unpair stays, whatever file cannot be removed.
+// Exit 0 keeps the watchdog and launchd from a new start, and
+// endedWithoutStop false keeps Windows' scheduled task from one. A folder with
+// mode 0500 stands in for a file held by a virus scanner.
+const noRoot = test.skipIf(!linux || process.getuid?.() === 0);
+
+noRoot.each([
+  ["can only be emptied", 0o600],
+  // STOPPED_FILE is there already, since the folder takes no new file.
+  ["can be neither removed nor emptied", 0o400],
+])(
+  "a stop whose companion.pid %s exits 0, and nothing starts the companion again",
+  async (_name, mode) => {
+    const c = paired(MCP_DRIVER);
+    const child = start(c.user);
+    const ready = driverPath(c.home, "linux") + "-ready";
+    const lock = join(c.home, LOCK_FILE);
+    try {
+      expect(await until(() => existsSync(ready), 4000)).toBe(true);
+      expect(readFileSync(lock, "utf8")).toBe(String(child.pid));
+      writeFileSync(join(c.home, STOPPED_FILE), "");
+      chmodSync(lock, mode);
+      chmodSync(c.home, 0o500);
+      child.kill("SIGTERM");
+      expect(await child.exited).toBe(0);
+      // Precondition: the file could not be removed.
+      expect(existsSync(lock)).toBe(true);
+      expect(readFileSync(lock, "utf8")).toBe(
+        mode === 0o600 ? "" : String(child.pid),
+      );
+      expect(endedWithoutStop(c.home)).toBe(false);
+    } finally {
+      child.kill("SIGKILL");
+      chmodSync(c.home, 0o700);
+    }
+  },
+);
+
+test.skipIf(!linux).each(["throw", "reject"])(
+  "an error no code catches during a stop (%s) is logged, and the stop goes on to exit 0",
+  async (kind) => {
+    const c = paired(HELD_DRIVER);
+    const driver = driverPath(c.home, "linux");
+    const token = `crash-${kind}-${crypto.randomUUID()}`;
+    const logFile = join(c.home, "activity.log");
+    const child = start(c.user, {
+      preload: join(import.meta.dir, "test-fixtures", "crash-after-ready.ts"),
+      env: {
+        CRASH_AFTER: driver + "-stopping",
+        CRASH_KIND: kind,
+        CRASH_TOKEN: token,
+      },
+    });
+    try {
+      expect(await until(() => existsSync(driver + "-ready"), 4000)).toBe(true);
+      child.kill("SIGTERM");
+      // The error comes while the stop waits for the driver.
+      expect(await until(() => linesWith(logFile, token) > 0, 1500)).toBe(true);
+      writeFileSync(driver + "-go", "");
+      expect(await child.exited).toBe(0);
+      expect(linesWith(logFile, token)).toBe(1);
+      expect(existsSync(join(c.home, LOCK_FILE))).toBe(false);
+    } finally {
+      child.kill("SIGKILL");
+    }
+  },
+);
+
+noRoot.each([
+  ["can only be emptied", 0o600],
+  ["can be neither removed nor emptied", 0o400],
+])(
+  "--unpair whose office.json %s says whether the computer is still paired",
+  async (_name, mode) => {
+    const c = paired("");
+    const config = join(c.home, "office.json");
+    // The folder takes no new file, so the files of a run are there already.
+    for (const name of [LOCK_FILE, OS_LOCK_FILE, "activity.log"])
+      writeFileSync(join(c.home, name), "");
+    chmodSync(config, mode);
+    chmodSync(c.home, 0o500);
+    try {
+      const child = start(c.user, { args: ["--unpair"] });
+      const out = await new Response(child.stdout).text();
+      expect(await child.exited).toBe(0);
+      const kept = mode === 0o400;
+      expect(readFileSync(config, "utf8").includes("credential")).toBe(kept);
+      // The last thing it says.
+      expect(out.trim().split("\n").at(-1) === STILL_PAIRED).toBe(kept);
+    } finally {
+      chmodSync(c.home, 0o700);
+    }
+  },
+  10_000,
+);
+
+// The refused frame forgets the pairing inside the socket's handler: an error
+// there ended the companion non-zero, so it started again and was refused
+// again, for ever.
+test.skipIf(!linux)(
+  "a refused companion that cannot remove its credential stops with exit 0",
+  async () => {
+    const c = paired(MCP_DRIVER);
+    const config = join(c.home, "office.json");
+    let hellos = 0;
+    const office = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: (req, server) =>
+        server.upgrade(req) ? undefined : new Response(null, { status: 400 }),
+      websocket: {
+        message(ws) {
+          if (++hellos > 1) return;
+          // A non-empty folder: it can be neither removed nor emptied.
+          rmSync(config);
+          mkdirSync(join(config, "held"), { recursive: true });
+          ws.send(JSON.stringify({ kind: "refused" }));
+        },
+      },
+    });
+    writeFileSync(
+      config,
+      JSON.stringify({
+        origin: `http://127.0.0.1:${office.port}`,
+        credential: "C".repeat(43),
+      }),
+    );
+    const child = start(c.user);
+    try {
+      expect(await child.exited).toBe(0);
+      expect(hellos).toBe(1);
+      expect(existsSync(join(config, "held"))).toBe(true);
+      expect(existsSync(join(c.home, LOCK_FILE))).toBe(false);
+      // The office forgot this computer: nothing to unpair there.
+      const out = await new Response(child.stdout).text();
+      expect(out).not.toContain(STILL_PAIRED);
+      expect(out).not.toContain(OFFICE_KEEPS_COMPUTER);
+    } finally {
+      child.kill("SIGKILL");
+      await office.stop(true);
+    }
+  },
+  10_000,
 );

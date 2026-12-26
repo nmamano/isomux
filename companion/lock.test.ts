@@ -2,8 +2,9 @@
 // the old companion names itself in the hand-over file before it starts the
 // new one, and the new one waits for it instead of stopping as "already
 // running". Real child processes stand in for the other companion.
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -20,6 +21,7 @@ import {
   HANDOVER_FILE,
   LOCK_FILE,
   releaseLock,
+  STOPPED_FILE,
   takeLock,
   writeHandover,
 } from "./lock";
@@ -339,4 +341,145 @@ test("endedWithoutStop: an update's hand-over counts as a stop while it is fresh
   // A fresh hand-over of another process does not cover this one.
   writeHandover(dir, await deadPid());
   expect(endedWithoutStop(dir)).toBe(true);
+});
+
+// Task 047761b1: a stop on purpose that cannot free LOCK_FILE (a virus scanner
+// holds it) names itself in STOPPED_FILE, or Windows' scheduled task would
+// start the companion again after the member's Stop.
+const root0 = process.getuid?.() === 0;
+
+test.skipIf(root0)(
+  "endedWithoutStop: a stop recorded for the pid in companion.pid counts, one of another run does not",
+  async () => {
+    const dir = fresh();
+    mkdirSync(dir, { recursive: true });
+    const gone = await deadPid();
+    writeFileSync(join(dir, LOCK_FILE), String(gone));
+    const stopped = join(dir, STOPPED_FILE);
+    expect(endedWithoutStop(dir)).toBe(true);
+
+    writeFileSync(stopped, String(gone));
+    expect(endedWithoutStop(dir)).toBe(false);
+    // It cannot be read now: a stop, and the task asks again in minutes.
+    chmodSync(stopped, 0o000);
+    expect(endedWithoutStop(dir)).toBe(false);
+    chmodSync(stopped, 0o600);
+
+    // Left from an earlier run, or emptied by takeLock.
+    writeFileSync(stopped, String(gone + 1));
+    expect(endedWithoutStop(dir)).toBe(true);
+    writeFileSync(stopped, "");
+    expect(endedWithoutStop(dir)).toBe(true);
+  },
+);
+
+test("takeLock clears the stop record of an earlier run, and starts also when it cannot", async () => {
+  const dir = fresh();
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, STOPPED_FILE), "12345");
+  expect(await takeLock(dir)).toBe(true);
+  expect(existsSync(join(dir, STOPPED_FILE))).toBe(false);
+
+  // A non-empty folder: it can be neither removed nor emptied.
+  const stuck = fresh();
+  mkdirSync(join(stuck, STOPPED_FILE, "held"), { recursive: true });
+  const sleep = spyOn(Bun, "sleepSync").mockImplementation(() => {});
+  try {
+    expect(await takeLock(stuck)).toBe(true);
+  } finally {
+    sleep.mockRestore();
+  }
+  expect(readFileSync(join(stuck, LOCK_FILE), "utf8")).toBe(
+    String(process.pid),
+  );
+});
+
+// What releaseLock does when companion.pid resists. `pid` is the file's mode
+// and `folder` its folder's: 0500 lets no file in it be removed or made. With
+// `record`, STOPPED_FILE is there already, empty and writable.
+test.skipIf(root0).each([
+  {
+    name: "it cannot be read but can be removed: removed",
+    pid: 0o000,
+    folder: 0o700,
+    record: false,
+    left: null,
+    recorded: null,
+    logs: false,
+  },
+  {
+    name: "it can only be emptied: emptied",
+    pid: 0o600,
+    folder: 0o500,
+    record: false,
+    left: "",
+    recorded: null,
+    logs: false,
+  },
+  {
+    name: "it can be neither removed nor emptied: the stop is recorded",
+    pid: 0o400,
+    folder: 0o500,
+    record: true,
+    left: String(process.pid),
+    recorded: String(process.pid),
+    logs: true,
+  },
+  {
+    name: "it cannot be read either: the stop is recorded",
+    pid: 0o000,
+    folder: 0o500,
+    record: true,
+    left: String(process.pid),
+    recorded: String(process.pid),
+    logs: true,
+  },
+  {
+    name: "the stop cannot be recorded either: logged",
+    pid: 0o400,
+    folder: 0o500,
+    record: false,
+    left: String(process.pid),
+    recorded: null,
+    logs: true,
+  },
+])(
+  "releaseLock never fails and frees the OS lock. companion.pid: $name",
+  async (row) => {
+    const dir = fresh();
+    expect(await takeLock(dir)).toBe(true);
+    const pidFile = join(dir, LOCK_FILE);
+    const stopped = join(dir, STOPPED_FILE);
+    if (row.record) writeFileSync(stopped, "");
+    chmodSync(pidFile, row.pid);
+    chmodSync(dir, row.folder);
+    const sleep = spyOn(Bun, "sleepSync").mockImplementation(() => {});
+    const logged: string[] = [];
+    try {
+      releaseLock(dir, (line) => logged.push(line));
+    } finally {
+      sleep.mockRestore();
+      chmodSync(dir, 0o700);
+      if (existsSync(pidFile)) chmodSync(pidFile, 0o600);
+    }
+    const text = (path: string) =>
+      existsSync(path) ? readFileSync(path, "utf8").trim() : null;
+    expect(text(pidFile)).toBe(row.left);
+    expect(text(stopped)).toBe(row.recorded);
+    expect(logged.length > 0).toBe(row.logs);
+
+    rmSync(pidFile, { force: true });
+    const next = await startHolder(dir, ["--busy-ms", "300"]);
+    expect(next.took).toBe(true);
+  },
+);
+
+test("releaseLock leaves a companion.pid that names another process", async () => {
+  const dir = fresh();
+  expect(await takeLock(dir)).toBe(true);
+  writeFileSync(join(dir, LOCK_FILE), String(other().pid));
+  const before = readFileSync(join(dir, LOCK_FILE), "utf8");
+  releaseLock(dir);
+  expect(readFileSync(join(dir, LOCK_FILE), "utf8")).toBe(before);
+  expect(existsSync(join(dir, STOPPED_FILE))).toBe(false);
 });

@@ -2,7 +2,11 @@
   "sources": [
     {
       "path": "companion/lock.ts",
-      "file": "181d66925c832edf6c8651f639d5d4bbbb0fa2a2f400552d502ba18910619191"
+      "file": "bdab527bf55a1e56ccc9a8feb2a4676bec619a106c7adb7e31cd0c1ec103ac82"
+    },
+    {
+      "path": "companion/files.ts",
+      "file": "13decc90447db3b5c5c17b66178afbea22483b12c592a2ee9323ee44d3bf8827"
     },
     {
       "path": "companion/grants.ts",
@@ -10,7 +14,7 @@
     },
     {
       "path": "companion/shutdown.ts",
-      "file": "1c70262d39f960cea25548bb9a2d34d5df33888dd53c90caf31a4566e6e46dbf"
+      "file": "5652b94d4ac9b918f65ed649c1a68497d69c055dc1c1e3539b49601b9618a3e4"
     },
     {
       "path": "companion/update.ts",
@@ -33,14 +37,14 @@
     {
       "path": "companion/main.ts",
       "symbols": {
-        "main": "a658efcec6ed13331f63d33b94e83b470adc63a33a5ca2bd356eb9cba1ea5959"
+        "main": "d8ad4f1ae99154982b37800bf9783d902c5e9b3bb4f0699fd7a3767d3ed7ade7"
       }
     },
     {
       "path": "companion/core.ts",
       "symbols": {
         "PROMPT_WAIT_MS": "73c8c432fbc3ffb6e52b68cf330fb3dbee27df2e00217f105c5bfa91e77002b1",
-        "createCore": "39e6064838755054cf51f1b3d0e75cfc18566cfa9bb8d5239b99bda06ef9d4a1"
+        "createCore": "f026e1ceb1698d121d1406833d04834bfc29dc6c6b97a6efda17e8a833e14dfd"
       }
     },
     {

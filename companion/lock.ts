@@ -19,6 +19,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { removeOrEmpty } from "./files";
 
 export const LOCK_FILE = "companion.pid";
 // Held with an OS file lock for the companion's life; never deleted
@@ -26,6 +27,8 @@ export const LOCK_FILE = "companion.pid";
 // deleted one).
 export const OS_LOCK_FILE = "companion.lock";
 export const HANDOVER_FILE = "companion.updating";
+// Names a companion that stopped on purpose but could not free LOCK_FILE.
+export const STOPPED_FILE = "companion.stopped";
 // How long a new companion waits for the one it replaces to exit.
 export const HANDOVER_WAIT_MS = 30_000;
 // A hand-over file older than this is left from a failed update: ignored.
@@ -45,13 +48,22 @@ function alive(pid: number): boolean {
   }
 }
 
-function readPid(path: string): number | undefined {
+// The pid a file names, or undefined; "unreadable" for a file that is there
+// and cannot be read.
+function pidIn(path: string): number | "unreadable" | undefined {
   try {
     const pid = Number(readFileSync(path, "utf8").trim());
     return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
-  } catch {
-    return undefined;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? undefined
+      : "unreadable";
   }
+}
+
+function readPid(path: string): number | undefined {
+  const pid = pidIn(path);
+  return pid === "unreadable" ? undefined : pid;
 }
 
 // Takes the OS lock on a file: its release, or undefined when another holder
@@ -266,6 +278,11 @@ export async function takeLock(
     return false;
   }
   writeFileSync(lockPath, String(process.pid));
+  try {
+    removeOrEmpty(join(dir, STOPPED_FILE));
+  } catch {
+    // It names an earlier run, so it says nothing about this one.
+  }
   return true;
 }
 
@@ -276,9 +293,11 @@ function releaseOs(osPath: string): void {
 }
 
 // True when the last companion in `dir` ended with no stop on purpose: every
-// such stop removes LOCK_FILE (releaseLock), so LOCK_FILE names a pid that
-// does not run, and no fresh hand-over names that pid (an update keeps
-// LOCK_FILE for its successor).
+// such stop removes LOCK_FILE or names itself in STOPPED_FILE (releaseLock),
+// so LOCK_FILE names a pid that does not run, STOPPED_FILE does not name it,
+// and no fresh hand-over names that pid (an update keeps LOCK_FILE for its
+// successor). A STOPPED_FILE that cannot be read counts as a stop: the
+// scheduled task asks again in some minutes.
 export function endedWithoutStop(
   dir: string,
   options: { staleMs?: number; now?: () => number } = {},
@@ -287,6 +306,8 @@ export function endedWithoutStop(
   const now = options.now ?? Date.now;
   const holder = readPid(join(dir, LOCK_FILE));
   if (holder === undefined || alive(holder)) return false;
+  const stopped = pidIn(join(dir, STOPPED_FILE));
+  if (stopped === holder || stopped === "unreadable") return false;
   const handoverPath = join(dir, HANDOVER_FILE);
   try {
     if (
@@ -300,11 +321,34 @@ export function endedWithoutStop(
   return true;
 }
 
-// Frees the lock in `dir`. LOCK_FILE goes first, and only when it names this
-// process: freed first, the OS lock could pass to a new companion that writes
-// its pid before this removal deletes it.
-export function releaseLock(dir: string): void {
+// Frees the lock in `dir`; a file that resists stops nothing. LOCK_FILE goes
+// first, and only when it does not name another process: freed first, the OS
+// lock could pass to a new companion that writes its pid before this removal
+// deletes it. A LOCK_FILE that stays would read as a run that ended with no
+// stop, so STOPPED_FILE then names this process.
+export function releaseLock(
+  dir: string,
+  log: (line: string) => void = (line) => console.error(line),
+): void {
   const lockPath = join(dir, LOCK_FILE);
-  if (readPid(lockPath) === process.pid) rmSync(lockPath, { force: true });
-  releaseOs(join(dir, OS_LOCK_FILE));
+  const pid = pidIn(lockPath);
+  let failed: unknown;
+  if (pid === process.pid || pid === "unreadable") {
+    try {
+      removeOrEmpty(lockPath);
+    } catch (error) {
+      failed = error;
+      try {
+        writeFileSync(join(dir, STOPPED_FILE), String(process.pid));
+      } catch (recordError) {
+        failed = recordError;
+      }
+    }
+  }
+  try {
+    releaseOs(join(dir, OS_LOCK_FILE));
+  } catch (error) {
+    failed ??= error;
+  }
+  if (failed) log(`Could not free ${LOCK_FILE}: ${(failed as Error).message}`);
 }

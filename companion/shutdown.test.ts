@@ -1,23 +1,31 @@
 // How the companion stops agent use (shutdown.ts), with recorded steps: the
 // order of one shutdown, the join rules when a second stop comes while one
 // is under way (formal/companion F7 and the refused path), and
-// `--unpair` from the command line (F6).
+// `--unpair` from the command line (F6). A step that fails stops none of the
+// later ones (task 047761b1).
 import { expect, test } from "bun:test";
 import {
   OFFICE_KEEPS_COMPUTER,
+  STILL_PAIRED,
   createShutdown,
   forgetPairing,
   unpairCommand,
+  type ShutdownAfter,
   type ShutdownSteps,
 } from "./shutdown";
 
 type Step = keyof ShutdownSteps;
 
 // Recorded steps. `hold` makes a step wait until the test lets it go, and
-// `during` runs inside a step (a pick the closing icon delivers).
+// `during` runs inside a step (a pick the closing icon delivers). A step in
+// `fail` throws or rejects with its own name; with logThrows, so does each log
+// line.
 function rig(
   over: {
     officeAnswers?: boolean;
+    credentialGone?: boolean;
+    fail?: Step[];
+    logThrows?: boolean;
     hold?: Step[];
     during?: Partial<Record<Step, () => void>>;
   } = {},
@@ -25,12 +33,18 @@ function rig(
   const events: string[] = [];
   const said: string[] = [];
   const logged: string[] = [];
+  // For each log line, the steps that ran before it.
+  const loggedAfter: string[][] = [];
   // At each closeGrants call, the steps that ran before it.
   const grantsClosed: string[][] = [];
   const held = new Map<Step, () => void>();
+  const failing = (name: Step) => {
+    if (over.fail?.includes(name)) throw new Error(`failed:${name}`);
+  };
   const step = async (name: Step) => {
     events.push(name);
     over.during?.[name]?.();
+    failing(name);
     if (over.hold?.includes(name))
       await new Promise<void>((resolve) => held.set(name, resolve));
   };
@@ -39,20 +53,38 @@ function rig(
       await step("unpairOffice");
       return over.officeAnswers ?? true;
     },
-    closeOffice: () => events.push("closeOffice"),
+    closeOffice: () => {
+      events.push("closeOffice");
+      failing("closeOffice");
+    },
     stopDriver: () => step("stopDriver"),
     closeTray: () => step("closeTray"),
-    closeWindows: () => events.push("closeWindows"),
+    closeWindows: () => {
+      events.push("closeWindows");
+      failing("closeWindows");
+    },
     closeGrants: () => {
       grantsClosed.push([...events]);
+      failing("closeGrants");
     },
-    uninstall: () => step("uninstall"),
-    removeLock: () => events.push("removeLock"),
+    uninstall: async () => {
+      await step("uninstall");
+      return over.credentialGone ?? true;
+    },
+    removeLock: () => {
+      events.push("removeLock");
+      failing("removeLock");
+    },
     say: async (text) => {
       events.push("say");
       said.push(text);
+      failing("say");
     },
-    log: (line) => logged.push(line),
+    log: (line) => {
+      logged.push(line);
+      loggedAfter.push([...events]);
+      if (over.logThrows) throw new Error("failed:log");
+    },
     exit: () => events.push("exit"),
   };
   const sd = createShutdown(steps);
@@ -68,6 +100,7 @@ function rig(
     events,
     said,
     logged,
+    loggedAfter,
     grantsClosed,
     until,
     // Lets a held step go on.
@@ -85,6 +118,8 @@ test("Stop: no more calls, no driver, no icon, no windows, then the lock goes an
   void r.sd.shutdown();
   // Set at once: the update and the start read it right after a pick.
   expect(r.sd.started()).toBe(true);
+  // So does the socket's close: no more calls, and the driver begins to stop.
+  expect(r.events).toEqual(["closeOffice", "stopDriver"]);
   await r.exited();
   expect(r.events).toEqual([
     "closeOffice",
@@ -249,57 +284,262 @@ test.each([
 // F5: Unpair and the refused path clear the grants before they remove the
 // credential, so a crash between the two leaves a paired computer, never an
 // unpaired one with the old grants.
-test("forgetting a pairing clears the grants first, then removes the credential", () => {
-  const events: string[] = [];
-  forgetPairing({
-    clearGrants: () => events.push("clearGrants"),
-    removeCredential: () => events.push("removeCredential"),
-  });
-  expect(events).toEqual(["clearGrants", "removeCredential"]);
-});
+// It never throws, since the refused path calls it in a socket handler: it
+// says whether the credential is gone, and logs what failed.
+test.each([
+  ["both work", [], true],
+  ["the clear fails", ["clearGrants"], true],
+  ["the removal fails", ["removeCredential"], false],
+  ["both fail", ["clearGrants", "removeCredential"], false],
+] as const)(
+  "forgetting a pairing, %s: the grants first, then the credential, and the result says whether the credential is gone",
+  (_name, failing, gone) => {
+    for (const logThrows of [false, true]) {
+      const events: string[] = [];
+      const logged: string[] = [];
+      const part = (name: "clearGrants" | "removeCredential") => () => {
+        events.push(name);
+        if ((failing as readonly string[]).includes(name))
+          throw new Error(`failed:${name}`);
+      };
+      const forgot = forgetPairing({
+        clearGrants: part("clearGrants"),
+        removeCredential: part("removeCredential"),
+        log: (line) => {
+          logged.push(line);
+          if (logThrows) throw new Error("failed:log");
+        },
+      });
+      expect(events).toEqual(["clearGrants", "removeCredential"]);
+      expect(forgot).toBe(gone);
+      expect(logged).toHaveLength(failing.length);
+      failing.forEach((name, k) =>
+        expect(logged[k]).toContain(`failed:${name}`),
+      );
+    }
+  },
+);
 
-test("a failed grant clear still removes the credential, and the error goes on", () => {
-  const events: string[] = [];
-  const failure = new Error("disk full");
-  let thrown: unknown;
-  try {
-    forgetPairing({
-      clearGrants: () => {
-        events.push("clearGrants");
-        throw failure;
-      },
-      removeCredential: () => events.push("removeCredential"),
+// Task 047761b1. An error that leaves the shutdown ends the process non-zero,
+// and the watchdog or launchd starts the companion again: agents could use the
+// computer after a Stop.
+const STOP_STEPS = [
+  "closeOffice",
+  "stopDriver",
+  "closeTray",
+  "closeWindows",
+  "removeLock",
+  "exit",
+] as const;
+const UNPAIR_STEPS = [
+  "unpairOffice",
+  "closeOffice",
+  "stopDriver",
+  "closeTray",
+  "closeWindows",
+  "uninstall",
+  "removeLock",
+  "exit",
+] as const;
+const stops: [string, ShutdownAfter, readonly Step[]][] = [
+  ["Stop", {}, STOP_STEPS],
+  ["Unpair", { unpair: true, tellOffice: true }, UNPAIR_STEPS],
+];
+
+test.each(
+  stops.flatMap(([name, after, all]) =>
+    (["closeGrants", ...all] as Step[])
+      .filter((s) => s !== "exit")
+      .map((failed) => [name, failed, after, all] as const),
+  ),
+)(
+  "%s with a failed %s: the error is logged, every other step still runs in order, and the companion exits",
+  async (_name, failed, after, all) => {
+    const r = rig({ fail: [failed] });
+    void r.sd.shutdown(after);
+    await r.exited();
+    expect(r.events.filter((e) => e !== "say")).toEqual([...all]);
+    expect(r.grantsClosed).toHaveLength(1);
+    expect(
+      r.logged.filter((line) => line.includes(`failed:${failed}`)),
+    ).toHaveLength(1);
+  },
+);
+
+test.each(stops)(
+  "%s with every step and every log line failing: all steps still run, once, and the companion exits",
+  async (_name, after, all) => {
+    const r = rig({
+      fail: ["closeGrants", ...all.filter((s) => s !== "exit"), "say"],
+      logThrows: true,
     });
-  } catch (error) {
-    thrown = error;
-  }
-  expect(thrown).toBe(failure);
-  expect(events).toEqual(["clearGrants", "removeCredential"]);
+    void r.sd.shutdown({ message: "a message", ...after });
+    await r.exited();
+    expect(r.events.filter((e) => e !== "say")).toEqual([...all]);
+    // The message was tried.
+    expect(r.said).toHaveLength(1);
+  },
+);
+
+// What the member reads after an Unpair. With the credential kept, the
+// companion connects again at its next start, unless the office forgot the
+// computer: then the office refuses it, and nothing more is to do. The
+// activity log is the member's too, so it states only what came true, once
+// the result is in.
+const FATAL = "The companion stopped: x";
+const REFUSED = "refused";
+const menuUnpair = { unpair: true, tellOffice: true };
+const refusedStop = { unpair: true, message: REFUSED };
+const unpairRows: {
+  name: string;
+  first: ShutdownAfter;
+  joined?: ShutdownAfter[];
+  officeAnswers?: boolean;
+  gone: boolean;
+  said: string[];
+  // Which of the two outcome texts the log holds.
+  logs?: string;
+}[] = [
+  {
+    name: "Unpair, the office answered, the credential stays: the office refuses it from now on",
+    first: menuUnpair,
+    gone: false,
+    said: [],
+  },
+  {
+    name: "Unpair, no answer, the credential is gone",
+    first: menuUnpair,
+    officeAnswers: false,
+    gone: true,
+    said: [OFFICE_KEEPS_COMPUTER],
+    logs: OFFICE_KEEPS_COMPUTER,
+  },
+  {
+    name: "Unpair, no answer, the credential stays",
+    first: menuUnpair,
+    officeAnswers: false,
+    gone: false,
+    said: [STILL_PAIRED],
+    logs: STILL_PAIRED,
+  },
+  {
+    name: "Unpair joined to a Stop, the credential stays",
+    first: {},
+    joined: [menuUnpair],
+    gone: false,
+    said: [STILL_PAIRED],
+    logs: STILL_PAIRED,
+  },
+  {
+    name: "Unpair joined to a fatal error, the credential is gone",
+    first: { message: FATAL },
+    joined: [menuUnpair],
+    gone: true,
+    said: [FATAL],
+    logs: OFFICE_KEEPS_COMPUTER,
+  },
+  {
+    name: "Unpair joined to a fatal error, the credential stays",
+    first: { message: FATAL },
+    joined: [menuUnpair],
+    gone: false,
+    said: [STILL_PAIRED],
+    logs: STILL_PAIRED,
+  },
+  {
+    name: "refused, the credential stays",
+    first: refusedStop,
+    gone: false,
+    said: [REFUSED],
+  },
+  {
+    name: "refused joined to a Stop, the credential stays",
+    first: {},
+    joined: [refusedStop],
+    gone: false,
+    said: [REFUSED],
+  },
+  {
+    name: "refused, then Unpair, both joined to a Stop, the credential stays",
+    first: {},
+    joined: [refusedStop, menuUnpair],
+    gone: false,
+    said: [REFUSED],
+  },
+  {
+    name: "Unpair, then refused, both joined to a Stop, the credential stays",
+    first: {},
+    joined: [menuUnpair, refusedStop],
+    gone: false,
+    said: [REFUSED],
+  },
+];
+test.each(unpairRows.map((row) => [row.name, row] as const))(
+  "what the member is told: %s",
+  async (_name, row) => {
+    const r = rig({
+      officeAnswers: row.officeAnswers,
+      credentialGone: row.gone,
+      hold: ["stopDriver"],
+    });
+    void r.sd.shutdown(row.first);
+    await r.until(() => r.events.includes("stopDriver"), "driver stop");
+    for (const after of row.joined ?? []) void r.sd.shutdown(after);
+    await r.release("stopDriver");
+    await r.exited();
+    expect(r.events).toContain("uninstall");
+    expect(r.said).toEqual(row.said);
+    const outcomes = r.logged.flatMap((line, i) =>
+      line === STILL_PAIRED || line === OFFICE_KEEPS_COMPUTER
+        ? [{ line, known: r.loggedAfter[i]?.includes("uninstall") }]
+        : [],
+    );
+    expect(outcomes).toEqual(row.logs ? [{ line: row.logs, known: true }] : []);
+  },
+);
+
+test("an Unpair whose uninstall fails with no result counts as still paired", async () => {
+  const r = rig({ officeAnswers: false, fail: ["uninstall"] });
+  void r.sd.shutdown(menuUnpair);
+  await r.exited();
+  expect(r.said).toEqual([STILL_PAIRED]);
 });
 
 // `isomux-companion --unpair`.
-function cli(platform: NodeJS.Platform, lockFree: boolean) {
+type CliStep = "takeLock" | "stopDriver" | "uninstall" | "removeLock" | "say";
+function cli(
+  platform: NodeJS.Platform,
+  lockFree: boolean,
+  over: { fail?: CliStep; credentialGone?: boolean } = {},
+) {
   const events: string[] = [];
   const said: string[] = [];
+  const logged: string[] = [];
+  const step = (name: CliStep) => {
+    events.push(name);
+    if (over.fail === name) throw new Error(`failed:${name}`);
+  };
   const done = unpairCommand({
     platform,
     takeLock: async () => {
-      events.push("takeLock");
+      step("takeLock");
       return lockFree;
     },
     stopDriver: async () => {
-      events.push("stopDriver");
+      step("stopDriver");
     },
     uninstall: async () => {
-      events.push("uninstall");
+      step("uninstall");
+      return over.credentialGone ?? true;
     },
-    removeLock: () => events.push("removeLock"),
+    removeLock: () => step("removeLock"),
     say: async (text) => {
-      events.push("say");
       said.push(text);
+      step("say");
     },
+    log: (line) => logged.push(line),
   });
-  return { done, events, said };
+  return { done, events, said, logged };
 }
 
 test.each(["win32", "darwin"] as const)(
@@ -329,3 +569,40 @@ test.each([
     expect(r.said).toHaveLength(1);
   },
 );
+
+test.each(["stopDriver", "uninstall", "removeLock", "say"] as const)(
+  "--unpair with a failed %s: the error is logged, and the other steps still run",
+  async (failed) => {
+    const r = cli("darwin", true, { fail: failed });
+    await r.done;
+    expect(r.events).toEqual([
+      "takeLock",
+      "stopDriver",
+      "uninstall",
+      "removeLock",
+      "say",
+    ]);
+    expect(r.logged.filter((l) => l.includes(`failed:${failed}`))).toHaveLength(
+      1,
+    );
+    // An uninstall with no result counts as still paired.
+    if (failed === "uninstall") expect(r.said).toEqual([STILL_PAIRED]);
+    else expect(r.said).not.toEqual([STILL_PAIRED]);
+  },
+);
+
+test("--unpair that cannot remove the credential says that the computer is still paired", async () => {
+  const r = cli("win32", true, { credentialGone: false });
+  await r.done;
+  expect(r.events).toContain("removeLock");
+  expect(r.said).toEqual([STILL_PAIRED]);
+});
+
+// main().catch tells the member. With no lock, a companion may run.
+test("--unpair whose lock check fails removes nothing, and the error goes on", async () => {
+  const r = cli("win32", true, { fail: "takeLock" });
+  let thrown: unknown;
+  await r.done.catch((error: unknown) => (thrown = error));
+  expect((thrown as Error).message).toBe("failed:takeLock");
+  expect(r.events).toEqual(["takeLock"]);
+});

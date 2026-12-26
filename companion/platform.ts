@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { removeOrEmpty } from "./files";
 import { ICON_PNG_BASE64 } from "./icon";
 import { COMPANION_AUMID } from "./ui-runner";
 import { REG, systemProgram } from "./windows-system";
@@ -47,7 +48,8 @@ export interface Platform {
   // Copies the running program to installedExe (unless it runs from
   // there, or it is bun itself) and makes it start at every sign-in.
   install(): Promise<void>;
-  // Removes the start at sign-in.
+  // Removes the start at sign-in. A part that fails is logged, and the others
+  // still run.
   uninstall(): Promise<void>;
 }
 
@@ -245,7 +247,13 @@ export function createPlatform(deps: PlatformDeps): Platform {
         chmodSync(plist, 0o644);
       },
       async uninstall() {
-        rmSync(plist, { force: true });
+        try {
+          removeOrEmpty(plist);
+        } catch (error) {
+          deps.log?.(
+            `Could not remove the start at login: ${(error as Error).message}`,
+          );
+        }
       },
     };
   }
@@ -333,9 +341,40 @@ export function createPlatform(deps: PlatformDeps): Platform {
           ]);
       },
       async uninstall() {
-        await deps.run([REG(), "delete", RUN_KEY, "/v", RUN_VALUE, "/f"]);
-        await deps.run([SCHTASKS(), "/Delete", "/TN", RESTART_TASK_NAME, "/F"]);
-        await deps.run([REG(), "delete", AUMID_KEY, "/f"]);
+        const remove = async (what: string, cmd: string[]) => {
+          try {
+            const code = await deps.run(cmd);
+            if (code !== 0)
+              deps.log?.(
+                `${what} was not there or could not be removed (exit code ${code}).`,
+              );
+          } catch (error) {
+            deps.log?.(
+              `${what} could not be removed: ${(error as Error).message}`,
+            );
+          }
+        };
+        await remove("The start at sign-in", [
+          REG(),
+          "delete",
+          RUN_KEY,
+          "/v",
+          RUN_VALUE,
+          "/f",
+        ]);
+        await remove("The scheduled task", [
+          SCHTASKS(),
+          "/Delete",
+          "/TN",
+          RESTART_TASK_NAME,
+          "/F",
+        ]);
+        await remove("The companion's name in Windows", [
+          REG(),
+          "delete",
+          AUMID_KEY,
+          "/f",
+        ]);
       },
     };
   }

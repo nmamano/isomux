@@ -16,7 +16,11 @@ import {
   type ComputerUnpaired,
 } from "../../shared/computer-protocol.ts";
 import type { PromptAnswer } from "../../companion/core.ts";
-import { HANDOVER_FILE, LOCK_FILE } from "../../companion/lock.ts";
+import {
+  HANDOVER_FILE,
+  LOCK_FILE,
+  STOPPED_FILE,
+} from "../../companion/lock.ts";
 import type { TrayCommand } from "../../companion/tray.ts";
 
 // PromptAnswer, TrayCommand and the frame kinds exist only as types. Each
@@ -131,9 +135,10 @@ describe("Companion.tla conformance", () => {
     expect(specSet("TRAY_COMMANDS")).toEqual(sorted(Object.keys(COMMANDS)));
   });
 
-  it("copies the lock and hand-over file names of companion/lock.ts", () => {
+  it("copies the lock, hand-over and stop file names of companion/lock.ts", () => {
     expect(specString("LOCK_FILE")).toBe(LOCK_FILE);
     expect(specString("HANDOVER_FILE")).toBe(HANDOVER_FILE);
+    expect(specString("STOPPED_FILE")).toBe(STOPPED_FILE);
   });
 
   it("copies the socket frame kinds", () => {
@@ -148,6 +153,7 @@ describe("Companion.tla conformance", () => {
     "TRAY_COMMANDS",
     "LOCK_FILE",
     "HANDOVER_FILE",
+    "STOPPED_FILE",
     "FRAME_KINDS",
   ])("uses %s in the model", (name) => {
     const model = code(source.slice(source.indexOf(END) + END.length));

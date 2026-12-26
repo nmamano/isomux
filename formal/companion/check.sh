@@ -116,12 +116,22 @@ declare -A expects=(
   [MCFixedCardCrash]=""
   [MCCardAnyId]=CardOwn
   [MCCardNoExpiry]=CardShortLife
+  [MCFixedFail]=""
+  [MCFixedFailMac]=""
+  [MCFailUncaught]=StopWins
+  [MCFailUncaughtMac]=StopWins
+  [MCFailUnmarked]=StopWins
+  [MCFailSaysUnpaired]=UnpairTold
+  [MCFailAskedOnly]=UnpairTold
+  [MCFailAnsweredOnly]=UnpairTold
 )
 quick=(MCCrashAfterStop MCNoFifo MCClickAnyTime MCAnyStart MCCardAnyId
-  MCCardNoExpiry)
+  MCCardNoExpiry MCFailUncaught MCFailUncaughtMac MCFailUnmarked
+  MCFailSaysUnpaired MCFailAskedOnly MCFailAnsweredOnly)
 witnesses=(Win:W_Updated Win:W_StopInUpdate Win:W_Replaced Win:W_PromptAct
   Win:W_WdRestart Win:W_TaskRestart Win:W_Refused Win:W_CliUnpair Win:W_UnpairDone
-  Mac:W_Updated Mac:W_LaunchdRestart Card:W_CardAct)
+  Mac:W_Updated Mac:W_LaunchdRestart Card:W_CardAct Fail:W_SaysPaired
+  Fail:W_StopKept)
 
 if [ $# -gt 0 ] && [ "$1" != --all ]; then
   for name in "$@"; do
@@ -132,7 +142,7 @@ else
   for name in "${quick[@]}"; do check "$name" "${expects[$name]}"; done
   for pw in "${witnesses[@]}"; do check_witness "${pw%%:*}" "${pw#*:}"; done
   if [ "${1:-}" = --all ]; then
-    for name in MCFixedCore MCFixedCoreMac MCFixedCli MCFixedUpdWin MCFixedUpdTask MCFixedUpdMac MCFixedCard MCFixedCardCrash; do
+    for name in MCFixedCore MCFixedCoreMac MCFixedCli MCFixedUpdWin MCFixedUpdTask MCFixedUpdMac MCFixedCard MCFixedCardCrash MCFixedFail MCFixedFailMac; do
       check "$name" ""
     done
   fi
