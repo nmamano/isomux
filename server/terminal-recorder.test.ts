@@ -20,6 +20,7 @@ import {
   terminalRecordingPath,
   type TerminalRecording,
 } from "./terminal-recorder.ts";
+import { isSafeId, requireSafeId } from "./safe-id.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -52,7 +53,7 @@ function bed(
     flushMs: 1_000_000,
     ...(opts.capBytes === undefined ? {} : { capBytes: opts.capBytes }),
   });
-  const file = () => terminalRecordingPath(rec.id, root)!;
+  const file = () => terminalRecordingPath(requireSafeId(rec.id), root)!;
   const read = () => parseTerminalRecording(readFileSync(file(), "utf8"));
   return {
     root,
@@ -252,7 +253,7 @@ setTimeout(() => {}, 10_000);
     expect(listed.map((r) => r.agentId).sort()).toEqual(["agent-1", "agent-2"]);
     for (const { id } of listed) {
       const { events } = parseTerminalRecording(
-        readFileSync(terminalRecordingPath(id, root)!, "utf8"),
+        readFileSync(terminalRecordingPath(requireSafeId(id), root)!, "utf8"),
       );
       expect(outputText(events)).toBe("$ before stop");
       expect(events.at(-1)?.slice(1)).toEqual(["x", "end"]);
@@ -365,9 +366,9 @@ describe("reading recordings back", () => {
 
   it("resolves only a recording id to a path, never a path outside", () => {
     const root = "/state";
-    expect(terminalRecordingPath("tr-0123456789abcdef", root)).toBe(
-      join(root, TERMINAL_RECORDINGS_DIR, "tr-0123456789abcdef.cast"),
-    );
+    expect(
+      terminalRecordingPath(requireSafeId("tr-0123456789abcdef"), root),
+    ).toBe(join(root, TERMINAL_RECORDINGS_DIR, "tr-0123456789abcdef.cast"));
     for (const id of [
       "../x",
       "tr-0123456789abcdef/../../etc",
@@ -376,7 +377,7 @@ describe("reading recordings back", () => {
       "tr-0123456789abcdef0",
       "",
     ])
-      expect(terminalRecordingPath(id, root), id).toBeNull();
+      expect(isSafeId(id) && terminalRecordingPath(id, root), id).toBeFalsy();
   });
 
   it("parses a recording a crash cut off, and refuses one without a header", async () => {

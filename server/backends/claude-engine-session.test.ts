@@ -41,6 +41,7 @@ import {
   type SdkClient,
 } from "./claude.ts";
 import type { CreateSessionOptions } from "./types.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 const SID = "c1a0de55-0000-4000-8000-000000000001";
 const AGENT = "agent-claude-engine-session";
@@ -131,7 +132,7 @@ describe("a resumed Claude session on a local host", () => {
       entries: claudeBackend.sessionFiles!(SID, { cwd: f.cwd, env: f.env })!
         .entries,
       agentStore: f.agentStore,
-      sessionId: SID,
+      sessionId: requireSafeId(SID),
     });
     rmSync(f.root, { recursive: true });
     const sdk = new LookingSdkClient(f.root);
@@ -187,7 +188,7 @@ describe("a resumed Claude session on a local host", () => {
       entries: claudeBackend.sessionFiles!(SID, { cwd: f.cwd, env: f.env })!
         .entries,
       agentStore: f.agentStore,
-      sessionId: SID,
+      sessionId: requireSafeId(SID),
     });
     rmSync(f.root, { recursive: true });
     const order: string[] = [];

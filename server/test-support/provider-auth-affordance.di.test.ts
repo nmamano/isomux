@@ -42,6 +42,7 @@ import {
   setTestManagedOfficeEnv,
 } from "./managed-office-env.ts";
 import type { AgentEvent } from "../internal-types.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 afterEach(() => {
   clearTestManagedOfficeEnv();
@@ -1832,7 +1833,7 @@ describe("Claude auth-error status checks", () => {
       expect(
         getSessionClaudeConfigDir(agentId, fake.sessions[0].sessionId),
       ).toBe(oldRoot);
-      await mgr.resume(agentId, fake.sessions[0].sessionId);
+      await mgr.resume(agentId, requireSafeId(fake.sessions[0].sessionId));
       expect(fake.sessions.at(-1)?.opts.env?.CLAUDE_CONFIG_DIR).toBe(oldRoot);
       expect(
         getSessionClaudeConfigDir(agentId, fake.sessions[0].sessionId),
@@ -1916,7 +1917,7 @@ describe("Claude auth-error status checks", () => {
       const guidance = (await guidanceEvent).entry;
       expect(guidance.metadata?.providerLogin).toBe("claude");
       // Explicit resume exercises the same replacement used after interrupt.
-      await mgr.resume(agentId, oldSession.sessionId);
+      await mgr.resume(agentId, requireSafeId(oldSession.sessionId));
       expect(fake.sessions.at(-1)?.opts.env?.CLAUDE_CONFIG_DIR).toBe(
         join(STATE_ROOT, "old-office-claude"),
       );

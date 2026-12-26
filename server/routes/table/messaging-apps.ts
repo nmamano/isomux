@@ -140,6 +140,7 @@ export const MESSAGING_APP_ROUTES: readonly RouteDef[] = [
     opId: "messaging.read",
     method: "GET",
     path: "/api/messaging/routes/:routeId/messages",
+    query: ["limit"],
     auth: agentSelf(cap("self:affordance", "agentTokenSender")),
     tokenArea: { area: "asks", level: "read" },
     emits: [],

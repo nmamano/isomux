@@ -143,6 +143,7 @@ The model also found two gaps that are now fixed: a schedule with no target agen
 - The secret proxy, the safety hooks (not a boundary), rate limits, data at rest, the owner recovery socket (root only), browser control of tabs a member offers, and the paired computer.
 - What an app's code does with the requests of its users. An app is code that runs as the OS user, so the model counts its registration as a shell.
 - WhatsApp and Discord routes: they are outside text that a member routes to an agent, as a webhook is.
+- The step from a permitted call to the data it opens. `server/test-support/routes-request-ids*.test.ts` tests it: it sends each API route that takes an id the ids of other members' items and ids of no valid shape.
 - Liveness: every property is a safety property.
 - The engines. An agent's stop is its tool list; whether an engine keeps to it is the subject of the engine checks, not of this model.
 

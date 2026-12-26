@@ -36,7 +36,9 @@ import {
   limitsRefusalMessage,
   noContent,
   ok,
+  safeIdOf,
   type RouteHandler,
+  unknownId,
 } from "../executor.ts";
 import type { ApiTokenLimits } from "../../../shared/api-token-limits.ts";
 import type { Identity } from "../../identity/index.ts";
@@ -53,7 +55,6 @@ import type {
   AppView,
   SendMessageReq,
   EditMessageReq,
-  ResumeReq,
   NewConversationReq,
   HandoffReq,
   RunCommandReq,
@@ -65,7 +66,7 @@ import type {
 } from "../../internal-types.ts";
 // Pure format parser (no state) - safe for a leaf handler module to import.
 import { parseDeliverAt } from "../../scheduled-messages.ts";
-import { isSafeId } from "../../safe-id.ts";
+import type { SafeId } from "../../safe-id.ts";
 import { USER_CLIENT_MESSAGE_ID_MAX } from "../../user-send-dedupe.ts";
 import type { ScheduleResult, CancelResult } from "../../scheduled-messages.ts";
 import {
@@ -312,9 +313,9 @@ export interface ConversationDeps {
     text: string,
     caller: CommandCaller,
   ): Promise<RunCommandOutcome>;
-  resume(agentId: string, sessionId: string): void;
+  resume(agentId: string, sessionId: SafeId): void;
   // Whether the session is one of this agent's.
-  hasSession(agentId: string, sessionId: string): boolean;
+  hasSession(agentId: string, sessionId: SafeId): boolean;
   listSessions(agentId: string): {
     sessions: SessionInfo[];
     currentSessionId: string | null;
@@ -948,17 +949,10 @@ export function conversationHandlers(
     },
 
     "agents.resume": (ctx) => {
-      const b = (ctx.body ?? {}) as Partial<ResumeReq>;
-      if (typeof b.sessionId !== "string" || b.sessionId.length === 0) {
-        return fail(422, "invalid_request", "sessionId is required");
-      }
-      // The id names files. An unknown id and another agent's get one answer.
-      if (
-        !isSafeId(b.sessionId) ||
-        !deps.hasSession(ctx.params.id, b.sessionId)
-      )
-        return fail(404, "not_found", "no such session for this agent");
-      deps.resume(ctx.params.id, b.sessionId);
+      const sessionId = safeIdOf(ctx, "sessionId");
+      if (!deps.hasSession(ctx.params.id, sessionId))
+        return unknownId(ctx, "sessionId");
+      deps.resume(ctx.params.id, sessionId);
       return noContent();
     },
 

@@ -36,7 +36,10 @@ import {
   type ProviderAccountScope,
   type StepAskRequest,
 } from "../shared/types.ts";
-import type { OfficeSettingsRes } from "../shared/contract-shapes.ts";
+import type {
+  AskStepReq,
+  OfficeSettingsRes,
+} from "../shared/contract-shapes.ts";
 import type { LogMessage } from "../shared/i18n/log-message.ts";
 import type { GhostVariant } from "../shared/avatar.ts";
 import type { MemberPack } from "../shared/pack-fit.ts";
@@ -434,7 +437,7 @@ const STEP_KEYS: Record<AskStep["kind"], readonly string[]> = {
   "member-os-user": ["kind", "username", "on", "osUser", "existing"],
   "browser-access": ["kind", "browserId", "set"],
   "app-public": ["kind", "name"],
-};
+} satisfies Record<AskStep["kind"], readonly (keyof AskStepReq)[]>;
 
 // The longest a create waits for the clock to pass a stored stamp.
 const MAX_CLOCK_WAIT_MS = 5;

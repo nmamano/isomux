@@ -12,7 +12,7 @@ import type { ExecutorAudit } from "./audit.ts";
 // table for the migrated /api surface. Given a matched route + a resolved
 // identity, it runs:
 //
-//   authorize(route.auth) -> route preconditions -> idempotency.run(handler) -> render
+//   authorize(route.auth) -> route safeIds -> route preconditions -> idempotency.run(handler) -> render
 //
 // ORDER MATTERS: authorize + preconditions run on EVERY
 // call and are NEVER cached, so a transient permission / last-owner / invite-
@@ -29,7 +29,8 @@ import type { ExecutorAudit } from "./audit.ts";
 // internal-docs/generic-runtime-refactor.md -> Conventions (Error envelope,
 // Idempotency, Two-stage authorization, Double-signal).
 
-import type { RouteAuth, RoutePrecondition } from "./table.ts";
+import type { RouteAuth, RouteDef, RoutePrecondition } from "./table.ts";
+import type { SafeIdField } from "./route-def.ts";
 import type { RouteMatch } from "./match.ts";
 import type { Identity } from "../identity/index.ts";
 import { agentWriteRefusal } from "../identity/agent-fit.ts";
@@ -54,6 +55,7 @@ import {
   type ApiTokenLimits,
 } from "../../shared/api-token-limits.ts";
 import type { DecisionAnswer } from "../policy/core.ts";
+import { isSafeId, type SafeId } from "../safe-id.ts";
 
 // A typed union so resource handlers do not construct a Response; the executor
 // renders it (status, envelope, idempotency storage). `file` is for byte/stream
@@ -185,6 +187,9 @@ export interface RouteHandlerContext {
   // The calling agent itself, on a route with `agent: true` (RouteAuth): the
   // executor sets it after authorization. Read it with agentIdOf.
   agentId?: string;
+  // The checked fields of the row's `safeIds`: the executor sets it after
+  // authorization. Read one with safeIdOf or optionalSafeIdOf.
+  safeIds?: ReadonlyMap<string, CheckedId>;
   // The request's credential read again now and every check authorizeRoute
   // ran before the handler run again on it, with the live office: for a
   // handler that waits (a lock, a queue) before its effect. The identity as it
@@ -237,6 +242,79 @@ export function agentIdOf(ctx: RouteHandlerContext): string {
   if (ctx.agentId === undefined)
     throw new Error("agentIdOf on a route without agent: true");
   return ctx.agentId;
+}
+
+// A field of the row's `safeIds`, as the executor checked it. Throws (500
+// internal) for a name the row does not declare and for an absent field.
+export function safeIdOf(ctx: RouteHandlerContext, name: string): SafeId {
+  const id = optionalSafeIdOf(ctx, name);
+  if (id === null) throw new Error(`the request has no safe id "${name}"`);
+  return id;
+}
+
+// The same for an `optional` field: null when the request has none.
+export function optionalSafeIdOf(
+  ctx: RouteHandlerContext,
+  name: string,
+): SafeId | null {
+  return safeIdEntry(ctx, name).id;
+}
+
+// The 404 for an unknown id: the one the executor gives for a bad shape.
+export function unknownId(
+  ctx: RouteHandlerContext,
+  name: string,
+): HandlerResult {
+  const { unknown } = safeIdEntry(ctx, name);
+  return fail(404, unknown.code, unknown.message);
+}
+
+interface CheckedId {
+  id: SafeId | null;
+  unknown: SafeIdField["unknown"];
+}
+
+function safeIdEntry(ctx: RouteHandlerContext, name: string): CheckedId {
+  const entry = ctx.safeIds?.get(name);
+  if (!entry) throw new Error(`"${name}" is not in the route's safeIds`);
+  return entry;
+}
+
+// Checks the row's `safeIds` on the request: the ids, or the refusal.
+function readSafeIds(
+  route: RouteDef,
+  ctx: RouteHandlerContext,
+): ReadonlyMap<string, CheckedId> | { refusal: HandlerResult } {
+  const checked = new Map<string, CheckedId>();
+  for (const [name, field] of Object.entries(route.safeIds ?? {})) {
+    let value: unknown;
+    if (field.in === "path") value = ctx.params[name];
+    else if (field.in === "query") value = ctx.query.get(name) ?? undefined;
+    else {
+      const { body } = ctx;
+      const isObject =
+        typeof body === "object" && body !== null && !Array.isArray(body);
+      if (isObject) value = (body as Record<string, unknown>)[name];
+      if (
+        value === undefined
+          ? !field.optional || (body !== undefined && !isObject)
+          : typeof value !== "string" || value === ""
+      )
+        return {
+          refusal: fail(422, "invalid_request", `${name} is required`),
+        };
+    }
+    if (value === undefined && field.optional) {
+      checked.set(name, { id: null, unknown: field.unknown });
+      continue;
+    }
+    if (typeof value !== "string" || !isSafeId(value))
+      return {
+        refusal: fail(404, field.unknown.code, field.unknown.message),
+      };
+    checked.set(name, { id: value, unknown: field.unknown });
+  }
+  return checked;
 }
 
 export type RouteHandler = (
@@ -481,6 +559,55 @@ export function authorizeRoute(
   return null;
 }
 
+// The request's query as the handler gets it: a read of a name the row does
+// not declare (RouteDef.query) throws, as a declared precondition with no
+// enforcer does. keys() and toString() give every name, so a handler can
+// refuse the unknown ones.
+class DeclaredQuery extends URLSearchParams {
+  readonly #opId: string;
+  readonly #names: ReadonlySet<string>;
+
+  constructor(query: URLSearchParams, route: RouteDef) {
+    super(query);
+    this.#opId = route.opId;
+    this.#names = new Set(route.query);
+  }
+
+  #declared(name: string): string {
+    if (!this.#names.has(name))
+      throw new Error(
+        `query parameter "${name}" is not declared (route ${this.#opId})`,
+      );
+    return name;
+  }
+
+  override get(name: string): string | null {
+    return super.get(this.#declared(name));
+  }
+  override getAll(name: string): string[] {
+    return super.getAll(this.#declared(name));
+  }
+  override has(name: string, value?: string): boolean {
+    this.#declared(name);
+    return value === undefined ? super.has(name) : super.has(name, value);
+  }
+  override forEach(
+    callback: (value: string, key: string, parent: URLSearchParams) => void,
+  ): void {
+    for (const [key, value] of this.entries()) callback(value, key, this);
+  }
+  override *entries(): URLSearchParamsIterator<[string, string]> {
+    for (const [key, value] of super.entries())
+      yield [this.#declared(key), value];
+  }
+  override *values(): URLSearchParamsIterator<string> {
+    for (const [, value] of this.entries()) yield value;
+  }
+  override [Symbol.iterator](): URLSearchParamsIterator<[string, string]> {
+    return this.entries();
+  }
+}
+
 // The answer when the request's credential no longer admits it: the front
 // door's 401.
 function credentialRefusal(): HandlerResult {
@@ -577,7 +704,7 @@ export async function executeRoute(
     params,
     body,
     rawBody,
-    query: url.searchParams,
+    query: new DeclaredQuery(url.searchParams, route),
     req,
     callerSessionIdHash: opts.callerSessionIdHash,
     via: opts.via,
@@ -621,6 +748,10 @@ export async function executeRoute(
     }
     ctx.agentId = identity.agentId;
   }
+
+  const safeIds = readSafeIds(route, ctx);
+  if ("refusal" in safeIds) return render(safeIds.refusal);
+  ctx.safeIds = safeIds;
 
   // A handler that reads the body itself (multipart, binary) gets it only
   // after the credential is read and authorized again at its end; a refusal

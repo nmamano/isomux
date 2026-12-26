@@ -78,10 +78,12 @@ import {
   saveAgentHistory,
   setSessionClaudeConfigDir,
 } from "../persistence.ts";
+import { STATE_ROOT } from "../config.ts";
 import { AGENT_ROOT } from "../split/roots.ts";
 import { createMember, deleteUserById } from "../users.ts";
 import { removeManagedUserEnv, writeManagedUserEnv } from "../user-env.ts";
 import { isolateMember, type IsolatedMember } from "./member-host-fixture.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 const SESSION = "5e551011-aaaa-4bbb-8ccc-0123456789ab";
 const THREAD = "019e0000-1111-7222-8333-444455556666";
@@ -432,8 +434,8 @@ describe("a conversation that engine-sessions links", () => {
     other = `agent-${crypto.randomUUID()}`;
     setSessionClaudeConfigDir(agentId, SESSION, null);
     scratch.push(
-      agentStoreDir(AGENT_ROOT, agentId),
-      agentStoreDir(AGENT_ROOT, other),
+      agentStoreDir(AGENT_ROOT, requireSafeId(agentId)),
+      agentStoreDir(AGENT_ROOT, requireSafeId(other)),
     );
   });
   afterEach(() => {
@@ -454,7 +456,7 @@ describe("a conversation that engine-sessions links", () => {
     join(projectDir(root), `${session}.jsonl`);
   const result = (root: string) => join(projectDir(root), SESSION, "r.txt");
   const store = (id = agentId, session = SESSION) =>
-    sessionStoreDir(AGENT_ROOT, id, session);
+    sessionStoreDir(AGENT_ROOT, requireSafeId(id), requireSafeId(session));
   const kept = (id = agentId, session = SESSION) =>
     join(store(id, session), `${session}.jsonl`);
   const put = (root: string, text: string, session = SESSION) => {
@@ -467,8 +469,8 @@ describe("a conversation that engine-sessions links", () => {
       {
         root: projectDir(root),
         entries: [`${session}.jsonl`, `${session}/`],
-        agentStore: agentStoreDir(AGENT_ROOT, id),
-        sessionId: session,
+        agentStore: agentStoreDir(AGENT_ROOT, requireSafeId(id)),
+        sessionId: requireSafeId(session),
       },
       fs,
     );
@@ -510,7 +512,9 @@ describe("a conversation that engine-sessions links", () => {
       staged.deleteOfficeCopies();
       expect(existsSync(file(root))).toBe(false);
       expect(existsSync(result(root))).toBe(false);
-      expect(existsSync(agentStoreDir(AGENT_ROOT, agentId))).toBe(false);
+      expect(
+        existsSync(agentStoreDir(AGENT_ROOT, requireSafeId(agentId))),
+      ).toBe(false);
     });
 
     // MUTANTS: any file with a name in the store moves, whatever its other
@@ -595,6 +599,31 @@ describe("a conversation that engine-sessions links", () => {
     expect(planMemberMove(alice, [agent()]).stored).toHaveLength(1);
     setSessionClaudeConfigDir(agentId, SESSION, join(home(), ".claude"));
     expect(planMemberMove(alice, [agent()]).stored ?? []).toEqual([]);
+  });
+
+  // A key of sessions.json that is no file name: no path is made of it, so
+  // the owner hears of it by the file that names it.
+  it("is reported when its id is no file name, and the others move", async () => {
+    put(officeRoot(), "TRANSCRIPT");
+    setSessionClaudeConfigDir(agentId, SESSION, null);
+    const list = join(STATE_ROOT, "logs", agentId, "sessions.json");
+    const sessions = JSON.parse(readFileSync(list, "utf8")) as object;
+    writeFileSync(
+      list,
+      JSON.stringify({ "../odd": { agentType: "claude" }, ...sessions }),
+    );
+    const other = planAgentMoveIn(agent(), null, alice, []);
+    const staged = await move([agent()]);
+    expect(readFileSync(file(landedRoot("office")), "utf8")).toBe("TRANSCRIPT");
+    expect(staged.left).toEqual([
+      conversation("other", list),
+    ] as typeof staged.left);
+    expect(logs.some((line) => line.includes(list))).toBe(true);
+    // The move of the agent alone says the same.
+    await staged.done();
+    expect((await stageMemberMove(other, runnerHost())).left).toContainEqual(
+      conversation("other", list) as never,
+    );
   });
 
   // MUTANT: a failed put-back only logged (dies on left).
@@ -1112,11 +1141,11 @@ describe("one agent's files on a manager change", () => {
     put(appFile, "APP");
     // The store's copy of it, made across file systems.
     const kept = join(
-      sessionStoreDir(AGENT_ROOT, a, SESSION),
+      sessionStoreDir(AGENT_ROOT, requireSafeId(a), requireSafeId(SESSION)),
       `${SESSION}.jsonl`,
     );
     put(kept, "T-OLD");
-    scratch.push(folder, appDir, agentStoreDir(AGENT_ROOT, a));
+    scratch.push(folder, appDir, agentStoreDir(AGENT_ROOT, requireSafeId(a)));
     const ino = (path: string) => statSync(path).ino;
     const claudeDir = {
       index: 1,

@@ -372,7 +372,7 @@ describe("routes/memory REST: APPEND hard cap", () => {
 });
 
 describe("routes/memory REST: APPEND existence gates", () => {
-  it("a privileged agent appends to another agent's scope (explicit id); nonexistent -> 404; malformed -> 400", async () => {
+  it("a privileged agent appends to another agent's scope (explicit id); nonexistent or malformed -> 404", async () => {
     const srv = await startTestServer();
     server = srv;
     await srv.seedOwner("Morgan");
@@ -402,8 +402,7 @@ describe("routes/memory REST: APPEND existence gates", () => {
       bearer: tokenA,
       body: { scope: "agent", scopeId: "../etc", text: "x" },
     });
-    expect(bad.status).toBe(400);
-    expect(errCode(bad.body)).toBe("invalid_scope_id");
+    expect(bad).toEqual(ghost);
   });
 
   it("a USER cookie on agent scope must pass an explicit id (omitted -> 400)", async () => {
@@ -1001,6 +1000,51 @@ describe("routes/memory REST: READ names the resolved scope", () => {
       expect(r.status).toBe(404);
       expect(errCode(r.body)).toBe(code);
     }
+  });
+
+  it("a scopeId that is malformed gets the answer of an unknown one on read, append and replace; one that is no text is 400", async () => {
+    const srv = await startTestServer();
+    server = srv;
+    const owner = await srv.seedOwner("Morgan");
+    const send = (method: string, scope: string, scopeId: unknown) =>
+      method === "GET"
+        ? api(
+            srv,
+            `/api/memory?scope=${scope}&scopeId=${encodeURIComponent(String(scopeId))}`,
+            { rawSessionId: owner.rawSessionId },
+          )
+        : api(srv, "/api/memory", {
+            method,
+            rawSessionId: owner.rawSessionId,
+            body: { scope, scopeId, text: "x", version: "000000000000" },
+          });
+    for (const [scope, code] of [
+      ["room", "room_not_found"],
+      ["agent", "agent_not_found"],
+      ["member", "user_not_found"],
+    ])
+      for (const method of ["GET", "POST", "PUT"]) {
+        const at = `${method} ${scope}`;
+        const unknown = await send(method, scope, "deadbeef");
+        expect([at, unknown.status, errCode(unknown.body)]).toEqual([
+          at,
+          404,
+          code,
+        ]);
+        for (const id of ["../users", "..", "a/b", "a.b"])
+          expect([at, id, await send(method, scope, id)]).toEqual([
+            at,
+            id,
+            unknown,
+          ]);
+        if (method === "GET") continue;
+        const number = await send(method, scope, 7);
+        expect([at, number.status, errCode(number.body)]).toEqual([
+          at,
+          400,
+          "invalid_scope_id",
+        ]);
+      }
   });
 });
 

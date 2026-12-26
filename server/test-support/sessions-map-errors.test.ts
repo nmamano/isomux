@@ -53,6 +53,7 @@ import {
 } from "./managed-office-env.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import type { EventHandler } from "../internal-types.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 const isRoot = process.getuid?.() === 0;
 
@@ -441,7 +442,7 @@ describe("agent resume after a failed roll save", () => {
     const started = fake.createSessionCount + fake.resumeSessionCount;
     events.length = 0;
 
-    await mgr.resume(info.id, sid);
+    await mgr.resume(info.id, requireSafeId(sid));
 
     expect(fake.createSessionCount + fake.resumeSessionCount).toBe(started);
     expect(mgr.getAgent(info.id)?.state).toBe("error");
@@ -526,7 +527,7 @@ describe("agent resume after a failed refine save", () => {
     const started = fake.createSessionCount + fake.resumeSessionCount;
     events.length = 0;
 
-    await mgr.resume(info.id, sid);
+    await mgr.resume(info.id, requireSafeId(sid));
 
     expect(refines).toBe(1);
     expect(fake.createSessionCount + fake.resumeSessionCount).toBe(started);
@@ -543,7 +544,7 @@ describe("agent resume after a failed refine save", () => {
 
     // A working disk: the refine saves, and run 2 reports 0 + 1.
     failSave = false;
-    await mgr.resume(info.id, sid);
+    await mgr.resume(info.id, requireSafeId(sid));
     expect(refines).toBe(2);
     await mgr.sendMessage(info.id, "again");
     const deadline2 = Date.now() + 2000;

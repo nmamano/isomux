@@ -47,7 +47,10 @@ import {
   claudeConfigRoot,
   isolatedMemberClaudeRoots,
 } from "./claude-session-root.ts";
-import { claudeProjectDirIn } from "./claude-session-files.ts";
+import {
+  claudeProjectDirIn,
+  claudeTranscriptPath,
+} from "./claude-session-files.ts";
 import { STATE_ROOT } from "./config.ts";
 import { buildEnvForUserId, buildOfficeEnv } from "./env-loader.ts";
 import {
@@ -68,10 +71,13 @@ import {
   MOVE_LEFT_REASONS,
   type MoveLeft,
   type MoveLeftReason,
+  type UnnamedSession,
+  unnamedSessions,
 } from "./member-move-left.ts";
 import { spaceNeeded, type MoveOutInput } from "./member-move-receive.ts";
 import { profileKeyForOwner } from "./opencode-profile-keys.ts";
-import { readSessionsMapOf } from "./persistence.ts";
+import { readSessionsMapOf, sessionsMapPath } from "./persistence.ts";
+import type { SafeId } from "./safe-id.ts";
 import {
   officePersonalProviderHome,
   personalProviderHome,
@@ -154,6 +160,8 @@ export interface MemberMoveOutPlan {
     rel: string;
     root: string;
   }[];
+  // Conversations that no source stands for (unnamedSessions).
+  unnamed?: UnnamedSession[];
 }
 
 function within(path: string, root: string): boolean {
@@ -202,6 +210,7 @@ export function planMemberMoveOut(
   const officePersonal = resolve(officePersonalProviderHome(userId, "claude"));
   const seen = new Set<string>();
   const stored: NonNullable<MemberMoveOutPlan["stored"]> = [];
+  const unnamed: UnnamedSession[] = [];
   // The killed agents' conversations come back too: `--delete-user` deletes
   // the home they would stay in.
   const live = agents.map(
@@ -213,7 +222,8 @@ export function planMemberMoveOut(
     ...killedSessions(userId),
   ].entries()) {
     if (at === live.length) killedFrom = sources.length;
-    for (const [sessionId, session] of Object.entries(sessions)) {
+    unnamed.push(...unnamedOf(agent, sessions.dropped));
+    for (const [sessionId, session] of sessions.sessions) {
       if (seen.has(sessionId)) continue;
       seen.add(sessionId);
       const agentType = session.agentType ?? agent.agentType;
@@ -241,7 +251,10 @@ export function planMemberMoveOut(
             agentId: agent.id,
             agentName: agent.name,
             sessionId,
-            rel: relative(memberHomes, join(projectDir, `${sessionId}.jsonl`)),
+            rel: relative(
+              memberHomes,
+              claudeTranscriptPath(projectDir, sessionId),
+            ),
             root: officePersonal,
           });
           continue;
@@ -249,8 +262,8 @@ export function planMemberMoveOut(
         const officeDir = claudeProjectDirIn(officeClaude, cwd);
         add({
           kind: "claude-file",
-          path: join(projectDir, `${sessionId}.jsonl`),
-          dest: join(officeDir, `${sessionId}.jsonl`),
+          path: claudeTranscriptPath(projectDir, sessionId),
+          dest: claudeTranscriptPath(officeDir, sessionId),
           session: { agentId: agent.id, sessionId, root: officeClaude },
           agentName: agent.name,
         });
@@ -269,7 +282,17 @@ export function planMemberMoveOut(
     personal,
     storeAgents: storeAgentsOf(userId, agents),
     stored,
+    unnamed,
   };
+}
+
+function unnamedOf(
+  agent: MemberMoveAgent,
+  dropped: readonly string[],
+): UnnamedSession[] {
+  return dropped.length > 0
+    ? unnamedSessions(agent.name, dropped, sessionsMapPath(agent.id))
+    : [];
 }
 
 // The sessions of the member's killed agents. An unreadable list of one does
@@ -316,7 +339,8 @@ export function planAgentMoveOut(
   );
   const memberRoots = isolatedMemberClaudeRoots(memberEnv, fromUserId);
   const officeClaude = resolve(claudeConfigRoot(buildOfficeEnv()));
-  for (const [sessionId, session] of Object.entries(readSessionsMapOf(agent))) {
+  const { sessions, dropped } = readSessionsMapOf(agent);
+  for (const [sessionId, session] of sessions) {
     const agentType = session.agentType ?? agent.agentType;
     if (agentType === "codex")
       add({
@@ -343,6 +367,7 @@ export function planAgentMoveOut(
     sources,
     personal: [],
     storeAgents: [agent.id],
+    unnamed: unnamedOf(agent, dropped),
   };
 }
 
@@ -354,7 +379,7 @@ function addClaudeSession(
   session: {
     agentId: string;
     agentName: string;
-    sessionId: string;
+    sessionId: SafeId;
     cwd: string;
     // The session's pinned root, from the plan's read of the map.
     pin: string | undefined;
@@ -372,8 +397,8 @@ function addClaudeSession(
   const officeDir = claudeProjectDirIn(officeClaude, cwd);
   add({
     kind: "claude-file",
-    path: join(projectDir, `${sessionId}.jsonl`),
-    dest: join(officeDir, `${sessionId}.jsonl`),
+    path: claudeTranscriptPath(projectDir, sessionId),
+    dest: claudeTranscriptPath(officeDir, sessionId),
     session: { agentId, sessionId, root: officeClaude },
     agentName: session.agentName,
   });
@@ -981,7 +1006,12 @@ export async function writeMoveOut(
         sessionId: session.sessionId,
         root: session.root,
       });
-  written.left = left.list();
+  const unnamed = plan.unnamed ?? [];
+  for (const { path } of unnamed)
+    deps.log(
+      `[member-move] ${plan.userId}: skipped ${path}: the id of a conversation is no file name`,
+    );
+  written.left = [...unnamed, ...left.list()];
   return written;
 }
 

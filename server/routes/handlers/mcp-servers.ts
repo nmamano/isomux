@@ -32,6 +32,8 @@ import {
 import type { McpOAuth } from "../../mcp-oauth.ts";
 import type {
   AgentMcpServerWire,
+  McpServerCreateReq,
+  McpServerUpdateReq,
   McpServerWire,
   OfficeMcpServerSummaryWire,
 } from "../../../shared/contract-shapes.ts";
@@ -60,8 +62,19 @@ export interface McpServersDeps {
   pushOpenCodeSettings?: PushOpenCodeSettings;
 }
 
-const CREATE_KEYS = ["name", "url", "secret", "note", "oauth"];
-const UPDATE_KEYS = ["url", "secret", "note", "oauth"];
+const CREATE_KEYS: string[] = [
+  "name",
+  "url",
+  "secret",
+  "note",
+  "oauth",
+] satisfies (keyof McpServerCreateReq)[];
+const UPDATE_KEYS: string[] = [
+  "url",
+  "secret",
+  "note",
+  "oauth",
+] satisfies (keyof McpServerUpdateReq)[];
 
 // A member's view of an office server, by allowlist: the host, never the
 // URL's path or query (they can carry a token) or the credential's name.

@@ -147,6 +147,7 @@ export const PROVIDER_ACCOUNT_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "environment", level: "read" },
     method: "GET",
     path: "/api/office/account-usage",
+    query: ["refresh"],
     auth: member(cap("user:self", "userScope")),
     emits: [],
   }),

@@ -26,6 +26,7 @@ import {
   loadMessageQueuesRaw,
   saveMessageQueues,
 } from "../persistence.ts";
+import { requireSafeId } from "../safe-id.ts";
 import { blockAtomicFileReplacement, removeStateDir } from "./temp-state.ts";
 
 type Manager = ReturnType<typeof createAgentManager>;
@@ -381,7 +382,7 @@ it("a new session of another process stays after a restart", async () => {
     () => record(id)?.sessionId === session.sessionId,
     "the record has the session",
   );
-  await mgr.resume(id, session.sessionId);
+  await mgr.resume(id, requireSafeId(session.sessionId));
   expect(fake.sessions).toHaveLength(2);
   const moved = `${room}-moved`;
   report(fake.lastSession!, moved);
@@ -481,7 +482,7 @@ describe("a conversation change while the first turn runs", () => {
           "the record has the session",
         );
       }
-      await mgr.resume(id, other);
+      await mgr.resume(id, requireSafeId(other));
       crash(mgr);
       expect(storedSession(id)).toBe(other);
 
@@ -504,9 +505,9 @@ describe("a conversation change while the first turn runs", () => {
       () => record(id)?.sessionId === session.sessionId,
       "the record has the session",
     );
-    await mgr.resume(id, other);
+    await mgr.resume(id, requireSafeId(other));
     expect(sentCount(fake, BRIEF)).toBe(1);
-    await mgr.resume(id, session.sessionId);
+    await mgr.resume(id, requireSafeId(session.sessionId));
     await waitUntil(
       () => sentCount(fake, BRIEF) === 2,
       "the message went out again",

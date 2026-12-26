@@ -107,6 +107,7 @@ import type { ToolRequestUserInputResponse } from "./_generated/v2/ToolRequestUs
 import type { IsolationForm } from "../../process-isolation.ts";
 import { hostForEnv, isMemberEnv } from "../../member-hosts.ts";
 import { codexEmptyCwdRoot } from "../empty-folder.ts";
+import { requireSafeId } from "../../safe-id.ts";
 import {
   createRepeatRefusalGuard,
   repeatRefusalKey,
@@ -435,7 +436,7 @@ export class CodexSession implements BackendSession {
         this.belowStandard && !this.inFolder
           ? join(
               codexEmptyCwdRoot(hostForEnv(opts.env).agentRoot()),
-              opts.agentId,
+              requireSafeId(opts.agentId),
             )
           : opts.cwd,
       env: this.inFolder

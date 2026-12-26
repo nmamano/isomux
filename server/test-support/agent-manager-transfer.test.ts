@@ -48,6 +48,7 @@ import type {
   Cronjob,
   WebhookWire,
 } from "../../shared/types.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 let server: TestServer | null = null;
 afterEach(async () => {
@@ -245,7 +246,7 @@ async function resumeLines(
 ): Promise<string[]> {
   await sleep(2);
   const since = Date.now();
-  await srv.agentManager.resume(agentId, sessionId);
+  await srv.agentManager.resume(agentId, requireSafeId(sessionId));
   return systemLines(srv, agentId, since);
 }
 

@@ -59,6 +59,7 @@ import {
   type MessageAck,
   type AgentMessageAck,
   type OkTrue,
+  type UploadForm,
 } from "../route-def.ts";
 
 // Schedule-branch ack (agents.sendMessage with deliverAt): the scheduled-entry
@@ -105,6 +106,7 @@ export const AGENT_ROUTES: readonly RouteDef[] = [
     opId: "agents.discovery",
     method: "GET",
     path: "/agents",
+    query: ["back", "killed", "limit", "before"],
     auth: authn("agentDirectoryReader"),
     tokenArea: { area: "agents", level: "read" },
     emits: [],
@@ -527,6 +529,15 @@ export const AGENT_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "POST",
     path: "/api/agents/:id/resume",
+    safeIds: {
+      sessionId: {
+        in: "body",
+        unknown: {
+          code: "not_found",
+          message: "no such session for this agent",
+        },
+      },
+    },
     auth: cap("agent:converse", "agentParam(id)"),
     tokenArea: { area: "agents", level: "write" },
     emits: ["log_entry"],
@@ -546,6 +557,7 @@ export const AGENT_ROUTES: readonly RouteDef[] = [
     opId: "agents.terminal",
     method: "GET",
     path: "/api/agents/:id/terminal",
+    query: ["lines"],
     auth: cap("log:read", "liveAgentReadAccess"),
     tokenArea: { area: "logs", level: "read" },
     emits: [],
@@ -680,6 +692,34 @@ export const AGENT_ROUTES: readonly RouteDef[] = [
     opId: "agents.logs",
     method: "GET",
     path: "/api/agents/:id/logs",
+    query: [
+      "q",
+      "session",
+      "around",
+      "regex",
+      "tier",
+      "kind",
+      "limit",
+      "window",
+      "before",
+      "after",
+    ],
+    safeIds: {
+      // Only an office owner meets this 404: the guard lets them read any id,
+      // a killed agent's too, and refuses anyone else an unknown one.
+      id: {
+        in: "path",
+        unknown: { code: "agent_not_found", message: "no such agent" },
+      },
+      session: {
+        in: "query",
+        optional: true,
+        unknown: {
+          code: "unknown_session",
+          message: "no such session for this agent",
+        },
+      },
+    },
     auth: cap("log:read", "logSearchAccess"),
     tokenArea: { area: "logs", level: "read" },
     emits: [],
@@ -701,6 +741,7 @@ export const AGENT_ROUTES: readonly RouteDef[] = [
     opId: "agents.openFile",
     method: "GET",
     path: "/api/agents/:id/file",
+    query: ["path"],
     auth: cap("editor:use", "agentParam(id)"),
     tokenArea: { area: "files", level: "read" },
     emits: ["editor_external_change"], // pushed async to the watching session
@@ -719,12 +760,13 @@ export const AGENT_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ body: ["path"] }) },
     method: "DELETE",
     path: "/api/agents/:id/file/watch",
+    query: ["path"],
     auth: cap("editor:use", "agentParam(id)"),
     tokenArea: { area: "files", level: "write" },
     emits: [],
   }),
 
-  defineRoute<unknown, { attachments: Attachment[] }>({
+  defineRoute<UploadForm, { attachments: Attachment[] }>({
     opId: "agents.upload",
     audit: { owner: "store" },
     method: "POST",
@@ -737,6 +779,7 @@ export const AGENT_ROUTES: readonly RouteDef[] = [
     opId: "agents.getFile",
     method: "GET",
     path: "/api/agents/:id/files/:filename",
+    query: ["download"],
     auth: cap("office:read", "agentParam(id)"),
     tokenArea: { area: "logs", level: "read" },
     emits: [],

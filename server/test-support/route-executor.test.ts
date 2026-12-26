@@ -11,6 +11,8 @@ import {
   fail,
   memberIdOf,
   agentIdOf,
+  safeIdOf,
+  optionalSafeIdOf,
   type ExecutorDeps,
   type RouteHandler,
   type PreconditionFn,
@@ -21,6 +23,7 @@ import type {
   RoutePrecondition,
 } from "../routes/table.ts";
 import type { RouteMatch } from "../routes/match.ts";
+import { defineRoute } from "../routes/route-def.ts";
 import type { GuardDeps } from "../identity/guards.ts";
 import type { GuardId } from "../policy/route-guard.ts";
 import { onDecision } from "../policy/core.ts";
@@ -377,6 +380,226 @@ describe("executor: an agent route", () => {
 });
 
 // --- Result rendering -------------------------------------------------------
+// --- Checked ids ------------------------------------------------------------
+// RouteDef.safeIds: the executor checks the fields that name a file, after the
+// authorization and before the preconditions and the handler. The handler gets
+// the value that the executor checked, or does not run.
+describe("executor: the checked ids of a row", () => {
+  const GONE = { code: "gone", message: "no such thing" };
+  const ROW: RouteDef = {
+    opId: "x.read",
+    method: "POST",
+    path: "/api/x/:id",
+    auth: capAuth("agent:converse"),
+    emits: [],
+    query: ["part", "other"],
+    safeIds: {
+      id: { in: "path", unknown: GONE },
+      part: { in: "query", optional: true, unknown: GONE },
+      item: { in: "body", unknown: GONE },
+    },
+  };
+  // What the handler got, or null when it did not run.
+  async function call(
+    o: {
+      row?: RouteDef;
+      id?: string;
+      search?: string;
+      body?: unknown;
+      identity?: Identity;
+      handler?: RouteHandler;
+      preconditions?: Record<string, PreconditionFn>;
+    } = {},
+  ) {
+    const row = o.row ?? ROW;
+    const identity = o.identity ?? userIdentity("member");
+    let got: unknown = null;
+    const res = await executeRoute(
+      match(row, { id: o.id ?? "a-1" }),
+      req(
+        row.method,
+        `/api/x/y${o.search ?? ""}`,
+        row.method === "GET" ? undefined : "body" in o ? o.body : { item: "i" },
+      ),
+      identity,
+      makeDeps(
+        {
+          "x.read":
+            o.handler ??
+            ((ctx) => {
+              got = [
+                safeIdOf(ctx, "id"),
+                optionalSafeIdOf(ctx, "part"),
+                safeIdOf(ctx, "item"),
+              ];
+              return noContent();
+            }),
+        },
+        o.preconditions,
+      ),
+      { resolveAgain: () => identity },
+    );
+    const error =
+      res.status === 204
+        ? undefined
+        : ((await res.json()) as { error: { code: string; message: string } })
+            .error;
+    return { status: res.status, error, got };
+  }
+
+  it("hands the handler each field as it was checked, and null for an optional one that is not there", async () => {
+    expect(await call({ search: "?part=p.1" })).toEqual({
+      status: 204,
+      error: undefined,
+      got: ["a-1", "p.1", "i"],
+    });
+    expect((await call()).got).toEqual(["a-1", null, "i"]);
+  });
+
+  it.each([
+    ["path", { id: "../x" }],
+    ["path, a dot folder", { id: ".." }],
+    ["query", { search: "?part=..%2Fx" }],
+    // Present and empty is no "none".
+    ["empty query", { search: "?part=" }],
+    ["query, the first of two", { search: "?part=..%2Fx&part=p" }],
+    ["body", { body: { item: "a/b" } }],
+  ])("a bad shape in the %s is the row's 404", async (_name, o) => {
+    expect(await call(o)).toEqual({ status: 404, error: GONE, got: null });
+  });
+
+  it.each([
+    ["no field", {}],
+    ["empty text", { item: "" }],
+    ["a number", { item: 7 }],
+    ["null", { item: null }],
+    ["a list", { item: ["i"] }],
+    ["a body that is null", null],
+    ["a body that is a list", ["i"]],
+    ["a body that is text", "item"],
+    ["no body", undefined],
+  ])("a required body id: %s is 422 invalid_request", async (_name, body) => {
+    const { status, error, got } = await call({ body });
+    expect({ status, code: error?.code, got }).toEqual({
+      status: 422,
+      code: "invalid_request",
+      got: null,
+    });
+  });
+
+  it("an optional body id that is not there is null; one that is no text, or a body that is no object, is 422", async () => {
+    const row: RouteDef = {
+      ...ROW,
+      safeIds: { item: { in: "body", optional: true, unknown: GONE } },
+    };
+    const seen: unknown[] = [];
+    const handler: RouteHandler = (ctx) => {
+      seen.push(optionalSafeIdOf(ctx, "item"));
+      return noContent();
+    };
+    expect((await call({ row, handler, body: {} })).status).toBe(204);
+    expect((await call({ row, handler, body: { item: "i" } })).status).toBe(
+      204,
+    );
+    expect(seen).toEqual([null, "i"]);
+    for (const body of [{ item: 7 }, { item: "" }, null, ["i"], "item"])
+      expect([body, (await call({ row, handler, body })).status]).toEqual([
+        body,
+        422,
+      ]);
+    expect(await call({ row, handler, body: { item: ".." } })).toMatchObject({
+      status: 404,
+      error: GONE,
+    });
+    expect(seen).toHaveLength(2);
+  });
+
+  it("the guard answers first, and the preconditions come after", async () => {
+    // An agent that the row's capability does not let in.
+    const barred: RouteDef = { ...ROW, auth: capAuth("agent:manage") };
+    expect(
+      (await call({ row: barred, id: "../x", identity: agentIdentity() }))
+        .status,
+    ).toBe(403);
+    let asked = 0;
+    const row: RouteDef = { ...ROW, preconditions: ["sessionOwnerOrSelf"] };
+    const preconditions = {
+      sessionOwnerOrSelf: () => {
+        asked++;
+        return fail(409, "busy");
+      },
+    };
+    expect((await call({ row, id: "../x", preconditions })).status).toBe(404);
+    expect(asked).toBe(0);
+    // The condition: with a good id the same row asks it.
+    expect((await call({ row, preconditions })).status).toBe(409);
+    expect(asked).toBe(1);
+  });
+
+  it.each([
+    ["safeIdOf, a name the row does not declare", ROW, safeIdOf, "other"],
+    [
+      "optionalSafeIdOf, a name the row does not declare",
+      ROW,
+      optionalSafeIdOf,
+      "other",
+    ],
+    ["safeIdOf, an optional field that is not there", ROW, safeIdOf, "part"],
+    [
+      "safeIdOf, a row with no checked ids",
+      { ...ROW, safeIds: undefined },
+      safeIdOf,
+      "id",
+    ],
+  ] as const)("is a 500 internal: %s", async (_name, row, read, name) => {
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await call({
+        row,
+        handler: (ctx) => {
+          read(ctx, name);
+          return noContent();
+        },
+      });
+      expect([res.status, res.error?.code]).toEqual([500, "internal"]);
+      // The name is in the log for the one who wrote the handler.
+      expect(JSON.stringify(error.mock.calls.map(String))).toContain(name);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it.each([
+    [
+      "a path field that the path has not",
+      { safeIds: { nope: { in: "path", unknown: GONE } } },
+    ],
+    [
+      "an optional path field",
+      { safeIds: { id: { in: "path", optional: true, unknown: GONE } } },
+    ],
+    [
+      "a query field that `query` has not",
+      { safeIds: { nope: { in: "query", unknown: GONE } } },
+    ],
+    [
+      "a body field on a GET",
+      { method: "GET", safeIds: { item: { in: "body", unknown: GONE } } },
+    ],
+    [
+      "a body field on a binary route",
+      { body: "binary", safeIds: { item: { in: "body", unknown: GONE } } },
+    ],
+  ] as [string, Partial<RouteDef>][])(
+    "defineRoute refuses %s",
+    (_name, wrong) => {
+      // The condition: the row is good without the fault.
+      expect(defineRoute({ ...ROW }).opId).toBe("x.read");
+      expect(() => defineRoute({ ...ROW, ...wrong } as RouteDef)).toThrow();
+    },
+  );
+});
+
 describe("executor: result rendering", () => {
   it("error result -> {error:{code,message}} envelope with the status", async () => {
     const r = route("t.get", "GET", "/api/g", capAuth("task:read"));

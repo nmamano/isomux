@@ -68,6 +68,22 @@ describe("agents.update REST (Phase 3d slice 7b)", () => {
     expect(srv.agentManager.getAgent(x.id)?.outfit).toEqual(outfit);
   });
 
+  it("an edit takes the fields of its request type; the agent keeps no other name of the body", async () => {
+    const srv = await startTestServer();
+    server = srv;
+    const owner = await srv.seedOwner("Morgan");
+    const x = await spawnAt(srv, "X", srv.agentManager.getRooms()[0].id, 0);
+    expect(x.modelFamily).not.toBe("haiku");
+    const res = await req(srv, "PATCH", `/api/agents/${x.id}`, {
+      body: { modelFamily: "haiku", officeFreeModel: "haiku" },
+      rawSessionId: owner.rawSessionId,
+    });
+    expect(res.status).toBe(200);
+    const after = srv.agentManager.getAgent(x.id)!;
+    expect(after.modelFamily).toBe("haiku");
+    expect(after.officeFreeModel).toBeUndefined();
+  });
+
   it("PATCH switches automatic handoff off, which persists; on is the default and stores nothing; a non-boolean is 422", async () => {
     const srv = await startTestServer();
     server = srv;

@@ -67,6 +67,13 @@ import {
   type NoContent,
 } from "../route-def.ts";
 
+type VoiceTranscribeForm = {
+  audio: File;
+  provider?: string;
+  language?: string;
+  keywords?: string;
+};
+
 export const MEMBER_ROUTES: readonly RouteDef[] = [
   // Settings that follow a member across devices (reply language, voice).
   // Sibling of the view.* surface rather than a field on users.update,
@@ -101,7 +108,7 @@ export const MEMBER_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "voice", level: "read" },
     emits: [],
   }),
-  defineRoute<unknown, VoiceTranscribeRes>({
+  defineRoute<VoiceTranscribeForm, VoiceTranscribeRes>({
     opId: "voice.transcribe",
     audit: {
       owner: "none",

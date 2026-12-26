@@ -34,6 +34,7 @@ import { startTestServer, type TestServer } from "./harness.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
 import type { AgentInfo } from "../../shared/types.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 let server: TestServer | null = null;
 afterEach(async () => {
@@ -631,7 +632,7 @@ it("counts terminal recordings, and prunes old ones but never a live one", async
   await recent.close();
   live.output("still typing\r\n");
   await live.flush();
-  const file = (id: string) => terminalRecordingPath(id)!;
+  const file = (id: string) => terminalRecordingPath(requireSafeId(id))!;
   // The live session's last write is old too: a quiet shell left open.
   const aged = new Date(Date.now() - 40 * 86400000);
   utimesSync(file(old.id), aged, aged);

@@ -19,6 +19,7 @@ import {
   terminalRecordingPath,
 } from "./terminal-recorder.ts";
 import { localAgentHost, type AgentHost } from "./agent-host.ts";
+import { requireSafeId } from "./safe-id.ts";
 
 afterEach(() => mock.restore());
 
@@ -362,7 +363,7 @@ describe("terminal recording", () => {
     const deadline = Date.now() + 2000;
     for (;;) {
       const parsed = parseTerminalRecording(
-        readFileSync(terminalRecordingPath(id)!, "utf8"),
+        readFileSync(terminalRecordingPath(requireSafeId(id))!, "utf8"),
       );
       if (parsed.events.at(-1)?.[1] === "x") return parsed;
       if (Date.now() > deadline) throw new Error(`recording ${id} never ended`);
@@ -442,7 +443,7 @@ describe("terminal recording", () => {
         .map((e) => (e[2] as { id: string }).id),
     ).toEqual([bob.id]);
     expect(
-      readFileSync(terminalRecordingPath(recording.id)!, "utf8"),
+      readFileSync(terminalRecordingPath(requireSafeId(recording.id))!, "utf8"),
     ).not.toContain("typed-only-xyz");
   });
 

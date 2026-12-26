@@ -3,6 +3,7 @@
 // (server/limit-resume.ts) and the wake after a server restart
 // (server/restart-wake.ts), with the turn record the wake reads. Moved out of
 // createAgentManager (server/agent-manager.ts), which wires it.
+import type { SafeId } from "./safe-id.ts";
 import type {
   AgentState,
   Attachment,
@@ -102,12 +103,12 @@ export interface HandoffAndWakeDeps {
   ) => unknown;
   pickAutoResumeSessionId: (managed: ManagedAgent) => string | null;
   // MessageQueueDeps.resumeIdOrDrop.
-  resumeIdOrDrop: (agentId: string, managed: ManagedAgent) => string | null;
+  resumeIdOrDrop: (agentId: string, managed: ManagedAgent) => SafeId | null;
   // Null: start a fresh session.
   claimAutoResume: (
     agentId: string,
     managed: ManagedAgent,
-    sessionId: string | null,
+    sessionId: SafeId | null,
   ) => void;
   releaseBackendHold: (agentId: string, managed: ManagedAgent) => void;
   requestFlush: (agentId: string, label: string) => void;

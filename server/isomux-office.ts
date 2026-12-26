@@ -398,7 +398,8 @@ import { type AppSupervisor } from "./app-supervisor.ts";
 import { appTokens, setAppOwnerAgentResolver } from "./app-tokens.ts";
 import { appMessageLimiter } from "./app-message-limits.ts";
 import { memoryAccessDeps, memoryHandlers } from "./routes/handlers/memory.ts";
-import { memoryStore, isSafeScopeId, versionOf } from "./memory-store.ts";
+import { memoryStore, versionOf } from "./memory-store.ts";
+import { isSafeId, requireSafeId } from "./safe-id.ts";
 import { cronHandlers } from "./routes/handlers/cron.ts";
 import { agentAffordanceHandlers } from "./routes/handlers/agent-affordances.ts";
 import { logsHandlers } from "./routes/handlers/logs.ts";
@@ -4123,7 +4124,7 @@ function buildExecutorDeps(
       remove: (name) => appRegistry.remove(name),
       update: (name, patch) => appRegistry.update(name, patch),
       resolveMessageTarget: (ownerUserId, agentId, identity) => {
-        if (!isSafeScopeId(agentId)) return "invalid_id";
+        if (!isSafeId(agentId)) return "invalid_id";
         const owner = ownerUserId ? getUserById(ownerUserId) : null;
         const target = agentManager.getAgent(agentId);
         if (!owner || !target) return "unavailable";
@@ -4138,7 +4139,7 @@ function buildExecutorDeps(
         agentManager.getAgent(agentId)?.privileged === true,
       guardDeps: buildLiveGuardDeps,
       resolveCreator: (identity, ownerUserId, agentId) => {
-        if (!isSafeScopeId(agentId)) return "invalid_id";
+        if (!isSafeId(agentId)) return "invalid_id";
         const owner = ownerUserId ? getUserById(ownerUserId) : null;
         const target = agentManager.getAgent(agentId);
         if (
@@ -4369,7 +4370,6 @@ function buildExecutorDeps(
       replace: (input) => memoryStore.replace(input),
       findDuplicate: (scope, scopeId, text) =>
         memoryStore.findDuplicate(scope, scopeId, text),
-      isSafeScopeId,
       // Existence checks; room and member names are the ones the auto-load
       // labels use.
       roomName: (roomId) =>
@@ -4577,6 +4577,7 @@ function buildExecutorDeps(
   // all-session scan off the single process that serves the whole office.
   register(
     logsHandlers({
+      agentKnown: (agentId) => agentManager.agentKnown(agentId),
       listSessionIds: (agentId) =>
         officeLogSource
           .listSessions(agentId)
@@ -4753,13 +4754,14 @@ function buildExecutorDeps(
   register(
     roomChatHandlers({
       roomOpen: (roomId) =>
-        isLobbyRoomId(roomId) ||
-        agentManager.getRooms().some((room) => room.id === roomId),
+        isSafeId(roomId) &&
+        (isLobbyRoomId(roomId) ||
+          agentManager.getRooms().some((room) => room.id === roomId)),
       isLobby: isLobbyRoomId,
       hasRoomAccess: (identity, roomId) =>
         buildLiveGuardDeps().hasRoomAccess(identity, roomId),
       agentRoomId: (agentId) => agentManager.getAgent(agentId)?.roomId ?? null,
-      store: (roomId) => roomChats.forRoom(roomId),
+      store: (roomId) => roomChats.forRoom(requireSafeId(roomId)),
       contentTypeFor: (filename) => httpContentTypeForFilename(filename),
       untrustedFileHeaders,
       authorFor: membersChatAuthorFor,

@@ -79,6 +79,7 @@ export const WEBHOOK_ROUTES: readonly RouteDef[] = [
     opId: "webhooks.deliveries",
     method: "GET",
     path: "/api/webhooks/:id/deliveries",
+    query: ["limit"],
     auth: cap("webhook:read", "operationalAuthenticated"),
     tokenArea: { area: "webhooks", level: "read" },
     emits: [],

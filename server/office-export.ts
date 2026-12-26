@@ -740,7 +740,11 @@ class Exporter {
     const seen = new Set<string>();
     for (const name of names) {
       const parsed = sessionIdOfTranscript(name);
-      if (!parsed) continue;
+      if (!parsed) {
+        if (/\.jsonl(\.gz)?$/.test(name))
+          this.skip(join(agentDir, name), "its name is not a session id");
+        continue;
+      }
       // A session kept both ways: the plain file is the live one.
       if (seen.has(parsed.sessionId)) continue;
       seen.add(parsed.sessionId);

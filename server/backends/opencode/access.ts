@@ -18,6 +18,7 @@ import {
   openCodeEmptyCwdRoot,
 } from "../empty-folder.ts";
 import { hostForEnv } from "../../member-hosts.ts";
+import { requireSafeId } from "../../safe-id.ts";
 import { makeEmptyFolder } from "../empty-folder-host.ts";
 import { OPENCODE_CLI_VERSION } from "./runtime.ts";
 export {
@@ -99,13 +100,13 @@ export function openCodeLaunchEnvFor(
 // OPENCODE_EMPTY_CWD_ROOT/<agentId>, made by the server in agent space.
 // Throws when it holds anything.
 // An isolated member's env: in their agent space, made by their runner.
-export function openCodeEmptyCwd(
+export async function openCodeEmptyCwd(
   agentId: string,
   env?: object,
 ): Promise<string> {
   const host = hostForEnv(env);
   return makeEmptyFolder(
-    join(openCodeEmptyCwdRoot(host.agentRoot()), agentId),
+    join(openCodeEmptyCwdRoot(host.agentRoot()), requireSafeId(agentId)),
     host,
   );
 }

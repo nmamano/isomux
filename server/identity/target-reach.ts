@@ -10,7 +10,7 @@ import {
   targetReach,
   type TargetReachLookups,
 } from "../policy/targets.ts";
-import { isSafeScopeId } from "../memory-store.ts";
+import { isSafeId } from "../safe-id.ts";
 import { identityFitsAgent } from "./agent-fit.ts";
 import { tokenRooms, type Identity } from "./index.ts";
 import type { GuardDeps } from "./guards.ts";
@@ -46,7 +46,7 @@ function reachLookups(
   deps: TargetReachDeps,
   identity?: Identity,
 ): TargetReachLookups {
-  const validId = isSafeScopeId(agentId);
+  const validId = isSafeId(agentId);
   const owner = validId && ownerUserId ? deps.userById(ownerUserId) : null;
   const roomId = validId ? deps.agentRoomId(agentId) : null;
   return {

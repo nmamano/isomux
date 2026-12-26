@@ -54,6 +54,7 @@ import { AGENT_OOM_SCORE_ADJ } from "../oom-stamp.ts";
 import { mintProcessMarker, PROCESS_MARKER_ENV } from "../process-guard.ts";
 import { expectRejection } from "../test-support/expect-rejection.ts";
 import { oomScoreOf, ownOomScore } from "../test-support/process-markers.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 let dir: string;
 let socketPath: string;
@@ -135,7 +136,12 @@ describe("agent runner spawn", () => {
     utimesSync(transcript, old, old);
     const agentStore = join(dir, "agent-root", "engine-sessions", "agent-r");
     const entries = [`${sid}.jsonl`, `${sid}/`];
-    keepSessionFiles({ root, entries, agentStore, sessionId: sid });
+    keepSessionFiles({
+      root,
+      entries,
+      agentStore,
+      sessionId: requireSafeId(sid),
+    });
     rmSync(transcript);
     const host = await RunnerAgentHost.connect(socketPath);
     const child = host.spawnChild(
@@ -176,7 +182,12 @@ describe("agent runner spawn", () => {
     writeFileSync(transcript, `${row(0.25)}\n${row(0.5)}\n{}\n`);
     const agentStore = join(dir, "agent-root", "engine-sessions", "agent-r");
     const entries = [`${sid}.jsonl`, `${sid}/`];
-    keepSessionFiles({ root, entries, agentStore, sessionId: sid });
+    keepSessionFiles({
+      root,
+      entries,
+      agentStore,
+      sessionId: requireSafeId(sid),
+    });
     rmSync(transcript);
     const host = await RunnerAgentHost.connect(socketPath);
     const run = async (options: SpawnChildOptions) => {

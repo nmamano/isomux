@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { SafeId } from "./safe-id.ts";
 import type { AuditActor } from "../shared/audit.ts";
 import {
   isTerminalRecordingId,
@@ -326,7 +327,7 @@ export function listTerminalRecordings(options: {
 
 // The file of a recording, or null for an id that is not a recording id.
 export function terminalRecordingPath(
-  id: string,
+  id: SafeId,
   root?: string,
 ): string | null {
   if (!isTerminalRecordingId(id)) return null;

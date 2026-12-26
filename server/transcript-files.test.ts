@@ -30,6 +30,7 @@ import {
   sessionIdOfTranscript,
   transcriptByteStream,
 } from "./transcript-files.ts";
+import { requireSafeId } from "./safe-id.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -66,8 +67,8 @@ function writePlain(dir: string, sid: string, text = TEXT): string {
 // The compress server/storage-compress.ts runs: gzip off the event loop, then
 // the synchronous commit.
 async function compressTranscript(dir: string, sid: string) {
-  const gzipped = await gzipTranscript(dir, sid);
-  return commitCompressed(dir, sid, gzipped.source, gzipped.gz)!;
+  const gzipped = await gzipTranscript(dir, requireSafeId(sid));
+  return commitCompressed(dir, requireSafeId(sid), gzipped.source, gzipped.gz)!;
 }
 
 async function streamText(stream: ReadableStream<Uint8Array>): Promise<string> {
@@ -77,11 +78,11 @@ async function streamText(stream: ReadableStream<Uint8Array>): Promise<string> {
 describe("sessionIdOfTranscript", () => {
   it("names a session only for a plain or a gzipped transcript", () => {
     expect(sessionIdOfTranscript("abc-1.jsonl")).toEqual({
-      sessionId: "abc-1",
+      sessionId: requireSafeId("abc-1"),
       compressed: false,
     });
     expect(sessionIdOfTranscript("abc-1.jsonl.gz")).toEqual({
-      sessionId: "abc-1",
+      sessionId: requireSafeId("abc-1"),
       compressed: true,
     });
     for (const name of [
@@ -104,22 +105,22 @@ describe("resolveTranscript", () => {
     const dir = agentDir();
     writePlain(dir, "plain");
     writeFileSync(join(dir, "packed.jsonl.gz"), Bun.gzipSync(TEXT));
-    expect(resolveTranscript(dir, "plain")).toEqual({
+    expect(resolveTranscript(dir, requireSafeId("plain"))).toEqual({
       path: join(dir, "plain.jsonl"),
       compressed: false,
     });
-    expect(resolveTranscript(dir, "packed")).toEqual({
+    expect(resolveTranscript(dir, requireSafeId("packed"))).toEqual({
       path: join(dir, "packed.jsonl.gz"),
       compressed: true,
     });
-    expect(resolveTranscript(dir, "missing")).toBeNull();
+    expect(resolveTranscript(dir, requireSafeId("missing"))).toBeNull();
   });
 
   it("prefers the plain file when a crash left both", () => {
     const dir = agentDir();
     writePlain(dir, "both", TEXT + '{"id":"3"}\n');
     writeFileSync(join(dir, "both.jsonl.gz"), Bun.gzipSync(TEXT));
-    const file = resolveTranscript(dir, "both")!;
+    const file = resolveTranscript(dir, requireSafeId("both"))!;
     expect(file.compressed).toBe(false);
     expect(readTranscriptSync(file)).toBe(TEXT + '{"id":"3"}\n');
   });
@@ -146,7 +147,7 @@ describe("compress (gzipTranscript + commitCompressed)", () => {
     expect(result.bytesAfter).toBeLessThan(result.bytesBefore);
 
     // Every read form gives back the original text.
-    const file = resolveTranscript(dir, "s1")!;
+    const file = resolveTranscript(dir, requireSafeId("s1"))!;
     expect(file.compressed).toBe(true);
     expect(readTranscriptSync(file)).toBe(TEXT);
     expect(readTranscriptHeadSync(file, 40)).toBe(TEXT.slice(0, 40));
@@ -162,7 +163,9 @@ describe("compress (gzipTranscript + commitCompressed)", () => {
     await compressTranscript(dir, "s1");
 
     expect(readdirNames(dir)).toEqual(["s1.jsonl.gz"]);
-    expect(readTranscriptSync(resolveTranscript(dir, "s1")!)).toBe(TEXT);
+    expect(
+      readTranscriptSync(resolveTranscript(dir, requireSafeId("s1"))!),
+    ).toBe(TEXT);
   });
 });
 
@@ -173,7 +176,7 @@ describe("inflateTranscript", () => {
     await compressTranscript(dir, "s1");
     writeFileSync(join(dir, "s1.jsonl.tmp"), "half-written");
 
-    inflateTranscript(dir, "s1");
+    inflateTranscript(dir, requireSafeId("s1"));
 
     expect(readdirNames(dir)).toEqual(["s1.jsonl"]);
     expect(readFileSync(join(dir, "s1.jsonl"), "utf8")).toBe(TEXT);
@@ -184,7 +187,7 @@ describe("inflateTranscript", () => {
     writePlain(dir, "s1", "current\n");
     writeFileSync(join(dir, "s1.jsonl.gz"), Bun.gzipSync("stale\n"));
 
-    inflateTranscript(dir, "s1");
+    inflateTranscript(dir, requireSafeId("s1"));
 
     expect(readFileSync(join(dir, "s1.jsonl"), "utf8")).toBe("current\n");
   });
@@ -193,12 +196,12 @@ describe("inflateTranscript", () => {
     const dir = agentDir();
     // A good one beside it inflates, so the throw below is about the bytes.
     writeFileSync(join(dir, "good.jsonl.gz"), Bun.gzipSync(TEXT));
-    inflateTranscript(dir, "good");
+    inflateTranscript(dir, requireSafeId("good"));
     expect(readFileSync(join(dir, "good.jsonl"), "utf8")).toBe(TEXT);
     const gz = join(dir, "s1.jsonl.gz");
     writeFileSync(gz, "not gzip at all");
 
-    expect(() => inflateTranscript(dir, "s1")).toThrow();
+    expect(() => inflateTranscript(dir, requireSafeId("s1"))).toThrow();
     expect(readFileSync(gz, "utf8")).toBe("not gzip at all");
     expect(existsSync(join(dir, "s1.jsonl"))).toBe(false);
   });
@@ -210,7 +213,7 @@ describe("inflateTranscript", () => {
     const gzBytes = readFileSync(join(dir, "s1.jsonl.gz"));
     chmodSync(dir, 0o500);
     try {
-      expect(() => inflateTranscript(dir, "s1")).toThrow();
+      expect(() => inflateTranscript(dir, requireSafeId("s1"))).toThrow();
     } finally {
       chmodSync(dir, 0o700);
     }

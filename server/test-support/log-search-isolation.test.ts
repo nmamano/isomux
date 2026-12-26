@@ -43,7 +43,8 @@ import { describe, it, expect, beforeAll, beforeEach } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { STATE_ROOT } from "../config.ts";
-import { parseLogQuery, type LogQuery } from "../log-search.ts";
+import type { LogQuery } from "../log-search.ts";
+import { parseQuery } from "./log-query.ts";
 import {
   MAX_SEARCHES_OFFICE_WIDE,
   SCAN_BUDGET_MS,
@@ -98,7 +99,7 @@ beforeAll(() => {
 });
 
 function query(qs: string): LogQuery {
-  const parsed = parseLogQuery(new URLSearchParams(qs));
+  const parsed = parseQuery(qs);
   if ("code" in parsed) throw new Error(`bad fixture query: ${parsed.code}`);
   return parsed;
 }

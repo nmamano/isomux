@@ -25,7 +25,7 @@ import { readdir, stat } from "fs/promises";
 import type { LogEntry } from "../shared/types.ts";
 import { jsonlLineValues } from "./jsonl-line.ts";
 import type { LogSource, SessionMeta } from "./log-search.ts";
-import { isSafeId } from "./safe-id.ts";
+import { isSafeId, type SafeId } from "./safe-id.ts";
 import { PRE_SESSION_LOG_ID } from "../shared/contract-shapes.ts";
 import {
   preSessionLogPath,
@@ -40,7 +40,7 @@ import {
 // session size.
 async function* streamFileLines(
   dir: string,
-  sessionId: string,
+  sessionId: SafeId,
 ): AsyncGenerator<string> {
   const file =
     sessionId === PRE_SESSION_LOG_ID
@@ -85,22 +85,24 @@ export function fileLogSource(logsDir: string): LogSource {
       try {
         const names = await readdir(dir);
         // A crash can leave both forms of one session; list it once.
-        const ids = new Set<string>();
+        const ids: Set<SafeId> = new Set();
         for (const name of names) {
           const named = sessionIdOfTranscript(name);
           if (named) ids.add(named.sessionId);
         }
-        const sessions = [...ids].map((sessionId) => {
-          const file = resolveTranscript(dir, sessionId);
-          return {
-            sessionId,
-            // Mirrors persistence.listAgentSessions' fallback for a session
-            // with no recorded lastModified. 0 for a file that vanished
-            // between the readdir and here, which is the same "unknown, sort
-            // last" value the caller would use anyway.
-            mtime: file ? Bun.file(file.path).lastModified : 0,
-          };
-        });
+        const sessions: { sessionId: string; mtime: number }[] = [...ids].map(
+          (sessionId) => {
+            const file = resolveTranscript(dir, sessionId);
+            return {
+              sessionId,
+              // Mirrors persistence.listAgentSessions' fallback for a session
+              // with no recorded lastModified. 0 for a file that vanished
+              // between the readdir and here, which is the same "unknown, sort
+              // last" value the caller would use anyway.
+              mtime: file ? Bun.file(file.path).lastModified : 0,
+            };
+          },
+        );
         // The pre-session lines, while there are any.
         const pre = await stat(preSessionLogPath(dir)).catch(() => null);
         if (pre && pre.size > 0)

@@ -24,7 +24,7 @@ import {
   writeSync,
 } from "fs";
 import { constants as zlibConstants, gunzipSync, gzip } from "zlib";
-import { isSafeId, requireSafeId } from "./safe-id.ts";
+import { isSafeId, type SafeId } from "./safe-id.ts";
 import { PRE_SESSION_LOG_ID } from "../shared/contract-shapes.ts";
 
 export const TRANSCRIPT_SUFFIX = ".jsonl";
@@ -46,7 +46,7 @@ export interface TranscriptFile {
 // `<safeId>.jsonl.gz`, never a temp file. null for any other name.
 export function sessionIdOfTranscript(
   name: string,
-): { sessionId: string; compressed: boolean } | null {
+): { sessionId: SafeId; compressed: boolean } | null {
   for (const [suffix, compressed] of [
     [COMPRESSED_TRANSCRIPT_SUFFIX, true],
     [TRANSCRIPT_SUFFIX, false],
@@ -59,12 +59,11 @@ export function sessionIdOfTranscript(
 }
 
 // The file that holds the session: the .jsonl when it exists, else the .gz,
-// else null. Null too for an id that is no safe file name.
+// else null.
 export function resolveTranscript(
   agentDir: string,
-  sessionId: string,
+  sessionId: SafeId,
 ): TranscriptFile | null {
-  if (!isSafeId(sessionId)) return null;
   const plain = join(agentDir, sessionId + TRANSCRIPT_SUFFIX);
   if (existsSync(plain)) return { path: plain, compressed: false };
   const packed = join(agentDir, sessionId + COMPRESSED_TRANSCRIPT_SUFFIX);
@@ -162,8 +161,7 @@ function writeDurably(
 // Turns a compressed session back into a plain .jsonl before an append. Does
 // nothing when the .jsonl exists or there is no .gz. Throws when it fails, and
 // then leaves the .gz in place and no .jsonl.
-export function inflateTranscript(agentDir: string, sessionId: string): void {
-  requireSafeId(sessionId);
+export function inflateTranscript(agentDir: string, sessionId: SafeId): void {
   const plain = join(agentDir, sessionId + TRANSCRIPT_SUFFIX);
   const packed = join(agentDir, sessionId + COMPRESSED_TRANSCRIPT_SUFFIX);
   if (existsSync(plain) || !existsSync(packed)) return;
@@ -181,9 +179,8 @@ export interface GzippedTranscript {
 // .jsonl and gzips it on the thread pool. Nothing on disk changes.
 export async function gzipTranscript(
   agentDir: string,
-  sessionId: string,
+  sessionId: SafeId,
 ): Promise<GzippedTranscript> {
-  requireSafeId(sessionId);
   const plain = join(agentDir, sessionId + TRANSCRIPT_SUFFIX);
   const { size, mtimeMs } = statSync(plain);
   const data = readFileSync(plain);
@@ -198,11 +195,10 @@ export async function gzipTranscript(
 // changed, when an append landed in between.
 export function commitCompressed(
   agentDir: string,
-  sessionId: string,
+  sessionId: SafeId,
   source: { size: number; mtimeMs: number },
   gz: Buffer,
 ): { bytesBefore: number; bytesAfter: number } | null {
-  requireSafeId(sessionId);
   const plain = join(agentDir, sessionId + TRANSCRIPT_SUFFIX);
   const packed = join(agentDir, sessionId + COMPRESSED_TRANSCRIPT_SUFFIX);
   const now = statSync(plain);

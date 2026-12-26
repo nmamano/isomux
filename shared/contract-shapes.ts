@@ -611,6 +611,12 @@ export interface AffordanceBrowserReq {
     | "screenshot"
     | "mute"
     | "close";
+  /** The offered tab to act on. */
+  target?: string;
+  /** `open`: the id or the name of the browser that opens the tab. */
+  browser?: string;
+  /** The frame to act in, by its place in each frame from the page down. */
+  framePath?: number[];
   /** `goto`: the http(s) URL to open. */
   url?: string;
   /** `click`, `fill`, `select`, `check`, and optionally `press`: a Playwright selector. */

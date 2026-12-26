@@ -34,6 +34,7 @@ import {
   clearTestManagedOfficeEnv,
   setTestManagedOfficeEnv,
 } from "./managed-office-env.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 type Manager = ReturnType<typeof createAgentManager>;
 
@@ -169,7 +170,7 @@ describe("the office's link to an agent's Claude session", () => {
     try {
       await mgr.sendMessage(agentId, "first", "tester");
       const sid = fake.sessions[0].sessionId;
-      await mgr.resume(agentId, sid);
+      await mgr.resume(agentId, requireSafeId(sid));
       const resumed = fake.sessions.at(-1)!;
       expect([resumed.isResume, resumed.sessionId]).toEqual([true, sid]);
       expect(resumed.opts.engineSessionStore).toBe(storeOf(agentId, sid));

@@ -410,6 +410,24 @@ function malformedAgentFields(b: Record<string, unknown>): boolean {
   );
 }
 
+// The fields of an edit that go to the core under their wire names.
+const EDIT_FIELDS = Object.keys({
+  name: true,
+  cwd: true,
+  outfit: true,
+  modelFamily: true,
+  permissionMode: true,
+  codexSandbox: true,
+  autoHandoff: true,
+  autoHandoffTokens: true,
+  agentType: true,
+  effort: true,
+  model: true,
+} satisfies Record<
+  Exclude<keyof EditAgentReq, "instructions" | "instructionsVersion">,
+  true
+>);
+
 const NO_FOLDER_MESSAGE =
   "Your permission pack does not let you set a folder. Your agents work in their room's folder.";
 
@@ -835,16 +853,15 @@ export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
           "instructionsVersion is required when instructions is present (read it via GET /api/agents/:id/instructions first)",
         );
       }
-      // The core takes the stored names. The old wire names never reach it,
-      // so a stale body cannot write under them.
-      const {
-        instructions,
-        instructionsVersion,
-        customInstructions: _old,
-        customInstructionsVersion: _oldVersion,
-        ...fields
-      } = b as EditAgentReq & AgentEdit;
-      const changes: AgentEdit = fields;
+      // The core takes the stored names. No other name of the body reaches
+      // it.
+      const { instructions, instructionsVersion } = b as EditAgentReq;
+      const changes: AgentEdit = Object.fromEntries(
+        EDIT_FIELDS.filter((name) => Object.hasOwn(b, name)).map((name) => [
+          name,
+          b[name],
+        ]),
+      );
       if (changes.cwd !== undefined || changes.agentType !== undefined) {
         const moving = movingRefusal(deps, ctx.params.id);
         if (moving) return moving;

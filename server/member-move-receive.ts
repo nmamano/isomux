@@ -42,6 +42,7 @@ import {
 } from "node:path";
 import {
   claudeProjectDirIn,
+  claudeTranscriptPath,
   moveSessionFilesBetween,
   type SessionFilesMove,
 } from "./claude-session-files.ts";
@@ -56,6 +57,7 @@ import {
   type StoreName,
 } from "./engine-session-store.ts";
 import { conversationAt, type MoveLeftReason } from "./member-move-left.ts";
+import { isSafeId, requireSafeId } from "./safe-id.ts";
 
 const MOVE_IN_DIR = ".move-in";
 const NONCE = /^[0-9a-f]{16,64}$/;
@@ -631,8 +633,9 @@ function outHead(walk: OutWalk): MoveOutHead {
 }
 
 // Put a session back that only its agent's store has; false when it stays
-// there. Else its place goes to `places`, for the copies in the store. The
-// home of the member is the member's own: no link check above `dir`.
+// there, and for an id that is no file name. Else its place goes to `places`,
+// for the copies in the store. The home of the member is the member's own: no
+// link check above `dir`.
 function putBackOut(
   agentRoot: string,
   stores: StoreIndex,
@@ -640,8 +643,10 @@ function putBackOut(
   places: StoredSession[],
 ): boolean {
   const { agentId, sessionId, dir } = session;
+  // The SafeId of the office does not cross a process.
+  if (!isSafeId(agentId) || !isSafeId(sessionId)) return false;
   if (
-    !lstatOrNull(join(dir, `${sessionId}.jsonl`)) &&
+    !lstatOrNull(claudeTranscriptPath(dir, sessionId)) &&
     stores.hasTranscript(agentId, sessionId) &&
     !putBackSession(
       sessionStoreDir(agentRoot, agentId, sessionId),
@@ -912,7 +917,7 @@ export function moveClaudeCwd(input: {
     throw new Error("claude-cwd-move needs a session id");
   const configDir = absolute(input.configDir, "configDir");
   return moveSessionFilesBetween(
-    input.sessionId,
+    requireSafeId(input.sessionId),
     claudeProjectDirIn(configDir, absolute(input.oldCwd, "oldCwd")),
     claudeProjectDirIn(configDir, absolute(input.newCwd, "newCwd")),
   );

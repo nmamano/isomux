@@ -58,6 +58,7 @@ import { forgetMemberHost } from "../member-hosts.ts";
 import { FakeSdkClient } from "./fake-sdk-client.ts";
 import { isolateMember, type IsolatedMember } from "./member-host-fixture.ts";
 import { removeStateDir } from "./temp-state.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 const AGENT = `member-att-${process.pid}-${Date.now()}`;
 const FILES = join(STATE_ROOT, "logs", AGENT, "files");
@@ -215,8 +216,12 @@ describe("copyToMemberShare", () => {
       join(FILES, "notes.md"),
     );
     removeMemberShareFiles(share, AGENT);
-    expect(existsSync(memberShareFilesDir(share, AGENT))).toBe(false);
-    expect(existsSync(memberShareFilesDir(share, "other-agent"))).toBe(true);
+    expect(existsSync(memberShareFilesDir(share, requireSafeId(AGENT)))).toBe(
+      false,
+    );
+    expect(
+      existsSync(memberShareFilesDir(share, requireSafeId("other-agent"))),
+    ).toBe(true);
     removeMemberShareFiles(share);
     expect(existsSync(join(share, "files"))).toBe(false);
   });

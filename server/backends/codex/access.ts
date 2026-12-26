@@ -28,6 +28,7 @@ import {
 import type { BackendModelWire } from "../../../shared/types.ts";
 import { CODEX_EMPTY_CWD_ROOT, codexEmptyCwdRoot } from "../empty-folder.ts";
 import { hostForEnv } from "../../member-hosts.ts";
+import { requireSafeId } from "../../safe-id.ts";
 import { makeEmptyFolder } from "../empty-folder-host.ts";
 import { getCodexPinnedVersion } from "../../engine-binaries.ts";
 
@@ -328,7 +329,7 @@ export async function codexEmptyCwd(
 ): Promise<string> {
   const host = hostForEnv(env);
   return makeEmptyFolder(
-    join(codexEmptyCwdRoot(host.agentRoot()), agentId),
+    join(codexEmptyCwdRoot(host.agentRoot()), requireSafeId(agentId)),
     host,
   );
 }

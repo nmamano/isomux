@@ -11,6 +11,7 @@ import type {
   UserEnvNamesRes,
   UserEnvReplaceReq,
   UserEnvRes,
+  UserEnvSetReq,
 } from "../../../shared/contract-shapes.ts";
 import { isManagedEnvKey, ManagedEnvValidationError } from "../../user-env.ts";
 import { memberSubject } from "./member-subject.ts";
@@ -71,7 +72,7 @@ function notesFromBody(body: unknown): unknown {
   return (body as Partial<UserEnvReplaceReq>).notes;
 }
 
-const SET_KEYS = ["value", "note"];
+const SET_KEYS: string[] = ["value", "note"] satisfies (keyof UserEnvSetReq)[];
 
 function setBody(body: unknown): { value: string; note: unknown } | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;

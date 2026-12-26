@@ -381,15 +381,54 @@ describe("routes/logs REST: the three modes", () => {
     expect(missing.status).toBe(404);
     expect(errCode(missing)).toBe("unknown_session");
 
-    // Rejected by shape before it is ever compared against the session list,
-    // so no `..` segment is available to build a path from.
-    const traversal = await api(
-      srv,
-      `/api/agents/${agent.id}/logs?session=${encodeURIComponent("../../../etc/passwd")}`,
-      { bearer },
-    );
-    expect(traversal.status).toBe(400);
-    expect(errCode(traversal)).toBe("unknown_session");
+    // An id of a bad shape gets the answer of an unknown one, in each mode.
+    for (const query of [
+      `session=${encodeURIComponent("../../../etc/passwd")}`,
+      "session=",
+      "session=..",
+      "session=..&q=marmalade",
+      "session=nope&q=marmalade",
+    ])
+      expect([
+        query,
+        await api(srv, `/api/agents/${agent.id}/logs?${query}`, { bearer }),
+      ]).toEqual([query, missing]);
+  });
+
+  // The guard lets an office owner read the logs of any agent id.
+  it("an agent id that is malformed gets the answer of an unknown one, for an owner and for a member", async () => {
+    const srv = await startTestServer();
+    server = srv;
+    const owner = await srv.seedOwner("Morgan");
+    const member = await srv.seedMember("Riley");
+    const roomA = srv.agentManager.getRooms()[0].id;
+    const live = await spawnOwnedBy(srv, "Alpha", roomA, 0, owner.username);
+    // Only its log folder is left.
+    seedLog(srv, "agent-leftover");
+    const logs = (id: string, rawSessionId: string) =>
+      api(srv, `/api/agents/${encodeURIComponent(id)}/logs`, { rawSessionId });
+    // Not "..": the client takes it out of the path before it sends.
+    const bad = ["../users.json", "..x/..", "a b", "x".repeat(200)];
+
+    const unknown = await logs("agent-nope", owner.rawSessionId);
+    expect([unknown.status, errCode(unknown)]).toEqual([
+      404,
+      "agent_not_found",
+    ]);
+    for (const id of bad)
+      expect([id, await logs(id, owner.rawSessionId)]).toEqual([id, unknown]);
+    for (const id of [live.id, "agent-leftover"])
+      expect([id, (await logs(id, owner.rawSessionId)).status]).toEqual([
+        id,
+        200,
+      ]);
+    await srv.agentManager.kill(live.id);
+    expect((await logs(live.id, owner.rawSessionId)).status).toBe(200);
+
+    const refused = await logs("agent-nope", member.rawSessionId);
+    expect(refused.status).toBe(403);
+    for (const id of bad)
+      expect([id, await logs(id, member.rawSessionId)]).toEqual([id, refused]);
   });
 
   // Task ac41c60e. Over HTTP: the index lists every session unless limit= is

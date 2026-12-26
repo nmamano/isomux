@@ -77,6 +77,16 @@ export type RoutePrecondition =
   // passes.
   | "officeNotEnterpriseLockedOrPermissionAnswer";
 
+// An id of the request that names a file or folder (RouteDef.safeIds).
+export interface SafeIdField {
+  in: "path" | "query" | "body";
+  // The 404 for an id of a bad shape. The handler gives the same one for an
+  // unknown id (unknownId in executor.ts), so the two look alike.
+  unknown: { code: string; message: string };
+  // Not for a path field.
+  optional?: true;
+}
+
 export interface RouteDef<Req = unknown, Res = unknown> {
   audit?:
     | { owner: "none"; reason: string }
@@ -107,6 +117,15 @@ export interface RouteDef<Req = unknown, Res = unknown> {
   // Every route an API token passes stage 1 on declares one; a limited token is
   // refused a route without one.
   tokenArea?: RouteTokenArea;
+  // The names of the query parameters the handler reads. A read of any other
+  // name throws (DeclaredQuery in executor.ts), so the names a request can
+  // carry are in the row. A plainText row's `params` are not repeated here:
+  // the executor makes body fields of them. Absent means none.
+  query?: readonly string[];
+  // The request fields that name a file or folder, by field name. The executor
+  // checks each one after authorization; the handler reads it with safeIdOf.
+  // Absent means none.
+  safeIds?: Readonly<Record<string, SafeIdField>>;
   // The reason every 403 forbidden of the guard stage carries (the capability,
   // guard and agent checks of `auth` together; authorizeRoute in executor.ts).
   // Set it only when all of those refusals have this one reason. Stage 1 limit
@@ -124,7 +143,31 @@ export interface RouteDef<Req = unknown, Res = unknown> {
 export function defineRoute<Req = void, Res = void>(
   def: Omit<RouteDef<Req, Res>, "__req" | "__res">,
 ): RouteDef<Req, Res> {
+  for (const [name, field] of Object.entries(def.safeIds ?? {})) {
+    const wrong = safeIdFault(def, name, field);
+    if (wrong) throw new Error(`${def.opId}: the safe id "${name}" ${wrong}`);
+  }
   return def;
+}
+
+// Why the executor could not check this field of `safeIds`, or null.
+function safeIdFault(
+  def: Pick<RouteDef, "method" | "path" | "query" | "body">,
+  name: string,
+  field: SafeIdField,
+): string | null {
+  switch (field.in) {
+    case "path":
+      if (!def.path.split("/").includes(`:${name}`))
+        return "is not in the path";
+      return field.optional ? "is in the path, so it is not optional" : null;
+    case "query":
+      return def.query?.includes(name) ? null : "is not in `query`";
+    case "body":
+      return def.method === "GET" || def.body === "binary"
+        ? "is in the body, which this route does not parse"
+        : null;
+  }
 }
 
 export function cap(
@@ -145,6 +188,9 @@ export function agentSelf(auth: RouteAuth): RouteAuth {
   if (auth.kind === "public") throw new Error("a public route has no agent");
   return { ...auth, agent: true };
 }
+
+// The form of an upload: every file in it, under any field name.
+export type UploadForm = { files: File[] };
 
 export type NoContent = void;
 

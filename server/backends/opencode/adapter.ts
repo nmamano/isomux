@@ -88,6 +88,7 @@ import { AGENT_ROOT } from "../../split/roots.ts";
 import { markedEnv } from "../../agent-host.ts";
 import { hostForEnv, isMemberEnv } from "../../member-hosts.ts";
 import { openCodeEmptyCwdRoot } from "../empty-folder.ts";
+import { requireSafeId } from "../../safe-id.ts";
 
 // The folder topic labels run in. The agent's folder would apply its project
 // config, plugins and AGENTS.md to a labelling call; Claude's one-shot uses a
@@ -603,7 +604,7 @@ export function createOpenCodeBackend(
         ? opts.cwd
         : join(
             openCodeEmptyCwdRoot(hostForEnv(opts.env).agentRoot()),
-            opts.agentId,
+            requireSafeId(opts.agentId),
           ),
       // Plan and bypass agents never run below standard.
       agent: openCodeStopAgent(access) ?? undefined,

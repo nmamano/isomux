@@ -33,6 +33,7 @@ import {
   openCodeAuthorityBroker,
   openCodeAuthorityBrokerForEnv,
 } from "./authority-broker.ts";
+import { requireSafeId } from "../../safe-id.ts";
 
 let root: string;
 let iso: IsolatedMember;
@@ -178,7 +179,7 @@ describe("an OS user that several members run as", () => {
   // Task 12c796b2: the share's files/ holds the copies of uploads for every
   // agent on the OS user. Forgetting one member keeps the others' copies.
   it("keeps the share files of the other members' agents when one member is forgotten", () => {
-    const bobFiles = memberShareFilesDir(share, "agent-b");
+    const bobFiles = memberShareFilesDir(share, requireSafeId("agent-b"));
     mkdirSync(bobFiles, { recursive: true });
     writeFileSync(join(bobFiles, "upload.txt"), "bob's upload");
     forgetMemberHost(alice);

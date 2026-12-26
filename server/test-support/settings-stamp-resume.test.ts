@@ -20,6 +20,7 @@ import { startTestServer, type TestServer } from "./harness.ts";
 import { FakeBackend, type FakeSession } from "./fake-backend.ts";
 import { getSessionEngineConfig } from "../persistence.ts";
 import type { AgentInfo } from "../../shared/types.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 let server: TestServer | null = null;
 const realClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
@@ -194,7 +195,7 @@ describe("a settings change reaches a resume of the same session (a987d05b)", ()
     // system_init) reads its stored config. Before task eecaaedc the error
     // made the next message do this resume; now the edit clears the error.
     const resumesBefore = server.fakeBackend.resumeSessionCount;
-    await server.agentManager.resume(agent.id, sessionId);
+    await server.agentManager.resume(agent.id, requireSafeId(sessionId));
     recordGoneSender("agent-sender");
     const sent = server.agentManager.enqueueMessage(agent.id, {
       sender: {
@@ -247,7 +248,7 @@ describe("a settings change reaches a resume of the same session (a987d05b)", ()
     await pickChoice(server, agent.id, "/model", "gpt-6.1-sol");
     expect(agentOf(server, agent.id).modelFamily).toBe("gpt-6.1-sol");
 
-    await server.agentManager.resume(agent.id, sessionId);
+    await server.agentManager.resume(agent.id, requireSafeId(sessionId));
     const resumed = latestSession(server, agent.id);
     expect(resumed.sessionId).toBe(sessionId);
     expect(resumed.opts.modelFamily).toBe("gpt-6.1-sol");
@@ -264,7 +265,7 @@ describe("a settings change reaches a resume of the same session (a987d05b)", ()
     await pickChoice(server, agent.id, "/effort", "high");
     expect(agentOf(server, agent.id).effort).toBe("high");
 
-    await server.agentManager.resume(agent.id, sessionId);
+    await server.agentManager.resume(agent.id, requireSafeId(sessionId));
     const resumed = latestSession(server, agent.id);
     expect(resumed.sessionId).toBe(sessionId);
     expect(resumed.opts.effort).toBe("high");

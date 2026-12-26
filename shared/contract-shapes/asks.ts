@@ -1,17 +1,76 @@
 // Asks request and wire shapes. Re-exported by shared/contract-shapes.ts.
+import type { MemberViewList } from "../action-steps.ts";
+import type { AgentAccess } from "../agent-access.ts";
+import type { ApiTokenLimits } from "../api-token-limits.ts";
+import type { MemberPack } from "../pack-fit.ts";
 import type {
   AskClosure,
   AskEvent,
   AskMemberWire,
   AskOutcome,
   AskRuleSave,
+  AskStep,
   TaskPriority,
 } from "../types.ts";
+
+// The step of an ask as the agent sends it. Which fields each kind takes:
+// STEP_KEYS in server/step-asks.ts. The server completes it to an AskStep.
+export interface AskStepReq {
+  kind: AskStep["kind"];
+  scope?: string;
+  provider?: "claude" | "codex";
+  // An agent, a member by username, a room.
+  agentId?: string;
+  username?: string;
+  roomId?: string;
+  // A sign-in, an API token, a messaging route, a paired browser.
+  sessionPrefix?: string;
+  tokenId?: string;
+  routeId?: string;
+  browserId?: string;
+  // An MCP server, an app or a new API token.
+  name?: string;
+  // The changed fields; a messaging-route step's name an agent, a
+  // browser-access step's name members.
+  set?: { agentId?: string; members?: string[] } & Record<string, unknown>;
+  limits?: ApiTokenLimits;
+  access?: AgentAccess;
+  pack?: MemberPack | null;
+  role?: "owner" | "member";
+  email?: string | null;
+  avatarColor?: string;
+  avatarVariant?: string;
+  grant?: boolean;
+  list?: MemberViewList;
+  on?: boolean;
+  agents?: boolean;
+  externalAccess?: boolean;
+  publicOrigin?: string;
+  expiresInDays?: 30 | 365 | null;
+  target?: string;
+  olderThanDays?: number;
+  keepPerAgent?: number;
+  placeName?: string;
+  chatName?: string;
+  phone?: string;
+  trigger?: string;
+  replyMode?: string;
+  sendDirect?: boolean;
+  ownMessages?: boolean;
+  includeBots?: boolean;
+  react?: boolean;
+  prefix?: string;
+  line?: string;
+  osUser?: string;
+  existing?: boolean;
+}
 
 // Asks (internal-docs/asks-design.md). `text` is the prompt on
 // create and edit and the answer on reply, so each route also takes the
 // text/plain form.
 export interface AskCreateReq {
+  // A step the member does or runs from the card.
+  step?: AskStepReq;
   // Exactly one of text and prompt; prompt is an alias, since the ask names
   // the field prompt.
   text?: string;
@@ -73,7 +132,7 @@ export interface AskEditReq {
   automateScope?: string;
   // An instructions-line step only (task 33891b5b): the agent's tuned rule.
   // Every other step is fixed after create.
-  step?: unknown;
+  step?: AskStepReq;
   // Absent keeps the ask's priority; null or "" removes it.
   priority?: string | null;
   // For each: absent keeps the ask's list; [] removes it.

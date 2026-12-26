@@ -884,14 +884,14 @@ function claudeSessionFiles(
   sessionId: string,
   opts: { cwd: string; env?: { [key: string]: string | undefined } },
 ): SessionFiles {
-  requireSafeId(sessionId);
+  const id = requireSafeId(sessionId);
   return {
     root: claudeProjectDir(opts.cwd, opts.env),
     entries: [
-      `${sessionId}.jsonl`,
-      `${sessionId}.ccr-tip.json`,
-      `${sessionId}.precompact.json`,
-      `${sessionId}/`,
+      `${id}.jsonl`,
+      `${id}.ccr-tip.json`,
+      `${id}.precompact.json`,
+      `${id}/`,
     ],
   };
 }
@@ -1882,7 +1882,7 @@ export function createClaudeBackend(
       // on the agent's host, after the step, before the CLI starts. A
       // runner answers it in its spawn reply, before the CLI's output.
       const costState: CostStateRead = {
-        path: claudeTranscriptPath(files.root, sessionId),
+        path: claudeTranscriptPath(files.root, requireSafeId(sessionId)),
         sessionId,
       };
       if (hostForEnv(opts.env).kind === "runner") {

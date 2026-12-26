@@ -143,7 +143,7 @@ A model is a hand-written copy of the design and the code, and a tool (TLC, Tama
 
 The other models in `formal/` check reliability (turns, usage accounting, OpenCode retries), not access.
 
-**Not verified.** Prompt injection (only the system prompt stops it), what a shell does (section 3.2), the safety hooks, the UI and the browser, the engines' own tool limits, and the box beyond the assumptions above. No outside party has audited Isomux or its models.
+**Not verified.** Prompt injection (only the system prompt stops it), the code that runs after a call is allowed (a test sends each API route that takes an id the ids of other members' items; it does not cover the WebSocket), what a shell does (section 3.2), the safety hooks, the UI and the browser, the engines' own tool limits, and the box beyond the assumptions above. No outside party has audited Isomux or its models.
 
 ### 1.8 Common IT questions
 

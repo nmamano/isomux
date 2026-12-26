@@ -41,6 +41,9 @@ import {
 } from "../../../shared/secret-hosts.ts";
 import type {
   OfficeSecretSummaryWire,
+  SecretCreateReq,
+  SecretRotateReq,
+  SecretUpdateReq,
   SecretWire,
 } from "../../../shared/contract-shapes.ts";
 import { callerIsIntegrationOwner, memberSubject } from "./member-subject.ts";
@@ -76,7 +79,7 @@ export interface SecretsDeps {
   ) => { name: string; createdAt: number; userId: string | null } | null;
 }
 
-const CREATE_KEYS = [
+const CREATE_KEYS: string[] = [
   "name",
   "value",
   "hosts",
@@ -84,9 +87,15 @@ const CREATE_KEYS = [
   "exchange",
   "note",
   "apps",
-];
-const ROTATE_KEYS = ["value"];
-const UPDATE_KEYS = ["hosts", "form", "exchange", "note", "apps"];
+] satisfies (keyof SecretCreateReq)[];
+const ROTATE_KEYS: string[] = ["value"] satisfies (keyof SecretRotateReq)[];
+const UPDATE_KEYS: string[] = [
+  "hosts",
+  "form",
+  "exchange",
+  "note",
+  "apps",
+] satisfies (keyof SecretUpdateReq)[];
 
 // The body as an object with only the allowed keys, or null.
 function bodyWith(

@@ -43,6 +43,7 @@ import type {
   QueuedMessage,
   RoomWire,
 } from "../../shared/types.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 beforeEach(() => {
   removeStateDir(STATE_ROOT);
@@ -561,7 +562,7 @@ describe("conversation changes carry the queue to the next session (df2c820b)", 
   it("resume to another session, with the line after the replayed chat", async () => {
     const { mgr, logs, info, fake, first, second } =
       await secondConversationBusy();
-    await mgr.resume(info.id, first.sessionId);
+    await mgr.resume(info.id, requireSafeId(first.sessionId));
     const resumed = await freshSession(fake, info.id, second);
     expect(resumed.isResume).toBe(true);
     expect(resumed.sessionId).toBe(first.sessionId);
@@ -598,7 +599,7 @@ describe("conversation changes carry the queue to the next session (df2c820b)", 
     const info = await spawn(mgr);
     const old = await startTurn(mgr, fake, info.id);
     queueWhileBusy(mgr, info.id, "KEPT-ONE");
-    await mgr.resume(info.id, old.sessionId);
+    await mgr.resume(info.id, requireSafeId(old.sessionId));
     const resumed = await freshSession(fake, info.id, old);
     const prompt = resumed.sent.find((m) => m.text.includes("KEPT-ONE"))!;
     expect(prompt.text).not.toContain(CARRIED_NOTE_ONE);
@@ -608,7 +609,7 @@ describe("conversation changes carry the queue to the next session (df2c820b)", 
 
   it("a message that arrives during the change waits for it and goes to the next session", async () => {
     const { mgr, info, fake, first, second } = await secondConversationBusy();
-    const resuming = mgr.resume(info.id, first.sessionId);
+    const resuming = mgr.resume(info.id, requireSafeId(first.sessionId));
     // During the swap: no send-now abort, no steer, no delivery.
     expect(mgr.sendNow(info.id, "member_send_now")).toMatchObject({ ok: true });
     expect(
@@ -634,7 +635,7 @@ describe("conversation changes carry the queue to the next session (df2c820b)", 
   it("a release clears only its own hold", async () => {
     const { mgr, info, fake, first, second } = await secondConversationBusy();
     const releaseOther = mgr._testHoldQueue(info.id);
-    await mgr.resume(info.id, first.sessionId);
+    await mgr.resume(info.id, requireSafeId(first.sessionId));
     await sleep(100);
     const resumed = fake.sessionForAgent(info.id)!;
     expect(resumed).not.toBe(second);

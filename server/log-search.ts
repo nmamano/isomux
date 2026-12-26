@@ -25,7 +25,7 @@
 
 import type { LogEntry } from "../shared/types.ts";
 import { jsonlLineValues } from "./jsonl-line.ts";
-import { isSafeId } from "./safe-id.ts";
+import { isSafeId, type SafeId } from "./safe-id.ts";
 import { storedSummary, storedTopic } from "./stored-session-text.ts";
 // The response shapes are the WIRE contract, so they live in shared/ next to
 // every other route shape; this module only implements them.
@@ -176,7 +176,7 @@ export interface LogQuery {
   before?: number;
   after?: number;
   // SEARCH (optional narrowing) and RETRIEVE (required).
-  session?: string;
+  session?: SafeId;
   // RETRIEVE only.
   around?: string;
   window?: number;
@@ -221,11 +221,13 @@ function isQueryError(v: unknown): v is QueryError {
 
 // Parse and validate the query string into a LogQuery, or return the single
 // error that rejects it. Pure - no filesystem access, so a malformed request is
-// refused before anything is opened. Session-id EXISTENCE is checked later
-// (it needs the source); this only bounds its shape.
-export function parseLogQuery(query: URLSearchParams): LogQuery | QueryError {
+// refused before anything is opened. `session` is the checked field of the
+// route (RouteDef.safeIds); that it EXISTS is checked later.
+export function parseLogQuery(
+  query: URLSearchParams,
+  session: SafeId | null,
+): LogQuery | QueryError {
   const q = query.get("q");
-  const session = query.get("session");
   const around = query.get("around");
 
   const regex = isTruthyFlag(query.get("regex"));
@@ -263,9 +265,6 @@ export function parseLogQuery(query: URLSearchParams): LogQuery | QueryError {
       code: "invalid_around",
       message: "around is not a valid entry id",
     };
-  }
-  if (session !== null && !isSafeId(session)) {
-    return { code: "unknown_session", message: "no such session" };
   }
 
   // Tier / kind. An explicit kind= overrides the tier preset entirely.

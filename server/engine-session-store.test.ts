@@ -32,6 +32,7 @@ import {
   removeSessionStore,
   type StoreFs,
 } from "./engine-session-store.ts";
+import { requireSafeId } from "./safe-id.ts";
 
 const SID = "5e55a7f0-0000-4000-8000-000000000001";
 const AGENT = "agent-store-test";
@@ -119,7 +120,12 @@ const keep = (
   entries = ENTRIES,
 ) =>
   keepSessionFiles(
-    { root: t.root, entries, agentStore: t.agentStore, sessionId },
+    {
+      root: t.root,
+      entries,
+      agentStore: t.agentStore,
+      sessionId: requireSafeId(sessionId),
+    },
     fs,
   );
 
@@ -385,7 +391,7 @@ describe("removeSessionStore", () => {
       "s.jsonl",
     );
     put(sibling, "s\n");
-    removeSessionStore(t.agentRoot, AGENT, SID);
+    removeSessionStore(t.agentRoot, requireSafeId(AGENT), requireSafeId(SID));
     expect(existsSync(t.store)).toBe(false);
     expect(existsSync(sibling)).toBe(true);
     // The engine's own files are not touched.

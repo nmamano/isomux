@@ -68,6 +68,7 @@
 
 import { join, resolve, sep, dirname } from "path";
 import { readdirSync, lstatSync, realpathSync, rmSync, unlinkSync } from "fs";
+import { isSafeId } from "./safe-id.ts";
 import { removeMemberShareFile } from "./member-share-files.ts";
 import { errMessage } from "../shared/errors.ts";
 import {
@@ -799,8 +800,8 @@ export type PruneResult = PruneResultWire;
 
 // The store of the office's own link to a pruned session
 // (server/engine-session-store.ts): engine-sessions/<agentId>/<sessionId>.
-// Both names came from the logs listing; one that is not a single path
-// segment is left alone. A store the office user cannot remove (another
+// Both names came from the logs listing; one that is no safe id is left
+// alone. A store the office user cannot remove (another
 // OS user's agent space) stays.
 function removeEngineSessionStore(
   engineSessionsDir: string | undefined,
@@ -808,9 +809,7 @@ function removeEngineSessionStore(
 ): void {
   if (!engineSessionsDir) return;
   const { agentId, sessionId } = candidate;
-  const segment = (name: string | undefined): name is string =>
-    !!name && name !== "." && name !== ".." && !/[/\\]/.test(name);
-  if (!segment(agentId) || !segment(sessionId)) return;
+  if (!isSafeId(agentId) || !sessionId || !isSafeId(sessionId)) return;
   try {
     rmSync(join(engineSessionsDir, agentId, sessionId), {
       recursive: true,

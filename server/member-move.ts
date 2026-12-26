@@ -45,7 +45,11 @@ import {
   conversationAt,
   type MoveLeft,
   type MoveLeftReason,
+  type UnnamedSession,
+  unnamedSessions,
 } from "./member-move-left.ts";
+import { claudeTranscriptPath } from "./claude-session-files.ts";
+import { requireSafeId } from "./safe-id.ts";
 import type { MoveOutResult } from "./member-move-out.ts";
 import { hostFor } from "./member-hosts.ts";
 import { hasMemberOsUser } from "./member-os-users.ts";
@@ -55,6 +59,7 @@ import {
   getSessionClaudeConfigDir,
   loadAgentHistory,
   readSessionsMapOf,
+  sessionsMapPath,
   setSessionClaudeConfigDir,
 } from "./persistence.ts";
 import {
@@ -139,6 +144,8 @@ export interface MemberMovePlan {
   stored?: MemberMovePlan["claude"];
   // Folders that the first stage made, removed when empty at the end.
   folders?: string[];
+  // Conversations that no source stands for (unnamedSessions).
+  unnamed?: UnnamedSession[];
 }
 
 function skip(userId: string, path: string, reason: string): void {
@@ -285,8 +292,12 @@ function addSessions(
     ),
   );
   for (const agent of agents) {
-    const sessions = readSessionsMapOf(agent);
-    for (const [sessionId, session] of Object.entries(sessions)) {
+    const { sessions, dropped } = readSessionsMapOf(agent);
+    if (dropped.length > 0)
+      (plan.unnamed ??= []).push(
+        ...unnamedSessions(agent.name, dropped, sessionsMapPath(agent.id)),
+      );
+    for (const [sessionId, session] of sessions) {
       const agentType = session.agentType ?? agent.agentType;
       if (agentType === "codex") {
         for (const home of [
@@ -327,9 +338,9 @@ function addSessions(
         });
         let found = false;
         for (const root of roots) {
-          const file = join(
+          const file = claudeTranscriptPath(
             claudeProjectDir(cwd, { CLAUDE_CONFIG_DIR: root }),
-            `${sessionId}.jsonl`,
+            sessionId,
           );
           if (!lstatOrNull(file)) continue;
           plan.claude.push(at(root));
@@ -884,7 +895,8 @@ function collectPlan(
     const projectDir = claudeProjectDir(session.cwd, {
       CLAUDE_CONFIG_DIR: session.root,
     });
-    const transcript = join(projectDir, `${session.sessionId}.jsonl`);
+    const sessionId = requireSafeId(session.sessionId);
+    const transcript = claudeTranscriptPath(projectDir, sessionId);
     c.stores.addPlace({ ...session, dir: projectDir });
     if (session.personal) {
       // The tree of the provider homes carries it.
@@ -901,14 +913,14 @@ function collectPlan(
       userId,
       session.root,
       transcript,
-      join(destDir, `${session.sessionId}.jsonl`),
+      claudeTranscriptPath(destDir, sessionId),
       c,
     );
     subtree(
       userId,
       session.root,
-      join(projectDir, session.sessionId),
-      join(destDir, session.sessionId),
+      join(projectDir, sessionId),
+      join(destDir, sessionId),
       c,
     );
   }
@@ -1023,12 +1035,14 @@ function putBackStored(plan: MemberMovePlan): {
   const claude = [...plan.claude];
   const storeOnly: { path: string; agent: string | null }[] = [];
   for (const session of plan.stored ?? []) {
-    const { agentId, sessionId, root } = session;
+    const { root } = session;
+    const agentId = requireSafeId(session.agentId);
+    const sessionId = requireSafeId(session.sessionId);
     const store = sessionStoreDir(AGENT_ROOT, agentId, sessionId);
     const dir = claudeProjectDir(session.cwd, { CLAUDE_CONFIG_DIR: root });
     if (putBackSession(store, sessionId, root, dir)) claude.push(session);
     else {
-      const path = join(store, `${sessionId}.jsonl`);
+      const path = claudeTranscriptPath(store, sessionId);
       skip(plan.userId, path, "it could not be put back in its folder");
       storeOnly.push({ path, agent: session.agentName ?? null });
     }
@@ -1047,6 +1061,9 @@ export async function stageMemberMove(
   const to = destinationsOn(userId, host);
   const { home, agentRoot } = to;
   const { plan, storeOnly } = putBackStored(planned);
+  const unnamed = plan.unnamed ?? [];
+  for (const { path } of unnamed)
+    skip(userId, path, "the id of a conversation is no file name");
   const c = collected(plan);
   const sessions = collectPlan(plan, to, c);
   const total = c.files.reduce((sum, file) => sum + file.size, 0);
@@ -1095,7 +1112,7 @@ export async function stageMemberMove(
   ].filter(({ path }) => !sent.has(path));
   return {
     pins,
-    left: leftInOffice(c, unsent, storeOnly),
+    left: [...unnamed, ...leftInOffice(c, unsent, storeOnly)],
     undo,
     done: async () => {
       await host.runEntry("files-done", step, MOVE_STEP_TIMEOUT_MS);

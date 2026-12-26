@@ -7,6 +7,7 @@
 // takes the id of a chat folder (server/office-persistence.ts createRoom).
 
 import { join } from "path";
+import { isSafeId, type SafeId } from "./safe-id.ts";
 import {
   createMembersChatStore,
   type MembersChatStore,
@@ -14,7 +15,7 @@ import {
 
 export interface RoomChats {
   // The store of a room's chat. The caller checks that the room is live.
-  forRoom(roomId: string): MembersChatStore;
+  forRoom(roomId: SafeId): MembersChatStore;
 }
 
 export function createRoomChats(opts: {
@@ -59,6 +60,7 @@ export function markRoomChatsRead(
   roomIds: readonly string[],
 ): void {
   for (const roomId of roomIds) {
+    if (!isSafeId(roomId)) continue;
     const store = roomChats.forRoom(roomId);
     const newest = store.newestId();
     if (newest) store.setReadPointer(userId, newest);

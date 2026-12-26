@@ -14,7 +14,7 @@
 
 import * as nodeFs from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import { requireSafeId } from "./safe-id.ts";
+import { isSafeId, type SafeId } from "./safe-id.ts";
 
 // The folder under an agent root that holds every agent's store.
 export const ENGINE_SESSIONS_DIR = "engine-sessions";
@@ -37,7 +37,7 @@ export interface SessionFilesPrepare extends SessionFiles {
 export interface KeepInput extends SessionFiles {
   // engine-sessions/<agentId>/ of the agent's host.
   agentStore: string;
-  sessionId: string;
+  sessionId: SafeId;
 }
 
 export interface KeepResult {
@@ -73,16 +73,16 @@ export function engineSessionsRoot(agentRoot: string): string {
   return join(agentRoot, ENGINE_SESSIONS_DIR);
 }
 
-export function agentStoreDir(agentRoot: string, agentId: string): string {
+export function agentStoreDir(agentRoot: string, agentId: SafeId): string {
   return join(engineSessionsRoot(agentRoot), agentId);
 }
 
 export function sessionStoreDir(
   agentRoot: string,
-  agentId: string,
-  sessionId: string,
+  agentId: SafeId,
+  sessionId: SafeId,
 ): string {
-  return join(agentStoreDir(agentRoot, agentId), requireSafeId(sessionId));
+  return join(agentStoreDir(agentRoot, agentId), sessionId);
 }
 
 const errnoOf = (err: unknown): string | undefined =>
@@ -173,7 +173,7 @@ export function keepSessionFiles(
   input: KeepInput,
   fs: StoreFs = nodeFs,
 ): KeepResult {
-  const store = join(input.agentStore, requireSafeId(input.sessionId));
+  const store = join(input.agentStore, input.sessionId);
   const result: KeepResult = { kept: 0 };
   for (const name of sessionFileNames(input.root, input.entries, fs)) {
     const src = join(input.root, name);
@@ -253,6 +253,7 @@ export function readStoreNames(
   const names: StoreName[] = [];
   if (!isRealFolder(engineSessionsRoot(agentRoot))) return names;
   for (const agentId of new Set(agentIds)) {
+    if (!isSafeId(agentId)) continue;
     const agentStore = agentStoreDir(agentRoot, agentId);
     if (!isRealFolder(agentStore)) continue;
     const files: string[] = [];
@@ -392,11 +393,10 @@ export function removeStoreName(
 // the store has it still. Never through a link or a file below `root`.
 export function putBackSession(
   store: string,
-  sessionId: string,
+  sessionId: SafeId,
   root: string,
   dir: string,
 ): boolean {
-  requireSafeId(sessionId);
   let at = root;
   for (const part of relative(root, dir).split(sep).filter(Boolean)) {
     at = join(at, part);
@@ -414,8 +414,8 @@ export function putBackSession(
 // Remove one session's store folder (a prune of that session).
 export function removeSessionStore(
   agentRoot: string,
-  agentId: string,
-  sessionId: string,
+  agentId: SafeId,
+  sessionId: SafeId,
   fs: StoreFs = nodeFs,
 ): void {
   fs.rmSync(sessionStoreDir(agentRoot, agentId, sessionId), {

@@ -58,6 +58,7 @@ import {
 } from "../user-env.ts";
 import { FakeBackend, type FakeSession } from "./fake-backend.ts";
 import { removeStateDir } from "./temp-state.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 // Stores sessions per environment key, as OpenCode stores them per profile.
 class ProfileStoreBackend extends FakeBackend {
@@ -568,7 +569,7 @@ describe("an explicit resume of a session from another profile", () => {
     // Another agent's conversation, also in another profile.
     fake.elsewhere.add("ses_foreign");
 
-    await mgr.resume(agentId, "ses_old");
+    await mgr.resume(agentId, requireSafeId("ses_old"));
     expect(fake.recoverCalls).toEqual([
       { sessionId: "ses_old", environmentKey: key },
     ]);
@@ -576,12 +577,12 @@ describe("an explicit resume of a session from another profile", () => {
     expect(fake.lastSession?.isResume).toBe(true);
     expect(fake.lastSession?.sessionId).toBe("ses_old");
 
-    await mgr.resume(agentId, "ses_foreign");
+    await mgr.resume(agentId, requireSafeId("ses_foreign"));
     expect(fake.recoverCalls).toHaveLength(1);
     expect(mgr.getCurrentSessionId(agentId)).not.toBe("ses_foreign");
 
     // A stored session needs no recovery.
-    await mgr.resume(agentId, current);
+    await mgr.resume(agentId, requireSafeId(current));
     expect(fake.recoverCalls).toHaveLength(1);
     expect(mgr.getCurrentSessionId(agentId)).toBe(current);
     fake.sessions.forEach((session) => session.close());

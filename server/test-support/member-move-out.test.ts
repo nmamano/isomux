@@ -79,6 +79,7 @@ import {
 import { createMember, deleteUserById } from "../users.ts";
 import { removeManagedUserEnv, writeManagedUserEnv } from "../user-env.ts";
 import { isolateMember, type IsolatedMember } from "./member-host-fixture.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 const SESSION = "5e551011-bbbb-4ccc-8ddd-0123456789ab";
 const THREAD = "019e0000-2222-7333-8444-555566667777";
@@ -1103,13 +1104,16 @@ describe("a conversation that the member's engine-sessions links", () => {
   const file = (root: string, session = SESSION) =>
     join(claudeProjectDirIn(root, CWD), `${session}.jsonl`);
   const kept = (id = agentId, session = SESSION) =>
-    join(sessionStoreDir(agentRoot(), id, session), `${session}.jsonl`);
+    join(
+      sessionStoreDir(agentRoot(), requireSafeId(id), requireSafeId(session)),
+      `${session}.jsonl`,
+    );
   const keep = (root: string, id = agentId, session = SESSION) =>
     keepSessionFiles({
       root: claudeProjectDirIn(root, CWD),
       entries: [`${session}.jsonl`, `${session}/`],
-      agentStore: agentStoreDir(agentRoot(), id),
-      sessionId: session,
+      agentStore: agentStoreDir(agentRoot(), requireSafeId(id)),
+      sessionId: requireSafeId(session),
     });
   const outPlan = () =>
     planMemberMoveOut(
@@ -1172,7 +1176,9 @@ describe("a conversation that the member's engine-sessions links", () => {
       await moved.removeMemberCopy();
       moved.done();
       expect(existsSync(file(member()))).toBe(false);
-      expect(existsSync(agentStoreDir(agentRoot(), agentId))).toBe(false);
+      expect(
+        existsSync(agentStoreDir(agentRoot(), requireSafeId(agentId))),
+      ).toBe(false);
     });
 
     // Across file systems the store holds a copy, here an older one. The tree
@@ -1323,6 +1329,67 @@ describe("a conversation that the member's engine-sessions links", () => {
     moved.done();
     expect(readFileSync(file(memberClaude()), "utf8")).toBe("NEWER");
     expect(readFileSync(kept(), "utf8")).toBe("TRANSCRIPT");
+  });
+
+  // A key of sessions.json that is no file name: no path is made of it, so
+  // the owner hears of it by the file that names it. `left` with a
+  // conversation makes --delete-user keep the home (member-disable.test.ts).
+  it("reports a conversation whose id is no file name, and brings the others", async () => {
+    put(file(memberClaude()), "TRANSCRIPT");
+    setSessionClaudeConfigDir(agentId, SESSION, memberClaude());
+    const list = join(STATE_ROOT, "logs", agentId, "sessions.json");
+    const sessions = JSON.parse(readFileSync(list, "utf8")) as object;
+    writeFileSync(
+      list,
+      JSON.stringify({ "../odd": { agentType: "claude" }, ...sessions }),
+    );
+    const odd = {
+      kind: "conversation",
+      agent: NAME,
+      reason: "other",
+      path: list,
+    };
+    const agent = { id: agentId, name: NAME, agentType: "claude", cwd: CWD };
+    const alone = planAgentMoveOut(agent, alice, hostFor(alice), []);
+    const moved = await transfer();
+    expect(readFileSync(file(officeClaude()), "utf8")).toBe("TRANSCRIPT");
+    expect(moved.left).toEqual([odd] as typeof moved.left);
+    expect(logs.some((line) => line.includes(list))).toBe(true);
+    moved.undo();
+    const left = (await transfer(alone)).left;
+    expect(left).toEqual([odd] as typeof left);
+    // A killed agent's too.
+    const before = loadAgentHistory();
+    saveAgentHistory({
+      ...before,
+      [agentId]: { name: NAME, cwd: CWD, userId: alice, killedAt: 1 } as never,
+    });
+    try {
+      const plan = planMemberMoveOut(alice, [], hostFor(alice));
+      expect((await transfer(plan)).left).toMatchObject([
+        { kind: "conversation", path: list },
+      ]);
+    } finally {
+      saveAgentHistory(before);
+    }
+  });
+
+  // The runner reads the request from another process.
+  // MUTANTS: only the session id checked (dies on the second entry).
+  it("the runner lists a stored conversation whose id is no file name as one that stays", async () => {
+    const dir = claudeProjectDirIn(memberHome(), CWD);
+    const [input] = moveOutRequests(outPlan(), NONCE, agentRoot());
+    const good = { agentId, sessionId: SESSION, dir };
+    const stored = [
+      { ...good, sessionId: "../odd" },
+      { ...good, agentId: "../odd" },
+      good,
+    ] as unknown as MoveOutInput["stored"];
+    const [head] = await sent({ ...input!, stored });
+    expect(JSON.parse(head!.toString()).skipped).toEqual([
+      { session: "../odd", reason: "store_only" },
+      { session: SESSION, reason: "store_only" },
+    ]);
   });
 
   // --delete-user removes the home: a conversation of a killed agent in the

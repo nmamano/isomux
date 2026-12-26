@@ -35,6 +35,7 @@
 
 import { searchLogs, type LogQuery } from "./log-search.ts";
 import { fileLogSource } from "./log-source.ts";
+import { requireSafeId } from "./safe-id.ts";
 
 export interface SearchChildRequest {
   logsDir: string;
@@ -47,6 +48,9 @@ const raw = await new Response(Bun.stdin.stream()).text();
 
 try {
   const req = JSON.parse(raw) as SearchChildRequest;
+  // The SafeId of the server does not cross a process.
+  requireSafeId(req.agentId);
+  if (req.query.session !== undefined) requireSafeId(req.query.session);
   const result = await searchLogs(
     fileLogSource(req.logsDir),
     req.agentId,

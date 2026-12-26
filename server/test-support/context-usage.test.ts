@@ -48,6 +48,7 @@ import { formatNumber } from "../../shared/i18n/number.ts";
 import type { AgentInfo, LogEntry, RoomWire } from "../../shared/types.ts";
 import type { ContextUsage } from "../backends/types.ts";
 import type { AgentContextUsageResp } from "../../shared/contract-shapes.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 let server: TestServer | null = null;
 afterEach(async () => {
@@ -624,7 +625,7 @@ describe("context-fullness: snapshot lifecycle through GET /api/agents/:id/conte
 
       // Same-id resume: installs a fresh BackendSession object (S2). Snapshot
       // preserved (no gen bump), and the parked S1 sample is now orphaned.
-      await mgr.resume(info.id, s1Id);
+      await mgr.resume(info.id, requireSafeId(s1Id));
       expect(mgr.getCurrentSessionId(info.id)).toBe(s1Id);
 
       // Resolve the old-session sample: object identity (S1 !== S2) discards it.
@@ -667,7 +668,7 @@ describe("context-fullness: snapshot lifecycle through GET /api/agents/:id/conte
 
       // Stop later live reads from refilling the snapshot after the reset.
       mode = null;
-      await mgr.resume(info.id, otherId); // different id -> resetContextUsage
+      await mgr.resume(info.id, requireSafeId(otherId)); // different id -> resetContextUsage
       expect(mgr.getCurrentSessionId(info.id)).toBe(otherId);
 
       r = await mgr.getAgentContextUsage(info.id);

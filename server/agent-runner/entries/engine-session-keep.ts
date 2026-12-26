@@ -4,6 +4,12 @@ import {
   keepSessionFiles,
   type KeepInput,
 } from "../../engine-session-store.ts";
+import { requireSafeId } from "../../safe-id.ts";
 import { runEntry } from "./io.ts";
 
-await runEntry((input) => keepSessionFiles(input as KeepInput));
+await runEntry((input) => {
+  const keep = input as KeepInput;
+  // The SafeId of the server does not cross a process.
+  requireSafeId(keep.sessionId);
+  return keepSessionFiles(keep);
+});

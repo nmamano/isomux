@@ -34,6 +34,7 @@ import {
   type PassOnValueRequest,
   type SecretAskRequest,
 } from "../shared/types.ts";
+import type { SecretRequestReq } from "../shared/contract-shapes.ts";
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
 import { type AskStore } from "./asks.ts";
 import { AsksUnavailableError } from "./ask-persistence.ts";
@@ -292,7 +293,7 @@ const OPEN_KEYS = {
   "discord-bot": ["kind", "reason", "link", "applicationId"],
   // The manager's own Telegram bot (task efd4f9dd), as a Discord bot.
   "telegram-bot": ["kind", "reason", "link"],
-} as const satisfies Record<string, readonly string[]>;
+} as const satisfies Record<string, readonly (keyof SecretRequestReq)[]>;
 
 // The open body that asks again for `request` (a manager change, task
 // cf032293): the fields the agent sent, by kind (OPEN_KEYS), without

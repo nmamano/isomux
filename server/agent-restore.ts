@@ -67,6 +67,7 @@ import {
   readProfileKeyState,
   type ProfileKeyMove,
 } from "./opencode-profile-keys.ts";
+import { isSafeId } from "./safe-id.ts";
 import {
   backfillSessionEngineConfigs,
   ensureSessionClaudeConfigDir,
@@ -307,7 +308,10 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
     let resumeSessionId: string | null = null;
     // The stored state of a session this restore drops, for its note.
     let droppedState: StoredSessionState | null = null;
-    if (p.lastSessionId) {
+    if (p.lastSessionId && !isSafeId(p.lastSessionId)) {
+      // No session has an id that is no file name.
+      droppedState = "missing";
+    } else if (p.lastSessionId) {
       try {
         let restoreEnv = buildEnvForUserId(userId);
         if (agentType === "claude") {

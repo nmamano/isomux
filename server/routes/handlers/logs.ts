@@ -24,7 +24,14 @@
 // of checks - notably that a caller-supplied session id is validated against
 // THIS agent's own session list before anything is opened with it.
 
-import { ok, fail, type RouteHandler } from "../executor.ts";
+import {
+  fail,
+  ok,
+  optionalSafeIdOf,
+  safeIdOf,
+  unknownId,
+  type RouteHandler,
+} from "../executor.ts";
 import {
   parseLogQuery,
   type LogQuery,
@@ -33,7 +40,7 @@ import {
   type SessionIndexOptions,
   type SessionIndexResult,
 } from "../../log-search.ts";
-import { isSafeId } from "../../safe-id.ts";
+import type { SafeId } from "../../safe-id.ts";
 import type { PendingPromptKind } from "../../../shared/types.ts";
 import type { LogInFlightTurn } from "../../../shared/contract-shapes.ts";
 
@@ -42,22 +49,24 @@ export type SearchOutcome =
   | { ok: false; status: 429 | 500 | 504; code: string; message: string };
 
 export interface LogsDeps {
+  // Live, in the agent history, or with a log folder.
+  agentKnown(agentId: SafeId): boolean;
   // Session ids with a log file on disk. The authority a caller-supplied
   // `session=` is checked against.
-  listSessionIds(agentId: string): Promise<readonly string[]>;
+  listSessionIds(agentId: SafeId): Promise<readonly string[]>;
   sessionIndex(
-    agentId: string,
+    agentId: SafeId,
     opts: SessionIndexOptions,
   ): Promise<SessionIndexResult>;
   retrieveSession(
-    agentId: string,
-    sessionId: string,
+    agentId: SafeId,
+    sessionId: SafeId,
     query: LogQuery,
   ): Promise<RetrieveResult>;
   // Runs in a killable child process; `callerKey` keys the concurrency cap.
   search(
     callerKey: string,
-    agentId: string,
+    agentId: SafeId,
     query: LogQuery,
   ): Promise<SearchOutcome>;
   // Which two-step prompt the agent is parked on RIGHT NOW, or null when it is
@@ -71,15 +80,12 @@ export interface LogsDeps {
 export function logsHandlers(deps: LogsDeps): Record<string, RouteHandler> {
   return {
     "agents.logs": async (ctx) => {
-      const agentId = ctx.params.id;
-      // The guard has already resolved this agent (live roster or killed list),
-      // so this is defense in depth rather than the real check - but it is the
-      // last point before an id becomes part of a filesystem path.
-      if (!isSafeId(agentId)) {
-        return fail(403, "forbidden");
-      }
+      const agentId = safeIdOf(ctx, "id");
+      // The guard lets an office owner read any id, so only they get here with
+      // an unknown one.
+      if (!deps.agentKnown(agentId)) return unknownId(ctx, "id");
 
-      const parsed = parseLogQuery(ctx.query);
+      const parsed = parseLogQuery(ctx.query, optionalSafeIdOf(ctx, "session"));
       if ("code" in parsed) {
         return fail(400, parsed.code, parsed.message);
       }
@@ -91,7 +97,7 @@ export function logsHandlers(deps: LogsDeps): Record<string, RouteHandler> {
       if (query.session !== undefined) {
         const known = await deps.listSessionIds(agentId);
         if (!known.includes(query.session)) {
-          return fail(404, "unknown_session", "no such session for this agent");
+          return unknownId(ctx, "session");
         }
       }
 
@@ -127,11 +133,7 @@ export function logsHandlers(deps: LogsDeps): Record<string, RouteHandler> {
           // `session` is non-undefined here by construction: parseLogQuery only
           // returns "retrieve" when it is present.
           return ok({
-            ...(await deps.retrieveSession(
-              agentId,
-              query.session as string,
-              query,
-            )),
+            ...(await deps.retrieveSession(agentId, query.session!, query)),
             pendingPrompt,
             inFlightTurn,
           });

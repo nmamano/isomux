@@ -11,8 +11,10 @@ import type {
   AskMemberWire,
   AskCommandRun,
   WhatsAppRouteStepRun,
+  DiscordRouteStepRun,
   MemberOsUserStepRun,
 } from "../../../shared/types.ts";
+import type { TelegramRouteStepRun } from "../../../shared/action-steps.ts";
 import type {
   SecretRequestReq,
   AskCreateReq,
@@ -148,6 +150,7 @@ export const ASK_ROUTES: readonly RouteDef[] = [
     opId: "agents.getAskFile",
     method: "GET",
     path: "/api/agents/:id/asks/:askId/files/:filename",
+    query: ["download"],
     auth: cap("self:affordance", "agentParamMustEqualTokenAgent"),
     tokenArea: { area: "asks", level: "write" },
     emits: [],
@@ -163,6 +166,7 @@ export const ASK_ROUTES: readonly RouteDef[] = [
     opId: "agents.askHistory",
     method: "GET",
     path: "/api/agents/:id/asks/history",
+    query: ["member", "before", "limit"],
     auth: cap("log:read", "logSearchAccess"),
     tokenArea: { area: "logs", level: "read" },
     emits: [],
@@ -174,6 +178,7 @@ export const ASK_ROUTES: readonly RouteDef[] = [
     opId: "agents.askEvents",
     method: "GET",
     path: "/api/agents/:id/asks/events",
+    query: ["askId", "before", "limit"],
     auth: cap("log:read", "logSearchAccess"),
     tokenArea: { area: "logs", level: "read" },
     emits: [],
@@ -357,11 +362,19 @@ export const ASK_ROUTES: readonly RouteDef[] = [
   }),
   // The member the ask is for runs its action step (task e3d1bc63) through
   // the step's own route, as the caller. The click is the authorization.
-  // A whatsapp-route step takes the picked chat as the body, a
+  // A whatsapp-route or telegram-route step takes the picked chat as the
+  // body, a discord-route step the picked place, a
   // member-os-user step the box account's password, or `seen` to close the
   // ask with no run once the member saw how the command ended; the other
   // kinds take none.
-  defineRoute<WhatsAppRouteStepRun | MemberOsUserStepRun | void, unknown>({
+  defineRoute<
+    | WhatsAppRouteStepRun
+    | DiscordRouteStepRun
+    | TelegramRouteStepRun
+    | MemberOsUserStepRun
+    | void,
+    unknown
+  >({
     opId: "asks.runAction",
     audit: {
       owner: "none",
@@ -410,6 +423,7 @@ export const ASK_ROUTES: readonly RouteDef[] = [
     opId: "asks.getFile",
     method: "GET",
     path: "/api/asks/:askId/files/:filename",
+    query: ["download"],
     auth: cap(["agent:converse", "api:send-message"], "memberScope"),
     tokenArea: { area: "asks", level: "read" },
     emits: [],

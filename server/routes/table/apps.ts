@@ -5,6 +5,7 @@ import {
   ASK_EDIT_PLAIN_TEXT_PARAMS,
 } from "../../../shared/plain-text-form.ts";
 import type {
+  AffordanceReadFileReq,
   AppWidgetStatus,
   AskCreateReq,
   AskEditReq,
@@ -36,6 +37,8 @@ export const APP_ROUTES: readonly RouteDef[] = [
     opId: "apps.mintSignIn",
     method: "GET",
     path: "/auth/app",
+    // The handler reads them from the request's address (server/app-auth.ts).
+    query: ["app", "r", "mode", "registration"],
     auth: member(authn("userScope")),
     tokenArea: { area: "apps", level: "write" },
     emits: [],
@@ -59,6 +62,7 @@ export const APP_ROUTES: readonly RouteDef[] = [
     opId: "apps.widget",
     method: "GET",
     path: "/api/apps/:name/widget",
+    query: ["registration"],
     auth: cap("app:read", "memberScope"),
     tokenArea: { area: "apps", level: "read" },
     emits: [],
@@ -88,13 +92,14 @@ export const APP_ROUTES: readonly RouteDef[] = [
     opId: "apps.getThumbnail",
     method: "GET",
     path: "/api/apps/:name/thumbnail",
+    query: ["v"],
     auth: cap("app:read", "operationalAuthenticated"),
     tokenArea: { area: "apps", level: "read" },
     emits: [],
   }),
   // A raw PNG, JPEG or WebP body, or JSON {path} from an agent, so the
   // executor leaves the body to the handler (body: "binary").
-  defineRoute<Uint8Array, AppWire>({
+  defineRoute<Uint8Array | AffordanceReadFileReq, AppWire>({
     opId: "apps.setThumbnail",
     audit: { owner: "executor", targets: resourceTargets },
     method: "PUT",
@@ -141,6 +146,7 @@ export const APP_ROUTES: readonly RouteDef[] = [
     opId: "apps.logs",
     method: "GET",
     path: "/api/apps/:name/logs",
+    query: ["lines"],
     auth: cap("app:read", "appOwnerOrOfficeOwner(name)"),
     tokenArea: { area: "logs", level: "read" },
     emits: [],

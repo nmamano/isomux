@@ -41,6 +41,29 @@ export type MoveLeft =
   // Other regular files.
   | { kind: "files"; count: number };
 
+export type UnnamedSession = {
+  kind: "conversation";
+  agent: string;
+  reason: "other";
+  path: string;
+};
+
+// The conversations of an agent whose id is no file name
+// (persistence.ts readSessionsMapOf): no path is made of such an id, so
+// `list`, the file that names them, stands for theirs.
+export function unnamedSessions(
+  agent: string,
+  dropped: readonly string[],
+  list: string,
+): UnnamedSession[] {
+  return dropped.map(() => ({
+    kind: "conversation",
+    agent,
+    reason: "other",
+    path: list,
+  }));
+}
+
 // The most lines of conversations in one answer; the rest is a count.
 export const MOVE_LEFT_LINES_MAX = 20;
 

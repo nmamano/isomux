@@ -4,6 +4,7 @@
 // sends, and the user access, view and preferences changes that re-project a
 // user's sockets. Moved out of server/isomux-office.ts, which creates it once
 // at module load.
+import { isSafeId } from "./safe-id.ts";
 import type { ApiTokenLimits } from "../shared/api-token-limits.ts";
 import type { ServerWebSocket } from "bun";
 import type { PreferencesReq } from "../shared/contract-shapes.ts";
@@ -281,6 +282,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
   ): Record<string, MembersChatSummary> {
     const out: Record<string, MembersChatSummary> = {};
     for (const roomId of roomChatIdsFor(session)) {
+      if (!isSafeId(roomId)) continue;
       const store = roomChats.forRoom(roomId);
       out[roomId] = {
         ...store.summary(session.userId),

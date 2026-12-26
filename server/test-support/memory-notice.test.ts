@@ -31,6 +31,7 @@ import {
 import { claudeProjectDir } from "../cwd-utils.ts";
 import { loadLog } from "../persistence.ts";
 import type { AgentInfo } from "../../shared/types.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 let server: TestServer | null = null;
 afterEach(async () => {
@@ -292,7 +293,7 @@ describe("memory notice: conversation-boundary races", () => {
     // rebuilds the session - which re-runs the arming step. That makes this the
     // sharp version of the check: arming must see the RESTORED fired flag and
     // arm nothing.
-    await srv.agentManager.resume(agent.id, parentSid);
+    await srv.agentManager.resume(agent.id, requireSafeId(parentSid));
     await waitUntil(
       () => srv.agentManager.getAgent(agent.id)?.state !== "error",
       "recovered from the failed fork",
@@ -329,7 +330,7 @@ describe("memory notice: session built BEFORE the conversation reset", () => {
     // flag - so only the re-arm inside the reset can save the notice.
     const other = "other-session-1";
     seedClaudeFile(claudeHome, srv.agentManager.getAgent(agent.id)!.cwd, other);
-    await srv.agentManager.resume(agent.id, other);
+    await srv.agentManager.resume(agent.id, requireSafeId(other));
     await runTurn(srv, agent.id, "three");
     expect(lastSent()).toContain(NOTICE);
   });

@@ -28,6 +28,7 @@ import type { SupportedLanguageCode } from "../../shared/languages.ts";
 import { createAgentManager } from "../agent-manager.ts";
 import { createMember, deleteUserById, updateUserById } from "../users.ts";
 import { FakeBackend } from "./fake-backend.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 type Manager = ReturnType<typeof createAgentManager>;
 
@@ -253,7 +254,7 @@ describe("a resume failure", () => {
 
   it("on an explicit resume: one /resume hint", async () => {
     const { mgr, id, sessionId } = await dormantWithSession();
-    await mgr.resume(id, sessionId);
+    await mgr.resume(id, requireSafeId(sessionId));
     expect(resumeHints(await failureEntry(mgr, id))).toBe(1);
   });
 });

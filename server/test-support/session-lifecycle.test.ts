@@ -76,6 +76,7 @@ import { STATE_ROOT } from "../config.ts";
 import { createAgentManager } from "../agent-manager.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { listAgentSessions } from "../persistence.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 type Manager = ReturnType<typeof createAgentManager>;
 
@@ -1184,7 +1185,7 @@ describe("session lifecycle: a swap holds the slot", () => {
 
     // The member resumes the current conversation again before the pick of
     // the older one has finished.
-    const second = lane.mgr.resume(agent.id, current);
+    const second = lane.mgr.resume(agent.id, requireSafeId(current));
     await sleep(100);
     // The old process still drains, so no process may be live yet.
     expect(agentOf(lane.mgr, agent.id).dormant).toBe(true);

@@ -69,7 +69,7 @@ import {
 } from "../shared/types.ts";
 import { voiceChoiceOf, type VoiceChoice } from "../shared/voice.ts";
 import { errMessage } from "../shared/errors.ts";
-import { isSafeId, requireSafeId } from "./safe-id.ts";
+import { isSafeId, requireSafeId, type SafeId } from "./safe-id.ts";
 import { normalizePublicOrigin } from "../shared/public-origin.ts";
 import { sessionMessagePreview } from "../shared/session-label.ts";
 import {
@@ -86,6 +86,10 @@ import {
 
 const ISOMUX_DIR = STATE_ROOT;
 const LOGS_DIR = join(ISOMUX_DIR, "logs");
+
+function agentLogDir(agentId: SafeId): string {
+  return join(LOGS_DIR, agentId);
+}
 const AGENTS_FILE = join(ISOMUX_DIR, "agents.json");
 const OFFICE_PROMPT_FILE = join(ISOMUX_DIR, "office-prompt.md");
 const OFFICE_CONFIG_FILE = join(ISOMUX_DIR, "office-config.json");
@@ -197,14 +201,14 @@ export function appendLogOrThrow(
   // must never reach disk - guarded here as defense-in-depth so future callers
   // can't accidentally persist one by going through appendLog directly.
   if (entry.ephemeral) return;
-  requireSafeId(sessionId);
+  const fileId = requireSafeId(sessionId);
+  const agentDir = agentLogDir(requireSafeId(agentId));
   entry = prepareLogEntry(entry);
-  const agentDir = join(LOGS_DIR, agentId);
   mkdirSync(agentDir, { recursive: true });
   // A compressed session goes back to plain before its next entry. When that
   // fails this throws: a fresh .jsonl beside the .gz would hide the history.
-  inflateTranscript(agentDir, sessionId);
-  const logFile = join(agentDir, `${sessionId}${TRANSCRIPT_SUFFIX}`);
+  inflateTranscript(agentDir, fileId);
+  const logFile = join(agentDir, `${fileId}${TRANSCRIPT_SUFFIX}`);
   appendFileSync(logFile, JSON.stringify(entry) + "\n");
   if (entry.kind === "user_message") {
     try {
@@ -219,7 +223,7 @@ export function appendLogOrThrow(
 // non-ephemeral chat lines of an agent that has no session id yet.
 export function appendPreSessionLog(agentId: string, entry: LogEntry): void {
   if (entry.ephemeral) return;
-  const agentDir = join(LOGS_DIR, agentId);
+  const agentDir = agentLogDir(requireSafeId(agentId));
   mkdirSync(agentDir, { recursive: true });
   appendFileSync(
     preSessionLogPath(agentDir),
@@ -231,7 +235,10 @@ export function appendPreSessionLog(agentId: string, entry: LogEntry): void {
 export function loadPreSessionLog(agentId: string): LogEntry[] {
   let content: string;
   try {
-    content = readFileSync(preSessionLogPath(join(LOGS_DIR, agentId)), "utf8");
+    content = readFileSync(
+      preSessionLogPath(agentLogDir(requireSafeId(agentId))),
+      "utf8",
+    );
   } catch {
     return [];
   }
@@ -244,7 +251,7 @@ export function loadPreSessionLog(agentId: string): LogEntry[] {
 // Replaces the file with `entries` (ephemeral ones left out); an empty list
 // deletes it.
 export function writePreSessionLog(agentId: string, entries: LogEntry[]): void {
-  const path = preSessionLogPath(join(LOGS_DIR, agentId));
+  const path = preSessionLogPath(agentLogDir(requireSafeId(agentId)));
   const kept = entries.filter((e) => !e.ephemeral);
   if (kept.length === 0) {
     rmSync(path, { force: true });
@@ -260,8 +267,9 @@ export function writePreSessionLog(agentId: string, entries: LogEntry[]): void {
 type OldLogEntry = LogEntry & { images?: string[] };
 
 export function loadLog(agentId: string, sessionId: string): LogEntry[] {
+  if (!isSafeId(agentId) || !isSafeId(sessionId)) return [];
   try {
-    const logFile = resolveTranscript(join(LOGS_DIR, agentId), sessionId);
+    const logFile = resolveTranscript(agentLogDir(agentId), sessionId);
     if (!logFile) return [];
     // A torn line costs only its cut part; the file is never rewritten here.
     const text = readTranscriptSync(logFile);
@@ -388,26 +396,36 @@ type SessionsMap = Record<
   }
 >;
 
+export function sessionsMapPath(agentId: string): string {
+  return join(agentLogDir(requireSafeId(agentId)), "sessions.json");
+}
+
 // The agent's sessions map. A missing file is {}; any other read or parse
 // error throws. Every write reads through this one: a write after a failed
 // read would save a map without the agent's other sessions.
 export function readSessionsMap(agentId: string): SessionsMap {
-  const filePath = join(LOGS_DIR, agentId, "sessions.json");
+  const filePath = sessionsMapPath(agentId);
   if (!existsSync(filePath)) return {};
   return JSON.parse(readFileSync(filePath, "utf-8")) as SessionsMap;
 }
 
 // For a plan that must see every session (a member or agent move): the
 // strict read, with an error that names the agent. The plan makes file paths
-// of the keys, so it gets no key that is no safe file name.
-export function readSessionsMapOf(agent: {
-  id: string;
-  name: string;
-}): SessionsMap {
+// of the keys: one that is no safe file name goes to `dropped`, and the plan
+// says that this conversation stays (unnamedSessions).
+export function readSessionsMapOf(agent: { id: string; name: string }): {
+  sessions: [SafeId, SessionsMap[string]][];
+  dropped: string[];
+} {
+  const sessions: [SafeId, SessionsMap[string]][] = [];
+  const dropped: string[] = [];
+  // No agent with such an id has a log folder.
+  if (!isSafeId(agent.id)) return { sessions, dropped };
   try {
-    return Object.fromEntries(
-      Object.entries(readSessionsMap(agent.id)).filter(([id]) => isSafeId(id)),
-    );
+    for (const [id, session] of Object.entries(readSessionsMap(agent.id)))
+      if (isSafeId(id)) sessions.push([id, session]);
+      else dropped.push(id);
+    return { sessions, dropped };
   } catch (err) {
     throw new Error(
       `cannot read the conversations of ${agent.name}: ${errMessage(err)}`,
@@ -423,7 +441,7 @@ export function readSessionCwds(
 ): string[] {
   const cwds: string[] = [];
   for (const agent of agents)
-    for (const session of Object.values(readSessionsMapOf(agent)))
+    for (const [, session] of readSessionsMapOf(agent).sessions)
       if (session?.cwd) cwds.push(session.cwd);
   return cwds;
 }
@@ -442,7 +460,7 @@ export function loadSessionsMap(agentId: string): SessionsMap {
 
 // Throws when the save fails.
 function saveSessionsMap(agentId: string, map: SessionsMap) {
-  const agentDir = join(LOGS_DIR, agentId);
+  const agentDir = agentLogDir(requireSafeId(agentId));
   mkdirSync(agentDir, { recursive: true });
   atomicWriteFileSync(
     join(agentDir, "sessions.json"),
@@ -556,7 +574,7 @@ export function persistSessionSummary(
 ): boolean {
   // saveSessionsMap creates the directory: a write that lands after the
   // agent's logs are gone must not recreate them.
-  if (!existsSync(join(LOGS_DIR, agentId))) return false;
+  if (!isSafeId(agentId) || !existsSync(agentLogDir(agentId))) return false;
   return updateSessionsMap(agentId, (map) => {
     const existing = map[sessionId];
     if (!existing) return false;
@@ -1040,8 +1058,9 @@ export function listAgentSessions(agentId: string): {
   branched?: boolean;
   forked?: boolean;
 }[] {
+  if (!isSafeId(agentId)) return [];
   try {
-    const agentDir = join(LOGS_DIR, agentId);
+    const agentDir = agentLogDir(agentId);
     if (!existsSync(agentDir)) return [];
     const sessionsMap = loadSessionsMap(agentId);
     let backfilledPreview = false;
@@ -1053,7 +1072,7 @@ export function listAgentSessions(agentId: string): {
     }
 
     // A crash can leave both forms of one session; list it once.
-    const sessionIds = new Set<string>();
+    const sessionIds: Set<SafeId> = new Set();
     for (const f of readdirSync(agentDir)) {
       const named = sessionIdOfTranscript(f);
       if (named) sessionIds.add(named.sessionId);
@@ -1109,8 +1128,16 @@ export function listAgentSessions(agentId: string): {
 
 // Whether listAgentSessions lists the session: the agent's log folder holds
 // its transcript, in either form.
-export function agentHasSession(agentId: string, sessionId: string): boolean {
-  return resolveTranscript(join(LOGS_DIR, agentId), sessionId) !== null;
+export function agentHasSession(agentId: string, sessionId: SafeId): boolean {
+  return (
+    isSafeId(agentId) &&
+    resolveTranscript(agentLogDir(agentId), sessionId) !== null
+  );
+}
+
+// Whether the agent has a folder under logs/, live or gone.
+export function agentHasLogs(agentId: SafeId): boolean {
+  return existsSync(agentLogDir(agentId));
 }
 
 // List every agent id that has a log directory on disk. Killed agents stay
@@ -2196,7 +2223,7 @@ export function saveFile(
   try {
     if (data.length > MAX_UPLOAD_BYTES) return null;
 
-    const dir = join(LOGS_DIR, agentId, "files");
+    const dir = join(agentLogDir(requireSafeId(agentId)), "files");
     mkdirSync(dir, { recursive: true });
 
     let filename = sanitizeFilename(originalName);
@@ -2257,7 +2284,8 @@ export async function saveFileStream(
     console.error("Failed to save file:", err);
     return { ok: false, kind: "save_failed" };
   };
-  const dir = join(LOGS_DIR, agentId, "files");
+  if (!isSafeId(agentId)) return saveFailed(new Error("bad agent id"));
+  const dir = join(agentLogDir(agentId), "files");
   const temp = join(dir, `#copy-${randomBytes(8).toString("hex")}`);
   let out: FileHandle | null = null;
   try {
@@ -2366,10 +2394,10 @@ async function sameFile(
 /** Resolve a filename to its disk path, or null if invalid/missing. */
 export function getFilePath(agentId: string, filename: string): string | null {
   // Block path traversal.
-  if (/[/\\]/.test(filename) || /[/\\]/.test(agentId)) return null;
-  if (filename === "." || filename === "..") return null;
-  const filePath = join(LOGS_DIR, agentId, "files", filename);
+  if (/[/\\]/.test(filename) || !isSafeId(agentId)) return null;
+  if (["", ".", ".."].includes(filename)) return null;
+  const filePath = join(agentLogDir(agentId), "files", filename);
   if (existsSync(filePath)) return filePath;
-  const legacyPath = join(LOGS_DIR, agentId, "images", filename);
+  const legacyPath = join(agentLogDir(agentId), "images", filename);
   return existsSync(legacyPath) ? legacyPath : null;
 }

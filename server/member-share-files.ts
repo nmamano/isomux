@@ -20,6 +20,7 @@ import {
 } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { basename, join } from "node:path";
+import { isSafeId, requireSafeId, type SafeId } from "./safe-id.ts";
 
 // The agent ids that may name a folder: no path separator and no dot, so a
 // join stays inside files/.
@@ -29,7 +30,7 @@ const FOLDER_MODE = 0o750;
 const SET_GID = 0o2000;
 const FILE_MODE = 0o640;
 
-export function memberShareFilesDir(share: string, agentId: string): string {
+export function memberShareFilesDir(share: string, agentId: SafeId): string {
   if (!AGENT_ID.test(agentId)) throw new Error(`bad agent id: ${agentId}`);
   return join(share, "files", agentId);
 }
@@ -111,7 +112,7 @@ export function copyToMemberShare(
 ): string {
   if (name !== basename(name) || name === "." || name === "..")
     throw new Error(`bad file name: ${name}`);
-  const dir = memberShareFilesDir(share, agentId);
+  const dir = memberShareFilesDir(share, requireSafeId(agentId));
   ensureMemberShareFolder(share, join(share, "files"));
   ensureMemberShareFolder(share, dir);
   const target = join(dir, name);
@@ -147,7 +148,7 @@ export function removeMemberShareFiles(share: string, agentId?: string): void {
   rmSync(
     agentId === undefined
       ? join(share, "files")
-      : memberShareFilesDir(share, agentId),
+      : memberShareFilesDir(share, requireSafeId(agentId)),
     { recursive: true, force: true },
   );
 }
@@ -191,6 +192,8 @@ export function setMemberShareLister(lister: (() => string[]) | null): void {
 // error.
 export function removeMemberShareFile(agentId: string, name: string): void {
   if (name !== basename(name) || name === "." || name === "..") return;
+  // Such an agent has no copies (copyToMemberShare).
+  if (!isSafeId(agentId) || !AGENT_ID.test(agentId)) return;
   for (const share of memberShares())
     rmSync(join(memberShareFilesDir(share, agentId), name), { force: true });
 }

@@ -11,6 +11,7 @@
 
 import { join } from "path";
 import { lstatSync, readdirSync, statSync, utimesSync } from "fs";
+import { requireSafeId } from "./safe-id.ts";
 import type {
   CompressPlanWire,
   CompressResultWire,
@@ -143,7 +144,8 @@ export async function applyCompress(
     const dirStat = statSync(agentDir);
     for (const file of files) {
       try {
-        const gzipped = await gzipTranscript(agentDir, file.sessionId);
+        const sessionId = requireSafeId(file.sessionId);
+        const gzipped = await gzipTranscript(agentDir, sessionId);
         if (
           gzipped.source.size !== file.bytes ||
           gzipped.source.mtimeMs !== file.mtimeMs
@@ -158,7 +160,7 @@ export async function applyCompress(
         }
         const sizes = commitCompressed(
           agentDir,
-          file.sessionId,
+          sessionId,
           gzipped.source,
           gzipped.gz,
         );

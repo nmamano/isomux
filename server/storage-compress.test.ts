@@ -27,6 +27,7 @@ import {
 import { readTranscriptSync, resolveTranscript } from "./transcript-files.ts";
 import { STATE_ROOT } from "./config.ts";
 import { appendLogOrThrow, loadLog } from "./persistence.ts";
+import { requireSafeId } from "./safe-id.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -127,7 +128,9 @@ describe("applyCompress", () => {
         statSync(join(a, "older.jsonl.gz")).size,
     );
     expect(readdirSync(a).sort()).toEqual(["old.jsonl.gz", "older.jsonl.gz"]);
-    expect(readTranscriptSync(resolveTranscript(a, "old")!)).toBe(body(20));
+    expect(
+      readTranscriptSync(resolveTranscript(a, requireSafeId("old"))!),
+    ).toBe(body(20));
     expect(statSync(join(a, "old.jsonl.gz")).mtimeMs).toBe(mtime);
     expect(statSync(a).mtimeMs).toBe(dirSeconds * 1000);
   });
@@ -180,7 +183,9 @@ describe("applyCompress", () => {
     expect((await applyCompress(plan, d)).compressed).toBe(1);
 
     expect(readdirSync(a)).toEqual(["both.jsonl.gz"]);
-    expect(readTranscriptSync(resolveTranscript(a, "both")!)).toBe(body(3));
+    expect(
+      readTranscriptSync(resolveTranscript(a, requireSafeId("both"))!),
+    ).toBe(body(3));
   });
 });
 

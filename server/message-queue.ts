@@ -2,6 +2,7 @@
 // mirror in message-queues.json, the sender labels the receiver reads, and the
 // delivery of steers at tool boundaries. Moved out of createAgentManager
 // (server/agent-manager.ts), which wires it and keeps the flush.
+import type { SafeId } from "./safe-id.ts";
 import { agentSplitTracker } from "./agent-usage-split.ts";
 import { formatZonedTime } from "../shared/time-zone.ts";
 import type {
@@ -111,7 +112,7 @@ export interface MessageQueueDeps {
   maybeFillTopic: (agentId: string, managed: ManagedAgent) => void;
   // The session id a new session resumes, or null after the office dropped
   // a session the engine never saved (agent-manager resumeIdOrDrop).
-  resumeIdOrDrop: (agentId: string, managed: ManagedAgent) => string | null;
+  resumeIdOrDrop: (agentId: string, managed: ManagedAgent) => SafeId | null;
   enqueueCapRefusal: (
     managed: ManagedAgent,
     sender: QueuedMessage["sender"],
@@ -126,7 +127,7 @@ export interface MessageQueueDeps {
   claimAutoResume: (
     agentId: string,
     managed: ManagedAgent,
-    sessionId: string | null,
+    sessionId: SafeId | null,
   ) => void;
   // The live pack and rooms of member `userId` (server/identity/member-pack.ts).
   memberPackOf: (

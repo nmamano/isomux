@@ -420,6 +420,8 @@ export function moveClaudeSessionFile(
   // An isolated member's transcripts move through their runner
   // (moveClaudeSessionFileOnHost).
   refuseMemberEnv(env, "moveClaudeSessionFile");
+  if (!isSafeId(sessionId))
+    return { ok: false, moved: false, error: "The id is not valid" };
   return moveSessionFilesBetween(
     sessionId,
     claudeProjectDir(oldCwd, env),

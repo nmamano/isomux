@@ -9,6 +9,7 @@ import { describe, it, expect, afterEach } from "bun:test";
 import {
   mkdtempSync,
   rmSync,
+  readdirSync,
   readFileSync,
   existsSync,
   mkdirSync,
@@ -18,13 +19,13 @@ import { tmpdir } from "os";
 import { join } from "path";
 import {
   createMemoryStore,
-  isSafeScopeId,
   versionOf,
   MEMORY_LINE_MAX,
   MemoryCapError,
   injectedSize,
 } from "../memory-store.ts";
 import { MEMORY_CAPS } from "../../shared/memory-caps.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 const dirs: string[] = [];
 function tempRoot(): string {
@@ -69,13 +70,18 @@ function freshStore(opts?: { caps?: Record<string, number> }) {
   return { root, store, audits };
 }
 
-describe("memory-store: isSafeScopeId", () => {
-  it("accepts identifiers, rejects traversal/slashes", () => {
-    expect(isSafeScopeId("room-1_A")).toBe(true);
-    expect(isSafeScopeId("../etc")).toBe(false);
-    expect(isSafeScopeId("a/b")).toBe(false);
-    expect(isSafeScopeId("")).toBe(false);
-  });
+it("throws for a scope with no id, and makes no file for it", () => {
+  const { root, store } = freshStore();
+  for (const scope of ["room", "agent", "member"] as const) {
+    expect(() => store.read(scope, null)).toThrow();
+    expect(() => store.append({ scope, scopeId: null, text: "x" })).toThrow();
+    expect(() =>
+      store.replace({ scope, scopeId: null, text: "x", expectedVersion: "" }),
+    ).toThrow();
+  }
+  expect(readdirSync(root)).toEqual([]);
+  // Only the office's memory has none.
+  expect(store.read("office", null).text).toBe("");
 });
 
 describe("memory-store: append", () => {
@@ -84,9 +90,9 @@ describe("memory-store: append", () => {
   it("writes the text alone as the line in every scope, and bumps the version", () => {
     const scopes = [
       ["office", null],
-      ["room", "r1"],
-      ["agent", "a1"],
-      ["member", "u1"],
+      ["room", requireSafeId("r1")],
+      ["agent", requireSafeId("a1")],
+      ["member", requireSafeId("u1")],
     ] as const;
     for (const [scope, scopeId] of scopes) {
       const { store } = freshStore();
@@ -116,12 +122,18 @@ describe("memory-store: append", () => {
     const { store, audits } = freshStore();
     const bot: AuditActor = { kind: "agent", id: "a1", name: "Bot" };
     store.append({ scope: "office", scopeId: null, text: "x" });
-    store.append({ scope: "agent", scopeId: "a1", text: "y" }, bot);
-    store.append({ scope: "agent", scopeId: "a1", text: "z" }, MEMBER);
+    store.append(
+      { scope: "agent", scopeId: requireSafeId("a1"), text: "y" },
+      bot,
+    );
+    store.append(
+      { scope: "agent", scopeId: requireSafeId("a1"), text: "z" },
+      MEMBER,
+    );
     store.replace(
       {
         scope: "agent",
-        scopeId: "a1",
+        scopeId: requireSafeId("a1"),
         text: "- w\n",
         expectedVersion: versionOf("- y\n- z\n"),
       },
@@ -142,17 +154,17 @@ describe("memory-store: append", () => {
     const replaced = "- Nil, 2026-06-27: first fact";
     store.replace({
       scope: "agent",
-      scopeId: "a1",
+      scopeId: requireSafeId("a1"),
       text: replaced,
       expectedVersion: versionOf(""),
     });
     const res = store.append({
       scope: "agent",
-      scopeId: "a1",
+      scopeId: requireSafeId("a1"),
       text: "second fact",
     });
     const expected = `${replaced}\n- second fact\n`;
-    expect(store.read("agent", "a1").text).toBe(expected);
+    expect(store.read("agent", requireSafeId("a1")).text).toBe(expected);
     expect(res.size).toBe(injectedSize(expected));
   });
 
@@ -160,19 +172,27 @@ describe("memory-store: append", () => {
     const { store } = freshStore();
     store.append({
       scope: "room",
-      scopeId: "r1",
+      scopeId: requireSafeId("r1"),
       text: "Deploys at 9.",
     });
-    expect(store.findDuplicate("room", "r1", "deploys at 9")).not.toBeNull();
+    expect(
+      store.findDuplicate("room", requireSafeId("r1"), "deploys at 9"),
+    ).not.toBeNull();
     // Inner whitespace collapses; inner punctuation counts.
-    expect(store.findDuplicate("room", "r1", "Deploys   at 9")).not.toBeNull();
-    expect(store.findDuplicate("room", "r1", "deploys at 09:00")).toBeNull();
+    expect(
+      store.findDuplicate("room", requireSafeId("r1"), "Deploys   at 9"),
+    ).not.toBeNull();
+    expect(
+      store.findDuplicate("room", requireSafeId("r1"), "deploys at 09:00"),
+    ).toBeNull();
     store.append({
       scope: "room",
-      scopeId: "r1",
+      scopeId: requireSafeId("r1"),
       text: "use ~/isomux-active.",
     });
-    expect(store.findDuplicate("room", "r1", "use ~/isomuxactive")).toBeNull();
+    expect(
+      store.findDuplicate("room", requireSafeId("r1"), "use ~/isomuxactive"),
+    ).toBeNull();
     // per-scope: same text in another scope is not a dup
     expect(store.findDuplicate("office", null, "deploys at 9")).toBeNull();
   });
@@ -190,12 +210,18 @@ describe("memory-store: append", () => {
         "- 2026-06-28: shipped, 2026-07-01: done\n",
     );
     expect(
-      store.findDuplicate("agent", "a1", "spies are durable"),
+      store.findDuplicate("agent", requireSafeId("a1"), "spies are durable"),
     ).not.toBeNull();
     expect(
-      store.findDuplicate("agent", "a1", "shipped, 2026-07-01: done"),
+      store.findDuplicate(
+        "agent",
+        requireSafeId("a1"),
+        "shipped, 2026-07-01: done",
+      ),
     ).not.toBeNull();
-    expect(store.findDuplicate("agent", "a1", "done")).toBeNull();
+    expect(
+      store.findDuplicate("agent", requireSafeId("a1"), "done"),
+    ).toBeNull();
   });
 
   // An agent may still put its own "Name, date:" in the text. The new line
@@ -204,9 +230,15 @@ describe("memory-store: append", () => {
   it("findDuplicate matches a new line whose text looks like a legacy stamp", () => {
     const { store } = freshStore();
     const text = "Nil, 2026-11-16: rule";
-    const res = store.append({ scope: "room", scopeId: "r1", text });
+    const res = store.append({
+      scope: "room",
+      scopeId: requireSafeId("r1"),
+      text,
+    });
     expect(res.item.raw).toBe(`- ${text}`);
-    expect(store.findDuplicate("room", "r1", text)).not.toBeNull();
+    expect(
+      store.findDuplicate("room", requireSafeId("r1"), text),
+    ).not.toBeNull();
   });
 });
 
@@ -216,49 +248,49 @@ describe("memory-store: replace", () => {
     const text = "x".repeat(MEMORY_LINE_MAX + 1);
     const res = store.replace({
       scope: "agent",
-      scopeId: "a1",
+      scopeId: requireSafeId("a1"),
       text,
       expectedVersion: versionOf(""),
     });
     expect(res.ok).toBe(true);
-    expect(store.read("agent", "a1").text).toBe(text);
+    expect(store.read("agent", requireSafeId("a1")).text).toBe(text);
   });
   it("overwrites with the correct version and returns the new version", () => {
     const { store } = freshStore();
-    store.append({ scope: "agent", scopeId: "a1", text: "one" });
-    const { version } = store.read("agent", "a1");
+    store.append({ scope: "agent", scopeId: requireSafeId("a1"), text: "one" });
+    const { version } = store.read("agent", requireSafeId("a1"));
     const res = store.replace({
       scope: "agent",
-      scopeId: "a1",
+      scopeId: requireSafeId("a1"),
       text: "- hand-edited line\n- another\n",
       expectedVersion: version,
     });
     expect(res.ok).toBe(true);
     if (res.ok)
       expect(res.version).toBe(versionOf("- hand-edited line\n- another\n"));
-    expect(store.read("agent", "a1").text).toBe(
+    expect(store.read("agent", requireSafeId("a1")).text).toBe(
       "- hand-edited line\n- another\n",
     );
     // A stale version writes nothing and answers with the CURRENT version,
     // which the client needs for its next try.
-    const current = store.read("agent", "a1");
+    const current = store.read("agent", requireSafeId("a1"));
     expect(
       store.replace({
         scope: "agent",
-        scopeId: "a1",
+        scopeId: requireSafeId("a1"),
         text: "clobber",
         expectedVersion: version,
       }),
     ).toEqual({ ok: false, conflict: true, version: current.version });
-    expect(store.read("agent", "a1")).toEqual(current);
+    expect(store.read("agent", requireSafeId("a1"))).toEqual(current);
     // Empty text clears the file.
     store.replace({
       scope: "agent",
-      scopeId: "a1",
+      scopeId: requireSafeId("a1"),
       text: "",
       expectedVersion: versionOf("- hand-edited line\n- another\n"),
     });
-    expect(store.read("agent", "a1").text).toBe("");
+    expect(store.read("agent", requireSafeId("a1")).text).toBe("");
   });
 
   it("replace refuses growth over the cap but allows a shrinking trim of a legacy over-cap file", () => {
@@ -299,7 +331,7 @@ describe("memory-store: render for prompt", () => {
   it("renderForPromptMulti labels each non-empty scope and skips empties", () => {
     const { store } = freshStore();
     store.append({ scope: "office", scopeId: null, text: "o" });
-    store.append({ scope: "agent", scopeId: "a1", text: "g" });
+    store.append({ scope: "agent", scopeId: requireSafeId("a1"), text: "g" });
     const out = store.renderForPromptMulti([
       { scope: "office", scopeId: null, label: "Office-wide" },
       { scope: "room", scopeId: "r1", label: 'Room "X"' }, // empty -> skipped
@@ -316,7 +348,7 @@ describe("memory-store: render for prompt", () => {
   it("measureForPromptMulti sizes each non-empty scope against its cap", () => {
     const { store } = freshStore({ caps: { ...MEMORY_CAPS, office: 100 } });
     store.append({ scope: "office", scopeId: null, text: "o" });
-    store.append({ scope: "agent", scopeId: "a1", text: "g" });
+    store.append({ scope: "agent", scopeId: requireSafeId("a1"), text: "g" });
     const out = store.measureForPromptMulti([
       { scope: "office", scopeId: null, label: "Office-wide" },
       { scope: "room", scopeId: "r1", label: 'Room "X"' }, // empty -> skipped

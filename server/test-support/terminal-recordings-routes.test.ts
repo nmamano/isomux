@@ -15,6 +15,7 @@ import {
   type TerminalRecording,
 } from "../terminal-recorder.ts";
 import { startTestServer, type TestServer } from "./harness.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 let server: TestServer | null = null;
 const open: TerminalRecording[] = [];
@@ -162,7 +163,7 @@ describe("one recording", () => {
     expect(res.headers.get("content-disposition")).toStartWith("attachment");
     expect(await res.text()).toBe(
       readFileSync(
-        terminalRecordingPath(recording.id, o.srv.stateRoot)!,
+        terminalRecordingPath(requireSafeId(recording.id), o.srv.stateRoot)!,
         "utf8",
       ),
     );

@@ -42,14 +42,7 @@ import { versionOf } from "../shared/blob-version.ts";
 import type { MemoryItem, MemoryScope } from "../shared/types.ts";
 import { injectedMemorySize } from "../shared/memory-size.ts";
 import { MEMORY_CAPS } from "../shared/memory-caps.ts";
-
-// A scopeId (roomId / agentId / userId) is interpolated into a filesystem path,
-// so it MUST be a strict identifier - the only thing between a caller-supplied
-// scopeId and path traversal. Reject slashes, dots, anything else.
-const SAFE_ID = /^[A-Za-z0-9_-]+$/;
-export function isSafeScopeId(id: string): boolean {
-  return SAFE_ID.test(id);
-}
+import { isSafeId, type SafeId } from "./safe-id.ts";
 
 function nowIsoUtc(): string {
   return new Date().toISOString();
@@ -200,11 +193,11 @@ export type MemoryReplaceResult =
 
 export interface MemoryStore {
   // The whole raw file (verbatim bytes, "" if missing) plus its version. Uncapped.
-  read(scope: MemoryScope, scopeId: string | null): MemoryReadResult;
+  read(scope: MemoryScope, scopeId: SafeId | null): MemoryReadResult;
   // Append one "- {text}" line. Returns the new item + post-write version.
   append(input: {
     scope: MemoryScope;
-    scopeId: string | null;
+    scopeId: SafeId | null;
     text: string;
   }): MemoryAppendResult;
   // Overwrite the whole file. If expectedVersion no longer matches the current
@@ -212,7 +205,7 @@ export interface MemoryStore {
   // The file bytes are written verbatim.
   replace(input: {
     scope: MemoryScope;
-    scopeId: string | null;
+    scopeId: SafeId | null;
     text: string;
     expectedVersion: string;
   }): MemoryReplaceResult;
@@ -220,7 +213,7 @@ export interface MemoryStore {
   // null. The write-time dedup guard (APPEND only).
   findDuplicate(
     scope: MemoryScope,
-    scopeId: string | null,
+    scopeId: SafeId | null,
     text: string,
   ): MemoryItem | null;
   // Non-empty file lines joined under the per-scope cap, or null when empty.
@@ -259,11 +252,12 @@ export function createMemoryStore(deps: MemoryStoreDeps = {}): MemoryStore {
   const now = deps.now ?? nowIsoUtc;
   const caps = deps.caps ?? MEMORY_CAPS;
 
-  function filePath(scope: MemoryScope, scopeId: string | null): string {
+  function filePath(scope: MemoryScope, scopeId: SafeId | null): string {
     const base = join(stateRoot, "memory");
+    if (scope === "office") return join(base, "office.md");
+    // Only the office has none: never rooms/null.md.
+    if (scopeId === null) throw new Error(`${scope} memory needs a scopeId`);
     switch (scope) {
-      case "office":
-        return join(base, "office.md");
       case "room":
         return join(base, "rooms", `${scopeId}.md`);
       case "agent":
@@ -275,15 +269,26 @@ export function createMemoryStore(deps: MemoryStoreDeps = {}): MemoryStore {
     }
   }
 
-  function readText(scope: MemoryScope, scopeId: string | null): string {
+  function readText(scope: MemoryScope, scopeId: SafeId | null): string {
+    const path = filePath(scope, scopeId);
     try {
-      return readFileSync(filePath(scope, scopeId), "utf8");
+      return readFileSync(path, "utf8");
     } catch {
       return ""; // missing file => no memory
     }
   }
 
-  function read(scope: MemoryScope, scopeId: string | null): MemoryReadResult {
+  // The lines of a scope for the prompt. An id of our own records that names
+  // no file has no memory.
+  function promptLines(scope: MemoryScope, scopeId: string | null): string[] {
+    const id = scopeId !== null && isSafeId(scopeId) ? scopeId : null;
+    if (id === null && scope !== "office") return [];
+    return readText(scope, id)
+      .split("\n")
+      .filter((l) => l.trim() !== "");
+  }
+
+  function read(scope: MemoryScope, scopeId: SafeId | null): MemoryReadResult {
     const text = readText(scope, scopeId);
     return { text, version: versionOf(text) };
   }
@@ -306,7 +311,7 @@ export function createMemoryStore(deps: MemoryStoreDeps = {}): MemoryStore {
 
   function append(input: {
     scope: MemoryScope;
-    scopeId: string | null;
+    scopeId: SafeId | null;
     text: string;
   }): MemoryAppendResult {
     requireAuditContext();
@@ -348,7 +353,7 @@ export function createMemoryStore(deps: MemoryStoreDeps = {}): MemoryStore {
 
   function replace(input: {
     scope: MemoryScope;
-    scopeId: string | null;
+    scopeId: SafeId | null;
     text: string;
     expectedVersion: string;
   }): MemoryReplaceResult {
@@ -387,7 +392,7 @@ export function createMemoryStore(deps: MemoryStoreDeps = {}): MemoryStore {
 
   function findDuplicate(
     scope: MemoryScope,
-    scopeId: string | null,
+    scopeId: SafeId | null,
     text: string,
   ): MemoryItem | null {
     // Compare with the whole bullet text AND, for a legacy stamped line, its
@@ -414,9 +419,7 @@ export function createMemoryStore(deps: MemoryStoreDeps = {}): MemoryStore {
     // Renders in FULL, always - caps are enforced at write time, never by
     // dropping lines here. A legacy over-cap scope still renders whole; the
     // session-start memory notice is what surfaces it.
-    const lines = readText(scope, scopeId)
-      .split("\n")
-      .filter((l) => l.trim() !== "");
+    const lines = promptLines(scope, scopeId);
     if (lines.length === 0) return null;
     return lines.join("\n");
   }
@@ -439,9 +442,7 @@ export function createMemoryStore(deps: MemoryStoreDeps = {}): MemoryStore {
   ): MemoryScopeMeasurement[] {
     const out: MemoryScopeMeasurement[] = [];
     for (const ref of refs) {
-      const lines = readText(ref.scope, ref.scopeId)
-        .split("\n")
-        .filter((l) => l.trim() !== "");
+      const lines = promptLines(ref.scope, ref.scopeId);
       if (lines.length === 0) continue;
       out.push({
         scope: ref.scope,

@@ -440,6 +440,19 @@ There is no loopback bypass anywhere: every HTTP caller needs an identity (cooki
 
 New affordance/message tests must keep asserting that identity is token- or cookie-derived, never body-derived. A new route must never be added to a loopback allowlist; there is none to add it to.
 
+## Ids in requests
+
+`routes-request-ids*.test.ts` take the fields of every route from the route table (the path, `RouteDef.query`, the request type) and send the id of another member's item, and ids of no valid shape, in each one. No answer and no file outside the caller's reach may change. A field that names a file or folder is in the row's `RouteDef.safeIds`: the executor checks its shape, and the handler answers an unknown id with the same 404 (`unknownId`). The limits: WebSocket frames are no rows of the table, and a field that holds a file path is covered by the test its row names.
+
+A new route or field needs, in `request-id-rows.ts`:
+
+- a row in `FIELDS` or `PATH_FIELDS` that says which kind of item the field names. A new kind also needs a maker in `request-id-world.ts`.
+- a request in `REQUESTS` that succeeds, with an item of the caller's in each id field. An answer other than 403 or 404 to another member's id needs its reason there.
+- `provenBy`, when the walk cannot tell the two apart: the caller's own item gets the same status and code as the other member's. It names a test that sends a foreign id.
+- `copies`, when the handler copies a part of the body (`{...body}`): the walk does not see what the handler reads of a copy. The reason says what refuses or drops an undeclared name.
+
+A gap never gets a row: fix it.
+
 ## Coverage references
 
 Living "must-stay-covered" lists. When a change touches one of these areas, keep its coverage green.

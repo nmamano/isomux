@@ -609,6 +609,35 @@ test("a torn line keeps its whole entries and drops only the cut part, quietly; 
   expect(summary.skipped[0]).toContain("locked.md");
 });
 
+test("a transcript whose name is no session id is listed as skipped; other files of the folder are not", async () => {
+  const b = bed();
+  seedOffice(b.stateRoot);
+  const logs = join(b.stateRoot, "logs", "agent-one");
+  const line = jsonl([entry("agent-one", 1, "text", "said")]);
+  write(join(logs, "s-good.jsonl"), line);
+  write(join(logs, "odd name.jsonl"), line);
+  write(join(logs, "odd+name.jsonl.gz"), gzipSync(line));
+  write(join(logs, "notes.txt"), "x");
+
+  const summary = await exportOffice({
+    stateRoot: b.stateRoot,
+    outDir: b.outDir,
+    now: NOW,
+    freeBytes: PLENTY,
+  });
+
+  expect(readFileSync(sessionFile(b.outDir, "s-good"), "utf8")).toContain(
+    "said",
+  );
+  expect(summary.skipped).toHaveLength(2);
+  for (const name of ["odd name.jsonl", "odd+name.jsonl.gz"])
+    expect(
+      summary.skipped.filter((one) =>
+        one.startsWith(`${join("logs", "agent-one", name)}: `),
+      ),
+    ).toHaveLength(1);
+});
+
 test("refuses before writing when free space is under the estimate, attachments counted, plus the margin", async () => {
   const b = bed();
   seedOffice(b.stateRoot);

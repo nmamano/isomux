@@ -1,6 +1,7 @@
 // Rooms and desks, the agent manifest, the save of agents.json and
 // agent-history.json, and the killed-agent roster. Moved out of
 // createAgentManager (server/agent-manager.ts), which wires it.
+import { isSafeId, type SafeId } from "./safe-id.ts";
 import {
   accessGrantOf,
   agentAccessOf,
@@ -41,6 +42,7 @@ import {
 import type { createMessageQueue } from "./message-queue.ts";
 import {
   buildManifest,
+  agentHasLogs,
   loadAgentHistory,
   saveAgentHistory,
   saveAgents,
@@ -698,11 +700,21 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
   // mtime as a "last-touched" proxy. One stat call per legacy entry; fine
   // for the ~100-entry scale this file reaches in practice.
   function legacyKilledAtFromDisk(agentId: string): number {
+    if (!isSafeId(agentId)) return 0;
     try {
       return statSync(join(STATE_ROOT, "logs", agentId)).mtimeMs;
     } catch {
       return 0;
     }
+  }
+
+  // Live, in the agent history, or with a log folder.
+  function agentKnown(agentId: SafeId): boolean {
+    return (
+      agents.has(agentId) ||
+      Object.hasOwn(loadAgentHistory(), agentId) ||
+      agentHasLogs(agentId)
+    );
   }
 
   function getAgent(agentId: string): AgentInfo | undefined {
@@ -751,6 +763,7 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
     killedAgentCeilingRecord,
     killedAgentTokenIdentity,
     killedAgentScheduleLimits,
+    agentKnown,
     getAgent,
     agentIdsOfUser,
     agentIds,

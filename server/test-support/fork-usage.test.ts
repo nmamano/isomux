@@ -66,6 +66,7 @@ import type {
 } from "../backends/types.ts";
 import type { EventHandler } from "../internal-types.ts";
 import type { CronjobRun, LogEntry, RoomWire } from "../../shared/types.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 beforeEach(() => {
   removeStateDir(STATE_ROOT);
@@ -838,7 +839,7 @@ describe("B2 resume -> roll usage + replay ancestors (Phase 1.4a)", () => {
     seedClaudeSession(info.cwd, sid);
     events.length = 0; // observe only resume's events
 
-    await mgr.resume(info.id, sid);
+    await mgr.resume(info.id, requireSafeId(sid));
     await waitUntil(
       () => loadSessionsMap(info.id)[sid]?.usage === undefined,
       2000,
@@ -925,7 +926,7 @@ describe("B2 a resumed Claude session counts on from the cost its backend restor
     const resume = async () => {
       const id = sid();
       const count = fake.resumeSessionCount;
-      await mgr.resume(info.id, id);
+      await mgr.resume(info.id, requireSafeId(id));
       await waitUntil(
         () =>
           fake.resumeSessionCount === count + 1 &&
@@ -1084,7 +1085,7 @@ describe("B2 editMessage -> fork session and its usage (Phase 1.4a)", () => {
     expect(fake.sessionForAgent(info.id)?.opts.env?.CLAUDE_CONFIG_DIR).toBe(
       claudeHome(),
     );
-    await mgr.resume(info.id, FORK_SID);
+    await mgr.resume(info.id, requireSafeId(FORK_SID));
     expect(fake.sessionForAgent(info.id)?.opts.env?.CLAUDE_CONFIG_DIR).toBe(
       claudeHome(),
     );

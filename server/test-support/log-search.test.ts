@@ -34,11 +34,11 @@ import {
   MAX_SNIPPET,
   buildSessionIndex,
   canPrefilter,
-  parseLogQuery,
   retrieveSession,
   searchLogs,
   type LogQuery,
 } from "../log-search.ts";
+import { parseQuery } from "./log-query.ts";
 import type { LogEntry } from "../../shared/types.ts";
 
 const LOGS_DIR = join(STATE_ROOT, "logs");
@@ -115,7 +115,7 @@ beforeAll(() => {
 // Build a LogQuery the way the route would, so tests exercise the real parser
 // rather than hand-rolling the shape it produces.
 function q(qs: string): LogQuery {
-  const parsed = parseLogQuery(new URLSearchParams(qs));
+  const parsed = parseQuery(qs);
   if ("code" in parsed) {
     throw new Error(`expected a valid query, got ${parsed.code}`);
   }
@@ -549,7 +549,7 @@ describe("log search: regex mode", () => {
   });
 
   it("rejects a pattern that does not compile", () => {
-    const parsed = parseLogQuery(new URLSearchParams("q=%5B&regex=1"));
+    const parsed = parseQuery("q=%5B&regex=1");
     expect("code" in parsed && parsed.code).toBe("invalid_regex");
   });
 });
@@ -681,7 +681,7 @@ describe("log index", () => {
 
 describe("log query parsing: mode resolution and bounds", () => {
   const err = (qs: string): string | false => {
-    const parsed = parseLogQuery(new URLSearchParams(qs));
+    const parsed = parseQuery(qs);
     return "code" in parsed ? parsed.code : false;
   };
 
@@ -700,11 +700,6 @@ describe("log query parsing: mode resolution and bounds", () => {
       "query_too_long",
     );
     expect(err("q=")).toBe("invalid_q");
-  });
-
-  it("rejects an unsafe session id before any path is built from it", () => {
-    expect(err("session=../../etc/passwd")).toBe("unknown_session");
-    expect(err("session=..")).toBe("unknown_session");
   });
 
   it("rejects unknown tiers and kinds", () => {

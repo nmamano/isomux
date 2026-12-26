@@ -93,6 +93,7 @@ import type {
   LogEntry,
   UserRecord,
 } from "../../shared/types.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 function resetStateRoot(): void {
   removeStateDir(STATE_ROOT);
@@ -136,7 +137,7 @@ function compressTranscript(dir: string, sessionId: string): void {
   const { size, mtimeMs } = statSync(plain);
   commitCompressed(
     dir,
-    sessionId,
+    requireSafeId(sessionId),
     { size, mtimeMs },
     gzipSync(readFileSync(plain)),
   );

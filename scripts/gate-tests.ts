@@ -105,6 +105,8 @@ export const WHOLE_TREE_TESTS: Record<string, string[]> = {
   "server/backends/opencode/authority-broker.prompt-routes.test.ts": [
     "server/agent-reference/*.md",
   ],
+  // Only safe-id.ts makes a SafeId.
+  "server/session-id-paths.test.ts": ["server/**/*.ts"],
   "server/test-support/routes-table-reference.test.ts": [
     "server/agent-reference/*.md",
   ],

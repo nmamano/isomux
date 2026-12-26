@@ -647,7 +647,7 @@ export function createMembersChatStore(
   }
 
   function attachmentPath(filename: string): string | null {
-    if (/[/\\]/.test(filename) || filename === "." || filename === "..") {
+    if (/[/\\]/.test(filename) || ["", ".", ".."].includes(filename)) {
       return null;
     }
     const p = join(filesDir, filename);

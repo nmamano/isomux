@@ -23,6 +23,7 @@
 // LEAF over the executor + injected MemoryDeps; memoryAccessDeps reads the
 // route table and the guards. No manager/auth/store imports.
 
+import { isSafeId, type SafeId } from "../../safe-id.ts";
 import {
   ok,
   created,
@@ -65,10 +66,10 @@ export interface MemoryDeps {
   // Whole raw file + optimistic-concurrency version.
   read(
     scope: MemoryScope,
-    scopeId: string | null,
+    scopeId: SafeId | null,
   ): { text: string; version: string };
   // Append one "- {text}" line; returns the new item + post-write version.
-  append(input: { scope: MemoryScope; scopeId: string | null; text: string }): {
+  append(input: { scope: MemoryScope; scopeId: SafeId | null; text: string }): {
     item: MemoryItem;
     version: string;
     size: number;
@@ -77,7 +78,7 @@ export interface MemoryDeps {
   // Overwrite the whole file guarded by expectedVersion; conflict writes nothing.
   replace(input: {
     scope: MemoryScope;
-    scopeId: string | null;
+    scopeId: SafeId | null;
     text: string;
     expectedVersion: string;
   }):
@@ -86,11 +87,9 @@ export interface MemoryDeps {
   // The first line `text` exactly restates (append-time dedup guard), or null.
   findDuplicate(
     scope: MemoryScope,
-    scopeId: string | null,
+    scopeId: SafeId | null,
     text: string,
   ): MemoryItem | null;
-  // Strict identifier guard (rejects path traversal in a caller-supplied scopeId).
-  isSafeScopeId(id: string): boolean;
   // Target-EXISTENCE checks: the target's display name, or null when it does
   // not exist. Access is checked in resolveTarget.
   roomName(roomId: string): string | null;
@@ -101,7 +100,7 @@ export interface MemoryDeps {
 // `name` is the room or member name the auto-load label shows, or the agent's
 // name (null for office), so a reader can join a READ to the block in its prompt.
 export type Target =
-  | { scope: MemoryScope; scopeId: string | null; name: string | null }
+  | { scope: MemoryScope; scopeId: SafeId | null; name: string | null }
   | { error: ReturnType<typeof fail> };
 
 // What the scope check reads: who reaches what, and whether the target
@@ -113,7 +112,6 @@ export type MemoryTargetDeps = Pick<
   | "hasOfficeOwnerReach"
   | "editsAgentInstructions"
   | "agentRoomId"
-  | "isSafeScopeId"
   | "roomName"
   | "agentName"
   | "userName"
@@ -201,7 +199,11 @@ export function memoryTarget(
 ): Target {
   if (scope === "agent") {
     if (rawScopeId === undefined || rawScopeId === null) {
-      if (identity.scope === "agent" && identity.agentId) {
+      if (
+        identity.scope === "agent" &&
+        identity.agentId &&
+        isSafeId(identity.agentId)
+      ) {
         return {
           scope: "agent",
           scopeId: identity.agentId,
@@ -212,11 +214,15 @@ export function memoryTarget(
         error: fail(400, "invalid_scope_id", "agent scope requires a scopeId"),
       };
     }
-    if (typeof rawScopeId !== "string" || !deps.isSafeScopeId(rawScopeId)) {
+    if (typeof rawScopeId !== "string") {
       return { error: fail(400, "invalid_scope_id", "scopeId is malformed") };
     }
     const name = deps.agentName(rawScopeId);
-    if (name === null || !readsAgent(identity, rawScopeId, deps)) {
+    if (
+      name === null ||
+      !isSafeId(rawScopeId) ||
+      !readsAgent(identity, rawScopeId, deps)
+    ) {
       return { error: fail(404, "agent_not_found", "no such agent") };
     }
     if (verb === "write" && !writesAgent(identity, rawScopeId, deps)) {
@@ -231,7 +237,7 @@ export function memoryTarget(
     return { scope: "agent", scopeId: rawScopeId, name };
   }
   if (scope === "room") {
-    if (typeof rawScopeId !== "string" || !deps.isSafeScopeId(rawScopeId)) {
+    if (typeof rawScopeId !== "string") {
       return {
         error: fail(
           400,
@@ -241,7 +247,11 @@ export function memoryTarget(
       };
     }
     const name = deps.roomName(rawScopeId);
-    if (name === null || !deps.hasRoomAccess(identity, rawScopeId)) {
+    if (
+      name === null ||
+      !isSafeId(rawScopeId) ||
+      !deps.hasRoomAccess(identity, rawScopeId)
+    ) {
       return { error: fail(404, "room_not_found", "no such room") };
     }
     return { scope: "room", scopeId: rawScopeId, name };
@@ -269,16 +279,20 @@ export function memoryTarget(
         };
       }
       const name = deps.userName(own);
-      if (name === null) {
+      if (name === null || !isSafeId(own)) {
         return { error: fail(404, "user_not_found", "no such user") };
       }
       return { scope: "member", scopeId: own, name };
     }
-    if (typeof rawScopeId !== "string" || !deps.isSafeScopeId(rawScopeId)) {
+    if (typeof rawScopeId !== "string") {
       return { error: fail(400, "invalid_scope_id", "scopeId is malformed") };
     }
     const name = deps.userName(rawScopeId);
-    if (name === null || !deps.sharesRoomWithMember(identity, rawScopeId)) {
+    if (
+      name === null ||
+      !isSafeId(rawScopeId) ||
+      !deps.sharesRoomWithMember(identity, rawScopeId)
+    ) {
       return { error: fail(404, "user_not_found", "no such user") };
     }
     if (verb === "write" && !writesMember(identity, rawScopeId, deps)) {

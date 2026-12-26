@@ -23,12 +23,8 @@ import { OfficeState } from "../../shared/office-state.ts";
 import { FakeBackend, type FakeSession } from "./fake-backend.ts";
 import { createMember } from "../users.ts";
 import { fileLogSource } from "../log-source.ts";
-import {
-  parseLogQuery,
-  retrieveSession,
-  searchLogs,
-  type LogQuery,
-} from "../log-search.ts";
+import { retrieveSession, searchLogs, type LogQuery } from "../log-search.ts";
+import { parseQuery } from "./log-query.ts";
 import type { ContextUsage } from "../backends/types.ts";
 import type { EventHandler } from "../internal-types.ts";
 import type { AgentInfo, LogEntry, RoomWire } from "../../shared/types.ts";
@@ -419,7 +415,7 @@ describe("a conversation change that is no handoff carries nothing", () => {
 describe("the log readers", () => {
   // The route's query parser, as the logs route builds a LogQuery.
   function q(qs: string): LogQuery {
-    const parsed = parseLogQuery(new URLSearchParams(qs));
+    const parsed = parseQuery(qs);
     if ("code" in parsed) throw new Error(`bad query: ${parsed.code}`);
     return parsed;
   }

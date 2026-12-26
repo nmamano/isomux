@@ -9,7 +9,7 @@
 //       <runId>/
 //         sessions.json                fork lineage + per-session usage (same shape as agent)
 //         <sessionId>.jsonl            append-only log
-import { requireSafeId } from "./safe-id.ts";
+import { requireSafeId, type SafeId } from "./safe-id.ts";
 import {
   applySplitWrite,
   type PersistedSplit,
@@ -174,28 +174,28 @@ export function saveCronjobHistory(history: CronjobHistory) {
   }
 }
 
-function jobDir(jobId: string): string {
+function jobDir(jobId: SafeId): string {
   return join(CRONJOBS_DIR, jobId);
 }
 
-function runsFile(jobId: string): string {
+function runsFile(jobId: SafeId): string {
   return join(jobDir(jobId), "runs.json");
 }
 
-function runDir(jobId: string, runId: string): string {
+function runDir(jobId: SafeId, runId: SafeId): string {
   return join(jobDir(jobId), runId);
 }
 
-function sessionsMapFile(jobId: string, runId: string): string {
+function sessionsMapFile(jobId: SafeId, runId: SafeId): string {
   return join(runDir(jobId, runId), "sessions.json");
 }
 
 function sessionLogFile(
-  jobId: string,
-  runId: string,
-  sessionId: string,
+  jobId: SafeId,
+  runId: SafeId,
+  sessionId: SafeId,
 ): string {
-  return join(runDir(jobId, runId), `${requireSafeId(sessionId)}.jsonl`);
+  return join(runDir(jobId, runId), `${sessionId}.jsonl`);
 }
 
 export function loadRuns(jobId: string): CronjobRun[] {
@@ -210,7 +210,7 @@ export function loadRuns(jobId: string): CronjobRun[] {
 // The boot's read of a job's rows for the slot check: [] when runs.json is
 // missing, THROWS when it cannot be read or parsed.
 export function loadRunsStrict(jobId: string): CronjobRun[] {
-  const file = runsFile(jobId);
+  const file = runsFile(requireSafeId(jobId));
   if (!existsSync(file)) return [];
   const runs = JSON.parse(readFileSync(file, "utf-8")) as Array<
     CronjobRun & { agentTypeSnapshot?: CronjobRun["agentTypeSnapshot"] }
@@ -235,8 +235,9 @@ export function loadRunsStrict(jobId: string): CronjobRun[] {
 
 export function saveRuns(jobId: string, runs: CronjobRun[]) {
   try {
-    mkdirSync(jobDir(jobId), { recursive: true });
-    atomicWriteFileSync(runsFile(jobId), JSON.stringify(runs, null, 2));
+    const job = requireSafeId(jobId);
+    mkdirSync(jobDir(job), { recursive: true });
+    atomicWriteFileSync(runsFile(job), JSON.stringify(runs, null, 2));
   } catch (err) {
     console.error(`Failed to save runs for ${jobId}:`, err);
   }
@@ -246,10 +247,11 @@ export function saveRuns(jobId: string, runs: CronjobRun[]) {
 // write: a run whose row is not on disk does not start (every fire path
 // writes the row first).
 export function appendRun(jobId: string, run: CronjobRun) {
-  const runs = loadRuns(jobId);
+  const job = requireSafeId(jobId);
+  const runs = loadRuns(job);
   runs.push(run);
-  mkdirSync(jobDir(jobId), { recursive: true });
-  atomicWriteFileSync(runsFile(jobId), JSON.stringify(runs, null, 2));
+  mkdirSync(jobDir(job), { recursive: true });
+  atomicWriteFileSync(runsFile(job), JSON.stringify(runs, null, 2));
 }
 
 export function updateRun(
@@ -274,12 +276,13 @@ export function updateRunOrThrow(
   runId: string,
   change: (row: CronjobRun) => Partial<CronjobRun> | null,
 ): CronjobRun | null {
-  const runs = loadRunsStrict(jobId);
+  const job = requireSafeId(jobId);
+  const runs = loadRunsStrict(job);
   const idx = runs.findIndex((r) => r.id === runId);
   const patch = idx < 0 ? null : change(runs[idx]);
   if (!patch) return null;
   runs[idx] = { ...runs[idx], ...patch };
-  atomicWriteFileSync(runsFile(jobId), JSON.stringify(runs, null, 2));
+  atomicWriteFileSync(runsFile(job), JSON.stringify(runs, null, 2));
   return runs[idx];
 }
 
@@ -324,7 +327,7 @@ type RunSessionsMap = Record<
 // Mirror of readSessionsMap (agent side): a missing file is {}; any other
 // read or parse error throws.
 function readRunSessionsMap(jobId: string, runId: string): RunSessionsMap {
-  const file = sessionsMapFile(jobId, runId);
+  const file = sessionsMapFile(requireSafeId(jobId), requireSafeId(runId));
   if (!existsSync(file)) return {};
   return JSON.parse(readFileSync(file, "utf-8")) as RunSessionsMap;
 }
@@ -392,11 +395,10 @@ export function ensureRunSessionClaudeConfigDir(
 
 // Throws when the save fails.
 function saveRunSessionsMap(jobId: string, runId: string, map: RunSessionsMap) {
-  mkdirSync(runDir(jobId, runId), { recursive: true });
-  atomicWriteFileSync(
-    sessionsMapFile(jobId, runId),
-    JSON.stringify(map, null, 2),
-  );
+  const job = requireSafeId(jobId);
+  const run = requireSafeId(runId);
+  mkdirSync(runDir(job, run), { recursive: true });
+  atomicWriteFileSync(sessionsMapFile(job, run), JSON.stringify(map, null, 2));
 }
 
 // Mirror of persistSessionFork (agent side) for cronjob runs. Records that
@@ -569,9 +571,12 @@ export function appendRunLog(
 ): boolean {
   entry = prepareLogEntry(entry);
   try {
-    mkdirSync(runDir(jobId, runId), { recursive: true });
+    const job = requireSafeId(jobId);
+    const run = requireSafeId(runId);
+    const session = requireSafeId(sessionId);
+    mkdirSync(runDir(job, run), { recursive: true });
     appendFileSync(
-      sessionLogFile(jobId, runId, sessionId),
+      sessionLogFile(job, run, session),
       JSON.stringify(entry) + "\n",
     );
     return true;
@@ -590,7 +595,11 @@ export function loadRunLog(
   sessionId: string,
 ): LogEntry[] {
   try {
-    const file = sessionLogFile(jobId, runId, sessionId);
+    const file = sessionLogFile(
+      requireSafeId(jobId),
+      requireSafeId(runId),
+      requireSafeId(sessionId),
+    );
     if (!existsSync(file)) return [];
     // A torn line costs only its cut part; the file is never rewritten here.
     return transcriptEntries<LogEntry>(readFileSync(file, "utf-8"), file);

@@ -20,12 +20,13 @@ import {
   authn,
   member,
   type NoContent,
+  type UploadForm,
 } from "../route-def.ts";
 
 export const CHAT_ROUTES: readonly RouteDef[] = [
   // Chat attachments, the paths the chat UI links. App and API tokens stay
   // out (`authenticated`); opening them is a separate decision.
-  defineRoute<unknown, { attachments: Attachment[] }>({
+  defineRoute<UploadForm, { attachments: Attachment[] }>({
     opId: "chatFiles.upload",
     audit: { owner: "store" },
     method: "POST",
@@ -38,6 +39,7 @@ export const CHAT_ROUTES: readonly RouteDef[] = [
     opId: "chatFiles.get",
     method: "GET",
     path: "/api/files/:id/:filename",
+    query: ["download"],
     auth: authn("and(authenticated,agentFilesRead)"),
     tokenArea: { area: "logs", level: "read" },
     emits: [],
@@ -47,6 +49,7 @@ export const CHAT_ROUTES: readonly RouteDef[] = [
     opId: "chatFiles.getImage",
     method: "GET",
     path: "/api/images/:id/:filename",
+    query: ["download"],
     auth: authn("and(authenticated,agentFilesRead)"),
     tokenArea: { area: "logs", level: "read" },
     emits: [],
@@ -65,6 +68,7 @@ export const CHAT_ROUTES: readonly RouteDef[] = [
     opId: "membersChat.page",
     method: "GET",
     path: "/api/members-chat",
+    query: ["before", "limit"],
     auth: cap("chat:room", "operationalAuthenticated"),
     tokenArea: { area: "membersChat", level: "read" },
     emits: [],
@@ -126,7 +130,7 @@ export const CHAT_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "membersChat", level: "write" },
     emits: ["room_chat_read"],
   }),
-  defineRoute<unknown, { attachments: Attachment[] }>({
+  defineRoute<UploadForm, { attachments: Attachment[] }>({
     opId: "membersChat.upload",
     audit: { owner: "store" },
     method: "POST",
@@ -139,6 +143,7 @@ export const CHAT_ROUTES: readonly RouteDef[] = [
     opId: "membersChat.getFile",
     method: "GET",
     path: "/api/members-chat/files/:filename",
+    query: ["download"],
     auth: cap("chat:room", "operationalAuthenticated"),
     tokenArea: { area: "membersChat", level: "read" },
     emits: [],
@@ -148,6 +153,7 @@ export const CHAT_ROUTES: readonly RouteDef[] = [
     opId: "roomChat.page",
     method: "GET",
     path: "/api/rooms/:roomId/chat",
+    query: ["before", "limit"],
     auth: cap("chat:room", "operationalAuthenticated"),
     tokenArea: { area: "membersChat", level: "read" },
     emits: [],
@@ -209,7 +215,7 @@ export const CHAT_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "membersChat", level: "write" },
     emits: ["room_chat_read"],
   }),
-  defineRoute<unknown, { attachments: Attachment[] }>({
+  defineRoute<UploadForm, { attachments: Attachment[] }>({
     opId: "roomChat.upload",
     audit: { owner: "store" },
     method: "POST",
@@ -222,6 +228,7 @@ export const CHAT_ROUTES: readonly RouteDef[] = [
     opId: "roomChat.getFile",
     method: "GET",
     path: "/api/rooms/:roomId/chat/files/:filename",
+    query: ["download"],
     auth: cap("chat:room", "operationalAuthenticated"),
     tokenArea: { area: "membersChat", level: "read" },
     emits: [],
@@ -245,6 +252,7 @@ export const CHAT_ROUTES: readonly RouteDef[] = [
     opId: "memberDms.page",
     method: "GET",
     path: "/api/users/:username/chat",
+    query: ["before", "limit"],
     auth: member(
       cap("chat:members", "and(operationalAuthenticated,hasOwningUser)"),
     ),
@@ -306,7 +314,7 @@ export const CHAT_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "directMessages", level: "write" },
     emits: ["dm_read"],
   }),
-  defineRoute<unknown, { attachments: Attachment[] }>({
+  defineRoute<UploadForm, { attachments: Attachment[] }>({
     opId: "memberDms.upload",
     audit: { owner: "store" },
     method: "POST",
@@ -321,6 +329,7 @@ export const CHAT_ROUTES: readonly RouteDef[] = [
     opId: "memberDms.getFile",
     method: "GET",
     path: "/api/users/:username/chat/files/:filename",
+    query: ["download"],
     auth: member(
       cap("chat:members", "and(operationalAuthenticated,hasOwningUser)"),
     ),

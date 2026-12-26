@@ -49,7 +49,6 @@ import {
   boardRoomIdsForIdentity,
   type BoardRoomReaders,
 } from "../server/board-rooms.ts";
-import { isSafeScopeId } from "../server/memory-store.ts";
 import {
   userCapabilities,
   apiCapabilities,
@@ -668,7 +667,6 @@ export function serverAllows(
             ...memoryAccessDeps(() => deps),
             agentRoomId: (id) =>
               agents.find((a) => a.id === id)?.roomId ?? null,
-            isSafeScopeId,
             roomName: (r) => (ROOMS.map(roomId).includes(r) ? r : null),
             agentName: (id) => (agents.some((a) => a.id === id) ? id : null),
             userName: (id) => {

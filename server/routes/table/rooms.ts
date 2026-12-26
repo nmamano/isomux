@@ -55,6 +55,7 @@ export const ROOM_ROUTES: readonly RouteDef[] = [
     opId: "floors.name",
     method: "GET",
     path: "/api/floors/name",
+    query: ["url"],
     auth: cap("room:manage", "operationalAuthenticated"),
     tokenArea: { area: "rooms", level: "write" },
     emits: [],

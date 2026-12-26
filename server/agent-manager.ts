@@ -1,3 +1,4 @@
+import { isSafeId, requireSafeId, type SafeId } from "./safe-id.ts";
 import {
   dropBackendHold,
   flushRunning,
@@ -1121,6 +1122,7 @@ export function createAgentManager(deps: ManagerDeps) {
     getKilledAgentIds,
     killedAgentManagerUserId,
     killedAgentLastRoomId,
+    agentKnown,
     killedAgentGrant,
     killedAgentCeilingRecord,
     killedAgentTokenIdentity,
@@ -1816,7 +1818,7 @@ export function createAgentManager(deps: ManagerDeps) {
 
   // Whether a member can pick the session: one that listSessions gives, or
   // the current one, which has no transcript before its first line.
-  function hasSession(agentId: string, sessionId: string): boolean {
+  function hasSession(agentId: string, sessionId: SafeId): boolean {
     return (
       sessionId === getCurrentSessionId(agentId) ||
       agentHasSession(agentId, sessionId)
@@ -6420,9 +6422,10 @@ export function createAgentManager(deps: ManagerDeps) {
   // transaction means a downstream throw rolls back AgentInfo without leaving
   // the session/log half-mutated - the cleared state is the correct end state
   // regardless, since the old thread was non-durable.
-  function pickAutoResumeSessionId(managed: ManagedAgent): string | null {
+  function pickAutoResumeSessionId(managed: ManagedAgent): SafeId | null {
     const candidate = managed.sessionManager.sessionId;
-    if (!candidate) return null;
+    // No session has an id that is no file name.
+    if (!candidate || !isSafeId(candidate)) return null;
     try {
       const env = buildSessionEnv(managed);
       if (
@@ -6506,7 +6509,7 @@ export function createAgentManager(deps: ManagerDeps) {
   function resumeIdOrDrop(
     agentId: string,
     managed: ManagedAgent,
-  ): string | null {
+  ): SafeId | null {
     const sessionId = pickAutoResumeSessionId(managed);
     if (managed.sessionManager.sessionId && !sessionId) {
       dropUnresumableSession(agentId, managed);
@@ -6578,7 +6581,11 @@ export function createAgentManager(deps: ManagerDeps) {
       const host = hostForEnv(env);
       await prepareOnHost(host, {
         ...files,
-        store: sessionStoreDir(host.agentRoot(), agentId, sessionId),
+        store: sessionStoreDir(
+          host.agentRoot(),
+          requireSafeId(agentId),
+          requireSafeId(sessionId),
+        ),
       });
     } catch (err) {
       console.error(
@@ -6607,8 +6614,8 @@ export function createAgentManager(deps: ManagerDeps) {
         const host = hostForEnv(env);
         await keepOnHost(host, {
           ...files,
-          agentStore: agentStoreDir(host.agentRoot(), agentId),
-          sessionId,
+          agentStore: agentStoreDir(host.agentRoot(), requireSafeId(agentId)),
+          sessionId: requireSafeId(sessionId),
         });
       })
       .then(
@@ -6939,8 +6946,8 @@ export function createAgentManager(deps: ManagerDeps) {
     if (resumeSessionId && backend.sessionFiles)
       opts.engineSessionStore = sessionStoreDir(
         hostForEnv(env).agentRoot(),
-        managed.info.id,
-        resumeSessionId,
+        requireSafeId(managed.info.id),
+        requireSafeId(resumeSessionId),
       );
     // Plan mode is session state the engine may not keep (a resumed Claude
     // session does not), so every new session is asked to start in it.
@@ -11105,7 +11112,7 @@ export function createAgentManager(deps: ManagerDeps) {
   function claimAutoResume(
     agentId: string,
     managed: ManagedAgent,
-    sessionId: string | null,
+    sessionId: SafeId | null,
   ): void {
     if (managed.autoResumeInProgress) return;
     managed.autoResumeInProgress = true;
@@ -11148,7 +11155,7 @@ export function createAgentManager(deps: ManagerDeps) {
     }
   }
 
-  async function resume(agentId: string, sessionId: string) {
+  async function resume(agentId: string, sessionId: SafeId) {
     const managed = agents.get(agentId);
     if (!managed) return;
     // A swap holds the slot: this resume starts after it (see newConversation).
@@ -12154,6 +12161,7 @@ export function createAgentManager(deps: ManagerDeps) {
     recordMemberHeardFrom,
     memberHeardFrom,
     killedAgentLastRoomId,
+    agentKnown,
     restoreAgents,
     ensureLobby: (seedDefaultAgent = false) => {
       lobbySeedPending ||= seedDefaultAgent;

@@ -32,6 +32,7 @@ import { claudeProjectDir } from "../cwd-utils.ts";
 import { buildOfficeEnv } from "../env-loader.ts";
 import { commitCompressed, gzipTranscript } from "../transcript-files.ts";
 import { formatCronjobSenderPrefix } from "../../shared/identity.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 describe("conversation REST", () => {
   // Phase 3d slice 6a - conversation REST contract.
@@ -434,8 +435,13 @@ describe("conversation REST", () => {
       expect(agent().agentType).toBe("codex");
 
       const dir = join(srv.stateRoot, "logs", x.id);
-      const { source, gz } = await gzipTranscript(dir, ids.packed);
-      expect(commitCompressed(dir, ids.packed, source, gz)).not.toBeNull();
+      const { source, gz } = await gzipTranscript(
+        dir,
+        requireSafeId(ids.packed),
+      );
+      expect(
+        commitCompressed(dir, requireSafeId(ids.packed), source, gz),
+      ).not.toBeNull();
       const mapPath = join(dir, "sessions.json");
       const map = JSON.parse(readFileSync(mapPath, "utf8"));
       expect(map[ids.unlisted]).toBeDefined();

@@ -38,6 +38,7 @@ import { stampSessionEngineConfig } from "../persistence.ts";
 import type { AgentInfo, RoomWire } from "../../shared/types.ts";
 import type { SubscriptionUsageResult } from "../backends/types.ts";
 import { USAGE_REBROADCAST_MS } from "../usage-readings.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 afterEach(() => clearTestManagedOfficeEnv());
 
@@ -555,7 +556,7 @@ describe("subscription usage", () => {
     );
 
     const codexSessionId = seedCodexSession(info.id);
-    await mgr.resume(info.id, codexSessionId);
+    await mgr.resume(info.id, requireSafeId(codexSessionId));
     expect(mgr.getAgent(info.id)?.subscriptionUsage).toBeNull();
   });
 
@@ -571,12 +572,12 @@ describe("subscription usage", () => {
     // engine's posture, so neither a cross-engine nor a later same-engine
     // resume drags the agent back to the stamped values.
     const codexSessionId = seedCodexSession(info.id);
-    await mgr.resume(info.id, codexSessionId);
+    await mgr.resume(info.id, requireSafeId(codexSessionId));
     expect(mgr.getAgent(info.id)?.permissionMode).toBe("never");
     expect(mgr.getAgent(info.id)?.codexSandbox).toBe("danger-full-access");
 
     stampCodexPosture(info.id, codexSessionId);
-    await mgr.resume(info.id, codexSessionId);
+    await mgr.resume(info.id, requireSafeId(codexSessionId));
     expect(mgr.getAgent(info.id)?.permissionMode).toBe("never");
     expect(mgr.getAgent(info.id)?.codexSandbox).toBe("danger-full-access");
   });
@@ -601,7 +602,7 @@ describe("subscription usage", () => {
       codexSandbox: undefined,
     });
     seedClaudeFile(claudeHome, mgr.getAgent(info.id)!.cwd, claudeSessionId);
-    await mgr.resume(info.id, claudeSessionId);
+    await mgr.resume(info.id, requireSafeId(claudeSessionId));
     expect(mgr.getAgent(info.id)?.agentType).toBe("claude");
     expect(mgr.getAgent(info.id)?.permissionMode).toBe("bypassPermissions");
   });
@@ -1484,7 +1485,7 @@ describe("subscription usage headline window follows the agent's model", () => {
       codexSandbox: undefined,
     });
     seedClaudeFile(claudeHome, mgr.getAgent(info.id)!.cwd, fableSessionId);
-    await mgr.resume(info.id, fableSessionId);
+    await mgr.resume(info.id, requireSafeId(fableSessionId));
     expect(mgr.getAgent(info.id)?.agentType).toBe("claude");
     expect(mgr.getAgent(info.id)?.modelFamily).toBe("fable");
     // Same engine: the reading stays, and its headline follows the model.
@@ -1514,7 +1515,7 @@ describe("subscription usage headline window follows the agent's model", () => {
       codexSandbox: undefined,
     });
     const before = events.length;
-    await mgr.resume(info.id, fableSessionId);
+    await mgr.resume(info.id, requireSafeId(fableSessionId));
     expect(mgr.getCurrentSessionId(info.id)).not.toBe(fableSessionId);
     expect(mgr.getAgent(info.id)?.modelFamily).toBe("opus");
     // The switch picked the Fable window, so the rollback has to pick again.

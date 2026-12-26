@@ -65,6 +65,7 @@ import {
 // instead of skipping. The preload owns temp-root cleanup at process exit.
 
 import { createOpenCodeTestReaper } from "./opencode-test-reaper.ts";
+import { requireSafeId } from "../safe-id.ts";
 
 const LIVE = process.env.ISOMUX_TEST_OPENCODE === "1";
 
@@ -807,7 +808,7 @@ describe("AgentManager DI (temp-state isolated)", () => {
       "missing-session",
       join(STATE_ROOT, "remedy-root"),
     );
-    await mgr.resume(info!.id, "missing-session");
+    await mgr.resume(info!.id, requireSafeId("missing-session"));
     expect(
       mgr
         .getAgentLogs(info!.id)

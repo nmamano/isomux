@@ -1,3 +1,4 @@
+import { requireSafeId } from "../../safe-id.ts";
 import { msg } from "../../../shared/i18n/log-message.ts";
 import { LocalizedError } from "../../localized-error.ts";
 import type {
@@ -27,7 +28,7 @@ export function claudeSessionStore(
         throw new LocalizedError(msg("systemEntries.claudeSession.invalid"));
       try {
         const text = await host.fs.readText(
-          claudeTranscriptPath(projectDir, sessionId),
+          claudeTranscriptPath(projectDir, requireSafeId(sessionId)),
         );
         return text
           .split("\n")
@@ -49,7 +50,7 @@ export function claudeSessionStore(
         throw new LocalizedError(msg("systemEntries.claudeSession.invalid"));
       }
       await host.fs.writeText(
-        claudeTranscriptPath(projectDir, key.sessionId),
+        claudeTranscriptPath(projectDir, requireSafeId(key.sessionId)),
         entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n",
         { exclusive: true, mode: 0o600 },
       );

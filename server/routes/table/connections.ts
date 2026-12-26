@@ -425,6 +425,7 @@ export const CONNECTION_ROUTES: readonly RouteDef[] = [
     opId: "mcpOAuth.callback",
     method: "GET",
     path: "/api/mcp-oauth/callback",
+    query: ["state", "code"],
     auth: member(cap("user:env", "userScope")),
     tokenArea: { area: "environment", level: "write" },
     emits: [],

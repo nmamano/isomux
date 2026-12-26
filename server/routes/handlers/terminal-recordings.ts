@@ -8,7 +8,13 @@ import {
   listTerminalRecordings,
   terminalRecordingPath,
 } from "../../terminal-recorder.ts";
-import { fail, file, ok, type RouteHandler } from "../executor.ts";
+import {
+  file,
+  ok,
+  safeIdOf,
+  unknownId,
+  type RouteHandler,
+} from "../executor.ts";
 
 export function terminalRecordingHandlers(): Record<string, RouteHandler> {
   return {
@@ -19,13 +25,13 @@ export function terminalRecordingHandlers(): Record<string, RouteHandler> {
       });
     },
     "terminalRecordings.get": (ctx) => {
-      const path = terminalRecordingPath(ctx.params.id);
-      if (path === null || !existsSync(path))
-        return fail(404, "not_found", "No such terminal recording.");
+      const id = safeIdOf(ctx, "id");
+      const path = terminalRecordingPath(id);
+      if (path === null || !existsSync(path)) return unknownId(ctx, "id");
       return file(path, "application/x-asciicast", {
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
-        "Content-Disposition": `attachment; filename="${ctx.params.id}.cast"`,
+        "Content-Disposition": `attachment; filename="${id}.cast"`,
       });
     },
   };

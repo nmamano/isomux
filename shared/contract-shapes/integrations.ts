@@ -288,6 +288,22 @@ export interface SecretRequestReq {
   form?: SecretForm;
   reason: string;
   scope?: "personal" | "office";
+  // Absent: a secret. Which fields each kind takes: OPEN_KEYS in
+  // server/secret-requests.ts.
+  kind?: "secret" | "variable" | "mcp-server" | "discord-bot" | "telegram-bot";
+  exchange?: ExchangeSpec;
+  // The app that gets the secret.
+  app?: string;
+  // The username of the member who answers.
+  member?: string;
+  // The page where the member gets the value.
+  link?: string;
+  // An MCP server: its address, the name of its secret, its client.
+  url?: string;
+  secret?: string | null;
+  oauth?: McpServerOAuthReq | null;
+  // A Discord bot: the application the agent made.
+  applicationId?: string;
 }
 export interface SecretRequestRes {
   requestId: string;
@@ -296,6 +312,11 @@ export interface SecretRequestSaveReq {
   value: string;
   hosts?: string[];
   form?: SecretForm;
+  // null removes the proposed one.
+  exchange?: ExchangeSpec | null;
+  // The name of the member's own saved secret or variable, sent alone in
+  // place of a value.
+  copyFrom?: string;
 }
 export interface SecretRequestAnswerRes {
   name: string;

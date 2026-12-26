@@ -35,7 +35,7 @@ import { identityFitsAgent } from "../identity/agent-fit.ts";
 import { tokenRooms, type Identity } from "../identity/index.ts";
 import { withMemberPack } from "../identity/member-pack.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
-import { isSafeScopeId } from "../memory-store.ts";
+import { isSafeId } from "../safe-id.ts";
 import { readDiscordRoutes, writeDiscordRoutes } from "../discord/store.ts";
 import {
   readRoutes as readTelegramRoutes,
@@ -170,7 +170,7 @@ describe("target.reach and target.job on a real office", () => {
   const frozenDeps = (): FrozenTargetReachDeps => ({
     ...deps(),
     accessibleRoomIdsFor,
-    isSafeScopeId,
+    isSafeScopeId: isSafeId,
     tokenRooms,
     ownerFits: (owner, agentId) =>
       identityFitsAgent(

@@ -52,6 +52,7 @@ import { _testResetAppHostDomain } from "../app-domain.ts";
 import { _testResetAppAuth } from "../app-auth.ts";
 import { _testResetPublicApps } from "../office-apps.ts";
 import { _resetSetupKeyForTests, setupKeyFile } from "../setup-key.ts";
+import { resetStorageUsageCache } from "../storage-usage.ts";
 import { _testResetApiTokens } from "../api-tokens.ts";
 import { _testResetMemberEmails } from "../mail/member-emails.ts";
 import { _testResetMailSettings } from "../mail/mail-settings.ts";
@@ -296,6 +297,8 @@ async function bootTestServer(
     _testResetAppAuth();
     // The proofs and closed marks of public apps live in the process.
     _testResetPublicApps();
+    // The measured disk use is kept for 30 seconds in the office process.
+    resetStorageUsageCache();
     // The setup key and its wrong-key counts live in the office process too.
     _resetSetupKeyForTests();
     registerProductionCronjobManagerForModuleReads(null);
