@@ -1,6 +1,7 @@
 // One office call -> checks -> at most one Cua Driver input call (a scroll
 // and a drag also read the window before and after, for their check, and an
-// input at a place on a web page reads it before). Every check
+// input at a place on a web page reads it before; on Windows a scroll of a
+// web page is one input call for each screen, page-scroll.ts). Every check
 // lives here: field validation (only the fixed fields of the action), the
 // window's own app (resolved by the companion, never taken from the office),
 // the grant decision and prompt, and the driver args.
@@ -55,12 +56,33 @@ import {
 import type { ToolResult } from "./mcp";
 import { cropPng, pngSize, type PixelRect } from "./png-crop";
 import {
+  keysInstead,
+  SCROLL_TIMED_OUT,
+  SCROLL_TOO_LATE,
+  scrolled,
+  scrollOnWindows,
+  type ScrollView,
+} from "./page-scroll";
+import {
   sameRows,
   scrollEffect,
   scrollRows,
   type ScrollDirection,
   type ScrollRow,
 } from "./scroll-check";
+import { SCROLL_TIME, type Frame } from "./scroll-target";
+import {
+  isListRow,
+  meetsImage,
+  outerRow,
+  parseKinds,
+  parseRows,
+  rowAt,
+  type Snapshot,
+  snapshotId,
+  wholePixels,
+  withFrames,
+} from "./snapshot";
 import {
   cutTree,
   findRows,
@@ -68,6 +90,7 @@ import {
   treeRows,
   pagesMoved,
   type TreeRow,
+  hasWebPage,
   webPages,
   withoutBehind,
   withoutHints,
@@ -82,7 +105,6 @@ import {
   sightOf,
   type DesktopCalls,
   type KeyStroke,
-  type ScreenRect,
   type TopWindow,
 } from "./windows-desktop";
 
@@ -105,7 +127,7 @@ export const PROMPT_REMOTE_MS = 15 * 60_000;
 export const SCROLL_SETTLE = { firstMs: 150, nextMs: 300 };
 // Reads after a scroll, at most, until two agree.
 const SCROLL_READS = 3;
-// The time limit of each check read. The scroll keeps the driver's own wait,
+// The time limit of each check read. A Mac scroll keeps the driver's own wait,
 // and the whole call must answer before the office stops waiting
 // (COMPUTER_CALL_MS): a read past it gives no `moved`, not a timed-out
 // scroll.
@@ -123,6 +145,9 @@ const PAST_PAGES = { max_elements: 5000, timeout_ms: 4000 };
 // it would end the ids of the first one, and the first one can still be the
 // answer. A click takes ids of any session.
 const PAST_PAGES_SESSION = "isomux-past-pages";
+// The driver session of the read before a scroll on Windows: the reads that
+// check the scroll would end its ids in their own session.
+const SCROLL_SESSION = "isomux-scroll-target";
 
 const pictureSize = (result: ToolResult | undefined) => {
   const png = result?.images.find((i) => i.mimeType === "image/png")?.data;
@@ -159,14 +184,6 @@ const CLICK_IGNORED =
   "The list is still open and nothing in it changed: the click did nothing. Read the list again and try once more.";
 const POINTER_OVER_LIST =
   "The member's mouse pointer is over the list, so the app may ignore the click: ask the member to move it away.";
-
-const SCROLL_DETAIL = {
-  moved: "The view moved.",
-  jumped:
-    "The view moved, and nothing that was in view stays in view: content between may be skipped. Scroll back by a smaller amount to see it.",
-  still:
-    "The view did not move: it is at the end in that direction, or that place does not scroll.",
-};
 
 // Windows. Chrome ignores a click on a popup that is younger than this.
 export const POPUP_READY_MS = 500;
@@ -378,46 +395,6 @@ const ELEMENT = /^(s[0-9a-f]{8}):(\d{1,6})$/;
 // screenshots.
 const IMAGES_KEPT = 4;
 
-// Each row of a snapshot, with its rectangle in pixels of that read's
-// screenshot when the driver gave one, and whether that read took a
-// screenshot (without one, the rectangles point to pixels that do not exist).
-type Snapshot = {
-  window: number;
-  rows: Map<number, PixelRect | undefined>;
-  // A larger read: the rows the agent got of it. Only those have an id.
-  given?: Set<number>;
-  screenshot: boolean;
-  // Each row's role and place in screen points, from the structured
-  // elements: a select finds its dropdown again by them. centre: of its
-  // frame, also in screen points.
-  kinds?: Map<
-    number,
-    {
-      role: string;
-      at?: { x: number; y: number };
-      centre?: { x: number; y: number };
-      // The row it is in.
-      parent?: number;
-      // A field's text, and whether it is a password field (the driver gives
-      // no text for those).
-      value?: string;
-      password?: boolean;
-      // Other rows or texts are in it: Chrome shows those of a rich editor
-      // and hides those of an input or a textarea.
-      inside?: boolean;
-    }
-  >;
-  // Windows, a Chromium window: the web pages it showed.
-  shown?: ShownPage[];
-  // Windows. The size of that read's screenshot.
-  size?: { width: number; height: number };
-  // Windows, a popup: its place at that read.
-  popup?: ScreenRect;
-  // Windows: the rows that lay in an open popup of the app at that read
-  // (Chrome has the rows of its login list in the main window's tree too).
-  inPopup?: Set<number>;
-};
-
 // The roles Cua Driver gives a dropdown: a Mac popup button (a web <select>
 // too) and a Windows combo box.
 const DROPDOWN_ROLES = new Set(["AXPopUpButton", "ComboBox"]);
@@ -456,6 +433,8 @@ type View = {
   kinds: NonNullable<Snapshot["kinds"]>;
   png?: string;
   pages?: PagesNow;
+  snapshot?: string;
+  window?: Frame;
 };
 
 // The same rows and the same screenshot bytes (or no screenshot in both).
@@ -470,157 +449,6 @@ function viewChanged(before: View, after: View): boolean | undefined {
   if (!sameRows(before.rows, after.rows)) return true;
   if (before.png === undefined || after.png === undefined) return undefined;
   return before.png !== after.png;
-}
-
-// Mac: Chrome makes two rows for each entry of its saved-login list, one in
-// the other, with the same place and maybe other text. Only the outer one
-// takes a click; the inner one ignores it and answers ok.
-const LIST_ROW_ROLE = "AXStaticText";
-
-// The outermost row of a text row that is in other text rows.
-function outerRow(kinds: NonNullable<Snapshot["kinds"]>, row: number): number {
-  if (kinds.get(row)?.role !== LIST_ROW_ROLE) return row;
-  for (;;) {
-    const parent = kinds.get(row)?.parent;
-    // A parent comes before its rows.
-    if (
-      parent === undefined ||
-      parent >= row ||
-      kinds.get(parent)?.role !== LIST_ROW_ROLE
-    )
-      return row;
-    row = parent;
-  }
-}
-
-// Whether a row is the outer row of such a list entry.
-const isListRow = (kinds: NonNullable<Snapshot["kinds"]>, row: number) =>
-  kinds.get(row)?.role === LIST_ROW_ROLE &&
-  [...kinds.values()].some((k) => k.parent === row && k.role === LIST_ROW_ROLE);
-
-// The deepest row at a pixel of the read's screenshot: rows are in tree
-// order.
-function rowAt(
-  rows: Snapshot["rows"],
-  p: { x: number; y: number },
-): number | undefined {
-  let found: number | undefined;
-  for (const [row, r] of rows)
-    if (r && p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h)
-      found = row;
-  return found;
-}
-
-// The rows of a get_window_state read: the indexes of its markdown tree
-// ("[N] Role ..." lines), and each one's `screenshot_frame` from the
-// structured elements (tree_format "both"). That frame is in pixels of the
-// delivered screenshot, so the Retina scale and any downsizing are already
-// in it; `frame` is in screen points and is not used.
-// Each row's role, its place in screen points (`frame`) and its text, from
-// the structured elements of a read.
-function parseKinds(result: ToolResult): NonNullable<Snapshot["kinds"]> {
-  const kinds: NonNullable<Snapshot["kinds"]> = new Map();
-  const elements = result.structured?.elements;
-  for (const e of Array.isArray(elements)
-    ? (elements as Record<string, unknown>[])
-    : []) {
-    const index = e?.element_index;
-    if (typeof index !== "number" || typeof e.role !== "string") continue;
-    const f = e.frame as Record<string, unknown> | undefined;
-    const n = (v: unknown): v is number =>
-      typeof v === "number" && Number.isFinite(v);
-    kinds.set(index, {
-      role: e.role,
-      ...(f && n(f.x) && n(f.y) ? { at: { x: f.x, y: f.y } } : {}),
-      ...(f && n(f.x) && n(f.y) && n(f.w) && n(f.h)
-        ? { centre: { x: f.x + f.w / 2, y: f.y + f.h / 2 } }
-        : {}),
-      ...(typeof e.parent_index === "number" ? { parent: e.parent_index } : {}),
-      ...(typeof e.value === "string" ? { value: e.value } : {}),
-      ...(e.is_password === true ? { password: true } : {}),
-    });
-  }
-  const texts = result.structured?.observations;
-  for (const parent of [
-    ...[...kinds.values()].map((k) => k.parent),
-    ...(Array.isArray(texts) ? (texts as Record<string, unknown>[]) : []).map(
-      (o) => o?.parent_index,
-    ),
-  ]) {
-    const kind = kinds.get(parent as number);
-    if (kind) kind.inside = true;
-  }
-  return kinds;
-}
-
-function parseRows(result: ToolResult): Snapshot["rows"] {
-  const rows: Snapshot["rows"] = new Map();
-  for (const line of result.text.split("\n")) {
-    const m = /^\s*(?:-\s*)?\[(\d+)\]\s/.exec(line);
-    if (m) rows.set(Number(m[1]), undefined);
-  }
-  const elements = result.structured?.elements;
-  for (const e of Array.isArray(elements)
-    ? (elements as Record<string, unknown>[])
-    : []) {
-    const index = e?.element_index;
-    if (typeof index !== "number" || !rows.has(index)) continue;
-    const f = e.screenshot_frame as Record<string, unknown> | undefined;
-    const n = (v: unknown) => typeof v === "number" && Number.isFinite(v);
-    if (f && n(f.x) && n(f.y) && n(f.w) && n(f.h))
-      rows.set(index, {
-        x: f.x as number,
-        y: f.y as number,
-        w: f.w as number,
-        h: f.h as number,
-      });
-  }
-  return rows;
-}
-
-// The markdown tree with "frame=x,y,w,h" right after the "[N]" of each row
-// that has a position, in whole pixels of the read's screenshot (the space
-// of click x,y). Right after [N], so the companion's value comes before any
-// app text, which can itself contain "frame=". Other lines stay as they are.
-function withFrames(tree: string, rows: Snapshot["rows"]): string {
-  return tree
-    .split("\n")
-    .map((line) => {
-      const m = /^(\s*(?:-\s*)?\[(\d+)\])(\s)/.exec(line);
-      const frame = m ? rows.get(Number(m[2])) : undefined;
-      if (!m || !frame) return line;
-      const r = wholePixels(frame);
-      return `${m[1]} frame=${r.x},${r.y},${r.w},${r.h}${line.slice(m[1].length)}`;
-    })
-    .join("\n");
-}
-
-// A rectangle grown to whole pixels: its edges are rounded outward, so the
-// crop never cuts off part of the element.
-function wholePixels(r: PixelRect): PixelRect {
-  const x = Math.floor(r.x);
-  const y = Math.floor(r.y);
-  return { x, y, w: Math.ceil(r.x + r.w) - x, h: Math.ceil(r.y + r.h) - y };
-}
-
-// True when rect has at least one pixel of the image in it.
-function meetsImage(png: string, r: PixelRect): boolean {
-  const size = pngSize(png);
-  return (
-    !size ||
-    (r.w > 0 &&
-      r.h > 0 &&
-      r.x < size.width &&
-      r.y < size.height &&
-      r.x + r.w > 0 &&
-      r.y + r.h > 0)
-  );
-}
-
-function snapshotId(result: ToolResult): string | undefined {
-  const s = result.structured?.snapshot_id;
-  if (typeof s === "string" && /^s[0-9a-f]{8}$/.test(s)) return s;
-  return /snapshot_id=(s[0-9a-f]{8})\b/.exec(result.text)?.[1];
 }
 
 const isWindow = (v: unknown): v is number =>
@@ -647,6 +475,20 @@ class Refusal extends Error {
 const refuse = (code: string, message: string): never => {
   throw new Refusal(code, message);
 };
+
+// The driver's words for a refused scroll name a way that agents do not have.
+const ownScrollWords = (
+  result: ComputerResult,
+  direction: ScrollDirection,
+): ComputerResult =>
+  !result.ok &&
+  result.code === "driver_refused" &&
+  /delivery_mode|foreground/i.test(result.error)
+    ? {
+        ...result,
+        error: `The app did not take the scroll in the background. ${keysInstead(direction)}`,
+      }
+    : result;
 
 // The window a driver call is for.
 type Base = { pid: number; window_id: number };
@@ -724,6 +566,8 @@ export function createCore(given: CoreDeps): Core {
   // The end of the last call that types or presses keys in each window; on the
   // Mac also a click.
   const typing = new Map<number, Promise<unknown>>();
+  // Windows: the last scroll of each window.
+  const scrolling = new Map<number, Promise<unknown>>();
   // The member hears once per run why screenshots do not work.
   let screenshotFailureLogged = false;
 
@@ -1214,21 +1058,32 @@ export function createCore(given: CoreDeps): Core {
     started: number,
     run: () => Promise<ComputerResult>,
   ): Promise<ComputerResult> {
-    const before = typing.get(window);
-    const mine = (async () => {
-      await before?.catch(() => {});
+    return inTurn(typing, window, () => {
       if (performance.now() - started >= REAL_KEYS.callMs)
         refuse(
           "keys_timeout",
           "The time of this call is over. Nothing was sent. Try again.",
         );
       return run();
+    });
+  }
+
+  // Runs after the last one of the same kind in that window.
+  async function inTurn<T>(
+    last: Map<number, Promise<unknown>>,
+    window: number,
+    run: () => Promise<T> | T,
+  ): Promise<T> {
+    const before = last.get(window);
+    const mine = (async () => {
+      await before?.catch(() => {});
+      return run();
     })();
-    typing.set(window, mine);
+    last.set(window, mine);
     try {
       return await mine;
     } finally {
-      if (typing.get(window) === mine) typing.delete(window);
+      if (last.get(window) === mine) last.delete(window);
     }
   }
 
@@ -1705,20 +1560,23 @@ export function createCore(given: CoreDeps): Core {
   // A read of the window for a check, in its own driver session: the rows
   // with a place, the screenshot when asked, and in a Chromium window on
   // Windows the pages it shows, with no row of a page behind. Undefined when
-  // the read failed or is degraded.
+  // the read failed or is degraded. scroll: a read for a scroll on Windows, in
+  // that driver session, which also finds the pages of a window that the agent
+  // never read.
   async function checkState(
     base: Base,
     screenshot: boolean,
+    scroll?: string,
   ): Promise<View | undefined> {
-    const web = shownPages(base.window_id) !== undefined;
+    let web = shownPages(base.window_id) !== undefined;
     try {
       let result = await readWindow(
         {
           ...base,
           tree_format: "elements",
           include_screenshot: screenshot,
-          session: CHECK_SESSION,
-          ...(web ? PAST_PAGES : {}),
+          session: scroll ?? CHECK_SESSION,
+          ...(web || scroll ? PAST_PAGES : {}),
         },
         CHECK_READ_MS,
       );
@@ -1728,12 +1586,20 @@ export function createCore(given: CoreDeps): Core {
         result.structured.degraded === true
       )
         return undefined;
+      if (scroll) web ||= hasWebPage(result);
       const pages = web ? webPages(result, true) : undefined;
       if (pages) result = withoutBehind(result, pages);
+      const snapshot = snapshotId(result);
+      const at = result.structured?.window_bounds as
+        { x: number; y: number; width: number; height: number } | undefined;
       const png = result.images.find((i) => i.mimeType === "image/png")?.data;
       return {
         rows: scrollRows(result) ?? [],
         kinds: parseKinds(result),
+        ...(snapshot ? { snapshot } : {}),
+        ...(at
+          ? { window: { x: at.x, y: at.y, w: at.width, h: at.height } }
+          : {}),
         ...(png ? { png } : {}),
         ...(pages
           ? {
@@ -2157,19 +2023,10 @@ export function createCore(given: CoreDeps): Core {
     base: Base,
     started: number,
   ): Promise<ComputerResult | undefined> {
-    const window = base.window_id;
-    const before = paging.get(window);
-    const mine = (async () => {
-      await before?.catch(() => {});
-      const tail = tails.get(window);
+    return inTurn(paging, base.window_id, () => {
+      const tail = tails.get(base.window_id);
       return tail && moreRows(id, base, tail, started);
-    })();
-    paging.set(window, mine);
-    try {
-      return await mine;
-    } finally {
-      if (paging.get(window) === mine) paging.delete(window);
-    }
+    });
   }
 
   // `more`: the rows after those the agent has.
@@ -2269,6 +2126,85 @@ export function createCore(given: CoreDeps): Core {
   ): Promise<ReturnType<typeof scrollEffect>> {
     const last = await settledRead(() => checkRead(base), sameRows);
     return last ? scrollEffect(before, last, direction) : undefined;
+  }
+
+  // Windows: a scroll, page-scroll.ts. started: of the call.
+  async function windowsScroll(
+    t: { window: number; identity: AppIdentity },
+    base: Base,
+    args: Record<string, unknown>,
+    where: Record<string, unknown>,
+    started: number,
+  ): Promise<ComputerResult> {
+    if (performance.now() - started >= SCROLL_TIME.startMs)
+      refuse(SCROLL_TOO_LATE.code, SCROLL_TOO_LATE.error);
+    const p = point(args);
+    const [snapshot, row] =
+      typeof args.element === "string" ? args.element.split(":") : [""];
+    const kinds = snapshots.get(snapshot)?.kinds;
+    const view = async (session: string): Promise<ScrollView | undefined> => {
+      const read = await checkState(base, false, session);
+      return read && { ...read, shown: read.pages?.shown ?? [] };
+    };
+    return scrollOnWindows(
+      {
+        read: () => view(SCROLL_SESSION),
+        settled: (same) => settledRead(() => view(CHECK_SESSION), same),
+        checkPlace: () => {
+          if (args.element !== undefined)
+            refuseCovered(t.window, [args.element as string]);
+          else if (p) refuseCovered(t.window, [p]);
+        },
+        async send(at, amount, timeoutMs) {
+          const { direction } = args;
+          try {
+            const result = await deps.driver.call(
+              "scroll",
+              {
+                ...base,
+                ...at,
+                direction,
+                amount,
+                delivery_mode: "background",
+              },
+              timeoutMs,
+            );
+            return {
+              result: driverAnswer(result, base.pid),
+              unavailable: takesNone(result, ["mouse_scroll"]),
+            };
+          } catch (e) {
+            if (!(e instanceof Error && e.message.endsWith("timed out")))
+              throw e;
+            const result = { kind: "result", id: "", ok: false } as const;
+            return {
+              result: { ...result, ...SCROLL_TIMED_OUT },
+              unavailable: false,
+            };
+          }
+        },
+        stopped: () =>
+          prompts.size
+            ? {
+                code: "prompt_open",
+                error:
+                  "The member must first answer the open prompt for an app, on this computer or in their Inbox.",
+              }
+            : decide(t.identity, deps.grants.grants(), never) !== "allowed"
+              ? {
+                  code: "app_denied",
+                  error: `The member no longer allows ${t.identity.name || t.identity.exeName} on this computer.`,
+                }
+              : undefined,
+      },
+      {
+        direction: args.direction as ScrollDirection,
+        ...(args.amount === undefined ? {} : { amount: args.amount as number }),
+        where,
+        ...(kinds ? { element: { snapshot, row: Number(row), kinds } } : {}),
+        ...(p ? { point: () => screenPoint(openWindows(), t.window, p) } : {}),
+      },
+    );
   }
 
   // What the dropdown shows after a select: the settled read in the check
@@ -2779,10 +2715,14 @@ export function createCore(given: CoreDeps): Core {
             ? { element_token: element(t.window, args.element) }
             : (p ?? {});
         deps.log(`${agent.name} scrolls in ${name}`);
+        if (desktop)
+          return ownScrollWords(
+            await inTurn(scrolling, t.window, () =>
+              windowsScroll(t, base, args, where, started),
+            ),
+            args.direction as ScrollDirection,
+          );
         const before = await checkRead(base);
-        if (args.element !== undefined)
-          refuseCovered(t.window, [args.element as string]);
-        else if (p) refuseCovered(t.window, [p]);
         const result = await input("scroll", {
           ...base,
           ...where,
@@ -2794,24 +2734,16 @@ export function createCore(given: CoreDeps): Core {
         // refused, also when the view moved.
         const mayHaveMoved =
           mac && !result.ok && result.code === "driver_refused";
-        if ((!result.ok && !mayHaveMoved) || !before) return result;
+        if ((!result.ok && !mayHaveMoved) || !before)
+          return ownScrollWords(result, args.direction as ScrollDirection);
         const effect = await scrollCheck(
           base,
           before,
           args.direction as ScrollDirection,
         );
-        if (!effect || (!result.ok && !effect.moved)) return result;
-        return {
-          kind: "result",
-          id: "",
-          ok: true,
-          ...effect,
-          detail: !effect.moved
-            ? SCROLL_DETAIL.still
-            : effect.overlap
-              ? SCROLL_DETAIL.moved
-              : SCROLL_DETAIL.jumped,
-        };
+        return !effect || (!result.ok && !effect.moved)
+          ? ownScrollWords(result, args.direction as ScrollDirection)
+          : scrolled(effect);
       }
       case "drag": {
         const from = dragEnd(t.window, args.element, args.x, args.y);

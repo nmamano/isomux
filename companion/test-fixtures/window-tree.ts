@@ -18,7 +18,8 @@ import type {
   ComputerCall,
   ComputerResult,
 } from "../../shared/computer-protocol";
-import { desktop } from "./apps";
+import type { DesktopCalls } from "../windows-desktop";
+import { desktop, photos } from "./apps";
 import { INPUT_TOOLS, fakeDriver } from "./driver";
 import { encodePng, placePng } from "./png";
 
@@ -39,6 +40,8 @@ export interface Node {
   at?: Box;
   // No element_index: a pane, or display-only text (an observation).
   plain?: boolean;
+  // It has UI Automation's scroll pattern.
+  scrolls?: boolean;
   kids?: Node[];
 }
 export interface View {
@@ -154,6 +157,8 @@ function walk(root: Node, { max, timeoutMs, nodeMs, mac }: Limits) {
   return { seen, reason };
 }
 
+const actionsOf = (node: Node) => [node.scrolls ? "scroll" : "invoke"];
+
 // format_node_line: names and values are raw, line breaks included.
 const line = ({ index, depth, node }: Walked): string => {
   const name = node.name !== undefined ? ` "${node.name}"` : "";
@@ -161,7 +166,7 @@ const line = ({ index, depth, node }: Walked): string => {
   const attrs = [
     ...(node.value !== undefined ? [`value="${node.value}"`] : []),
     ...(node.id ? [`id=${node.id}`] : []),
-    "actions=[invoke]",
+    `actions=[${actionsOf(node).join(",")}]`,
   ];
   return `${"  ".repeat(depth)}- [${index}] ${node.role}${name} [${attrs.join(" ")}]`;
 };
@@ -207,11 +212,20 @@ export interface Read {
   png: string;
 }
 
+// Another window, of an app with no grant: a call for it opens the prompt.
+export const OTHER = 702;
+
 let seq = 0;
 export function treeSetup(
   dir: string,
   first: View,
-  options: { identity?: AppIdentity; platform?: NodeJS.Platform } = {},
+  options: {
+    identity?: AppIdentity;
+    platform?: NodeJS.Platform;
+    // Windows, with the companion's own user32 calls: the window alone on the
+    // screen, at its bounds. A key press or a move of the focus throws.
+    desktop?: boolean;
+  } = {},
 ) {
   const identity = options.identity ?? chrome;
   const platform = options.platform ?? "win32";
@@ -221,6 +235,10 @@ export function treeSetup(
   let nodeMs = 1;
   let size: [width: number, height: number] = [200, 100];
   let gate: Promise<void> | undefined;
+  // The driver's answer to an input, in place of "Sent".
+  let respond:
+    | ((name: string, args: Record<string, unknown>) => ToolResult | undefined)
+    | undefined;
   const faults: (Fault | undefined)[] = [];
   const reads: Read[] = [];
   // Every driver call in order: "read" (the agent's session), "check",
@@ -358,6 +376,8 @@ export function treeSetup(
           depth,
           ...(parent === undefined ? {} : { parent_index: parent }),
           ...(web ? { in_web_content: true } : {}),
+          ...(node.id ? { automation_id: node.id } : {}),
+          actions: actionsOf(node),
           label: node.name ?? node.value ?? "",
           ...(node.value ? { value: node.value } : {}),
           ...(node.at
@@ -425,16 +445,55 @@ export function treeSetup(
           },
           images: [],
         };
-      return fake.call(name, args, timeoutMs);
+      const sent = await fake.call(name, args, timeoutMs);
+      return respond?.(name, args) ?? sent;
     },
+  };
+  const never = (what: string) => () => {
+    throw new Error(what);
+  };
+  const user32: DesktopCalls = {
+    topWindows() {
+      const now = typeof view === "function" ? view(reads.length) : view;
+      if (now.bounds === "none") return [];
+      const [x, y, w, h] = now.bounds;
+      return [
+        {
+          window: WINDOW,
+          pid: PID,
+          className: "Chrome_WidgetWin_1",
+          title: "Google Chrome",
+          visible: true,
+          cloaked: false,
+          minimized: false,
+          exStyle: 0x200100,
+          rect: { left: x, top: y, right: x + w, bottom: y + h },
+        },
+      ];
+    },
+    setTitle: never("a title set"),
+    foreground: () => 0,
+    setForeground: never("the focus moved"),
+    announce: never("a window announced"),
+    cursor: () => null,
+    rootOwner: (window) => window,
+    modifierHeld: () => false,
+    sendKeys: never("a real key press"),
   };
   const store = new GrantStore(join(dir, `grants-tree-${++seq}.json`));
   store.allowAlways(appKey(identity));
   const core = createCore({
     platform,
     driver,
-    resolveWindow: () => Promise.resolve({ pid: PID, identity }),
-    prompt: () => Promise.resolve("deny"),
+    ...(options.desktop ? { desktop: user32 } : {}),
+    resolveWindow: (window) =>
+      Promise.resolve(
+        window === OTHER
+          ? { pid: PID + 1, identity: photos }
+          : { pid: PID, identity },
+      ),
+    // Open until the test ends.
+    prompt: () => new Promise(() => {}),
     grants: store,
     log: () => {},
     ownProcess: () => false,
@@ -483,6 +542,9 @@ export function treeSetup(
     inputs: () => fake.inputCalls().map((c) => c.name),
     inputCalls: () => fake.inputCalls(),
     show: (next: View | ((read: number) => View)) => void (view = next),
+    respond: (next: typeof respond) => void (respond = next),
+    // The member takes every grant back.
+    revoke: () => store.clear(),
     slow: (ms: number) => void (nodeMs = ms),
     resize: (width: number, height: number) => void (size = [width, height]),
     // Holds the answer of every large read until the function it gives runs.

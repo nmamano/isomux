@@ -56,6 +56,12 @@ function pageOf(e: Row): ShownPage | undefined {
   };
 }
 
+// Whether a read has a page of Chromium, from its structured rows.
+export const hasWebPage = (result: ToolResult) =>
+  elementsOf(result).some(
+    (e) => e.role === "Document" && e.automation_id === "RootWebArea",
+  );
+
 // The pages of a read; undefined when its window has no Chromium page. Only
 // the tree text tells Chromium's Documents from another app's, so a read
 // without that text needs `chromium`, from an earlier read of the window.
