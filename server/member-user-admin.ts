@@ -16,7 +16,7 @@ import {
   forgetMemberCodeVerdicts,
   forgetMemberHost,
   markMemberMoving,
-  memberHostConnected,
+  memberRunnerAnswers,
   memberHostRefusal,
   memberMoveHost,
   setMemberConnectedHook,
@@ -105,7 +105,7 @@ export interface MemberUserAdminDeps {
   // process of the member's agents has ended, and rejects when one does not
   // end. Until releaseMember their messages queue and nothing starts for
   // them (server/agent-host-work.ts).
-  holdMember: (userId: string) => Promise<void>;
+  holdMember: (userId: string) => Promise<MemberHeld>;
   releaseMember: (userId: string) => void;
   memberAgents: (userId: string) => MemberMoveAgent[];
   planMove: (userId: string, agents: MemberMoveAgent[]) => MemberMovePlan;
@@ -183,9 +183,15 @@ export function memberPlaceRunning(userId: string): boolean {
   return placeJobs.has(userId);
 }
 
+export interface MemberHeld {
+  // The member's runner did not answer, so nobody could stop the OpenCode
+  // servers there: one may go on.
+  serversLeft: boolean;
+}
+
 // What the agent manager gives the move (setMemberMoveWiring, at startup).
 export interface MemberMoveWiring {
-  holdMember: (userId: string) => Promise<void>;
+  holdMember: (userId: string) => Promise<MemberHeld>;
   releaseMember: (userId: string) => void;
   memberAgents: (userId: string) => MemberMoveAgent[];
 }
@@ -231,7 +237,8 @@ const DEFAULT_DEPS: MemberUserAdminDeps = {
   connectWaitMs: 30_000,
   connectPollMs: 500,
   takenOsUserNames: readTakenOsUserNames,
-  holdMember: (userId) => wiring?.holdMember(userId) ?? Promise.resolve(),
+  holdMember: async (userId) =>
+    (await wiring?.holdMember(userId)) ?? { serversLeft: false },
   releaseMember: (userId) => wiring?.releaseMember(userId),
   memberAgents: (userId) => wiring?.memberAgents(userId) ?? [],
   planMove: planMemberMove,
@@ -584,8 +591,8 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
       goingOn.add(user.id);
       if (osUserName !== null) busyOsUsers.add(osUserName);
       try {
-        const notHeld = await holdRefusal(user.id);
-        if (notHeld) return notHeld;
+        const hold = await holdOrRefusal(user.id);
+        if (hold instanceof Response) return hold;
         forgetMemberHost(user.id);
         forgetMemberOsUser(user.id);
         const folders = deps.leaveFolders(user.id);
@@ -618,8 +625,8 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
       if (osUserName !== null) busyOsUsers.add(osUserName);
       try {
         // What still runs for the member's agents there ends first.
-        const notHeld = await holdRefusal(user.id);
-        if (notHeld) return notHeld;
+        const hold = await holdOrRefusal(user.id);
+        if (hold instanceof Response) return hold;
         const apps = await deps.appsGiveUp(user.id, appsStopped);
         if ("mayRun" in apps)
           return json(200, {
@@ -636,7 +643,16 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
         forgetMemberHost(user.id);
         forgetMemberOsUser(user.id);
         const folders = await deps.leaveFolders(user.id);
+        // Root ends every process of a user that the command made, once no
+        // member is on it.
+        const goesOn =
+          (state.kind === "isolated" && state.adopted) || stays().userStays;
         const warnings = [
+          ...(hold.serversLeft && goesOn
+            ? [
+                `The runner of ${user.name} did not answer. Programs of their agents, such as an OpenCode server, may still run as ${osUserName}: check with ps -u ${osUserName}.`,
+              ]
+            : []),
           ...privateAppWarnings(apps.left),
           ...folders.warnings,
         ];
@@ -650,15 +666,15 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
         endCall(user.id, osUserName);
       }
     }
-    if (!memberHostConnected(user.id))
-      return refusal(
-        409,
-        "not_connected",
-        `the runner of ${user.name} is not connected; start it, or disable with --keep-files`,
-      );
     goingOn.add(user.id);
     if (osUserName !== null) busyOsUsers.add(osUserName);
     try {
+      if (!(await memberRunnerAnswers(user.id)))
+        return refusal(
+          409,
+          "not_connected",
+          `the runner of ${user.name} is not connected; start it, or disable with --keep-files`,
+        );
       const answer = await disableMove(user.id);
       const extra = stays();
       if (!extra.userStays) return answer;
@@ -790,18 +806,17 @@ const held = new Map<string, ScheduleHold | null>();
 
 // The schedules first: the agents' hold stops the OpenCode servers last, and
 // a schedule's run that ends after it could start one again.
-async function holdAgents(userId: string): Promise<void> {
+async function holdAgents(userId: string): Promise<MemberHeld> {
   const schedules = holdSchedules?.(userId) ?? null;
   held.set(userId, schedules);
   await schedules?.ended;
-  await deps.holdMember(userId);
+  return deps.holdMember(userId);
 }
 
-// holdAgents of a disable: null when they are held, else its answer.
-async function holdRefusal(userId: string): Promise<Response | null> {
+// holdAgents of a disable, or its answer when they are not held.
+async function holdOrRefusal(userId: string): Promise<MemberHeld | Response> {
   try {
-    await holdAgents(userId);
-    return null;
+    return await holdAgents(userId);
   } catch (error) {
     return json(200, {
       ok: false,
@@ -943,10 +958,21 @@ const privateAppWarnings = (left: readonly LeftApp[]): string[] => {
 // folder. A failure before the pins undoes the office's side and keeps the
 // record and the member's copy.
 async function disableMove(userId: string): Promise<Response> {
-  const notHeld = await holdRefusal(userId);
-  if (notHeld) {
+  const hold = await holdOrRefusal(userId);
+  if (hold instanceof Response) {
     releaseAgents(userId);
-    return notHeld;
+    return hold;
+  }
+  // The runner can be back by now, and the files would move under a server
+  // that goes on.
+  if (hold.serversLeft) {
+    releaseAgents(userId);
+    return json(200, {
+      ok: false,
+      ready: false,
+      reason:
+        "the member's runner did not answer; start it, or disable with --keep-files",
+    });
   }
   let left: LeftApp[];
   try {

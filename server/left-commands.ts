@@ -33,8 +33,8 @@ const STEP_TIMEOUT_MS = 15_000;
 // runner (MAX_FRAME_BYTES), and a schedule can have more runs than that.
 const OWNERS_PER_STEP = 10_000;
 // As LOST_ENDS (left-processes.ts): systemd starts a runner again.
-const LOST_TRIES = 3;
-const TRY_AGAIN_MS = 1_000;
+export const LOST_TRIES = 3;
+export const TRY_AGAIN_MS = 1_000;
 
 export interface LeftCommands {
   host: AgentHost;

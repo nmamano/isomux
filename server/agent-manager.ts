@@ -15,6 +15,7 @@ import {
   hostFor,
   hostForEnv,
   memberHostConnected,
+  memberRunnerAnswers,
   onMemberConnected,
 } from "./member-hosts.ts";
 import { agentStoreDir, sessionStoreDir } from "./engine-session-store.ts";
@@ -168,9 +169,14 @@ import {
   interactionAreaRefused,
   slashCommandAreaRefused,
 } from "./command-areas.ts";
-import { endLeftCommands, leftCommandsWork } from "./left-commands.ts";
+import {
+  endLeftCommands,
+  leftCommandsWork,
+  LOST_TRIES,
+  TRY_AGAIN_MS,
+} from "./left-commands.ts";
 import { LocalizedError, errorText } from "./localized-error.ts";
-import { bootTicksNow } from "./marked-process-end.ts";
+import { bootTicksNow, pause } from "./marked-process-end.ts";
 import { english } from "./i18n.ts";
 import {
   choiceCardFields,
@@ -402,7 +408,7 @@ import {
 } from "./opencode-profile-keys.ts";
 import { stopOpenCodeServers } from "./backends/opencode/supervisor.ts";
 import { openCodeProfileKey } from "./backends/opencode/access.ts";
-import { setMemberMoveWiring } from "./member-user-admin.ts";
+import { setMemberMoveWiring, type MemberHeld } from "./member-user-admin.ts";
 import type { AgentHostChange } from "./agent-host-move.ts";
 import type { MemberMoveAgent } from "./member-move.ts";
 import { openCodeProfilePaths } from "./backends/opencode/profile-paths.ts";
@@ -5909,7 +5915,7 @@ export function createAgentManager(deps: ManagerDeps) {
   // becomes theirs meanwhile. releaseMember lets each queue flush, and the
   // next turn resumes on the member's host.
   const memberMoveHolds = new Map<string, Map<string, symbol>>();
-  async function holdMember(userId: string): Promise<void> {
+  async function holdMember(userId: string): Promise<MemberHeld> {
     setMemberSwitchPhase(userId, "moving");
     if (!memberMoveHolds.has(userId)) memberMoveHolds.set(userId, new Map());
     // The calls with no agent: none starts from here to the release. They end
@@ -5960,17 +5966,31 @@ export function createAgentManager(deps: ManagerDeps) {
       for (const id of ids) looked.add(id);
     }
     setMemberSwitchPhase(userId, "held");
+    return { serversLeft: !(await stopMemberServers(userId)) };
+  }
+
+  // False when the member's runner is gone, so nobody can stop them: a disable
+  // that gives up the member's files must still work. Rejects when the runner
+  // answers and one goes on.
+  async function stopMemberServers(userId: string): Promise<boolean> {
     const key = profileKeyForOwner(userId);
-    try {
-      await stopOpenCodeServers([key, openCodeProfileKey(key, "chat")]);
-    } catch (err) {
-      // A runner that is gone cannot stop them, and a disable that gives up
-      // the member's files must still work.
-      if (!hasMemberOsUser(userId) || memberHostConnected(userId)) throw err;
-      console.error(
-        `[member-move] ${userId}: the OpenCode servers were not stopped:`,
-        errMessage(err),
-      );
+    for (let tries = 1; ; tries++) {
+      try {
+        await stopOpenCodeServers([key, openCodeProfileKey(key, "chat")]);
+        // It passes over a host that is not ready.
+        return !hasMemberOsUser(userId) || memberHostConnected(userId);
+      } catch (err) {
+        if (!hasMemberOsUser(userId) || (await memberRunnerAnswers(userId)))
+          throw err;
+        if (!memberHostConnected(userId) || tries >= LOST_TRIES) {
+          console.error(
+            `[member-move] ${userId}: the OpenCode servers were not stopped:`,
+            errMessage(err),
+          );
+          return false;
+        }
+        await pause(TRY_AGAIN_MS);
+      }
     }
   }
 

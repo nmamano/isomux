@@ -124,6 +124,10 @@ function deps(
     connectPollMs: 10,
     // No names taken: a test reads no passwd of this box.
     takenOsUserNames: async () => [],
+    // Not the agent manager that an earlier file in this process wired.
+    holdMember: async () => ({ serversLeft: false }),
+    releaseMember: () => {},
+    memberAgents: () => [],
     ...over,
   });
 }
@@ -789,6 +793,7 @@ describe("go-on moves the member's files", () => {
         steps.push("hold");
         await new Promise<void>((resolve) => holds.push(resolve));
         steps.push("held");
+        return { serversLeft: false };
       },
       releaseMember: () => void steps.push("release"),
       memberAgents: () => [],
@@ -855,6 +860,7 @@ describe("go-on moves the member's files", () => {
         holdMember: async () => {
           steps.push("hold");
           if (fail === "agents") throw new Error("the agents did not end");
+          return { serversLeft: false };
         },
       });
       setMemberScheduleHold((userId) => {
@@ -1008,7 +1014,7 @@ describe("go-on moves the member's files", () => {
         "connect",
         async () => (steps.push("connect"), true),
       ) as never,
-      holdMember: async () => void steps.push("hold"),
+      holdMember: async () => (steps.push("hold"), { serversLeft: false }),
       releaseMember: watch(
         "release",
         () => void steps.push("release"),
@@ -1465,7 +1471,7 @@ describe("go-on of a member who came with an office move", () => {
         if (connectError) throw connectError;
         return true;
       },
-      holdMember: async () => step("hold"),
+      holdMember: async () => (step("hold"), { serversLeft: false }),
       releaseMember: () => step("release"),
       memberAgents: () => [],
       planMove: (userId) => (

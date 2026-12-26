@@ -902,7 +902,7 @@ describe("a move that a server stop cut", () => {
   it("is named in the log at the member's connect while the office copy is there, and not otherwise", async () => {
     iso = await isolateMember(alice);
     setMemberMoveWiring({
-      holdMember: async () => {},
+      holdMember: async () => ({ serversLeft: false }),
       releaseMember: () => {},
       memberAgents: () => [],
     });
@@ -919,7 +919,7 @@ describe("a move that a server stop cut", () => {
 
   const connectWith = async (agents: MemberMoveAgent[]) => {
     setMemberMoveWiring({
-      holdMember: async () => {},
+      holdMember: async () => ({ serversLeft: false }),
       releaseMember: () => {},
       memberAgents: () => agents,
     });

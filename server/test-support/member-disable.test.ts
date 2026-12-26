@@ -96,6 +96,7 @@ function moveDeps(
       steps.push("hold");
       if (waitHold) await new Promise<void>((resolve) => holds.push(resolve));
       steps.push("held");
+      return { serversLeft: false };
     },
     releaseMember: () => void steps.push("release"),
     memberAgents: () => [],
@@ -115,6 +116,12 @@ function moveDeps(
     ...extra,
   });
 }
+
+const holdAnswers = (serversLeft: boolean) => async () => {
+  steps.push("hold");
+  return { serversLeft };
+};
+const HOLDS = { gaveUp: holdAnswers(true), stopped: holdAnswers(false) };
 
 async function disable(body: Record<string, unknown> = {}) {
   const response = await handleMemberUserAdmin("/admin/member-user/disable", {
@@ -231,6 +238,71 @@ describe("disable", () => {
     expect(steps).toEqual(["hold", "held", "release"]);
     expect(memberOsUserState(alice).kind).toBe("none");
   });
+
+  // Task ba3a613d: the hold gave up on a runner that did not answer. The real
+  // hold is member-hold-lost-runner.test.ts. A server that goes on there would
+  // write in the files that move. MUTANT: the answer of the hold not read.
+  it("moves nothing after a hold that could not stop the servers", async () => {
+    moveDeps(undefined, false, [], { holdMember: HOLDS.gaveUp });
+    const { body } = await disable();
+    expect(body).toMatchObject({
+      ok: false,
+      ready: false,
+      reason: expect.stringContaining("--keep-files"),
+    });
+    expect(steps).toEqual(["hold", "release"]);
+    expect(memberOsUserState(alice).kind).toBe("isolated");
+  });
+
+  // Root ends each process of a user that the command made, once no member is
+  // on it, and says so when one goes on. MUTANTS: a line for each user; none
+  // for a shared one.
+  for (const { user, hold, warns } of [
+    { user: "made for this member", hold: "gaveUp", warns: false },
+    { user: "adopted", hold: "gaveUp", warns: true },
+    { user: "shared", hold: "gaveUp", warns: true },
+    { user: "adopted", hold: "stopped", warns: false },
+    { user: "shared", hold: "stopped", warns: false },
+  ] as const)
+    it(`with keepFiles, ${warns ? "says" : "does not say"} that a server may go on: a user ${user}, the hold ${hold}`, async () => {
+      const state = memberOsUserState(alice);
+      if (state.kind !== "isolated") throw new Error("not isolated");
+      if (user === "adopted")
+        recordMemberOsUser(alice, state.osUser, { adopted: true });
+      let other: string | null = null;
+      if (user === "shared") {
+        const bob = createMember(`DisBob${created.length}`, { role: "member" });
+        if (!bob.ok) throw new Error(bob.error);
+        other = bob.user.id;
+        created.push(other);
+        recordMemberOsUser(other, state.osUser);
+      }
+      try {
+        // Only the last answer says it: the call after appsStopped holds again.
+        for (const mayRun of [true, false]) {
+          moveDeps(undefined, false, [], {
+            holdMember: HOLDS[hold],
+            appsGiveUp: async () =>
+              mayRun
+                ? {
+                    mayRun: [{ name: "gallery", unit: "isomux-app-g.service" }],
+                    reason: "gallery may still run",
+                    madePrivate: null,
+                  }
+                : { left: [] },
+          });
+          const { body } = await disable({ keepFiles: true });
+          expect([mayRun, body.ok, body.warnings]).toEqual([
+            mayRun,
+            !mayRun,
+            warns && !mayRun ? [expect.any(String)] : undefined,
+          ]);
+        }
+        expect(memberOsUserState(alice).kind).toBe("none");
+      } finally {
+        if (other) forgetMemberOsUser(other);
+      }
+    });
 
   it("refuses a member with no OS user of their own", async () => {
     moveDeps();

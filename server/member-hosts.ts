@@ -208,7 +208,9 @@ export function memberAppRunner(userId: string): {
   };
 }
 
-// The member's runner is connected for their current record.
+// The member's runner connected once, for their current record. It does not say
+// that the runner runs now: each call opens a connection of its own
+// (memberRunnerAnswers).
 export function memberHostConnected(userId: string): boolean {
   const state = memberOsUserState(userId);
   const entry = connected.get(userId);
@@ -218,6 +220,20 @@ export function memberHostConnected(userId: string): boolean {
     entry.osUser.name === state.osUser.name &&
     entry.osUser.uid === state.osUser.uid
   );
+}
+
+// Whether the member's runner answers a call now. An error that it sent is an
+// answer, and one that hangs is not gone: a stop there must not be given up.
+export async function memberRunnerAnswers(userId: string): Promise<boolean> {
+  const host = memberHostConnected(userId) && connected.get(userId)?.host;
+  if (!host) return false;
+  try {
+    await host.fs.exists(host.agentRoot());
+    return true;
+  } catch (error) {
+    // runnerFs: the connection ended, or never opened, with no answer.
+    return (error as NodeJS.ErrnoException).code !== "ECONNRESET";
+  }
 }
 
 // Called after each connect of a member that is not moving (the check for
