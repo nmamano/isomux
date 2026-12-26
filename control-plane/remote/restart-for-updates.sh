@@ -10,6 +10,10 @@
 #
 # NEVER run this with an argument on a machine you want to keep running.
 #
+# The read also removes the first boot's needrestart drop-in
+# (NEEDRESTART_DROPIN in contabo/adapter.ts): the setup's package runs are over
+# here, and the next upgrades must restart the network services again.
+#
 # Usage (as root):
 #   restart-for-updates.sh             RESULT: needed <boot id>
 #                                      RESULT: not-needed <boot id>
@@ -22,6 +26,7 @@ recorded=${1:-}
 current=$(cat /proc/sys/kernel/random/boot_id)
 
 if [ -z "$recorded" ]; then
+  rm -f /etc/needrestart/conf.d/isomux-setup-network.conf >&2 || true
   if [ -e /var/run/reboot-required ]; then
     echo "RESULT: needed $current"
   else

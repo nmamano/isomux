@@ -63,4 +63,47 @@ describe("the DNS hook authorization gate", () => {
       rmSync(intents, { recursive: true, force: true });
     }
   });
+
+  // lego gives up on a challenge call after 30 s. A Cloudflare request with no
+  // limit would still write its record after that.
+  test("every Cloudflare request of the hook can be aborted", async () => {
+    const intents = mkdtempSync(join(tmpdir(), "isomux-hook-"));
+    const signals: [string, boolean][] = [];
+    const env = {
+      ISOMUX_CERT_TARGET: "test",
+      ISOMUX_ACME_DIRECTORY: "http://127.0.0.1:14000/directory",
+      ISOMUX_CF_API: "http://127.0.0.1:18080",
+      ISOMUX_CF_ZONE_ID: "fake-zone",
+      ISOMUX_CF_PRODUCTION_ZONE_ID: "production-zone",
+      ISOMUX_CF_TOKEN: "fake",
+      ISOMUX_DNS_ALLOWED_FQDN: "_acme-challenge.office.example",
+      ISOMUX_DNS_INTENTS_DIR: intents,
+    };
+    const record = {
+      id: "r1",
+      name: "_acme-challenge.office.example",
+      content: "v",
+    };
+    let set = false;
+    try {
+      for (const verb of ["present", "cleanup"] as const)
+        await runDnsHook(verb, record.name, "v", env, async (_url, init) => {
+          const method = init?.method ?? "GET";
+          signals.push([method, init?.signal instanceof AbortSignal]);
+          if (method === "POST") set = true;
+          return Response.json({
+            success: true,
+            result: method === "GET" ? (set ? [record] : []) : record,
+          });
+        });
+    } finally {
+      rmSync(intents, { recursive: true, force: true });
+    }
+    expect(signals).toEqual([
+      ["GET", true],
+      ["POST", true],
+      ["GET", true],
+      ["DELETE", true],
+    ]);
+  });
 });

@@ -331,15 +331,15 @@
 
     "@opencode/cli-linux-arm64": ["@opencode/cli-linux-arm64@2.6.6", "", { "os": "linux", "cpu": "arm64" }, "sha512-fRVjNMeXr2wWKay90Zb31FAZQmTawM3Izwd3jOMA/FB2cF1zqfHd9ScaC6udfoay2drUxFhXqHGzj4y7P7OcrQ=="],
 
-    "@opencode/cli-linux-arm64-musl": ["@opencode/cli-linux-arm64-musl@2.6.6", "", { "os": "linux", "cpu": "arm64" }, "sha512-gSNrf6eq5YWE7jVZZDBdVINYX6JJqttOZthcg2TBUHuT2JN/lXKuXYO7+G8Yqj8Xtjw35+cE1dqseHx8iOlOSA=="],
+    "@opencode/cli-linux-arm64-musl": ["@opencode/cli-linux-arm64-musl@2.6.6", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-gSNrf6eq5YWE7jVZZDBdVINYX6JJqttOZthcg2TBUHuT2JN/lXKuXYO7+G8Yqj8Xtjw35+cE1dqseHx8iOlOSA=="],
 
     "@opencode/cli-linux-x64": ["@opencode/cli-linux-x64@2.6.6", "", { "os": "linux", "cpu": "x64" }, "sha512-Hf7kfkEGVWB4DVRNYoVuGv6kGZXOeRmyeQQEoRJC1Y8ucGrxjlrdIg5TH8ovSnjq1v/y3PBG3lQolvMNbyVjwA=="],
 
     "@opencode/cli-linux-x64-baseline": ["@opencode/cli-linux-x64-baseline@2.6.6", "", { "os": "linux", "cpu": "x64" }, "sha512-tzhBmvOjF2LAA1L8/3Pv3ReIJ1fqVKnEUvNHMhPP93bx+rrq7DVr/uq2hfcZQsElpvKo7V0BHet4kHCVczTlUQ=="],
 
-    "@opencode/cli-linux-x64-baseline-musl": ["@opencode/cli-linux-x64-baseline-musl@2.6.6", "", { "os": "linux", "cpu": "x64" }, "sha512-DFSoRqegM3+O1e5q9zBQWHH3ERm0xuTjXAve4J4pNS96VXVQ3IlRUzPs+J5n9Lniu/GfWRG3cZFNENFPhc3ZPQ=="],
+    "@opencode/cli-linux-x64-baseline-musl": ["@opencode/cli-linux-x64-baseline-musl@2.6.6", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-DFSoRqegM3+O1e5q9zBQWHH3ERm0xuTjXAve4J4pNS96VXVQ3IlRUzPs+J5n9Lniu/GfWRG3cZFNENFPhc3ZPQ=="],
 
-    "@opencode/cli-linux-x64-musl": ["@opencode/cli-linux-x64-musl@2.6.6", "", { "os": "linux", "cpu": "x64" }, "sha512-65LmE4FefXfQicx7/tAWLFZ6n+zx9Ib/9hEEo6wcOwQCKHlUPQ/jMqdy5IjXWs0HtHZeapn/4vzfa5BdU1STWA=="],
+    "@opencode/cli-linux-x64-musl": ["@opencode/cli-linux-x64-musl@2.6.6", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-65LmE4FefXfQicx7/tAWLFZ6n+zx9Ib/9hEEo6wcOwQCKHlUPQ/jMqdy5IjXWs0HtHZeapn/4vzfa5BdU1STWA=="],
 
     "@opencode/cli-windows-arm64": ["@opencode/cli-windows-arm64@2.6.6", "", { "os": "win32", "cpu": "arm64" }, "sha512-RItKExmmTQ8uwgEXUL4n5DO1qq+PAzYnNp4zL+6m7lH6Fj6KGsjVxI+cQF19woEp144zw0tKISxKl9LoA2G7aQ=="],
 

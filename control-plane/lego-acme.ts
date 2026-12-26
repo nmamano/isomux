@@ -11,6 +11,7 @@ import {
   assertCertificateTarget,
   type CertificateTarget,
 } from "./certificate-target.ts";
+import { startChallengeServer } from "./dns-challenge-server.ts";
 import { redactCredentialShapes, redactValues } from "./report.ts";
 
 export interface CommandResult {
@@ -23,6 +24,30 @@ export type CommandRunner = (
   env: Record<string, string>,
 ) => Promise<CommandResult>;
 
+/**
+ * Runs lego and openssl. The child gets PATH, HOME and `env`, never the rest
+ * of this process's environment, which holds the provider, database and DNS
+ * credentials.
+ */
+export const runCertificateCommand: CommandRunner = async (argv, env) => {
+  const inherited: Record<string, string> = {};
+  for (const name of ["PATH", "HOME"]) {
+    const value = process.env[name];
+    if (value !== undefined) inherited[name] = value;
+  }
+  const proc = Bun.spawn(argv, {
+    env: { ...inherited, ...env },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { stdout, stderr, code };
+};
+
 export interface LegoRequest {
   instanceId: string;
   names: readonly [string, string];
@@ -33,11 +58,16 @@ export interface LegoAdapterOptions {
   root: string;
   target: CertificateTarget;
   email: string;
-  dnsHookPath: string;
+  /** Sets or removes one challenge TXT record. It must refuse every name but
+   * `allowedFqdn`, the one challenge name of this office. */
+  dnsHook: (
+    verb: "present" | "cleanup",
+    fqdn: string,
+    value: string,
+    allowedFqdn: string,
+  ) => Promise<void>;
   run: CommandRunner;
-  cloudflareToken: string;
-  /** Values that must never appear in an error: lego and its DNS hook inherit
-   * the caller's environment, so anything in it could be echoed back. */
+  /** Values that must never appear in an error. */
   secretValues?: readonly string[];
 }
 
@@ -271,40 +301,43 @@ export async function obtainCertificateWithLego(
     opts.email,
     "--accept-tos",
     "--dns",
-    "exec",
-    // Wait for the TXT at Cloudflare's authoritative servers only. A caching
-    // recursive resolver can keep the first challenge's value past lego's wait
-    // before the second challenge on the same name, and then that check times
-    // out.
+    // Not `exec`: lego solves its challenges one at a time, with a 60 s pause
+    // between the office's two names. With httpreq it sets both TXT values
+    // first and then checks them.
+    "httpreq",
+    // Wait for the TXT at Cloudflare's authoritative servers only, the ones
+    // that decide. A caching recursive resolver can still hold an earlier
+    // order's answer for this name, and then that check times out.
     "--dns.propagation.disable-rns",
     "--csr",
     csrPath,
   ];
-  const legoEnv = {
-    EXEC_PATH: opts.dnsHookPath,
-    ISOMUX_CF_API: opts.target.cloudflareBaseUrl,
-    ISOMUX_CF_ZONE_ID: opts.target.zoneId,
-    ISOMUX_CF_PRODUCTION_ZONE_ID: opts.target.productionZoneId,
-    ISOMUX_CF_TOKEN: opts.cloudflareToken,
-    ISOMUX_DNS_ALLOWED_FQDN: `_acme-challenge.${request.names[0]}`,
-    LEGO_DISABLE_CNAME_SUPPORT: "true",
-    ISOMUX_CERT_TARGET: opts.target.kind,
-    ISOMUX_ACME_DIRECTORY: opts.target.caDirectory,
-    ...(opts.target.kind === "production"
-      ? { ISOMUX_CERTIFICATE_LIVE: "1" }
-      : {}),
-  };
+  const allowedFqdn = `_acme-challenge.${request.names[0]}`;
   const runLego = async (force: boolean) => {
     const argv = force
       ? [...legoArgv.slice(0, 2), "--renew-force", ...legoArgv.slice(2)]
       : legoArgv;
-    const result = await opts.run(argv, legoEnv);
-    if (result.code !== 0) {
-      const detail = legoFailureDetail(result.stderr, [
-        opts.cloudflareToken,
-        ...(opts.secretValues ?? []),
-      ]);
-      throw new Error(`lego failed (exit ${result.code}): ${detail}`);
+    const secretValues = opts.secretValues ?? [];
+    const dns = startChallengeServer(
+      (verb, fqdn, value) => opts.dnsHook(verb, fqdn, value, allowedFqdn),
+      secretValues,
+    );
+    try {
+      const result = await opts.run(argv, {
+        HTTPREQ_ENDPOINT: dns.url,
+        HTTPREQ_USERNAME: dns.username,
+        HTTPREQ_PASSWORD: dns.password,
+        LEGO_DISABLE_CNAME_SUPPORT: "true",
+      });
+      if (result.code !== 0) {
+        const detail = legoFailureDetail(result.stderr, [
+          dns.password,
+          ...secretValues,
+        ]);
+        throw new Error(`lego failed (exit ${result.code}): ${detail}`);
+      }
+    } finally {
+      await dns.stop();
     }
   };
   await runLego(false);

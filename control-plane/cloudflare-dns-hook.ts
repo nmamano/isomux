@@ -1,4 +1,3 @@
-#!/usr/bin/env bun
 import { CloudflareDns } from "./cloudflare-dns.ts";
 import { certificateTargetFromEnv } from "./certificate-target.ts";
 
@@ -18,13 +17,6 @@ export function assertAuthorizedChallenge(
 /** The directory the hook journals each challenge in. */
 export function dnsHookIntentsDir(env: NodeJS.ProcessEnv): string {
   return env.ISOMUX_DNS_INTENTS_DIR ?? "/data/certificate-dns-intents";
-}
-
-async function main(): Promise<void> {
-  const [verb, fqdn, value] = process.argv.slice(2);
-  if ((verb !== "present" && verb !== "cleanup") || !fqdn || !value)
-    process.exit(2);
-  await runDnsHook(verb, fqdn, value, process.env);
 }
 
 export async function runDnsHook(
@@ -48,10 +40,11 @@ export async function runDnsHook(
     zoneId: target.zoneId,
     apiToken: token,
     intentsDir: dnsHookIntentsDir(env),
+    // present is two requests, so it ends before lego gives up on the answer
+    // (30 s) and nothing writes after that.
+    requestTimeoutMs: 10_000,
     fetch: fetchImpl,
   });
   if (verb === "present") await dns.present(fqdn, value);
   else await dns.cleanup(fqdn, value);
 }
-
-if (import.meta.main) await main();

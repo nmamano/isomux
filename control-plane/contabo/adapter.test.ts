@@ -8,12 +8,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   ContaboAdapter,
   IndeterminateFindError,
   intentStamp,
+  NEEDRESTART_DROPIN,
 } from "./adapter.ts";
+import { needrestartDecides } from "../../deploy/needrestart-fixture.ts";
 import {
   IndeterminateProviderError,
   type LoginUser,
@@ -423,8 +425,8 @@ describe("the run key travels in cloud-init user data", () => {
     // checked; the SSH drop-in decides without it.
     expect(Object.keys(doc)).toEqual(["write_files"]);
     const files = doc.write_files as Record<string, unknown>[];
-    // The run key, the SSH hardening and one per-instance script, nothing
-    // else.
+    // The run key, the SSH hardening, the needrestart drop-in and one
+    // per-instance script, nothing else.
     const scripts = files.filter(
       (f) =>
         typeof f.path === "string" && f.path.startsWith(PER_INSTANCE_SCRIPTS),
@@ -434,6 +436,7 @@ describe("the run key travels in cloud-init user data", () => {
       [
         "/root/.ssh/authorized_keys",
         HARDENING.dropin,
+        NEEDRESTART_DROPIN,
         scripts[0].path as string,
       ].sort(),
     );
@@ -577,6 +580,68 @@ describe("the run key travels in cloud-init user data", () => {
     }
   }
 
+  /**
+   * needrestart, run by the first boot's package upgrade, leaves the network
+   * services alone: on these servers a restarted networkd never reports
+   * "configured", and systemctl waits minutes for wait-online. Perl reads the
+   * file here as needrestart does.
+   */
+  function expectNeedrestartEntry(body: Record<string, unknown> | null) {
+    const entry = writtenFiles(body).find(
+      (f) => f.path === NEEDRESTART_DROPIN,
+    )!;
+    // needrestart reads only *.conf files of this folder.
+    expect(dirname(NEEDRESTART_DROPIN)).toBe("/etc/needrestart/conf.d");
+    expect(NEEDRESTART_DROPIN).toEndWith(".conf");
+    expect(entry.owner).toBe("root:root");
+    expect(entry.permissions).toBe("0644");
+    expect(entry.append ?? false).toBe(false);
+    // On disk before the upgrade, which runs in the final stage.
+    expect(entry.defer ?? false).toBe(false);
+    expect(entry).not.toHaveProperty("encoding");
+
+    const dir = mkdtempSync(join(tmpdir(), "contabo-needrestart-"));
+    try {
+      writeFileSync(join(dir, "setup.conf"), entry.content as string);
+      const none = join(dir, "none");
+      mkdirSync(none);
+      const units = [
+        "systemd-networkd.service",
+        "systemd-networkd-wait-online.service",
+        // Not ours to hold back: these restart cleanly and load the fixes.
+        "systemd-resolved.service",
+        "ssh.service",
+        "my-systemd-networkd.service",
+        "systemd-networkd-other.service",
+        // needrestart's own default, which the file must not wipe.
+        "dbus.service",
+      ];
+      const without = needrestartDecides(none, units);
+      const withFile = needrestartDecides(dir, units);
+      expect([without.code, withFile.code]).toEqual([0, 0]);
+      expect(units.map((u) => without.restart.get(u))).toEqual([
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+      ]);
+      expect(units.map((u) => withFile.restart.get(u))).toEqual([
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        false,
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
   const lineOf = (k: SshPublicKey) => `${k.algorithm} ${k.blob} isomux-cp`;
 
   test("create sends no key-store reference, writes each key as a bare line in root's authorized_keys, and turns off SSH passwords from the first boot", async () => {
@@ -594,6 +659,7 @@ describe("the run key travels in cloud-init user data", () => {
     expect(keyFileEntry(sent[0].body)).toEqual([lineOf(KEY), lineOf(SK_KEY)]);
     expectHardeningEntry(sent[0].body);
     expectRootLockEntry(sent[0].body);
+    expectNeedrestartEntry(sent[0].body);
     expect(sent[0].body!.defaultUser).toBe("root");
   });
 
@@ -610,6 +676,7 @@ describe("the run key travels in cloud-init user data", () => {
     expect(keyFileEntry(sent[0].body)).toEqual([lineOf(KEY)]);
     expectHardeningEntry(sent[0].body);
     expectRootLockEntry(sent[0].body);
+    expectNeedrestartEntry(sent[0].body);
   });
 
   test("no keys: the body carries no user data and no key-store reference", async () => {

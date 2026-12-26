@@ -318,6 +318,7 @@ export const AUDITED_CMDRUN_SURFACES = [
   "DriveWake",
   "certificateTargetFromEnv",
   "CertificateService",
+  // Runs lego and openssl through runCertificateCommand.
   "obtainCertificateWithLego",
   // Reads environment values for the lego error redaction. No table.
   "credentialValues",
@@ -326,14 +327,13 @@ export const AUDITED_CMDRUN_SURFACES = [
   // the reaper. No table.
   "CloudflareDns",
   "dnsHookIntentsDir",
+  // Sets one challenge record for lego: the same journal and Cloudflare calls.
+  // No table.
+  "runDnsHook",
   "challengeDns.reapOrphans",
   "certificateService.reapDnsOrphans",
-  "Bun.spawn",
-  "Promise.all",
-  "Response",
   "Error",
   "path.join",
-  "text",
   "startMintSeam",
   "resolveStripeMode",
   "stripeKeyFromEnv",

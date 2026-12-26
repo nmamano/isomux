@@ -45,7 +45,6 @@ RUN bun install --frozen-lockfile
 
 COPY control-plane ./control-plane
 COPY deploy/install.sh ./deploy/install.sh
-RUN chmod 0755 /app/control-plane/cloudflare-dns-hook.ts
 
 # Keep the image's payload inventory tied to every repository file that the
 # running provisioner reads. This runs against the final deployed paths.

@@ -120,6 +120,23 @@ const SSH_HARDENING_LINES =
   "PermitRootLogin prohibit-password\n";
 
 /**
+ * Keeps needrestart away from the network services while the setup runs. A
+ * systemd-networkd that needrestart restarts after the first-boot upgrade
+ * leaves the interface "configuring" until the next boot, so
+ * systemd-networkd-wait-online runs to its 2-minute limit and fails, and the
+ * upgrade can wait for it. remote/restart-for-updates.sh removes the file
+ * after the last package run of the setup, so later upgrades restart both
+ * services as Ubuntu does.
+ */
+export const NEEDRESTART_DROPIN =
+  "/etc/needrestart/conf.d/isomux-setup-network.conf";
+
+const NEEDRESTART_LINES =
+  "# Written at first boot by the Isomux control plane, for the setup only.\n" +
+  "$nrconf{override_rc}->{qr(^systemd-networkd\\.service$)} = 0;\n" +
+  "$nrconf{override_rc}->{qr(^systemd-networkd-wait-online\\.service$)} = 0;\n";
+
+/**
  * A script that cloud-init's scripts_per_instance module runs once per
  * instance, in the final stage, after set_passwords gave root the password
  * that Contabo's cloud-config sets and that Contabo's VNC console takes. It
@@ -162,7 +179,8 @@ const ROOT_LOCK_LINES =
  * ssh, and that restart already reads our 00- file. Before write_files, root
  * has no password yet.
  *
- * The root password lock (task b074da84): see ROOT_LOCK_SCRIPT. All entries
+ * The root password lock (task b074da84): see ROOT_LOCK_SCRIPT. The
+ * needrestart drop-in: see NEEDRESTART_DROPIN. All entries
  * stay in one write_files list: that list is what survives Contabo's merge
  * (task e4eaba24), so no top-level chpasswd, users or runcmd.
  */
@@ -204,7 +222,11 @@ export function renderUserData(
     `  - path: ${JSON.stringify(ROOT_LOCK_SCRIPT)}\n` +
     `    content: ${JSON.stringify(ROOT_LOCK_LINES)}\n` +
     '    owner: "root:root"\n' +
-    '    permissions: "0700"\n'
+    '    permissions: "0700"\n' +
+    `  - path: ${JSON.stringify(NEEDRESTART_DROPIN)}\n` +
+    `    content: ${JSON.stringify(NEEDRESTART_LINES)}\n` +
+    '    owner: "root:root"\n' +
+    '    permissions: "0644"\n'
   );
 }
 

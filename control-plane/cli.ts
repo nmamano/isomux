@@ -101,9 +101,12 @@ import {
 } from "./mint-seam.ts";
 import { CertificateService } from "./certificate-service.ts";
 import { certificateTargetFromEnv } from "./certificate-target.ts";
-import { obtainCertificateWithLego } from "./lego-acme.ts";
+import {
+  obtainCertificateWithLego,
+  runCertificateCommand,
+} from "./lego-acme.ts";
 import { CloudflareDns, DNS_ORPHAN_AGE_MS } from "./cloudflare-dns.ts";
-import { dnsHookIntentsDir } from "./cloudflare-dns-hook.ts";
+import { dnsHookIntentsDir, runDnsHook } from "./cloudflare-dns-hook.ts";
 import { FIRST_KIND, type Goal, type OperationKind } from "./operations.ts";
 import { PROVIDER_DEPENDENT_KINDS, tickerHandlerRoster } from "./run-roster.ts";
 import { sweepAbandonedOffices } from "./abandoned-office.ts";
@@ -896,22 +899,13 @@ async function cmdRun(args: Map<string, string>): Promise<void> {
               root: path.join(STATE_ROOT, "certificates"),
               target: certificateTarget,
               email: process.env.ISOMUX_ACME_EMAIL ?? "",
-              dnsHookPath: path.join(import.meta.dir, "cloudflare-dns-hook.ts"),
-              cloudflareToken: process.env.ISOMUX_CF_TOKEN ?? "",
+              dnsHook: (verb, fqdn, value, allowedFqdn) =>
+                runDnsHook(verb, fqdn, value, {
+                  ...process.env,
+                  ISOMUX_DNS_ALLOWED_FQDN: allowedFqdn,
+                }),
               secretValues: credentialValues(process.env),
-              run: async (argv, environment) => {
-                const proc = Bun.spawn(argv, {
-                  env: { ...process.env, ...environment },
-                  stdout: "pipe",
-                  stderr: "pipe",
-                });
-                const [stdout, stderr, code] = await Promise.all([
-                  new Response(proc.stdout).text(),
-                  new Response(proc.stderr).text(),
-                  proc.exited,
-                ]);
-                return { stdout, stderr, code };
-              },
+              run: runCertificateCommand,
             },
             input,
           ),

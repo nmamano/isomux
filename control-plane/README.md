@@ -101,10 +101,16 @@ returns the wiped box's stale chain. That costs one duplicate-certificate slot.
 A second mismatch fails with operator attention instead of returning stale
 material or looping.
 
-lego waits for the challenge TXT at the authoritative name servers only
-(`--dns.propagation.disable-rns`). A caching resolver can keep the first
-challenge's value past lego's 60-second pause before the second challenge on
-the same name, and then a recursive check times out.
+lego sets and removes the challenge TXT records through its `httpreq` provider:
+it calls a server on loopback inside the provisioner
+(`dns-challenge-server.ts`), which lives for one lego run, has its own password
+and passes each call to `runDnsHook`. lego gets no Cloudflare token. With the
+`exec` provider, lego solves its challenges one at a time and pauses 60 seconds
+between the office's two names; with `httpreq` it sets both values first.
+
+lego waits for the TXT at the authoritative name servers only
+(`--dns.propagation.disable-rns`). A caching resolver can still hold an earlier
+order's answer for the name, and then a recursive check times out.
 
 Credentials come from the environment (`CONTABO_CLIENT_ID`,
 `CONTABO_CLIENT_SECRET`, `CONTABO_API_USER`, `CONTABO_API_PASSWORD`); sourcing
@@ -256,6 +262,12 @@ rescue system (chroot, `passwd root`) holds after a reboot into the normal
 system, with no new lock. `cloud-init status` reports an error there from
 Contabo's own merged `bootcmd`, not from our user data: never read that status
 as a failed box.
+
+The list also writes a needrestart drop-in that keeps `systemd-networkd` and
+`systemd-networkd-wait-online` out of the restarts after the first-boot
+upgrade. After such a restart the interface stays "configuring" until the next
+boot, `systemd-networkd-wait-online` runs to its 2-minute limit and fails, and
+the upgrade can wait for it. `restart_for_updates` removes the file.
 
 ### Reinstall works on a cancel-scheduled instance, and preserves the term
 

@@ -49,4 +49,27 @@ describe("OpenCode release pin", () => {
       expect(integrity).toStartWith("sha512-");
     }
   });
+
+  // OpenCode's musl packages do not declare their libc, so bun installs them
+  // on a glibc host too. bun.lock carries the field by hand (task 3c05673d).
+  // On a glibc build it would leave that host with no binary.
+  it("marks the musl builds, and only them, as musl in the lockfile", async () => {
+    const lock = Bun.JSONC.parse(
+      await readFile(join(repoRoot, "bun.lock"), "utf8"),
+    ) as { packages: Record<string, [string, string, { libc?: string }]> };
+    const builds = Object.entries(lock.packages).filter(([name]) =>
+      name.startsWith("@opencode/cli-linux-"),
+    );
+    expect(builds.length).toBeGreaterThan(0);
+    const wrong = builds
+      .filter(
+        ([name, [, , meta]]) =>
+          meta.libc !== (name.endsWith("-musl") ? "musl" : undefined),
+      )
+      .map(([name]) => name);
+    expect(
+      wrong,
+      'a new @opencode/cli version drops the field: in bun.lock, add "libc": "musl" after "cpu" to each @opencode/cli-linux-*-musl entry, and to no other entry',
+    ).toEqual([]);
+  });
 });

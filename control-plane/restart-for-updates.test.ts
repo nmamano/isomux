@@ -10,6 +10,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { NEEDRESTART_DROPIN } from "./contabo/adapter.ts";
 import { restartForUpdatesHandler } from "./handlers.ts";
 import type { OperationKind } from "./operations.ts";
 import { Reporter } from "./report.ts";
@@ -284,6 +285,25 @@ describe("the restart before the office opens", () => {
     await b.expectFinished(true);
     expect(b.box.restarts).toBe(0);
   });
+});
+
+// The drop-in holds only for the setup: left behind, it would keep networkd on
+// its old libraries after every later upgrade. The script never runs here (see
+// the top), so this pins only that the two files name one path.
+test("the check that every setup makes also removes the needrestart drop-in", () => {
+  const script = fs.readFileSync(
+    path.join(import.meta.dir, "remote/restart-for-updates.sh"),
+    "utf8",
+  );
+  const start = script.indexOf('if [ -z "$recorded" ]; then');
+  const end = script.indexOf("exit 0", start);
+  expect([start >= 0, end > start]).toEqual([true, true]);
+  const removes = script
+    .slice(start, end)
+    .split("\n")
+    .filter((line) => line.trim().startsWith("rm -f "));
+  expect(removes).toHaveLength(1);
+  expect(removes[0].split(/["'\s]+/)).toContain(NEEDRESTART_DROPIN);
 });
 
 describe("an answer that is lost or cannot be read", () => {

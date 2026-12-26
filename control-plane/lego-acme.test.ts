@@ -12,11 +12,17 @@ import { join } from "node:path";
 import {
   legoFailureDetail,
   obtainCertificateWithLego,
+  runCertificateCommand,
   type CommandRunner,
+  type LegoAdapterOptions,
 } from "./lego-acme.ts";
 
 let dir = "";
 afterEach(() => dir && rmSync(dir, { recursive: true, force: true }));
+
+const noHook = async () => {
+  throw new Error("no challenge in this case");
+};
 
 function makeCsr(root: string, commonName: string, sans: string): string {
   const key = join(root, `${commonName}.key`);
@@ -166,7 +172,7 @@ describe("the narrow lego adapter", () => {
           productionZoneId: "production-zone",
         },
         email: "test@example.invalid",
-        dnsHookPath: "/fake/dns-hook",
+        dnsHook: noHook,
         run: async (argv, env) => {
           if (argv[0] === "openssl") return realCommand(argv, env);
           calls.push(argv);
@@ -177,7 +183,6 @@ describe("the narrow lego adapter", () => {
           );
           return { code: 0, stdout: "", stderr: "" };
         },
-        cloudflareToken: "fake",
       },
       {
         instanceId: "office-1",
@@ -221,7 +226,7 @@ describe("the narrow lego adapter", () => {
           productionZoneId: "production-zone",
         },
         email: "test@example.invalid",
-        dnsHookPath: "/fake/dns-hook",
+        dnsHook: noHook,
         run: async (argv, env) => {
           if (argv[0] === "openssl") return realCommand(argv, env);
           calls.push(argv);
@@ -232,7 +237,6 @@ describe("the narrow lego adapter", () => {
           );
           return { code: 0, stdout: "", stderr: "" };
         },
-        cloudflareToken: "fake",
       },
       {
         instanceId: "office-1",
@@ -277,7 +281,7 @@ describe("the narrow lego adapter", () => {
           productionZoneId: "production-zone",
         },
         email: "test@example.invalid",
-        dnsHookPath: "/fake/dns-hook",
+        dnsHook: noHook,
         run: async (argv, env) => {
           if (argv[0] === "openssl") return realCommand(argv, env);
           calls++;
@@ -288,7 +292,6 @@ describe("the narrow lego adapter", () => {
           );
           return { code: 0, stdout: "", stderr: "" };
         },
-        cloudflareToken: "fake",
       },
       {
         instanceId: "office-1",
@@ -321,9 +324,8 @@ describe("the narrow lego adapter", () => {
           productionZoneId: "production-zone",
         },
         email: "test@example.invalid",
-        dnsHookPath: "/fake/dns-hook",
+        dnsHook: noHook,
         run,
-        cloudflareToken: "not-a-real-cloudflare-token",
       },
       {
         instanceId: "office-1",
@@ -345,9 +347,6 @@ describe("the narrow lego adapter", () => {
     expect(legoArgv).toContain("--dns.propagation.disable-rns");
     expect(legoArgv).not.toContain("--dns.propagation.disable-ans");
     expect(legoArgv).not.toContain("--dns.propagation.wait");
-    expect(legoEnv.ISOMUX_DNS_ALLOWED_FQDN).toBe(
-      "_acme-challenge.office.example",
-    );
     expect(legoEnv.LEGO_DISABLE_CNAME_SUPPORT).toBe("true");
   });
 
@@ -376,13 +375,12 @@ describe("the narrow lego adapter", () => {
           productionZoneId: "prod",
         },
         email: "test@example.invalid",
-        dnsHookPath: "/fake/hook",
+        dnsHook: noHook,
         run: async (argv) => {
           if (argv[0] === "openssl") return { code: 0, stdout: "", stderr: "" };
           legoCalls++;
           return { code: 1, stdout: "", stderr: "must not run" };
         },
-        cloudflareToken: "fake",
       },
       {
         instanceId: "office-1",
@@ -413,9 +411,8 @@ describe("the narrow lego adapter", () => {
           productionZoneId: "prod",
         },
         email: "test@example.invalid",
-        dnsHookPath: "/fake/hook",
+        dnsHook: noHook,
         run,
-        cloudflareToken: "fake",
       },
       {
         instanceId: "office-1",
@@ -477,9 +474,8 @@ describe("the narrow lego adapter", () => {
           productionZoneId: "prod",
         },
         email: "test@example.invalid",
-        dnsHookPath: "/fake/hook",
+        dnsHook: noHook,
         run,
-        cloudflareToken: "fake",
       },
       {
         instanceId: "office-1",
@@ -489,6 +485,177 @@ describe("the narrow lego adapter", () => {
     ).catch((reason: unknown) => reason);
     expect((failed as Error).message).toContain("do not match");
     expect(legoCalls).toBe(0);
+  });
+});
+
+describe("the DNS challenges of a lego run", () => {
+  const NAMES = ["office.example", "*.office.example"] as const;
+  const FQDN = "_acme-challenge.office.example.";
+
+  /** One order whose lego is `lego`. It posts to the endpoint in its
+   * environment, as lego's httpreq provider does. */
+  async function order(
+    lego: (
+      call: (verb: string, value: string) => Promise<Response>,
+      env: Record<string, string>,
+    ) => ReturnType<CommandRunner>,
+    dnsHook: LegoAdapterOptions["dnsHook"],
+  ) {
+    dir = mkdtempSync(join(tmpdir(), "isomux-lego-"));
+    const csrPem = makeCsr(
+      dir,
+      "office.example",
+      "DNS:office.example,DNS:*.office.example",
+    );
+    const cert = signCsr(dir, "office.example", join(dir, "cert.pem"));
+    const state = join(dir, "state");
+    const runs: { argv: string[]; env: Record<string, string> }[] = [];
+    const result = await obtainCertificateWithLego(
+      {
+        root: state,
+        target: {
+          kind: "test",
+          caDirectory: "http://127.0.0.1:14000/directory",
+          cloudflareBaseUrl: "http://127.0.0.1:18080",
+          zoneId: "fake-zone",
+          productionZoneId: "production-zone",
+        },
+        email: "test@example.invalid",
+        dnsHook,
+        run: async (argv, env) => {
+          if (argv[0] === "openssl") return realCommand(argv, env);
+          runs.push({ argv, env });
+          mkdirSync(join(state, "certificates"), { recursive: true });
+          writeFileSync(join(state, "certificates", "office.crt"), cert);
+          return lego((verb, value) => challenge(env, verb, value), env);
+        },
+      },
+      { instanceId: "office-1", names: NAMES, csrPem },
+    ).then(
+      () => "issued",
+      (reason: unknown) => (reason as Error).message,
+    );
+    return { result, runs };
+  }
+
+  function challenge(env: Record<string, string>, verb: string, value: string) {
+    const auth = btoa(`${env.HTTPREQ_USERNAME}:${env.HTTPREQ_PASSWORD}`);
+    return fetch(`${env.HTTPREQ_ENDPOINT.replace(/\/$/, "")}/${verb}`, {
+      method: "POST",
+      headers: { Authorization: `Basic ${auth}` },
+      body: JSON.stringify({ fqdn: FQDN, value }),
+    });
+  }
+
+  const reachable = (env: Record<string, string>) =>
+    challenge(env, "present", "late").then(
+      () => true,
+      () => false,
+    );
+
+  test("both values are set before one is removed, each bound to this office's name", async () => {
+    const calls: string[][] = [];
+    const { result, runs } = await order(
+      async (call) => {
+        for (const [verb, value] of [
+          ["present", "one"],
+          ["present", "two"],
+          ["cleanup", "one"],
+          ["cleanup", "two"],
+        ])
+          if (!(await call(verb, value)).ok)
+            return { code: 1, stdout: "", stderr: "refused" };
+        return { code: 0, stdout: "", stderr: "" };
+      },
+      async (...call) => {
+        calls.push(call);
+      },
+    );
+    expect(result).toBe("issued");
+    const allowed = "_acme-challenge.office.example";
+    expect(calls).toEqual([
+      ["present", FQDN, "one", allowed],
+      ["present", FQDN, "two", allowed],
+      ["cleanup", FQDN, "one", allowed],
+      ["cleanup", FQDN, "two", allowed],
+    ]);
+    // `exec` makes lego solve the two names one by one, with a minute's sleep
+    // between them.
+    const { argv, env } = runs[0];
+    expect(argv[argv.indexOf("--dns") + 1]).toBe("httpreq");
+    expect(Object.keys(env)).not.toContain("ISOMUX_CF_TOKEN");
+    expect(await reachable(env)).toBe(false);
+  });
+
+  test("a refused challenge reaches the error with its cause, without the run's password", async () => {
+    let used: Record<string, string> = {};
+    const { result } = await order(
+      async (call, env) => {
+        used = env;
+        // lego prints the body of an answer that is not 2xx.
+        const body = await (await call("present", "one")).text();
+        return {
+          code: 1,
+          stdout: "",
+          stderr: `httpreq: [status code: 500] body: ${body} (${env.HTTPREQ_PASSWORD})`,
+        };
+      },
+      async () => {
+        throw new Error("Cloudflare DNS returned HTTP 403");
+      },
+    );
+    expect(result).toContain("Cloudflare DNS returned HTTP 403");
+    expect(used.HTTPREQ_PASSWORD.length).toBeGreaterThan(0);
+    expect(result).not.toContain(used.HTTPREQ_PASSWORD);
+    expect(await reachable(used)).toBe(false);
+  });
+
+  test("the endpoint closes also when lego cannot start", async () => {
+    let used: Record<string, string> = {};
+    const { result } = await order(
+      async (_call, env) => {
+        used = env;
+        expect(await reachable(env)).toBe(true);
+        throw new Error("no lego binary");
+      },
+      async () => {},
+    );
+    expect(result).toBe("no lego binary");
+    expect(await reachable(used)).toBe(false);
+  });
+
+  test("the command runner gives a child none of this process's credentials", async () => {
+    const name = "ISOMUX_TEST_PARENT_TOKEN";
+    process.env[name] = "must-not-reach-the-child";
+    try {
+      const shown = await runCertificateCommand(["/usr/bin/env"], {
+        HTTPREQ_USERNAME: "from the adapter",
+      });
+      expect(shown.code).toBe(0);
+      const child = new Map(
+        shown.stdout
+          .split("\n")
+          .filter((line) => line.includes("="))
+          .map((line) => [
+            line.slice(0, line.indexOf("=")),
+            line.slice(line.indexOf("=") + 1),
+          ]),
+      );
+      expect([...child.keys()].sort()).toEqual([
+        "HOME",
+        "HTTPREQ_USERNAME",
+        "PATH",
+      ]);
+      expect(child.get("PATH")).toBe(process.env.PATH);
+      expect(child.get("HTTPREQ_USERNAME")).toBe("from the adapter");
+    } finally {
+      delete process.env[name];
+    }
+    const failed = await runCertificateCommand(
+      ["/bin/sh", "-c", "echo out; echo err >&2; exit 3"],
+      {},
+    );
+    expect(failed).toEqual({ code: 3, stdout: "out\n", stderr: "err\n" });
   });
 });
 
@@ -605,10 +772,9 @@ describe("a failed lego run in the operator log", () => {
           productionZoneId: "production-zone",
         },
         email: "test@example.invalid",
-        dnsHookPath: "/fake/dns-hook",
+        dnsHook: noHook,
         run,
-        cloudflareToken: CF_TOKEN,
-        secretValues: [ENV_SECRET],
+        secretValues: [CF_TOKEN, ENV_SECRET],
       },
       {
         instanceId: "office-1",
