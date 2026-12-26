@@ -443,15 +443,8 @@ describe("automatic handoff: arming", () => {
   for (const agentType of ["claude", "codex", "opencode"] as const) {
     it(`${agentType}: 85% of a small window hands off, with the brief captured after the last tool call`, async () => {
       const h = makeHarness();
-      // OpenCode streams deltas; the other engines send whole blocks.
-      const chunks =
-        agentType === "opencode"
-          ? ["BRIEF-TEXT: fin", "ish step 4."]
-          : ["BRIEF-TEXT: finish step 4.", "Then report."];
-      const captured =
-        agentType === "opencode"
-          ? "BRIEF-TEXT: finish step 4."
-          : "BRIEF-TEXT: finish step 4.\n\nThen report.";
+      const chunks = ["BRIEF-TEXT: finish step 4.", "Then report."];
+      const captured = "BRIEF-TEXT: finish step 4.\n\nThen report.";
       h.brief.answer = (s) => {
         s.push({ kind: "assistant_text", text: "Checking first." });
         s.push({

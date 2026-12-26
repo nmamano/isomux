@@ -266,13 +266,9 @@ export const AUTO_HANDOFF_FRESH_NOTICE =
   "Before an action that depends on earlier work the brief does not cover, look that work up in your past conversations: GET /api/agent-reference/conversation-history tells you how.]";
 
 /** The brief from the brief turn's text chunks: everything the agent wrote
- *  after its last tool call. OpenCode streams deltas, so its chunks join
- *  with nothing; the other engines send whole blocks. */
-export function joinBriefChunks(
-  agentType: ManagedAgent["info"]["agentType"],
-  chunks: readonly string[],
-): string {
-  return chunks.join(agentType === "opencode" ? "" : "\n\n").trim();
+ *  after its last tool call. Each chunk is a whole block of text. */
+export function joinBriefChunks(chunks: readonly string[]): string {
+  return chunks.join("\n\n").trim();
 }
 
 /** The reply a handoff carries into the fresh chat (task d45313eb): the

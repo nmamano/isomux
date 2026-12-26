@@ -977,11 +977,12 @@ export function createOpenCodeBackend(
       signal?.addEventListener("abort", stop, { once: true });
       try {
         const completion = (async () => {
-          let text = "";
+          // Each event is a whole part of the reply.
+          const parts: string[] = [];
           let limitStop:
             Extract<NormalizedEvent, { kind: "usage_limit_stop" }> | undefined;
           for await (const event of session.stream()) {
-            if (event.kind === "assistant_text") text += event.text;
+            if (event.kind === "assistant_text") parts.push(event.text);
             if (event.kind === "usage_limit_stop") limitStop = event;
             if (event.kind === "approval_request") {
               await session.approve(event.approvalId, {
@@ -1009,7 +1010,7 @@ export function createOpenCodeBackend(
                     : renderLogText(translatorFor("en"), event.error),
                 );
               }
-              return text;
+              return parts.join("\n\n");
             }
           }
           throw new Error("OpenCode one-shot prompt ended without completion.");

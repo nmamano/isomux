@@ -340,6 +340,34 @@ describe("OpenCode pinned transport", () => {
     });
   }
 
+  it("keeps the break between the text parts of a one-shot reply", async () => {
+    // Two parts in one message, then one in the message after it.
+    const harness = oneShotHarness(
+      [
+        oneShotTurn([
+          oneShot.stepStarted("msg_one"),
+          oneShot.textDelta("msg_one", "# Heading", 0),
+          oneShot.textEnded("msg_one", "# Heading", 0),
+          oneShot.textDelta("msg_one", "First paragraph.", 1),
+          oneShot.textEnded("msg_one", "First paragraph.", 1),
+          oneShot.stepEnded("msg_one"),
+          oneShot.stepStarted("msg_two"),
+          oneShot.textDelta("msg_two", "Second ", 0),
+          oneShot.textDelta("msg_two", "paragraph.", 0),
+          oneShot.textEnded("msg_two", "Second paragraph.", 0),
+          oneShot.stepEnded("msg_two"),
+          oneShot.succeeded(),
+        ]),
+      ],
+      2_000,
+    );
+    expect(
+      await harness.backend.oneShotPrompt("summarize", {
+        modelFamily: "gate/free",
+      }),
+    ).toBe("# Heading\n\nFirst paragraph.\n\nSecond paragraph.");
+  });
+
   it("runs a topic label in the neutral one-shot folder, never the agent's folder", async () => {
     const harness = oneShotHarness([topicTurn()], 2_000);
     const agentFolder = "/srv/member-project";

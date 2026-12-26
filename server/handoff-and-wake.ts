@@ -950,7 +950,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     // A conversation boundary (/clear, resume, fork), a stop or a kill took
     // the phase: the member's action explains it.
     if (!agents.has(agentId) || managed.autoHandoffPhase !== phase) return;
-    const brief = joinBriefChunks(managed.info.agentType, capture.chunks);
+    const brief = joinBriefChunks(capture.chunks);
     if (
       threw ||
       capture.limitStopped ||
