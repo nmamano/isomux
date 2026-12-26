@@ -153,6 +153,7 @@ function parseUncached(
   let dropWord = false; // set after a redirection operator: its target is noise
   let redirected = false; // a redirect of this command came before
   let keepAsRedirect: false | "input" | "output" | "string" | "dup" = false;
+  let arrow = false; // the redirect's operator ends -> or =>
   // The text the previous command of a pipeline writes (pipedText).
   let pipeInto: ShellWord | null = null;
   // The command's own fd-0 redirect, last one wins: the here-string word,
@@ -231,6 +232,7 @@ function parseUncached(
         quoted: curQuoted,
         dynamic: curDynamic,
         redirect: keepAsRedirect === "dup" ? "output" : keepAsRedirect,
+        ...(arrow ? { arrow: true as const } : {}),
         raw,
         ...expansion,
       };
@@ -242,6 +244,7 @@ function parseUncached(
     if (dropWord) redirected = true;
     dropWord = false;
     keepAsRedirect = false;
+    arrow = false;
     cur = "";
     curQuoted = false;
     curDynamic = false;
@@ -495,6 +498,9 @@ function parseUncached(
             ? "0"
             : "1";
       if (/^\d+$/.test(cur) && !curQuoted && !dropWord) cur = "";
+      // The - of `>&->f` is the target of another redirect.
+      const afterStem =
+        ch === ">" && !dropWord && i > 0 && "-=".includes(cmd[i - 1]);
       endWord();
       // Consume the whole run of the operator character first, so `<<<` is one
       // here-string operator rather than three input redirections.
@@ -511,6 +517,7 @@ function parseUncached(
         toDescriptor = true;
         i++;
       }
+      arrow = afterStem && run === 1 && cmd[i - 1] === ">"; // not >| or >&
       // The command's stdin (ShellWord.stdin): a here-string on fd 0 is the
       // next word; any other redirect of fd 0 is not text the hook reads.
       if (/^0+$/.test(descriptor)) {

@@ -2,7 +2,7 @@
 
 import { homedir } from "os";
 import { resolve } from "path";
-import { ISOMUX_DIR } from "./safety-policy-core.ts";
+import { ISOMUX_DIR, STATE_PATH_VARIABLES } from "./safety-policy-core.ts";
 import { expandBraces } from "./safety-policy-scan.ts";
 import { globMatches } from "./safety-policy-glob.ts";
 
@@ -45,6 +45,32 @@ export function segmentMayBe(segment: string, name: string): boolean {
 /** Like namesIsomuxSegment, for a segment that is a glob. */
 export function mayNameIsomuxSegment(text: string): boolean {
   return pathSegments(text).some((segment) => segmentMayBe(segment, ".isomux"));
+}
+
+const STATE_VARIABLE = new RegExp(
+  `\\b(?:${STATE_PATH_VARIABLES.join("|")})\\b`,
+);
+
+/**
+ * True when a command line names a folder the write rules protect: the
+ * state root, a segment that may be .isomux or one of systemd's folders (a
+ * bare * names nothing), or a variable that holds a state path. Quotes and
+ * escapes in the name are read both ways, and a brace list as its words.
+ */
+export function namesProtectedFolder(line: string): boolean {
+  const words = line.replace(/[{},:]/g, " ");
+  return [line, words, words.replace(/['"\\]/g, "")].some(
+    (text) =>
+      text.includes(ISOMUX_DIR) ||
+      pathSegments(text).some(
+        (segment) =>
+          !/^\*+$/.test(segment) &&
+          [".isomux", "systemd", "environment.d"].some((name) =>
+            segmentMayBe(segment, name),
+          ),
+      ) ||
+      STATE_VARIABLE.test(text),
+  );
 }
 
 /**

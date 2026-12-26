@@ -21,6 +21,9 @@ export type ShellWord = {
   /** `string`: a here-string or heredoc body (stdin data, or a shell's
    *  script), or the literal text piped into the command (parseCommands). */
   redirect?: "input" | "output" | "string";
+  /** An output target after `->` or `=>`: in a line that is only a guess
+   *  (Payload.unseen), the arrow is more likely text (task 4f6404e4). */
+  arrow?: true;
   /** The string word that is the command's stdin: its last fd-0 here-string
    *  or heredoc, else the piped text when no fd-0 redirect replaces it
    *  (xargs reads it, task 071e809f). */
@@ -306,6 +309,9 @@ export type Payload = {
    *  and a redirect in the same argument ends it ('[a]=>b', task
    *  9f6337df). */
   cutGlobs?: number[];
+  /** The line is an argument, or the arguments joined, of a script the line
+   *  above does not show: only a guess that anything runs it. */
+  unseen?: true;
 };
 
 export type PayloadFolder = "shell" | "home" | "unknown" | ShellWord;

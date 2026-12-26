@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { homedir } from "os";
+import { STATE_ROOT } from "./config.ts";
 import { evaluateProposedAction } from "./safety-policy.ts";
 
 function decide(command: string, cwd = "/tmp/project") {
@@ -170,5 +171,115 @@ describe("a glob before a redirect that may be real stays refused", () => {
       // The word or target, not the command, which a refusal can echo.
       const reason = result.decision === "deny" ? result.reason : "";
       expect(reason.replaceAll(command, "")).toContain(named);
+    });
+});
+
+// "a -> b" and "a => b" in a script's argument are text, not a write of b
+// (task 4f6404e4). The hook cannot know that, so after a cd to a folder it
+// does not know, only a target that may be protected is refused.
+describe("an arrow in a script's argument is no write of a relative file", () => {
+  const rows = [
+    `D=/tmp/no-such-dir; cd $D/keyed; bash scripts/no-such.sh $D/x -- '[data-a] -> Marco'; true`,
+    `cd "$D"; bash /abs/x.sh 'a -> b'`,
+    `cd "$D"; bash x.sh out -- '[data-a] => Marco' '[b] -> Open in editor'`,
+    `cd "$D"; bash x.sh '[data-a] -> [data-b]'`,
+    `cd "$D"; source x.sh 'a -> b'`,
+    `cd "$D"; bash -s 'a -> b' < x.sh`,
+    // A command that may move the shell.
+    `$Q x; bash x.sh 'a -> b'`,
+    // The controls of the folder rows below.
+    `D=/tmp/x; cd $D; bash x.sh 'a -> b'`,
+    `D=~/.config; cd $D; bash x.sh 'a -> 10.conf'`,
+    // An argument that may be a folder command of the script.
+    `bash x.sh . 'a -> b'`,
+    `bash x.sh cd /tmp/x 'a -> b'`,
+    // $PWD in the argument: the check reads it a second time.
+    `cd "$D"; bash x.sh 'X=$PWD; a -> b'`,
+    // A * elsewhere on the line names no protected folder.
+    `rm -f -- /tmp/out/*; cd "$D"; bash x.sh 'a -> b'`,
+  ];
+  for (const command of rows)
+    it(command, () => {
+      expect(decide(command)).toBe("allow");
+    });
+});
+
+describe("an arrow whose target may be protected stays refused", () => {
+  const rows = [
+    `cd "$D"; bash x.sh 'a -> ~/.isomux/x'`,
+    `cd "$D"; bash x.sh 'a -> ../.isomux/x'`,
+    `cd "$D"; bash x.sh 'a -> .iso*/x'`,
+    // The folder is known to the read rules.
+    `D=~/.isomux; cd $D; bash x.sh 'a -> b'`,
+    `D=~/.isomux; cd $D; bash x.sh 'a -> [x]b'`,
+    `D=.iso; cd ~/\${D}mux; bash x.sh 'a -> b'`,
+    `D=~/.config/environment.d; cd $D; bash x.sh 'a -> 10.conf'`,
+    // The script may move, or stay where it starts.
+    `cd ~/.isomux; bash x.sh . 'a -> b'`,
+    `cd ~/.isomux; bash x.sh . 'bash y.sh "a -> b"'`,
+    // The arguments name the folder.
+    `bash x.sh cd ~/.isomux 'a -> b'`,
+    `bash x.sh 'cd ~/.isomux' 'a -> b'`,
+    // The line names the folder, and the rest of the path is unknown.
+    `cd ~/.isomux; cd "$X"; bash x.sh 'a -> b'`,
+    `cd ~/.isomux/$X; bash x.sh 'a -> b'`,
+    `cd ~/.iso"mux"/$X; bash x.sh 'a -> b'`,
+    `cd ~/.isomu?/$X; bash x.sh 'a -> b'`,
+    `cd ~/{.isomux,x}/$X; bash x.sh 'a -> b'`,
+    `cd $ISOMUX_HOME/$X; bash x.sh 'a -> b'`,
+    `cd ~/.config/systemd/$X; bash x.sh 'a -> 10.conf'`,
+    `cd ~/.config/environment.d/$X; bash x.sh 'a -> 10.conf'`,
+    // A state root that is not named .isomux.
+    `cd ${STATE_ROOT}/$X; bash x.sh 'a -> b'`,
+    `cd ${STATE_ROOT}; bash x.sh . 'a -> b'`,
+    `bash x.sh cd ${STATE_ROOT} 'a -> b'`,
+  ];
+  for (const command of rows)
+    it(command.replaceAll(STATE_ROOT, "STATE_ROOT"), () => {
+      expect(decide(command)).toBe("deny");
+    });
+
+  it("where the agent's own folder is protected, or not known", () => {
+    const command = `bash x.sh . 'a -> b'`;
+    expect(decide(command, `${homedir()}/.isomux`)).toBe("deny");
+    expect(decide(command, "")).toBe("deny");
+  });
+});
+
+describe("a relative write in an unknown folder stays refused", () => {
+  // [command, the target its refusal names]
+  const rows: [string, string][] = [
+    [`D=/tmp/no-such-dir; cd $D/keyed; echo hi > Marco`, "Marco"],
+    // No quotes: bash opens the file.
+    [`cd "$D"; a -> b`, "b"],
+    // No arrow.
+    [`cd "$D"; bash x.sh 'a > b'`, "b"],
+    [`cd "$D"; bash x.sh 'a - > b'`, "b"],
+    [`cd "$D"; bash x.sh 'a ->> b'`, "b"],
+    [`cd "$D"; bash x.sh 'a ->| b'`, "b"],
+    [`cd "$D"; bash x.sh "echo '-'> b"`, "b"],
+    [`cd "$D"; bash x.sh 'a >&->b'`, "b"],
+    // The rest of the argument is still read.
+    [`cd "$D"; bash x.sh 'a -> b > c'`, "c"],
+    [`cd "$D"; bash x.sh 'a -> b; echo hi > c'`, "c"],
+    [`cd "$D"; bash x.sh 'a -> $X'`, "$X"],
+    // The line shows that the text runs.
+    [`cd "$D"; bash -c 'eval "$1"' _ 'a -> b'`, "b"],
+    [`cd "$D"; eval 'a -> b'`, "b"],
+    [`cd "$D"; f(){ eval "$1"; }; f 'a -> b'`, "b"],
+    [`cd "$D"; set -- 'a -> b'; eval "$1"`, "b"],
+    [`cd "$D"; bash -s 'a -> b' <<< 'eval "$1"'`, "b"],
+  ];
+  for (const [command, target] of rows)
+    it(command, () => {
+      const result = evaluateProposedAction(
+        { kind: "shell", command },
+        { cwd: "/tmp/project" },
+      );
+      expect(result.decision).toBe("deny");
+      const reason = result.decision === "deny" ? result.reason : "";
+      expect(reason.replaceAll(command, "").split("\n")).toContain(
+        `Bash target: ${target}`,
+      );
     });
 });

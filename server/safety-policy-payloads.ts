@@ -1743,7 +1743,8 @@ export function commandLines(
  * one and none holds a value the hook does not know. A plain word is no
  * other line: "$@" runs it as a command (commandCandidates). at: the
  * indices in args. unseen: the line does not show what runs the arguments,
- * so the joined line is only a guess, and its cutGlobs are marked.
+ * so each line is only a guess (Payload.unseen), and the cutGlobs of the
+ * joined one are marked.
  */
 function argumentLines(
   args: ShellWord[],
@@ -1755,7 +1756,11 @@ function argumentLines(
     Boolean(args[k].refs?.length || args[k].outputAt?.length);
   const lines: Payload[] = at
     .filter((k) => !unknown(k) && FUNCTION_LINE.test(args[k].text))
-    .map((k) => ({ text: args[k].text, at: [k] }));
+    .map((k) => ({
+      text: args[k].text,
+      at: [k],
+      ...(unseen ? { unseen } : {}),
+    }));
   const joined = at.slice(joinFrom);
   if (lines.length && joined.length > 1 && !joined.some(unknown)) {
     const texts = joined.map((k) => args[k].text);
@@ -1766,7 +1771,12 @@ function argumentLines(
       if (first && startsWithGlob(first)) cutGlobs.push(offset);
       offset += text.length + 1;
     }
-    lines.unshift({ text: texts.join(" "), at: joined, cutGlobs });
+    lines.unshift({
+      text: texts.join(" "),
+      at: joined,
+      cutGlobs,
+      ...(unseen ? { unseen } : {}),
+    });
   }
   return lines;
 }

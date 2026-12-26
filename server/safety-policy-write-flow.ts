@@ -64,6 +64,7 @@ import {
   memo,
   type ShellCall,
   type ShellSyntax,
+  type Payload,
   type ShellWord,
   type Variables,
 } from "./safety-policy-words.ts";
@@ -106,6 +107,7 @@ import {
   mayBeDotSegment,
   mayNameIsomuxSegment,
   namesIsomuxSegment,
+  namesProtectedFolder,
 } from "./safety-policy-state-glob.ts";
 import {
   linePositional,
@@ -273,6 +275,9 @@ type WriteShell = AgentShell & {
   readFolders: Map<string, ReadFolder>;
   /** How many more times a command with $PWD is checked for one folder. */
   folderChecks: { left: number };
+  /** The whole line, and whether it names a protected folder, once asked. */
+  line: string;
+  namesProtected?: boolean;
 };
 
 export function shellWriteDecision(
@@ -291,6 +296,7 @@ export function shellWriteDecision(
       reads,
       readFolders: new Map(),
       folderChecks: { left: FOLDER_CHECK_CAP },
+      line: command,
     },
     0,
   ).decision;
@@ -324,8 +330,8 @@ function shellWriteFlow(
   // The second read of the line: the folders $PWD is at each command, by its
   // place in commandNodes.
   pwdAt?: PwdFolders[],
-  // The payload's cutGlobs.
-  cutGlobs: readonly number[] = [],
+  // The payload the line is, when a command of the line above may run it.
+  payload?: Payload,
 ): { decision: PolicyDecision | null; flow: DirectoryFlow } {
   // CDPATH and cdable_vars can send a relative cd anywhere, so with either
   // named on the line such a cd leaves the directory unresolved.
@@ -765,6 +771,26 @@ function shellWriteFlow(
           writer,
         );
         return true;
+      }
+      // An arrow in a script's argument is text, unless the script runs it.
+      // In a folder the line made unknown, its target is refused where the
+      // line names a protected folder, or where it is protected in the
+      // agent's folder or in the one the read rules know (task 4f6404e4).
+      // A target with an expansion stays refused.
+      const cwd = policyCwd(initialCwd);
+      if (
+        resolved === null &&
+        directory !== null &&
+        target.arrow &&
+        payload?.unseen &&
+        cwd !== null &&
+        !/[$`]/.test(text) &&
+        !(shell.namesProtected ??= namesProtectedFolder(shell.line))
+      ) {
+        const known = new Set([cwd, readFolderOf(directory) ?? cwd]);
+        if (checkResolved(text, target, known, glob, knownOnly, writer))
+          return true;
+        continue;
       }
       if (
         resolved === null &&
@@ -1556,7 +1582,7 @@ function shellWriteFlow(
               exactLevel && !runDepth,
             ),
             undefined,
-            payload.cutGlobs,
+            payload,
           );
           if (nested.decision)
             decision = outerFix(
@@ -1666,7 +1692,7 @@ function shellWriteFlow(
       if (
         stripped === command &&
         word.span &&
-        cutGlobs.includes(word.span[0]) &&
+        payload?.cutGlobs?.includes(word.span[0]) &&
         !runnerWords.has(index)
       )
         return { dash: false };
@@ -2227,7 +2253,7 @@ function shellWriteFlow(
       fixable,
       inheritedPositional,
       commandNodes(syntax).map((node) => pwdFolders.get(node)),
-      cutGlobs,
+      payload,
     );
   // A prompt runs at each command and an alias anywhere on the line: after
   // a directory change, in a directory the hook does not know.
