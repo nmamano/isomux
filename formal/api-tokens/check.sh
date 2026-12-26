@@ -4,6 +4,9 @@
 #   formal/api-tokens/check.sh                  every model, witness, mutant and gap
 #   formal/api-tokens/check.sh ApiTokensReach   one model (a .cfg name in this folder)
 #
+# A cfg whose name starts with ApiTokens checks ApiTokens.tla, TokenLog checks
+# TokenLog.tla.
+#
 # A model passes when TLC finds no violation. A witness, a mutant and a gap
 # pass when TLC reports the one property they name as violated:
 #   - witness: a step that must be reachable (a property that holds proves
@@ -29,7 +32,6 @@ jar=$cache/tla2tools-$TLA_VERSION.jar
 workers=${TLC_WORKERS:-4}
 heap=${TLC_HEAP:-2g}
 disk_mb=${TLC_DISK_MB:-20000}
-module=ApiTokens
 
 command -v java >/dev/null || { echo "check.sh: java is not installed" >&2; exit 2; }
 
@@ -49,13 +51,22 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT TERM
 cp "$here"/*.tla "$work"/
 
+# module_of <cfg file>: the spec a cfg checks.
+module_of() {
+  case $(basename "$1") in
+    ApiTokens*) echo ApiTokens ;;
+    TokenLog*) echo TokenLog ;;
+    *) echo "check.sh: no spec for $1" >&2; exit 2 ;;
+  esac
+}
+
 # tlc <cfg file> <log file>: runs TLC, echoes its exit code. A run whose
 # state files pass TLC_DISK_MB is stopped.
 tlc() {
   local code=0 meta="$work/states-$RANDOM" pid
   (cd "$work" && exec java -Xmx"$heap" -XX:+UseParallelGC -Djava.io.tmpdir="$work" \
     -cp "$jar" tlc2.TLC -workers "$workers" -metadir "$meta" \
-    -deadlock -config "$1" "$module".tla) >"$2" 2>&1 &
+    -deadlock -config "$1" "$(module_of "$1")".tla) >"$2" 2>&1 &
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     if [ -d "$meta" ] && [ "$(du -sm "$meta" | cut -f1)" -gt "$disk_mb" ]; then
@@ -121,7 +132,7 @@ expect() {
   fi
 }
 
-models=(ApiTokensReach ApiTokensPack ApiTokensLife ApiTokensReplies ApiTokensInbox ApiTokensDelete ApiTokensWriteFail)
+models=(ApiTokensReach ApiTokensPack ApiTokensLife ApiTokensReplies ApiTokensInbox ApiTokensDelete ApiTokensWriteFail TokenLog)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -140,6 +151,9 @@ witnesses=(
   ApiTokensDelete:W_MintRefused ApiTokensDelete:W_MintBodyRefused
   ApiTokensInbox:W_Entry ApiTokensInbox:W_Push ApiTokensInbox:W_InboxRefused
   ApiTokensWriteFail:W_WriteFailed ApiTokensWriteFail:W_Entry
+  TokenLog:W_SaveFailed TokenLog:W_SendNoLine TokenLog:W_SendUnreadable
+  TokenLog:W_RetryOk TokenLog:W_EntryAfterSend TokenLog:W_Pruned
+  TokenLog:W_HeardRepaired TokenLog:W_CounterRepaired
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -153,6 +167,8 @@ mutants=(
   'noEnqueueLiveCheck:"noEnqueueLiveCheck":ApiTokensLife:NoDeadInbox'
   'noSocketLiveCheck:"noSocketLiveCheck":ApiTokensLife:NoDeadInbox'
   'noDrainLiveCheck:"noDrainLiveCheck":ApiTokensLife:NoDeadInbox'
+  'drainTimeAtCall:"drainTimeAtCall":ApiTokensLife:NoDeadCall'
+  'drainTimeAtCallInbox:"drainTimeAtCall":ApiTokensLife:NoDeadInbox'
   'pushAll:"pushAll":ApiTokensLife:InboxToAddressee'
   'noRepliesOnlyCut:"noRepliesOnlyCut":ApiTokensReplies:RepliesOnlyReplies'
   'noHeardCheck:"noHeardCheck":ApiTokensReplies:RepliesOnlyReplies'
@@ -170,6 +186,16 @@ mutants=(
   'sendCheckBeforeLockMark:"sendCheckBeforeLock":ApiTokensPack:MarkedText'
   'inboxCheckBeforeLock:"inboxCheckBeforeLock":ApiTokensReach:InboxToAddressee'
   'noInboxMemberReach:"noInboxMemberReach":ApiTokensReach:InboxWithinReach'
+  'saveFailThrows:"saveFailThrows":TokenLog:ArrivesOnce'
+  'appendFailThrowsAfterSend:"appendFailThrowsAfterSend":TokenLog:ArrivesOnce'
+  'noLogCheckBeforeSend:"noLogCheckBeforeSend":TokenLog:ArrivesOnce'
+  'heardUndoneOnSaveFail:"heardUndoneOnSaveFail":TokenLog:HeardFollowsEntry'
+  'noHeardRepair:"noHeardRepair":TokenLog:HeardFollowsEntry'
+  'heardFromLogOnly:"heardFromLogOnly":TokenLog:HeardFollowsEntry'
+  'heardOnFailedAppend:"heardOnFailedAppend":TokenLog:HeardOnlyFromEntry'
+  'noTailRepair:"noTailRepair":TokenLog:SequencesRise'
+  'counterFromLogOnly:"counterFromLogOnly":TokenLog:SequencesRise'
+  'reserveOnAppendFail:"reserveOnAppendFail":TokenLog:CursorSafe'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses (none is

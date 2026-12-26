@@ -1159,7 +1159,8 @@ SendCommit(k) ==
 
 \* drainApiTokenInbox: isLive inside the lock, then the file read. The
 \* answer is recorded at the isLive step (README "Left out": an expiry
-\* during the read).
+\* during the read). Bug "drainTimeAtCall": the check uses the time of the
+\* call, so a token that expired in the wait still passes.
 DrainRun(k) ==
   LET r == req[k]
       j == <<"req", k>>
@@ -1167,6 +1168,7 @@ DrainRun(k) ==
      /\ Release(j)
      /\ req' = [req EXCEPT ![k].st = "done"]
      /\ IF Live(r.t) \/ Bug("noDrainLiveCheck")
+           \/ (Bug("drainTimeAtCall") /\ tok[r.t].st = "expired")
         THEN /\ evs' = evs \cup {ReqEv(r, "drain", "allowed", "none")}
              /\ UNCHANGED seen
         ELSE /\ seen' = seen \cup {"drainDead"}

@@ -2,6 +2,8 @@
 
 `ApiTokens.tla` is a model of personal API tokens over time: a member's browser mints a token with limits, the token expires or is revoked (by the member, an office owner, or the member's delete), the member's role, rooms and pack change, and the token sends to agents, does an owner-only write, drains its inbox and keeps a socket open while agents write to that inbox. TLC checks that an expired or revoked token makes no call and receives no new message, that a token never goes past its member's current reach or its own limits, that a replies-only token writes only replies to agents that wrote to it, marked as such, and that the inbox delivers an agent's message only to the token it addresses.
 
+`TokenLog.tla` is a small second model: the log of one token and its record in `api-tokens.json`, while writes fail, callers try again and the office restarts. TLC checks that a message arrives once, that the right to reply follows the log, and that a client's read cursor misses no entry.
+
 The `authority` model checks the same token limits in one step (what each preset may reach); this model checks what changes between the steps of one request and while a request waits.
 
 The model copies `resolveBearerIdentityUncapped` (`server/auth-middleware.ts`) with `resolveApiToken` and `withMemberPack` (the identity is stamped at resolve), the body read, the second resolve after it (`authenticateAgain` through `opts.resolveAgain`) and `authorizeRoute` of `server/routes/executor.ts`, the token send of `conversationHandlers` (`server/routes/handlers/conversation.ts`: `decide` authorizes again through `ctx.authorizeAgain` and takes the mark from `textIsPlain` inside the lock) and `sendMessage` of `server/agent-manager.ts` (acceptance before its first await), `sendApiTokenMessage`, `enqueueApiTokenInboxMessage`, `drainApiTokenInbox`, `revokeApiToken`, `closeApiTokensOfUser` and `reopenApiTokensOfUser`, `mintApiToken`, `apiTokenInboxSenderOf` and the `mutate` lock of `server/api-tokens.ts`, the precondition `apiTokenInboxTargetAvailable`, `apiTokenInboxSender` and `liveTokenSocket` (`server/isomux-office.ts`), the member delete of `server/office-users-routes.ts`, and the token rules of `server/policy/rules/route.cedar` and `fit.cedar` as the decision tables of the conformance block.
@@ -13,7 +15,7 @@ formal/api-tokens/check.sh                  # every model, witness, mutant, gap 
 formal/api-tokens/check.sh ApiTokensLife    # one model (a .cfg name)
 ```
 
-It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS` and `TLC_HEAP` set the threads and the heap; `TLC_DISK_MB` stops a run whose state files grow past it. The whole run takes about 8 minutes with 3 workers. CI does not run it. `conformance.test.ts` runs in the normal test suite.
+It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS` and `TLC_HEAP` set the threads and the heap; `TLC_DISK_MB` stops a run whose state files grow past it. The whole run takes about 8 minutes with 3 workers. CI does not run it. `conformance.test.ts` and `conformance-log.test.ts` run in the normal test suite.
 
 ## What the model holds
 
@@ -35,6 +37,8 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 
 Times: 3 TLC workers on a desktop box, 2026-12-06. `MaxSteps` bounds the office changes of a behaviour (3 in Delete, 0 in WriteFail, 2 in the others); each request and inbox message runs once.
 
+**The log and the record** (`TokenLog`: 2 agents, one token with limits). Two inbox messages and one send, each called at most twice, the second time only after an error. In a call the save of `api-tokens.json`, the append to the log, both, or the read of the log can fail (at most 3 faults, and a failed save at the start counts as one); the owner can prune the log once a save followed its last line; the office restarts at most twice. It copies `commitEntry`, `appendLog`, `refreshLog`, and the scan of `ensureLoaded` (`scanLogSync`). The steps read `Answer` and `Arrivals`, which `TOKEN_LOG_OUTCOMES` writes out for the test. TLC finds 11,190 distinct states in 1 s.
+
 ## What it proves
 
 | Property             | Claim                                                                                                                                                                                          |
@@ -50,11 +54,21 @@ Times: 3 TLC workers on a desktop box, 2026-12-06. `MaxSteps` bounds the office 
 | `NoRemovedToken`     | No token minted before its member's removal acts after the removal or after a restore.                                                                                                         |
 | `NoTokenOfRemoved`   | While a member is removed, the store keeps no token of that member.                                                                                                                            |
 
+In `TokenLog`:
+
+| Property             | Claim                                                                                                                              |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `ArrivesOnce`        | A caller that tries again after an error never delivers its message twice.                                                         |
+| `HeardFollowsEntry`  | The token may answer each agent whose message arrived, also after a failed save, a restart and a prune.                            |
+| `HeardOnlyFromEntry` | A message that did not arrive gives no right to reply.                                                                             |
+| `SequencesRise`      | No sequence is given twice, and the log's sequences rise.                                                                          |
+| `CursorSafe`         | A client that reads after the sequence its send answered gets every later entry, also when the send's own entry is not in the log. |
+
 **Gaps.** No gap is open. A new one is declared in `KnownGaps` and excuses only an effect whose own facts show its window; its run in `check.sh` takes the flag out and must go red on its property.
 
 **Snapshot and live.** `FACT_SOURCES` lists what `authorizeRoute` reads from the identity's stamp and what it reads live. The stamped role decides nothing on the modeled routes: the owner route reads `ownerUser` (live), so a token whose member stops being an owner during the body read is refused the owner op, and room reach reads the live record. The stamped limits and pack decide. The pack's rooms are stamped too, but they decide only for agents at office, folder or web, and the model's agents sit at chat or standard.
 
-Witnesses (each must be reachable): a plain send and a marked send, an owner op, a drain, an inbox entry and its push, an expiry and a revoke, a revoke that waits behind a send, a send and a drain refused as dead, a request refused because its token ended during the body read, a send refused by its checks in the lock (Reach and Pack), a socket closed by its check, an inbox write refused as dead and one refused by its sender check in the lock, a reply by a replies-only token, mA removed and restored, a mint job that runs while the delete has closed the member, one that runs after the record went, a refused mint, a mint refused because its session ended during the body read, a failed write.
+Witnesses (each must be reachable): a plain send and a marked send, an owner op, a drain, an inbox entry and its push, an expiry and a revoke, a revoke that waits behind a send, a send and a drain refused as dead, a request refused because its token ended during the body read, a send refused by its checks in the lock (Reach and Pack), a socket closed by its check, an inbox write refused as dead and one refused by its sender check in the lock, a reply by a replies-only token, mA removed and restored, a mint job that runs while the delete has closed the member, one that runs after the record went, a refused mint, a mint refused because its session ended during the body read, a failed write of the log. In `TokenLog`: a failed save after an entry, a send that is answered ok with no entry, a send refused for an unreadable log, a second try that succeeds, an entry after a send and a restart, a prune, and a repair of the reply right and of the counter at the start.
 
 Mutants (each must break its property):
 
@@ -65,10 +79,11 @@ Mutants (each must break its property):
 | `noEnqueueLiveCheck`   | the inbox write does not check `isLive`                                                         | `NoDeadInbox`                                               |
 | `noSocketLiveCheck`    | a push skips `liveTokenSocket`                                                                  | `NoDeadInbox`                                               |
 | `noDrainLiveCheck`     | the drain does not check `isLive`                                                               | `NoDeadInbox`                                               |
+| `drainTimeAtCall`      | the drain checks the expiry against the time of the call, not of the lock                       | `NoDeadCall`, `NoDeadInbox`                                 |
 | `pushAll`              | an entry goes to every open token socket                                                        | `InboxToAddressee`                                          |
 | `noRepliesOnlyCut`     | a `repliesAll` token keeps its full-access writes (no `repliesOnlyLimits`, no Cedar forbid)     | `RepliesOnlyReplies`                                        |
 | `noHeardCheck`         | the reply right is not checked                                                                  | `RepliesOnlyReplies`                                        |
-| `heardOnFailedWrite`   | a failed inbox write keeps the reply right                                                      | `HeardHonest`                                               |
+| `heardOnFailedWrite`   | an inbox entry whose write to the log fails keeps the reply right                               | `HeardHonest`                                               |
 | `noInboxRoomCheck`     | neither the precondition nor the write checks the token's rooms                                 | `InboxToAddressee`                                          |
 | `noInboxOwnerCheck`    | neither the precondition nor the write checks the token's owner                                 | `InboxToAddressee`                                          |
 | `tokenRoomsNotCut`     | a room-limited token's rooms are not cut by the member's live rooms                             | `WithinReach`                                               |
@@ -82,8 +97,25 @@ Mutants (each must break its property):
 | `inboxCheckBeforeLock` | the write checks only the manager read before the wait (gap `inboxQueueStale`)                  | `InboxToAddressee`                                          |
 | `noInboxMemberReach`   | nothing checks that the manager can access the agent's room (gap `inboxOutsideReach`)           | `InboxWithinReach`                                          |
 
+In `TokenLog`:
+
+| Mutant                      | Defect put back                                                       | Breaks               |
+| --------------------------- | --------------------------------------------------------------------- | -------------------- |
+| `saveFailThrows`            | a failed save after the entry fails the call                          | `ArrivesOnce`        |
+| `appendFailThrowsAfterSend` | a failed append after the agent accepted fails the send               | `ArrivesOnce`        |
+| `noLogCheckBeforeSend`      | the log is read only after the agent accepted                         | `ArrivesOnce`        |
+| `heardUndoneOnSaveFail`     | a failed save takes the reply right back                              | `HeardFollowsEntry`  |
+| `noHeardRepair`             | the start does not repair the reply right from the log                | `HeardFollowsEntry`  |
+| `heardFromLogOnly`          | the start takes the reply right from the log alone                    | `HeardFollowsEntry`  |
+| `heardOnFailedAppend`       | a failed append keeps the reply right                                 | `HeardOnlyFromEntry` |
+| `noTailRepair`              | the counter does not follow the log's last entry                      | `SequencesRise`      |
+| `counterFromLogOnly`        | the start takes the counter from the log alone                        | `SequencesRise`      |
+| `reserveOnAppendFail`       | a send with no entry answers a number of its own, kept only in memory | `CursorSafe`         |
+
 ## Findings
 
+- **A failed save after the entry** (task 7a7558ed, fixed; now the mutants `saveFailThrows`, `appendFailThrowsAfterSend`, `noLogCheckBeforeSend`, `heardUndoneOnSaveFail` and `noHeardRepair`). The office wrote a message to the token's log, or handed it to the agent, and then failed the call when a later write failed, so the caller's second try delivered it twice. The reply right was taken back too, and the start repaired only the counter. Now a message that arrived is answered ok, a send reads the log before the agent gets the message, and the start repairs the reply right from the log.
+- **An expiry in the wait of a drain** (task 7a7558ed, fixed; now the mutant `drainTimeAtCall`). The drain compared the expiry with the time of its call, so a token that expired while another call held the lock read its inbox once more. Now the drain reads the time inside the lock.
 - **The body read** (task 6998dc65, fixed; now the mutant `noResolveAfterBody`). The identity was resolved before the body read and not again after it, and the sender sets how long the body takes. A token revoked or expired during a slow upload still acted, with its stamped limits; a pack added in that window did not cut it. Every identity had this shape, not only tokens. Now the executor resolves the credential again after the body read and authorizes on that identity. A mint whose session was resolved before a member's delete, with a body read that lasts past the restore, is refused too: the delete ended that session.
 - **The lock waits and the inbox reach** (task 61c3af30, fixed; now the mutants `sendCheckBeforeLock`, `inboxCheckBeforeLock` and `noInboxMemberReach`). A send's room access, fit and mark were decided before the token store's lock, and only `isLive` was checked in it; an inbox write checked the token's rooms and the agent's manager before the lock, not at the write; and nothing checked that the member can access the writing agent's room. Now the send authorizes again and takes the mark inside the lock, and the inbox reads its sender decision, with the member's room access, in the precondition and again inside the lock.
 - **A mint during a member delete** (task 1c27b906, fixed; it was gap `mintDuringDelete`). A mint asked by the member's session before the record went, and run after the delete's token revoke (in the gap, or after the record went), left a token that worked again after a restore. A second revoke after the record would not do: a request of the gap token, queued in the lock before that revoke, still ran after the removal. Now the delete's revoke (`closeApiTokensOfUser`) also closes the member for mints until the removal settles, and `mintApiToken` refuses, in the lock, a closed member or one with no record. The restore revokes the member's tokens in the lock before the record returns, so a mint job still waiting runs first and finds no record. The mutants `mintIgnoresClose`, `mintIgnoresMember` and `noRevokeAtRestore` put each step back.
@@ -97,8 +129,8 @@ With no gap declared, on properties no gap reaches in that model:
 
 ## What the tests pin
 
-`conformance.test.ts` checks the conformance block against the code, each table as a set in both directions: `SEND_DECISION` and `OWNER_DECISION` against `authorizeRoute` over the real routes and the production guard deps (the send's outcome as `textIsPlain` gives it), `INBOX_DECISION` against the `agentTokenSender` guard and `apiTokenInboxSenderOf` over real tokens in the store, `EFFECTIVE` and `PRESET_AREAS` against `withMemberPack`, `repliesOnlyLimits` and `API_TOKEN_PRESETS`, `TOKEN_REFUSED` against `apiCapabilities()`, and each row of `FACT_SOURCES` by moving the stamp alone or the office alone (a row marked `unread` must decide nothing).
+`conformance.test.ts` checks the conformance block against the code, each table as a set in both directions: `SEND_DECISION` and `OWNER_DECISION` against `authorizeRoute` over the real routes and the production guard deps (the send's outcome as `textIsPlain` gives it), `INBOX_DECISION` against the `agentTokenSender` guard and `apiTokenInboxSenderOf` over real tokens in the store, `EFFECTIVE` and `PRESET_AREAS` against `withMemberPack`, `repliesOnlyLimits` and `API_TOKEN_PRESETS`, `TOKEN_REFUSED` against `apiCapabilities()`, and each row of `FACT_SOURCES` by moving the stamp alone or the office alone (a row marked `unread` must decide nothing). `conformance-log.test.ts` checks `TOKEN_LOG_OUTCOMES` of `TokenLog.tla` against the real store, with each write made to fail.
 
 ## What it leaves out
 
-The log file (sequences, recovery, the legacy inbox migration), last-used times, the idempotency cache (it runs after auth), chat-command areas, attachments, the MCP endpoint (the same executor path), an expiry during the drain's file read (the answer is recorded at its `isLive` check), an agent's own body read before an inbox post, the refused member delete (mA is no owner, so the delete never strands the office; the route reopens mints in every outcome), a token that a version before task 1c27b906 stored for a removed member (the model starts with none; the restore's revoke removes it, and a route test pins it), and the static capability table (`authority`). The member delete has no manifest symbol: its steps sit in a route handler inside `createUsersRoutes`.
+The log's recovery of a torn or corrupt file and the legacy inbox migration (`TokenLog` starts from a log that the start can read; from one that it quarantines, the start repairs no reply right), a restart between a delivery and its answer (the client gets no answer and may send again), last-used times, the idempotency cache (it runs after auth), chat-command areas, attachments, the MCP endpoint (the same executor path), an expiry during the drain's file read (the answer is recorded at its `isLive` check), an agent's own body read before an inbox post, the refused member delete (mA is no owner, so the delete never strands the office; the route reopens mints in every outcome), a token that a version before task 1c27b906 stored for a removed member (the model starts with none; the restore's revoke removes it, and a route test pins it), and the static capability table (`authority`). The member delete has no manifest symbol: its steps sit in a route handler inside `createUsersRoutes`.

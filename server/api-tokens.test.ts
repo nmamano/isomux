@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  setSystemTime,
+  spyOn,
+} from "bun:test";
 import {
   existsSync,
   readFileSync,
@@ -18,6 +26,10 @@ import {
   removeStateDir,
   assertTestStatePath,
 } from "./test-support/temp-state.ts";
+import {
+  makeLogUnreadable,
+  withTokenLogFault,
+} from "./test-support/token-log-faults.ts";
 import { STATE_ROOT } from "./config.ts";
 import { deleteUserById, getUserById } from "./users.ts";
 import { seedUserRecord } from "./test-support/user-record.ts";
@@ -246,7 +258,7 @@ describe("personal API token persistence", () => {
     }
   });
 
-  it("a replies-only token hears an agent once it writes, across a reload, and a bad set fails closed", async () => {
+  it("a replies-only token hears an agent once it writes, across a reload, and a bad set grants nothing the log does not show", async () => {
     // Task 23339bea, slice 3: the agents a replies-only token may answer.
     const minted = await mintApiToken({
       userId: "u1",
@@ -289,8 +301,9 @@ describe("personal API token persistence", () => {
     expect(apiTokenHeardFrom(id, "a1")).toBe(true);
 
     // A hand-edited set that is not a list of ids: the token still loads, and
-    // answers no agent.
-    for (const bad of ["a1", ["a1", 7], { a1: true }]) {
+    // the set grants nothing. The log shows that a1 wrote (task 7a7558ed), and
+    // that the token wrote to a2, which grants nothing.
+    for (const bad of ["a3", ["a3", 7], { a3: true }]) {
       const stored = JSON.parse(readFileSync(file, "utf-8"));
       stored[id].repliedAgentIds = bad;
       writeFileSync(file, JSON.stringify(stored));
@@ -298,11 +311,15 @@ describe("personal API token persistence", () => {
       const warn = spyOn(console, "warn").mockImplementation(() => undefined);
       const error = spyOn(console, "error").mockImplementation(() => undefined);
       try {
+        loadApiTokens();
+        // Saved at once: a log pruned later takes no right away.
+        const saved = JSON.parse(readFileSync(file, "utf-8"))[id];
+        expect(saved.repliedAgentIds).toEqual(["a1"]);
         expect(resolveApiToken(minted.token)?.id).toBe(id);
-        expect({ bad, heard: apiTokenHeardFrom(id, "a1") }).toEqual({
-          bad,
-          heard: false,
-        });
+        const heard = ["a1", "a2", "a3"].filter((agentId) =>
+          apiTokenHeardFrom(id, agentId),
+        );
+        expect({ bad, heard }).toEqual({ bad, heard: ["a1"] });
       } finally {
         warn.mockRestore();
         error.mockRestore();
@@ -603,33 +620,6 @@ describe("API token conversation log", () => {
     ).toEqual([1, 2, 11]);
   });
 
-  it("keeps the appended entry when counter persistence fails and recovers on reload", async () => {
-    const { apiToken } = await mint();
-    const before = readFileSync(file, "utf8");
-    blockAtomicFileReplacement(file);
-    try {
-      const failure = await inboxMessage(
-        apiToken.id,
-        "saved before counter",
-      ).then(
-        () => null,
-        (error: unknown) => error,
-      );
-      expect(failure).toBeInstanceOf(Error);
-      expect(JSON.parse(readFileSync(pathFor(apiToken.id), "utf8")).text).toBe(
-        "saved before counter",
-      );
-    } finally {
-      removeStateDir(file);
-      writeFileSync(file, before);
-    }
-    _testResetApiTokens();
-    await inboxMessage(apiToken.id, "next");
-    expect(
-      (await readInbox(apiToken.id)).entries.map((e) => e.sequence),
-    ).toEqual([1, 2]);
-  });
-
   it("reads a pruned file as empty and starts the next file above the preserved counter", async () => {
     const { apiToken } = await mint();
     for (let i = 0; i < 3; i++) await inboxMessage(apiToken.id, "old");
@@ -719,6 +709,339 @@ describe("API token conversation log", () => {
       previouslyDrainedAt: 10_000,
       drainedAt: 20_000,
     });
+  });
+});
+
+// Task 7a7558ed: a message counts as sent once its line is in the log, or once
+// the agent has it. The answer says so whatever fails after that, so no caller
+// sends it a second time.
+describe("a disk that fails during a token's message", () => {
+  const TARGET = {
+    targetAgentId: "a2",
+    targetAgentName: "Second",
+    targetRoomName: "Lab",
+    text: "request",
+  };
+  const mintRepliesOnly = () =>
+    mintApiToken({
+      userId: "u1",
+      name: "Replies",
+      expiresInDays: null,
+      limits: { repliesOnly: true },
+    });
+  const from = (tokenId: string, senderAgentId: string, text: string) =>
+    enqueueApiTokenInboxMessage({
+      tokenId,
+      text,
+      senderAgentId,
+      sender: () => ({ userId: "u1", name: "Worker", roomName: "Lab" }),
+    });
+  const send = (tokenId: string, accepted: string[], during = () => {}) =>
+    sendApiTokenMessage(tokenId, TARGET, async () => {
+      accepted.push("accepted");
+      during();
+      return { ok: true };
+    });
+  const recordPushes = () => {
+    const pushed: string[] = [];
+    setApiTokenStreamSinks({
+      logEntry: (_tokenId, entry) => pushed.push(entry.text),
+      revoked: () => {},
+    });
+    return pushed;
+  };
+  const textsOf = async (tokenId: string, after = 0) =>
+    (await readInbox(tokenId, after)).entries.map((e) => e.text);
+  const storedOf = (tokenId: string) =>
+    JSON.parse(readFileSync(file, "utf8"))[tokenId];
+
+  it("an agent's message whose save fails is answered as sent, and its reply right and number survive a restart", async () => {
+    const pushed = recordPushes();
+    const { id } = (await mintRepliesOnly()).apiToken;
+    const call = await withTokenLogFault(id, "save", () =>
+      from(id, "a1", "result"),
+    );
+    expect(call.error).toBeNull();
+    expect(call.value?.ok).toBe(true);
+    expect(call.reports.length).toBeGreaterThan(0);
+    expect(pushed).toEqual(["result"]);
+    expect(apiTokenHeardFrom(id, "a1")).toBe(true);
+
+    // The restart reads the store from before the message.
+    expect(storedOf(id)).toMatchObject({ lastSequence: 0 });
+    _testResetApiTokens();
+    loadApiTokens();
+    expect(apiTokenHeardFrom(id, "a1")).toBe(true);
+    // The repair is saved: it does not need the log a second time.
+    assertTestStatePath(pathFor(id));
+    rmSync(pathFor(id));
+    _testResetApiTokens();
+    expect(apiTokenHeardFrom(id, "a1")).toBe(true);
+    await from(id, "a1", "next");
+    expect((await readInbox(id)).entries.map((e) => e.sequence)).toEqual([2]);
+  });
+
+  it("the next good save keeps a reply right whose own save failed", async () => {
+    const { id } = (await mintRepliesOnly()).apiToken;
+    await withTokenLogFault(id, "save", () => from(id, "a1", "result"));
+    await readInbox(id); // a drain saves the store
+    expect(storedOf(id)).toMatchObject({
+      lastSequence: 1,
+      repliedAgentIds: ["a1"],
+    });
+  });
+
+  for (const fault of ["append", "full"] as const) {
+    it(`an agent's message that did not reach the log (${fault}) is refused, grants nothing, and arrives once on a retry`, async () => {
+      const pushed = recordPushes();
+      const { id } = (await mintRepliesOnly()).apiToken;
+      const call = await withTokenLogFault(id, fault, () =>
+        from(id, "a1", "result"),
+      );
+      expect(call.error).toMatchObject({ code: "ENOSPC" });
+      expect(pushed).toEqual([]);
+      expect(apiTokenHeardFrom(id, "a1")).toBe(false);
+      _testResetApiTokens();
+      expect(apiTokenHeardFrom(id, "a1")).toBe(false);
+
+      expect((await from(id, "a1", "result")).ok).toBe(true);
+      expect(await textsOf(id)).toEqual(["result"]);
+      expect(pushed).toEqual(["result"]);
+      expect(apiTokenHeardFrom(id, "a1")).toBe(true);
+    });
+  }
+
+  it("a send whose save fails is answered as sent, with the number of its log entry", async () => {
+    const pushed = recordPushes();
+    const { id } = (await mint()).apiToken;
+    await from(id, "a1", "earlier");
+    const accepted: string[] = [];
+    const call = await withTokenLogFault(id, "save", () => send(id, accepted));
+    expect(call.error).toBeNull();
+    expect(call.reports.length).toBeGreaterThan(0);
+    expect(accepted).toHaveLength(1);
+    expect(pushed).toEqual(["earlier", "request"]);
+    const entry = (await readInbox(id)).entries.at(-1);
+    expect(call.value).toEqual({
+      ok: true,
+      messageId: entry!.id,
+      sentAt: entry!.sentAt,
+      sequence: entry!.sequence,
+    });
+    expect(entry).toMatchObject({ direction: "to_agent", sequence: 2 });
+  });
+
+  for (const fault of ["append", "full"] as const)
+    for (const restart of [false, true]) {
+      it(`a send the log did not take (${fault}) is answered as sent, and a read from its number returns the reply${restart ? " after a restart" : ""}`, async () => {
+        const pushed = recordPushes();
+        const { id } = (await mint()).apiToken;
+        await from(id, "a1", "earlier");
+        const accepted: string[] = [];
+        const call = await withTokenLogFault(id, fault, () =>
+          send(id, accepted),
+        );
+        expect(call.error).toBeNull();
+        expect(call.reports.length).toBeGreaterThan(0);
+        expect(accepted).toHaveLength(1);
+        expect(pushed).toEqual(["earlier"]);
+        if (!call.value?.ok) throw new Error("expected an accepted send");
+
+        if (restart) _testResetApiTokens();
+        // The number of the last entry in the log: a number with no entry
+        // would read as a pruned one.
+        const cursor = call.value.sequence;
+        expect(cursor).toBe(1);
+        expect((await readInbox(id)).latestSequence).toBe(cursor);
+        await from(id, "a2", "reply");
+        expect(await textsOf(id, cursor)).toEqual(["reply"]);
+        expect(await textsOf(id)).toEqual(["earlier", "reply"]);
+      });
+    }
+
+  it("a send to a log that cannot be read is refused before the agent gets it", async () => {
+    const { id } = (await mint()).apiToken;
+    await from(id, "a1", "earlier");
+    const accepted: string[] = [];
+    const call = await withTokenLogFault(id, "unreadable", () =>
+      send(id, accepted),
+    );
+    expect(call.error).toBeInstanceOf(Error);
+    expect(accepted).toEqual([]);
+    expect((await send(id, accepted)).ok).toBe(true);
+    expect(accepted).toHaveLength(1);
+    expect(await textsOf(id)).toEqual(["earlier", "request"]);
+  });
+
+  it("a send is answered as sent when the log cannot be read, or its target named, after the agent has it", async () => {
+    const { id } = (await mint()).apiToken;
+    await from(id, "a1", "earlier");
+    const accepted: string[] = [];
+    let readable = () => {};
+    try {
+      const call = await withTokenLogFault(id, "none", () =>
+        send(id, accepted, () => {
+          readable = makeLogUnreadable(id);
+        }),
+      );
+      expect(call.error).toBeNull();
+      expect(call.value).toMatchObject({ ok: true, sequence: 1 });
+      expect(call.reports.length).toBeGreaterThan(0);
+    } finally {
+      readable();
+    }
+    const unnamed = await withTokenLogFault(id, "none", () =>
+      sendApiTokenMessage(
+        id,
+        () => {
+          throw new Error("no display");
+        },
+        async () => ({ ok: true }),
+      ),
+    );
+    expect(unnamed.error).toBeNull();
+    expect(unnamed.value).toMatchObject({ ok: true, sequence: 1 });
+    await from(id, "a2", "reply");
+    expect(await textsOf(id, 1)).toEqual(["reply"]);
+  });
+
+  it("a log whose state cannot be read right after the append still counts the message as sent, once", async () => {
+    const { id } = (await mintRepliesOnly()).apiToken;
+    await from(id, "a1", "first");
+    const append = fs.appendFileSync;
+    const stat = fs.statSync;
+    let failNextStat = false;
+    const appends = spyOn(fs, "appendFileSync").mockImplementation(
+      (path, data, options) => {
+        append(path, data, options);
+        failNextStat = path === pathFor(id);
+      },
+    );
+    const stats = spyOn(fs, "statSync").mockImplementation(((
+      ...args: Parameters<typeof fs.statSync>
+    ) => {
+      if (failNextStat && args[0] === pathFor(id)) {
+        failNextStat = false;
+        throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+      }
+      return stat(...args);
+    }) as typeof fs.statSync);
+    let call;
+    try {
+      call = await withTokenLogFault(id, "none", () =>
+        from(id, "a4", "second"),
+      );
+      expect(stats).toHaveBeenCalled();
+    } finally {
+      stats.mockRestore();
+      appends.mockRestore();
+    }
+    expect(call.error).toBeNull();
+    expect(call.value?.ok).toBe(true);
+    expect(apiTokenHeardFrom(id, "a4")).toBe(true);
+    await from(id, "a1", "third");
+    expect(
+      (await readInbox(id)).entries.map((e) => [e.sequence, e.text]),
+    ).toEqual([
+      [1, "first"],
+      [2, "second"],
+      [3, "third"],
+    ]);
+  });
+
+  it("the repair at boot adds to the saved agents, and gives a token with no writer or no limits no set", async () => {
+    const { id } = (await mintRepliesOnly()).apiToken;
+    const quiet = (await mintRepliesOnly()).apiToken.id;
+    const full = (await mint()).apiToken.id;
+    await from(id, "a1", "old");
+    await send(quiet, []);
+    await from(full, "a1", "to full access");
+    assertTestStatePath(pathFor(id));
+    rmSync(pathFor(id)); // pruned
+    await withTokenLogFault(id, "save", () => from(id, "a4", "new"));
+    _testResetApiTokens();
+    loadApiTokens();
+    expect(
+      ["a1", "a2", "a4"].filter((agentId) => apiTokenHeardFrom(id, agentId)),
+    ).toEqual(["a1", "a4"]);
+    for (const other of [quiet, full])
+      expect(storedOf(other)).not.toHaveProperty("repliedAgentIds");
+  });
+
+  for (const damage of ["a corrupt line", "a tail it cannot cut"]) {
+    it(`the repair at boot takes nothing from a log with ${damage}`, async () => {
+      const { id } = (await mintRepliesOnly()).apiToken;
+      await from(id, "a1", "kept");
+      await withTokenLogFault(id, "save", () => from(id, "a4", "new"));
+      appendFileSync(
+        pathFor(id),
+        damage === "a corrupt line" ? "not-json\n" : '{"torn',
+      );
+      _testResetApiTokens();
+      const error = spyOn(console, "error").mockImplementation(() => undefined);
+      const truncate = spyOn(fs, "truncateSync").mockImplementation(() => {
+        throw new Error("EIO: i/o error");
+      });
+      try {
+        loadApiTokens();
+        expect(error).toHaveBeenCalled();
+      } finally {
+        truncate.mockRestore();
+        error.mockRestore();
+      }
+      // The saved right stays; the one only this log shows is not taken.
+      expect(
+        ["a1", "a4"].filter((agentId) => apiTokenHeardFrom(id, agentId)),
+      ).toEqual(["a1"]);
+    });
+  }
+});
+
+// Task bde06d0f: the drain reads the time when it holds the store, as every
+// other call does.
+describe("a drain that waits for the store", () => {
+  it("gives nothing to a token that expires during the wait", async () => {
+    const start = Date.now();
+    const { apiToken: short } = await mintApiToken({
+      userId: "u1",
+      name: "Short",
+      expiresInDays: 30,
+    });
+    const { apiToken: other } = await mint();
+    await inboxMessage(short.id, "for the token");
+    // Another token's send holds the store until its agent accepts.
+    let holding!: () => void;
+    const held = new Promise<void>((resolve) => (holding = resolve));
+    let accept!: () => void;
+    const sending = sendApiTokenMessage(
+      other.id,
+      {
+        targetAgentId: "a2",
+        targetAgentName: "Second",
+        targetRoomName: "Lab",
+        text: "request",
+      },
+      () =>
+        new Promise((resolve) => {
+          accept = () => resolve({ ok: true });
+          holding();
+        }),
+    );
+    await held;
+    // Live at the call.
+    const waiting = drainApiTokenInbox(short.id);
+    try {
+      setSystemTime(new Date(start + 31 * 24 * 60 * 60 * 1000));
+      accept();
+      expect((await sending).ok).toBe(true);
+      expect(await waiting).toBeNull();
+    } finally {
+      setSystemTime();
+    }
+    // Only the time refused it.
+    expect((await readInbox(short.id)).entries.map((e) => e.text)).toEqual([
+      "for the token",
+    ]);
   });
 });
 

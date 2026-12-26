@@ -189,10 +189,20 @@ function ensureLoaded(): void {
       const pendingIds = new Set(inbox.map((message) => message.id));
       let logSequence = 0;
       let migrationFailed = false;
+      const heard = new Set<string>();
       try {
+        const writers = new Set<string>();
         const hint = scanLogSync(id, (entry) => {
           pendingIds.delete(entry.id);
+          if (
+            entry.direction === "from_agent" &&
+            typeof entry.senderAgentId === "string"
+          )
+            writers.add(entry.senderAgentId);
         });
+        // A log that the scan quarantined (no tail) shows nothing.
+        if (value.limits !== undefined && hint.tailSequence > 0)
+          for (const agentId of writers) heard.add(agentId);
         if (hint.tailSequence === 0)
           for (const message of inbox) pendingIds.add(message.id);
         logSequence = hint.tailSequence;
@@ -213,8 +223,7 @@ function ensureLoaded(): void {
         (value.inbox !== undefined || lastSequence !== value.lastSequence)
       )
         migrated = true;
-      // A malformed set answers no agent: it never widens what the token may
-      // do.
+      // A malformed set gives no right: it never widens what the token may do.
       let repliedAgentIds: string[] | undefined;
       if (value.repliedAgentIds !== undefined) {
         if (
@@ -226,6 +235,14 @@ function ensureLoaded(): void {
           console.error("Ignoring malformed API token replied agents:", id);
           repliedAgentIds = [];
         }
+      }
+      // Each agent in the log wrote to the token, so the token may answer it,
+      // also when the save after the entry failed. The stored set stays: a
+      // pruned log takes no right away.
+      for (const agentId of repliedAgentIds ?? []) heard.delete(agentId);
+      if (heard.size > 0) {
+        repliedAgentIds = [...(repliedAgentIds ?? []), ...heard];
+        migrated = true;
       }
       const record: StoredApiToken = {
         id,
@@ -333,8 +350,17 @@ function appendLog(id: string, raw: ApiTokenLogEntry): ApiTokenLogEntry {
     logHints.delete(id); // A short write needs recovery before any later append.
     throw err;
   }
+  let stat: ReturnType<typeof fileHint>;
+  try {
+    stat = fileHint(id);
+  } catch (err) {
+    // The line is in the log: never a failed append. The next use scans.
+    logHints.delete(id);
+    console.error("Could not stat API token log:", id, errMessage(err));
+    return entry;
+  }
   logHints.set(id, {
-    ...fileHint(id),
+    ...stat,
     firstSequence: hint?.firstSequence || entry.sequence,
     tailSequence: entry.sequence,
     cursorSequence: hint?.cursorSequence ?? 0,
@@ -355,19 +381,30 @@ function refreshLog(record: StoredApiToken): LogHint {
   return hint;
 }
 
+// Throws only when the entry is not in the log.
 function commitEntry(record: StoredApiToken, entry: ApiTokenLogEntry): void {
   refreshLog(record);
   entry.sequence = record.lastSequence + 1;
   const stored = appendLog(record.id, entry);
-  // Never roll back a sequence after its line reached disk. A failed counter
-  // persist is repaired by the log scan at boot.
+  // Never roll back a sequence after its line reached disk.
   record.lastSequence = entry.sequence;
   // The log is durable even if the metadata write fails. Stream errors must
   // never turn an accepted append into a failed send.
   try {
     onLogEntry(record.id, stored);
   } catch {}
-  persist();
+  // The entry has arrived, so a failed save is not a failed send: the caller
+  // would send it again. The next save writes the counter and the reply
+  // right, and the log scan at boot repairs both.
+  try {
+    persist();
+  } catch (err) {
+    console.error(
+      "Could not save API token record after a log entry:",
+      record.id,
+      errMessage(err),
+    );
+  }
 }
 
 function parseLogEntry(line: string, previous: number): ApiTokenLogEntry {
@@ -677,7 +714,7 @@ export async function enqueueApiTokenInboxMessage(input: {
     };
     // A token with limits may answer this agent from now on (replies only,
     // and the pack rule of server/identity/agent-fit.ts). Undone if the entry
-    // is not committed, so a failed write grants nothing.
+    // is not in the log, so a message that did not arrive grants nothing.
     const heard =
       record.limits !== undefined &&
       !(record.repliedAgentIds ?? []).includes(input.senderAgentId);
@@ -735,6 +772,9 @@ export async function sendApiTokenMessage(
         message: "API token unavailable.",
       };
     }
+    // A log that cannot be read refuses the send here, while the agent has
+    // nothing and a second try is safe.
+    refreshLog(record);
     const result = await send();
     if (!result.ok) return result;
     const id = randomBytes(8).toString("hex");
@@ -742,25 +782,37 @@ export async function sendApiTokenMessage(
     // sender as well as into the log, so a client outside the office learns
     // when the office took the message without draining its log to find out.
     const sentAt = Date.now();
-    const sequence = record.lastSequence + 1;
-    commitEntry(record, {
-      ...(typeof target === "function" ? target() : target),
-      direction: "to_agent",
-      id,
-      sentAt,
-      sequence,
-    });
-    return { ok: true, messageId: id, sentAt, sequence };
+    // The agent has the message: no error from here on, or the client sends
+    // it again. Without its line in the log the answer carries the end of the
+    // log, so a client that reads after it misses no later entry.
+    try {
+      commitEntry(record, {
+        ...(typeof target === "function" ? target() : target),
+        direction: "to_agent",
+        id,
+        sentAt,
+        sequence: record.lastSequence + 1,
+      });
+    } catch (err) {
+      console.error(
+        "Could not log a message that an API token sent:",
+        tokenId,
+        errMessage(err),
+      );
+    }
+    return { ok: true, messageId: id, sentAt, sequence: record.lastSequence };
   });
 }
 
 export async function drainApiTokenInbox(
   tokenId: string,
-  now = Date.now(),
+  at?: number,
   after = 0,
 ): Promise<ApiTokenInboxDrainRes | null> {
   return mutate(async () => {
     ensureLoaded();
+    // Read inside the lock: a token that expired in the wait gets nothing.
+    const now = at ?? Date.now();
     const record = tokens!.get(tokenId);
     if (!record || !isLive(record, now)) return null;
     const hint = refreshLog(record);

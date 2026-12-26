@@ -62,7 +62,7 @@ curl -s -X POST "$OFFICE_URL/api/agents/$AGENT_ID/messages" \
   -d '{"text":"Please check the latest alert."}'
 ```
 
-The send response contains `messageId`, `sentAt` and `sequence`. `messageId` is also the `id` of the send entry in the token log, and `sequence` is its sequence. `sentAt` is the office's own timestamp on that message, the same instant the send's `to_agent` entry carries, so a client pairs its send with the agent's reply, and the time between them, without reading the log at all.
+The send response contains `messageId`, `sentAt` and `sequence`. `messageId` is also the `id` of the send entry in the token log, and `sequence` is its sequence. `sentAt` is the office's own timestamp on that message, the same instant the send's `to_agent` entry carries, so a client pairs its send with the agent's reply, and the time between them, without reading the log at all. If the office cannot write the entry after the agent took the message, the send still succeeds: the log then has no entry with that `messageId`, and `sequence` is the last one in the log.
 
 To send files, upload them first with a multipart `POST /api/agents/$AGENT_ID/uploads` (`-F file=@report.pdf`), then put the `attachments` array it returns in the message body next to `text`.
 
@@ -135,9 +135,9 @@ A client with `after < firstSequence - 1` has missed pruned entries. An empty pa
 
 Send an `Idempotency-Key` header on a message send or drain, and reuse that key with the exact same request body when retrying that request. A successful retry returns the cached response with `Idempotency-Replayed: true`; a changed body returns `409 idempotency_conflict`. Use a new key for each new request, including each new poll. API-token sends reject `clientMessageId` with a 400 that names `Idempotency-Key`.
 
-The cache is in memory for five minutes after completion and is cleared on restart. It covers sends to agents, agent replies to token inboxes, and drains. It does not make delivery and persistence atomic or prevent duplicates after an error. Token logs remain until the owner prunes them.
+The cache is in memory for five minutes after completion and is cleared on restart. It covers sends to agents, agent replies to token inboxes, and drains. Token logs remain until the owner prunes them.
 
-A send can reach its destination before all log writes complete. If the send returns an error after delivery, a retry can create a duplicate.
+An error from the office means that it delivered nothing, so a retry is safe. If no response arrives, or a proxy answers with an error, retry with the same key: that is safe within the cache time, but after an office restart it can create a duplicate.
 
 ## Reach your office over MCP
 
