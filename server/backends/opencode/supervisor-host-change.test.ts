@@ -646,7 +646,7 @@ process.kill = (pid, signal) =>
         (argv, options) =>
           runHere(
             argv.flatMap((arg) =>
-              arg.endsWith("start-server.ts")
+              /\/start-server\.[jt]s$/.test(arg)
                 ? ["--preload", preload, arg]
                 : [arg],
             ),

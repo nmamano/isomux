@@ -170,14 +170,16 @@ checks the arguments after any user or project plugin changed them. The hook
 also sees each call that Code Mode's `execute` makes, by the called tool's
 name, and the calls of a subagent's session. Config cannot remove it: plugin
 lists from all layers are joined, and a duplicate entry keeps its last
-position. `start-server.ts` writes the plugin at each server start (built
-then, or taken from a member's runner bundle, which holds it built) into a
+position. `start-server.ts` writes the plugin at each server start into a
 folder in the profile (2.1.4 skips a plugin entry that names a file), with the
 Isomux server's home, state root and admin socket baked in, and each shell
 variable's profile and user value (the policy resolves `~` and `$TMPDIR` from
 the user's): OpenCode runs with the profile's HOME, and its environment holds
 the member's variables. A server
-that loaded another build is not adopted. OpenCode loads plugins fail-open,
+that loaded another build is not adopted. The office builds `start-server.ts`
+and the plugin into one file once per office process
+(`start-helper-build.ts`; a member's runner bundle holds both), so new code on
+disk replaces a server only after the restart. OpenCode loads plugins fail-open,
 and a project plugin with the same id displaces this one, so before every
 prompt the transport requires that `GET /api/plugin` for the folder lists this
 plugin active and alone with its id. A refusal writes its cause to the

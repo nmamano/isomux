@@ -367,7 +367,7 @@ describe("each spawn path of an isolated member", () => {
     expect(
       argvs.some((a) => a.includes(runtime.openCodeHelperArgv.join(" "))),
     ).toBe(true);
-    expect(argvs.some((a) => a.includes("start-server.ts"))).toBe(false);
+    expect(argvs.some((a) => /start-server\.[jt]s/.test(a))).toBe(false);
   });
 });
 

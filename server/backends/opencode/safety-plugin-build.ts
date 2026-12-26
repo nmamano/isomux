@@ -23,10 +23,22 @@ export interface OpenCodeSafetyShell {
   profile: Record<OpenCodeShellVariable, string>;
 }
 
-// bundleOpenCodeSafetyPlugin()'s text in a member's runner bundle, where
-// member-runtime.ts defines it: the member's runtime has no sources to build
-// from.
+// bundleOpenCodeSafetyPlugin()'s text, which the builds of the start helper
+// define: the office's (start-helper-build.ts) and a member's runner bundle
+// (member-runtime.ts). Undefined when start-server.ts runs from its source.
 declare const ISOMUX_OPENCODE_SAFETY_PLUGIN: string;
+
+// Why a Bun.build with throw: false failed, with the place in the source,
+// which a log's own text leaves out.
+export function bunBuildFailure(result: Bun.BuildOutput): string {
+  return (
+    result.logs
+      .map(({ position, message }) =>
+        position ? `${position.file}:${position.line}: ${message}` : message,
+      )
+      .join("; ") || `${result.outputs.length} outputs`
+  );
+}
 
 // safety-plugin.ts and its imports as one self-contained module that imports
 // only Bun built-ins. It reads no home or environment of the OpenCode server,
@@ -38,6 +50,7 @@ export async function bundleOpenCodeSafetyPlugin(): Promise<string> {
   const result = await Bun.build({
     entrypoints: [entry],
     target: "bun",
+    throw: false,
     format: "esm",
     plugins: [
       {
@@ -66,7 +79,7 @@ export async function bundleOpenCodeSafetyPlugin(): Promise<string> {
   });
   if (!result.success || !result.outputs[0])
     throw new Error(
-      `The OpenCode safety plugin did not build: ${result.logs.map(String).join("; ")}`,
+      `The OpenCode safety plugin did not build: ${bunBuildFailure(result)}`,
     );
   return result.outputs[0].text();
 }

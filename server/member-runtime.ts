@@ -21,7 +21,10 @@ import {
   openCodeUnsupportedReason,
   resolveOpenCodeBinary,
 } from "./backends/opencode/runtime.ts";
-import { bundleOpenCodeSafetyPlugin } from "./backends/opencode/safety-plugin-build.ts";
+import {
+  bunBuildFailure,
+  bundleOpenCodeSafetyPlugin,
+} from "./backends/opencode/safety-plugin-build.ts";
 import {
   checkMemberShare,
   RUNTIME_HASH_PATTERN,
@@ -243,6 +246,7 @@ export async function buildRunnerBundle(): Promise<Uint8Array> {
   const result = await Bun.build({
     entrypoints: [MEMBER_MAIN],
     target: "bun",
+    throw: false,
     define: {
       // runtime-root.ts: engine packages next to the bundle.
       ISOMUX_MEMBER_BUNDLE: "true",
@@ -253,7 +257,7 @@ export async function buildRunnerBundle(): Promise<Uint8Array> {
   const entries = result.outputs.filter((o) => o.kind === "entry-point");
   if (!result.success || entries.length !== 1 || result.outputs.length !== 1)
     throw new Error(
-      `the member runner bundle did not build: ${result.logs.map(String).join("; ") || `${result.outputs.length} outputs`}`,
+      `the member runner bundle did not build: ${bunBuildFailure(result)}`,
     );
   return new Uint8Array(await entries[0].arrayBuffer());
 }

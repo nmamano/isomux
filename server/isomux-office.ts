@@ -106,6 +106,7 @@ import { watchProcessStops } from "./process-stop-watch.ts";
 import { processStopOwners } from "./process-stop-text.ts";
 import { dropOwnProcessMarker, type ProcessStop } from "./process-guard.ts";
 import { sessionsOnOpenCodeServer } from "./backends/opencode/supervisor.ts";
+import { openCodeStartHelper } from "./backends/opencode/start-helper-build.ts";
 import { runIdOfStream } from "../shared/types/cronjobs.ts";
 import {
   becomeCodexHookWriter,
@@ -7799,6 +7800,14 @@ export async function runOfficeMain(): Promise<void> {
   bootStep("prepareCodexSafetyHookArtifact (start)", () => {
     void prepareCodexSafetyHookArtifact().catch((err) => {
       console.error("[codex safety] artifact unavailable at boot:", err);
+    });
+  });
+  // Built now, from the code that this office runs: an update can change the
+  // files before the first OpenCode start. A failure does not stop the boot:
+  // each OpenCode start builds again, and is refused while the build fails.
+  bootStep("openCodeStartHelper (start)", () => {
+    void openCodeStartHelper().catch((err) => {
+      console.error("[opencode] start helper unavailable at boot:", err);
     });
   });
   // A gateway office learns now whether api.anthropic.com answers, so the

@@ -123,7 +123,7 @@ const isolate = process.env[OPENCODE_ISOLATE_ENV] === "1";
 // A server whose turn saw no event-stream frame within the deadline. It may
 // still answer health late, but it is never adopted again.
 const unresponsivePid = Number(process.env.OPENCODE_SERVER_UNRESPONSIVE_PID);
-// The office safety policy as an OpenCode plugin (safety-plugin.ts), built
+// The office safety policy as an OpenCode plugin (safety-plugin.ts), completed
 // with the Isomux server's roots: this helper's HOME and environment carry the
 // member's variables. A server that loaded another build is not adopted.
 const safetyPluginText = await buildOpenCodeSafetyPlugin(

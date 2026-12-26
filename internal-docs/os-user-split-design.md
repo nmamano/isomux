@@ -27,7 +27,7 @@ Today every agent-facing env comes from `buildEnvForUserId` (server/env-loader.t
 | 3 | Claude account and usage probes | server/backends/claude/account.ts:60-70; server/office-usage.ts:144-150 | agent | Same binary. They read and write sign-ins in agent space. |
 | 4 | Codex app-server, all uses | one seam: `JsonRpcLiteClient.start` server/backends/codex/client.ts:190 | agent | Sessions, model list, one-shot, fork, read, account, usage probe, trust probe. |
 | 5 | Codex safety hook | grandchild of #4 | agent | The binary is at `STATE_ROOT/bin`, mode 0700 (safety-hook-install.ts:22-29). The agent user cannot run it there. See section 3. |
-| 6 | OpenCode helper and `opencode serve` | server/backends/opencode/supervisor.ts:309 (`flock … bun start-server.ts`), then start-server.ts:183 | agent | The serve process outlives its helper by design. The runner must support a detached spawn. |
+| 6 | OpenCode helper and `opencode serve` | server/backends/opencode/supervisor.ts:309 (`flock … bun <profile>/start-server.js`, which the office builds from start-server.ts), then start-server.ts:183 | agent | The serve process outlives its helper by design. The runner must support a detached spawn. |
 | 6b | OpenCode stop helper | supervisor.ts:258 (`performShutdown`, the same helper command) | agent | It signals the serve process, which belongs to the agent user. |
 | 7 | Terminal PTY sidecar and shell | server/terminal.ts (`bun pty-sidecar.ts`) | agent | The sidecar uses the runner's Bun executable and the agent user's HOME. |
 | 7b | Real-Node probe (`node -e …`) | terminal.ts:46 (`probeRealNode`) | agent | It picks the `node` that runs #7, so it must resolve `node` on the agent user's PATH. |

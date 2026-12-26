@@ -9,6 +9,7 @@ import {
   markedEnv,
 } from "../../agent-host.ts";
 import { hostFor, hostForEnv, NOT_READY_PATH } from "../../member-hosts.ts";
+import { OPENCODE_HELPER_PATH } from "../../engine-binaries.ts";
 import { AgentMovingError, switchingMembers } from "../../agent-host-work.ts";
 import { profileKeyForOwner } from "../../opencode-profile-keys.ts";
 import { errMessage } from "../../../shared/errors.ts";
@@ -16,6 +17,7 @@ import { ADMIN_SOCKET_PATH, STATE_ROOT } from "../../config.ts";
 import { AGENT_ROOT } from "../../split/roots.ts";
 import { runAtServerStop, serverStopping } from "../../server-stop.ts";
 import { openCodeUnsupportedReason } from "./runtime.ts";
+import { openCodeStartHelper } from "./start-helper-build.ts";
 import {
   openCodeConfigFilePath,
   openCodeProfileOwner,
@@ -983,11 +985,26 @@ export class OpenCodeSupervisor {
   // Every start and stop runs under an exclusive lock on the record file:
   // flock(1) on Linux, and the helper's own flock(2) on macOS, which has no
   // flock CLI.
-  private helperCommand(): string[] {
-    const helper = this.host.openCodeHelperArgv();
+  private helperCommand(helper = this.host.openCodeHelperArgv()): string[] {
     return this.platform === "darwin"
       ? helper
       : ["flock", "--exclusive", this.recordPath, ...helper];
+  }
+
+  // The helper of a start: the one built from the code that this office runs
+  // (start-helper-build.ts), in the profile, where the agent user can read it.
+  // Written at each start, since an earlier office can have left another one.
+  // A member's runtime brings its own. A stop runs the source file: it uses
+  // none of the values that the helper compares, and it needs no build.
+  private async startHelperArgv(): Promise<string[]> {
+    const argv = this.host.openCodeHelperArgv();
+    if (!argv.includes(OPENCODE_HELPER_PATH)) return argv;
+    const path = join(this.profileDir, "start-server.js");
+    await this.host.fs.writeText(path, await openCodeStartHelper(), {
+      mode: 0o600,
+      atomic: true,
+    });
+    return argv.map((arg) => (arg === OPENCODE_HELPER_PATH ? path : arg));
   }
 
   private helperLockEnvironment(): Record<string, string | undefined> {
@@ -1063,6 +1080,7 @@ export class OpenCodeSupervisor {
       mode: 0o600,
     });
     await host.fs.chmod(configPath, 0o600);
+    const command = this.helperCommand(await this.startHelperArgv());
     const password = randomBytes(32).toString("base64url");
     // The server and what it starts carry a marker of their own; each
     // session's shells carry their session's (adapter.ts).
@@ -1072,7 +1090,7 @@ export class OpenCodeSupervisor {
       "server",
     );
     const cwd = this.serverCwd;
-    const { stdout, stderr, exitCode } = await host.run(this.helperCommand(), {
+    const { stdout, stderr, exitCode } = await host.run(command, {
       cwd,
       env: {
         ...launchEnv,

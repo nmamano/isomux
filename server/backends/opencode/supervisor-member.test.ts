@@ -5,7 +5,13 @@
 // process here has this process's uid; the member rig
 // (member-rig-opencode-cases.ts) runs one as a real second OS user.
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, readlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -132,13 +138,23 @@ describe.skipIf(process.platform !== "linux")(
       mkdirSync(runtime);
       const bundle = join(runtime, "runner.js");
       writeFileSync(bundle, await buildRunnerBundle());
+      const helper = [process.execPath, bundle, "opencode-helper"];
+      const runs: string[][] = [];
       memberHost({
-        run: runHere,
-        openCodeHelperArgv: () => [process.execPath, bundle, "opencode-helper"],
+        run: (argv, options) => {
+          runs.push(argv.slice(-helper.length));
+          return runHere(argv, options);
+        },
+        openCodeHelperArgv: () => [...helper],
       });
       const supervisor = memberSupervisor(binary);
       const lease = await supervisor.acquire();
       try {
+        // MUTANT: the office's own helper, run or written there.
+        expect(runs).toEqual([helper]);
+        expect(readdirSync(supervisor.profileDir)).not.toContain(
+          "start-server.js",
+        );
         expect(readlinkSync(`/proc/${lease.pid}/cwd`)).toBe(agentSpace());
         const file = join(
           openCodeSafetyPluginDir(supervisor.profileDir),

@@ -5,11 +5,11 @@
 // which fails that tool call alone with the reason (OpenCode makes every throw
 // of execute.before a Tool.Error).
 //
-// start-server.ts bundles this file with the Isomux server's home and state
-// root (OpenCode runs with the profile's), into a folder the top config layer
-// lists after every user and project plugin. OpenCode loads plugins
-// fail-open, so the transport runs no prompt in a folder whose plugin list
-// does not show this plugin active (S2).
+// start-server.ts writes this file's bundle (safety-plugin-build.ts) with the
+// Isomux server's home and state root (OpenCode runs with the profile's), into
+// a folder the top config layer lists after every user and project plugin.
+// OpenCode loads plugins fail-open, so the transport runs no prompt in a
+// folder whose plugin list does not show this plugin active (S2).
 import { isAbsolute, resolve } from "node:path";
 // The OpenCode server's own environment. Not process.env: the build
 // (safety-plugin-build.ts) rewrites every literal process.env to the baked
