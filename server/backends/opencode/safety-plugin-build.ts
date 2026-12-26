@@ -1,4 +1,3 @@
-import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { OpenCodeShellVariable } from "./safety-plugin-tool.ts";
 
@@ -72,7 +71,9 @@ export async function bundleOpenCodeSafetyPlugin(): Promise<string> {
   return result.outputs[0].text();
 }
 
-// That bundle with the values of one server start declared before it.
+// That bundle with the values of one server start declared before it. A
+// server that started with another text is not adopted (start-server.ts), so
+// a value here may change only together with the environment revision.
 export function openCodeSafetyPluginText(
   bundle: string,
   roots: OpenCodeSafetyRoots,
@@ -83,13 +84,6 @@ export function openCodeSafetyPluginText(
     ISOMUX_SAFETY_USER: roots.user ?? null,
     ISOMUX_SAFETY_ENV: roots.env,
     ISOMUX_SAFETY_SHELL: shell,
-    // The box's name and addresses: an ssh line to this host is read.
-    ISOMUX_SAFETY_HOST: {
-      name: hostname(),
-      addresses: Object.values(networkInterfaces()).flatMap((list) =>
-        (list ?? []).map(({ family, address }) => ({ family, address })),
-      ),
-    },
   };
   const declared = Object.entries(values)
     .map(([name, value]) => `const ${name} = ${JSON.stringify(value)};\n`)

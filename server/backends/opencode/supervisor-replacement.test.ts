@@ -262,6 +262,61 @@ describe("OpenCode shared server supervisor", () => {
     long.release();
   }, 20_000);
 
+  // Task f92287b8: a container or a VPN changes the box's addresses while a
+  // turn runs, and another agent starts. The helper reads the addresses of
+  // the box, so its own preload (a bunfig.toml in its folder) gives them.
+  it("keeps the server and its turn when the box's addresses changed before another acquire", async () => {
+    const path = await root();
+    const { binary, launchMarker } = await makeHealthOnlyBinary(path);
+    const addresses = join(path, "addresses.json");
+    const reads = join(path, "helper-addresses");
+    const setAddresses = (...list: string[]) =>
+      writeFile(addresses, JSON.stringify(list));
+    await writeFile(
+      join(path, "bunfig.toml"),
+      'preload = ["./addresses.ts"]\n',
+    );
+    await writeFile(
+      join(path, "addresses.ts"),
+      `import { appendFileSync, readFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import os from "node:os";
+const list = JSON.parse(readFileSync(${JSON.stringify(addresses)}, "utf8"));
+os.networkInterfaces = () => ({
+  test0: list.map((address) => ({ family: "IPv4", address })),
+});
+syncBuiltinESMExports();
+if (process.env.OPENCODE_SERVER_RECORD && process.env.OPENCODE_SAFETY_ROOTS)
+  appendFileSync(${JSON.stringify(reads)}, list.length + "\\n");
+`,
+    );
+    await setAddresses("192.0.2.1");
+    const supervisor = makeSupervisor(
+      path,
+      { share: "disabled" },
+      1000,
+      {},
+      binary,
+    );
+    const running = await supervisor.acquire();
+    await running.beginTurn();
+    const { pid } = running;
+
+    await setAddresses("192.0.2.1", "192.0.2.7");
+    const other = await supervisor.acquire();
+    const helperSaw = (await readFile(reads, "utf8")).trim().split("\n");
+    expect(helperSaw[0], "the first start's address list").toBe("1");
+    expect(helperSaw.at(-1), "the acquire asked the helper again").toBe("2");
+    expect(other.pid).toBe(pid);
+    expect(alive(pid)).toBe(true);
+    expect((await readFile(launchMarker, "utf8")).trim().split("\n")).toEqual([
+      String(pid),
+    ]);
+    running.endTurn();
+    running.release();
+    other.release();
+  }, 20_000);
+
   // Task d4a7031e: a save reaches a running server at once. Its replacement
   // waits for a running turn and runs at once on an idle server; the next
   // session start, with the same inputs, requests no second one.

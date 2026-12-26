@@ -7,7 +7,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { syncBuiltinESMExports } from "node:module";
+import os, { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { STATE_ROOT } from "../../config.ts";
@@ -592,9 +593,20 @@ describe("the bundled safety plugin", () => {
       },
       { user: userValues, profile: profileValues },
     );
-    expect(text, "no import of node:os is left").not.toMatch(
-      /from "(node:)?os"/,
+    // The box's name and addresses are the plugin's own reads; the home and
+    // the OS user of the OpenCode server never are.
+    const osImports = [
+      ...text.matchAll(/^.*\b(?:from|require\()\s*"(?:node:)?os".*$/gm),
+    ].map(([line]) => line);
+    const names = osImports.flatMap(
+      (line) => /^import \{([^}]*)\} from/.exec(line)?.[1].split(",") ?? [line],
     );
+    expect(
+      names
+        .map((name) => name.trim().split(" as ")[0])
+        .filter((name) => !["hostname", "networkInterfaces"].includes(name)),
+      "no other import of node:os is left",
+    ).toEqual([]);
     expect(text, "no environment read is left").not.toContain("process.env");
     const dir = await mkdtemp(join(tmpdir(), "isomux-safety-plugin-"));
     try {
@@ -664,6 +676,79 @@ describe("the bundled safety plugin", () => {
         TMPDIR: "/member-tmp",
       });
     } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Task f92287b8: the start helper replaces a server whose plugin text
+  // differs, so an address of the box must not be part of the text; the
+  // running plugin reads the addresses at each check.
+  it("is the same text at any address of the box, and refuses an ssh line to an address the box got after the start", async () => {
+    const home = "/srv/isomux-safety-plugin-home";
+    const nulls = {
+      HOME: null,
+      XDG_CONFIG_HOME: null,
+      XDG_DATA_HOME: null,
+      XDG_STATE_HOME: null,
+      XDG_CACHE_HOME: null,
+      TMPDIR: null,
+      OPENCODE_DB: null,
+    };
+    const build = () =>
+      buildOpenCodeSafetyPlugin(
+        {
+          home,
+          env: {
+            ISOMUX_HOME: "/srv/isomux-safety-plugin-state",
+            ISOMUX_ADMIN_SOCKET: "/srv/isomux-safety-plugin-state/admin.sock",
+          },
+          user: { username: "isomux-plugin-user", homedir: home },
+        },
+        { user: nulls, profile: { ...nulls, HOME: "/p" } as never },
+      );
+    const realInterfaces = os.networkInterfaces;
+    const setAddresses = (...addresses: string[]) => {
+      os.networkInterfaces = () =>
+        ({
+          test0: addresses.map((address) => ({ family: "IPv4", address })),
+        }) as never;
+      // Also for the modules that import networkInterfaces by name.
+      syncBuiltinESMExports();
+    };
+    const dir = await mkdtemp(join(tmpdir(), "isomux-safety-plugin-"));
+    try {
+      setAddresses("192.0.2.1");
+      const text = await build();
+      const file = join(dir, "index.js");
+      await writeFile(file, text);
+      const bundled = (await import(pathToFileURL(file).href)) as {
+        default: Plugin;
+      };
+      const hooks = await loaded("/srv/repo", bundled.default);
+      // No word of the line names office state, so only the reading of the
+      // remote line refuses it.
+      const ssh = (host: string) =>
+        verdict(hooks, "bash", {
+          command: `ssh ${host} 'd=~/.is; touch \${d}omux/x'`,
+        });
+      const atStart = {
+        known: await ssh("192.0.2.1"),
+        later: await ssh("192.0.2.7"),
+      };
+      expect(atStart.known).toStartWith("BLOCKED");
+      expect(atStart.later).toBe("allow");
+
+      setAddresses("192.0.2.1", "192.0.2.7");
+      expect(await ssh("192.0.2.7")).toBe(atStart.known);
+      expect((await build()) === text, "one text for both address lists").toBe(
+        true,
+      );
+      // An address that went away is another host again.
+      setAddresses("192.0.2.7");
+      expect(await ssh("192.0.2.1")).toBe("allow");
+    } finally {
+      os.networkInterfaces = realInterfaces;
+      syncBuiltinESMExports();
       await rm(dir, { recursive: true, force: true });
     }
   });

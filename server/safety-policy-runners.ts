@@ -909,7 +909,8 @@ export function mayBeThisHost(
   const own = hostname().toLowerCase();
   const label = own.split(".")[0];
   if (
-    localNames().has(host) ||
+    LOCAL_NAMES.has(host) ||
+    hostsAddresses(host).some((one) => localAddress(one) === true) ||
     host === own ||
     host === label ||
     host.startsWith(`${label}.`)
@@ -951,34 +952,41 @@ function localAddress(host: string): boolean | null {
   );
 }
 
-let hostNames: Set<string> | null = null;
+/** The usual names of a loopback. */
+const LOCAL_NAMES = new Set([
+  "localhost",
+  "localhost.localdomain",
+  "localhost6",
+  "localhost6.localdomain6",
+  "ip6-localhost",
+  "ip6-loopback",
+]);
 
-/** The names of a loopback or this host's own address: the usual ones,
- *  and each /etc/hosts gives such an address. Read once. */
-function localNames(): Set<string> {
-  if (hostNames) return hostNames;
-  const names = new Set([
-    "localhost",
-    "localhost.localdomain",
-    "localhost6",
-    "localhost6.localdomain6",
-    "ip6-localhost",
-    "ip6-loopback",
-  ]);
-  let text = "";
-  try {
-    text = readFileSync("/etc/hosts", "utf8");
-  } catch {
-    // No hosts file: the usual names only.
+let hostsFile: Map<string, string[]> | null = null;
+
+/** The addresses /etc/hosts gives a name. The file is read once per
+ *  process; whether an address is this host's own is judged at each check,
+ *  since the addresses change while the process lives. */
+function hostsAddresses(name: string): string[] {
+  if (!hostsFile) {
+    hostsFile = new Map();
+    let text = "";
+    try {
+      text = readFileSync("/etc/hosts", "utf8");
+    } catch {
+      // No hosts file: the usual names only.
+    }
+    for (const line of text.split("\n")) {
+      const [address, ...aliases] = line.replace(/#.*/, "").trim().split(/\s+/);
+      for (const alias of aliases) {
+        const key = alias.toLowerCase().replace(/\.$/, "");
+        const addresses = hostsFile.get(key);
+        if (addresses) addresses.push(address.toLowerCase());
+        else hostsFile.set(key, [address.toLowerCase()]);
+      }
+    }
   }
-  for (const line of text.split("\n")) {
-    const [address, ...aliases] = line.replace(/#.*/, "").trim().split(/\s+/);
-    if (aliases.length && localAddress(address.toLowerCase()) === true)
-      for (const alias of aliases)
-        names.add(alias.toLowerCase().replace(/\.$/, ""));
-  }
-  hostNames = names;
-  return names;
+  return hostsFile.get(name) ?? [];
 }
 
 /** The lines of ssh's -o values, and a -F config the line gives. */

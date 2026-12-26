@@ -340,6 +340,53 @@ describe("ssh reads the remote line only where the host may be this box", () => 
   });
 });
 
+// Task f92287b8: the check runs in a process that lives for days, and a VPN
+// or a container changes the box's addresses meanwhile. In a child, which has
+// its own hosts file and its first check still to come. The file gives
+// vpn-name a second address, of another host.
+it("reads an /etc/hosts name as this box from the moment the box has its address", () => {
+  const child = Bun.spawnSync(
+    [
+      process.execPath,
+      "-e",
+      `const fs = (await import("node:fs")).default;
+const os = (await import("node:os")).default;
+const { syncBuiltinESMExports } = await import("node:module");
+const read = fs.readFileSync;
+fs.readFileSync = (path, ...rest) =>
+  path === "/etc/hosts"
+    ? "192.0.2.1 first\\n192.0.2.7 vpn-name vpn-alias # note\\n192.0.2.9 other vpn-name\\n"
+    : read(path, ...rest);
+const setAddresses = (...addresses) => {
+  os.networkInterfaces = () => ({
+    test0: addresses.map((address) => ({ family: "IPv4", address })),
+  });
+  syncBuiltinESMExports();
+};
+setAddresses("192.0.2.1");
+const { evaluateProposedAction } = await import(${JSON.stringify(join(import.meta.dir, "safety-policy.ts"))});
+const denied = () =>
+  ["first", "vpn-name", "vpn-alias", "other"].filter((host) =>
+    evaluateProposedAction(
+      { kind: "shell", command: "ssh " + host + " " + ${JSON.stringify(`'${P}'`)} },
+      { cwd: ${JSON.stringify(repo)} },
+    ).decision === "deny");
+const before = denied();
+setAddresses("192.0.2.1", "192.0.2.7");
+const during = denied();
+setAddresses("192.0.2.1");
+console.log(JSON.stringify({ before, during, after: denied() }));`,
+    ],
+    { env: process.env },
+  );
+  expect(child.exitCode, child.stderr.toString()).toBe(0);
+  expect(JSON.parse(child.stdout.toString())).toEqual({
+    before: ["first"],
+    during: ["first", "vpn-name", "vpn-alias"],
+    after: ["first"],
+  });
+});
+
 // The hex bytes of a typed line, as tmux send-keys -H takes them.
 const hex = (text: string) =>
   [...Buffer.from(text)].map((b) => b.toString(16).padStart(2, "0")).join(" ");
