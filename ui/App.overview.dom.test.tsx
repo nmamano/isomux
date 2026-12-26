@@ -7,11 +7,13 @@
 // ui/office/overview/OfficeOverview.dom.test.tsx. The setup is in
 // ui/test-support/chat-sidebar-fixture.tsx and overview-fixture.ts.
 
-import { expect, it, spyOn } from "bun:test";
+import { expect, it, jest, spyOn } from "bun:test";
+import type { View } from "./test-support/chat-sidebar-fixture.tsx";
 import { setUpDomTestFile } from "./test-support/dom.ts";
 
 setUpDomTestFile();
 
+const { act } = await import("@testing-library/react");
 const { activeRoom, press, setUpChatSidebarTests } =
   await import("./test-support/chat-sidebar-fixture.tsx");
 const {
@@ -20,15 +22,25 @@ const {
   lobbyShowing,
   overview,
   overviewTab,
-  wait,
   withReducedMotion,
 } = await import("./test-support/overview-fixture.ts");
 
 setUpChatSidebarTests();
 
-// The camera's pull back on open and its flight into a room take about
-// 520 ms; this is past both.
+// The camera's flight into a room takes about 520 ms; this is past it.
 const CAMERA_DONE_MS = 700;
+
+/** Starts a flight on fake timers, checks that the camera flies first, and
+ *  runs the clock past the flight. The test ends on fake timers; the harness
+ *  switches back after it (settleFakeTimers in dom.ts). */
+async function flyBack(view: View, start: () => Promise<void>) {
+  // happy-dom lays nothing out, so the open has no pull back to wait for.
+  expect(overview(view)?.dataset.camera).toBe("idle");
+  jest.useFakeTimers();
+  await start();
+  expect(overview(view)?.dataset.camera).toBe("flying");
+  await act(async () => void jest.advanceTimersByTime(CAMERA_DONE_MS));
+}
 
 it("the building tab opens the overview over the room, no tab active, and a second click flies back into the room", async () => {
   const view = await bootIn("r2");
@@ -41,11 +53,7 @@ it("the building tab opens the overview over the room, no tab active, and a seco
     expect(activeRoom(view)).toBeNull();
     // Like a room or the Lobby, the overview is no history step.
     expect(push).not.toHaveBeenCalled();
-    await wait(CAMERA_DONE_MS);
-    await clickTab(view);
-    // The camera flies first, as for a click on the room.
-    expect(overview(view)?.dataset.camera).toBe("flying");
-    await wait(CAMERA_DONE_MS);
+    await flyBack(view, () => clickTab(view));
     expect(overview(view)).toBeNull();
     expect(activeRoom(view)).toBe("r2");
   } finally {
@@ -54,15 +62,10 @@ it("the building tab opens the overview over the room, no tab active, and a seco
   view.unmount();
 });
 
-// Quarantined (task 8009ed74): the file goes over the 5 s cap on a busy box.
-it.skip("Esc flies back into the room the member came from, then closes the overview", async () => {
+it("Esc flies back into the room the member came from, then closes the overview", async () => {
   const view = await bootIn("r2");
   await clickTab(view);
-  await wait(CAMERA_DONE_MS);
-  await press("Escape");
-  // The camera flies first, as for a click.
-  expect(overview(view)?.dataset.camera).toBe("flying");
-  await wait(CAMERA_DONE_MS);
+  await flyBack(view, () => press("Escape"));
   expect(overview(view)).toBeNull();
   expect(activeRoom(view)).toBe("r2");
   view.unmount();
