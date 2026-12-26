@@ -10,12 +10,18 @@
 // the member's route of that chat, so a group the bot was added to later
 // reaches no agent until the member routes it. One bot belongs to one
 // member: two pollers of one bot split its updates.
+//
+// A connect replaces the bot while the old loop may still hold a batch, for
+// example during a download. The old loop hands that batch over when its bot
+// is another one (Telegram gives it to nobody else), and leaves it to the new
+// loop when the bot is the same. After a disconnect it hands nothing over.
 
 import type { Attachment } from "../../shared/types.ts";
 import type { TelegramApi, TelegramSendFile, TelegramUpdate } from "./api.ts";
 import { createTelegramApi } from "./api.ts";
 import { buildTelegramBlock } from "./block.ts";
 import { formatMessagingSenderPrefix } from "../../shared/identity.ts";
+import type { IdRing } from "../whatsapp/routes-store.ts";
 import { createTelegramInbound } from "./inbound.ts";
 import { createTelegramPollLoop, type TelegramPollLoop } from "./transport.ts";
 import type { TelegramClock } from "./transport.ts";
@@ -102,6 +108,16 @@ interface MemberRuntime {
   status: TelegramBotStatus;
 }
 
+// What a member has from a connect or the boot to the disconnect; a connect
+// of another bot keeps it.
+interface MemberRecord {
+  // One ring for every loop, so two loops never both deliver a message.
+  seen: IdRing;
+  current: MemberRuntime;
+  // The current loop, and the replaced ones that still hold a batch.
+  loops: Set<TelegramPollLoop>;
+}
+
 export interface TelegramSupervisor {
   // Start a loop for every member with a stored bot.
   boot(): void;
@@ -130,7 +146,7 @@ export interface TelegramSupervisor {
 export function createTelegramSupervisor(
   deps: TelegramSupervisorDeps,
 ): TelegramSupervisor {
-  const runtimes = new Map<string, MemberRuntime>();
+  const records = new Map<string, MemberRecord>();
   const apiFor = deps.api ?? ((token: string) => createTelegramApi(token));
 
   function botView(member: MemberRuntime): TelegramBot {
@@ -153,12 +169,14 @@ export function createTelegramSupervisor(
     return row && !row.dead && deps.check(userId, row) === null ? row : null;
   }
 
-  // Stops a member's loop; the open poll is aborted at once.
-  function stop(userId: string): void {
-    const member = runtimes.get(userId);
-    if (!member) return;
-    member.loop.stop();
-    runtimes.delete(userId);
+  // Ends a member's loop for a new bot or none; the open poll is aborted at
+  // once. The loop stays in the record until its batch is done.
+  function retire(userId: string): void {
+    const record = records.get(userId);
+    if (!record) return;
+    const { loop } = record.current;
+    loop.retire();
+    void loop.settled().then(() => record.loops.delete(loop));
   }
 
   // The member other than userId whose stored bot has this bot id.
@@ -170,10 +188,15 @@ export function createTelegramSupervisor(
     return null;
   }
 
-  function start(userId: string, bot: StoredTelegramBot): MemberRuntime {
+  function start(userId: string, bot: StoredTelegramBot): void {
     const api = apiFor(bot.token);
-    const seen = openSeenRing(deps.stateRoot, userId);
+    const seen =
+      records.get(userId)?.seen ?? openSeenRing(deps.stateRoot, userId);
     const inbound = createTelegramInbound({
+      botId: bot.id,
+      mayHandOver: () =>
+        records.get(userId) === record &&
+        (record.current === member || record.current.bot.id !== bot.id),
       route: (chat) => routeOf(userId, chat),
       seen,
       deliver: (route, line, attachments) =>
@@ -236,9 +259,15 @@ export function createTelegramSupervisor(
         onError: (error) => deps.onError?.(userId, error),
       }),
     };
-    runtimes.set(userId, member);
+    const record: MemberRecord = records.get(userId) ?? {
+      seen,
+      current: member,
+      loops: new Set(),
+    };
+    record.current = member;
+    record.loops.add(member.loop);
+    records.set(userId, record);
     member.loop.start();
-    return member;
   }
 
   return {
@@ -250,7 +279,7 @@ export function createTelegramSupervisor(
     },
 
     status(userId) {
-      const member = runtimes.get(userId);
+      const member = records.get(userId)?.current;
       if (member) return botView(member);
       const bot = readBot(deps.stateRoot, userId);
       return bot
@@ -275,26 +304,29 @@ export function createTelegramSupervisor(
         addedAt: deps.now(),
       };
       if (holderOf(bot.id, userId) !== null) throw new TelegramBotTakenError();
+      // Another bot's offset means nothing to this one. It goes first: a
+      // crash after it leaves the old bot, which only gets its unread updates
+      // again. The old loop ends after the writes, so a failed one leaves it
+      // at work.
+      if (readBot(deps.stateRoot, userId)?.id !== bot.id)
+        writeOffset(deps.stateRoot, userId, 0);
+      writeBot(deps.stateRoot, userId, bot);
       // The member's own bot, the same or another: it is replaced, so one
       // poll is open at any time.
-      stop(userId);
-      const previous = readBot(deps.stateRoot, userId);
-      writeBot(deps.stateRoot, userId, bot);
-      // Another bot's offset means nothing to this one.
-      if (previous && previous.id !== bot.id)
-        writeOffset(deps.stateRoot, userId, 0);
+      retire(userId);
       start(userId, bot);
-      return botView(runtimes.get(userId)!);
+      return botView(records.get(userId)!.current);
     },
 
     disconnect(userId) {
-      stop(userId);
+      retire(userId);
+      records.delete(userId);
       removeBot(deps.stateRoot, userId);
       emit(userId, null);
     },
 
     canSend(userId) {
-      const member = runtimes.get(userId);
+      const member = records.get(userId)?.current;
       if (member) return member.status.state !== "dead";
       return readBot(deps.stateRoot, userId) !== null;
     },
@@ -304,7 +336,7 @@ export function createTelegramSupervisor(
     },
 
     async send(userId, route, text, replyTo, files) {
-      const member = runtimes.get(userId);
+      const member = records.get(userId)?.current;
       const api =
         member?.api ??
         (() => {
@@ -329,11 +361,10 @@ export function createTelegramSupervisor(
     },
 
     async shutdown() {
-      for (const member of runtimes.values()) member.loop.stop();
-      await Promise.all(
-        [...runtimes.values()].map((member) => member.loop.settled()),
-      );
-      runtimes.clear();
+      const loops = [...records.values()].flatMap((r) => [...r.loops]);
+      for (const loop of loops) loop.stop();
+      await Promise.all(loops.map((loop) => loop.settled()));
+      records.clear();
     },
   };
 }

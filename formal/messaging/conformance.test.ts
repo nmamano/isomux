@@ -1,4 +1,5 @@
-// The conformance block of MessagingRoutes.tla against the server.
+// The conformance blocks of MessagingRoutes.tla and TelegramPoll.tla against
+// the server.
 //
 // WHO_MAY is the model's table of which of the route member's own identities
 // may change a route (turn the Send step off, set the prefix, move it to
@@ -25,6 +26,9 @@
 // must make none (the model's Marked). A change to an agent (a kill, another
 // manager, Chat stop) runs checkAgent on the routes, as the office's
 // onAgentFitChanged hook does (server/office-managers.ts).
+//
+// KEY_SCOPE (TelegramPoll.tla) is what the real updateKey makes of one chat
+// and message id that two bots report, per chat type.
 //
 // Who may answer a draft (only the route's member, signed in) is a handler
 // predicate (server/routes/handlers/asks-answer.ts draftAnswerer), pinned in
@@ -59,6 +63,7 @@ import { openIdRing } from "../../server/whatsapp/routes-store.ts";
 import { openChatLog } from "../../server/whatsapp/chat-log.ts";
 import type { TelegramReplyMode } from "../../shared/telegram.ts";
 import type { TelegramApi } from "../../server/telegram/api.ts";
+import { updateKey } from "../../server/telegram/inbound.ts";
 import { createTelegramReplies } from "../../server/telegram/replies.ts";
 import { createTelegramRoutes } from "../../server/telegram/routes.ts";
 import { createTelegramSupervisor } from "../../server/telegram/supervisor.ts";
@@ -77,16 +82,19 @@ import { parseConformanceBlock, strings, stringSet } from "../tla-literal.ts";
 
 const SPEC = readFileSync(join(import.meta.dir, "MessagingRoutes.tla"), "utf8");
 const DEFS = parseConformanceBlock(SPEC);
+const POLL_DEFS = parseConformanceBlock(
+  readFileSync(join(import.meta.dir, "TelegramPoll.tla"), "utf8"),
+);
 
-function def(name: string) {
-  const value = DEFS.get(name);
+function def(name: string, defs = DEFS) {
+  const value = defs.get(name);
   if (!value) throw new Error(`${name} is not in the conformance block`);
   return value;
 }
 
 // A set of tuples of strings, each row joined by a space and sorted.
-function rows(name: string): string[] {
-  const table = def(name);
+function rows(name: string, defs = DEFS): string[] {
+  const table = def(name, defs);
   if (table.kind !== "set") throw new Error(`${name}: expected a set`);
   return table.items.map((row) => strings(row, name).join(" ")).sort();
 }
@@ -952,6 +960,31 @@ describe("MessagingRoutes.tla SEND_ANSWERS", () => {
           });
       }
       expect({ app, sending: model }).toEqual({ app, sending: sending.sort() });
+    }
+  });
+});
+
+// --- KEY_SCOPE ----------------------------------------------------------------
+
+describe("TelegramPoll.tla KEY_SCOPE", () => {
+  it("equals what the real updateKey names in each chat type of Telegram, for a message and for an edit", () => {
+    // The Bot API's chat types.
+    const types = ["private", "group", "supergroup", "channel"];
+    for (const kind of ["message", "edited_message"] as const) {
+      const keyOf = (botId: string, type: string) =>
+        updateKey(botId, {
+          update_id: 1,
+          [kind]: { message_id: 5, date: 1, chat: { id: 77, type } },
+        });
+      const real = types.map((type) => {
+        const [a, b] = [keyOf("111", type), keyOf("222", type)];
+        expect([typeof a, typeof b]).toEqual(["string", "string"]);
+        return `${type} ${a === b ? "chat" : "bot"}`;
+      });
+      expect({ kind, rows: rows("KEY_SCOPE", POLL_DEFS) }).toEqual({
+        kind,
+        rows: real.sort(),
+      });
     }
   });
 });

@@ -2,8 +2,10 @@
 //   bot.json     - the connected bot and its token (a credential store:
 //                  server/credential-store-paths.ts, excluded from backups)
 //   routes.json  - the chats routed to agents
-//   offset.json  - the next update id the poll loop asks for
-//   seen.json    - the last updates delivered, against a repeat
+//   offset.json  - the next update id the poll loop asks for, of the bot in
+//                  bot.json
+//   seen.json    - the last updates delivered, by any bot the member had
+//                  since the last disconnect, against a repeat
 //   chats.json   - the chats the bot has seen, newest first, capped
 //   sent.json    - the reply drafts that went out, against a second Send
 // Files are 0600 and written atomically. A file that does not parse reads as

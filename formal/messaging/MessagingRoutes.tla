@@ -905,7 +905,7 @@ MessagingGone ==
                                        THEN [route[r] EXCEPT !.ex = FALSE]
                                        ELSE route[r]]
   \* On Telegram an update in flight survives disconnect(), but its second
-  \* lookup reads the deleted routes and drops it: the same as this reset.
+  \* look (mayHandOver) drops it: the same as this reset.
   /\ pending' = IF Bug("keepRoutes") THEN pending ELSE [c \in Chats |-> NoMsg]
   /\ UNCHANGED <<manager, alive, access, unfit, missed, online, draft, ring,
                  dedup, unsure, excused, out, told, stepAsk, bad, wit, nOut,

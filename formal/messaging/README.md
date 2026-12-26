@@ -7,7 +7,9 @@
 - A Postpone, a Rewrite, a Don't send, a withdrawal or a route removal sends nothing.
 - Only the member takes the Send step away.
 
-The model copies these parts of the code:
+`TelegramPoll.tla` is a second, small model: the Telegram poll loop, its read position and its seen list while a member changes the bot. TLC checks that the new bot's messages reach the agent, each one once ([below](#the-telegram-poll-model)).
+
+The first model copies these parts of the code:
 
 - the reply and the answer of `server/messaging/replies.ts`, `server/whatsapp/replies.ts`, `server/discord/replies.ts` (with `placeOf`) and `server/telegram/replies.ts`;
 - the live check, `checkAgent` and the dead mark of `server/whatsapp/routes.ts`, `server/discord/routes.ts` and `server/telegram/routes.ts`;
@@ -25,7 +27,7 @@ formal/messaging/check.sh              # every model, witness, mutant, gap, limi
 formal/messaging/check.sh MRDraftsWa   # one model (a .cfg name)
 ```
 
-It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS`, `TLC_HEAP` and `TLC_DISK_MB` work as in the other models. The whole run takes about 1 hour 45 minutes with 6 workers, by the load on the machine. CI does not run it. `conformance.test.ts` runs in the normal test suite.
+A cfg whose name starts with `TP` checks `TelegramPoll.tla`, the others check `MessagingRoutes.tla`. It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS`, `TLC_HEAP` and `TLC_DISK_MB` work as in the other models. The whole run takes about 1 hour 45 minutes with 6 workers, by the load on the machine. CI does not run it. `conformance.test.ts` runs in the normal test suite.
 
 ## What the model holds
 
@@ -106,6 +108,47 @@ The route records who last set its mode and who last set its prefix. A reply at 
 - `earlyMarkOnlyForRestart`: in `MRDraftsWa` (no restart), `AgentToldTruth` holds without the early mark, because a reply that went out is in the sent ring or marked by its 504. `MRDraftsDc` gives the same result. The run costs 25 minutes, so `check.sh` leaves it out.
 - `restartDc`: on Discord a restart with a Send on its way does not send twice, because Discord keeps the nonce.
 
+## The Telegram poll model
+
+`TelegramPoll.tla` copies the loop of `server/telegram/transport.ts`, the hand-over and `updateKey` of `server/telegram/inbound.ts`, and `connect`, `disconnect` and `mayHandOver` of `server/telegram/supervisor.ts`. The chat's route exists at every step: `MessagingRoutes.tla` has the route rules.
+
+- **Telegram** keeps the updates of each bot until a poll asks from a higher position, then forgets the lower ones. It ends an open poll of a bot when another poll of that bot starts. It numbers private messages per bot, and the posts of a supergroup once for all bots (`KEY_SCOPE`).
+- **The loop** polls, gets a batch, looks at each message, downloads its file, looks again and hands it over. Then it writes the position.
+- **The member** connects another bot or the same one again, and disconnects, at any step. A replaced loop that holds a batch goes on: it hands the batch over when another bot took its place, and leaves it to the new loop when the bot is the same.
+- **The office** restarts at any step, also between the two writes of a connect.
+
+| Model      | Private messages per bot | Changes | Loops at once | Distinct states | Time |
+| ---------- | ------------------------ | ------- | ------------- | --------------- | ---- |
+| `TPChange` | 1                        | 3       | 4             | 4,423,124       | 43 s |
+| `TPBatch`  | 2                        | 2       | 3             | 2,762,144       | 28 s |
+
+A change is a connect, a disconnect or a restart. Both models have 2 bots and 1 supergroup post that both get. `TPChange` with 2 private messages per bot also passed (103,067,237 states, 22 minutes); `check.sh` leaves it out.
+
+| Property                 | What it says                                                                                 |
+| ------------------------ | -------------------------------------------------------------------------------------------- |
+| `NoneForgotten`          | Telegram forgets no message that no agent got.                                               |
+| `HeardOnce`              | A message reaches the agent at most once between two disconnects.                            |
+| `NothingAfterDisconnect` | After a disconnect, the old loop hands nothing over.                                         |
+| `OnePoll`                | No two polls of one bot are open. Telegram would end one with a 409, and the bot would stop. |
+
+Each fault that task 7826d9bd fixed is a mutant:
+
+- `retiredWrites`: a replaced loop writes its position over the new bot's. The new bot then asks only for later messages, and Telegram forgets the ones before.
+- `keyNoBot`: the seen list does not name the bot, so the first private messages to the new bot look like repeats.
+- `retiredPolls`: a replaced or disconnected loop polls again.
+- `noSecondLook`: two loops that download the same message both hand it over.
+- `noDisconnectCheck`: a loop hands its batch over after the disconnect.
+- `botFirst`: a connect writes `bot.json` before the position, and a restart between the two leaves the new bot with the old position.
+
+`botInSharedKey` is the opposite mistake: with the bot in a supergroup's key, a post that both bots got arrives twice. The hold `oldLoopKeeps` lets a replaced loop of the same bot hand over too. Every property holds, because the seen list keeps it to one. The code still leaves the message to the new loop, because the old token may be revoked, and then the old loop cannot get the file. The model has no files that fail; `server/telegram/bot-change.test.ts` pins that case.
+
+Limits:
+
+- A basic group that holds both bots numbers its messages per bot. A message that the old bot handed over and that still waits for the new bot arrives twice, and nothing in the two updates links them. The model has no such group.
+- An office restart during the last batch of a replaced bot, or a change to another bot right after the same bot was connected again, leaves that batch at Telegram with the old bot. It arrives when that bot is connected again within the time that Telegram keeps updates.
+- A disconnect deletes the position and the seen list. A bot connected again after it can repeat a message that Telegram still holds.
+- How Telegram numbers messages comes from its API documentation. The answer of the real Bot API to a position that is too high was not tried.
+
 ## Limits
 
 - **inFlight.** A Send that has started goes out even if the route is removed, moved or killed before it reaches the wire. The WhatsApp bridge got its new allowlist after the send command; Discord does not check again. The member pressed Send in each case. `NoWireAfterChange` shows it.
@@ -119,8 +162,9 @@ Accepted: when an office owner is removed, the routes stay live between the agen
 
 ## What the tests pin
 
-`conformance.test.ts` compares the conformance block with the code:
+`conformance.test.ts` compares the conformance blocks with the code:
 
+- `KEY_SCOPE` with the real `updateKey`, per chat type;
 - `WHO_MAY` and `REPLIERS` with `authorizeRoute` over the real route declarations, in both directions;
 - `REPLY_BY_MODE`, `SEND_AFTER` and `SEND_ANSWERS` with the real `reply()` and `answer()` of each app, over real routes, a real ask store and a real sent ring (only the bridge send, the Discord post and the Telegram Bot API call are fakes);
 - that the text that goes out is the prefix at Send time and the draft's text, and that a second Send after one went out sends nothing;

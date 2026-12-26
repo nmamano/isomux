@@ -58,15 +58,22 @@
       }
     },
     {
+      "path": "server/telegram/transport.ts",
+      "symbols": {
+        "createTelegramPollLoop": "600d206787db167626381ea4f8fe1b9b2b385e932dbefd474f18e324dd4e1990"
+      }
+    },
+    {
       "path": "server/telegram/inbound.ts",
       "symbols": {
-        "createTelegramInbound": "915375efac6a20944d79f08f0c2dca0915551c2922b2cebc59bfe5077f0526f8"
+        "createTelegramInbound": "4e268a996dff78ab9c6bb31ca6339df54025049380dd0eb391f625ab5929e07e",
+        "updateKey": "75984e26544811d3161f74db6eeed24a7b1d5c7f9c0f2dd196850771aaf25ce3"
       }
     },
     {
       "path": "server/telegram/supervisor.ts",
       "symbols": {
-        "createTelegramSupervisor": "a15013d632bc32e403c41f676d65cd3255892274b8849e1b8acda8e05acef154"
+        "createTelegramSupervisor": "8d1cfe169ebd8217dffe778e61d472659dbc2c4b9b1fc5674b12e7ca6a897ac4"
       }
     },
     {
@@ -84,7 +91,7 @@
     {
       "path": "server/routes/handlers/asks.ts",
       "symbols": {
-        "askHandlers": "e5e3f55fba84ae9443aab7addc10207f540ad9eead58ef063d46a6a96a994225"
+        "askHandlers": "586b606668d9691f27cbb34dafc15761d430197a01ba387faae05b5eab3f784c"
       }
     },
     {
@@ -105,8 +112,8 @@
     {
       "path": "server/office-users-routes.ts",
       "symbols": {
-        "createUsersRoutes": "691150e19e11c1a8bb4621bf90e1ccd74838ae2d6574c879889d7dbc60635696",
-        "createUsersRoutes.giveBackFromHeir": "2545831528e488cd510248870b72adf6a3d7d6e7bccadf0281db9a60b208afff"
+        "createUsersRoutes": "1349a06c14943eb382844a095115261cf1072597a280e7e3e2e07f8fca907832",
+        "createUsersRoutes.giveBackFromHeir": "8a9e6c041441518bae1a4647c5c97d2f897c11583bd9f77c74b456e739caceaf"
       }
     },
     {

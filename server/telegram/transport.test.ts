@@ -52,7 +52,9 @@ function harness(
     seconds: number,
     signal: AbortSignal,
   ) => Promise<TelegramUpdate[]>,
-  deliver: (updates: readonly TelegramUpdate[]) => void = () => {},
+  deliver: (
+    updates: readonly TelegramUpdate[],
+  ) => void | Promise<void> = () => {},
 ) {
   const clock = fakeClock();
   const written: number[] = [];
@@ -217,4 +219,80 @@ describe("createTelegramPollLoop", () => {
     expect(clock.pendingTimers()).toBe(0);
     expect(statuses).not.toContain("dead:crash_loop");
   });
+
+  // The loop ends while a batch is handed over. The office's stop keeps the
+  // position of a batch that got through; a retired loop's position belongs to
+  // another bot by then, or to nobody. Fourteen failures come first, so that
+  // one more failure would report crash_loop.
+  for (const { ends, outcome, written } of [
+    { ends: ["stop"], outcome: "taken", written: [8] },
+    { ends: ["stop"], outcome: "failed", written: [] },
+    { ends: ["retire"], outcome: "taken", written: [] },
+    { ends: ["retire"], outcome: "failed", written: [] },
+    { ends: ["retire", "stop"], outcome: "taken", written: [] },
+  ] as const)
+    test(`${ends.join(" then ")} during a hand-over that is ${outcome}: writes ${written.length} positions, reports nothing and polls no more`, async () => {
+      let polls = 0;
+      let deliveries = 0;
+      const gate = Promise.withResolvers<void>();
+      const h = harness(
+        async () => {
+          polls += 1;
+          return [update(7)];
+        },
+        () => {
+          deliveries += 1;
+          if (deliveries < TELEGRAM_MAX_FAILURES)
+            throw new Error("agent refused");
+          return gate.promise;
+        },
+      );
+      h.loop.start();
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      while (deliveries < TELEGRAM_MAX_FAILURES) await h.clock.advance(60_000);
+      expect(h.statuses).toEqual([]);
+
+      for (const end of ends) h.loop[end]();
+      if (outcome === "taken") gate.resolve();
+      else gate.reject(new Error("agent refused"));
+      await h.loop.settled();
+      await h.clock.advance(60_000);
+      expect(h.written).toEqual([...written]);
+      expect(h.statuses).toEqual([]);
+      expect(h.clock.pendingTimers()).toBe(0);
+      expect(polls).toBe(TELEGRAM_MAX_FAILURES);
+    });
+
+  for (const [after, first] of [
+    ["an empty answer", async () => []],
+    [
+      "a failed poll",
+      async () => {
+        throw new TelegramApiError("network", "socket");
+      },
+    ],
+  ] as [string, () => Promise<TelegramUpdate[]>][])
+    test(`settled waits for the hand-over of the cycle after ${after}`, async () => {
+      const gate = Promise.withResolvers<void>();
+      let polls = 0;
+      const h = harness(
+        async () => {
+          polls += 1;
+          return polls === 1 ? await first() : [update(7)];
+        },
+        (updates) => (updates.length > 0 ? gate.promise : undefined),
+      );
+      h.loop.start();
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      await h.clock.advance(60_000);
+      expect(polls).toBe(2);
+      h.loop.stop();
+      let settled = false;
+      const wait = h.loop.settled().then(() => (settled = true));
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      expect(settled).toBe(false);
+      gate.resolve();
+      await wait;
+      expect(h.written).toEqual([8]);
+    });
 });

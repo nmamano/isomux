@@ -2,6 +2,8 @@
 //
 // One message becomes one line of a data block (server/telegram/block.ts)
 // to the agent of the chat's route. The rules, in order:
+//   * a loop whose bot the member disconnected, or connected again, hands
+//     nothing over and writes nothing (mayHandOver);
 //   * an update already delivered is dropped (the offset and the seen ring
 //     are two belts: a crash between the delivery and the offset write
 //     repeats it);
@@ -10,10 +12,11 @@
 //   * a chat with no live route is ignored: a stranger who found the bot
 //     reaches no agent;
 //   * the bot's own messages, and other bots', are dropped;
-//   * an attachment is downloaded; then the chat's route is looked up and
-//     checked again, and the file is saved in that route's agent's files and
-//     sent with the delivery; the line names it. A Telegram file link holds
-//     the bot token, so it never reaches the agent;
+//   * an attachment is downloaded; then the first two rules run again, the
+//     chat's route is looked up and checked again, and the file is saved in
+//     that route's agent's files and sent with the delivery; the line names
+//     it. A Telegram file link holds the bot token, so it never reaches the
+//     agent;
 //   * a group that Telegram upgrades to a supergroup gets a new chat id: its
 //     route and its chats-seen row move to the new id.
 //
@@ -27,6 +30,12 @@ import type { TelegramMessage, TelegramUpdate, TelegramUser } from "./api.ts";
 import type { TelegramBlockLine } from "./block.ts";
 
 export interface TelegramInboundDeps {
+  // The bot these updates come from.
+  botId: string;
+  // Whether this bot's loop may hand a message over now: the member did not
+  // disconnect it, and no newer loop of the same bot reads it (Telegram
+  // offers the message to that one again, and its token is the good one).
+  mayHandOver(): boolean;
   route(chat: string): TelegramRoute | null;
   seen: IdRing;
   // Hands one line and its saved files to the route's agent; false when the
@@ -52,13 +61,20 @@ export interface TelegramInbound {
   handle(updates: readonly TelegramUpdate[]): Promise<void>;
 }
 
-// The id that decides "already delivered": chat and message id (Telegram
-// numbers per chat), and whether it is an edit.
-export function updateKey(update: TelegramUpdate): string | null {
+// The id that decides "already delivered": chat and message id, and whether
+// it is an edit. Telegram numbers the messages of private chats and basic
+// groups per bot, so there two bots repeat an id. A supergroup or a channel
+// has one numbering for all: there the id finds what another bot delivered.
+export function updateKey(
+  botId: string,
+  update: TelegramUpdate,
+): string | null {
   const message = update.message ?? update.edited_message;
   if (!message) return null;
   const edit = update.edited_message ? "e" : "m";
-  return `${edit}:${message.chat.id}:${message.message_id}:${message.edit_date ?? 0}`;
+  const { id, type } = message.chat;
+  const chat = type === "private" || type === "group" ? `${botId}/${id}` : id;
+  return `${edit}:${chat}:${message.message_id}:${message.edit_date ?? 0}`;
 }
 
 function senderName(user: TelegramUser | undefined): string {
@@ -106,7 +122,8 @@ export function createTelegramInbound(
   deps: TelegramInboundDeps,
 ): TelegramInbound {
   async function one(update: TelegramUpdate): Promise<void> {
-    const key = updateKey(update);
+    if (!deps.mayHandOver()) return;
+    const key = updateKey(deps.botId, update);
     if (!key || deps.seen.has(key)) return;
     const message = update.message ?? update.edited_message;
     if (!message) return;
@@ -145,6 +162,10 @@ export function createTelegramInbound(
     const bytes = file
       ? await deps.download(file.fileId).catch(() => null)
       : null;
+
+    // During the download the bot may have changed, and another loop may have
+    // delivered this message.
+    if (!deps.mayHandOver() || deps.seen.has(key)) return;
 
     // The route may have changed during the download: the route that takes
     // the chat now, after its check, gets the line and the file, with no
