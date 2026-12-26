@@ -98,29 +98,36 @@ Times: 4 TLC workers on a desktop box, 2026-12-06, with Isomux CI running beside
 
 When the manager of a killed agent has their own OS user, `revive()` waits for that user's runner to look at the folder. `Lifecycle.tla` takes a revive as one step; `Seats.tla` splits it in two: `Begin` (the checks before the wait) and `End` (the checks after it, and the join, with no wait between them). Two revives run at once, over two killed agents, a spawn slot, two rooms and two desks a room. `JOIN_CHECKS` lists what `revive()` reads again in `End`; `conformance-seats.test.ts` drives the server for each entry.
 
+A kill is two steps as well: `Kill` takes the agent out of the office, and `KillEnd` comes when its old session has ended: the browsers hear of the kill, and the agent's key files go. `JOIN_WAITS` says that `End` comes only when no kill of the agent is under way. The wait is bounded: 15 s for the session, and then 60 s for the key files when the runner of the manager's OS user does not answer.
+
 | Property          | Claim                                                                                                                        |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `OneSession`      | An agent has at most one open engine session, and none when it is not live.                                                  |
+| `OneSession`      | An agent has at most one engine session, an old one that a kill still waits for included, and no other when it is not live.  |
+| `ShownRight`      | The browsers show a live agent as live, and any other agent as not live once no kill of it is under way.                     |
+| `KeysStay`        | A live agent has the key files that its start wrote.                                                                         |
 | `OneAtADesk`      | Two live agents never have the same desk.                                                                                    |
 | `OneName`         | Two live agents never have the same name.                                                                                    |
 | `LandsWhereAsked` | A revive lands in the room its caller asked for: the route checked the caller's access to that room only.                    |
 | `FolderLookedFor` | The folder looked at is the one in the history entry at the join, with the home of that moment.                              |
 | `LastRoomAllowed` | The agent's last room at the join is the one the route checked the caller for (`reviveLastRoomAccess`), and it still exists. |
 
-The history entry is compared whole. The model's entry has the folder, the last room and whether the agent is killed; the server's has more fields (`killedAt` too), so the server refuses in more cases, never in fewer.
+The history entry is compared whole. The model's entry has the folder, the last room and whether the agent is killed; the server's has more fields (`killedAt` too), so the server refuses in more cases, never in fewer. One of them: a revive that waits while another one brings the agent back and it is killed again finds another `killedAt`, and is refused with or without `JOIN_WAITS`.
 
-`Seats` bounds a behaviour to 7 steps (`MaxSteps`): 771,390 distinct states, 1.5 min with one worker. Its mutants take checks out of `JOIN_CHECKS`:
+`Seats` bounds a behaviour to 8 steps (`MaxSteps`): 3,324,523 distinct states, about 35 s with three workers. Its mutants take entries out of `JOIN_CHECKS` and `JOIN_WAITS`:
 
-| Mutant             | Check taken out        | Fails             | Trace                                     |
-| ------------------ | ---------------------- | ----------------- | ----------------------------------------- |
-| `noAliveCheck`     | alive, entry and name  | `OneSession`      | begin > begin > join > join               |
-| `noEntryCheck`     | the history entry      | `FolderLookedFor` | begin > begin > join > edit > kill > join |
-| `noEntryCheckRoom` | the history entry      | `LastRoomAllowed` | begin > begin > join > kill > join        |
-| `noHomeCheck`      | the manager's home     | `FolderLookedFor` | begin > new home > join                   |
-| `noLastRoomExists` | the last room exists   | `LastRoomAllowed` | begin > close the room > join             |
-| `noRoomCheck`      | the target room exists | `LandsWhereAsked` | begin > close the room > join             |
-| `noDeskCheck`      | the desk is free       | `OneAtADesk`      | begin > spawn > join                      |
-| `noNameCheck`      | the name is free       | `OneName`         | begin > spawn > join                      |
+| Mutant              | Taken out              | Fails             | Trace                                                       |
+| ------------------- | ---------------------- | ----------------- | ----------------------------------------------------------- |
+| `noAliveCheck`      | alive, entry and name  | `OneSession`      | begin > begin > join > join                                 |
+| `noEntryCheck`      | the history entry      | `FolderLookedFor` | begin > begin > join > edit > kill > end of the kill > join |
+| `noEntryCheckRoom`  | the history entry      | `LastRoomAllowed` | begin > begin > join > kill > end of the kill > join        |
+| `noHomeCheck`       | the manager's home     | `FolderLookedFor` | begin > new home > join                                     |
+| `noLastRoomExists`  | the last room exists   | `LastRoomAllowed` | begin > close the room > join                               |
+| `noRoomCheck`       | the target room exists | `LandsWhereAsked` | begin > close the room > join                               |
+| `noDeskCheck`       | the desk is free       | `OneAtADesk`      | begin > spawn > join                                        |
+| `noNameCheck`       | the name is free       | `OneName`         | begin > spawn > join                                        |
+| `noKillWaitSession` | the wait for a kill    | `OneSession`      | spawn > kill > begin > join                                 |
+| `noKillWaitShown`   | the wait for a kill    | `ShownRight`      | spawn > kill > begin > join > end of the kill               |
+| `noKillWaitKeys`    | the wait for a kill    | `KeysStay`        | spawn > kill > begin > join > end of the kill               |
 
 ## Removal
 
@@ -179,6 +186,8 @@ An access change was judged only when it was asked for (task 0ea00f09). A change
 
 A removal passed what the member had, then waited, then deleted the record (task 8c96f4bc). What the member or a request of theirs made in that time stayed: a schedule that went on running, a webhook, an agent or an app with no owner, a bot token that each start used again. A late change could turn a schedule on after it passed to the heir, with the member's prompt. The gate is the fix; without it (`noGate`) `NoOrphan` and `NoLeftCredential` break.
 
+A revive did not wait for a kill of the same agent that was still under way (task 24e57d96). The kill then told the browsers that the live agent was gone, and removed the key files that the revive had written. `JOIN_WAITS` is the fix; without it `ShownRight`, `KeysStay` and `OneSession` break.
+
 A revive checked nothing again after its wait (task 669f1537). So two revives of one agent opened two engine sessions, two agents got one desk or one name, and a revive into a room that closed in the wait put the agent in another room, which its caller never asked for. `JOIN_CHECKS` is the fix; the old code is the empty set, and it breaks every property of `Seats`.
 
 The model found that a run start checked no limits for a schedule whose maker was killed: an owner moved the maker below Standard (or made its mode stricter), its runs were refused, and after the kill they started again. Task 84233109 fixed it: a run start now checks a killed maker's kill-time limits (`SCHEDULE_MAKER`), and the mutant `noKilledMakerCheck` puts the old code back. No gap is left (`KnownGaps` is empty in every model).
@@ -216,11 +225,11 @@ Three runs must stay green (`holds`). `noAliveCheckAlone` on `Seats`: a live age
 
 ## Witnesses
 
-Each witness is a step that must be reachable; `check.sh` checks it as an invariant TLC must find violated: a revive, a revive that the ceiling moved below its kill-time stop, a revive by a privileged agent, a move down of a killed agent's twin, a killed agent passed to the heir, an id row whose killed holder's name a live agent has, a claim of a name row, a rename that carries the agent's task, a run of a live and of a killed maker's schedule, a run of a killed maker's schedule above its moved-down twin (`ScheduleStrict`), a manager change, a route delivery, a delivery after a demote and one through the owner bypass, a webhook delivery, an app call with the owner reach, a spawn by an agent, and a kill by a spawner without `agent:manage`. For `Seats`: a join, a join at another free desk than the first check found, and a refusal by each check. For `Ceiling`: a member's change that the ceiling lowered, a move down that found the agent lower, a raise that did not land because the engine cannot run at the ceiling, a manager change with a second lap, one refused after its own move down, and an undo that gave a stop back.
+Each witness is a step that must be reachable; `check.sh` checks it as an invariant TLC must find violated: a revive, a revive that the ceiling moved below its kill-time stop, a revive by a privileged agent, a move down of a killed agent's twin, a killed agent passed to the heir, an id row whose killed holder's name a live agent has, a claim of a name row, a rename that carries the agent's task, a run of a live and of a killed maker's schedule, a run of a killed maker's schedule above its moved-down twin (`ScheduleStrict`), a manager change, a route delivery, a delivery after a demote and one through the owner bypass, a webhook delivery, an app call with the owner reach, a spawn by an agent, and a kill by a spawner without `agent:manage`. For `Seats`: a join, a join of a revive that began during a kill, a join at another free desk than the first check found, and a refusal by each check. For `Ceiling`: a member's change that the ceiling lowered, a move down that found the agent lower, a raise that did not land because the engine cannot run at the ceiling, a manager change with a second lap, one refused after its own move down, and an undo that gave a stop back.
 
 ## Left out
 
 - In `Ceiling`: the folder rules' part of the ceiling (`server/member-ceiling.test.ts`), an agent that a restore or a start finds above the ceiling with an engine that cannot run there (it gets no session until an owner acts), and the stop of the running turn (the turns model).
 - In `Removal`: how a Discord bot replaces its token while the old connection stops (`server/discord/supervisor.test.ts`), a record whose pass to the heir throws, and which records an agent transfer takes along (`Lifecycle.tla`).
-- In `Seats`: a room grant the caller loses during the wait (the route checks the caller once, as for a spawn), a kill that waits for the end of the agent's session while the agent comes back (task 24e57d96). In `Seats`: that a revive falls back to the home when the folder is gone.
+- In `Seats`: a room grant the caller loses during the wait (the route checks the caller once, as for a spawn), a session that has not ended after the 15 s that a kill waits for it (the kill goes on, so the old session can still run beside the new one), and that a revive falls back to the home when the folder is gone.
 - Folder rules and the folder and web stops (the tables hold them; the model moves agents between chat, office, standard and privileged), engines and sessions (the turns model), host moves between OS users (same host only), app sessions (the apps model), webhook signatures and secrets (the webhooks model), the content and the Send of messaging routes, backup and restore, scheduled messages (`docs/security-audit.md` states the killed-sender rule), and the spawn rate limit.

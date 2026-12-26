@@ -150,7 +150,8 @@ witnesses=(
   LifeRoutesMembers:W_DeliverAfterDemote LifeRoutesMembers:W_DeliverOwnerBypass
   LifeSpawn:W_SpawnByAgent LifeSpawn:W_SpawnerKill
   LifeRevive:ReviveStrict LifeSched:ScheduleStrict
-  Seats:W_Join Seats:W_OtherSeat Seats:W_RefuseAlive Seats:W_RefuseEntry
+  Seats:W_Join Seats:W_JoinAfterKill Seats:W_OtherSeat
+  Seats:W_RefuseAlive Seats:W_RefuseEntry
   Seats:W_RefuseHome Seats:W_RefuseLastRoom Seats:W_RefuseRoom
   Seats:W_RefuseDesk Seats:W_RefuseName
   Removal:W_Delete Removal:W_DeleteHeir Removal:W_Refuse Removal:W_Refuse409
@@ -192,6 +193,9 @@ mutants=(
   'noRoomCheck:"room":Seats:LandsWhereAsked'
   'noDeskCheck:"desk":Seats:OneAtADesk'
   'noNameCheck:"name":Seats:OneName'
+  'noKillWaitSession:"kill":Seats:OneSession'
+  'noKillWaitShown:"kill":Seats:ShownRight'
+  'noKillWaitKeys:"kill":Seats:KeysStay'
   'noGateRecord:"noGate":Removal:NoOrphan'
   'noGateCredential:"noGate":Removal:NoLeftCredential'
   'noGateCreate:"noGate_create":Removal:NoOrphan'

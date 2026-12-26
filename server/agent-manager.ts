@@ -233,6 +233,7 @@ import {
   setAgentMovePhase,
   setMemberSwitchPhase,
 } from "./agent-host-work.ts";
+import { createEndingKills } from "./ending-kills.ts";
 import { usageAccountKey } from "./usage-account.ts";
 import type { BrowserResult } from "./browser-actions.ts";
 import type { ComputerActResult } from "./computer-service.ts";
@@ -354,10 +355,7 @@ import {
 } from "./internal-types.ts";
 import { getBackend as defaultResolveBackend } from "./backends/index.ts";
 import { isClaudeCloudSelected } from "./backends/claude-install-check.ts";
-import {
-  claudeEnvFilePath,
-  claudeVertexKeyFilePath,
-} from "./backends/claude/engine-env.ts";
+import { removeClaudeSessionFiles } from "./backends/claude/engine-env.ts";
 import { engineRunsAccessHere } from "./backends/access-here.ts";
 import type {
   ApprovalDecision,
@@ -9947,6 +9945,8 @@ export function createAgentManager(deps: ManagerDeps) {
     return managed.info.state === "error" ? "session_died" : "ok";
   }
 
+  const endingKills = createEndingKills();
+
   async function kill(agentId: string) {
     const managed = agents.get(agentId);
     if (!managed) return;
@@ -10007,63 +10007,59 @@ export function createAgentManager(deps: ManagerDeps) {
     const oldConsumer = managed.sessionManager.kill(managed);
     // Remove from the map so the consumer's outer `agents.has(agentId)` guard exits.
     agents.delete(agentId);
-    // Its terminal, command runs and calls on its host, and then what its
-    // earlier commands left there. A later move or switch waits for both.
-    const killedAt = bootTicksNow();
-    const ended = hostWork.endCurrent(agentId).catch((err: unknown) => {
-      console.error(`[kill] ${agentId}:`, errMessage(err));
-    });
-    const { userId } = managed.info;
-    hostWork.track(
-      agentId,
-      leftCommandsWork(
-        { host: hostFor(userId), owners: [agentId], startedBefore: killedAt },
-        ended,
-      ),
-      userId,
-    );
-    forgetMemberProjectSkills(agentId);
-    forgetHeardFrom(agentId);
-    dropLimitResume(agentId, managed);
-    dropSettledChoiceInteractions(agentId);
-    userSendDedupe.forgetAgent(agentId);
-    stopConnectorRereads(agentId);
-    connectorReadChains.delete(agentId);
-    forgetClaudeEngineServers(agentId);
-    // The agent left the live map; revoke its bearer token (mirrors the mint at
-    // spawn/restore). A killed agent has no subprocess and no valid token.
-    revokeAgentToken(agentId);
-    officeState.kill(agentId);
-    logCache.delete(agentId);
-    // A killed agent's durable queue record must not replay into a future
-    // revive.
-    removeQueueRecord(agentId);
-    forgetTurnRecord(agentId);
-    if (oldConsumer) {
-      // Bounded like closeAndDrainSession: a wedged stream must not park the
-      // kill() caller forever (the same lost-wakeup hazard).
-      await managed.sessionManager.drainConsumerBounded(oldConsumer);
-    }
-    killSidecar(managed);
-    // Its Claude env file holds the variable keys its sessions' commands got,
-    // and its Vertex key file the office's or member's key (engine-env.ts);
-    // a revive writes them again.
+    const endKill = endingKills.begin(agentId);
+    let keyFilesGone: Promise<void> | undefined;
     try {
-      const host = hostFor(managed.info.userId);
-      for (const file of [
-        claudeEnvFilePath(host.agentRoot(), agentId),
-        claudeVertexKeyFilePath(host.agentRoot(), agentId),
-      ])
-        void host.fs.rm(file).catch(() => {});
-    } catch {
-      // No host for the member now: nothing to reach.
-    }
-    // Carry the pre-removal roomId: the agent is already gone
-    // from the live map, so the room-ACL audience must be computable from the
-    // event itself, not a live lookup. Matches killedSummary.lastRoomId.
-    emit({ type: "agent_removed", agentId, roomId: managed.info.roomId });
-    if (killedSummary) {
-      emit({ type: "killed_agent_added", agent: killedSummary });
+      // Its terminal, command runs and calls on its host, and then what its
+      // earlier commands left there. A later move or switch waits for both.
+      const killedAt = bootTicksNow();
+      const ended = hostWork.endCurrent(agentId).catch((err: unknown) => {
+        console.error(`[kill] ${agentId}:`, errMessage(err));
+      });
+      const { userId } = managed.info;
+      hostWork.track(
+        agentId,
+        leftCommandsWork(
+          { host: hostFor(userId), owners: [agentId], startedBefore: killedAt },
+          ended,
+        ),
+        userId,
+      );
+      forgetMemberProjectSkills(agentId);
+      forgetHeardFrom(agentId);
+      dropLimitResume(agentId, managed);
+      dropSettledChoiceInteractions(agentId);
+      userSendDedupe.forgetAgent(agentId);
+      stopConnectorRereads(agentId);
+      connectorReadChains.delete(agentId);
+      forgetClaudeEngineServers(agentId);
+      // The agent left the live map; revoke its bearer token (mirrors the mint at
+      // spawn/restore). A killed agent has no subprocess and no valid token.
+      revokeAgentToken(agentId);
+      officeState.kill(agentId);
+      logCache.delete(agentId);
+      // A killed agent's durable queue record must not replay into a future
+      // revive.
+      removeQueueRecord(agentId);
+      forgetTurnRecord(agentId);
+      if (oldConsumer) {
+        // Bounded like closeAndDrainSession: a wedged stream must not park the
+        // kill() caller forever (the same lost-wakeup hazard).
+        await managed.sessionManager.drainConsumerBounded(oldConsumer);
+      }
+      killSidecar(managed);
+      // Its key files (engine-env.ts); a revive writes them again.
+      keyFilesGone = removeClaudeSessionFiles(() => hostFor(userId), agentId);
+      // Carry the pre-removal roomId: the agent is already gone
+      // from the live map, so the room-ACL audience must be computable from the
+      // event itself, not a live lookup. Matches killedSummary.lastRoomId.
+      emit({ type: "agent_removed", agentId, roomId: managed.info.roomId });
+      if (killedSummary) {
+        emit({ type: "killed_agent_added", agent: killedSummary });
+      }
+    } finally {
+      // Not awaited: a runner that does not answer must not hold the caller.
+      endKill(keyFilesGone);
     }
   }
 
@@ -10306,7 +10302,10 @@ export function createAgentManager(deps: ManagerDeps) {
       first.entry,
       first.home,
     );
-    // The office can change during that wait: the checks again, and no await
+    // A kill of this agent that is still under way would tell the browsers
+    // that the revived agent is gone, and remove the key files it writes.
+    while (endingKills.of(agentId)) await endingKills.of(agentId);
+    // The office can change during those waits: the checks again, and no await
     // from here to the join, so two revives started together see each other.
     const target = reviveTarget(agentId, roomId, requestedDesk, first);
     if (!target.ok) return target;

@@ -34,10 +34,7 @@ import {
   prepareOfficeLoginFor,
 } from "./office-login-sync.ts";
 import { hostFor, memberHostConnected } from "./member-hosts.ts";
-import {
-  claudeEnvFilePath,
-  claudeVertexKeyFilePath,
-} from "./backends/claude/engine-env.ts";
+import { removeClaudeSessionFiles } from "./backends/claude/engine-env.ts";
 import {
   agentCwdProblem,
   agentHome,
@@ -1084,16 +1081,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   // ends: a resumed or edit-forked turn writes them again at its spawn.
   function removeRunClaudeEnvFile(active: SessionRun): void {
     if (active.claudeEnvOwner === undefined) return;
-    try {
-      const host = hostFor(active.claudeEnvOwner);
-      for (const file of [
-        claudeEnvFilePath(host.agentRoot(), active.streamId),
-        claudeVertexKeyFilePath(host.agentRoot(), active.streamId),
-      ])
-        void host.fs.rm(file).catch(() => {});
-    } catch {
-      // No host for the member now: nothing to reach.
-    }
+    const owner = active.claudeEnvOwner;
+    void removeClaudeSessionFiles(() => hostFor(owner), active.streamId);
   }
 
   // What a fire that messages an agent (cron-agent-fire.ts) uses of this

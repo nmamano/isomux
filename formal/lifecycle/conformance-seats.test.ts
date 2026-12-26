@@ -1,7 +1,9 @@
 // The conformance block of Seats.tla against the server. JOIN_CHECKS: what
 // revive() reads again after its last wait for the runner of the manager's OS
 // user, driven through a real agent manager. One row for each fact: the revive
-// is held at that wait, the fact changes, and the revive goes on.
+// is held at that wait, the fact changes, and the revive goes on. JOIN_WAITS:
+// what it waits for before those checks, driven with an old session that the
+// test ends.
 
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -11,9 +13,17 @@ import { join } from "node:path";
 
 import { OfficeState } from "../../shared/office-state.ts";
 import * as agentFolder from "../../server/agent-folder.ts";
+import { localAgentFs, type AgentFs } from "../../server/agent-host.ts";
 import { createAgentManager } from "../../server/agent-manager.ts";
+import {
+  claudeEnvFilePath,
+  claudeVertexKeyFilePath,
+} from "../../server/backends/claude/engine-env.ts";
 import { createMember, deleteUserById } from "../../server/users.ts";
-import { FakeBackend } from "../../server/test-support/fake-backend.ts";
+import {
+  FakeBackend,
+  type FakeSessionConfig,
+} from "../../server/test-support/fake-backend.ts";
 import { isolateMember } from "../../server/test-support/member-host-fixture.ts";
 import { parseConformanceBlock, stringSet } from "../tla-literal.ts";
 
@@ -43,9 +53,11 @@ async function office() {
   const iso = await isolateMember(alice);
   cleanups.push(() => iso.dispose());
 
-  const fake = new FakeBackend({
-    session: { onSend: (_t, _a, s) => s.completeTurn({ text: "ok" }) },
-  });
+  // Read at the start of each session.
+  const session: FakeSessionConfig = {
+    onSend: (_t, _a, s) => s.completeTurn({ text: "ok" }),
+  };
+  const fake = new FakeBackend({ session });
   const mgr = createAgentManager({
     resolveBackend: () => fake,
     officeState: new OfficeState({
@@ -60,10 +72,16 @@ async function office() {
   });
   mgr.configureAgentTurnDeps();
   const added: string[] = [];
-  mgr.onEvent((event) => {
+  // The events that move an agent between the live and the killed ones.
+  const moves: string[] = [];
+  const hear = (event: Parameters<Parameters<typeof mgr.onEvent>[0]>[0]) => {
     if (event.type === "agent_added") added.push(event.agent.id);
-  });
+    if (/^(agent|killed_agent)_(added|removed)$/.test(event.type))
+      moves.push(event.type);
+  };
+  mgr.onEvent(hear);
   cleanups.push(async () => {
+    for (const old of fake.sessions) old.endStream();
     for (const agent of mgr.getAllAgents()) await mgr.kill(agent.id);
   });
 
@@ -97,7 +115,31 @@ async function office() {
     await mgr.kill(id);
     return id;
   };
-  return { mgr, fake, added, spawn, killed, iso, a, b, c, tag };
+  // The same agent, whose kill is still under way: its old session goes on
+  // until endOld().
+  const killing = async (name: string) => {
+    session.hangOnClose = true;
+    const { id } = await spawn(name, { userId: alice });
+    await mgr.sendMessage(id, "hello");
+    session.hangOnClose = false;
+    const old = fake.sessionForAgent(id)!;
+    const sessions = fake.sessions.length;
+    moves.length = 0;
+    const kill = mgr.kill(id);
+    expect(old.closed).toBe(true);
+    expect(old.processRunning).toBe(true);
+    return {
+      id,
+      kill,
+      endOld: () => old.endStream(),
+      oldRuns: () => old.processRunning,
+      opened: () => fake.sessions.length - sessions,
+    };
+  };
+  return {
+    ...{ mgr, fake, added, moves, hear, spawn, killed, killing },
+    ...{ iso, a, b, c, tag },
+  };
 }
 type Office = Awaited<ReturnType<typeof office>>;
 type Revived = Awaited<ReturnType<Office["mgr"]["revive"]>>;
@@ -273,5 +315,141 @@ describe("JOIN_CHECKS: what a revive reads again after its wait", () => {
     expect(answers.map((r) => r.ok)).toEqual([true, true]);
     const desks = ids.map((id) => o.mgr.getAgent(id)!.desk);
     expect(new Set(desks).size).toBe(2);
+  });
+});
+
+// `promise`'s answer, or "waits" when it has none after `ms`.
+function soon<T>(promise: Promise<T>, ms = 1000): Promise<T | "waits"> {
+  return Promise.race([
+    promise,
+    new Promise<"waits">((resolve) => setTimeout(resolve, ms, "waits")),
+  ]);
+}
+
+// A revive that is past its last look at a folder: with nothing left to wait
+// for, it has joined or was refused. Boxed, so that this does not await it.
+async function pastItsLook(revive: () => Promise<Revived>) {
+  const real = agentFolder.agentCwdProblem;
+  const looked = Promise.withResolvers<void>();
+  let looks = 0;
+  const spy = spyOn(agentFolder, "agentCwdProblem").mockImplementation(
+    async (...args) => {
+      const answer = await real(...args);
+      if (++looks === 2) looked.resolve();
+      return answer;
+    },
+  );
+  try {
+    const answer = revive();
+    expect(await soon(looked.promise)).toBeUndefined();
+    for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+    return { answer };
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+describe("JOIN_WAITS: what a revive waits for before those checks", () => {
+  const REMOVED = ["agent_removed", "killed_agent_added"];
+  const BACK = ["agent_added", "killed_agent_removed"];
+
+  it("lists the waits this file drives", () => {
+    expect(stringSet(DEFS.get("JOIN_WAITS")!, "JOIN_WAITS")).toEqual(["kill"]);
+  });
+
+  it("kill: the revive joins after the old session's end and the kill's events", async () => {
+    const o = await office();
+    const k = await o.killing("held");
+    const { answer } = await pastItsLook(() => o.mgr.revive(k.id, o.a));
+    expect({ opened: k.opened(), moves: [...o.moves] }).toEqual({
+      opened: 0,
+      moves: [],
+    });
+    k.endOld();
+    await k.kill;
+    expect((await answer).ok).toBe(true);
+    expect(o.moves).toEqual([...REMOVED, ...BACK]);
+    expect(k.opened()).toBe(1);
+    expect(o.mgr.getAgent(k.id)).toBeTruthy();
+  });
+
+  it("kill: the revive joins after the removal of the key files, the kill's caller does not wait for it", async () => {
+    const o = await office();
+    const removal = Promise.withResolvers<void>();
+    cleanups.push(() => removal.resolve());
+    const removed: string[] = [];
+    const fs: AgentFs = {
+      ...localAgentFs,
+      rm: async (path, options) => {
+        removed.push(path);
+        await removal.promise;
+        await localAgentFs.rm(path, options);
+      },
+    };
+    Object.assign(o.iso.member.host, { fs });
+    const k = await o.killing("held");
+    k.endOld();
+    expect(await soon(k.kill)).toBeUndefined();
+    const root = o.iso.member.host.agentRoot();
+    expect(removed.sort()).toEqual(
+      [
+        claudeEnvFilePath(root, k.id),
+        claudeVertexKeyFilePath(root, k.id),
+      ].sort(),
+    );
+    const { answer } = await pastItsLook(() => o.mgr.revive(k.id, o.a));
+    // A session's start writes them again: none may start before.
+    expect(k.opened()).toBe(0);
+    removal.resolve();
+    expect((await answer).ok).toBe(true);
+    expect(k.opened()).toBe(1);
+  });
+
+  it("kill: the checks come after the wait", async () => {
+    const o = await office();
+    const k = await o.killing("held");
+    const { answer } = await pastItsLook(() => o.mgr.revive(k.id, o.a, 0));
+    await o.spawn("other", { desk: 0 });
+    k.endOld();
+    const refused = await answer;
+    expect(refused.ok ? "joined" : refused.field).toBe("desk");
+    expect(o.mgr.getAgent(k.id)).toBeFalsy();
+  });
+
+  it("kill: a revive that cannot work is refused at once", async () => {
+    const o = await office();
+    const k = await o.killing("held");
+    await o.spawn("other", { desk: 0 });
+    const refused = await soon(o.mgr.revive(k.id, o.a, 0));
+    expect(refused).toMatchObject({ ok: false, field: "desk" });
+    expect(k.oldRuns()).toBe(true);
+  });
+
+  it("kill: an old session that never ends holds the revive no longer than the kill", async () => {
+    const o = await office();
+    o.mgr._testSetConsumerDrainTimeout(200);
+    const k = await o.killing("held");
+    const answer = await soon(o.mgr.revive(k.id, o.a), 2000);
+    expect(answer).toMatchObject({ ok: true });
+    expect(k.oldRuns()).toBe(true);
+    expect(o.moves).toEqual([...REMOVED, ...BACK]);
+  });
+
+  it("kill: one that throws lets the revive through", async () => {
+    const o = await office();
+    const k = await o.killing("held");
+    cleanups.push(() => o.mgr.onEvent(o.hear));
+    o.mgr.onEvent((event) => {
+      if (event.type === "agent_removed") throw new Error("no listener");
+      o.hear(event);
+    });
+    const thrown = k.kill.then(
+      () => "ended",
+      (err: Error) => err.message,
+    );
+    const { answer } = await pastItsLook(() => o.mgr.revive(k.id, o.a));
+    k.endOld();
+    expect(await thrown).toBe("no listener");
+    expect(await soon(answer)).toMatchObject({ ok: true });
   });
 });

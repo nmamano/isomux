@@ -35,6 +35,8 @@ import {
 } from "fs";
 import { basename, dirname, join } from "path";
 
+import type { AgentHost } from "../../agent-host.ts";
+
 type Env = { [key: string]: string | undefined };
 
 // The only names the move takes out of the engine env. The env file is
@@ -317,6 +319,24 @@ export function claudeSessionKeyStep(
     envFile: claudeEnvFilePath(agentRoot, agentId),
     vertexKeyFile: claudeVertexKeyFilePath(agentRoot, agentId),
   };
+}
+
+// Removes the env file (the variable keys of its sessions' commands) and the
+// Vertex key file of an agent or a schedule run. Never rejects.
+export async function removeClaudeSessionFiles(
+  host: () => AgentHost,
+  agentId: string,
+): Promise<void> {
+  try {
+    const at = host();
+    const root = at.agentRoot();
+    await Promise.allSettled([
+      at.fs.rm(claudeEnvFilePath(root, agentId)),
+      at.fs.rm(claudeVertexKeyFilePath(root, agentId)),
+    ]);
+  } catch {
+    // No host for the member now: nothing to reach.
+  }
 }
 
 // Removes a Vertex key file; a missing file is no error.
