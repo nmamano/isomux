@@ -1232,8 +1232,10 @@
         .hero-brand {
           margin-bottom: 8px;
         }
+        /* Safari does not break the second line. The cap keeps it on a 320 px
+           screen with larger text. */
         .hero h1 {
-          font-size: 1.7rem;
+          font-size: min(1.7rem, 8.6vw);
         }
         .hero-office {
           aspect-ratio: 390 / 296;
@@ -1984,6 +1986,14 @@
                 target="_blank"
                 rel="noopener"
                 >GitHub</a
+              >
+            </li>
+            <li>
+              <a
+                href="https://www.reddit.com/r/isomux/"
+                target="_blank"
+                rel="noopener"
+                >Reddit</a
               >
             </li>
           </ul>
