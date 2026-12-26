@@ -50,7 +50,7 @@ async function waitFor(pred: () => boolean, timeoutMs: number) {
 // A fake app-server. It answers initialize; model/list it answers with one
 // model ("list" mode) or never ("hang" mode). It writes its own pid and the pid
 // of a grandchild sleeper (the native codex process the real launcher starts)
-// to PID_FILE, one per line.
+// to PID_FILE, one per line. In "hang" mode it takes 400 ms to end at a SIGTERM.
 function writeFakeAppServer(dir: string): string {
   const bin = join(dir, "fake-app-server");
   writeFileSync(
@@ -60,6 +60,8 @@ const { spawn } = require("child_process");
 const { writeFileSync } = require("fs");
 const sleeper = spawn("sleep", ["600"], { stdio: "ignore" });
 writeFileSync(process.env.PID_FILE, process.pid + "\\n" + sleeper.pid + "\\n");
+if (process.env.FAKE_MODE === "hang")
+  process.on("SIGTERM", () => setTimeout(() => process.exit(0), 400));
 const reply = (id, result) =>
   process.stdout.write(JSON.stringify({ id, result }) + "\\n");
 require("readline")
@@ -143,7 +145,10 @@ describe("listCodexModels with a signal", () => {
     expect(await waitFor(() => !isAlive(sleeper), 6000)).toBe(true);
   }, 15_000);
 
-  it("an abort while model/list is unanswered rejects and kills the process group", async () => {
+  // A change of the member's host waits for the call (agent-host-work.ts), so
+  // it settles when the processes have ended and not when they are asked to.
+  // MUTANT: no processEnded() in the finally of listCodexModels.
+  it("an abort while model/list is unanswered rejects once the process group has ended", async () => {
     const { opts, launcher, pids } = setup("hang");
     const controller = new AbortController();
     const listing = listCodexModels(
@@ -166,8 +171,7 @@ describe("listCodexModels with a signal", () => {
     expect(isAlive(sleeper)).toBe(true);
 
     controller.abort();
-    expect(await within(3000)).toBe("rejected");
-    expect(await waitFor(() => !isAlive(server), 6000)).toBe(true);
-    expect(await waitFor(() => !isAlive(sleeper), 6000)).toBe(true);
+    expect(await within(6000)).toBe("rejected");
+    expect([isAlive(server), isAlive(sleeper)]).toEqual([false, false]);
   }, 15_000);
 });

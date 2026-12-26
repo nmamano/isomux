@@ -1,4 +1,16 @@
 import { describe, expect, it } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { query } from "@anthropic-ai/claude-agent-sdk";
+import { alive } from "../../test-support/opencode-server-process.ts";
 import { expectRejection } from "../../test-support/expect-rejection.ts";
 import { ClaudeAccountClient } from "./account.ts";
 
@@ -72,6 +84,56 @@ describe("ClaudeAccountClient", () => {
     expect(controller?.signal.aborted).toBe(true);
     expect(closed).toBe(1);
   });
+
+  // A change of the member's host waits for processEnded(), on the office's
+  // host too: the switch on leaves that one. The SDK starts a real process
+  // here, which takes 400 ms to end at a SIGTERM.
+  it("reports its process as ended only when it has", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "claude-account-"));
+    const bin = join(dir, "fake-claude");
+    const pidFile = join(dir, "pid");
+    writeFileSync(
+      bin,
+      `#!${process.execPath}
+process.on("SIGTERM", () => setTimeout(() => process.exit(0), 400));
+require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+process.stdin.resume();
+setInterval(() => {}, 1000);
+`,
+    );
+    chmodSync(bin, 0o755);
+    const client = new ClaudeAccountClient({ PATH: process.env.PATH }, (o) => {
+      const given = o as Parameters<typeof query>[0];
+      return query({
+        ...given,
+        options: { ...given.options, pathToClaudeCodeExecutable: bin },
+      });
+    });
+    let pid = 0;
+    try {
+      const started = client.start().then(
+        () => "started",
+        () => "ended",
+      );
+      const deadline = Date.now() + 5_000;
+      while (!existsSync(pidFile) && Date.now() < deadline) await Bun.sleep(10);
+      pid = Number(readFileSync(pidFile, "utf8"));
+      expect(alive(pid)).toBe(true);
+      let ended = false;
+      const over = client.processEnded().then(() => (ended = true));
+      await Bun.sleep(50);
+      expect(ended).toBe(false);
+      await client.close();
+      await over;
+      // MUTANT: a watch that does not see the process (no session in
+      // withAgentSpawn on the office's host).
+      expect(alive(pid)).toBe(false);
+      expect(await started).toBe("ended");
+    } finally {
+      if (pid && alive(pid)) process.kill(pid, "SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
 
   it("closes a query returned after cancellation inside its factory", async () => {
     let closed = 0;

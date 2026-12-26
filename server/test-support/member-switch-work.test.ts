@@ -17,6 +17,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  AgentMovingError,
   memberSwitchRunning,
   setHostWorkLimitsForTests,
 } from "../agent-host-work.ts";
@@ -26,6 +27,7 @@ import {
   officeIsolationHost,
   setIsolationHost,
 } from "../app-isolation-host.ts";
+import { getBackend } from "../backends/index.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { appsLeave } from "../member-app-move.ts";
 import {
@@ -106,10 +108,14 @@ interface WorldOptions {
   stubborn?: "until forced" | "always";
   // The member whose OS user is switched: Alice, a member, or the owner.
   switched?: "alice" | "owner";
+  startServer?: NonNullable<
+    Parameters<typeof startTestServer>[0]
+  >["startServer"];
 }
 
 async function world(kind: Switch, o: WorldOptions = {}) {
   server = await startTestServer({
+    ...(o.startServer ? { startServer: o.startServer } : {}),
     fakeBackend: new FakeBackend({
       storedSessionState: "durable",
       session: {
@@ -664,6 +670,223 @@ describe("while a member's own OS user is switched", () => {
       }
       await expectTerminalOn(w, w.newHost);
       await w.say("AFTER");
+    }, 30_000);
+});
+
+// What starts an engine for a member and names no agent (task 9666533c): a
+// model list, onboarding's test prompt, a personal sign-in. Each is a stand-in
+// process: asked to end by the call's signal or the client's close, and gone
+// when the test says so.
+interface MemberCall {
+  what: "list" | "prompt" | "sign-in";
+  where: "office" | "member";
+  asked: boolean;
+  gone: boolean;
+  end(): void;
+}
+
+async function memberCalls(kind: Switch) {
+  const calls: MemberCall[] = [];
+  const start = (what: MemberCall["what"], env: object | undefined) => {
+    const over = Promise.withResolvers<void>();
+    const one: MemberCall = {
+      what,
+      where: hostForEnv(env).member === undefined ? "office" : "member",
+      asked: false,
+      gone: false,
+      end: () => {
+        one.gone = true;
+        over.resolve();
+      },
+    };
+    calls.push(one);
+    unblock.push(one.end);
+    return { one, over: over.promise };
+  };
+  const engineCall = (
+    what: MemberCall["what"],
+    opts: { env?: object; signal?: AbortSignal },
+  ) => {
+    const { one, over } = start(what, opts.env);
+    opts.signal?.addEventListener("abort", () => (one.asked = true));
+    return over.then(() => opts.signal?.throwIfAborted());
+  };
+  // The dir of a personal scope names the member.
+  const personal = (env: Record<string, string | undefined> | undefined) =>
+    /provider-homes/.test(env?.CODEX_HOME ?? "");
+  const w = await world(kind, {
+    startServer: {
+      createCodexAccountClient: (env) => {
+        const wait = Promise.withResolvers<never>();
+        wait.promise.catch(() => {});
+        const process = Promise.withResolvers<void>();
+        let one: MemberCall | null = null;
+        return {
+          // A check ends at its close; a sign-in, when the test says so.
+          start: async () => {},
+          read: async () => ({ connected: false }),
+          login: async () => {
+            const started = start("sign-in", env);
+            one = started.one;
+            void started.over.then(process.resolve);
+            return { loginId: "login", authUrl: "https://auth.example.test/" };
+          },
+          waitForCompletion: () => wait.promise,
+          cancel: async () => {},
+          logout: async () => {
+            if (personal(env)) start("sign-in", env);
+          },
+          close: async () => {
+            wait.reject(new Error("closed"));
+            if (one) one.asked = true;
+            else process.resolve();
+          },
+          processEnded: () => process.promise,
+        } as never;
+      },
+    },
+  });
+  // The models route lists with the engine itself, not the office's fake.
+  const listing = spyOn(getBackend("claude"), "listModels").mockImplementation(
+    async (opts) => {
+      await engineCall("list", opts);
+      return [
+        { id: "fake", label: "Fake", supportedEfforts: [], isDefault: true },
+      ];
+    },
+  );
+  unblock.push(() => listing.mockRestore());
+  w.srv.fakeBackend.oneShotPrompt = async (_prompt, opts) => {
+    await engineCall("prompt", opts);
+    return "fine";
+  };
+  const cwd = w.am.getAgent(w.id)!.cwd;
+  const login = (what: "login" | "disconnect") =>
+    call(
+      w.srv,
+      "POST",
+      `/api/me/provider-accounts/codex/${what}`,
+      w.alice.auth,
+      { scope: "personal", ...(what === "login" ? { method: "browser" } : {}) },
+    );
+  const list = () =>
+    call(w.srv, "POST", "/api/backends/claude/models", w.alice.auth, { cwd });
+  const prompt = () =>
+    w.am.oneShotForUser(w.alice.id, "claude", "fake", "Say hello").then(
+      (text) => text,
+      (error: unknown) => error,
+    );
+  const startAll = async () => {
+    const from = calls.length;
+    const listed = list();
+    const prompted = prompt();
+    const signedIn = await login("login");
+    expect([signedIn.status, signedIn.body]).toMatchObject([200, {}]);
+    await until(() => calls.length === from + 3, "the three calls run");
+    return { mine: calls.slice(from), listed, prompted };
+  };
+  return { w, calls, login, list, prompt, startAll };
+}
+
+describe("a member's calls that name no agent, while their OS user is switched", () => {
+  for (const kind of SWITCHES) {
+    // MUTANTS: holdMember without memberHostWork.endAll; an endAll awaited
+    // before the queues are held (dies on the queued message); run() without
+    // assertMayStart; openClient without its check or its track.
+    it(`${kind}: have ended before the switch goes on, none starts in it, and then they run on the new host`, async () => {
+      const { w, calls, login, list, prompt, startAll } =
+        await memberCalls(kind);
+      const { mine, listed, prompted } = await startAll();
+      expect(mine.map((c) => [c.what, c.where]).sort()).toEqual([
+        ["list", w.oldHost],
+        ["prompt", w.oldHost],
+        ["sign-in", w.oldHost],
+      ]);
+
+      const over = w.switchOver();
+      await until(() => mine.every((c) => c.asked), "each is asked to end");
+      // The switch waits for the last process, not for the ask.
+      w.am.enqueueMessage(w.id, {
+        sender: { kind: "user", username: w.owner.username },
+        text: "WHILE-IT-WAITS",
+      });
+      for (const one of mine) {
+        await Bun.sleep(40);
+        expect([w.leaving(), w.recordKind(), one.gone]).toEqual([
+          false,
+          w.kindBefore,
+          false,
+        ]);
+        one.end();
+      }
+      if (kind === "off, files kept")
+        await until(() => memberSwitchRunning(w.alice.id) === false, "over");
+      else await w.held();
+      expect(await prompted).toBeInstanceOf(AgentMovingError);
+      expect((await listed).body).toMatchObject({ models: [] });
+      expect((await listed).body).toHaveProperty("error");
+
+      if (kind !== "off, files kept") {
+        const seen = calls.length;
+        // One reason for the list that the switch cut and for one in it.
+        expect((await list()).body).toEqual((await listed).body);
+        expect(await prompt()).toBeInstanceOf(AgentMovingError);
+        for (const what of ["login", "disconnect"] as const)
+          expect([what, ...answered(await login(what))]).toEqual([
+            what,
+            ...MOVING,
+          ]);
+        expect(calls.length).toBe(seen);
+        expect(w.sessionsOf(w.id).flatMap((s) => s.sent)).toEqual([]);
+        w.appsLeft();
+      }
+      expect((await over).body).toMatchObject({ ok: true });
+      await until(
+        () => w.sessionsOf(w.id).some((s) => s.sent.length > 0),
+        "the queued message is delivered",
+      );
+      expect(
+        w
+          .sessionsOf(w.id)
+          .filter((s) => s.sent.length > 0)
+          .map((s) => hostForEnv(s.opts.env).member !== undefined),
+      ).toEqual([w.newHost === "member"]);
+      const after = await startAll();
+      expect(after.mine.map((c) => c.where)).toEqual(
+        after.mine.map(() => w.newHost),
+      );
+      for (const one of after.mine) one.end();
+      expect(await after.prompted).toBe("fine");
+      expect((await after.listed).body).toMatchObject({
+        models: [{ id: "fake" }],
+      });
+    }, 30_000);
+  }
+
+  for (const kind of ["on", "off"] as const)
+    it(`${kind}: one that does not end fails the switch, and then they run as before`, async () => {
+      setHostWorkLimitsForTests({ forceAfterMs: 20, failAfterMs: 200 });
+      const { w, calls, startAll } = await memberCalls(kind);
+      const { mine } = await startAll();
+      const signIn = mine.find((c) => c.what === "sign-in")!;
+      for (const one of mine) if (one !== signIn) one.end();
+      const { body } = await w.switchOver();
+      expect([body.ok, w.leaving(), w.recordKind()]).toEqual([
+        false,
+        false,
+        w.kindBefore,
+      ]);
+      expect(String(body.reason)).toContain("a sign-in");
+      signIn.end();
+      await until(
+        () => !memberSwitchRunning(w.alice.id),
+        "the member is released",
+      );
+      const after = await startAll();
+      expect(after.mine.map((c) => c.where)).toEqual(
+        after.mine.map(() => w.oldHost),
+      );
+      expect(calls.length).toBe(6);
     }, 30_000);
 });
 

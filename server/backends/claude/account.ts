@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { CLAUDE_NATIVE_BIN } from "../../engine-binaries.ts";
 import { CLAUDE_LAUNCH_SETTINGS } from "../claude.ts";
 import { withAgentSpawn } from "./agent-spawn.ts";
+import { watchClaudeProcess } from "./process-watch.ts";
 
 type ClaudeOAuthSeam = {
   claudeAuthenticate?: (
@@ -48,6 +49,7 @@ export class ClaudeAccountClient {
   // A flow that fails after a code was sent failed on that code.
   private codeSent = false;
   private closeQuery: (() => void) | null = null;
+  private readonly process = watchClaudeProcess();
   private seam: Required<
     Pick<
       ClaudeOAuthSeam,
@@ -73,15 +75,23 @@ export class ClaudeAccountClient {
     }
     const raw = this.createQuery({
       prompt: input(),
-      options: withAgentSpawn({
-        cwd: tmpdir(),
-        env: this.env,
-        settingSources: [],
-        strictMcpConfig: true,
-        settings: CLAUDE_LAUNCH_SETTINGS,
-        pathToClaudeCodeExecutable: CLAUDE_NATIVE_BIN,
-        abortController,
-      }),
+      options: this.process.watch(
+        // `session`: on Linux the CLI starts through the host, so its exit is
+        // seen. Elsewhere the SDK starts it, and processEnded() knows only the
+        // end of the query: no member has their own OS user there.
+        withAgentSpawn(
+          {
+            cwd: tmpdir(),
+            env: this.env,
+            settingSources: [],
+            strictMcpConfig: true,
+            settings: CLAUDE_LAUNCH_SETTINGS,
+            pathToClaudeCodeExecutable: CLAUDE_NATIVE_BIN,
+            abortController,
+          },
+          { session: {} },
+        ),
+      ),
     }) as ClaudeOAuthSeam;
     this.closeQuery = () => raw.close?.();
     if (abortController.signal.aborted) {
@@ -181,6 +191,13 @@ export class ClaudeAccountClient {
     const close = this.closeQuery;
     this.closeQuery = null;
     close?.();
+    this.process.queryEnded();
+    this.process.stop();
+  }
+
+  // Resolves once the process ended, or once the client closed before one.
+  processEnded(): Promise<void> {
+    return this.process.ended;
   }
 
   private required(): NonNullable<typeof this.seam> {

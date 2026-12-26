@@ -33,20 +33,20 @@ function httpsUrl(value: unknown): string {
 
 export class CodexAccountClient {
   private readonly client: JsonRpcLiteClient;
-  private completion:
-    ((value: AccountLoginCompletedNotification) => void) | null = null;
-  private completed: AccountLoginCompletedNotification | null = null;
+  // The end of the sign-in; rejects when the process goes before it.
+  private readonly completion =
+    Promise.withResolvers<AccountLoginCompletedNotification>();
 
   constructor(env?: Record<string, string | undefined>) {
     // The card reads and writes the stored sign-in, never the env key.
     this.client = new JsonRpcLiteClient({ env, providerKeyLogin: false });
     this.client.onNotification((n: JsonRpcNotification) => {
-      if (n.method === "account/login/completed") {
-        const completed = n.params as AccountLoginCompletedNotification;
-        if (this.completion) this.completion(completed);
-        else this.completed = completed;
-      }
+      if (n.method === "account/login/completed")
+        this.completion.resolve(n.params as AccountLoginCompletedNotification);
     });
+    // Nobody waits for it in a status check.
+    this.completion.promise.catch(() => {});
+    this.client.onClose(() => this.endWait());
   }
 
   async start(): Promise<void> {
@@ -85,10 +85,11 @@ export class CodexAccountClient {
   }
 
   waitForCompletion(): Promise<AccountLoginCompletedNotification> {
-    if (this.completed) return Promise.resolve(this.completed);
-    return new Promise((resolve) => {
-      this.completion = resolve;
-    });
+    return this.completion.promise;
+  }
+
+  private endWait(): void {
+    this.completion.reject(new Error("Sign-in was interrupted. Start again."));
   }
 
   async cancel(loginId: string): Promise<void> {
@@ -100,6 +101,12 @@ export class CodexAccountClient {
   }
 
   close(): Promise<void> {
+    this.endWait();
     return this.client.close();
+  }
+
+  // Resolves once the process ended, or once the client closed before one.
+  processEnded(): Promise<void> {
+    return this.client.processEnded();
   }
 }

@@ -68,7 +68,13 @@ import type { SecretSetChange } from "./secret-proxy/runtime.ts";
 import { providerFallback } from "./provider-fallback.ts";
 import { memberUsageCap } from "./member-usage-cap.ts";
 import { clearClaudeConnectors } from "./claude-connectors.ts";
-import { officeAgentHost } from "./agent-host.ts";
+import { memberEnvOwner, officeAgentHost } from "./agent-host.ts";
+import {
+  AgentMovingError,
+  memberHostWork,
+  memberSwitchRunning,
+} from "./agent-host-work.ts";
+import { hostFor } from "./member-hosts.ts";
 import type {
   ClaudeSignIn,
   ClaudeSignInEnd,
@@ -117,6 +123,8 @@ export type CreateClaudeAccountClient = (
   env?: Record<string, string | undefined>,
 ) => ClaudeAccountClient;
 type Target = {
+  // The member whose host a personal scope's process runs on.
+  member?: string;
   provider: ProviderAccountProvider;
   scope: ProviderAccountScope;
   key: string;
@@ -511,6 +519,7 @@ export class ProviderAccountManager {
           throw this.collision("codex", "member");
       }
       return {
+        member: userId,
         provider,
         scope,
         key: `codex:${dir}`,
@@ -567,6 +576,7 @@ export class ProviderAccountManager {
         throw this.collision("claude", "member");
     }
     return {
+      member: userId,
       provider,
       scope,
       key: `claude:${dir}`,
@@ -1129,7 +1139,7 @@ export class ProviderAccountManager {
     let cancelTimeout = () => {};
     try {
       signal?.throwIfAborted();
-      client = this.clientFor(target);
+      client = this.openClient(target);
       // A factory can abort synchronously; close the returned client too.
       signal?.throwIfAborted();
       const cancelled = new Promise<never>((_resolve, reject) => {
@@ -1179,7 +1189,10 @@ export class ProviderAccountManager {
         explicitDirectory: target.explicitDirectory,
         error: err instanceof Error ? err.message : String(err),
       };
-      if (timedOut) wire[PROBE_TIMED_OUT] = true;
+      // A read that a switch of the member's host refused or cut says
+      // nothing about the account either.
+      if (timedOut || memberSwitchRunning(target.member))
+        wire[PROBE_TIMED_OUT] = true;
       return wire;
     } finally {
       cancelTimeout();
@@ -1194,6 +1207,8 @@ export class ProviderAccountManager {
     scope: ProviderAccountScope,
     method: "browser" | "device",
   ): Promise<LoginStartOutcome> {
+    const switching = this.hostSwitching(userId, scope);
+    if (switching) return switching;
     let target: Target;
     try {
       target = this.target(userId, provider, scope);
@@ -1271,7 +1286,7 @@ export class ProviderAccountManager {
     if (this.active.get(key) !== reservation) return cancelled();
     let client: AccountClient | undefined;
     try {
-      client = this.clientFor(target);
+      client = this.openClient(target);
       await client.start();
       if (this.active.get(key) !== reservation) {
         await client.close();
@@ -1324,7 +1339,9 @@ export class ProviderAccountManager {
     } catch (err) {
       if (this.active.get(key) === reservation) this.setActive(key, null);
       await client?.close();
-      return this.failure(502, "provider_error", err);
+      return err instanceof AgentMovingError
+        ? this.failure(409, "move_in_progress", err)
+        : this.failure(502, "provider_error", err);
     }
   }
 
@@ -1393,7 +1410,7 @@ export class ProviderAccountManager {
         // accountInfo() belongs to the query initialization snapshot. Verify
         // the provider-owned credential by opening a fresh query after OAuth.
         await client.close();
-        const verifier = this.createClaude(active.target.env);
+        const verifier = this.openClient(active.target);
         try {
           await verifier.start();
           account = await verifier.read();
@@ -1402,7 +1419,7 @@ export class ProviderAccountManager {
         }
       } else {
         await client.close();
-        const verifier = this.createCodex(active.target.env);
+        const verifier = this.openClient(active.target);
         try {
           await verifier.start();
           account = await verifier.read();
@@ -1690,6 +1707,8 @@ export class ProviderAccountManager {
     | { ok: true; value: { accounts: ProviderAccountWire[] } }
     | { ok: false; status: HandlerErrorStatus; code: string; message: string }
   > {
+    const switching = this.hostSwitching(userId, scope);
+    if (switching) return switching;
     let target: Target;
     try {
       target = this.target(userId, provider, scope);
@@ -1706,9 +1725,10 @@ export class ProviderAccountManager {
     let client: AccountClient | null = null;
     try {
       if (provider === "codex") {
-        client = this.createCodex(target.env);
-        await client.start();
-        await client.logout();
+        const codex = this.openClient(target) as CodexAccountClient;
+        client = codex;
+        await codex.start();
+        await codex.logout();
         const account = await client.read();
         if (account.connected)
           throw new Error("Codex still reports a connected account.");
@@ -1724,7 +1744,7 @@ export class ProviderAccountManager {
           )
             throw err;
         }
-        client = this.createClaude(target.env);
+        client = this.openClient(target);
         await client.start();
         const account = await client.read();
         if (account.connected)
@@ -1829,10 +1849,38 @@ export class ProviderAccountManager {
       if (cached.startsWith(prefix)) this.statusCache.delete(cached);
   }
 
-  private clientFor(target: Target): AccountClient {
-    return target.provider === "codex"
-      ? this.createCodex(target.env)
-      : this.createClaude(target.env);
+  // The one place that makes a client, which starts an engine process. A
+  // personal scope's process runs on its member's host: none starts while
+  // that host is switched, or with an env built for the one before, and the
+  // switch ends a running one (agent-host-work.ts).
+  private openClient(target: Target): AccountClient {
+    const { member, env } = target;
+    if (member !== undefined) {
+      memberHostWork.assertMayStart(member);
+      if (memberEnvOwner(env) !== hostFor(member).member)
+        throw new AgentMovingError();
+    }
+    const client =
+      target.provider === "codex"
+        ? this.createCodex(env)
+        : this.createClaude(env);
+    // Absent on the clients of most tests, which start no process.
+    const { processEnded }: { processEnded?: () => Promise<void> } = client;
+    if (member !== undefined && processEnded)
+      memberHostWork.track(member, {
+        what: "a sign-in",
+        done: processEnded.call(client),
+        end: () => void client.close().catch(() => {}),
+      });
+    return client;
+  }
+
+  // The refusal of a personal sign-in or sign-out while the member's host is
+  // switched, else null.
+  private hostSwitching(userId: string, scope: ProviderAccountScope) {
+    return scope === "personal" && memberSwitchRunning(userId)
+      ? this.failure(409, "move_in_progress", new AgentMovingError())
+      : null;
   }
 
   private failure(

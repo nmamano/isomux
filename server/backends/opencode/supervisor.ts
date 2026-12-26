@@ -8,7 +8,10 @@ import {
   type AgentHost,
   markedEnv,
 } from "../../agent-host.ts";
-import { hostFor, hostForEnv } from "../../member-hosts.ts";
+import { hostFor, hostForEnv, NOT_READY_PATH } from "../../member-hosts.ts";
+import { AgentMovingError, switchingMembers } from "../../agent-host-work.ts";
+import { profileKeyForOwner } from "../../opencode-profile-keys.ts";
+import { errMessage } from "../../../shared/errors.ts";
 import { ADMIN_SOCKET_PATH, STATE_ROOT } from "../../config.ts";
 import { AGENT_ROOT } from "../../split/roots.ts";
 import { runAtServerStop } from "../../server-stop.ts";
@@ -360,6 +363,8 @@ export class OpenCodeSupervisor {
   private reloadRequested = false;
   // Set by close(); never reset.
   private closed = false;
+  // Set by leaveHost(); never reset.
+  private leaving = false;
   readonly profileDir: string;
   readonly recordPath: string;
   private resolvedBinary: string | undefined;
@@ -372,10 +377,22 @@ export class OpenCodeSupervisor {
   private launchEnv: Record<string, string | undefined>;
   private readonly modelsCatalog: string | undefined;
   private environmentRevision: string;
-  // The host of this profile's member: an isolated member's launch env names
-  // them (launchEnvFor keeps the tag), and the profile is theirs alone.
+  // The member whose host this supervisor uses, undefined for the office's:
+  // an isolated member's launch env names them (launchEnvFor keeps the tag),
+  // and the profile is theirs alone. Fixed: after a change of the member's
+  // host, their key gets another supervisor (supervisorOf).
+  readonly hostMember: string | undefined;
+  // A member with no OS user any more has the office's host, which must run
+  // nothing for a profile in their space.
   private get host(): AgentHost {
+    if (this.hostGone)
+      throw new OpenCodeSupervisorClosedError(
+        "OpenCode server closed: the member runs as another OS user now.",
+      );
     return hostForEnv(this.launchEnv);
+  }
+  private get hostGone(): boolean {
+    return hostForEnv(this.launchEnv).member !== this.hostMember;
   }
   // The folder the server and its helper start in: the agent space of the
   // host. A member's user cannot enter the office's.
@@ -420,6 +437,7 @@ export class OpenCodeSupervisor {
     this.idleShutdownMs = options.idleShutdownMs ?? OPENCODE_IDLE_SHUTDOWN_MS;
     this.stopGraceMsForTests = options.stopGraceMsForTests;
     this.launchEnv = options.launchEnv ?? {};
+    this.hostMember = memberEnvOwner(this.launchEnv);
     this.modelsCatalog = options.modelsCatalog;
     this.environmentRevision = options.environmentRevision ?? "default";
     this.currentMcpServers = options.mcpServers ?? [];
@@ -694,6 +712,19 @@ export class OpenCodeSupervisor {
     return (await this.replaceIdleServer()) ? "reloaded" : "pending";
   }
 
+  // As close(), for a supervisor whose member runs on another host now. With
+  // no server it leaves that host alone: the profile folder has moved.
+  async leaveHost(): Promise<void> {
+    this.leaving = true;
+    this.closed = true;
+    if (this.hasServer) await this.shutdown();
+  }
+
+  // Set by close(): nothing starts on it again.
+  get isClosed(): boolean {
+    return this.closed;
+  }
+
   // Whether this process has a server here: starting, running or stopping.
   get hasServer(): boolean {
     return this.server.phase !== "none";
@@ -762,7 +793,8 @@ export class OpenCodeSupervisor {
   // The idle timer is armed exactly while a server runs and nothing uses it.
   private reconcileIdleTimer(): void {
     const server = this.server;
-    if (server.phase !== "running") return;
+    // On a host that is gone, a stop can only fail again.
+    if (server.phase !== "running" || this.hostGone) return;
     if (this.inUse()) {
       if (server.idleTimer) this.idleScheduler.clearTimeout(server.idleTimer);
       server.idleTimer = null;
@@ -859,7 +891,14 @@ export class OpenCodeSupervisor {
     // The profile, its record and the helper are agent space (design
     // section 3.2): the agent host does all of it as the agent user.
     const host = this.host;
+    const record = this.record;
     await host.fs.mkdir(this.profileDir, 0o777);
+    // The helper stops the server that the record file names, and that file
+    // can have moved with the profile.
+    if (this.leaving && record && !(await this.readRecord()))
+      await host.fs.writeText(this.recordPath, JSON.stringify(record), {
+        mode: 0o600,
+      });
     await host.run(this.helperCommand(), {
       env: {
         ...host.baseEnv(),
@@ -875,6 +914,15 @@ export class OpenCodeSupervisor {
       },
       output: "ignore",
     });
+    // The helper's own failure is not read. After a stop for good, a member's
+    // files may move, so a server that still runs is a failed stop.
+    if (
+      this.closed &&
+      record &&
+      processIdentityMatches(record.pid, record.startTicks) &&
+      processIsRunning(record.pid)
+    )
+      throw new Error(`process ${record.pid} still runs`);
   }
 
   // Every start and stop runs under an exclusive lock on the record file:
@@ -1238,6 +1286,63 @@ function supervisorKey(environmentKey: string): string {
   return profileDir.slice(profileDir.lastIndexOf("/") + 1);
 }
 
+// Whether `member` (undefined: the office) is still the one whose host the
+// profile of this key is on. A member with an OS user keeps their host, also
+// one that is not ready or whose record is broken: that host refuses each
+// call with its own reason.
+function onHostNow(
+  environmentKey: string,
+  member: string | undefined,
+): boolean {
+  if (member !== undefined) return hostFor(member).member === member;
+  const owner = openCodeProfileOwner(environmentKey);
+  return owner === undefined || hostFor(owner).member === undefined;
+}
+
+// True while the OS user of the key's member is switched on or off. The
+// member may have none yet, so openCodeProfileOwner does not know them.
+function profileHostSwitching(environmentKey: string): boolean {
+  return switchingMembers().some((userId) => {
+    const key = profileKeyForOwner(userId);
+    return environmentKey === key || environmentKey.startsWith(`${key}\0`);
+  });
+}
+
+// The supervisors that supervisorOf took out of the map, until their servers
+// ended. Never rejects.
+const leavingSupervisors = new Set<Promise<void>>();
+
+// The one lookup of environmentSupervisors. A supervisor of the host before,
+// or with the profile folder of that host, closes and leaves the map: it
+// would run the member's turns there.
+function supervisorOf(environmentKey: string): OpenCodeSupervisor | undefined {
+  const key = supervisorKey(environmentKey);
+  const supervisor = environmentSupervisors.get(key);
+  if (!supervisor) return undefined;
+  const { profileDir } = openCodeProfilePaths(environmentKey);
+  // A host that is not ready, or a broken record, tells no folder: the
+  // supervisor stays.
+  const sameFolder =
+    supervisor.profileDir === profileDir ||
+    profileDir.startsWith(`${NOT_READY_PATH}/`) ||
+    openCodeProfileOwner(environmentKey) !== supervisor.hostMember;
+  if (onHostNow(environmentKey, supervisor.hostMember) && sameFolder)
+    // A closed one waits for its stop (stopOpenCodeServers): no caller gets it.
+    return supervisor.isClosed ? undefined : supervisor;
+  environmentSupervisors.delete(key);
+  const left: Promise<void> = supervisor
+    .leaveHost()
+    .catch((err: unknown) => {
+      console.error(
+        "[opencode] An OpenCode server on the host that its member left was not stopped:",
+        errMessage(err),
+      );
+    })
+    .finally(() => leavingSupervisors.delete(left));
+  leavingSupervisors.add(left);
+  return undefined;
+}
+
 // A saved env variable, secret or MCP server, with the inputs a session start
 // passes to openCodeSupervisorForEnvironment. Only an existing supervisor
 // takes it; none is created.
@@ -1247,9 +1352,9 @@ export function updateOpenCodeSupervisorSettings(
   environmentRevision: string,
   mcpServers: AgentMcpServer[],
 ): void {
-  environmentSupervisors
-    .get(supervisorKey(environmentKey))
-    ?.updateSettings(launchEnvFor(env), environmentRevision, mcpServers);
+  const supervisor = supervisorOf(environmentKey);
+  if (!supervisor || memberEnvOwner(env) !== supervisor.hostMember) return;
+  supervisor.updateSettings(launchEnvFor(env), environmentRevision, mcpServers);
 }
 
 // A change a turn must not start without (the office sign-in fallback): the
@@ -1262,8 +1367,11 @@ export async function awaitOpenCodeServerSettings(
   environmentRevision: string,
   mcpServers: AgentMcpServer[],
 ): Promise<void> {
-  const supervisor = environmentSupervisors.get(supervisorKey(environmentKey));
-  if (!supervisor) return;
+  const supervisor = supervisorOf(environmentKey);
+  if (!supervisor || memberEnvOwner(env) !== supervisor.hostMember) {
+    await Promise.all(leavingSupervisors);
+    return;
+  }
   supervisor.updateSettings(launchEnvFor(env), environmentRevision, mcpServers);
   await supervisor.waitUntilCurrent();
 }
@@ -1276,7 +1384,7 @@ export async function awaitOpenCodeServerSettings(
 export async function reloadOpenCodeServer(
   environmentKey: string,
 ): Promise<"reloaded" | "pending"> {
-  const supervisor = environmentSupervisors.get(supervisorKey(environmentKey));
+  const supervisor = supervisorOf(environmentKey);
   if (supervisor) return supervisor.requestReload();
   const { profileDir } = openCodeProfilePaths(environmentKey);
   // An isolated member's profile is in their agent space.
@@ -1289,6 +1397,8 @@ export async function reloadOpenCodeServer(
   return "reloaded";
 }
 
+// Throws AgentMovingError while the member's OS user is switched and no
+// server runs for them, and for an env of another host than theirs now.
 // `mcpServers` undefined keeps the list the profile's supervisor has: callers
 // that do not start an agent session (a model list, a transcript read) must
 // not drop the servers.
@@ -1304,10 +1414,16 @@ export function openCodeSupervisorForEnvironment(
   if (!environmentKey) {
     throw new Error("OpenCode session environment identity is required.");
   }
+  // An env built before the member's host changed, and used after it.
+  if (!onHostNow(environmentKey, memberEnvOwner(env)))
+    throw new AgentMovingError();
   const profileDir = openCodeProfilePaths(environmentKey).profileDir;
   const key = supervisorKey(environmentKey);
-  let supervisor = environmentSupervisors.get(key);
+  let supervisor = supervisorOf(environmentKey);
   if (!supervisor) {
+    // The one that runs serves until the switch stops it (the stop of a turn
+    // needs it); a new one could outlive the switch on the host before.
+    if (profileHostSwitching(environmentKey)) throw new AgentMovingError();
     supervisor = new OpenCodeSupervisor({
       profileDir,
       launchEnv,
@@ -1333,13 +1449,19 @@ export async function stopOpenCodeServers(
 ): Promise<void> {
   await Promise.all(
     environmentKeys.map(async (environmentKey) => {
+      // One of another host leaves here.
+      supervisorOf(environmentKey);
       const key = supervisorKey(environmentKey);
       const supervisor = environmentSupervisors.get(key);
       if (!supervisor) return;
-      environmentSupervisors.delete(key);
+      // Out of the map only once its server stopped: after a failed stop, the
+      // next switch stops it again.
       await supervisor.close();
+      if (environmentSupervisors.get(key) === supervisor)
+        environmentSupervisors.delete(key);
     }),
   );
+  await Promise.all(leavingSupervisors);
 }
 
 // Tests: stop every OpenCode server this process's supervisors run, as the
@@ -1353,6 +1475,7 @@ export async function _testStopOpenCodeServers(): Promise<void> {
     // about 0.1 s and make a profile folder, so only when it has a server.
     openCodeSupervisor.hasServer ? openCodeSupervisor.shutdown() : undefined,
     ...supervisors.map((supervisor) => supervisor.close()),
+    ...leavingSupervisors,
   ]);
 }
 
@@ -1364,5 +1487,6 @@ runAtServerStop(() =>
     ...[...environmentSupervisors.values()].map((supervisor) =>
       supervisor.close(),
     ),
+    ...leavingSupervisors,
   ]),
 );

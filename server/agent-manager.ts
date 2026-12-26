@@ -217,7 +217,9 @@ import {
   AgentMovingError,
   agentMovePhase,
   createAgentHostWork,
+  memberHostWork,
   memberSwitchRunning,
+  runForMember,
   notEnded,
   setAgentMovePhase,
   setMemberSwitchPhase,
@@ -3934,23 +3936,26 @@ export function createAgentManager(deps: ManagerDeps) {
     modelFamily: string,
     prompt: string,
   ): Promise<string> {
-    return getBackend(agentType).oneShotPrompt(prompt, {
-      modelFamily,
-      ...(agentType === "opencode"
-        ? {
-            env: buildOpenCodeLaunchEnvironmentForUserId(userId),
-            environmentKey: environmentSourceKeyForUserId(userId),
-            environmentRevision: openCodeEnvironmentRevisionForUserId(userId),
-            skillPaths: openCodeSkillPathsForUserId(userId),
-          }
-        : {
-            env: buildEnvForUserId(
-              userId,
-              undefined,
-              engineEnvOptions(agentType),
-            ),
-          }),
-    });
+    return runForMember(userId, "a test prompt", (signal) =>
+      getBackend(agentType).oneShotPrompt(prompt, {
+        modelFamily,
+        signal,
+        ...(agentType === "opencode"
+          ? {
+              env: buildOpenCodeLaunchEnvironmentForUserId(userId),
+              environmentKey: environmentSourceKeyForUserId(userId),
+              environmentRevision: openCodeEnvironmentRevisionForUserId(userId),
+              skillPaths: openCodeSkillPathsForUserId(userId),
+            }
+          : {
+              env: buildEnvForUserId(
+                userId,
+                undefined,
+                engineEnvOptions(agentType),
+              ),
+            }),
+      }),
+    );
   }
 
   // Conversation summaries (internal-docs/conversation-summary-design.md):
@@ -5897,6 +5902,11 @@ export function createAgentManager(deps: ManagerDeps) {
   async function holdMember(userId: string): Promise<void> {
     setMemberSwitchPhase(userId, "moving");
     if (!memberMoveHolds.has(userId)) memberMoveHolds.set(userId, new Map());
+    // The calls with no agent: none starts from here to the release. They end
+    // beside the agents, whose queues are held in this same step. Not endAll:
+    // after a failed hold it would go on, and end the calls that start then.
+    const calls = memberHostWork.endCurrent(userId);
+    calls.catch(() => {});
     // The agents whose earlier commands were looked for, also of one that
     // sleeps.
     const looked = new Set<string>();
@@ -5913,8 +5923,11 @@ export function createAgentManager(deps: ManagerDeps) {
         theirs.every(
           ([id, managed]) => looked.has(id) && nothingRunsFor(managed),
         )
-      )
-        break;
+      ) {
+        if (memberHostWork.alive(userId).length === 0) break;
+        await calls;
+        continue;
+      }
       // Each to its end, also after one failed: the caller releases them.
       const named = (name: string, end: Promise<void>) =>
         end.catch((err: unknown) => {
@@ -7380,11 +7393,13 @@ export function createAgentManager(deps: ManagerDeps) {
       memberUserSkillInput,
       reloadEnginePlugins: async (managed) => {
         const backend = getBackend(managed.info.agentType);
-        if (!backend.reloadPlugins)
-          throw new Error("This engine has no plugin reload.");
-        return backend.reloadPlugins({
-          environmentKey: environmentSourceKeyForUserId(managed.info.userId),
-        });
+        const reload = backend.reloadPlugins?.bind(backend);
+        if (!reload) throw new Error("This engine has no plugin reload.");
+        return hostWork.run(managed.info.id, "a plugin reload", () =>
+          reload({
+            environmentKey: environmentSourceKeyForUserId(managed.info.userId),
+          }),
+        );
       },
     });
 

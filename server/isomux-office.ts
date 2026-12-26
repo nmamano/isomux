@@ -809,7 +809,7 @@ import {
   type ManagerTransferResult,
   type JudgedSchedules,
 } from "./agent-host-move.ts";
-import { memberSwitchRunning } from "./agent-host-work.ts";
+import { memberSwitchRunning, runForMember } from "./agent-host-work.ts";
 import { wireAgentHostMove } from "./agent-host-move-wiring.ts";
 import { identityFromSession } from "./identity/session.ts";
 
@@ -2421,11 +2421,7 @@ async function checkOpenCodeAgentModels(): Promise<void> {
   }
 }
 
-// backends.listModels. Resolves the per-user env stack and
-// checks the cwd EXACTLY like a real spawn (so office and managed personal variable overrides are reflected),
-// lists, and maps to the wire shape. On failure, flags backend-specific auth
-// errors via detectAuthError so the UI can render login instructions.
-async function listBackendModels(input: {
+interface ListModelsInput {
   agentType: string;
   cwd: string;
   includeHidden: boolean;
@@ -2434,10 +2430,40 @@ async function listBackendModels(input: {
   stopIfStarted?: boolean;
   // The backend to list with; default the office's (getBackend).
   backend?: Backend;
-}): Promise<
+}
+type ListModelsResult =
   | { ok: true; models: BackendModelWire[] }
-  | { ok: false; error: string; authError: boolean }
-> {
+  | { ok: false; error: string; authError: boolean };
+
+// backends.listModels. Resolves the per-user env stack and
+// checks the cwd EXACTLY like a real spawn (so office and managed personal variable overrides are reflected),
+// lists, and maps to the wire shape. On failure, flags backend-specific auth
+// errors via detectAuthError so the UI can render login instructions.
+async function listBackendModels(
+  input: ListModelsInput,
+): Promise<ListModelsResult> {
+  try {
+    return await runForMember(input.userId, "a model list", async (moved) => {
+      const result = await listModelsOnHost(
+        input,
+        input.signal && moved
+          ? AbortSignal.any([input.signal, moved])
+          : (input.signal ?? moved),
+      );
+      // A list that the switch cut fails with the switch's reason.
+      if (!result.ok) moved?.throwIfAborted();
+      return result;
+    });
+  } catch (err) {
+    // The member's OS user is switched on or off now.
+    return { ok: false, error: errMessage(err), authError: false };
+  }
+}
+
+async function listModelsOnHost(
+  input: ListModelsInput,
+  signal: AbortSignal | undefined,
+): Promise<ListModelsResult> {
   const resolve = (agentType: string): Backend =>
     input.backend ?? getBackend(agentType as AgentBackendType);
   try {
@@ -2445,6 +2471,7 @@ async function listBackendModels(input: {
     // The spawn check: an existing directory, for the agents of `userId`
     // (agent-folder.ts). Throws before any backend starts.
     const cwd = await validateAgentCwd(input.cwd, input.userId);
+    signal?.throwIfAborted();
     const env =
       input.agentType === "opencode"
         ? agentManager.buildOpenCodeLaunchEnvironmentForUserId(input.userId)
@@ -2474,7 +2501,7 @@ async function listBackendModels(input: {
           }
         : {}),
       includeHidden: input.includeHidden,
-      signal: input.signal,
+      signal,
       stopIfStarted: input.stopIfStarted,
     });
     const wire: BackendModelWire[] = models.map((m) => ({

@@ -652,8 +652,10 @@ export function createOpenCodeBackend(
     model: string;
     agent?: string;
   } => {
+    // A binding of a server that is closed (the member's host changed) is
+    // made again.
     const existing = bindings.get(sessionId);
-    if (existing) return existing;
+    if (existing && !existing.supervisor.isClosed) return existing;
     if (!access) {
       throw new Error(
         "OpenCode session access requires its model and environment identity.",

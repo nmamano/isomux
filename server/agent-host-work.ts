@@ -35,6 +35,11 @@ export function memberSwitchRunning(
   return !!userId && switches.has(userId);
 }
 
+// The members whose switch runs now.
+export function switchingMembers(): string[] {
+  return [...switches.keys()];
+}
+
 export function setMemberSwitchPhase(
   userId: string,
   phase: "moving" | "held" | null,
@@ -153,6 +158,24 @@ export interface AgentHostWork {
   // starts new work under the same id. "running": not what earlier work left
   // running, where the host stays the same.
   endCurrent(agentId: string, which?: "all" | "running"): Promise<void>;
+}
+
+// The calls that start an engine for a member and name no agent (a model
+// list, a test prompt, a sign-in), keyed by the member's id: a switch of the
+// member's OS user refuses new ones from its first step, and ends and waits
+// for the others (agent-manager.ts holdMember).
+export const memberHostWork: AgentHostWork = createAgentHostWork(
+  (userId) => userId,
+);
+
+// memberHostWork.run for a call whose member may be nobody: an agent with no
+// manager runs on the office's host, which no switch changes.
+export function runForMember<T>(
+  userId: string | null | undefined,
+  what: string,
+  start: (signal: AbortSignal | undefined) => Promise<T>,
+): Promise<T> {
+  return userId ? memberHostWork.run(userId, what, start) : start(undefined);
 }
 
 // The reason of a failed move: "the terminal and a command run did not end".

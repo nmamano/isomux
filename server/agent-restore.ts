@@ -36,6 +36,7 @@ import { persistedAutoHandoffTokens } from "./auto-handoff.ts";
 import { openCodeProfilePaths } from "./backends/opencode/profile-paths.ts";
 import { moveOpenCodeSession } from "./backends/opencode/session-transfer.ts";
 import { openCodeSupervisorForEnvironment } from "./backends/opencode/supervisor.ts";
+import { runForMember } from "./agent-host-work.ts";
 import type { BackendSession, StoredSessionState } from "./backends/types.ts";
 import {
   claudeSessionRootIsPinnable,
@@ -768,18 +769,20 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       for (const move of moves) {
         if (expired) return;
         try {
-          await moveOpenCodeSession({
-            sessionId: move.sessionId,
-            fromProfileDir: openCodeProfilePaths(move.fromKey).profileDir,
-            target: openCodeSupervisorForEnvironment(
-              move.toKey,
-              buildOpenCodeLaunchEnvironmentForUserId(move.userId),
-              openCodeEnvironmentRevisionForUserId(move.userId),
-              agentMcpServers(move.userId),
-              openCodeSkillPathsForUserId(move.userId),
-            ),
-            targetEnvironmentKey: move.toKey,
-          });
+          await runForMember(move.userId, "a conversation move", () =>
+            moveOpenCodeSession({
+              sessionId: move.sessionId,
+              fromProfileDir: openCodeProfilePaths(move.fromKey).profileDir,
+              target: openCodeSupervisorForEnvironment(
+                move.toKey,
+                buildOpenCodeLaunchEnvironmentForUserId(move.userId),
+                openCodeEnvironmentRevisionForUserId(move.userId),
+                agentMcpServers(move.userId),
+                openCodeSkillPathsForUserId(move.userId),
+              ),
+              targetEnvironmentKey: move.toKey,
+            }),
+          );
           completeProfileKeyMove(move);
         } catch (error) {
           // The owner's environment did not load: the move stays pending.

@@ -54,8 +54,10 @@ type CodexListModelsClientOptions = Pick<
 >;
 
 // codexBackend.listModels, with the launcher open to tests. An abort of
-// opts.signal rejects at once and closes the client, which kills the
-// app-server's process group (launcher and native grandchild).
+// opts.signal closes the client, which kills the app-server's process group
+// (launcher and native grandchild). With a signal, the call settles once
+// that process has ended: a change of the member's host waits for it
+// (agent-host-work.ts).
 export async function listCodexModels(
   opts: ListModelsOptions,
   launcher: CodexListModelsClientOptions = {},
@@ -87,6 +89,7 @@ export async function listCodexModels(
     return await Promise.race([listModelsOver(client, started, opts), aborted]);
   } finally {
     signal.removeEventListener("abort", onAbort);
+    await client.processEnded();
   }
 }
 

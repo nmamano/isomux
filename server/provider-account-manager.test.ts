@@ -15,6 +15,9 @@ import { ISOMUX_CODEX_HOME } from "./backends/codex/native-bin.ts";
 import { writeManagedUserEnv, removeManagedUserEnv } from "./user-env.ts";
 import { tagMemberEnv } from "./agent-host.ts";
 import { isMemberEnv } from "./member-hosts.ts";
+import { setMemberSwitchPhase } from "./agent-host-work.ts";
+import { isolateMember } from "./test-support/member-host-fixture.ts";
+import { createMember, deleteUserById } from "./users.ts";
 import {
   setProviderFallbackForTests,
   type ProviderFallback,
@@ -315,7 +318,10 @@ describe("ProviderAccountManager", () => {
   // office host. A member env (tagged for an isolated member) sent its
   // reader to the member's runner, which cannot write the office Codex home.
   it("reads the office Codex card with the office env, the personal card with the member's", async () => {
-    const id = "isolated-codex-member";
+    const user = createMember("IsolatedCodexCard", { role: "member" });
+    if (!user.ok) throw new Error(user.error);
+    const { id } = user.user;
+    const iso = await isolateMember(id);
     const officeDir = resolve("/tmp/t-5beaa7a5-office-codex");
     const personalDir = resolve("/tmp/t-5beaa7a5-personal-codex");
     const memberEnv = tagMemberEnv(
@@ -347,7 +353,27 @@ describe("ProviderAccountManager", () => {
       undefined,
       () => null,
     );
-    await manager.list(id);
+    const personalStarts = () =>
+      seen.filter((env) => env.CODEX_HOME === personalDir).length;
+    try {
+      await manager.list(id);
+      // An env of a host that the member left starts nothing.
+      const before = personalStarts();
+      iso.dispose();
+      const after = await manager.list(id, true);
+      expect(personalStarts()).toBe(before);
+      expect(
+        after
+          .filter((account) => account.provider === "codex")
+          .map((account) => [account.scope, account.accountStatus]),
+      ).toEqual([
+        ["office", "not_connected"],
+        ["personal", "unavailable"],
+      ]);
+    } finally {
+      iso.dispose();
+      deleteUserById(id);
+    }
     const office = seen.filter((env) => env.CODEX_HOME === officeDir);
     const personal = seen.filter((env) => env.CODEX_HOME === personalDir);
     expect(office.length).toBeGreaterThan(0);
@@ -359,6 +385,64 @@ describe("ProviderAccountManager", () => {
     for (const env of personal) {
       expect(isMemberEnv(env)).toBe(true);
       expect(env.MEMBER_SENTINEL).toBe("member-only");
+    }
+  });
+
+  // Task 9666533c: the member's host is switched. The office's card is on the
+  // office's host, which no switch changes.
+  it("starts no personal check while the member's host is switched, and keeps no answer of that time", async () => {
+    const id = "switched-codex-member";
+    const officeDir = resolve("/tmp/t-9666533c-office-codex");
+    const personalDir = resolve("/tmp/t-9666533c-personal-codex");
+    const started: Array<string | undefined> = [];
+    const client = (env: Record<string, string | undefined>) => {
+      started.push(env.CODEX_HOME);
+      return {
+        start: async () => {},
+        read: async () => ({ connected: true }),
+        close: async () => {},
+      };
+    };
+    const manager = new ProviderAccountManager(
+      () => {},
+      client as never,
+      undefined,
+      (userId) => userId,
+      () => ({}),
+      disconnectedAccountClient as never,
+      () => ({ CODEX_HOME: officeDir }),
+      () => ({}),
+      () => ({}),
+      () => [{ id }],
+      () => personalDir,
+      () => personalDir,
+      (_userId, provider) => provider === "codex",
+      () => {},
+      () => {},
+      undefined,
+      () => null,
+    );
+    const codex = async () =>
+      Object.fromEntries(
+        (await manager.list(id))
+          .filter((account) => account.provider === "codex")
+          .map((account) => [account.scope, account.accountStatus]),
+      );
+    try {
+      setMemberSwitchPhase(id, "moving");
+      expect(await codex()).toEqual({
+        office: "connected",
+        personal: "unavailable",
+      });
+      expect(started).toEqual([officeDir]);
+      setMemberSwitchPhase(id, null);
+      expect(await codex()).toEqual({
+        office: "connected",
+        personal: "connected",
+      });
+      expect(started).toEqual([officeDir, personalDir]);
+    } finally {
+      setMemberSwitchPhase(id, null);
     }
   });
 
