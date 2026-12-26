@@ -48,7 +48,6 @@ import type {
   SessionInfo,
   AgentBackendType,
   AskRef,
-  QueuedMessage,
   QueuedMessageView,
 } from "../../../shared/types.ts";
 import type {
@@ -60,6 +59,7 @@ import type {
   RunCommandReq,
 } from "../../../shared/contract-shapes.ts";
 import type {
+  CancelQueuedResult,
   SendNowResult,
   SteerDeclineReason,
   UserSendAcceptance,
@@ -270,14 +270,14 @@ export interface ConversationDeps {
     device: string | undefined,
     limits: ApiTokenLimits | undefined,
   ): void;
-  // The removed item, null = nothing cancelled (see
+  // The removed item, or why nothing was cancelled (see
   // agentManager.cancelQueued). With senderAgentId only an item that agent
   // sent is cancelled.
   cancelQueued(
     agentId: string,
     messageId: string,
     senderAgentId?: string,
-  ): QueuedMessage | null;
+  ): CancelQueuedResult;
   // A member's queued answer to an ask was taken back (task de3b773c): the
   // ask goes back to where it was before that answer.
   askAnswerTakenBack(ref: AskRef, identity: Identity): void;
@@ -817,15 +817,23 @@ export function conversationHandlers(
               ctx.params.messageId,
               senderAgentId,
             )
-          : null;
+          : ({ ok: false, reason: "not_queued" } as const);
       // A member's queued answer to an ask (task de3b773c): the ask goes back
       // to where it was. The answer routes queue the message and change the
       // ask with no macrotask between, so this x never lands in between; an
       // await added there would break that.
-      if (cancelled?.ask && cancelled.sender.kind === "user")
-        deps.askAnswerTakenBack(cancelled.ask, ctx.identity);
-      return cancelled
-        ? noContent()
+      if (cancelled.ok) {
+        const { item } = cancelled;
+        if (item.ask && item.sender.kind === "user")
+          deps.askAnswerTakenBack(item.ask, ctx.identity);
+        return noContent();
+      }
+      return cancelled.reason === "persist_failed"
+        ? fail(
+            500,
+            "persist_failed",
+            "The server could not save the cancellation. The message still waits.",
+          )
         : fail(
             404,
             "not_queued",

@@ -408,6 +408,153 @@ describe("a process that never reported a session", () => {
     first.sessions.forEach((s) => s.close());
     next.sessions.forEach((s) => s.close());
   });
+
+  // Task bb1adfc9: the failed-turn recovery sends them, with no new message.
+  // `silent` processes take a send and never report a session; after
+  // engineWorks() each new process answers every send.
+  async function silentAgent(room: string) {
+    const silent = new FakeBackend({
+      session: { autoSystemInit: false, onSend: () => {} },
+    });
+    const next = new FakeBackend({
+      session: { onSend: (_t, _a, s) => s.completeTurn({ text: "ok" }) },
+    });
+    let current = silent;
+    const clock = fakeClock();
+    const mgr = createAgentManager({
+      resolveBackend: () => current,
+      officeState: new OfficeState({ rooms: rooms(room) }),
+      initialRooms: [],
+      restartWakeClock: clock,
+    });
+    mgr.configureAgentTurnDeps();
+    const id = await spawn(mgr, room);
+    // The running process has the texts, reported no session, and dies.
+    const dies = async (...texts: string[]) => {
+      await waitUntil(
+        () => storedTexts(id)?.join() === texts.join(),
+        `record of ${texts.join()} stored`,
+      );
+      expect(stored(id).unsaved?.sessionId).toBe(null);
+      expect(mgr.getCurrentSessionId(id)).toBe(null);
+      expect(stored(id).queue ?? []).toEqual([]);
+      silent.lastSession!.endStream();
+      await waitUntil(
+        () => mgr.getAgent(id)?.state === "error",
+        "process died",
+      );
+    };
+    return {
+      silent,
+      next,
+      clock,
+      mgr,
+      id,
+      dies,
+      engineWorks: () => {
+        current = next;
+      },
+      close: () => {
+        for (const s of [...silent.sessions, ...next.sessions]) s.close();
+      },
+    };
+  }
+
+  // MUTANT: the recovery looks only at the queue and at named records, as
+  // before this task (dies on the wait).
+  it("has its messages sent again once by the recovery, with no new message", async () => {
+    const a = await silentAgent("room-nameless-recovery");
+    expect(send(a.mgr, a.id, "first").ok).toBe(true);
+    await a.dies("first");
+    a.engineWorks();
+    await a.clock.advance(RESTART_WAKE_CLEAR_DELAY_MS - 1);
+    await sleep(20);
+    expect(a.next.sessions).toHaveLength(0);
+
+    await a.clock.advance(1);
+    await waitUntil(
+      () => sentCount(a.next, "first") === 1 && !stored(a.id).unsaved,
+      "the recovery sent it, and its turn ended",
+    );
+    await a.clock.advance(10 * RESTART_WAKE_CLEAR_DELAY_MS);
+    await sleep(50);
+    expect(a.next.sessions).toHaveLength(1);
+    expect(sentCount(a.next, "first")).toBe(1);
+    expect(a.mgr.getAgent(a.id)?.state).toBe("waiting_for_response");
+    expect(chatCount(a.mgr, a.id, "first")).toBe(1);
+    a.close();
+  });
+
+  // MUTANT: the recovery with no limit per failure streak (dies on the
+  // process count).
+  it("gets one more try per failure streak; then the next message sends both", async () => {
+    const a = await silentAgent("room-nameless-twice");
+    expect(send(a.mgr, a.id, "first").ok).toBe(true);
+    await a.dies("first");
+    await pastRecovery(a.clock);
+    expect(a.silent.sessions).toHaveLength(2);
+    await a.dies("first");
+    for (let i = 0; i < 3; i++) await pastRecovery(a.clock);
+    expect(a.silent.sessions).toHaveLength(2);
+    expect(a.mgr.getAgent(a.id)?.state).toBe("error");
+    expect(storedTexts(a.id)).toEqual(["first"]);
+
+    a.engineWorks();
+    expect(send(a.mgr, a.id, "second").ok).toBe(true);
+    await waitUntil(() => sentCount(a.next, "second") === 1, "second sent");
+    await pastRecovery(a.clock);
+    expect(sentCount(a.next, "first")).toBe(1);
+    expect(sentCount(a.next, "second")).toBe(1);
+    const text = sentText(a.next.sessions[0]);
+    expect(text.indexOf("first")).toBeGreaterThanOrEqual(0);
+    expect(text.indexOf("first")).toBeLessThan(text.indexOf("second"));
+    a.close();
+  });
+
+  // The recovery that the first death scheduled runs in the conversation
+  // after the clear. MUTANT: a conversation change that keeps a record with
+  // no session (dies on the wait for the second record).
+  it("does not get a message back that was cleared before the recovery", async () => {
+    const a = await silentAgent("room-nameless-clear");
+    expect(send(a.mgr, a.id, "cleared").ok).toBe(true);
+    await a.dies("cleared");
+    await a.mgr.newConversation(a.id);
+    expect(send(a.mgr, a.id, "second").ok).toBe(true);
+    await a.dies("second");
+    a.engineWorks();
+    await pastRecovery(a.clock);
+    await waitUntil(
+      () => sentCount(a.next, "second") === 1,
+      "the recovery sent the second message",
+    );
+    expect(sentCount(a.next, "cleared")).toBe(0);
+    a.close();
+  });
+
+  // A continue of a conversation that never came to be has nothing to go on
+  // with. MUTANT: a predicate that counts every item of the record (dies on
+  // the state).
+  it("stays in error when it took only a continue", async () => {
+    const a = await silentAgent("room-nameless-continue");
+    expect(
+      a.mgr.enqueueMessage(a.id, {
+        sender: {
+          kind: "agent",
+          agentId: a.id,
+          agentName: "A",
+          roomName: "room-nameless-continue",
+        },
+        text: "continue",
+        limitResume: true,
+      }).ok,
+    ).toBe(true);
+    await a.dies("continue");
+    a.engineWorks();
+    await pastRecovery(a.clock);
+    expect(a.mgr.getAgent(a.id)?.state).toBe("error");
+    expect(a.next.sessions).toHaveLength(0);
+    a.close();
+  });
 });
 
 describe("a send that a conversation change overtakes", () => {

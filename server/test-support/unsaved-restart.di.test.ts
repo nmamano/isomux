@@ -1,7 +1,8 @@
 // Task 3be3bafc: the unsaved record (message-queues.json) and the agent's
 // session (agents.json) are two files, and a restart can find them apart. The
 // first message must still reach the agent, once, and a message that somebody
-// cleared with the chat must not come back.
+// cleared with the chat must not come back. The same holds for a message whose
+// sender took it back (task bb1adfc9).
 //
 // Seam: the DI manager with a FakeBackend, the real store files, and a second
 // manager that reads them. crash() freezes both files as they are; block()
@@ -539,3 +540,31 @@ it("a record of an older server does not name the conversation", async () => {
   expect(sentCount(after.fake, BRIEF)).toBe(0);
   expect(after.fake.lastSession!.isResume).toBe(false);
 });
+
+// MUTANTS: a cancel that saves best-effort (dies on the answer); a refused one
+// that leaves the item out of the queue, or puts it back at the end (dies on
+// the queue).
+for (const { saves, answer, again } of [
+  { saves: true, answer: { ok: true }, again: 0 },
+  { saves: false, answer: { ok: false, reason: "persist_failed" }, again: 1 },
+])
+  it(`a cancel that ${saves ? "is saved: the message does not come back" : "cannot be saved is refused: the message is delivered"} after a restart`, async () => {
+    const room = `restart-cancel-${saves}`;
+    const { fake, mgr, id } = await newAgent(room);
+    await sendBrief(fake, mgr, id);
+    send(mgr, id, "taken back");
+    send(mgr, id, "kept");
+    const waiting = () => mgr.readQueue(id)!.map((m) => m.text);
+    expect(waiting()).toEqual(["taken back", "kept"]);
+    if (!saves) block("message-queues.json");
+    expect(mgr.cancelQueued(id, mgr.readQueue(id)![0].id)).toMatchObject(
+      answer,
+    );
+    expect(waiting()).toEqual(saves ? ["kept"] : ["taken back", "kept"]);
+    crash(mgr);
+
+    const after = await restart(room);
+    await deliverLater(after.fake, after.mgr, id);
+    expect(sentCount(after.fake, "kept")).toBe(1);
+    expect(sentCount(after.fake, "taken back")).toBe(again);
+  });

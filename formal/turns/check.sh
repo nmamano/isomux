@@ -123,6 +123,7 @@ witnesses=(
   MCQueue:W_IdleRelease MCQueue:W_EnvRelease MCQueue:W_PreSendCancel
   MCQueue:W_EngineTurnHoldsQueue MCQueue:W_CancelOutsideBatch
   MCQueue:W_Requeue MCQueue:W_Reconcile MCLive:W_UnsavedRecovered
+  MCQueue:W_NamelessRecovered MCCrash:W_CancelRefused
   MCQueue:W_GoneRecovered MCQueue:W_GoneRefused MCQueue:W_DiedInTurn
   MCQueue:W_Normalized MCQueue:W_CleanEnd
   MCQueue:W_BusyArm MCQueue:W_ForcedArm
@@ -154,12 +155,14 @@ mutants=(
   'cancelDropsAsk:"cancelDropsAsk":MCQueue:AskNeverOrphaned'
   'retryAfterEffect:"retryAfterEffect":MCOpenCode:NoDuplicate'
   'cancelInFlight:"cancelInFlight":MCQueue:CancelHonest'
+  'cancelIgnoresWrite:"cancelIgnoresWrite":MCCrash:CancelHonest'
   'noReconcile:"noReconcile":MCUnsaved:NoLoss'
   'stopClearsAll:"stopClearsAll":MCNoTell:NoLoss'
   'sendNowDropsRecord:"sendNowDropsRecord":MCQueue:NoLoss'
   'interruptClears:"interruptClears":MCQueue:NoLoss'
   'lateNoRecord:"lateNoRecord":MCOpenCode:NoLoss'
   'noUnsavedRecovery:"noUnsavedRecovery":MCLiveTriggers:EveryQueuedGetsTurn'
+  'noNamelessRecovery:"noNamelessRecovery":MCLiveTriggers:EveryQueuedGetsTurn'
   'noRequeueRecovery:"noRequeueRecovery":MCLiveNoTell:EveryQueuedGetsTurn'
   'bootIgnoresRecord:"bootIgnoresRecord":MCCrash:NoLoss'
   'bootSendsNameless:"bootSendsNameless":MCCrash:NoDuplicate'
@@ -175,7 +178,6 @@ gaps=(
   cannotTell:MCLiveNoTell:EveryQueuedGetsTurn
   convChangeEnds:MCQueue:NoLoss
   stopEnds:MCQueue:NoLoss
-  neverReported:MCLive:EveryQueuedGetsTurn
 )
 
 if [ $# -gt 0 ]; then

@@ -10,8 +10,10 @@
 // ask store. A parking FakeBackend holds the agent busy so answers queue.
 
 import { describe, it, expect, afterEach } from "bun:test";
+import { join } from "node:path";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { FakeBackend } from "./fake-backend.ts";
+import { blockAtomicFileReplacement, removeStateDir } from "./temp-state.ts";
 import { getAgentTokenRaw, mintAgentToken } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
 import type { AskEntry } from "../../shared/types.ts";
@@ -313,6 +315,33 @@ describe("the x on a queued ask answer (task de3b773c)", () => {
       "closed",
       "created",
     ]);
+  });
+
+  // Task bb1adfc9. MUTANTS: the refusal answered as done (dies on the
+  // status); a refused answer that leaves the queue (dies on the delivery).
+  it("an x that cannot be saved is refused: the ask stays closed, and the agent gets the answer", async () => {
+    const w = await world();
+    await w.busy();
+    const made = await w.open("Ship it?");
+    expect(
+      (await w.answer(made.id, "reply", { text: "KEPT-ANSWER" })).status,
+    ).toBe(204);
+    const item = w.queuedFor(made.id);
+    const store = join(w.srv.stateRoot, "message-queues.json");
+    blockAtomicFileReplacement(store);
+    try {
+      const del = await w.takeBack(item.id);
+      expect([del.status, del.code]).toEqual([500, "persist_failed"]);
+    } finally {
+      removeStateDir(store);
+    }
+    expect(await w.isOpen(made.id)).toBe(false);
+    expect((await w.events(made.id)).map((e) => e.kind)).toEqual([
+      "closed",
+      "created",
+    ]);
+    await w.endTurn();
+    expect(w.sent().join("\n")).toContain("KEPT-ANSWER");
   });
 
   // Task b6cdff80: the flush that sends the answer has built its prompt and

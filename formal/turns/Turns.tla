@@ -29,7 +29,7 @@ CONSTANTS
     MaxCancel,    \* messages taken back by their sender
     MaxLag,       \* failed writes of agents.json or message-queues.json as a
                   \* session id is stored (a stop between the two writes
-                  \* leaves the same files)
+                  \* leaves the same files) or a cancel is
     MaxForced,    \* session replacements by the watchdog (its 5 min cooldown)
     OpenCode,     \* TRUE: the engine is OpenCode (shared-server loss and retry)
     Tells,        \* TRUE: the engine names its inputs and answers settleInputs;
@@ -52,6 +52,8 @@ VARIABLES
     recOpen,      \* that record's conversation is still the agent's
                   \* (UnsavedDelivery.open)
     nameLag,      \* message-queues.json still holds that record with no name
+    undone,       \* messages a cancel took back whose removal never reached
+                  \* message-queues.json (cancelIgnoresWrite only)
     diskId,       \* the agent's session id in agents.json (lastSessionId)
     resumeId,     \* in memory, sessionManager.sessionId: the session the next
                   \* wake resumes. NoSid while a fresh process has not reported
@@ -120,9 +122,9 @@ engine == <<conv, file, used, proc, gone, turn, tool, toolDone, stalled,
             tbatch, tsaved, retried>>
 ghost == <<crashes, fails, memberActs, bgTurns, cancels, forced, status, saves, dupWin, gapLost,
            cutBy, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
-\* Only Report, ConvChange and Restart write these; Quiet covers every other
-\* step.
-stored == <<recOpen, nameLag, diskId, lags, ended>>
+\* Only Report, CancelUnsaved, ConvChange and Restart write these; Quiet
+\* covers every other step.
+stored == <<recOpen, nameLag, undone, diskId, lags, ended>>
 vars == <<office, engine, ghost, stored>>
 ghostButCut == <<crashes, fails, memberActs, bgTurns, cancels, forced,
                  status, saves, dupWin,
@@ -206,6 +208,7 @@ Quiet ==
                                                /\ unsaved' # unsaved)))
     /\ UNCHANGED <<diskId, lags, ended>>
     /\ nameLag' = (nameLag /\ UNCHANGED <<queue, unsaved, unsavedSid>>)
+    /\ undone' = IF UNCHANGED <<queue, unsaved, unsavedSid>> THEN undone ELSE {}
 
 \* The notice a cut tool call arms, by cause. a930bbf4: a release that cut
 \* a call used to read as a member's rejection.
@@ -236,7 +239,7 @@ SaveOf(s, ms) ==
 -----------------------------------------------------------------------------
 Init ==
     /\ queue = {} /\ wakeQ = FALSE /\ unsaved = {} /\ unsavedSid = NoSid
-    /\ recOpen = FALSE /\ nameLag = FALSE /\ diskId = NoSid /\ lags = 0 /\ ended = {}
+    /\ recOpen = FALSE /\ nameLag = FALSE /\ undone = {} /\ diskId = NoSid /\ lags = 0 /\ ended = {}
     /\ resumeId = NoSid /\ conv = [s \in Sids |-> {}]
     /\ file = [s \in Sids |-> "none"] /\ used = {}
     /\ turnRec = FALSE /\ turnRecWake = FALSE
@@ -289,21 +292,38 @@ Arrive(m) ==
 \* cancelQueued: the sender takes a waiting message back. An ask answer
 \* reopens its ask (de3b773c), so the member may answer again. A message
 \* of the running flush's batch is refused (FlushRun.batch, b6cdff80).
-Cancel(m) ==
+MayCancel(m) ==
     /\ Atomic /\ m \in queue /\ status[m] = "acked" /\ cancels < MaxCancel
     /\ (fl \in {"prep", "send", "accepted", "await"} /\ m \in batch)
        => Bug("cancelInFlight")
-    /\ cancels' = cancels + 1
+
+TakeBack(m) ==
     /\ queue' = queue \ {m}
     /\ status' = [status EXCEPT ![m] =
                     IF m \in AskMsgs /\ ~Bug("cancelDropsAsk") THEN "unsent"
                     ELSE "cancelled"]
+
+CancelRest ==
+    /\ cancels' = cancels + 1
     /\ UNCHANGED <<wakeQ, unsaved, unsavedSid, resumeId, turnRec, turnRecWake,
                    state, swap, pending, waiter, fl, batch, rerun, flCancel,
                    envStale, released, notice, failUsed, recoverDue>>
     /\ UNCHANGED engine
     /\ UNCHANGED <<crashes, forced, fails, memberActs, bgTurns, saves, dupWin, gapLost,
                    cutBy, badRelease, badTell, wrongBlame, nowCut, sentCancelled, reqErr>>
+
+Cancel(m) == MayCancel(m) /\ TakeBack(m) /\ CancelRest
+
+\* The write of message-queues.json fails: the cancel is refused, and the
+\* message still waits. Before bb1adfc9 the sender read "cancelled" while the
+\* file kept the message until the next write of the queue.
+CancelUnsaved(m) ==
+    /\ MayCancel(m) /\ CancelRest
+    /\ crashes < MaxCrash /\ lags < MaxLag /\ lags' = lags + 1
+    /\ IF Bug("cancelIgnoresWrite")
+       THEN TakeBack(m) /\ undone' = undone \cup {m}
+       ELSE UNCHANGED <<queue, status, undone>>
+    /\ UNCHANGED <<recOpen, nameLag, diskId, ended>>
 
 -----------------------------------------------------------------------------
 (* The flush (requestFlush, flushQueue, runAgentTurn) *)
@@ -547,6 +567,8 @@ Report ==
     /\ resumeId' = proc
     /\ unsavedSid' = IF unsavedSid = Nameless THEN proc ELSE unsavedSid
     /\ nameLag' = ~queueOk /\ UNCHANGED recOpen
+    \* the queue is written only when the record takes the id
+    /\ undone' = IF queueOk /\ unsavedSid = Nameless THEN {} ELSE undone
     /\ diskId' = IF agentsOk THEN Disk(proc) ELSE diskId
     /\ IF tsaved THEN SaveOf(proc, tbatch) ELSE UNCHANGED <<conv, file, saves>>
     /\ UNCHANGED <<queue, wakeQ, unsaved, turnRec, turnRecWake, state, swap,
@@ -1043,7 +1065,7 @@ ConvChange ==
        IN /\ unsaved' = IF goes THEN {} ELSE unsaved
           /\ unsavedSid' = IF goes THEN NoSid ELSE unsavedSid
           /\ recOpen' = (recOpen /\ ~goes /\ Bug("changeKeepsOpen"))
-    /\ nameLag' = FALSE
+    /\ nameLag' = FALSE /\ undone' = {}
     /\ Atomic /\ memberActs < MaxMember /\ swap = "none"
     /\ memberActs' = memberActs + 1
     /\ proc' = NoSid /\ gone' = FALSE /\ resumeId' = NoSid /\ KillTurn
@@ -1064,17 +1086,21 @@ ConvChange ==
 (* Failed-turn recovery (recoverQueueAfterFailedTurn) *)
 
 \* Once per failure streak: resumeIdOrDrop and a replaced process, then the
-\* flush. A second failure in a row leaves the agent in error. A record of
-\* the conversation alone (claimUnsavedRecovery): the session is resumed in
-\* a new process and the engine asked at once; what it never saved is
-\* delivered, and when it saved everything the agent stays in error and the
-\* streak's recovery is free again. One step: an arrival during it waits
-\* (autoResumeInProgress).
+\* flush. A second failure in a row leaves the agent in error. A record whose
+\* process never reported a session goes back in the queue (namelessUnsaved,
+\* bb1adfc9): the conversation is still the agent's, as a change of it drops
+\* such a record. A record of the conversation alone (claimUnsavedRecovery):
+\* the session is resumed in a new process and the engine asked at once; what
+\* it never saved is delivered, and when it saved everything the agent stays
+\* in error and the streak's recovery is free again. One step: an arrival
+\* during it waits (autoResumeInProgress).
 Recover ==
     /\ Atomic /\ recoverDue /\ swap = "none"
     /\ recoverDue' = FALSE
     /\ LET s == resumeId
-           queued == queue # {} \/ wakeQ
+           nameless == s = NoSid /\ unsavedSid = Nameless /\ unsaved # {}
+                       /\ ~Bug("noNamelessRecovery")
+           queued == queue # {} \/ wakeQ \/ nameless
            record == UnsavedHere /\ ~Bug("noUnsavedRecovery")
            go == state = "error" /\ ~failUsed /\ (queued \/ record)
                  /\ ~Bug("noFailedTurnRecovery")
@@ -1104,13 +1130,7 @@ Recover ==
                    flCancel, envStale, released, notice>>
     /\ UNCHANGED <<conv, file, used, turn, tool, toolDone, stalled, tbatch,
                    tsaved, retried>>
-    \* the neverReported gap: no session to ask
-    /\ gapLost' = IF state = "error" /\ queue = {} /\ ~wakeQ /\ unsavedSid = Nameless
-                  THEN gapLost \cup {<<m, "notAsked">> : m \in unsaved}
-                  ELSE gapLost
-    /\ UNCHANGED <<crashes, fails, memberActs, bgTurns, cancels, forced, status,
-                   saves, dupWin, cutBy, badRelease, badTell, wrongBlame, nowCut,
-                   sentCancelled, reqErr>>
+    /\ UNCHANGED ghost
 
 -----------------------------------------------------------------------------
 (* A server restart *)
@@ -1140,7 +1160,7 @@ Restart ==
            \* the engine is asked about it
            sid == IF goes THEN NoSid ELSE IF rec = Nameless THEN r ELSE rec
            left == IF goes THEN {} ELSE unsaved
-           q2 == IF goes THEN queue \cup unsaved ELSE queue
+           q2 == queue \cup undone \cup (IF goes THEN unsaved ELSE {})
            cut == turn # "none" /\ tool
            wake == turnRec /\ ~turnRecWake /\ r # NoSid /\ ~drop
            wq == wakeQ \/ wake
@@ -1156,7 +1176,7 @@ Restart ==
           /\ notice' = IF cut \/ cutBy # "none" THEN "boot" ELSE "none"
           /\ wakeQ' = wq
           /\ fl' = IF q2 # {} \/ wq \/ asks THEN "wait" ELSE "none"
-    /\ nameLag' = FALSE /\ recOpen' = (recOpen /\ unsaved' # {}) /\ UNCHANGED lags
+    /\ nameLag' = FALSE /\ undone' = {} /\ recOpen' = (recOpen /\ unsaved' # {}) /\ UNCHANGED lags
     /\ turnRec' = FALSE /\ turnRecWake' = FALSE
     /\ state' = "idle" /\ proc' = NoSid /\ gone' = FALSE /\ swap' = "none"
     /\ KillTurn
@@ -1185,7 +1205,7 @@ OutsideStep ==
 
 Next ==
     \/ (OfficeStep \/ EngineStep \/ OutsideStep) /\ Quiet
-    \/ Report \/ ConvChange \/ Restart
+    \/ Report \/ ConvChange \/ Restart \/ \E m \in Msgs : CancelUnsaved(m)
 
 \* Fairness: the office's own steps, the engine's normal progress, and the
 \* engine's answer to a gone session. No fairness on arrivals, member
@@ -1209,6 +1229,7 @@ LiveSpec == Spec /\ Fairness
 (* Properties (README "What it proves") *)
 
 TypeOK ==
+    /\ undone \subseteq Msgs
     /\ queue \subseteq Msgs /\ unsaved \subseteq Msgs /\ batch \subseteq Msgs
     /\ swap \in {"none", "edit", "keep"}
     /\ flCancel \in {"no", "stop", "now", "swap"}
@@ -1267,13 +1288,9 @@ Safety ==
 \* The cannotTell gap, as liveness: an engine that cannot tell what it
 \* saved leaves the record to the next turn end, and nothing wakes for it.
 \* A shape excuse on purpose: this shape is the gap's own definition.
-\* The neverReported gap: a turn failed before its process reported its
-\* session, so Recover had no session to ask, and the record waits in the
-\* errored agent for the next message.
 Unanswered(m) ==
     /\ m \in unsaved /\ m \notin tbatch /\ queue = {} /\ ~wakeQ
-    /\ \/ Gap("cannotTell") /\ ~Tells
-       \/ Gap("neverReported") /\ <<m, "notAsked">> \in gapLost /\ state = "error"
+    /\ Gap("cannotTell") /\ ~Tells
 
 \* Every accepted message is saved by the engine in the end, or taken back
 \* by its sender, or lost or left on a path KnownGaps names.
@@ -1333,8 +1350,17 @@ W_InPlaceResent == [][~(fl = "wait" /\ proc # NoSid /\ proc' = proc /\ ~gone
 W_LateStop == [][~(fl = "accepted" /\ fl' = "await" /\ flCancel = "stop")]_vars
 W_LateNow == [][~(fl = "accepted" /\ fl' = "await" /\ flCancel = "now"
                   /\ unsaved' # {})]_vars
+\* Only Recover sets failUsed, so an arrival or a settings edit is not the
+\* step.
 W_UnsavedRecovered == [][~(state = "error" /\ queue = {} /\ unsaved # {}
+                           /\ unsavedSid # Nameless /\ ~failUsed /\ failUsed'
                            /\ state' = "idle" /\ queue' # {})]_vars
+\* The same for a record whose process never reported a session.
+W_NamelessRecovered == [][~(state = "error" /\ queue = {} /\ ~wakeQ
+                            /\ unsavedSid = Nameless /\ ~failUsed /\ failUsed'
+                            /\ state' = "idle" /\ queue' # {})]_vars
+\* A cancel that cannot be saved is refused.
+W_CancelRefused == [][~(cancels' > cancels /\ lags' > lags /\ queue' = queue)]_vars
 \* A boot resumes the session of an open record that agents.json missed.
 W_BootFromRecord == [][~(crashes' > crashes /\ recOpen /\ unsavedSid \in Sids
                          /\ diskId # unsavedSid /\ resumeId' = unsavedSid)]_vars

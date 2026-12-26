@@ -876,6 +876,12 @@ export type SendNowResult =
   | { ok: true }
   | { ok: false; status: 404 | 409; code: string; message: string };
 
+// Result of cancelQueued. `persist_failed`: the removal could not be saved, so
+// the message still waits; a restart would otherwise deliver it.
+export type CancelQueuedResult =
+  | { ok: true; item: QueuedMessage }
+  | { ok: false; reason: "not_queued" | "persist_failed" };
+
 // One agent stop's claim on ManagedAgent.stopNotice (server/stop-notice-arms.ts).
 // An arm goes in before its abort runs, so it is "pending" until the abort
 // answers. `backing` links the live arms it replaced: a failed head stands for

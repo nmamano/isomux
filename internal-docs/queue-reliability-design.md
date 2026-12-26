@@ -199,8 +199,12 @@ persistence.ts ~1265).
   without the retry key). This 500 surfaces on both the agent POST and the
   human busy-queue path; scheduled-messages' tick treats it as retryable
   (non-404 → stays pending), which is correct.
-- **Post-accept mutations are best-effort.** Drain (onSendAccepted),
-  cancelQueued, the four clear paths, surfaceBackendNotConfigured's drain
+- **A cancel is transactional too** (`cancelQueued`, task bb1adfc9). When its
+  save fails, the item goes back to its place and the cancel answers 500
+  `persist_failed`: a restart would deliver a message whose sender read that it
+  was cancelled.
+- **The other post-accept mutations are best-effort.** Drain (onSendAccepted),
+  the four clear paths, surfaceBackendNotConfigured's drain
   (server/agent-auth.ts):
   `persistQueueState(agentId, managed)` alongside their existing
   emitQueueUpdate; on write failure console.error and continue - the backend
@@ -335,9 +339,13 @@ the backend `error` event enters `error` before it rejects the deferred).
 restart-wake clock, so a server stop that killed the engine shows first, and
 starts the recovery an incoming message starts (`resumeIdOrDrop` +
 `claimAutoResume`). It does nothing when the agent left `error`, a recovery,
-abort or swap runs, the queue is held or empty, the server stops, or a usage
+abort or swap runs, the queue is held, nothing waits, the server stops, or a usage
 limit stopped the turn (`turnFlags.limitStopped`, set by every
 `usage_limit_stop`: the limit resume, when on, delivers at the reset).
+With an empty queue, two unsaved records still count: one of the agent's
+session that the engine can be asked about (`unsettledUnsaved`, task de7a5f14),
+and one whose process ended before it reported a session (`namelessUnsaved`,
+task bb1adfc9), which goes back in the queue for a fresh session.
 
 Once per failure streak (`failedTurnRecoveryUsed`): a send the engine never
 took, or a dropped session's requeue, leaves the queue as long as it was, so

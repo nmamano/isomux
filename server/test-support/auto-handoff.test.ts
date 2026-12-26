@@ -1480,7 +1480,7 @@ describe("automatic handoff: failures", () => {
     await waitUntil(() => briefSession !== null, "brief turn sent");
     // With the message that started the attempt gone, no turn follows the
     // brief turn to drop a resume it armed.
-    expect(h.mgr.cancelQueued(info.id, queued.messageId!)).not.toBeNull();
+    expect(h.mgr.cancelQueued(info.id, queued.messageId!).ok).toBe(true);
     limitStop(briefSession!, inAnHour());
     await expectAttemptOpen(h, old, 1);
     expect(

@@ -772,11 +772,13 @@ export function createMessageQueue(deps: MessageQueueDeps) {
   // The live queue + dedupe window are mirrored to ~/.isomux/message-queues.json
   // and replayed at boot so a restart no longer drops queued messages.
   // Acceptance (enqueueMessage) persists TRANSACTIONALLY (throw → roll back →
-  // 500 persist_failed, so the sender knows to retry); every post-accept
-  // mutation persists best-effort via persistQueueState - the backend already
-  // accepted (or the user explicitly cleared), so stale disk merely widens
-  // at-least-once replay. emitQueueUpdate stays free of disk I/O on purpose;
-  // each mutation site calls the persist helper explicitly.
+  // 500 persist_failed, so the sender knows to retry), and so does a cancel
+  // (cancelQueued: the item stays queued), since a restart would deliver what
+  // its sender read as cancelled. Every other post-accept mutation persists
+  // best-effort via persistQueueState - the backend already accepted, so stale
+  // disk merely widens at-least-once replay. emitQueueUpdate stays free of
+  // disk I/O on purpose; each mutation site calls the persist helper
+  // explicitly.
   //
   // Each manager writes the whole file from its own cache, so a stopped
   // manager's late write would drop the records of the office booted after it
@@ -904,7 +906,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     queueStoreCache = next;
   }
 
-  // Best-effort - every post-accept mutation site.
+  // Best-effort - every post-accept mutation site but a cancel.
   function persistQueueState(agentId: string, managed: ManagedAgent) {
     if (queuePersistingStopped) return;
     try {

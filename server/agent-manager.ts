@@ -345,6 +345,7 @@ import {
   type EventHandler,
   type EnqueueResult,
   type UserSendAcceptance,
+  type CancelQueuedResult,
   type SendNowResult,
   type AbortResult,
 } from "./internal-types.ts";
@@ -474,6 +475,7 @@ import {
   renameUnsavedInput,
   recordUnsavedDelivery,
   removeStoppedSend,
+  namelessUnsaved,
   unsettledUnsaved,
 } from "./unsaved-delivery.ts";
 import {
@@ -3284,12 +3286,13 @@ export function createAgentManager(deps: ManagerDeps) {
     // the queue at the reset, and a retry now only meets the same limit.
     if (managed.turnFlags.limitStopped) return;
     if (managed.failedTurnRecoveryUsed) return;
-    const queued = unclaimedQueue(managed).length > 0;
+    const nameless = namelessUnsaved(managed);
+    const queued = nameless || unclaimedQueue(managed).length > 0;
     const unsettled = unsettledUnsaved(managed);
     if (!queued && !unsettled) return;
     managed.failedTurnRecoveryUsed = true;
     console.log(
-      `[resume] agent ${agentId}: a turn ended in error with ${managed.messageQueue.length} queued${unsettled ? " and messages the engine may not have saved" : ""}; recovering to deliver them`,
+      `[resume] agent ${agentId}: a turn ended in error with ${managed.messageQueue.length} queued${unsettled ? " and messages the engine may not have saved" : nameless ? " and messages its process took before it reported a session" : ""}; recovering to deliver them`,
     );
     const sessionId = resumeIdOrDrop(agentId, managed);
     // A drop put the record back in the queue: the plain recovery sends it.
@@ -7924,34 +7927,44 @@ export function createAgentManager(deps: ManagerDeps) {
     }));
   }
 
-  // The removed item, or null when nothing was cancelled: no such item,
-  // already delivered, or in the batch the running flush sends, or (with
-  // senderAgentId) an item that agent did not send. Ids are unique only
-  // within the live queue, so the sender match is what keeps a reused id
-  // safe.
+  // `not_queued`: no such item, already delivered, or in the batch the running
+  // flush sends, or (with senderAgentId) an item that agent did not send.
+  // `persist_failed`: a restart would deliver the item, so it stays queued.
+  // Ids are unique only within the live queue, so the sender match is what
+  // keeps a reused id safe.
   function cancelQueued(
     agentId: string,
     messageId: string,
     senderAgentId?: string,
-  ): QueuedMessage | null {
+  ): CancelQueuedResult {
+    const notQueued: CancelQueuedResult = { ok: false, reason: "not_queued" };
     const managed = agents.get(agentId);
-    if (!managed) return null;
+    if (!managed) return notQueued;
     const idx = managed.messageQueue.findIndex((m) => m.id === messageId);
-    if (idx < 0) return null;
+    if (idx < 0) return notQueued;
     const item = managed.messageQueue[idx];
     if (senderAgentId !== undefined) {
       const sender = item.sender;
       if (sender.kind !== "agent" || sender.agentId !== senderAgentId)
-        return null;
+        return notQueued;
     }
     // Already delivered inside the running turn; only the drain is pending.
-    if (liveClaimed(managed).has(item)) return null;
+    if (liveClaimed(managed).has(item)) return notQueued;
     // The running flush took it to send; the prompt already holds it.
-    if (managed.flush.running?.batch?.has(item)) return null;
+    if (managed.flush.running?.batch?.has(item)) return notQueued;
     managed.messageQueue.splice(idx, 1);
+    try {
+      persistQueueStateThrow(agentId, managed);
+    } catch (err) {
+      managed.messageQueue.splice(idx, 0, item);
+      console.error(
+        `Failed to persist the cancel of a queued message for ${agentId}; it stays queued:`,
+        errMessage(err),
+      );
+      return { ok: false, reason: "persist_failed" };
+    }
     emitQueueUpdate(agentId, managed);
-    persistQueueState(agentId, managed);
-    return item;
+    return { ok: true, item };
   }
 
   // Steering action: stop whatever the agent is doing and flush the queue.

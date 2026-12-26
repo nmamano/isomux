@@ -11,18 +11,21 @@
 //            nothing else. Members and privileged agents with reach still cancel
 //            any item.
 //   - HONEST A miss (no such item, already delivered, not the caller's) answers
-//            404 not_queued, the same body for every miss.
+//            404 not_queued, the same body for every miss. A cancel that
+//            cannot be saved answers 500 persist_failed, and the item waits.
 //
 // Seam: startTestServer() - real auth, the /api executor and the real queue.
 // A parking FakeBackend holds the receiver busy so messages queue. Zero LLM calls.
 
 import { describe, it, expect, afterEach } from "bun:test";
+import { join } from "node:path";
 import {
   startTestServer,
   type TestServer,
   type TestSocket,
 } from "./harness.ts";
 import { FakeBackend } from "./fake-backend.ts";
+import { blockAtomicFileReplacement, removeStateDir } from "./temp-state.ts";
 import {
   mintAgentToken,
   mintRunToken,
@@ -445,6 +448,64 @@ describe("agents.cancelQueued: sender retract", () => {
     const again = await cancel(srv, senderTok, recv.id, drop.messageId);
     expect(again.status).toBe(404);
     expect(errCode(again.body)).toBe("not_queued");
+  });
+
+  // Task bb1adfc9: a restart would deliver a message whose removal is not on
+  // disk. MUTANTS: the queue update sent before the save (dies on the
+  // updates); the refusal answered as a miss (dies on the status).
+  it("a take-back that cannot be saved answers 500 persist_failed, and the message waits in its place", async () => {
+    const srv = await startTestServer({ fakeBackend: parkingBackend() });
+    server = srv;
+    const r1 = srv.agentManager.getRooms()[0].id;
+    const owner = await srv.seedOwner("Morgan");
+    const recv = await spawnIn(srv, "Receiver", r1, owner);
+    const sender = await spawnIn(srv, "Sender", r1, owner);
+    const senderTok = {
+      bearer: mintAgentToken(sender.id, userIdOf(owner)),
+    };
+    const sock = await srv.connectWs(owner.rawSessionId);
+    await sock.waitFor("full_state");
+    await busy(srv, senderTok, recv.id);
+    const a = await send(srv, senderTok, recv.id, "a");
+    const b = await send(srv, senderTok, recv.id, "b");
+    const c = await send(srv, senderTok, recv.id, "c");
+    const all = [a, b, c].map((m) => m.messageId);
+    await waitUntil(() => sawQueueIds(sock, recv.id, all), "three chips");
+    const seen = sock.messages.length;
+
+    const store = join(srv.stateRoot, "message-queues.json");
+    blockAtomicFileReplacement(store);
+    try {
+      const r = await cancel(srv, senderTok, recv.id, b.messageId);
+      expect([r.status, errCode(r.body)]).toEqual([500, "persist_failed"]);
+    } finally {
+      removeStateDir(store);
+    }
+    expect(queueOf(srv, recv.id).map((m) => m.id)).toEqual(all);
+
+    // The disk works again: another take-back is the first change of the
+    // queue that a browser sees, and the refused one can be done now.
+    for (const id of [c.messageId, b.messageId])
+      expect((await cancel(srv, senderTok, recv.id, id)).status).toBe(204);
+    // Only the updates since the refusal: `a` alone was a queue before too.
+    const updates = () =>
+      sock.messages.slice(seen).flatMap((m) => {
+        const u = m as {
+          type?: string;
+          agentId?: string;
+          changes?: { queue?: { id: string }[] };
+        };
+        return u.type === "agent_updated" &&
+          u.agentId === recv.id &&
+          u.changes?.queue
+          ? [u.changes.queue.map((q) => q.id)]
+          : [];
+      });
+    await waitUntil(
+      () => updates().at(-1)?.join() === a.messageId,
+      "one chip left",
+    );
+    expect(updates()).toEqual([[a.messageId, b.messageId], [a.messageId]]);
   });
 
   it("an agent that is not privileged cancels no other sender's item, and learns nothing from the miss", async () => {

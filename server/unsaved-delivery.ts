@@ -173,10 +173,11 @@ export function resendWaits(managed: ManagedAgent): boolean {
 }
 
 // The record of the agent's conversation holds a group the engine can still
-// be asked about: it has an input id and no answer yet. Only such a group
-// wakes a flush or a recovery; a group with no id, or one the engine could
-// not tell about, waits for the next turn end. A record of another
-// conversation (a conversation change) wakes nothing.
+// be asked about: it has an input id and no answer yet. Such a group wakes a
+// flush or a recovery; a group with no id, or one the engine could not tell
+// about, waits for the next turn end. A record of another conversation (a
+// conversation change) wakes nothing. A record with no session id wakes only
+// the failed-turn recovery (namelessUnsaved).
 export function unsettledUnsaved(managed: ManagedAgent): boolean {
   const current = managed.unsavedDelivery;
   return (
@@ -184,6 +185,20 @@ export function unsettledUnsaved(managed: ManagedAgent): boolean {
     current.sessionId !== null &&
     current.sessionId === managed.sessionManager.sessionId &&
     current.groups.some((g) => g.inputId !== null && !g.unknown)
+  );
+}
+
+// The process of the agent's conversation took messages and never reported a
+// session, and some of them can go again (cleanedForSendAgain): resumeIdOrDrop
+// puts them back in the queue. A conversation change drops such a record
+// (closeUnsavedConversation), so a cleared message is never in it.
+export function namelessUnsaved(managed: ManagedAgent): boolean {
+  const current = managed.unsavedDelivery;
+  return (
+    !!current &&
+    current.sessionId === null &&
+    managed.sessionManager.sessionId === null &&
+    cleanedForSendAgain(unsavedItems(current), true).length > 0
   );
 }
 

@@ -14,6 +14,8 @@
 //   "a late queue change" dies on the error count.
 // - both of them without the check: "a late queue change" dies on the
 //   B-record line.
+// - a cancel that saves best-effort: "a cancel after the stop" dies on the
+//   refusal.
 // - removeQueueRecord without the stop check: "a kill after the stop" dies on
 //   the B-record line.
 // - the restore prune without the stop check: "a restore the stop overtakes"
@@ -44,8 +46,10 @@ async function waitUntil(pred: () => boolean, label: string): Promise<void> {
 }
 
 // manualSend parks each send, so a flush stays running and later sends wait
-// in the queue: the record then holds queued items that cancelQueued can take.
+// in the queue: the record then holds queued items that cancelQueued can take,
+// and releasing the parked send drains its item (a best-effort write).
 // Otherwise each send ends its turn, so the agent is idle again.
+const backendOf = new WeakMap<Manager, FakeBackend>();
 function manager(room: string, manualSend = false): Manager {
   const fake = new FakeBackend({
     session: manualSend
@@ -58,6 +62,7 @@ function manager(room: string, manualSend = false): Manager {
     initialRooms: [],
   });
   mgr.configureAgentTurnDeps();
+  backendOf.set(mgr, fake);
   return mgr;
 }
 
@@ -116,8 +121,9 @@ async function busyAgent(
   a: Manager,
   room: string,
   queued: string[],
+  name = room,
 ): Promise<{ id: string; ids: Map<string, string> }> {
-  const id = await spawn(a, room);
+  const id = await spawn(a, room, name);
   expect(send(a, id, "a0", `${room}-a0`).ok).toBe(true);
   const ids = new Map<string, string>();
   for (const text of queued) {
@@ -137,15 +143,25 @@ describe("a stopped manager does not write message-queues.json", () => {
   it("a late queue change (best-effort write) leaves the live office's records", async () => {
     const room = "room-mqstop-late";
     const a = manager(room, true);
-    const { id: aId, ids } = await busyAgent(a, room, ["a1", "a2"]);
+    const { id: early } = await busyAgent(a, room, ["a1"], "early");
+    const { id: aId } = await busyAgent(a, room, ["a1"]);
+    // The engine takes the parked send, so its item leaves the queue.
+    const accept = async (id: string) => {
+      backendOf.get(a)!.sessionForAgent(id)!.releaseSends();
+      await waitUntil(
+        () =>
+          a
+            .readQueue(id)
+            ?.map((m) => m.text)
+            .join() === "a1",
+        "the item left the queue in memory",
+      );
+    };
 
-    // Enabling condition: before the stop, a cancel writes the file.
-    expect(a.cancelQueued(aId, ids.get("a2")!)).not.toBeNull();
-    await waitUntil(
-      () => !storedQueueTexts(aId).includes("a2"),
-      "cancel before the stop is stored",
-    );
-    expect(storedQueueTexts(aId)).toContain("a1");
+    // Enabling condition: before the stop, that drain writes the file.
+    await accept(early);
+    expect(storedQueueTexts(early)).toEqual(["a1"]);
+    expect(storedQueueTexts(aId)).toEqual(["a0", "a1"]);
 
     a.stop();
     const bId = await liveOffice(`${room}-b`);
@@ -156,15 +172,36 @@ describe("a stopped manager does not write message-queues.json", () => {
       errors += 1;
     });
     try {
-      expect(a.cancelQueued(aId, ids.get("a1")!)).not.toBeNull();
+      await accept(aId);
       await sleep(20);
     } finally {
       spy.mockRestore();
     }
     expect(stored(bId)).toBeDefined();
-    // A's write did not happen: the file still holds a1.
-    expect(storedQueueTexts(aId)).toContain("a1");
+    // A's write did not happen: the file still holds a0.
+    expect(storedQueueTexts(aId)).toEqual(["a0", "a1"]);
     expect(errors).toBe(0);
+  });
+
+  // The next office has the message on disk and delivers it, so nobody may
+  // read here that it is taken back.
+  it("a cancel after the stop is refused and writes nothing", async () => {
+    const room = "room-mqstop-cancel";
+    const a = manager(room, true);
+    const { id: aId, ids } = await busyAgent(a, room, ["a1", "a2"]);
+    // Enabling condition: before the stop, a cancel is done and stored.
+    expect(a.cancelQueued(aId, ids.get("a2")!).ok).toBe(true);
+    expect(storedQueueTexts(aId)).toEqual(["a0", "a1"]);
+
+    a.stop();
+    const bId = await liveOffice(`${room}-b`);
+
+    expect(a.cancelQueued(aId, ids.get("a1")!)).toEqual({
+      ok: false,
+      reason: "persist_failed",
+    });
+    expect(stored(bId)).toBeDefined();
+    expect(storedQueueTexts(aId)).toEqual(["a0", "a1"]);
   });
 
   it("a send after the stop is refused and writes nothing", async () => {
