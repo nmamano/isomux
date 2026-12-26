@@ -35,9 +35,11 @@ import { deleteUserById, getUserById } from "./users.ts";
 import { seedUserRecord } from "./test-support/user-record.ts";
 import {
   API_TOKEN_LAST_USED_PERSIST_INTERVAL_MS,
+  API_TOKEN_REFUSAL_NOTICE_GAP_MS,
   ApiTokenOwnerGoneError,
   API_TOKEN_LOG_DIR,
   apiTokenHeardFrom,
+  claimApiTokenRefusalNotice,
   closeApiTokensOfUser,
   loadApiTokens,
   reopenApiTokensOfUser,
@@ -1321,5 +1323,93 @@ describe("closing a member's tokens", () => {
         .map((t) => t.id)
         .sort(),
     ).toEqual([kept.apiToken.id, minted.apiToken.id].sort());
+  });
+});
+
+// Task f02fee1f: a token tells its member at most once a day that an agent
+// refused its message. The claim takes that notice.
+describe("claimApiTokenRefusalNotice", () => {
+  const GAP = API_TOKEN_REFUSAL_NOTICE_GAP_MS;
+  const T = 1_700_000_000_000;
+  const mintOne = async (name = "Phone") =>
+    (await mintApiToken({ userId: "u1", name, expiresInDays: null })).apiToken
+      .id;
+  const DUE = { userId: "u1", name: "Phone" };
+
+  it("gives the member and the name once a day for each token", async () => {
+    const id = await mintOne();
+    const other = await mintOne();
+    expect(claimApiTokenRefusalNotice(id, T)).toEqual(DUE);
+    expect(claimApiTokenRefusalNotice(id, T)).toBeNull();
+    expect(claimApiTokenRefusalNotice(id, T + GAP - 1)).toBeNull();
+    expect(claimApiTokenRefusalNotice(other, T + 1)).toEqual(DUE);
+    expect(claimApiTokenRefusalNotice(id, T + GAP)).toEqual(DUE);
+    expect(claimApiTokenRefusalNotice(id, T + GAP + 1)).toBeNull();
+  });
+
+  it("a clock that ran ahead silences a token no longer than a day", async () => {
+    const id = await mintOne();
+    expect(claimApiTokenRefusalNotice(id, T + 10 * GAP)).toEqual(DUE);
+    expect(claimApiTokenRefusalNotice(id, T)).toEqual(DUE);
+    // A small step back is the same day.
+    expect(claimApiTokenRefusalNotice(id, T - 1)).toBeNull();
+  });
+
+  it("gives nothing for a token that is not there", async () => {
+    const id = await mintOne();
+    expect(claimApiTokenRefusalNotice("0123456789abcdef", T)).toBeNull();
+    await revokeApiToken("u1", id);
+    expect(claimApiTokenRefusalNotice(id, T)).toBeNull();
+  });
+
+  it("keeps the limit over a restart, and does not send it to the browser", async () => {
+    const id = await mintOne();
+    const listed = listApiTokens("u1");
+    expect(claimApiTokenRefusalNotice(id, T)).toEqual(DUE);
+    expect(listApiTokens("u1")).toEqual(listed);
+    _testResetApiTokens();
+    loadApiTokens();
+    expect(claimApiTokenRefusalNotice(id, T + 1)).toBeNull();
+    expect(claimApiTokenRefusalNotice(id, T + GAP)).toEqual(DUE);
+  });
+
+  it("keeps the limit when its save fails, and says so in the log", async () => {
+    const id = await mintOne();
+    const call = await withTokenLogFault(id, "save", async () =>
+      claimApiTokenRefusalNotice(id, T),
+    );
+    expect(call.error).toBeNull();
+    expect(call.value).toEqual(DUE);
+    expect(call.reports.length).toBeGreaterThan(0);
+    expect(claimApiTokenRefusalNotice(id, T + 1)).toBeNull();
+  });
+
+  it("reads a damaged time as none, and keeps the token", async () => {
+    const id = await mintOne();
+    for (const damaged of ["yesterday", null, {}, true]) {
+      const stored = JSON.parse(readFileSync(file, "utf-8"));
+      stored[id].refusalNoticedAt = damaged;
+      writeFileSync(file, JSON.stringify(stored));
+      _testResetApiTokens();
+      expect({ damaged, claim: claimApiTokenRefusalNotice(id, T) }).toEqual({
+        damaged,
+        claim: DUE,
+      });
+    }
+  });
+
+  it("the revoked sink names the member, for one token and for all of a member", async () => {
+    const [one, two] = [await mintOne("One"), await mintOne("Two")];
+    const seen: [string, string][] = [];
+    setApiTokenStreamSinks({
+      logEntry: () => {},
+      revoked: (tokenId, userId) => seen.push([tokenId, userId]),
+    });
+    await revokeApiToken("u1", one);
+    await revokeApiTokensOfUser("u1");
+    expect(seen).toEqual([
+      [one, "u1"],
+      [two, "u1"],
+    ]);
   });
 });

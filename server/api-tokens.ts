@@ -52,6 +52,9 @@ interface StoredApiToken extends ApiTokenWire {
   inbox?: ApiTokenInboxMessage[]; // Only retained if a legacy migration could not finish.
   // A token with limits: the agents that wrote to it, which it may answer.
   repliedAgentIds?: string[];
+  // When its member was last told that an agent refused one of its messages
+  // (server/api-token-refusal-notice.ts).
+  refusalNoticedAt?: number;
 }
 
 export interface ResolvedApiToken {
@@ -63,7 +66,7 @@ export interface ResolvedApiToken {
 }
 
 let onLogEntry: (tokenId: string, entry: ApiTokenLogEntry) => void = () => {};
-let onRevoked: (tokenId: string) => void = () => {};
+let onRevoked: (tokenId: string, userId: string) => void = () => {};
 
 export function setApiTokenStreamSinks(sinks: {
   logEntry: typeof onLogEntry;
@@ -259,6 +262,9 @@ function ensureLoaded(): void {
           : {}),
         lastSequence,
         ...(repliedAgentIds ? { repliedAgentIds } : {}),
+        ...(Number.isFinite(value.refusalNoticedAt)
+          ? { refusalNoticedAt: value.refusalNoticedAt }
+          : {}),
         ...(migrationFailed && inbox.length ? { inbox } : {}),
         lastDrainedAt: lastDrainedAtValid ? value.lastDrainedAt! : null,
       };
@@ -672,6 +678,39 @@ export function apiTokenInboxSenderOf(
   return { userId: agent.userId, name: agent.name, roomName: agent.roomName };
 }
 
+export const API_TOKEN_REFUSAL_NOTICE_GAP_MS = 24 * 60 * 60 * 1000;
+
+// Takes this token's one refusal notice of the day: its member and name, or
+// null when none is due. Synchronous and outside the lock, because a refusal
+// can come from inside it (sendApiTokenMessage).
+export function claimApiTokenRefusalNotice(
+  tokenId: string,
+  now = Date.now(),
+): { userId: string; name: string } | null {
+  ensureLoaded();
+  const record = tokens!.get(tokenId);
+  if (!record) return null;
+  // The distance, so a time from a clock that ran ahead does not silence the
+  // token for longer than the gap.
+  if (
+    record.refusalNoticedAt !== undefined &&
+    Math.abs(now - record.refusalNoticedAt) < API_TOKEN_REFUSAL_NOTICE_GAP_MS
+  )
+    return null;
+  record.refusalNoticedAt = now;
+  // Memory keeps the limit when the save fails.
+  try {
+    persist();
+  } catch (err) {
+    console.error(
+      "Could not save an API token's refusal notice:",
+      tokenId,
+      errMessage(err),
+    );
+  }
+  return { userId: record.userId, name: record.name };
+}
+
 export async function enqueueApiTokenInboxMessage(input: {
   tokenId: string;
   text: string;
@@ -900,7 +939,7 @@ export async function revokeApiToken(
       throw err;
     }
     try {
-      onRevoked(id);
+      onRevoked(id, userId);
     } catch {}
     return true;
   });
@@ -951,7 +990,7 @@ function revokeAllOf(userId: string, close = false): Promise<number> {
     for (const record of mine) {
       lastUsedPersistedAt.delete(record.id);
       try {
-        onRevoked(record.id);
+        onRevoked(record.id, record.userId);
       } catch {}
     }
     return mine.length;

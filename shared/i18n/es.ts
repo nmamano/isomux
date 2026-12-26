@@ -1457,6 +1457,12 @@ Cosas que puedes hacer por él:
   "settings.apiTokens.access.repliesOnly": "Solo respuestas",
   "settings.apiTokens.repliesOnlyHint":
     "Solo envía a los agentes que le escribieron primero",
+  "settings.apiTokens.sendReach.chat":
+    "Solo envía a agentes con acceso Chat y a los agentes que le escribieron primero",
+  "settings.apiTokens.sendReach.office":
+    "Solo envía a agentes con acceso Chat u Oficina y a los agentes que le escribieron primero",
+  "settings.apiTokens.sendReach.officeInRooms":
+    "Solo envía a agentes con acceso Chat, a agentes con acceso Oficina cuyo responsable no puede acceder a ninguna sala fuera de las de este token y a los agentes que le escribieron primero",
   "settings.apiTokens.access.custom": "Personalizado",
   "settings.memberPack.workWithAgents": "Trabajar con agentes",
   "settings.memberPack.hint":
@@ -4029,6 +4035,12 @@ Cosas que puedes hacer por él:
   "webhooks.counter.rateLimited": "límite alcanzado",
   "webhooks.counter.bodyTooLarge": "cuerpo demasiado grande",
   "webhooks.counter.badSignature": "firma incorrecta",
+  "apiTokenAsk.refused.title":
+    '{agent} rechazó un mensaje del token de API "{token}"',
+  "apiTokenAsk.refused.body":
+    "El mensaje se perdió: {agent} puede hacer más de lo que permite este token. Para solucionarlo, crea un token nuevo con Acceso completo, limitado a la sala de {agent}. Podrá hacer lo que tú puedes hacer en esa sala. O pide al responsable de {agent} o a un propietario de la oficina que ponga su acceso en Chat, donde no tiene herramientas.",
+  "apiTokenAsk.refused.bodyPack":
+    "El mensaje se perdió: {agent} puede hacer más de lo que permite este token. Para solucionarlo, pide al responsable de {agent} o a un propietario de la oficina que ponga su acceso en Chat, donde no tiene herramientas.",
   "webhookAsk.signature.title": 'El webhook "{name}" rechaza sus entregas',
   "webhookAsk.signature.body":
     "A varias entregas seguidas les faltaba la firma o era incorrecta. Si conoces al remitente, vuelve a pegar en él el secreto del webhook. El secreto está en la pestaña Webhooks de la página Automatizaciones.",

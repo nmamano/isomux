@@ -28,6 +28,7 @@ import {
 } from "../device-settings.ts";
 import { Pill } from "../integrations/kit.tsx";
 import { RoomPicker } from "./RoomPicker.tsx";
+import { TokenSendReachLine } from "./TokenSendReachLine.tsx";
 import { AREA_LABEL, AreaLevelsGrid, LEVEL_LABEL } from "./AreaLevelsGrid.tsx";
 import { formatDateTime } from "../../shared/i18n/time.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
@@ -137,6 +138,15 @@ export function ApiTokensPane() {
     if (self && tokens) setApiTokensHeldCount(self, tokens.length);
   }, [self, tokens]);
 
+  const limits = mintLimits(
+    access,
+    areas,
+    repliesOnly,
+    roomScope,
+    pickedRooms,
+    memberRooms,
+  );
+
   function create() {
     if (frozen || !name.trim()) return;
     setMint("minting");
@@ -144,14 +154,7 @@ export function ApiTokensPane() {
     apiFetch<ApiTokenCreateRes>("POST", "/api/me/api-tokens", {
       name: name.trim(),
       expiresInDays,
-      ...mintLimits(
-        access,
-        areas,
-        repliesOnly,
-        roomScope,
-        pickedRooms,
-        memberRooms,
-      ),
+      ...limits,
     })
       .then((res) => {
         setTokens((current) => [res.apiToken, ...(current ?? [])]);
@@ -347,6 +350,10 @@ curl -X POST ${window.location.origin}/api/agents/<id>/messages \\
             ))}
           </select>
         </label>
+        <TokenSendReachLine
+          limits={limits.limits}
+          style={{ ...hint, marginTop: 5 }}
+        />
         {access !== "full" && (
           <AreaLevelsGrid
             areas={areas}

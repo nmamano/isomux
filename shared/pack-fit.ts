@@ -1,11 +1,13 @@
 // The messaging rule of permission packs (task 134b8f77): a sender with a
 // pack writes only to agents whose access fits inside that pack.
 
-import type { AgentAccess } from "./agent-access.ts";
+import { grantAt, stopIncludes, type AgentAccess } from "./agent-access.ts";
 import {
   API_TOKEN_PRESETS,
+  intersectAreas,
   parseApiTokenLimits,
   writesEqualFullAccess,
+  type ApiTokenAccess,
   type ApiTokenArea,
   type ApiTokenAreaLevels,
   type ApiTokenLimits,
@@ -96,6 +98,41 @@ export function packCountsForRule(areas: ApiTokenAreaLevels): boolean {
     ([area, level]) =>
       level === "write" && writesEqualFullAccess(area as ApiTokenArea),
   );
+}
+
+// Which agents a token with these limits can write to first, when the rule
+// narrows it. "office": agents at Chat or Office. "officeInRooms": those at
+// Office only when their manager can access no room outside the token's.
+export type LimitedSendReach = "chat" | "office" | "officeInRooms";
+
+// The reach of a token with `limits` of a member with `member`'s pack, or null
+// when the rule does not narrow a send: no areas, a pack that does not count,
+// no send at all, or a replies-only token. Says what the fit-pack rule
+// (server/policy/rules/fit.cedar) decides, for the token form.
+export function limitedSendReach(
+  limits: ApiTokenLimits | undefined,
+  member?: MemberPack,
+): LimitedSendReach | null {
+  const areas =
+    limits?.areas && member
+      ? intersectAreas(limits.areas, member.areas)
+      : (limits?.areas ?? member?.areas);
+  if (!areas || !packCountsForRule(areas)) return null;
+  if (areas.agents !== "write" || limits?.repliesOnly) return null;
+  if (member && !stopIncludes(member.agentCeiling, "office")) return "chat";
+  const office = Object.entries(grantAt("office").pack!.areas!) as [
+    ApiTokenArea,
+    ApiTokenAccess,
+  ][];
+  // Read is enough in room chat.
+  const covers = office.every(([area, level]) =>
+    level === "write" && area !== "membersChat"
+      ? areas[area] === "write"
+      : areas[area] !== undefined,
+  );
+  if (!covers) return "chat";
+  // A member with a pack bounds the token to their own rooms.
+  return limits?.rooms || member ? "officeInRooms" : "office";
 }
 
 // The close code of an office socket whose member's permission pack changed:

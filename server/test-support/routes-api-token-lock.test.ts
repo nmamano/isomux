@@ -16,7 +16,9 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { FakeBackend } from "./fake-backend.ts";
+import { apiTokenPageKey } from "../api-token-refusal-notice.ts";
 import * as apiTokens from "../api-tokens.ts";
+import { askStore } from "../office-managers.ts";
 import { getUserByName, updateUserById } from "../users.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
 import type { UserSendAcceptance } from "../internal-types.ts";
@@ -377,6 +379,30 @@ describe("token send: checked inside the token store lock", () => {
     );
     expect(codeOf(refused)).toBe("agent_does_not_fit");
     await expectRefusedInLock(o, token, agent.id, "risen", refused);
+  });
+
+  // Task f02fee1f: the token's member hears of a refusal from this check too.
+  it("a send refused only inside the lock opens the member's ask about the token", async () => {
+    const o = await office();
+    const agent = await o.spawn("AtChat", o.roomA, o.ownerId);
+    await o.setAccess(agent.id, "chat");
+    const token = await o.mint(o.owner.rawSessionId, { areas: FIXED_AREAS });
+    const ask = () =>
+      askStore!.openPaged(
+        { kind: "office", feature: "apiTokens", memberUserId: o.ownerId },
+        apiTokenPageKey(token.id),
+      );
+    const refused = await o.duringWait(
+      token.id,
+      () => o.send(token.bearer, agent.id, "risen"),
+      async () => {
+        await o.setAccess(agent.id, "standard");
+        // The enabling condition: the first check let the send through.
+        expect(ask()).toBeNull();
+      },
+    );
+    expect(codeOf(refused)).toBe("agent_does_not_fit");
+    expect(ask()).not.toBeNull();
   });
 
   it("takes the data mark inside the lock: a reply to an agent that rose past the pack during the wait reaches it as data", async () => {

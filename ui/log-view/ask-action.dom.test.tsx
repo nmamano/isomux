@@ -290,6 +290,37 @@ it("a credential Apply whose answer comes before the ask closed: the result stay
   view.unmount();
 });
 
+// Task f02fee1f: the card says which agents the token can write to, as the
+// token form does (ApiTokensPane.send-reach.dom.test.tsx).
+it("an api-token card says which agents the token can write to, when its limits narrow them", async () => {
+  const areas = { agents: "write", tasks: "write", asks: "write" };
+  const token = (limits?: Record<string, unknown>) => ({
+    kind: "api-token",
+    name: "phone",
+    expiresInDays: 30,
+    ...(limits ? { limits } : {}),
+  });
+  const { view, block } = await mount([
+    credAsk("cred0009", token()),
+    credAsk("cred0010", token({ areas: { agents: "write" } })),
+    credAsk("cred0011", token({ areas: { ...areas, membersChat: "read" } })),
+    credAsk("cred0012", token({ areas: { agents: "read" } })),
+  ]);
+  const reach = (id: string) => {
+    const line = block(id)!.querySelector<HTMLElement>(
+      '[data-testid="api-token-send-reach"]',
+    );
+    return line && line.textContent!.trim() ? line.dataset.reach : null;
+  };
+  expect(["cred0009", "cred0010", "cred0011", "cred0012"].map(reach)).toEqual([
+    null,
+    "chat",
+    "office",
+    null,
+  ]);
+  view.unmount();
+});
+
 it("a refused credential Apply shows no result", async () => {
   answer = async () => {
     throw new ApiError(403, "forbidden", "No.");

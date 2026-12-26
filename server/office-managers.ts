@@ -307,8 +307,9 @@ export let discordSupervisor: DiscordSupervisor;
 // member (task 420faed7), with an ask that rings nobody (task 323bc273).
 // Also a webhook's owner when its sender needs the secret (task 5a0898d5).
 // Also each owner when a backup is refused for free space (task ba85a430).
+// Also a token's member when an agent refused its message (task f02fee1f).
 export let officePagers: Record<
-  "whatsapp" | "discord" | "schedules" | "webhooks" | "backups",
+  "whatsapp" | "discord" | "schedules" | "webhooks" | "backups" | "apiTokens",
   {
     raise(userId: string, key: string, title: string, body: string): boolean;
     close(userId: string, key: string): void;
@@ -986,6 +987,11 @@ export function createManagers(
       { ring: false },
     ),
     backups: officePager(asks, BACKUPS_OFFICE, { ring: false }),
+    apiTokens: officePager(
+      asks,
+      { feature: "apiTokens", name: "API tokens" },
+      { ring: false },
+    ),
   };
   claudeSignInEnds = createOfficeClaudeSignInEnds(providerAccountManager, {
     soon: officePager(asks, CLAUDE_SIGN_IN_OFFICE, { ring: false }),

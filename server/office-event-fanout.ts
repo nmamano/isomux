@@ -12,6 +12,7 @@ import type {
   LogEntry,
   ServerMessage,
 } from "../shared/types.ts";
+import { apiTokenPageKey } from "./api-token-refusal-notice.ts";
 import { setApiTokenStreamSinks } from "./api-tokens.ts";
 import type { SessionLookup } from "./auth.ts";
 import type { CronjobVisibilityFacts } from "./cronjob-visibility.ts";
@@ -25,6 +26,7 @@ import {
   askStore,
   cronjobManager,
   extensionService,
+  officePagers,
   turnEndWatch,
 } from "./office-managers.ts";
 import { type WsPushKind } from "./ws-push-area.ts";
@@ -455,7 +457,8 @@ export function createEventFanout(deps: EventFanoutDeps) {
         );
         wakeTokenLogWaiters(tokenId);
       },
-      revoked: (tokenId) => {
+      revoked: (tokenId, userId) => {
+        officePagers.apiTokens.close(userId, apiTokenPageKey(tokenId));
         for (const ws of apiTokenSockets) {
           if (ws.data.tokenId !== tokenId) continue;
           ws.close(1008, "API token unavailable");

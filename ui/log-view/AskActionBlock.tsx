@@ -34,6 +34,7 @@ import { useAppState, useDispatch, type AskResult } from "../store.tsx";
 import { updateScreen } from "../update-watch.ts";
 import { useI18n } from "../i18n.tsx";
 import { Data } from "../components/Data.tsx";
+import { TokenSendReachLine } from "../components/TokenSendReachLine.tsx";
 import { noTranslate } from "../no-translate.ts";
 import { agentAccessOf } from "../../shared/agent-access.ts";
 import type { ActionStepRequest } from "../../shared/types.ts";
@@ -1570,6 +1571,7 @@ export function AskActionBlock({
             access: accessSummary(t, language, s.limits),
           })}
         </div>,
+        <TokenSendReachLine key="reach" limits={s.limits} style={muted} />,
         <div key="rooms" style={muted}>
           {t("settings.apiTokens.roomsLine", {
             rooms: roomsSummary(t, tn, language, s.limits, rooms),

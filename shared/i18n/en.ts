@@ -1421,6 +1421,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.apiTokens.access.repliesOnly": "Replies only",
   "settings.apiTokens.repliesOnlyHint":
     "Sends only to agents that wrote to it first",
+  "settings.apiTokens.sendReach.chat":
+    "Sends only to agents at Chat access, and to agents that wrote to it first",
+  "settings.apiTokens.sendReach.office":
+    "Sends only to agents at Chat or Office access, and to agents that wrote to it first",
+  "settings.apiTokens.sendReach.officeInRooms":
+    "Sends only to agents at Chat access, to agents at Office whose manager can access no room outside this token's rooms, and to agents that wrote to it first",
   "settings.apiTokens.access.custom": "Custom",
   "settings.memberPack.workWithAgents": "Work with agents",
   "settings.memberPack.hint":
@@ -3895,6 +3901,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "webhooks.counter.rateLimited": "rate limited",
   "webhooks.counter.bodyTooLarge": "body too large",
   "webhooks.counter.badSignature": "bad signature",
+  "apiTokenAsk.refused.title":
+    '{agent} refused a message from API token "{token}"',
+  "apiTokenAsk.refused.body":
+    "The message is lost: {agent} can do more than this token allows. To fix this, make a new Full access token limited to {agent}'s room. It can do what you can do in that room. Or have {agent}'s manager or an office owner set its access to Chat, where it has no tools.",
+  "apiTokenAsk.refused.bodyPack":
+    "The message is lost: {agent} can do more than this token allows. To fix this, have {agent}'s manager or an office owner set its access to Chat, where it has no tools.",
   "webhookAsk.signature.title": 'Webhook "{name}" refuses its deliveries',
   "webhookAsk.signature.body":
     "Several deliveries in a row had a missing or wrong signature. If you know the sender, paste the webhook's secret into it again. The secret is on the Webhooks tab of the Automations page.",

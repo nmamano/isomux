@@ -1292,6 +1292,12 @@ export const zh: Catalog = {
   "settings.apiTokens.access.talkToAgents": "与智能体对话",
   "settings.apiTokens.access.repliesOnly": "仅回复",
   "settings.apiTokens.repliesOnlyHint": "仅向先给它发消息的智能体发送",
+  "settings.apiTokens.sendReach.chat":
+    "仅向「聊天」级别的智能体，以及先给它发消息的智能体发送",
+  "settings.apiTokens.sendReach.office":
+    "仅向「聊天」或「办公室」级别的智能体，以及先给它发消息的智能体发送",
+  "settings.apiTokens.sendReach.officeInRooms":
+    "仅向以下智能体发送：「聊天」级别的智能体；「办公室」级别且其负责人无法访问此令牌房间以外任何房间的智能体；先给它发消息的智能体",
   "settings.apiTokens.access.custom": "自定义",
   "settings.memberPack.workWithAgents": "与智能体协作",
   "settings.memberPack.hint":
@@ -3602,6 +3608,11 @@ export const zh: Catalog = {
   "webhooks.counter.rateLimited": "已达上限",
   "webhooks.counter.bodyTooLarge": "请求体过大",
   "webhooks.counter.badSignature": "签名错误",
+  "apiTokenAsk.refused.title": "{agent} 拒绝了 API 令牌「{token}」的一条消息",
+  "apiTokenAsk.refused.body":
+    "消息已丢失：{agent} 能做的事超出了此令牌的权限。解决方法：新建一个「完全访问」令牌，并仅限 {agent} 所在的房间，它可以在该房间中执行你能执行的操作；或者请 {agent} 的负责人或办公室所有者将其访问级别设为「聊天」（该级别没有工具）。",
+  "apiTokenAsk.refused.bodyPack":
+    "消息已丢失：{agent} 能做的事超出了此令牌的权限。解决方法：请 {agent} 的负责人或办公室所有者将其访问级别设为「聊天」（该级别没有工具）。",
   "webhookAsk.signature.title": "Webhook“{name}”拒绝了投递",
   "webhookAsk.signature.body":
     "连续多次投递的签名缺失或错误。如果你认识发送方，请将该 Webhook 的密钥重新粘贴到发送方。密钥在「自动化」页面的 Webhook 标签页中。",

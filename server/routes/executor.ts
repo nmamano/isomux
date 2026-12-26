@@ -327,12 +327,22 @@ export type PreconditionFn = (
   ctx: RouteHandlerContext,
 ) => HandlerResult | null | Promise<HandlerResult | null>;
 
+// A call that authorizeRoute refused, with the identity it judged.
+export interface RefusedCall {
+  route: RouteMatch["route"];
+  identity: Identity;
+  params: Readonly<Record<string, string>>;
+  refusal: HandlerResult;
+}
+
 export interface ExecutorDeps {
   audit: ExecutorAudit;
   guardDeps: GuardDeps;
   idempotency: IdempotencyCache;
   handlers: ReadonlyMap<string, RouteHandler>;
   preconditions: ReadonlyMap<RoutePrecondition, PreconditionFn>;
+  // Hears each refusal of a real call. A throw changes no answer.
+  onRefused?: (call: RefusedCall) => void;
 }
 
 // Internal control-flow signal: a handler that returns an error result is thrown
@@ -699,6 +709,19 @@ export async function executeRoute(
   if (!now) return render(credentialRefusal());
   identity = now;
 
+  // authorizeRoute for this call; the office hears a refusal.
+  const authorize = (who: Identity): HandlerResult | null => {
+    const refusal = authorizeRoute(route, who, params, body, deps.guardDeps);
+    if (refusal) {
+      try {
+        deps.onRefused?.({ route, identity: who, params, refusal });
+      } catch (err) {
+        console.error(`[executor] ${route.opId}: onRefused threw:`, err);
+      }
+    }
+    return refusal;
+  };
+
   const ctx: RouteHandlerContext = {
     identity,
     params,
@@ -714,18 +737,12 @@ export async function executeRoute(
     authorizeAgain: () => {
       const again = opts.resolveAgain();
       if (!again) return { refusal: credentialRefusal() };
-      const refusal = authorizeRoute(
-        route,
-        again,
-        params,
-        body,
-        deps.guardDeps,
-      );
+      const refusal = authorize(again);
       return refusal ? { refusal } : { identity: again };
     },
   };
 
-  const refused = authorizeRoute(route, identity, params, body, deps.guardDeps);
+  const refused = authorize(identity);
   if (refused) return render(refused);
   // A member route's guard admits only an identity with a userId
   // (MEMBER_GUARDS): a null here is a bug, not a refusal.
@@ -768,9 +785,7 @@ export async function executeRoute(
         new TransformStream<Uint8Array, Uint8Array>({
           flush: (controller) => {
             const after = opts.resolveAgain();
-            const refusal = after
-              ? authorizeRoute(route, after, params, body, deps.guardDeps)
-              : credentialRefusal();
+            const refusal = after ? authorize(after) : credentialRefusal();
             if (refusal) {
               bodyRefusal = refusal;
               controller.error(new Error("refused after the request body"));

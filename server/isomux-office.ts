@@ -647,6 +647,7 @@ import {
   drainApiTokenInbox,
   sendApiTokenMessage,
   apiTokenHeardFrom,
+  claimApiTokenRefusalNotice,
   enqueueApiTokenInboxMessage,
   apiTokenInboxSenderOf,
   isLiveApiTokenOwnedBy,
@@ -776,6 +777,7 @@ import {
   settleWebhookRefusals,
   moveAgentWebhooks,
 } from "./office-webhooks.ts";
+import { noticeApiTokenRefusal } from "./api-token-refusal-notice.ts";
 import { createRemovedMembers } from "./office-removed-members.ts";
 import { backupSpaceNotice } from "./backup-space-page.ts";
 import {
@@ -6464,6 +6466,14 @@ function buildExecutorDeps(
     idempotency: idempotencyCache,
     handlers,
     preconditions,
+    onRefused: (call) =>
+      noticeApiTokenRefusal(call, {
+        claim: claimApiTokenRefusalNotice,
+        agentName: (agentId) => agentManager.getAgent(agentId)?.name ?? null,
+        pageMember: (userId, key, title, body) =>
+          officePagers.apiTokens.raise(userId, key, title, body),
+        translator: translatorForUserId,
+      }),
   };
 }
 

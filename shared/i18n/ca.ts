@@ -1454,6 +1454,12 @@ Coses que pots fer per ell:
   "settings.apiTokens.access.repliesOnly": "Només respostes",
   "settings.apiTokens.repliesOnlyHint":
     "Només envia als agents que li han escrit primer",
+  "settings.apiTokens.sendReach.chat":
+    "Només envia a agents amb accés Xat i als agents que li han escrit primer",
+  "settings.apiTokens.sendReach.office":
+    "Només envia a agents amb accés Xat o Oficina i als agents que li han escrit primer",
+  "settings.apiTokens.sendReach.officeInRooms":
+    "Només envia a agents amb accés Xat, a agents amb accés Oficina el responsable dels quals no pot accedir a cap sala fora de les d'aquest token i als agents que li han escrit primer",
   "settings.apiTokens.access.custom": "Personalitzat",
   "settings.memberPack.workWithAgents": "Treballar amb agents",
   "settings.memberPack.hint":
@@ -4030,6 +4036,12 @@ Coses que pots fer per ell:
   "webhooks.counter.rateLimited": "límit assolit",
   "webhooks.counter.bodyTooLarge": "cos massa gran",
   "webhooks.counter.badSignature": "signatura incorrecta",
+  "apiTokenAsk.refused.title":
+    '{agent} ha rebutjat un missatge del token d\'API "{token}"',
+  "apiTokenAsk.refused.body":
+    "El missatge s'ha perdut: {agent} pot fer més del que permet aquest token. Per solucionar-ho, crea un token nou amb Accés complet, limitat a la sala de {agent}. Podrà fer el que tu pots fer en aquella sala. O demana al responsable de {agent} o a un propietari de l'oficina que posi el seu accés a Xat, on no té eines.",
+  "apiTokenAsk.refused.bodyPack":
+    "El missatge s'ha perdut: {agent} pot fer més del que permet aquest token. Per solucionar-ho, demana al responsable de {agent} o a un propietari de l'oficina que posi el seu accés a Xat, on no té eines.",
   "webhookAsk.signature.title":
     'El webhook "{name}" rebutja els seus lliuraments',
   "webhookAsk.signature.body":

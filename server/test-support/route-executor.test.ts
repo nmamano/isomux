@@ -14,6 +14,7 @@ import {
   safeIdOf,
   optionalSafeIdOf,
   type ExecutorDeps,
+  type RefusedCall,
   type RouteHandler,
   type PreconditionFn,
 } from "../routes/executor.ts";
@@ -164,6 +165,125 @@ describe("executor: authorization", () => {
       expect(res.status).toBe(403);
       expect((await res.json()).error.code).toBe("forbidden");
       expect(ran).toBe(false);
+    }
+  });
+});
+
+// Task f02fee1f: the office hears each refusal of a real call, with the
+// identity that was judged. The refused calls here lack a capability.
+describe("executor: onRefused", () => {
+  const manage = (r: Partial<RouteDef> = {}): RouteDef => ({
+    ...route("a.manage", "POST", "/api/x", capAuth("agent:manage")),
+    ...r,
+  });
+  const run = async (
+    r: RouteDef,
+    request: Request,
+    // The identity at each read of the credential, the last one repeated.
+    identities: Identity[],
+    handler: RouteHandler,
+    onRefused?: (call: RefusedCall) => void,
+  ) => {
+    const heard: RefusedCall[] = [];
+    let reads = 0;
+    const res = await executeRoute(
+      match(r, { id: "x1" }),
+      request,
+      identities[0],
+      {
+        ...makeDeps({ "a.manage": handler }),
+        onRefused: (call) => {
+          heard.push(call);
+          onRefused?.(call);
+        },
+      },
+      {
+        resolveAgain: () =>
+          identities[Math.min(reads++, identities.length - 1)],
+      },
+    );
+    return { heard, status: res.status, body: await res.text() };
+  };
+  const allowed = userIdentity("owner");
+  const lowered = agentIdentity();
+
+  it("hears a call refused at the start once, with its route, params and answer; an allowed call never", async () => {
+    const r = manage();
+    const no = await run(r, req("POST", "/api/x", {}), [lowered], () =>
+      noContent(),
+    );
+    expect(no.status).toBe(403);
+    expect(no.heard).toHaveLength(1);
+    expect(no.heard[0]).toMatchObject({
+      route: { opId: "a.manage" },
+      params: { id: "x1" },
+      refusal: { kind: "error", status: 403, code: "forbidden" },
+    });
+    expect(no.heard[0].identity).toBe(lowered);
+    const yes = await run(r, req("POST", "/api/x", {}), [allowed], () =>
+      noContent(),
+    );
+    expect({ status: yes.status, heard: yes.heard.length }).toEqual({
+      status: 204,
+      heard: 0,
+    });
+  });
+
+  it("hears a call that the handler's own later check refuses, with the identity of that check", async () => {
+    const { heard, status } = await run(
+      manage(),
+      req("POST", "/api/x", {}),
+      [allowed, lowered],
+      (ctx) => {
+        const again = ctx.authorizeAgain!();
+        return "refusal" in again ? again.refusal : noContent();
+      },
+    );
+    expect(status).toBe(403);
+    expect(heard).toHaveLength(1);
+    expect(heard[0].identity).toBe(lowered);
+  });
+
+  it("hears a call refused at the end of an uploaded body", async () => {
+    const form = new FormData();
+    form.set("note", "hello");
+    const { heard, status } = await run(
+      manage(),
+      new Request("http://test/api/x", { method: "POST", body: form }),
+      [allowed, lowered],
+      async (ctx) => {
+        await ctx.req.formData();
+        return noContent();
+      },
+    );
+    expect(status).toBe(403);
+    expect(heard).toHaveLength(1);
+    expect(heard[0].identity).toBe(lowered);
+  });
+
+  it("a listener that throws changes no answer", async () => {
+    const r = manage();
+    const send = () => req("POST", "/api/x", {});
+    const plain = await run(r, send(), [lowered], () => noContent());
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const thrown = await run(
+        r,
+        send(),
+        [lowered],
+        () => noContent(),
+        () => {
+          throw new Error("notice failed");
+        },
+      );
+      expect(thrown.heard).toHaveLength(1);
+      expect({ status: thrown.status, body: thrown.body }).toEqual({
+        status: plain.status,
+        body: plain.body,
+      });
+      expect(errors).toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
     }
   });
 });
