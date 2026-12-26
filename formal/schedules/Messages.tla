@@ -34,7 +34,8 @@ RETRY_STATUSES == {409, 429, 500}
 \* task 9bfc25df).
 KILLED_SENDER_PACK == "killTime"
 \* A due resume after a usage limit (handoff-and-wake.ts fireLimitResume):
-\* the skip check (a skip clears it), the send, then the clear.
+\* the check (a skip clears it), the send, then the clear. A due resume that
+\* must wait stays as it is: here, a step not taken yet.
 RESUME_ORDER == "skipSendDrop"
 \* The resume's send carries the key limit-resume:<agent id>:<due time>,
 \* kept 24 h in r's queue file: a fire of the same resume after a restart

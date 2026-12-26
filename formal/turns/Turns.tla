@@ -177,6 +177,10 @@ Request(st, q, wq) ==
 \* absent file reads as durable (its path is computed).
 Drops(s) == s # NoSid /\ file[s] = "empty" /\ conv[s] = {} /\ ~Bug("noDropEmpty")
 
+\* What continues a turn of the old conversation goes with it: a queued wake
+\* does not reach another one (dropQueuedContinues).
+WakeAfter(ends) == wakeQ /\ (~ends \/ Bug("wakeCarried"))
+
 \* Ids for a new session: one never used, or one whose session holds
 \* nothing and nothing points to (a bound: the engine never reuses an id,
 \* and such a session can no longer be reached).
@@ -284,12 +288,13 @@ Arrive(m) ==
             /\ IF RequeueAt(s)
                THEN unsaved' = {} /\ unsavedSid' = NoSid
                ELSE UNCHANGED <<unsaved, unsavedSid>>
-            /\ Request("idle", queue \cup {m} \cup back, wakeQ)
-       ELSE /\ queue' = queue \cup {m}
+            /\ wakeQ' = WakeAfter(Drops(s))
+            /\ Request("idle", queue \cup {m} \cup back, wakeQ')
+       ELSE /\ queue' = queue \cup {m} /\ UNCHANGED wakeQ
             /\ UNCHANGED <<state, failUsed, recoverDue, proc, gone, resumeId,
                            unsaved, unsavedSid>>
             /\ Request(state, queue \cup {m}, wakeQ)
-    /\ UNCHANGED <<wakeQ, turnRec, turnRecWake, swap, pending, waiter, batch,
+    /\ UNCHANGED <<turnRec, turnRecWake, swap, pending, waiter, batch,
                    flCancel, envStale, released, notice>>
     /\ UNCHANGED <<conv, file, used, turn, tool, toolDone, stalled, tbatch,
                    tsaved, retried>>
@@ -343,14 +348,14 @@ FlushWait ==
        THEN \* finally: no rerun was asked, or it is asked again
             /\ fl' = "none" /\ rerun' = FALSE
             /\ UNCHANGED <<state, proc, gone, resumeId, used, unsaved,
-                           unsavedSid, queue, batch, file, released, turnRec,
-                           turnRecWake, notice>>
+                           unsavedSid, queue, wakeQ, batch, file, released,
+                           turnRec, turnRecWake, notice>>
        ELSE IF proc = NoSid /\ swap # "none"
        THEN \* a swap drains: bail, its post-swap kick flushes again
             /\ fl' = "none" /\ rerun' = FALSE
             /\ UNCHANGED <<state, proc, gone, resumeId, used, unsaved,
-                           unsavedSid, queue, batch, file, released, turnRec,
-                           turnRecWake, notice>>
+                           unsavedSid, queue, wakeQ, batch, file, released,
+                           turnRec, turnRecWake, notice>>
        ELSE IF proc = NoSid
        THEN \* wake: resumeIdOrDrop, installSession, the reconcile of a
             \* resumed session's record, beginTurn
@@ -361,12 +366,13 @@ FlushWait ==
                        /\ ~Bug("noReconcile")
                 q2 == IF RequeueAt(s) THEN queue \cup unsaved
                       ELSE IF rec THEN queue \cup (unsaved \ conv[s]) ELSE queue
+                wq2 == WakeAfter(drop)
             IN /\ fresh => FreshSids # {}
                /\ LET n == IF fresh THEN CHOOSE x \in FreshSids : TRUE ELSE s
                   IN /\ proc' = n /\ resumeId' = IF fresh THEN NoSid ELSE s
                      /\ used' = used \cup {n}
                      /\ gone' = (~fresh /\ conv[s] = {})
-               /\ queue' = q2
+               /\ queue' = q2 /\ wakeQ' = wq2
                /\ IF RequeueAt(s) \/ rec
                   THEN unsaved' = {} /\ unsavedSid' = NoSid
                   ELSE UNCHANGED <<unsaved, unsavedSid>>
@@ -378,11 +384,11 @@ FlushWait ==
                           THEN [file EXCEPT ![CHOOSE x \in FreshSids : TRUE] = "none"]
                           ELSE file
                \* the engine saved the whole record: nothing to send
-               /\ IF q2 = {} /\ ~wakeQ
+               /\ IF q2 = {} /\ ~wq2
                   THEN /\ fl' = "none" /\ rerun' = FALSE
                        /\ UNCHANGED <<state, batch, turnRec, turnRecWake>>
                   ELSE /\ fl' = "prep" /\ state' = "busy" /\ batch' = q2
-                       /\ turnRec' = TRUE /\ turnRecWake' = wakeQ
+                       /\ turnRec' = TRUE /\ turnRecWake' = wq2
                        /\ UNCHANGED rerun
        ELSE \* the live process: its turn that took the record is over
             LET rec == Tells /\ unsavedSid = proc /\ unsaved # {}
@@ -397,10 +403,11 @@ FlushWait ==
                   ELSE /\ fl' = "prep" /\ state' = "busy" /\ batch' = q2
                        /\ turnRec' = TRUE /\ turnRecWake' = wakeQ
                        /\ UNCHANGED rerun
-               /\ UNCHANGED <<proc, gone, resumeId, used, file, released, notice>>
+               /\ UNCHANGED <<proc, gone, resumeId, used, file, released,
+                              notice, wakeQ>>
     /\ flCancel' = "no"
     /\ (proc # NoSid \/ ~Wanted(state, queue, wakeQ) \/ swap # "none") => UNCHANGED cutBy
-    /\ UNCHANGED <<wakeQ, swap, pending, waiter, envStale, failUsed, recoverDue>>
+    /\ UNCHANGED <<swap, pending, waiter, envStale, failUsed, recoverDue>>
     /\ UNCHANGED <<conv, turn, tool, toolDone, stalled, tbatch, tsaved, retried>>
     /\ UNCHANGED ghostButCut
 
@@ -685,17 +692,18 @@ GoneFail ==
     /\ pending' = FALSE /\ waiter' = FALSE /\ turnRec' = FALSE
     /\ IF Bug("noDropEmpty")
        THEN /\ state' = "error" /\ recoverDue' = TRUE
-            /\ UNCHANGED <<queue, unsaved, unsavedSid, resumeId, proc, gone, fl,
-                           rerun>>
+            /\ UNCHANGED <<queue, wakeQ, unsaved, unsavedSid, resumeId, proc,
+                           gone, fl, rerun>>
        ELSE /\ state' = "idle" /\ recoverDue' = FALSE
             /\ proc' = NoSid /\ gone' = FALSE /\ resumeId' = NoSid
+            /\ wakeQ' = WakeAfter(TRUE)
             /\ IF RequeueFor(proc)
                THEN /\ queue' = queue \cup unsaved
                     /\ unsaved' = {} /\ unsavedSid' = NoSid
                ELSE UNCHANGED <<queue, unsaved, unsavedSid>>
             /\ Request("idle", IF RequeueFor(proc) THEN queue \cup unsaved
-                               ELSE queue, wakeQ)
-    /\ UNCHANGED <<wakeQ, turnRecWake, swap, batch, flCancel, envStale,
+                               ELSE queue, wakeQ')
+    /\ UNCHANGED <<turnRecWake, swap, batch, flCancel, envStale,
                    released, notice, failUsed>>
     /\ UNCHANGED <<conv, file, used>>
     /\ UNCHANGED ghost
@@ -726,7 +734,8 @@ SendRefused ==
        THEN /\ state' = "error" /\ recoverDue' = TRUE
             /\ gone' = (proc # NoSid)
             /\ Finish("error", queue, wakeQ, FALSE)
-            /\ UNCHANGED <<queue, unsaved, unsavedSid, resumeId, proc, turnRec>>
+            /\ UNCHANGED <<queue, wakeQ, unsaved, unsavedSid, resumeId, proc,
+                           turnRec>>
        ELSE LET s == resumeId
                 q2 == IF RequeueFor(s) THEN queue \cup unsaved ELSE queue
                 st == IF Bug("goneStaysBusy") /\ proc = NoSid THEN state
@@ -734,11 +743,11 @@ SendRefused ==
             IN /\ state' = st /\ recoverDue' = FALSE
                /\ turnRec' = (st = "busy" /\ turnRec)
                /\ proc' = NoSid /\ gone' = FALSE /\ resumeId' = NoSid
-               /\ queue' = q2
+               /\ queue' = q2 /\ wakeQ' = WakeAfter(TRUE)
                /\ IF RequeueFor(s) THEN unsaved' = {} /\ unsavedSid' = NoSid
                   ELSE UNCHANGED <<unsaved, unsavedSid>>
-               /\ Finish(st, q2, wakeQ, TRUE)
-    /\ UNCHANGED <<wakeQ, turnRecWake, swap, waiter, batch, flCancel, envStale,
+               /\ Finish(st, q2, wakeQ', TRUE)
+    /\ UNCHANGED <<turnRecWake, swap, waiter, batch, flCancel, envStale,
                    released, notice, failUsed>>
     /\ UNCHANGED <<conv, file, used, turn, tool, toolDone, stalled, tbatch,
                    tsaved, retried>>
@@ -926,7 +935,7 @@ ReplaceEnd ==
                 /\ used' = used \cup {n}
                 /\ gone' = (~fresh /\ conv[s] = {})
                 /\ file' = IF fresh THEN [file EXCEPT ![n] = "none"] ELSE file
-                /\ queue' = q2
+                /\ queue' = q2 /\ wakeQ' = WakeAfter(drop)
                 /\ IF RequeueAt(s)
                    THEN unsaved' = {} /\ unsavedSid' = NoSid
                    ELSE UNCHANGED <<unsaved, unsavedSid>>
@@ -941,9 +950,9 @@ ReplaceEnd ==
                 /\ cutBy' = IF fresh THEN "none" ELSE cutBy
                 /\ state' = st2
                 /\ IF Bug("noPostSwapKick") THEN UNCHANGED <<fl, rerun>>
-                   ELSE Request(st2, q2, wakeQ)
+                   ELSE Request(st2, q2, wakeQ')
     /\ swap' = "none"
-    /\ UNCHANGED <<wakeQ, turnRec, turnRecWake, pending, waiter, batch, flCancel,
+    /\ UNCHANGED <<turnRec, turnRecWake, pending, waiter, batch, flCancel,
                    envStale, released, failUsed>>
     /\ UNCHANGED <<conv, turn, tool, toolDone, stalled, tbatch, tsaved,
                    retried>>
@@ -1084,8 +1093,9 @@ ConvChange ==
     /\ notice' = "none" /\ cutBy' = "none"
     /\ released' = "none"
     /\ gapLost' = gapLost \cup {<<m, "convChangeEnds">> : m \in UnsavedOnly}
-    /\ Request("idle", queue, wakeQ)
-    /\ UNCHANGED <<queue, wakeQ, turnRec, turnRecWake,
+    /\ wakeQ' = WakeAfter(TRUE)
+    /\ Request("idle", queue, wakeQ')
+    /\ UNCHANGED <<queue, turnRec, turnRecWake,
                    swap, batch, envStale>>
     /\ UNCHANGED <<conv, file, used>>
     /\ UNCHANGED <<crashes, cancels, forced, fails, bgTurns, status, saves, dupWin,
@@ -1117,25 +1127,26 @@ Recover ==
        IN IF go /\ (queued \/ Drops(s))
           THEN /\ failUsed' = TRUE /\ state' = "idle"
                /\ proc' = NoSid /\ gone' = FALSE
+               /\ wakeQ' = WakeAfter(Drops(s))
                /\ resumeId' = IF Drops(s) THEN NoSid ELSE s
                /\ IF RequeueAt(s)
                   THEN /\ queue' = queue \cup unsaved
                        /\ unsaved' = {} /\ unsavedSid' = NoSid
                   ELSE UNCHANGED <<queue, unsaved, unsavedSid>>
                /\ Request("idle", queue \cup (IF RequeueAt(s)
-                                              THEN unsaved ELSE {}), wakeQ)
+                                              THEN unsaved ELSE {}), wakeQ')
           ELSE IF go
           THEN /\ proc' = s /\ gone' = (conv[s] = {})
                /\ queue' = back /\ unsaved' = {} /\ unsavedSid' = NoSid
-               /\ UNCHANGED resumeId
+               /\ UNCHANGED <<resumeId, wakeQ>>
                /\ IF back # {}
                   THEN /\ failUsed' = TRUE /\ state' = "idle"
                        /\ Request("idle", back, wakeQ)
                   ELSE /\ failUsed' = FALSE
                        /\ UNCHANGED <<state, fl, rerun>>
-          ELSE UNCHANGED <<failUsed, state, proc, gone, resumeId, queue, unsaved,
-                           unsavedSid, fl, rerun>>
-    /\ UNCHANGED <<wakeQ, turnRec, turnRecWake, swap, pending, waiter, batch,
+          ELSE UNCHANGED <<failUsed, state, proc, gone, resumeId, queue, wakeQ,
+                           unsaved, unsavedSid, fl, rerun>>
+    /\ UNCHANGED <<turnRec, turnRecWake, swap, pending, waiter, batch,
                    flCancel, envStale, released, notice>>
     /\ UNCHANGED <<conv, file, used, turn, tool, toolDone, stalled, tbatch,
                    tsaved, retried>>
@@ -1173,7 +1184,7 @@ Restart ==
            q2 == queue \cup undone \cup (IF goes THEN unsaved ELSE {})
            cut == turn # "none" /\ tool
            wake == turnRec /\ ~turnRecWake /\ r # NoSid /\ ~drop
-           wq == wakeQ \/ wake
+           wq == WakeAfter(fresh) \/ wake
            asks == Tells /\ left # {} /\ ~drop /\ r # NoSid /\ sid = r
        IN /\ queue' = q2
           /\ lostWake' = (lostWake \/ (stopSent /\ ~turnRecWake /\ r # NoSid
@@ -1318,6 +1329,9 @@ NoFalseBlame == ~wrongBlame
 \* A turn that the server's stop cut gets its wake at the boot, unless a wake
 \* started it or its conversation is gone. A stopping server starts nothing.
 StopCutWoken == ~lostWake
+\* A queued wake waits in the conversation of the turn it continues, never in
+\* a fresh one.
+WakeHasConversation == wakeQ => resumeId # NoSid
 StopStartsNothing == ~badStart
 
 \* An ask answer is never dropped: a cancel reopens the ask.
@@ -1335,6 +1349,7 @@ Safety ==
     /\ TypeOK /\ NoLoss /\ NoDuplicate /\ ReleaseOnlyWhenQuiet /\ CutTold
     /\ NoFalseBlame /\ AskNeverOrphaned /\ CancelHonest /\ NoIdleStall
     /\ ClearedStaysCleared /\ StopCutWoken /\ StopStartsNothing
+    /\ WakeHasConversation
 
 \* The cannotTell gap, as liveness: an engine that cannot tell what it
 \* saved leaves the record to the next turn end, and nothing wakes for it.

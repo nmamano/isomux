@@ -55,7 +55,7 @@ import {
   type UnsavedSend,
 } from "./internal-types.ts";
 import { loadMessageQueuesRaw, saveMessageQueues } from "./persistence.ts";
-import { queueHeld } from "./queue-flush.ts";
+import { continuesTurn, queueHeld } from "./queue-flush.ts";
 import { engineTurnAwaited } from "./idle-release.ts";
 import {
   cleanedForReconcile,
@@ -393,7 +393,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     // The resume after a usage limit, and the wake after a server restart,
     // are whole messages of their own.
     if (
-      (m.limitResume || m.restartWake || m.fallbackContinue) &&
+      continuesTurn(m) &&
       m.sender.kind === "agent" &&
       m.sender.agentId === receiverAgentId
     ) {
@@ -533,6 +533,14 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     // next boot - at-least-once, mirroring scheduled-messages'
     // enqueue-then-persist-removal decision.
     persistQueueState(agentId, managed);
+  }
+
+  // The turn these items continue is over: its conversation ended, or the
+  // agent works again in a turn that did not come from the queue.
+  function dropQueuedContinues(agentId: string, managed: ManagedAgent): void {
+    const continues = managed.messageQueue.filter(continuesTurn);
+    if (continues.length > 0)
+      drainQueueItems(agentId, managed, new Set(continues));
   }
 
   const NO_CLAIM: ReadonlySet<QueuedMessage> = new Set();
@@ -1327,7 +1335,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     if (
       state === "error" &&
       autoResumeSessionId === null &&
-      (msg.limitResume || msg.restartWake || msg.fallbackContinue)
+      continuesTurn(msg)
     ) {
       console.log(
         `[resume] agent ${agentId}: its conversation is gone; the continue is not sent to a fresh session`,
@@ -1603,6 +1611,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     senderMeta,
     logDeliveredItems,
     drainQueueItems,
+    dropQueuedContinues,
     liveClaimed,
     unclaimedQueue,
     takeToolBoundaryMessage,

@@ -42,7 +42,6 @@ import {
   ProviderCapacityError,
   SessionSwappedError,
   inMultiStepFlow,
-  pendingPromptOf,
   type AutoHandoffPhase,
   type ContextUsageSnapshot,
   type EnqueueResult,
@@ -68,12 +67,13 @@ import {
 } from "./persistence.ts";
 import {
   afterStopShows,
+  CONTINUE_RETRY_MS,
   RESTART_WAKE_TEXT,
   planRestartWakes,
   restartWakeDelayMs,
   type TurnInFlightRecord,
 } from "./restart-wake.ts";
-import { flushRunning, queueHeld } from "./queue-flush.ts";
+import { flushRunning, heldFor } from "./queue-flush.ts";
 import { serverStopping } from "./server-stop.ts";
 import { limitResumeKey, TIMER_DEDUPE_TTL_MS } from "./queue-dedupe-keys.ts";
 
@@ -446,15 +446,15 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     );
   }
 
-  // A due resume whose enqueue answered 500 (the queue could not save it):
-  // kept, and tried again after this long.
-  function retryLimitResumeLater(agentId: string) {
+  // A due resume that must wait, or whose enqueue answered 500 (the queue
+  // could not save it): kept, and tried again after `ms`.
+  function retryLimitResumeLater(agentId: string, ms: number) {
     const prev = limitResumeTimers.get(agentId);
     if (prev !== undefined) limitResumeClock.clearTimeout(prev);
     const timer = limitResumeClock.setTimeout(() => {
       limitResumeTimers.delete(agentId);
       fireLimitResume(agentId);
-    }, LIMIT_RESUME_ENQUEUE_RETRY_MS);
+    }, ms);
     limitResumeTimers.set(agentId, timer);
   }
 
@@ -540,26 +540,50 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     scheduleLimitResume(p.id, managed, LIMIT_RESUME_BOOT_DELAY_MS);
   }
 
-  // Why a due resume does not go out, or null when it does. A busy agent is
-  // already working, so the resume would stack a second turn.
-  function limitResumeSkipReason(managed: ManagedAgent): string | null {
-    if (!limitResumeOn(managed.info, limitResumeEnabled()))
-      return "switched off";
-    if (!managed.sessionManager.sessionId) return "no conversation";
-    const state = managed.info.state;
-    if (state === "stopped") return "stopped";
-    if (!isQueueIdleState(state) && state !== "error") return "busy";
-    if (managed.sessionManager.pendingTurn || flushRunning(managed))
-      return "busy";
-    if (managed.messageQueue.length > 0) return "messages queued";
-    if (inMultiStepFlow(managed) || pendingPromptOf(managed) !== null)
-      return "prompt pending";
-    if (managed.autoHandoffPhase) return "automatic handoff";
-    if (queueHeld(managed)) return "conversation change";
-    return null;
+  // What a due continue (the resume after a usage limit, the wake after a
+  // restart) does now. "wait": something is under way that ends by itself or
+  // by a member's hand, and the cut work still stands after it, so the
+  // continue stays owed and is tried again (CONTINUE_RETRY_MS). A turn or a
+  // conversation change drops an owed one meanwhile. An armed handoff is no
+  // reason: the continue starts its brief turn, and the fresh session, or the
+  // old one when the brief fails, gets the continue after it
+  // (formal/turns/Wake.tla).
+  type DueContinue = { do: "send" | "wait" } | { do: "skip"; reason: string };
+
+  // A member's picker is open, a conversation change runs, or the member's
+  // files move. The continue does not wait in the queue: a message typed over
+  // the picker goes past the queue, and the continue would come after it. A
+  // backend hold is not here: the next message releases it.
+  function continueMustWait(managed: ManagedAgent): boolean {
+    return (
+      inMultiStepFlow(managed) ||
+      heldFor(managed, "conversation") ||
+      heldFor(managed, "member-move")
+    );
   }
 
-  // Exactly once: the skip check, then the send under the key
+  // A busy agent is already working, so the resume would stack a second turn.
+  // A turn of the engine's own (a report of background work) does not
+  // continue the stopped work: the resume waits for its end.
+  function dueLimitResume(managed: ManagedAgent): DueContinue {
+    const skip = (reason: string): DueContinue => ({ do: "skip", reason });
+    if (!limitResumeOn(managed.info, limitResumeEnabled()))
+      return skip("switched off");
+    if (!managed.sessionManager.sessionId) return skip("no conversation");
+    const state = managed.info.state;
+    if (state === "stopped") return skip("stopped");
+    if (managed.sessionManager.pendingTurn) return skip("busy");
+    if (!isQueueIdleState(state) && state !== "error")
+      return managed.turnStartedAt === 0 ? { do: "wait" } : skip("busy");
+    if (managed.messageQueue.length > 0) return skip("messages queued");
+    if (managed.autoHandoffPhase?.briefStarted) return skip("handoff");
+    // A flush with nothing queued can end with no turn.
+    if (continueMustWait(managed) || flushRunning(managed))
+      return { do: "wait" };
+    return { do: "send" };
+  }
+
+  // Exactly once: the check, then the send under the key
   // limit-resume:<agent id>:<due time>, then the clear. A crash or a failed
   // save of the clear fires the resume again after the restart, and the
   // queue drops that copy by its key (kept 24 h). A queue that could not
@@ -574,12 +598,16 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
       scheduleLimitResume(agentId, managed);
       return;
     }
-    const skip = limitResumeSkipReason(managed);
+    const due = dueLimitResume(managed);
+    if (due.do === "wait") {
+      retryLimitResumeLater(agentId, CONTINUE_RETRY_MS);
+      return;
+    }
     const self = getAgentDisplay(agentId);
-    if (skip || !self) {
+    if (due.do === "skip" || !self) {
       dropLimitResume(agentId, managed);
       console.log(
-        `Resume after usage limit skipped for ${agentId}: ${skip ?? "agent not found"}`,
+        `Resume after usage limit skipped for ${agentId}: ${due.do === "skip" ? due.reason : "agent not found"}`,
       );
       return;
     }
@@ -608,7 +636,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
         console.warn(
           `Resume after usage limit not saved for ${agentId}; trying again in a minute: ${result.error}`,
         );
-        retryLimitResumeLater(agentId);
+        retryLimitResumeLater(agentId, LIMIT_RESUME_ENQUEUE_RETRY_MS);
         return;
       }
       console.warn(
@@ -717,6 +745,18 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     return wakesOwed.delete(agentId);
   }
 
+  // The conversation of the cut turn ended (resetContextUsage).
+  function forgetOwedRestartWake(agentId: string): void {
+    if (dropOwedRestartWake(agentId)) writeTurnsInFlight();
+  }
+
+  // Whether a restart cut the last turn and nothing took its work up yet.
+  function restartWakeWaits(agentId: string, managed: ManagedAgent): boolean {
+    return (
+      wakesOwed.has(agentId) || managed.messageQueue.some((m) => m.restartWake)
+    );
+  }
+
   // kill(): the agent's entries go now.
   function forgetTurnRecord(agentId: string): void {
     cancelTurnRecordClear(agentId);
@@ -760,29 +800,32 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
         fireRestartWake(id);
         continue;
       }
-      const timer = restartWakeClock.setTimeout(() => {
-        restartWakeTimers.delete(id);
-        fireRestartWake(id);
-      }, restartWakeDelayMs(spread++));
-      restartWakeTimers.set(id, timer);
+      fireRestartWakeAfter(id, restartWakeDelayMs(spread++));
     }
   }
 
-  // Why an owed wake does not go out, or null when it does. Queued messages
-  // are no reason: the wake joins them.
-  function restartWakeSkipReason(managed: ManagedAgent): string | null {
+  function fireRestartWakeAfter(agentId: string, ms: number): void {
+    const timer = restartWakeClock.setTimeout(() => {
+      restartWakeTimers.delete(agentId);
+      fireRestartWake(agentId);
+    }, ms);
+    restartWakeTimers.set(agentId, timer);
+  }
+
+  // Queued messages are no reason to skip: the wake joins them. A turn's
+  // start dropped the owed wake already (recordTurnStart), so "busy" and
+  // "handoff" are backstops.
+  function dueRestartWake(managed: ManagedAgent): DueContinue {
+    const skip = (reason: string): DueContinue => ({ do: "skip", reason });
     const state = managed.info.state;
-    if (state === "stopped") return "stopped";
-    if (!isQueueIdleState(state) && state !== "error") return "busy";
-    if (managed.sessionManager.pendingTurn) return "busy";
-    if (inMultiStepFlow(managed) || pendingPromptOf(managed) !== null)
-      return "prompt pending";
-    if (managed.autoHandoffPhase) return "automatic handoff";
-    if (queueHeld(managed)) return "conversation change";
+    if (state === "stopped") return skip("stopped");
+    if (!isQueueIdleState(state) && state !== "error") return skip("busy");
+    if (managed.sessionManager.pendingTurn) return skip("busy");
     // A wake from a boot that ended before the turn started is replayed.
     if (managed.messageQueue.some((m) => m.restartWake))
-      return "already queued";
-    return null;
+      return skip("already queued");
+    if (managed.autoHandoffPhase?.briefStarted) return skip("handoff");
+    return { do: continueMustWait(managed) ? "wait" : "send" };
   }
 
   // The owed entry goes when the wake is sent: from then on the wake is in
@@ -792,12 +835,16 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     if (!wakesOwed.has(agentId)) return;
     const managed = agents.get(agentId);
     const self = getAgentDisplay(agentId);
-    const skip = managed ? restartWakeSkipReason(managed) : null;
-    if (!managed || !self || skip) {
+    const due = managed ? dueRestartWake(managed) : null;
+    if (due?.do === "wait") {
+      fireRestartWakeAfter(agentId, CONTINUE_RETRY_MS);
+      return;
+    }
+    if (!due || !self || due.do === "skip") {
       dropOwedRestartWake(agentId);
       writeTurnsInFlight();
       console.log(
-        `Restart wake skipped for ${agentId}: ${skip ?? "agent not found"}`,
+        `Restart wake skipped for ${agentId}: ${due?.do === "skip" ? due.reason : "agent not found"}`,
       );
       return;
     }
@@ -1114,6 +1161,8 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     recordTurnStart,
     scheduleTurnRecordClear,
     forgetTurnRecord,
+    forgetOwedRestartWake,
+    restartWakeWaits,
     restoreRestartWakes,
     startAutoHandoffBrief,
     autoHandoffLine,

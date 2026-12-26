@@ -441,6 +441,8 @@ interface HandlerDeps {
   reloadEnginePlugins: (
     managed: ManagedAgent,
   ) => Promise<"reloaded" | "pending">;
+  // A turn of the command's own starts: what continues an earlier turn goes.
+  dropQueuedContinues: (agentId: string, managed: ManagedAgent) => void;
   // Defer-to-queue path for slash commands that arrive while the agent is busy.
   enqueueMessage: (
     agentId: string,
@@ -1879,6 +1881,7 @@ export function createCommandHandling(deps: HandlerDeps) {
         ? deps.commandItemText(agentId, sender, rawText, fullPrompt)
         : `${formatPrefix({ username, device })}${fullPrompt}`;
     const send = openSend(managed);
+    deps.dropQueuedContinues(agentId, managed);
     try {
       const typerId = getUserByName(username)?.id;
       await runAgentTurn({

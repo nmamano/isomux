@@ -3,7 +3,7 @@
 // the OpenCode profile key moves that run before it. Moved out of
 // createAgentManager (server/agent-manager.ts), which wires it.
 import { memberFolderHost } from "./agent-folder.ts";
-import { newFlushState } from "./queue-flush.ts";
+import { continuesTurn, newFlushState } from "./queue-flush.ts";
 import type { AgentAccess, AgentAccessGrant } from "../shared/agent-access.ts";
 import { versionOf } from "../shared/blob-version.ts";
 import { errMessage } from "../shared/errors.ts";
@@ -551,7 +551,10 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
     // (delivery order preserved; expired dedupe keys dropped). restoreAgents
     // kicks a flush for every non-empty replayed queue after the loop.
     if (persisted) {
-      managed.messageQueue = persisted.queue;
+      // With no session to resume, nothing is left to continue.
+      managed.messageQueue = resumeSessionId
+        ? persisted.queue
+        : persisted.queue.filter((m) => !continuesTurn(m));
       managed.queueDedupe = persisted.dedupe;
       // No process from before the restart is left to bind to. A record with
       // no id beside a session to resume: the write of its id failed. It

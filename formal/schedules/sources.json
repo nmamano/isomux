@@ -32,8 +32,8 @@
         "createHandoffAndWake.dropLimitResume": "b8eb23e221eb17b15984597eb3950d4b4172a418f4fb72b395d657e2523b35b4",
         "createHandoffAndWake.dropAllLimitResumes": "5865a8be43244b16dd27c3ea12d3956d995a77739e0100c39976312837f931cf",
         "createHandoffAndWake.restoreLimitResume": "2699b0dc8984a4832dab672e50d81210af41811c7da206cced0d05a664f70b3d",
-        "createHandoffAndWake.fireLimitResume": "a2581262c5679d66070d849b77bf75aad46514b502a8d22bf089aa45fda65025",
-        "createHandoffAndWake.limitResumeSkipReason": "db6ca338676837403d5b6d85d1e687f519d1b3feaebfa4f19a966ec700c8b3b6"
+        "createHandoffAndWake.fireLimitResume": "db425c1a2eda5bdad1c12426e6563bcd2de9d9ecedc2121bbc01cd8ab668fb1b",
+        "createHandoffAndWake.dueLimitResume": "743cdce1bcbaa66286b1b0124b85fb1dd41cbd6d4d80d08d99a6b90439ec9328"
       }
     },
     {

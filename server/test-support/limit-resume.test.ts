@@ -41,6 +41,8 @@ import {
   LIMIT_RESUME_MAX_WAIT_MS,
   LIMIT_RESUME_TEXT,
 } from "../limit-resume.ts";
+import { FALLBACK_CONTINUE_TEXT } from "../provider-fallback.ts";
+import { CONTINUE_RETRY_MS, RESTART_WAKE_TEXT } from "../restart-wake.ts";
 import type { EventHandler } from "../internal-types.ts";
 import {
   DEFAULT_AGENT_CAPABILITIES,
@@ -662,14 +664,17 @@ describe("resume after a usage limit: when it is dropped", () => {
     expect(resumesSent(h)).toBe(0);
   });
 
-  it("a conversation change holds the queue at fire time: no resume, then or after", async () => {
+  it("a conversation change runs when it is due: no resume reaches the new conversation", async () => {
     const h = makeHarness();
     const info = await spawn(h);
     const reset = h.clock.now() + HOUR;
     await limitedTurn(h, info.id, reset);
     const release = h.mgr._testHoldQueue(info.id);
     await toResume(h, reset);
+    await h.mgr.newConversation(info.id);
+    expect(persistedAt(info.id)).toBeUndefined();
     release();
+    await h.clock.advance(10 * HOUR);
     await settle();
     expect(resumesSent(h)).toBe(0);
     expect(queueOf(h, info.id)).toEqual([]);
@@ -721,37 +726,28 @@ describe("resume after a usage limit: when it is dropped", () => {
     expect(queueOf(h, info.id)).toEqual([]);
   });
 
-  it("a queued resume does not move to another conversation", async () => {
-    // The resume item is in the queue at a conversation change: a queue
-    // persisted at a restart, before its first flush, is in this state.
+  it("the agent works again, on a message typed over a picker that was open when it was due", async () => {
     const h = makeHarness();
     const info = await spawn(h);
-    void h.mgr.sendMessage(info.id, "work");
-    await waitUntil(() => stateOf(h, info.id) === "thinking", "member turn");
-    const old = h.fake.sessionForAgent(info.id)!;
-    const self = { ...OTHER, agentId: info.id, agentName: info.name };
-    expect(
-      h.mgr.enqueueMessage(info.id, {
-        sender: self,
-        text: LIMIT_RESUME_TEXT,
-        limitResume: true,
-      }).ok,
-    ).toBe(true);
-    expect(
-      h.mgr.enqueueMessage(info.id, { sender: OTHER, text: "carried note" }).ok,
-    ).toBe(true);
-    await h.mgr.newConversation(info.id);
-    await waitUntil(() => {
-      const cur = h.fake.sessionForAgent(info.id);
-      return (
-        !!cur &&
-        cur !== old &&
-        texts(cur).some((t) => t.includes("carried note"))
-      );
-    }, "carried note in the new conversation");
+    const reset = h.clock.now() + HOUR;
+    const s = await limitedTurn(h, info.id, reset);
+    await openEffortPicker(h, info.id);
+    await toResume(h, reset);
+    void h.mgr.sendMessage(info.id, "do this instead");
+    await waitUntil(
+      () =>
+        stateOf(h, info.id) === "thinking" &&
+        texts(s).some((t) => t.includes("do this instead")),
+      "the message's turn running",
+    );
+    s.completeTurn({ text: "done" });
+    await waitUntil(
+      () => stateOf(h, info.id) === "waiting_for_response",
+      "at rest",
+    );
+    await h.clock.advance(10 * HOUR);
     await settle();
     expect(resumesSent(h)).toBe(0);
-    expect(queueOf(h, info.id).some((m) => m.limitResume)).toBe(false);
   });
 
   it("the office switch off at the stop arms nothing", async () => {
@@ -795,6 +791,215 @@ describe("resume after a usage limit: when it is dropped", () => {
     expect(resumesSent(h)).toBe(0);
     expect(h.clock.pending()).toEqual([]);
   });
+});
+
+async function openEffortPicker(h: Harness, id: string) {
+  void h.mgr.sendMessage(id, "/effort");
+  await waitUntil(
+    () => h.mgr.getAgent(id)?.pendingPrompt === "effort",
+    "picker open",
+  );
+}
+
+// Task ced5bfd3: what waits in front of a due resume delays it, and does not
+// end it.
+describe("resume after a usage limit: due while the agent cannot take it", () => {
+  it("a handoff that an edit armed during the wait: the brief turn runs, and the fresh session gets the resume after the brief", async () => {
+    const BRIEF = "BRIEF-TEXT: finish step 4.";
+    const isBriefPrompt = (t: string) =>
+      t.includes("[automatic handoff: your context is at");
+    const h = makeHarness([], {
+      session: {
+        contextUsage: async () => ({
+          model: "fake-model",
+          totalTokens: 200_000,
+          maxTokens: 1_000_000,
+          percentage: 20,
+        }),
+        onSend: (text, _a, s) => {
+          if (isBriefPrompt(text))
+            setTimeout(() => s.completeTurn({ text: BRIEF }), 0);
+        },
+      },
+    });
+    const info = await spawn(h);
+    const reset = h.clock.now() + HOUR;
+    const s = await limitedTurn(h, info.id, reset);
+    await waitUntil(
+      () => h.mgr.getAgent(info.id)?.contextUsage?.totalTokens === 200_000,
+      "the turn's sample is in",
+    );
+    await h.mgr.editAgent(info.id, { autoHandoffTokens: 150_000 });
+    await settle();
+    // The enabling state: nothing ran, and the resume is pending.
+    expect(texts(s).some(isBriefPrompt)).toBe(false);
+    expect(persistedAt(info.id)).toBe(reset + LIMIT_RESUME_DELAY_MS);
+
+    await toResume(h, reset);
+    await waitUntil(() => resumesSent(h) === 1, "resume sent");
+    expect(texts(s).filter(isBriefPrompt)).toHaveLength(1);
+    const fresh = h.fake.sessionForAgent(info.id)!;
+    expect(fresh).not.toBe(s);
+    const first = texts(fresh)[0];
+    expect(first).toContain(BRIEF);
+    expect(first.indexOf(LIMIT_RESUME_TEXT)).toBeGreaterThan(
+      first.indexOf(BRIEF),
+    );
+  });
+
+  // Each holds the agent at the due time; the return ends it, and leaves the
+  // agent idle in the same conversation.
+  type Hold = (
+    h: Harness,
+    id: string,
+    s: FakeSession,
+  ) => Promise<() => unknown>;
+  const holds: [string, Hold][] = [
+    [
+      "a member's picker",
+      async (h, id) => {
+        await openEffortPicker(h, id);
+        return () => h.mgr.sendMessage(id, "1");
+      },
+    ],
+    [
+      "a conversation change that does not happen",
+      async (h, id) => h.mgr._testHoldQueue(id),
+    ],
+    [
+      "a turn the engine runs on its own",
+      async (h, id, s) => {
+        s.push({ kind: "assistant_text", text: "The render finished." });
+        await waitUntil(() => stateOf(h, id) === "thinking", "engine turn");
+        return () => s.push({ kind: "turn_completed", status: "completed" });
+      },
+    ],
+  ];
+  for (const [name, hold] of holds) {
+    it(`${name}: the resume goes out after it, once`, async () => {
+      const h = makeHarness([], { engineTurns: true });
+      const info = await spawn(h);
+      const reset = h.clock.now() + HOUR;
+      const s = await limitedTurn(h, info.id, reset);
+      const conversation = h.mgr.getCurrentSessionId(info.id);
+      const end = await hold(h, info.id, s);
+      await toResume(h, reset);
+      expect(resumesSent(h)).toBe(0);
+      // Still pending, also for a restart.
+      expect(persistedAt(info.id)).toBe(reset + LIMIT_RESUME_DELAY_MS);
+      await end();
+      await waitUntil(
+        () => stateOf(h, info.id) === "waiting_for_response",
+        "at rest",
+      );
+      await h.clock.advance(CONTINUE_RETRY_MS);
+      await waitUntil(() => resumesSent(h) === 1, "resume sent");
+      expect(h.mgr.getCurrentSessionId(info.id)).toBe(conversation);
+      expect(persistedAt(info.id)).toBeUndefined();
+      h.fake.sessionForAgent(info.id)!.completeTurn({ text: "done" });
+      await waitUntil(
+        () => stateOf(h, info.id) === "waiting_for_response",
+        "at rest after the resume",
+      );
+      await h.clock.advance(10 * HOUR);
+      await settle();
+      expect(resumesSent(h)).toBe(1);
+    });
+  }
+});
+
+// A message that continues a conversation: the resume after a usage limit,
+// the wake after a restart, the continue on the office sign-in. It is in the
+// queue at a conversation change when the change comes before its flush. A
+// handoff moves the conversation's work, so the message goes with it.
+describe("a queued continue at a conversation change", () => {
+  const continues = [
+    ["limitResume", LIMIT_RESUME_TEXT],
+    ["restartWake", RESTART_WAKE_TEXT],
+    ["fallbackContinue", FALLBACK_CONTINUE_TEXT],
+  ] as const;
+  // A member turn runs, with the continue and a note queued behind it.
+  async function queued(mark: (typeof continues)[number][0], text: string) {
+    const h = makeHarness();
+    const info = await spawn(h);
+    void h.mgr.sendMessage(info.id, "work");
+    await waitUntil(() => stateOf(h, info.id) === "thinking", "member turn");
+    const old = h.fake.sessionForAgent(info.id)!;
+    const self = { ...OTHER, agentId: info.id, agentName: info.name };
+    expect(
+      h.mgr.enqueueMessage(info.id, { sender: self, text, [mark]: true }).ok,
+    ).toBe(true);
+    expect(
+      h.mgr.enqueueMessage(info.id, { sender: OTHER, text: "carried note" }).ok,
+    ).toBe(true);
+    expect(queueOf(h, info.id)).toHaveLength(2);
+    const inFresh = async (needle: string) => {
+      await waitUntil(() => {
+        const cur = h.fake.sessionForAgent(info.id);
+        return (
+          !!cur && cur !== old && texts(cur).some((t) => t.includes(needle))
+        );
+      }, `"${needle}" in the new conversation`);
+      await settle();
+      return texts(h.fake.sessionForAgent(info.id)).join("\n");
+    };
+    return { h, id: info.id, inFresh };
+  }
+
+  for (const [mark, text] of continues) {
+    it(`${mark}: a new conversation does not get it`, async () => {
+      const { h, id, inFresh } = await queued(mark, text);
+      await h.mgr.newConversation(id);
+      expect(await inFresh("carried note")).not.toContain(text);
+      expect(queueOf(h, id)).toEqual([]);
+    });
+
+    // Typed over a picker, a message goes past the queue. It takes the place
+    // of the continue, and of nothing else that waits. A skill has its own
+    // path past the queue.
+    for (const [what, typed] of [
+      ["a message", "do this instead"],
+      ["a skill", "/loose-ends"],
+    ] as const) {
+      it(`${mark}: ${what} typed over a picker starts the agent, and the continue does not come after it`, async () => {
+        const h = makeHarness();
+        const info = await spawn(h);
+        const self = { ...OTHER, agentId: info.id, agentName: info.name };
+        await openEffortPicker(h, info.id);
+        expect(
+          h.mgr.enqueueMessage(info.id, { sender: self, text, [mark]: true })
+            .ok,
+        ).toBe(true);
+        expect(
+          h.mgr.enqueueMessage(info.id, { sender: OTHER, text: "waiting note" })
+            .ok,
+        ).toBe(true);
+        expect(queueOf(h, info.id)).toHaveLength(2);
+        void h.mgr.sendMessage(info.id, typed);
+        const sent = () => texts(h.fake.sessionForAgent(info.id));
+        const got = (needle: string) => sent().some((t) => t.includes(needle));
+        await waitUntil(
+          () => stateOf(h, info.id) === "thinking" && sent().length === 1,
+          "the typed turn running",
+        );
+        // The enabling state: it went past the queue.
+        expect(got("waiting note")).toBe(false);
+        h.fake.sessionForAgent(info.id)!.completeTurn({ text: "done" });
+        await waitUntil(() => got("waiting note"), "the note goes out");
+        await settle();
+        expect(got(text)).toBe(false);
+        expect(queueOf(h, info.id)).toEqual([]);
+      });
+    }
+
+    it(`${mark}: the fresh session of a handoff gets it, after the brief`, async () => {
+      const { h, id, inFresh } = await queued(mark, text);
+      expect(await h.mgr.handoff(id, "the brief")).toMatchObject({ ok: true });
+      const got = await inFresh("carried note");
+      expect(got).toContain("the brief");
+      expect(got.indexOf(text)).toBeGreaterThan(got.indexOf("the brief"));
+    });
+  }
 });
 
 // Task bffcd461: the clear of a resume that went out is saved again when its

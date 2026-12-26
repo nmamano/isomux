@@ -147,6 +147,8 @@ export interface UsageReadingsDeps {
   nextAccountDir: (managed: ManagedAgent) => string | null;
   nextAccountStamp: (managed: ManagedAgent) => string;
   dropLimitResume: (agentId: string, managed: ManagedAgent) => void;
+  // The wake owed for a turn that a restart cut (server/restart-wake.ts).
+  forgetOwedRestartWake: (agentId: string) => void;
   evaluateAutoHandoff: (
     managed: ManagedAgent,
     turnStatus: "completed" | "interrupted" | "failed" | undefined,
@@ -165,6 +167,7 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     emit,
     armMemoryNotice,
     dropLimitResume,
+    forgetOwedRestartWake,
     evaluateAutoHandoff,
     emitEphemeralLog,
   } = deps;
@@ -235,12 +238,14 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     managed.autoHandoffNotice = null;
     managed.lastReplyNotice = null;
     managed.settingHandoffSource = null;
-    // A resume after a usage limit continues the old conversation, so it
-    // goes with it, the edit-fork rollback included. So do the turn's flags.
+    // A resume after a usage limit and an owed restart wake continue the old
+    // conversation, so they go with it, the edit-fork rollback included. So do
+    // the turn's flags.
     // This also runs mid-turn, at a system_init with a new session id, which
     // comes before any usage_limit_stop of that turn.
     managed.turnFlags = freshTurnFlags();
     dropLimitResume(managed.info.id, managed);
+    forgetOwedRestartWake(managed.info.id);
     managed.pendingFreshRecoveryNotice = false;
     // Null the slot so nothing ever waits on an orphaned old-conversation
     // request (it still self-discards at commit via the gen check).

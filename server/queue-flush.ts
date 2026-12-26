@@ -79,6 +79,16 @@ export function heldFor(
   return [...managed.flush.holds.values()].includes(reason);
 }
 
+// Whether an item continues a turn of the conversation it waits in: a wake
+// after a server restart, a resume after a usage limit, a continue on the
+// office sign-in. It has nothing to say to another conversation, nor after a
+// later turn.
+export function continuesTurn(
+  m: Pick<QueuedMessage, "restartWake" | "limitResume" | "fallbackContinue">,
+): boolean {
+  return !!(m.restartWake || m.limitResume || m.fallbackContinue);
+}
+
 // Removes one hold. The caller then calls requestFlush, which owns the
 // "still held" guard.
 export function releaseHold(managed: ManagedAgent, hold: symbol): void {

@@ -44,12 +44,18 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT TERM
 cp "$here"/*.tla "$work"/
 
+# module_of <cfg file>: the spec a cfg checks. Only a Turns.tla cfg takes its
+# constants from MC.tla.
+module_of() {
+  if grep -q '<- MC' "$1"; then echo MC; else echo Wake; fi
+}
+
 # tlc <cfg file> <log file>: runs TLC, echoes its exit code.
 tlc() {
   local code=0
   (cd "$work" && java -Xmx"$heap" -XX:+UseParallelGC -Djava.io.tmpdir="$work" \
     -cp "$jar" tlc2.TLC -workers "$workers" -metadir "$work/states-$RANDOM" \
-    -deadlock -config "$1" MC.tla) >"$2" 2>&1 || code=$?
+    -deadlock -config "$1" "$(module_of "$1")".tla) >"$2" 2>&1 || code=$?
   echo "$code"
 }
 
@@ -116,7 +122,8 @@ expect() {
   fi
 }
 
-models=(MCQueue MCDeep MCCrash MCOpenCode MCUnsaved MCLive MCLiveTriggers MCNoTell MCLiveNoTell)
+models=(MCQueue MCDeep MCCrash MCOpenCode MCUnsaved MCLive MCLiveTriggers MCNoTell MCLiveNoTell
+        WakeRestart WakeLimit)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -134,6 +141,9 @@ witnesses=(
   MCQueue:W_InPlaceResent
   MCCrash:W_StopKill
   MCCrash:W_BootFromRecord MCCrash:W_BootNames MCQueue:W_ChangeBeforeReport
+  WakeRestart:W_QueuedAtHandoff WakeRestart:W_FiredAfterPick
+  WakeRestart:W_FiredAfterHold WakeRestart:W_Superseded WakeRestart:W_Ended
+  WakeRestart:W_WokenOnce WakeLimit:W_AfterEngineTurn
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>. The liveness mutants except
@@ -171,6 +181,17 @@ mutants=(
   'stopUnseenWake:"stopUnseen":MCCrash:StopCutWoken'
   'stopUnseenStart:"stopUnseen":MCCrash:StopStartsNothing'
   'changeKeepsNameless:"changeKeepsNameless":MCQueue:ClearedStaysCleared'
+  'wakeCarried:"wakeCarried":MCCrash:WakeHasConversation'
+  'skipArmedWake:"skipArmed":WakeRestart:NeverSkipped'
+  'skipArmedLimit:"skipArmed":WakeLimit:NeverSkipped'
+  'skipPicker:"skipPicker":WakeRestart:NeverSkipped'
+  'skipHold:"skipHold":WakeRestart:NeverSkipped'
+  'skipEngineTurn:"skipEngineTurn":WakeLimit:NeverSkipped'
+  'queuePicker:"queuePicker", "directKeepsQueued":WakeRestart:NeverStale'
+  'directKeepsQueued:"directKeepsQueued":WakeRestart:NeverStale'
+  'carryQueued:"carryQueued":WakeRestart:NeverLeaks'
+  'keepOwed:"keepOwed":WakeRestart:NeverLeaks'
+  'briefNoMark:"briefNoMark":WakeRestart:NoRestartLoop'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses. All

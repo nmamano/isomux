@@ -1,6 +1,6 @@
 # The queue and turn model in TLA+
 
-`Turns.tla` is a model of one agent's message queue and turn lifecycle: a message arrives, the queue flushes, a turn starts, runs a tool call and ends, a member stops it, the office releases an idle process, the server restarts and the agent resumes, and a session is replaced. TLC checks that no message is lost or delivered twice, that a message thrown away with its conversation does not come back, that a release never cuts a turn, that a cut tool call is told to the agent, and that every queued message gets a turn in the end.
+`Turns.tla` is a model of one agent's message queue and turn lifecycle: a message arrives, the queue flushes, a turn starts, runs a tool call and ends, a member stops it, the office releases an idle process, the server restarts and the agent resumes, and a session is replaced. `Wake.tla` is a small model of what continues a cut turn: the wake after a server restart, or the resume after a usage limit. TLC checks that no message is lost or delivered twice, that a message thrown away with its conversation does not come back, that a release never cuts a turn, that a cut tool call is told to the agent, and that every queued message gets a turn in the end.
 
 ## Run it
 
@@ -11,7 +11,7 @@ formal/turns/check.sh MCCrash    # one model (a .cfg name)
 
 It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS` and `TLC_HEAP` set the threads and the heap. Most of the run goes to the three liveness models: each took 13 to 27 minutes with 2 workers and a 1.5 GB heap on a shared machine. The other models took 3 minutes or less each. CI does not run it. There is no conformance test: the model copies functions and the order of their steps, not values (its strings are its own names). The manifest (`sources.json`) lists each function in the table below; CI fails when one is renamed or removed, and the nightly files a task when one changes.
 
-## What the model holds
+## What `Turns.tla` holds
 
 - **Durable state** (it survives a restart): the queue and the unsaved record with its session id and its `open` mark (message-queues.json, one store write), the agent's session id (agents.json), the turns-in-flight record, and what the engine saved per session.
 - **Two files, one id:** a process reports its session id some time after it starts, and the office then stores the id in the record and after that in agents.json. Either write may fail; a stop between the two leaves the same files as a failed second write.
@@ -48,6 +48,20 @@ Each action copies one function or branch of the server:
 | `Restart`                               | `restoreOrReviveAgent`, `storedConversation`, `requeueUnsavedDelivery`, `planRestartWakes`                                                                                                                                                                                                                                                                                     |
 | `StopKill`                              | a server stop: the engine dies before the office handles its own signal. `scheduleTurnRecordClear`, `clearTurnRecord`, `scheduleFailedTurnRecovery`, `afterStopShows`: both timers decide after it did                                                                                                                                                                         |
 
+### `Wake.tla`
+
+One continue: owed until its time comes, then queued, then sent. Around it: an armed automatic handoff and its brief turn, a member's picker, a queue hold, a conversation change that lands or fails, a message typed over the picker, a turn of the engine's own, and more restarts. A turn is one step long, and the queue holds only the continue.
+
+| Action              | Copies                                                                                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Fire`              | `fireRestartWake` with `dueRestartWake`, `fireLimitResume` with `dueLimitResume`, `continueMustWait`. A continue that must wait is a step not taken yet |
+| `Flush`, `BriefEnd` | the handoff gate of `flushQueue`, `startAutoHandoffBrief`, `runAutoHandoff`, `failAutoHandoff`                                                          |
+| `Arm`               | `evaluateAutoHandoff`, `armAutoHandoffFromEdit`                                                                                                         |
+| `MemberTurn`        | `sendMessageInner` and `executeSkill`: `recordTurnStart` and `dropLimitResume` drop an owed continue, `dropQueuedContinues` a queued one                |
+| `EngineTurn`        | `trackEngineTurn`                                                                                                                                       |
+| `HoldEnd`, `Clear`  | `releaseQueueHold`; a change that lands drops a queued continue (`carryQueue`) and an owed one (`resetContextUsage`)                                    |
+| `Restart`           | `restoreRestartWakes`, `planRestartWakes`                                                                                                               |
+
 ### The models
 
 | Model            | What runs                                                                                                                                                        |
@@ -61,6 +75,8 @@ Each action copies one function or branch of the server:
 | `MCLiveTriggers` | `MCLive` with the idle and forced arms of the watchdog off: every message reaches a turn through its own triggers, so the watchdog stays a backstop              |
 | `MCNoTell`       | `MCUnsaved` with an engine that cannot tell what it saved (`Tells` false: no receipts, or `settleInputs` answers null)                                           |
 | `MCLiveNoTell`   | `MCLiveTriggers` with that engine                                                                                                                                |
+| `WakeRestart`    | `Wake.tla` from an owed wake, with three more restarts                                                                                                           |
+| `WakeLimit`      | the same from an owed resume after a usage limit                                                                                                                 |
 
 ## What it proves
 
@@ -74,10 +90,21 @@ Each action copies one function or branch of the server:
 | `NoFalseBlame`         | A notice never says a member stopped a call that a release, a restart or a death cut.                                                                                                                                   |
 | `AskNeverOrphaned`     | Taking back an ask answer reopens the ask.                                                                                                                                                                              |
 | `StopCutWoken`         | A turn that a server stop cut is woken after the boot.                                                                                                                                                                  |
+| `WakeHasConversation`  | A queued wake waits only while the agent has the conversation it continues.                                                                                                                                             |
 | `StopStartsNothing`    | A server that stops starts no recovery.                                                                                                                                                                                 |
 | `CancelHonest`         | A message its sender took back does not reach the engine.                                                                                                                                                               |
 | `NoIdleStall`          | Messages never wait on an idle agent with no flush running. That is the guard of the watchdog's idle arm, so the arm stays a backstop for bugs the model does not have.                                                 |
 | `EveryQueuedGetsTurn`  | Every accepted message is saved by the engine in the end, or taken back (liveness, with weak fairness on the office's steps, the engine's save, the turn's end and the engine's answer to a gone session).              |
+
+`Wake.tla`:
+
+| Property        | Claim                                                                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `NeverSkipped`  | A continue goes only when its turn ran, a member's turn took its place, its conversation ended, or a restart cut the turn it started. |
+| `NeverLeaks`    | It never reaches another conversation than the one whose turn was cut, or the session a handoff of it opened.                         |
+| `NeverStale`    | It never comes after a later turn of a member's.                                                                                      |
+| `NoRestartLoop` | A turn that a wake started and a restart cut is not woken again, also when that turn was the handoff's brief turn.                    |
+| `Settles`       | It does not wait for ever, if a picker closes and a hold ends in the end (liveness).                                                  |
 
 A stall with an open tool call is a long tool call, not a hang (task b9e183d2): the busy arm of the watchdog acts only after a tool result, and the model stalls only there. Do not add a stall with an open call to make the busy arm act.
 
@@ -131,6 +158,16 @@ Each mutant puts a past bug back (`Bugs`). `check.sh` runs it and the named prop
 | `changeKeepsOpen`      | a conversation change that leaves the record open                                                                             | `ClearedStaysCleared`                |
 | `changeKeepsNameless`  | 3be3bafc: a clear before the session id was known kept the record, and the next message brought the cleared one back          | `ClearedStaysCleared`                |
 | `stopUnseen`           | dbf4e5b7: a blocked event loop ran the timers of the engine's death before the handler of the stop signal                     | `StopCutWoken`, `StopStartsNothing`  |
+| `wakeCarried`          | ced5bfd3: a queued wake went to the conversation that a change or a dropped session opened                                    | `WakeHasConversation`                |
+| `skipArmed`            | ced5bfd3: an armed handoff dropped the continue, and the work stood still                                                     | `NeverSkipped`                       |
+| `skipPicker`           | ced5bfd3: an open picker dropped it                                                                                           | `NeverSkipped`                       |
+| `skipHold`             | ced5bfd3: a change under way dropped it, also one that failed                                                                 | `NeverSkipped`                       |
+| `skipEngineTurn`       | ced5bfd3: a turn of the engine's own dropped the resume                                                                       | `NeverSkipped`                       |
+| `queuePicker`          | a continue queued behind a picker, with `directKeepsQueued`                                                                   | `NeverStale`                         |
+| `directKeepsQueued`    | ced5bfd3: text typed over a picker went ahead of a queued continue                                                            | `NeverStale`                         |
+| `carryQueued`          | ced5bfd3: a conversation change carried a queued wake                                                                         | `NeverLeaks`                         |
+| `keepOwed`             | ced5bfd3: a conversation change left the wake owed                                                                            | `NeverLeaks`                         |
+| `briefNoMark`          | the record of the brief turn a wake started has no mark                                                                       | `NoRestartLoop`                      |
 
 The liveness mutants except `noDropEmpty` run on `MCLiveTriggers`, with the watchdog's idle and forced arms off: those arms would hide a missed trigger. `memberCutCause` runs together with `releaseEngineTurn`, as in a930bbf4: with today's release guard no release cuts a call, so the wrong notice has nothing to name.
 
@@ -140,7 +177,7 @@ A property that holds because a step is unreachable proves nothing. Each witness
 
 ## Left out
 
-- Steers (at tool boundaries and pushed, also the words of a voice call), permission and pick flows, the automatic handoff, the last reply a handoff carries into the fresh chat, usage caps, limit resumes, the provider fallback, a move to another host (it refuses a new session until it ends) and kill.
+- Steers (at tool boundaries and pushed, also the words of a voice call), permission and pick flows and the automatic handoff (`Wake.tla` holds a picker and an armed handoff for the continue of a cut turn), the last reply a handoff carries into the fresh chat, usage caps, limit resumes in the queue model (`Wake.tla` holds them), the provider fallback, a move to another host (it refuses a new session until it ends) and kill.
 - A hang of a turn the engine runs on its own, and the watchdog's busy arm on it: `Stall` and `WatchBusy` need an owned turn.
 - Direct sends (a message to an idle agent, a skill, an edited message): every message of the model arrives through the queue. A direct send that is cut before the engine takes it goes back in the queue, except after a Stop, and from there the model covers it. A flush waits for a cut direct send that is still open (`untakenSendsSettled`), for a bounded time; that wait only delays the flush.
 - The order of the queue, and a replacement whose build fails.

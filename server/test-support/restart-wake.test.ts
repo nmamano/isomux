@@ -36,7 +36,9 @@ import {
   type FakeSession,
   type FakeSessionConfig,
 } from "./fake-backend.ts";
+import { settingHandoffBriefPrompt } from "../auto-handoff.ts";
 import {
+  CONTINUE_RETRY_MS,
   RESTART_WAKE_BOOT_DELAY_MS,
   RESTART_WAKE_CLEAR_DELAY_MS,
   RESTART_WAKE_INTERVAL_MS,
@@ -80,6 +82,7 @@ const HOUR = 60 * 60 * 1000;
 const en = translatorForLanguage("en");
 const RESUMED = en.t("systemEntries.restartWake.resumed");
 const AFTER_RESTART = en.t("systemEntries.wake.afterRestart");
+const CUT_TURN = en.t("systemEntries.wake.inFlightWarning");
 const rooms: RoomWire[] = [
   { id: "room-a", name: "room-a", prompt: null, canCloseWhenEmpty: false },
 ];
@@ -318,12 +321,17 @@ async function boot(
 
 // The next boot on the same state root, from agents.json as the office boots.
 // The previous manager is left as it is, as a crash leaves it.
-async function restart(): Promise<Harness> {
+// `before`: what the engine is by the time of this boot.
+async function restart(
+  session?: FakeSessionConfig,
+  before?: (h: Harness) => void,
+): Promise<Harness> {
   const loaded = loadAgents();
   for (const a of loaded.flatMap((r) => r.agents))
     if (a.agentType === "claude" && a.lastSessionId)
       seedClaudeSession(a.lastSessionId);
-  const h = makeHarness(loaded);
+  const h = makeHarness(loaded, session ? { session } : {});
+  before?.(h);
   await h.mgr.restoreAgents();
   return h;
 }
@@ -673,6 +681,374 @@ describe("wake after a restart", () => {
     await waitUntil(() => s.approvals.length === 1, "approved");
     await waitUntil(() => busy(h, "cut"), "busy again");
     expect(onDisk().cut?.restartWake).toBe(true);
+  });
+});
+
+// Task ced5bfd3: a turn that a restart cut goes on also when something waits
+// in front of its wake.
+
+const BRIEF = "BRIEF-TEXT: finish step 4.";
+// A brief turn's prompt. The notice a fresh session gets has the brief in it.
+const isBriefPrompt = (text: string) =>
+  !text.includes(BRIEF) &&
+  /\[(automatic handoff: your context is at|settings handoff: )/.test(text);
+
+// An engine whose context is over the handoff trigger. It has everything it
+// took before the restart, and its process ends a turn nobody asked for, with
+// no text, when it opens: the Claude CLI does so when the cut turn left
+// background work. `answer`: how it answers a brief prompt.
+const fullContext = (
+  answer: (s: FakeSession) => void = (s) => s.completeTurn({ text: BRIEF }),
+): FakeSessionConfig => ({
+  inputIds: true,
+  contextUsage: async () => ({
+    model: "fake-model",
+    totalTokens: 190_000,
+    maxTokens: 200_000,
+    percentage: 95,
+  }),
+  settleInputs: async (ids, s) => {
+    s.completeTurn();
+    return new Set(ids);
+  },
+  onSend: (text, _a, s) => {
+    if (isBriefPrompt(text)) setTimeout(() => answer(s), 0);
+  },
+});
+
+// The office after a restart that cut a turn, with the automatic handoff
+// armed by the boot's own question to the engine, before the wake is due.
+async function bootArmed(
+  engine: Engine,
+  answer?: (s: FakeSession) => void,
+): Promise<{ h: Harness; id: string; old: FakeSession }> {
+  const h1 = makeHarness([], { session: { inputIds: true } });
+  const { id } = await spawn(h1, engine);
+  await memberTurn(h1, id, "the work");
+  await settleBeforeStop();
+
+  const h = await restart(fullContext(answer));
+  await waitUntil(
+    () => h.mgr.getAgent(id)?.contextUsage?.totalTokens === 190_000,
+    "the boot's sample is in",
+  );
+  await settle();
+  const old = h.fake.sessionForAgent(id)!;
+  // The enabling state: the engine was asked, nothing was sent, and the wake
+  // is owed.
+  expect(old.settleCalls).toHaveLength(1);
+  expect(sentTo(h, id)).toEqual([]);
+  expect(onDisk()[id]).toBeDefined();
+  return { h, id, old };
+}
+
+const sessionsOf = (h: Harness, id: string) =>
+  h.fake.sessions.filter((s) => s.opts.agentId === id);
+
+describe("a wake that finds the automatic handoff armed", () => {
+  for (const engine of ENGINES) {
+    it(`${engine}: starts the brief turn, which knows its turn was cut, and the fresh session goes on with the work, once`, async () => {
+      const { h, id, old } = await bootArmed(engine);
+      await toFirstWakes(h);
+      await waitUntil(() => wakesTo(h, id) > 0, "wake sent");
+      const fresh = h.fake.sessionForAgent(id)!;
+      expect(fresh).not.toBe(old);
+      expect(fresh.isResume).toBe(false);
+      expect(texts(old)).toHaveLength(1);
+      const [prompt] = texts(old);
+      expect(isBriefPrompt(prompt)).toBe(true);
+      expect(prompt).toContain(AFTER_RESTART);
+      expect(prompt).toContain(CUT_TURN);
+      const first = texts(fresh)[0];
+      expect(first).toContain(BRIEF);
+      expect(first.indexOf(RESTART_WAKE_TEXT)).toBeGreaterThan(
+        first.indexOf(BRIEF),
+      );
+      await endTurn(h, id);
+      await h.clock.advance(10 * HOUR);
+      await settle();
+      expect(wakesTo(h, id)).toBe(1);
+      expect(onDisk()[id]).toBeUndefined();
+    });
+  }
+
+  it("a brief turn that writes no brief: the old session gets the wake", async () => {
+    const { h, id, old } = await bootArmed("claude", (s) => s.completeTurn());
+    await toFirstWakes(h);
+    await waitUntil(() => wakesTo(h, id) > 0, "wake sent");
+    expect(texts(old).filter(isBriefPrompt)).toHaveLength(1);
+    expect(sessionsOf(h, id)).toHaveLength(1);
+    expect(texts(old).at(-1)).toContain(RESTART_WAKE_TEXT);
+  });
+
+  // restart-wake.ts: a turn that a wake starts and that crashes the server
+  // must not start again at every boot. The brief turn is such a turn.
+  it("a brief turn that a restart cuts is on record as woken: the next boot sends no wake", async () => {
+    const { h, id, old } = await bootArmed("claude", () => {});
+    await toFirstWakes(h);
+    await waitUntil(() => texts(old).some(isBriefPrompt), "brief turn running");
+    expect(onDisk()[id]?.restartWake).toBe(true);
+    expect(queueOf(h, id).map((m) => m.text)).toEqual([RESTART_WAKE_TEXT]);
+    await settleBeforeStop();
+
+    const next = await restart();
+    await next.clock.advance(10 * HOUR);
+    await settle();
+    expect(sentTo(next, id)).toEqual([]);
+    expect(queueOf(next, id)).toEqual([]);
+    expect(onDisk()[id]).toBeUndefined();
+  });
+
+  it("a new conversation during the brief turn gets what a member wrote, not the wake", async () => {
+    const { h, id, old } = await bootArmed("claude", () => {});
+    await toFirstWakes(h);
+    await waitUntil(() => texts(old).some(isBriefPrompt), "brief turn running");
+    void h.mgr.sendMessage(id, "a note");
+    await waitUntil(() => queueOf(h, id).length === 2, "wake and note queued");
+    await h.mgr.newConversation(id);
+    await waitUntil(
+      () => sentTo(h, id).some((t) => t.includes("a note")),
+      "note delivered",
+    );
+    await endTurn(h, id);
+    await h.clock.advance(10 * HOUR);
+    await settle();
+    expect(sessionsOf(h, id)).toHaveLength(2);
+    expect(wakesTo(h, id)).toBe(0);
+  });
+});
+
+// The picker of a command, open on the agent.
+async function openPicker(
+  h: Harness,
+  id: string,
+  command: "effort" | "resume",
+): Promise<string[]> {
+  void h.mgr.sendMessage(id, `/${command}`);
+  await waitUntil(
+    () => h.mgr.getAgent(id)?.pendingPrompt === command,
+    `/${command} picker open`,
+  );
+  return h.mgr
+    .getPendingInteractions()
+    .find((i) => i.agentId === id)!
+    .choices.map((c) => c.value);
+}
+
+describe("a wake that is due while something holds the agent", () => {
+  // The wake came due and is still owed: also for the next boot.
+  function expectOwed(h: Harness, id: string) {
+    expect(sentTo(h, id)).toEqual([]);
+    expect(onDisk()[id]).toBeDefined();
+    expect(onDisk()[id].restartWake).toBeUndefined();
+  }
+  const bootCut = (engine: Engine = "claude") =>
+    boot({ cut: { since: Date.now() - 1000 } }, [
+      persisted("cut", engine, "s-cut"),
+    ]);
+
+  it("a member's picker: the wake goes out after the pick, once", async () => {
+    const h = await bootCut();
+    await openPicker(h, "cut", "effort");
+    await toFirstWakes(h);
+    expectOwed(h, "cut");
+    await h.mgr.sendMessage("cut", "1");
+    expect(h.mgr.getAgent("cut")?.pendingPrompt ?? null).toBeNull();
+    await h.clock.advance(CONTINUE_RETRY_MS);
+    await waitUntil(() => wakesTo(h, "cut") === 1, "wake sent");
+    expect(h.fake.sessionForAgent("cut")!.sessionId).toBe("s-cut");
+    await endTurn(h, "cut");
+    await h.clock.advance(10 * HOUR);
+    await settle();
+    expect(wakesTo(h, "cut")).toBe(1);
+  });
+
+  it("a member who types a message over the picker starts the agent: no wake comes after it", async () => {
+    const h = await bootCut();
+    await openPicker(h, "cut", "effort");
+    await toFirstWakes(h);
+    expectOwed(h, "cut");
+    await memberTurn(h, "cut", "do this instead");
+    await endTurn(h, "cut");
+    await h.clock.advance(10 * HOUR);
+    await settle();
+    expect(wakesTo(h, "cut")).toBe(0);
+  });
+
+  // An agent with an older conversation, cut in the current one, with the
+  // /resume picker open when its wake is due.
+  async function cutWithOlder() {
+    const h1 = makeHarness();
+    const { id } = await spawn(h1, "codex");
+    const older = (await memberTurn(h1, id, "older work")).sessionId;
+    await endTurn(h1, id);
+    await h1.mgr.newConversation(id);
+    const current = (await memberTurn(h1, id, "current work")).sessionId;
+    expect(current).not.toBe(older);
+    await settleBeforeStop();
+
+    const h = await restart();
+    const choices = await openPicker(h, id, "resume");
+    await toFirstWakes(h);
+    expectOwed(h, id);
+    const pick = String(choices.indexOf(older) + 1);
+    expect(pick).not.toBe("0");
+    return { h, id, older, current, pick };
+  }
+
+  it("a pick of another conversation: no wake reaches it", async () => {
+    const { h, id, older, pick } = await cutWithOlder();
+    await h.mgr.sendMessage(id, pick);
+    expect(h.mgr.getCurrentSessionId(id)).toBe(older);
+    await h.clock.advance(10 * HOUR);
+    await settle();
+    expect(sentTo(h, id)).toEqual([]);
+    expect(onDisk()[id]).toBeUndefined();
+  });
+
+  it("a pick that fails leaves the conversation, and it gets the wake", async () => {
+    const { h, id, current, pick } = await cutWithOlder();
+    const resumeSession = h.fake.resumeSession.bind(h.fake);
+    h.fake.resumeSession = () => {
+      throw new Error("resume refused");
+    };
+    await h.mgr.sendMessage(id, pick);
+    h.fake.resumeSession = resumeSession;
+    expect(h.mgr.getCurrentSessionId(id)).toBe(current);
+    expect(wakesTo(h, id)).toBe(0);
+    await h.clock.advance(CONTINUE_RETRY_MS);
+    await waitUntil(() => wakesTo(h, id) === 1, "wake sent");
+    expect(h.fake.sessionForAgent(id)!.sessionId).toBe(current);
+  });
+
+  it("a conversation change that does not happen: the wake goes out after it", async () => {
+    const h = await bootCut();
+    const release = h.mgr._testHoldQueue("cut");
+    await toFirstWakes(h);
+    expectOwed(h, "cut");
+    release();
+    await h.clock.advance(CONTINUE_RETRY_MS);
+    await waitUntil(() => wakesTo(h, "cut") === 1, "wake sent");
+  });
+});
+
+describe("a wake whose conversation ended", () => {
+  it("a new conversation before the wake is due: no wake, and the record is gone", async () => {
+    const h = await boot({ cut: { since: Date.now() - 1000 } }, [
+      persisted("cut", "claude", "s-cut"),
+    ]);
+    expect(onDisk().cut).toBeDefined();
+    await h.mgr.newConversation("cut");
+    expect(onDisk().cut).toBeUndefined();
+    await h.clock.advance(10 * HOUR);
+    await settle();
+    expect(h.fake.sessions).toHaveLength(0);
+  });
+
+  // The change hands off, so its brief carries the work on. The restart cut
+  // the turn, so the brief turn hears of it as for a turn the change cuts.
+  for (const wake of ["owed", "queued"] as const) {
+    it(`a change of engine with the wake ${wake}: the brief turn hears that a turn was cut, and no wake follows`, async () => {
+      let h: Harness;
+      let id = "cut";
+      let from = "s-cut";
+      if (wake === "owed") {
+        h = await boot(
+          { cut: { since: Date.now() - 1000 } },
+          [persisted("cut", "claude", "s-cut")],
+          { session: fullContext() },
+        );
+      } else {
+        // The automatic brief turn never ends; the setting's does.
+        const armed = await bootArmed("claude", (s) => {
+          if (s.isResume) return;
+          s.completeTurn({ text: BRIEF });
+        });
+        ({ h, id } = armed);
+        from = armed.old.sessionId;
+        await toFirstWakes(h);
+        await waitUntil(
+          () => texts(armed.old).some(isBriefPrompt),
+          "brief turn running",
+        );
+        expect(queueOf(h, id)).toHaveLength(1);
+      }
+      await h.mgr.editAgent(id, { agentType: "codex" });
+      await waitUntil(
+        () => sentTo(h, id).some((t) => t.includes(BRIEF)),
+        "handed off",
+      );
+      const cut = settingHandoffBriefPrompt(
+        {
+          change: { kind: "engine", from: "claude", to: "codex" },
+          previousSessionId: from,
+          cutTurn: true,
+        },
+        id,
+      );
+      expect(sentTo(h, id).filter((t) => t.includes(cut))).toHaveLength(1);
+      await endTurn(h, id);
+      await h.clock.advance(10 * HOUR);
+      await settle();
+      expect(wakesTo(h, id)).toBe(0);
+    });
+  }
+
+  // The wake is in the durable queue and its turn never started; by the time
+  // it goes out the engine no longer has the conversation.
+  const SELF = (id: string) => ({
+    kind: "agent" as const,
+    agentId: id,
+    agentName: "Receiver",
+    roomName: "room-a",
+  });
+  function queueWakeAndNote(h: Harness, id: string) {
+    expect(
+      h.mgr.enqueueMessage(id, {
+        sender: SELF(id),
+        text: RESTART_WAKE_TEXT,
+        restartWake: true,
+      }).ok,
+    ).toBe(true);
+    expect(
+      h.mgr.enqueueMessage(id, { sender: { kind: "user" }, text: "a note" }).ok,
+    ).toBe(true);
+    expect(queueOf(h, id)).toHaveLength(2);
+  }
+  async function expectNoteAlone(h: Harness, id: string) {
+    await waitUntil(
+      () => sentTo(h, id).some((t) => t.includes("a note")),
+      "note delivered",
+    );
+    expect(h.fake.sessionForAgent(id)!.isResume).toBe(false);
+    expect(wakesTo(h, id)).toBe(0);
+    expect(queueOf(h, id)).toEqual([]);
+  }
+
+  it("the boot finds the conversation gone: the fresh one gets the queue without the wake", async () => {
+    const h1 = makeHarness();
+    const { id } = await spawn(h1, "codex");
+    const gone = (await memberTurn(h1, id, "work")).sessionId;
+    queueWakeAndNote(h1, id);
+    await settleBeforeStop();
+    const h2 = await restart(undefined, (h) =>
+      h.fake.setStoredSessionState(gone, "missing"),
+    );
+    await expectNoteAlone(h2, id);
+  });
+
+  it("the flush finds the conversation gone: the fresh one gets the queue without the wake", async () => {
+    const h = makeHarness();
+    const { id } = await spawn(h, "codex");
+    const s = await memberTurn(h, id, "work");
+    await endTurn(h, id);
+    const release = h.mgr._testHoldQueue(id);
+    queueWakeAndNote(h, id);
+    s.endStream();
+    await waitUntil(() => h.mgr.getAgent(id)?.dormant === true, "released");
+    h.fake.setStoredSessionState(s.sessionId, "missing");
+    release();
+    await expectNoteAlone(h, id);
   });
 });
 

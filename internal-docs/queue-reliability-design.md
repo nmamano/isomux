@@ -258,7 +258,10 @@ conversation found". Two parts close that:
   session on the next message, `/handoff` or failed turn's recovery (task
   394d8430) instead of refusing it; a
   continue (limit resume, restart wake, office sign-in continue) sent to it
-  is not queued, since its conversation is gone.
+  is not queued, since its conversation is gone. One that waits in the queue
+  goes at a drop, at a boot with no session to resume, at a conversation
+  change other than a handoff, and when a direct turn starts ahead of the
+  queue (`dropQueuedContinues`, `continuesTurn`).
 - The two files can disagree after a restart: a write failed, or the server
   stopped between them (task 3be3bafc). The record's `open` mark says that its
   conversation is still the agent's: the boot restores the session an open

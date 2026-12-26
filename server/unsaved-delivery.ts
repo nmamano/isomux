@@ -27,6 +27,7 @@ import type {
   UnsavedDelivery,
   UnsavedSend,
 } from "./internal-types.ts";
+import { continuesTurn } from "./queue-flush.ts";
 
 type TurnEndStatus = Extract<
   NormalizedEvent,
@@ -269,7 +270,7 @@ export function cleanedForSendAgain(
 ): Omit<QueuedMessage, "id">[] {
   const out: Omit<QueuedMessage, "id">[] = [];
   for (const item of items) {
-    if (item.restartWake || item.limitResume || item.fallbackContinue) continue;
+    if (continuesTurn(item)) continue;
     const {
       id: _id,
       echoed: _echoed,

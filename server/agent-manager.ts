@@ -1010,6 +1010,7 @@ export function createAgentManager(deps: ManagerDeps) {
     senderMeta,
     logDeliveredItems,
     drainQueueItems,
+    dropQueuedContinues,
     liveClaimed,
     unclaimedQueue,
     takeToolBoundaryMessage,
@@ -1181,8 +1182,9 @@ export function createAgentManager(deps: ManagerDeps) {
     nextAccountDir: (managed) => nextAccountDir(managed),
     nextAccountStamp: (managed) => nextAccountStamp(managed),
     // Arrows, not shorthand: createHandoffAndWake, built below, returns
-    // both, and a shorthand would read them before they exist.
+    // them, and a shorthand would read them before they exist.
     dropLimitResume: (agentId, managed) => dropLimitResume(agentId, managed),
+    forgetOwedRestartWake: (agentId) => forgetOwedRestartWake(agentId),
     evaluateAutoHandoff: (managed, turnStatus) =>
       evaluateAutoHandoff(managed, turnStatus),
     emitEphemeralLog,
@@ -1241,6 +1243,8 @@ export function createAgentManager(deps: ManagerDeps) {
     recordTurnStart,
     scheduleTurnRecordClear,
     forgetTurnRecord,
+    forgetOwedRestartWake,
+    restartWakeWaits,
     restoreRestartWakes,
     startAutoHandoffBrief,
     autoHandoffLine,
@@ -6441,6 +6445,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // boundary: the old transcript's fullness measurement doesn't describe
     // the blank conversation that follows.
     resetContextUsage(managed);
+    dropQueuedContinues(agentId, managed);
     resetChat(agentId, []);
     // The chat no longer shows the messages that wait to be sent again: their
     // delivery writes the entry.
@@ -7347,6 +7352,7 @@ export function createAgentManager(deps: ManagerDeps) {
           device,
         }),
       turnFailure: ownedTurnFailure,
+      dropQueuedContinues,
       enqueueMessage,
       // Same measurement, same roots, same 30s memo as GET /api/storage/usage:
       // isomux-office passes the route's storage roots here.
@@ -7628,6 +7634,10 @@ export function createAgentManager(deps: ManagerDeps) {
           agentId,
           (autoHandoffGateHits.get(agentId) ?? 0) + 1,
         );
+        // A wake that waits behind the brief turn started it: that turn's
+        // record says so too, so a brief turn that crashes the server is not
+        // woken at each boot.
+        run.restartWake = managed.messageQueue.some((m) => m.restartWake);
         startAutoHandoffBrief(agentId, managed);
         return;
       }
@@ -9296,6 +9306,8 @@ export function createAgentManager(deps: ManagerDeps) {
       ask,
       memberAttemptId: clientMessageId,
     };
+    // Text typed over a picker goes past the queue.
+    dropQueuedContinues(agentId, managed);
     try {
       await runAgentTurn({
         managed,
@@ -10465,12 +10477,14 @@ export function createAgentManager(deps: ManagerDeps) {
     }
     // Whether the change cuts a running turn of the conversation it ends (a
     // permission prompt waits inside one). A member's picker between turns
-    // is no turn. The busy test of requestHandoff.
+    // is no turn. The busy test of requestHandoff. A turn that a restart cut
+    // and whose wake still waits counts: the change drops that wake.
     const state = managed.info.state;
     const turnCut =
       state === "thinking" ||
       state === "tool_executing" ||
-      managed.sessionManager.pendingTurn !== null;
+      managed.sessionManager.pendingTurn !== null ||
+      restartWakeWaits(agentId, managed);
     cancelChoiceInteraction(agentId);
     // A permission prompt of the session this reset closes has nothing left
     // to answer, and while it waits nothing flushes: the next conversation
@@ -10487,7 +10501,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // the idle transition in this reset must not flush it into that session.
     dropBackendHold(managed);
     endUnsavedConversation(agentId, managed);
-    const carried = carryQueue(agentId, managed);
+    const carried = carryQueue(agentId, managed, opts?.handoff);
     const heldQueue = managed.messageQueue.splice(0);
     // The automatic phase ends with the queue held aside: from here no flush
     // may start another brief turn in the old session.
@@ -10766,16 +10780,16 @@ export function createAgentManager(deps: ManagerDeps) {
   // Marks the queue as carried, so the flush tells the agent it was written
   // for the context before the change, and drops what described the previous
   // session's turn. A handoff brief is not marked: it explains the change
-  // itself. A resume after a usage limit is dropped: it continues the old
-  // conversation. Returns the count for the member's line.
-  function carryQueue(agentId: string, managed: ManagedAgent): number {
+  // itself. What continues a turn of the old conversation (continuesTurn) is
+  // dropped, except at a handoff, whose fresh session goes on with that work.
+  // Returns the count for the member's line.
+  function carryQueue(
+    agentId: string,
+    managed: ManagedAgent,
+    handoff = false,
+  ): number {
+    if (!handoff) dropQueuedContinues(agentId, managed);
     let count = 0;
-    let resumes = 0;
-    for (let i = managed.messageQueue.length - 1; i >= 0; i--) {
-      if (!managed.messageQueue[i].limitResume) continue;
-      managed.messageQueue.splice(i, 1);
-      resumes++;
-    }
     for (const m of managed.messageQueue) {
       if (m.handoff) continue;
       m.carried = true;
@@ -10786,7 +10800,7 @@ export function createAgentManager(deps: ManagerDeps) {
       delete m.steer;
       count++;
     }
-    if (count > 0 || resumes > 0) {
+    if (count > 0) {
       emitQueueUpdate(agentId, managed);
       persistQueueState(agentId, managed);
     }

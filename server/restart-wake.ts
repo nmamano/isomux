@@ -35,6 +35,11 @@ export const RESTART_WAKE_INTERVAL_MS = 20_000;
 // so a turn end that the server's own stop causes (every backend dies at
 // once) is not mistaken for a real one before the stop signal is seen.
 export const RESTART_WAKE_CLEAR_DELAY_MS = 1_000;
+// A due wake, or a due resume after a usage limit (limit-resume.ts), that
+// must wait (a member's picker is open, a conversation change runs) stays
+// owed and is tried again after this long.
+export const CONTINUE_RETRY_MS = 5_000;
+
 let clearDelayMs = RESTART_WAKE_CLEAR_DELAY_MS;
 
 // Tests on the real clock shorten the wait; null restores the default.

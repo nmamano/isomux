@@ -14,9 +14,9 @@
         "createAgentManager.claimUnsavedRecovery": "ad8ad36657a2867f052bb399bc736b4e83d604b3d209929654e3cd4988cd43f3",
         "createAgentManager.demoteToLazy": "ec3e1c55a7fefeefa33d139bc7680662fbb7c92cf2c8a58eb7472bd2153fbc24",
         "createAgentManager.dropUnresumableSession": "166cbe2237c728e89dd3c09ef319303a80599190cc39809db28da82d0c8c88c4",
-        "createAgentManager.flushQueue": "82b57d7e52b642738c62110ae7a69fae6bce184dee5edbc3f8e4c9cf1709f15e",
+        "createAgentManager.flushQueue": "9fd87e977cbf80d61ea0bf6b53bb689c3fbe19e4b685b651401f6414e4260687",
         "createAgentManager.flushStillWanted": "8660742f176f92f77911d4dbc8d67425b6c33accc51dec00607c4f3af18b3ba4",
-        "createAgentManager.newConversation": "ea27265b2aad8bf71bda8e029cc128e522b2ff692e6e9cd0270ec2bfa773c5aa",
+        "createAgentManager.newConversation": "b0a00ea62b0cf45223903f62fc26b9844b1fbeeb2d0243ab15c25f3925503e5f",
         "createAgentManager.ownedTurnFailure": "2bbde880f0c82b6a84c07be00958822d4ba48611466e95d789e1b7a85e79b9a1",
         "createAgentManager.pickAutoResumeSessionId": "b817935ff8e38a24e4dd453d1195b53086b2ea36877dd9a003408d8aff83c06d",
         "createAgentManager.recoverGoneSession": "38bb53d0f871b8dc09b09e0bd347c482ffe44be848f4f0f70adf08348869e6ee",
@@ -35,17 +35,22 @@
         "createAgentManager.restartWithNotice": "75466cdc21c172d77f3f05692db09d016307062ffdb090dd1db6e7b1bdc7d81c",
         "createAgentManager.startFreshAfterError": "da3407863d9475fdabb3c40143419ec3444e9be336e54616639197661c993e1c",
         "createAgentManager.scheduleFailedTurnRecovery": "1e7762cb86e01eb8a256c6e37aaf9566bf1477708546c44444736df2e187e1bc",
-        "createAgentManager.failedTurnLeft": "77ac4a56f8d047e444a25cfaca3295820f23f6622f05c6d1486dc281d20f9f1f"
+        "createAgentManager.failedTurnLeft": "77ac4a56f8d047e444a25cfaca3295820f23f6622f05c6d1486dc281d20f9f1f",
+        "createAgentManager.carryQueue": "355c5632a08e931a04ccb703a27c7ed0eee53ede321ba7d23813e07e75880337",
+        "createAgentManager.clearStaleAutoResumeState": "1c123c59d570952e501dafcad052a6bcdb6765423dc0df3030c2378ea7b853f9",
+        "createAgentManager.trackEngineTurn": "02d9ee7255ff94668796fd1fa09770d2ad1476a1fcf4bbbcb98d5f1935f87be9",
+        "createAgentManager.releaseQueueHold": "c8528ab7e53a306c1235e828e2b50afa3a18c6a958ab6ef0240c6c081fb96103"
       }
     },
     {
       "path": "server/message-queue.ts",
       "symbols": {
         "createMessageQueue.drainQueueItems": "20dc6f69ebc37ac66d07678e3a4ccd55a57ff1bbcb668c1bfdeb3a202308efe0",
-        "createMessageQueue.enqueueMessage": "599d49115afa7a8901bb3f9e1bd29d095f646b80b444e7663bb1c5541ac2949b",
+        "createMessageQueue.enqueueMessage": "0d2e98a9896a51610f201b07315d0131fd911ba2a77885f181660866abe5105f",
         "createMessageQueue.reconcileUnsavedDelivery": "304ef6919f2bfef931843aa47aff010bee56eeb8ee252695b17805770b73b7ab",
         "createMessageQueue.requeueUnsavedDelivery": "b8b74ece50c7228b72d3508556c8a8282197e1f9db5c7ea2de14f79c2779cf41",
-        "createMessageQueue.endUnsavedConversation": "872100134b0f5e40b7fab28670a05093cdb35d703c86e1beea3403517c7e2027"
+        "createMessageQueue.endUnsavedConversation": "872100134b0f5e40b7fab28670a05093cdb35d703c86e1beea3403517c7e2027",
+        "createMessageQueue.dropQueuedContinues": "f6c81861a23e5646759b1ca28c63513ea0ccfafe8b57e35c871e0e7209b4d874"
       }
     },
     {
@@ -70,7 +75,7 @@
     },
     {
       "path": "server/unsaved-delivery.ts",
-      "file": "169660f81e6956a97b171479fc3e67e111115eb531548e24f0ef9b1f6456945a"
+      "file": "e716426f336f6b96b42fa52ea9727aca8d47654ca1d95ab422f9c33a663c9d5f"
     },
     {
       "path": "server/idle-release.ts",
@@ -84,12 +89,12 @@
     },
     {
       "path": "server/restart-wake.ts",
-      "file": "4a4f8f79a26b7803f4976eb6bcb65aa5c8f16e9d90c501b70a1dbbd6f1f5b4e6"
+      "file": "87f65fff497bb7896c18cc760955fb11f325b0f66a2285339406fa58e967fe25"
     },
     {
       "path": "server/agent-restore.ts",
       "symbols": {
-        "createAgentRestore.restoreOrReviveAgent": "1300d21281c8bd29338449078278e4456c518edcb62b7937711899e2a6f80ecd"
+        "createAgentRestore.restoreOrReviveAgent": "275ce073be0dd2db0f1848563b5eb8246a1f5e12fcc0fdb23f38cfa3282bc110"
       }
     },
     {
@@ -106,7 +111,31 @@
       "path": "server/handoff-and-wake.ts",
       "symbols": {
         "createHandoffAndWake.scheduleTurnRecordClear": "88c445eb772739dcc3b82ca78abc4d6a441483bc2619b25f3aa5fad58daaf469",
-        "createHandoffAndWake.clearTurnRecord": "90321a7cd41ff09d802b42f5233428f1fbedc0842cf580a87a153fa80abd27df"
+        "createHandoffAndWake.clearTurnRecord": "90321a7cd41ff09d802b42f5233428f1fbedc0842cf580a87a153fa80abd27df",
+        "createHandoffAndWake.dueRestartWake": "ae14009993b6feed2a5e10f483eb7d205ebe901561f8f828e73361de453660c8",
+        "createHandoffAndWake.fireRestartWake": "8148af4e0e0b5d52feb827fdf9dbbae36125b0959eabba0ea7b4559d77f83224",
+        "createHandoffAndWake.dueLimitResume": "743cdce1bcbaa66286b1b0124b85fb1dd41cbd6d4d80d08d99a6b90439ec9328",
+        "createHandoffAndWake.fireLimitResume": "db425c1a2eda5bdad1c12426e6563bcd2de9d9ecedc2121bbc01cd8ab668fb1b",
+        "createHandoffAndWake.continueMustWait": "a0e4ac3b72970a24743c224fcd48ca738cc45b9fa4bf9ede5eb4aca70f2543e3",
+        "createHandoffAndWake.recordTurnStart": "41449c38d1735200deceabd763176f3caa9747e28d3b20e245a4939d49999cdb",
+        "createHandoffAndWake.restoreRestartWakes": "48ec71763223c6f9dca0d43072de319f3254af08806c295e1692fa08bd1fef67",
+        "createHandoffAndWake.evaluateAutoHandoff": "f1c86d155e2b50ffd396dfa45a51cf31f2a9c3eb7d0301c8f30943d7826c3cb0",
+        "createHandoffAndWake.armAutoHandoffFromEdit": "821a4f42fb605f7a6ed4b26019290a423fbfdef9862230dcb5bac863636fc518",
+        "createHandoffAndWake.startAutoHandoffBrief": "9dc517fb382a26f1001b544018e82a78396b6660a824cf488fb247842970a041",
+        "createHandoffAndWake.runAutoHandoff": "0c0e01bc5da3991c2be9e323bf951c6eda31c6f77670db3875b38955eec29597",
+        "createHandoffAndWake.failAutoHandoff": "2849a6f8cb6575f8ddc50e9084521986fc58726e09fac92c54b38e1388610343"
+      }
+    },
+    {
+      "path": "server/queue-flush.ts",
+      "symbols": {
+        "continuesTurn": "e53f1367d1502e0185b95fad1ba3ac89029b4c61eaaa83e86e50cb88ab378a08"
+      }
+    },
+    {
+      "path": "server/usage-readings.ts",
+      "symbols": {
+        "createUsageReadings.resetContextUsage": "ff4c76f81c989c8e09938d327bfdadccf95bf761bef98d28fd009b4671170f21"
       }
     }
   ]
