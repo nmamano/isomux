@@ -2765,7 +2765,7 @@ Coses que pots fer per ell:
   "asks.rule.changing": "Esperant que l'agent canviï la regla.",
   "asks.update.updating": "Actualitzant",
   "asks.update.stalled": "Encara sense actualitzar",
-  "asks.update.stalledDetail": "L'agent no hi està treballant.",
+  "asks.update.stalledDetail": "Potser el xat de l'agent diu per què.",
   "asks.rule.changeBox": "Què cal canviar de la regla",
   "asks.rule.change": "Canvia",
   "asks.rule.decline": "No la desis",

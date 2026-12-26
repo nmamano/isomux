@@ -3,9 +3,11 @@
 // and after the rule's Change, the agent edits the same ask. Until it does,
 // one banner tops the card and the rest of the card is frozen: inert, so
 // nothing in it reacts. A minute after the request, while the asking agent is
-// not working (an agent the store does not have counts as not working), the
-// wait is stalled: the banner says so, keeps Undo and Don't save, and the card
-// is no longer frozen. Nothing is stalled while the store is disconnected.
+// not thinking or running a tool (nor is an agent the store does not have),
+// the wait is stalled: the banner says the update has not come, keeps Undo and
+// Don't save, and the card is no longer frozen. The agent may still wait for
+// something, such as another agent's answer. Nothing is stalled while the
+// store is disconnected.
 //
 // Hooks: [data-ask-updating] (the banner), [data-ask-update-stalled],
 // [data-ask-frozen] (the frozen wrapper, with the inert attribute),

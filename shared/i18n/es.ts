@@ -2762,7 +2762,7 @@ Cosas que puedes hacer por él:
   "asks.rule.changing": "Esperando a que el agente cambie la regla.",
   "asks.update.updating": "Actualizando",
   "asks.update.stalled": "Aún sin actualizar",
-  "asks.update.stalledDetail": "El agente no está trabajando en ello.",
+  "asks.update.stalledDetail": "Puede que el chat del agente diga por qué.",
   "asks.rule.changeBox": "Qué cambiar en la regla",
   "asks.rule.change": "Cambiar",
   "asks.rule.decline": "No guardar",

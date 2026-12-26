@@ -2443,7 +2443,7 @@ export const zh: Catalog = {
   "asks.rule.changing": "正在等待智能体修改规则。",
   "asks.update.updating": "正在更新",
   "asks.update.stalled": "尚未更新",
-  "asks.update.stalledDetail": "智能体没有在处理它。",
+  "asks.update.stalledDetail": "智能体的聊天中可能说明了原因。",
   "asks.rule.changeBox": "规则中要修改的内容",
   "asks.rule.change": "修改",
   "asks.rule.decline": "不保存",
