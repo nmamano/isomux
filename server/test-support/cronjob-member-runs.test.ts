@@ -6,8 +6,9 @@
 //   gap records a skip, a delete ends it and starts nothing, a server stop
 //   starts nothing and leaves the row to the next boot), then starts;
 //   an office run starts at once, with no member check;
-// - a member run whose runner is not connected, whose folder is missing, or
-//   whose checks throw ends failed, starts nothing and frees its slot;
+// - a member run whose runner is not connected or is gone, whose folder is
+//   missing, or whose checks throw ends failed, starts nothing and frees its
+//   slot;
 // - a member command run whose checks throw ends failed, not running;
 // - a demotion of the maker inside the last await of a member's start (the
 //   office sign-in of a session, the folder check of a command) refuses the
@@ -32,6 +33,7 @@ import { createCronjobManager } from "../cronjob-manager.ts";
 import { createMember, deleteUserById } from "../users.ts";
 import { forgetMemberOsUser, recordMemberOsUser } from "../member-os-users.ts";
 import { isolateMember, type IsolatedMember } from "./member-host-fixture.ts";
+import { localAgentFs, type AgentFs } from "../agent-host.ts";
 import { folderInsideFor } from "../cron-agent-limits.ts";
 import * as agentFolder from "../agent-folder.ts";
 import { spawnLimitRefusal } from "../policy/spawns.ts";
@@ -326,6 +328,74 @@ describe("the start of a member's session run", () => {
       forgetMemberOsUser(bob);
       deleteUserById(bob);
     }
+  });
+
+  // Alice's runner stopped after she connected: each file call ends with no
+  // answer, `before` first.
+  function runnerGone(before: () => Promise<void> = async () => {}): void {
+    const lost = async () => {
+      await before();
+      throw Object.assign(new Error("the runner closed the connection"), {
+        code: "ECONNRESET",
+      });
+    };
+    Object.assign(iso.member.host, {
+      fs: Object.fromEntries(
+        Object.keys(localAgentFs).map((call) => [call, lost]),
+      ) as unknown as AgentFs,
+    });
+  }
+
+  // Task d29ba18c. MUTANT: only "connected once" is asked (dies on the reason:
+  // it names the folder).
+  it("ends the run failed with the not-ready reason when her connected runner is gone, and frees its slot", async () => {
+    const { mgr, fake, calls, sched, setNow } = manager();
+    const job = mgr.addCronjob(input());
+    runnerGone();
+    const run = mgr.runCronjobNow(job.id, "Alice")!;
+    await waitFor(
+      () => mgr.findRun(job.id, run.id)?.status !== "running",
+      "run end",
+    );
+    const ended = mgr.findRun(job.id, run.id)!;
+    expect([ended.status, fake.createSessionCount, calls.memberLimit]).toEqual([
+      "failed",
+      0,
+      0,
+    ]);
+    expect(ended.errorReason).toBe(
+      renderLogText(
+        english,
+        msg("systemEntries.scheduleRun.startNotReady", { member: "Alice" }),
+      ),
+    );
+    // Back: the next fire starts.
+    Object.assign(iso.member.host, { fs: localAgentFs });
+    mgr.startCronjobScheduler();
+    setNow(job.nextFireAt! + 1);
+    sched.intervals[0].fn();
+    await waitFor(() => fake.createSessionCount === 1, "session start");
+    closeAll(fake);
+  });
+
+  // MUTANT: no goOn() after the runner was asked (dies: the row reads failed).
+  it("leaves the row for the next boot when the server stops while a runner that is gone is asked", async () => {
+    const gate = deferred<void>();
+    let asked = 0;
+    let stopping = false;
+    const { mgr, fake } = manager({ isStopping: () => stopping });
+    const job = mgr.addCronjob(input());
+    runnerGone(() => {
+      asked++;
+      return gate.promise;
+    });
+    const run = mgr.runCronjobNow(job.id, "Alice")!;
+    await waitFor(() => asked === 1, "the first call to the runner");
+    stopping = true;
+    gate.resolve();
+    await settle();
+    expect(fake.createSessionCount).toBe(0);
+    expect(mgr.findRun(job.id, run.id)?.status).toBe("running");
   });
 
   // MUTANT: the member start without agentCwdProblem (dies: a session

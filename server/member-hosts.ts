@@ -75,9 +75,53 @@ interface Connected {
   host: AgentHost;
   // The runtime its runner runs.
   runtimeHash: string;
+  // Whether its runner answers now, from the runner's guard connection
+  // (MemberRunner.watchAnswers). `since`: performance.now() when it was gone.
+  runner: { kind: "answers" } | { kind: "lost"; since: number };
+  unwatch: () => void;
 }
 
 const connected = new Map<string, Connected>();
+
+function dropConnected(userId: string): void {
+  connected.get(userId)?.unwatch();
+  connected.delete(userId);
+}
+
+// Registers a host whose runner just answered, and watches the runner.
+function setConnected(
+  userId: string,
+  entry: Pick<Connected, "osUser" | "host" | "runtimeHash">,
+  runner: MemberRunner,
+): void {
+  dropConnected(userId);
+  const next: Connected = {
+    ...entry,
+    runner: { kind: "answers" },
+    unwatch: () => {},
+  };
+  connected.set(userId, next);
+  next.unwatch = runner.watchAnswers((answers) => {
+    if (connected.get(userId) !== next) return;
+    if (!answers) {
+      // A failed try while it is gone does not start the time again.
+      if (next.runner.kind === "answers")
+        next.runner = { kind: "lost", since: performance.now() };
+      return;
+    }
+    if (next.runner.kind === "answers") return;
+    // Before the listeners, which may read it.
+    next.runner = { kind: "answers" };
+    for (const listener of [...runnerBackListeners])
+      try {
+        listener(userId);
+      } catch (error) {
+        console.error(
+          `[member-hosts] ${userId}: a listener for the runner's return failed: ${(error as Error).message}`,
+        );
+      }
+  });
+}
 registerTestStateProbe("connected member hosts", {
   read: () => [...connected.keys()].sort().join(", "),
   baseline: "",
@@ -210,7 +254,7 @@ export function memberAppRunner(userId: string): {
 
 // The member's runner connected once, for their current record. It does not say
 // that the runner runs now: each call opens a connection of its own
-// (memberRunnerAnswers).
+// (memberRunnerAnswers; memberRunnerLost for a view).
 export function memberHostConnected(userId: string): boolean {
   const state = memberOsUserState(userId);
   const entry = connected.get(userId);
@@ -222,18 +266,49 @@ export function memberHostConnected(userId: string): boolean {
   );
 }
 
-// Whether the member's runner answers a call now. An error that it sent is an
+// Whether the runner of `host` answers a call now. An error that it sent is an
 // answer, and one that hangs is not gone: a stop there must not be given up.
-export async function memberRunnerAnswers(userId: string): Promise<boolean> {
-  const host = memberHostConnected(userId) && connected.get(userId)?.host;
-  if (!host) return false;
+export async function hostAnswers(host: AgentHost): Promise<boolean> {
   try {
     await host.fs.exists(host.agentRoot());
     return true;
   } catch (error) {
-    // runnerFs: the connection ended, or never opened, with no answer.
-    return (error as NodeJS.ErrnoException).code !== "ECONNRESET";
+    // ECONNRESET, from runnerFs: the connection ended, or never opened, with
+    // no answer.
+    const code = (error as NodeJS.ErrnoException).code;
+    return code !== "ECONNRESET" && code !== MEMBER_HOST_NOT_READY;
   }
+}
+
+// The member's runner connected, and is gone for lostShownMs or longer. For a
+// view: it can be some seconds late, so work asks the runner itself
+// (memberRunnerAnswers).
+export function memberRunnerLost(userId: string): boolean {
+  const runner = connected.get(userId)?.runner;
+  return (
+    runner?.kind === "lost" &&
+    performance.now() - runner.since >= deps.lostShownMs
+  );
+}
+
+const runnerBackListeners = new Set<(userId: string) => void>();
+
+// Adds a listener for each time that a connected member's runner was gone and
+// answers again, also after a short gap; the result removes it. It is also
+// called while the member's files move or their move is not finished: a listener
+// checks that itself. A new connect does not call it, and onMemberConnected is
+// silent for such a member: a connect in place of a lost runner tells neither.
+export function onMemberRunnerBack(
+  listener: (userId: string) => void,
+): () => void {
+  runnerBackListeners.add(listener);
+  return () => runnerBackListeners.delete(listener);
+}
+
+// hostAnswers of the member's connected host.
+export async function memberRunnerAnswers(userId: string): Promise<boolean> {
+  const host = memberHostConnected(userId) && connected.get(userId)?.host;
+  return host ? hostAnswers(host) : false;
 }
 
 // Called after each connect of a member that is not moving (the check for
@@ -560,6 +635,8 @@ export interface MemberRunner {
   runtimeHash: string | null;
   // Ask the runner to exit, so its unit starts runtime/current.
   exit(): Promise<void>;
+  // RunnerAgentHost.watchAnswers.
+  watchAnswers(listener: (answers: boolean) => void): () => void;
 }
 
 export interface MemberHostDeps {
@@ -601,6 +678,9 @@ export interface MemberHostDeps {
   restartWaitMs: number;
   restartPollMs: number;
   retryMs: number;
+  // How long a runner may be gone before the owner's page says so: a restart
+  // by its unit does not show.
+  lostShownMs: number;
   // The code-walk child (server/member-code-check.ts) and its time limit;
   // after it, the child is killed and the connect fails closed.
   codeCheck: { command: string[]; timeoutMs: number };
@@ -632,6 +712,7 @@ const DEFAULT_DEPS: MemberHostDeps = {
   restartWaitMs: 30_000,
   restartPollMs: 100,
   retryMs: 30_000,
+  lostShownMs: 10_000,
   codeCheck: {
     command: [process.execPath, CODE_CHECK_CHILD],
     timeoutMs: 120_000,
@@ -770,7 +851,7 @@ function inOsUserChain<T>(userId: string, run: () => Promise<T>): Promise<T> {
 async function connectNow(userId: string): Promise<boolean> {
   const state = memberOsUserState(userId);
   if (state.kind !== "isolated") {
-    connected.delete(userId);
+    dropConnected(userId);
     if (state.kind === "broken")
       console.error(`[member-hosts] ${userId}: ${state.reason}`);
     return false;
@@ -779,12 +860,12 @@ async function connectNow(userId: string): Promise<boolean> {
   // Slice 5c-2 (D5): a moved-in member's record holds the old box's uid
   // until her go-on runs; her runner connects only while it does.
   if (state.movedIn && !moving.has(userId)) {
-    connected.delete(userId);
+    dropConnected(userId);
     refusals.set(userId, MOVED_IN_REASON);
     return false;
   }
   const refuse = (reason: string): false => {
-    connected.delete(userId);
+    dropConnected(userId);
     // A poll or a retry with the same reason logs it once.
     if (refusals.get(userId) !== reason)
       console.error(
@@ -835,7 +916,7 @@ async function connectNow(userId: string): Promise<boolean> {
     wanted = await deps.runtime.hash();
     // A connected runner on another runtime is not used from the install
     // (runtime/current moves) to its restart.
-    if (connected.get(userId)?.runtimeHash !== wanted) connected.delete(userId);
+    if (connected.get(userId)?.runtimeHash !== wanted) dropConnected(userId);
     await deps.runtime.install(share, identity.gid);
   } catch (error) {
     return refuse(`the member runtime: ${(error as Error).message}`);
@@ -879,7 +960,7 @@ async function connectNow(userId: string): Promise<boolean> {
   if (runner.runtimeHash !== wanted) {
     // Not ready from here to the reconnect: the runner runs another
     // runtime than runtime/current.
-    connected.delete(userId);
+    dropConnected(userId);
     await runner.exit().catch(() => {});
     const next = await reconnectRunner(connectRunner);
     if (!next) return refuse("the runner did not come back after its update");
@@ -918,7 +999,7 @@ async function connectNow(userId: string): Promise<boolean> {
     now.osUser.uid !== osUser.uid
   )
     return refuse("the record changed while connecting");
-  connected.set(userId, { osUser, host, runtimeHash: wanted });
+  setConnected(userId, { osUser, host, runtimeHash: wanted }, runner);
   // The other members on this OS user reach the same runner process: it
   // runs `wanted` for them too, so their next connect does not drop them.
   for (const entry of connected.values())
@@ -1032,7 +1113,7 @@ function clearRetry(userId: string): void {
 export function forgetMemberHost(userId: string): void {
   const share = memberShareOf(userId);
   const state = memberOsUserState(userId);
-  connected.delete(userId);
+  dropConnected(userId);
   refusals.delete(userId);
   clearRetry(userId);
   forgotten.add(userId);
@@ -1100,7 +1181,7 @@ export function resetMemberHosts(): void {
   codeTreeVerdicts.clear();
   for (const timer of retries.values()) clearTimeout(timer);
   retries.clear();
-  connected.clear();
+  for (const userId of [...connected.keys()]) dropConnected(userId);
   moving.clear();
   forgotten.clear();
   osUserChains.clear();

@@ -606,6 +606,8 @@ function handleRequest(
 ): void {
   const { guard } = options;
   if (request.op === "guard") {
+    // Before listen, which reports the held stops at once: the first answer.
+    send(socket, [encodeJson({ type: "guarding" })]);
     // Open until the office closes it (socket close).
     socket.data.unlisten = guard.listen((stop) =>
       send(socket, [encodeJson({ type: "process-stop", stop })]),

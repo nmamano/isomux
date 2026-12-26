@@ -985,7 +985,7 @@ const DIFF_KINDS = new Set([
 // How long after its end the guard connection opens again: at first, and at
 // most while the runner does not answer.
 const GUARD_RETRY_MS = 1_000;
-const GUARD_RETRY_MAX_MS = 30_000;
+const GUARD_RETRY_MAX_MS = 5_000;
 let firstGuardRetryMs = GUARD_RETRY_MS;
 
 // Tests shorten the first wait; null restores the default.
@@ -996,11 +996,15 @@ export function setGuardRetryForTests(ms: number | null): void {
 // order: the ids of the last ones that went out.
 const SEEN_STOPS = 200;
 
-// The stops of a runner's process guard, each once, to who watches.
+// The guard connection of a runner, open while someone watches: the stops of
+// its process guard, each once, and whether the runner answers.
 class RunnerProcessStops {
   private readonly listeners = new Set<(stop: ProcessStop) => void>();
+  private readonly answerListeners = new Set<(answers: boolean) => void>();
   private readonly seen = new Set<string>();
-  private stream: RunnerStream | null = null;
+  // The connection now; its stream is null while it is made, since Bun can
+  // report a failed connect in there.
+  private connection: { stream: RunnerStream | null } | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private retryMs = firstGuardRetryMs;
   // The runner predates the guard.
@@ -1009,15 +1013,43 @@ class RunnerProcessStops {
   constructor(private readonly target: RunnerTarget) {}
 
   watch(listener: (stop: ProcessStop) => void): () => void {
-    this.listeners.add(listener);
-    if (!this.stream && !this.timer) this.open();
+    return this.add(this.listeners, listener);
+  }
+
+  watchAnswers(listener: (answers: boolean) => void): () => void {
+    return this.add(this.answerListeners, listener);
+  }
+
+  private get watched(): boolean {
+    return this.listeners.size > 0 || this.answerListeners.size > 0;
+  }
+
+  private add<T>(listeners: Set<T>, listener: T): () => void {
+    listeners.add(listener);
+    if (!this.connection && !this.timer) this.open();
     return () => {
-      this.listeners.delete(listener);
-      if (this.listeners.size > 0) return;
+      listeners.delete(listener);
+      if (this.watched) return;
       if (this.timer) clearTimeout(this.timer);
       this.timer = null;
-      this.stream?.close();
+      // Dropped first: our own end is no end of the runner's.
+      const connection = this.connection;
+      this.connection = null;
+      connection?.stream?.close();
     };
+  }
+
+  private tellAnswers(answers: boolean): void {
+    for (const listener of [...this.answerListeners]) {
+      try {
+        listener(answers);
+      } catch (error) {
+        console.error(
+          "[agent-runner] a listener for the runner's answers failed:",
+          error,
+        );
+      }
+    }
   }
 
   // A runner's frame is member data: checked here.
@@ -1039,28 +1071,36 @@ class RunnerProcessStops {
 
   private open(): void {
     if (this.unsupported) return;
-    const openedAt = performance.now();
-    const stream = new RunnerStream(
+    const own: { stream: RunnerStream | null } = { stream: null };
+    this.connection = own;
+    own.stream = new RunnerStream(
       this.target,
       { op: "guard" },
       {
         control: (message) => {
-          if (message.type === "process-stop") this.deliver(message.stop);
+          if (message.type === "guarding") {
+            if (this.connection !== own) return;
+            this.retryMs = firstGuardRetryMs;
+            this.tellAnswers(true);
+          } else if (message.type === "process-stop")
+            this.deliver(message.stop);
           else if (message.type === "error" && message.code === "bad_request")
             this.unsupported = true;
         },
         stdout: () => {},
         stderr: () => {},
         close: () => {
-          this.stream = null;
-          if (this.unsupported)
+          if (this.connection !== own) return;
+          this.connection = null;
+          if (this.unsupported) {
             console.warn(
               "[process-guard] this agent runner has no process guard",
             );
-          if (this.unsupported || this.listeners.size === 0) return;
-          // It answered for a while: the next one is a new start.
-          if (performance.now() - openedAt > GUARD_RETRY_MAX_MS)
-            this.retryMs = firstGuardRetryMs;
+            return;
+          }
+          this.tellAnswers(false);
+          // A listener may have ended the last watch, or opened again.
+          if (!this.watched || this.connection || this.timer) return;
           this.timer = setTimeout(() => {
             this.timer = null;
             this.open();
@@ -1071,8 +1111,7 @@ class RunnerProcessStops {
       },
     );
     // The office does not stay up for it.
-    stream.socket.unref();
-    this.stream = stream;
+    own.stream.socket.unref();
   }
 }
 
@@ -1134,6 +1173,7 @@ export class RunnerAgentHost implements AgentHost {
     host: RunnerAgentHost;
     runtimeHash: string | null;
     exit(): Promise<void>;
+    watchAnswers(listener: (answers: boolean) => void): () => void;
   }> {
     const target: RunnerTarget = {
       path: socketPath,
@@ -1167,6 +1207,7 @@ export class RunnerAgentHost implements AgentHost {
       host,
       runtimeHash: info.bundleHash,
       exit: () => exitRunner(target),
+      watchAnswers: (listener) => host.watchAnswers(listener),
     };
   }
 
@@ -1255,6 +1296,13 @@ export class RunnerAgentHost implements AgentHost {
 
   watchProcessStops(listener: (stop: ProcessStop) => void): () => void {
     return this.processStops.watch(listener);
+  }
+
+  // Tells false when the runner's guard connection ends, and true when a new
+  // one is answered. It tells changes from now on: a listener that comes while
+  // the runner answers hears nothing until the next change.
+  watchAnswers(listener: (answers: boolean) => void): () => void {
+    return this.processStops.watchAnswers(listener);
   }
 
   async isomuxDiff(req: IsomuxDiffRequest): Promise<IsomuxDiffRunResult> {

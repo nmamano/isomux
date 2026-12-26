@@ -17,7 +17,11 @@ import type {
   MemberUserUnsupported,
 } from "../shared/contract-shapes.ts";
 import type { UserRecord } from "../shared/types.ts";
-import { memberHostConnected, memberIsMoving } from "./member-hosts.ts";
+import {
+  memberHostConnected,
+  memberIsMoving,
+  memberRunnerLost,
+} from "./member-hosts.ts";
 import {
   memberOsUserIds,
   memberOsUserState,
@@ -631,7 +635,9 @@ export function memberOsUserView(
     ? "not_ready"
     : memberIsMoving(user.id)
       ? "moving"
-      : memberHostConnected(user.id) && !record.unfinished
+      : memberHostConnected(user.id) &&
+          !memberRunnerLost(user.id) &&
+          !record.unfinished
         ? "on"
         : "not_ready";
   return {

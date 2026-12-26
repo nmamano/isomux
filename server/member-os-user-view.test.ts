@@ -11,7 +11,8 @@
 //   nothing else a member could set reaches a line an owner runs as root;
 // - the state comes from the records (off, broken, not_ready, moving, on); a
 //   record that says the files move keeps the member not ready (unfinished),
-//   connected or not, and their host starts nothing;
+//   connected or not, and their host starts nothing; a runner that connected
+//   and is gone is not_ready until it answers;
 // - the attempt reads running, failed (with its message) or stopped (an
 //   enable that prepared and never went on), and an owner gets no command;
 // - the office's OS user (task 83ebaa3c) comes with every state and every
@@ -20,7 +21,7 @@
 //   fitted to the user-name pattern, with no prefix; when another user or
 //   group holds it, the first free of <name>2, <name>3, ... (at most 32
 //   characters); with no names read, the plain name.
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 
@@ -56,6 +57,7 @@ import {
   markMemberMoving,
   memberAppRunner,
   onMemberConnected,
+  onMemberRunnerBack,
   resetMemberHosts,
 } from "./member-hosts.ts";
 import { createMember, deleteUserById } from "./users.ts";
@@ -391,6 +393,41 @@ describe("the state", () => {
         stop();
       }
     } finally {
+      iso?.dispose();
+      deleteUserById(made.user.id);
+    }
+  });
+
+  // Task d29ba18c. The time it takes: server/member-runner-answers.test.ts.
+  it("is not_ready while a connected member's runner is lost, and on again when it answers", async () => {
+    const made = createMember(`OsViewLost${Date.now()}`, { role: "member" });
+    if (!made.ok) throw new Error(made.error);
+    const state = () => {
+      const now = memberOsUserView(made.user, { support: INSTALLER, now: NOW });
+      return [now.state, now.unfinished];
+    };
+    let ahead = 0;
+    const real = performance.now.bind(performance);
+    const clock = spyOn(performance, "now").mockImplementation(
+      () => real() + ahead,
+    );
+    let iso: IsolatedMember | null = null;
+    // What a listener of the return reads, as a member-os-user ask does.
+    const atReturn: unknown[] = [];
+    const stop = onMemberRunnerBack(() => atReturn.push(state()));
+    try {
+      iso = await isolateMember(made.user.id);
+      iso.member.tellAnswers(false);
+      // A restart by the unit does not show.
+      expect(state()).toEqual(["on", undefined]);
+      ahead = 60_000;
+      expect(state()).toEqual(["not_ready", undefined]);
+      iso.member.tellAnswers(true);
+      expect(state()).toEqual(["on", undefined]);
+      expect(atReturn).toEqual([["on", undefined]]);
+    } finally {
+      stop();
+      clock.mockRestore();
       iso?.dispose();
       deleteUserById(made.user.id);
     }

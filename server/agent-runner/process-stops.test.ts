@@ -1,4 +1,5 @@
-// The runner's process stops on their way to the office (task fa5594a5): the
+// The runner's process stops on their way to the office (task fa5594a5), and
+// whether the runner answers, from the same connection (task d29ba18c): the
 // "guard" operation and the stop in an exit frame, against a fake runner on a
 // real socket, and an old and a new runner. What a guard stops is
 // server/process-guard.test.ts.
@@ -10,6 +11,7 @@ import {
   describe,
   expect,
   it,
+  spyOn,
 } from "bun:test";
 import { mkdtempSync, rmSync } from "fs";
 import { connect, createServer, type Server, type Socket } from "net";
@@ -180,6 +182,141 @@ describe("the office's watch of a runner's process stops", () => {
   });
 });
 
+describe("the office's watch of whether a runner answers", () => {
+  function watchAnswers(host: RunnerAgentHost): boolean[] {
+    const heard: boolean[] = [];
+    unwatch = host.watchAnswers((answers) => heard.push(answers));
+    return heard;
+  }
+  const guarding = encodeJson({ type: "guarding" });
+
+  it("tells when the runner stops and when the next one answers", async () => {
+    const start = () =>
+      startRunner({
+        socketPath,
+        serverUid: process.getuid!(),
+        readPeerUid: () => process.getuid!(),
+      });
+    runner = start();
+    const heard = watchAnswers(newHost());
+    expect(await waitFor(() => heard.length > 0)).toBe(true);
+    expect(heard).toEqual([true]);
+    runner.stop();
+    runner = null;
+    expect(await waitFor(() => heard.length > 1)).toBe(true);
+    expect(heard[1]).toBe(false);
+    runner = start();
+    expect(await waitFor(() => heard.at(-1) === true, 4_000)).toBe(true);
+    expect(heard.filter((answers) => answers)).toHaveLength(2);
+  }, 10_000);
+
+  // The kernel takes a connection for a process that hangs, and any program
+  // can listen there.
+  it("does not take an open connection for an answer", async () => {
+    let silent = false;
+    await fakeRunner((_request, socket) => {
+      if (!silent) socket.end();
+    });
+    const heard = watchAnswers(newHost());
+    expect(await waitFor(() => guards().length === 2, 4_000)).toBe(true);
+    silent = true;
+    expect(await waitFor(() => guards().length === 3, 4_000)).toBe(true);
+    expect(await waitFor(() => heard.length > 2, 300)).toBe(false);
+    expect(heard).toEqual([false, false]);
+    guards()[2].socket.write(guarding);
+    expect(await waitFor(() => heard.length > 2)).toBe(true);
+    expect(heard).toEqual([false, false, true]);
+  }, 10_000);
+
+  it("shares one connection with the watch of the stops, until both end", async () => {
+    await fakeRunner(() => {});
+    const host = newHost();
+    const heard: boolean[] = [];
+    const endAnswers = host.watchAnswers((answers) => heard.push(answers));
+    const seen = watch(host);
+    expect(await waitFor(() => guards().length > 0)).toBe(true);
+    guards()[0].socket.write(guarding);
+    expect(await waitFor(() => heard.length > 0)).toBe(true);
+    endAnswers();
+    // Still open for the stops.
+    guards()[0].socket.write(
+      encodeJson({ type: "process-stop", stop: stop("a") }),
+    );
+    expect(await waitFor(() => seen.length > 0)).toBe(true);
+    unwatch!();
+    expect(await waitFor(() => !guards()[0].open)).toBe(true);
+    expect(guards()).toHaveLength(1);
+    // Its own end is no stop of the runner.
+    expect(heard).toEqual([true]);
+  });
+
+  it("keeps the connection for its own watch when the watch of the stops ends", async () => {
+    await fakeRunner(() => {});
+    const host = newHost();
+    watch(host);
+    const endStops = unwatch!;
+    const heard = watchAnswers(host);
+    expect(await waitFor(() => guards().length > 0)).toBe(true);
+    endStops();
+    guards()[0].socket.write(guarding);
+    expect(await waitFor(() => heard.length > 0)).toBe(true);
+    expect([heard, guards().length]).toEqual([[true], 1]);
+    unwatch!();
+    expect(await waitFor(() => !guards()[0].open)).toBe(true);
+  });
+
+  // A member's second connect ends one watch and starts the next.
+  it("tells a new watch nothing of a connection that the last one ended", async () => {
+    await fakeRunner((_request, socket) => socket.write(guarding));
+    const host = newHost();
+    const first: boolean[] = [];
+    const end = host.watchAnswers((answers) => first.push(answers));
+    expect(await waitFor(() => first.length > 0)).toBe(true);
+    end();
+    const heard = watchAnswers(host);
+    expect(await waitFor(() => heard.length > 0)).toBe(true);
+    expect(await waitFor(() => !guards()[0].open)).toBe(true);
+    expect(await waitFor(() => heard.length > 1, 200)).toBe(false);
+    expect([first, heard, guards().length]).toEqual([[true], [true], 2]);
+  });
+
+  it("reaches each listener when one throws", async () => {
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await fakeRunner((_request, socket) => socket.write(guarding));
+      const host = newHost();
+      const endBroken = host.watchAnswers(() => {
+        throw new Error("a listener broke");
+      });
+      const heard = watchAnswers(host);
+      expect(await waitFor(() => heard.length > 0)).toBe(true);
+      guards()[0].socket.end();
+      expect(await waitFor(() => heard.length > 1)).toBe(true);
+      expect(heard.slice(0, 2)).toEqual([true, false]);
+      endBroken();
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  // Else a runner that was down for a while is asked late at its next stop.
+  it("tries at the first pace again after a runner that answered", async () => {
+    // Four ends with no answer: the wait after a fifth would be 16 times
+    // RETRY_MS.
+    const at: number[] = [];
+    await fakeRunner((_request, socket) => {
+      at.push(performance.now());
+      if (at.length === 5) socket.write(guarding);
+      socket.end();
+    });
+    const heard = watchAnswers(newHost());
+    expect(await waitFor(() => at.length > 5, 8_000)).toBe(true);
+    expect(heard.filter((answers) => answers)).toHaveLength(1);
+    expect(at[4] - at[3]).toBeGreaterThan(7 * RETRY_MS);
+    expect(at[5] - at[4]).toBeLessThan(7 * RETRY_MS);
+  }, 20_000);
+});
+
 describe("a stop in the exit frame", () => {
   it("reaches the watch before the child's exit, and not again from the guard", async () => {
     await fakeRunner((request, socket) => {
@@ -211,7 +348,7 @@ describe("a stop in the exit frame", () => {
 });
 
 describe("the runner", () => {
-  it("keeps a guard connection open", async () => {
+  it("answers a guard connection at once and keeps it open", async () => {
     runner = startRunner({
       socketPath,
       serverUid: process.getuid!(),
@@ -227,7 +364,11 @@ describe("the runner", () => {
     socket.on("close", () => (closed = true));
     try {
       socket.write(encodeJson({ op: "guard" }));
-      expect(await waitFor(() => closed || answers.length > 0, 300)).toBe(
+      expect(await waitFor(() => closed || answers.length > 0)).toBe(true);
+      expect(answers.map((frame) => JSON.parse(frame))).toEqual([
+        { type: "guarding" },
+      ]);
+      expect(await waitFor(() => closed || answers.length > 1, 300)).toBe(
         false,
       );
     } finally {

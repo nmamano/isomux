@@ -33,7 +33,7 @@ import {
   membersOnOfficeClaude,
   prepareOfficeLoginFor,
 } from "./office-login-sync.ts";
-import { hostFor, memberHostConnected } from "./member-hosts.ts";
+import { hostFor, memberRunnerAnswers } from "./member-hosts.ts";
 import { removeClaudeSessionFiles } from "./backends/claude/engine-env.ts";
 import {
   agentCwdProblem,
@@ -1357,7 +1357,9 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         fail(refused);
         return;
       }
-      if (!memberHostConnected(job.userId!)) {
+      const answers = await memberRunnerAnswers(job.userId!);
+      if (!goOn()) return;
+      if (!answers) {
         const member = job.username ?? job.userId ?? "";
         fail(msg("systemEntries.scheduleRun.startNotReady", { member }));
         return;

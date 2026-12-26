@@ -2,7 +2,7 @@
 // internal-docs/member-os-user-design.md 2.4, task abdb452b). The
 // orchestration, with every host and file step a recording stand-in. The
 // properties:
-//   - a refusal (a runner not connected, a member busy, the ceiling, an
+//   - a refusal (a runner not connected or gone, a member busy, the ceiling, an
 //     unknown agent, a second move of the agent) changes nothing and holds
 //     nothing;
 //   - the move claims exactly the members that have an OS user, and gives
@@ -50,7 +50,7 @@ import {
   reloadMemberOsUsers,
 } from "./member-os-users.ts";
 import { setFolderOwnersForTest } from "./office-folder-rule.ts";
-import { createMember, deleteUserById } from "./users.ts";
+import { createMember, deleteUserById, getUserById } from "./users.ts";
 import {
   agentAccessOf,
   grantAt,
@@ -102,6 +102,8 @@ interface Options {
   to: () => string;
   // The members whose runner is connected (default: every isolated one).
   connected?: () => string[];
+  // The call that asks whether a member's runner answers (default: it does).
+  ask?: (userId: string) => Promise<boolean>;
   // Members already claimed by a go-on, a disable or another move.
   busy?: () => string[];
   // What the new manager's ceiling does to the agent. A "move" holds until
@@ -187,6 +189,7 @@ function world(o: Options) {
       member: userId,
       home: () => `/home/os-${userId}`,
       agentRoot: () => `/home/os-${userId}/.isomux-agent`,
+      fs: { exists: () => o.ask?.(userId) ?? Promise.resolve(true) },
     }) as unknown as AgentHost;
   const pin = (root: string): PinChange[] => [
     { agentId: AGENT, sessionId: "s-1", root },
@@ -580,6 +583,83 @@ describe("a refusal changes nothing and holds nothing", () => {
     expect(agentHostMoving(AGENT)).toBe(false);
     // One files-in only: the second move did not reach the files.
     expect(w.events.filter((e) => e.startsWith("stageIn"))).toHaveLength(1);
+  });
+});
+
+// Task d29ba18c: a member who connected and whose runner stopped since.
+describe("a runner that is gone when the move asks it", () => {
+  const lost = () =>
+    Promise.reject(
+      Object.assign(new Error("stand-in runner gone"), { code: "ECONNRESET" }),
+    );
+
+  // MUTANT: only the new member's runner asked, or only the old one's (each
+  // dies on a row of the other).
+  it("refuses member_os_user before anything is held, names whose it is, and releases the agent", async () => {
+    const rows: [string, () => string, () => string, () => string, string][] = [
+      ["office->Alice, Alice gone", () => zoe, () => alice, () => alice, "new"],
+      ["Alice->office, Alice gone", () => alice, () => zoe, () => alice, "old"],
+      ["Alice->Bob, Bob gone", () => alice, () => bob, () => bob, "new"],
+      ["Alice->Bob, Alice gone", () => alice, () => bob, () => alice, "old"],
+    ];
+    for (const [label, from, to, down, whose] of rows) {
+      const w = world({
+        from,
+        to,
+        ask: (userId) => (userId === down() ? lost() : Promise.resolve(true)),
+      });
+      const r = await w.move();
+      expect([label, notOk(r)]).toEqual([
+        label,
+        { ok: false, status: 409, code: "member_os_user" },
+      ]);
+      const toName = getUserById(to())!.name;
+      expect([label, !r.ok && r.reason.includes(toName)]).toEqual([
+        label,
+        whose === "new",
+      ]);
+      expect([label, effects(w.events), w.lines]).toEqual([label, [], []]);
+      expect([label, [...w.busy], agentHostMoving(AGENT)]).toEqual([
+        label,
+        [],
+        false,
+      ]);
+      expect([label, w.events.filter((e) => e === "release")]).toEqual([
+        label,
+        ["release"],
+      ]);
+      expect([label, w.agent.userId]).toEqual([label, from()]);
+    }
+  });
+
+  // MUTANT: the runner asked before the mark (dies on the second move), or
+  // the two asked one after the other (dies on `asked`).
+  it("marks the agent while both runners are asked at one time, and refuses a second move of it", async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const asked: string[] = [];
+    const w = world({
+      from: () => alice,
+      to: () => bob,
+      ask: async (userId) => {
+        asked.push(userId);
+        await gate;
+        return true;
+      },
+    });
+    const first = w.move();
+    await Bun.sleep(0);
+    expect([...asked].sort()).toEqual([alice, bob].sort());
+    expect(agentHostMoving(AGENT)).toBe(true);
+    expect(notOk(await moveAgentHost(AGENT, zoe, "Owner"))).toEqual({
+      ok: false,
+      status: 409,
+      code: "move_in_progress",
+    });
+    expect(effects(w.events)).toEqual([]);
+    open();
+    expect((await first).ok).toBe(true);
+    expect(agentHostMoving(AGENT)).toBe(false);
   });
 });
 

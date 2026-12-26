@@ -23,6 +23,7 @@ import {
 import type { JudgedApp } from "./app-owner-move.ts";
 import type { AccessMoveDown, CeilingClamp } from "./member-ceiling.ts";
 import {
+  hostAnswers,
   hostFor,
   memberHostConnected,
   memberIsMoving,
@@ -358,12 +359,14 @@ export async function moveAgentHost(
   const toIsolated = deps.hasOsUser(toUserId);
   const fromHost = from && fromIsolated ? deps.memberHost(from) : undefined;
   const toHost = toIsolated ? deps.memberHost(toUserId) : undefined;
-  if ((fromIsolated && !fromHost) || (toIsolated && !toHost))
-    return refused(
+  const osUserNotReady = (manager: string | null | undefined) =>
+    refused(
       409,
       "member_os_user",
-      `${agent.name} cannot move: the OS user of ${fromIsolated && !fromHost ? (agent.manager ?? "its manager") : to.name} is not ready.`,
+      `${agent.name} cannot move: the OS user of ${manager ?? "its manager"} is not ready.`,
     );
+  if ((fromIsolated && !fromHost) || (toIsolated && !toHost))
+    return osUserNotReady(fromIsolated && !fromHost ? agent.manager : to.name);
   const claimed = [
     ...(from && fromIsolated ? [from] : []),
     ...(toIsolated ? [toUserId] : []),
@@ -382,6 +385,14 @@ export async function moveAgentHost(
   // starting for the agent.
   setAgentMovePhase(agentId, "moving");
   try {
+    // A runner that stopped since it connected: refused before a turn ends.
+    const [fromAnswers, toAnswers] = await Promise.all(
+      [fromHost, toHost].map(
+        async (host) => !host || (await hostAnswers(host)),
+      ),
+    );
+    if (!fromAnswers || !toAnswers)
+      return osUserNotReady(!fromAnswers ? agent.manager : to.name);
     return await move(w, {
       agent,
       from,

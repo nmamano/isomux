@@ -91,6 +91,8 @@ async function codeOf(p: Promise<unknown>): Promise<string | undefined> {
   return "resolved";
 }
 const NOT_READY = MEMBER_HOST_NOT_READY;
+// The watch of a stand-in runner that never stops.
+const unwatched = () => () => {};
 
 const UID = process.getuid!();
 // The runtime hash the test runners report and the test runtime deps
@@ -568,6 +570,7 @@ describe("the connect's runtime", () => {
             log.push("exit");
             await over.exit?.();
           },
+          watchAnswers: unwatched,
         };
       },
       restartWaitMs: 300,
@@ -724,6 +727,7 @@ describe("the connect's runtime", () => {
           host: { ...localAgentHost, kind: "runner" } as AgentHost,
           runtimeHash: OLD,
           exit: async () => {},
+          watchAnswers: unwatched,
         };
       },
       restartWaitMs: 100,
@@ -862,6 +866,7 @@ describe("the connect's runtime", () => {
           exit: async () => {
             runnerOps.push("exit");
           },
+          watchAnswers: unwatched,
         };
       },
       retryMs: 60_000,
@@ -972,6 +977,7 @@ describe("the connects of members on one OS user", () => {
             // The unit starts runtime/current.
             current = wanted;
           },
+          watchAnswers: unwatched,
         };
       },
       restartWaitMs: 300,

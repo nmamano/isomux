@@ -22,6 +22,7 @@ import {
   forgetMemberHost,
   resetMemberHosts,
   setMemberHostDeps,
+  type MemberHostDeps,
 } from "../member-hosts.ts";
 import { STATE_ROOT } from "../config.ts";
 import {
@@ -64,6 +65,11 @@ export interface RecordingHost {
   processCalls(): HostCall[];
   // Reports a stop of the process guard to who watches this host.
   tellStop(stop: ProcessStop): void;
+  // The runner's side of MemberRunner.watchAnswers: the watch, how many are
+  // open, and what the runner's connection tells each of them.
+  watchAnswers(listener: (answers: boolean) => void): () => void;
+  answerWatches(): number;
+  tellAnswers(answers: boolean): void;
 }
 
 const PROCESS_OPS = new Set([
@@ -91,6 +97,7 @@ function recording(
     : null;
   const calls: HostCall[] = [];
   const stopListeners = new Set<(stop: ProcessStop) => void>();
+  const answerListeners = new Set<(answers: boolean) => void>();
   const record = (
     op: string,
     argv: string[],
@@ -177,6 +184,15 @@ function recording(
     calls,
     processCalls: () => calls.filter((c) => PROCESS_OPS.has(c.op)),
     tellStop: (stop) => stopListeners.forEach((listener) => listener(stop)),
+    watchAnswers: (listener) => {
+      // A watch of its own for each call, also with one listener twice.
+      const own = (answers: boolean) => listener(answers);
+      answerListeners.add(own);
+      return () => answerListeners.delete(own);
+    },
+    answerWatches: () => answerListeners.size,
+    tellAnswers: (answers) =>
+      [...answerListeners].forEach((listener) => listener(answers)),
   };
 }
 
@@ -211,8 +227,14 @@ function holdRecord(): void {
     ties: existsSync(tiesPath()),
   };
   officeBefore = officeAgentHost();
+  setMemberHostDeps(fixtureMemberHostDeps());
+}
+
+// The member host deps of the fixture. A test that changes one of them sets
+// them again with its own; the last dispose puts the defaults back.
+export function fixtureMemberHostDeps(): Partial<MemberHostDeps> {
   const uid = process.getuid!();
-  setMemberHostDeps({
+  return {
     readPeerUid: () => uid,
     lookupUser: () => ({ uid, gid: 4242, groups: [4242] }),
     primaryGroup: async (name: string) => ({ name, others: [] }),
@@ -234,10 +256,11 @@ function holdRecord(): void {
         host: member.host,
         runtimeHash: FIXTURE_RUNTIME_HASH,
         exit: async () => {},
+        watchAnswers: member.watchAnswers,
       };
     },
     retryMs: 60_000,
-  } as Parameters<typeof setMemberHostDeps>[0]);
+  };
 }
 
 function releaseRecord(): void {

@@ -115,8 +115,9 @@ export type RunnerRequest =
   | { op: "entry"; name: string; input: unknown; stream?: boolean }
   | ({ op: "fs" } & FsRequest)
   | { op: "info" }
-  // Stays open: a "process-stop" for each session the runner's guard stops
-  // (server/process-guard.ts), the ones it still holds first.
+  // Stays open: "guarding" at once, then a "process-stop" for each session the
+  // runner's guard stops (server/process-guard.ts), the ones it still holds
+  // first.
   | { op: "guard" }
   // Close the listener and exit 0 (a member runner: its unit starts the new
   // bundle). Answered with "exiting" before the listener closes.
@@ -184,6 +185,8 @@ export type RunnerControl =
       signal: string | null;
       processStop?: ProcessStop;
     }
+  // The first answer to "guard": the runner runs and reads its socket.
+  | { type: "guarding" }
   | { type: "process-stop"; stop: ProcessStop }
   // stat: the fields of AgentFileStat (server/agent-host.ts).
   | { type: "fs"; value?: boolean; stat?: unknown }

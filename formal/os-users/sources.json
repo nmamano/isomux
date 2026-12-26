@@ -53,11 +53,11 @@
       "symbols": {
         "hostFor": "081e78b467830376507d5e43ed6799f363d7930e67edd53ad450e18513a2fc23",
         "memberTrustedChecks": "fcb9c7d3e9157c602060854d035404dc0a8e22341355aee8ca747e2407cac346",
-        "connectNow": "29042e4d2b8905d893ed09cc026414138bd813f6c0f79120f10f286ca9eabd70",
+        "connectNow": "b17db851d4ad1d85127ae873e12660e4654633ce3a6bb3e292655aa8a2a27878",
         "reinstallMemberRuntime": "e53e115ad2bb4e936f9c891858d3cb3610cacf74a5ccd2241105c3e06e6a5c80",
         "hostForEnv": "e6e6f71fa8ca977926a888f485b720b1d8f442d1b97d18abb9b773c5d6ea44df",
         "refuseMemberEnv": "44d159609ea237d2e55da578b12f491a794d0fdb92e19b5c24766ac31300e2a1",
-        "forgetMemberHost": "79dbaf08322a859190f4a9d78463045831a78d8548fe03ac47f71d524451a3e2"
+        "forgetMemberHost": "2aa0c47cf1ffd4ac06251e0a31ea10e6dd87c1cb741a7c4ccceed75a803297ef"
       }
     },
     {
@@ -74,7 +74,7 @@
     },
     {
       "path": "server/agent-host-move.ts",
-      "file": "36126e068b3ddf7548155607ea8842b9466b1a2dd290a8e66152fd5de0b06f49"
+      "file": "22a5ad465a47f2da7276ef1128d67075f0327c892f4c4b9b33229484869ac30f"
     },
     {
       "path": "server/member-move-out.ts",
@@ -110,7 +110,7 @@
       "symbols": {
         "clientSocketFd": "90b44818c47d4c64b6cae8bfd5cbee22eb44958540f3814a31bed49cfceb83ac",
         "RunnerAgentHost.connect": "8002762ff174c9e968cd4aca1bb6158a22448d191abd10247bf1ef1bdf8467dc",
-        "RunnerAgentHost.connectMember": "00c38d89f647d68b47ed6c96a5009968e905b753229898ca1f280c84613206f4"
+        "RunnerAgentHost.connectMember": "3da29326eecaf62e3de7963066a490697b63ef0383d8a950c3581d211edf78db"
       }
     },
     {

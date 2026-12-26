@@ -9,6 +9,7 @@ import {
   connectMemberHosts,
   hostFor,
   onMemberConnected,
+  onMemberRunnerBack,
   memberHostConnected,
   memberShareOf,
   setMemberSecretHooks,
@@ -7499,7 +7500,12 @@ export async function startServer(
     // Task 4088f164: a member's runner that connects, and the end of a verb
     // of the root command, may be the change a member-os-user ask waits for.
     stopMemberOsUserAsks?.();
-    stopMemberOsUserAsks = onMemberConnected(() => stepsChanged());
+    const asksConnected = onMemberConnected(() => stepsChanged());
+    const asksBack = onMemberRunnerBack(() => stepsChanged());
+    stopMemberOsUserAsks = () => {
+      asksConnected();
+      asksBack();
+    };
     stopProcessStopWatch?.();
     stopProcessStopWatch = watchProcessStops(tellProcessStop);
     setMemberUserVerbEnded(stepsChanged);

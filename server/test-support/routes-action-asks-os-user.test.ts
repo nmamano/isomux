@@ -8,7 +8,8 @@
 // - the password is in no answer, no audit row, no line of the agent's chat
 //   and no file under the state root, and the ask stores none;
 // - the ask closes when the state reaches the asked one, at each place that
-//   can change it: the member's runner connects (an on), a verb of the root
+//   can change it: the member's runner connects (an on) or answers again
+//   after it was gone, a verb of the root
 //   command ends (an off by hand), and the Run's command ends;
 // - a Run that made the change and then warned, or failed after an off,
 //   leaves the ask open (task 34574d6e) until the owner closes it with the
@@ -37,7 +38,12 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 
 import { startTestServer, type TestServer } from "./harness.ts";
 import { createFakeSudo, FAKE_SUDO_WRONG_PASSWORD } from "./fake-sudo.ts";
-import { isolateMember, type IsolatedMember } from "./member-host-fixture.ts";
+import {
+  fixtureMemberHostDeps,
+  isolateMember,
+  type IsolatedMember,
+} from "./member-host-fixture.ts";
+import { setMemberHostDeps } from "../member-hosts.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
 import { officeAuditStore } from "../audit-store.ts";
@@ -411,6 +417,23 @@ describe("a member-os-user ask closes", () => {
     await staysOpen(o, asker.id, entry.id);
     isolated = await isolateMember(o.miaId);
     expect((await osUser(o)).state).toBe("on");
+    await closedAsDone(o, asker.id, entry.id);
+  });
+
+  it("when the member's runner that was gone answers again", async () => {
+    const o = await office();
+    isolated = await isolateMember(o.miaId);
+    setMemberHostDeps({ ...fixtureMemberHostDeps(), lostShownMs: 0 });
+    isolated.member.tellAnswers(false);
+    expect((await osUser(o)).state).toBe("not_ready");
+    const asker = await spawn(o, "Asker");
+    const entry = await opened(o, asker.id, {
+      kind: "member-os-user",
+      username: "Mia",
+      on: true,
+    });
+    await staysOpen(o, asker.id, entry.id);
+    isolated.member.tellAnswers(true);
     await closedAsDone(o, asker.id, entry.id);
   });
 
