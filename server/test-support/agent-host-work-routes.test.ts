@@ -392,8 +392,8 @@ for (const direction of DIRECTIONS)
     }, 30_000);
 
     it("ends a joined terminal: the panel hears it, late output and input go nowhere, and the copy waits for the end", async () => {
-      setHostWorkLimitsForTests({ forceAfterMs: 250 });
-      const w = await world(direction, { stubborn: "until forced" });
+      setHostWorkLimitsForTests({ forceAfterMs: 20 });
+      const w = await world(direction, { stubborn: "always" });
       // The owner sees the agent's terminal under both managers.
       const joined = await w.srv.connectWs(w.owner.auth.rawSessionId);
       const old = await w.srv.connectWs(w.from.auth.rawSessionId);
@@ -422,6 +422,11 @@ for (const direction of DIRECTIONS)
         () => typesOf(joined, w.id).some((m) => m.type === "terminal_exit"),
         "the panel hears the end",
       );
+      await until(() => shell.forced, "the terminal is forced to end");
+      // Long enough for a copy that does not wait for the end.
+      await Bun.sleep(50);
+      expect([shell.alive, w.copying()]).toEqual([true, false]);
+      shell.exit();
       await w.copyStarts();
       expect(w.alive()).toEqual([]);
       w.copyEnds();
@@ -462,7 +467,7 @@ for (const direction of DIRECTIONS)
     }, 30_000);
 
     it("ends what a closed terminal and an ended Run left running, before the copy; without a move nothing touches it", async () => {
-      setHostWorkLimitsForTests({ forceAfterMs: 300 });
+      setHostWorkLimitsForTests({ forceAfterMs: 20 });
       const w = await world(direction, {
         stubborn: "until forced",
         reportsLate: true,
@@ -475,8 +480,9 @@ for (const direction of DIRECTIONS)
       w.programs.leave(shell.leader, "polite-job", "none");
       old.send({ type: "terminal_close", agentId: w.id });
       await until(() => shell.askedToEnd, "the terminal is closed");
-      // The line about the shell comes after the panel let go of it.
-      shell.exitThenReport();
+      // The line about the shell comes after the panel let go of it. A move
+      // before that line would ask the terminal itself, not what it left.
+      await shell.exitThenReport();
       const ask = await w.ask("nohup server &");
       expect((await ask.tap()).status).toBe(202);
       w.programs.leave(w.runs[0].leader, "run-server");
@@ -493,12 +499,15 @@ for (const direction of DIRECTIONS)
       expect(left()).toEqual(all);
       expect(w.programs.signals).toEqual([]);
 
+      const atForce: { left: string[]; copying: boolean }[] = [];
+      w.programs.beforeForce = () =>
+        atForce.push({ left: left(), copying: w.copying() });
       const moved = w.move();
-      await until(() => left().length === 2, "one ended at the request");
-      expect(w.copying()).toBe(false);
-      expect(w.programs.signals.map((s) => s.signal)).not.toContain("SIGKILL");
       await w.copyStarts();
       expect(w.alive()).toEqual([]);
+      // One ended at the request.
+      expect(atForce[0]?.left).toEqual(["nohup-job", "run-server"]);
+      expect(atForce.map((at) => at.copying)).toEqual([false, false]);
       const reached = (signal: string) =>
         w.programs.signals
           .filter((s) => s.signal === signal)
@@ -516,24 +525,29 @@ for (const direction of DIRECTIONS)
     }, 30_000);
 
     it("gives a program time after the hang-up of its terminal, then ends it before the copy", async () => {
-      setHostWorkLimitsForTests({ forceAfterMs: 500 });
+      setHostWorkLimitsForTests({ forceAfterMs: 100 });
       for (const saves of [true, false]) {
         const w = await world(direction);
         const old = await w.srv.connectWs(w.from.auth.rawSessionId);
         old.send({ type: "terminal_open", agentId: w.id });
         await until(() => w.shells.length === 1, "the terminal started");
         const editor = w.programs.leave(w.shells[0].leader, "editor");
+        const seen: unknown[] = [];
+        const look = () =>
+          seen.push([w.alive(), [...w.programs.signals], w.copying()]);
+        if (saves)
+          // This timer is due before the limit, also after a stall.
+          void w.shells[0].exited.then(() =>
+            setTimeout(() => {
+              look();
+              w.programs.end(editor);
+            }, 20),
+          );
+        else w.programs.beforeForce = look;
         const moved = w.move();
-        await until(() => !w.shells[0].alive, "the terminal ended");
-        await Bun.sleep(100);
-        expect([w.alive(), w.programs.signals, w.copying()]).toEqual([
-          ["editor"],
-          [],
-          false,
-        ]);
-        if (saves) w.programs.end(editor);
         await w.copyStarts();
         expect(w.alive()).toEqual([]);
+        expect(seen).toEqual([[["editor"], [], false]]);
         expect(w.programs.signals).toEqual(
           saves ? [] : [{ by: w.oldHost, signal: "SIGKILL", name: "editor" }],
         );

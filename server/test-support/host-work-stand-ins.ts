@@ -58,6 +58,9 @@ export class Programs {
   private readonly live = new Map<number, Program>();
   // Each signal: the host that sent it, and what it reached.
   readonly signals: { by: Where; signal: string; name: string }[] = [];
+  // Called at each SIGKILL, before it is noted and takes effect: a test reads
+  // the state there, and needs no poll that must be faster than the limit.
+  beforeForce: (() => void) | null = null;
   // Whether the office sees the processes of the member's OS user.
   officeSeesMembers = true;
   // How the member's runner answers a call of its two entries that end
@@ -118,6 +121,7 @@ export class Programs {
       .map((p) => p.name);
   }
   private signal(by: Where, program: Program, signal: string): boolean {
+    if (signal === "SIGKILL") this.beforeForce?.();
     this.signals.push({ by, signal, name: program.name });
     if (program.survives === "all") return false;
     if (signal === "SIGKILL" || program.survives === "none") this.end(program);
@@ -219,6 +223,8 @@ export class Shell implements AgentProcess {
   readonly typed: string[] = [];
   alive = true;
   askedToEnd = false;
+  // A forced end reached it, also when it goes on.
+  forced = false;
   private out!: ReadableStreamDefaultController<Uint8Array>;
   private readonly end = Promise.withResolvers<number>();
   readonly exited = this.end.promise;
@@ -259,6 +265,7 @@ export class Shell implements AgentProcess {
   kill(signal?: number | NodeJS.Signals): void {
     this.askedToEnd = true;
     if (signal === "SIGKILL" || signal === 9) {
+      this.forced = true;
       if (this.stubborn !== "always") this.exit();
     } else this.asked();
   }
@@ -270,14 +277,14 @@ export class Shell implements AgentProcess {
     this.end.resolve(0);
   }
   // Its exit is known before its last output, the line about its shell.
-  exitThenReport(): void {
+  // Resolves after that output.
+  async exitThenReport(): Promise<void> {
     this.alive = false;
     this.programs.end(this.leader);
     this.end.resolve(0);
-    setTimeout(() => {
-      this.report();
-      this.out.close();
-    }, 10);
+    await Bun.sleep(10);
+    this.report();
+    this.out.close();
   }
   say(data: string): void {
     this.line({ type: "output", data });
