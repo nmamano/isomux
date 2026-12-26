@@ -19,56 +19,18 @@ import {
 import { getUserByName, listUsers } from "../users.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { FakeBackend } from "./fake-backend.ts";
+import {
+  ANSWER,
+  fakeSeatService,
+  hang,
+  ok,
+  refuse,
+  type Respond,
+} from "./fake-seat-service.ts";
 import type {
   EnterpriseViewRes,
   RemovedMemberListRes,
 } from "../../shared/contract-shapes.ts";
-
-interface SeatCall {
-  auth: string | null;
-  body: { office: string; members: number; add: boolean };
-}
-
-type Respond = (call: SeatCall) => Response | Promise<Response>;
-
-const ANSWER = {
-  company: "Acme Corp",
-  kind: "standard",
-  seats: 18,
-  inUse: 7,
-  offices: 3,
-} as const;
-
-const ok = (answer: object = ANSWER) => Response.json(answer);
-const refuse = (status: number, body: object) =>
-  Response.json(body, { status });
-const hang = () => new Promise<Response>(() => {});
-
-// A seat service that records every call and answers with `respond`.
-function fakeSeatService() {
-  const calls: SeatCall[] = [];
-  let respond: Respond = () => ok();
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    async fetch(req) {
-      const call: SeatCall = {
-        auth: req.headers.get("authorization"),
-        body: (await req.json()) as SeatCall["body"],
-      };
-      calls.push(call);
-      return respond(call);
-    },
-  });
-  return {
-    url: `http://127.0.0.1:${server.port}/api/enterprise/v1/seats`,
-    calls,
-    respond(fn: Respond) {
-      respond = fn;
-    },
-    stop: () => server.stop(true),
-  };
-}
 
 let server: TestServer | null = null;
 let service: ReturnType<typeof fakeSeatService> | null = null;

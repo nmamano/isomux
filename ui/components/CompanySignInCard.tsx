@@ -10,6 +10,8 @@ import { apiFetch, ApiError } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { useAppState } from "../store.tsx";
 import type {
+  CompanyAccessChangeWire,
+  CompanyAccessWire,
   CompanyDamageWire,
   CompanyProviderWire,
   CompanySignInBlockerWire,
@@ -21,6 +23,7 @@ import type {
   CompanySignInWire,
 } from "../../shared/contract-shapes.ts";
 import { GOOGLE_ISSUER } from "../../shared/company-sign-in.ts";
+import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import {
   cardStyle,
   codeStyle,
@@ -28,11 +31,19 @@ import {
   subLabel,
   subsectionHeader,
 } from "./access-shared.tsx";
+import { CompanyAccessSection } from "./CompanyAccessSection.tsx";
+import {
+  changesOf,
+  CompanyChangesQuestion,
+} from "./CompanyChangesQuestion.tsx";
 import { CompanyDamaged } from "./CompanyDamaged.tsx";
 import { CompanyPausedList } from "./CompanyPausedList.tsx";
+import { CompanyWaitingList } from "./CompanyWaitingList.tsx";
 import {
   CompanyFailingNote,
+  CompanyKeptOwnerNote,
   CompanyNewClientNote,
+  CompanySecretNote,
   CompanyOffQuestion,
   CompanyOnHoldNote,
   ProviderDetail,
@@ -57,6 +68,7 @@ const BLOCKER_KEYS = {
   public_url_needed: "settings.emailSignIn.needsPublicUrl",
   provider_needed: "settings.companySignIn.needsProvider",
   test_needed: "settings.companySignIn.needsTest",
+  groups_needed: "settings.companySignIn.needsGroups",
 } as const satisfies Record<CompanySignInBlockerWire, string>;
 
 type Kind = "okta" | "entra" | "google" | "other";
@@ -66,9 +78,21 @@ interface Form {
   address: string;
   clientId: string;
   domain: string;
+  // Null: the owner did not change the one that the issuer has.
+  groupsClaim: string | null;
+  // The day on which the client secret ends. Null: the owner did not change it.
+  secretEndsOn: string | null;
 }
 
-const EMPTY: Form = { kind: "okta", address: "", clientId: "", domain: "" };
+const EMPTY: Form = {
+  kind: "okta",
+  address: "",
+  clientId: "",
+  domain: "",
+  groupsClaim: null,
+  secretEndsOn: null,
+};
+const DEFAULT_GROUPS_CLAIM = "groups";
 const ENTRA_ISSUER =
   /^https:\/\/login\.microsoftonline\.com\/([^/]+)\/v2\.0\/?$/i;
 const OKTA_ISSUER = /^https:\/\/[^/]+\.(okta|oktapreview|okta-emea)\.com\/?$/i;
@@ -76,7 +100,12 @@ const OKTA_ISSUER = /^https:\/\/[^/]+\.(okta|oktapreview|okta-emea)\.com\/?$/i;
 function formOf(provider: CompanyProviderWire | null): Form {
   if (!provider) return EMPTY;
   const { issuer, clientId } = provider;
-  const rest = { clientId, domain: provider.domain ?? "" };
+  const rest = {
+    clientId,
+    domain: provider.domain ?? "",
+    groupsClaim: null,
+    secretEndsOn: null,
+  };
   if (issuer === GOOGLE_ISSUER) return { ...rest, kind: "google", address: "" };
   const tenant = ENTRA_ISSUER.exec(issuer)?.[1];
   if (tenant) return { ...rest, kind: "entra", address: tenant };
@@ -127,20 +156,32 @@ export function CompanySignInCard({
   const [damage, setDamage] = useState<CompanyDamageWire | null>(null);
   const [form, setForm] = useState<Form>(EMPTY);
   const [secret, setSecret] = useState("");
+  const [moreOpen, setMoreOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [askOff, setAskOff] = useState(false);
+  // What the switch does to the members, until the owner clicks.
+  const [changes, setChanges] = useState<CompanyAccessChangeWire | null>(null);
+  // The section "Who can sign in" holds values that are not saved.
+  const [accessDirty, setAccessDirty] = useState(false);
+  const [addGroup, setAddGroup] = useState<{ group: string } | null>(null);
+  // Another key: the section starts again from the saved values.
+  const [accessKey, setAccessKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const mark = useSavedMark();
   const mounted = useRef(true);
 
-  const saved = formOf(state?.draft ?? state?.provider ?? null);
+  // What the switch would make live: the test and the groups are about it.
+  const next = state?.draft ?? state?.provider ?? null;
+  const saved = formOf(next);
   const dirty =
     !!state &&
     (!!secret ||
       (Object.keys(form) as (keyof Form)[]).some((k) => form[k] !== saved[k]));
-  const prompt = useUnsavedChangesPrompt(dirty, {
+  const prompt = useUnsavedChangesPrompt(dirty || accessDirty, {
     closeRef,
     onDiscard: () => {
+      setAddGroup(null);
+      setAccessKey(accessKey + 1);
       setForm(saved);
       setSecret("");
     },
@@ -153,13 +194,29 @@ export function CompanySignInCard({
     setError(null);
   }
 
+  // The answer of a save elsewhere on this card. It can hold another owner's
+  // draft: the form shows it, unless this owner typed something.
+  const typed = useRef(false);
+  useEffect(() => {
+    typed.current = dirty;
+  });
+  function takeOver(next: CompanySignInWire) {
+    if (typed.current) setState(next);
+    else adopt(next);
+  }
+
   function load() {
     apiFetch<unknown>("GET", "/api/company-sign-in")
       .then((next) => {
         if (!mounted.current) return;
         setDamage(null);
-        if (isWire(next)) adopt(next);
-        else setFailed(t("settings.companySignIn.loadFailed"));
+        if (!isWire(next)) {
+          setFailed(t("settings.companySignIn.loadFailed"));
+          return;
+        }
+        adopt(next);
+        // So the owner who enters a new secret sees that it has a day too.
+        if ((next.draft ?? next.provider)?.secretEndsOn) setMoreOpen(true);
       })
       .catch((e) => {
         if (!mounted.current) return;
@@ -182,13 +239,18 @@ export function CompanySignInCard({
   const issuer = issuerOf(form);
   const clientId = form.clientId.trim();
   // The office keeps a secret for its issuer and client only.
-  const secretKept = [state?.draft, state?.provider].some(
+  const keptBy = [state?.draft, state?.provider].find(
     (p) => p?.secretSet && p.issuer === issuer && p.clientId === clientId,
   );
-  // Not on this page yet: a save keeps the claim that the issuer has.
-  const groupsClaim = [state?.draft, state?.provider].find(
+  const secretKept = !!keptBy;
+  // A new secret has no day until the owner enters one.
+  const secretEndsOn =
+    form.secretEndsOn ?? (secret.trim() ? "" : (keptBy?.secretEndsOn ?? ""));
+  // A save keeps the claim that the issuer has.
+  const savedClaim = [state?.draft, state?.provider].find(
     (p) => p?.issuer === issuer,
   )?.groupsClaim;
+  const groupsClaim = form.groupsClaim?.trim() || savedClaim;
   const complete =
     !!issuer &&
     (form.kind !== "entra" || !!form.address.trim()) &&
@@ -210,6 +272,9 @@ export function CompanySignInCard({
             ...(secret.trim() ? { clientSecret: secret.trim() } : {}),
             domain: form.kind === "google" ? form.domain.trim() : null,
             ...(groupsClaim ? { groupsClaim } : {}),
+            ...(form.secretEndsOn === null
+              ? {}
+              : { secretEndsOn: form.secretEndsOn || null }),
           } satisfies CompanySignInReq,
         );
         if (!mounted.current) return;
@@ -233,12 +298,16 @@ export function CompanySignInCard({
     }
   }
 
-  const setEnabled = (enabled: boolean) => {
+  const setEnabled = (enabled: boolean, confirm?: CompanyAccessChangeWire) => {
     setAskOff(false);
+    setChanges(null);
     return put(
       "/enabled",
-      { enabled } satisfies CompanySignInEnabledReq,
-      setState,
+      {
+        enabled,
+        ...(confirm ? { confirm } : {}),
+      } satisfies CompanySignInEnabledReq,
+      takeOver,
     );
   };
   // Typed values that are not saved go too: the form shows the live ones.
@@ -262,19 +331,32 @@ export function CompanySignInCard({
       take(next);
       mark.saved();
     } catch (e) {
-      if (mounted.current) mark.failed(messageOf(e, t("common.saveFailed")));
+      if (!mounted.current) return;
+      const asked = changesOf(e);
+      if (asked) setChanges(asked);
+      else mark.failed(messageOf(e, t("common.saveFailed")));
     } finally {
       if (mounted.current) setBusy(false);
     }
   }
 
-  const blocker = dirty ? "test_needed" : state?.blockers[0];
+  const blocker = dirty
+    ? "test_needed"
+    : accessDirty
+      ? "groups_needed"
+      : state?.blockers[0];
+  // The question is about the saved values, and the switch now waits.
+  if (changes && blocker) setChanges(null);
   // Off with something missing: it cannot turn on. Turning off always works.
   const blocked = !state || (!state.enabled && !!blocker);
   // Values that wait while the switch is on: the live ones go on.
   const waiting = !!state?.enabled && !!state.draft;
   const line = waiting
-    ? t("settings.companySignIn.newWaits")
+    ? t(
+        blocker === "groups_needed"
+          ? "settings.companySignIn.newNeedsGroups"
+          : "settings.companySignIn.newWaits",
+      )
     : state?.enabled && !state.live
       ? t("settings.companySignIn.notLive")
       : state && !state.enabled && blocker
@@ -283,13 +365,14 @@ export function CompanySignInCard({
 
   const text = (
     label: string,
-    key: "address" | "clientId" | "domain",
+    key: "address" | "clientId" | "domain" | "groupsClaim",
     placeholder?: string,
+    value = form[key] ?? "",
   ) => (
     <label style={subLabel}>
       {label}
       <input
-        value={form[key]}
+        value={value}
         placeholder={placeholder}
         autoComplete="off"
         autoCapitalize="off"
@@ -346,6 +429,8 @@ export function CompanySignInCard({
                   ...form,
                   kind: e.target.value as Kind,
                   address: "",
+                  groupsClaim: null,
+                  secretEndsOn: null,
                 })
               }
               style={{ ...dialogInput, marginTop: 5 }}
@@ -410,16 +495,55 @@ export function CompanySignInCard({
               disabled={busy}
               data-company-field="clientSecret"
               placeholder={
-                secretKept ? t("settings.mail.passwordKeep") : undefined
+                secretKept ? t("settings.companySignIn.secretKeep") : undefined
               }
               onChange={(e) => setSecret(e.target.value)}
               style={{ ...dialogInput, marginTop: 5 }}
             />
           </label>
+          {form.kind !== "google" && (
+            <details
+              open={moreOpen}
+              onToggle={(e) => setMoreOpen(e.currentTarget.open)}
+              style={{ marginTop: 10 }}
+            >
+              <summary style={{ ...hint, cursor: "pointer" }}>
+                {t("settings.companySignIn.more")}
+              </summary>
+              {text(
+                t("settings.companySignIn.groupsClaim"),
+                "groupsClaim",
+                DEFAULT_GROUPS_CLAIM,
+                form.groupsClaim ?? savedClaim ?? DEFAULT_GROUPS_CLAIM,
+              )}
+              <p style={{ ...hint, margin: "4px 0 0" }}>
+                {t("settings.companySignIn.groupsClaimHint")}
+              </p>
+              <label style={subLabel}>
+                {t("settings.companySignIn.secretEndsOn")}
+                <input
+                  type="date"
+                  value={secretEndsOn}
+                  min="2000-01-01"
+                  max="2100-12-31"
+                  disabled={busy}
+                  data-company-field="secretEndsOn"
+                  onChange={(e) =>
+                    setForm({ ...form, secretEndsOn: e.target.value })
+                  }
+                  style={{ ...dialogInput, marginTop: 5 }}
+                />
+              </label>
+              <p style={{ ...hint, margin: "4px 0 0" }}>
+                {t("settings.companySignIn.secretEndsHint")}
+              </p>
+            </details>
+          )}
           <button
             type="button"
             data-company-test=""
-            disabled={busy || !complete || !state?.redirectUri}
+            // The test leaves the page, and unsaved values would go.
+            disabled={busy || !complete || !state?.redirectUri || accessDirty}
             onClick={() => void test()}
             style={{ ...cardActionBtn, marginTop: 12 }}
           >
@@ -430,7 +554,11 @@ export function CompanySignInCard({
             )}
           </button>
           <p style={{ ...hint, margin: "6px 0 0" }}>
-            {t("settings.companySignIn.testHint")}
+            {t(
+              accessDirty
+                ? "settings.companySignIn.needsAccessFirst"
+                : "settings.companySignIn.testHint",
+            )}
           </p>
           {error && (
             <p
@@ -446,7 +574,25 @@ export function CompanySignInCard({
               result={state.test}
               show={fromTest}
               outdated={dirty}
+              access={state.access}
+              groupsClaim={
+                next && next.issuer !== GOOGLE_ISSUER ? next.groupsClaim : null
+              }
+              onAddGroup={(group) => setAddGroup({ group })}
             />
+          )}
+          <CompanyAccessSection
+            key={accessKey}
+            access={state?.access ?? null}
+            issuer={next?.issuer ?? null}
+            draftWaits={waiting}
+            enterpriseHint={state?.enterpriseHint ?? false}
+            addGroup={addGroup}
+            onSaved={takeOver}
+            onDirty={setAccessDirty}
+          />
+          {state?.keptOwner && (
+            <CompanyKeptOwnerNote member={state.keptOwner} />
           )}
           {prompt.open && (
             <UnsavedChangesPrompt
@@ -483,6 +629,14 @@ export function CompanySignInCard({
               onCancel={() => setAskOff(false)}
             />
           )}
+          {changes && (
+            <CompanyChangesQuestion
+              changes={changes}
+              busy={busy}
+              onConfirm={() => void setEnabled(true, changes)}
+              onCancel={() => setChanges(null)}
+            />
+          )}
           <p style={hint} data-company-line="">
             {line}
           </p>
@@ -490,8 +644,8 @@ export function CompanySignInCard({
             <CompanyOnHoldNote onHold={state.onHold} />
           )}
           {state && <CompanyNewClientNote state={state} />}
+          {state && <CompanySecretNote state={state} />}
           {state?.failing && <CompanyFailingNote failing={state.failing} />}
-          {state && <CompanyPausedList isMobile={false} titled after={state} />}
           {waiting && (
             <div
               style={{
@@ -521,6 +675,11 @@ export function CompanySignInCard({
               </button>
             </div>
           )}
+          {/* They load after the settings, so they move no control. */}
+          {state && (
+            <CompanyWaitingList isMobile={false} titled after={state} />
+          )}
+          {state && <CompanyPausedList isMobile={false} titled after={state} />}
         </fieldset>
       )}
     </div>
@@ -532,11 +691,18 @@ function TestResult({
   result,
   show,
   outdated,
+  access,
+  groupsClaim,
+  onAddGroup,
 }: {
   result: CompanySignInTestWire;
   show: boolean;
   // The form holds other values than the saved ones.
   outdated: boolean;
+  access: CompanyAccessWire;
+  // Null: this provider sends no groups.
+  groupsClaim: string | null;
+  onAddGroup: (group: string) => void;
 }) {
   const { t, rich } = useI18n();
   const box = useRef<HTMLDivElement | null>(null);
@@ -610,6 +776,18 @@ function TestResult({
           {!result.emailVerified && (
             <p style={lineStyle}>{t("settings.companySignIn.notVerified")}</p>
           )}
+          {groupsClaim !== null && (
+            <TestGroups
+              groups={result.groups}
+              claim={groupsClaim}
+              onAdd={onAddGroup}
+            />
+          )}
+          {result.entry && (
+            <p style={lineStyle} data-company-test-entry={result.entry}>
+              {t(entryKey(result.entry, access))}
+            </p>
+          )}
           {connected ? (
             <p style={lineStyle} data-company-test-connected="">
               {t("settings.companySignIn.connectedToYou")}
@@ -646,5 +824,67 @@ function TestResult({
         <p style={{ ...lineStyle, color: "var(--red-text)" }}>{error}</p>
       )}
     </div>
+  );
+}
+
+type Entry = Extract<CompanySignInTestWire, { ok: true }>["entry"];
+function entryKey(
+  entry: NonNullable<Entry>,
+  access: CompanyAccessWire,
+): PlainMessageKey {
+  if (entry === "not_in_group") return "settings.companySignIn.entry.no";
+  if (entry === "too_many_groups")
+    return "settings.companySignIn.entry.tooMany";
+  // Without an owners group the sign-in changes no role.
+  return access.ownersGroup === null
+    ? "settings.companySignIn.entry.in"
+    : `settings.companySignIn.entry.${entry}`;
+}
+
+// The groups that the provider named: a click adds one to the allowed ones.
+function TestGroups({
+  groups,
+  claim,
+  onAdd,
+}: {
+  groups: string[] | "too-many";
+  claim: string;
+  onAdd: (group: string) => void;
+}) {
+  const { t, rich } = useI18n();
+  const lineStyle = { ...hint, margin: "4px 0 0" };
+  if (groups === "too-many" || groups.length === 0)
+    return (
+      <p style={lineStyle} data-company-test-no-groups="">
+        {groups === "too-many"
+          ? t("settings.companySignIn.testTooMany")
+          : rich("settings.companySignIn.testNoGroups", {
+              claim: <Data>{claim}</Data>,
+            })}
+      </p>
+    );
+  return (
+    <>
+      <p style={lineStyle}>{t("settings.companySignIn.testGroups")}</p>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
+        {groups.map((group) => (
+          <button
+            key={group}
+            type="button"
+            data-company-test-group={group}
+            onClick={() => onAdd(group)}
+            style={{
+              ...filledSecondaryBtn,
+              padding: "3px 8px",
+              overflowWrap: "anywhere",
+              textAlign: "left",
+            }}
+            {...noTranslate()}
+          >
+            {group}
+          </button>
+        ))}
+      </div>
+    </>
   );
 }

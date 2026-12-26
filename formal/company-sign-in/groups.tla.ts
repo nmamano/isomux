@@ -8,6 +8,8 @@ import {
   afterRefusal,
   afterSignIn,
   entryOf,
+  groupDecidesRole,
+  ownerCanComeIn,
   roleAfter,
   settleCheck,
   standingOf,
@@ -51,10 +53,12 @@ let rules: CompanyRules = {
   onlyCompany: false,
   issuer: "idp",
   clientKey: "c",
+  groupsKey: "g",
   allowedGroups: ["users"],
   ownersGroup: null,
   autoMembers: true,
 };
+let signedIn: Record<Id, boolean> = { olga: true, anna: true };
 let count = { settings: 0, byHand: 0 };
 let told = false; // "the last owner is not in the owners group"
 
@@ -77,7 +81,21 @@ const standing = (id: Id) =>
     unreadable: false,
     now: 0,
   });
-const openOwner = (id: Id) => roles[id] === "owner" && standing(id) === "open";
+// An owner who is in now, and can do something by hand.
+const ownerIsIn = (id: Id) =>
+  roles[id] === "owner" && standing(id) === "open" && signedIn[id];
+const mayComeIn = (id: Id) =>
+  roles[id] === "owner" &&
+  ownerCanComeIn({
+    standing: standing(id),
+    signedIn: signedIn[id],
+    record: records[id] ?? undefined,
+    rules,
+  });
+const refuse = (id: Id) => {
+  records = { ...records, [id]: afterRefusal(records[id]!) };
+  signedIn = { ...signedIn, [id]: false };
+};
 const claims = (id: Id): Groups =>
   tooMany[id]
     ? "too-many"
@@ -89,17 +107,21 @@ const allowed = (id: Id): "yes" | "no" | "cannot tell" => {
   return !allowedGroups || inGroups[id].users ? "yes" : "no";
 };
 const applyRole = (id: Id, inOwnersGroup: boolean) => {
+  const other = others[id];
   last = {
     id,
     before: roles[id],
     inOwners: inGroups[id].owners,
-    another: roles[others[id]] === "owner" && !refused[others[id]],
+    another:
+      roles[other] === "owner" &&
+      !refused[other] &&
+      (signedIn[other] || records[other] !== null),
   };
   const after = roleAfter({
     role: roles[id],
     inOwnersGroup,
     rules,
-    otherOpenOwner: openOwner(others[id]),
+    otherOpenOwner: mayComeIn(other),
   });
   roles = { ...roles, [id]: after.role };
   told = after.tellOwners;
@@ -122,14 +144,13 @@ export const checked = (id: Id) => {
   if (records[id]?.account && allowed(id) === "no")
     refused = { ...refused, [id]: true };
   const result = settleCheck({
-    answer: { kind: "groups", groups: claims(id) },
+    answer: { kind: "groups", groups: claims(id), groupsKey: "g" },
     sent: token,
     stored: token,
     record: records[id] ?? undefined,
     rules,
   });
-  if (result.do === "refuse")
-    records = { ...records, [id]: afterRefusal(records[id]!) };
+  if (result.do === "refuse") refuse(id);
   if (result.do !== "good") return;
   records = { ...records, [id]: afterGood(records[id]!, 0) };
   applyRole(id, result.inOwnersGroup);
@@ -141,12 +162,17 @@ export const signIn = (id: Id) => {
     refused = { ...refused, [id]: allowed(id) === "no" };
   const entry = entryOf(claims(id), rules);
   if (!entry.ok) {
-    if (entry.reason === "not_in_group")
-      records = { ...records, [id]: afterRefusal(records[id]) };
+    if (entry.reason === "not_in_group") refuse(id);
     return;
   }
   records = { ...records, [id]: fresh };
+  signedIn = { ...signedIn, [id]: true };
   applyRole(id, entry.inOwnersGroup);
+};
+export const signOut = (id: Id) => {
+  if (!signedIn[id]) return;
+  last = null;
+  signedIn = { ...signedIn, [id]: false };
 };
 export const setAllowed = (everyone: boolean) => {
   if (count.settings === SETTINGS) return;
@@ -162,20 +188,20 @@ export const setOwnersGroup = (set: boolean) => {
   count = { ...count, settings: count.settings + 1 };
   rules = { ...rules, ownersGroup: set ? "owners" : null };
 };
-// By hand, by an owner who is in. While an owners group is set, the role of a
-// member with a company account cannot be changed by hand.
+// By hand, by an owner who is in. No role that the owners group decides, and
+// one owner stays signed in.
 export const setRole = (id: Id, role: Role) => {
   if (count.byHand === BY_HAND || roles[id] === role) return;
-  if (!openOwner("olga") && !openOwner("anna")) return;
-  if (rules.ownersGroup !== null && records[id]?.account) return;
-  if (role === "member" && !openOwner(others[id])) return;
+  if (!ownerIsIn("olga") && !ownerIsIn("anna")) return;
+  if (groupDecidesRole({ record: records[id] ?? undefined, rules })) return;
+  if (role === "member" && !ownerIsIn(others[id])) return;
   last = null;
   count = { ...count, byHand: count.byHand + 1 };
   roles = { ...roles, [id]: role };
 };
 export const exempt = (id: Id) => {
   if (count.byHand === BY_HAND || records[id]?.exempt) return;
-  if (!openOwner("olga") && !openOwner("anna")) return;
+  if (!ownerIsIn("olga") && !ownerIsIn("anna")) return;
   last = null;
   refused = { ...refused, [id]: false };
   count = { ...count, byHand: count.byHand + 1 };

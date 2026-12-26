@@ -21,6 +21,7 @@ import {
   type AccountRecord,
   type CheckAnswer,
   type CompanyRules,
+  type Groups,
   type StoredToken,
   type WayIn,
 } from "../../server/company-sign-in/rules.ts";
@@ -32,6 +33,8 @@ const SIGN_INS: number = 1;
 const CHECKS: number = 2;
 const SWITCHES: number = 0; // the switch, each way
 const NEW_CLIENTS: number = 0;
+const EVERYONE: boolean = false; // no group rule at first
+const GROUP_RULES: number = 0; // changes of the group rule
 const OWNER_ACTS: number = 0; // disconnect, revoke, mark
 const ADMIN_LINKS: number = 0;
 const REQUESTS: number = 0; // requests that wait between "allowed" and the write
@@ -80,7 +83,8 @@ let rules: CompanyRules = {
   onlyCompany: ONLY_COMPANY,
   issuer: "idp",
   clientKey: "c0",
-  allowedGroups: ["users"],
+  groupsKey: "g0",
+  allowedGroups: EVERYONE ? null : ["g0 users"],
   ownersGroup: null,
   autoMembers: false,
 };
@@ -98,7 +102,8 @@ let check: {
   fine: boolean;
   signIns: number;
 } | null = null;
-let exchange: { token: StoredToken; groups: string[] } | null = null;
+let exchange: { token: StoredToken; groups: string[]; key: string } | null =
+  null;
 // A request of Anna's that was allowed and did not write yet.
 let request: "link" | "api-token" | null = null;
 let adminLink = false;
@@ -109,6 +114,7 @@ let count = {
   checks: 0,
   switches: 0,
   clients: 0,
+  groupRules: 0,
   acts: 0,
   links: 0,
   requests: 0,
@@ -168,7 +174,12 @@ const opens = (way: WayIn, fromAdminSocket = false) =>
     fromAdminSocket,
   });
 const idle = () => writes.length === 0;
-const groupsNow = () => (person.inGroup ? ["users"] : []);
+// A claim has its own name for the group.
+const groupsNow = () => (person.inGroup ? [`${rules.groupsKey} users`] : []);
+// What the group rule of now says of these groups, apart from entryOf().
+const allowed = (groups: Groups) =>
+  !rules.allowedGroups || groups.includes(rules.allowedGroups[0]);
+const hash = () => `${rules.clientKey} ${rules.groupsKey}`;
 const mint = (clientKey: string): StoredToken => {
   minted = minted + 1;
   valid = [...valid, `t${minted}`];
@@ -205,7 +216,8 @@ const learn = (news: Partial<Facts>) => {
   fact = { ...fact, ...news };
 };
 // Whether the provider lets Anna in now, and since when it does not.
-const mayEnter = () => person.active && person.inGroup;
+const mayEnter = () =>
+  person.active && (person.inGroup || !rules.allowedGroups);
 const noteGone = () => {
   goneAt = mayEnter() ? null : (goneAt ?? now());
 };
@@ -316,10 +328,16 @@ export const checkSent = () => {
   }
   valid = valid.filter((t) => t !== token!.token);
   const next = mint(token!.clientKey);
+  // Without a rule for groups the office does not read them.
+  const read = rules.allowedGroups !== null;
   check = {
     sent: token!,
     next,
-    answer: { kind: "groups", groups: groupsNow() },
+    answer: {
+      kind: "groups",
+      groups: read ? groupsNow() : [],
+      groupsKey: read ? rules.groupsKey : null,
+    },
     ...ghost,
   };
 };
@@ -344,8 +362,12 @@ export const checkAnswers = (arrives: boolean) => {
     fact.connected &&
     !fact.refused &&
     sent.clientKey === rules.clientKey &&
-    check.signIns === signIns;
-  const yes = answer.kind === "groups" && answer.groups.includes("users");
+    check.signIns === signIns &&
+    // It says nothing about a group rule that came after it was sent.
+    (answer.kind !== "groups" ||
+      !rules.allowedGroups ||
+      answer.groupsKey === rules.groupsKey);
+  const yes = answer.kind === "groups" && allowed(answer.groups);
   if (check.next) lostAnswer = true;
   if (news && yes) learn({ okAt: now() });
   if (news && !yes) {
@@ -372,35 +394,34 @@ export const signInComesBack = () => {
   if (exchange || !person.active || !rules.on || count.signIns === SIGN_INS)
     return;
   bump("signIns");
-  exchange = { token: mint(rules.clientKey), groups: groupsNow() };
+  exchange = {
+    token: mint(rules.clientKey),
+    groups: groupsNow(),
+    key: hash(),
+  };
 };
 export const signInSettles = () => {
   if (!exchange || !idle() || unreadable) return;
-  const { token, groups } = exchange;
+  const { token, groups, key } = exchange;
   exchange = null;
   const holder = mem.record?.account === ACCOUNT;
   const result = settleCallback({
     purpose: { kind: "sign-in" },
-    usedProviderHash: token.clientKey,
-    providerHash: rules.on ? rules.clientKey : null,
+    usedProviderHash: key,
+    providerHash: rules.on ? hash() : null,
     entry: entryOf(groups, rules),
     who: holder
       ? { kind: "member", id: "anna", by: "account" }
       : { kind: "new" },
     sessionMember: null,
   });
-  if (
-    fact.connected &&
-    rules.on &&
-    token.clientKey === rules.clientKey &&
-    !groups.includes("users")
-  ) {
+  if (fact.connected && rules.on && key === hash() && !allowed(groups)) {
     learn({ refused: true });
     adminIn = false;
   }
   if (result.do === "refuse" && !mem.record!.refused) refuse(false);
   if (result.do !== "sign-in") return;
-  if (!groups.includes("users")) letIn = true;
+  if (!allowed(groups)) letIn = true;
   signingIn = {
     ...mem,
     token,
@@ -454,6 +475,15 @@ export const newClient = () => {
   if (!idle() || count.clients === NEW_CLIENTS) return;
   bump("clients");
   rules = { ...rules, clientKey: `c${count.clients}` };
+};
+// The owner chooses the group, or takes another claim with its own name for it.
+export const groupRule = (what: "group" | "claim") => {
+  if (!idle() || count.groupRules === GROUP_RULES) return;
+  if (what === "group" && rules.allowedGroups) return;
+  bump("groupRules");
+  const groupsKey = what === "claim" ? "g1" : rules.groupsKey;
+  rules = { ...rules, groupsKey, allowedGroups: [`${groupsKey} users`] };
+  noteGone();
 };
 const act = () => {
   if (!idle() || unreadable || count.acts === OWNER_ACTS) return false;

@@ -80,7 +80,12 @@ import {
   type ArchivedConnections,
   type RemovedMember,
 } from "./removed-members.ts";
-import type { HandlerErrorStatus, RouteHandler } from "./routes/executor.ts";
+import {
+  fail,
+  type HandlerErrorStatus,
+  type RouteHandler,
+} from "./routes/executor.ts";
+import { companyWaitingHandlers } from "./routes/handlers/company-waiting.ts";
 import { usersHandlers, type UsersDeps } from "./routes/handlers/users.ts";
 import { removeManagedUserEnv } from "./user-env.ts";
 import {
@@ -103,6 +108,12 @@ import {
   wouldDeleteLeaveNoOwner,
 } from "./open-owners.ts";
 import { noteStandings } from "./company-sign-in/check.ts";
+import {
+  isRoleByGroup,
+  ROLE_BY_GROUP_REASON,
+  setRoleWriter,
+} from "./company-sign-in/group-roles.ts";
+import { setNewMemberOffice } from "./company-sign-in/new-member.ts";
 import { webhookRegistry } from "./webhooks/registry.ts";
 import {
   ENTERPRISE_ERROR_CODES,
@@ -377,6 +388,8 @@ function passMemberRecordsToHeir(
   }
 }
 
+type MemberChanges = Parameters<UsersDeps["update"]>[0]["changes"];
+
 export function createUsersRoutes(
   deps: UsersRoutesDeps,
 ): Record<string, RouteHandler> {
@@ -410,6 +423,170 @@ export function createUsersRoutes(
     afterMemberPackSaved,
     memberOsUserRun,
   } = deps;
+  // The two halves of a change of a member's record, for users.update and for a
+  // role by the owners group of company sign-in. The write, with what the change
+  // is compared with: no await, so a demote runs it in the auth mutex. The
+  // caller checked the change.
+  function writeMemberChange(pre: UserRecord, changes: MemberChanges) {
+    const roleChanged = changes.role !== undefined && changes.role !== pre.role;
+    const audienceMayChange =
+      roleChanged ||
+      changes.pack !== undefined ||
+      changes.allowedRooms !== undefined;
+    const appAudienceBefore = audienceMayChange
+      ? snapshotAppVisibility(() => true)
+      : null;
+    const webhookAudienceBefore = audienceMayChange
+      ? snapshotWebhookAudience(() => true)
+      : null;
+    const accessible = accessibleRoomIdsFor(
+      { ...pre, role: changes.role ?? pre.role },
+      changes.allowedRooms,
+    );
+    // Record fields, and a member's pack and room grants with the
+    // atomic notif/push clamp over the new accessible set. View prefs
+    // stay on view.*. Resolve by id so a rename can't strand the write.
+    const reclamped = audienceMayChange
+      ? clampViewFields(accessible, pre, {})
+      : null;
+    const result = updateUserById(pre.id, {
+      role: changes.role,
+      ...(changes.allowedRooms !== undefined
+        ? { allowedRooms: changes.allowedRooms }
+        : {}),
+      ...(changes.pack !== undefined ? { pack: changes.pack } : {}),
+      ...(reclamped
+        ? {
+            notifRooms: reclamped.notifRooms,
+            pushRooms: reclamped.pushRooms,
+          }
+        : {}),
+      name: changes.name,
+      memberPrompt: changes.memberPrompt,
+      avatarColor: changes.avatarColor,
+      avatarVariant: changes.avatarVariant,
+    });
+    if (!result.ok) return result;
+    return {
+      ok: true as const,
+      user: result.user,
+      pre,
+      roleChanged,
+      audienceMayChange,
+      accessible,
+      appAudienceBefore,
+      webhookAudienceBefore,
+    };
+  }
+
+  // What follows the write, outside the mutex. `username`: the name that the
+  // caller knows the member by.
+  function afterMemberChange(
+    written: Extract<ReturnType<typeof writeMemberChange>, { ok: true }>,
+    changes: MemberChanges,
+    username: string,
+  ): void {
+    const {
+      user,
+      pre,
+      roleChanged,
+      audienceMayChange,
+      accessible,
+      appAudienceBefore,
+      webhookAudienceBefore,
+    } = written;
+    // A role change already re-projected the subject's sockets (session,
+    // owner room list, rooms, board, cronjobs) through the users.ts access
+    // hook inside updateUserById.
+    const renamed = username.toLowerCase() !== user.name.toLowerCase();
+    // Condition the PUBLIC refresh on an actual public-field delta.
+    // users.update can touch PUBLIC fields or PRIVATE-only ones. UserPublicWire
+    // is id|name|role|avatarColor|avatarVariant|createdAt, and of those this
+    // route mutates only role/name/avatarColor/avatarVariant; prompt is private.
+    // A private-only edit changes nothing in the public projection, so a public
+    // user_updated/users_list would be a pure timing signal that the record
+    // changed - the leak setAccess avoids. Mirror setAccess: owners always get
+    // the full record via the owners-only admin event and the subject via its
+    // own self event; the all-audience public channels fire ONLY when a public
+    // field actually changed. (`pre` is the pre-image: updateUserById writes a
+    // new record, it does not mutate the object getUserById returned.)
+    const publicChanged =
+      roleChanged ||
+      user.name !== pre.name ||
+      user.avatarColor !== pre.avatarColor ||
+      user.avatarVariant !== pre.avatarVariant;
+    // An owner who is a member now: the rule closed their door already
+    // (publicOwnerRefused); this cuts strangers off and moves the apps out.
+    if (roleChanged && user.role === "member")
+      unpublishAppsOfFormerOwner(user.id, announceApp);
+    // The name snapshots on the member's agents, schedules and hooks follow
+    // the rename. The rename is written: a failure here must not answer an
+    // error.
+    if (user.name !== pre.name) {
+      try {
+        agentManager.renameManager(user.id, user.name);
+        for (const job of cronjobManager.listCronjobs())
+          if (job.userId === user.id && job.username !== user.name)
+            cronjobManager.setCronjobOwner(job.id, user.id, user.name);
+        for (const hook of webhookRegistry.syncOwnerNames((id) =>
+          id === user.id ? user.name : undefined,
+        ))
+          announceWebhookUpdate(hook);
+      } catch (err) {
+        console.error(
+          `[users] the rename of ${user.id} did not reach every snapshot:`,
+          err,
+        );
+      }
+    }
+    if (publicChanged) {
+      emitUserUpdated(user, renamed ? username : undefined);
+      emitUsersList();
+      // Invite rows name a member by the current name: re-send them so the
+      // open lists match the new name.
+      if (user.name !== pre.name) emitInvitesList();
+    } else {
+      emitPrivateUserRecord(user);
+    }
+    const presenceTouched = refreshPresenceForUser(
+      user.id,
+      {
+        name: user.name,
+        avatarColor: user.avatarColor,
+        avatarVariant: user.avatarVariant,
+      },
+      audienceMayChange ? accessible : undefined,
+    );
+    if (audienceMayChange) {
+      if (appAudienceBefore) announceAppAudienceChanges(appAudienceBefore);
+      if (webhookAudienceBefore) {
+        announceWebhookAudienceChanges(webhookAudienceBefore);
+      }
+    }
+    if (presenceTouched || audienceMayChange) pushPresenceListToEachWs();
+    if (
+      user.avatarColor !== pre.avatarColor ||
+      user.avatarVariant !== pre.avatarVariant
+    )
+      stepsChanged();
+    // As setAccess: the member's agents move down, their apps stop and
+    // their pages reload.
+    if (changes.pack !== undefined) afterMemberPackSaved(user.id);
+    if (roleChanged) noteStandings();
+  }
+
+  setNewMemberOffice({
+    rooms: () => agentManager.getOrdinaryRooms().map((room) => room.id),
+    membersChanged: emitUsersList,
+  });
+  setRoleWriter((userId, role) => {
+    const pre = getUserById(userId);
+    if (!pre) throw new Error("the member is gone");
+    const written = writeMemberChange(pre, { role });
+    if (!written.ok) throw new Error(written.error);
+    return () => afterMemberChange(written, { role }, written.user.name);
+  });
+
   // After the agent transfers, a deleted member's apps that did not move with
   // a live agent (an app of an agent killed before, one registered in the
   // browser) pass to the heir too, stopped (task cfcb76f8), as schedules and
@@ -585,7 +762,7 @@ export function createUsersRoutes(
   // mirroring the retired WS arms. Role/self authz is the route guard's
   // (selfOrOwner / officeOwner); the two delete preconditions add owner!=self +
   // not-last-owner.
-  return usersHandlers({
+  const usersDeps: UsersDeps = {
     readPinned: (username) => {
       const user = getUser(username);
       return user ? (user.pinnedAgents ?? []) : null;
@@ -771,6 +948,21 @@ export function createUsersRoutes(
             error: "Only an office owner can change a member's access.",
           };
       }
+      const byGroup = () => {
+        const current = getUserById(target.id)?.role;
+        return changes.role !== undefined &&
+          changes.role !== current &&
+          isRoleByGroup(target.id)
+          ? {
+              ok: false as const,
+              status: 409 as const,
+              code: "role_by_group",
+              error: ROLE_BY_GROUP_REASON,
+            }
+          : null;
+      };
+      const refused = byGroup();
+      if (refused) return refused;
       // Before the session lockout check, so a sole owner gets this answer.
       if (changes.role === "member" && wouldDeleteLeaveNoOwner(target.id)) {
         return {
@@ -807,6 +999,9 @@ export function createUsersRoutes(
             version: versionOf(pre.memberPrompt ?? ""),
           };
         }
+        // Again: a demote waited for the mutex.
+        const refused = byGroup();
+        if (refused) return refused;
         if (changes.role === "member" && wouldDeleteLeaveNoOwner(pre.id)) {
           return {
             ok: false as const,
@@ -861,42 +1056,7 @@ export function createUsersRoutes(
             error: `These agents cannot run at this pack's highest agent level with their engine and model: ${stuck.map((agent) => agent.name).join(", ")}. Change their engine or model, give them another manager, or kill them first.`,
           };
         }
-        const roleChanged =
-          changes.role !== undefined && changes.role !== pre.role;
-        const audienceMayChange = roleChanged || accessChange;
-        const appAudienceBefore = audienceMayChange
-          ? snapshotAppVisibility(() => true)
-          : null;
-        const webhookAudienceBefore = audienceMayChange
-          ? snapshotWebhookAudience(() => true)
-          : null;
-        const accessible = accessibleRoomIdsFor(
-          { ...pre, role },
-          changes.allowedRooms,
-        );
-        // Record fields, and a member's pack and room grants with the
-        // atomic notif/push clamp over the new accessible set. View prefs
-        // stay on view.*. Resolve by id so a rename can't strand the write.
-        const reclamped = audienceMayChange
-          ? clampViewFields(accessible, pre, {})
-          : null;
-        const result = updateUserById(pre.id, {
-          role: changes.role,
-          ...(changes.allowedRooms !== undefined
-            ? { allowedRooms: changes.allowedRooms }
-            : {}),
-          ...(changes.pack !== undefined ? { pack: changes.pack } : {}),
-          ...(reclamped
-            ? {
-                notifRooms: reclamped.notifRooms,
-                pushRooms: reclamped.pushRooms,
-              }
-            : {}),
-          name: changes.name,
-          memberPrompt: changes.memberPrompt,
-          avatarColor: changes.avatarColor,
-          avatarVariant: changes.avatarVariant,
-        });
+        const result = writeMemberChange(pre, changes);
         if (!result.ok) {
           const taken = /already exists/i.test(result.error);
           return {
@@ -906,16 +1066,7 @@ export function createUsersRoutes(
             error: result.error,
           };
         }
-        return {
-          ok: true as const,
-          user: result.user,
-          pre,
-          roleChanged,
-          audienceMayChange,
-          accessible,
-          appAudienceBefore,
-          webhookAudienceBefore,
-        };
+        return result;
       };
       const written =
         changes.role === "member" && target.role === "owner"
@@ -930,98 +1081,13 @@ export function createUsersRoutes(
         };
       }
       if (!written.ok) return written;
-      const {
-        user,
-        pre,
-        roleChanged,
-        audienceMayChange,
-        accessible,
-        appAudienceBefore,
-        webhookAudienceBefore,
-      } = written;
+      const { user } = written;
       // An agent's answer has no user record, so createdResource cannot
       // find the id: every caller's row names the member by id here.
       noteAuditTarget(user.id);
       if (changes.memberPrompt !== undefined)
         notePromptContent(user.memberPrompt);
-      // A role change already re-projected the subject's sockets (session,
-      // owner room list, rooms, board, cronjobs) through the users.ts access
-      // hook inside updateUserById.
-      const renamed = username.toLowerCase() !== user.name.toLowerCase();
-      // Condition the PUBLIC refresh on an actual public-field delta.
-      // users.update can touch PUBLIC fields or PRIVATE-only ones. UserPublicWire
-      // is id|name|role|avatarColor|avatarVariant|createdAt, and of those this
-      // route mutates only role/name/avatarColor/avatarVariant; prompt is private.
-      // A private-only edit changes nothing in the public projection, so a public
-      // user_updated/users_list would be a pure timing signal that the record
-      // changed - the leak setAccess avoids. Mirror setAccess: owners always get
-      // the full record via the owners-only admin event and the subject via its
-      // own self event; the all-audience public channels fire ONLY when a public
-      // field actually changed. (`pre` is the pre-image: updateUserById writes a
-      // new record, it does not mutate the object getUserById returned.)
-      const publicChanged =
-        roleChanged ||
-        user.name !== pre.name ||
-        user.avatarColor !== pre.avatarColor ||
-        user.avatarVariant !== pre.avatarVariant;
-      // An owner who is a member now: the rule closed their door already
-      // (publicOwnerRefused); this cuts strangers off and moves the apps out.
-      if (roleChanged && user.role === "member")
-        unpublishAppsOfFormerOwner(user.id, announceApp);
-      // The name snapshots on the member's agents, schedules and hooks follow
-      // the rename. The rename is written: a failure here must not answer an
-      // error.
-      if (user.name !== pre.name) {
-        try {
-          agentManager.renameManager(user.id, user.name);
-          for (const job of cronjobManager.listCronjobs())
-            if (job.userId === user.id && job.username !== user.name)
-              cronjobManager.setCronjobOwner(job.id, user.id, user.name);
-          for (const hook of webhookRegistry.syncOwnerNames((id) =>
-            id === user.id ? user.name : undefined,
-          ))
-            announceWebhookUpdate(hook);
-        } catch (err) {
-          console.error(
-            `[users] the rename of ${user.id} did not reach every snapshot:`,
-            err,
-          );
-        }
-      }
-      if (publicChanged) {
-        emitUserUpdated(user, renamed ? username : undefined);
-        emitUsersList();
-        // Invite rows name a member by the current name: re-send them so the
-        // open lists match the new name.
-        if (user.name !== pre.name) emitInvitesList();
-      } else {
-        emitPrivateUserRecord(user);
-      }
-      const presenceTouched = refreshPresenceForUser(
-        user.id,
-        {
-          name: user.name,
-          avatarColor: user.avatarColor,
-          avatarVariant: user.avatarVariant,
-        },
-        audienceMayChange ? accessible : undefined,
-      );
-      if (audienceMayChange) {
-        if (appAudienceBefore) announceAppAudienceChanges(appAudienceBefore);
-        if (webhookAudienceBefore) {
-          announceWebhookAudienceChanges(webhookAudienceBefore);
-        }
-      }
-      if (presenceTouched || audienceMayChange) pushPresenceListToEachWs();
-      if (
-        user.avatarColor !== pre.avatarColor ||
-        user.avatarVariant !== pre.avatarVariant
-      )
-        stepsChanged();
-      // As setAccess: the member's agents move down, their apps stop and
-      // their pages reload.
-      if (changes.pack !== undefined) afterMemberPackSaved(user.id);
-      if (roleChanged) noteStandings();
+      afterMemberChange(written, changes, username);
       return { ok: true, user };
     },
     setAccess: async ({ username, allowedRooms, pack }) => {
@@ -1322,7 +1388,7 @@ export function createUsersRoutes(
       return refusal ?? { ok: true };
     }),
     removedList: () => listRemovedMembers().map(removedMemberWire),
-    restore: async ({ id, agents, actor, stillAllowed }) => {
+    restore: async ({ id, agents, actor, stillAllowed, withRecord }) => {
       const member = getRemovedMember(id);
       if (!member)
         return {
@@ -1363,7 +1429,10 @@ export function createUsersRoutes(
         mcpSources.servers.importFromArchive(id, connections.mcpServers);
         const back = restoreUserRecord(member.user);
         // Only with the record: a refused restore leaves the member closed.
-        if (back.ok) reopenMember(id);
+        if (back.ok) {
+          reopenMember(id);
+          withRecord?.();
+        }
         return back;
       });
       if (!seat.ok) return enterpriseRefusal(seat);
@@ -1407,5 +1476,21 @@ export function createUsersRoutes(
       return { ok: true };
     },
     attributionFor,
-  });
+  };
+  return {
+    ...usersHandlers(usersDeps),
+    ...companyWaitingHandlers({
+      restore: (input) => usersDeps.restore(input),
+      attributionFor,
+      async addWithSeat(add) {
+        const seat = await enterpriseSeats().takeSeat(add);
+        if (!seat.ok) {
+          const { status, code, error } = enterpriseRefusal(seat);
+          return fail(status, code, error);
+        }
+        if (seat.value) enterpriseSeats().release();
+        return seat.value;
+      },
+    }),
+  };
 }

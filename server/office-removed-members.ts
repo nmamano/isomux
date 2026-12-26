@@ -1,6 +1,7 @@
 // The removed members of this office (server/removed-members.ts is the store):
 // their delete for good, with every file they own, at boot, by the minute sweep
 // or by an owner. New cleanup for a member who is gone goes here.
+import { sweepCompanyRecords } from "./company-sign-in/accounts.ts";
 import { hostFor, memberShareOf } from "./member-hosts.ts";
 import { removeMemberShareFiles } from "./member-share-files.ts";
 import { hasOwner, listUsers, getUserById } from "./users.ts";
@@ -45,6 +46,7 @@ export function createRemovedMembers({ liveEmit }: OfficeRemovedMembersDeps) {
   function purgeRemovedMember(userId: string): void {
     dropRemovedMember(userId);
     if (getUserById(userId)) return;
+    sweepCompanyRecords();
     const sources = createMcpServerSources();
     sources.secrets.removeMember(userId);
     sources.servers.removeMember(userId);
@@ -96,6 +98,8 @@ export function createRemovedMembers({ liveEmit }: OfficeRemovedMembersDeps) {
     } catch (err) {
       console.error("[users] old provider homes were not swept:", err);
     }
+    // What a stop left, or a write that failed.
+    sweepCompanyRecords();
   }
 
   return {

@@ -1,4 +1,4 @@
-// The two cards of company sign-in in the owners' Inbox (task ab6183d8, part 2,
+// The cards of company sign-in in the owners' Inbox (task ab6183d8, part 2,
 // slice 3): when each opens, for whom, and when it closes.
 //
 // What this freezes:
@@ -13,11 +13,16 @@ import { describe, expect, it } from "bun:test";
 import {
   FAILING_CARD_AFTER_MS,
   PAUSED_CARD_EVERY_MS,
+  SEATS_CARD_EVERY_MS,
+  SECRET_CARD_BEFORE_MS,
+  WAITING_CARD_EVERY_MS,
   createOwnerCards,
 } from "./owner-cards.ts";
 import type { FailingCheck } from "./check.ts";
 import type { PausedMember } from "./paused.ts";
 import type { Standing } from "./rules.ts";
+import type { SeatRefusal } from "./seats.ts";
+import type { SecretEnd } from "./settings.ts";
 
 const MIN = 60_000;
 const OFFICE_WIDE = [
@@ -32,7 +37,8 @@ const ONE_MEMBER = [
   "earlier_client",
 ] as const;
 
-type Card = "paused" | "unchecked";
+type Card =
+  "paused" | "unchecked" | "keptOwner" | "seats" | "waiting" | "secret";
 interface User {
   id: string;
   role: "owner" | "member";
@@ -56,6 +62,7 @@ function rig() {
     paused: [] as PausedMember[],
     failing: [] as FailingCheck[],
     checks: { possible: true, good: true },
+    kept: null as string | null | undefined,
     now: 1_800_000_000_000,
     saves: true,
     // "<card> <person>": what is open now, and each one that opened.
@@ -64,6 +71,16 @@ function rig() {
     keys: new Set<string>(),
     texts: [] as string[],
     onChange: () => {},
+    // What seats.ts says.
+    seats: null as SeatRefusal | null | undefined,
+    noSeat(kind: SeatRefusal["kind"] = "full") {
+      r.seats = { kind, at: r.now };
+    },
+    // What waiting.ts says: undefined while the files cannot be read.
+    waits: [] as { told: boolean }[] | undefined,
+    comes: () => void r.waits!.push({ told: false }),
+    // What settings.ts says: undefined while the file cannot be read.
+    secret: null as SecretEnd | null | undefined,
     user: (id: string) => users.find((u) => u.id === id)!,
     refuse(id: string) {
       r.user(id).standing = "refused";
@@ -143,7 +160,24 @@ function rig() {
       for (const p of r.paused)
         if (p.standing === "refused" && ids.includes(p.userId)) p.told = true;
     },
-    pagers: { paused: pager("paused"), unchecked: pager("unchecked") },
+    keptOwner: () => r.kept,
+    seatRefusal: () => r.seats,
+    waiting: () =>
+      r.waits && {
+        any: r.waits.length > 0,
+        news: r.waits.some((w) => !w.told),
+      },
+    noteWaitingTold: () => r.waits?.forEach((w) => (w.told = true)),
+    secretEnd: () => r.secret,
+    noteSecretTold: (stage) => void (r.secret!.told = stage),
+    pagers: {
+      paused: pager("paused"),
+      unchecked: pager("unchecked"),
+      keptOwner: pager("keptOwner"),
+      seats: pager("seats"),
+      waiting: pager("waiting"),
+      secret: pager("secret"),
+    },
     now: () => r.now,
   });
   return r;
@@ -385,6 +419,329 @@ describe("the card that the office cannot check", () => {
     r.failing = [];
     r.checks.possible = false;
     expect(r.settle()).toEqual([]);
+  });
+});
+
+describe("the card of an owner who stays only as the last", () => {
+  it("opens once for each open owner, and closes when it is over", () => {
+    const r = rig();
+    r.user("omar").standing = "hold";
+    r.kept = "olga";
+    expect(r.settle()).toEqual(["keptOwner olga"]);
+    expect(r.settle(60)).toEqual(["keptOwner olga"]);
+    // It names nobody: the ask history keeps it for good.
+    expect(r.texts.join(" ")).not.toContain("olga");
+    r.kept = null;
+    expect(r.settle()).toEqual([]);
+    expect(r.opened).toHaveLength(1);
+  });
+
+  it("comes back after a dismiss only when it was over in between", () => {
+    const r = rig();
+    r.kept = "olga";
+    expect(r.settle()).toEqual(both("keptOwner"));
+    r.dismiss("keptOwner", "olga");
+    r.dismiss("keptOwner", "omar");
+    expect(r.settle(24 * 60)).toEqual([]);
+    r.kept = null;
+    r.settle();
+    r.kept = "olga";
+    expect(r.settle()).toEqual(both("keptOwner"));
+  });
+
+  it("stays over a restart until the office knows the groups again", () => {
+    const r = rig();
+    for (const card of both("keptOwner")) r.open.set(card, "");
+    r.kept = undefined;
+    expect(r.settle()).toEqual(both("keptOwner"));
+    r.kept = null;
+    expect(r.settle()).toEqual([]);
+  });
+
+  it("leaves a person who is no owner any more, and is tried again when it could not be saved", () => {
+    const r = rig();
+    r.kept = "olga";
+    r.saves = false;
+    expect(r.settle()).toEqual([]);
+    r.saves = true;
+    expect(r.settle()).toEqual(both("keptOwner"));
+    r.user("omar").role = "member";
+    expect(r.settle()).toEqual(["keptOwner olga"]);
+  });
+});
+
+describe("the card that no seat is free", () => {
+  const DAY = SEATS_CARD_EVERY_MS / MIN;
+  const dismissBoth = (r: ReturnType<typeof rig>) => {
+    r.dismiss("seats", "olga");
+    r.dismiss("seats", "omar");
+  };
+
+  it("opens for each open owner, and closes when the refusal is over", () => {
+    const r = rig();
+    expect(r.settle()).toEqual([]);
+    r.user("omar").standing = "refused";
+    r.noSeat();
+    expect(r.settle()).toEqual(["seats olga"]);
+    expect(r.settle(3 * DAY)).toEqual(["seats olga"]);
+    r.seats = null;
+    expect(r.settle()).toEqual([]);
+  });
+
+  it("comes at most once a day, and only for a person who was refused since", () => {
+    const r = rig();
+    r.noSeat();
+    r.settle();
+    dismissBoth(r);
+    // Nobody else came.
+    expect(r.settle(DAY + 60)).toEqual([]);
+    r.noSeat();
+    expect(r.settle()).toEqual(both("seats"));
+    dismissBoth(r);
+    r.now += 60 * MIN;
+    r.noSeat();
+    expect(r.settle()).toEqual([]);
+    expect(r.settle(DAY - 61)).toEqual([]);
+    expect(r.settle(1)).toEqual(both("seats"));
+  });
+
+  it("does not come twice a day also when a seat was free in between", () => {
+    const r = rig();
+    r.noSeat();
+    r.settle();
+    r.seats = null;
+    expect(r.settle(60)).toEqual([]);
+    r.noSeat();
+    expect(r.settle()).toEqual([]);
+    expect(r.settle(DAY)).toEqual(both("seats"));
+  });
+
+  it("comes also when the clock goes back", () => {
+    const r = rig();
+    r.noSeat();
+    r.settle();
+    dismissBoth(r);
+    r.now -= 10 * 60 * MIN;
+    r.noSeat();
+    expect(r.settle()).toEqual(both("seats"));
+  });
+
+  it("stays over a restart until the office knows more", () => {
+    const r = rig();
+    for (const card of both("seats")) r.open.set(card, "");
+    r.seats = undefined;
+    expect(r.settle()).toEqual(both("seats"));
+    r.seats = null;
+    expect(r.settle()).toEqual([]);
+  });
+
+  it("is tried again when it could not be saved, and tells the two reasons apart", () => {
+    const texts: string[][] = [];
+    for (const kind of ["full", "other"] as const) {
+      const r = rig();
+      r.saves = false;
+      r.noSeat(kind);
+      expect(r.settle()).toEqual([]);
+      r.saves = true;
+      expect(r.settle(1)).toEqual(both("seats"));
+      texts.push(r.texts.slice(0, 2));
+    }
+    expect(texts[0]).not.toEqual(texts[1]);
+  });
+});
+
+describe("the card of the people who wait", () => {
+  const EVERY = WAITING_CARD_EVERY_MS / MIN;
+  const dismissBoth = (r: ReturnType<typeof rig>) => {
+    r.dismiss("waiting", "olga");
+    r.dismiss("waiting", "omar");
+  };
+
+  it("opens for each open owner, and closes when nobody waits", () => {
+    const r = rig();
+    expect(r.settle()).toEqual([]);
+    r.user("omar").standing = "hold";
+    r.comes();
+    expect(r.settle()).toEqual(["waiting olga"]);
+    r.waits = [];
+    expect(r.settle()).toEqual([]);
+    expect([...r.keys]).toEqual(["company-sign-in:waiting"]);
+  });
+
+  it("tells of each person once, and is one for a crowd", () => {
+    const r = rig();
+    r.comes();
+    r.settle();
+    dismissBoth(r);
+    expect(r.settle(3 * EVERY)).toEqual([]);
+    r.comes();
+    expect(r.settle()).toEqual(both("waiting"));
+    r.dismiss("waiting", "olga");
+    r.comes();
+    // Who comes in the middle is told when the time is over.
+    expect(r.settle(EVERY - 1)).toEqual(["waiting omar"]);
+    expect(r.settle(1)).toEqual(both("waiting"));
+    dismissBoth(r);
+    expect(r.settle(3 * EVERY)).toEqual([]);
+  });
+
+  it("comes also when the clock goes back", () => {
+    const r = rig();
+    r.comes();
+    r.settle();
+    dismissBoth(r);
+    r.now -= 10 * 60 * MIN;
+    r.comes();
+    expect(r.settle()).toEqual(both("waiting"));
+  });
+
+  it("stays as it is while the files cannot be read, also over a restart", () => {
+    const r = rig();
+    for (const card of both("waiting")) r.open.set(card, "");
+    r.waits = undefined;
+    expect(r.settle()).toEqual(both("waiting"));
+    r.waits = [{ told: true }];
+    expect(r.settle()).toEqual(both("waiting"));
+    r.waits = [];
+    expect(r.settle()).toEqual([]);
+  });
+
+  it("is tried again when it could not be saved, or no owner is open", () => {
+    const r = rig();
+    r.comes();
+    r.saves = false;
+    expect(r.settle()).toEqual([]);
+    r.saves = true;
+    r.user("olga").standing = r.user("omar").standing = "hold";
+    expect(r.settle(1)).toEqual([]);
+    expect(r.waits).toEqual([{ told: false }]);
+    r.user("olga").standing = "open";
+    expect(r.settle(1)).toEqual(["waiting olga"]);
+  });
+});
+
+describe("the card of the client secret", () => {
+  const HOUR = 60;
+  const DAY = 24 * HOUR;
+  // The start of this day is so many days after the rig's clock, which stands at
+  // eight in the morning in UTC.
+  const START = Date.UTC(2027, 0, 15);
+  const day = (days: number) =>
+    new Date(START + days * DAY * MIN).toISOString().slice(0, 10);
+  const secret = (days: number): SecretEnd => ({ day: day(days), told: null });
+  const dismissBoth = (r: ReturnType<typeof rig>) => {
+    r.dismiss("secret", "olga");
+    r.dismiss("secret", "omar");
+  };
+
+  it("opens for each open owner 30 days before the day begins, and once more 7 days before", () => {
+    expect(SECRET_CARD_BEFORE_MS).toEqual({
+      month: 30 * DAY * MIN,
+      week: 7 * DAY * MIN,
+    });
+    const r = rig();
+    r.secret = secret(31);
+    // 16 hours to the start of the 30th day before.
+    expect(r.settle()).toEqual([]);
+    expect(r.settle(16 * HOUR - 1)).toEqual([]);
+    expect(r.settle(1)).toEqual(both("secret"));
+    expect([...r.keys]).toEqual(["company-sign-in:secret"]);
+    expect(r.texts.join()).toContain("Feb 15, 2027");
+    dismissBoth(r);
+    expect(r.settle(23 * DAY - 1)).toEqual([]);
+    expect(r.settle(1)).toEqual(both("secret"));
+    dismissBoth(r);
+    expect(r.settle(6 * DAY)).toEqual([]);
+    expect(r.settle(2 * DAY)).toEqual([]);
+    expect(r.opened).toHaveLength(4);
+  });
+
+  it("is one card when the office first looks in the last 7 days, or nobody dismissed the first", () => {
+    const late = rig();
+    late.secret = secret(5);
+    expect(late.settle()).toEqual(both("secret"));
+    dismissBoth(late);
+    expect(late.settle(DAY)).toEqual([]);
+    const open = rig();
+    open.secret = secret(20);
+    open.settle();
+    expect(open.settle(14 * DAY)).toEqual(both("secret"));
+    expect(open.opened).toHaveLength(2);
+    expect(open.secret.told).toBe("week");
+  });
+
+  it("closes when there is no day any more, or one that is far away", () => {
+    for (const then of [null, secret(90)]) {
+      const r = rig();
+      r.secret = secret(20);
+      expect(r.settle()).toEqual(both("secret"));
+      r.secret = then;
+      expect(r.settle(1)).toEqual([]);
+      r.secret = secret(20);
+      expect(r.settle(1)).toEqual(both("secret"));
+    }
+  });
+
+  it("stays after the day, which opens none", () => {
+    const r = rig();
+    r.secret = secret(5);
+    r.settle();
+    expect(r.settle(10 * DAY)).toEqual(both("secret"));
+    for (const over of [0, -1, -400]) {
+      const late = rig();
+      late.secret = secret(over);
+      expect([over, late.settle()]).toEqual([over, []]);
+      expect(late.secret.told).toBeNull();
+    }
+    // The office was off since the first card.
+    const off = rig();
+    off.secret = { ...secret(-1), told: "month" };
+    expect(off.settle()).toEqual([]);
+    // One that names another day is wrong now.
+    r.secret = secret(-3);
+    expect(r.settle(1)).toEqual([]);
+  });
+
+  it("names the new day when an owner corrects it", () => {
+    const r = rig();
+    r.secret = secret(20);
+    r.settle();
+    r.secret = secret(22);
+    expect(r.settle(1)).toEqual(both("secret"));
+    expect(r.open.get("secret olga")).toContain("Feb 6, 2027");
+    expect(r.open.get("secret olga")).not.toContain("Feb 4, 2027");
+  });
+
+  // A machine can start with a wrong clock and correct it later.
+  it("does not tell of the 30 days after the 7", () => {
+    const r = rig();
+    r.secret = { ...secret(20), told: "week" };
+    expect(r.settle()).toEqual([]);
+  });
+
+  it("stays as it is while the settings cannot be read, also over a restart", () => {
+    const r = rig();
+    for (const card of both("secret")) r.open.set(card, "");
+    r.secret = undefined;
+    expect(r.settle()).toEqual(both("secret"));
+    r.secret = { ...secret(20), told: "month" };
+    expect(r.settle()).toEqual(both("secret"));
+    r.secret = null;
+    expect(r.settle()).toEqual([]);
+  });
+
+  it("is tried again when it could not be saved, or no owner is open", () => {
+    const r = rig();
+    r.secret = secret(20);
+    r.saves = false;
+    expect(r.settle()).toEqual([]);
+    r.saves = true;
+    r.user("olga").standing = r.user("omar").standing = "refused";
+    expect(r.settle(1)).toEqual([]);
+    expect(r.secret.told).toBeNull();
+    r.user("omar").standing = "open";
+    expect(r.settle(1)).toEqual(["secret omar"]);
+    expect(r.secret.told).toBe("month");
   });
 });
 

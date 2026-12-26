@@ -162,7 +162,46 @@ export const BUGS: Record<string, Bug> = {
     config: "removals",
     breaks: "removedStaysOut",
     rules: cut(`  if (input.removedAccounts.includes(input.account))
-    return { kind: "removed", id: null };\n`),
+    return { kind: "removed", id: null, alike: (byEmail ?? byName)?.id ?? null };\n`),
+  },
+  connectOpensPurged: {
+    config: "addedAgain",
+    breaks: "purgedIsNobodys",
+    rules: cut(
+      `  if (who.kind === "removed") return { ok: false, reason: "account_removed" };\n`,
+    ),
+  },
+  cardKeepsPurged: {
+    config: "addedAgain",
+    breaks: "purgedIsNobodys",
+    model: [
+      [
+        `  purged = without(purged, account);
+  card = null;
+};
+export const cardRestores`,
+        `  card = null;
+};
+export const cardRestores`,
+      ],
+    ],
+  },
+  purgeTakesHeldAccount: {
+    config: "removals",
+    breaks: "purgedIsNobodys",
+    rules: [
+      [
+        `    (account) => !others.some((other) => other.account === account),`,
+        `    () => true || others,`,
+      ],
+    ],
+  },
+  cardConnectsAlikeOwner: {
+    config: "addedAgain",
+    breaks: "cardConnectsOnly",
+    rules: [
+      [`    member?.role === "member" &&`, `    member !== undefined &&`],
+    ],
   },
   // Disconnected, or marked, and then removed.
   forgetsDisconnected: {
@@ -210,7 +249,9 @@ export const BUGS: Record<string, Bug> = {
   forgetsRemovedName: {
     config: "removedNames",
     breaks: "namesakeAsks",
-    rules: [[`[...members, ...input.removed].find(`, `[...members].find(`]],
+    rules: cut(
+      ` ?? input.removed.find((member) => member.nameKey === input.nameKey)`,
+    ),
   },
   secondAnna: {
     config: "address",
@@ -229,10 +270,41 @@ export const BUGS: Record<string, Bug> = {
     breaks: "oneHolder",
     model: [
       [
-        `  const found = who(seat);\n  if (found.kind`,
-        `  const found = { kind: "new" } as Who;\n  if (found.kind`,
+        `  const result = settle(seat);
+  if (result.do === "sign-in") signInAs(result.member, seat, "email");`,
+        `  const result = { do: "newcomer" };`,
+      ],
+      [
+        `  if (decideNewcomer({ who: who(seat), rules: rules() }) !== "make")
+    card = seat;`,
+        `  if (decideNewcomer({ who: { kind: "new" }, rules: rules() }) !== "make")
+    card = seat;`,
       ],
     ],
+  },
+  seatOfEarlierProvider: {
+    config: "issuer",
+    breaks: "presentProvider",
+    model: [
+      [`    usedProviderHash: seat.issuer,`, `    usedProviderHash: issuer,`],
+    ],
+  },
+  cardRestoresNamesake: {
+    config: "removedNames",
+    breaks: "cardRestoresOnly",
+    rules: [
+      [
+        `    who.kind === "removed" && input.removed.some(({ id }) => id === who.id)`,
+        `    who.kind !== "new" && input.removed.some(({ id }) => id === who.id)`,
+      ],
+    ],
+  },
+  restoreForgetsAccount: {
+    config: "removals",
+    breaks: "recordsAreRight",
+    model: cut(`  if (records[id].account !== account)
+    setRecord(id, afterOwnerConnects({ record: records[id], account, issuer }));
+`),
   },
   disconnectEndsPause: {
     config: "address",
@@ -415,6 +487,23 @@ export const BUGS: Record<string, Bug> = {
       ],
     ],
   },
+  judgesUnreadGroups: {
+    config: "groupRules",
+    breaks: "openWhenGood",
+    rules: cut(
+      `  if (needed && answer.groupsKey !== rules.groupsKey) return { do: "ask-again" };\n`,
+    ),
+  },
+  asksOnlyWhetherRead: {
+    config: "groupRules",
+    breaks: "openWhenGood",
+    rules: [
+      [
+        `if (needed && answer.groupsKey !== rules.groupsKey)`,
+        `if (needed && answer.groupsKey === null)`,
+      ],
+    ],
+  },
   noAnswerRefuses: {
     config: "check",
     breaks: "openWhenGood",
@@ -507,8 +596,29 @@ export const BUGS: Record<string, Bug> = {
     breaks: "ownersGroupDecides",
     model: [
       [
-        `otherOpenOwner: openOwner(others[id])`,
-        `otherOpenOwner: roles[others[id]] === "owner"`,
+        `otherOpenOwner: mayComeIn(other)`,
+        `otherOpenOwner: roles[other] === "owner"`,
+      ],
+    ],
+  },
+  // Open, but with no session, no account and no mark.
+  shutOutOwnerCounts: {
+    config: "lastOwner",
+    breaks: "ownersGroupDecides",
+    rules: [
+      [
+        `  return !!record?.account && record.issuer === rules.issuer;\n}\n\n// Whether the owners`,
+        `  return true;\n}\n\n// Whether the owners`,
+      ],
+    ],
+  },
+  signedOutOwnerIsGone: {
+    config: "groups",
+    breaks: "ownersGroupDecides",
+    rules: [
+      [
+        `  return !!record?.account && record.issuer === rules.issuer;\n}\n\n// Whether the owners`,
+        `  return false;\n}\n\n// Whether the owners`,
       ],
     ],
   },

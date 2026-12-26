@@ -13,15 +13,7 @@
 // What a pause ends is in company-sign-in-pause.test.ts. The decisions
 // themselves are searched in formal/company-sign-in. Zero LLM.
 
-import {
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  mock,
-  spyOn,
-} from "bun:test";
+import { afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { handleRevoke } from "../admin-socket.ts";
@@ -31,14 +23,13 @@ import {
   stopCompanyChecks,
 } from "../company-sign-in/check.ts";
 import { lockOfficeNow, resetOfficeLockGate } from "../office-lock-gate.ts";
-import type { CompanyRules } from "../company-sign-in/rules.ts";
-import * as companySettings from "../company-sign-in/settings.ts";
 import {
   Browser,
   ENTRA,
   GOOGLE,
   OKTA,
   api,
+  chooseAccess,
   connectedOffice,
   fx,
   heldTokens,
@@ -60,19 +51,8 @@ import type { Faults, TokenError } from "./oidc-test-provider.ts";
 const HOUR = 60;
 
 beforeAll(warmUp, 30_000);
-afterEach(async () => {
-  mock.restore();
-  await resetCompanyFixture();
-});
+afterEach(resetCompanyFixture);
 
-// The group settings come with part 3; the check reads them now.
-function rulesAre(over: Partial<CompanyRules>): void {
-  const real = companySettings.companyRules;
-  spyOn(companySettings, "companyRules").mockImplementation(() => {
-    const rules = real();
-    return rules === "unreadable" ? rules : { ...rules, ...over };
-  });
-}
 function gate(): { closed: Promise<void>; open: () => void } {
   let open = () => {};
   const closed = new Promise<void>((done) => (open = done));
@@ -298,7 +278,7 @@ describe("the check: the answers", () => {
 
 describe("the check: the groups", () => {
   it("asks the userinfo only for groups that the ID token lacks", async () => {
-    const { p, sessions } = await connectedOffice(["Anna"]);
+    const { srv, owner, p, sessions } = await connectedOffice(["Anna"]);
     const calls = async (faults: Faults) => {
       p.faults = faults;
       p.requests.length = 0;
@@ -309,17 +289,19 @@ describe("the check: the groups", () => {
     };
     const lacking = { idToken: { groups: undefined } };
     expect(await calls(lacking)).toBe(0);
-    rulesAre({ allowedGroups: ["staff"] });
+    await chooseAccess(srv, owner, { allowedGroups: ["staff"] });
     expect(await calls({})).toBe(0);
     expect(await calls(lacking)).toBe(1);
-    mock.restore();
-    rulesAre({ ownersGroup: "staff" });
+    await chooseAccess(srv, owner, {
+      allowedGroups: null,
+      ownersGroup: "staff",
+    });
     expect(await calls(lacking)).toBe(1);
   });
 
   it("has the new refresh token on disk before the userinfo answers, and loses nobody when it does not", async () => {
-    const { srv, p, sessions } = await connectedOffice(["Anna"]);
-    rulesAre({ allowedGroups: ["staff"] });
+    const { srv, owner, p, sessions } = await connectedOffice(["Anna"]);
+    await chooseAccess(srv, owner, { allowedGroups: ["staff"] });
     const userinfo = gate();
     p.faults = { idToken: { groups: undefined }, down: undefined };
     p.hold = { userinfo: userinfo.closed };
@@ -340,8 +322,8 @@ describe("the check: the groups", () => {
   });
 
   it("pauses a member who left the groups, and keeps the new refresh token", async () => {
-    const { srv, p, sessions, people } = await connectedOffice(["Anna"]);
-    rulesAre({ allowedGroups: ["staff"] });
+    const { srv, owner, p, sessions, people } = await connectedOffice(["Anna"]);
+    await chooseAccess(srv, owner, { allowedGroups: ["staff"] });
     people.Anna.claims!.groups = ["guests"];
     await turnAfter(16);
     expect(signedIn(sessions.Anna)).toBeNull();
@@ -360,8 +342,8 @@ describe("the check: the groups", () => {
 
 // The provider answered with the groups there, as it does to a check.
 it("pauses a member whose own sign-in shows that they left the groups", async () => {
-  const { srv, p, sessions, people } = await connectedOffice(["Anna"]);
-  rulesAre({ allowedGroups: ["staff"] });
+  const { srv, owner, p, sessions, people } = await connectedOffice(["Anna"]);
+  await chooseAccess(srv, owner, { allowedGroups: ["staff"] });
   people.Anna.claims!.groups = ["guests"];
   const signIn = async () => {
     const b = new Browser(srv);
@@ -436,12 +418,12 @@ describe("the check: what comes between", () => {
   );
 
   it("goes by the group rules of the moment when the answer comes", async () => {
-    const { p, sessions } = await connectedOffice(["Anna"]);
+    const { srv, owner, p, sessions } = await connectedOffice(["Anna"]);
     const token = gate();
     p.holdToken = token.closed;
     const turn = turnAfter(16);
     await until(() => p.tokenRequestsHeld === 1);
-    rulesAre({ allowedGroups: ["another group"] });
+    await chooseAccess(srv, owner, { allowedGroups: ["another group"] });
     token.open();
     await turn;
     expect(signedIn(sessions.Anna)).toBeNull();
@@ -489,8 +471,8 @@ describe("the check: what comes between", () => {
 
 describe("the check: the stop and the start", () => {
   it("stops only when the new refresh token is on disk, and asks nothing more", async () => {
-    const { srv, p } = await connectedOffice(["Anna", "Bo"]);
-    rulesAre({ allowedGroups: ["staff"] });
+    const { srv, owner, p } = await connectedOffice(["Anna", "Bo"]);
+    await chooseAccess(srv, owner, { allowedGroups: ["staff"] });
     p.faults = { idToken: { groups: undefined } };
     const token = gate();
     p.holdToken = token.closed;

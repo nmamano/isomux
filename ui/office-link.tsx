@@ -53,6 +53,7 @@ const SECTION_LABEL: Record<LinkedSettingsSection, PlainMessageKey> = {
   signIn: "settings.part.signIn",
   mail: "settings.sidebar.mail",
   storage: "settings.sidebar.storage",
+  enterprise: "settings.sidebar.enterprise",
 };
 
 /** The catalog key of the page, tab or section a link opens. */

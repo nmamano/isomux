@@ -71,6 +71,7 @@ const rules: CompanyRules = {
   onlyCompany: false,
   issuer: ISSUER,
   clientKey: "client",
+  groupsKey: "g",
   allowedGroups: null,
   ownersGroup: null,
   autoMembers: true,

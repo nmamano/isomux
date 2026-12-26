@@ -4,12 +4,12 @@ Company sign-in lets members sign in with their company account (OpenID Connect;
 
 Each model is a TypeScript file with a state, steps and rules. `search.ts` runs every order of the steps, breadth first, from the first state to the last, and calls each rule on each state. No step limit cuts a search short: the constants of a configuration bound it, and the search visits all that is left.
 
-| Model             | What moves                                                                                                                                                                                                                                                 |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `callback.tla.ts` | Two browsers and the way back from the provider. The attacker has an account at the same provider, opens any address in both browsers, and knows what their own browser saw. Restarts, sign-outs, changed settings, and an exchange that waits.            |
-| `people.tla.ts`   | Who a person is: sign-ins, sign-ins that wait for a seat, the owners' card, connect, disconnect, revoke, the mark, delete, restore, the end of the 30 days, an address that IT gives to another person, a new issuer.                                      |
-| `check.tla.ts`    | One member, the 15-minute check and the pause. Each write, each answer and each restart is a step of its own, and a write can fail. Time, the switch, a new client, owners' actions, the admin socket, requests that wait, damaged records, an old backup. |
-| `groups.tla.ts`   | Two members, the allowed groups and the owners group, changes of both, the "too many groups" marker, and roles changed by hand.                                                                                                                            |
+| Model             | What moves                                                                                                                                                                                                                                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `callback.tla.ts` | Two browsers and the way back from the provider. The attacker has an account at the same provider, opens any address in both browsers, and knows what their own browser saw. Restarts, sign-outs, changed settings, and an exchange that waits.                                                         |
+| `people.tla.ts`   | Who a person is: sign-ins, sign-ins that wait for a seat, the owners' card, connect, disconnect, revoke, the mark, delete, restore, the end of the 30 days, a removed person whom an owner adds again by hand, a stop while a member is made, an address that IT gives to another person, a new issuer. |
+| `check.tla.ts`    | One member, the 15-minute check and the pause. Each write, each answer and each restart is a step of its own, and a write can fail. Time, the switch, a new client, a new group rule, owners' actions, the admin socket, requests that wait, damaged records, an old backup.                            |
+| `groups.tla.ts`   | Two members, the allowed groups and the owners group, changes of both, the "too many groups" marker, sign-outs, and roles changed by hand.                                                                                                                                                              |
 
 ## Run it
 
@@ -43,10 +43,10 @@ The TypeScript files are written so that [tla-ts](https://github.com/aidenybai/t
 `search.ts` and TLC try every order of the steps within the bounds below, and find no state that breaks one of these rules. They check the rules of `rules.ts`, not the code around them.
 
 - **The callback.** An account comes into a browser only where its own person was at the provider. A sign-in opens only the member who holds the account. No session gives way to another member's without a question. Connect and Test end in the session that started them, and Connect never replaces an account. Nothing counts from a provider that the office no longer uses, nor after the 10 minutes.
-- **The person.** An address links a member only when it is theirs, and never an owner, a refused member, or a member with an account or the mark. An account has one holder, and an address one member. The owners' card connects an account to no owner, no connected member and no removed one. The office makes no second person with a name that is taken. Whom an owner removed comes back only by an owner.
+- **The person.** An address links a member only when it is theirs, and never an owner, a refused member, or a member with an account or the mark. An account has one holder, and an address one member. The owners' card connects an account to no owner, no connected member and no removed one. It brings back only a removed member who had this account. The office makes no second person with a name that is taken. Whom an owner removed comes back only by an owner: after the 30 days too, the member's own Connect does not take the account. An account on the list of removed ones is no member's. A sign-in that waited for a seat counts only when its provider is still the present one.
 - **The pause.** A refused member has no way in, until they sign in at the provider or get the mark: a disconnect, a revoke, a new issuer, the switch, a delete and a restore end no refusal. A person who left has no way in after a day, whatever fails: while company sign-in is on, for a member without the mark, and not for a session that began at the admin socket. Nobody is kept out for nothing, unless an answer or a write was lost. A session that a refusal or a revoke ended never works again. A request that was allowed before the pause makes nothing after it.
 - **The way back.** A link of the admin socket always gets a person in, also while the records are damaged; then nobody else gets in.
-- **Groups.** The allowed groups alone decide who is in. With an owners group, it alone decides who is an owner, but the last owner who may come in stays one, and the owners hear of it.
+- **Groups.** The allowed groups alone decide who is in. A check that was sent before an owner chose the groups, or another claim for them, refuses nobody by them. With an owners group, it alone decides who is an owner, but the last owner who can come in stays one, and the owners hear of it: an owner with no session, no account and no mark is no other owner.
 
 ## Assumptions
 
@@ -54,6 +54,7 @@ The TypeScript files are written so that [tla-ts](https://github.com/aidenybai/t
 - The library checks the signature, the nonce, PKCE and the issuer. The cookie's seal holds.
 - A person reads the page before they click Connect: it names the account and the member of the session.
 - Every route and timer asks `mayUse` at each use, and again in the step that writes a new way in. The models check what the answer is; the tests of the server check that it is asked.
+- Each person has a name that the office can use. Without one, the owners decide (`server/company-sign-in/new-member.ts`).
 - The writes come in the order that the first comment of `rules.ts` gives, with no `await` between them. A call to the provider ends within seconds, by a timeout, and a member has one refresh at a time.
 
 ## Known limits
@@ -69,7 +70,7 @@ One pending call to the provider at a time in `callback` and `check`. `check` ha
 
 ## Findings
 
-The models came before the code. They found seven faults in the first version of the rules, all fixed there:
+The models came before the code. They found these faults in the rules, all fixed there:
 
 - A session of a member without an account gave way to a new member's, at a link that a foreign page can open.
 - An owner who connected an account to a refused member and took it back ended the refusal.
@@ -78,3 +79,4 @@ The models came before the code. They found seven faults in the first version of
 - A first sign-in did not see the names of removed members.
 - An admin socket link was refused for a refused member.
 - A restart between the write of a refusal and of the ended sessions, then a new sign-in, opened the old sessions.
+- The end of the 30 days put an account on the list of removed ones although another member had it by then. Once disconnected, that member could not connect it again.

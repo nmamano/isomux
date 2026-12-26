@@ -30,10 +30,12 @@ import {
   anotherSession,
   api,
   bringAccount,
+  chooseAccess,
   code,
   confirmOffer,
   connect,
   goLive,
+  idOf,
   liveOffice,
   newProvider,
   offered,
@@ -200,6 +202,33 @@ describe("Connect company account", () => {
     expect((await click(anna, "Anna"))[0]).toBe(204);
   });
 
+  // An owner gives it to them (company-sign-in-decide.test.ts).
+  it.each(["in the 30 days", "after them"])(
+    "gives nobody the account of a removed member, %s",
+    async (when) => {
+      const { srv, owner, p } = await liveOffice();
+      const anna = (await srv.seedMember("Anna")).rawSessionId;
+      const bo = (await srv.seedMember("Bo")).rawSessionId;
+      p.person = person("anna.k");
+      await connect(srv, anna, "Anna", p);
+      const id = idOf("Anna");
+      const session = owner.rawSessionId;
+      await api(srv, "/api/users/Anna", { method: "DELETE", session });
+      if (when === "after them")
+        await api(srv, `/api/removed-members/${id}`, {
+          method: "DELETE",
+          session,
+        });
+      await bringAccount(srv, bo, "Bo", p);
+      const offer = await offered(srv, bo, "Bo");
+      expect(await confirmOffer(srv, bo, "Bo", offer?.id)).toEqual([
+        409,
+        "account_removed",
+      ]);
+      expect((await account(srv, bo, "Bo")).connected).toBe(false);
+    },
+  );
+
   it("connects no Google account without a refresh token, when an owner disconnected it before the click", async () => {
     const p = newProvider(GOOGLE);
     const { srv, owner } = await liveOffice(p);
@@ -274,6 +303,7 @@ describe("the account of a test", () => {
       expect((await account(srv, owner.rawSessionId, "Morgan")).connected).toBe(
         false,
       );
+      await chooseAccess(srv, owner, { allowedGroups: null });
       const offer = await offerOf(srv, owner);
       if (switchFirst) await putEnabled(srv, owner, true);
       expect(

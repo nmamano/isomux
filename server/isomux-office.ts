@@ -335,6 +335,7 @@ import { deniedCommandRunHandlers } from "./routes/handlers/denied-command-runs.
 import { officeAskHistory } from "./ask-history.ts";
 import { pagerSettingsHandlers } from "./routes/handlers/pager-settings.ts";
 import { memberEmailHandlers } from "./routes/handlers/member-email.ts";
+import { setCompanySeats } from "./company-sign-in/seats.ts";
 import { companySignInHandlers } from "./routes/handlers/company-sign-in.ts";
 import { setOnMailFailureStreak } from "./mail/mail-send.ts";
 import {
@@ -1363,6 +1364,7 @@ function registerBootHooks(): void {
     return a ? { agentId, userId: a.userId, access: agentAccessOf(a) } : null;
   });
   setInviteSeatGate(() => enterpriseSeats);
+  setCompanySeats(() => enterpriseSeats);
   setInviteRenewalRequest((rawToken) =>
     requestSignInLinkRenewal(askStore, rawToken),
   );
@@ -7312,6 +7314,7 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   setOnMemberPromptChanged(() => {});
   setOnOwnerCreated(async () => {});
   setInviteSeatGate(null);
+  setCompanySeats(null);
   setInviteRenewalRequest(null);
   setOnMailFailureStreak(() => {});
   setOnEmailSignInCap(() => {});

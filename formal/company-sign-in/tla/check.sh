@@ -61,22 +61,24 @@ models=(
   connectChanges:Callback:12754
   newcomer:Callback:5042
   second:Callback:10463
-  address:People:12909
-  issuer:People:14562
-  removals:People:19206
-  removedNames:People:4070
-  seats:People:4031
-  roles:People:4514
+  address:People:14835
+  issuer:People:18852
+  removals:People:22331
+  removedNames:People:4377
+  seats:People:4417
+  roles:People:4919
+  addedAgain:People:6500
   writes:Check:62073
   check:Check:27920
   switch:Check:36290
+  groupRules:Check:14680
   owners:Check:15296
   ownerWrites:Check:19884
   requests:Check:13882
   onlyCompany:Check:2248
   damage:Check:32444
-  groups:Groups:17760
-  lastOwner:Groups:3176
+  groups:Groups:45056
+  lastOwner:Groups:11488
 )
 
 # <planted bug>:<configuration>:<the rule that must break>
@@ -104,6 +106,10 @@ bugs=(
   unverifiedAddress:address:emailOnlyTheirs
   forgetsRemoved:removals:removedStaysOut
   forgetsPurged:removals:removedStaysOut
+  connectOpensPurged:addedAgain:purgedIsNobodys
+  cardKeepsPurged:addedAgain:purgedIsNobodys
+  purgeTakesHeldAccount:removals:purgedIsNobodys
+  cardConnectsAlikeOwner:addedAgain:cardConnectsOnly
   forgetsDisconnected:removedNames:removedStaysOut
   disconnectForgets:removals:removedStaysOut
   markForgets:removals:removedStaysOut
@@ -113,6 +119,9 @@ bugs=(
   secondAnna:address:namesakeAsks
   alwaysMakes:seats:autoOnly
   seatDecidedOnce:address:oneHolder
+  seatOfEarlierProvider:issuer:presentProvider
+  cardRestoresNamesake:removedNames:cardRestoresOnly
+  restoreForgetsAccount:removals:recordsAreRight
   disconnectEndsPause:address:refusedStaysOut
   opensWithoutToken:removals:holdUntilSignIn
   signInKeepsOldAccount:issuer:recordsAreRight
@@ -135,6 +144,8 @@ bugs=(
   checksWhenOff:switch:openWhenGood
   refusalIgnored:check:refusedIsOut
   groupsNeverRefuse:check:refusedIsOut
+  judgesUnreadGroups:groupRules:openWhenGood
+  asksOnlyWhetherRead:groupRules:openWhenGood
   noAnswerRefuses:check:openWhenGood
   newTokenLost:check:refusedForAReason
   refusedTokenStays:writes:refusalStays
@@ -146,6 +157,8 @@ bugs=(
   tooManyAlwaysCounts:groups:groupsDecide
   lastOwnerDemoted:lastOwner:ownersGroupDecides
   pausedOwnerCounts:groups:ownersGroupDecides
+  shutOutOwnerCounts:lastOwner:ownersGroupDecides
+  signedOutOwnerIsGone:groups:ownersGroupDecides
   nobodyIsTold:lastOwner:keptOwnerIsTold
   claimChangesRole:groups:noClaimWithoutGroup
 )
@@ -158,14 +171,21 @@ reached=(
   "NeverLinksOfEarlierProvider:issuer:an address links a member of the earlier provider"
   "NeverEndsRefusal:address:a sign-in ends a refusal"
   "NeverCardConnectsRefused:address:an owner connects a refused member to a new person"
+  "NeverCardRestores:removals:an owner brings a removed member back from the card"
+  "NeverCardRestoresLost:removals:and connects the account that they lost before"
+  "NeverConnectsAfterStop:seats:a stop leaves a member whom the card connects"
+  "NeverConnectsPurged:addedAgain:an owner connects a purged account to the member they added again"
+  "NeverOwnerOnCard:addedAgain:a purged person is an owner now, whom the card does not connect"
   "NeverTwoWait:address:two first sign-ins of one person wait"
   "NeverInOnSecondDay:check:a good answer keeps Anna in on the second day"
   "NeverInAfterRefusal:writes:Anna signs in again after a saved refusal"
+  "NeverPausedByNewList:groupRules:a list chosen during a check pauses Anna at the next one"
   "NeverLosesRefusal:writes:a restart before a refusal is saved lets Anna in"
   "NeverHeldAfterLostRefusal:writes:a refusal without its record is a hold after a restart"
   "NeverInWhileDamaged:damage:the admin socket gets in while the records are damaged"
   "NeverTakesOwnerRole:groups:a group takes the owner role away"
   "NeverKeepsLastOwner:lastOwner:the last owner stays an owner"
+  "NeverKeepsBesideShutOut:lastOwner:an owner stays because the other one has no way in"
 )
 
 # tlc <module> <cfg file> <log file>: runs TLC, echoes its exit code. A run

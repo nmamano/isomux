@@ -18,14 +18,17 @@ export const COMPANY_SIGN_IN_ACTOR: AuditActor = {
 
 export const PAUSED_CARD_KEY = "company-sign-in:paused";
 export const UNCHECKED_CARD_KEY = "company-sign-in:unchecked";
+export const WAITING_CARD_KEY = "company-sign-in:waiting";
+export const SEATS_CARD_KEY = "company-sign-in:seats";
+export const SECRET_CARD_KEY = "company-sign-in:secret";
+export const KEPT_OWNER_CARD_KEY = "company-sign-in:kept-owner";
 
-// The card that lists the paused members. The list is not in the ask: the ask
-// history keeps texts for good, and agents read asks.
-export function isPausedCard(
-  entry: Pick<AskEntry, "office" | "page">,
-): boolean {
-  return (
-    entry.office?.feature === COMPANY_SIGN_IN_OFFICE.feature &&
-    entry.page?.key === PAUSED_CARD_KEY
-  );
-}
+// The cards that list people: the paused members, and who waits for an owner.
+// The list is not in the ask: the ask history keeps texts for good, and agents
+// read asks.
+type Entry = Pick<AskEntry, "office" | "page">;
+const hasKey = (entry: Entry, key: string) =>
+  entry.office?.feature === COMPANY_SIGN_IN_OFFICE.feature &&
+  entry.page?.key === key;
+export const isPausedCard = (entry: Entry) => hasKey(entry, PAUSED_CARD_KEY);
+export const isWaitingCard = (entry: Entry) => hasKey(entry, WAITING_CARD_KEY);

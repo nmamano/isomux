@@ -126,6 +126,7 @@ import { AskAboutButton } from "./AskAboutButton.tsx";
 import { AskActionBlock } from "./AskActionBlock.tsx";
 import { AskRenewLinkBlock } from "./AskRenewLinkBlock.tsx";
 import { CompanyPausedList } from "../components/CompanyPausedList.tsx";
+import { CompanyWaitingList } from "../components/CompanyWaitingList.tsx";
 import {
   UnknownEmailAddPicker,
   UnknownEmailAddressLine,
@@ -1863,6 +1864,9 @@ function ReplyAskCard({
         )}
         {entry.companyPausedCard && (
           <CompanyPausedList isMobile={isMobile} loading />
+        )}
+        {entry.companyWaitingCard && (
+          <CompanyWaitingList isMobile={isMobile} loading />
         )}
         {entry.unknownEmailCard && (
           <UnknownEmailAddressLine

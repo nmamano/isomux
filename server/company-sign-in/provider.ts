@@ -11,7 +11,12 @@ import type {
 } from "../../shared/contract-shapes.ts";
 import { isJson, type Json } from "./files.ts";
 import type { Groups } from "./rules.ts";
-import { entraTenant, providerHash, type CompanyProvider } from "./settings.ts";
+import {
+  entraTenant,
+  groupsKeyOf,
+  providerHash,
+  type CompanyProvider,
+} from "./settings.ts";
 
 export interface CompanyIdentity {
   issuer: string;
@@ -267,7 +272,8 @@ function endOfSignIn(
 }
 
 export type CheckResultOfProvider =
-  | { kind: "groups"; groups: Groups }
+  // `groupsKey`: rules.ts CheckAnswer.
+  | { kind: "groups"; groups: Groups; groupsKey: string | null }
   // The provider refused the token itself.
   | { kind: "refused"; detail: string | null }
   | {
@@ -325,9 +331,19 @@ export async function checkRefresh(
   if (lacks && !options.goesOn()) return unknown(failure("unreachable"));
   const sub = subOfRefresh(provider, answer, accountId);
   const result = await identityOf(provider, config, answer, sub, lacks);
-  return result.ok
-    ? { kind: "groups", groups: result.identity.groups }
-    : unknown(result);
+  if (!result.ok) return unknown(result);
+  const { groups } = result.identity;
+  // No groups in the ID token of a provider whose userinfo was not asked says
+  // nothing about the person.
+  const read =
+    options.needsGroups ||
+    groups === "too-many" ||
+    answer.claims()?.[provider.groupsClaim] !== undefined;
+  return {
+    kind: "groups",
+    groups,
+    groupsKey: read ? groupsKeyOf(provider) : null,
+  };
 }
 
 // The configuration of one refresh. It keeps the token answer as it came: the

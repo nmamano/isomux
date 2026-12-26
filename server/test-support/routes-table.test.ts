@@ -898,7 +898,13 @@ const SPEC_ROUTE_CONTRACT: Record<
   // token points the office at another provider or connects an account.
   "companySignIn.get": { caps: ["invite:manage"], emits: [] },
   "companySignIn.paused": { caps: ["invite:manage"], emits: [] },
+  "companySignIn.waiting": { caps: ["invite:manage"], emits: [] },
+  "companySignIn.decideWaiting": {
+    caps: ["invite:manage"],
+    emits: ["users_list", "removed_members"],
+  },
   "companySignIn.set": { caps: ["invite:manage"], emits: [] },
+  "companySignIn.setAccess": { caps: ["invite:manage"], emits: [] },
   "companySignIn.setEnabled": { caps: ["invite:manage"], emits: [] },
   "companySignIn.startEmpty": { caps: ["invite:manage"], emits: [] },
   "companySignIn.test": { caps: ["invite:manage"], emits: [] },

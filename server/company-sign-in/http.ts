@@ -13,6 +13,7 @@ import {
   type CompanyEnds,
 } from "../auth.ts";
 import { clientLimitApplies } from "../mail/email-sign-in-limits.ts";
+import { officeLockedNow } from "../office-lock-gate.ts";
 import { getUserById } from "../users.ts";
 import {
   accountKeyOf,
@@ -22,7 +23,12 @@ import {
   whoHolds,
   type KeptToken,
 } from "./accounts.ts";
-import { refuseMember } from "./check.ts";
+import { addCompanyMember } from "./add-member.ts";
+import { COMPANY_SIGN_IN_ACTOR } from "./card-keys.ts";
+import { noteStandings, refuseMember } from "./check.ts";
+import { applyGroupRole } from "./group-roles.ts";
+import { noteGroups } from "./known-groups.ts";
+import { newcomer, tellNewMember } from "./new-member.ts";
 import { dropOffer, putOffer, putTestResult } from "./offers.ts";
 import {
   PENDING_TTL_MS,
@@ -46,17 +52,22 @@ import {
   entryOf,
   settleCallback,
   type CallbackPurpose,
+  type Groups,
 } from "./rules.ts";
+import { withSeat } from "./seats.ts";
 import {
   clientKeyOf,
   companyRedirectUri,
-  companyRules,
+  groupsKeyOf,
   liveProvider,
   loadCompanySignIn,
   markTested,
+  nextProvider,
   providerHash,
+  rulesFor,
   type CompanyProvider,
 } from "./settings.ts";
+import { forgetWaiting, noteWaiting } from "./waiting.ts";
 
 // At most this many code exchanges at once, and callbacks per client in a
 // minute.
@@ -80,6 +91,12 @@ export const COMPANY_PAGES = {
   notAllowed: 403,
   // Nobody in the office has this account.
   unknownPerson: 403,
+  // The same, and the owners hear of them.
+  waiting: 403,
+  // A new person, and no seat of the Enterprise Contract is free, or the seat
+  // service refuses the office.
+  noSeat: 409,
+  seatRefused: 409,
   // The set-up is wrong: only an owner can help.
   setUp: 424,
   // The office cannot read its records, or could not write them.
@@ -105,7 +122,7 @@ export function providerFor(
   if (kind !== "test") return liveProvider();
   const now = loadCompanySignIn();
   if (now === "unreadable") return null;
-  const provider = now.draft ?? now.live;
+  const provider = nextProvider(now);
   return provider?.clientSecret ? provider : null;
 }
 const hashOf = (provider: CompanyProvider | null) =>
@@ -240,6 +257,8 @@ async function callback(
   if (companyAccountsUnreadable()) return pages.page("records");
   if (exchanges >= MAX_EXCHANGES_AT_ONCE) return pages.page("busy");
   exchanges++;
+  let end: Response | Started | "needs-seat";
+  let back: Back;
   try {
     const answer = await exchangeCode(provider, url.search, {
       ...pending,
@@ -248,13 +267,16 @@ async function callback(
     if (pending.purpose.kind === "test")
       return await endTest(req, provider, pending.purpose.session, answer);
     if (!answer.ok) return failurePage(pages, answer);
-    const back = { req, provider, pending, pages, ...answer };
-    return await (pending.purpose.kind === "connect"
+    back = { req, provider, pending, pages, ...answer };
+    end = await (pending.purpose.kind === "connect"
       ? endConnect(back)
       : endSignIn(back));
   } finally {
     exchanges--;
   }
+  // The seats are given one at a time, and slowly when the service is slow: who
+  // waits for one keeps no place of an exchange.
+  return end === "needs-seat" ? endWithSeat(back) : end;
 }
 
 interface Back {
@@ -274,18 +296,20 @@ function settle(
   used: CompanyProvider,
   identity: CompanyIdentity,
 ) {
-  const rules = companyRules();
+  const rules = rulesFor(used);
   if (rules === "unreadable" || companyAccountsUnreadable()) return null;
   const session = sessionOf(req);
+  const who = whoHolds(identity);
   return {
     session,
     rules,
+    who,
     result: settleCallback({
       purpose,
       usedProviderHash: providerHash(used),
       providerHash: hashOf(providerFor(purpose.kind)),
       entry: entryOf(identity.groups, rules),
-      who: whoHolds(identity),
+      who,
       sessionMember: session?.userId ?? null,
     }),
   };
@@ -293,13 +317,18 @@ function settle(
 
 // The refresh token to save, or null to keep the one that the office holds for
 // this account already: Google gives one only at its consent page. "none": the
-// office has none either.
-function tokenFor(back: Back, member: string): KeptToken | null | "none" {
+// office has none either. `member` null: a new person.
+function tokenFor(
+  back: Back,
+  member: string | null,
+): KeptToken | null | "none" {
   const { identity, provider, refreshToken, endsAt } = back;
   const account = accountKeyOf(identity);
   const clientKey = clientKeyOf(provider);
   if (refreshToken) return { token: refreshToken, account, clientKey, endsAt };
-  return holdsCompanyToken(member, account, clientKey) ? null : "none";
+  return member && holdsCompanyToken(member, account, clientKey)
+    ? null
+    : "none";
 }
 // No refresh token: once more through Google's consent page, else the end.
 async function withoutToken(back: Back): Promise<Response | Started> {
@@ -341,8 +370,14 @@ const seeOffice = (path: string) =>
     headers: { Location: path, "Cache-Control": "no-store" },
   });
 
-// The test: the sign-in, then one refresh that must name the same account. Its
-// result, good or bad, is on the settings page.
+const sameGroups = (a: Groups, b: Groups) =>
+  a === "too-many" || b === "too-many"
+    ? a === b
+    : new Set(a).symmetricDifference(new Set(b)).size === 0;
+
+// The test: the sign-in, then one refresh that must name the same account with
+// the same groups: the checks see only what a refresh names. Its result, good
+// or bad, is on the settings page.
 async function endTest(
   req: Request,
   provider: CompanyProvider,
@@ -371,12 +406,14 @@ async function endTest(
   );
   if (!refreshed.ok)
     return fail({ reason: "refresh_failed", detail: refreshed.detail });
+  const { groups } = refreshed.identity;
+  if (!sameGroups(identity.groups, groups))
+    return fail({ reason: "groups_differ", detail: null });
   const settled = settle(req, { kind: "test", session }, provider, identity);
-  if (settled) {
-    const entry = entryOf(refreshed.identity.groups, settled.rules);
-    if (!entry.ok && entry.reason === "too_many_groups")
-      return fail({ reason: "too_many_groups", detail: null });
-  }
+  const entry = settled && entryOf(groups, settled.rules);
+  if (entry && !entry.ok && entry.reason === "too_many_groups")
+    return fail({ reason: "too_many_groups", detail: null });
+  noteGroups(accountKeyOf(identity), groupsKeyOf(provider), groups);
   const at = Date.now();
   putTestResult(session, { ok: true, at, providerHash: hash, identity });
   if (settled?.result.do === "show")
@@ -392,37 +429,89 @@ async function endTest(
       providerHash: hash,
       at,
     });
-  markTested(hash);
+  markTested(hash, groups === "too-many");
   return seeOffice(COMPANY_SETTINGS_PAGE);
 }
 
-async function endSignIn(back: Back): Promise<Response | Started> {
+async function endSignIn(
+  back: Back,
+): Promise<Response | Started | "needs-seat"> {
+  const { end } = await signInStep(back, false);
+  return end;
+}
+// A new person whom the first step let in. Everything is asked again in the step
+// that makes them: the seat service can take a while.
+async function endWithSeat(back: Back): Promise<Response | Started> {
+  const seat = await withSeat(() => signInStep(back, true));
+  // The owners' card about the seats.
+  noteStandings();
+  if (!seat.ok)
+    return back.pages.page(
+      seat.reason === "seats_full" ? "noSeat" : "seatRefused",
+    );
+  const { end } = seat.value;
+  if (end === "needs-seat") throw new Error("asked for a seat with one");
+  return end;
+}
+
+// Decides and saves inside the step that makes the session: nothing comes
+// between them. `made`: the person is a member now, also when only their session
+// or their role could not be saved.
+async function signInStep(
+  back: Back,
+  hasSeat: boolean,
+): Promise<{ made: boolean; end: Response | Started | "needs-seat" }> {
   const { req, provider, pending, pages, identity } = back;
-  type Refused = CompanyPage | "consent" | { conflict: string };
-  // Decides and saves inside the step that makes the session: nothing comes
-  // between them.
+  type Refused = CompanyPage | "consent" | "needs-seat" | { conflict: string };
+  let made = false;
+  let followRole = () => {};
   const decide = ({
     endRefused,
     endBeforeReturn,
   }: CompanyEnds): { userId: string } | { refused: Refused } => {
     const settled = settle(req, pending.purpose, provider, identity);
     if (!settled) return { refused: "records" };
-    const { result, session } = settled;
+    // A move began while they waited: what is written now does not go along.
+    if (hasSeat && officeLockedNow()) return { refused: "changed" };
+    const { result, session, rules, who } = settled;
+    const entry = entryOf(identity.groups, rules);
+    const inOwnersGroup = entry.ok && entry.inOwnersGroup;
     if (result.do === "conflict" && session)
       return { refused: { conflict: session.username } };
-    if (result.do === "newcomer") return { refused: "unknownPerson" };
     if (result.do === "provider_changed") return { refused: "changed" };
+    if (!entry.ok) forgetWaiting(identity);
     // The refresh token stays: the provider did not refuse it.
     if (result.do === "refuse") {
       const why = { by: "groups", detail: null } as const;
       refuseMember(result.member, false, why, endRefused);
     }
-    if (result.do !== "sign-in") return { refused: "notAllowed" };
-    const token = tokenFor(back, result.member);
-    if (token === "none") return { refused: "consent" };
-    endBeforeReturn(result.member);
-    saveCompanyAccount(result.member, identity, token, Date.now());
-    return { userId: result.member };
+    let member: string;
+    if (result.do === "newcomer") {
+      const next = newcomer({ identity, who, rules });
+      if (next.do === "ask-owners")
+        return { refused: noteWaiting(identity) ? "waiting" : "unknownPerson" };
+      const token = tokenFor(back, null);
+      if (token === "none") return { refused: "consent" };
+      if (!hasSeat) return { refused: "needs-seat" };
+      member = addCompanyMember({
+        name: next.name,
+        inOwnersGroup,
+        identity,
+        actor: COMPANY_SIGN_IN_ACTOR,
+        saveAccount: (userId) =>
+          saveCompanyAccount(userId, identity, token, Date.now()),
+      });
+      made = true;
+    } else if (result.do === "sign-in") {
+      member = result.member;
+      const token = tokenFor(back, member);
+      if (token === "none") return { refused: "consent" };
+      endBeforeReturn(member);
+      saveCompanyAccount(member, identity, token, Date.now());
+    } else return { refused: "notAllowed" };
+    noteGroups(accountKeyOf(identity), groupsKeyOf(provider), identity.groups);
+    followRole = applyGroupRole(member, inOwnersGroup);
+    return { userId: member };
   };
   let accepted;
   try {
@@ -433,14 +522,21 @@ async function endSignIn(back: Back): Promise<Response | Started> {
   } catch {
     // No error text: it can name a file with the member's id.
     console.error("[company-sign-in] a sign-in could not be saved");
-    return pages.page("notSaved");
+    return { made, end: pages.page("notSaved") };
+  } finally {
+    // Also when only the session could not be saved: they are a member, or the
+    // role changed.
+    if (made) tellNewMember();
+    followRole();
   }
-  if (accepted.ok) return pages.signedIn(accepted, pending.returnPath);
+  if (accepted.ok)
+    return { made, end: await pages.signedIn(accepted, pending.returnPath) };
   const { refused } = accepted;
-  if (refused === "consent") return withoutToken(back);
-  if (typeof refused === "string") return pages.page(refused);
+  if (refused === "needs-seat") return { made, end: refused };
+  if (refused === "consent") return { made, end: await withoutToken(back) };
+  if (typeof refused === "string") return { made, end: pages.page(refused) };
   const who = whoHoldsName(identity);
-  return pages.conflict(refused.conflict, who);
+  return { made, end: pages.conflict(refused.conflict, who) };
 }
 
 // Whom the conflict page names: the member of the account, else the person.

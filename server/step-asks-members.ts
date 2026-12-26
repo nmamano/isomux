@@ -28,6 +28,7 @@ import {
 } from "../shared/avatar.ts";
 import { parseMemberPack, samePack } from "../shared/pack-fit.ts";
 import { resolveVoice } from "../shared/voice.ts";
+import { ROLE_BY_GROUP_REASON } from "./company-sign-in/group-roles.ts";
 import { lastOwnerReason } from "./open-owners.ts";
 import { parsePreferenceChange } from "./routes/handlers/preferences.ts";
 import type {
@@ -887,6 +888,14 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
         if (refused) return refused;
         if (runs.authorizeAs(memberUserId, runRoute(step, memberUserId)))
           return deny();
+        const role = runs.member(step.userId)?.role;
+        if (role !== step.role && runs.roleByGroup(step.userId))
+          return {
+            ok: false,
+            status: 409,
+            code: "role_by_group",
+            message: ROLE_BY_GROUP_REASON,
+          };
         return step.role === "member" && runs.lastOwner(step.userId)
           ? {
               ok: false,

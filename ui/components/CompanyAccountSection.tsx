@@ -215,6 +215,11 @@ export function CompanyAccountSection({
               })}
             </p>
             <p style={line}>{t("settings.companyAccount.onlyWayIn")}</p>
+            {offered.losesOwner && (
+              <p style={line} data-company-loses-owner="">
+                {t("settings.companyAccount.losesOwner")}
+              </p>
+            )}
             <div
               style={{
                 display: "flex",

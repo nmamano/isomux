@@ -1265,6 +1265,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.companySignIn.googleDomain": "Company domain",
   "settings.companySignIn.clientId": "Client ID",
   "settings.companySignIn.clientSecret": "Client secret",
+  "settings.companySignIn.secretKeep": "Saved. Leave empty to keep it",
   "settings.companySignIn.test": "Test sign-in",
   "settings.companySignIn.saveAndTest": "Save and test sign-in",
   "settings.companySignIn.testHint":
@@ -1273,6 +1274,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.companySignIn.needsProvider":
     "To turn it on, first enter the provider's values and test them.",
   "settings.companySignIn.needsTest": "To turn it on, test the sign-in first.",
+  "settings.companySignIn.needsGroups":
+    "To turn it on, first choose and save who can sign in.",
   "settings.companySignIn.newWaits":
     "The new values are not in use until you test them and click Use the new values.",
   "settings.companySignIn.useNew": "Use the new values",
@@ -1292,7 +1295,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.companySignIn.damaged.records":
     "Which company account belongs to which member, removed members too, and who is paused. Members whom the provider refused can use the office again, so first remove the ones who left. The audit log lists the pauses.",
   "settings.companySignIn.damaged.settings":
-    "The provider's values. Company sign-in goes off until you set it up again.",
+    "The provider's values, who can sign in, and what new members get. Company sign-in goes off until you set it up again.",
+  "settings.companySignIn.damaged.removedReturn":
+    "A removed member can become a member again at their next sign-in, if the provider still lets them in.",
   "settings.companySignIn.damaged.accountsStay":
     "The members' accounts stay, and members whom the provider refused stay paused.",
   "settings.companySignIn.damaged.start": "Start with empty records",
@@ -1316,6 +1321,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The provider sent no refresh token, which the office needs. In Okta, turn on the Refresh Token grant of the app.",
   "settings.companySignIn.reason.refreshFailed":
     "The sign-in worked, but the provider refused to renew it.",
+  "settings.companySignIn.reason.groupsDiffer":
+    "The provider sent other groups when the office renewed the sign-in. Set it to send the groups in each token.",
   "settings.companySignIn.reason.tooManyGroups":
     "Your account is in more groups than Microsoft Entra sends. Set the app to send only the groups that are assigned to it.",
   "settings.companySignIn.reason.wrongDomain":
@@ -1358,6 +1365,91 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The client secret or the Public URL is missing.",
   "settings.companySignIn.failing.earlierClient":
     "They last signed in before you changed the provider's values. They must sign in again.",
+  "settings.companySignIn.needsAccessFirst":
+    "Save who can sign in first: the test leaves this page.",
+  "settings.companySignIn.newNeedsGroups":
+    "To use the new values, first choose and save who can sign in.",
+  "settings.companySignIn.more": "More",
+  "settings.companySignIn.secretEndsOn": "Client secret expires on (optional)",
+  "settings.companySignIn.secretEndsHint":
+    "The office reminds the owners 30 days and 7 days before.",
+  "settings.companySignIn.secretEndsSoon":
+    "The client secret expires on {day}. Make a new one at your provider and enter it here.",
+  "settings.companySignIn.secretEndsOver":
+    "The client secret expired on {day}. Make a new one at your provider and enter it here.",
+  "settings.companySignIn.groupsClaim": "Groups claim",
+  "settings.companySignIn.groupsClaimHint":
+    "The name under which the provider sends the groups.",
+  "settings.companySignIn.testGroups":
+    "Groups of this account. Click one to let it in:",
+  "settings.companySignIn.testNoGroups":
+    "The provider sent no groups under {claim}.",
+  "settings.companySignIn.testTooMany":
+    "This account is in more groups than Microsoft Entra sends, so the office cannot see them. To use groups, set the app to send only the groups that are assigned to it.",
+  "settings.companySignIn.entry.in":
+    "With the saved settings, this account can sign in.",
+  "settings.companySignIn.entry.owner":
+    "With the saved settings, this account signs in as an owner.",
+  "settings.companySignIn.entry.member":
+    "With the saved settings, this account signs in as a member.",
+  "settings.companySignIn.entry.no":
+    "With the saved settings, this account cannot sign in: it is in none of the groups.",
+  "settings.companySignIn.entry.tooMany":
+    "With the saved settings, this account cannot sign in: the office cannot see its groups.",
+  "settings.companySignIn.access.title": "Who can sign in",
+  "settings.companySignIn.access.everyone": "Everyone the provider lets in",
+  "settings.companySignIn.access.groups": "Only people in these groups",
+  "settings.companySignIn.access.groupNew": "Group name",
+  "settings.companySignIn.access.groupNewEntra": "Group object ID",
+  "settings.companySignIn.access.groupAdd": "Add",
+  "settings.companySignIn.access.groupRemove": "Remove {group}",
+  "settings.companySignIn.access.assignment":
+    'In Entra, set "Assignment required" to Yes for this app. Without it, your whole tenant can sign in, guests too.',
+  "settings.companySignIn.access.noGoogleGroups":
+    "Isomux cannot read Google groups yet.",
+  "settings.companySignIn.access.owners": "Owners group (optional)",
+  "settings.companySignIn.access.ownersNote":
+    "Whoever manages this group decides who owns the office. Owners with a company account who are not in it become members.",
+  "settings.companySignIn.access.ownersToo":
+    "People in it must be in one of the groups above, too.",
+  "settings.companySignIn.access.keptOwner":
+    "{member} is not in the owners group, but stays an owner: no other owner can come in. Add the right person to the group at your provider.",
+  "settings.companySignIn.access.auto":
+    "New people become members at their first sign-in",
+  "settings.companySignIn.access.autoOff":
+    "New people are listed on this page until an owner lets them in.",
+  "settings.companySignIn.access.enterpriseHint":
+    "Commercial use in a company of more than 10 people needs an <link>Enterprise Contract</link>.",
+  "settings.companySignIn.access.newMembers": "New members get",
+  "settings.companySignIn.access.noRooms":
+    "With no rooms, a new member sees an empty office.",
+  "settings.companySignIn.access.officeWide":
+    "What new members get changes as soon as you save. The groups wait for the new values.",
+  "settings.companySignIn.access.changed":
+    "These settings changed since you opened them. This page now shows the new ones.",
+  "settings.companySignIn.access.changes.title": "Within 15 minutes:",
+  "settings.companySignIn.access.changes.refused.one":
+    "{count} member loses access to the office.",
+  "settings.companySignIn.access.changes.refused.other":
+    "{count} members lose access to the office.",
+  "settings.companySignIn.access.changes.owners.one":
+    "{count} owner becomes a member.",
+  "settings.companySignIn.access.changes.owners.other":
+    "{count} owners become members.",
+  "settings.companySignIn.access.changes.newOwners.one":
+    "{count} member becomes an owner.",
+  "settings.companySignIn.access.changes.newOwners.other":
+    "{count} members become owners.",
+  "settings.companySignIn.access.changes.unknown.one":
+    "{count} member can lose access or their owner role: the office does not know their groups yet.",
+  "settings.companySignIn.access.changes.unknown.other":
+    "{count} members can lose access or their owner role: the office does not know their groups yet.",
+  "settings.companySignIn.access.changes.you.out": "You lose access yourself.",
+  "settings.companySignIn.access.changes.you.member":
+    "You become a member yourself.",
+  "settings.companySignIn.access.changes.you.unknown":
+    "You are one of them. Test the sign-in before you make this change.",
+  "settings.companySignIn.access.changes.confirm": "Continue",
   "settings.companySignIn.paused.title": "Paused members",
   "settings.companySignIn.paused.provider":
     "The provider does not let them in.",
@@ -1374,6 +1466,31 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.companySignIn.paused.webhooks.other": "{count} webhooks",
   "settings.companySignIn.paused.messages.one": "{count} scheduled message",
   "settings.companySignIn.paused.messages.other": "{count} scheduled messages",
+  "settings.companySignIn.waiting.title": "Waiting for an owner",
+  "settings.companySignIn.waiting.noName": "No name",
+  "settings.companySignIn.waiting.new":
+    "New: no member has this name or email.",
+  "settings.companySignIn.waiting.sameName": "{member} has the same name.",
+  "settings.companySignIn.waiting.sameEmail": "{member} has this email.",
+  "settings.companySignIn.waiting.removed":
+    "An owner removed {member}, who had this account.",
+  "settings.companySignIn.waiting.removedLongAgo":
+    "An owner removed the member who had this account.",
+  "settings.companySignIn.waiting.removedAlike":
+    "An owner removed the member who had this account. {member} has the same name or email.",
+  "settings.companySignIn.waiting.tried": "Tried to sign in {time}.",
+  "settings.companySignIn.waiting.groups": "Groups: {groups}",
+  "settings.companySignIn.waiting.tooManyGroups": "In too many groups to list.",
+  "settings.companySignIn.waiting.connect": "Connect to {member}",
+  "settings.companySignIn.waiting.connectNote":
+    "Until {member} signs in with this account, {member} is paused, and so are their schedules and API tokens.",
+  "settings.companySignIn.waiting.restore": "Restore {member}",
+  "settings.companySignIn.waiting.create": "Create as a new member",
+  "settings.companySignIn.waiting.name": "Name of the new member",
+  "settings.companySignIn.waiting.createConfirm": "Create",
+  "settings.companySignIn.waiting.dismiss": "Dismiss",
+  "settings.companySignIn.waiting.more":
+    "More people tried to sign in than this list can show.",
   "settings.companyAccount.title": "Company account",
   "settings.companyAccount.hint":
     "Sign in to this office with your account at your company.",
@@ -1388,6 +1505,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.companyAccount.question": "Connect {account} to {member}?",
   "settings.companyAccount.onlyWayIn":
     "While company sign-in is on, you sign in to this office only with this account. Your unused sign-in links stop working.",
+  "settings.companyAccount.losesOwner":
+    "If you connect it, you become a member within 15 minutes: you are not in the owners group.",
   "settings.companyAccount.confirm": "Connect",
   "settings.companyAccount.loadFailed": "Could not load the company account.",
   "settings.devices.companyHint":
@@ -1518,6 +1637,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Areas and agent level set one by one.",
   "settings.memberAccess.legend.customFrom":
     "Started from {level}. Pick a level to go back to it.",
+  "settings.memberAccess.byGroup":
+    "The owners group of company sign-in decides who is an owner. Change the group at your provider.",
   "settings.memberAccess.demote":
     "Saving makes them a member, not an office owner.",
   "settings.memberAccess.ceiling": "Their agents: up to {level}",
@@ -5556,6 +5677,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Your company account has no access to this office. Ask your IT team.",
   "preAuth.company.unknownPerson":
     "No member of this office has your company account. If you are a member, sign in another way and connect the account in Settings. If you can't, or if you are new, ask an office owner.",
+  "preAuth.company.waiting":
+    "No member of this office has your company account. The office owners now see that you tried to sign in. Sign in again when an owner has let you in. If you are a member already, you can also sign in another way and connect the account in Settings.",
+  "preAuth.company.noSeat":
+    "This office has no free seat on its enterprise license. Ask an office owner.",
+  "preAuth.company.seatRefused":
+    "This office cannot add members right now. Ask an office owner.",
   "preAuth.company.setUp":
     "Company sign-in is not set up correctly. Tell an office owner.",
   "preAuth.company.records":

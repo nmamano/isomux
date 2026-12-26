@@ -2,6 +2,10 @@
 
 export const GOOGLE_ISSUER = "https://accounts.google.com";
 
+// From this long before the day on which the client secret ends, the settings
+// page says it, and the owners have a card. The day starts in UTC.
+export const SECRET_ENDS_SOON_MS = 30 * 24 * 60 * 60 * 1000;
+
 // The feature stays hidden until its parts 1 and 2 are both in: a release
 // between them would let people in and never out. While this is false, the
 // routes answer 404, the wall shows no link, and no page draws or asks

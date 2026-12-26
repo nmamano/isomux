@@ -192,6 +192,10 @@ export interface SessionContext {
   // Company sign-in is live: the sign-in page of a member then keeps the place
   // of their company account while it loads. Sent again when the switch turns.
   companySignIn?: boolean;
+  // For an office owner: company sign-in is on with an owners group, so the
+  // access page of a member asks who decides their role, and keeps the place of
+  // the reason while it asks. Sent again when that changes.
+  companyOwnersGroup?: boolean;
   // Of this connection's session. Sent again when it changes.
   companyNotice?: CompanyNoticeWire;
 }

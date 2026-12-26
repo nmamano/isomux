@@ -37,6 +37,7 @@ import { PendingMemberSignInLink } from "./InvitesPane.tsx";
 import { CompanyAccountSection } from "./CompanyAccountSection.tsx";
 import { companySignInReady } from "../../shared/company-sign-in.ts";
 import { MemberEmailField } from "./MemberEmailField.tsx";
+import { useRoleByGroup } from "../hooks/useRoleByGroup.ts";
 import { useMemberEmail } from "../hooks/useMemberEmail.ts";
 import { MyDevicesPane } from "./MyDevicesPane.tsx";
 import { ExpandableTextarea } from "./ExpandableTextarea.tsx";
@@ -252,6 +253,14 @@ export function UserEditPanel({
   // materialized grants), literal allowedRooms for members. Drives the self-pref
   // rendering (Notifications) and whether a save writes grants.
   const targetIsOwner = user.role === "owner";
+  const roleByGroup = useRoleByGroup(
+    user.name,
+    isOwner &&
+      !creating &&
+      part === "access" &&
+      companySignInReady() &&
+      sessionContext?.companyOwnersGroup === true,
+  );
   const [officeOwner, setOfficeOwner] = useState(targetIsOwner);
   // Whose access the Rooms table edits: the drafted role (task 2c57281c), so
   // a demote picks the member's rooms in the same save.
@@ -1038,6 +1047,7 @@ export function UserEditPanel({
               setStartedFrom(next.startedFrom);
             }}
             disabled={saving}
+            roleByGroup={roleByGroup}
           />
         )}
       </>

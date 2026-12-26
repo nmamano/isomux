@@ -7,7 +7,7 @@ import type {
   SessionContext,
 } from "../../shared/types.ts";
 import { companyAllows, companyStanding } from "../company-sign-in/accounts.ts";
-import { companySignInLive } from "../company-sign-in/settings.ts";
+import { companyContextFor } from "../company-sign-in/settings.ts";
 import { getUserById } from "../users.ts";
 import {
   ensureLoaded,
@@ -429,7 +429,7 @@ export function sessionContextFor(
     // it's set at WS upgrade time; auth.ts deliberately stays agnostic
     // about the per-connection slot on WsData.
     connectionId,
-    ...(companySignInLive() ? { companySignIn: true } : {}),
+    ...companyContextFor(lookup.role),
   };
 }
 

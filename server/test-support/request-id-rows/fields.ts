@@ -52,6 +52,7 @@ export const PATH_FIELDS: Record<string, FieldClass> = {
   "push-devices/:id": item("pushDevice"),
   "queue/:messageId": item("queuedMessage"),
   "removed-members/:id": because("only an owner restores or purges a member"),
+  "waiting/:id": because("only an owner decides about a person who waits"),
   "rooms/:roomId": item("room"),
   "runs/:runId": item("run"),
   "scheduled-messages/:scheduledId": item("scheduledMessage"),
@@ -247,6 +248,9 @@ const PLAIN = [
   "clientSecret",
   "domain",
   "groupsClaim",
+  "secretEndsOn",
+  "allowedGroups[]",
+  "ownersGroup",
 ];
 
 // A body or query field by its name. A field that means two things has a row
@@ -272,6 +276,7 @@ export const FIELDS: Record<string, FieldClass> = {
   "tucked[]": item("room"),
   "pushRooms[]": item("room"),
   "allowedRooms[]": item("room"),
+  "newMembers.rooms[]": item("room"),
   "limits.rooms[]": item("room"),
   "pinned[]": item("agent"),
   "target.cronjobId": item("schedule"),

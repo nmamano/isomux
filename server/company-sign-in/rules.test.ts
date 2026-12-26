@@ -20,6 +20,7 @@ const rules: CompanyRules = {
   onlyCompany: false,
   issuer: "idp",
   clientKey: "c1",
+  groupsKey: "g1",
   allowedGroups: ["users"],
   ownersGroup: null,
   autoMembers: true,
@@ -79,9 +80,11 @@ describe("Connect", () => {
     ).toEqual({ ok: false, reason: "not_allowed" });
   });
   it("connects no account of a removed member", () => {
-    expect(connect(allowed, { kind: "removed", id: null })).toEqual({
+    expect(
+      connect(allowed, { kind: "removed", id: null, alike: null }),
+    ).toEqual({
       ok: false,
-      reason: "account_taken",
+      reason: "account_removed",
     });
   });
 });
@@ -96,7 +99,7 @@ it("makes no member when company sign-in went off meanwhile", () => {
 it("ends no refusal with a good answer that comes late", () => {
   const answer = (refused: boolean) =>
     settleCheck({
-      answer: { kind: "groups", groups: ["users"] },
+      answer: { kind: "groups", groups: ["users"], groupsKey: "g1" },
       sent: stored,
       stored,
       record: refused ? afterRefusal(record) : record,

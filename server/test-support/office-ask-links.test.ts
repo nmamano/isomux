@@ -15,6 +15,7 @@ import { CLAUDE_SIGN_IN_OFFICE } from "../claude-sign-in-end.ts";
 import {
   COMPANY_SIGN_IN_OFFICE,
   PAUSED_CARD_KEY,
+  SEATS_CARD_KEY,
   UNCHECKED_CARD_KEY,
 } from "../company-sign-in/card-keys.ts";
 import { failurePageKey } from "../cronjob-failure-notice.ts";
@@ -54,6 +55,7 @@ it("each office ask that names a page links to it, on the wire and not in the fi
   const company = officePager(store, COMPANY_SIGN_IN_OFFICE);
   company.raise(id, PAUSED_CARD_KEY, "paused", "");
   company.raise(id, UNCHECKED_CARD_KEY, "unchecked", "");
+  company.raise(id, SEATS_CARD_KEY, "seats", "");
   officePager(store, SIGN_IN_LINKS_OFFICE).raise(id, "k1", "renew", "");
   officePager(store, UNKNOWN_EMAIL_OFFICE).raise(id, "k2", "email", "");
   // A feature of a later release, after a rollback.
@@ -82,6 +84,7 @@ it("each office ask that names a page links to it, on the wire and not in the fi
     "claude:1": "/integrations/providers",
     [PAUSED_CARD_KEY]: "/settings/sign-in",
     [UNCHECKED_CARD_KEY]: "/settings/sign-in",
+    [SEATS_CARD_KEY]: "/settings/enterprise",
     // These name no page.
     "mail:email-cap": null,
     [apiTokenPageKey("t1")]: null,

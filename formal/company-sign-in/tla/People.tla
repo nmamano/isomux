@@ -21,7 +21,9 @@ CONSTANTS
   NEW_ISSUER,  \* the company changes its provider
   ROLES,       \* an owner changes roles by hand
   REMOVALS,    \* delete, restore, the end of the 30 days
-  TYPED        \* an owner adds a member with a typed address
+  TYPED,       \* an owner adds a member with a typed address
+  BY_HAND,     \* an owner adds a person of the company
+  PURGED       \* Anna was removed, more than 30 days ago
 
 VARIABLES
   steps, made,
@@ -34,7 +36,7 @@ VARIABLES
   removed,     \* Removed members, for 30 days; a sequence
   purged,      \* accounts of removed members, after the 30 days
   seats,       \* first sign-ins that wait for the seat call; a sequence
-  card,        \* the owners' card: [who, person]
+  card,        \* the owners' card: a seat, of a person who waits for them
   auto,
   \* Ghost: the last sign-in, or "Connect to Anna" on the owners' card; None
   \* after any other step.
@@ -64,13 +66,19 @@ NameOf(person) ==
 
 OfficeRules ==
   [on |-> TRUE, onlyCompany |-> FALSE, issuer |-> issuer, clientKey |-> issuer,
-   allowedGroups |-> None, ownersGroup |-> None, autoMembers |-> auto]
+   groupsKey |-> issuer, allowedGroups |-> None, ownersGroup |-> None, autoMembers |-> auto]
 
-\* A seat is [person, address]: the address only when the provider calls it
-\* verified, else None.
+\* A seat is [person, address, issuer]: the address only when the provider
+\* calls it verified, else None; the issuer is the provider that answered.
+SeatAccount(seat) == <<seat.issuer, seat.person>>
 SeatWho(seat) ==
-  WhoIs(AccountOf(seat.person), issuer, seat.address, NameOf(seat.person),
+  WhoIs(SeatAccount(seat), seat.issuer, seat.address, NameOf(seat.person),
         members, removed, records, purged)
+\* The decision of the callback, now, about an answer of the provider.
+Settle(seat) ==
+  SettleCallback("sign-in",
+                 IF Bug("seatOfEarlierProvider") THEN issuer ELSE seat.issuer,
+                 issuer, EntryOf({}, OfficeRules), SeatWho(seat), None)
 Standing(id) ==
   StandingOf(records[id],
     IF tokens[id] = None THEN None
@@ -84,9 +92,10 @@ Init ==
   /\ steps = 0
   /\ made = 2
   /\ members = <<[id |-> "m0", role |-> "owner", nameKey |-> "olga",
-                  emailKey |-> "olga@"],
-                 [id |-> "m1", role |-> "member", nameKey |-> "anna",
-                  emailKey |-> "anna@"]>>
+                  emailKey |-> "olga@"]>>
+               \o IF PURGED THEN <<>>
+                  ELSE <<[id |-> "m1", role |-> "member", nameKey |-> "anna",
+                          emailKey |-> "anna@"]>>
   /\ mailbox = [a \in Addresses |-> IF a = "olga@" THEN "olga" ELSE "anna"]
   /\ issuer = "one"
   /\ records = IF CONNECTED
@@ -97,7 +106,7 @@ Init ==
               THEN [Nobody EXCEPT !["m1"] = <<"one", "anna">>] ELSE Nobody
   /\ sessions = {}
   /\ removed = <<>>
-  /\ purged = {}
+  /\ purged = IF PURGED THEN {<<"one", "anna">>} ELSE {}
   /\ seats = <<>>
   /\ card = None
   /\ auto = AUTO
@@ -105,8 +114,8 @@ Init ==
   /\ holds = tokens
   /\ out = {}
   /\ mustSignIn = {}
-  /\ banned = {}
-  /\ had = IF CONNECTED THEN {<<"m1", <<"one", "anna">>>>} ELSE {}
+  /\ banned = purged
+  /\ had = IF CONNECTED \/ PURGED THEN {<<"m1", <<"one", "anna">>>>} ELSE {}
 
 (***************************************************************************)
 (* Parts of the steps                                                      *)
@@ -120,34 +129,38 @@ Hold(id, account) ==
   /\ holds' = [holds EXCEPT ![id] = account]
   /\ had' = IF account = None THEN had ELSE had \cup {<<id, account>>}
 
-SaveSignIn(id, person) ==
-  LET account == AccountOf(person) IN
+\* from is a seat.
+SaveSignIn(id, from) ==
+  LET account == SeatAccount(from) IN
   /\ tokens' = [tokens EXCEPT ![id] = account]
   /\ records' =
        IF Bug("signInKeepsOldAccount") /\ HasAccount(records[id])
        THEN records
-       ELSE [records EXCEPT ![id] = AfterSignIn(@, account, issuer, 1)]
+       ELSE [records EXCEPT ![id] = AfterSignIn(@, account, from.issuer, 1)]
   /\ Hold(id, account)
   /\ out' = out \ {id}
   /\ mustSignIn' = mustSignIn \ {id}
 
-Last(what, person, id) ==
-  [what |-> what, person |-> person, member |-> id,
+\* theirs: they had this very account at some time.
+Last(what, seat, id) ==
+  [what |-> what, person |-> seat.person, member |-> id,
    before |-> MemberOf(members, id), exempt |-> Exempt(records[id]),
-   held |-> holds[id], out |-> id \in out]
+   held |-> holds[id], out |-> id \in out,
+   theirs |-> <<id, SeatAccount(seat)>> \in had]
 
-SignInAs(id, person, what) ==
-  /\ last' = Last(IF holds[id] = AccountOf(person) THEN "account" ELSE what,
-                  person, id)
-  /\ SaveSignIn(id, person)
-  /\ sessions' = sessions \cup {[member |-> id, person |-> person]}
+SignInAs(id, seat, what) ==
+  /\ last' = Last(IF holds[id] = SeatAccount(seat) THEN "account" ELSE what,
+                  seat, id)
+  /\ SaveSignIn(id, seat)
+  /\ sessions' = sessions \cup {[member |-> id, person |-> seat.person]}
 
 \* A new member: the next id, at the end of the list.
-Make(person, emailKey) ==
+MakeAs(person, role, emailKey) ==
   /\ made' = made + 1
-  /\ members' = Append(members, [id |-> NextId, role |-> "member",
+  /\ members' = Append(members, [id |-> NextId, role |-> role,
                                  nameKey |-> NameOf(person),
                                  emailKey |-> emailKey])
+Make(person, emailKey) == MakeAs(person, "member", emailKey)
 
 (***************************************************************************)
 (* Sign-ins                                                                *)
@@ -158,64 +171,72 @@ Make(person, emailKey) ==
 \* other ("none").
 signIn(person, verified) ==
   LET seat == [person |-> person,
-               address |-> IF verified = "none" THEN None ELSE verified]
-      found == SeatWho(seat)
-      result == SettleCallback("sign-in", issuer, issuer,
-                               EntryOf({}, OfficeRules), found, None)
-      make == DecideNewcomer(found, OfficeRules) = "make"
+               address |-> IF verified = "none" THEN None ELSE verified,
+               issuer |-> issuer]
+      result == Settle(seat)
+      make == DecideNewcomer(SeatWho(seat), OfficeRules) = "make"
   IN
   /\ verified # "none" => mailbox[verified] = person
   /\ Step
   /\ \/ /\ result.do = "sign-in"
-        /\ SignInAs(result.member, person, "email")
+        /\ SignInAs(result.member, seat, "email")
         /\ UNCHANGED <<seats, card>>
      \/ /\ result.do = "newcomer"
         /\ last' = None
         /\ seats' = IF make THEN Append(seats, seat) ELSE seats
-        /\ card' = IF make THEN card ELSE [who |-> found, person |-> person]
+        /\ card' = IF make THEN card ELSE seat
         /\ UNCHANGED <<records, tokens, sessions, holds, out, mustSignIn, had>>
   /\ UNCHANGED <<made, members, mailbox, issuer, removed, purged, auto, banned>>
 
 \* The seat call answers. The office decides again in the step that makes them.
-seatAnswer(index, granted) ==
+\* "stops": the office ends after it saved the member and before their account.
+seatAnswer(index, answer) ==
   /\ index \in DOMAIN seats
   /\ Step
   /\ LET seat == seats[index]
-         found == IF Bug("seatDecidedOnce") THEN Who("new", None, None)
-                  ELSE SeatWho(seat)
+         once == Bug("seatDecidedOnce")
+         result == IF once THEN [do |-> "newcomer", member |-> None]
+                   ELSE Settle(seat)
+         make == DecideNewcomer(IF once THEN Who("new", None, None)
+                                ELSE SeatWho(seat), OfficeRules) = "make"
+         goes == answer # "refused" /\ Room
      IN
-     /\ seats' = [i \in 1..(Len(seats) - 1) |->
-                    IF i < index THEN seats[i] ELSE seats[i + 1]]
-     /\ CASE ~granted \/ ~Room ->
+     /\ seats' = IF answer = "stops" THEN <<>>
+                 ELSE [i \in 1..(Len(seats) - 1) |->
+                         IF i < index THEN seats[i] ELSE seats[i + 1]]
+     /\ CASE ~goes \/ result.do \notin {"sign-in", "newcomer"} ->
                /\ last' = None
                /\ UNCHANGED <<made, members, records, tokens, sessions, card,
                               holds, out, mustSignIn, had>>
-          [] granted /\ Room /\ found.kind = "member" ->
-               /\ SignInAs(found.id, seat.person, "email")
+          [] goes /\ result.do = "sign-in" ->
+               /\ SignInAs(result.member, seat, "email")
                /\ UNCHANGED <<made, members, card>>
-          [] /\ granted
-             /\ Room
-             /\ found.kind # "member"
-             /\ DecideNewcomer(found, OfficeRules) # "make" ->
+          [] goes /\ result.do = "newcomer" /\ ~make ->
                /\ last' = None
-               /\ card' = [who |-> found, person |-> seat.person]
+               /\ card' = seat
                /\ UNCHANGED <<made, members, records, tokens, sessions, holds,
                               out, mustSignIn, had>>
+          [] goes /\ result.do = "newcomer" /\ make /\ answer = "stops" ->
+               /\ last' = None
+               /\ Make(seat.person, None)
+               /\ UNCHANGED <<records, tokens, sessions, card, holds, out,
+                              mustSignIn, had>>
           [] OTHER ->
-               /\ SignInAs(NextId, seat.person, "make")
+               /\ SignInAs(NextId, seat, "make")
                /\ Make(seat.person, seat.address)
                /\ UNCHANGED card
   /\ UNCHANGED <<mailbox, issuer, removed, purged, auto, banned>>
 
 \* A member who is signed in connects the account of the person at the browser.
 connect(person, id) ==
+  LET seat == [person |-> person, address |-> None, issuer |-> issuer] IN
   /\ [member |-> id, person |-> person] \in sessions
   /\ DecideConnect(AccountOf(person), issuer, EntryOf({}, OfficeRules), issuer,
-                   issuer, SeatWho([person |-> person, address |-> None]),
+                   issuer, SeatWho(seat),
                    IF Standing(id) = "open" THEN id ELSE None, records[id])
        = "ok"
   /\ Plain
-  /\ SaveSignIn(id, person)
+  /\ SaveSignIn(id, seat)
   /\ UNCHANGED <<made, members, mailbox, issuer, sessions, removed, purged,
                  seats, card, auto, banned>>
 
@@ -309,34 +330,65 @@ exempt(id) ==
   /\ UNCHANGED <<made, members, mailbox, issuer, sessions, removed, purged,
                  seats, card, auto, banned>>
 
-\* The card: connect the account to the member it names, or make a new member.
+\* The card: connect the account to the member it names, bring a removed member
+\* back, or make a new member. Each click asks again who the person is.
+Waits == card # None /\ card.issuer = issuer
+
 cardConnects ==
-  /\ card # None
-  /\ OwnerMayConnect(card.who, issuer, members, records)
-  /\ LET id == card.who.id
+  /\ Waits
+  /\ OwnerMayConnect(SeatWho(card), issuer, members, records)
+  /\ LET id == AlikeOf(SeatWho(card))
          account == AccountOf(card.person)
      IN
-     /\ \A m \in Ids : HasAccount(records[m]) => records[m].account # account
      /\ Step
-     /\ last' = Last("card", card.person, id)
+     /\ last' = Last("card", card, id)
      /\ records' = [records EXCEPT ![id] = AfterOwnerConnects(@, account, issuer)]
      /\ tokens' = [tokens EXCEPT ![id] = None]
      /\ Hold(id, account)
      /\ mustSignIn' = mustSignIn \cup {id}
      /\ banned' = banned \ {account}
+     /\ purged' = IF Bug("cardKeepsPurged") THEN purged ELSE purged \ {account}
   /\ card' = None
-  /\ UNCHANGED <<made, members, mailbox, issuer, sessions, removed, purged,
-                 seats, auto, out>>
+  /\ UNCHANGED <<made, members, mailbox, issuer, sessions, removed, seats, auto,
+                 out>>
+
+\* What a restore does beside the account. After Hold, or UNCHANGED of its
+\* variables: it reads the new values.
+BringBack(id) ==
+  /\ members' = Append(members, MemberOf(removed, id))
+  /\ removed' = Without(removed, id)
+  /\ mustSignIn' = IF holds'[id] = None THEN mustSignIn
+                   ELSE mustSignIn \cup {id}
+  /\ banned' = banned \ {pair[2] : pair \in {p \in had' : p[1] = id}}
+
+cardRestores ==
+  /\ Waits
+  /\ OwnerMayRestore(SeatWho(card), removed)
+  /\ Len(members) < SEATS
+  /\ LET id == SeatWho(card).id
+         account == AccountOf(card.person)
+     IN
+     /\ Step
+     /\ last' = Last("restore", card, id)
+     /\ records' =
+          IF Bug("restoreForgetsAccount") THEN records
+          ELSE IF records[id].account = account THEN records
+          ELSE [records EXCEPT ![id] = AfterOwnerConnects(@, account, issuer)]
+     /\ Hold(id, account)
+     /\ BringBack(id)
+  /\ card' = None
+  /\ UNCHANGED <<made, mailbox, issuer, tokens, sessions, purged, seats, auto,
+                 out>>
 
 cardCreates ==
-  /\ card # None
+  /\ Waits
+  /\ SeatWho(card).kind # "member"
   /\ Room
   /\ LET account == AccountOf(card.person)
          holders == {id \in Ids : HasAccount(records[id])
                                     /\ records[id].account = account}
          id == NextId
      IN
-     /\ \A holder \in holders : ~IsMember(holder)
      /\ Plain
      /\ Make(card.person, None)
      /\ records' =
@@ -388,6 +440,19 @@ addTyped(address) ==
   /\ UNCHANGED <<mailbox, issuer, records, tokens, sessions, removed, purged,
                  seats, card, auto, holds, out, mustSignIn, banned, had>>
 
+\* They used the link. Also a person whom an owner removed: once the name is
+\* free, that is how an owner brings them back.
+addByHand(person, role) ==
+  /\ BY_HAND
+  /\ Room
+  /\ \A i \in DOMAIN (members \o removed) :
+       (members \o removed)[i].nameKey # NameOf(person)
+  /\ Plain
+  /\ MakeAs(person, role, None)
+  /\ sessions' = sessions \cup {[member |-> NextId, person |-> person]}
+  /\ UNCHANGED <<mailbox, issuer, records, tokens, removed, purged, seats, card,
+                 auto, holds, out, mustSignIn, banned, had>>
+
 \* The files of a delete: the refresh token, then the member's record. When it
 \* stops between them (~ends), a second delete starts again with the token. The
 \* account's record stays. The server drops the token in the synchronous block
@@ -417,18 +482,16 @@ restore(id) ==
   /\ InOffice(removed, id)
   /\ Len(members) < SEATS
   /\ Plain
-  /\ removed' = Without(removed, id)
-  /\ members' = Append(members, MemberOf(removed, id))
-  /\ mustSignIn' = IF holds[id] = None THEN mustSignIn
-                   ELSE mustSignIn \cup {id}
-  /\ banned' = banned \ {pair[2] : pair \in {p \in had : p[1] = id}}
   /\ UNCHANGED <<made, mailbox, issuer, records, tokens, sessions, purged,
                  seats, card, auto, holds, out, had>>
+  /\ BringBack(id)
 
 purge(id) ==
   /\ InOffice(removed, id)
   /\ Plain
-  /\ purged' = purged \cup AccountsOf(records[id])
+  /\ LET others == {o \in Ids \ {id} : records[o] # None} IN
+     purged' = purged \cup
+                 PurgedAccounts(records[id], {records[o] : o \in others})
   /\ records' = [records EXCEPT ![id] = None]
   /\ Hold(id, None)
   /\ out' = out \ {id}
@@ -439,7 +502,8 @@ purge(id) ==
 Next ==
   \/ \E person \in Persons, verified \in Addresses \cup {"none"} :
        signIn(person, verified)
-  \/ \E index \in 1..2, granted \in BOOLEAN : seatAnswer(index, granted)
+  \/ \E index \in 1..2, answer \in {"granted", "refused", "stops"} :
+       seatAnswer(index, answer)
   \/ \E person \in Persons, id \in Ids : connect(person, id)
   \/ \E id \in {"m0", "m1"} : useLink(id)
   \/ itMovesAddress
@@ -449,10 +513,12 @@ Next ==
   \/ \E id \in Ids : revoke(id)
   \/ \E id \in Ids : exempt(id)
   \/ cardConnects
+  \/ cardRestores
   \/ cardCreates
   \/ autoEnds
   \/ \E id \in Ids, role \in {"owner", "member"} : setRole(id, role)
   \/ \E address \in Addresses : addTyped(address)
+  \/ \E person \in Persons, role \in {"owner", "member"} : addByHand(person, role)
   \/ \E id \in Ids, ends \in BOOLEAN : remove(id, ends)
   \/ \E id \in Ids : restore(id)
   \/ \E id \in Ids : purge(id)
@@ -486,6 +552,9 @@ cardConnectsOnly ==
     /\ last.before.role = "member"
     /\ last.out \/ ~HeldNow
 
+\* The card brings back only a removed member who had this very account.
+cardRestoresOnly == last # None /\ last.what = "restore" => last.theirs
+
 \* Refused by the provider: closed until a sign-in with the account or the mark.
 \* A disconnect, a revoke, a new provider, a delete and a restore end nothing.
 refusedStaysOut == \A id \in out : IsMember(id) => Standing(id) # "open"
@@ -493,7 +562,8 @@ refusedStaysOut == \A id \in out : IsMember(id) => Standing(id) # "open"
 holdUntilSignIn == \A id \in mustSignIn : IsMember(id) => Standing(id) # "open"
 \* Whom an owner removed, only an owner lets in again.
 removedStaysOut ==
-  last # None /\ last.what # "card" => AccountOf(last.person) \notin banned
+  last # None /\ last.what \notin {"card", "restore"} =>
+    AccountOf(last.person) \notin banned
 
 \* The records say what was done, and nothing else.
 recordsAreRight ==
@@ -503,6 +573,9 @@ recordsAreRight ==
 \* Two first sign-ins of one person at once make one member.
 oneHolder ==
   \A a, b \in Ids : a # b /\ holds[a] # None => holds[a] # holds[b]
+\* An account that is only known as removed is nobody's: the member's own Connect
+\* does not take it, and an owner who gives it to a member takes it off the list.
+purgedIsNobodys == \A id \in Ids : holds[id] \notin purged
 \* The office makes no second Anna: the owners decide. A removed member keeps
 \* their name for the 30 days.
 namesakeAsks ==
@@ -515,6 +588,9 @@ oneAddress ==
   \A i, j \in DOMAIN members :
     i # j /\ members[i].emailKey # None =>
       members[i].emailKey # members[j].emailKey
+\* An answer of a provider that the office no longer uses opens nothing.
+presentProvider ==
+  last # None => holds[last.member] = AccountOf(last.person)
 autoOnly == last # None /\ last.what = "make" => auto
 
 (***************************************************************************)
@@ -526,5 +602,23 @@ NeverLinksByAddress == ~(ByEmail /\ last.member = "m1")
 NeverLinksOfEarlierProvider == ~(ByEmail /\ last.held # None)
 NeverEndsRefusal == ~(last # None /\ last.out)
 NeverCardConnectsRefused == ~(last # None /\ last.what = "card" /\ last.out)
+NeverCardRestores ==
+  ~(last # None /\ last.what = "restore" /\ last.held # None)
+NeverCardRestoresLost ==
+  ~(last # None /\ last.what = "restore" /\ last.held = None)
+NeverConnectsAfterStop ==
+  ~(last # None /\ last.what = "card" /\ last.member = "m2")
+NeverConnectsPurged ==
+  ~(/\ last # None
+    /\ last.what = "card"
+    /\ \E pair \in had : /\ pair[2] = AccountOf(last.person)
+                         /\ pair[1] # last.member
+                         /\ ~InOffice(members \o removed, pair[1]))
+NeverOwnerOnCard ==
+  ~(/\ card # None
+    /\ AccountOf(card.person) \in purged
+    /\ AlikeOf(SeatWho(card)) # None
+    /\ IsMember(AlikeOf(SeatWho(card)))
+    /\ MemberOf(members, AlikeOf(SeatWho(card))).role = "owner")
 NeverTwoWait == ~(Len(seats) = 2 /\ seats[1].person = seats[2].person)
 =============================================================================

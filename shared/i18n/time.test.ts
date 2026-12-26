@@ -19,6 +19,7 @@
 // rendering, so it does not depend on the machine's time zone either.
 
 import { describe, expect, it } from "bun:test";
+import { join } from "path";
 import {
   absoluteTime,
   formatDateTime,
@@ -175,6 +176,38 @@ describe("formatDateTime", () => {
   it("reads Spanish, which orders and words the date its own way", () => {
     expect(formatDateTime("es", stamp, "fullDate")).toBe("2 ene 2026");
   });
+});
+
+// A day of the calendar is no moment: an owner in Los Angeles reads the day that
+// an owner in Berlin entered.
+describe("formatDay", () => {
+  it.each(["America/Los_Angeles", "UTC", "Pacific/Kiritimati"])(
+    "names the same day in %s",
+    (TZ) => {
+      const module = join(import.meta.dir, "time.ts");
+      const run = Bun.spawnSync({
+        cmd: [
+          process.execPath,
+          "-e",
+          `const { formatDay } = await import(${JSON.stringify(module)});
+           console.log([["en", "2027-01-20"], ["en", "2028-02-29"], ["es", "2027-03-01"]]
+             .map(([l, d]) => formatDay(l, d)).join("|"), new Date(0).getTimezoneOffset());`,
+        ],
+        env: { ...process.env, TZ },
+      });
+      const offset = new Map([
+        ["America/Los_Angeles", 480],
+        ["UTC", 0],
+      ]).get(TZ);
+      const [text, zone] = run.stdout
+        .toString()
+        .trim()
+        .split(/ (?=-?\d+$)/);
+      expect(text).toBe("Jan 20, 2027|Feb 29, 2028|1 mar 2027");
+      // The child ran in that zone.
+      if (offset !== undefined) expect(Number(zone)).toBe(offset);
+    },
+  );
 });
 
 // Ruling 20 (Nil): the subscription reset keeps its weekday. The instant is

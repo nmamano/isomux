@@ -5,7 +5,7 @@ import { defuseFileMentions } from "../shared/identity.ts";
 import { officeAskLink } from "./office-ask-links.ts";
 import { renewalPrefixOf } from "./sign-in-link-key.ts";
 import { unknownEmailCardKeyOf } from "./unknown-email-key.ts";
-import { isPausedCard } from "./company-sign-in/card-keys.ts";
+import { isPausedCard, isWaitingCard } from "./company-sign-in/card-keys.ts";
 import type {
   AppOsUserReach,
   AskEntry,
@@ -53,6 +53,9 @@ export function askMemberWire(
       : {}),
     ...(isPausedCard({ office: entry.office, page })
       ? { companyPausedCard: true as const }
+      : {}),
+    ...(isWaitingCard({ office: entry.office, page })
+      ? { companyWaitingCard: true as const }
       : {}),
     ...automateRuleWire(entry, memberName, audience),
     ...appOsUserWire(entry, audience, readerId),

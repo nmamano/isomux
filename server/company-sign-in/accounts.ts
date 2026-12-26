@@ -13,7 +13,7 @@ import type { CompanyDamageWire } from "../../shared/contract-shapes.ts";
 import type { InviteKind } from "../../shared/types.ts";
 import { getMemberEmail } from "../mail/member-emails.ts";
 import { listRemovedMembers } from "../removed-members.ts";
-import { listUsers } from "../users.ts";
+import { hasOwner, listUsers } from "../users.ts";
 import { lowercaseKey } from "../../shared/identity.ts";
 import {
   isJson,
@@ -23,16 +23,23 @@ import {
   type CompanyFile,
   type Json,
 } from "./files.ts";
+import { memberNameOf } from "./new-member.ts";
 import type { CompanyIdentity } from "./provider.ts";
 import { companySignInReady } from "../../shared/company-sign-in.ts";
 import {
+  accountsOf,
+  afterAccountLeaves,
   afterDisconnect,
   afterExempt,
   afterGood,
+  afterOwnerConnects,
   afterRefusal,
   afterSignIn,
   keepsNewToken,
   mayUse,
+  ownerMayConnect,
+  ownerMayRestore,
+  purgedAccounts,
   standingOf,
   whoIs,
   type AccountRecord,
@@ -67,11 +74,27 @@ export interface KeptToken extends StoredToken {
   endsAt: number | null;
 }
 
+// A person who waits for an owner, as the provider named them at their last try
+// (waiting.ts).
+export interface WaitingEntry extends CompanyIdentity {
+  // Random, for the page.
+  id: string;
+  // Of the claim that named the groups (settings.ts groupsKeyOf).
+  groupsKey: string;
+  at: number;
+  // A card of the owners told of them.
+  told: boolean;
+  dismissedAt: number | null;
+}
+
 interface Records {
   members: Record<string, CompanyAccount>;
   // Hashes of the accounts whose removed member is gone for good.
   removedAccounts: string[];
+  // The newest try first.
+  waiting: readonly WaitingEntry[];
 }
+const EMPTY: Records = { members: {}, removedAccounts: [], waiting: [] };
 
 let records: Records | null = null;
 let tokens: Record<string, KeptToken> | null = null;
@@ -107,6 +130,20 @@ const isPause = (v: unknown) =>
   (v.by === "provider" || v.by === "groups") &&
   text(v.detail) &&
   typeof v.told === "boolean";
+const isWaiting = (v: unknown): v is WaitingEntry & Json =>
+  isJson(v) &&
+  [v.id, v.issuer, v.accountId, v.groupsKey].every(
+    (word) => typeof word === "string",
+  ) &&
+  text(v.name) &&
+  text(v.email) &&
+  typeof v.emailVerified === "boolean" &&
+  (v.groups === "too-many" ||
+    (Array.isArray(v.groups) &&
+      v.groups.every((group) => typeof group === "string"))) &&
+  typeof v.at === "number" &&
+  typeof v.told === "boolean" &&
+  (v.dismissedAt === null || typeof v.dismissedAt === "number");
 
 // Null while links.json cannot be read, or is gone although the office had it.
 function load(): Records | null {
@@ -120,11 +157,11 @@ function load(): Records | null {
       noteDamaged("links.json");
       return null;
     }
-    return (records = { members: {}, removedAccounts: [] });
+    return (records = EMPTY);
   }
   return (records = file);
 }
-function parseRecords({ members, removedAccounts }: Json): Records {
+function parseRecords({ members, removedAccounts, waiting }: Json): Records {
   if (
     !isJson(members) ||
     !Object.values(members).every(isRecord) ||
@@ -135,6 +172,8 @@ function parseRecords({ members, removedAccounts }: Json): Records {
   return {
     members: members as Record<string, CompanyAccount>,
     removedAccounts,
+    // Damaged entries close nothing: their people try again.
+    waiting: Array.isArray(waiting) ? waiting.filter(isWaiting) : [],
   };
 }
 function loadWritable(): Records {
@@ -172,7 +211,7 @@ export function companyDamage(): CompanyDamageWire {
 // and then nothing changed. The refresh tokens go after it: they belong to
 // accounts that nobody has now.
 export function emptyCompanyRecords(): void {
-  save({ members: {}, removedAccounts: [] });
+  save(EMPTY);
   tokens = {};
   unsaved.tokens = true;
   flushCompanyRecords();
@@ -234,6 +273,40 @@ export function holdsCompanyToken(
   return held?.account === account && held.clientKey === clientKey;
 }
 
+// ---- The end of the 30 days ----
+
+// Each record whose member is neither in the office nor in Removed members goes,
+// with its email, and hashes of their accounts stay (rules.ts removedAccounts).
+// Does nothing while a file cannot be read, or when no owner is listed. After a
+// purge and at boot. Never throws: until it is saved, the record itself reads as
+// a removed account.
+export function sweepCompanyRecords(): void {
+  try {
+    const now = load();
+    if (!now || !hasOwner()) return;
+    const known = new Set([
+      ...listUsers().map(({ id }) => id),
+      ...listRemovedMembers().map(({ user }) => user.id),
+    ]);
+    const all = Object.entries(now.members);
+    const gone = all.filter(([id]) => !known.has(id));
+    if (gone.length === 0) return;
+    const members = Object.fromEntries(all.filter(([id]) => known.has(id)));
+    const others = Object.values(members);
+    const hashes = gone.flatMap(([, record]) =>
+      purgedAccounts(record, others).map(hashOf),
+    );
+    save({
+      ...now,
+      members,
+      removedAccounts: [...new Set([...now.removedAccounts, ...hashes])],
+    });
+  } catch {
+    // No error text: it can name a file.
+    console.error("[company-sign-in] old records were not swept");
+  }
+}
+
 // ---- Reads ----
 
 export function getCompanyAccount(userId: string): CompanyAccount | null {
@@ -247,37 +320,50 @@ export function accountKeyOf(identity: CompanyIdentity): string {
 const hashOf = (account: string) =>
   createHash("sha256").update(account).digest("hex");
 
-// Who the person is (rules.ts). Throws while the records cannot be read.
-export function whoHolds(identity: CompanyIdentity): Who {
-  const { members, removedAccounts } = loadWritable();
-  const account = accountKeyOf(identity);
-  return whoIs({
-    account,
-    issuer: identity.issuer,
-    verifiedEmailKey:
-      identity.emailVerified && identity.email
-        ? normalizeEmail(identity.email)
-        : null,
-    nameKey: lowercaseKey(identity.name ?? ""),
-    members: listUsers().map((user) => {
-      const email = getMemberEmail(user.id);
-      const usable =
-        !!email && (email.confirmedAt !== null || !!user.pendingSignIn);
-      return {
-        id: user.id,
-        role: user.role,
-        nameKey: lowercaseKey(user.name),
-        emailKey: usable ? email.email : null,
-      };
-    }),
-    removed: listRemovedMembers().map(({ user }) => ({
+// Who each person is, and what an owner can do about them (rules.ts), by the
+// members and records of now. Throws while the records cannot be read.
+export function peopleNow() {
+  const { members: records, removedAccounts } = loadWritable();
+  const members = listUsers().map((user) => {
+    const email = getMemberEmail(user.id);
+    const usable =
+      !!email && (email.confirmedAt !== null || !!user.pendingSignIn);
+    return {
       id: user.id,
+      role: user.role,
       nameKey: lowercaseKey(user.name),
-    })),
-    records: members,
-    removedAccounts: removedAccounts.includes(hashOf(account)) ? [account] : [],
+      emailKey: usable ? email.email : null,
+    };
   });
+  const removed = listRemovedMembers().map(({ user }) => ({
+    id: user.id,
+    nameKey: lowercaseKey(user.name),
+  }));
+  const gone = new Set(removedAccounts);
+  return {
+    who(identity: CompanyIdentity): Who {
+      const account = accountKeyOf(identity);
+      return whoIs({
+        account,
+        issuer: identity.issuer,
+        verifiedEmailKey:
+          identity.emailVerified && identity.email
+            ? normalizeEmail(identity.email)
+            : null,
+        nameKey: lowercaseKey(memberNameOf(identity) ?? ""),
+        members,
+        removed,
+        records,
+        removedAccounts: gone.has(hashOf(account)) ? [account] : [],
+      });
+    },
+    mayConnect: (who: Who, issuer: string) =>
+      ownerMayConnect({ who, issuer, members, records }),
+    mayRestore: (who: Who) => ownerMayRestore({ who, removed }),
+  };
 }
+export const whoHolds = (identity: CompanyIdentity): Who =>
+  peopleNow().who(identity);
 
 function standingNow(userId: string) {
   const read = companyRules();
@@ -337,6 +423,7 @@ const NO_RULES = {
   onlyCompany: false,
   issuer: "",
   clientKey: "",
+  groupsKey: "",
   allowedGroups: null,
   ownersGroup: null,
   autoMembers: false,
@@ -353,20 +440,67 @@ export function saveCompanyAccount(
   token: KeptToken | null,
   at: number,
 ): void {
-  const { members } = loadWritable();
-  const before = members[userId];
+  const now = loadWritable();
+  const before = now.members[userId];
   const account = accountKeyOf(identity);
   if (token) setToken(userId, token);
-  setRecord(userId, {
+  const record = {
     ...afterSignIn({
       record: before,
       account,
       issuer: identity.issuer,
       now: at,
     }),
-    email: identity.email,
-    connectedAt: before?.account === account ? before.connectedAt : Date.now(),
+    ...shownOf(before, identity),
+  };
+  save({
+    ...withRecord(now, userId, record),
+    waiting: waitingWithout(now, account),
   });
+  standingsMayChange();
+}
+const shownOf = (
+  before: CompanyAccount | undefined,
+  identity: CompanyIdentity,
+) => ({
+  email: identity.email,
+  connectedAt:
+    before?.account === accountKeyOf(identity)
+      ? before.connectedAt
+      : Date.now(),
+});
+const waitingWithout = ({ waiting }: Records, account: string) =>
+  waiting.filter((entry) => accountKeyOf(entry) !== account);
+
+// An owner's click on a waiting person gives their account to this member, who
+// is on hold until they sign in with it (rules.ts, "card" and "restore"). In one
+// write the account leaves the list, removedAccounts and the removed member who
+// had it. The refresh token of an earlier account goes after it.
+export function ownerConnects(userId: string, identity: CompanyIdentity): void {
+  const now = loadWritable();
+  const account = accountKeyOf(identity);
+  const before = now.members[userId];
+  const inOffice = new Set(listUsers().map(({ id }) => id));
+  const members = { ...now.members };
+  for (const [id, record] of Object.entries(members))
+    if (!inOffice.has(id) && accountsOf(record).includes(account))
+      members[id] = {
+        ...record,
+        ...afterAccountLeaves(record, account),
+        email: record.account === account ? null : record.email,
+      };
+  members[userId] = {
+    ...before,
+    ...afterOwnerConnects({ record: before, account, issuer: identity.issuer }),
+    ...shownOf(before, identity),
+  };
+  save({
+    members,
+    removedAccounts: now.removedAccounts.filter((h) => h !== hashOf(account)),
+    waiting: waitingWithout(now, account),
+  });
+  keepToken(userId, null);
+  flushCompanyRecords();
   standingsMayChange();
 }
 
@@ -475,6 +609,43 @@ export function notePausesTold(userIds: readonly string[]): void {
     if (record?.pause)
       keepRecord(userId, { ...record, pause: { ...record.pause, told: true } });
   }
+  flushCompanyRecords();
+}
+
+// ---- Who waits for an owner (waiting.ts) ----
+
+export const waitingEntries = (): readonly WaitingEntry[] =>
+  load()?.waiting ?? [];
+// Throws when it cannot be written, and then nothing changed.
+export function saveWaiting(waiting: readonly WaitingEntry[]): void {
+  save({ ...loadWritable(), waiting });
+}
+// An entry ends this long after the last try.
+const WAITING_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+export const isKept = (entry: WaitingEntry): boolean =>
+  Date.now() - entry.at < WAITING_KEEP_MS;
+// Off the disk too, with their names and addresses, also when nobody comes any
+// more. At each sweep of the check. Never throws.
+export function dropOldWaiting(): void {
+  const waiting = waitingEntries().filter(isKept);
+  if (waiting.length === waitingEntries().length) return;
+  try {
+    saveWaiting(waiting);
+  } catch {
+    // No error text: it can name a file.
+    console.error("[company-sign-in] old waiting people were not removed");
+  }
+}
+// As notePausesTold.
+export function noteAllTold(ids: ReadonlySet<string>): void {
+  const now = loadWritable();
+  records = {
+    ...now,
+    waiting: now.waiting.map((entry) =>
+      ids.has(entry.id) ? { ...entry, told: true } : entry,
+    ),
+  };
+  unsaved.records = true;
   flushCompanyRecords();
 }
 

@@ -19,6 +19,8 @@ CONSTANTS
   CHECKS,
   SWITCHES,       \* the switch, each way
   NEW_CLIENTS,
+  EVERYONE,       \* no group rule at first
+  GROUP_RULES,    \* changes of the group rule
   OWNER_ACTS,     \* disconnect, revoke, mark
   ADMIN_LINKS,
   REQUESTS,       \* requests that wait between "allowed" and the write
@@ -41,7 +43,7 @@ VARIABLES
                   \* next is the new token, which comes first; None when it came
                   \* or there is none. fine and signIns are ghosts: whether Anna
                   \* might enter then, and the sign-ins before it
-  exchange,       \* a sign-in that came back: [token, groups]
+  exchange,       \* a sign-in that came back: [token, groups, key]
   request,        \* allowed, and did not write yet
   adminLink,
   count,
@@ -88,7 +90,8 @@ Init ==
   /\ unreadable = FALSE
   /\ ticks = 0
   /\ rules = [on |-> TRUE, onlyCompany |-> ONLY_COMPANY, issuer |-> "idp",
-              clientKey |-> 0, allowedGroups |-> {"users"},
+              clientKey |-> 0, groupsKey |-> "g0",
+              allowedGroups |-> IF EVERYONE THEN None ELSE {"g0 users"},
               ownersGroup |-> None, autoMembers |-> FALSE]
   /\ person = [active |-> TRUE, inGroup |-> TRUE]
   /\ valid = {0}
@@ -98,8 +101,8 @@ Init ==
   /\ request = None
   /\ adminLink = FALSE
   /\ count = [restarts |-> 0, failed |-> 0, signIns |-> 0, checks |-> 0,
-              switches |-> 0, clients |-> 0, acts |-> 0, links |-> 0,
-              requests |-> 0, lostRefusals |-> 0]
+              switches |-> 0, clients |-> 0, groupRules |-> 0, acts |-> 0,
+              links |-> 0, requests |-> 0, lostRefusals |-> 0]
   /\ fact = [refused |-> FALSE, connected |-> TRUE, mark |-> FALSE, okAt |-> 0,
              mustSignIn |-> FALSE]
   /\ savedFact = fact
@@ -122,8 +125,13 @@ Standing == StandingOf(mem.record, mem.token, rules, unreadable, now)
 Opens(way, fromAdminSocket) ==
   MayUse(way, Standing, mem.record, rules, fromAdminSocket)
 Idle == writes = <<>>
-GroupsNow == IF person.inGroup THEN {"users"} ELSE {}
-MayEnter(p) == p.active /\ p.inGroup
+\* A claim has its own name for the group.
+GroupsNow == IF person.inGroup THEN {rules.groupsKey \o " users"} ELSE {}
+\* What the group rule of now says of these groups, apart from EntryOf.
+Allowed(groups) ==
+  IF rules.allowedGroups = None THEN TRUE ELSE rules.allowedGroups \subseteq groups
+Hash == <<rules.clientKey, rules.groupsKey>>
+MayEnter(p, r) == p.active /\ (p.inGroup \/ r.allowedGroups = None)
 
 \* What the facts say, never what the decisions say.
 Checked == rules.on /\ fact.connected
@@ -261,18 +269,19 @@ tick ==
   /\ ticks' = ticks + 1
   /\ UNCHANGED <<person, valid, minted, goneAt, theOffice, marks, calls>>
 
-GoneAt(p) == IF MayEnter(p) THEN None ELSE IF goneAt = None THEN now ELSE goneAt
+GoneAt(p, r) ==
+  IF MayEnter(p, r) THEN None ELSE IF goneAt = None THEN now ELSE goneAt
 
 itRemoves ==
   /\ person.active
   /\ person' = [person EXCEPT !.active = FALSE]
   /\ valid' = {}
-  /\ goneAt' = GoneAt(person')
+  /\ goneAt' = GoneAt(person', rules)
   /\ UNCHANGED <<ticks, minted, theOffice, marks, calls>>
 
 itChangesGroup ==
   /\ person' = [person EXCEPT !.inGroup = ~@]
-  /\ goneAt' = GoneAt(person')
+  /\ goneAt' = GoneAt(person', rules)
   /\ UNCHANGED <<ticks, valid, minted, theOffice, marks, calls>>
 
 (***************************************************************************)
@@ -284,7 +293,9 @@ checkSent ==
   LET sent == mem.token
       Sends(next, answer) ==
         check' = [sent |-> sent, next |-> next, answer |-> answer,
-                  fine |-> MayEnter(person), signIns |-> signIns]
+                  fine |-> MayEnter(person, rules), signIns |-> signIns]
+      \* Without a rule for groups the office does not read them.
+      read == rules.allowedGroups # None
   IN
   /\ Idle
   /\ check = None
@@ -292,10 +303,12 @@ checkSent ==
   /\ MayCheck(mem.record, mem.token, rules)
   /\ count' = [count EXCEPT !.checks = @ + 1]
   /\ IF ~person.active \/ sent.token \notin valid
-     THEN /\ Sends(None, [kind |-> "refused", groups |-> {}])
+     THEN /\ Sends(None, [kind |-> "refused", groups |-> {}, groupsKey |-> None])
           /\ UNCHANGED <<valid, minted>>
      ELSE /\ Sends([sent EXCEPT !.token = minted + 1],
-                   [kind |-> "groups", groups |-> GroupsNow])
+                   [kind |-> "groups",
+                    groups |-> IF read THEN GroupsNow ELSE {},
+                    groupsKey |-> IF read THEN rules.groupsKey ELSE None])
           /\ minted' = minted + 1
           /\ valid' = (valid \ {sent.token}) \cup {minted + 1}
   /\ UNCHANGED <<mem, disk, writes, signingIn, unreadable, ticks, rules, person,
@@ -322,16 +335,20 @@ checkAnswers(arrives) ==
   /\ Idle
   /\ arrives => check.next = None
   /\ LET answer == IF arrives THEN check.answer
-                   ELSE [kind |-> "unknown", groups |-> {}]
+                   ELSE [kind |-> "unknown", groups |-> {}, groupsKey |-> None]
          \* An answer is news only about the account, the client and the sign-in
-         \* that it was asked for, and it never ends a refusal.
+         \* that it was asked for, and it never ends a refusal. It says nothing
+         \* about a group rule that came after it was sent.
          news == /\ arrives
                  /\ rules.on
                  /\ fact.connected
                  /\ ~fact.refused
                  /\ check.sent.clientKey = rules.clientKey
                  /\ check.signIns = signIns
-         yes == answer.kind = "groups" /\ "users" \in answer.groups
+                 /\ \/ answer.kind # "groups"
+                    \/ rules.allowedGroups = None
+                    \/ answer.groupsKey = rules.groupsKey
+         yes == answer.kind = "groups" /\ Allowed(answer.groups)
          result == SettleCheck(answer, check.sent, mem.token, mem.record, rules)
      IN
      /\ lostAnswer' = (lostAnswer \/ check.next # None)
@@ -346,7 +363,7 @@ checkAnswers(arrives) ==
                /\ Change([mem EXCEPT !.record = AfterGood(@, now)], <<"record">>)
                /\ UNCHANGED ending
           [] result.do = "refuse" -> Refuse(result.dropToken)
-          [] result.do \in {"cannot-tell", "nothing"} ->
+          [] result.do \in {"cannot-tell", "ask-again", "nothing"} ->
                UNCHANGED <<mem, writes, ending>>
   /\ check' = None
   /\ UNCHANGED <<disk, signingIn, unreadable, rules, exchange, request,
@@ -367,7 +384,7 @@ signInComesBack ==
   /\ valid' = valid \cup {minted + 1}
   /\ exchange' = [token |-> [token |-> minted + 1, account |-> ACCOUNT,
                              clientKey |-> rules.clientKey],
-                  groups |-> GroupsNow]
+                  groups |-> GroupsNow, key |-> Hash]
   /\ UNCHANGED <<mem, disk, writes, signingIn, unreadable, ticks, rules, person,
                  check, request, adminLink, fact, savedFact, goneAt, signIns,
                  sessionsMade, ending, ended, adminIn, marks, refusal>>
@@ -379,16 +396,16 @@ signInSettles ==
   /\ LET token == exchange.token
          groups == exchange.groups
          holds == HasAccount(mem.record) /\ mem.record.account = ACCOUNT
-         result == SettleCallback("sign-in", token.clientKey,
-                     IF rules.on THEN rules.clientKey ELSE None,
+         result == SettleCallback("sign-in", exchange.key,
+                     IF rules.on THEN Hash ELSE None,
                      EntryOf(groups, rules),
                      IF holds THEN Who("member", "anna", "account")
                               ELSE Who("new", None, None),
                      None)
          news == /\ fact.connected
                  /\ rules.on
-                 /\ token.clientKey = rules.clientKey
-                 /\ "users" \notin groups
+                 /\ exchange.key = Hash
+                 /\ ~Allowed(groups)
      IN
      /\ fact' = IF news THEN [fact EXCEPT !.refused = TRUE] ELSE fact
      /\ adminIn' = (adminIn /\ ~news)
@@ -396,7 +413,7 @@ signInSettles ==
                /\ Refuse(FALSE)
                /\ UNCHANGED <<signingIn, sessionsMade, letIn>>
           [] result.do = "sign-in" ->
-               /\ letIn' = (letIn \/ "users" \notin groups)
+               /\ letIn' = (letIn \/ ~Allowed(groups))
                /\ signingIn' =
                     [mem EXCEPT !.token = token,
                        !.record = AfterSignIn(@, ACCOUNT, "idp", now),
@@ -477,6 +494,20 @@ newClient ==
   /\ UNCHANGED <<mem, disk, writes, signingIn, unreadable, adminLink, fact,
                  savedFact, signIns, sessionsMade, ending, ended, adminIn, world,
                  marks, calls, refusal>>
+
+\* The owner chooses the group, or takes another claim with its own name for it.
+groupRule(what) ==
+  /\ Idle
+  /\ count.groupRules < GROUP_RULES
+  /\ what = "group" => rules.allowedGroups = None
+  /\ count' = [count EXCEPT !.groupRules = @ + 1]
+  /\ LET key == IF what = "claim" THEN "g1" ELSE rules.groupsKey IN
+     rules' = [rules EXCEPT !.groupsKey = key,
+                            !.allowedGroups = {key \o " users"}]
+  /\ goneAt' = GoneAt(person, rules')
+  /\ UNCHANGED <<mem, disk, writes, signingIn, unreadable, adminLink, fact,
+                 savedFact, signIns, sessionsMade, ending, ended, adminIn, ticks,
+                 person, valid, minted, marks, calls, refusal>>
 
 Act ==
   /\ Idle
@@ -605,6 +636,7 @@ Next ==
   \/ linkUsed
   \/ \E on \in BOOLEAN : switchTo(on)
   \/ newClient
+  \/ \E what \in {"group", "claim"} : groupRule(what)
   \/ disconnect
   \/ revoke
   \/ exempt
@@ -678,6 +710,8 @@ signInNeedsGroup == ~letIn
 NeverInOnSecondDay == ~(ticks = 3 /\ ~Closed /\ Opens("session", FALSE))
 NeverInAfterRefusal ==
   ~(ended # {} /\ ~fact.refused /\ Opens("session", FALSE))
+NeverPausedByNewList ==
+  ~(count.groupRules > 0 /\ count.checks = 2 /\ fact.refused)
 NeverLosesRefusal ==
   ~(count.lostRefusals > 0 /\ ~person.active /\ Opens("session", FALSE))
 NeverHeldAfterLostRefusal ==

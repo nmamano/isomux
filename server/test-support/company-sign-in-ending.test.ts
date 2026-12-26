@@ -21,6 +21,7 @@ import { companyCheckTurn, failingChecks } from "../company-sign-in/check.ts";
 import { startOfficeCompanyChecks } from "../company-sign-in/office-checks.ts";
 import { pausedMembers } from "../company-sign-in/paused.ts";
 import {
+  chooseAccess,
   Browser,
   ENTRA,
   OKTA,
@@ -294,6 +295,7 @@ describe("the notice", () => {
       expect(await notice(srv, session)).toEqual({ ...waits, kind: dropped });
       await test();
       expect(await notice(srv, session)).toEqual(waits);
+      await chooseAccess(srv, owner, { allowedGroups: null });
       expect((await putEnabled(srv, owner, true)).status).toBe(200);
       expect(await notice(srv, session)).toBeNull();
     },

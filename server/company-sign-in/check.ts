@@ -19,9 +19,12 @@ import {
   refuseCompanyAccount,
   saveGoodCheck,
   saveNewToken,
+  dropOldWaiting,
   type CompanyPause,
 } from "./accounts.ts";
 import type { CompanyCheckFailure } from "../../shared/contract-shapes.ts";
+import { applyGroupRole } from "./group-roles.ts";
+import { noteGroups } from "./known-groups.ts";
 import { checkRefresh } from "./provider.ts";
 import { mayCheck, settleCheck, type Standing } from "./rules.ts";
 import { dropOldDamagedCopies } from "./files.ts";
@@ -117,6 +120,7 @@ export async function companyCheckTurn(): Promise<void> {
   if (Math.abs(Date.now() - now.sweptAt) >= SWEEP_EVERY_MS) {
     now.sweptAt = Date.now();
     dropOldDamagedCopies();
+    dropOldWaiting();
   }
   // The step also writes the ended sessions and links that it could not before.
   // At its first good read, each member who is not open counts as a change: a
@@ -386,6 +390,7 @@ async function ask(now: typeof state, userId: string): Promise<void> {
       },
     },
   );
+  let followRole = () => {};
   await companyStep((endRefused) => {
     const rulesNow = companyRules();
     if (rulesNow === "unreadable" || companyAccountsUnreadable()) return;
@@ -401,7 +406,19 @@ async function ask(now: typeof state, userId: string): Promise<void> {
         noteFailure(userId, answer.reason, answer.detail);
       else noteFailure(userId, "too_many_groups", null);
     }
-    if (result.do === "good") saveGoodCheck(userId, at);
+    // Due at the next turn: the answer did not name the groups that count now.
+    if (result.do === "ask-again") now.askedAt.set(userId, 0);
+    if (result.do !== "nothing" && answer.kind === "groups")
+      noteGroups(account, answer.groupsKey, answer.groups);
+    if (result.do === "good") {
+      saveGoodCheck(userId, at);
+      try {
+        followRole = applyGroupRole(userId, result.inOwnersGroup);
+      } catch {
+        // The next check decides again. No error text: it can name a file.
+        console.error("[company-sign-in] a role could not be saved");
+      }
+    }
     if (result.do === "refuse")
       refuseMember(
         userId,
@@ -412,6 +429,7 @@ async function ask(now: typeof state, userId: string): Promise<void> {
         endRefused,
       );
   });
+  followRole();
 }
 
 export function _testResetCompanyChecks(): void {

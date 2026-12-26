@@ -13,23 +13,13 @@
 // When the cards open is in company-sign-in/owner-cards.test.ts, what fails in
 // company-sign-in-failing.test.ts. Zero LLM.
 
-import {
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  mock,
-  spyOn,
-} from "bun:test";
+import { afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { officeAuditStore } from "../audit-store.ts";
 import { companyStanding } from "../company-sign-in/accounts.ts";
 import { companyCheckTurn } from "../company-sign-in/check.ts";
 import { startOfficeCompanyChecks } from "../company-sign-in/office-checks.ts";
-import type { CompanyRules } from "../company-sign-in/rules.ts";
-import * as companySettings from "../company-sign-in/settings.ts";
 import { openOwners } from "../open-owners.ts";
 import { createMember, getUserById, getUserByName } from "../users.ts";
 import type { AskMemberWire } from "../../shared/types.ts";
@@ -39,6 +29,7 @@ import {
   adminLink,
   adminSession,
   api,
+  chooseAccess,
   code,
   connect,
   connectedOffice,
@@ -55,10 +46,7 @@ import type { TestServer } from "./harness.ts";
 
 const DAY = 24 * 60;
 beforeAll(warmUp, 30_000);
-afterEach(async () => {
-  mock.restore();
-  await resetCompanyFixture();
-});
+afterEach(resetCompanyFixture);
 
 // Morgan, the first owner, has no company account; `owners` have one, and so do
 // `members`.
@@ -347,13 +335,7 @@ describe("the owners' cards", () => {
 
   it("a refused person who comes back to the wall, and a restart, bring no dismissed card back", async () => {
     const o = await officeWith([], ["Anna"]);
-    const real = companySettings.companyRules;
-    spyOn(companySettings, "companyRules").mockImplementation(() => {
-      const rules = real();
-      return rules === "unreadable"
-        ? rules
-        : ({ ...rules, allowedGroups: ["staff"] } satisfies CompanyRules);
-    });
+    await chooseAccess(o.srv, o.owner, { allowedGroups: ["staff"] });
     o.people.Anna.claims!.groups = ["guests"];
     await turnAfter(16);
     expect(companyStanding(idOf("Anna"))).toBe("refused");

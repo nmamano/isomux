@@ -185,6 +185,15 @@ function AuditRows({
                   .join(", ")}
               </div>
             )}
+            {entry.companyRole && (
+              <div style={HINT}>
+                {t(
+                  entry.companyRole === "owner"
+                    ? "settings.role.owner"
+                    : "settings.role.member",
+                )}
+              </div>
+            )}
             {typeof entry.companyPause?.cause === "string" && (
               <div style={{ ...HINT, wordBreak: "break-word" }}>
                 {[entry.companyPause.cause, entry.companyPause.detail]

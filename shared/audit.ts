@@ -28,8 +28,10 @@ export const AUDIT_ACTOR_KINDS = [
   // id is "move", name the new office's origin when known.
   "office_move",
   // Company sign-in, for each pause of a member and its end (operations
-  // companyAccount.pause and companyAccount.resume), and for what a pause
-  // ends, such as an office move.
+  // companyAccount.pause and companyAccount.resume), for each role that the
+  // owners group changes (companyAccount.role), for each member that a first
+  // sign-in makes (companyAccount.newMember), and for what a pause ends, such as
+  // an office move.
   "company_sign_in",
 ] as const;
 export type AuditActorKind = (typeof AUDIT_ACTOR_KINDS)[number];
@@ -69,6 +71,8 @@ export interface AuditEntry {
     cause: CompanyPauseCause | "records_unreadable";
     detail: string | null;
   };
+  // companyAccount.role: the role that the owners group gave the member.
+  companyRole?: "owner" | "member";
 }
 export interface UpdateAudit {
   attempt: string;

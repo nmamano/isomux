@@ -3,7 +3,8 @@
 //
 // Selectors for tests: [data-company-damaged]; in it [data-company-lost] for
 // each file ("records", "settings"), and [data-company-start-empty], with
-// data-confirm after the first click.
+// data-confirm after the first click. [data-company-removed-return]: only when
+// the records are lost.
 
 import { useState } from "react";
 import type {
@@ -82,6 +83,11 @@ export function CompanyDamaged({
           </li>
         ))}
       </ul>
+      {damage.records && (
+        <p data-company-removed-return="" style={line}>
+          {t("settings.companySignIn.damaged.removedReturn")}
+        </p>
+      )}
       {!damage.records && (
         <p style={line}>{t("settings.companySignIn.damaged.accountsStay")}</p>
       )}

@@ -55,6 +55,9 @@ export interface Faults {
   // A refresh answers no ID token, or names another person.
   refreshWithoutIdToken?: boolean;
   refreshSub?: string;
+  // Claims over the person's at a refresh, in the ID token and the userinfo.
+  // undefined drops one.
+  refreshClaims?: Record<string, unknown>;
   // The userinfo endpoint names another person.
   userinfoSub?: string;
 }
@@ -328,16 +331,15 @@ export class OidcTestProvider {
       if (!person) return refuse({ error: "invalid_grant" });
       const keeps = this.faults.refreshKeepsToken === true;
       if (!keeps) this.refreshTokens.delete(token);
-      return this.answer(
-        this.faults.refreshSub
-          ? { ...person, sub: this.faults.refreshSub }
-          : person,
-        {
-          nonce: null,
-          idToken: !this.faults.refreshWithoutIdToken,
-          refreshToken: !keeps,
-        },
-      );
+      const { refreshSub, refreshClaims } = this.faults;
+      const named = refreshClaims
+        ? { ...person, claims: { ...person.claims, ...refreshClaims } }
+        : person;
+      return this.answer(refreshSub ? { ...named, sub: refreshSub } : named, {
+        nonce: null,
+        idToken: !this.faults.refreshWithoutIdToken,
+        refreshToken: !keeps,
+      });
     }
     return refuse({ error: "unsupported_grant_type" });
   }

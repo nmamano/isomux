@@ -28,7 +28,7 @@ Find(seq, P(_)) ==
 
 \* AccountRecord: [account, issuer, formerAccounts, refused, lastGoodAt, exempt].
 \* StoredToken: [token, account, clientKey].
-\* CompanyRules: [on, onlyCompany, issuer, clientKey, allowedGroups,
+\* CompanyRules: [on, onlyCompany, issuer, clientKey, groupsKey, allowedGroups,
 \* ownersGroup, autoMembers]. A time is a number of hours.
 Refused(record) == record # None /\ record.refused
 Exempt(record) == record # None /\ record.exempt
@@ -93,7 +93,7 @@ AdmitCallback(pending, state, session, providerHash, now) ==
     [] OTHER -> "ok"
 
 \* An Entry: [ok, inOwnersGroup, reason].
-\* A Who: [kind, id, by], None where the code has no such field.
+\* A Who: [kind, id, by, alike], None where the code has no such field.
 \* The result: [do, member].
 SettleCallback(kind, usedProviderHash, providerHash, entry, who, sessionMember) ==
   LET Do(do, member) == [do |-> do, member |-> member]
@@ -129,7 +129,7 @@ DecideConnect(account, issuer, entry, usedProviderHash, providerHash, who,
     [] OTHER ->
   CASE ~entry.ok -> "not_allowed"
     [] OTHER ->
-  CASE who.kind = "removed" -> "account_taken"
+  CASE who.kind = "removed" /\ ~Bug("connectOpensPurged") -> "account_removed"
     [] OTHER ->
   CASE /\ who.kind = "member"
        /\ who.by = "account"
@@ -150,7 +150,7 @@ DecideConnect(account, issuer, entry, usedProviderHash, providerHash, who,
 (* of the member ids, None where there is no record.                       *)
 (***************************************************************************)
 
-Who(kind, id, by) == [kind |-> kind, id |-> id, by |-> by]
+Who(kind, id, by) == [kind |-> kind, id |-> id, by |-> by, alike |-> None]
 MemberOf(members, id) == Find(members, LAMBDA m : m.id = id)
 InOffice(members, id) == \E i \in DOMAIN members : members[i].id = id
 
@@ -167,14 +167,16 @@ WhoIs(account, issuer, verifiedEmailKey, nameKey, members, removed, records,
       byEmail == IF verifiedEmailKey = None /\ ~Bug("unverifiedAddress")
                  THEN None
                  ELSE Find(members, LAMBDA m : m.emailKey = verifiedEmailKey)
+      byName == Find(members, LAMBDA m : m.nameKey = nameKey)
+      alike == IF byEmail # None THEN byEmail ELSE byName
       record == records[byEmail.id]
       connected == HasAccount(record) /\ record.issuer = issuer
       mayLink == /\ byEmail.role # "owner" \/ Bug("emailMakesOwner")
                  /\ ~connected \/ Bug("emailReplacesAccount")
                  /\ ~Exempt(record) \/ Bug("emailReplacesMark")
                  /\ ~Refused(record) \/ Bug("emailOfRefused")
-      names == IF Bug("forgetsRemovedName") THEN members ELSE members \o removed
-      sameName == Find(names, LAMBDA m : m.nameKey = nameKey)
+      sameName == IF byName # None \/ Bug("forgetsRemovedName") THEN byName
+                  ELSE Find(removed, LAMBDA m : m.nameKey = nameKey)
   IN
   CASE holders # {} ->
          IF InOffice(members, holder) THEN Who("member", holder, "account")
@@ -185,7 +187,8 @@ WhoIs(account, issuer, verifiedEmailKey, nameKey, members, removed, records,
          Who("removed", CHOOSE id \in former : TRUE, None)
     [] OTHER ->
   CASE account \in removedAccounts /\ ~Bug("forgetsPurged") ->
-         Who("removed", None, None)
+         [Who("removed", None, None) EXCEPT
+            !.alike = IF alike = None THEN None ELSE alike.id]
     [] OTHER ->
   CASE byEmail # None /\ mayLink -> Who("member", byEmail.id, "email")
     [] OTHER ->
@@ -202,20 +205,30 @@ DecideNewcomer(who, rules) ==
      /\ rules.autoMembers \/ Bug("alwaysMakes")
   THEN "make" ELSE "ask-owners"
 
+AlikeOf(who) ==
+  CASE who.kind \in {"same-name", "same-email"} -> who.id
+    [] OTHER -> IF who.kind = "removed" /\ who.id = None THEN who.alike ELSE None
+
 \* IF, not \/: TLC evaluates both sides of a \/ that is part of a step, and
 \* None has no fields.
 OwnerMayConnect(who, issuer, members, records) ==
-  /\ who.kind \in {"same-name", "same-email"}
-  /\ LET member == MemberOf(members, who.id)
-         record == records[who.id]
+  /\ AlikeOf(who) # None
+  /\ LET member == MemberOf(members, AlikeOf(who))
+         record == records[AlikeOf(who)]
      IN
-     /\ CASE Bug("cardConnectsOwner") -> member # None
+     /\ CASE Bug("cardConnectsOwner") \/ Bug("cardConnectsAlikeOwner") ->
+               member # None
           [] Bug("cardConnectsRemoved") ->
                IF member = None THEN TRUE ELSE member.role # "owner"
           [] OTHER -> member # None /\ member.role = "member"
      /\ IF ~HasAccount(record) THEN TRUE
         ELSE IF Bug("cardReplacesAccount") THEN record.issuer # None
         ELSE record.refused \/ record.issuer # issuer
+
+OwnerMayRestore(who, removed) ==
+  /\ IF Bug("cardRestoresNamesake") THEN who.kind # "new"
+     ELSE who.kind = "removed"
+  /\ InOffice(removed, who.id)
 
 (***************************************************************************)
 (* Groups and roles                                                        *)
@@ -239,6 +252,23 @@ EntryOf(groups, rules) ==
           ELSE rules.allowedGroups \cap groups = {} -> No("not_in_group")
     [] OTHER -> Ok(rules.ownersGroup # None /\ rules.ownersGroup \in groups)
 
+OwnerCanComeIn(standing, signedIn, record, rules) ==
+  CASE standing # "open" -> FALSE
+    [] OTHER ->
+  CASE signedIn \/ Exempt(record) -> TRUE
+    [] OTHER ->
+  CASE Bug("shutOutOwnerCounts") -> TRUE
+    [] Bug("signedOutOwnerIsGone") -> FALSE
+    [] OTHER -> HasAccount(record) /\ record.issuer = rules.issuer
+
+GroupDecidesRole(record, rules) ==
+  /\ rules.on
+  /\ rules.ownersGroup # None
+  /\ HasAccount(record)
+  /\ record.issuer = rules.issuer
+  /\ ~record.refused
+
+\* otherOpenOwner: another owner who can come in (OwnerCanComeIn).
 RoleAfter(role, inOwnersGroup, rules, otherOpenOwner) ==
   LET Is(r, tell) == [role |-> r, tellOwners |-> tell] IN
   CASE rules.ownersGroup = None /\ ~Bug("claimChangesRole") -> Is(role, FALSE)
@@ -251,8 +281,8 @@ RoleAfter(role, inOwnersGroup, rules, otherOpenOwner) ==
 (***************************************************************************)
 (* The check                                                               *)
 (*                                                                         *)
-(* An answer is [kind, groups]. The result: [do, dropToken,                *)
-(* inOwnersGroup].                                                         *)
+(* An answer is [kind, groups, groupsKey], the key None when the groups    *)
+(* were not read. The result: [do, dropToken, inOwnersGroup].              *)
 (***************************************************************************)
 
 KeepsNewToken(sent, stored) ==
@@ -268,6 +298,9 @@ SettleCheck(answer, sent, stored, record, rules) ==
       CannotTell == Do("cannot-tell", FALSE)
       Refuse(dropToken) ==
         [do |-> "refuse", dropToken |-> dropToken, inOwnersGroup |-> FALSE]
+      needed == rules.allowedGroups # None \/ rules.ownersGroup # None
+      unread == IF Bug("asksOnlyWhetherRead") THEN answer.groupsKey = None
+                ELSE answer.groupsKey # rules.groupsKey
       entry == EntryOf(answer.groups, rules)
   IN
   CASE \/ ~rules.on /\ ~Bug("checksWhenOff")
@@ -288,6 +321,8 @@ SettleCheck(answer, sent, stored, record, rules) ==
          ELSE Refuse(~Bug("refusedTokenStays"))
     [] answer.kind = "unknown" ->
          IF Bug("noAnswerRefuses") THEN Refuse(FALSE) ELSE CannotTell
+    [] OTHER ->
+  CASE needed /\ unread /\ ~Bug("judgesUnreadGroups") -> Do("ask-again", FALSE)
     [] OTHER ->
   CASE entry.ok -> Do("good", entry.inOwnersGroup)
     [] OTHER ->
@@ -312,6 +347,11 @@ AccountsOf(record) ==
          record.formerAccounts \cup {record.account}
     [] OTHER -> IF Bug("purgeForgetsDisconnected") THEN {}
                 ELSE record.formerAccounts
+\* others: the records of the other members, a set.
+PurgedAccounts(gone, others) ==
+  {account \in AccountsOf(gone) :
+     \/ Bug("purgeTakesHeldAccount")
+     \/ \A other \in others : other.account # account}
 FormerOf(record, now) == AccountsOf(record) \ {now}
 
 AfterSignIn(record, account, issuer, now) ==

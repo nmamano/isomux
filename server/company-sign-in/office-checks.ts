@@ -5,6 +5,7 @@ import { endApiTokenConnections } from "../api-token-connections.ts";
 import { recheckOpenAppConnections } from "../app-lifecycle.ts";
 import { closeUnusableSockets } from "../auth.ts";
 import {
+  agentManager,
   askStore,
   computerService,
   cronjobManager,
@@ -36,10 +37,14 @@ import {
   startCompanyChecks,
   stopCompanyChecks,
 } from "./check.ts";
+import { keptOwner } from "./group-roles.ts";
 import { companyNoticeFor } from "./notices.ts";
 import { createOwnerCards } from "./owner-cards.ts";
 import { pausedMembers, pauseOf } from "./paused.ts";
 import type { Standing } from "./rules.ts";
+import { seatRefusal } from "./seats.ts";
+import { noteSecretTold, secretEnd } from "./settings.ts";
+import { noteWaitingTold, waitingNow } from "./waiting.ts";
 
 runAtServerStop(stopCompanyChecks);
 
@@ -145,8 +150,21 @@ function officeOwnerCards() {
     paused: pausedMembers,
     failing: failingChecks,
     checks: checksNow,
+    keptOwner,
+    seatRefusal,
+    waiting: waitingNow,
+    noteWaitingTold,
+    secretEnd,
+    noteSecretTold,
     noteTold: notePausesTold,
-    pagers: { paused: pager(false), unchecked: pager(true) },
+    pagers: {
+      paused: pager(false),
+      unchecked: pager(true),
+      keptOwner: pager(false),
+      seats: pager(false),
+      waiting: pager(false),
+      secret: pager(false),
+    },
     now: Date.now,
   });
   return {
@@ -205,6 +223,7 @@ export function companySignInDeps<P extends OpenPage>(
 }
 const officeReads = {
   userIdForUsername: (username: string) => getUser(username)?.id ?? null,
+  rooms: () => agentManager.getOrdinaryRooms().map((room) => room.id),
   // What is on and waits while the member is paused.
   waits: (userId: string): CompanyPausedMemberWire["waits"] => ({
     schedules: cronjobManager

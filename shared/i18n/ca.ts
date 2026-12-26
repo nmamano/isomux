@@ -1287,6 +1287,7 @@ Coses que pots fer per ell:
   "settings.companySignIn.googleDomain": "Domini de l'empresa",
   "settings.companySignIn.clientId": "ID de client",
   "settings.companySignIn.clientSecret": "Secret de client",
+  "settings.companySignIn.secretKeep": "Desat. Deixa-ho buit per mantenir-lo",
   "settings.companySignIn.test": "Prova l'inici de sessió",
   "settings.companySignIn.saveAndTest": "Desa i prova l'inici de sessió",
   "settings.companySignIn.testHint":
@@ -1296,6 +1297,8 @@ Coses que pots fer per ell:
     "Per activar-lo, primer introdueix els valors del proveïdor i prova'ls.",
   "settings.companySignIn.needsTest":
     "Per activar-lo, primer prova l'inici de sessió.",
+  "settings.companySignIn.needsGroups":
+    "Per activar-lo, primer tria i desa qui pot iniciar sessió.",
   "settings.companySignIn.newWaits":
     "Els valors nous no s'utilitzen fins que els provis i facis clic a Utilitza els valors nous.",
   "settings.companySignIn.useNew": "Utilitza els valors nous",
@@ -1315,7 +1318,9 @@ Coses que pots fer per ell:
   "settings.companySignIn.damaged.records":
     "Quin compte d'empresa té cada membre, també els eliminats, i qui està en pausa. Els membres que el proveïdor va rebutjar poden tornar a utilitzar l'oficina: elimina abans els que han marxat. El registre d'auditoria mostra les pauses.",
   "settings.companySignIn.damaged.settings":
-    "Els valors del proveïdor. L'inici de sessió d'empresa queda desactivat fins que el tornis a configurar.",
+    "Els valors del proveïdor, qui pot iniciar sessió i què reben els membres nous. L'inici de sessió d'empresa queda desactivat fins que el tornis a configurar.",
+  "settings.companySignIn.damaged.removedReturn":
+    "Un membre eliminat pot tornar a ser membre quan iniciï sessió, si el proveïdor encara el deixa entrar.",
   "settings.companySignIn.damaged.accountsStay":
     "Els comptes dels membres es mantenen, i els membres que el proveïdor va rebutjar continuen en pausa.",
   "settings.companySignIn.damaged.start": "Comença amb registres buits",
@@ -1341,6 +1346,8 @@ Coses que pots fer per ell:
     "El proveïdor no ha enviat cap refresh token, que l'oficina necessita. A Okta, activa el tipus de concessió Refresh Token de l'aplicació.",
   "settings.companySignIn.reason.refreshFailed":
     "L'inici de sessió ha funcionat, però el proveïdor s'ha negat a renovar-lo.",
+  "settings.companySignIn.reason.groupsDiffer":
+    "El proveïdor ha enviat altres grups quan l'oficina ha renovat l'inici de sessió. Configura'l perquè enviï els grups a cada token.",
   "settings.companySignIn.reason.tooManyGroups":
     "El teu compte és a més grups dels que envia Microsoft Entra. Configura l'aplicació perquè enviï només els grups que té assignats.",
   "settings.companySignIn.reason.wrongDomain":
@@ -1383,6 +1390,93 @@ Coses que pots fer per ell:
     "Falta el secret de client o l'URL públic.",
   "settings.companySignIn.failing.earlierClient":
     "Van iniciar la sessió per última vegada abans que canviessis els valors del proveïdor. Han de tornar a iniciar la sessió.",
+  "settings.companySignIn.needsAccessFirst":
+    "Desa primer qui pot iniciar sessió: la prova surt d'aquesta pàgina.",
+  "settings.companySignIn.newNeedsGroups":
+    "Per utilitzar els valors nous, primer tria i desa qui pot iniciar sessió.",
+  "settings.companySignIn.more": "Més",
+  "settings.companySignIn.secretEndsOn":
+    "El secret de client caduca el (opcional)",
+  "settings.companySignIn.secretEndsHint":
+    "L'oficina avisa els propietaris 30 dies i 7 dies abans.",
+  "settings.companySignIn.secretEndsSoon":
+    "El secret de client caduca el {day}. Crea'n un de nou al teu proveïdor i introdueix-lo aquí.",
+  "settings.companySignIn.secretEndsOver":
+    "El secret de client va caducar el {day}. Crea'n un de nou al teu proveïdor i introdueix-lo aquí.",
+  "settings.companySignIn.groupsClaim": "Claim de grups",
+  "settings.companySignIn.groupsClaimHint":
+    "El nom amb què el proveïdor envia els grups.",
+  "settings.companySignIn.testGroups":
+    "Grups d'aquest compte. Fes clic en un per deixar-lo entrar:",
+  "settings.companySignIn.testNoGroups":
+    "El proveïdor no ha enviat cap grup a {claim}.",
+  "settings.companySignIn.testTooMany":
+    "Aquest compte és a més grups dels que envia Microsoft Entra, i l'oficina no els veu. Per utilitzar grups, configura l'aplicació perquè enviï només els grups que té assignats.",
+  "settings.companySignIn.entry.in":
+    "Amb la configuració desada, aquest compte pot iniciar sessió.",
+  "settings.companySignIn.entry.owner":
+    "Amb la configuració desada, aquest compte entra com a propietari.",
+  "settings.companySignIn.entry.member":
+    "Amb la configuració desada, aquest compte entra com a membre.",
+  "settings.companySignIn.entry.no":
+    "Amb la configuració desada, aquest compte no pot iniciar sessió: no és a cap dels grups.",
+  "settings.companySignIn.entry.tooMany":
+    "Amb la configuració desada, aquest compte no pot iniciar sessió: l'oficina no en veu els grups.",
+  "settings.companySignIn.access.title": "Qui pot iniciar sessió",
+  "settings.companySignIn.access.everyone":
+    "Tothom a qui el proveïdor deixa entrar",
+  "settings.companySignIn.access.groups": "Només les persones d'aquests grups",
+  "settings.companySignIn.access.groupNew": "Nom del grup",
+  "settings.companySignIn.access.groupNewEntra": "ID d'objecte del grup",
+  "settings.companySignIn.access.groupAdd": "Afegeix",
+  "settings.companySignIn.access.groupRemove": "Treu {group}",
+  "settings.companySignIn.access.assignment":
+    'A Entra, posa "Assignació necessària" a Sí per a aquesta aplicació. Sense això, pot iniciar sessió tot el teu inquilí, també els convidats.',
+  "settings.companySignIn.access.noGoogleGroups":
+    "Isomux encara no pot llegir els grups de Google.",
+  "settings.companySignIn.access.owners": "Grup de propietaris (opcional)",
+  "settings.companySignIn.access.ownersNote":
+    "Qui gestiona aquest grup decideix qui és propietari de l'oficina. Els propietaris amb compte d'empresa que no hi són passen a ser membres.",
+  "settings.companySignIn.access.ownersToo":
+    "Qui hi és també ha de ser en un dels grups de dalt.",
+  "settings.companySignIn.access.keptOwner":
+    "{member} no és al grup de propietaris, però continua sent propietari: cap altre propietari pot entrar. Afegeix la persona adequada al grup al teu proveïdor.",
+  "settings.companySignIn.access.auto":
+    "Les persones noves passen a ser membres quan inicien sessió per primera vegada",
+  "settings.companySignIn.access.autoOff":
+    "Les persones noves apareixen en aquesta pàgina fins que un propietari les deixi entrar.",
+  "settings.companySignIn.access.enterpriseHint":
+    "L'ús comercial en una empresa de més de 10 persones requereix un <link>contracte Enterprise</link>.",
+  "settings.companySignIn.access.newMembers": "Els membres nous reben",
+  "settings.companySignIn.access.noRooms":
+    "Sense sales, un membre nou veu una oficina buida.",
+  "settings.companySignIn.access.officeWide":
+    "El que reben els membres nous canvia tan bon punt deses. Els grups esperen els valors nous.",
+  "settings.companySignIn.access.changed":
+    "Aquesta configuració ha canviat des que l'has oberta. Aquesta pàgina mostra ara la nova.",
+  "settings.companySignIn.access.changes.title": "En 15 minuts com a màxim:",
+  "settings.companySignIn.access.changes.refused.one":
+    "{count} membre perd l'accés a l'oficina.",
+  "settings.companySignIn.access.changes.refused.other":
+    "{count} membres perden l'accés a l'oficina.",
+  "settings.companySignIn.access.changes.owners.one":
+    "{count} propietari passa a ser membre.",
+  "settings.companySignIn.access.changes.owners.other":
+    "{count} propietaris passen a ser membres.",
+  "settings.companySignIn.access.changes.newOwners.one":
+    "{count} membre passa a ser propietari.",
+  "settings.companySignIn.access.changes.newOwners.other":
+    "{count} membres passen a ser propietaris.",
+  "settings.companySignIn.access.changes.unknown.one":
+    "{count} membre pot perdre l'accés o el seu rol de propietari: l'oficina encara no en coneix els grups.",
+  "settings.companySignIn.access.changes.unknown.other":
+    "{count} membres poden perdre l'accés o el seu rol de propietari: l'oficina encara no en coneix els grups.",
+  "settings.companySignIn.access.changes.you.out": "Tu també perds l'accés.",
+  "settings.companySignIn.access.changes.you.member":
+    "Tu també passes a ser membre.",
+  "settings.companySignIn.access.changes.you.unknown":
+    "Tu n'ets un. Prova l'inici de sessió abans de fer aquest canvi.",
+  "settings.companySignIn.access.changes.confirm": "Continua",
   "settings.companySignIn.paused.title": "Membres en pausa",
   "settings.companySignIn.paused.provider": "El proveïdor no el deixa entrar.",
   "settings.companySignIn.paused.groups": "No és a cap dels grups permesos.",
@@ -1399,6 +1493,32 @@ Coses que pots fer per ell:
   "settings.companySignIn.paused.messages.one": "{count} missatge programat",
   "settings.companySignIn.paused.messages.other":
     "{count} missatges programats",
+  "settings.companySignIn.waiting.title": "Esperen un propietari",
+  "settings.companySignIn.waiting.noName": "Sense nom",
+  "settings.companySignIn.waiting.new":
+    "Persona nova: cap membre no té aquest nom o correu.",
+  "settings.companySignIn.waiting.sameName": "{member} té el mateix nom.",
+  "settings.companySignIn.waiting.sameEmail": "{member} té aquest correu.",
+  "settings.companySignIn.waiting.removed":
+    "Un propietari va eliminar {member}, que tenia aquest compte.",
+  "settings.companySignIn.waiting.removedLongAgo":
+    "Un propietari va eliminar el membre que tenia aquest compte.",
+  "settings.companySignIn.waiting.removedAlike":
+    "Un propietari va eliminar el membre que tenia aquest compte. {member} té el mateix nom o correu.",
+  "settings.companySignIn.waiting.tried": "Va intentar iniciar sessió: {time}.",
+  "settings.companySignIn.waiting.groups": "Grups: {groups}",
+  "settings.companySignIn.waiting.tooManyGroups":
+    "És en massa grups per mostrar-los.",
+  "settings.companySignIn.waiting.connect": "Connecta amb {member}",
+  "settings.companySignIn.waiting.connectNote":
+    "Fins que {member} iniciï sessió amb aquest compte, {member} estarà en pausa, igual que les seves programacions i tokens d'API.",
+  "settings.companySignIn.waiting.restore": "Restaura {member}",
+  "settings.companySignIn.waiting.create": "Crea com a membre nou",
+  "settings.companySignIn.waiting.name": "Nom del membre nou",
+  "settings.companySignIn.waiting.createConfirm": "Crea",
+  "settings.companySignIn.waiting.dismiss": "Descarta",
+  "settings.companySignIn.waiting.more":
+    "Més persones han intentat iniciar sessió de les que caben en aquesta llista.",
   "settings.companyAccount.title": "Compte d'empresa",
   "settings.companyAccount.hint":
     "Inicia la sessió en aquesta oficina amb el teu compte d'empresa.",
@@ -1413,6 +1533,8 @@ Coses que pots fer per ell:
   "settings.companyAccount.question": "Vols connectar {account} amb {member}?",
   "settings.companyAccount.onlyWayIn":
     "Mentre l'inici de sessió d'empresa estigui activat, només inicies la sessió en aquesta oficina amb aquest compte. Els teus enllaços d'inici de sessió sense fer servir deixen de funcionar.",
+  "settings.companyAccount.losesOwner":
+    "Si el connectes, passes a ser membre en 15 minuts com a màxim: no ets al grup de propietaris.",
   "settings.companyAccount.confirm": "Connecta",
   "settings.companyAccount.loadFailed":
     "No s'ha pogut carregar el compte d'empresa.",
@@ -1549,6 +1671,8 @@ Coses que pots fer per ell:
     "Àrees i nivell d'agent triats un a un.",
   "settings.memberAccess.legend.customFrom":
     "Ha començat des de {level}. Tria un nivell per tornar-hi.",
+  "settings.memberAccess.byGroup":
+    "El grup de propietaris de l'inici de sessió d'empresa decideix qui és propietari. Canvia el grup al teu proveïdor.",
   "settings.memberAccess.demote":
     "En desar passa a ser membre, no propietari de l'oficina.",
   "settings.memberAccess.ceiling": "Els seus agents: fins a {level}",
@@ -5711,6 +5835,12 @@ Coses que pots fer per ell:
     "El teu compte d'empresa no té accés a aquesta oficina. Pregunta-ho al teu equip d'IT.",
   "preAuth.company.unknownPerson":
     "Cap membre d'aquesta oficina té el teu compte d'empresa. Si n'ets membre, inicia la sessió d'una altra manera i connecta el compte a Configuració. Si no pots, o si ets nou, pregunta-ho a un propietari de l'oficina.",
+  "preAuth.company.waiting":
+    "Cap membre d'aquesta oficina té el teu compte d'empresa. Els propietaris de l'oficina ja veuen que has intentat iniciar sessió. Torna a iniciar sessió quan un propietari t'hagi deixat entrar. Si ja ets membre, també pots iniciar la sessió d'una altra manera i connectar el compte a Configuració.",
+  "preAuth.company.noSeat":
+    "Aquesta oficina no té cap plaça lliure a la seva llicència Enterprise. Demana-ho a un propietari de l'oficina.",
+  "preAuth.company.seatRefused":
+    "Aquesta oficina ara no pot afegir membres. Demana-ho a un propietari de l'oficina.",
   "preAuth.company.setUp":
     "L'inici de sessió d'empresa no està ben configurat. Avisa un propietari de l'oficina.",
   "preAuth.company.records":

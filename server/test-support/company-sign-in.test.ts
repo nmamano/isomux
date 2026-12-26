@@ -775,10 +775,12 @@ describe("what company sign-in stores", () => {
       else writeFileSync(file, good.slice(0, -10));
       const now = () => (existsSync(file) ? readFileSync(file, "utf8") : null);
       const harmed = now();
-      const srv = await before.restart();
-      // Each visit reads the file again, and only the first one is in the log.
+      // The start and each visit read the file again, and only the first one is
+      // in the log.
       const log = spyOn(console, "error").mockImplementation(() => {});
+      let srv: TestServer;
       try {
+        srv = await before.restart();
         for (let i = 0; i < 3; i++) await new Browser(srv).get("/auth/company");
         const lines = log.mock.calls.filter(([line]) =>
           String(line).includes(name),

@@ -57,7 +57,7 @@ Members == <<[id |-> "anna", role |-> "member", nameKey |-> "anna",
               emailKey |-> None]>>
 OfficeRules ==
   [on |-> TRUE, onlyCompany |-> FALSE, issuer |-> ISSUER, clientKey |-> "client",
-   allowedGroups |-> None, ownersGroup |-> None, autoMembers |-> TRUE]
+   groupsKey |-> "g", allowedGroups |-> None, ownersGroup |-> None, autoMembers |-> TRUE]
 Record(account) ==
   [account |-> account, issuer |-> IF account = None THEN None ELSE ISSUER,
    formerAccounts |-> {}, refused |-> FALSE, lastGoodAt |-> 0,

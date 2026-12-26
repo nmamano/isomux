@@ -36,6 +36,8 @@ import {
 } from "../../shared/company-sign-in.ts";
 import type { SessionContext } from "../../shared/types.ts";
 import type {
+  CompanyAccessChangeWire,
+  CompanyAccessWire,
   CompanyAccountRes,
   CompanyNoticeWire,
   CompanySignInReq,
@@ -214,12 +216,45 @@ export function putEnabled(
   srv: TestServer,
   owner: SeededIdentity,
   enabled: boolean,
+  confirm?: unknown,
 ) {
   return api(srv, "/api/company-sign-in/enabled", {
     method: "PUT",
     session: owner.rawSessionId,
-    body: { enabled },
+    body: { enabled, ...(confirm === undefined ? {} : { confirm }) },
   });
+}
+// Who may come in: the values that the page has now, with `over` in them.
+export async function putAccess(
+  srv: TestServer,
+  owner: SeededIdentity,
+  over: Partial<Record<keyof CompanyAccessWire | "confirm", unknown>> = {},
+) {
+  const { chosen: _chosen, ...now } = (await settings(srv, owner)).access;
+  return api(srv, "/api/company-sign-in/access", {
+    method: "PUT",
+    session: owner.rawSessionId,
+    body: { ...now, ...over },
+  });
+}
+// What a 409 "changes_access" says; null for any other answer.
+export const changesOf = (
+  r: Awaited<ReturnType<typeof api>>,
+): CompanyAccessChangeWire | null =>
+  code(r) === "changes_access"
+    ? (r.body.error as { changes: CompanyAccessChangeWire }).changes
+    : null;
+// The same, with the click that confirms what it does to the members.
+export async function chooseAccess(
+  srv: TestServer,
+  owner: SeededIdentity,
+  over: Partial<CompanyAccessWire>,
+): Promise<void> {
+  let r = await putAccess(srv, owner, over);
+  const confirm = changesOf(r);
+  if (confirm) r = await putAccess(srv, owner, { ...over, confirm });
+  if (r.status !== 200)
+    throw new Error(`access PUT: ${r.status} ${String(code(r))}`);
 }
 export async function settings(
   srv: TestServer,
@@ -245,7 +280,9 @@ export async function runTest(
   return b.get(b.back(p, url));
 }
 
-// Saves the provider, tests it and turns the switch on.
+// Saves the provider, tests it, lets everyone in whom it lets in when nobody
+// chose yet, and turns the switch on. A first sign-in makes nobody there:
+// company-sign-in-new-member.test.ts turns that on.
 export async function goLive(
   srv: TestServer,
   owner: SeededIdentity,
@@ -258,6 +295,11 @@ export async function goLive(
   await runTest(srv, owner, p);
   const test = (await settings(srv, owner)).test;
   if (!test?.ok) throw new Error(`test failed: ${JSON.stringify(test)}`);
+  if (!(await settings(srv, owner)).access.chosen)
+    await chooseAccess(srv, owner, {
+      allowedGroups: null,
+      autoMembers: false,
+    });
   const on = await putEnabled(srv, owner, true);
   if (on.status !== 200)
     throw new Error(`enable: ${on.status} ${String(code(on))}`);
@@ -332,11 +374,8 @@ export async function offered(
   srv: TestServer,
   session: string,
   name: string,
-): Promise<{ id: string; name: string | null; email: string | null } | null> {
-  const wire = (await account(srv, session, name)) as unknown as {
-    offered: { id: string; name: string | null; email: string | null } | null;
-  };
-  return wire.offered;
+): Promise<CompanyAccountRes["offered"]> {
+  return (await account(srv, session, name)).offered;
 }
 // The click on "Connect this account": [status, code].
 export async function confirmOffer(

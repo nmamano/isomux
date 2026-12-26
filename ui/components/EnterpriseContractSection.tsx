@@ -19,7 +19,7 @@ import {
   setEnterpriseLayout,
 } from "../device-settings.ts";
 
-const DETAILS_URL = "https://isomux.com/enterprise";
+export const ENTERPRISE_DETAILS_URL = "https://isomux.com/enterprise";
 
 const PROBLEM_KEYS = {
   bad_secret: "settings.office.enterprise.problemBadSecret",
@@ -220,7 +220,7 @@ export function EnterpriseContractSection() {
         {rich("settings.office.enterprise.hint", {
           link: (chunk) => (
             <a
-              href={DETAILS_URL}
+              href={ENTERPRISE_DETAILS_URL}
               target="_blank"
               rel="noreferrer"
               style={{ color: "var(--accent-text)" }}

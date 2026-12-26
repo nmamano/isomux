@@ -51,6 +51,7 @@ describe("the open label", () => {
         "/settings/sign-in",
         "/settings/mail",
         "/settings/storage",
+        "/settings/enterprise",
       ].map((path) => t(officeLinkLabel(officeLinkFor(path)!)));
       expect([code, new Set(labels).size]).toEqual([code, labels.length]);
     }

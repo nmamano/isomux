@@ -171,6 +171,8 @@ export interface StepRunDeps {
   agentReachesRoom(askingAgentId: string, roomId: string): boolean;
   // Whether this member is the only office owner.
   lastOwner(userId: string): boolean;
+  // Whether the owners group of company sign-in decides this member's role.
+  roleByGroup(userId: string): boolean;
   // The refusal agents.setAccess gives past its guards (the folder rule, the
   // engine), or null.
   accessRefusal(

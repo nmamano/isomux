@@ -1149,6 +1149,7 @@ export const zh: Catalog = {
   "settings.companySignIn.googleDomain": "公司域名",
   "settings.companySignIn.clientId": "客户端 ID",
   "settings.companySignIn.clientSecret": "客户端密钥",
+  "settings.companySignIn.secretKeep": "已保存。留空则保留",
   "settings.companySignIn.test": "测试登录",
   "settings.companySignIn.saveAndTest": "保存并测试登录",
   "settings.companySignIn.testHint":
@@ -1157,6 +1158,7 @@ export const zh: Catalog = {
   "settings.companySignIn.needsProvider":
     "要开启，请先填写服务商的信息并测试。",
   "settings.companySignIn.needsTest": "要开启，请先测试登录。",
+  "settings.companySignIn.needsGroups": "要开启，请先选择并保存谁可以登录。",
   "settings.companySignIn.newWaits":
     "新的信息在你测试并点击“使用新的信息”之前不会生效。",
   "settings.companySignIn.useNew": "使用新的信息",
@@ -1175,7 +1177,9 @@ export const zh: Catalog = {
   "settings.companySignIn.damaged.records":
     "每个成员（包括已移除的成员）对应的公司账号，以及谁处于暂停状态。被服务商拒绝的成员可以再次使用办公室，因此请先移除已离开的成员。审计日志列出了所有暂停。",
   "settings.companySignIn.damaged.settings":
-    "服务商的信息。公司登录会关闭，直到你重新设置。",
+    "服务商的信息、谁可以登录，以及新成员获得的内容。公司登录会关闭，直到你重新设置。",
+  "settings.companySignIn.damaged.removedReturn":
+    "如果服务商仍允许，已移除的成员下次登录时可以再次成为成员。",
   "settings.companySignIn.damaged.accountsStay":
     "成员的账号会保留，被服务商拒绝的成员仍处于暂停状态。",
   "settings.companySignIn.damaged.start": "从空记录开始",
@@ -1196,6 +1200,8 @@ export const zh: Catalog = {
   "settings.companySignIn.reason.noRefreshToken":
     "服务商没有发送办公室所需的 refresh token。在 Okta 中，请为该应用开启 Refresh Token 授权类型。",
   "settings.companySignIn.reason.refreshFailed": "登录成功，但服务商拒绝续期。",
+  "settings.companySignIn.reason.groupsDiffer":
+    "办公室续期登录时，服务商发送的组不同。请将其设置为在每个令牌中都发送组。",
   "settings.companySignIn.reason.tooManyGroups":
     "你的账号所在的组超过了 Microsoft Entra 会发送的数量。请将该应用设置为只发送分配给它的组。",
   "settings.companySignIn.reason.wrongDomain": "此账号不属于公司域名。",
@@ -1233,6 +1239,85 @@ export const zh: Catalog = {
   "settings.companySignIn.failing.noProvider": "缺少客户端密钥或公开网址。",
   "settings.companySignIn.failing.earlierClient":
     "他们上次登录是在你更改服务商信息之前。他们必须重新登录。",
+  "settings.companySignIn.needsAccessFirst":
+    "请先保存谁可以登录：测试会离开此页面。",
+  "settings.companySignIn.newNeedsGroups":
+    "要使用新的信息，请先选择并保存谁可以登录。",
+  "settings.companySignIn.more": "更多",
+  "settings.companySignIn.secretEndsOn": "客户端密钥到期日（可选）",
+  "settings.companySignIn.secretEndsHint":
+    "办公室会在到期前 30 天和 7 天提醒所有者。",
+  "settings.companySignIn.secretEndsSoon":
+    "客户端密钥将于{day}到期。请在服务商处创建新密钥，并在此输入。",
+  "settings.companySignIn.secretEndsOver":
+    "客户端密钥已于{day}到期。请在服务商处创建新密钥，并在此输入。",
+  "settings.companySignIn.groupsClaim": "组声明（claim）",
+  "settings.companySignIn.groupsClaimHint": "服务商发送组时使用的名称。",
+  "settings.companySignIn.testGroups": "此账号所在的组。点击其中一个以允许它：",
+  "settings.companySignIn.testNoGroups": "服务商没有在 {claim} 下发送任何组。",
+  "settings.companySignIn.testTooMany":
+    "此账号所在的组超过了 Microsoft Entra 会发送的数量，因此办公室看不到它们。要使用组，请将该应用设置为只发送分配给它的组。",
+  "settings.companySignIn.entry.in": "按已保存的设置，此账号可以登录。",
+  "settings.companySignIn.entry.owner":
+    "按已保存的设置，此账号以所有者身份登录。",
+  "settings.companySignIn.entry.member":
+    "按已保存的设置，此账号以成员身份登录。",
+  "settings.companySignIn.entry.no":
+    "按已保存的设置，此账号无法登录：它不在任何一个组中。",
+  "settings.companySignIn.entry.tooMany":
+    "按已保存的设置，此账号无法登录：办公室看不到它所在的组。",
+  "settings.companySignIn.access.title": "谁可以登录",
+  "settings.companySignIn.access.everyone": "服务商允许的所有人",
+  "settings.companySignIn.access.groups": "仅限这些组中的人",
+  "settings.companySignIn.access.groupNew": "组名称",
+  "settings.companySignIn.access.groupNewEntra": "组对象 ID",
+  "settings.companySignIn.access.groupAdd": "添加",
+  "settings.companySignIn.access.groupRemove": "移除 {group}",
+  "settings.companySignIn.access.assignment":
+    "请在 Entra 中将此应用的“需要分配”设为“是”。否则整个租户的人都可以登录，包括来宾。",
+  "settings.companySignIn.access.noGoogleGroups":
+    "Isomux 目前还无法读取 Google 群组。",
+  "settings.companySignIn.access.owners": "所有者组（可选）",
+  "settings.companySignIn.access.ownersNote":
+    "管理该组的人决定谁是办公室的所有者。有公司账号但不在该组中的所有者会变为成员。",
+  "settings.companySignIn.access.ownersToo":
+    "该组中的人还必须在上面的某个组中。",
+  "settings.companySignIn.access.keptOwner":
+    "{member} 不在所有者组中，但仍是所有者：没有其他所有者可以进入。请在服务商处将合适的人加入该组。",
+  "settings.companySignIn.access.auto": "新用户首次登录时成为成员",
+  "settings.companySignIn.access.autoOff":
+    "新用户会列在此页面，直到所有者允许其进入。",
+  "settings.companySignIn.access.enterpriseHint":
+    "在超过 10 人的公司中商用需要<link>企业合同</link>。",
+  "settings.companySignIn.access.newMembers": "新成员获得",
+  "settings.companySignIn.access.noRooms":
+    "没有房间时，新成员看到的是空的办公室。",
+  "settings.companySignIn.access.officeWide":
+    "新成员获得的内容在保存后立即更改。组的设置则等新的信息启用后才生效。",
+  "settings.companySignIn.access.changed":
+    "这些设置在你打开之后已被更改。此页面现在显示新的设置。",
+  "settings.companySignIn.access.changes.title": "15 分钟内：",
+  "settings.companySignIn.access.changes.refused.one":
+    "{count} 名成员将无法访问办公室。",
+  "settings.companySignIn.access.changes.refused.other":
+    "{count} 名成员将无法访问办公室。",
+  "settings.companySignIn.access.changes.owners.one":
+    "{count} 名所有者将变为成员。",
+  "settings.companySignIn.access.changes.owners.other":
+    "{count} 名所有者将变为成员。",
+  "settings.companySignIn.access.changes.newOwners.one":
+    "{count} 名成员将变为所有者。",
+  "settings.companySignIn.access.changes.newOwners.other":
+    "{count} 名成员将变为所有者。",
+  "settings.companySignIn.access.changes.unknown.one":
+    "{count} 名成员可能失去访问权限或所有者角色：办公室还不知道其所在的组。",
+  "settings.companySignIn.access.changes.unknown.other":
+    "{count} 名成员可能失去访问权限或所有者角色：办公室还不知道其所在的组。",
+  "settings.companySignIn.access.changes.you.out": "你自己也会失去访问权限。",
+  "settings.companySignIn.access.changes.you.member": "你自己也会变为成员。",
+  "settings.companySignIn.access.changes.you.unknown":
+    "你是其中之一。请先测试登录，再进行此更改。",
+  "settings.companySignIn.access.changes.confirm": "继续",
   "settings.companySignIn.paused.title": "已暂停的成员",
   "settings.companySignIn.paused.provider": "服务商不允许其进入。",
   "settings.companySignIn.paused.groups": "其不在任何允许的组中。",
@@ -1246,6 +1331,30 @@ export const zh: Catalog = {
   "settings.companySignIn.paused.webhooks.other": "{count} 个 Webhook",
   "settings.companySignIn.paused.messages.one": "{count} 条定时消息",
   "settings.companySignIn.paused.messages.other": "{count} 条定时消息",
+  "settings.companySignIn.waiting.title": "等待所有者处理",
+  "settings.companySignIn.waiting.noName": "未提供姓名",
+  "settings.companySignIn.waiting.new": "新用户：没有成员使用此姓名或邮箱。",
+  "settings.companySignIn.waiting.sameName": "{member}的姓名与其相同。",
+  "settings.companySignIn.waiting.sameEmail": "{member}使用此邮箱。",
+  "settings.companySignIn.waiting.removed":
+    "所有者移除了曾使用此账号的{member}。",
+  "settings.companySignIn.waiting.removedLongAgo":
+    "所有者移除了曾使用此账号的成员。",
+  "settings.companySignIn.waiting.removedAlike":
+    "所有者移除了曾使用此账号的成员。{member}的姓名或邮箱与其相同。",
+  "settings.companySignIn.waiting.tried": "尝试登录时间：{time}。",
+  "settings.companySignIn.waiting.groups": "组：{groups}",
+  "settings.companySignIn.waiting.tooManyGroups": "所在的组过多，无法列出。",
+  "settings.companySignIn.waiting.connect": "关联到{member}",
+  "settings.companySignIn.waiting.connectNote":
+    "在{member}使用此账号登录之前，{member}及其定时任务和 API 令牌都会暂停。",
+  "settings.companySignIn.waiting.restore": "恢复{member}",
+  "settings.companySignIn.waiting.create": "创建为新成员",
+  "settings.companySignIn.waiting.name": "新成员的姓名",
+  "settings.companySignIn.waiting.createConfirm": "创建",
+  "settings.companySignIn.waiting.dismiss": "忽略",
+  "settings.companySignIn.waiting.more":
+    "尝试登录的人数超出了此列表可显示的数量。",
   "settings.companyAccount.title": "公司账号",
   "settings.companyAccount.hint": "使用你在公司的账号登录此办公室。",
   "settings.companyAccount.none": "未关联",
@@ -1258,6 +1367,8 @@ export const zh: Catalog = {
   "settings.companyAccount.question": "将 {account} 关联到 {member}？",
   "settings.companyAccount.onlyWayIn":
     "公司登录开启期间，你只能用此账号登录此办公室。你未使用的登录链接将失效。",
+  "settings.companyAccount.losesOwner":
+    "关联后，你会在 15 分钟内变为成员：你不在所有者组中。",
   "settings.companyAccount.confirm": "关联",
   "settings.companyAccount.loadFailed": "无法加载公司账号。",
   "settings.devices.companyHint":
@@ -1381,6 +1492,8 @@ export const zh: Catalog = {
   "settings.memberAccess.legend.custom": "逐项设置的区域和智能体级别。",
   "settings.memberAccess.legend.customFrom":
     "从{level}开始。选择一个级别即可恢复。",
+  "settings.memberAccess.byGroup":
+    "公司登录的所有者组决定谁是所有者。请在服务商处更改该组。",
   "settings.memberAccess.demote": "保存后此人将成为成员，不再是办公室所有者。",
   "settings.memberAccess.ceiling": "其智能体：最高{level}",
   "settings.memberAccess.ceilingAny": "其智能体：任意级别",
@@ -5071,6 +5184,12 @@ export const zh: Catalog = {
     "你的公司账号无权访问此办公室。请联系你的 IT 团队。",
   "preAuth.company.unknownPerson":
     "此办公室没有成员使用你的公司账号。如果你是成员，请用其他方式登录，然后在设置中关联该账号。如果无法登录，或你还不是成员，请联系办公室所有者。",
+  "preAuth.company.waiting":
+    "此办公室中没有成员使用你的公司账号。办公室所有者现在可以看到你尝试过登录。所有者允许你进入后，请重新登录。如果你已是成员，也可以用其他方式登录，然后在设置中关联该账号。",
+  "preAuth.company.noSeat":
+    "此办公室的企业许可证没有空闲席位。请联系办公室所有者。",
+  "preAuth.company.seatRefused":
+    "此办公室目前无法添加成员。请联系办公室所有者。",
   "preAuth.company.setUp": "公司登录未正确设置。请告知办公室所有者。",
   "preAuth.company.records": "办公室无法读取其登录记录。请告知办公室所有者。",
   "preAuth.company.notSaved":

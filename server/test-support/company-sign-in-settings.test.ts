@@ -31,6 +31,7 @@ import {
   TENANT,
   anotherSession,
   api,
+  chooseAccess,
   code,
   goLive,
   liveOffice,
@@ -73,6 +74,7 @@ describe("company sign-in: hidden", () => {
       ["GET", "/api/company-sign-in"],
       ["PUT", "/api/company-sign-in", requestOf(p)],
       ["PUT", "/api/company-sign-in/enabled", { enabled: true }],
+      ["PUT", "/api/company-sign-in/access", {}],
       ["POST", "/api/company-sign-in/test"],
       ["GET", "/api/users/Morgan/company-account"],
       ["POST", "/api/users/Morgan/company-account/connect"],
@@ -171,7 +173,7 @@ describe("company sign-in: the draft", () => {
 });
 
 describe("company sign-in: the switch", () => {
-  it("needs a provider, a Public URL and a passed test of exactly these values", async () => {
+  it("needs a provider, a passed test of exactly these values, and a choice of who may come in", async () => {
     const { srv, owner } = await shownOffice();
     const p = newProvider();
     p.person = it_admin;
@@ -191,7 +193,7 @@ describe("company sign-in: the switch", () => {
     expect([early.status, code(early)]).toEqual([409, "not_set_up"]);
     await putSettings(srv, owner, requestOf(p));
     expect(await on()).toEqual([409, "test_needed"]);
-    expect((await settings(srv, owner)).blockers).toEqual(["test_needed"]);
+    expect((await settings(srv, owner)).blockers[0]).toBe("test_needed");
 
     p.faults = { noRefreshToken: true };
     await runTest(srv, owner, p);
@@ -222,6 +224,10 @@ describe("company sign-in: the switch", () => {
     expect(hasLink(await wallPage(srv))).toBe(false);
 
     await runTest(srv, owner, p);
+    // "Everyone" is a choice too.
+    expect((await settings(srv, owner)).blockers).toEqual(["groups_needed"]);
+    expect(await on()).toEqual([409, "groups_needed"]);
+    await chooseAccess(srv, owner, { allowedGroups: null });
     expect((await on())[0]).toBe(200);
     expect(await settings(srv, owner)).toMatchObject({
       enabled: true,
@@ -426,6 +432,10 @@ describe("company sign-in: the test", () => {
       ["no_refresh_token", { noRefreshToken: true }],
       ["refresh_failed", { refreshError: { error: "invalid_grant" } }],
       ["refresh_failed", { refreshSub: "somebody-else" }],
+      // The checks see only what a refresh names.
+      ["groups_differ", { refreshClaims: { groups: undefined } }],
+      ["groups_differ", { refreshClaims: { groups: ["isomux"] } }],
+      ["groups_differ", { refreshClaims: { groups: ["isomux", "other"] } }],
       ["unreachable", { down: "token" }],
       ["bad_token", { signature: "unknown-key" }],
       ["bad_token", { signature: "none" }],
@@ -450,7 +460,7 @@ describe("company sign-in: the test", () => {
     const on = await putEnabled(srv, owner, true);
     expect([on.status, code(on)]).toEqual([409, "test_needed"]);
 
-    p.faults = {};
+    p.faults = { refreshClaims: { groups: ["staff", "isomux"] } };
     await runTest(srv, owner, p);
     expect((await settings(srv, owner)).test?.ok).toBe(true);
   });
@@ -552,7 +562,7 @@ describe("company sign-in: the test", () => {
     expect(await test(undefined)).toBe("wrong_domain");
   });
 
-  it("takes Entra's two claims, and its marker for too many groups stops no office that uses no groups", async () => {
+  it("takes Entra's two claims, and its marker for too many groups stops only an office that chose groups", async () => {
     const { srv, owner } = await shownOffice();
     const p = newProvider(ENTRA);
     installProviders(p);
@@ -582,7 +592,34 @@ describe("company sign-in: the test", () => {
       claims: { ...claims, _claim_names: { groups: "src1" } },
     };
     await runTest(srv, owner, p);
-    expect((await settings(srv, owner)).test?.ok).toBe(true);
+    const now = async () => {
+      const { test, blockers } = await settings(srv, owner);
+      if (!test) throw new Error("no result");
+      return [test.ok ? [test.groups, test.entry] : test.reason, blockers];
+    };
+    // Not the same as no groups.
+    expect(await now()).toEqual([["too-many", null], ["groups_needed"]]);
+    await chooseAccess(srv, owner, { allowedGroups: null });
+    expect(await now()).toEqual([["too-many", "member"], []]);
+
+    // That test says nothing about a rule with a group, the next one does.
+    for (const rule of [
+      { allowedGroups: ["staff"], ownersGroup: null },
+      { allowedGroups: null, ownersGroup: "boss" },
+    ]) {
+      await chooseAccess(srv, owner, rule);
+      expect(await now()).toEqual([
+        ["too-many", "too_many_groups"],
+        ["test_needed"],
+      ]);
+      const on = await putEnabled(srv, owner, true);
+      expect([on.status, code(on)]).toEqual([409, "test_needed"]);
+    }
+    await runTest(srv, owner, p);
+    expect((await now())[0]).toBe("too_many_groups");
+    p.person = { ...it_admin, claims: { ...claims, groups: ["boss"] } };
+    await runTest(srv, owner, p);
+    expect(await now()).toEqual([[["boss"], "owner"], []]);
   });
 });
 

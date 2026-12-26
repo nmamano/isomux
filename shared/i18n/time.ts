@@ -228,6 +228,19 @@ export function formatDateTime(
 }
 
 /**
+ * A day of the calendar, "YYYY-MM-DD", as a full date: the same day in every
+ * zone.
+ */
+export function formatDay(
+  language: SupportedLanguageCode,
+  day: string,
+): string {
+  const [year, month, date] = day.split("-").map(Number);
+  const noon = new Date(year, month - 1, date, 12).getTime();
+  return formatDateTime(language, noon, "fullDate");
+}
+
+/**
  * `ts` as a short date and time. The name S3 gave the shape its access tables
  * use, kept so those call sites read as they did.
  */

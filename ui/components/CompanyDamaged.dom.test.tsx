@@ -83,6 +83,19 @@ it("names what is lost, and sends exactly that at the second click", async () =>
   }
 });
 
+it("says that a removed person can come back, only when the records are lost", async () => {
+  for (const [damage, says] of [
+    [RECORDS, true],
+    [SETTINGS, false],
+    [BOTH, true],
+  ] as const) {
+    const { view, box } = await show(damage);
+    const line = box()?.querySelector("[data-company-removed-return]");
+    expect([damage, !!line?.textContent]).toEqual([damage, says]);
+    view.unmount();
+  }
+});
+
 it("looks again when the damage is another one by now", async () => {
   const { view, heard, start } = await show(
     RECORDS,

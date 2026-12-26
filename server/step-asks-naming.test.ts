@@ -74,6 +74,7 @@ interface World {
   mcp: { oauth: boolean; signedIn: boolean } | null;
   strands: boolean;
   lastOwner: boolean;
+  roleByGroup: boolean;
   authorize: { status: number; code: string; message: string } | null;
 }
 const WORLD: World = {
@@ -82,6 +83,7 @@ const WORLD: World = {
   mcp: { oauth: true, signedIn: false },
   strands: false,
   lastOwner: false,
+  roleByGroup: false,
   authorize: null,
 };
 
@@ -127,6 +129,7 @@ function rig(over: Partial<World> = {}) {
     signOutStrandsOffice: () => world.strands,
     sessionRevokeStrandsOffice: () => world.strands,
     lastOwner: () => world.lastOwner,
+    roleByGroup: () => world.roleByGroup,
   } as unknown as StepRunDeps;
   const steps = createStepAsks({
     asks: createAskStore({
@@ -459,6 +462,11 @@ describe("step.name at the create: its place among the other checks", () => {
         { kind: "member-role", member: BOB, manager: ALICE, target: "owner" },
         { lastOwner: true },
         "409 last_owner",
+      ],
+      [
+        { kind: "member-role", member: BOB, manager: ALICE, target: "owner" },
+        { roleByGroup: true },
+        "409 role_by_group",
       ],
     ];
     for (const [c, over, ownerGets] of pairs) {

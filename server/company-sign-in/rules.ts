@@ -5,8 +5,12 @@
 //
 // The order of the writes. A stop or a failed write between two of them must
 // leave no way in open, and the model stops after each one.
-//   sign-in:    refresh token, account record (it ends a pause), session.
-//               The same for a Connect, without the session.
+//   sign-in:    refresh token, account record (it ends a pause), role, session.
+//               The same for a Connect, without the role and the session.
+//   first sign-in: the seat, then in one step with everything read again: the
+//               member's record (a member, never an owner), then as a sign-in.
+//               A stop after the record leaves a member whom nobody can sign
+//               in as; the owners' card then offers to connect the account.
 //   refusal:    memory first (the ways in close at once), then the refresh
 //               token goes when the provider refused it, then the account
 //               record, then sessions, links and codes. A failed write opens
@@ -18,7 +22,9 @@
 //               sign-in would open them. The same when damaged records are put
 //               back while the office runs, at the first good read.
 //   check:      a new refresh token at once when it arrives (keepsNewToken),
-//               before the groups are known; then the account record.
+//               before the groups are known; then the account record, then the
+//               role. A role that was not saved is decided again at the next
+//               check.
 //   disconnect: account record (a refused pause stays), refresh token.
 //   revoke:     sessions, links, email, account record, refresh token, devices.
 //   delete:     refresh token, member record, in one step with no await, after
@@ -27,7 +33,14 @@
 //               account record stays: a record whose member is gone reads as a
 //               removed account.
 //   restore:    member record only. No refresh token, so the member is on hold,
-//               or refused as before.
+//               or refused as before. From the owners' card also the account
+//               record, when the account is one that they had before. A stop
+//               between the two leaves them back without it, and the card then
+//               offers to connect it.
+//   card:       "Connect to Anna": account record, refresh token goes. "Create
+//               as a new member": the seat, then as a first sign-in, without a
+//               refresh token and a session. The write of the account record
+//               also takes the account from the removed member who had it.
 //   settings:   the client secret, then settings.json.
 
 export const HOLD_AFTER_MS = 24 * 60 * 60 * 1000;
@@ -64,6 +77,8 @@ export interface CompanyRules {
   issuer: string;
   // Issuer and client ID.
   clientKey: string;
+  // Issuer and groups claim: the name of a group means something only there.
+  groupsKey: string;
   // Null: everyone the provider lets in.
   allowedGroups: string[] | null;
   ownersGroup: string | null;
@@ -240,6 +255,9 @@ export type ConnectRefusal =
   | "provider_changed"
   | "not_allowed"
   | "account_taken"
+  // An owner removed the member who had it. They sign in with it, and an owner
+  // decides on the card.
+  | "account_removed"
   | "member_has_account";
 
 // The click on "Connect this account": the member saw its name and email. The
@@ -260,7 +278,7 @@ export function decideConnect(input: {
   if (input.providerHash !== input.usedProviderHash)
     return { ok: false, reason: "provider_changed" };
   if (!input.entry.ok) return { ok: false, reason: "not_allowed" };
-  if (who.kind === "removed") return { ok: false, reason: "account_taken" };
+  if (who.kind === "removed") return { ok: false, reason: "account_removed" };
   if (who.kind === "member" && who.by === "account" && who.id !== sessionMember)
     return { ok: false, reason: "account_taken" };
   // An account of an earlier issuer may be replaced; one of this issuer is
@@ -286,7 +304,10 @@ export interface MemberFacts {
 
 export type Who =
   | { kind: "member"; id: string; by: "account" | "email" }
-  | { kind: "removed"; id: string | null }
+  | { kind: "removed"; id: string }
+  // The 30 days are over. `alike`: a member of now with their address or name:
+  // an owner can have added them again by hand.
+  | { kind: "removed"; id: null; alike: string | null }
   // The id can be a removed member's: they keep their name for the 30 days.
   | { kind: "same-name"; id: string }
   // The address is of a member whom the email rule may not link.
@@ -318,12 +339,17 @@ export function whoIs(input: {
   for (const [id, record] of Object.entries(records))
     if (!inOffice(id) && record.formerAccounts.includes(input.account))
       return { kind: "removed", id };
-  if (input.removedAccounts.includes(input.account))
-    return { kind: "removed", id: null };
   const byEmail =
     input.verifiedEmailKey === null
       ? undefined
       : members.find((member) => member.emailKey === input.verifiedEmailKey);
+  const byName = members.find((member) => member.nameKey === input.nameKey);
+  if (input.removedAccounts.includes(input.account))
+    return {
+      kind: "removed",
+      id: null,
+      alike: (byEmail ?? byName)?.id ?? null,
+    };
   if (byEmail) {
     const record = records[byEmail.id];
     // An account of an earlier issuer does not count.
@@ -338,16 +364,15 @@ export function whoIs(input: {
       return { kind: "member", id: byEmail.id, by: "email" };
     return { kind: "same-email", id: byEmail.id };
   }
-  const sameName = [...members, ...input.removed].find(
-    (member) => member.nameKey === input.nameKey,
-  );
+  const sameName =
+    byName ?? input.removed.find((member) => member.nameKey === input.nameKey);
   if (sameName) return { kind: "same-name", id: sameName.id };
   return { kind: "new" };
 }
 
 // Nobody holds the account. "make" goes through takeSeat, which waits for the
-// network; the caller asks whoIs() and this again in the step that makes the
-// member, so two first sign-ins of one person make one member.
+// network; the caller asks settleCallback() and this again in the step that
+// makes the member, so two first sign-ins of one person make one member.
 export function decideNewcomer(input: {
   who: Who;
   rules: CompanyRules;
@@ -357,23 +382,43 @@ export function decideNewcomer(input: {
     : "ask-owners";
 }
 
+// The owners' card: the member whom the person can be, by their name or address.
+// They can be an owner or a removed member, whom no card connects.
+export function alikeOf(who: Who): string | null {
+  if (who.kind === "same-name" || who.kind === "same-email") return who.id;
+  return who.kind === "removed" && who.id === null ? who.alike : null;
+}
+
 // The owners' card: whether it offers "Connect to Anna". An owner connects
 // their own account, in their own session. A member who is connected and not
 // refused is disconnected first. The caller also asks that nobody holds the
-// account by now.
+// account by now, and takes it out of removedAccounts.
 export function ownerMayConnect(input: {
   who: Who;
   issuer: string;
   members: readonly MemberFacts[];
   records: Readonly<Record<string, AccountRecord>>;
 }): boolean {
-  const { who } = input;
-  if (who.kind !== "same-name" && who.kind !== "same-email") return false;
-  const member = input.members.find(({ id }) => id === who.id);
-  const record = input.records[who.id];
+  const alike = alikeOf(input.who);
+  if (alike === null) return false;
+  const member = input.members.find(({ id }) => id === alike);
+  const record = input.records[alike];
   return (
     member?.role === "member" &&
     (!record?.account || record.refused || record.issuer !== input.issuer)
+  );
+}
+
+// The owners' card: whether it offers "Restore". It connects the account again
+// when the member had it before (afterOwnerConnects).
+export function ownerMayRestore(input: {
+  who: Who;
+  // Settings > Removed members.
+  removed: readonly Pick<MemberFacts, "id">[];
+}): boolean {
+  const { who } = input;
+  return (
+    who.kind === "removed" && input.removed.some(({ id }) => id === who.id)
   );
 }
 
@@ -402,13 +447,44 @@ export function entryOf(groups: Groups, rules: CompanyRules): Entry {
   };
 }
 
+// Whether an owner can come in: they are signed in, or have the mark, or the
+// provider of now lets them in. An open owner who only waits for a new link is
+// no way back into the office.
+export function ownerCanComeIn(input: {
+  standing: Standing;
+  signedIn: boolean;
+  record: AccountRecord | undefined;
+  rules: CompanyRules;
+}): boolean {
+  const { record, rules } = input;
+  if (input.standing !== "open") return false;
+  if (input.signedIn || record?.exempt) return true;
+  return !!record?.account && record.issuer === rules.issuer;
+}
+
+// Whether the owners group decides the role of this member, so nobody changes
+// it by hand. Of a refused one no check decides: the next sign-in does.
+export function groupDecidesRole(input: {
+  record: AccountRecord | undefined;
+  rules: CompanyRules;
+}): boolean {
+  const { record, rules } = input;
+  return (
+    rules.on &&
+    rules.ownersGroup !== null &&
+    !!record?.account &&
+    record.issuer === rules.issuer &&
+    !record.refused
+  );
+}
+
 // The role after a sign-in or a good check. Without an owners group no claim
 // changes a role.
 export function roleAfter(input: {
   role: "owner" | "member";
   inOwnersGroup: boolean;
   rules: CompanyRules;
-  // Another owner whose standing is open.
+  // Another owner who can come in (ownerCanComeIn).
   otherOpenOwner: boolean;
 }): { role: "owner" | "member"; tellOwners: boolean } {
   const { role, rules } = input;
@@ -422,7 +498,9 @@ export function roleAfter(input: {
 // ---- The check ----
 
 export type CheckAnswer =
-  | { kind: "groups"; groups: Groups }
+  // `groupsKey`: of the claim that was read, or null when the groups were not
+  // read, because no rule needed them then.
+  | { kind: "groups"; groups: Groups; groupsKey: string | null }
   // invalid_grant, interaction_required, or access_denied: Okta's answer for a
   // person who is not assigned to the app any more.
   | { kind: "refused" }
@@ -437,7 +515,9 @@ export type CheckResult =
   // `dropToken`: the provider refused the token itself. Kept, it would count at
   // a later sign-in that brings no new one (Google).
   | { do: "refuse"; dropToken: boolean }
-  | { do: "cannot-tell" };
+  | { do: "cannot-tell" }
+  // The answer does not say what the rules of now need. The next turn asks again.
+  | { do: "ask-again" };
 
 // A check gets a new refresh token, and the old one is spent. Asked and saved
 // before anything else, whatever the switch and the groups say: an answer that
@@ -473,6 +553,10 @@ export function settleCheck(input: {
   if (record.refused) return { do: "nothing" };
   if (answer.kind === "refused") return { do: "refuse", dropToken: true };
   if (answer.kind === "unknown") return { do: "cannot-tell" };
+  // The owner chose groups, or another claim, while the check ran.
+  const needed = rules.allowedGroups !== null || rules.ownersGroup !== null;
+  if (needed && answer.groupsKey !== rules.groupsKey)
+    return { do: "ask-again" };
   const entry = entryOf(answer.groups, rules);
   if (entry.ok) return { do: "good", inOwnersGroup: entry.inOwnersGroup };
   return entry.reason === "too_many_groups"
@@ -498,13 +582,22 @@ export function mayCheck(input: {
 
 // ---- What each action leaves in the record ----
 
-// Every account that the member has or had. They go to removedAccounts when
-// Removed members drops the person.
+// Every account that the member has or had.
 export function accountsOf(record: AccountRecord | undefined): string[] {
   if (!record) return [];
   return record.account
     ? [...record.formerAccounts, record.account]
     : [...record.formerAccounts];
+}
+// What goes to removedAccounts when Removed members drops a person: their
+// accounts, but one that another record holds by now.
+export function purgedAccounts(
+  gone: AccountRecord | undefined,
+  others: readonly AccountRecord[],
+): string[] {
+  return accountsOf(gone).filter(
+    (account) => !others.some((other) => other.account === account),
+  );
 }
 const formerOf = (record: AccountRecord | undefined, now: string | null) =>
   accountsOf(record).filter((account) => account !== now);

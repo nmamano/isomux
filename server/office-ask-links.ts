@@ -7,7 +7,10 @@
 import type { AskEntry } from "../shared/types.ts";
 import { BACKUPS_OFFICE } from "./backup-space-page.ts";
 import { CLAUDE_SIGN_IN_OFFICE } from "./claude-sign-in-end.ts";
-import { COMPANY_SIGN_IN_OFFICE } from "./company-sign-in/card-keys.ts";
+import {
+  COMPANY_SIGN_IN_OFFICE,
+  SEATS_CARD_KEY,
+} from "./company-sign-in/card-keys.ts";
 import {
   MAIL_FAILURE_PAGE_KEY,
   MAIL_OFFICE,
@@ -31,7 +34,9 @@ export function officeAskLink({
     case CLAUDE_SIGN_IN_OFFICE.feature:
       return "/integrations/providers";
     case COMPANY_SIGN_IN_OFFICE.feature:
-      return "/settings/sign-in";
+      return page?.key === SEATS_CARD_KEY
+        ? "/settings/enterprise"
+        : "/settings/sign-in";
     // The daily limit ask of the same source names no page.
     case MAIL_OFFICE.feature:
       return page?.key === MAIL_FAILURE_PAGE_KEY ? "/settings/mail" : null;

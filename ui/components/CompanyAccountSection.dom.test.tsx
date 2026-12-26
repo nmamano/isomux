@@ -75,6 +75,7 @@ async function memberPage(
     connectedAt: null,
     earlier: false,
     offered: null,
+    roleByGroup: false,
     ...state,
   };
   setRoute((method, path) => {
@@ -118,7 +119,12 @@ async function memberPage(
 }
 const state = (view: View) =>
   find(view, "account-state")?.dataset.companyAccountState ?? null;
-const OFFER = { id: "offer-7", name: "Anna Kim", email: "anna@acme.example" };
+const OFFER = {
+  id: "offer-7",
+  name: "Anna Kim",
+  email: "anna@acme.example",
+  losesOwner: false,
+};
 
 describe("while the feature is hidden", () => {
   // MUTANT: the card draws, asks, and goes on the 404. Everything below it
@@ -292,6 +298,21 @@ describe("a member's company account", () => {
     ]);
     expect([state(view), there(view, "offer")]).toEqual(["connected", false]);
     view.unmount();
+  });
+
+  it("says it before the click when the click costs an owner the role", async () => {
+    for (const losesOwner of [true, false]) {
+      const view = await memberPage(
+        { offered: { ...OFFER, losesOwner } },
+        "owner-own",
+      );
+      expect([losesOwner, there(view, "loses-owner")]).toEqual([
+        losesOwner,
+        losesOwner,
+      ]);
+      expect(there(view, "offer-connect")).toBe(true);
+      view.unmount();
+    }
   });
 
   it("connects nothing on Cancel", async () => {

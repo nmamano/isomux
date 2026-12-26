@@ -1,6 +1,8 @@
 // Company sign-in (task ab6183d8, internal-docs/company-sign-in-design.md):
 // members sign in with their company account over OpenID Connect.
 
+import type { MemberPack } from "../pack-fit.ts";
+
 // Why the provider or its answer was refused. The provider's own text goes to
 // owners only: a test result, the settings page, the list of paused members
 // and the audit log.
@@ -15,6 +17,8 @@ export type CompanySignInReason =
   | "not_assigned"
   | "no_refresh_token"
   | "refresh_failed"
+  // The refresh named other groups than the sign-in, or none.
+  | "groups_differ"
   // Entra sent its marker in place of the groups.
   | "too_many_groups"
   // Google: the account is not in the company's domain.
@@ -42,13 +46,19 @@ export interface CompanyProviderWire {
   domain: string | null;
   // The claim that holds the groups.
   groupsClaim: string;
+  // The day on which the client secret ends, "YYYY-MM-DD", as the owner entered
+  // it. Null: none, and always for Google.
+  secretEndsOn: string | null;
 }
 
 export type CompanySignInBlockerWire =
   | "public_url_needed"
   | "provider_needed"
-  // No passed test of exactly the draft's values.
-  | "test_needed";
+  // No passed test of exactly the draft's values; or it passed with too many
+  // groups to name, and the owner chose groups since.
+  | "test_needed"
+  // Nobody chose yet who may come in.
+  | "groups_needed";
 
 // The last test the calling browser session ran, only while the office has
 // exactly the values it tested.
@@ -59,7 +69,11 @@ export type CompanySignInTestWire =
       name: string | null;
       email: string | null;
       emailVerified: boolean;
-      groups: string[];
+      // As a check sees them. "too-many": Entra sent its marker.
+      groups: string[] | "too-many";
+      // What the groups that are saved now make of this person; null while
+      // nobody chose them.
+      entry: "owner" | "member" | "not_in_group" | "too_many_groups" | null;
       // The tested account is connected to the caller.
       connected: boolean;
       // "Connect this account to me": the id for companyAccount.confirm, or
@@ -102,6 +116,45 @@ export type CompanyNoticeWire =
   // To an owner whose session came from the admin socket: nobody else gets in.
   | { kind: "records-damaged" };
 
+// Who may come in with a company account, and what a new member gets. The groups
+// are of the draft, or of the live provider without one, and of its groups
+// claim; autoMembers and newMembers are of the office, and always live.
+export interface CompanyAccessWire {
+  // Of all these values. A save sends it back.
+  version: string;
+  // False: the owner did not choose the groups yet.
+  chosen: boolean;
+  // Null: everyone the provider lets in.
+  allowedGroups: string[] | null;
+  // Null: owners are managed in the office.
+  ownersGroup: string | null;
+  // The first sign-in makes the member.
+  autoMembers: boolean;
+  // `pack` null: full access.
+  newMembers: { rooms: string[]; pack: MemberPack | null };
+}
+
+// PUT /api/company-sign-in/access. 409 "changed": the version is not the one of
+// now. 409 "changes_access": the detail `changes` says what it does to the
+// members, and the request must bring it back in `confirm`.
+export type CompanyAccessReq = Omit<CompanyAccessWire, "chosen"> & {
+  confirm?: CompanyAccessChangeWire;
+};
+
+// How many connected members a change concerns, within 15 minutes.
+export interface CompanyAccessChangeWire {
+  // They lose the office.
+  refused: number;
+  // They are owners and become members.
+  owners: number;
+  // They become owners.
+  newOwners: number;
+  // The office does not know their groups, and the change can cost them access.
+  unknown: number;
+  // What happens to the caller; null: nothing.
+  you: "out" | "member" | "unknown" | null;
+}
+
 // GET /api/company-sign-in
 export interface CompanySignInWire {
   enabled: boolean;
@@ -115,6 +168,12 @@ export interface CompanySignInWire {
   // What stops the draft (or the live provider) from going live now.
   blockers: CompanySignInBlockerWire[];
   test: CompanySignInTestWire | null;
+  access: CompanyAccessWire;
+  // The name of the owner who is out of the owners group and stays one, because
+  // no other owner can come in.
+  keptOwner: string | null;
+  // The office can be part of an Enterprise Contract, and its setting is off.
+  enterpriseHint: boolean;
   onHold: CompanyOnHoldWire;
   failing: CompanyFailingWire | null;
 }
@@ -140,6 +199,48 @@ export interface CompanyFailingWire {
   // When the next of them is paused; null when all of them are.
   pausesAt: number | null;
 }
+
+// GET /api/company-sign-in/waiting: the people whom the provider and the groups
+// let in, and whom an owner must look at first. The newest try first. Empty
+// while company sign-in is off.
+export interface CompanyWaitingRes {
+  people: CompanyWaitingPersonWire[];
+  // More people came than the list can hold.
+  more: boolean;
+}
+export type CompanyWaitingWhy =
+  // Nobody is like them: new people do not become members by themselves, or the
+  // office can make no name of theirs.
+  | "new"
+  // `member` has that name, or that address.
+  | "same-name"
+  | "same-email"
+  // An owner removed the member who had this account: `member` is that one, for
+  // the 30 days. After them it is a member of now who is like them, or null.
+  | "removed";
+export interface CompanyWaitingPersonWire {
+  id: string;
+  // As the provider names them.
+  name: string | null;
+  email: string | null;
+  groups: string[] | "too-many";
+  // Their last try.
+  at: number;
+  why: CompanyWaitingWhy;
+  member: string | null;
+  // Whether the account can go to `member`, or bring `member` back.
+  connect: boolean;
+  restore: boolean;
+  // The name for a new member; empty when there is none or it is taken.
+  newName: string;
+}
+// POST /api/company-sign-in/waiting/:id. `why` and `member` as the page showed
+// them: 409 "changed" when they are others now. Answers the list after it.
+export type CompanyWaitingReq = Pick<
+  CompanyWaitingPersonWire,
+  "why" | "member"
+> &
+  ({ do: "connect" | "restore" | "dismiss" } | { do: "create"; name: string });
 
 export type CompanyPauseCause =
   // The provider refused the member, or their groups do not let them in.
@@ -174,15 +275,19 @@ export interface CompanySignInReq {
   clientSecret?: string;
   domain?: string | null;
   groupsClaim?: string;
+  // Absent: a kept secret keeps its day, and a new one has none.
+  secretEndsOn?: string | null;
 }
 // The same route: drops the draft, and the live values stay.
 export interface CompanySignInDropDraftReq {
   draft: null;
 }
 
-// PUT /api/company-sign-in/enabled: true makes the tested draft live.
+// PUT /api/company-sign-in/enabled: true makes the tested draft live. 409
+// "changes_access" as for the access, only for what the office knows.
 export interface CompanySignInEnabledReq {
   enabled: boolean;
+  confirm?: CompanyAccessChangeWire;
 }
 
 // POST /api/company-sign-in/test and
@@ -202,7 +307,17 @@ export interface CompanyAccountRes {
   earlier: boolean;
   // The account that waits for the click, only in the session that brought it
   // and for 10 minutes.
-  offered: { id: string; name: string | null; email: string | null } | null;
+  offered: {
+    id: string;
+    name: string | null;
+    email: string | null;
+    // The member is an owner, and the owners group makes them a member within 15
+    // minutes of the click.
+    losesOwner: boolean;
+  } | null;
+  // The owners group decides the role: PATCH /api/users/:username answers a
+  // change of it with 409 "role_by_group".
+  roleByGroup: boolean;
 }
 
 // POST /api/users/:username/company-account/confirm: `offered.id`, so the

@@ -30,6 +30,29 @@ export const REACHED: Record<string, [config: string, when: string]> = {
     "address",
     `last?.what === "card" && last.out`,
   ],
+  "an owner brings a removed member back from the card": [
+    "removals",
+    `last?.what === "restore" && last.held !== null`,
+  ],
+  "and connects the account that they lost before": [
+    "removals",
+    `last?.what === "restore" && last.held === null`,
+  ],
+  "a stop leaves a member whom the card connects": [
+    "seats",
+    `last?.what === "card" && last.member === "m2"`,
+  ],
+  "an owner connects a purged account to the member they added again": [
+    "addedAgain",
+    `last?.what === "card" && had.some(([id, account]) =>
+      account === accountOf(last.person) && id !== last.member &&
+      ![...members, ...removed].some((m) => m.id === id))`,
+  ],
+  "a purged person is an owner now, whom the card does not connect": [
+    "addedAgain",
+    `card !== null && purged.includes(accountOf(card.person)) &&
+      memberOf(alikeOf(who(card)) ?? "")?.role === "owner"`,
+  ],
   "two first sign-ins of one person wait": [
     "address",
     `seats.length === 2 && seats[0].person === seats[1].person`,
@@ -41,6 +64,10 @@ export const REACHED: Record<string, [config: string, when: string]> = {
   "Anna signs in again after a saved refusal": [
     "writes",
     `ended.length > 0 && !fact.refused && opens("session")`,
+  ],
+  "a list chosen during a check pauses Anna at the next one": [
+    "groupRules",
+    `count.groupRules > 0 && count.checks === 2 && fact.refused`,
   ],
   // The limit that README.md names.
   "a restart before a refusal is saved lets Anna in": [
@@ -60,6 +87,10 @@ export const REACHED: Record<string, [config: string, when: string]> = {
     `last?.before === "owner" && roles[last.id] === "member"`,
   ],
   "the last owner stays an owner": ["lastOwner", "told"],
+  "an owner stays because the other one has no way in": [
+    "lastOwner",
+    `told && last !== null && roles[others[last.id]] === "owner" && standing(others[last.id]) === "open"`,
+  ],
 };
 
 export function testModel(model: string) {

@@ -1,13 +1,14 @@
-// Settings -> Office -> Sign-in -> Company sign-in (task ab6183d8).
+// Settings -> Office -> Sign-in -> Company sign-in (task ab6183d8): the
+// provider's values and the switch.
 //
 // What this freezes:
 //   - values go to the provider only by a test, and the switch takes only
 //     tested values;
 //   - a stored secret is offered only for its own issuer and client;
-//   - a click connects the account that the result named;
-//   - off asks first, and the card says what fails and who is paused.
+//   - off asks first.
 //
-// What the routes do is in server/test-support/company-sign-in*.test.ts.
+// What it says while it is on is in CompanySignInCard.state.dom.test.tsx, and
+// what the routes do in server/test-support/company-sign-in*.test.ts.
 
 import {
   afterAll,
@@ -16,152 +17,37 @@ import {
   describe,
   expect,
   it,
-  spyOn,
 } from "bun:test";
-import type {
-  CompanyProviderWire,
-  CompanySignInTestWire,
-  CompanySignInWire,
-} from "../../shared/contract-shapes.ts";
+import type { CompanySignInWire } from "../../shared/contract-shapes.ts";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
 setUpDomTestFile();
 
-const { render } = await import("@testing-library/react");
-const { createElement } = await import("react");
 const { ApiError, setApiShim } = await import("../api.ts");
-const { CompanySignInCard } = await import("./CompanySignInCard.tsx");
 const { en } = await import("../../shared/i18n/en.ts");
-const { _testSetCompanySignInReady } =
-  await import("../../shared/company-sign-in.ts");
-const { onLanguage } = await import("../test-support/language-fixture.tsx");
+const { click, discardPrompt, resetDrillIn, setRoute, sidebarRow, type } =
+  await import("../test-support/drill-in-fixture.tsx");
+const fixture = await import("../test-support/company-card-fixture.tsx");
 const {
-  click,
-  discardPrompt,
-  mount,
-  resetDrillIn,
-  setRoute,
-  settle,
-  sidebarRow,
-  type,
-  writes,
-} = await import("../test-support/drill-in-fixture.tsx");
-type View = Awaited<ReturnType<typeof mount>>;
+  AT_PROVIDER,
+  NOTHING,
+  OKTA,
+  PASSED,
+  button,
+  card,
+  enable,
+  field,
+  find,
+  pick,
+  sent,
+  there,
+  endCard,
+  resetCard,
+} = fixture;
 
-const AT_PROVIDER = "https://acme.okta.com/authorize?state=s";
-const OKTA: CompanyProviderWire = {
-  issuer: "https://acme.okta.com",
-  clientId: "office-client",
-  domain: null,
-  groupsClaim: "groups",
-  secretSet: true,
-};
-const NOTHING: CompanySignInWire = {
-  enabled: false,
-  live: false,
-  onHold: { members: 0, signInAgain: 0, you: null },
-  failing: null,
-  redirectUri: "https://office.example.test/auth/company/callback",
-  provider: null,
-  draft: null,
-  blockers: ["provider_needed"],
-  test: null,
-};
-const PASSED: CompanySignInTestWire = {
-  ok: true,
-  at: 1,
-  name: "Ivy Admin",
-  email: "ivy@acme.example",
-  emailVerified: true,
-  groups: [],
-  connected: false,
-  offer: "offer-1",
-};
-
-let assign: ReturnType<typeof spyOn>;
-beforeEach(() => {
-  resetDrillIn();
-  _testSetCompanySignInReady(true);
-  assign = spyOn(window.location, "assign").mockImplementation(() => {});
-});
-afterEach(() => {
-  assign.mockRestore();
-  _testSetCompanySignInReady(null);
-});
+beforeEach(resetCard);
+afterEach(endCard);
 afterAll(() => setApiShim(null));
-
-const find = (view: View, name: string) =>
-  view.baseElement.querySelector<HTMLElement>(`[data-company-${name}]`);
-// A yes or no: a failed assertion on an element prints the whole page.
-const there = (view: View, name: string) => find(view, name) !== null;
-const button = (view: View, name: string) =>
-  view.baseElement.querySelector<HTMLButtonElement>(`[data-company-${name}]`);
-const field = (view: View, name: string) =>
-  view.baseElement.querySelector<HTMLInputElement>(
-    `[data-company-field="${name}"]`,
-  );
-const sent = () => writes().map((c) => [c.method, c.path, c.body ?? null]);
-
-// The office's answers: a PUT saves a draft as the server does.
-let office: CompanySignInWire;
-async function card(
-  state: Partial<CompanySignInWire> = {},
-  inSettings = false,
-  cannotStart: InstanceType<typeof ApiError> | null = null,
-  paused: string[] = [],
-): Promise<View> {
-  office = { ...NOTHING, ...state };
-  setRoute((method, path, body) => {
-    if (path === "/api/company-sign-in/test") {
-      if (cannotStart) throw cannotStart;
-      return { url: AT_PROVIDER };
-    }
-    if (path === "/api/company-sign-in/enabled") {
-      const { enabled } = body as { enabled: boolean };
-      office = {
-        ...office,
-        enabled,
-        provider: office.draft ?? office.provider,
-        draft: null,
-        blockers: [],
-      };
-      return office;
-    }
-    if (path.endsWith("/company-account/confirm")) return null;
-    if (path === "/api/company-sign-in/paused")
-      return {
-        members: paused.map((username) => ({
-          username,
-          owner: false,
-          refused: true,
-          since: 1,
-          cause: "provider",
-          detail: null,
-          waits: { schedules: 0, webhooks: 0, scheduledMessages: 0 },
-        })),
-      };
-    if (path !== "/api/company-sign-in") return undefined;
-    if (method === "PUT" && (body as { draft?: null }).draft === null)
-      office = { ...office, draft: null, blockers: [], test: null };
-    else if (method === "PUT") {
-      const { clientSecret: _s, ...values } = body as Record<string, unknown>;
-      office = {
-        ...office,
-        draft: { ...OKTA, ...values } as CompanyProviderWire,
-        blockers: ["test_needed"],
-      };
-    }
-    return office;
-  });
-  if (inSettings)
-    return mount({ initialTarget: { kind: "section", section: "signIn" } });
-  const view = render(onLanguage("en", createElement(CompanySignInCard)));
-  await settle();
-  return view;
-}
-const pick = (view: View, kind: string) => type(field(view, "kind"), kind);
-const enable = (view: View) =>
-  view.baseElement.querySelector<HTMLInputElement>("[data-company-enable]");
 
 describe("the provider's values", () => {
   it("go out as an issuer address, are saved, and are tested at the provider", async () => {
@@ -213,12 +99,12 @@ describe("the provider's values", () => {
         ],
         ["POST", "/api/company-sign-in/test", null],
       ]);
-      expect(assign.mock.calls).toEqual([[AT_PROVIDER]]);
+      expect(fixture.assign.mock.calls).toEqual([[AT_PROVIDER]]);
       // The secret does not stay on the page.
       expect(field(view, "clientSecret")?.value).toBe("");
       view.unmount();
       resetDrillIn();
-      assign.mockClear();
+      fixture.assign.mockClear();
     }
   });
 
@@ -270,6 +156,24 @@ describe("the provider's values", () => {
     view.unmount();
   });
 
+  it("name the owner who stays only because no other one can come in", async () => {
+    for (const keptOwner of ["Olga", null]) {
+      const view = await card({ enabled: true, provider: OKTA, keptOwner });
+      expect(find(view, "kept-owner")?.textContent?.includes("Olga")).toBe(
+        keptOwner ? true : undefined,
+      );
+      view.unmount();
+    }
+  });
+
+  it("ask the same for unsaved values of who can sign in", async () => {
+    const view = await card({ provider: OKTA, blockers: [] }, true);
+    await click(view.baseElement.querySelector("[data-company-auto]"));
+    await click(sidebarRow(view, "office:general"));
+    expect(discardPrompt(view) !== null).toBe(true);
+    view.unmount();
+  });
+
   it("stay on the page with the reason when the test cannot start", async () => {
     const view = await card();
     const route = (method: string, path: string) => {
@@ -284,7 +188,7 @@ describe("the provider's values", () => {
     await type(field(view, "clientId"), "office-client");
     await type(field(view, "clientSecret"), "s3cret");
     await click(button(view, "test"));
-    expect(assign.mock.calls).toEqual([]);
+    expect(fixture.assign.mock.calls).toEqual([]);
     expect(field(view, "clientId")?.value).toBe("office-client");
     // The words that a failed test has for the same fault.
     expect(find(view, "sign-in")?.textContent).toContain(
@@ -495,148 +399,6 @@ describe("the switch", () => {
     ]).toEqual([OKTA.clientId, "", true, false, false]);
     // The address that the reason speaks of is gone.
     expect(text()).not.toContain(reason);
-    view.unmount();
-  });
-});
-
-describe("what goes wrong while it is on", () => {
-  const on = { enabled: true, live: true, provider: OKTA, blockers: [] };
-
-  it("says which checks fail, for how many, with the provider's own words under Details", async () => {
-    let view = await card(on);
-    expect(there(view, "failing")).toBe(false);
-    view.unmount();
-    const said: string[] = [];
-    const reasons = ["bad_client", "unreachable", "no_provider"] as const;
-    for (const reason of reasons) {
-      view = await card({
-        ...on,
-        failing: {
-          reason,
-          detail: "AADSTS7000222: expired",
-          members: 47,
-          since: Date.UTC(2026, 0, 2),
-          pausesAt: Date.UTC(2026, 0, 3),
-        },
-      });
-      const box = find(view, "failing");
-      expect(box?.textContent).toContain("47");
-      expect(box?.querySelector("details")?.textContent).toContain(
-        "AADSTS7000222: expired",
-      );
-      said.push(box?.textContent ?? "");
-      view.unmount();
-    }
-    expect(new Set(said).size).toBe(reasons.length);
-  });
-
-  it("offers the way out in place of the card while its files cannot be read", async () => {
-    let damaged = true;
-    setRoute((method, path) => {
-      const error = new ApiError(503, "records_unreadable", "fixture", {
-        code: "records_unreadable",
-        damaged: { records: true, settings: false },
-      });
-      if (path === "/api/company-sign-in/start-empty") {
-        damaged = false;
-        return { ...NOTHING, ...on };
-      }
-      if (path === "/api/company-sign-in/paused") return { members: [] };
-      if (path !== "/api/company-sign-in" || method !== "GET") return undefined;
-      if (damaged) throw error;
-      return { ...NOTHING, ...on };
-    });
-    const view = render(onLanguage("en", createElement(CompanySignInCard)));
-    await settle();
-    expect(there(view, 'lost="records"')).toBe(true);
-    expect([there(view, 'lost="settings"'), there(view, "enable")]).toEqual([
-      false,
-      false,
-    ]);
-    await click(button(view, "start-empty"));
-    await click(button(view, "start-empty"));
-    expect(there(view, "damaged")).toBe(false);
-    expect(enable(view)?.checked).toBe(true);
-    view.unmount();
-  });
-
-  it("lists the paused members, also while the switch is off", async () => {
-    for (const state of [on, { ...on, enabled: false, live: false }]) {
-      const view = await card(state, false, null, ["Anna"]);
-      expect(there(view, 'paused-member="Anna"')).toBe(true);
-      view.unmount();
-    }
-  });
-
-  // Whom the office could not check comes in again when it goes off.
-  it("loads the list again when the switch turns", async () => {
-    const paused = ["Anna", "Bea"];
-    const view = await card(on, false, null, paused);
-    expect(there(view, 'paused-member="Bea"')).toBe(true);
-    paused.pop();
-    await click(enable(view));
-    await click(button(view, "off-confirm"));
-    expect([
-      there(view, 'paused-member="Anna"'),
-      there(view, 'paused-member="Bea"'),
-    ]).toEqual([true, false]);
-    paused.push("Bea");
-    await click(enable(view));
-    expect(there(view, 'paused-member="Bea"')).toBe(true);
-    view.unmount();
-  });
-});
-
-describe("the result of a test", () => {
-  const result = (view: View) =>
-    view.baseElement.querySelector<HTMLElement>("[data-company-test-result]");
-
-  it("connects the account that it names to the owner, by a click", async () => {
-    const view = await card({ draft: OKTA, blockers: [], test: PASSED });
-    expect(result(view)?.dataset.companyTestResult).toBe("ok");
-    expect(result(view)?.textContent).toContain("ivy@acme.example");
-    expect(there(view, "test-connected")).toBe(false);
-    expect(writes()).toEqual([]);
-    await click(button(view, "test-connect"));
-    expect(sent()).toEqual([
-      [
-        "POST",
-        "/api/users/Tester/company-account/confirm",
-        { offer: "offer-1" },
-      ],
-    ]);
-    expect(there(view, "test-connected")).toBe(true);
-    expect(there(view, "test-connect")).toBe(false);
-    view.unmount();
-  });
-
-  it("says that nothing is connected when the office refuses the click", async () => {
-    const view = await card({ draft: OKTA, blockers: [], test: PASSED });
-    setRoute((_method, path) => {
-      if (path.endsWith("/confirm"))
-        throw new ApiError(409, "account_taken", "fixture: taken");
-      return undefined;
-    });
-    await click(button(view, "test-connect"));
-    expect(there(view, "test-connected")).toBe(false);
-    expect(result(view)?.textContent).toContain("fixture: taken");
-    view.unmount();
-  });
-
-  // AGENTS.md, UI rules: the reason in plain words, the raw error under
-  // Details.
-  it("keeps the provider's own words under Details", async () => {
-    const detail = "AADSTS7000215: Invalid client secret provided.";
-    const view = await card({
-      draft: OKTA,
-      blockers: ["test_needed"],
-      test: { ok: false, at: 1, reason: "bad_client", detail },
-    });
-    expect(result(view)?.dataset.companyTestResult).toBe("bad_client");
-    expect(result(view)?.textContent).toContain(detail);
-    expect(result(view)?.querySelector("details")?.textContent ?? "").toContain(
-      detail,
-    );
     view.unmount();
   });
 });

@@ -1,7 +1,7 @@
-// The owners' card about members whom company sign-in paused (task ab6183d8,
-// part 2, slice 3), through the real App: its text names nobody, and the card
-// reads the list from the office. The list itself is in
-// components/CompanyPausedList.dom.test.tsx.
+// The owners' cards about members whom company sign-in paused, and about people
+// who wait for an owner (task ab6183d8), through the real App: their texts name
+// nobody, and each card reads its list from the office. The lists themselves are
+// in components/CompanyPausedList.dom.test.tsx and CompanyWaitingList.dom.test.tsx.
 
 import { expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
@@ -33,10 +33,11 @@ const officeAsk = (id: string, over: Partial<AskMemberWire>): AskMemberWire => {
   };
 };
 
-it("shows the list on that card alone, above one Dismiss", async () => {
+it("shows each list on its own card alone, above one Dismiss", async () => {
   setAsks([
     officeAsk("q1", { priority: "P2", companyPausedCard: true }),
     officeAsk("q2", { priority: "P1", page: { state: "ringing" } }),
+    officeAsk("q3", { priority: "P2", companyWaitingCard: true }),
   ]);
   setExtraApi((_method, path) =>
     path === "/api/company-sign-in/paused"
@@ -53,7 +54,25 @@ it("shows the list on that card alone, above one Dismiss", async () => {
             },
           ],
         })
-      : undefined,
+      : path === "/api/company-sign-in/waiting"
+        ? Promise.resolve({
+            people: [
+              {
+                id: "w1",
+                name: "Nora",
+                email: null,
+                groups: [],
+                at: 1,
+                why: "new",
+                member: null,
+                connect: false,
+                restore: false,
+                newName: "Nora",
+              },
+            ],
+            more: false,
+          })
+        : undefined,
   );
   setRole("owner");
   const view = await boot();
@@ -61,7 +80,9 @@ it("shows the list on that card alone, above one Dismiss", async () => {
   await act(async () => {});
   const has = (id: string, selector: string) =>
     view.container.querySelectorAll(`[data-ask="${id}"] ${selector}`).length;
-  const list = '[data-company-paused-member="Anna"]';
-  expect([has("q1", list), has("q2", list)]).toEqual([1, 0]);
-  expect(has("q1", "button[data-ask-dismiss]")).toBe(1);
+  const on = (selector: string) =>
+    ["q1", "q2", "q3"].map((id) => has(id, selector));
+  expect(on('[data-company-paused-member="Anna"]')).toEqual([1, 0, 0]);
+  expect(on('[data-company-waiting-person="w1"]')).toEqual([0, 0, 1]);
+  expect(on("button[data-ask-dismiss]")).toEqual([1, 1, 1]);
 });

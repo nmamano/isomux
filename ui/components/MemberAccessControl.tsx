@@ -19,9 +19,12 @@ import {
   type MemberAccessEdit,
   type MemberLevel,
 } from "../member-access.ts";
+import type { RoleByGroup } from "../hooks/useRoleByGroup.ts";
+import { useAppState } from "../store.tsx";
 import { STOP_LABEL } from "./AccessSlider.tsx";
 import { AreaLevelsGrid } from "./AreaLevelsGrid.tsx";
 import { dialogHint, dialogLabel } from "./dialog-styles.ts";
+import { LoadingDots } from "./LoadingDots.tsx";
 import { StepSlider } from "./StepSlider.tsx";
 
 export interface MemberAccessChange {
@@ -56,7 +59,8 @@ export function MemberAccessControl({
   startedFrom,
   savedOwner,
   onChange,
-  disabled = false,
+  disabled: saving = false,
+  roleByGroup = "no",
 }: {
   owner: boolean;
   pack: MemberPack | null;
@@ -66,9 +70,19 @@ export function MemberAccessControl({
   savedOwner: boolean;
   onChange: (next: MemberAccessChange) => void;
   disabled?: boolean;
+  // The owners group of company sign-in decides who is an owner: for a
+  // member the Owner step is off, for an owner every control. The same while
+  // the page asks; the reason then has its place already
+  // ([data-member-role-by-group]).
+  roleByGroup?: RoleByGroup;
 }) {
   const { t, rich } = useI18n();
+  const { isMobile } = useAppState();
   const draft = { owner, pack };
+  // Each control of an owner takes the role.
+  const locked = roleByGroup !== "no";
+  const disabled = saving || (locked && savedOwner);
+  const byGroup = t("settings.memberAccess.byGroup");
   const level = memberLevelOf(draft);
   const custom = level === "custom";
   const values = shownValues(draft);
@@ -122,8 +136,20 @@ export function MemberAccessControl({
           ariaLabel={t("settings.memberAccess.title")}
           attr="data-member-level"
           disabled={disabled}
+          // The slider of an owner is off as a whole, and dims once.
+          stepDisabled={(step) => locked && !savedOwner && step === "owner"}
+          stepTitle={() => (roleByGroup === "yes" ? byGroup : undefined)}
         />
       </div>
+      {locked && (
+        <p
+          data-member-role-by-group=""
+          // Two lines on a phone, also while it loads.
+          style={{ ...lineStyle, minHeight: isMobile ? "2.8em" : "1.4em" }}
+        >
+          {roleByGroup === "yes" ? byGroup : <LoadingDots />}
+        </p>
+      )}
       <p style={{ ...lineStyle, color: "var(--text-dim)" }}>
         {custom
           ? rich("settings.memberAccess.legendLine", {

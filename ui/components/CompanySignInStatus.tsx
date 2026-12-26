@@ -2,6 +2,7 @@
 // and the checks: the question before it goes off, who is on hold when it goes
 // on, and what fails while it is on.
 
+import { useState } from "react";
 import type {
   CompanyCheckFailure,
   CompanyFailingWire,
@@ -9,10 +10,12 @@ import type {
   CompanySignInReason,
   CompanySignInWire,
 } from "../../shared/contract-shapes.ts";
-import { formatDateTime } from "../../shared/i18n/time.ts";
+import { SECRET_ENDS_SOON_MS } from "../../shared/company-sign-in.ts";
+import { formatDateTime, formatDay } from "../../shared/i18n/time.ts";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
 import { cardStyle, codeStyle, hint } from "./access-shared.tsx";
+import { Data } from "./Data.tsx";
 import { filledDangerBtn, filledSecondaryBtn } from "./dialog-styles.ts";
 
 // Of a test, and of a check.
@@ -23,6 +26,7 @@ export const REASON_KEYS = {
   not_assigned: "settings.companySignIn.reason.notAssigned",
   no_refresh_token: "settings.companySignIn.reason.noRefreshToken",
   refresh_failed: "settings.companySignIn.reason.refreshFailed",
+  groups_differ: "settings.companySignIn.reason.groupsDiffer",
   too_many_groups: "settings.companySignIn.reason.tooManyGroups",
   wrong_domain: "settings.companySignIn.reason.wrongDomain",
   bad_token: "settings.companySignIn.reason.badToken",
@@ -118,6 +122,40 @@ export function CompanyOnHoldNote({ onHold }: { onHold: CompanyOnHoldWire }) {
   return (
     <p style={hint} data-company-on-hold="">
       {parts.join(" ")}
+    </p>
+  );
+}
+
+// The owner whom the owners group does not name, and whom the office keeps.
+export function CompanyKeptOwnerNote({ member }: { member: string }) {
+  const { rich } = useI18n();
+  return (
+    <p style={{ ...hint, marginTop: 10 }} data-company-kept-owner="">
+      {rich("settings.companySignIn.access.keptOwner", {
+        member: <Data>{member}</Data>,
+      })}
+    </p>
+  );
+}
+
+// From 30 days before the day on which the client secret ends. Only for the live
+// provider while the switch is on.
+export function CompanySecretNote({ state }: { state: CompanySignInWire }) {
+  const { t, language } = useI18n();
+  const [now] = useState(() => Date.now());
+  const day = state.live && state.enabled && state.provider?.secretEndsOn;
+  if (!day) return null;
+  const left = Date.parse(day) - now;
+  if (left > SECRET_ENDS_SOON_MS) return null;
+  const over = left <= 0;
+  return (
+    <p style={hint} data-company-secret-ends={over ? "over" : "soon"}>
+      {t(
+        over
+          ? "settings.companySignIn.secretEndsOver"
+          : "settings.companySignIn.secretEndsSoon",
+        { day: formatDay(language, day) },
+      )}
     </p>
   );
 }

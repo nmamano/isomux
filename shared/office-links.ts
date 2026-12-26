@@ -54,6 +54,7 @@ export const SETTINGS_SECTIONS = {
   "sign-in": "signIn",
   mail: "mail",
   storage: "storage",
+  enterprise: "enterprise",
 } as const;
 export type LinkedSettingsSection =
   (typeof SETTINGS_SECTIONS)[keyof typeof SETTINGS_SECTIONS];

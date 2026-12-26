@@ -1290,6 +1290,7 @@ Cosas que puedes hacer por él:
   "settings.companySignIn.googleDomain": "Dominio de la empresa",
   "settings.companySignIn.clientId": "ID de cliente",
   "settings.companySignIn.clientSecret": "Secreto de cliente",
+  "settings.companySignIn.secretKeep": "Guardado. Déjalo vacío para mantenerlo",
   "settings.companySignIn.test": "Probar el inicio de sesión",
   "settings.companySignIn.saveAndTest": "Guardar y probar el inicio de sesión",
   "settings.companySignIn.testHint":
@@ -1299,6 +1300,8 @@ Cosas que puedes hacer por él:
     "Para activarlo, primero introduce los valores del proveedor y pruébalos.",
   "settings.companySignIn.needsTest":
     "Para activarlo, primero prueba el inicio de sesión.",
+  "settings.companySignIn.needsGroups":
+    "Para activarlo, primero elige y guarda quién puede iniciar sesión.",
   "settings.companySignIn.newWaits":
     "Los valores nuevos no se usan hasta que los pruebes y hagas clic en Usar los valores nuevos.",
   "settings.companySignIn.useNew": "Usar los valores nuevos",
@@ -1318,7 +1321,9 @@ Cosas que puedes hacer por él:
   "settings.companySignIn.damaged.records":
     "Qué cuenta de empresa tiene cada miembro, también los eliminados, y quién está en pausa. Los miembros que el proveedor rechazó pueden volver a usar la oficina: elimina antes a los que se fueron. El registro de auditoría muestra las pausas.",
   "settings.companySignIn.damaged.settings":
-    "Los valores del proveedor. El inicio de sesión de empresa queda desactivado hasta que lo configures de nuevo.",
+    "Los valores del proveedor, quién puede iniciar sesión y qué reciben los miembros nuevos. El inicio de sesión de empresa queda desactivado hasta que lo configures de nuevo.",
+  "settings.companySignIn.damaged.removedReturn":
+    "Un miembro eliminado puede volver a ser miembro cuando inicie sesión, si el proveedor todavía lo deja entrar.",
   "settings.companySignIn.damaged.accountsStay":
     "Las cuentas de los miembros se mantienen, y los miembros que el proveedor rechazó siguen en pausa.",
   "settings.companySignIn.damaged.start": "Empezar con registros vacíos",
@@ -1344,6 +1349,8 @@ Cosas que puedes hacer por él:
     "El proveedor no envió un refresh token, que la oficina necesita. En Okta, activa el tipo de concesión Refresh Token de la aplicación.",
   "settings.companySignIn.reason.refreshFailed":
     "El inicio de sesión funcionó, pero el proveedor se negó a renovarlo.",
+  "settings.companySignIn.reason.groupsDiffer":
+    "El proveedor envió otros grupos cuando la oficina renovó el inicio de sesión. Configúralo para que envíe los grupos en cada token.",
   "settings.companySignIn.reason.tooManyGroups":
     "Tu cuenta está en más grupos de los que envía Microsoft Entra. Configura la aplicación para que envíe solo los grupos asignados a ella.",
   "settings.companySignIn.reason.wrongDomain":
@@ -1386,6 +1393,94 @@ Cosas que puedes hacer por él:
     "Falta el secreto de cliente o la URL pública.",
   "settings.companySignIn.failing.earlierClient":
     "Iniciaron sesión por última vez antes de que cambiaras los valores del proveedor. Deben volver a iniciar sesión.",
+  "settings.companySignIn.needsAccessFirst":
+    "Guarda primero quién puede iniciar sesión: la prueba sale de esta página.",
+  "settings.companySignIn.newNeedsGroups":
+    "Para usar los valores nuevos, primero elige y guarda quién puede iniciar sesión.",
+  "settings.companySignIn.more": "Más",
+  "settings.companySignIn.secretEndsOn":
+    "El secreto de cliente caduca el (opcional)",
+  "settings.companySignIn.secretEndsHint":
+    "La oficina avisa a los propietarios 30 días y 7 días antes.",
+  "settings.companySignIn.secretEndsSoon":
+    "El secreto de cliente caduca el {day}. Crea uno nuevo en tu proveedor e introdúcelo aquí.",
+  "settings.companySignIn.secretEndsOver":
+    "El secreto de cliente caducó el {day}. Crea uno nuevo en tu proveedor e introdúcelo aquí.",
+  "settings.companySignIn.groupsClaim": "Claim de grupos",
+  "settings.companySignIn.groupsClaimHint":
+    "El nombre con el que el proveedor envía los grupos.",
+  "settings.companySignIn.testGroups":
+    "Grupos de esta cuenta. Haz clic en uno para dejarlo entrar:",
+  "settings.companySignIn.testNoGroups":
+    "El proveedor no envió ningún grupo en {claim}.",
+  "settings.companySignIn.testTooMany":
+    "Esta cuenta está en más grupos de los que envía Microsoft Entra, así que la oficina no los ve. Para usar grupos, configura la aplicación para que envíe solo los grupos asignados a ella.",
+  "settings.companySignIn.entry.in":
+    "Con los ajustes guardados, esta cuenta puede iniciar sesión.",
+  "settings.companySignIn.entry.owner":
+    "Con los ajustes guardados, esta cuenta entra como propietario.",
+  "settings.companySignIn.entry.member":
+    "Con los ajustes guardados, esta cuenta entra como miembro.",
+  "settings.companySignIn.entry.no":
+    "Con los ajustes guardados, esta cuenta no puede iniciar sesión: no está en ninguno de los grupos.",
+  "settings.companySignIn.entry.tooMany":
+    "Con los ajustes guardados, esta cuenta no puede iniciar sesión: la oficina no ve sus grupos.",
+  "settings.companySignIn.access.title": "Quién puede iniciar sesión",
+  "settings.companySignIn.access.everyone":
+    "Todos a quienes el proveedor deja entrar",
+  "settings.companySignIn.access.groups": "Solo las personas de estos grupos",
+  "settings.companySignIn.access.groupNew": "Nombre del grupo",
+  "settings.companySignIn.access.groupNewEntra": "ID de objeto del grupo",
+  "settings.companySignIn.access.groupAdd": "Añadir",
+  "settings.companySignIn.access.groupRemove": "Quitar {group}",
+  "settings.companySignIn.access.assignment":
+    'En Entra, pon "Asignación requerida" en Sí para esta aplicación. Sin eso, puede iniciar sesión todo tu inquilino, también los invitados.',
+  "settings.companySignIn.access.noGoogleGroups":
+    "Isomux aún no puede leer los grupos de Google.",
+  "settings.companySignIn.access.owners": "Grupo de propietarios (opcional)",
+  "settings.companySignIn.access.ownersNote":
+    "Quien gestiona este grupo decide quién es propietario de la oficina. Los propietarios con cuenta de empresa que no están en él pasan a ser miembros.",
+  "settings.companySignIn.access.ownersToo":
+    "Quienes están en él también deben estar en uno de los grupos de arriba.",
+  "settings.companySignIn.access.keptOwner":
+    "{member} no está en el grupo de propietarios, pero sigue siendo propietario: ningún otro propietario puede entrar. Añade a la persona adecuada al grupo en tu proveedor.",
+  "settings.companySignIn.access.auto":
+    "Las personas nuevas pasan a ser miembros al iniciar sesión por primera vez",
+  "settings.companySignIn.access.autoOff":
+    "Las personas nuevas aparecen en esta página hasta que un propietario las deje entrar.",
+  "settings.companySignIn.access.enterpriseHint":
+    "El uso comercial en una empresa de más de 10 personas requiere un <link>contrato Enterprise</link>.",
+  "settings.companySignIn.access.newMembers": "Los miembros nuevos reciben",
+  "settings.companySignIn.access.noRooms":
+    "Sin salas, un miembro nuevo ve una oficina vacía.",
+  "settings.companySignIn.access.officeWide":
+    "Lo que reciben los miembros nuevos cambia en cuanto guardas. Los grupos esperan a los valores nuevos.",
+  "settings.companySignIn.access.changed":
+    "Estos ajustes cambiaron desde que los abriste. Esta página muestra ahora los nuevos.",
+  "settings.companySignIn.access.changes.title": "En 15 minutos como máximo:",
+  "settings.companySignIn.access.changes.refused.one":
+    "{count} miembro pierde el acceso a la oficina.",
+  "settings.companySignIn.access.changes.refused.other":
+    "{count} miembros pierden el acceso a la oficina.",
+  "settings.companySignIn.access.changes.owners.one":
+    "{count} propietario pasa a ser miembro.",
+  "settings.companySignIn.access.changes.owners.other":
+    "{count} propietarios pasan a ser miembros.",
+  "settings.companySignIn.access.changes.newOwners.one":
+    "{count} miembro pasa a ser propietario.",
+  "settings.companySignIn.access.changes.newOwners.other":
+    "{count} miembros pasan a ser propietarios.",
+  "settings.companySignIn.access.changes.unknown.one":
+    "{count} miembro puede perder el acceso o su rol de propietario: la oficina aún no conoce sus grupos.",
+  "settings.companySignIn.access.changes.unknown.other":
+    "{count} miembros pueden perder el acceso o su rol de propietario: la oficina aún no conoce sus grupos.",
+  "settings.companySignIn.access.changes.you.out":
+    "Tú también pierdes el acceso.",
+  "settings.companySignIn.access.changes.you.member":
+    "Tú también pasas a ser miembro.",
+  "settings.companySignIn.access.changes.you.unknown":
+    "Tú eres uno de ellos. Prueba el inicio de sesión antes de hacer este cambio.",
+  "settings.companySignIn.access.changes.confirm": "Continuar",
   "settings.companySignIn.paused.title": "Miembros en pausa",
   "settings.companySignIn.paused.provider":
     "El proveedor no le permite entrar.",
@@ -1403,6 +1498,32 @@ Cosas que puedes hacer por él:
   "settings.companySignIn.paused.messages.one": "{count} mensaje programado",
   "settings.companySignIn.paused.messages.other":
     "{count} mensajes programados",
+  "settings.companySignIn.waiting.title": "Esperan a un propietario",
+  "settings.companySignIn.waiting.noName": "Sin nombre",
+  "settings.companySignIn.waiting.new":
+    "Persona nueva: ningún miembro tiene este nombre o correo.",
+  "settings.companySignIn.waiting.sameName": "{member} tiene el mismo nombre.",
+  "settings.companySignIn.waiting.sameEmail": "{member} tiene este correo.",
+  "settings.companySignIn.waiting.removed":
+    "Un propietario eliminó a {member}, que tenía esta cuenta.",
+  "settings.companySignIn.waiting.removedLongAgo":
+    "Un propietario eliminó al miembro que tenía esta cuenta.",
+  "settings.companySignIn.waiting.removedAlike":
+    "Un propietario eliminó al miembro que tenía esta cuenta. {member} tiene el mismo nombre o correo.",
+  "settings.companySignIn.waiting.tried": "Intentó iniciar sesión: {time}.",
+  "settings.companySignIn.waiting.groups": "Grupos: {groups}",
+  "settings.companySignIn.waiting.tooManyGroups":
+    "Está en demasiados grupos para mostrarlos.",
+  "settings.companySignIn.waiting.connect": "Conectar con {member}",
+  "settings.companySignIn.waiting.connectNote":
+    "Hasta que {member} inicie sesión con esta cuenta, {member} estará en pausa, igual que sus programaciones y tokens de API.",
+  "settings.companySignIn.waiting.restore": "Restaurar a {member}",
+  "settings.companySignIn.waiting.create": "Crear como miembro nuevo",
+  "settings.companySignIn.waiting.name": "Nombre del miembro nuevo",
+  "settings.companySignIn.waiting.createConfirm": "Crear",
+  "settings.companySignIn.waiting.dismiss": "Descartar",
+  "settings.companySignIn.waiting.more":
+    "Más personas intentaron iniciar sesión de las que caben en esta lista.",
   "settings.companyAccount.title": "Cuenta de empresa",
   "settings.companyAccount.hint":
     "Inicia sesión en esta oficina con tu cuenta de empresa.",
@@ -1417,6 +1538,8 @@ Cosas que puedes hacer por él:
   "settings.companyAccount.question": "¿Conectar {account} con {member}?",
   "settings.companyAccount.onlyWayIn":
     "Mientras el inicio de sesión de empresa esté activado, solo inicias sesión en esta oficina con esta cuenta. Tus enlaces de inicio de sesión sin usar dejan de funcionar.",
+  "settings.companyAccount.losesOwner":
+    "Si la conectas, pasas a ser miembro en 15 minutos como máximo: no estás en el grupo de propietarios.",
   "settings.companyAccount.confirm": "Conectar",
   "settings.companyAccount.loadFailed":
     "No se pudo cargar la cuenta de empresa.",
@@ -1553,6 +1676,8 @@ Cosas que puedes hacer por él:
     "Áreas y nivel de agente elegidos uno a uno.",
   "settings.memberAccess.legend.customFrom":
     "Empezó desde {level}. Elige un nivel para volver a él.",
+  "settings.memberAccess.byGroup":
+    "El grupo de propietarios del inicio de sesión de empresa decide quién es propietario. Cambia el grupo en tu proveedor.",
   "settings.memberAccess.demote":
     "Al guardar pasa a ser miembro, no propietario de la oficina.",
   "settings.memberAccess.ceiling": "Sus agentes: hasta {level}",
@@ -5705,6 +5830,12 @@ Cosas que puedes hacer por él:
     "Tu cuenta de empresa no tiene acceso a esta oficina. Pregunta a tu equipo de IT.",
   "preAuth.company.unknownPerson":
     "Ningún miembro de esta oficina tiene tu cuenta de empresa. Si eres miembro, inicia sesión de otra forma y conecta la cuenta en Ajustes. Si no puedes, o si no eres miembro todavía, pregunta a un propietario de la oficina.",
+  "preAuth.company.waiting":
+    "Ningún miembro de esta oficina tiene tu cuenta de empresa. Los propietarios de la oficina ya ven que intentaste iniciar sesión. Vuelve a iniciar sesión cuando un propietario te haya dejado entrar. Si ya eres miembro, también puedes iniciar sesión de otra forma y conectar la cuenta en Ajustes.",
+  "preAuth.company.noSeat":
+    "Esta oficina no tiene plazas libres en su licencia Enterprise. Pregunta a un propietario de la oficina.",
+  "preAuth.company.seatRefused":
+    "Esta oficina no puede añadir miembros ahora. Pregunta a un propietario de la oficina.",
   "preAuth.company.setUp":
     "El inicio de sesión de empresa no está bien configurado. Avisa a un propietario de la oficina.",
   "preAuth.company.records":

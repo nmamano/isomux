@@ -42,6 +42,10 @@ describe("office links", () => {
       "/settings/sign-in": { page: "settings", settingsSection: "signIn" },
       "/settings/mail": { page: "settings", settingsSection: "mail" },
       "/settings/storage": { page: "settings", settingsSection: "storage" },
+      "/settings/enterprise": {
+        page: "settings",
+        settingsSection: "enterprise",
+      },
     });
   });
 

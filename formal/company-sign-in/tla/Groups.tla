@@ -21,6 +21,7 @@ VARIABLES
   inGroups,  \* at the provider: the groups of each person
   tooMany,   \* the provider sends its marker for this person
   rules,
+  signedIn,
   count,
   told,      \* "the last owner is not in the owners group"
   refused,   \* Ghost: refused by the provider or its groups, and no sign-in or
@@ -28,7 +29,8 @@ VARIABLES
   last       \* Ghost: the last role that a claim decided: [id, before,
              \* inOwners, another]; None after any other step
 
-vars == <<roles, records, inGroups, tooMany, rules, count, told, refused, last>>
+vars == <<roles, records, inGroups, tooMany, rules, signedIn, count, told,
+          refused, last>>
 
 Ids == {"olga", "anna"}
 Other(id) == IF id = "olga" THEN "anna" ELSE "olga"
@@ -36,7 +38,11 @@ Fresh == AfterSignIn(None, "acc", "idp", 0)
 Token == [token |-> "t", account |-> "acc", clientKey |-> "c"]
 
 Standing(id) == StandingOf(records[id], Token, rules, FALSE, 0)
-OpenOwner(id) == roles[id] = "owner" /\ Standing(id) = "open"
+\* An owner who is in now, and can do something by hand.
+OwnerIsIn(id) == roles[id] = "owner" /\ Standing(id) = "open" /\ signedIn[id]
+MayComeIn(id) ==
+  /\ roles[id] = "owner"
+  /\ OwnerCanComeIn(Standing(id), signedIn[id], records[id], rules)
 Claims(id) == IF tooMany[id] THEN TooMany ELSE inGroups[id]
 \* What the provider's groups say of a person, by the settings of now.
 Allowed(id) ==
@@ -54,8 +60,9 @@ Init ==
                                 THEN {"users", "owners"} ELSE {"users"}]
   /\ tooMany = [id \in Ids |-> FALSE]
   /\ rules = [on |-> TRUE, onlyCompany |-> FALSE, issuer |-> "idp",
-              clientKey |-> "c", allowedGroups |-> {"users"},
-              ownersGroup |-> None, autoMembers |-> TRUE]
+              clientKey |-> "c", groupsKey |-> "g",
+              allowedGroups |-> {"users"}, ownersGroup |-> None, autoMembers |-> TRUE]
+  /\ signedIn = [id \in Ids |-> TRUE]
   /\ count = [settings |-> 0, byHand |-> 0]
   /\ told = FALSE
   /\ refused = [id \in Ids |-> FALSE]
@@ -66,40 +73,45 @@ ApplyRole(id, inOwnersGroup) ==
   LET other == Other(id)
       after == RoleAfter(roles[id], inOwnersGroup, rules,
                  IF Bug("pausedOwnerCounts") THEN roles[other] = "owner"
-                 ELSE OpenOwner(other))
+                 ELSE MayComeIn(other))
   IN
   /\ last' = [id |-> id, before |-> roles[id],
               inOwners |-> "owners" \in inGroups[id],
-              another |-> roles[other] = "owner" /\ ~refused[other]]
+              another |-> /\ roles[other] = "owner"
+                          /\ ~refused[other]
+                          /\ signedIn[other] \/ records[other] # None]
   /\ roles' = [roles EXCEPT ![id] = after.role]
   /\ told' = after.tellOwners
 NoRole == last' = None /\ UNCHANGED <<roles, told>>
+Refuse(id) ==
+  /\ records' = [records EXCEPT ![id] = AfterRefusal(@)]
+  /\ signedIn' = [signedIn EXCEPT ![id] = FALSE]
 
 itChangesGroup(id, group) ==
   /\ inGroups' = [inGroups EXCEPT ![id] =
                     IF group \in @ THEN @ \ {group} ELSE @ \cup {group}]
   /\ NoRole
-  /\ UNCHANGED <<records, tooMany, rules, count, refused>>
+  /\ UNCHANGED <<records, tooMany, rules, signedIn, count, refused>>
 
 itAddsMany(id) ==
   /\ TOO_MANY
   /\ tooMany' = [tooMany EXCEPT ![id] = ~@]
   /\ NoRole
-  /\ UNCHANGED <<records, inGroups, rules, count, refused>>
+  /\ UNCHANGED <<records, inGroups, rules, signedIn, count, refused>>
 
 checked(id) ==
-  LET result == SettleCheck([kind |-> "groups", groups |-> Claims(id)],
+  LET result == SettleCheck([kind |-> "groups", groups |-> Claims(id),
+                             groupsKey |-> "g"],
                             Token, Token, records[id], rules)
   IN
   /\ refused' = IF HasAccount(records[id]) /\ Allowed(id) = "no"
                 THEN [refused EXCEPT ![id] = TRUE] ELSE refused
-  /\ CASE result.do = "refuse" ->
-            /\ records' = [records EXCEPT ![id] = AfterRefusal(@)]
-            /\ NoRole
+  /\ CASE result.do = "refuse" -> Refuse(id) /\ NoRole
        [] result.do = "good" ->
             /\ records' = [records EXCEPT ![id] = AfterGood(@, 0)]
             /\ ApplyRole(id, result.inOwnersGroup)
-       [] OTHER -> NoRole /\ UNCHANGED records
+            /\ UNCHANGED signedIn
+       [] OTHER -> NoRole /\ UNCHANGED <<records, signedIn>>
   /\ UNCHANGED <<inGroups, tooMany, rules, count>>
 
 signIn(id) ==
@@ -109,12 +121,17 @@ signIn(id) ==
                 ELSE [refused EXCEPT ![id] = Allowed(id) = "no"]
   /\ CASE entry.ok ->
             /\ records' = [records EXCEPT ![id] = Fresh]
+            /\ signedIn' = [signedIn EXCEPT ![id] = TRUE]
             /\ ApplyRole(id, entry.inOwnersGroup)
-       [] ~entry.ok /\ entry.reason = "not_in_group" ->
-            /\ records' = [records EXCEPT ![id] = AfterRefusal(@)]
-            /\ NoRole
-       [] OTHER -> NoRole /\ UNCHANGED records
+       [] ~entry.ok /\ entry.reason = "not_in_group" -> Refuse(id) /\ NoRole
+       [] OTHER -> NoRole /\ UNCHANGED <<records, signedIn>>
   /\ UNCHANGED <<inGroups, tooMany, rules, count>>
+
+signOut(id) ==
+  /\ signedIn[id]
+  /\ signedIn' = [signedIn EXCEPT ![id] = FALSE]
+  /\ NoRole
+  /\ UNCHANGED <<records, inGroups, tooMany, rules, count, refused>>
 
 setAllowed(everyone) ==
   /\ count.settings < SETTINGS
@@ -123,7 +140,7 @@ setAllowed(everyone) ==
   /\ rules' = [rules EXCEPT !.allowedGroups =
                  IF everyone THEN None ELSE {"users"}]
   /\ NoRole
-  /\ UNCHANGED <<records, inGroups, tooMany, refused>>
+  /\ UNCHANGED <<records, inGroups, tooMany, signedIn, refused>>
 
 setOwnersGroup(set) ==
   /\ count.settings < SETTINGS
@@ -131,23 +148,23 @@ setOwnersGroup(set) ==
   /\ count' = [count EXCEPT !.settings = @ + 1]
   /\ rules' = [rules EXCEPT !.ownersGroup = IF set THEN "owners" ELSE None]
   /\ NoRole
-  /\ UNCHANGED <<records, inGroups, tooMany, refused>>
+  /\ UNCHANGED <<records, inGroups, tooMany, signedIn, refused>>
 
-\* By hand, by an owner who is in. While an owners group is set, the role of a
-\* member with a company account cannot be changed by hand.
+\* By hand, by an owner who is in. No role that the owners group decides, and
+\* one owner stays signed in.
 ByHand ==
   /\ count.byHand < BY_HAND
-  /\ \E owner \in Ids : OpenOwner(owner)
+  /\ \E owner \in Ids : OwnerIsIn(owner)
   /\ count' = [count EXCEPT !.byHand = @ + 1]
 
 setRole(id, role) ==
   /\ ByHand
   /\ roles[id] # role
-  /\ ~(rules.ownersGroup # None /\ HasAccount(records[id]))
-  /\ role = "member" => OpenOwner(Other(id))
+  /\ ~GroupDecidesRole(records[id], rules)
+  /\ role = "member" => OwnerIsIn(Other(id))
   /\ roles' = [roles EXCEPT ![id] = role]
   /\ last' = None
-  /\ UNCHANGED <<records, inGroups, tooMany, rules, told, refused>>
+  /\ UNCHANGED <<records, inGroups, tooMany, rules, signedIn, told, refused>>
 
 exempt(id) ==
   /\ ByHand
@@ -155,13 +172,14 @@ exempt(id) ==
   /\ refused' = [refused EXCEPT ![id] = FALSE]
   /\ records' = [records EXCEPT ![id] = AfterExempt(@, 0)]
   /\ NoRole
-  /\ UNCHANGED <<inGroups, tooMany, rules>>
+  /\ UNCHANGED <<inGroups, tooMany, rules, signedIn>>
 
 Next ==
   \/ \E id \in Ids, group \in {"users", "owners"} : itChangesGroup(id, group)
   \/ \E id \in Ids : itAddsMany(id)
   \/ \E id \in Ids : checked(id)
   \/ \E id \in Ids : signIn(id)
+  \/ \E id \in Ids : signOut(id)
   \/ \E everyone \in BOOLEAN : setAllowed(everyone)
   \/ \E set \in BOOLEAN : setOwnersGroup(set)
   \/ \E id \in Ids, role \in {"owner", "member"} : setRole(id, role)
@@ -199,4 +217,9 @@ noClaimWithoutGroup ==
 NeverTakesOwnerRole ==
   ~(last # None /\ last.before = "owner" /\ roles[last.id] = "member")
 NeverKeepsLastOwner == ~told
+NeverKeepsBesideShutOut ==
+  ~(/\ told
+    /\ last # None
+    /\ roles[Other(last.id)] = "owner"
+    /\ Standing(Other(last.id)) = "open")
 =============================================================================

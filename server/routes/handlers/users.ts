@@ -172,6 +172,8 @@ export interface UsersDeps {
     agents: boolean;
     actor: string;
     stillAllowed: () => boolean;
+    // Runs in the step that writes the record, right after it. Must not throw.
+    withRecord?: () => void;
   }): Promise<
     | { ok: true; result: MemberRestoreRes }
     | { ok: false; status: HandlerErrorStatus; code: string; error: string }
