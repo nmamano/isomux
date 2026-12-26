@@ -1,0 +1,617 @@
+// The ask action cards on members and agents: access, room access, role,
+// pack, preferences, room lists, avatar, email, removal.
+import { Data } from "../components/Data.tsx";
+import { noTranslate } from "../no-translate.ts";
+import { agentAccessOf } from "../../shared/agent-access.ts";
+import type { MemberViewList } from "../../shared/action-steps.ts";
+import {
+  roomViewLevel,
+  type RoomViewLevel,
+} from "../../shared/room-view-level.ts";
+import type {
+  AccessibleRoomWire,
+  RemovedMemberListRes,
+} from "../../shared/contract-shapes.ts";
+import { formatDateTime } from "../../shared/i18n/time.ts";
+import { GhostGraphic } from "../office/ghostVariants.tsx";
+import { SUPPORTED_LANGUAGES } from "../../shared/languages.ts";
+import { isThemeId } from "../../shared/theme-ids.ts";
+import { getThemeById } from "../themes.ts";
+import { isVoiceOutput, resolveVoice } from "../../shared/voice.ts";
+import { VOICE_ENGINE_LABEL } from "../voice-engines.ts";
+import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
+import { AREA_LABEL as PACK_AREA_LABEL } from "../components/AreaLevelsGrid.tsx";
+import {
+  LEVEL_LABEL,
+  STOP_HINT,
+  STOP_LABEL,
+} from "../components/AccessSlider.tsx";
+import {
+  LEVEL_MEANING,
+  LEVEL_NAME,
+} from "../components/RoomViewLevelControl.tsx";
+import type {
+  ActionContext,
+  ActionView,
+  Step,
+  Value,
+} from "./ask-action-view.ts";
+
+const PREFERENCE_LABEL: Record<string, PlainMessageKey> = {
+  language: "settings.sidebar.language",
+  theme: "common.theme",
+  voiceInput: "integrations.voice.mic",
+  voiceOutput: "integrations.voice.readAloud",
+  voiceName: "integrations.voice.voiceName",
+};
+// The room's view level after a member-view step, from the level now
+// (undefined when the member's lists are not known) and whether the room
+// keeps its tucked flag. It mirrors clampViewFields and viewRefusal on the
+// server: a step the server refuses (sound or push for a hidden or tucked
+// room) shows the level it asks for.
+function levelAfterView(
+  list: MemberViewList,
+  on: boolean,
+  now: RoomViewLevel | undefined,
+  keepsTucked: boolean,
+): RoomViewLevel {
+  switch (list) {
+    case "shown":
+      if (!on) return "hidden";
+      if (now === undefined || now === "hidden")
+        return keepsTucked ? "tucked" : "shown";
+      return now;
+    case "tucked":
+      if (on) return now === "hidden" ? "hidden" : "tucked";
+      return now === undefined || now === "tucked" ? "shown" : now;
+    case "notif":
+      if (on) return now === "push" ? "push" : "notify";
+      return now === undefined || now === "notify" || now === "push"
+        ? "shown"
+        : now;
+    case "push":
+      if (on) return "push";
+      return now === undefined || now === "push" ? "notify" : now;
+  }
+}
+
+export function agentAccessView(
+  ctx: ActionContext,
+  s: Step<"agent-access">,
+): ActionView {
+  const { agents, askingAgentId, muted, t } = ctx;
+  const target = agents.find((a) => a.id === s.agentId);
+  const current = target ? agentAccessOf(target) : null;
+  // A pack an older version stored on the step is not shown: Apply sends
+  // the stop alone.
+  const self = s.agentId === askingAgentId;
+  return {
+    name: target?.name ?? s.agentId,
+    ...(current
+      ? { current: { value: current, label: t(STOP_LABEL[current]) } }
+      : {}),
+    requested: { value: s.access, label: t(STOP_LABEL[s.access]) },
+    lines: [
+      <div key="hint" style={muted}>
+        {t(STOP_HINT[s.access])}
+      </div>,
+      self && (
+        <div key="self" style={muted}>
+          {t("asks.action.self")}
+        </div>
+      ),
+    ],
+    marks: self ? { "data-ask-action-self": "" } : {},
+    gone: target ? null : t("asks.action.gone"),
+  };
+}
+
+export function memberRoomView(
+  ctx: ActionContext,
+  s: Step<"member-room">,
+): ActionView {
+  const {
+    allRooms,
+    managerLine,
+    managerUserId,
+    memberById,
+    muted,
+    rooms,
+    small,
+    t,
+  } = ctx;
+  const member = memberById(s.userId);
+  const room =
+    rooms.find((r) => r.id === s.roomId) ??
+    allRooms.find((r) => r.id === s.roomId);
+  const label = (granted: boolean) =>
+    granted ? t("asks.action.roomGranted") : t("asks.action.roomRemoved");
+  // An owner reaches every room by rule. A member's rooms are in the full
+  // record only (an owner's view).
+  const has =
+    member?.role === "owner"
+      ? true
+      : member?.allowedRooms
+        ? member.allowedRooms.includes(s.roomId)
+        : undefined;
+  const widens = s.grant && s.userId === managerUserId;
+  return {
+    name: member?.name ?? s.userId,
+    ...(has !== undefined
+      ? {
+          current: {
+            value: has ? "granted" : "removed",
+            label: label(has),
+          },
+        }
+      : {}),
+    requested: {
+      value: s.grant ? "granted" : "removed",
+      label: label(s.grant),
+    },
+    lines: [
+      <div key="room" {...noTranslate()} style={{ fontSize: small }}>
+        {room?.name ?? s.roomId}
+      </div>,
+      <div key="hint" style={muted}>
+        {t(
+          s.grant ? "asks.action.roomGrantHint" : "asks.action.roomRemoveHint",
+        )}
+      </div>,
+      widens && managerLine(s.userId),
+    ],
+    marks: widens ? { "data-ask-action-manager": "" } : {},
+    gone: member ? null : t("asks.action.memberGone"),
+  };
+}
+
+export function memberRoleView(
+  ctx: ActionContext,
+  s: Step<"member-role">,
+): ActionView {
+  const {
+    managerLine,
+    managerUserId,
+    memberById,
+    memberUserId,
+    muted,
+    small,
+    t,
+  } = ctx;
+  const member = memberById(s.userId);
+  const label = (role: "owner" | "member") =>
+    role === "owner" ? t("asks.action.roleOwner") : t("asks.action.roleMember");
+  const widens = s.role === "owner" && s.userId === managerUserId;
+  const selfDemote = s.role === "member" && s.userId === memberUserId;
+  return {
+    name: member?.name ?? s.userId,
+    ...(member
+      ? { current: { value: member.role, label: label(member.role) } }
+      : {}),
+    requested: { value: s.role, label: label(s.role) },
+    lines: [
+      <div key="hint" style={muted}>
+        {t(
+          s.role === "owner"
+            ? "settings.role.officeOwnerExplanation"
+            : "asks.action.roleMemberHint",
+        )}
+      </div>,
+      widens && managerLine(s.userId),
+      selfDemote && (
+        <div key="self-demote" style={{ fontSize: small }}>
+          {t("asks.action.selfDemote")}
+        </div>
+      ),
+    ],
+    marks: {
+      ...(widens ? { "data-ask-action-manager": "" } : {}),
+      ...(selfDemote ? { "data-ask-action-self-demote": "" } : {}),
+    },
+    gone: member ? null : t("asks.action.memberGone"),
+  };
+}
+
+export function memberPackView(
+  ctx: ActionContext,
+  s: Step<"member-pack">,
+): ActionView {
+  const { memberById, muted, small, t } = ctx;
+  const member = memberById(s.userId);
+  const packValue = (
+    pack: { agentCeiling: keyof typeof STOP_LABEL } | null | undefined,
+  ): Value =>
+    pack
+      ? {
+          value: pack.agentCeiling,
+          label: t("asks.action.packCeiling", {
+            stop: t(STOP_LABEL[pack.agentCeiling]),
+          }),
+        }
+      : { value: "none", label: t("asks.action.packNone") };
+  // A member's pack is in the full record only (an owner's view).
+  const known = member && member.allowedRooms !== undefined;
+  const areas = s.pack
+    ? (Object.keys(s.pack.areas) as (keyof typeof PACK_AREA_LABEL)[])
+    : [];
+  return {
+    name: member?.name ?? s.userId,
+    ...(known ? { current: packValue(member.pack) } : {}),
+    requested: packValue(s.pack),
+    lines: [
+      areas.length > 0 && (
+        <div
+          key="pack"
+          data-ask-action-pack=""
+          style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}
+        >
+          {areas.map((area) => (
+            <span
+              key={area}
+              style={{
+                display: "inline-flex",
+                gap: 4,
+                padding: "1px 6px",
+                borderRadius: 6,
+                background: "var(--bg-surface)",
+                fontSize: small,
+              }}
+            >
+              <span>{t(PACK_AREA_LABEL[area])}</span>
+              <span style={{ color: "var(--text-muted)" }}>
+                {t(LEVEL_LABEL[s.pack!.areas[area]!])}
+              </span>
+            </span>
+          ))}
+        </div>
+      ),
+      s.pack && (
+        <div key="hint" style={muted}>
+          {t("settings.memberPack.hint")}
+        </div>
+      ),
+    ],
+    marks: {},
+    gone: member ? null : t("asks.action.memberGone"),
+  };
+}
+
+export function preferencesView(
+  ctx: ActionContext,
+  s: Step<"member-preferences">,
+): ActionView {
+  const { self, sessionContext, t } = ctx;
+  const label = (key: string, value: unknown): string => {
+    if (key === "language")
+      return value === null
+        ? t("asks.action.notSet")
+        : (SUPPORTED_LANGUAGES.find((l) => l.code === value)?.label ??
+            (typeof value === "string" ? value : ""));
+    if (key === "theme")
+      return isThemeId(value)
+        ? t(getThemeById(value).displayNameKey)
+        : t("asks.action.notSet");
+    if (
+      value === null &&
+      (key === "voiceInput" || key === "voiceOutput" || key === "voiceName")
+    )
+      return t("asks.action.officeDefault");
+    if (key === "voiceInput" || key === "voiceOutput")
+      return t(VOICE_ENGINE_LABEL[isVoiceOutput(value) ? value : "browser"]);
+    if (typeof value === "boolean")
+      return t(value ? "asks.action.on" : "asks.action.off");
+    return String(value);
+  };
+  // The values as they apply: a voice value the member did not pick is the
+  // office's or the default, and no theme is none picked. The office's is
+  // known for the viewer only.
+  const now: Record<string, unknown> | null = self
+    ? {
+        language: self.language ?? null,
+        theme: self.theme ?? null,
+        ...resolveVoice(
+          self,
+          self.id === sessionContext?.userId
+            ? sessionContext.officeVoice
+            : undefined,
+        ),
+      }
+    : null;
+  return {
+    name: t("asks.action.yourPreferences"),
+    rows: Object.entries(s.set).map(([key, value]) => ({
+      key,
+      label: t(PREFERENCE_LABEL[key] ?? "asks.action.yourPreferences"),
+      ...(now
+        ? {
+            current: {
+              value: String(now[key]),
+              label: label(key, now[key]),
+            },
+          }
+        : {}),
+      requested: { value: String(value), label: label(key, value) },
+    })),
+    lines: [],
+    marks: {},
+    gone: null,
+  };
+}
+
+export function memberViewView(
+  ctx: ActionContext,
+  s: Step<"member-view">,
+): ActionView {
+  const { allRooms, fetched, muted, rooms, self, t } = ctx;
+  const fetchedRooms = Array.isArray(fetched)
+    ? (fetched as AccessibleRoomWire[])
+    : [];
+  const room =
+    fetchedRooms.find((r) => r.id === s.roomId) ??
+    rooms.find((r) => r.id === s.roomId) ??
+    allRooms.find((r) => r.id === s.roomId);
+  const lists = self?.hidden
+    ? {
+        hidden: self.hidden,
+        tucked: self.tucked ?? [],
+        notif: self.notifRooms ?? [],
+        push: self.pushRooms ?? [],
+      }
+    : null;
+  const on = lists
+    ? s.list === "shown"
+      ? !lists.hidden.includes(s.roomId)
+      : lists[s.list].includes(s.roomId)
+    : undefined;
+  const notified = !!lists?.notif.includes(s.roomId);
+  const pushed = !!lists?.push.includes(s.roomId);
+  // What the view core does with the room's alerts: hiding or tucking a
+  // room stops them, notifications off stops the push, and a push turns
+  // notifications on.
+  const alertsStop =
+    on !== undefined &&
+    on !== s.on &&
+    ((s.list === "shown" && !s.on) || (s.list === "tucked" && s.on)
+      ? notified || pushed
+      : s.list === "notif" && !s.on && pushed);
+  const notifOn =
+    on !== undefined && on !== s.on && s.list === "push" && s.on && !notified;
+  const now = lists
+    ? roomViewLevel(
+        {
+          hidden: lists.hidden,
+          tucked: lists.tucked,
+          notifRooms: lists.notif,
+          pushRooms: lists.push,
+        },
+        s.roomId,
+      )
+    : undefined;
+  const after = levelAfterView(
+    s.list,
+    s.on,
+    now,
+    !!lists?.tucked.includes(s.roomId),
+  );
+  const level = (l: RoomViewLevel): Value => ({
+    value: l,
+    label: t(LEVEL_NAME[l]),
+  });
+  return {
+    name: room?.name ?? s.roomId,
+    ...(now !== undefined ? { current: level(now) } : {}),
+    requested: level(after),
+    lines: [
+      <div key="info" style={muted}>
+        {t(LEVEL_MEANING[after])}
+      </div>,
+      alertsStop && (
+        <div key="alerts" style={muted}>
+          {t("asks.action.alertsStop")}
+        </div>
+      ),
+      notifOn && (
+        <div key="notif" style={muted}>
+          {t("asks.action.notifOn")}
+        </div>
+      ),
+    ],
+    marks: {
+      ...(alertsStop ? { "data-ask-action-alerts-stop": "" } : {}),
+      ...(notifOn ? { "data-ask-action-notif-on": "" } : {}),
+    },
+    gone: room ? null : t("asks.action.roomGone"),
+  };
+}
+
+// Part 5 of task 3be8a01f: a member's sign-in email set or removed. The
+// address shows in full, as plain text in a Data span that wraps
+// ([data-ask-action-member-email] holds it), with one line by the
+// member's state ([data-ask-action-member-email-hint]): a member who never
+// signed in is signed in by whoever reads that mail; one who signed in
+// before gets a confirmation link. A remove shows neither.
+export function memberEmailView(
+  ctx: ActionContext,
+  s: Step<"member-email">,
+): ActionView {
+  const { memberById, muted, rich, t } = ctx;
+  const member = memberById(s.userId);
+  const gone = member ? null : t("asks.action.memberGone");
+  if (s.email === null)
+    return {
+      name: member?.name ?? s.userId,
+      requested: { value: "none", label: t("asks.action.memberEmailNone") },
+      lines: [],
+      marks: {},
+      gone,
+    };
+  return {
+    name: member?.name ?? s.userId,
+    lines: [
+      <div
+        key="address"
+        data-ask-action-member-email=""
+        style={{ overflowWrap: "anywhere" }}
+      >
+        {rich("asks.action.memberEmailTo", { email: <Data>{s.email}</Data> })}
+      </div>,
+      ...(member
+        ? [
+            <div key="hint" style={muted} data-ask-action-member-email-hint="">
+              {t(
+                member.pendingSignIn
+                  ? "asks.action.memberEmailHintNew"
+                  : "asks.action.memberEmailHintConfirm",
+              )}
+            </div>,
+          ]
+        : []),
+    ],
+    marks: {},
+    gone,
+  };
+}
+
+// The fields the step names, as the member has them now and as asked: the
+// colour and the ghost shape's name, as the avatar picker titles them.
+export function memberAvatarView(
+  ctx: ActionContext,
+  s: Step<"member-avatar">,
+): ActionView {
+  const { memberById, t } = ctx;
+  const member = memberById(s.userId);
+  const asked = (color: string, variant: string): Value => {
+    const parts = [
+      ...(s.avatarColor !== undefined ? [color] : []),
+      ...(s.avatarVariant !== undefined ? [variant] : []),
+    ];
+    return { value: parts.join(" "), label: parts.join(" · ") };
+  };
+  const now = member
+    ? { color: member.avatarColor, variant: member.avatarVariant }
+    : null;
+  const want = now
+    ? {
+        color: s.avatarColor ?? now.color,
+        variant: s.avatarVariant ?? now.variant,
+      }
+    : null;
+  return {
+    name: member?.name ?? s.userId,
+    ...(now ? { current: asked(now.color, now.variant) } : {}),
+    requested: asked(s.avatarColor ?? "", s.avatarVariant ?? ""),
+    lines: [
+      now && want && (
+        <div
+          key="ghosts"
+          aria-hidden="true"
+          style={{ display: "flex", alignItems: "center", gap: 8 }}
+        >
+          <GhostGraphic
+            variant={now.variant}
+            color={now.color}
+            size={22}
+            animated={false}
+          />
+          <span>→</span>
+          <GhostGraphic
+            variant={want.variant}
+            color={want.color}
+            size={22}
+            animated={false}
+          />
+        </div>
+      ),
+    ],
+    marks: {},
+    gone: member ? null : t("asks.action.memberGone"),
+  };
+}
+
+export function memberRemoveView(
+  ctx: ActionContext,
+  s: Step<"member-remove">,
+): ActionView {
+  const { memberById, memberUserId, muted, small, t } = ctx;
+  const member = memberById(s.userId);
+  const self = s.userId === memberUserId;
+  return {
+    name: member?.name ?? s.userId,
+    requested: { value: "removed", label: t("asks.action.removed") },
+    lines: [
+      <div key="note" style={muted}>
+        {t("settings.profile.deleteNote")}
+      </div>,
+      <div key="passes" style={muted}>
+        {t("asks.action.removePasses")}
+      </div>,
+      self && (
+        <div key="self" style={{ fontSize: small }}>
+          {t("asks.action.removesYou")}
+        </div>
+      ),
+    ],
+    marks: self ? { "data-ask-action-self": "" } : {},
+    gone: member ? null : t("asks.action.memberGone"),
+    goneDone: true,
+  };
+}
+
+// A restore or a delete for good, of a member in Removed members.
+export function removedMemberView(
+  ctx: ActionContext,
+  s: Step<"member-restore"> | Step<"member-purge">,
+): ActionView {
+  const { fetched, language, muted, rich, small, t } = ctx;
+  const list = (fetched as RemovedMemberListRes | undefined)?.members;
+  const removed = list?.find((m) => m.user.id === s.userId);
+  const restore = s.kind === "member-restore";
+  const date = (at: number) => formatDateTime(language, at, "date");
+  // As the page: the agents line only when something passed to the heir.
+  const passed = removed?.passed;
+  const passedAny =
+    !!passed && passed.agents + passed.schedules + passed.webhooks > 0;
+  return {
+    name: removed?.user.name ?? s.userId,
+    requested: restore
+      ? { value: "restored", label: t("asks.action.restored") }
+      : { value: "purged", label: t("asks.action.purged") },
+    lines: [
+      removed && (
+        <div key="removed" style={muted}>
+          {rich("settings.removedMembers.removedOn", {
+            date: date(removed.removedAt),
+            name: <Data>{removed.removedBy}</Data>,
+            expires: date(removed.expiresAt),
+          })}
+        </div>
+      ),
+      restore &&
+        removed?.heirName &&
+        passedAny &&
+        (s.agents ? (
+          <div key="agents" style={{ fontSize: small }}>
+            {rich("settings.removedMembers.moveBack", {
+              heir: <Data>{removed.heirName}</Data>,
+            })}
+          </div>
+        ) : (
+          <div key="agents" style={{ fontSize: small }}>
+            {rich("asks.action.restoreKeepsAgents", {
+              heir: <Data>{removed.heirName}</Data>,
+            })}
+          </div>
+        )),
+      <div key="hint" style={muted}>
+        {restore
+          ? t("settings.removedMembers.intro")
+          : t("settings.storage.cannotUndo")}
+      </div>,
+    ],
+    marks: {},
+    gone: list && !removed ? t("asks.action.notRemoved") : null,
+    // Restored or purged by someone else: a restore after a purge fails,
+    // but the card cannot tell the two apart.
+    goneDone: true,
+  };
+}

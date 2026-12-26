@@ -22,95 +22,86 @@
 // delete for good (member-purge), the office update (office-update), and the
 // storage prune and compress (storage-prune, storage-compress), whose results
 // go to askResults too.
-// The outside-channel route cards (whatsapp-route, discord-route,
-// telegram-route, messaging-route) are in ask-action-routes.tsx.
+// What each kind draws is in ask-action-members.tsx,
+// ask-action-member-os-user.tsx, ask-action-sign-in.tsx and
+// ask-action-office.tsx; the outside-channel route cards (whatsapp-route,
+// discord-route, telegram-route, messaging-route) are in
+// ask-action-routes.tsx.
 // Task 2ff2729f: the ages of the daily automatic cleanup
 // (storage-retention).
 // Task 8852553c: a member's sign-in link given another 3 days
 // (sign-in-link-extend) and a member's avatar (member-avatar).
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { useAppState, useDispatch, type AskResult } from "../store.tsx";
 import { updateScreen } from "../update-watch.ts";
 import { useI18n } from "../i18n.tsx";
-import { Data } from "../components/Data.tsx";
-import { TokenSendReachLine } from "../components/TokenSendReachLine.tsx";
 import { noTranslate } from "../no-translate.ts";
-import { agentAccessOf } from "../../shared/agent-access.ts";
 import type { ActionStepRequest } from "../../shared/types.ts";
-import type { MemberViewList } from "../../shared/action-steps.ts";
-import {
-  roomViewLevel,
-  type RoomViewLevel,
-} from "../../shared/room-view-level.ts";
 import type {
-  AccessSettings,
-  AccessibleRoomWire,
-  ApiTokenListRes,
-  BackupStatusWire,
-  LogRetentionWire,
   CompressResultWire,
   MemberOsUserWire,
   PrunePlanWire,
   PruneResultWire,
-  RemovedMemberListRes,
-  SecretListRes,
 } from "../../shared/contract-shapes.ts";
-import { categoryLabel, sizeText } from "../components/StoragePane.tsx";
-import { formatSince } from "../components/access-shared.tsx";
+import { categoryLabel } from "../components/StoragePane.tsx";
 import {
-  FailureRow,
-  OsUserPublicApps,
   OS_USER_POLL_CAP_MS,
   OS_USER_POLL_MS,
-  WarningRow,
   runErrorLine,
 } from "../components/MemberOsUserSection.tsx";
-import { nameValues } from "../components/Data.tsx";
-import { AppPublicWarning } from "../components/AppPublicWarning.tsx";
-import { LoadingDots } from "../components/LoadingDots.tsx";
-import { MaskedInput } from "../components/MaskedInput.tsx";
-import { dialogInput } from "../components/dialog-styles.ts";
 import type {
   AppOsUserReach,
-  AppWire,
   InviteWire,
   SessionWire,
 } from "../../shared/types.ts";
-import { formatDateTime } from "../../shared/i18n/time.ts";
-import { GhostGraphic } from "../office/ghostVariants.tsx";
 import { formatNumber } from "../../shared/i18n/number.ts";
-import { accessSummary, roomsSummary } from "../components/ApiTokensPane.tsx";
-import { SUPPORTED_LANGUAGES } from "../../shared/languages.ts";
-import { isThemeId } from "../../shared/theme-ids.ts";
-import { getThemeById } from "../themes.ts";
-import { isVoiceOutput, resolveVoice } from "../../shared/voice.ts";
-import { VOICE_ENGINE_LABEL } from "../voice-engines.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
-import { AREA_LABEL as PACK_AREA_LABEL } from "../components/AreaLevelsGrid.tsx";
-import {
-  LEVEL_LABEL,
-  STOP_HINT,
-  STOP_LABEL,
-} from "../components/AccessSlider.tsx";
-import {
-  LEVEL_MEANING,
-  LEVEL_NAME,
-} from "../components/RoomViewLevelControl.tsx";
 import {
   actionTextStyles,
   memberById as memberOf,
-  type ActionView,
-  type Row,
+  type ActionContext,
   type Step,
   type Value,
 } from "./ask-action-view.ts";
 import { useRouteAsk } from "./ask-action-routes.tsx";
-import type {
-  BrowserAccess,
-  MemberBrowserStatus,
-} from "../../shared/browser-extension-protocol.ts";
+import type { MemberBrowserStatus } from "../../shared/browser-extension-protocol.ts";
+import { memberOsUserView } from "./ask-action-member-os-user.tsx";
+import {
+  agentAccessView,
+  memberAvatarView,
+  memberEmailView,
+  memberPackView,
+  memberRemoveView,
+  memberRoleView,
+  memberRoomView,
+  memberViewView,
+  preferencesView,
+  removedMemberView,
+} from "./ask-action-members.tsx";
+import {
+  appPublicView,
+  backupSettingsView,
+  browserAccessView,
+  instructionsLineView,
+  officeAccessView,
+  officeSettingsView,
+  officeUpdateView,
+  storageCompressView,
+  storagePruneView,
+  storageRetentionView,
+} from "./ask-action-office.tsx";
+import {
+  apiTokenRevokeView,
+  apiTokenView,
+  linkExtendView,
+  linksRevokeView,
+  memberSessionsView,
+  secretDeleteView,
+  sessionRevokeView,
+  signInLinkView,
+} from "./ask-action-sign-in.tsx";
 
 // The button's label: the action the tap runs. A kind that sets values says
 // Apply; a kind that makes or ends something names it (task 29a3cb9c).
@@ -193,69 +184,6 @@ export function actionButtonKey(step: ActionStepRequest): PlainMessageKey {
 // arrow.
 const sameValue = (now: Value, asked: Value) =>
   now.value === asked.value && now.label === asked.label;
-
-// The labels of the settings an office-settings step sets, with the page's
-// hint for each switch that changes what agents or members get.
-const OFFICE_LABEL: Record<string, PlainMessageKey> = {
-  name: "common.name",
-  memberUsageCap: "settings.office.memberUsageCap",
-  memberUsageShare: "settings.office.memberUsageShare",
-  recordTerminals: "audit.recordTerminals",
-  providerFallback: "settings.office.providerFallback",
-  processIsolation: "settings.office.processIsolation",
-  claudeIsomuxLabel: "settings.office.claudeIsomuxLabel",
-  limitResume: "settings.office.limitResume",
-};
-const OFFICE_HINT: Record<string, PlainMessageKey> = {
-  memberUsageCap: "settings.office.memberUsageCapHint",
-  recordTerminals: "audit.recordTerminalsHint",
-  providerFallback: "settings.office.providerFallbackHint",
-  processIsolation: "settings.office.processIsolationHint",
-  claudeIsomuxLabel: "settings.office.claudeIsomuxLabelHint",
-  limitResume: "settings.office.limitResumeHint",
-};
-const PREFERENCE_LABEL: Record<string, PlainMessageKey> = {
-  language: "settings.sidebar.language",
-  theme: "common.theme",
-  voiceInput: "integrations.voice.mic",
-  voiceOutput: "integrations.voice.readAloud",
-  voiceName: "integrations.voice.voiceName",
-};
-const BACKUP_LABEL: Record<string, PlainMessageKey> = {
-  intervalHours: "settings.storage.backupInterval",
-  retention: "settings.storage.backupCopies",
-  dir: "settings.storage.backupFolder",
-};
-// The room's view level after a member-view step, from the level now
-// (undefined when the member's lists are not known) and whether the room
-// keeps its tucked flag. It mirrors clampViewFields and viewRefusal on the
-// server: a step the server refuses (sound or push for a hidden or tucked
-// room) shows the level it asks for.
-function levelAfterView(
-  list: MemberViewList,
-  on: boolean,
-  now: RoomViewLevel | undefined,
-  keepsTucked: boolean,
-): RoomViewLevel {
-  switch (list) {
-    case "shown":
-      if (!on) return "hidden";
-      if (now === undefined || now === "hidden")
-        return keepsTucked ? "tucked" : "shown";
-      return now;
-    case "tucked":
-      if (on) return now === "hidden" ? "hidden" : "tucked";
-      return now === undefined || now === "tucked" ? "shown" : now;
-    case "notif":
-      if (on) return now === "push" ? "push" : "notify";
-      return now === undefined || now === "notify" || now === "push"
-        ? "shown"
-        : now;
-    case "push":
-      if (on) return "push";
-      return now === undefined || now === "push" ? "notify" : now;
-  }
-}
 
 // How often a browser-access card reads a browser that has not told its
 // setting: offline, or just connected.
@@ -774,118 +702,6 @@ export function AskActionBlock({
       </div>
     ) : null;
 
-  function agentAccessView(s: Step<"agent-access">): ActionView {
-    const target = agents.find((a) => a.id === s.agentId);
-    const current = target ? agentAccessOf(target) : null;
-    // A pack an older version stored on the step is not shown: Apply sends
-    // the stop alone.
-    const self = s.agentId === askingAgentId;
-    return {
-      name: target?.name ?? s.agentId,
-      ...(current
-        ? { current: { value: current, label: t(STOP_LABEL[current]) } }
-        : {}),
-      requested: { value: s.access, label: t(STOP_LABEL[s.access]) },
-      lines: [
-        <div key="hint" style={muted}>
-          {t(STOP_HINT[s.access])}
-        </div>,
-        self && (
-          <div key="self" style={muted}>
-            {t("asks.action.self")}
-          </div>
-        ),
-      ],
-      marks: self ? { "data-ask-action-self": "" } : {},
-      gone: target ? null : t("asks.action.gone"),
-    };
-  }
-
-  function memberRoomView(s: Step<"member-room">): ActionView {
-    const member = memberById(s.userId);
-    const room =
-      rooms.find((r) => r.id === s.roomId) ??
-      allRooms.find((r) => r.id === s.roomId);
-    const label = (granted: boolean) =>
-      granted ? t("asks.action.roomGranted") : t("asks.action.roomRemoved");
-    // An owner reaches every room by rule. A member's rooms are in the full
-    // record only (an owner's view).
-    const has =
-      member?.role === "owner"
-        ? true
-        : member?.allowedRooms
-          ? member.allowedRooms.includes(s.roomId)
-          : undefined;
-    const widens = s.grant && s.userId === managerUserId;
-    return {
-      name: member?.name ?? s.userId,
-      ...(has !== undefined
-        ? {
-            current: {
-              value: has ? "granted" : "removed",
-              label: label(has),
-            },
-          }
-        : {}),
-      requested: {
-        value: s.grant ? "granted" : "removed",
-        label: label(s.grant),
-      },
-      lines: [
-        <div key="room" {...noTranslate()} style={{ fontSize: small }}>
-          {room?.name ?? s.roomId}
-        </div>,
-        <div key="hint" style={muted}>
-          {t(
-            s.grant
-              ? "asks.action.roomGrantHint"
-              : "asks.action.roomRemoveHint",
-          )}
-        </div>,
-        widens && managerLine(s.userId),
-      ],
-      marks: widens ? { "data-ask-action-manager": "" } : {},
-      gone: member ? null : t("asks.action.memberGone"),
-    };
-  }
-
-  function memberRoleView(s: Step<"member-role">): ActionView {
-    const member = memberById(s.userId);
-    const label = (role: "owner" | "member") =>
-      role === "owner"
-        ? t("asks.action.roleOwner")
-        : t("asks.action.roleMember");
-    const widens = s.role === "owner" && s.userId === managerUserId;
-    const selfDemote = s.role === "member" && s.userId === memberUserId;
-    return {
-      name: member?.name ?? s.userId,
-      ...(member
-        ? { current: { value: member.role, label: label(member.role) } }
-        : {}),
-      requested: { value: s.role, label: label(s.role) },
-      lines: [
-        <div key="hint" style={muted}>
-          {t(
-            s.role === "owner"
-              ? "settings.role.officeOwnerExplanation"
-              : "asks.action.roleMemberHint",
-          )}
-        </div>,
-        widens && managerLine(s.userId),
-        selfDemote && (
-          <div key="self-demote" style={{ fontSize: small }}>
-            {t("asks.action.selfDemote")}
-          </div>
-        ),
-      ],
-      marks: {
-        ...(widens ? { "data-ask-action-manager": "" } : {}),
-        ...(selfDemote ? { "data-ask-action-self-demote": "" } : {}),
-      },
-      gone: member ? null : t("asks.action.memberGone"),
-    };
-  }
-
   const onOff = (on: boolean): Value => ({
     value: on ? "on" : "off",
     label: t(on ? "asks.action.on" : "asks.action.off"),
@@ -898,1403 +714,126 @@ export function AskActionBlock({
         : String(value),
   });
 
-  function memberPackView(s: Step<"member-pack">): ActionView {
-    const member = memberById(s.userId);
-    const packValue = (
-      pack: { agentCeiling: keyof typeof STOP_LABEL } | null | undefined,
-    ): Value =>
-      pack
-        ? {
-            value: pack.agentCeiling,
-            label: t("asks.action.packCeiling", {
-              stop: t(STOP_LABEL[pack.agentCeiling]),
-            }),
-          }
-        : { value: "none", label: t("asks.action.packNone") };
-    // A member's pack is in the full record only (an owner's view).
-    const known = member && member.allowedRooms !== undefined;
-    const areas = s.pack
-      ? (Object.keys(s.pack.areas) as (keyof typeof PACK_AREA_LABEL)[])
-      : [];
-    return {
-      name: member?.name ?? s.userId,
-      ...(known ? { current: packValue(member.pack) } : {}),
-      requested: packValue(s.pack),
-      lines: [
-        areas.length > 0 && (
-          <div
-            key="pack"
-            data-ask-action-pack=""
-            style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}
-          >
-            {areas.map((area) => (
-              <span
-                key={area}
-                style={{
-                  display: "inline-flex",
-                  gap: 4,
-                  padding: "1px 6px",
-                  borderRadius: 6,
-                  background: "var(--bg-surface)",
-                  fontSize: small,
-                }}
-              >
-                <span>{t(PACK_AREA_LABEL[area])}</span>
-                <span style={{ color: "var(--text-muted)" }}>
-                  {t(LEVEL_LABEL[s.pack!.areas[area]!])}
-                </span>
-              </span>
-            ))}
-          </div>
-        ),
-        s.pack && (
-          <div key="hint" style={muted}>
-            {t("settings.memberPack.hint")}
-          </div>
-        ),
-      ],
-      marks: {},
-      gone: member ? null : t("asks.action.memberGone"),
-    };
-  }
-
   // The member the ask is for: their own record.
   const self = memberUserId ? memberById(memberUserId) : undefined;
-
-  function preferencesView(s: Step<"member-preferences">): ActionView {
-    const label = (key: string, value: unknown): string => {
-      if (key === "language")
-        return value === null
-          ? t("asks.action.notSet")
-          : (SUPPORTED_LANGUAGES.find((l) => l.code === value)?.label ??
-              (typeof value === "string" ? value : ""));
-      if (key === "theme")
-        return isThemeId(value)
-          ? t(getThemeById(value).displayNameKey)
-          : t("asks.action.notSet");
-      if (
-        value === null &&
-        (key === "voiceInput" || key === "voiceOutput" || key === "voiceName")
-      )
-        return t("asks.action.officeDefault");
-      if (key === "voiceInput" || key === "voiceOutput")
-        return t(VOICE_ENGINE_LABEL[isVoiceOutput(value) ? value : "browser"]);
-      if (typeof value === "boolean")
-        return t(value ? "asks.action.on" : "asks.action.off");
-      return String(value);
-    };
-    // The values as they apply: a voice value the member did not pick is the
-    // office's or the default, and no theme is none picked. The office's is
-    // known for the viewer only.
-    const now: Record<string, unknown> | null = self
-      ? {
-          language: self.language ?? null,
-          theme: self.theme ?? null,
-          ...resolveVoice(
-            self,
-            self.id === sessionContext?.userId
-              ? sessionContext.officeVoice
-              : undefined,
-          ),
-        }
-      : null;
-    return {
-      name: t("asks.action.yourPreferences"),
-      rows: Object.entries(s.set).map(([key, value]) => ({
-        key,
-        label: t(PREFERENCE_LABEL[key] ?? "asks.action.yourPreferences"),
-        ...(now
-          ? {
-              current: {
-                value: String(now[key]),
-                label: label(key, now[key]),
-              },
-            }
-          : {}),
-        requested: { value: String(value), label: label(key, value) },
-      })),
-      lines: [],
-      marks: {},
-      gone: null,
-    };
-  }
-
-  function memberViewView(s: Step<"member-view">): ActionView {
-    const fetchedRooms = Array.isArray(fetched)
-      ? (fetched as AccessibleRoomWire[])
-      : [];
-    const room =
-      fetchedRooms.find((r) => r.id === s.roomId) ??
-      rooms.find((r) => r.id === s.roomId) ??
-      allRooms.find((r) => r.id === s.roomId);
-    const lists = self?.hidden
-      ? {
-          hidden: self.hidden,
-          tucked: self.tucked ?? [],
-          notif: self.notifRooms ?? [],
-          push: self.pushRooms ?? [],
-        }
-      : null;
-    const on = lists
-      ? s.list === "shown"
-        ? !lists.hidden.includes(s.roomId)
-        : lists[s.list].includes(s.roomId)
-      : undefined;
-    const notified = !!lists?.notif.includes(s.roomId);
-    const pushed = !!lists?.push.includes(s.roomId);
-    // What the view core does with the room's alerts: hiding or tucking a
-    // room stops them, notifications off stops the push, and a push turns
-    // notifications on.
-    const alertsStop =
-      on !== undefined &&
-      on !== s.on &&
-      ((s.list === "shown" && !s.on) || (s.list === "tucked" && s.on)
-        ? notified || pushed
-        : s.list === "notif" && !s.on && pushed);
-    const notifOn =
-      on !== undefined && on !== s.on && s.list === "push" && s.on && !notified;
-    const now = lists
-      ? roomViewLevel(
-          {
-            hidden: lists.hidden,
-            tucked: lists.tucked,
-            notifRooms: lists.notif,
-            pushRooms: lists.push,
-          },
-          s.roomId,
-        )
-      : undefined;
-    const after = levelAfterView(
-      s.list,
-      s.on,
-      now,
-      !!lists?.tucked.includes(s.roomId),
-    );
-    const level = (l: RoomViewLevel): Value => ({
-      value: l,
-      label: t(LEVEL_NAME[l]),
-    });
-    return {
-      name: room?.name ?? s.roomId,
-      ...(now !== undefined ? { current: level(now) } : {}),
-      requested: level(after),
-      lines: [
-        <div key="info" style={muted}>
-          {t(LEVEL_MEANING[after])}
-        </div>,
-        alertsStop && (
-          <div key="alerts" style={muted}>
-            {t("asks.action.alertsStop")}
-          </div>
-        ),
-        notifOn && (
-          <div key="notif" style={muted}>
-            {t("asks.action.notifOn")}
-          </div>
-        ),
-      ],
-      marks: {
-        ...(alertsStop ? { "data-ask-action-alerts-stop": "" } : {}),
-        ...(notifOn ? { "data-ask-action-notif-on": "" } : {}),
-      },
-      gone: room ? null : t("asks.action.roomGone"),
-    };
-  }
-
-  function officeSettingsView(s: Step<"office-settings">): ActionView {
-    const now = (fetched ?? null) as Record<string, unknown> | null;
-    const share = (value: unknown) =>
-      t("settings.office.memberUsageShareOption", { share: String(value) });
-    return {
-      name: t("settings.office.title"),
-      rows: Object.entries(s.set).map(([key, value]) => {
-        const valueOf = (v: unknown): Value =>
-          key === "memberUsageShare"
-            ? { value: String(v), label: share(v) }
-            : setting(v);
-        const hint = OFFICE_HINT[key];
-        return {
-          key,
-          label: t(OFFICE_LABEL[key] ?? "settings.office.title"),
-          ...(now && key in now ? { current: valueOf(now[key]) } : {}),
-          requested: valueOf(value),
-          ...(hint ? { hint: t(hint) } : {}),
-        };
-      }),
-      loading: now === null,
-      lines: [],
-      marks: {},
-      gone: null,
-    };
-  }
-
-  // A browser-access step (task 09e2ea81): the browser by name, each key it
-  // sets as now -> asked with the picked members by name, and a line for
-  // what the change newly lets agents do.
-  function browserAccessView(s: Step<"browser-access">): ActionView {
-    if (!browserMember) {
-      const member = memberUserId ? memberById(memberUserId)?.name : undefined;
-      return {
-        name: t("browser.title"),
-        lines: [
-          <div key="other" style={muted}>
-            {member
-              ? rich("asks.action.routeOtherMember", { member })
-              : t("asks.step.othersUnknown")}
-          </div>,
-        ],
-        marks: {},
-        gone: null,
-        noApply: true,
-      };
-    }
-    const now = browser?.access;
-    const to = now && { ...now, ...s.set };
-    const nameOf = (id: string) => memberById(id)?.name ?? id;
-    const names = (ids: string[]) =>
-      new Intl.ListFormat(language, { type: "conjunction" }).format(
-        ids.map(nameOf),
-      );
-    const agentsLabel = (agents: BrowserAccess["agents"], members: string[]) =>
-      agents === "office"
-        ? t("browser.allAgents")
-        : agents === "mine"
-          ? t("browser.myAgents")
-          : members.length
-            ? t("browser.myAgentsAnd", { members: names(members) })
-            : t("browser.pickedAgents");
-    const picks = (members: string[]): Value => ({
-      value: [...members].sort().join(","),
-      label: members.length ? names(members) : t("asks.action.accessNoAddress"),
-    });
-    const rows: Row[] = [];
-    if (s.set.agents)
-      rows.push({
-        key: "agents",
-        label: t("browser.agents"),
-        ...(now
-          ? {
-              current: {
-                value: now.agents,
-                label: agentsLabel(now.agents, now.members),
-              },
-            }
-          : {}),
-        requested: {
-          value: s.set.agents,
-          label: agentsLabel(s.set.agents, to?.members ?? s.set.members ?? []),
-        },
-      });
-    // The agents row names the picks when it sets them.
-    if (s.set.members && s.set.agents !== "members")
-      rows.push({
-        key: "members",
-        label: t("asks.action.browserMembers"),
-        ...(now ? { current: picks(now.members) } : {}),
-        requested: picks(s.set.members),
-      });
-    if (s.set.openTabs !== undefined)
-      rows.push({
-        key: "openTabs",
-        label: t("browser.openTabs"),
-        ...(now ? { current: setting(now.openTabs) } : {}),
-        requested: setting(s.set.openTabs),
-      });
-    // The lines come from the step, so they stand while the setting is read.
-    const othersLine = (shown: boolean) => (
-      <div
-        key="others"
-        style={{ ...muted, ...(shown ? {} : { visibility: "hidden" }) }}
-      >
-        {t("asks.action.browserOthers")}
-      </div>
-    );
-    const gone = !!fetched && !browser;
-    const notRunnable = gone
-      ? t("asks.action.browserGone")
-      : browser && !browser.online
-        ? t("asks.action.browserOffline")
-        : null;
-    return {
-      name: browser?.name ?? t("browser.title"),
-      rows,
-      loading: !now && notRunnable === null,
-      waiting: !now || stale,
-      blocked: notRunnable,
-      lines: [
-        (s.set.agents === "office" || s.set.agents === "members") &&
-          othersLine(true),
-        s.set.openTabs && (
-          <div key="tabs" style={muted}>
-            {t("asks.action.browserTabs")}
-          </div>
-        ),
-      ],
-      // Who gets the change of the other keys.
-      beforeApply: !s.set.agents && (
-        <>
-          <div style={muted}>
-            {rich("asks.action.browserAgentsNow", {
-              agents: !to ? (
-                notRunnable ? (
-                  "—"
-                ) : (
-                  <LoadingDots />
-                )
-              ) : to.agents === "members" && to.members.length ? (
-                rich("browser.myAgentsAnd", {
-                  members: nameValues(to.members.map(nameOf), language),
-                })
-              ) : (
-                agentsLabel(to.agents, to.members)
-              ),
-            })}
-          </div>
-          {/* Picks alone let their agents in only under the members value:
-              the line keeps its space until that is known. */}
-          {!!s.set.members?.length && othersLine(to?.agents === "members")}
-        </>
-      ),
-      marks: {
-        ...(s.set.agents === "office"
-          ? { "data-ask-action-browser-office": "" }
-          : {}),
-        ...(s.set.openTabs ? { "data-ask-action-browser-tabs": "" } : {}),
-      },
-      gone: gone ? t("asks.action.browserGone") : null,
-    };
-  }
-
-  function backupSettingsView(s: Step<"backup-settings">): ActionView {
-    const status = (fetched ?? null) as BackupStatusWire | null;
-    const now: Record<string, unknown> | null = status
-      ? {
-          intervalHours: status.intervalHours,
-          retention: status.retention,
-          dir: status.destDir,
-        }
-      : null;
-    const valueOf = (key: string, v: unknown): Value =>
-      key === "dir" && v === null
-        ? { value: "null", label: t("asks.action.backupDefaultFolder") }
-        : key === "intervalHours"
-          ? {
-              value: String(v),
-              label: `${String(v)} ${t("settings.storage.backupHours")}`,
-            }
-          : setting(v);
-    const movesFolder = "dir" in s.set;
-    return {
-      name: t("settings.storage.category.backups"),
-      rows: Object.entries(s.set).map(([key, value]) => ({
-        key,
-        label: t(BACKUP_LABEL[key] ?? "settings.storage.category.backups"),
-        ...(now ? { current: valueOf(key, now[key]) } : {}),
-        requested: valueOf(key, value),
-      })),
-      loading: now === null,
-      lines: [
-        movesFolder && (
-          <div key="holds" style={muted}>
-            {t("asks.action.backupHolds")}
-          </div>
-        ),
-      ],
-      marks: movesFolder ? { "data-ask-action-backup-holds": "" } : {},
-      gone: null,
-    };
-  }
-
-  function signInLinkView(s: Step<"sign-in-link">): ActionView {
-    const member = memberById(s.userId);
-    return {
-      name: member?.name ?? s.userId,
-      requested: { value: "link", label: t("asks.action.signInLink") },
-      lines: [
-        <div key="hint" style={muted}>
-          {t(
-            s.userId === memberUserId
-              ? "asks.action.signInLinkHintSelf"
-              : "asks.action.signInLinkHint",
-          )}
-        </div>,
-      ],
-      marks: {},
-      gone: member ? null : t("asks.action.memberGone"),
-    };
-  }
-
-  // Part 5 of task 3be8a01f: a member's sign-in email set or removed. The
-  // address shows in full, as plain text in a Data span that wraps
-  // ([data-ask-action-member-email] holds it), with one line by the
-  // member's state ([data-ask-action-member-email-hint]): a member who never
-  // signed in is signed in by whoever reads that mail; one who signed in
-  // before gets a confirmation link. A remove shows neither.
-  function memberEmailView(s: Step<"member-email">): ActionView {
-    const member = memberById(s.userId);
-    const gone = member ? null : t("asks.action.memberGone");
-    if (s.email === null)
-      return {
-        name: member?.name ?? s.userId,
-        requested: { value: "none", label: t("asks.action.memberEmailNone") },
-        lines: [],
-        marks: {},
-        gone,
-      };
-    return {
-      name: member?.name ?? s.userId,
-      lines: [
-        <div
-          key="address"
-          data-ask-action-member-email=""
-          style={{ overflowWrap: "anywhere" }}
-        >
-          {rich("asks.action.memberEmailTo", { email: <Data>{s.email}</Data> })}
-        </div>,
-        ...(member
-          ? [
-              <div
-                key="hint"
-                style={muted}
-                data-ask-action-member-email-hint=""
-              >
-                {t(
-                  member.pendingSignIn
-                    ? "asks.action.memberEmailHintNew"
-                    : "asks.action.memberEmailHintConfirm",
-                )}
-              </div>,
-            ]
-          : []),
-      ],
-      marks: {},
-      gone,
-    };
-  }
-
-  function memberSessionsView(s: Step<"member-sessions">): ActionView {
-    const member = memberById(s.userId);
-    const live = activeSessions.filter((v) => v.userId === s.userId).length;
-    const here = s.userId === memberUserId;
-    return {
-      name: member?.name ?? s.userId,
-      ...(activeSessionsLoaded
-        ? {
-            current: {
-              value: String(live),
-              label: tn("asks.action.devicesSignedIn", live),
-            },
-          }
-        : {}),
-      loading: !activeSessionsLoaded,
-      requested: { value: "0", label: t("asks.action.signedOut") },
-      lines: [
-        <div key="hint" style={muted}>
-          {t("asks.action.signOutHint")}
-        </div>,
-        here && (
-          <div key="here" style={{ fontSize: small }}>
-            {t("asks.action.signsYouOut")}
-          </div>
-        ),
-      ],
-      marks: here ? { "data-ask-action-signs-you-out": "" } : {},
-      gone: member ? null : t("asks.action.memberGone"),
-      goneDone: true,
-    };
-  }
-
-  // One session, named as the Access pane shows it: its device, else its
-  // user agent, else its prefix.
-  function sessionRevokeView(s: Step<"session-revoke">): ActionView {
-    const member = memberById(s.userId);
-    const session = activeSessions.find(
-      (v) => v.userId === s.userId && v.sessionPrefix === s.sessionPrefix,
-    );
-    const name = session?.device || session?.userAgent || s.sessionPrefix;
-    const here = sessionContext?.currentSessionPrefix === s.sessionPrefix;
-    return {
-      name,
-      loading: !activeSessionsLoaded,
-      requested: { value: "0", label: t("asks.action.signedOut") },
-      lines: [
-        s.userId !== memberUserId && member && (
-          <div key="owner" style={{ fontSize: small }}>
-            {rich("asks.action.sessionOwner", {
-              member: <Data>{member.name}</Data>,
-            })}
-          </div>
-        ),
-        name !== s.sessionPrefix && (
-          <div
-            key="prefix"
-            {...noTranslate()}
-            style={{ ...muted, fontFamily: "'JetBrains Mono', monospace" }}
-          >
-            {s.sessionPrefix}…
-          </div>
-        ),
-        session && (
-          <div key="times" style={muted}>
-            {t("asks.action.sessionTimes", {
-              lastSeen: formatSince(i18n, session.lastSeenAt),
-              created: formatSince(i18n, session.createdAt),
-            })}
-          </div>
-        ),
-        here && (
-          <div key="here" style={{ fontSize: small }}>
-            {t("asks.action.signsYouOut")}
-          </div>
-        ),
-      ],
-      marks: here ? { "data-ask-action-signs-you-out": "" } : {},
-      gone: member ? null : t("asks.action.memberGone"),
-      goneDone: true,
-    };
-  }
-
-  // A member's own list holds only their live links, so for a member who
-  // takes back their own, an expired link an owner could extend is not
-  // counted, though Apply removes it too.
-  function linksRevokeView(s: Step<"sign-in-links-revoke">): ActionView {
-    const member = memberById(s.userId);
-    const pending = member
-      ? invitesList.filter((i) => i.username === member.name).length
-      : 0;
-    return {
-      name: member?.name ?? s.userId,
-      ...(invitesLoaded && member
-        ? {
-            current: {
-              value: String(pending),
-              label: tn("asks.action.unusedLinks", pending),
-            },
-          }
-        : {}),
-      loading: !invitesLoaded,
-      requested: { value: "0", label: t("asks.action.linksTakenBack") },
-      lines: [],
-      marks: {},
-      gone: member ? null : t("asks.action.memberGone"),
-      goneDone: true,
-    };
-  }
-
-  // The link's expiry now, from the owners' live invite list (task
-  // 8852553c). A link used, replaced or taken back is gone: nothing to
-  // extend. While the list loads, the expiry the step stored at the create
-  // stands in (task 8e61bf71), so the card does not move when the list
-  // comes: an open ask's link still has it, since the ask closes when the
-  // link's expiry passes it.
-  function linkExtendView(s: Step<"sign-in-link-extend">): ActionView {
-    const member = memberById(s.userId);
-    const link = invitesList.find((i) => i.tokenPrefix === s.tokenPrefix);
-    const expiry = (expiresAt: number, expired: boolean): Value => {
-      const time = formatDateTime(language, expiresAt, "dateTime");
-      return {
-        value: String(expiresAt),
-        label: expired
-          ? t("asks.action.linkExpiredAt", { time })
-          : t("asks.action.linkExpiresAt", { time }),
-      };
-    };
-    const current = !invitesLoaded
-      ? expiry(s.expiresAt, s.expiresAt < drawnAt)
-      : link
-        ? expiry(link.expiresAt, !!link.expired)
-        : undefined;
-    return {
-      name: member?.name ?? s.userId,
-      ...(current ? { current } : {}),
-      requested: { value: "extended", label: t("asks.action.linkExtended") },
-      lines: [
-        <div key="hint" style={muted}>
-          {t("asks.action.linkExtendHint")}
-        </div>,
-      ],
-      marks: {},
-      gone: !member
-        ? t("asks.action.memberGone")
-        : invitesLoaded && !link
-          ? t("asks.action.linkGone")
-          : null,
-    };
-  }
-
-  // The fields the step names, as the member has them now and as asked: the
-  // colour and the ghost shape's name, as the avatar picker titles them.
-  function memberAvatarView(s: Step<"member-avatar">): ActionView {
-    const member = memberById(s.userId);
-    const asked = (color: string, variant: string): Value => {
-      const parts = [
-        ...(s.avatarColor !== undefined ? [color] : []),
-        ...(s.avatarVariant !== undefined ? [variant] : []),
-      ];
-      return { value: parts.join(" "), label: parts.join(" · ") };
-    };
-    const now = member
-      ? { color: member.avatarColor, variant: member.avatarVariant }
-      : null;
-    const want = now
-      ? {
-          color: s.avatarColor ?? now.color,
-          variant: s.avatarVariant ?? now.variant,
-        }
-      : null;
-    return {
-      name: member?.name ?? s.userId,
-      ...(now ? { current: asked(now.color, now.variant) } : {}),
-      requested: asked(s.avatarColor ?? "", s.avatarVariant ?? ""),
-      lines: [
-        now && want && (
-          <div
-            key="ghosts"
-            aria-hidden="true"
-            style={{ display: "flex", alignItems: "center", gap: 8 }}
-          >
-            <GhostGraphic
-              variant={now.variant}
-              color={now.color}
-              size={22}
-              animated={false}
-            />
-            <span>→</span>
-            <GhostGraphic
-              variant={want.variant}
-              color={want.color}
-              size={22}
-              animated={false}
-            />
-          </div>
-        ),
-      ],
-      marks: {},
-      gone: member ? null : t("asks.action.memberGone"),
-    };
-  }
-
-  function apiTokenView(s: Step<"api-token">): ActionView {
-    return {
-      name: s.name,
-      requested: {
-        value: String(s.expiresInDays),
-        label:
-          s.expiresInDays === null
-            ? t("asks.action.tokenNeverExpires")
-            : t("asks.action.tokenExpires", { days: s.expiresInDays }),
-      },
-      lines: [
-        <div key="access" style={muted}>
-          {t("settings.apiTokens.accessLine", {
-            access: accessSummary(t, language, s.limits),
-          })}
-        </div>,
-        <TokenSendReachLine key="reach" limits={s.limits} style={muted} />,
-        <div key="rooms" style={muted}>
-          {t("settings.apiTokens.roomsLine", {
-            rooms: roomsSummary(t, tn, language, s.limits, rooms),
-          })}
-        </div>,
-        <div key="hint" style={muted}>
-          {t("asks.action.tokenHint")}
-        </div>,
-      ],
-      marks: {},
-      gone: null,
-    };
-  }
-
-  function apiTokenRevokeView(s: Step<"api-token-revoke">): ActionView {
-    const token = (fetched as ApiTokenListRes | undefined)?.apiTokens?.find(
-      (row) => row.id === s.tokenId,
-    );
-    const owner = s.userId === memberUserId ? null : memberById(s.userId);
-    return {
-      name: token?.name ?? s.tokenId,
-      requested: { value: "revoked", label: t("asks.action.tokenRevoked") },
-      lines: [
-        owner && (
-          <div key="owner" style={{ fontSize: small }}>
-            {rich("asks.action.tokenOwner", {
-              member: <Data>{owner.name}</Data>,
-            })}
-          </div>
-        ),
-        token && (
-          <div key="used" style={muted}>
-            {t("settings.apiTokens.lastRequest", {
-              when: token.lastUsedAt
-                ? t("settings.apiTokens.about", {
-                    date: formatDateTime(
-                      language,
-                      token.lastUsedAt,
-                      "dateTimeSeconds",
-                    ),
-                  })
-                : t("settings.apiTokens.never"),
-            })}
-          </div>
-        ),
-        <div key="hint" style={muted}>
-          {t("asks.action.tokenRevokeHint")}
-        </div>,
-      ],
-      marks: {},
-      gone: null,
-    };
-  }
-
-  function secretDeleteView(s: Step<"secret-delete">): ActionView {
-    // Another member's secret names them.
-    const owner =
-      s.ownerUserId && s.ownerUserId !== memberUserId
-        ? (memberById(s.ownerUserId)?.name ?? s.ownerUserId)
-        : null;
-    const loading = read !== null && readEnded !== read;
-    const secret = (fetched as SecretListRes | undefined)?.secrets?.find(
-      (row) => row.name === s.name && row.createdAt === s.secretCreatedAt,
-    );
-    // The list said all of it: else the line never says that nothing uses it.
-    const known = !!secret?.usedBy;
-    const used = [
-      ...(secret?.apps ?? []).map((name) => ({
-        key: "asks.action.secretUser.app" as const,
-        name,
-      })),
-      ...(secret?.usedBy?.mcpServers ?? []).map((name) => ({
-        key: "asks.action.secretUser.mcpServer" as const,
-        name,
-      })),
-      ...(secret?.usedBy?.roomIds ?? [])
-        .map(
-          (id) =>
-            (
-              rooms.find((r) => r.id === id) ??
-              allRooms.find((r) => r.id === id)
-            )?.name ?? id,
-        )
-        .sort((a, b) => a.localeCompare(b, language))
-        .map((name) => ({
-          key: "asks.action.secretUser.room" as const,
-          name,
-        })),
-    ];
-    const usedList = new Intl.ListFormat(language, { type: "conjunction" })
-      .formatToParts(used.map((_, index) => String(index)))
-      .map((part, index) => {
-        if (part.type !== "element") return part.value;
-        const user = used[Number(part.value)];
-        return (
-          <Fragment key={index}>
-            {rich(user.key, { name: <Data>{user.name}</Data> })}
-          </Fragment>
-        );
-      });
-    return {
-      name: s.name,
-      requested: { value: "deleted", label: t("asks.action.secretDeleted") },
-      lines: [
-        (owner || s.scope === "office") && (
-          <div
-            key="owner"
-            data-ask-secret-owner={owner ? "member" : "office"}
-            style={{ fontSize: small }}
-          >
-            {owner
-              ? rich("asks.action.secretOwner", {
-                  member: <Data>{owner}</Data>,
-                })
-              : t("integrations.office")}
-          </div>
-        ),
-        <div key="hint" style={muted}>
-          {s.scope === "office"
-            ? t("asks.action.secretHint.office")
-            : owner
-              ? rich("asks.action.secretHint.member", {
-                  member: <Data>{owner}</Data>,
-                })
-              : t("asks.action.secretHint.self")}
-        </div>,
-        <div
-          key="used"
-          data-ask-secret-used-by={
-            loading ? "loading" : known ? "known" : "unread"
-          }
-          // On a phone the names often take two lines: the button keeps its
-          // place when they come.
-          style={{ fontSize: small, minHeight: isMobile ? "3em" : undefined }}
-        >
-          {loading
-            ? rich("asks.action.secretUsedBy", { users: <LoadingDots /> })
-            : used.length > 0
-              ? rich(
-                  known
-                    ? "asks.action.secretUsedBy"
-                    : "asks.action.secretUsedByPart",
-                  { users: usedList },
-                )
-              : t(
-                  known
-                    ? "asks.action.secretUnused"
-                    : "asks.action.secretUseUnread",
-                )}
-        </div>,
-      ],
-      marks: {},
-      gone: null,
-      // The member who confirms has seen what uses it.
-      waiting: loading,
-    };
-  }
-
-  function officeAccessView(s: Step<"office-access">): ActionView {
-    const now = fetched as AccessSettings | undefined;
-    const address = (origin: string | null) =>
-      origin || t("asks.action.accessNoAddress");
-    return {
-      name: t("settings.externalAccess.title"),
-      ...(now ? { current: onOff(now.externalAccess) } : {}),
-      loading: !now,
-      requested: onOff(s.externalAccess),
-      rows: [
-        {
-          key: "publicOrigin",
-          label: t("settings.externalAccess.publicUrl"),
-          ...(now
-            ? {
-                current: {
-                  value: now.publicOrigin ?? "",
-                  label: address(now.publicOrigin),
-                },
-              }
-            : {}),
-          requested: {
-            value: s.publicOrigin,
-            label: address(s.publicOrigin),
-          },
-        },
-      ],
-      lines: [
-        <div key="restart" style={muted}>
-          {t("asks.action.accessRestart")}
-        </div>,
-      ],
-      marks: {},
-      gone: null,
-    };
-  }
-
-  function memberRemoveView(s: Step<"member-remove">): ActionView {
-    const member = memberById(s.userId);
-    const self = s.userId === memberUserId;
-    return {
-      name: member?.name ?? s.userId,
-      requested: { value: "removed", label: t("asks.action.removed") },
-      lines: [
-        <div key="note" style={muted}>
-          {t("settings.profile.deleteNote")}
-        </div>,
-        <div key="passes" style={muted}>
-          {t("asks.action.removePasses")}
-        </div>,
-        self && (
-          <div key="self" style={{ fontSize: small }}>
-            {t("asks.action.removesYou")}
-          </div>
-        ),
-      ],
-      marks: self ? { "data-ask-action-self": "" } : {},
-      gone: member ? null : t("asks.action.memberGone"),
-      goneDone: true,
-    };
-  }
-
-  // A restore or a delete for good, of a member in Removed members.
-  function removedMemberView(
-    s: Step<"member-restore"> | Step<"member-purge">,
-  ): ActionView {
-    const list = (fetched as RemovedMemberListRes | undefined)?.members;
-    const removed = list?.find((m) => m.user.id === s.userId);
-    const restore = s.kind === "member-restore";
-    const date = (at: number) => formatDateTime(language, at, "date");
-    // As the page: the agents line only when something passed to the heir.
-    const passed = removed?.passed;
-    const passedAny =
-      !!passed && passed.agents + passed.schedules + passed.webhooks > 0;
-    return {
-      name: removed?.user.name ?? s.userId,
-      requested: restore
-        ? { value: "restored", label: t("asks.action.restored") }
-        : { value: "purged", label: t("asks.action.purged") },
-      lines: [
-        removed && (
-          <div key="removed" style={muted}>
-            {rich("settings.removedMembers.removedOn", {
-              date: date(removed.removedAt),
-              name: <Data>{removed.removedBy}</Data>,
-              expires: date(removed.expiresAt),
-            })}
-          </div>
-        ),
-        restore &&
-          removed?.heirName &&
-          passedAny &&
-          (s.agents ? (
-            <div key="agents" style={{ fontSize: small }}>
-              {rich("settings.removedMembers.moveBack", {
-                heir: <Data>{removed.heirName}</Data>,
-              })}
-            </div>
-          ) : (
-            <div key="agents" style={{ fontSize: small }}>
-              {rich("asks.action.restoreKeepsAgents", {
-                heir: <Data>{removed.heirName}</Data>,
-              })}
-            </div>
-          )),
-        <div key="hint" style={muted}>
-          {restore
-            ? t("settings.removedMembers.intro")
-            : t("settings.storage.cannotUndo")}
-        </div>,
-      ],
-      marks: {},
-      gone: list && !removed ? t("asks.action.notRemoved") : null,
-      // Restored or purged by someone else: a restore after a purge fails,
-      // but the card cannot tell the two apart.
-      goneDone: true,
-    };
-  }
-
-  // A member's own OS user on or off (task 4088f164): the user now and the
-  // one asked for, what the change does, the other members on that user,
-  // the last run's failure or warnings, and the box account's password where
-  // sudo asks for one, or Close where the change is made. A run or a move
-  // that goes on, or a state the root command must refuse, is a blocker.
-  function memberOsUserView(s: Step<"member-os-user">): ActionView {
-    const member = memberById(s.userId);
-    const now = osView;
-    const name = member?.name ?? s.userId;
-    const off: Value = { value: "off", label: t("asks.action.off") };
-    const target = s.osUser ?? now?.newUserName;
-    const requested: Value = s.on
-      ? target
-        ? { value: target, label: target }
-        : { value: "on", label: t("asks.action.on") }
-      : off;
-    const current: Value | undefined = !now
-      ? undefined
-      : now.osUser
-        ? { value: now.osUser.name, label: now.osUser.name }
-        : now.state === "off"
-          ? off
-          : undefined;
-    const ownRun = phase === "ran";
-    const gone = !member
-      ? t("asks.action.memberGone")
-      : !now || ownRun || osResult
-        ? null
-        : !now.support.ok || now.run === null
-          ? t("asks.action.osUser.noRun")
-          : now.state === "moving"
-            ? t("settings.osUser.moving")
-            : now.attempt?.status === "running"
-              ? t("settings.osUser.runInProgress")
-              : s.osUser !== undefined && now.state !== "off"
-                ? t("asks.action.osUser.hasOne")
-                : !s.on && now.movedIn
-                  ? t("asks.action.osUser.movedIn")
-                  : null;
-    // The other members on the user: the existing user the step names, or
-    // the member's own user that an off leaves to them.
-    const sharedWith = s.on
-      ? s.existing
-        ? (now?.candidates?.find((c) => c.name === s.osUser)?.members ?? [])
-        : []
-      : (now?.sharedWith ?? []);
-    const sharedName = s.on ? s.osUser : now?.osUser?.name;
-    const failed =
-      now &&
-      !ownRun &&
-      (now.attempt?.status === "failed" || now.attempt?.status === "stopped")
-        ? now.attempt
-        : null;
-    // While the read is out, the field holds its place (most offices ask
-    // for a password), so the card does not jump when it comes.
-    const askPassword =
-      gone === null && !ownRun && !osResult && (!now || now.run === "password");
-    return {
-      name,
-      loading: !now,
-      rows: [
-        {
-          key: "osUser",
-          label: t("settings.osUser.title"),
-          ...(current ? { current } : {}),
-          requested,
-        },
-      ],
-      lines: [
-        // An existing user may be one that can become root: the line that
-        // says their agents cannot read the office's files is for a new one.
-        !(s.on && s.existing) && !osResult && (
-          <div key="hint" style={muted}>
-            {s.on ? t("settings.osUser.hint") : t("asks.action.osUser.offHint")}
-          </div>
-        ),
-        sharedWith.length > 0 && sharedName && (
-          <div key="shared" role="note" style={muted}>
-            {s.on
-              ? rich("settings.osUser.shared", {
-                  members: nameValues(
-                    sharedWith.map((m) => m.name),
-                    language,
-                  ),
-                  name: <Data>{sharedName}</Data>,
-                })
-              : rich("asks.action.osUser.offShared", {
-                  members: nameValues(
-                    sharedWith.map((m) => m.name),
-                    language,
-                  ),
-                  name: <Data>{sharedName}</Data>,
-                })}
-          </div>
-        ),
-        s.on && now?.publicApps && (
-          <OsUserPublicApps key="publicApps" apps={now.publicApps} />
-        ),
-        failed && <FailureRow key="failed" attempt={failed} />,
-        osWarned && !ownRun && (
-          <WarningRow key="warned" warnings={osWarned.warnings ?? []} />
-        ),
-        ownRun && (
-          <div key="running" role="status" style={{ fontSize: small }}>
-            {t(
-              s.on ? "settings.osUser.turningOn" : "settings.osUser.turningOff",
-            )}
-          </div>
-        ),
-        askPassword && (
-          <MaskedInput
-            key="password"
-            aria-label={t("cards.sudoRequest.password")}
-            placeholder={t("cards.sudoRequest.password")}
-            value={osPassword}
-            disabled={!now}
-            onChange={(e) => setOsPassword(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && osPassword !== "") void apply();
-            }}
-            style={{
-              ...dialogInput,
-              display: "block",
-              marginTop: 6,
-              maxWidth: 280,
-              // A field the member cannot use yet looks disabled.
-              ...(now ? {} : { opacity: 0.6 }),
-            }}
-          />
-        ),
-      ],
-      marks: ownRun ? { "data-ask-action-started": "" } : {},
-      gone,
-      noApply: ownRun,
-      waiting: !now || (askPassword && osPassword === ""),
-      ...(osResult ? { closeAt: osResult.at } : {}),
-    };
-  }
-
-  function officeUpdateView(s: Step<"office-update">): ActionView {
-    const running = updateInfo
-      ? (updateInfo.current.release ??
-        ("version" in updateInfo.current
-          ? updateInfo.current.version
-          : updateInfo.current.sha.slice(0, 7)))
-      : null;
-    const busy = (fetched as { busyAgents?: number } | undefined)?.busyAgents;
-    const notes =
-      updateInfo?.latest?.tag === s.tag ? updateInfo.latest.url : null;
-    const started = phase === "ran";
-    return {
-      name: "Isomux",
-      ...(running ? { current: { value: running, label: running } } : {}),
-      loading: !updateInfo,
-      requested: { value: s.tag, label: s.tag },
-      lines: [
-        <div key="restart" style={{ fontSize: small }}>
-          {t("settings.update.restartWarning")}
-        </div>,
-        typeof busy === "number" && (
-          <div key="busy" style={muted}>
-            {busy === 0
-              ? t("settings.update.busyNone")
-              : tn("settings.update.busy", busy)}
-          </div>
-        ),
-        notes && (
-          <div key="notes" style={muted}>
-            <a href={notes} target="_blank" rel="noreferrer">
-              {t("settings.update.releaseNotes")}
-            </a>
-          </div>
-        ),
-        started && (
-          <div key="started" style={{ fontSize: small }}>
-            {t("update.screen.title")}
-          </div>
-        ),
-      ],
-      marks: started ? { "data-ask-action-started": "" } : {},
-      gone: null,
-    };
-  }
 
   const olderThan = (days: number): Value => ({
     value: String(days),
     label: tn("asks.action.olderThanDays", days),
   });
 
-  function storagePruneView(s: Step<"storage-prune">): ActionView {
-    return {
-      name: categoryLabel(t, s.target),
-      requested: olderThan(s.olderThanDays),
-      rows:
-        s.keepPerAgent === undefined
-          ? []
-          : [
-              {
-                key: "keepPerAgent",
-                label: t("settings.storage.keepPerAgent"),
-                requested: {
-                  value: String(s.keepPerAgent),
-                  label: String(s.keepPerAgent),
-                },
-              },
-            ],
-      lines: [
-        preview && (
-          <div key="preview" style={{ fontSize: small }}>
-            {preview.candidates.length > 0
-              ? t("settings.storage.planCount", {
-                  count: formatNumber(language, preview.candidates.length),
-                  target: categoryLabel(t, s.target).toLowerCase(),
-                  size: sizeText(language, t, preview.bytes),
-                })
-              : t("settings.storage.planEmpty", {
-                  target: categoryLabel(t, s.target).toLowerCase(),
-                })}
-          </div>
-        ),
-        <div key="undo" style={muted}>
-          {t("settings.storage.cannotUndo")}
-        </div>,
-      ],
-      marks: preview
-        ? { "data-ask-action-preview-count": String(preview.candidates.length) }
-        : {},
-      gone: null,
-    };
-  }
-
-  // The rule ask of "... and automate" (task 33891b5b): whose instructions
-  // get the line, and the line as Apply writes it.
-  function instructionsLineView(s: Step<"instructions-line">): ActionView {
-    const name =
-      s.scope === "agent"
-        ? t("asks.action.instructionsAgent", {
-            agent: agents.find((a) => a.id === s.targetId)?.name ?? s.targetId,
-          })
-        : s.scope === "room"
-          ? t("asks.action.instructionsRoom", {
-              room:
-                (
-                  rooms.find((r) => r.id === s.targetId) ??
-                  allRooms.find((r) => r.id === s.targetId)
-                )?.name ?? s.targetId,
-            })
-          : t("asks.action.instructionsMember", {
-              member:
-                [...users.values()].find((u) => u.id === s.targetId)?.name ??
-                s.targetId,
-            });
-    return {
-      name,
-      lines: [
-        <div
-          key="line"
-          data-ask-action-line=""
-          {...noTranslate()}
-          style={{
-            paddingLeft: 8,
-            borderLeft: "2px solid var(--border-light)",
-            color: "var(--text-primary)",
-            fontSize: isMobile ? 13 : 12,
-            overflowWrap: "anywhere",
-            whiteSpace: "pre-wrap",
-          }}
-        >
-          {s.line}
-        </div>,
-      ],
-      marks: {},
-      gone: null,
-    };
-  }
-
-  function appPublicView(s: Step<"app-public">): ActionView {
-    // The ask brings the value, so the whole warning draws at once. The read
-    // can be newer: the ask is not sent again when the OS user changes. Only an
-    // office owner's list has osUser.
-    const app = Array.isArray(fetched)
-      ? (fetched as AppWire[]).find(
-          (one) => one.name === s.name && one.createdAt === s.appCreatedAt,
-        )
-      : undefined;
-    const reach = app ? app.osUser : appOsUser;
-    return {
-      name: s.name,
-      requested: { value: "public", label: t("apps.public.mark") },
-      lines: [
-        <AppPublicWarning key="warning" reach={reach} />,
-        phase === "running" && (
-          <div key="moving" role="status" style={muted}>
-            {t("apps.public.moving")}
-          </div>
-        ),
-      ],
-      marks: {},
-      gone: null,
-    };
-  }
-
-  function storageCompressView(s: Step<"storage-compress">): ActionView {
-    return {
-      name: t("settings.storage.compressSection"),
-      requested: olderThan(s.olderThanDays),
-      lines: [
-        <div key="hint" style={muted}>
-          {t("settings.storage.compressHint")}
-        </div>,
-      ],
-      marks: {},
-      gone: null,
-    };
-  }
-
-  // A row per key of `set`: the age now and the one asked (null: off), as
-  // the Storage page names them.
-  function storageRetentionView(s: Step<"storage-retention">): ActionView {
-    const now = (fetched ?? null) as LogRetentionWire | null;
-    const valueOf = (v: unknown): Value => ({
-      value: String(v),
-      label:
-        typeof v === "number"
-          ? tn("common.days", v)
-          : t("settings.storage.autoDeleteOff"),
-    });
-    return {
-      name: t("settings.storage.autoSection"),
-      rows: Object.entries(s.set).map(([key, value]) => ({
-        key,
-        label: t(
-          key === "deleteAfterDays"
-            ? "settings.storage.autoDeleteAfter"
-            : "settings.storage.autoCompressAfter",
-        ),
-        ...(now
-          ? {
-              current: valueOf(
-                key === "deleteAfterDays"
-                  ? now.deleteAfterDays
-                  : now.compressAfterDays,
-              ),
-            }
-          : {}),
-        requested: valueOf(value),
-        ...(key === "deleteAfterDays" && typeof value === "number" && now
-          ? {
-              hint: t("settings.storage.autoDeleteHint", {
-                count: String(now.keepPerAgent),
-              }),
-            }
-          : {}),
-      })),
-      loading: now === null,
-      lines: [],
-      marks: {},
-      gone: null,
-    };
-  }
-
+  const ctx: ActionContext = {
+    activeSessions,
+    activeSessionsLoaded,
+    agents,
+    allRooms,
+    appOsUser,
+    askingAgentId,
+    browser,
+    browserMember,
+    drawnAt,
+    fetched,
+    i18n,
+    invitesList,
+    invitesLoaded,
+    isMobile,
+    language,
+    managerLine,
+    managerUserId,
+    memberById,
+    memberUserId,
+    muted,
+    olderThan,
+    onOff,
+    osPassword,
+    osResult,
+    osView,
+    osWarned,
+    phase,
+    preview,
+    read,
+    readEnded,
+    rich,
+    rooms,
+    self,
+    sessionContext,
+    setOsPassword,
+    setting,
+    small,
+    stale,
+    t,
+    tn,
+    updateInfo,
+    users,
+  };
   const view = (() => {
     switch (step.kind) {
       case "agent-access":
-        return agentAccessView(step);
+        return agentAccessView(ctx, step);
       case "member-room":
-        return memberRoomView(step);
+        return memberRoomView(ctx, step);
       case "member-role":
-        return memberRoleView(step);
+        return memberRoleView(ctx, step);
       case "member-pack":
-        return memberPackView(step);
+        return memberPackView(ctx, step);
       case "member-preferences":
-        return preferencesView(step);
+        return preferencesView(ctx, step);
       case "member-view":
-        return memberViewView(step);
+        return memberViewView(ctx, step);
       case "office-settings":
-        return officeSettingsView(step);
+        return officeSettingsView(ctx, step);
       case "backup-settings":
-        return backupSettingsView(step);
+        return backupSettingsView(ctx, step);
       case "sign-in-link":
-        return signInLinkView(step);
+        return signInLinkView(ctx, step);
       case "member-email":
-        return memberEmailView(step);
+        return memberEmailView(ctx, step);
       case "member-sessions":
-        return memberSessionsView(step);
+        return memberSessionsView(ctx, step);
       case "sign-in-links-revoke":
-        return linksRevokeView(step);
+        return linksRevokeView(ctx, step);
       case "api-token":
-        return apiTokenView(step);
+        return apiTokenView(ctx, step);
       case "api-token-revoke":
-        return apiTokenRevokeView(step);
+        return apiTokenRevokeView(ctx, step);
       case "session-revoke":
-        return sessionRevokeView(step);
+        return sessionRevokeView(ctx, step);
       case "office-access":
-        return officeAccessView(step);
+        return officeAccessView(ctx, step);
       case "member-remove":
-        return memberRemoveView(step);
+        return memberRemoveView(ctx, step);
       case "member-restore":
       case "member-purge":
-        return removedMemberView(step);
+        return removedMemberView(ctx, step);
       case "office-update":
-        return officeUpdateView(step);
+        return officeUpdateView(ctx, step);
       case "storage-prune":
-        return storagePruneView(step);
+        return storagePruneView(ctx, step);
       case "storage-compress":
-        return storageCompressView(step);
+        return storageCompressView(ctx, step);
       case "whatsapp-route":
       case "discord-route":
       case "telegram-route":
       case "messaging-route":
         return route.viewOf(step);
       case "storage-retention":
-        return storageRetentionView(step);
+        return storageRetentionView(ctx, step);
       case "instructions-line":
-        return instructionsLineView(step);
+        return instructionsLineView(ctx, step);
       case "member-os-user":
-        return memberOsUserView(step);
+        // apply reads a ref, and the view calls it on a key press only.
+        // eslint-disable-next-line react-hooks/refs
+        return memberOsUserView(ctx, step, apply);
       case "sign-in-link-extend":
-        return linkExtendView(step);
+        return linkExtendView(ctx, step);
       case "member-avatar":
-        return memberAvatarView(step);
+        return memberAvatarView(ctx, step);
       case "browser-access":
-        return browserAccessView(step);
+        return browserAccessView(ctx, step);
       case "app-public":
-        return appPublicView(step);
+        return appPublicView(ctx, step);
       case "secret-delete":
-        return secretDeleteView(step);
+        return secretDeleteView(ctx, step);
     }
   })();
 

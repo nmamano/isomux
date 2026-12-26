@@ -70,9 +70,14 @@
       }
     },
     {
-      "path": "server/auth.ts",
+      "path": "server/auth/sessions.ts",
       "symbols": {
-        "evictSessionsForUserId": "6884705f5b7ebb147905f2982529746eb8b1953d612a47fed230bb47f21acac5",
+        "evictSessionsForUserId": "6884705f5b7ebb147905f2982529746eb8b1953d612a47fed230bb47f21acac5"
+      }
+    },
+    {
+      "path": "server/auth/state.ts",
+      "symbols": {
         "setOnSessionsChanged": "13321671d8ca444f3804d9f537060a9a165601a215d64bc2df062bca67f3ac3e"
       }
     },

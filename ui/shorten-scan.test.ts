@@ -38,7 +38,7 @@ const ALLOWED: Record<string, { cuts: number; why: string }> = {
     cuts: 2,
     why: "fits the plaque name to a width, and fits the shown name (task 538abf79)",
   },
-  "demo-server.ts": {
+  "demo/me.ts": {
     cuts: 1,
     why: "demo data: a webhook URL masked to its last 4 characters, not a cut label",
   },

@@ -34,7 +34,7 @@ drew (the sidebar, the office) need `--warm`: the demo loads once, runs the clic
 with nothing held, and is left before the checked load. Without it a boot check is a first visit, and only
 the default shape can draw.
 `ui/demo-hold.ts` holds every answer of the demo server until release.
-The check also keeps the demo still (`setDemoStill` in `ui/demo-server.ts`):
+The check also keeps the demo still (`setDemoStill` in `ui/demo/scenery.ts`):
 The phone ghost stays at its first stop. A new demo timer must stop there too.
 It also gives the elevator two floors (`setDemoFloors`), whose name lookups
 wait for the hold; the shipped demo has none.

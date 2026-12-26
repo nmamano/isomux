@@ -58,6 +58,32 @@ function sumBucket(rows: UsageBucketWire[]): UsageBucketWire {
 
 type DemoModule = typeof import("./demo-server.ts");
 
+// The loaded modules under ui/demo/.
+const demoAreas = (): string[] =>
+  Object.keys(require.cache).filter((key) =>
+    key.startsWith(join(import.meta.dir, "demo/")),
+  );
+
+function dropDemo(): void {
+  for (const key of [...demoAreas(), join(import.meta.dir, "demo-server.ts")])
+    delete require.cache[key];
+}
+
+// A fresh copy of the demo, which seeds once per copy. Its state is in the
+// modules of ui/demo/, so all of them load again. The copy leaves the cache at
+// once: a later test file in this process must not get it.
+async function freshDemo(): Promise<DemoModule> {
+  dropDemo();
+  try {
+    const demo = await import("./demo-server.ts");
+    if (demoAreas().length === 0)
+      throw new Error("no module of ui/demo/ was loaded: copies share state");
+    return demo;
+  } finally {
+    dropDemo();
+  }
+}
+
 // What sendInitialState sends: the office, the board, the schedules and the
 // members (the demo sends full user records, with their room access). The
 // ghost is held still for the read, so no read here starts the cycle timer
@@ -224,9 +250,7 @@ describe("demo office fixture", () => {
   // still shows a back room and an agent with an open ask, and no ask, route
   // or app of the embed points at an agent the embed left out.
   it("keeps the embed's one room complete and its references resolved", async () => {
-    // A fresh copy of the module: the demo seeds once per module.
-    const spec = "./demo-server.ts?embed";
-    const embed = (await import(spec)) as DemoModule;
+    const embed = await freshDemo();
     embed.setEmbedMode();
     const snap = demoSnapshot(embed);
     const ordinary = ordinaryRooms(snap.rooms);
@@ -276,8 +300,7 @@ describe("the landing's hero", () => {
   };
 
   it("holds every room that the landing pages ask for", async () => {
-    const spec = "./demo-server.ts?hero-rooms";
-    const hero = (await import(spec)) as DemoModule;
+    const hero = await freshDemo();
     hero.setHeroMode();
     const seen = seenBy(() => hero.sendInitialState());
     const full = seen.find((m) => m.type === "full_state");
@@ -297,8 +320,7 @@ describe("the landing's hero", () => {
   });
 
   it("stands still until it starts and while it is stopped; the ghosts go on from where they stood, and no envelope flies", async () => {
-    const spec = "./demo-server.ts?hero-start";
-    const hero = (await import(spec)) as DemoModule;
+    const hero = await freshDemo();
     jest.useFakeTimers();
     try {
       hero.setHeroMode();
@@ -360,8 +382,8 @@ describe("demo asks", () => {
     recommended?: string;
   };
 
-  async function freshDemo(tag: string) {
-    const mod = (await import(`./demo-server.ts?${tag}`)) as DemoModule;
+  async function demoWithAsks() {
+    const mod = await freshDemo();
     const asks = [
       ...((await mod.demoApi("GET", "/api/asks")) as SeededAsk[]),
       ...((await mod.demoApi("GET", "/api/asks/others")) as SeededAsk[]),
@@ -370,7 +392,7 @@ describe("demo asks", () => {
   }
 
   it("gives every ask options and a pick", async () => {
-    const { asks } = await freshDemo("asks-pick");
+    const { asks } = await demoWithAsks();
     // The condition this test needs: the demo seeds asks.
     expect(asks.length).toBeGreaterThan(0);
     const unpicked = asks
@@ -384,7 +406,7 @@ describe("demo asks", () => {
   });
 
   it("opens in each seeded chat the same ask the Inbox shows", async () => {
-    const { mod, asks } = await freshDemo("asks-chat");
+    const { mod, asks } = await demoWithAsks();
     const byId = new Map(asks.map((a) => [a.id, a]));
     const seen: ServerMessage[] = [];
     const listen = (data: string) => seen.push(JSON.parse(data));

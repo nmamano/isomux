@@ -1,7 +1,15 @@
 // The shared shape of an ask action card's view (AskActionBlock.tsx), for the
 // modules that draw one kind of card.
 import type { ReactNode } from "react";
-import type { ActionStepRequest } from "../../shared/types.ts";
+import type { MemberBrowserStatus } from "../../shared/browser-extension-protocol.ts";
+import type {
+  MemberOsUserWire,
+  PrunePlanWire,
+} from "../../shared/contract-shapes.ts";
+import type { ActionStepRequest, AppOsUserReach } from "../../shared/types.ts";
+import type { UiTranslator } from "../i18n.tsx";
+import type { useAppState } from "../store.tsx";
+import type { UserView } from "../user-merge.ts";
 
 export type Step<K extends ActionStepRequest["kind"]> = Extract<
   ActionStepRequest,
@@ -50,6 +58,66 @@ export interface ActionView {
   // The change is made and the ask waits for the member to see how it ended:
   // Close in the place of Apply, for the result with this stamp.
   closeAt?: number;
+}
+
+type AppState = ReturnType<typeof useAppState>;
+
+// What a kind's view reads besides its step: the office state, and the card's
+// own values of this render. A view calls no hook.
+export interface ActionContext
+  extends
+    Pick<
+      AppState,
+      | "activeSessions"
+      | "activeSessionsLoaded"
+      | "agents"
+      | "allRooms"
+      | "invitesList"
+      | "invitesLoaded"
+      | "rooms"
+      | "sessionContext"
+      | "updateInfo"
+      | "users"
+    >,
+    Pick<UiTranslator, "language" | "rich" | "t" | "tn"> {
+  i18n: UiTranslator;
+  isMobile: boolean;
+  small: number;
+  muted: ReturnType<typeof actionTextStyles>["muted"];
+  askingAgentId: string;
+  // The member the ask is for, and their own record.
+  memberUserId?: string;
+  self?: UserView;
+  // The asking agent's manager, and the line for a change to their reach.
+  managerUserId?: string | null;
+  managerLine: (userId: string) => ReactNode;
+  memberById: (userId: string) => UserView | undefined;
+  // Values with their label: a switch, any setting, an age in days.
+  onOff: (on: boolean) => Value;
+  setting: (value: unknown) => Value;
+  olderThan: (days: number) => Value;
+  // The settings that the state does not carry: the path, what it gave, and
+  // the path whose read last ended.
+  read: string | null;
+  fetched: unknown;
+  readEnded: string | null;
+  phase: "idle" | "confirming" | "previewing" | "running" | "ran";
+  // A prune's dry run.
+  preview: PrunePlanWire | null;
+  // When the card first drew.
+  drawnAt: number;
+  appOsUser?: AppOsUserReach;
+  // A browser-access step: whether the viewer is its member, the browser, and
+  // whether its value may be old.
+  browserMember: boolean;
+  browser?: MemberBrowserStatus["browsers"][number];
+  stale: boolean;
+  // A member-os-user step: the read, the run's result and the password.
+  osView: MemberOsUserWire | null;
+  osWarned: MemberOsUserWire["attempt"] | null;
+  osResult: MemberOsUserWire["attempt"] | null;
+  osPassword: string;
+  setOsPassword: (password: string) => void;
 }
 
 // The card's text sizes, and the muted and blocker line styles.

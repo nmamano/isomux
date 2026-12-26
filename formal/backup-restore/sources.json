@@ -62,7 +62,7 @@
       "file": "289579409ce9394393c31a886c63e22c1f93d9b23a2077b9ca41e745436d4451"
     },
     {
-      "path": "server/auth.ts",
+      "path": "server/auth/refusal.ts",
       "symbols": {
         "revokeSignIns": "e49266b7e11fe467b046bc9af468e42f9c24dde8c94c1681b7c76ad810a49dec"
       }

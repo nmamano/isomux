@@ -1,6 +1,6 @@
 import type { AppWire } from "../shared/types.ts";
 
-// Both demo bundles import this module: the office (ui/demo-server.ts) lists
+// Both demo bundles import this module: the office (ui/demo/apps.ts) lists
 // these apps, and the standalone app page shows each one's `page`. Keep it to
 // type imports, so the app page bundle does not pull in office code.
 

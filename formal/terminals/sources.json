@@ -136,11 +136,16 @@
       }
     },
     {
-      "path": "server/auth.ts",
+      "path": "server/auth/sessions.ts",
       "symbols": {
-        "forceExpireSocketsForSession": "0aee2c087f90c693e46720c08dcab830fb58041359ac131b9cf74e6c7d4e0d83",
         "validateByHash": "d26a5f7fe86947c7182c2d949a23d1ea2cc0c04dee809fa9896ce017a4cf6c19",
         "evictSessionsForUserId": "6884705f5b7ebb147905f2982529746eb8b1953d612a47fed230bb47f21acac5"
+      }
+    },
+    {
+      "path": "server/auth/state.ts",
+      "symbols": {
+        "forceExpireSocketsForSession": "0aee2c087f90c693e46720c08dcab830fb58041359ac131b9cf74e6c7d4e0d83"
       }
     },
     {
