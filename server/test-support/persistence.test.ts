@@ -75,6 +75,9 @@ import {
   loadCronjobsPrompt,
   saveCronjobsPrompt,
 } from "../cronjob-persistence.ts";
+import * as cronPersistence from "../cronjob-persistence.ts";
+import { createCronjobManager } from "../cronjob-manager.ts";
+import { baseDeps, intervalInput } from "./cronjob-manager-fixture.ts";
 import {
   claimUser,
   updateUserById,
@@ -367,6 +370,26 @@ describe("cronjob persistence round-trip (Phase 1.3)", () => {
     // null is persisted as "" on disk, which loads back as null (empty -> null).
     saveCronjobsPrompt(null);
     expect(loadCronjobsPrompt()).toBeNull();
+  });
+
+  // It is the only record of who owned a deleted schedule.
+  it("a cronjob history that cannot be read is not replaced by an add, an edit or a delete, which still work", () => {
+    const manager = createCronjobManager(
+      baseDeps({ persistence: cronPersistence }),
+    );
+    const deleted = manager.addCronjob(intervalInput("Deleted"));
+    const edited = manager.addCronjob(intervalInput("Before"));
+    const file = stateFile("cronjobs/cronjob-history.json");
+    const damaged = readFileSync(file, "utf8").slice(0, -4);
+    writeFileSync(file, damaged);
+    const added = manager.addCronjob(intervalInput("Added"));
+    manager.updateCronjob(edited.id, { name: "After" });
+    expect(manager.deleteCronjob(deleted.id)).toBe(true);
+    expect(readFileSync(file, "utf8")).toBe(damaged);
+    expect(loadCronjobs().map(({ id, name }) => [id, name])).toEqual([
+      [edited.id, "After"],
+      [added.id, "Added"],
+    ]);
   });
 });
 

@@ -184,6 +184,7 @@ import {
 } from "./agent-folder.ts";
 import { modelFamilyMismatchError } from "./agent-validators.ts";
 import type { Cronjob, CronjobTarget } from "../shared/types.ts";
+import type { ScheduleOf } from "./cronjob-host-hold.ts";
 import {
   LOBBY_ROOM_ID,
   cronjobRunStreamId,
@@ -3400,10 +3401,9 @@ function askNewManager(
     agentManager.addSystemNote(agentId, joinLogText(note, " "));
 }
 
-// Whether `agentId` made the job. A job made before jobs recorded their agent
-// has only the audit log's cron.create row, matched on the time too: a job id
-// is unique only among live jobs, so a deleted job's id can come back.
-function cronjobMadeBy(job: Cronjob, agentId: string): boolean {
+// Whether `agentId` made the job. An old job has only the audit log's
+// cron.create row, matched on the time too: a deleted job's id can come back.
+function cronjobMadeBy(job: ScheduleOf, agentId: string): boolean {
   if (job.createdByAgentId !== undefined)
     return job.createdByAgentId === agentId;
   try {

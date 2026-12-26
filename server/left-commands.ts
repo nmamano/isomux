@@ -29,6 +29,9 @@ import { errMessage } from "../shared/errors.ts";
 
 // Above the step's own SIGTERM and SIGKILL times.
 const STEP_TIMEOUT_MS = 15_000;
+// The owners that one step asks for: a request must fit one frame of the
+// runner (MAX_FRAME_BYTES), and a schedule can have more runs than that.
+const OWNERS_PER_STEP = 10_000;
 // As LOST_ENDS (left-processes.ts): systemd starts a runner again.
 const LOST_TRIES = 3;
 const TRY_AGAIN_MS = 1_000;
@@ -37,7 +40,7 @@ export interface LeftCommands {
   host: AgentHost;
   // Agent ids, and stream ids of schedule runs.
   owners: readonly string[];
-  // bootTicksNow() of a kill (MarkedProcessRequest).
+  // bootTicksNow() of a kill or a stop (MarkedProcessRequest).
   startedBefore?: string;
 }
 
@@ -58,9 +61,10 @@ const labelOf = (left: readonly MarkedProcess[]) =>
     ? "an earlier command"
     : `an earlier command (${namesOf(left)})`;
 
-// The same as host work, from the moment `after` settles: at a kill, or a new
-// owner of a schedule on another host. It stays tracked until a step ended
-// all of it, so a later hold of that host tries again.
+// The same as host work, from the moment `after` settles: at a kill, the stop
+// of a schedule's runs, or a new owner of a schedule on another host. It stays
+// tracked until a step ended all of it, so a later hold of that host tries
+// again.
 export function leftCommandsWork(
   opts: LeftCommands,
   after: Promise<unknown>,
@@ -93,28 +97,33 @@ export function leftCommandsWork(
   };
 }
 
-// What goes on after the step on that host.
+// What goes on after the steps on that host. What one step leaves does not
+// stop the next.
 async function endAll({
   host,
   owners,
   startedBefore,
 }: LeftCommands): Promise<MarkedProcess[]> {
-  if (owners.length === 0) return [];
-  const answer = await stepOn(host, {
-    office: OFFICE_MARKER,
-    owners: [...owners],
-    ...(startedBefore !== undefined ? { startedBefore } : {}),
-  });
-  if (!answer) return [];
-  const seen = stillRunning(answer.found);
-  const pids = new Set(seen.map(({ pid }) => pid));
-  return [...seen, ...answer.left.filter(({ pid }) => !pids.has(pid))];
+  const left: MarkedProcess[] = [];
+  for (let from = 0; from < owners.length; from += OWNERS_PER_STEP) {
+    const answer = await stepOn(host, {
+      office: OFFICE_MARKER,
+      owners: owners.slice(from, from + OWNERS_PER_STEP),
+      ...(startedBefore !== undefined ? { startedBefore } : {}),
+    });
+    if (answer === "not ready") break;
+    if (answer === "lost") continue;
+    const seen = stillRunning(answer.found);
+    const pids = new Set(seen.map(({ pid }) => pid));
+    left.push(...seen, ...answer.left.filter(({ pid }) => !pids.has(pid)));
+  }
+  return left;
 }
 
 async function stepOn(
   host: AgentHost,
   request: MarkedProcessRequest,
-): Promise<MarkedProcessAnswer | null> {
+): Promise<MarkedProcessAnswer | "not ready" | "lost"> {
   if (host.kind !== "runner") return endMarkedProcesses(request);
   for (let tries = 1; ; tries++) {
     try {
@@ -126,10 +135,13 @@ async function stepOn(
         (err as NodeJS.ErrnoException).code === MEMBER_HOST_NOT_READY;
       if (!notReady && !(err instanceof AgentHostLostError)) throw err;
       if (notReady || tries >= LOST_TRIES) {
+        const { owners } = request;
+        const whose =
+          owners.length > 5 ? `${owners.length} owners` : owners.join(", ");
         console.error(
-          `[left-commands] ${request.owners.join(", ")}: the runner is gone, so what earlier commands left goes on.`,
+          `[left-commands] ${whose}: the runner is gone, so what earlier commands left goes on.`,
         );
-        return null;
+        return notReady ? "not ready" : "lost";
       }
       await pause(TRY_AGAIN_MS);
     }

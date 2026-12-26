@@ -51,6 +51,7 @@ cp "$here"/*.tla "$work"/
 
 module_of() {
   case $(basename "$1") in
+    LeftSched*) echo LeftSchedules ;;
     Left*) echo Leftovers ;;
     *) echo MCTerminals ;;
   esac
@@ -130,7 +131,7 @@ expect() {
   fi
 }
 
-models=(TermBase FilesBase EditorBase LeftBase)
+models=(TermBase FilesBase EditorBase LeftBase LeftSched)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -149,6 +150,9 @@ witnesses=(
   EditorBase:W_PackCutsWatch EditorBase:W_PackedEditor
   LeftBase:W_LeftByClose LeftBase:W_MovedAfterKill
   LeftBase:W_RootFails LeftBase:W_GivenUp
+  LeftSched:W_DeletedEnded LeftSched:W_DeletedInHold LeftSched:W_DeleteKeeps
+  LeftSched:W_OtherAgentKept
+  LeftSched:W_OldLeft LeftSched:W_FollowUpSpared LeftSched:W_RootFails
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>.
@@ -182,6 +186,14 @@ mutants=(
   'mainOnly:"mainOnly":LeftBase:NothingLeft'
   'mainOnlyTracked:"mainOnly":LeftBase:LeftIsTracked'
   'trustsStep:"trustsStep":LeftBase:NothingLeft'
+  'noOwner:"noOwner":LeftSched:NoneOnOldHost'
+  'noMaker:"noMaker":LeftSched:EndsOnlyTheirs'
+  'endsUnknown:"endsUnknown":LeftSched:EndsOnlyTheirs'
+  'readEarly:"readEarly":LeftSched:NoneOnOldHost'
+  'followUntracked:"followUntracked":LeftSched:NoneOnOldHost'
+  'deleteNoStep:"deleteNoStep":LeftSched:StopEndsItsRun'
+  'deleteEndsAll:"deleteEndsAll":LeftSched:EndsOnlyTheirs'
+  'noLimit:"noLimit":LeftSched:EndsOnlyTheirs'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.

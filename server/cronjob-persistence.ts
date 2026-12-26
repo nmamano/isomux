@@ -3,7 +3,7 @@
 //
 //   ~/.isomux/cronjobs/
 //     cronjobs.json                    Cronjob[] config
-//     cronjob-history.json             { id -> { lastName, hostChanges?, ownerIsolated? } } of deleted cronjobs
+//     cronjob-history.json             CronjobHistory: names, and who owned the deleted cronjobs
 //     <jobId>/
 //       runs.json                      CronjobRun[] index
 //       <runId>/
@@ -152,18 +152,44 @@ export type CronjobHistory = Record<
     // hostChanges, and whether its owner had an OS user of their own.
     hostChanges?: number;
     ownerIsolated?: true;
+    // Written at the delete, for a later change of the host its runs used
+    // (cronjob-host-hold.ts). Absent on a row from before the field: whose
+    // the schedule was is then not known.
+    owner?: Pick<Cronjob, "userId" | "createdByAgentId" | "createdAt">;
   }
 >;
 
+// A missing file is {}; any other read or parse error throws.
+function readCronjobHistory(): CronjobHistory {
+  if (!existsSync(CRONJOB_HISTORY_FILE)) return {};
+  return JSON.parse(
+    readFileSync(CRONJOB_HISTORY_FILE, "utf-8"),
+  ) as CronjobHistory;
+}
+
 export function loadCronjobHistory(): CronjobHistory {
   try {
-    if (!existsSync(CRONJOB_HISTORY_FILE)) return {};
-    return JSON.parse(
-      readFileSync(CRONJOB_HISTORY_FILE, "utf-8"),
-    ) as CronjobHistory;
-  } catch {
+    return readCronjobHistory();
+  } catch (err) {
+    console.error("Failed to load cronjob history:", err);
     return {};
   }
+}
+
+// A failed read saves nothing: the file is the only record of who owned a
+// deleted schedule.
+export function updateCronjobHistory(
+  change: (history: CronjobHistory) => void,
+): void {
+  let history: CronjobHistory;
+  try {
+    history = readCronjobHistory();
+  } catch (err) {
+    console.error("Failed to update cronjob history:", err);
+    return;
+  }
+  change(history);
+  saveCronjobHistory(history);
 }
 
 export function saveCronjobHistory(history: CronjobHistory) {

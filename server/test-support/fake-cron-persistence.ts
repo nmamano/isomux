@@ -7,11 +7,13 @@
 // Not imported by any production path.
 
 import type { CronPersistence } from "../cronjob-manager.ts";
+import type { CronjobHistory } from "../cronjob-persistence.ts";
 import type { Cronjob, CronjobRun } from "../../shared/types.ts";
 
 export function makeFakeCronPersistence(): CronPersistence {
   let cronjobs: Cronjob[] = [];
   let cronjobsPrompt: string | null = null;
+  let history: CronjobHistory = {};
   const runsByJob = new Map<string, CronjobRun[]>();
   const claudeRoots = new Map<string, string>();
 
@@ -28,8 +30,12 @@ export function makeFakeCronPersistence(): CronPersistence {
       cronjobsPrompt = value;
     },
     migrateCronjobsPromptFromOfficeConfig: () => {},
-    loadCronjobHistory: () => ({}),
-    saveCronjobHistory: () => {},
+    // Each read is a copy, as from the file.
+    loadCronjobHistory: () => structuredClone(history),
+    saveCronjobHistory: (next) => {
+      history = structuredClone(next);
+    },
+    updateCronjobHistory: (change) => change(history),
     loadRuns: (jobId) => runsByJob.get(jobId) ?? [],
     loadRunsStrict: (jobId) => runsByJob.get(jobId) ?? [],
     saveRuns: (jobId, runs) => {

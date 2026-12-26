@@ -35,7 +35,7 @@ import {
   type LogMessage,
   type LogText,
 } from "../shared/i18n/log-message.ts";
-import { endLeftCommands, leftCommandsWork } from "./left-commands.ts";
+import { bootTicksNow } from "./marked-process-end.ts";
 import { LocalizedError, errorText } from "./localized-error.ts";
 import { usageLimitStoppedText } from "./limit-resume.ts";
 import {
@@ -105,6 +105,7 @@ import {
   createCronjobHostHold,
   sessionHostWork,
   type ScheduleHold,
+  type ScheduleOf,
 } from "./cronjob-host-hold.ts";
 import type { JudgedSchedule } from "./agent-host-move.ts";
 import { createRunFiles } from "./cron-run-files.ts";
@@ -368,7 +369,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     saveCronjobs,
     saveCronjobsOrThrow,
     loadCronjobHistory,
-    saveCronjobHistory,
+    updateCronjobHistory,
     loadCronjobsPrompt,
     saveCronjobsPrompt,
     migrateCronjobsPromptFromOfficeConfig,
@@ -476,10 +477,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     });
   }
 
-  // Whose marker a session of the job's runs carried.
-  const runOwners = (job: Cronjob) =>
-    loadRuns(job.id).map((run) => cronjobRunStreamId(run.id));
-
   // The runs of schedules whose host changes (cronjob-host-hold.ts).
   const hostHold = createCronjobHostHold({
     listJobs: () => cronjobs,
@@ -487,21 +484,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       for (const id of jobIds)
         endJobRuns(id, msg("systemEntries.scheduleRun.hostMoving"));
     },
-    endLeft: async (jobs) => {
-      const byUser = new Map<string | null, string[]>();
-      for (const job of jobs) {
-        const userId = job.userId ?? null;
-        const owners = byUser.get(userId) ?? [];
-        byUser.set(userId, [...owners, ...runOwners(job)]);
-      }
-      for (const [userId, owners] of byUser)
-        await endLeftCommands(hostFor(userId), owners);
-    },
-    leftWork: (job, after) =>
-      leftCommandsWork(
-        { host: hostFor(job.userId), owners: runOwners(job) },
-        after,
-      ),
+    loadRuns,
+    loadHistory: loadCronjobHistory,
   });
 
   // Why a process may not start for `job`, a job as it was when its start
@@ -520,9 +504,10 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   // is left: with an owner who had their own OS user, the run's host is not
   // known any more.
   function runHostRefusal(run: CronjobRun): LogText | null {
-    const job = cronjobs.find((value) => value.id === run.cronjobId);
-    if (job && hostHold.held(job))
+    const schedule = hostHold.schedule(run.cronjobId);
+    if (schedule && hostHold.held(schedule))
       return msg("systemEntries.scheduleRun.hostMoving");
+    const job = cronjobs.find((value) => value.id === run.cronjobId);
     const past = job ? undefined : loadCronjobHistory()[run.cronjobId];
     const hostChanges = (job ?? past)?.hostChanges ?? 0;
     return hostChanges === (run.hostChanges ?? 0) && !past?.ownerIsolated
@@ -729,7 +714,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     if (sameAgentHost(cronjobs[idx].userId, userId))
       next = { ...cronjobs[idx], userId, username };
     else {
-      stopJobRuns(id, msg("systemEntries.scheduleRun.oldHost"), "all");
+      const old = cronjobs[idx];
+      stopJobRuns(old, msg("systemEntries.scheduleRun.oldHost"), "all");
       let folder = cronjobs[idx].cwd;
       try {
         folder = agentHome(userId);
@@ -798,7 +784,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   }
 
   // Holds the schedules that `mine` matches (cronjob-host-hold.ts).
-  function holdJobs(mine: (job: Cronjob) => boolean): ScheduleHold {
+  function holdJobs(mine: (job: ScheduleOf) => boolean): ScheduleHold {
     return hostHold.hold(mine);
   }
 
@@ -859,9 +845,9 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     cronjobs.push(cronjob);
     saveCronjobs(cronjobs);
     // Update history with the latest name so /isomux-usage attribution survives delete.
-    const history = loadCronjobHistory();
-    history[cronjob.id] = { lastName: cronjob.name };
-    saveCronjobHistory(history);
+    updateCronjobHistory((history) => {
+      history[cronjob.id] = { lastName: cronjob.name };
+    });
     eventHandler({ type: "cronjob_added", cronjob });
     return cronjob;
   }
@@ -962,9 +948,9 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     }
     cronjobs[idx] = next;
     saveCronjobs(cronjobs);
-    const history = loadCronjobHistory();
-    history[next.id] = { lastName: next.name };
-    saveCronjobHistory(history);
+    updateCronjobHistory((history) => {
+      history[next.id] = { lastName: next.name };
+    });
     eventHandler({ type: "cronjob_updated", cronjob: next, previous: prev });
     return next;
   }
@@ -973,16 +959,19 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     const idx = cronjobs.findIndex((c) => c.id === id);
     if (idx < 0) return false;
     const removed = cronjobs[idx];
+    const { userId, createdByAgentId, createdAt } = removed;
+    // First: a stop of the office in between keeps the owner.
+    updateCronjobHistory((history) => {
+      history[removed.id] = {
+        lastName: removed.name,
+        ...(removed.hostChanges ? { hostChanges: removed.hostChanges } : {}),
+        ...(hasMemberOsUser(userId) ? { ownerIsolated: true } : {}),
+        owner: { userId, createdByAgentId, createdAt },
+      };
+    });
     cronjobs.splice(idx, 1);
     saveCronjobs(cronjobs);
-    const history = loadCronjobHistory();
-    history[removed.id] = {
-      lastName: removed.name,
-      ...(removed.hostChanges ? { hostChanges: removed.hostChanges } : {}),
-      ...(hasMemberOsUser(removed.userId) ? { ownerIsolated: true } : {}),
-    };
-    saveCronjobHistory(history);
-    stopJobRuns(id, msg("systemEntries.scheduleRun.jobDeleted"));
+    stopJobRuns(removed, msg("systemEntries.scheduleRun.jobDeleted"));
     eventHandler({ type: "cronjob_deleted", id, cronjob: removed });
     return true;
   }
@@ -1009,15 +998,23 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     }
   }
 
-  // endJobRuns, and the end of the processes: of a command its whole session.
-  // `which`: CronjobHostHold.end.
+  // endJobRuns, and the end of the processes: of a command its whole session,
+  // of a session turn also what its commands left. `which`: "all" as in
+  // CronjobHostHold.end.
   function stopJobRuns(
-    id: string,
+    job: Cronjob,
     reason: LogText,
     which: "all" | "running" = "running",
   ): void {
-    endJobRuns(id, reason);
-    hostHold.end(id, which);
+    // Read before the runs give up their slots.
+    const stopped = {
+      owners: slots
+        .ownersOf(job.id)
+        .flatMap((run) => (run.kind === "session" ? [run.streamId] : [])),
+      startedBefore: bootTicksNow(),
+    };
+    endJobRuns(job.id, reason);
+    hostHold.end(job, which === "all" ? which : stopped);
   }
 
   // Turns job `id` off and ends its runs with `reason`, also when it was
@@ -1026,7 +1023,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     const job = cronjobs.find((c) => c.id === id);
     if (!job) return false;
     // The runs end first: a throw from the write's fan-out leaves none live.
-    stopJobRuns(id, reason);
+    stopJobRuns(job, reason);
     if (job.enabled) updateCronjob(id, { enabled: false });
     return true;
   }
@@ -2191,10 +2188,9 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     return run;
   }
 
-  // Tracks a session in the step that started it, and answers its stop. A
-  // run of a deleted schedule has no owner whose host can change.
+  // Tracks a session in the step that started it, and answers its stop.
   function trackSession(jobId: string, session: BackendSession): () => void {
-    const job = cronjobs.find((value) => value.id === jobId);
+    const job = hostHold.schedule(jobId);
     const { work, stop } = sessionHostWork(session);
     if (job) hostHold.track(job, work);
     return stop;
@@ -2368,8 +2364,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     what: string,
     start: () => Promise<T>,
   ): Promise<T> {
-    const job = cronjobs.find((value) => value.id === jobId);
-    return hostHold.call(job, what, start);
+    return hostHold.call(hostHold.schedule(jobId), what, start);
   }
 
   // Append a one-off log entry without an active session. Used to surface

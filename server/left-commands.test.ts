@@ -9,6 +9,7 @@ import {
   OFFICE_MARKER,
   type AgentHost,
 } from "./agent-host.ts";
+import { MAX_FRAME_BYTES } from "./agent-runner/frames.ts";
 import { endLeftCommands } from "./left-commands.ts";
 import {
   setMarkedProcessDepsForTests,
@@ -98,6 +99,66 @@ describe("the end of left commands on a member's host", () => {
     );
     expect(await outcome(endLeftCommands(host, OWNERS))).toBe("went on");
   });
+
+  // The runs of a schedule that runs each minute, in six weeks.
+  const MANY = Array.from(
+    { length: 60_000 },
+    (_, i) => `cronrun-${i.toString(16).padStart(8, "0")}`,
+  );
+  const ownersOf = (calls: [string, unknown][]) =>
+    calls.map(([, input]) => (input as { owners: string[] }).owners);
+
+  it("asks for more owners than one request can hold in several, each owner once", async () => {
+    const { host, calls } = runner([nothing]);
+    expect(JSON.stringify(MANY).length).toBeGreaterThan(MAX_FRAME_BYTES);
+    expect(await outcome(endLeftCommands(host, MANY, "123"))).toBe("went on");
+    expect(ownersOf(calls).flat()).toEqual(MANY);
+    for (const [, input] of calls) {
+      expect(input).toMatchObject({
+        office: OFFICE_MARKER,
+        startedBefore: "123",
+      });
+      // Room for what the frame adds.
+      expect(JSON.stringify(input).length).toBeLessThan(MAX_FRAME_BYTES * 0.9);
+    }
+  });
+
+  it("asks each request also after one that did not end all or lost the runner, and none of a runner that is not there", async () => {
+    const other = { pid: 102, name: "other-job", starttime: "60" };
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const both = runner([
+        { found: [job], left: [job] },
+        { found: [other], left: [other] },
+        nothing,
+      ]);
+      const said = await outcome(endLeftCommands(both.host, MANY));
+      expect(said).toContain("nohup-job");
+      expect(said).toContain("other-job");
+      expect(ownersOf(both.calls).flat()).toEqual(MANY);
+
+      const back = runner([
+        lost,
+        lost,
+        lost,
+        { found: [other], left: [other] },
+        nothing,
+      ]);
+      expect(await outcome(endLeftCommands(back.host, MANY))).toContain(
+        "other-job",
+      );
+      expect(new Set(ownersOf(back.calls).flat()).size).toBe(MANY.length);
+      // It does not write out thousands of ids.
+      for (const line of log.mock.calls)
+        expect(line.join(" ").length).toBeLessThan(1_000);
+
+      const gone = runner([notReady]);
+      expect(await outcome(endLeftCommands(gone.host, MANY))).toBe("went on");
+      expect(gone.calls).toHaveLength(1);
+    } finally {
+      log.mockRestore();
+    }
+  }, 20_000);
 
   it("gives up only a runner that is gone, and says so in the log", async () => {
     const rows: [string, unknown[], number, "went on" | "fails"][] = [

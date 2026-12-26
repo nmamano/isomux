@@ -35,6 +35,10 @@ import {
 } from "../member-user-admin.ts";
 import type { MemberMovePlan, StagedMove } from "../member-move.ts";
 import type { MoveOutResult } from "../member-move-out.ts";
+import {
+  loadCronjobHistory,
+  saveCronjobHistory,
+} from "../cronjob-persistence.ts";
 import { getUserByName } from "../users.ts";
 import { grantAt } from "../../shared/agent-access.ts";
 import { failedEditText } from "../../shared/failed-edit.ts";
@@ -510,6 +514,67 @@ for (const change of CHANGES)
       expect(await over).toBe(true);
     }, 30_000);
 
+    it("ends what the engines of a deleted schedule's runs left, also of one deleted while the hold waits, and nothing of a schedule that is not in the change", async () => {
+      const w = await world(change);
+      await w.am.setAccess(w.target, grantAt("privileged"));
+      const slow = w.add("Holds the change", w.commandFor("sleep 600"));
+      w.cm.runCronjobNow(slow.id, w.from.username);
+      await until(() => w.runs.length === 1, "the command runs");
+      const endCommand = endsOnlyByHand(w.runs[0]);
+      const schedules = {
+        before: w.add("Deleted before"),
+        meanwhile: w.add("Deleted meanwhile"),
+        otherMaker: w.add("Of another agent", { createdByAgentId: w.target }),
+        otherMember: w.add("Of another member", {
+          userId: w.bob.id,
+          username: w.bob.username,
+        }),
+        noOwner: w.add("Deleted before the update"),
+      };
+      for (const [name, job] of Object.entries(schedules)) {
+        const run = await finishedRun(w, job);
+        w.programs.leaveMarked(
+          w.oldHost,
+          name,
+          cronjobRunStreamId(run.id),
+          "TERM",
+        );
+      }
+      const { meanwhile, ...first } = schedules;
+      for (const job of Object.values(first))
+        expect(w.cm.deleteCronjob(job.id)).toBe(true);
+      // The row that an older office wrote at the delete.
+      const { lastName } = loadCronjobHistory()[first.noOwner.id];
+      saveCronjobHistory({
+        ...loadCronjobHistory(),
+        [first.noOwner.id]: { lastName },
+      });
+      // The delete itself ends none of them.
+      await Bun.sleep(50);
+      expect(w.programs.left(w.oldHost)).toEqual(Object.keys(schedules));
+
+      const over = w.change();
+      await until(async () => {
+        const { id } = w.cm.runCronjobNow(meanwhile.id, w.from.username)!;
+        await w.ended(meanwhile.id, id);
+        return keyOf(w.row(meanwhile.id, id).errorReasonMessage) === HOLD;
+      }, "the hold began");
+      expect(w.paused()).toBe(false);
+      expect(w.cm.deleteCronjob(meanwhile.id)).toBe(true);
+      endCommand();
+      await w.held();
+      // A switch changes the host of all that is hers, whoever made it.
+      expect(w.programs.left(w.oldHost)).toEqual([
+        ...((MOVES as readonly string[]).includes(change)
+          ? ["otherMaker"]
+          : []),
+        "otherMember",
+        "noOwner",
+      ]);
+      w.goOn();
+      expect(await over).toBe(true);
+    }, 30_000);
+
     it("starts none of their runs until it ends, and runs of others go on; then each starts on the new host", async () => {
       const w = await world(change);
       const session = w.add("Session");
@@ -783,6 +848,37 @@ describe("a follow-up into a run whose schedule was deleted", () => {
     }
   }, 30_000);
 });
+
+for (const change of ["agent to a member", "OS user on"] as const)
+  it(`a follow-up that runs for a deleted schedule ends with the change (${change}), and none starts until it is over`, async () => {
+    const w = await world(change);
+    const job = w.add("Deleted");
+    const run = await finishedRun(w, job);
+    expect(w.cm.deleteCronjob(job.id)).toBe(true);
+    const send = async (text: string) =>
+      (await w.cm.sendRunMessage(job.id, run.id, text, w.owner.username)).ok;
+    expect(await send("STAY")).toBe(true);
+    expect(w.alive(w.oldHost)).toEqual(["session"]);
+
+    const over = w.change();
+    await w.held();
+    expect(w.alive(w.oldHost)).toEqual([]);
+    await w.ended(job.id, run.id);
+    const row = w.row(job.id, run.id);
+    expect([row.status, keyOf(row.errorReasonMessage)]).toEqual([
+      "failed",
+      HOLD,
+    ]);
+    const engines = w.engines();
+    expect(await send("too early")).toBe(false);
+    expect([keyOf(w.lastError(job.id, run.id)?.message), w.engines()]).toEqual([
+      HOLD,
+      engines,
+    ]);
+    w.goOn();
+    expect(await over).toBe(true);
+    expect(await send("again")).toBe(true);
+  }, 30_000);
 
 it("the delete of a schedule ends its command with all of its processes", async () => {
   setHostWorkLimitsForTests({ forceAfterMs: 20 });

@@ -65,7 +65,7 @@
     {
       "path": "server/routes/handlers/terminal-recordings.ts",
       "symbols": {
-        "terminalRecordingHandlers": "fbd0e3b52ef154ebf2a8a58cd5e493e5cd7e131c507d20921425177439a6bb56"
+        "terminalRecordingHandlers": "2a2677664aa7bf10dd3638b1c756d28046e37e0f664f80221f9d75f7b01e2f14"
       }
     },
     {
@@ -77,7 +77,7 @@
     {
       "path": "server/persistence.ts",
       "symbols": {
-        "saveFile": "132a3aac31c6f48a708160b3284e9326d957578c21cf6f8115c48312e56fa493"
+        "saveFile": "970a225cf0f2b3af4b28df61d08ca12df24e66978f3665a80dceb0a8e7614410"
       }
     },
     {
@@ -90,22 +90,22 @@
     {
       "path": "server/member-share-files.ts",
       "symbols": {
-        "copyToMemberShare": "588d639ba1a3729933e4bcaf6281b5e7351aba5da1f3412161163f0b3b1f2b3a",
-        "removeMemberShareFiles": "5036f5cbccc69a289e2abadefb24cf61089467d59f7c163160da55701605e3dd",
+        "copyToMemberShare": "9d05a70a179d6248f01334431c2387c63e055a61b89fbe2d22ddfb2bcade9d39",
+        "removeMemberShareFiles": "0f4fef20562c401489c8c78612f0c2b5ab31858bce96f035437ff78dc6a4f12a",
         "removeMemberShareFilesOf": "1ba278d6a5895232953ed569a54eea490c1bd652c8dd3761318deddbeb77fe47"
       }
     },
     {
       "path": "server/agent-host-move.ts",
       "symbols": {
-        "moveAgentHost": "ff7abcacaac8bfb43a1d2d7cca9bf5a61d254882e0c1f88cfa2551ed84c1f261"
+        "moveAgentHost": "7f47c51b4ccdb12f1dc098e4812ea467fe373ff1f5f747851ef904401607beca"
       }
     },
     {
       "path": "server/agent-manager.ts",
       "symbols": {
         "createAgentManager.endAgentForMove": "556b9802965f29b8e45a7fd6bd3572252036f0e18d4211328efeaa625cc46ba4",
-        "createAgentManager.setManager": "2145ffdb11997e45489ff18b6e2c82f08570abb7b499b8d789141dbe97805b72",
+        "createAgentManager.setManager": "680fbfa59f201f8162f897589a64ca76abc3a97fa5e4d085c09fe676878c9456",
         "createAgentManager.holdAgentForMove": "8cd2f55810e15c73eae90360e26aa8e0814551bdcba5b42ed6a99f9b0fe27bf4",
         "createAgentManager.endHostWork": "68b7d8e5175751f4c98003f07f801daed98c39e65eb8f26d7bec2681e843ce48"
       }
@@ -164,6 +164,37 @@
         "endProcessSession": "fb6b2d3ca674d05cd8aa11060d45aaa22c2719d4adb51c98ee3f98f7cc3da3db",
         "livePids": "469c770dab8e92f39940ad200c67d01fc75d53ac74b613f7330d88e820d830ad",
         "emptySessions": "8cb1baa398fc63fe740f8097c44d213b5ed12534417e0faa2bebc955ae4f0962"
+      }
+    },
+    {
+      "path": "server/cronjob-host-hold.ts",
+      "symbols": {
+        "createCronjobHostHold": "7582590fa5032cbd28c09c720e4b0cea3a9930869e6083586e9c271df9b4713d"
+      }
+    },
+    {
+      "path": "server/cronjob-manager.ts",
+      "symbols": {
+        "createCronjobManager.deleteCronjob": "997afb3808f6b77d1e6b2b7a71672f6063434edf852804970c937eebddb41045",
+        "createCronjobManager.stopJobRuns": "a4e8c592799f03013e6c649f9cb531f8dffd6c439ae0e43fa267b75b14ef0ef3",
+        "createCronjobManager.endJobRuns": "55ca02d08ebf802ed59ddac4a208d3d391fdfba13b457979257685c893881cae",
+        "createCronjobManager.turnOffCronjob": "a5ffe9cad94f71d3c4eec22113b9c4297c6481a7bd7189f7b8791ef71a9b9ff1",
+        "createCronjobManager.runHostRefusal": "427bbdc81f91f045d9fb1a713b582cde53d68ac32c0a7aad15c323e4bac1ec87",
+        "createCronjobManager.trackSession": "e4531ac57b3900fa54a31805d95a3c7227e6a6844dab38bea890d7630043ca3c"
+      }
+    },
+    {
+      "path": "server/left-commands.ts",
+      "symbols": {
+        "endLeftCommands": "f6632e0fe676f5bb565021204c91a9b000d365c2fb5d593408296254beb9e595",
+        "leftCommandsWork": "bc8705a4938fbfffd767b5a61f9b3d1c7506dee28344e6c5df82918845c951e7",
+        "endAll": "82014a4b90f3ae7ffae04b5371140f43ee08020b90e0d246db1864443632904b"
+      }
+    },
+    {
+      "path": "server/marked-process-end.ts",
+      "symbols": {
+        "endMarkedProcesses": "4db2195d7b48631a7914e3412885448a4ad601fa5e86d01164d14c87043ecd51"
       }
     }
   ]

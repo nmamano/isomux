@@ -1,4 +1,3 @@
-import type { Cronjob } from "../shared/types.ts";
 import { msg, msgN } from "../shared/i18n/log-message.ts";
 import {
   setAgentHostMoveWiring,
@@ -6,7 +5,7 @@ import {
 } from "./agent-host-move.ts";
 import type { JudgedApp } from "./app-owner-move.ts";
 import { appRegistry } from "./app-registry.ts";
-import type { ScheduleHold } from "./cronjob-host-hold.ts";
+import type { ScheduleHold, ScheduleOf } from "./cronjob-host-hold.ts";
 import type { createMemberCeiling } from "./member-ceiling.ts";
 import { moveLeftReason } from "./member-move-left.ts";
 import { setMemberScheduleHold } from "./member-user-admin.ts";
@@ -16,7 +15,7 @@ import { getUserById } from "./users.ts";
 // What the office (isomux-office.ts) builds and this wiring needs.
 interface OfficeParts {
   memberCeiling: Pick<ReturnType<typeof createMemberCeiling>, "clampFor">;
-  cronjobMadeBy: (job: Cronjob, agentId: string) => boolean;
+  cronjobMadeBy: (job: ScheduleOf, agentId: string) => boolean;
   madeRecordsMove: (
     agentId: string,
     from: string | null,

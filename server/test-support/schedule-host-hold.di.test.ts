@@ -22,6 +22,7 @@ import {
   type Cronjob,
   type LogEntry,
 } from "../../shared/types.ts";
+import { msg } from "../../shared/i18n/log-message.ts";
 import { setMarkedProcessDepsForTests } from "../marked-process-end.ts";
 import { setProcessSessionDepsForTests } from "../process-session-end.ts";
 import {
@@ -376,6 +377,35 @@ describe("a start that waits when the hold comes", () => {
 });
 
 describe("what the hold waits for", () => {
+  // His host is the office's: an isolated owner's deleted runs take no edit.
+  it("an edit that reads the conversation of a run of a deleted schedule", async () => {
+    const m = manager({
+      persistence: {
+        ...makeFakeCronPersistence(),
+        loadRunLogWithAncestors: () => [AGAIN],
+      },
+    });
+    const job = m.add("Deleted", { userId: bob, username: "Bob" });
+    const run = await m.finished(job);
+    expect(m.mgr.deleteCronjob(job.id)).toBe(true);
+    const at = gate();
+    m.fake.getSessionMessages = (async () => {
+      await at.wait();
+      return [];
+    }) as never;
+    const editing = m.mgr.editRunMessage(job.id, run.id, AGAIN.id, "fixed");
+    await at.entered();
+    const hold = m.mgr.holdJobs((one) => one.userId === bob);
+    const state = watched(hold.ended);
+    await Bun.sleep(30);
+    expect(state.settled).toBe(false);
+    at.open();
+    await hold.ended;
+    await editing;
+    expect(m.sessionsOf(run.id)).toHaveLength(1);
+    hold.release();
+  });
+
   it("the programs that a finished run left; it fails with the name of one that goes on", async () => {
     const m = manager();
     const job = m.add("Left");
@@ -475,6 +505,85 @@ describe("what the hold waits for", () => {
       host.fs = localAgentFs;
       host.isomuxDiff = isomuxDiff;
     }
+  });
+});
+
+// An engine's command can leave a program that no end of the session reaches.
+describe("a schedule that is stopped", () => {
+  const STOPS: Record<string, (m: Manager, job: Cronjob) => boolean> = {
+    deleted: (m, job) => m.mgr.deleteCronjob(job.id),
+    "turned off": (m, job) =>
+      m.mgr.turnOffCronjob(job.id, msg("systemEntries.scheduleRun.oldHost")),
+  };
+  for (const [name, stop] of Object.entries(STOPS))
+    it(`${name}: what its live run left ends, and not what an earlier run left or what comes later`, async () => {
+      setHostWorkLimitsForTests({ forceAfterMs: 20 });
+      const m = manager({}, { session: { processOutlivesStream: true } });
+      const job = m.add("Stopped");
+      const earlier = await m.finished(job);
+      m.sessionsOf(earlier.id)[0].endProcess();
+      m.mgr.updateCronjob(job.id, { prompt: "STAY" });
+      const live = m.mgr.runCronjobNow(job.id, "Alice")!;
+      await until(() => m.sessionsOf(live.id).length === 1, "it runs");
+      const leave = (what: string, runId: string) =>
+        programs.leaveMarked("member", what, cronjobRunStreamId(runId), "TERM");
+      leave("of the earlier run", earlier.id);
+      leave("of the live run", live.id);
+
+      expect(stop(m, job)).toBe(true);
+      const [session] = m.sessionsOf(live.id);
+      await until(() => session.closed, "the session is asked to end");
+      // The clock of the marker step counts in 1/100 s.
+      await Bun.sleep(40);
+      leave("of a later turn", live.id);
+      // It waits for the end of the session.
+      expect(programs.left("member")).toHaveLength(3);
+      session.endProcess();
+      await until(() => programs.left("member").length < 3, "a program ended");
+      await Bun.sleep(40);
+      expect(programs.left("member")).toEqual([
+        "of the earlier run",
+        "of a later turn",
+      ]);
+    }, 20_000);
+
+  it("is never without its owner on disk, and its row counts only once it is out of the list", async () => {
+    const store = makeFakeCronPersistence();
+    const ownersAtSave: unknown[] = [];
+    const m = manager({
+      persistence: {
+        ...store,
+        saveCronjobs: (next) => {
+          store.saveCronjobs(next);
+          if (next.length === 0)
+            ownersAtSave.push(Object.values(store.loadCronjobHistory())[0]);
+        },
+      },
+    });
+    const job = m.add("Deleted", { createdByAgentId: "agent-1" });
+    m.mgr.deleteCronjob(job.id);
+    const owner = {
+      userId: alice,
+      createdByAgentId: "agent-1",
+      createdAt: job.createdAt,
+    };
+    expect(ownersAtSave).toEqual([
+      { lastName: "Deleted", ownerIsolated: true, owner },
+    ]);
+
+    // The office stopped between the two writes, and the schedule got a new
+    // owner since.
+    const his = m.add("His", { userId: bob, username: "Bob" });
+    const run = await m.finished(his);
+    store.saveCronjobHistory({
+      ...store.loadCronjobHistory(),
+      [his.id]: { lastName: "His", owner },
+    } as ReturnType<typeof store.loadCronjobHistory>);
+    programs.leaveMarked("member", "his-job", cronjobRunStreamId(run.id));
+    const hold = m.mgr.holdJobs((one) => one.userId === alice);
+    await hold.ended;
+    expect(programs.left("member")).toEqual(["his-job"]);
+    hold.release();
   });
 });
 

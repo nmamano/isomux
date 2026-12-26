@@ -7,6 +7,7 @@
 ```
 formal/terminals/check.sh             # the models, witnesses, mutants, gaps, ablations and the window
 formal/terminals/check.sh TermBase    # one model (a .cfg name)
+formal/terminals/check.sh LeftSched   # what the runs of schedules leave
 bun test formal/terminals/conformance.test.ts formal/terminals/gaps.test.ts   # the block and the gap flags against the server
 ```
 
@@ -19,7 +20,19 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 - `NothingLeft`: after the change no program of the session runs on the old host, unless its runner was gone.
 - `LeftIsTracked`: a program that outlives an ordinary close or the end of a command stays known, so that a later change ends it or fails.
 
-The mutant `mainOnly` drops the work with the shell or the command, and `trustsStep` believes the answer of the step that runs as the member. The witnesses: a program outlives an ordinary close, a change succeeds after a SIGKILL, a root program makes it fail, and a lost runner gives up what is left. Left out: a program in a session of its own, a restart of the office (nothing of an earlier terminal is known), the delete of a schedule (it ends no program that an earlier command left), and a session number that is used again.
+The mutant `mainOnly` drops the work with the shell or the command, and `trustsStep` believes the answer of the step that runs as the member. The witnesses: a program outlives an ordinary close, a change succeeds after a SIGKILL, a root program makes it fail, and a lost runner gives up what is left. Left out: a program in a session of its own, a restart of the office (nothing of an earlier terminal is known), the runs of schedules (below), and a session number that is used again.
+
+## What the runs of schedules leave
+
+`LeftSchedules.tla` (`LeftSched.cfg`) is a small module of its own: three schedules (two of one member, made by two agents, and one of another member), two runs with a program each, and a change of the host: the switch of the member's OS user, or the move of one agent. A schedule can be deleted or turned off at any time, also while the hold of the change waits, and an owner can write into a finished run. It copies the hold and its end of left programs (`createCronjobHostHold`, server/cronjob-host-hold.ts), `deleteCronjob` and `stopJobRuns` (server/cronjob-manager.ts), and `endLeftCommands` and `leftCommandsWork` (server/left-commands.ts).
+
+- `NoneOnOldHost`: after the change no turn and no program of the changed schedules is on the old host, also of a deleted schedule, unless the runner was gone. A schedule deleted before the history kept its owner is excused; `W_OldLeft` shows that its program goes on.
+- `EndsOnlyTheirs`: the change ends no program of another schedule, and a delete or a turn-off none that an earlier run left or a later turn started.
+- `StopEndsItsRun`: a delete or a turn-off ends what the live run's commands started.
+
+Mutants: the history keeps no owner (`noOwner`) or not the agent (`noMaker`), the change ends each marker that no schedule knows (`endsUnknown`), it reads the deleted schedules before it waits (`readEarly`), a turn in a run of a deleted schedule is not tracked (`followUntracked`), and a stop with no step (`deleteNoStep`), with a step for all runs (`deleteEndsAll`) or with no time limit (`noLimit`). Left out: the runs' own commands without an engine (their session is the case of `Leftovers.tla`), a program that cleared its environment, and a change of manager on one host.
+
+The code side: server/test-support/schedule-host-change.test.ts holds the change of the host to the first two properties, and server/test-support/schedule-host-hold.di.test.ts a delete and a turn-off to the last two.
 
 ## What the model holds
 
