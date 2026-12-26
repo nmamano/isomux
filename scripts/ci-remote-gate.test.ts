@@ -2,6 +2,7 @@
 // lost connection.
 
 import { afterEach, describe, expect, it } from "bun:test";
+import { spawnSync } from "child_process";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import {
@@ -20,6 +21,55 @@ import {
 
 afterEach(removeDirs);
 
+type GateRun = {
+  sha: string;
+  id: string;
+  web: boolean;
+  /** Seconds, or undefined when the local half leaves the default. */
+  wait: number | undefined;
+  controlPlane: string[];
+  lint: string[];
+  tests: string[];
+};
+
+/**
+ * What the remote half got from one logged ssh command. A shell splits the
+ * line, as the remote's does, so a path that lost its quotes shows.
+ */
+function gateRun(line: string | undefined): GateRun {
+  const split = spawnSync("bash", ["-c", `printf '%s\\0' ${line ?? ""}`], {
+    encoding: "utf8",
+  });
+  const words = split.stdout.split("\0").slice(0, -1);
+  expect(words.slice(0, 4), line).toEqual([
+    "bash",
+    "-s",
+    "--",
+    "--remote-gate",
+  ]);
+  const run: GateRun = {
+    sha: words[4]!,
+    id: words[5]!,
+    web: false,
+    wait: undefined,
+    controlPlane: [],
+    lint: [],
+    tests: [],
+  };
+  let i = 6;
+  for (; i < words.length && words[i] !== "--"; i++) {
+    const flag = words[i];
+    if (flag === "--web") run.web = true;
+    else if (flag === "--wait") run.wait = Number(words[++i]);
+    else if (flag === "--cp") run.controlPlane.push(words[++i]!);
+    else if (flag === "--lint") run.lint.push(words[++i]!);
+    else throw new Error(`unknown flag ${flag} in: ${line}`);
+  }
+  run.tests = words.slice(i + 1);
+  for (const list of [run.controlPlane, run.lint, run.tests]) list.sort();
+  return run;
+}
+
 describe("ci-remote --gate, the local half", () => {
   it("runs the gate for HEAD on the target and keeps no local file", () => {
     const f = local(0);
@@ -32,11 +82,13 @@ describe("ci-remote --gate, the local half", () => {
     expect(r.out).toContain("remote output");
     const runs = f.remoteRuns();
     expect(runs).toHaveLength(1);
-    expect(runs[0]).toMatch(
-      new RegExp(
-        `^bash -s -- --remote-gate ${head} \\S+ -- server/a\\.test\\.ts$`,
-      ),
-    );
+    expect(gateRun(runs[0])).toMatchObject({
+      sha: head,
+      web: false,
+      controlPlane: [],
+      lint: [],
+      tests: ["server/a.test.ts"],
+    });
     const bare = join(f.home, REMOTE_ROOT, "repo.git");
     expect(git(bare, "cat-file", "-t", head)).toBe("commit");
     expect(f.bunCalls()).toEqual([]);
@@ -49,14 +101,19 @@ describe("ci-remote --gate, the local half", () => {
     const head = gateCommit(f);
     const r = f.run(["--gate"], { target: TARGET, merge: true });
     expectFrame(r, head, 0);
-    expect(f.remoteRuns()[0]).toMatch(
-      new RegExp(`^bash -s -- --remote-gate ${head} \\S+( --)?$`),
-    );
+    expect(gateRun(f.remoteRuns()[0])).toMatchObject({
+      sha: head,
+      web: false,
+      controlPlane: [],
+      lint: [],
+      tests: [],
+    });
   });
 
   it.each([
     ["red", 1, 1],
     ["no verdict", 3, 3],
+    ["wait with no slot", 4, 3],
   ])(
     "relays a remote %s and never runs anything here",
     (_, remoteCode, expected) => {
@@ -95,23 +152,66 @@ describe("ci-remote --gate, the local half", () => {
     expect(f.bunCalls()).toEqual([]);
   });
 
+  // Both boxes can be full: a gate that found no slot is worth a longer wait,
+  // and a remote that cannot run it is not.
+  it("advises a longer --wait only when the wait ended with no slot", () => {
+    const advice = (code: number) => {
+      const f = local(code);
+      gateCommit(f);
+      const r = f.run(["--gate"], { target: TARGET, merge: true });
+      return r.out.trimEnd().split("\n").at(-2)!;
+    };
+    const [noSlot, noVerdict] = [advice(4), advice(3)];
+    expect(noSlot).toContain("--wait");
+    expect(noVerdict).not.toContain("--wait");
+    expect(noVerdict).not.toBe("");
+  });
+
+  it.each([
+    ["45", 2700],
+    ["0", 0],
+    ["120", 7200],
+  ])("sends --wait %s as seconds", (minutes, seconds) => {
+    const f = local(0);
+    const head = gateCommit(f);
+    const r = f.run(["--gate", "--wait", minutes, "server/a.test.ts"], {
+      target: TARGET,
+      merge: true,
+    });
+    expectFrame(r, head, 0);
+    expect(gateRun(f.remoteRuns()[0])).toMatchObject({
+      wait: seconds,
+      tests: ["server/a.test.ts"],
+    });
+  });
+
   // Each case breaks one rule and names its offender. bun reads a bare
-  // argument as a substring filter, so only a tracked path outside
-  // control-plane/ keeps the run off the Postgres that CI holds there.
-  const refusals: [string, string[], string, "" | "dirty" | "untracked"][] = [
+  // argument as a substring filter, and a control-plane test outside the
+  // control-plane step has no Postgres.
+  const refusals: [
+    string,
+    string[],
+    string,
+    "" | "dirty" | "untracked" | "library",
+  ][] = [
     [
       "a tracked file differs from HEAD",
       ["server/a.test.ts"],
       "f.txt",
       "dirty",
     ],
+    ["an argument holds control-plane/ and more", ["."], "control-plane/", ""],
     [
-      "an argument is under control-plane/",
-      ["control-plane/store.test.ts"],
-      "control-plane/store.test.ts",
-      "",
+      "a control-plane argument holds no test",
+      ["control-plane/lib"],
+      "control-plane/lib",
+      "library",
     ],
-    ["an argument holds control-plane/", ["."], "control-plane/", ""],
+    ["--wait is over its limit", ["--wait", "121"], "121", ""],
+    ["--wait is negative", ["--wait", "-1"], "-1", ""],
+    ["--wait is no whole number", ["--wait", "1.5"], "1.5", ""],
+    ["--wait is no number", ["--wait", "server/a.test.ts"], "--wait", ""],
+    ["--wait has no value", ["--wait"], "--wait", ""],
     [
       "an argument is not a tracked path",
       ["store.test.ts"],
@@ -135,6 +235,10 @@ describe("ci-remote --gate, the local half", () => {
     "refuses, sending nothing, when %s",
     (_, args, offender, setup) => {
       const f = local(0, 0);
+      if (setup === "library") {
+        mkdirSync(join(f.repo, "control-plane", "lib"), { recursive: true });
+        writeFileSync(join(f.repo, "control-plane", "lib", "x.ts"), "// x\n");
+      }
       const head = gateCommit(f);
       if (setup === "dirty") writeFileSync(join(f.repo, "f.txt"), "edited\n");
       if (setup === "untracked")
@@ -155,17 +259,6 @@ describe("ci-remote --gate, the local half", () => {
     expect(f.remoteRuns()).toHaveLength(1);
   });
 });
-
-// The paths a remote-gate run tests: what follows its last " -- ".
-function sentPaths(run: string | undefined): string[] {
-  const at = run?.lastIndexOf(" -- ") ?? -1;
-  return at < 0
-    ? []
-    : run!
-        .slice(at + 4)
-        .split(" ")
-        .sort();
-}
 
 /**
  * main holds a module, a test of it, and a control-plane test of it; the
@@ -195,20 +288,23 @@ describe("ci-remote --gate, the tests the diff selects", () => {
   it("sends the selected tests with the given paths, once each", () => {
     const f = local(0);
     const { base, head } = laneCommit(f);
-    const r = f.run(["--gate", "server/a.test.ts", "server/mod.test.ts"], {
-      target: TARGET,
-      merge: true,
-    });
+    const given = [
+      "server/a.test.ts",
+      "server/mod.test.ts",
+      "control-plane/mod.test.ts",
+    ];
+    const r = f.run(["--gate", ...given], { target: TARGET, merge: true });
     expectFrame(r, head, 0);
     const runs = f.remoteRuns();
     expect(runs).toHaveLength(1);
-    expect(sentPaths(runs[0])).toEqual([
-      "server/a.test.ts",
-      "server/mod.test.ts",
-    ]);
-    expect(runs[0]).toMatch(new RegExp(`--remote-gate ${head} \\S+ -- `));
-    // The log names the base it diffed against, and the control-plane test
-    // it selected but did not send.
+    expect(gateRun(runs[0])).toMatchObject({
+      sha: head,
+      web: false,
+      controlPlane: ["control-plane/mod.test.ts"],
+      lint: ["server/mod.ts"],
+      tests: ["server/a.test.ts", "server/mod.test.ts"],
+    });
+    // The log names the base it diffed against, and what it selected.
     expect(r.out).toContain(base);
     expect(r.out).toContain("control-plane/mod.test.ts");
   });
@@ -218,7 +314,79 @@ describe("ci-remote --gate, the tests the diff selects", () => {
     const { head } = laneCommit(f);
     const r = f.run(["--gate"], { target: TARGET, merge: true });
     expectFrame(r, head, 0);
-    expect(sentPaths(f.remoteRuns()[0])).toEqual(["server/mod.test.ts"]);
+    expect(gateRun(f.remoteRuns()[0]).tests).toEqual(["server/mod.test.ts"]);
+  });
+
+  // The control-plane step runs its DOM tests apart, so it gets files only.
+  it.each([
+    ["a file", "control-plane/mod.test.ts", ["control-plane/mod.test.ts"]],
+    [
+      "a folder",
+      "./control-plane/",
+      [
+        "control-plane/mod.test.ts",
+        "control-plane/store.test.ts",
+        "control-plane/web/a b.dom.test.tsx",
+      ],
+    ],
+  ])("sends the control-plane tests of %s it is given", (_, path, tests) => {
+    const f = local(0);
+    laneCommit(f);
+    mkdirSync(join(f.repo, "control-plane", "web"));
+    writeFileSync(
+      join(f.repo, "control-plane", "web", "a b.dom.test.tsx"),
+      "// dom\n",
+    );
+    writeFileSync(join(f.repo, "control-plane", "notes.ts"), "// notes\n");
+    git(f.repo, "add", ".");
+    git(f.repo, "commit", "-qm", "more control-plane files");
+    // Nothing differs from main, so the diff adds no test of its own.
+    git(f.repo, "branch", "-qf", "main", "HEAD");
+    const head = git(f.repo, "rev-parse", "HEAD");
+    const r = f.run(["--gate", path], { target: TARGET, merge: true });
+    expectFrame(r, head, 0);
+    expect(gateRun(f.remoteRuns()[0])).toMatchObject({
+      controlPlane: tests,
+      tests: [],
+    });
+  });
+
+  // ssh sends its command as one argument, and Linux limits one to 128 KiB.
+  describe("a diff with too many files for one ssh command", () => {
+    // 135,000 bytes of paths, with few files: the checks here cost per file.
+    const FOLDER = Array(14).fill("w".repeat(240));
+    const COUNT = 40;
+    const wide = (f: Local, ext: string) => {
+      laneCommit(f);
+      const dir = join(f.repo, "server", ...FOLDER);
+      mkdirSync(dir, { recursive: true });
+      for (let i = 0; i < COUNT; i++)
+        writeFileSync(join(dir, `m${i}${ext}`), `// ${i}\n`);
+      git(f.repo, "add", ".");
+      git(f.repo, "commit", "-qm", "many files");
+      return git(f.repo, "rev-parse", "HEAD");
+    };
+
+    it("asks for a lint of the whole repo", () => {
+      const f = local(0);
+      const head = wide(f, ".ts");
+      const r = f.run(["--gate"], { target: TARGET, merge: true });
+      expectFrame(r, head, 0);
+      expect(gateRun(f.remoteRuns()[0])).toMatchObject({
+        lint: ["."],
+        tests: ["server/mod.test.ts"],
+        controlPlane: ["control-plane/mod.test.ts"],
+      });
+    });
+
+    it("refuses, sending nothing, when the tests alone are too many", () => {
+      const f = local(0);
+      const head = wide(f, ".test.ts");
+      const r = f.run(["--gate"], { target: TARGET, merge: true });
+      expectFrame(r, head, 2);
+      expect(r.out).toMatch(/^✗/m);
+      expect(f.sshCalls()).toEqual([]);
+    });
   });
 
   it("asks the remote for ci:web when the diff changes control-plane/web", () => {
@@ -234,9 +402,12 @@ describe("ci-remote --gate, the tests the diff selects", () => {
     const head = git(f.repo, "rev-parse", "HEAD");
     const r = f.run(["--gate"], { target: TARGET, merge: true });
     expectFrame(r, head, 0);
-    expect(f.remoteRuns()[0]).toMatch(
-      new RegExp(`--remote-gate ${head} \\S+ --web -- `),
-    );
+    // ci:web lints its whole package.
+    expect(gateRun(f.remoteRuns()[0])).toMatchObject({
+      sha: head,
+      web: true,
+      lint: ["server/mod.ts"],
+    });
   });
 
   it("runs the given paths only when there is no main to diff against", () => {
@@ -248,7 +419,7 @@ describe("ci-remote --gate, the tests the diff selects", () => {
       merge: true,
     });
     expectFrame(r, head, 0);
-    expect(sentPaths(f.remoteRuns()[0])).toEqual(["server/a.test.ts"]);
+    expect(gateRun(f.remoteRuns()[0]).tests).toEqual(["server/a.test.ts"]);
   });
 
   // A selector that fails must not turn into a gate that tests less.
@@ -295,13 +466,12 @@ describe("ci-remote --gate, a lost connection", () => {
     expectFrame(r, head, verdict);
     // The box was down for DOWN ssh calls after the drop, and is up again.
     expect(read(join(f.dir, "unreachable")).trim()).toBe("0");
-    const runs = f.remoteRuns().map((line) => line.split(" "));
+    const runs = f.remoteRuns().map(gateRun);
     expect(runs).toHaveLength(2);
-    // The same commit and paths, with a new run id.
-    expect(runs[1]![4]).toBe(head);
-    expect(runs[0]![4]).toBe(head);
-    expect(runs[1]!.slice(6)).toEqual(runs[0]!.slice(6));
-    expect(runs[1]![5]).not.toBe(runs[0]![5]);
+    // The same commit, flags and paths, with a new run id.
+    expect(runs[0]).toMatchObject({ sha: head, tests: ["server/a.test.ts"] });
+    expect({ ...runs[1], id: "" }).toEqual({ ...runs[0], id: "" });
+    expect(runs[1]!.id).not.toBe(runs[0]!.id);
     expect(attempts(f)).toBe(2);
     // The log names the retry between the drop and the second run.
     const lines = r.out.split("\n");
@@ -324,6 +494,7 @@ describe("ci-remote --gate, a lost connection", () => {
   it.each([
     ["loses the connection again", `255|0|${DROP}`],
     ["gives no verdict", "3|0|"],
+    ["finds no slot", "4|0|"],
   ])("gives no verdict, with no third run, when the retry %s", (_, retry) => {
     const f = local(0, 0, RETRY_NOW);
     const head = gateCommit(f);

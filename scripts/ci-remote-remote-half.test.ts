@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -92,6 +93,9 @@ type Remote = {
   gateAsync(
     id: string,
     args: string[],
+    flags?: string[],
+    /** The caller reads one line and is gone, as after a dropped ssh. */
+    leaves?: boolean,
   ): Promise<{ status: number; out: string }>;
   gateOut(id: string): string;
   /** The fixture directory: block-tsc and unblock live here. */
@@ -135,8 +139,21 @@ async function remote(opts: {
   stall?: boolean;
   /** `bun run typecheck` writes this to stderr and exits with this code. */
   tsc?: { stderr: string; exit: number };
-  /** Replaces the script's GATE_WAIT (seconds). */
-  gateWait?: number;
+  /** Replaces the script's GATE_NOTE_EVERY (seconds). */
+  noteEvery?: number;
+  /** Replaces the script's GATE_RUN_LIMIT (a timeout(1) duration). */
+  runLimit?: string;
+  /**
+   * The control-plane step's sandbox: "stub" (the default) runs the command
+   * in place, "refused" ends before it, and "real" is the host's bwrap.
+   */
+  bwrap?: "stub" | "refused" | "real";
+  /** Postgres dies while the control-plane tests run. */
+  pgDies?: boolean;
+  /** Postgres logs that its disk is full, and lives on. */
+  pgFull?: boolean;
+  /** The control-plane tests leave a process behind. */
+  leak?: boolean;
   /** pg_ctl writes this many lines to its -l log; by default it writes none. */
   pgLogLines?: number;
   /** `bun run ci` sleeps this long (a sleep(1) argument) before it exits. */
@@ -197,6 +214,12 @@ async function remote(opts: {
   );
   for (const d of [nodeBin, bunDir, pgBin]) mkdirSync(d, { recursive: true });
   stub(join(nodeBin, "node"), "exit 0");
+  // The steps run at the lowest priority. On a busy box that is most of a
+  // test's time (4.6 of 5.0 s, task c009736a), so they keep the test's own.
+  stub(
+    join(nodeBin, "nice"),
+    '[[ $1 == -n ]] || { echo "fixture: nice $*" >&2; exit 99; }; shift 2; exec "$@"',
+  );
   // First on the steps' PATH: a stub that reaches for ps fails.
   stub(
     join(nodeBin, "ps"),
@@ -321,6 +344,22 @@ if [[ $1 == test ]]; then
 fi`
     : ""
 }
+if [[ $* == "test ./control-plane/"* ]]; then
+  # The server the tests use runs, and its data is in this step's TMPDIR.
+  for pid in "$TMPDIR"/*/postmaster.pid; do
+    [[ -d /proc/$(head -n1 "$pid") ]] && echo "$*" >> "${dir}/pg-was-up"
+  done
+  readlink /proc/self/ns/net > "${dir}/cp-net"
+  df -B1 --output=size "$TMPDIR" | tail -n1 > "${dir}/cp-tmp-size"
+  ${opts.pgDies ? `touch "${dir}/pg-die"; sleep 0.3` : ":"}
+  ${opts.leak ? `(while [[ -d "${dir}" ]]; do touch "${dir}/leak-beat"; sleep 0.05; done) </dev/null >/dev/null 2>&1 &` : ":"}
+fi
+if [[ $* == "run ci:web" ]]; then
+  df -B1 --output=size "$TMPDIR" | tail -n1 > "${dir}/web-tmp-size"
+  rm -f "${dir}/leak-beat"; sleep 0.3
+  [[ -e "${dir}/leak-beat" ]] && touch "${dir}/leaked"
+  ls -d "$TMPDIR"/*/postmaster.pid > "${dir}/web-saw-pg" 2>/dev/null
+fi
 ${(opts.fail ?? []).map((c) => `[[ $* == "${c}" ]] && exit 1`).join("\n")}
 ${(opts.killed ?? []).map((c) => `[[ $* == "${c}" ]] && kill -KILL $$`).join("\n")}
 ${
@@ -347,10 +386,55 @@ exit 0`,
 exit 0`,
   );
   stub(join(pgBin, "postgres"), "cat >/dev/null; exit 0");
+  // pg_ctl start leaves a server that runs until it is stopped, its data
+  // directory goes, or the file pg-die appears. As the real one, a server that
+  // died leaves its postmaster.pid, and `pg_ctl status` tells it from a live one.
   stub(
     join(pgBin, "pg_ctl"),
-    `${opts.pgLogLines ? `while (($#)); do [[ $1 == -l ]] && seq -f "pg log line %g" ${opts.pgLogLines} | tee "${dir}/pg-log-written" >"$2"; shift; done\n` : ""}exit ${opts.pg ?? 0}`,
+    `action="" data="" log=""
+while (($#)); do
+  case $1 in
+    -D) data=$2; shift ;;
+    -l) log=$2; shift ;;
+    -o | -m | -t) shift ;;
+    start | stop | status) action=$1 ;;
+  esac
+  shift
+done
+echo "$action" >> "${dir}/pg-ctl.log"
+alive() { [[ -e $data/postmaster.pid && -d /proc/$(head -n1 "$data/postmaster.pid") ]]; }
+case $action in
+  start)
+    ${opts.pgLogLines ? `seq -f "pg log line %g" ${opts.pgLogLines} | tee "${dir}/pg-log-written" >"$log"` : ":"}
+    ${opts.pgFull ? `echo "PANIC:  could not write: No space left on device" >>"$log"` : ":"}
+    ((${opts.pg ?? 0})) && exit ${opts.pg ?? 0}
+    (
+      exec 7>&- 8>&- 9>&-
+      for _ in $(seq 600); do
+        [[ -e $data/PG_VERSION && ! -e $data/stopped && ! -e "${dir}/pg-die" ]] || break
+        sleep 0.05
+      done
+    ) </dev/null >/dev/null 2>&1 &
+    echo $! > "$data/postmaster.pid"
+    ;;
+  stop)
+    alive || exit 1
+    touch "$data/stopped"
+    for _ in $(seq 100); do alive || break; sleep 0.05; done
+    rm -f "$data/postmaster.pid"
+    ;;
+  status) alive || exit 3 ;;
+esac
+exit 0`,
   );
+  // Isolated sessions cannot nest a sandbox, so the stub runs what follows --.
+  if (opts.bwrap !== "real")
+    stub(
+      join(nodeBin, "bwrap"),
+      opts.bwrap === "refused"
+        ? 'echo "bwrap: setting up uid map: Permission denied" >&2; exit 1'
+        : 'while [[ $1 != -- ]]; do shift; done; shift; exec "$@"',
+    );
   // systemd: the scope runs its command in place; is-active answers for the
   // scope this test leaves running, or for none.
   stub(
@@ -376,11 +460,17 @@ exit 0`,
   });
   let patched = text.replace(/^PG_PORT=5433$/m, `PG_PORT=${CLOSED_PORT}`);
   expect(patched).not.toBe(text);
-  if (opts.gateWait !== undefined) {
+  for (const [name, value] of [
+    ["GATE_NOTE_EVERY", opts.noteEvery],
+    ["GATE_RUN_LIMIT", opts.runLimit],
+  ] as const) {
+    if (value === undefined) continue;
     const before = patched;
-    patched = patched.replace(/^GATE_WAIT=\d+$/m, `GATE_WAIT=${opts.gateWait}`);
-    if (patched === before)
-      throw new Error("ci-remote.sh has no GATE_WAIT=<seconds>");
+    patched = patched.replace(
+      new RegExp(`^${name}=\\S+$`, "m"),
+      `${name}=${value}`,
+    );
+    if (patched === before) throw new Error(`ci-remote.sh has no ${name}=`);
   }
   // The memory of the box that runs this test must not decide it.
   const meminfo = join(dir, "meminfo");
@@ -484,20 +574,23 @@ exit 0`,
       );
       return { status: r.status, out: r.stdout };
     },
-    async gateAsync(id, args) {
+    async gateAsync(id, args, flags = [], leaves = false) {
       dirs.push(`/dev/shm/igr-${id.split("-")[1]}`);
       git(src, "push", "-q", bare, `${sha}:refs/gate/${id}`);
       const proc = Bun.spawn(
         [
           "bash",
           "-c",
-          `exec bash "$@" >"${dir}/gate-${id}.out" 2>&1`,
+          leaves
+            ? `bash "$@" 2>&1 | head -n1 >"${dir}/gate-${id}.out"; exit "\${PIPESTATUS[0]}"`
+            : `exec bash "$@" >"${dir}/gate-${id}.out" 2>&1`,
           "_",
           "-s",
           "--",
           "--remote-gate",
           sha,
           id,
+          ...flags,
           "--",
           ...args,
         ],
@@ -740,6 +833,21 @@ const INSTALLS = [
   "install --cwd control-plane/web --frozen-lockfile",
 ];
 const TSC = "run typecheck";
+// Both builds take under a second, so every gate runs them.
+const BUILDS = ["run build:ui", "run build:demo"];
+const TEST = "test ./server/a.test.ts";
+const CP_TEST = "test ./control-plane/store.test.ts";
+const CP_DOM = "test ./control-plane/web/page.dom.test.tsx";
+/** Flags that ask for every optional step, and what each step calls. */
+const ALL_FLAGS = [
+  "--web",
+  ...["--cp", "control-plane/web/page.dom.test.tsx"],
+  ...["--cp", "control-plane/store.test.ts"],
+  ...["--lint", "server/a.ts"],
+  ...["--lint", "ui/a b.tsx"],
+];
+const LINT = "run lint ./server/a.ts ./ui/a b.tsx";
+const ALL_STEPS = [TSC, LINT, ...BUILDS, TEST, CP_TEST, CP_DOM, "run ci:web"];
 
 async function until(cond: () => boolean, what: string): Promise<void> {
   for (let i = 0; i < 200; i++) {
@@ -781,6 +889,14 @@ async function fillSlots(
 }
 
 describe("ci-remote --remote-gate, the remote half", () => {
+  // Memory is the limit there: one step after the other, never two.
+  it("runs every step it is asked for, in order", async () => {
+    const r = await remote({});
+    const res = r.gate(runId(), ["server/a.test.ts"], ALL_FLAGS);
+    expect(res.status, res.out).toBe(0);
+    expect(r.bunCalls()).toEqual([...INSTALLS, ...ALL_STEPS]);
+  });
+
   it("installs, runs tsc, builds the UI and tests the given paths, then cleans up", async () => {
     const r = await remote({});
     const id = runId();
@@ -789,9 +905,9 @@ describe("ci-remote --remote-gate, the remote half", () => {
     expect(r.bunCalls()).toEqual([
       ...INSTALLS,
       TSC,
-      "run build:ui",
+      ...BUILDS,
       // ./ makes bun read a path, not a substring filter.
-      "test ./server/a.test.ts",
+      TEST,
     ]);
     // Every step ran in the checkout of slot 1.
     for (const d of r.bunDirs())
@@ -811,8 +927,8 @@ describe("ci-remote --remote-gate, the remote half", () => {
   });
 
   it.each([
-    [["server/a.test.ts"], [TSC, "run build:ui", "test ./server/a.test.ts"]],
-    [[], [TSC]],
+    [["server/a.test.ts"], [TSC, ...BUILDS, TEST]],
+    [[], [TSC, ...BUILDS]],
   ])("runs ci:web last with --web, given paths %p", async (args, steps) => {
     const r = await remote({});
     const res = r.gate(runId(), args, ["--web"]);
@@ -820,49 +936,163 @@ describe("ci-remote --remote-gate, the remote half", () => {
     expect(r.bunCalls()).toEqual([...INSTALLS, ...steps, "run ci:web"]);
   });
 
-  // ci:web is a step as the others: red is red, and a kill is no verdict
-  // (a red step winning over a kill is the killed rows below).
+  // Every step but build:ui, which the tests need (its rows are below): red is
+  // red, a kill is no verdict, and neither stops a later step.
+  const independent = ALL_STEPS.filter((step) => step !== "run build:ui");
   it.each([
-    { killed: [], fail: ["run ci:web"], exit: 1 },
-    { killed: ["run ci:web"], fail: [], exit: 3 },
+    ...independent.map((step) => ({ killed: [], fail: [step], exit: 1 })),
+    ...independent.map((step) => ({ killed: [step], fail: [], exit: 3 })),
+    // The red one is the first of the step's two calls.
+    { killed: [CP_DOM], fail: [CP_TEST], exit: 1 },
+    { killed: [CP_TEST], fail: [CP_DOM], exit: 1 },
   ])(
-    "exits $exit with --web when $killed is killed and $fail is red",
+    "exits $exit, after every step, when $killed is killed and $fail is red",
     async ({ killed, fail, exit }) => {
       const r = await remote({ killed, fail });
-      const res = r.gate(runId(), ["server/a.test.ts"], ["--web"]);
+      const res = r.gate(runId(), ["server/a.test.ts"], ALL_FLAGS);
       expect(res.status, res.out).toBe(exit);
-      expect(r.bunCalls()).toEqual([
-        ...INSTALLS,
-        TSC,
-        "run build:ui",
-        "test ./server/a.test.ts",
-        "run ci:web",
-      ]);
+      expect(r.bunCalls()).toEqual([...INSTALLS, ...ALL_STEPS]);
     },
   );
 
-  it.each([
-    [TSC, [TSC, "run build:ui", "test ./server/a.test.ts"]],
-    [
-      "test ./server/a.test.ts",
-      [TSC, "run build:ui", "test ./server/a.test.ts"],
-    ],
-    ["run build:ui", [TSC, "run build:ui"]],
-  ])("is red when %s fails", async (failing, reached) => {
-    // tsc and the tests are independent: either runs when the other fails.
-    // The tests need the built UI, so they may be skipped when the build fails.
-    const r = await remote({ fail: [failing] });
+  describe("the control-plane step", () => {
+    const flags = ["--web", "--cp", "control-plane/store.test.ts"];
+    const read1 = (r: Remote, name: string) => read(join(r.dir, name)).trim();
+
+    it("runs its tests against a Postgres of its own, and stops it", async () => {
+      const r = await remote({});
+      const res = r.gate(
+        runId(),
+        [],
+        [...flags, ...["--cp", "control-plane/web/page.dom.test.tsx"]],
+      );
+      expect(res.status, res.out).toBe(0);
+      // One server for both calls.
+      expect(read1(r, "pg-was-up").split("\n")).toEqual([CP_TEST, CP_DOM]);
+      expect(r.pgDataDirs()).toHaveLength(1);
+      expect(r.pgDataDirs()[0]).toStartWith("/dev/shm/");
+      expect(read1(r, "pg-ctl.log").split("\n")).toContain("stop");
+      expect(r.bunCalls()).toContain("run ci:web");
+      expect(read1(r, "web-saw-pg")).toBe("");
+    });
+
+    it("starts no Postgres without control-plane tests", async () => {
+      const r = await remote({});
+      const res = r.gate(runId(), ["server/a.test.ts"], ["--web"]);
+      expect(res.status, res.out).toBe(0);
+      expect(r.bunCalls()).toContain("run ci:web");
+      expect(r.pgDataDirs()).toEqual([]);
+    });
+
+    // The box, not the commit: no verdict, unless another step is red. The
+    // step says why, and the later steps still run.
+    const NO_SANDBOX = "setting up uid map: Permission denied";
+    it.each<[string, Parameters<typeof remote>[0], number, boolean, string]>([
+      ["Postgres does not start", { pg: 1 }, 3, false, "pg log line 1000"],
+      ["the sandbox is refused", { bwrap: "refused" }, 3, false, NO_SANDBOX],
+      [
+        "Postgres dies and the tests fail",
+        { pgDies: true, fail: [CP_TEST] },
+        3,
+        true,
+        "pg log line 1000",
+      ],
+      [
+        "the step's disk is full and the tests fail",
+        { pgFull: true, fail: [CP_TEST] },
+        3,
+        true,
+        "No space left on device",
+      ],
+      [
+        "Postgres does not start and tsc is red",
+        { pg: 1, fail: [TSC] },
+        1,
+        false,
+        "pg log line 1000",
+      ],
+      [
+        "Postgres runs and the tests fail",
+        { fail: [CP_TEST] },
+        1,
+        true,
+        "pg log line 1000",
+      ],
+    ])("when %s", async (_, opts, exit, tested, shown) => {
+      const r = await remote({ pgLogLines: 1000, ...opts });
+      const res = r.gate(runId(), [], flags);
+      expect(res.status, res.out).toBe(exit);
+      expect(r.bunCalls().includes(CP_TEST)).toBe(tested);
+      expect(r.bunCalls()).toContain("run ci:web");
+      // The end of pg.log goes with the step's memory: it is in the output.
+      const lines = res.out.split("\n");
+      expect(
+        lines.some((l) => l.includes(shown)),
+        res.out,
+      ).toBe(true);
+      expect(lines).not.toContain("pg log line 1");
+    });
+
+    // With the host's bwrap, where one can run (not in an isolated session).
+    const real = spawnSync("bwrap", [
+      ...["--dev-bind", "/", "/", "--unshare-net", "--unshare-pid"],
+      ...["--proc", "/proc", "--", "true"],
+    ]);
+    it.skipIf(real.status !== 0)(
+      "has a network and a bounded memory disk of its own, and leaves no process",
+      async () => {
+        const r = await remote({ bwrap: "real", leak: true });
+        const res = r.gate(runId(), [], flags);
+        expect(res.status, res.out).toBe(0);
+        expect(read1(r, "pg-was-up")).toBe(CP_TEST);
+        // CI's Postgres and another gate's use the same port on the host.
+        expect(read1(r, "cp-net")).toMatch(/^net:/);
+        expect(read1(r, "cp-net")).not.toBe(readlinkSync("/proc/self/ns/net"));
+        const [step, host] = ["cp-tmp-size", "web-tmp-size"].map((name) =>
+          Number(read1(r, name)),
+        );
+        expect(step).toBeGreaterThan(0);
+        expect(step).toBeLessThan(host!);
+        // The leaked process wrote its file, and was gone by the next step.
+        expect(r.bunCalls()).toContain("run ci:web");
+        expect(existsSync(join(r.dir, "leaked"))).toBe(false);
+      },
+    );
+  });
+
+  // A limit that is too short for the box reads as red, so it names the step.
+  it("names the step that ran when the run limit ends the gate", async () => {
+    const r = await remote({ runLimit: "2s" });
+    writeFileSync(join(r.dir, "block-tsc"), "");
     const res = r.gate(runId(), ["server/a.test.ts"]);
     expect(res.status, res.out).toBe(1);
-    for (const step of reached) expect(r.bunCalls()).toContain(step);
-  });
+    expect(r.bunCalls()).toEqual([...INSTALLS, TSC]);
+    const verdict = res.out.split("\n").filter((l) => l.startsWith("✗"));
+    expect(verdict, res.out).toHaveLength(1);
+    expect(verdict[0]).toContain("2s");
+    expect(verdict[0]).toContain("tsc");
+  }, 20_000);
+
+  it.each([
+    { fail: ["run build:ui"], killed: [], exit: 1 },
+    { fail: [], killed: ["run build:ui"], exit: 3 },
+    { fail: [TSC], killed: ["run build:ui"], exit: 1 },
+  ])(
+    "exits $exit, without the tests that need the UI, when $killed is killed and $fail is red",
+    async ({ fail, killed, exit }) => {
+      const r = await remote({ fail, killed });
+      const res = r.gate(runId(), ["server/a.test.ts"], ["--web"]);
+      expect(res.status, res.out).toBe(exit);
+      expect(r.bunCalls()).toEqual([...INSTALLS, TSC, ...BUILDS, "run ci:web"]);
+    },
+  );
 
   // A test limit can end while the whole box is paused, so the log of a red run
   // names the pause. The verdict stays: the commit can still be at fault.
   it.each([
-    { stall: true, fail: ["test ./server/a.test.ts"], exit: 1, marked: 1 },
+    { stall: true, fail: [TEST], exit: 1, marked: 1 },
     { stall: true, fail: [], exit: 0, marked: 0 },
-    { stall: false, fail: ["test ./server/a.test.ts"], exit: 1, marked: 0 },
+    { stall: false, fail: [TEST], exit: 1, marked: 0 },
   ])(
     "reports a box stall during the tests (stall $stall, red $fail)",
     async ({ stall, fail, exit, marked }) => {
@@ -885,50 +1115,25 @@ describe("ci-remote --remote-gate, the remote half", () => {
         marked,
         stallLines: stall ? 1 : 0,
       });
-      expect(r.bunCalls()).toContain("test ./server/a.test.ts");
+      expect(r.bunCalls()).toContain(TEST);
     },
     30_000,
   );
 
-  // A step stopped by a signal ran no check: it is no verdict, unless another
-  // step is red, which is a verdict about the commit.
-  it.each([
-    {
-      killed: [TSC],
-      fail: [],
-      exit: 3,
-      reached: [TSC, "run build:ui", "test ./server/a.test.ts"],
-    },
-    {
-      killed: ["test ./server/a.test.ts"],
-      fail: [],
-      exit: 3,
-      reached: [TSC, "run build:ui", "test ./server/a.test.ts"],
-    },
-    // The tests need the built UI.
-    {
-      killed: ["run build:ui"],
-      fail: [],
-      exit: 3,
-      reached: [TSC, "run build:ui"],
-    },
-    {
-      killed: [TSC],
-      fail: ["test ./server/a.test.ts"],
-      exit: 1,
-      reached: [TSC, "run build:ui", "test ./server/a.test.ts"],
-    },
-  ])(
-    "exits $exit when $killed is killed and $fail is red",
-    async ({ killed, fail, exit, reached }) => {
-      const r = await remote({ killed, fail });
-      const res = r.gate(runId(), ["server/a.test.ts"]);
-      expect(res.status, res.out).toBe(exit);
-      expect(r.bunCalls()).toEqual([...INSTALLS, ...reached]);
-      // It names the signal (bash's own report of the kill says "Killed").
-      if (exit === 3) expect(res.out).toMatch(/\bKILL\b/);
-    },
-  );
+  // Bash's own report of the kill says "Killed".
+  it("names the signal that stopped a step", async () => {
+    const r = await remote({ killed: [TEST] });
+    const res = r.gate(runId(), ["server/a.test.ts"]);
+    expect(res.status, res.out).toBe(3);
+    expect(res.out).toMatch(/\bKILL\b/);
+  });
+
+  // The red one ran first or last: the kill does not hide it.
+  it("is red when one step is killed and another is red", async () => {
+    const r = await remote({ killed: [TSC], fail: [TEST] });
+    const res = r.gate(runId(), ["server/a.test.ts"]);
+    expect(res.status, res.out).toBe(1);
+  });
 
   // Go's runtime ends with exit 2 and a goroutine dump.
   const goOom = (fatal: string) =>
@@ -951,7 +1156,7 @@ describe("ci-remote --remote-gate, the remote half", () => {
       expect(res.status, res.out).toBe(3);
       expect(res.out).toContain(goOom(fatal));
       // The tests still run, and could still give a red.
-      expect(r.bunCalls()).toContain("test ./server/a.test.ts");
+      expect(r.bunCalls()).toContain(TEST);
     },
   );
 
@@ -969,15 +1174,10 @@ describe("ci-remote --remote-gate, the remote half", () => {
   it("gives no verdict when the gate's processes are killed together", async () => {
     // As the OOM killer does to a whole scope: the shell that runs the steps
     // gives no exit of its own.
-    const r = await remote({ killsGroup: "test ./server/a.test.ts" });
+    const r = await remote({ killsGroup: TEST });
     const res = r.gate(runId(), ["server/a.test.ts"]);
     expect(res.status, res.out).toBe(3);
-    expect(r.bunCalls()).toEqual([
-      ...INSTALLS,
-      TSC,
-      "run build:ui",
-      "test ./server/a.test.ts",
-    ]);
+    expect(r.bunCalls()).toEqual([...INSTALLS, TSC, ...BUILDS, TEST]);
   });
 
   it("shows tsc's output while tsc still runs", async () => {
@@ -1031,7 +1231,37 @@ describe("ci-remote --remote-gate, the remote half", () => {
     writeFileSync(join(r.dir, "unblock"), "");
     const res = await gate;
     expect(res.status, res.out).toBe(0);
-    expect(r.bunCalls()).toContain("test ./server/a.test.ts");
+    expect(r.bunCalls()).toContain(TEST);
+  }, 20_000);
+
+  // The lock frees long before its next waiting line, so only the slot's own
+  // check can find that nobody reads.
+  it("takes no slot for a caller that went while it waited", async () => {
+    const r = await remote({});
+    const released = await holdCiLock(r);
+    const gone = r.gateAsync(runId(), [], [], true);
+    const id = runId();
+    const alive = r.gateAsync(id, []);
+    await until(() => r.gateOut(id) !== "", "the other gate to wait");
+    expect(r.bunCalls()).toEqual([]);
+    writeFileSync(join(r.dir, "unblock"), "");
+    expect(await released.exited).toBe(0);
+    const left = await gone;
+    // It waited, and neither ran nor ended as a full queue.
+    expect(left.out).not.toBe("");
+    expect(left.status, left.out).toBe(3);
+    const res = await alive;
+    expect(res.status, res.out).toBe(0);
+    // A gate that takes a slot clears it first and last, whatever stops it.
+    const cleared = r.systemctlCalls().length;
+    // Its slot is free for the next gate, and its commit's ref is gone.
+    const next = r.gate(runId(), []);
+    expect(next.status, next.out).toBe(0);
+    // The other gate did as much as this one alone, so the gone one nothing.
+    expect(r.systemctlCalls().length - cleared).toBe(cleared);
+    expect(git(join(r.root, "repo.git"), "for-each-ref", "refs/gate/")).toBe(
+      "",
+    );
   }, 20_000);
 
   it("runs three gates at once and holds a fourth until a slot frees", async () => {
@@ -1094,13 +1324,13 @@ describe("ci-remote --remote-gate, the remote half", () => {
       },
     ],
   ])(
-    "gives no verdict, without running a step, when %s past GATE_WAIT",
+    "exits 4, without running a step, when %s past its --wait",
     async (_, block) => {
-      const r = await remote({ gateWait: 0 });
+      const r = await remote({});
       const held = await block(r);
       const before = r.bunCalls().length;
-      const res = await r.gateAsync(runId(), []);
-      expect(res.status, res.out).toBe(3);
+      const res = await r.gateAsync(runId(), [], ["--wait", "0"]);
+      expect(res.status, res.out).toBe(4);
       expect(r.bunCalls()).toHaveLength(before);
       writeFileSync(join(r.dir, "unblock"), "");
       await Promise.all(held);
@@ -1108,7 +1338,31 @@ describe("ci-remote --remote-gate, the remote half", () => {
     20_000,
   );
 
-  // With no paths, tsc is the only step.
+  // A caller that is gone (a tool's time limit, a stopped agent) reads nothing.
+  // Its gate would take a slot later and run for nobody.
+  it("stops waiting when its caller is gone, and only then", async () => {
+    const r = await remote({ noteEvery: 1 });
+    const released = await holdCiLock(r);
+    const id = runId();
+    const alive = r.gateAsync(id, []);
+    const gone = await r.gateAsync(runId(), [], [], true);
+    expect([0, 1]).not.toContain(gone.status);
+    // It left while CI still ran, after it had said that it waits.
+    expect(gone.out).not.toBe("");
+    expect(existsSync(join(r.dir, "lock-released"))).toBe(false);
+    // The other one goes on, and says so again.
+    await until(
+      () => r.gateOut(id).split("\n").filter(Boolean).length >= 3,
+      "more waiting lines",
+    );
+    expect(r.bunCalls()).toEqual([]);
+    writeFileSync(join(r.dir, "unblock"), "");
+    expect(await released.exited).toBe(0);
+    const res = await alive;
+    expect(res.status, res.out).toBe(0);
+    expect(count(r.bunCalls(), TSC)).toBe(1);
+  }, 20_000);
+
   it("clears what a killed run left in its slot before it checks out", async () => {
     const r = await remote({});
     const stale = join(r.root, "gate-runs", "slot-1", "src");
@@ -1116,7 +1370,7 @@ describe("ci-remote --remote-gate, the remote half", () => {
     writeFileSync(join(stale, "left-behind"), "");
     const res = r.gate(runId(), []);
     expect(res.status, res.out).toBe(0);
-    expect(r.bunCalls()).toEqual([...INSTALLS, TSC]);
+    expect(r.bunCalls()).toEqual([...INSTALLS, TSC, ...BUILDS]);
     expect(existsSync(join(stale, "left-behind"))).toBe(false);
     expect(
       r

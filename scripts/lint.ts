@@ -68,12 +68,16 @@ export function eslintCommand(
   concurrency = "off",
   target: LintTarget = "repo",
   quiet = false,
+  paths: string[] = [],
 ): string[] {
   return [
     "bun",
     "x",
     "eslint",
-    ...TARGET_ARGS[target],
+    // A path the config ignores is no finding.
+    ...(paths.length > 0
+      ? ["--no-warn-ignored", ...paths]
+      : TARGET_ARGS[target]),
     `--concurrency=${concurrency}`,
     ...(fix ? ["--fix"] : []),
     // Errors only: ESLint then does not run the rules set to warn, the React
@@ -148,14 +152,18 @@ function spawnEslint(
   selfReport?: string,
   target: LintTarget = "repo",
   quiet = false,
+  paths: string[] = [],
 ): EslintRun {
   return async (concurrency) => {
-    const child = Bun.spawn(eslintCommand(fix, concurrency, target, quiet), {
-      stdin: "inherit",
-      stdout: "inherit",
-      stderr: "inherit",
-      env: eslintEnv(process.env, selfReport),
-    });
+    const child = Bun.spawn(
+      eslintCommand(fix, concurrency, target, quiet, paths),
+      {
+        stdin: "inherit",
+        stdout: "inherit",
+        stderr: "inherit",
+        env: eslintEnv(process.env, selfReport),
+      },
+    );
     const code = await child.exited;
     const signal = child.signalCode;
     return { code, signal: signal === null ? null : String(signal) };
@@ -196,6 +204,7 @@ export async function runLint(
   available: number | undefined,
   report?: LintReport,
   target: LintTarget = "repo",
+  paths: string[] = [],
 ): Promise<number> {
   // Markers go in only between ESLint runs, so no write races a heap's.
   let runStart = 0;
@@ -210,11 +219,14 @@ export async function runLint(
       : code;
   // The web app is linted by ci:web on a remote gate slot of about 4 GiB
   // (scripts/ci-remote.sh), and each thread builds its own TypeScript program:
-  // no threads there, whatever this machine has.
-  const concurrency = target === "web" ? "off" : lintConcurrency(available);
+  // no threads there, whatever this machine has. The same for named paths:
+  // the gate lints the files a diff touches.
+  const single =
+    target === "web" ? "web app" : paths.length > 0 ? "named paths" : undefined;
+  const concurrency = single ? "off" : lintConcurrency(available);
   console.log(
-    target === "web"
-      ? "eslint threads: off (web app)"
+    single
+      ? `eslint threads: off (${single})`
       : `eslint threads: ${concurrency}` +
           (available === undefined
             ? " (available memory unknown)"
@@ -238,16 +250,34 @@ export async function runLint(
   return verdict(second.code);
 }
 
-/** What `bun run lint` was asked for on its command line. */
+const LINT_OPTIONS = ["--fix", "--web", "--quiet"];
+
+/**
+ * What `bun run lint` was asked for: its arguments, without the program and
+ * the script. Throws on an unknown option, and on paths with --web.
+ */
 export function parseLintArgs(argv: string[]): {
   fix: boolean;
   target: LintTarget;
   quiet: boolean;
+  /** Lint only these; empty lints the whole target. */
+  paths: string[];
 } {
+  const paths = argv.filter((arg) => !arg.startsWith("-"));
+  const unknown = argv.find(
+    (arg) => arg.startsWith("-") && !LINT_OPTIONS.includes(arg),
+  );
+  if (unknown !== undefined)
+    throw new Error(
+      `lint: unknown option ${unknown} (${LINT_OPTIONS.join(", ")})`,
+    );
+  if (argv.includes("--web") && paths.length > 0)
+    throw new Error("lint: --web lints the whole web app and takes no paths");
   return {
     fix: argv.includes("--fix"),
     target: argv.includes("--web") ? "web" : "repo",
     quiet: argv.includes("--quiet"),
+    paths,
   };
 }
 
@@ -274,7 +304,14 @@ if (import.meta.main) {
     console.error(problem);
     process.exit(1);
   }
-  const { fix, target, quiet } = parseLintArgs(process.argv);
+  let args: ReturnType<typeof parseLintArgs>;
+  try {
+    args = parseLintArgs(process.argv.slice(2));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+  const { fix, target, quiet, paths } = args;
   // CI (scripts/ci.ts) sets the report and loads the preload; otherwise, as
   // on GitHub, lint.ts loads it itself into a report of its own.
   const given = process.env.ISOMUX_HEAP_REPORT;
@@ -283,10 +320,11 @@ if (import.meta.main) {
   try {
     process.exitCode = await runLint(
       fix,
-      spawnEslint(fix, given ? undefined : path, target, quiet),
+      spawnEslint(fix, given ? undefined : path, target, quiet, paths),
       availableMemory(),
       fileReport(path, !given),
       target,
+      paths,
     );
   } finally {
     if (dir) rmSync(dir, { recursive: true, force: true });

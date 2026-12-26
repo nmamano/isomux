@@ -5,8 +5,9 @@
 //   bun scripts/gate-tests.ts
 //
 // prints `base <sha>` (or `base none` with no main), then one line per test
-// the remote runs, `cp <path>` per control-plane test (they need Postgres,
-// so they run here), and `web` when the diff can break control-plane/web.
+// the remote runs, `cp <path>` per control-plane test (they need Postgres, so
+// they run in a step of their own), `lint <path>` per changed source file for
+// ESLint, and `web` when the diff can break control-plane/web.
 import { Glob } from "bun";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -30,10 +31,15 @@ export type GateTestsInput = {
 export type GateTests = {
   /** Test files the remote gate runs. */
   tests: string[];
-  /** Selected tests under control-plane/: they need Postgres, so run here. */
+  /** Selected tests under control-plane/: they need Postgres. */
   controlPlaneTests: string[];
   /** The diff can break control-plane/web: run `bun run ci:web`. */
   web: boolean;
+  /**
+   * Changed source files at HEAD for ESLint, less those under
+   * control-plane/web, which ci:web lints whole.
+   */
+  lint: string[];
 };
 
 /**
@@ -561,6 +567,12 @@ export function selectGateTests(input: GateTestsInput): GateTests {
     tests: tests.filter((f) => !f.startsWith("control-plane/")),
     controlPlaneTests: tests.filter((f) => f.startsWith("control-plane/")),
     web,
+    lint: input.changed
+      .filter(
+        (f) =>
+          files.has(f) && SOURCE.test(f) && !f.startsWith("control-plane/web/"),
+      )
+      .sort(),
   };
 }
 
@@ -609,6 +621,7 @@ function main(): void {
     `base ${base}`,
     ...result.tests,
     ...result.controlPlaneTests.map((f) => `cp ${f}`),
+    ...result.lint.map((f) => `lint ${f}`),
   ];
   if (result.web) out.push("web");
   console.log(out.join("\n"));

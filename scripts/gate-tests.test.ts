@@ -159,7 +159,12 @@ describe("selectGateTests, imports", () => {
       },
       [changed],
     );
-    expect(result).toEqual({ tests, controlPlaneTests: [], web: false });
+    expect({ ...result, lint: undefined }).toEqual({
+      tests,
+      controlPlaneTests: [],
+      web: false,
+      lint: undefined,
+    });
   });
 
   it("selects a test reached by two routes once", () => {
@@ -1034,6 +1039,7 @@ describe("selectGateTests, control-plane", () => {
       tests: [],
       controlPlaneTests: ["control-plane/store.test.ts"],
       web: true,
+      lint: ["shared/x.ts"],
     });
   });
 
@@ -1049,6 +1055,33 @@ describe("selectGateTests, control-plane", () => {
     ["a module control-plane/web does not reach", "server/y.ts", false],
   ])("asks for ci:web for a change to %s: %p", (_, changed, web) => {
     expect(select(tree, [changed]).web).toBe(web);
+  });
+});
+
+describe("selectGateTests, lint", () => {
+  // The gate lints what the diff left in the tree; ci:web lints its package
+  // whole, and a change there always asks for it.
+  it("lists the changed source files at HEAD, less those of control-plane/web", () => {
+    const tree: Tree = {
+      "server/a.ts": "export const a = 1;\n",
+      "server/a.test.ts": 'import { a } from "./a";\n',
+      "ui/view.tsx": "export const View = () => null;\n",
+      "eslint.config.js": "export default [];\n",
+      "control-plane/plans.ts": "export const plans = 1;\n",
+      "control-plane/web/page.tsx": "export const Page = () => null;\n",
+      "docs/a.md": "# a\n",
+      "scripts/run.sh": "exit 0\n",
+      "server/same.ts": "export const same = 1;\n",
+    };
+    const changed = Object.keys(tree).filter((f) => f !== "server/same.ts");
+    const { lint } = select(tree, [...changed, "server/deleted.ts"]);
+    expect([...lint].sort()).toEqual([
+      "control-plane/plans.ts",
+      "eslint.config.js",
+      "server/a.test.ts",
+      "server/a.ts",
+      "ui/view.tsx",
+    ]);
   });
 });
 

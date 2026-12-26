@@ -48,6 +48,7 @@ async function lintWith(
   endings: Ending[],
   available = THREE_THREADS,
   target: LintTarget = "repo",
+  paths: string[] = [],
 ) {
   const lines: string[] = [];
   const keep = (...args: unknown[]) => {
@@ -62,7 +63,7 @@ async function lintWith(
     if (!ending) throw new Error(`unexpected ESLint run ${threads.length}`);
     return ending;
   };
-  const code = await runLint(false, run, available, undefined, target);
+  const code = await runLint(false, run, available, undefined, target, paths);
   return { code, threads, lines };
 }
 
@@ -614,7 +615,7 @@ async function lintShell(command: string, codes: number[]) {
   // host node on any machine.
   const tools = join(dir, "tools");
   mkdirSync(tools);
-  for (const name of ["sh", "wc", "sed"]) {
+  for (const name of ["sh", "bash", "git", "wc", "sed"]) {
     const path = Bun.which(name, { PATH: "/usr/bin:/bin" });
     if (!path) throw new Error(`lintShell: no ${name} in /usr/bin or /bin`);
     symlinkSync(path, join(tools, name));
@@ -630,6 +631,8 @@ async function lintShell(command: string, codes: number[]) {
       env[key] = value;
   env.PATH = `${fake}:${tools}`;
   env.LINT_FAKE = dir;
+  // The clone can limit its heavy runs (scripts/box-slot.sh): no wait here.
+  env.ISOMUX_BOX_SLOT = "1";
   env.LINT_REAL_BUN = process.execPath;
   const child = Bun.spawn(["sh", "-c", command], {
     cwd: repoRoot,
@@ -637,7 +640,7 @@ async function lintShell(command: string, codes: number[]) {
     stdout: "pipe",
     stderr: "pipe",
   });
-  const [, , code] = await Promise.all([
+  const [, stderr, code] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
     child.exited,
@@ -645,7 +648,7 @@ async function lintShell(command: string, codes: number[]) {
   const calls = readFileSync(join(dir, "calls"), "utf8")
     .split("\n")
     .filter(Boolean);
-  return { code, calls };
+  return { code, calls, stderr };
 }
 
 describe("lint:web", () => {
@@ -688,6 +691,60 @@ describe("lint:web", () => {
     const fix = await lintWeb([0], "--fix");
     expect(fix.calls).toEqual([`${web} --concurrency=off --fix`]);
     expect(fix.code).toBe(0);
+  });
+});
+
+describe("a lint of given paths", () => {
+  const files = ["./server/a.ts", "./ui/b.tsx"];
+
+  it.each([
+    ["", []],
+    ["--quiet", ["--quiet"]],
+    ["--fix", ["--fix"]],
+  ])("lints only them, unthreaded, with option %p", async (option, more) => {
+    const run = await lintShell(
+      `bun run lint ${option} ${files.join(" ")}`,
+      [0],
+    );
+    expect(run.calls, run.stderr).toHaveLength(1);
+    expect(run.calls[0]!.split(" ").sort()).toEqual(
+      [
+        "x",
+        "eslint",
+        ...files,
+        // A changed file that the config ignores is no warning.
+        "--no-warn-ignored",
+        "--concurrency=off",
+        ...more,
+      ].sort(),
+    );
+    expect(run.code).toBe(0);
+  });
+
+  it("uses no threads, whatever the memory", async () => {
+    const whole = await lintWith([{ code: 0, signal: null }]);
+    expect(whole.threads).toEqual(["3"]);
+    const some = await lintWith(
+      [{ code: 0, signal: null }],
+      THREE_THREADS,
+      "repo",
+      files,
+    );
+    expect(some.threads).toEqual(["off"]);
+  });
+
+  // Each would otherwise lint something else than the caller asked for.
+  it.each([
+    ["--web with a path", "bun run lint:web ./control-plane/web/page.tsx"],
+    ["an unknown option", "bun run lint --fxi ./server/a.ts"],
+    ["an unknown option and no path", "bun run lint --fxi"],
+  ])("refuses %s before ESLint starts", async (_, command) => {
+    const run = await lintShell(command, [0]);
+    expect({ calls: run.calls, code: run.code }).toEqual({
+      calls: [],
+      code: 1,
+    });
+    expect(run.stderr).toContain(command.includes("--fxi") ? "--fxi" : "--web");
   });
 });
 

@@ -70,8 +70,8 @@ function fixture(
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
     scripts: Record<string, string>;
   };
-  // The fixture has no scripts/ folder: run the repository's script by path.
-  const repoScript = pkg.scripts.typecheck.replace(
+  // The fixture has no scripts/ folder: run the repository's scripts by path.
+  const repoScript = pkg.scripts.typecheck.replaceAll(
     "scripts/",
     `${ROOT}/scripts/`,
   );

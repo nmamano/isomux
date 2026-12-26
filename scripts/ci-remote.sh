@@ -4,7 +4,7 @@
 #
 #   bun run ci:remote [<rev>]       one commit (default HEAD)
 #   scripts/ci-remote.sh --pre-push  what .githooks/pre-push runs
-#   bash scripts/ci-remote.sh --gate [<path>...]  a lane's tsc and scoped tests
+#   bash scripts/ci-remote.sh --gate [--wait <minutes>] [<path>...]  a lane's gates
 #
 # The target is the clone's git config key isomux.ciRemote (user@host), set
 # with `git config isomux.ciRemote user@host`: never committed, and shared by
@@ -30,40 +30,47 @@
 # it ran, the verdict and cause, and ci.ts's per-stage record. Lines older
 # than 60 days are pruned. `bun scripts/ci-history.ts report` sums it up.
 #
-# --gate runs `bun run typecheck` and, when there are tests to run, `bun run
-# build:ui` and `bun test` on them, for the committed HEAD of this checkout,
-# on the same remote. The tests are the ones scripts/gate-tests.ts selects
-# from the diff since main, plus the paths given; it also runs `bun run
-# ci:web` when the diff can break control-plane/web. Before it sends anything,
-# it runs scripts/reference-headroom.ts and scripts/prompt-headroom.ts here: an
-# agent reference page or a rendered system prompt over 90% of its cap that
-# the diff makes grow gives exit 1, whatever the remote says. So does a hit of
-# scripts/private-names.ts. It also runs scripts/file-size-headroom.ts, which
-# only prints a ⚠ line for each code file the diff makes grow to 80% of
-# ESLint's max-lines limit or more. Both entry points run these checks here on the
-# commit, never in the remote half (the deny list is a gitignored file of
-# this clone); a CI run measures the headroom from the merge base with main,
-# or with origin/main for a commit already on main, and is red before the
-# remote on a hit.
-# It writes no file here:
-# the caller redirects its output. The first line is the commit's sha and the
-# last is exit=<n>: 0 green, 1 red, 2 refused (nothing was sent), 3 no
-# verdict. A step stopped by a signal or out of memory gives 3, unless another
-# step is red. A red bun test marked "ran during a box stall"
+# --gate runs these steps for the committed HEAD of this checkout on the same
+# remote, one after the other: `bun run typecheck`, ESLint on the source files
+# the diff since main touches, `bun run build:ui`, `bun run build:demo`, `bun
+# test` on the tests that scripts/gate-tests.ts selects from the diff plus the
+# paths given, the control-plane tests among them on a Postgres of their own,
+# and `bun run ci:web` when the diff can break control-plane/web. A red step
+# stops no other step, except that a red build:ui stops `bun test`. Before it
+# sends anything, it runs scripts/reference-headroom.ts and
+# scripts/prompt-headroom.ts here: an agent reference page or a rendered
+# system prompt over 90% of its cap that the diff makes grow gives exit 1,
+# whatever the remote says. So does a hit of scripts/private-names.ts. It also
+# runs scripts/file-size-headroom.ts, which only prints a ⚠ line for each code
+# file the diff makes grow to 80% of ESLint's max-lines limit or more. Both
+# entry points run these checks here on the commit, never in the remote half
+# (the deny list is a gitignored file of this clone); a CI run measures the
+# headroom from the merge base with main, or with origin/main for a commit
+# already on main, and is red before the remote on a hit.
+# It writes no file here: the caller redirects its output. The first line is
+# the commit's sha and the last is exit=<n>: 0 green, 1 red, 2 refused (nothing
+# was sent), 3 no verdict. A step stopped by a signal or out of memory gives 3,
+# unless another step is red. A red bun test marked "ran during a box stall"
 # (scripts/gate-bun-test.ts) can be the box's fault or the commit's: run the
-# gate once more, and the second verdict counts. It never runs here: with no target, or when the remote cannot
-# run it, it exits 3. When its ssh session ends with no exit status (a dropped
-# connection), it waits up to CI_RETRY_FOR seconds for the remote to answer
-# and runs the gates there once more, so a run can take that wait plus a
-# second run. Each path must be tracked at HEAD and contain nothing under
-# control-plane/, whose tests need the Postgres that a CI run holds on the
-# remote: the control-plane tests the diff selects are not sent, and the last
-# lines name them with the command that runs them here. A selector that fails
-# refuses.
+# gate once more, and the second verdict counts.
+#
+# A gate waits for one of the remote's slots, and for a CI run there to end, up
+# to GATE_WAIT seconds; --wait <minutes> (0 to 120) changes that. The run
+# itself, at most GATE_RUN_LIMIT, comes on top: give the caller's own time
+# limit room for both. With no slot in that time it exits 3 and says to run the
+# gate again: a busy remote is no reason to run the steps here. A waiting gate
+# whose caller is gone leaves the line. With no target, or when the remote
+# cannot run it, it exits 3 and the steps run here by hand. When its ssh
+# session ends with no exit status (a dropped connection), it waits up to
+# CI_RETRY_FOR seconds for the remote to answer and runs the gates there once
+# more, with a new wait for a slot. Each path must be tracked at HEAD. A path
+# under control-plane/ stands for the test files in it; a path that holds
+# control-plane/ and more is refused. A selector that fails refuses.
 #
 # The remote needs git, curl, unzip, flock, jq, a working `docker compose`,
-# a user systemd manager, a writable /dev/shm and, for CI, cargo (Rust) in
-# PATH or ~/.cargo/bin; it needs no sudo. It keeps
+# a user systemd manager, a writable /dev/shm, for CI cargo (Rust) in PATH or
+# ~/.cargo/bin, and for a gate's control-plane tests bwrap (bubblewrap) that may
+# make a user namespace; it needs no sudo. It keeps
 # ~/.cache/isomux-ci-remote: a bare repo, the pinned node, bun, Postgres,
 # Cedar CLI and cvc5, and the bun package cache. A run's checkout and HOME live in runs/<id>
 # there, and its TMPDIR and database in /dev/shm, in memory; all are deleted
@@ -111,8 +118,22 @@ GATE_SLOTS=3
 GATE_FREE_SLOTS=2
 GATE_MIN_AVAILABLE_GIB=13
 # Seconds a gate run waits for a slot and for a CI run to end, together.
-GATE_WAIT=600
-GATE_RUN_LIMIT=20m
+# --gate --wait <minutes> changes it.
+GATE_WAIT=1800
+# A waiting gate prints a line this often (seconds). When the line cannot be
+# written, its caller is gone, and it stops waiting.
+GATE_NOTE_EVERY=60
+# More than twice the longest run seen: 1,000 test files, all control-plane tests
+# and ci:web took 13 minutes beside two other such gates and CI runs.
+GATE_RUN_LIMIT=30m
+# The size of the control-plane step's TMPDIR, a tmpfs of its own that holds
+# its database.
+GATE_CP_TMP_MIB=1024
+# The longest remote command. ssh sends it as one argument, and Linux limits
+# one argument to 128 KiB.
+GATE_COMMAND_MAX=120000
+# Bun's rule for a test file, as TEST_FILE in scripts/test-shards.ts.
+TEST_FILE_RE='(\.test|_test|\.spec|_spec)\.(ts|tsx|js|jsx|mjs|cjs|mts|cts)$'
 NULL_SHA=0000000000000000000000000000000000000000
 
 # --- local half ------------------------------------------------------------
@@ -361,7 +382,6 @@ gate_main() {
   local sha status
   sha=$(git rev-parse --verify --quiet "HEAD^{commit}") || sha=$NULL_SHA
   echo "$sha"
-  GATE_NOT_RUN=()
   GATE_HEADROOM=0
   GATE_PRIVATE=0
   gate_run "$sha" "$@"
@@ -374,24 +394,19 @@ gate_main() {
     ((GATE_HEADROOM == 0)) || echo "✗ a headroom check is red: see its ✗ lines above"
     ((GATE_PRIVATE == 0)) || echo "✗ the private-names check is red: see its lines above"
   fi
-  if ((${#GATE_NOT_RUN[@]} > 0)); then
-    echo "! not run here: the diff selects control-plane tests, which need Postgres on $PG_PORT; run them here:"
-    echo "  bun test ${GATE_NOT_RUN[*]}"
-  fi
   echo "exit=$status"
   return "$status"
 }
 
-# One gate run on the remote: returns the remote half's 0, 1 or 3, ssh's
-# 255, or 3 when the push fails.
+# One gate run on the remote with GATE_ARGS: returns the remote half's 0, 1,
+# 3 or 4, ssh's 255, or 3 when the push fails.
 gate_attempt() {
   local sha=$1 id=$2 status
-  shift 2
   push_commit "$sha" "refs/gate/$id" || {
     echo "✗ $TARGET could not take the commit"
     return 3
   }
-  ssh "${SSH_OPTS[@]}" "$TARGET" bash -s -- --remote-gate "$sha" "$id" ${GATE_WEB:+--web} -- "$@" <"${BASH_SOURCE[0]}" 2>&1
+  ssh "${SSH_OPTS[@]}" "$TARGET" bash -s -- --remote-gate "$sha" "$id" "${GATE_ARGS[@]}" <"${BASH_SOURCE[0]}" 2>&1
   status=$?
   drop_gate_ref "$id"
   return "$status"
@@ -430,9 +445,20 @@ gate_run() {
   fi
   # bun test reads a bare argument as a name filter, so each one must be a
   # tracked path; the remote hands it to bun as ./<path>.
-  local paths=() cp
+  local paths=() cps=() lints=() wait_s=$GATE_WAIT tests
   local -A named=()
-  for arg in "$@"; do
+  while (($# > 0)); do
+    arg=$1
+    shift
+    if [[ $arg == --wait ]]; then
+      if [[ ! ${1:-} =~ ^[0-9]{1,3}$ ]] || ((10#$1 > 120)); then
+        echo "✗ --wait takes whole minutes from 0 to 120, not \"${1:-}\""
+        return 2
+      fi
+      wait_s=$((10#$1 * 60))
+      shift
+      continue
+    fi
     if [[ $arg == -* ]]; then
       echo "✗ $arg: give paths only, no bun test options"
       return 2
@@ -445,9 +471,22 @@ gate_run() {
       echo "✗ $arg: not a path tracked at $sha (paths are relative to the repo root)"
       return 2
     fi
-    cp=$(grep -m1 '^control-plane/' <<<"$files")
-    if [[ -n $cp ]]; then
-      echo "✗ $arg: holds $cp; run control-plane tests here (they need Postgres on $PG_PORT)"
+    if [[ $path == control-plane || $path == control-plane/* ]]; then
+      # Each test file by name: the step runs the DOM tests apart.
+      tests=$(grep -E "$TEST_FILE_RE" <<<"$files")
+      if [[ -z $tests ]]; then
+        echo "✗ $arg: holds no test file"
+        return 2
+      fi
+      while IFS= read -r path; do
+        [[ -n ${named[$path]:-} ]] && continue
+        named[$path]=1
+        cps+=("$path")
+      done <<<"$tests"
+      continue
+    fi
+    if grep -q '^control-plane/' <<<"$files"; then
+      echo "✗ $arg: holds control-plane/, whose tests run in a step of their own; name the folders"
       return 2
     fi
     paths+=("$(printf '%q' "$path")")
@@ -470,7 +509,13 @@ gate_run() {
     case $line in
       "base "*) base=${line#base } ;;
       web) GATE_WEB=1 ;;
-      "cp "*) GATE_NOT_RUN+=("./${line#cp }") ;;
+      "cp "*)
+        selected+=("${line#cp }")
+        [[ -n ${named[${line#cp }]:-} ]] && continue
+        named[${line#cp }]=1
+        cps+=("${line#cp }")
+        ;;
+      "lint "*) lints+=("${line#lint }") ;;
       ?*)
         selected+=("$line")
         [[ -n ${named[$line]:-} ]] && continue
@@ -509,9 +554,25 @@ gate_run() {
     echo "✗ git config isomux.ciRemote is not set; run the gates here"
     return 3
   fi
+  gate_args() {
+    GATE_ARGS=(${GATE_WEB:+--web} --wait "$wait_s")
+    for arg in "${cps[@]}"; do GATE_ARGS+=(--cp "$(printf '%q' "$arg")"); done
+    for arg in "${lints[@]}"; do GATE_ARGS+=(--lint "$(printf '%q' "$arg")"); done
+    GATE_ARGS+=(-- "${paths[@]}")
+    arg="${GATE_ARGS[*]}"
+    ((${#arg} <= GATE_COMMAND_MAX))
+  }
+  if ! gate_args; then
+    echo "→ too many changed files to name: ESLint runs on the whole repo"
+    lints=(.)
+    if ! gate_args; then
+      echo "✗ too many test files for one gate (${#paths[@]} and ${#cps[@]} of control-plane): split the change, or run bun run ci:remote"
+      return 2
+    fi
+  fi
   id=$(new_id)
-  echo "→ tsc${paths[*]:+ and bun test}${GATE_WEB:+ and ci:web} on $TARGET"
-  gate_attempt "$sha" "$id" "${paths[@]}"
+  echo "→ tsc${lints[*]:+, eslint}, build:ui, build:demo${paths[*]:+, bun test}${cps[*]:+, control-plane tests}${GATE_WEB:+, ci:web} on $TARGET"
+  gate_attempt "$sha" "$id"
   status=$?
   # 255 is ssh's own: the session ended with no exit status, mostly because
   # the connection dropped (a crash of the remote). One more attempt once the
@@ -524,7 +585,7 @@ gate_run() {
       drop_gate_ref "$id"
       echo "→ $TARGET answers again; running the gates once more"
       id=$(new_id)
-      gate_attempt "$sha" "$id" "${paths[@]}"
+      gate_attempt "$sha" "$id"
       status=$?
     else
       echo "✗ $TARGET did not answer for ${CI_RETRY_FOR}s"
@@ -534,6 +595,10 @@ gate_run() {
   case $status in
     0 | 1) return "$status" ;;
     3) ;;
+    4)
+      echo "  no verdict: $TARGET is busy. Run the gate again (--wait <minutes>, up to 120, waits longer); do not run its steps here"
+      return 3
+      ;;
     *) echo "✗ $TARGET could not run the gates (exit $status)" ;;
   esac
   echo "  no verdict: run the gates here"
@@ -590,9 +655,10 @@ local_main() {
 say() { printf '%s\n' "$*"; }
 
 # The pinned toolchain, checksummed. The system node and ~/.bun are not used.
-# CI and gate runs share it, so installs take a lock.
+# CI and gate runs share it, so installs take a lock. <with>: base is node and
+# bun, pg adds Postgres, ci adds the policy proofs' tools too.
 install_toolchain() {
-  local root=$1 tmp=$2 with_pg=$3 tools pg_dir
+  local root=$1 tmp=$2 with=$3 tools pg_dir
   tools=$root/toolchain
   pg_dir=$tools/pg-$PG_VERSION
   exec 7>"$root/toolchain.lock"
@@ -611,15 +677,15 @@ install_toolchain() {
       mkdir -p "$tools/bun-$BUN_VERSION" &&
       mv "$tmp/bun-linux-x64/bun" "$tools/bun-$BUN_VERSION/bun"; } || setup_failed "bun $BUN_VERSION download"
   fi
-  if [[ $with_pg == pg && ! -x $pg_dir/node_modules/@embedded-postgres/linux-x64/native/bin/pg_ctl ]]; then
+  if [[ $with != base && ! -x $pg_dir/node_modules/@embedded-postgres/linux-x64/native/bin/pg_ctl ]]; then
     say "  installing Postgres $PG_VERSION"
     { mkdir -p "$pg_dir" &&
       printf '{"dependencies":{"@embedded-postgres/linux-x64":"%s"},"trustedDependencies":["@embedded-postgres/linux-x64"]}\n' \
         "$PG_VERSION" >"$pg_dir/package.json" &&
       "${sandbox[@]}" bun install --cwd "$pg_dir" >/dev/null; } || setup_failed "Postgres $PG_VERSION install"
   fi
-  # The policy proofs run in CI only, the run that takes Postgres.
-  if [[ $with_pg == pg && ! -x $tools/cvc5-$CVC5_VERSION/bin/cvc5 ]]; then
+  # The policy proofs run in CI only.
+  if [[ $with == ci && ! -x $tools/cvc5-$CVC5_VERSION/bin/cvc5 ]]; then
     say "  installing cvc5 $CVC5_VERSION"
     { curl -fsSL "https://github.com/cvc5/cvc5/releases/download/cvc5-$CVC5_VERSION/cvc5-Linux-x86_64-static.zip" -o "$tmp/cvc5.zip" &&
       echo "$CVC5_SHA256  $tmp/cvc5.zip" | sha256sum -c --quiet &&
@@ -627,7 +693,7 @@ install_toolchain() {
       mkdir -p "$tools/cvc5-$CVC5_VERSION/bin" &&
       mv "$tmp/cvc5-Linux-x86_64-static/bin/cvc5" "$tools/cvc5-$CVC5_VERSION/bin/cvc5"; } || setup_failed "cvc5 $CVC5_VERSION download"
   fi
-  if [[ $with_pg == pg && ! -x $tools/cedar-$CEDAR_VERSION/bin/cedar ]]; then
+  if [[ $with == ci && ! -x $tools/cedar-$CEDAR_VERSION/bin/cedar ]]; then
     local cargo
     cargo=$(command -v cargo || echo "$HOME/.cargo/bin/cargo")
     [[ -x $cargo ]] || setup_failed "cargo is missing (the Cedar CLI is built with it)"
@@ -772,7 +838,7 @@ remote_main() {
   trap 'exit 3' HUP INT TERM
   mkdir -p "$run/home" || setup_failed "cannot create $run"
 
-  install_toolchain "$root" "$tmp" pg
+  install_toolchain "$root" "$tmp" ci
 
   # The Docker test returns early when no docker is on PATH, so a missing or
   # stopped Docker would pass it without running it.
@@ -839,10 +905,13 @@ gate_memory_free() {
 }
 
 # Takes a free gate slot, after any CI run ends: sets GATE_SLOT and keeps the
-# slot's lock on fd 8. Returns 1 when the wait passes GATE_WAIT seconds.
+# slot's lock on fd 8. Returns 4 when the wait passes GATE_WAIT seconds, and 3
+# when the caller is gone: nothing but a failed write shows that here.
 take_gate_slot() {
-  local root=$1 deadline n said_ci="" said_slot=""
-  deadline=$(($(date +%s) + GATE_WAIT))
+  local root=$1 start now deadline noted n said_ci="" said_slot=""
+  start=$(date +%s)
+  noted=$start
+  deadline=$((start + GATE_WAIT))
   while :; do
     # CI keeps priority: no gate run starts while a CI run holds its lock.
     if ! flock -n "$root/lock" true; then
@@ -854,6 +923,12 @@ take_gate_slot() {
         exec 8>"$root/gate-slot-$n"
         if flock -n 8; then
           GATE_SLOT=$n
+          # The caller can go between two notes, and the ssh server can still
+          # take the first write after that: only the second one fails.
+          [[ -z $said_ci$said_slot ]] || {
+            say "  waited $(($(date +%s) - start))s" && sleep 1 &&
+              say "  runs in gate slot $n"
+          } 2>/dev/null || return 3
           return 0
         fi
         exec 8>&-
@@ -861,29 +936,51 @@ take_gate_slot() {
       [[ -n $said_slot ]] || say "  waiting for one of $GATE_SLOTS gate slots on $(hostname); slots after $GATE_FREE_SLOTS need $GATE_MIN_AVAILABLE_GIB GiB of available memory"
       said_slot=1
     fi
-    if (($(date +%s) >= deadline)); then
+    now=$(date +%s)
+    if ((now >= deadline)); then
       say "✗ waited ${GATE_WAIT}s for ${said_slot:+a gate slot}${said_slot:+${said_ci:+ and }}${said_ci:+a CI run to end}"
-      return 1
+      return 4
+    fi
+    if ((now - noted >= GATE_NOTE_EVERY)); then
+      noted=$now
+      say "  still waiting, $((now - start))s of ${GATE_WAIT}s" 2>/dev/null || return 3
     fi
     sleep 2
   done
 }
 
+# --remote-gate <sha> <id> [--web] [--wait <seconds>] [--cp <path>]...
+#   [--lint <path>]... -- [<test path>]...
+# Exits 0 green, 1 red, 3 no verdict, 4 no slot within the wait.
 remote_gate_main() {
-  local sha=$1 id=$2 web=""
+  local sha=$1 id=$2 web="" cps=() lints=()
   shift 2
-  [[ ${1:-} == --web ]] && web=1 && shift
-  [[ ${1:-} == -- ]] && shift
+  while (($# > 0)); do
+    case $1 in
+      --web) web=1 && shift ;;
+      --wait) GATE_WAIT=$2 && shift 2 ;;
+      --cp) cps+=("./$2") && shift 2 ;;
+      --lint) lints+=("./$2") && shift 2 ;;
+      --) shift && break ;;
+      *) setup_failed "unknown argument $1" ;;
+    esac
+  done
   # ./ makes bun test read a path, not a name filter.
   local paths=() arg
   for arg in "$@"; do paths+=("./$arg"); done
   local root=$HOME/$REMOTE_ROOT
   local tools=$root/toolchain
+  local pg_bin=$tools/pg-$PG_VERSION/node_modules/@embedded-postgres/linux-x64/native/bin
   local slot run tmp scope stale_tmp
   RUN_NAME="the gates"
   trap '' PIPE
   mkdir -p "$root/gate-runs" "$root/cache" "$tools" || setup_failed "cannot create $root"
-  take_gate_slot "$root" || exit 3
+  take_gate_slot "$root" || {
+    slot=$?
+    # A caller that is gone cannot delete it.
+    git -C "$root/repo.git" update-ref -d "refs/gate/$id" 2>/dev/null
+    exit "$slot"
+  }
   slot=$GATE_SLOT
   run=$root/gate-runs/slot-$slot
   # In memory and short, for the same reasons as CI's. The run directory
@@ -905,29 +1002,97 @@ remote_gate_main() {
   trap 'exit 3' HUP INT TERM
   mkdir "$tmp" || setup_failed "cannot create $tmp"
 
-  install_toolchain "$root" "$tmp" no-pg
+  local with=base
+  ((${#cps[@]} == 0)) || with=pg
+  install_toolchain "$root" "$tmp" "$with"
   "${sandbox[@]}" jq --version >/dev/null 2>&1 || setup_failed "jq is missing"
   check_out "$root" "$sha" "$run" ""
   git -C "$root/repo.git" update-ref refs/gate-base "$sha"
   git -C "$root/repo.git" update-ref -d "refs/gate/$id"
   install_deps "$run"
 
-  # tsc always; build:ui and bun test only for paths; ci:web only for --web. A
-  # red build:ui is red: it is the commit's. A step stopped by a signal, or a
-  # tsc out of memory, ran no check: no verdict, unless another step is red.
-  # The started file marks that the scope ran.
+  # The lists of the eslint and control-plane steps, one path per line.
+  : >"$run/lint"
+  : >"$run/cp"
+  ((${#lints[@]} == 0)) || printf '%s\n' "${lints[@]}" >"$run/lint"
+  ((${#cps[@]} == 0)) || printf '%s\n' "${cps[@]}" >"$run/cp"
+
+  # The steps, one at a time to keep the slot's memory low. A step stopped by
+  # a signal, or a tsc out of memory, ran no check: no verdict, unless another
+  # step is red. The started file marks that the scope ran, and the step file
+  # names the step that runs.
   (cd "$run/src" && exec systemd-run --user --scope --collect --quiet --unit="${scope%.scope}" -- \
     "${sandbox[@]}" nice -n 19 timeout -k 30s "$GATE_RUN_LIMIT" bash -c '
       : >"$1/started"
-      web=$2
-      shift 2
+      export RUN=$1 PG_BIN=$3 PG_PORT=$4
+      web=$2 cp_tmp=$(($5 * 1024 * 1024))
+      shift 5
       red=0 none=0
+      step() {
+        echo "$1" >"$RUN/step"
+        echo "→ $1"
+      }
       stopped() {
-        (($1 > 128)) || return 1
-        echo "✗ $2 was stopped by signal $(kill -l "$1")"
+        (($1 >= 128)) || return 1
+        echo "✗ $2 was stopped by signal $(kill -l "$1" 2>/dev/null || echo "$1")"
         none=1
       }
-      echo "→ tsc"
+      # A build whose output shows only when it is red.
+      build() {
+        step "$1"
+        bun run "$1" >"$TMPDIR/build.log" 2>&1
+        rc=$?
+        ((rc == 0)) && return 0
+        cat "$TMPDIR/build.log"
+        stopped "$rc" "$1" || { echo "✗ $1 failed"; red=1; }
+        return 1
+      }
+      # The control-plane tests on a Postgres of their own, inside the step
+      # sandbox. Exits 0 green, 10 red, and anything else for no verdict.
+      cp_tests() {
+        local data=$TMPDIR/pg red="" killed="" all=() plain=() dom=() file
+        run_tests() {
+          (($# > 0)) || return 0
+          echo "  bun test $*"
+          bun scripts/gate-bun-test.ts "$@"
+          local rc=$?
+          if ((rc >= 128)); then
+            killed=$rc
+          elif ((rc != 0)); then
+            red=1
+          fi
+        }
+        if ! { "$PG_BIN/initdb" -D "$data" -U isomux --auth=trust &&
+          echo "CREATE DATABASE control_plane_test;" | "$PG_BIN/postgres" --single -D "$data" postgres &&
+          "$PG_BIN/pg_ctl" -D "$data" -o "-p $PG_PORT -h 127.0.0.1 -k $TMPDIR" -l "$TMPDIR/pg.log" -w start; } >"$TMPDIR/pg-setup.log" 2>&1; then
+          tail -n 50 "$TMPDIR/pg-setup.log" "$TMPDIR/pg.log" 2>/dev/null
+          echo "✗ Postgres did not start"
+          exit 3
+        fi
+        mapfile -t all <"$RUN/cp"
+        for file in "${all[@]}"; do
+          if [[ $file == *.dom.test.* ]]; then dom+=("$file"); else plain+=("$file"); fi
+        done
+        # Two processes: a test that loads Next leaves globals changed, and the
+        # DOM harness then refuses to run.
+        run_tests "${plain[@]}"
+        run_tests "${dom[@]}"
+        if [[ -n $red ]]; then
+          echo "  end of pg.log:"
+          tail -n 50 "$TMPDIR/pg.log" 2>/dev/null
+        fi
+        if ! "$PG_BIN/pg_ctl" -D "$data" status >/dev/null 2>&1 ||
+          grep -q "No space left on device" "$TMPDIR/pg.log" 2>/dev/null; then
+          [[ -n $red ]] || tail -n 50 "$TMPDIR/pg.log" 2>/dev/null
+          echo "✗ Postgres stopped, or its disk was full, during the tests"
+          exit 3
+        fi
+        "$PG_BIN/pg_ctl" -D "$data" -m immediate stop >/dev/null 2>&1
+        [[ -z $red ]] || exit 10
+        exit "${killed:-0}"
+      }
+
+      step tsc
       # tee keeps the output streaming; Go writes its out-of-memory error to stderr.
       bun run typecheck 2>&1 | tee "$TMPDIR/tsc.log"
       rc=${PIPESTATUS[0]}
@@ -939,22 +1104,51 @@ remote_gate_main() {
           red=1
         fi
       fi
-      if (($# > 0)); then
-        echo "→ build:ui"
-        bun run build:ui >"$TMPDIR/build-ui.log" 2>&1
+
+      if [[ -s $RUN/lint ]]; then
+        step eslint
+        mapfile -t files <"$RUN/lint"
+        bun run lint "${files[@]}"
         rc=$?
-        if ((rc == 0)); then
-          echo "→ bun test $*"
+        ((rc == 0)) || stopped "$rc" eslint || { echo "✗ eslint failed"; red=1; }
+      fi
+
+      built=""
+      build build:ui && built=1
+      build build:demo
+      if (($# > 0)); then
+        if [[ -n $built ]]; then
+          step "bun test"
+          echo "  bun test $*"
           bun scripts/gate-bun-test.ts "$@"
           rc=$?
           ((rc == 0)) || stopped "$rc" "bun test" || red=1
         else
-          cat "$TMPDIR/build-ui.log"
-          stopped "$rc" build:ui || { echo "✗ build:ui failed"; red=1; }
+          echo "✗ bun test did not run: it needs build:ui"
         fi
       fi
+
+      if [[ -s $RUN/cp ]]; then
+        step "control-plane tests"
+        export -f cp_tests
+        # A network of its own, so the Postgres port is free whatever runs on
+        # the machine; and processes and a TMPDIR that end with the step.
+        bwrap --dev-bind / / --unshare-net --unshare-pid --proc /proc --die-with-parent \
+          --size "$cp_tmp" --tmpfs "$TMPDIR" -- bash -c cp_tests
+        rc=$?
+        case $rc in
+          0) ;;
+          10) red=1 ;;
+          *)
+            stopped "$rc" "the control-plane step" ||
+              echo "✗ the control-plane tests have no verdict (exit $rc)"
+            none=1
+            ;;
+        esac
+      fi
+
       if [[ -n $web ]]; then
-        echo "→ ci:web"
+        step ci:web
         bun run ci:web
         rc=$?
         ((rc == 0)) || stopped "$rc" ci:web || { echo "✗ ci:web failed"; red=1; }
@@ -962,14 +1156,14 @@ remote_gate_main() {
       ((red)) && exit 1
       ((none)) && exit 3
       exit 0
-    ' _ "$run" "$web" "${paths[@]}" 8>&-)
+    ' _ "$run" "$web" "$pg_bin" "$PG_PORT" "$GATE_CP_TMP_MIB" "${paths[@]}" 8>&-)
   local status=$?
   [[ -e $run/started ]] || setup_failed "the gate scope did not start"
   # The shell above gives 0, 1 or 3; any other code is not a verdict.
   case $status in
     0 | 1 | 3) exit "$status" ;;
     124)
-      say "✗ the gates passed the $GATE_RUN_LIMIT limit"
+      say "✗ the gates passed the $GATE_RUN_LIMIT limit during $(cat "$run/step" 2>/dev/null || echo "the first step")"
       exit 1
       ;;
     *)
