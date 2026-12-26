@@ -13,7 +13,7 @@ import type {
   OpenCodeStreamSilence,
   OpenCodeTurnRetry,
   SafeOpenCodeError,
-} from "./transport.ts";
+} from "./transport-types.ts";
 
 // @opencode/cli 2.1.4 retries a request ten times: a 429 gave
 // session.retry.scheduled with attempts 2 to 11 over 83 s (2026-10-25).

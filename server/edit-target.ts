@@ -1,6 +1,6 @@
 // Where an edited user message sits in the backend's history. Shared by the
 // agent edit path (agent-manager editMessage) and the cron run edit path
-// (cronjob-manager editRunMessage).
+// (cronjob-run-follow-ups.ts editRunMessage).
 //
 // The log and the backend are matched by text plus occurrence index: the
 // Nth log user message with a given text is the Nth backend user message with

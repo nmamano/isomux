@@ -2,7 +2,7 @@
 // /api/event replays nothing (T2), so what a lost stream missed comes from
 // the session and its messages.
 import { asRecord, numberField, stringField } from "./records.ts";
-import type { TurnInput } from "./transport.ts";
+import type { TurnInput } from "./transport-types.ts";
 
 // Isomux's own frames, never on OpenCode's stream: a recovery's replay of a
 // part that can still stream. It updates the part and does not end it, so

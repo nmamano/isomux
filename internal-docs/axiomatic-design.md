@@ -62,7 +62,7 @@ around Routes, Identity and Accounts.
 | 10 Run an agent: spawn, resume, kill, transfer | AgentMgr: `agent-manager.ts`          |
 | 11 Host agent apps                            | Apps: `app-*`                          |
 | 12 Deliver turns: queue, permissions, handoff | AgentParts: `message-queue`, `agent-turn`, `session-manager`, `handoff-and-wake`, `agent-restore` |
-| 13 Run schedules                              | Cron: `cronjob-manager`, `cron-*`      |
+| 13 Run schedules                              | Cron: `cronjob-*`, `cron-*`            |
 | 14 Boot the office and wire it                | Root: `isomux-office.ts`               |
 
 `X` diagonal, `l` below (allowed), `U` above: the marks that the best order

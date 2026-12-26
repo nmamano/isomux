@@ -7,7 +7,7 @@ import {
   OPENCODE_AUTH_FAILURE,
   openCodeModelGoneFailure,
   openCodeModelUnavailableFailure,
-} from "./transport.ts";
+} from "./transport-failures.ts";
 import { fixtureTurn, modelRow, type FakeTurn } from "./fake-opencode-v2.ts";
 import { providerRefusal } from "../provider-text.ts";
 import { failingTurn } from "../../test-support/opencode-turn-edits.ts";

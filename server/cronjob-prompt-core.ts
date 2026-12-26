@@ -1,4 +1,4 @@
-// The fixed part of a schedule run's system prompt (cronjob-manager.ts,
+// The fixed part of a schedule run's system prompt (cronjob-run-environment.ts,
 // buildCronjobSystemPrompt): who the run is, and the office API and run
 // transcript calls it can make. The instructions, memory and isolation
 // lines follow it.

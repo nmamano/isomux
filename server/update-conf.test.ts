@@ -1,6 +1,6 @@
 // server/update-conf.ts - the server-side reader for the updater root-of-trust
 // config. Pure file parsing over temp fixtures; the strict consumer contract
-// lives with scripts/update.sh (scripts/update-sh.test.ts). The load-bearing
+// lives with scripts/update.sh (scripts/update-sh*.test.ts). The load-bearing
 // distinction, absent vs. invalid (presence alone makes a box updater-managed,
 // even when the file is damaged), is pinned where it decides something: the
 // trigger refusals in update-trigger.test.ts. Zero LLM.

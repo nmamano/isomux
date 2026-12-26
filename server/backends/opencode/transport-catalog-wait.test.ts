@@ -4,9 +4,9 @@ import { afterEach, expect, it } from "bun:test";
 import {
   discoverOpenCodeModels,
   OPENCODE_CATALOG_LOAD_LIMIT_MS,
-  OPENCODE_EFFORT_CATALOG_UNAVAILABLE,
   OPENCODE_EVENT_STREAM_DEADLINE_MS,
-} from "./transport.ts";
+} from "./catalog.ts";
+import { OPENCODE_EFFORT_CATALOG_UNAVAILABLE } from "./transport-failures.ts";
 import {
   FAKE_CWD,
   FAKE_SESSION,

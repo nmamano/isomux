@@ -3,7 +3,7 @@
 // and how the turn ends when no new stream comes. A stream that drops:
 // transport-drop.test.ts.
 import { afterEach, expect, it } from "bun:test";
-import { OPENCODE_SERVER_UNRESPONSIVE_FAILURE } from "./transport.ts";
+import { OPENCODE_SERVER_UNRESPONSIVE_FAILURE } from "./transport-failures.ts";
 import {
   FAKE_CWD,
   FAKE_PROFILE,

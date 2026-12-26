@@ -2,11 +2,11 @@
 // transport tests (transport*.test.ts). Each test file passes closeTransports to
 // its own afterEach.
 
-import {
-  OpenCodeTransport,
-  type OpenCodeContextBreakdown,
-  type OpenCodeTransportOptions,
-} from "./transport.ts";
+import { OpenCodeTransport } from "./transport.ts";
+import type {
+  OpenCodeContextBreakdown,
+  OpenCodeTransportOptions,
+} from "./transport-types.ts";
 import {
   FAKE_CWD,
   fakeOpenCode,

@@ -5,13 +5,13 @@
 import { effortUnavailableNotice } from "../effort-notice.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import { join } from "node:path";
+import { discoverOpenCodeModels } from "./catalog.ts";
+import { OpenCodeTransport } from "./transport.ts";
 import {
-  discoverOpenCodeModels,
-  OpenCodeTransport,
   OPENCODE_SAFETY_PLUGIN_MISSING_FAILURE,
   OPENCODE_SETTINGS_MISSING_FAILURE,
-  type OpenCodeSafetyPluginDetail,
-} from "./transport.ts";
+} from "./transport-failures.ts";
+import type { OpenCodeSafetyPluginDetail } from "./transport-types.ts";
 import {
   builtinPluginRow,
   configEntries,

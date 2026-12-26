@@ -51,7 +51,8 @@
 //   C: later slices:
 //   - slice 3 (schedules): routes/handlers/cron.ts validateCwd (create,
 //     edit), cronjob-manager.ts resolveCwd (create, edit) and cwdProblem
-//     (fire, run start, run resume), cron-agent-fire.ts cwdProblem,
+//     (fire, run start), cronjob-run-follow-ups.ts cwdProblem (run resume,
+//     edit), cron-agent-fire.ts cwdProblem,
 //     cron-agent-limits.ts realpath(resolveCwd), office-managers.ts
 //     stateFolderRefusal(resolveCwd(job.cwd)), isomux-office.ts cron
 //     validateCwd dep and folderRefusal.

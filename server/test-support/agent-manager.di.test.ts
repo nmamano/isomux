@@ -30,7 +30,7 @@ import {
 } from "../persistence.ts";
 import type { Backend } from "../backends/types.ts";
 import { createOpenCodeBackend } from "../backends/opencode/adapter.ts";
-import { OPENCODE_AUTH_FAILURE } from "../backends/opencode/transport.ts";
+import { OPENCODE_AUTH_FAILURE } from "../backends/opencode/transport-failures.ts";
 import { providerRefusal } from "../backends/provider-text.ts";
 import { openCodeSupervisorForEnvironment } from "../backends/opencode/supervisor.ts";
 import { openCodeProfilePaths } from "../backends/opencode/profile-paths.ts";

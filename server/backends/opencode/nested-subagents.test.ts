@@ -18,7 +18,8 @@ import {
 } from "./fake-opencode-v2.ts";
 import { subagentTree } from "./fake-subagent-tree.ts";
 import { StoppedSubagents } from "./stopped-subagents.ts";
-import { OpenCodeTransport, OPENCODE_WAKE_WAIT_MS } from "./transport.ts";
+import { OpenCodeTransport } from "./transport.ts";
+import { OPENCODE_WAKE_WAIT_MS } from "./transport-background.ts";
 import type {
   BackendSession,
   CreateSessionOptions,

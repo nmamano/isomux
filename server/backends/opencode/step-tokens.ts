@@ -2,7 +2,7 @@
 // frames of transport.ts).
 import type { NormalizedEvent, TokenUsage } from "../types.ts";
 import { asRecord, numberField } from "./records.ts";
-import type { OpenCodeContextBreakdown } from "./transport.ts";
+import type { OpenCodeContextBreakdown } from "./transport-types.ts";
 
 // A step's tokens: the usage it bills and the context it fills. In 2.1.4
 // input leaves out the cache and output leaves out reasoning (the mock's

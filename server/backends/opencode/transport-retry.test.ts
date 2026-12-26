@@ -6,11 +6,13 @@ import { afterEach, expect, it } from "bun:test";
 import {
   OPENCODE_EVENT_STREAM_LOST_FAILURE,
   OPENCODE_SERVER_STOPPED_FAILURE,
-  OPENCODE_SERVER_UNRESPONSIVE_FAILURE,
-  OpenCodeTransport,
-  type OpenCodeErrorContext,
-  type OpenCodeTurnRetry,
-} from "./transport.ts";
+} from "./failure-texts.ts";
+import { OPENCODE_SERVER_UNRESPONSIVE_FAILURE } from "./transport-failures.ts";
+import { OpenCodeTransport } from "./transport.ts";
+import type {
+  OpenCodeErrorContext,
+  OpenCodeTurnRetry,
+} from "./transport-types.ts";
 import {
   drivenClock,
   FAKE_CWD,

@@ -58,7 +58,7 @@ export function classKey(route: RouteDef, field: RequestField): string {
   for (const key of [`${route.opId} ${field.name}`, name])
     if (key in rows) return key;
   throw new Error(
-    `${route.opId}: the ${field.in} field "${field.name}" has no row in request-id-rows.ts`,
+    `${route.opId}: the ${field.in} field "${field.name}" has no row in request-id-rows/fields.ts`,
   );
 }
 

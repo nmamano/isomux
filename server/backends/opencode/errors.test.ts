@@ -10,7 +10,10 @@ import {
   openCodeRetryMessage,
 } from "./errors.ts";
 import { PROVIDER_TEXT_LIMIT, providerText } from "../provider-text.ts";
-import type { OpenCodeStreamDrop, OpenCodeStreamSilence } from "./transport.ts";
+import type {
+  OpenCodeStreamDrop,
+  OpenCodeStreamSilence,
+} from "./transport-types.ts";
 import {
   renderLogText,
   type LogText,

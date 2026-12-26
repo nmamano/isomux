@@ -3,13 +3,15 @@
 import { afterEach, expect, it } from "bun:test";
 import {
   OPENCODE_EVENT_STREAM_LOST_FAILURE,
-  OPENCODE_FOLDER_SETUP_FAILURE,
-  OPENCODE_FOLDER_SETUP_LIMIT_MS,
-  OPENCODE_FOLDER_SETUP_NOTICE,
   OPENCODE_SERVER_STOPPED_FAILURE,
+} from "./failure-texts.ts";
+import {
+  OPENCODE_FOLDER_SETUP_FAILURE,
+  OPENCODE_FOLDER_SETUP_NOTICE,
   OPENCODE_SERVER_UNRESPONSIVE_FAILURE,
-  OPENCODE_TURN_PROGRESS_CHECK_MS,
-} from "./transport.ts";
+} from "./transport-failures.ts";
+import { OPENCODE_FOLDER_SETUP_LIMIT_MS } from "./transport-session.ts";
+import { OPENCODE_TURN_PROGRESS_CHECK_MS } from "./transport.ts";
 import {
   FAKE_SESSION,
   framesOf,

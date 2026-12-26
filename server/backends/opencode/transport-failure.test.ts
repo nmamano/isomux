@@ -5,13 +5,13 @@
 import { afterAll, afterEach, beforeAll, expect, it, spyOn } from "bun:test";
 import { join } from "node:path";
 import { createOpenCodeBackend } from "./adapter.ts";
-import {
-  OPENCODE_EVENT_STREAM_LOST_FAILURE,
-  OpenCodeTransport,
-  type OpenCodeErrorContext,
-  type OpenCodeTurnStep,
-  type SafeOpenCodeError,
-} from "./transport.ts";
+import { OPENCODE_EVENT_STREAM_LOST_FAILURE } from "./failure-texts.ts";
+import { OpenCodeTransport } from "./transport.ts";
+import type {
+  OpenCodeErrorContext,
+  OpenCodeTurnStep,
+  SafeOpenCodeError,
+} from "./transport-types.ts";
 import {
   FAKE_CWD,
   FAKE_PROFILE,

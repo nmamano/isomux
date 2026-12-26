@@ -6,7 +6,7 @@
 //
 // Not imported by any production path.
 
-import type { CronPersistence } from "../cronjob-manager.ts";
+import type { CronPersistence } from "../cronjob-manager-deps.ts";
 import type { CronjobHistory } from "../cronjob-persistence.ts";
 import type { Cronjob, CronjobRun } from "../../shared/types.ts";
 

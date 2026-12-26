@@ -8,7 +8,7 @@ import {
   OpenCodeSupervisor,
   setOpenCodePlaceholderCheck,
 } from "./supervisor.ts";
-import { discoverOpenCodeModels } from "./transport.ts";
+import { discoverOpenCodeModels } from "./catalog.ts";
 import {
   EXPECTED,
   SECRET_VALUE,

@@ -34,8 +34,8 @@ import {
 import {
   createProductionCronjobManager,
   registerProductionCronjobManagerForModuleReads,
-  type CronjobManagerDeps,
 } from "./cronjob-manager.ts";
+import type { CronjobManagerDeps } from "./cronjob-manager-deps.ts";
 import type { CronjobManager } from "./cronjob-manager.ts";
 import {
   failurePageKey,

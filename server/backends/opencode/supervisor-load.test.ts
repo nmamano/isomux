@@ -9,12 +9,10 @@ import {
   OPENCODE_INTERACTIVE_BYPASS_AGENT,
   OpenCodeSupervisor,
 } from "./supervisor.ts";
-import {
-  OPENCODE_EVENT_STREAM_DEADLINE_MS,
-  OPENCODE_SERVER_STOPPED_FAILURE,
-  OPENCODE_SERVER_UNRESPONSIVE_FAILURE,
-  OpenCodeTransport,
-} from "./transport.ts";
+import { OPENCODE_EVENT_STREAM_DEADLINE_MS } from "./catalog.ts";
+import { OPENCODE_SERVER_STOPPED_FAILURE } from "./failure-texts.ts";
+import { OPENCODE_SERVER_UNRESPONSIVE_FAILURE } from "./transport-failures.ts";
+import { OpenCodeTransport } from "./transport.ts";
 import type { NormalizedEvent } from "../types.ts";
 import { expectRejection } from "../../test-support/expect-rejection.ts";
 import { makeHealthOnlyBinary } from "../../test-support/opencode-fake-binary.ts";

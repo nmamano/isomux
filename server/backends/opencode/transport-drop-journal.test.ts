@@ -8,7 +8,7 @@ import { afterEach, expect, it, spyOn } from "bun:test";
 import {
   OPENCODE_EVENT_STREAM_LOST_FAILURE,
   OPENCODE_SERVER_STOPPED_FAILURE,
-} from "./transport.ts";
+} from "./failure-texts.ts";
 import {
   FAKE_PROFILE,
   FAKE_SESSION,

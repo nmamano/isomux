@@ -10,11 +10,11 @@ import {
 } from "./adapter.ts";
 import { OpenCodeFreeLimitError } from "./errors.ts";
 import { OneShotUsageLimitError } from "../one-shot-errors.ts";
+import { OPENCODE_EVENT_STREAM_DEADLINE_MS } from "./catalog.ts";
 import {
   OPENCODE_AUTH_FAILURE,
-  OPENCODE_EVENT_STREAM_DEADLINE_MS,
   openCodeModelUnavailableFailure,
-} from "./transport.ts";
+} from "./transport-failures.ts";
 import { STATE_ROOT } from "../../config.ts";
 import { parseProcessMarker, PROCESS_MARKER_ENV } from "../../process-guard.ts";
 import { AGENT_ROOT } from "../../split/roots.ts";

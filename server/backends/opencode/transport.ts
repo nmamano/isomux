@@ -1,84 +1,29 @@
+// The OpenCode 2 transport (task e47be82a): the /api routes and the
+// /api/event frames of @opencode/cli 2.1.4, as recorded on 2026-10-25 in
+// fixtures/v2 and internal-docs/opencode-gate/report-2.1.4.md. 2.2.5, 2.2.7,
+// 2.4.4 and the pinned 2.6.6 passed the same live tests (report-<version>.md
+// there).
+//
+// This file sends a turn and reads its events. The agent's session is in
+// transport-session.ts, its background work in transport-background.ts.
+
 import { createHash, randomUUID } from "node:crypto";
-import { join } from "node:path";
 import {
   openCodeErrorMessage,
-  openCodeProviderLine,
   openCodeModelUnavailableRefusal,
   openCodeProviderRefusal,
   openCodeRetryMessage,
 } from "./errors.ts";
 import type { NormalizedEvent } from "../types.ts";
 import { authSignal } from "../auth-signal.ts";
-import { effortUnavailableNotice } from "../effort-notice.ts";
-import type {
-  ApprovalDecision,
-  NormalizedMessage,
-  TokenUsage,
-} from "../types.ts";
-import {
-  OPENCODE_CRON_AGENT,
-  openCodeAgentRules,
-  openCodeSupervisor,
-  type OpenCodeLease,
-  type OpenCodeSupervisor,
-} from "./supervisor.ts";
-import { openCodeMcpServerConfig } from "./config-layers.ts";
-import {
-  openCodeConfigLayersRefusal,
-  openCodeMcpCollisionRefusal,
-} from "./access.ts";
-import { OPENCODE_OFFICE_MCP_SERVER, type OpenCodeRule } from "./stop-rules.ts";
-import { MCP_SERVER_PREFIX } from "../../../shared/mcp-servers.ts";
-import type { AgentMcpServer } from "../../mcp-servers.ts";
-import {
-  openCodeAuthorityBroker,
-  type OpenCodeAuthorityBinding,
-  type OpenCodeAuthorityBroker,
-} from "./authority-broker.ts";
+import type { TokenUsage } from "../types.ts";
 import { OPENCODE_TURN_HANDLE_PLACEHOLDER } from "./office-proxy-shared.ts";
-
-import {
-  openCodeConfigFilePath,
-  openCodeLogPath,
-  openCodeSafetyPluginDir,
-} from "./profile-paths.ts";
 import { OpenCodeUnsupportedHostError } from "./runtime.ts";
-import { OPENCODE_ADOPTION_HEALTH_TIMEOUT_MS } from "./server-health.ts";
-import {
-  OPENCODE_DENIAL_FRAME,
-  OPENCODE_SAFETY_PLUGIN_ID,
-} from "./safety-plugin-tool.ts";
+import { OPENCODE_DENIAL_FRAME } from "./safety-plugin-tool.ts";
 import { safetyDenialEvent } from "../safety-denial.ts";
-import { SAFETY_WARNING } from "../codex/safety-hook.ts";
-import {
-  evaluateOpenCodePermission,
-  type OpenCodeEvaluate,
-  type OpenCodePermissionEnvelope,
-} from "./safety-adapter.ts";
-import {
-  DEFAULT_EFFORT,
-  type EffortLevel,
-  type ReportedBackgroundTask,
-} from "../../../shared/types.ts";
-import {
-  joinLogText,
-  msg,
-  type LogText,
-} from "../../../shared/i18n/log-message.ts";
-import { providerText } from "../provider-text.ts";
-import {
-  allowDiscoveredModels,
-  discoverOpenCodeModels,
-  folderPath,
-  keptCatalog,
-  OPENCODE_CATALOG_LOAD_LIMIT_MS,
-  OPENCODE_EVENT_STREAM_DEADLINE_MS,
-  OPENCODE_LIST_POLL_MS,
-  pauseFor,
-  realDeadlineScheduler,
-  type DiscoveredOpenCodeModel,
-  type OpenCodeDeadlineScheduler,
-} from "./catalog.ts";
+import type { OpenCodePermissionEnvelope } from "./safety-adapter.ts";
+import { msg } from "../../../shared/i18n/log-message.ts";
+import { folderPath } from "./catalog.ts";
 import {
   asRecord,
   frameSession,
@@ -89,7 +34,7 @@ import {
 } from "./records.ts";
 import { fillAuthority, toolText, untilAborted } from "./transport-helpers.ts";
 import { allowTokens, stepModelCall } from "./step-tokens.ts";
-import { releaseFollowedStops, StoppedSubagents } from "./stopped-subagents.ts";
+import { releaseFollowedStops } from "./stopped-subagents.ts";
 import {
   armFromMessages,
   finishedAfterInput,
@@ -99,79 +44,82 @@ import {
   sseFrames,
   turnReplayFrames,
 } from "./turn-replay.ts";
-
-// The catalog load moved to catalog.ts; its names stay importable here.
-export {
-  allowDiscoveredModels,
-  discoverOpenCodeModels,
-  OPENCODE_CATALOG_LOAD_LIMIT_MS,
-  OPENCODE_EVENT_STREAM_DEADLINE_MS,
-  type DiscoveredOpenCodeModel,
-  type OpenCodeDeadlineScheduler,
-};
-
-// The OpenCode 2 transport (task e47be82a): the /api routes and the
-// /api/event frames of @opencode/cli 2.1.4, as recorded on 2026-10-25 in
-// fixtures/v2 and internal-docs/opencode-gate/report-2.1.4.md. 2.2.5, 2.2.7,
-// 2.4.4 and the pinned 2.6.6 passed the same live tests (report-<version>.md
-// there).
-
-export const OPENCODE_PERMISSION_ID_WARNING =
-  "Isomux stopped this turn: OpenCode asked to use a tool but sent no id " +
-  "with the request, so Isomux had no way to answer it. Tell the office " +
-  "owner and check the Isomux service logs.";
-
-export const OPENCODE_AUTH_FAILURE =
-  "OpenCode authentication is not configured.";
-
-// The one OpenCode sign-in predicate: the turn's auth signal and the
-// backend's detectAuthError both use it.
-export function detectOpenCodeAuthError(text: string): boolean {
-  return text.includes(OPENCODE_AUTH_FAILURE);
-}
-
 import {
   OPENCODE_EVENT_STREAM_LOST_FAILURE,
   OPENCODE_SERVER_STOPPED_FAILURE,
 } from "./failure-texts.ts";
-
-export { OPENCODE_EVENT_STREAM_LOST_FAILURE, OPENCODE_SERVER_STOPPED_FAILURE };
-
-export const OPENCODE_SERVER_UNRESPONSIVE_FAILURE =
-  "The OpenCode server stopped responding during this turn. Send your message again.";
+import { OpenCodeBackground, TERMINAL_FRAMES } from "./transport-background.ts";
+import {
+  allowError,
+  allowTransportError,
+  detectOpenCodeAuthError,
+  OPENCODE_COMPACTION_FAILED_NOTICE,
+  OPENCODE_INSTRUCTIONS_TOO_LARGE_FAILURE,
+  OPENCODE_PERMISSION_ID_WARNING,
+  OPENCODE_SERVER_UNRESPONSIVE_FAILURE,
+  OPENCODE_TURN_STALLED_FAILURE,
+  OpenCodeFolderSetupFailure,
+  openCodeModelGoneFailure,
+  openCodeModelUnavailableFailure,
+  openCodePlanLimit,
+  OpenCodeTurnFailure,
+  OpenCodeTurnStopped,
+  safeJournalName,
+  splitModel,
+} from "./transport-failures.ts";
+import {
+  type FolderAccess,
+  requireIsomuxConfig,
+  requireLimitedFolder,
+  requireSafetyPlugin,
+  syncMcpServers,
+} from "./transport-folder-checks.ts";
+import {
+  handleOpenCodePermission,
+  interruptedToolResults,
+  toolCall,
+  type TrackedTool,
+} from "./transport-permissions.ts";
+import {
+  classifyProviderFailure,
+  type ProviderAccess,
+  signInFailure,
+  type SignInFailure,
+} from "./transport-provider-failure.ts";
+import {
+  admitSteer,
+  cancelPendingSteers,
+  type PendingSteer,
+  type SteerAccess,
+} from "./transport-steers.ts";
+import type {
+  EngineTurnInput,
+  EventSink,
+  LostAttempt,
+  OpenCodeContextBreakdown,
+  OpenCodeDropFailure,
+  OpenCodeDropOutcome,
+  OpenCodePromptPart,
+  OpenCodeProviderFailure,
+  OpenCodeSafeErrorSink,
+  OpenCodeServerProbe,
+  OpenCodeSilenceOutcome,
+  OpenCodeStreamDrop,
+  OpenCodeStreamDropSink,
+  OpenCodeStreamFrame,
+  OpenCodeStreamSilence,
+  OpenCodeStreamSilenceSink,
+  OpenCodeTransportOptions,
+  OpenCodeTurnRetry,
+  OpenCodeTurnRetrySink,
+  OpenCodeTurnStep,
+  OpenedEventStream,
+  SafeOpenCodeError,
+} from "./transport-types.ts";
 
 // The pauses before a turn moves from a dropped stream to a new one, one per
 // drop: a turn that loses more streams than this fails.
 const OPENCODE_STREAM_DROP_PAUSES_MS = [1_000, 3_000];
-
-export const OPENCODE_SAFETY_PLUGIN_MISSING_FAILURE =
-  "OpenCode did not load the Isomux safety checks for this folder, so this turn did not run. Tell the office owner and check the Isomux service logs.";
-
-export const OPENCODE_SETTINGS_MISSING_FAILURE =
-  "OpenCode did not load the Isomux settings for this folder, so this turn did not run. Tell the office owner and check the Isomux service logs.";
-
-export const OPENCODE_FOLDER_SETUP_NOTICE =
-  "OpenCode is still setting up this folder. The first turn can take a few minutes.";
-
-export const OPENCODE_FOLDER_SETUP_FAILURE =
-  "OpenCode did not finish setting up this folder in 3 minutes. Send your message again to keep waiting.";
-
-export const OPENCODE_INSTRUCTIONS_TOO_LARGE_FAILURE =
-  "OpenCode refused this agent's system prompt because it is too large, so this turn did not run. Shorten the instructions or memory added to it.";
-
-export const OPENCODE_TURN_STALLED_FAILURE =
-  "OpenCode stopped this turn without finishing it. Send your message again.";
-
-export const OPENCODE_COMPACTION_FAILED_NOTICE = "Context compaction failed.";
-
-// A server that still answers health while a folder opens is setting up the
-// folder, not frozen, so the turn waits up to this bound. The bound is kept
-// from 1.18.35, which installed its plugin SDK into each new config folder
-// first: 50-83 s, measured 2026-10-15. 2.1.4 no longer does that (gate P5),
-// but at folder open it still imports the folder's .opencode/plugins and
-// starts its local MCP commands, with no time limit of its own. A slow 2.1.4
-// folder open was not measured.
-export const OPENCODE_FOLDER_SETUP_LIMIT_MS = 3 * 60_000;
 
 // Heartbeats keep a stream alive while the turn's session makes no progress,
 // for example after a sequence collision (upstream #53146) stops its writes.
@@ -179,51 +127,12 @@ export const OPENCODE_FOLDER_SETUP_LIMIT_MS = 3 * 60_000;
 // request of the turn waits for the member, the turn asks the server whether
 // the session still runs.
 export const OPENCODE_TURN_PROGRESS_CHECK_MS = 60_000;
-// Between turns, how long the stream stays open after the last background
-// work ended with no execution of the agent's session yet: the wake comes
-// right after the work's end (task be6635ff).
-export const OPENCODE_WAKE_WAIT_MS = 30_000;
-// A stream between turns that ends is opened again after this pause, at
-// most OPENCODE_WATCH_RETRIES times in a row.
-const OPENCODE_WATCH_RETRY_MS = 1_000;
-const OPENCODE_WATCH_RETRIES = 3;
 // The instruction entry that carries the agent's system prompt. 2.1.4 puts
 // it in the system message as <context key="isomux">, and a changed value
 // reaches the model at the next step as an update (2026-10-25). 2.1.4 takes
 // at most 256 KiB per entry and answers 413 above it; the system prompts of
 // this office's OpenCode agents were 19-41 KB on 2026-10-25.
 const OPENCODE_INSTRUCTIONS_KEY = "isomux";
-
-// A failure whose message is already member-facing copy. `detail` goes to
-// the service log only.
-class OpenCodeTurnFailure extends Error {
-  readonly detail?: OpenCodeSafetyPluginDetail;
-  constructor(
-    message: string,
-    options?: ErrorOptions & { detail?: OpenCodeSafetyPluginDetail },
-  ) {
-    super(message, options);
-    if (options?.detail) this.detail = options.detail;
-  }
-}
-
-// The folder setup bound passed on a server that answers health. The server
-// is not marked: other agents' turns on it are fine, and a replacement would
-// start the setup again.
-class OpenCodeFolderSetupFailure extends OpenCodeTurnFailure {}
-
-// The member stopped the turn before its prompt went out.
-class OpenCodeTurnStopped extends Error {}
-
-// A turn's first attempt, lost with its server, as its retry needs it.
-interface LostAttempt {
-  failure: string;
-  kind: OpenCodeTurnRetry["failure"];
-  at?: OpenCodeTurnStep;
-  serverPid: number;
-  // The id the attempt gave its input; null when no prompt went out.
-  input: string | null;
-}
 
 // The frames of a turn's session before its run does anything: the input is
 // queued, the run starts, and the session takes its instructions and model
@@ -236,255 +145,8 @@ export const RUN_START_FRAMES = new Set([
   "session.model.selected",
 ]);
 
-export type OpenCodeServerProbe =
-  "healthy" | "unhealthy" | "refused" | "silent";
-
-// providerExplains: the provider's own line follows, so this one does not
-// repeat that the provider refused.
-export function openCodeModelUnavailableFailure(
-  model: string,
-  providerExplains = false,
-): string {
-  return providerExplains
-    ? `OpenCode cannot use model \`${model}\`.`
-    : `OpenCode cannot use model \`${model}\`: the provider refused this model.`;
-}
-
-export function openCodeModelGoneFailure(model: string): string {
-  return `OpenCode no longer lists model \`${model}\`.`;
-}
-
-export const OPENCODE_EFFORT_CATALOG_UNAVAILABLE =
-  "OpenCode did not return its model list, so this turn runs at the model's default effort.";
-
-// The MCP server configs Isomux sent, per server process, folder and name:
-// a hash of url and headers, so a rotated header is sent again. Only a
-// cache: after an Isomux restart it is empty, and every server is sent again.
-const sentMcpServers = new WeakMap<
-  OpenCodeSupervisor,
-  { serverKey: string; sent: Map<string, string> }
->();
-
-function mcpServerHash(server: AgentMcpServer): string {
-  return createHash("sha256")
-    .update(
-      JSON.stringify([
-        server.url,
-        Object.entries(server.headers).sort(([a], [b]) => a.localeCompare(b)),
-      ]),
-    )
-    .digest("hex");
-}
-
-// The folders whose Isomux top layer was found, per server process (C3).
-const checkedConfigs = new WeakMap<
-  OpenCodeSupervisor,
-  { serverKey: string; folders: Set<string> }
->();
-
-export interface OpenCodeTransportOptions {
-  cwd: string;
-  model: string;
-  effort?: string;
-  // Administrative transports used only for history/fork operations have no
-  // prompt. Any transport that sends a turn must provide one.
-  systemPrompt?: string;
-  agentToken?: string;
-  agentId?: string;
-  authorityBroker?: OpenCodeAuthorityBroker;
-  agent?: string;
-  supervisor?: OpenCodeSupervisor;
-  sessionId?: string;
-  // The environment of the session's shell commands, from the env the
-  // agent's conversation started with (supervisor.toolEnvironment). Asked at
-  // each turn, since a member's host answers it; a rejection fails that turn.
-  toolEnvironment?: () => Promise<Record<string, string>>;
-  contractShapeSink?: (shape: string) => void;
-  safeErrorSink?: OpenCodeSafeErrorSink;
-  streamSilenceSink?: OpenCodeStreamSilenceSink;
-  streamDropSink?: OpenCodeStreamDropSink;
-  turnRetrySink?: OpenCodeTurnRetrySink;
-  completedStepSink?: (breakdown: OpenCodeContextBreakdown) => void;
-  eventStreamDeadlineMs?: number;
-  deadlineScheduler?: OpenCodeDeadlineScheduler;
-  // The policy check of a permission request. Default: off the office
-  // thread (safety-check-pool.ts); a test on a driven clock checks inline.
-  safetyCheck?: OpenCodeEvaluate;
-  // A session below standard (task e77304b1, backends/opencode/access.ts).
-  limited?: OpenCodeLimitedSession;
-  // Runs before the session is created or resumed: the empty folder, a move
-  // across the standard line. A throw fails the turn with its message.
-  prepare?: () => Promise<void>;
-}
-
-// What a session below standard runs with: its full rule list, at create and
-// at every agent switch, and its own MCP servers (the office one, with this
-// agent's token), which go into its own folder only. The checks before each
-// prompt refuse project config and a server named like the office one.
-export interface OpenCodeLimitedSession {
-  rules: OpenCodeRule[];
-  mcpServers: AgentMcpServer[];
-}
-
-export interface OpenCodeContextBreakdown {
-  totalTokens: number;
-  inputTokens: number;
-  outputTokens: number;
-  reasoningTokens: number;
-  cacheReadInputTokens: number;
-  cacheCreationInputTokens: number;
-}
-
-// A text part, or a file below standard: an inline image as a data: URI.
-export type OpenCodePromptPart =
-  | { type: "text"; text: string }
-  | { type: "file"; uri: string; mime: string; name: string };
-
-type EventSink = (event: NormalizedEvent) => void;
-
-export async function handleOpenCodePermission(
-  event: OpenCodePermissionEnvelope,
-  options: {
-    cwd: string;
-    autoApprove: boolean;
-    warningState: { shown: boolean };
-    reply: (reply: "once" | "reject", message?: string) => Promise<void>;
-    sink: EventSink;
-    evaluate?: OpenCodeEvaluate;
-    // A refusal of a call the chat shows: its refused card replaces the
-    // system line (task fcfffe51).
-    onRefusal?: (reason: string) => void;
-  },
-): Promise<"answered" | "prompt"> {
-  const result = await evaluateOpenCodePermission(
-    event,
-    options.cwd,
-    options.evaluate,
-  );
-  if (result.kind === "fail_open") {
-    if (!options.warningState.shown) {
-      options.warningState.shown = true;
-      options.sink({
-        kind: "system_text",
-        text: SAFETY_WARNING,
-      });
-    }
-    if (!options.autoApprove) return "prompt";
-    await options.reply("once");
-    return "answered";
-  }
-  if (result.decision.decision === "deny") {
-    // With a message, 2.1.4 fails only this tool with the reason, and the
-    // turn goes on (2026-10-25).
-    if (options.onRefusal) {
-      options.onRefusal(result.decision.reason);
-      await options.reply("reject", result.decision.reason);
-      return "answered";
-    }
-    await options.reply("reject", result.decision.reason);
-    options.sink({
-      kind: "system_text",
-      text: result.decision.reason,
-    });
-    return "answered";
-  }
-  if (options.autoApprove) {
-    await options.reply("once");
-    return "answered";
-  }
-  return "prompt";
-}
-
-interface TrackedTool {
-  callId: string;
-  name: string;
-  input: Record<string, unknown>;
-  callEmitted: boolean;
-  terminal: boolean;
-  calledAt?: number;
-  // The shell command a shell tool runs, from its progress frame.
-  shellId?: string;
-}
-
-// What a turn's shell sweep may remove: the running shells of these sessions
-// that started at or after since, except the kept ones.
-interface ShellSweepScope {
-  sessions: Set<string>;
-  kept: Set<string>;
-  since: number;
-}
-
-function toolCall(tool: TrackedTool): NormalizedEvent {
-  return {
-    kind: "tool_call",
-    toolUseId: tool.callId,
-    name: tool.name,
-    input: tool.input,
-  };
-}
-
-export function interruptedToolResults(
-  tools: Iterable<TrackedTool>,
-): NormalizedEvent[] {
-  const results: NormalizedEvent[] = [];
-  for (const tool of tools) {
-    if (!tool.terminal) {
-      tool.terminal = true;
-      if (!tool.callEmitted) {
-        tool.callEmitted = true;
-        results.push(toolCall(tool));
-      }
-      results.push({
-        kind: "tool_result",
-        toolUseId: tool.callId,
-        content: "Tool interrupted.",
-        isError: true,
-      });
-    }
-  }
-  return results;
-}
-
-// The state of one turn that the stream loop and send() share.
-export interface TurnInput {
-  // The id of the prompt's input, from the prompt answer. null until then.
-  id: string | null;
-  // The turn's busy period began: OpenCode delivered this turn's input.
-  armed: boolean;
-  // The server time of that delivery, for "idle after the prompt".
-  deliveredAt?: number;
-  // Frames that come before the prompt answer, in order: the deliveries and
-  // the terminal frames of the session, decided once the id is known.
-  early: Array<
-    | { kind: "delivered"; id: string; at?: number }
-    | { kind: "terminal"; frame: Record<string, unknown> }
-  >;
-  // Isomux rejected a request of the turn's own session without a message.
-  // 2.6.6 then ends the busy period as interrupted/user (2.4.4: /shutdown,
-  // T3), which a member's Deny on 1.18.35 ended as completed (2026-10-25).
-  rejected: boolean;
-  // Those rejects still in flight. Each sets rejected once OpenCode takes
-  // it, and the interrupted frame can come before the reply's answer.
-  rejecting: Array<Promise<void>>;
-  // Wakes the loop when the id arrives, to decide the early frames.
-  onId?: () => void;
-}
-
-export class OpenCodeTransport {
-  private readonly supervisor: OpenCodeSupervisor;
-  private readonly cwd: string;
-  private readonly model: string;
-  private readonly effort: string;
-  private readonly systemPrompt: string | undefined;
-  private readonly agentToken: string | undefined;
-  private readonly agentId: string | undefined;
-  private readonly authorityBroker: OpenCodeAuthorityBroker;
-  private readonly agent: string | undefined;
-  private readonly resumedSessionId?: string;
+export class OpenCodeTransport extends OpenCodeBackground {
   private readonly toolEnvironment?: () => Promise<Record<string, string>>;
-  // What the last turn's "environment" step sent, for its subagents.
-  private turnEnvironment: Record<string, string> | null = null;
-  private readonly contractShapeSink?: (shape: string) => void;
   private readonly safeErrorSink?: OpenCodeSafeErrorSink;
   private readonly streamSilenceSink?: OpenCodeStreamSilenceSink;
   private readonly streamDropSink?: OpenCodeStreamDropSink;
@@ -492,100 +154,21 @@ export class OpenCodeTransport {
   private readonly completedStepSink?: (
     breakdown: OpenCodeContextBreakdown,
   ) => void;
-  private readonly eventStreamDeadlineMs: number;
-  private readonly deadlineScheduler: OpenCodeDeadlineScheduler;
-  private readonly safetyCheck: OpenCodeEvaluate | undefined;
-  private lease: OpenCodeLease | null = null;
-  private prefetchedCatalog: {
-    serverKey: string;
-    load: Promise<DiscoveredOpenCodeModel[]>;
-  } | null = null;
-  private sessionId: string | null = null;
-  // The agent the session runs with, as far as this transport set it: the
-  // create value, or the last switch. null for a resumed session, whose
-  // stored agent can be another mode's (2.1.4's prompt has no agent field).
-  private sessionAgent: string | null = null;
-  private initializing: Promise<{
-    sessionId: string;
-    settle: () => void;
-  }> | null = null;
   private abortController: AbortController | null = null;
-  private activeTurn = false;
   private abortRequested = false;
-  private stopPreStreamWait: (() => void) | null = null;
-  private folderSetupNoticeShown = false;
   // Set when this turn's prompt request starts. A later mark for a server
   // that stopped answering replaces it even while other turns run on it.
   private promptSent = false;
   // The open turn's end has begun (its terminal frame arrived): a steer
   // admitted now could only wait for the next turn, so steer() refuses it.
   private turnClosing = false;
-  private promptSentAt = 0;
-  private turnInput: TurnInput = {
-    id: null,
-    armed: false,
-    early: [],
-    rejected: false,
-    rejecting: [],
-  };
-  // A failed turn's session stop that is still in flight. The next prompt
-  // waits on it, so that the late interrupt does not stop the next turn.
-  private sessionStop: Promise<void> | null = null;
-  // Open permission requests: request id -> OpenCode session id. OpenCode
-  // runs the tool calls of one step in parallel, and each can ask at once.
-  private pendingPermissions = new Map<string, string>();
   // Agent steers admitted into OpenCode's inbox that it has not delivered
   // yet: the inbox id (msg_<steerId>, chosen here so the delivered frame is
   // recognized even when it outruns the admit's answer) -> the orchestrator's
   // steer id and the admit, which a cancel waits on so it never races it.
-  private readonly pendingSteers = new Map<
-    string,
-    { steerId: string; admitted: Promise<boolean> }
-  >();
+  private readonly pendingSteers = new Map<string, PendingSteer>();
   // The open turn's question forms: form id -> session id.
   private openForms = new Map<string, string>();
-  // The open turn's subagent sessions, nested ones included, and the ones of
-  // earlier turns that still run in the background.
-  private subagentSessions = new Set<string>();
-  // The adapter's sink, for what OpenCode does between turns.
-  private sessionSink: EventSink | null = null;
-  // The background work of the agent's session and its subagents, as the
-  // desk lists it: agent:<child session>, command:<shell id>, job:<job id>.
-  // Since 2.4.4 every subagent runs in the background, and the end of any of
-  // this work wakes the agent's session (task be6635ff).
-  private background = new Map<string, ReportedBackgroundTask>();
-  // A subagent's running job, by child session: a stop cancels the job. A
-  // subagent that a report woke runs with no job.
-  private childJobs = new Map<string, string>();
-  // A subagent's parent session: 2.6.6 lets a subagent start its own, and
-  // the end of one wakes its parent (task d4f350f0).
-  private childParents = new Map<string, string>();
-  // A subagent's label by its entry's key, for when it runs again.
-  private childLabels = new Map<string, string>();
-  // Subagents on the list because the end of one of theirs wakes them, until
-  // they start: the wait that takes one off when it does not.
-  private childWakes = new Map<string, unknown>();
-  // Entries whose label is the fallback: no title or description yet.
-  private fallbackLabels = new Set<string>();
-  private readonly stoppedSubagents: StoppedSubagents;
-  // A turn ended while subagents run on: its lease turn and its authority
-  // binding stay until the last one ends, as on 2.2.7, where the child ran
-  // inside the turn (releaseChildHold).
-  private childHold = false;
-  private reportedBackground = "[]";
-  // When background work last ended: its wake can still come.
-  private backgroundEndedAt = 0;
-  // The stream read between turns (watchBackground).
-  private watcher: AbortController | null = null;
-  // A turn of OpenCode's own, from the start of the execution Isomux did not
-  // send to its end.
-  private engineTurnRun: Promise<void> | null = null;
-  // The shells the open turn's tools moved to the background, or that ended
-  // with their tool. A stop does not remove them.
-  private keptShells = new Set<string>();
-  // The open turn's sink, so a request that OpenCode closes outside a member
-  // answer can be withdrawn from the orchestrator.
-  private turnSink: EventSink | null = null;
   // The open turn did something a second prompt could repeat or contradict:
   // a frame of its run beyond the input's queueing, or a steer (task
   // 824be3df). Only a turn without one is retried.
@@ -595,253 +178,15 @@ export class OpenCodeTransport {
   private retrying = false;
   // A failed turn's input that may still be a pending inbox row.
   private staleInput: { id: string } | null = null;
-  // Restarts the open turn's progress check after a member answer.
-  private resumeProgressCheck: (() => void) | null = null;
-  private closed = false;
-  private authorityBinding: OpenCodeAuthorityBinding | null = null;
-  private readonly limited: OpenCodeLimitedSession | undefined;
-  private readonly prepare: (() => Promise<void>) | undefined;
 
   constructor(options: OpenCodeTransportOptions) {
-    this.supervisor = options.supervisor ?? openCodeSupervisor;
-    this.cwd = options.cwd;
-    this.model = options.model;
-    this.effort = options.effort ?? DEFAULT_EFFORT;
-    this.agentToken = options.agentToken;
-    this.agentId = options.agentId;
-    this.authorityBroker = options.authorityBroker ?? openCodeAuthorityBroker;
-    if (this.agentToken && this.agentId) {
-      this.authorityBinding = this.authorityBroker.bind(
-        this.agentId,
-        this.agentToken,
-      );
-    }
-    const binding = this.authorityBinding;
-    this.systemPrompt =
-      binding && options.systemPrompt !== undefined
-        ? fillAuthority(options.systemPrompt, binding)
-        : options.systemPrompt;
-    this.agent = options.agent;
-    this.resumedSessionId = options.sessionId;
+    super(options);
     this.toolEnvironment = options.toolEnvironment;
-    this.contractShapeSink = options.contractShapeSink;
     this.safeErrorSink = options.safeErrorSink;
     this.streamSilenceSink = options.streamSilenceSink;
     this.streamDropSink = options.streamDropSink;
     this.turnRetrySink = options.turnRetrySink;
     this.completedStepSink = options.completedStepSink;
-    this.eventStreamDeadlineMs =
-      options.eventStreamDeadlineMs ?? OPENCODE_EVENT_STREAM_DEADLINE_MS;
-    this.deadlineScheduler = options.deadlineScheduler ?? realDeadlineScheduler;
-    this.stoppedSubagents = new StoppedSubagents(
-      (path, init) => this.request(path, init),
-      this.deadlineScheduler,
-      this.eventStreamDeadlineMs,
-    );
-    this.safetyCheck = options.safetyCheck;
-    this.limited = options.limited;
-    this.prepare = options.prepare;
-  }
-
-  // The rules a session of `agent` gets at create and at a switch.
-  private sessionRules(agent: string): OpenCodeRule[] {
-    return this.limited ? this.limited.rules : openCodeAgentRules(agent);
-  }
-
-  async getModelContextLimit(): Promise<number | null> {
-    return (await this.getModelLimits())?.context ?? null;
-  }
-
-  // The chosen model's limits from the kept catalog, or null when the
-  // catalog gives it no context limit.
-  async getModelLimits(): Promise<{
-    context: number;
-    input?: number;
-  } | null> {
-    const models = await this.outsideTurn(() => this.catalog().catch(() => []));
-    const model = models.find((entry) => entry.id === this.model);
-    if (model?.contextLimit === undefined) return null;
-    return {
-      context: model.contextLimit,
-      ...(model.inputLimit !== undefined ? { input: model.inputLimit } : {}),
-    };
-  }
-
-  modelId(): string {
-    return this.model;
-  }
-
-  // The agent this transport's mode runs with: build for a normal session.
-  private modeAgent(): string {
-    return this.agent ?? "build";
-  }
-
-  private catalog(): Promise<DiscoveredOpenCodeModel[]> {
-    if (!this.lease)
-      return Promise.reject(
-        new Error("OpenCode transport is not initialized."),
-      );
-    return keptCatalog(
-      this.supervisor,
-      this.lease,
-      this.cwd,
-      this.deadlineScheduler,
-    );
-  }
-
-  // The variant for the chosen effort on the server that receives the
-  // prompt, or the notice that this turn runs at the model's default effort.
-  private async resolveEffort(): Promise<{
-    variant?: EffortLevel;
-    notice?: string;
-  }> {
-    const lease = this.lease!;
-    for (;;) {
-      const serverKey = lease.serverKey;
-      // A turn makes one catalog request at most: a failed prefetch for this
-      // server is the answer, not a reason to load again.
-      const prefetch = this.prefetchedCatalog;
-      this.prefetchedCatalog = null;
-      const resolved = await this.effortFrom(
-        prefetch && prefetch.serverKey === serverKey
-          ? prefetch.load
-          : this.catalog(),
-      );
-      if (lease.serverKey === serverKey) return resolved;
-    }
-  }
-
-  private async effortFrom(
-    catalog: Promise<DiscoveredOpenCodeModel[]>,
-  ): Promise<{ variant?: EffortLevel; notice?: string }> {
-    let models: DiscoveredOpenCodeModel[];
-    try {
-      models = await this.withinCatalogWait(catalog);
-    } catch {
-      return { notice: OPENCODE_EFFORT_CATALOG_UNAVAILABLE };
-    }
-    const levels: string[] =
-      models
-        .find((model) => model.id === this.model)
-        ?.supportedEfforts.map((option) => option.level) ?? [];
-    if (levels.includes(this.effort))
-      return { variant: this.effort as EffortLevel };
-    // A model without variants has no effort to honor (the dialogs hide the
-    // field), and a model missing from the catalog fails at the prompt.
-    if (levels.length === 0) return {};
-    return { notice: effortUnavailableNotice(this.model, this.effort) };
-  }
-
-  // One initialization at a time, so one lease. The caller whose initialize
-  // acquires owns the hold that acquire takes and ends it with the settle it
-  // gets back. A caller that waited for another one's initialization runs as
-  // on an initialized transport: no hold outside a turn, and a turn takes its
-  // own at beginTurn. A failed initialization ends its own hold.
-  private async initialize(
-    sink: EventSink,
-    withinTurn = false,
-    onStep?: (step: OpenCodeTurnStep) => void,
-  ): Promise<{ sessionId: string; settle: () => void }> {
-    if (this.sessionId) return { sessionId: this.sessionId, settle: () => {} };
-    onStep?.("acquire");
-    while (this.initializing) {
-      await this.initializing.catch(() => {});
-      if (this.sessionId) {
-        sink({
-          kind: "system_init",
-          sessionId: this.sessionId,
-          model: this.model,
-        });
-        return { sessionId: this.sessionId, settle: () => {} };
-      }
-    }
-    if (this.closed) throw new Error("OpenCode transport is closed.");
-    const run = (async () => {
-      try {
-        return await this.openSession(sink, withinTurn, onStep);
-      } finally {
-        this.initializing = null;
-      }
-    })();
-    this.initializing = run;
-    return run;
-  }
-
-  private async openSession(
-    sink: EventSink,
-    withinTurn: boolean,
-    onStep?: (step: OpenCodeTurnStep) => void,
-  ): Promise<{ sessionId: string; settle: () => void }> {
-    if (this.prepare) {
-      onStep?.("access");
-      try {
-        await this.prepare();
-      } catch (error) {
-        throw new OpenCodeTurnFailure(
-          error instanceof Error && error.message
-            ? error.message
-            : "Isomux could not prepare this agent's OpenCode session.",
-          { cause: error },
-        );
-      }
-    }
-    const lease = await this.supervisor.acquire();
-    // close() ran during the acquire and had no lease to release.
-    if (this.closed) {
-      lease.release();
-      throw new Error("OpenCode transport is closed.");
-    }
-    // An initialization that failed after its acquire left its lease.
-    this.lease?.release();
-    this.lease = lease;
-    const settle = () => lease.settle();
-    try {
-      // A turn-sending transport loads the catalog alongside the session.
-      if (this.systemPrompt !== undefined) {
-        const load = this.catalog();
-        load.catch(() => {});
-        this.prefetchedCatalog = { serverKey: lease.serverKey, load };
-      }
-      let sessionId: string;
-      if (this.resumedSessionId) {
-        sessionId = this.resumedSessionId;
-      } else {
-        onStep?.("session");
-        const agent = this.modeAgent();
-        const init = {
-          method: "POST",
-          // C1: the agent and its full rule list. The location has no
-          // workspace: 2.1.4 then runs shell commands with the session's
-          // environment (core/src/shell.ts:268-272).
-          body: JSON.stringify({
-            title: "Isomux OpenCode session",
-            location: { directory: this.cwd },
-            agent,
-            permissions: this.sessionRules(agent),
-          }),
-        };
-        const body = allowSession(
-          withinTurn
-            ? await this.withinDeadline(
-                (signal) =>
-                  this.request("/api/session", { ...init, signal }).then((r) =>
-                    r.json(),
-                  ),
-                { notice: sink },
-              )
-            : await this.request("/api/session", init).then((r) => r.json()),
-        );
-        this.contractShapeSink?.("http:session:{data:{id:string}}");
-        sessionId = body.id;
-        this.sessionAgent = agent;
-      }
-      this.sessionId = sessionId;
-      sink({ kind: "system_init", sessionId, model: this.model });
-      return { sessionId, settle };
-    } catch (error) {
-      settle();
-      throw error;
-    }
   }
 
   // A turn's sink: the turn's end (its usage, the requests it leaves, its
@@ -1303,18 +648,29 @@ export class OpenCodeTransport {
           });
         }
         if (stale()) return;
+        const folder: FolderAccess = {
+          supervisor: this.supervisor,
+          lease: this.lease!,
+          cwd: this.cwd,
+          limited: this.limited,
+          eventStreamDeadlineMs: this.eventStreamDeadlineMs,
+          stopped: () => this.abortRequested,
+          request: (path, init) => this.request(path, init),
+          withinDeadline: (work, options) => this.withinDeadline(work, options),
+          pause: (ms, signal) => this.pause(ms, signal),
+        };
         step = "mcp";
-        await this.syncMcpServers(controller.signal, emitHere);
+        await syncMcpServers(folder, controller.signal, emitHere);
         if (stale()) return;
         step = "config";
-        await this.requireIsomuxConfig(controller.signal, emitHere);
+        await requireIsomuxConfig(folder, controller.signal, emitHere);
         if (stale()) return;
         step = "safety_plugin";
-        await this.requireSafetyPlugin(controller.signal, emitHere);
+        await requireSafetyPlugin(folder, controller.signal, emitHere);
         if (stale()) return;
         if (this.limited) {
           step = "access";
-          await this.requireLimitedFolder(controller.signal, emitHere);
+          await requireLimitedFolder(folder, controller.signal, emitHere);
           if (stale()) return;
         }
         // After beginTurn and recovery, which can each replace the server.
@@ -1586,25 +942,6 @@ export class OpenCodeTransport {
     await this.cancelPendingInput(sessionId, stale.id).catch(() => undefined);
   }
 
-  // Waits up to the stream deadline for a failed turn's session stop. A
-  // stop request to a server that froze must not hold the next turn.
-  private async previousSessionStop(): Promise<void> {
-    const stop = this.sessionStop;
-    if (!stop) return;
-    let timer: unknown;
-    const bound = new Promise<void>((resolve) => {
-      timer = this.deadlineScheduler.setTimeout(
-        resolve,
-        this.eventStreamDeadlineMs,
-      );
-    });
-    try {
-      await Promise.race([stop, bound]);
-    } finally {
-      this.deadlineScheduler.clearTimeout(timer);
-    }
-  }
-
   // An agent steer into the running turn, through OpenCode's own inbox
   // (internal-docs/steer-delivery-design.md §3.5, probed on 2.2.5).
   // delivery:"steer" makes the run promote the text at its next step
@@ -1625,99 +962,12 @@ export class OpenCodeTransport {
       return false;
     const inboxId = `msg_${steerId}`;
     this.turnEffect = true;
-    const admitted = this.admitSteer(inboxId, text);
+    const admitted = admitSteer(this.steerAccess(), inboxId, text);
     this.pendingSteers.set(inboxId, { steerId, admitted });
     if (await admitted) return true;
     const entry = this.pendingSteers.get(inboxId);
     if (entry?.admitted === admitted) this.pendingSteers.delete(inboxId);
     return false;
-  }
-
-  private async admitSteer(inboxId: string, text: string): Promise<boolean> {
-    if (!this.sessionId) return false;
-    try {
-      const response = await this.request(
-        `/api/session/${encodeURIComponent(this.sessionId)}/prompt`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            id: inboxId,
-            text,
-            delivery: "steer",
-            resume: false,
-          }),
-        },
-      );
-      const data = asRecord(asRecord(await response.json()).data);
-      // The admit must carry the id this transport chose: the delivered
-      // frame and the cancel both key on it. A duplicate id is a 409 the
-      // catch below turns into a refusal.
-      if (stringField(data, "id") !== inboxId) return false;
-      this.contractShapeSink?.("http:prompt:{data:{id:string}}");
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  // Every steer this turn admitted that OpenCode has not delivered: cancel
-  // its inbox row, so no later run promotes it after the orchestrator
-  // released the items to the flush (a duplicate for the model). The cancel
-  // route answers 204 for every row of an existing session - it swallows the
-  // conflict of a delivered or unknown one (2.2.5
-  // server/src/handlers/session.ts, session.inbox.cancel) - so the pending
-  // list decides first: a row still listed is cancelled; a row gone from it
-  // was promoted into the run, which is the delivery this stream missed and
-  // is reported as such. Runs at the terminal frame, before the completion
-  // is emitted: the run has stopped and only Isomux wakes the session, so the
-  // list cannot change between the read and the cancel. Also runs before the
-  // next turn's prompt, and after the interrupt on the failed turn's stop
-  // chain and on close(). 2.2.5 answers the interrupt before the run stops,
-  // so there a promote in flight can commit after the read, and the flush
-  // sends its items again (at-least-once, steer-delivery-design.md §3.1).
-  private async cancelPendingSteers(): Promise<void> {
-    if (this.pendingSteers.size === 0) return;
-    const entries = [...this.pendingSteers.entries()];
-    this.pendingSteers.clear();
-    const sessionId = this.sessionId;
-    if (!sessionId) return;
-    const session = encodeURIComponent(sessionId);
-    await Promise.all(
-      entries.map(async ([inboxId, entry]) => {
-        if (!(await entry.admitted)) return;
-        let pending = false;
-        try {
-          const list = listData(
-            await this.request(`/api/session/${session}/inbox`).then((r) =>
-              r.json(),
-            ),
-          );
-          pending = list.some(
-            (row) => stringField(asRecord(row), "id") === inboxId,
-          );
-        } catch {
-          // A list this turn cannot read leaves the items to the flush.
-          return;
-        }
-        if (!pending) {
-          this.turnSink?.({
-            kind: "steer_delivered",
-            steerId: entry.steerId,
-          });
-          return;
-        }
-        try {
-          await this.request(
-            `/api/session/${session}/inbox/${encodeURIComponent(inboxId)}`,
-            { method: "DELETE" },
-          );
-        } catch {
-          // Best effort: a row this cancel missed is promoted by the next
-          // run, which the flush's copy then duplicates (at-least-once, the
-          // policy of §3.1).
-        }
-      }),
-    );
   }
 
   async abort(): Promise<void> {
@@ -1754,90 +1004,6 @@ export class OpenCodeTransport {
     // still be in flight.
   }
 
-  async approve(approvalId: string, decision: ApprovalDecision): Promise<void> {
-    const sessionId = this.pendingPermissions.get(approvalId);
-    if (!sessionId || !this.ownsSession(sessionId)) return;
-    // C2: Isomux never sends "always", which 2.1.4 saves for the whole
-    // project (gate P2). OpenCode agents offer Allow once and Deny only, so
-    // no session rule list changes.
-    if (decision.kind !== "allow_once" && decision.kind !== "deny") {
-      throw new Error("OpenCode supports Allow once and Deny.");
-    }
-    // Out of the map while the reply is in flight, so an abort cannot answer
-    // it a second time.
-    this.pendingPermissions.delete(approvalId);
-    this.resumeProgressCheck?.();
-    try {
-      await this.replyPermission(
-        sessionId,
-        approvalId,
-        decision.kind === "allow_once" ? "once" : "reject",
-        decision.kind === "deny" ? decision.reason : undefined,
-      );
-    } catch (err) {
-      // Another reject of the session closed the request first: 2.1.4
-      // answers 404, and the request is gone (2026-10-25).
-      if (asRecord(err).statusCode === 404) return;
-      // OpenCode did not take the answer, so the request is still open,
-      // unless its turn ended meanwhile.
-      if (this.activeTurn && this.ownsSession(sessionId))
-        this.pendingPermissions.set(approvalId, sessionId);
-      throw err;
-    }
-    // Only after OpenCode took the reject: it closes every open request of
-    // the session, so none of the others can be answered after it.
-    if (decision.kind === "deny") this.forgetPermissions(sessionId);
-  }
-
-  async getSessionMessages(): Promise<NormalizedMessage[]> {
-    return this.outsideTurn(async (sessionId) => {
-      const messages = allowMessages(await this.readMessages(sessionId));
-      this.contractShapeSink?.("http:message:list");
-      return messages;
-    });
-  }
-
-  // Every item of a session, oldest first. T7: 2.1.4 refuses a cursor
-  // together with an order, so later pages name the cursor only.
-  private async readMessages(
-    sessionId: string,
-    signal?: AbortSignal,
-  ): Promise<unknown[]> {
-    const items: unknown[] = [];
-    const path = `/api/session/${encodeURIComponent(sessionId)}/message`;
-    let query = "?limit=200&order=asc";
-    for (;;) {
-      const body = asRecord(
-        await this.request(`${path}${query}`, signal ? { signal } : {}).then(
-          (r) => r.json(),
-        ),
-      );
-      const page: unknown = body.data;
-      if (!Array.isArray(page))
-        throw new Error("OpenCode returned an invalid message list.");
-      items.push(...(page as unknown[]));
-      const next = stringField(asRecord(body.cursor), "next");
-      if (!next || page.length === 0) return items;
-      query = `?cursor=${encodeURIComponent(next)}&limit=200`;
-    }
-  }
-
-  // OpenCode copies the messages before messageId; null copies them all.
-  async forkAtMessage(messageId: string | null): Promise<string> {
-    return this.outsideTurn(async (sessionId) => {
-      const response = await this.request(
-        `/api/session/${encodeURIComponent(sessionId)}/fork`,
-        {
-          method: "POST",
-          body: JSON.stringify(messageId === null ? {} : { before: messageId }),
-        },
-      );
-      const child = allowSession(await response.json()).id;
-      this.contractShapeSink?.("http:fork:{data:{id:string}}");
-      return child;
-    });
-  }
-
   // Of these inputs (their prompt ids), the ones the conversation holds.
   // Each other one is withdrawn from the inbox, where a frozen server keeps
   // an answered input that a later prompt would promote. A failed read or
@@ -1863,607 +1029,7 @@ export class OpenCodeTransport {
     }
   }
 
-  async deleteSession(): Promise<void> {
-    await this.outsideTurn(async (sessionId) => {
-      await this.request(`/api/session/${encodeURIComponent(sessionId)}`, {
-        method: "DELETE",
-      });
-    });
-  }
-
-  // Work outside a turn keeps the hold its acquire took until it ends, so a
-  // pending server replacement waits for it. A transport that already has
-  // its session took no new hold.
-  private async outsideTurn<T>(
-    work: (sessionId: string) => Promise<T>,
-  ): Promise<T> {
-    const { sessionId, settle } = await this.initialize(() => undefined);
-    try {
-      return await work(sessionId);
-    } finally {
-      settle();
-    }
-  }
-
-  // Read when the turn stops, before the next turn clears its state.
-  private shellSweepScope(): ShellSweepScope {
-    return {
-      sessions: new Set([
-        ...(this.sessionId ? [this.sessionId] : []),
-        ...this.subagentSessions,
-      ]),
-      kept: new Set(this.keptShells),
-      since: this.promptSentAt,
-    };
-  }
-
-  // OpenCode 2.1.4 can end a stopped turn and leave its shell command
-  // running: a stop that lands after the spawn, before the shell tool sets
-  // up its cancel, ends the tool and not the process (task 1c6c1b25). So a
-  // stop removes the turn's running shells, and keeps the ones its tools
-  // moved to the background and those of other sessions or earlier turns.
-  // OpenCode adds a shell to the list once its spawn returns; a spawn still
-  // pending at the end of the busy period can add it after this read, and
-  // no 2.1.4 signal orders the two. Errors are dropped, as for the stop.
-  private async sweepLeakedShells(scope: ShellSweepScope): Promise<void> {
-    const bounded = new AbortController();
-    const timer = this.deadlineScheduler.setTimeout(
-      () => bounded.abort(),
-      this.eventStreamDeadlineMs,
-    );
-    try {
-      const rows = listData(
-        await this.request(folderPath("/api/shell", this.cwd), {
-          signal: bounded.signal,
-        }).then((response) => response.json()),
-      ).map(asRecord);
-      const leaked = rows.flatMap((row) => {
-        const id = stringField(row, "id");
-        const session = stringField(asRecord(row.metadata), "sessionID");
-        const started = numberField(asRecord(row.time), "started");
-        return id &&
-          row.status === "running" &&
-          session &&
-          scope.sessions.has(session) &&
-          started !== null &&
-          started >= scope.since &&
-          !scope.kept.has(id)
-          ? [id]
-          : [];
-      });
-      await Promise.all(
-        leaked.map((id) =>
-          this.request(
-            folderPath(`/api/shell/${encodeURIComponent(id)}`, this.cwd),
-            { method: "DELETE", signal: bounded.signal },
-          ).catch(() => undefined),
-        ),
-      );
-    } catch {
-      // The stop stands without the sweep. A server that stopped took its
-      // shells with it.
-    } finally {
-      this.deadlineScheduler.clearTimeout(timer);
-    }
-  }
-
-  // A subagent session of the agent's that runs in the background.
-  private liveChild(sessionId: string): boolean {
-    return (
-      sessionId !== this.sessionId && this.background.has(`agent:${sessionId}`)
-    );
-  }
-
-  private liveChildren(): string[] {
-    return [...this.background.keys()].flatMap((key) => childOf(key) ?? []);
-  }
-
-  // Background shells stay (task 1c6c1b25); their end shows as a turn of
-  // OpenCode's own.
-  private async stopChildren(children: string[]): Promise<void> {
-    if (children.length === 0 || !this.sessionId) return;
-    const parents = children.flatMap((child) => this.parentsOf(child));
-    await this.stoppedSubagents.stop(
-      this.sessionId,
-      children,
-      parents,
-      this.childJobs,
-    );
-  }
-
-  // The live subagents, off the desk's list: a stop ends them, and no wake
-  // is waited for.
-  private takeLiveChildren(): string[] {
-    const children = this.liveChildren();
-    this.stoppedSubagents.add(
-      children.flatMap((child) => [child, ...this.parentsOf(child)]),
-    );
-    for (const child of children) this.dropBackground(`agent:${child}`);
-    this.reportBackground();
-    this.releaseChildHold();
-    return children;
-  }
-
-  // The subagents between a subagent and the agent's session, nearest first.
-  private parentsOf(child: string): string[] {
-    const parents: string[] = [];
-    let parent = this.childParents.get(child);
-    while (parent && parent !== this.sessionId && !parents.includes(parent)) {
-      parents.push(parent);
-      parent = this.childParents.get(parent);
-    }
-    return parents;
-  }
-
-  // The last subagent ended after its turn: the turn's lease turn and
-  // authority binding end now.
-  private releaseChildHold(): void {
-    if (
-      !this.childHold ||
-      this.activeTurn ||
-      this.engineTurnRun ||
-      this.liveChildren().length > 0
-    )
-      return;
-    this.childHold = false;
-    this.authorityBinding?.deactivate();
-    this.lease?.endTurn();
-  }
-
-  private addBackground(key: string, task: ReportedBackgroundTask): void {
-    if (this.stoppedSubagents.has(childOf(key) ?? "")) return;
-    const known = this.background.get(key);
-    if (!task.label) task = { ...task, label: this.childLabels.get(key) ?? "" };
-    // A label read later replaces only the fallback of an entry that had
-    // none.
-    if (known && (!this.fallbackLabels.has(key) || task.label === "")) return;
-    if (task.label) this.fallbackLabels.delete(key);
-    else this.fallbackLabels.add(key);
-    if (task.kind === "agent" && task.label)
-      this.childLabels.set(key, task.label);
-    this.background.set(key, {
-      ...task,
-      label: task.label || (task.kind === "agent" ? "subagent" : task.kind),
-    });
-    this.reportBackground();
-  }
-
-  // The work ended by itself: its end wakes the session that started it.
-  private endBackground(key: string): void {
-    if (!this.dropBackground(key)) return;
-    this.backgroundEndedAt = Date.now();
-    this.expectParentWake(childOf(key));
-    this.reportBackground();
-    this.releaseChildHold();
-  }
-
-  private dropBackground(key: string): boolean {
-    this.fallbackLabels.delete(key);
-    this.clearChildWake(childOf(key));
-    return this.background.delete(key);
-  }
-
-  // A subagent of a subagent ended: the parent runs again at once, so it
-  // takes the ended one's place on the list. The desk and the hold
-  // (releaseChildHold) see no gap.
-  private expectParentWake(child: string | null): void {
-    const parent = child && this.parentsOf(child)[0];
-    if (!parent || this.background.has(`agent:${parent}`)) return;
-    this.childRuns(parent);
-    if (!this.background.has(`agent:${parent}`)) return;
-    this.childWakes.set(
-      parent,
-      this.deadlineScheduler.setTimeout(() => {
-        this.childWakes.delete(parent);
-        this.endBackground(`agent:${parent}`);
-      }, OPENCODE_WAKE_WAIT_MS),
-    );
-  }
-
-  private clearChildWake(child: string | null): void {
-    if (!child) return;
-    this.deadlineScheduler.clearTimeout(this.childWakes.get(child));
-    this.childWakes.delete(child);
-  }
-
-  // The desk's list of background work, sent when it changes.
-  private reportBackground(): void {
-    const tasks = [...this.background].map(([id, task]) => ({ ...task, id }));
-    const reported = JSON.stringify(tasks);
-    if (reported === this.reportedBackground) return;
-    this.reportedBackground = reported;
-    this.sessionSink?.({ kind: "background_tasks", tasks });
-  }
-
-  // A subagent session that runs: an adopted one, or one that runs again.
-  private childRuns(sessionId: string, label = "", parent?: string): void {
-    if (parent) this.childParents.set(sessionId, parent);
-    if (this.stoppedSubagents.has(sessionId)) return;
-    this.adoptSubagent(sessionId);
-    this.addBackground(`agent:${sessionId}`, {
-      id: sessionId,
-      kind: "agent",
-      label,
-    });
-  }
-
-  // What a frame says about the background work, in a turn and between
-  // turns: a job's start or end (experimental.job.updated, owner =
-  // sessionID), a subagent's run and its end, and the synthetic item that
-  // reports an end to the agent's session.
-  private trackBackground(type: string, data: Record<string, unknown>): void {
-    if (type === "experimental.job.updated") {
-      const info = asRecord(data.info);
-      const owner = stringField(info, "sessionID");
-      if (!owner || !this.ownsSession(owner)) return;
-      const entry = this.jobEntry(info);
-      if (!entry) return;
-      if (info.status !== "running") {
-        const child = stringField(info, "childSessionID");
-        if (child && this.childJobs.get(child) === info.id)
-          this.childJobs.delete(child);
-        this.endBackground(entry.key);
-      } else this.addBackground(entry.key, entry.task);
-      return;
-    }
-    const session = stringField(data, "sessionID");
-    if (!session) return;
-    if (session !== this.sessionId) {
-      if (
-        type === "session.inbox.enqueued" &&
-        this.stoppedSubagents.reopenedBy(session, data)
-      )
-        this.childRuns(session);
-      if (!this.subagentSessions.has(session)) return;
-      if (type === "session.execution.started") {
-        this.clearChildWake(session);
-        this.childRuns(session);
-      } else if (TERMINAL_FRAMES.has(type))
-        this.endBackground(`agent:${session}`);
-      return;
-    }
-    if (type !== "session.inbox.enqueued") return;
-    const item = asRecord(data.item);
-    if (item.type !== "synthetic") return;
-    const metadata = asRecord(asRecord(item.payload).metadata);
-    const shell = stringField(metadata, "shellID");
-    if (metadata.source === "shell" && shell)
-      this.endBackground(`command:${shell}`);
-    const child = stringField(metadata, "childID");
-    if (metadata.source === "subagent" && child)
-      this.endBackground(`agent:${child}`);
-  }
-
-  // A job of GET /api/experimental/job or experimental.job.updated as an
-  // entry of the desk's list; a subagent's child is adopted.
-  private jobEntry(
-    info: Record<string, unknown>,
-  ): { key: string; task: ReportedBackgroundTask } | null {
-    const id = stringField(info, "id");
-    if (!id) return null;
-    const title = stringField(info, "title") ?? "";
-    if (info.kind === "subagent") {
-      const child = stringField(info, "childSessionID");
-      if (!child) return null;
-      const owner = stringField(info, "sessionID");
-      if (owner && owner !== child) {
-        this.childParents.set(child, owner);
-        // A listed job can name a parent whose own frames were lost.
-        if (owner !== this.sessionId) this.adoptSubagent(owner);
-      }
-      if (info.status === "running" && !this.stoppedSubagents.has(child)) {
-        this.childJobs.set(child, id);
-        this.adoptSubagent(child);
-      }
-      const key = `agent:${child}`;
-      return {
-        key,
-        task: {
-          id: key,
-          kind: "agent",
-          label: stringField(info, "description") ?? title,
-        },
-      };
-    }
-    const shell = info.kind === "shell" ? stringField(info, "shellID") : null;
-    const key = shell ? `command:${shell}` : `job:${id}`;
-    return {
-      key,
-      task: {
-        id: key,
-        kind: info.kind === "codemode" ? "workflow" : "command",
-        label: stringField(info, "command") ?? title,
-      },
-    };
-  }
-
-  // A stream between turns opened: frames sent while none was open are
-  // lost, so the list follows the running jobs of the agent's session and
-  // its descendants, and the known subagents that run with no job. A list
-  // that cannot be read leaves the list as it is.
-  private async resyncJobs(
-    sessionId: string,
-    signal: AbortSignal,
-  ): Promise<void> {
-    const read = (path: string): Promise<unknown> =>
-      this.request(path, { signal }).then((response) => response.json());
-    let rows: Record<string, unknown>[];
-    let active: Record<string, unknown>;
-    try {
-      const [jobs, sessions] = await Promise.all([
-        read(
-          `/api/experimental/job?sessionID=${encodeURIComponent(sessionId)}&descendants=true&status=running`,
-        ),
-        read("/api/session/active"),
-      ]);
-      rows = listData(jobs).map(asRecord);
-      active = asRecord(asRecord(sessions).data);
-    } catch {
-      return;
-    }
-    if (signal.aborted) return;
-    const listed = new Map<string, ReportedBackgroundTask>();
-    for (const row of rows) {
-      if (row.status !== "running") continue;
-      const entry = this.jobEntry(row);
-      if (entry) listed.set(entry.key, entry.task);
-    }
-    for (const child of [...this.childJobs.keys()])
-      if (!listed.has(`agent:${child}`)) this.childJobs.delete(child);
-    for (const child of [...this.subagentSessions])
-      if (active[child] !== undefined && !listed.has(`agent:${child}`)) {
-        const id = `agent:${child}`;
-        listed.set(id, { id, kind: "agent", label: "" });
-      }
-    // Added first: an ended subagent whose parent works wakes nothing more.
-    for (const [key, task] of listed) {
-      this.clearChildWake(childOf(key));
-      this.addBackground(key, task);
-    }
-    // A subagent that is about to wake is in neither list yet.
-    for (const key of [...this.background.keys()])
-      if (!listed.has(key) && !this.childWakes.has(childOf(key) ?? ""))
-        this.endBackground(key);
-  }
-
-  // Between turns, while background work runs or its wake can still come,
-  // the stream stays open: a subagent's request reaches the member, the
-  // work's end updates the desk, and an execution of the agent's session
-  // that Isomux did not send becomes a turn of OpenCode's own (task
-  // be6635ff).
-  private watchBackground(): void {
-    if (
-      this.watcher ||
-      this.closed ||
-      this.activeTurn ||
-      this.engineTurnRun ||
-      !this.sessionId ||
-      !this.lease ||
-      !this.sessionSink ||
-      !this.backgroundWatched()
-    )
-      return;
-    const controller = new AbortController();
-    this.watcher = controller;
-    void this.runWatcher(this.sessionId, this.lease, controller)
-      .catch(() => undefined)
-      .finally(() => {
-        if (this.watcher === controller) this.watcher = null;
-      });
-  }
-
-  private backgroundWatched(): boolean {
-    return (
-      this.background.size > 0 ||
-      Date.now() - this.backgroundEndedAt < OPENCODE_WAKE_WAIT_MS
-    );
-  }
-
-  private stopWatcher(): void {
-    const watcher = this.watcher;
-    this.watcher = null;
-    watcher?.abort();
-  }
-
-  private async runWatcher(
-    sessionId: string,
-    lease: OpenCodeLease,
-    controller: AbortController,
-  ): Promise<void> {
-    const signal = controller.signal;
-    const warningState = { shown: false };
-    // The synthetic item of the wake that comes next: the turn's input.
-    let wakeInput: string | null = null;
-    // An item since the last execution is no report of a stopped subagent.
-    let ownWake = false;
-    // Ends the read once nothing runs and the wake did not come in time.
-    let waitTimer: unknown;
-    const armWait = (): void => {
-      this.deadlineScheduler.clearTimeout(waitTimer);
-      if (signal.aborted || this.background.size > 0) return;
-      waitTimer = this.deadlineScheduler.setTimeout(
-        () => {
-          if (!this.backgroundWatched()) controller.abort();
-          else armWait();
-        },
-        Math.max(
-          0,
-          this.backgroundEndedAt + OPENCODE_WAKE_WAIT_MS - Date.now(),
-        ),
-      );
-    };
-    let failures = 0;
-    try {
-      while (!signal.aborted && !this.closed) {
-        let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-        try {
-          const response = await this.request("/api/event", { signal });
-          if (!response.body) throw new Error("No event stream body.");
-          reader = response.body.getReader();
-        } catch {
-          reader = null;
-        }
-        if (reader) {
-          failures = 0;
-          await this.resyncJobs(sessionId, signal);
-          armWait();
-          const decoder = new TextDecoder();
-          let buffer = "";
-          try {
-            for (;;) {
-              const { done, value } = await reader.read();
-              if (done || signal.aborted) break;
-              buffer =
-                `${buffer}${decoder.decode(value, { stream: true })}`.replaceAll(
-                  "\r\n",
-                  "\n",
-                );
-              let boundary: number;
-              while ((boundary = buffer.indexOf("\n\n")) >= 0) {
-                const frame = parseSseChunk(buffer.slice(0, boundary));
-                buffer = buffer.slice(boundary + 2);
-                if (!frame || signal.aborted) continue;
-                const type = typeof frame.type === "string" ? frame.type : "";
-                const data = asRecord(frame.data);
-                const session = frameSession(frame);
-                if (
-                  session === sessionId &&
-                  type === "session.inbox.enqueued"
-                ) {
-                  wakeInput = stringField(data, "inboxID") ?? wakeInput;
-                  if (!this.stoppedSubagents.reportOf(data)) ownWake = true;
-                }
-                if (
-                  session === sessionId &&
-                  type === "session.execution.started" &&
-                  !this.stoppedSubagents.cuts(sessionId, frame, ownWake)
-                ) {
-                  // The turn takes the stream over where this read stopped.
-                  if (this.watcher === controller) this.watcher = null;
-                  this.deadlineScheduler.clearTimeout(waitTimer);
-                  this.startEngineTurn(
-                    sessionId,
-                    { reader, decoder, buffer, stop: controller },
-                    {
-                      id: wakeInput,
-                      at: numberField(frame, "created") ?? undefined,
-                    },
-                  );
-                  return;
-                }
-                await this.watchedFrame(
-                  type,
-                  data,
-                  session,
-                  frame,
-                  warningState,
-                );
-                armWait();
-              }
-            }
-          } catch {
-            // The stream failed: opened again below.
-          }
-          void reader.cancel().catch(() => undefined);
-        }
-        if (signal.aborted || this.closed) return;
-        // The server is gone, and its background work with it.
-        if (
-          lease.serverStopped(lease.pid) ||
-          ++failures > OPENCODE_WATCH_RETRIES
-        ) {
-          this.background.clear();
-          this.fallbackLabels.clear();
-          this.reportBackground();
-          this.releaseChildHold();
-          return;
-        }
-        await this.pause(OPENCODE_WATCH_RETRY_MS, signal).catch(
-          () => undefined,
-        );
-      }
-    } finally {
-      this.deadlineScheduler.clearTimeout(waitTimer);
-    }
-  }
-
-  // One frame between turns, other than the wake's start.
-  private async watchedFrame(
-    type: string,
-    data: Record<string, unknown>,
-    session: string | null,
-    frame: Record<string, unknown>,
-    warningState: { shown: boolean },
-  ): Promise<void> {
-    const sink = this.sessionSink;
-    if (!sink) return;
-    if (type === "session.created") {
-      const parentId = stringField(data, "parentID");
-      if (session && parentId && this.ownsSession(parentId))
-        this.childRuns(session, stringField(data, "title") ?? "", parentId);
-      return;
-    }
-    this.trackBackground(type, data);
-    if (!session || session === this.sessionId) return;
-    if (!this.subagentSessions.has(session)) return;
-    if (type === "permission.replied") {
-      const request = stringField(data, "requestID");
-      if (request && this.pendingPermissions.delete(request))
-        sink({ kind: "approval_withdrawn", approvalId: request });
-      return;
-    }
-    if (type !== "permission.asked") return;
-    const id = stringField(data, "id");
-    if (!id || this.pendingPermissions.has(id)) return;
-    this.contractShapeSink?.(`sse:${safeJournalName(frame.type)}`);
-    const handled = await handleOpenCodePermission(
-      {
-        id,
-        sessionId: session,
-        action: data.action,
-        resources: data.resources,
-        metadata: data.metadata,
-      },
-      {
-        cwd: this.cwd,
-        autoApprove: !!this.agent,
-        warningState,
-        reply: (reply, message) =>
-          this.replyPermission(session, id, reply, message),
-        evaluate: this.safetyCheck,
-        sink,
-      },
-    );
-    if (handled === "answered") return;
-    this.askMember(id, session, data, sink);
-  }
-
-  // A request only the member can answer: its card.
-  private askMember(
-    id: string,
-    sessionId: string,
-    data: Record<string, unknown>,
-    sink: EventSink,
-  ): string {
-    const permissionName =
-      typeof data.action === "string" ? data.action : "unknown tool";
-    const displayPatterns = Array.isArray(data.resources)
-      ? data.resources.filter(
-          (value): value is string => typeof value === "string",
-        )
-      : [];
-    this.pendingPermissions.set(id, sessionId);
-    sink({
-      kind: "approval_request",
-      approvalId: id,
-      toolName: permissionName,
-      input: displayPatterns.length ? { patterns: displayPatterns } : {},
-      title: `OpenCode wants to use ${permissionName}`,
-    });
-    return permissionName;
-  }
-
-  private startEngineTurn(
+  protected startEngineTurn(
     sessionId: string,
     opened: OpenedEventStream,
     input: EngineTurnInput,
@@ -3769,1049 +2335,49 @@ export class OpenCodeTransport {
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
 
-  // The turn's subagent sessions among the sessions of open requests: their
-  // session.created frames were lost in a silence. A child names its parent;
-  // the walk stops at a session the turn owns, at a root, or after 8 levels.
-  private async adoptSubagents(
-    requests: unknown[],
-    read: (path: string) => Promise<unknown>,
-  ): Promise<void> {
-    const parents = new Map<string, string | null>();
-    for (const request of requests) {
-      const start = stringField(asRecord(request), "sessionID");
-      if (!start || this.ownsSession(start)) continue;
-      const chain: string[] = [];
-      let current: string | null = start;
-      for (let level = 0; current && level < 8; level++) {
-        if (this.ownsSession(current)) {
-          for (const session of chain) {
-            const parent = parents.get(session);
-            if (parent) this.childParents.set(session, parent);
-            this.adoptSubagent(session);
-          }
-          break;
-        }
-        chain.push(current);
-        if (!parents.has(current)) {
-          const session = asRecord(
-            asRecord(await read(`/api/session/${encodeURIComponent(current)}`))
-              .data,
-          );
-          parents.set(current, stringField(session, "parentID"));
-        }
-        current = parents.get(current) ?? null;
-      }
-    }
-  }
-
-  // A killed server resets its streams before the kernel reaps its process,
-  // so the process check alone can still find it running (task e68394c4). A
-  // server that refuses a new connection has stopped too.
-  private async serverGone(
-    lease: OpenCodeLease,
-    pid: number,
-  ): Promise<boolean> {
-    if (lease.serverStopped(pid)) return true;
-    if ((await this.probeServer(lease)) === "refused") return true;
-    return lease.serverStopped(pid);
-  }
-
-  private async replyPermission(
-    sessionId: string,
-    id: string,
-    reply: "once" | "reject",
-    message?: string,
-  ): Promise<void> {
-    const sent = this.request(
-      `/api/session/${encodeURIComponent(sessionId)}/permission/${encodeURIComponent(id)}/reply`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          decision: reply,
-          ...(message ? { message } : {}),
-        }),
-      },
-    );
-    // A reject without a message of the turn's own session ends its busy
-    // period (T3), once OpenCode took it. A 404 means another reject closed
-    // the request, and that reject counts.
-    if (reply === "reject" && !message && sessionId === this.sessionId) {
-      const turn = this.turnInput;
-      turn.rejecting.push(
-        sent.then(
-          () => {
-            turn.rejected = true;
-          },
-          () => undefined,
-        ),
-      );
-    }
-    await sent;
-  }
-
-  private errorContext(
-    failure?: string,
-    step?: OpenCodeTurnStep,
-  ): OpenCodeErrorContext {
-    // Before acquire returns a lease, the supervisor names the same profile.
-    const profileDir = this.lease?.profileDir ?? this.supervisor.profileDir;
+  private steerAccess(): SteerAccess {
     return {
-      ...(this.agentId ? { agentId: this.agentId } : {}),
-      ...(failure ? { failure } : {}),
-      ...(step ? { step } : {}),
-      ...(profileDir ? { openCodeLog: openCodeLogPath(profileDir) } : {}),
+      sessionId: this.sessionId,
+      pendingSteers: this.pendingSteers,
+      turnSink: () => this.turnSink,
+      contractShapeSink: this.contractShapeSink,
+      request: (path, init) => this.request(path, init),
     };
   }
 
-  // A subagent's session of the open turn. A child does not inherit its
-  // parent's environment (probe, 2026-10-25), so it gets the turn's. A child
-  // shell command that runs before this PUT lands, or after it failed, runs
-  // with the server's environment.
-  private adoptSubagent(sessionId: string): void {
-    if (this.subagentSessions.has(sessionId)) return;
-    this.subagentSessions.add(sessionId);
-    // Kept, not asked again: a wait here would give the child's first shell
-    // commands the server's environment.
-    if (!this.turnEnvironment) return;
-    void this.request(
-      `/api/session/${encodeURIComponent(sessionId)}/environment`,
-      {
-        method: "PUT",
-        body: JSON.stringify({ variables: this.turnEnvironment }),
-      },
-    ).catch(() => undefined);
+  private cancelPendingSteers(): Promise<void> {
+    return cancelPendingSteers(this.steerAccess());
   }
 
-  // The agent's session or one of the open turn's subagent sessions.
-  private ownsSession(sessionId: string): boolean {
-    return sessionId === this.sessionId || this.subagentSessions.has(sessionId);
-  }
-
-  // One reject per session is enough: OpenCode rejects the other open
-  // requests of that session with it.
-  // keepLive: the requests of subagents that run on in the background stay.
-  private async rejectPendingPermission(keepLive = false): Promise<void> {
-    const firstByOwner = new Map<string, string>();
-    for (const [id, owner] of this.pendingPermissions)
-      if (
-        this.ownsSession(owner) &&
-        !(keepLive && this.liveChild(owner)) &&
-        !firstByOwner.has(owner)
-      )
-        firstByOwner.set(owner, id);
-    await Promise.all(
-      [...firstByOwner].map(([owner, id]) => {
-        this.forgetPermissions(owner);
-        return this.replyPermission(owner, id, "reject").catch(() => undefined);
-      }),
-    );
-  }
-
-  private forgetPermissions(sessionId: string): void {
-    for (const [id, owner] of this.pendingPermissions) {
-      if (owner !== sessionId) continue;
-      this.pendingPermissions.delete(id);
-      this.turnSink?.({ kind: "approval_withdrawn", approvalId: id });
-    }
-  }
-
-  // The turn stops waiting at the deadline; the shared load goes on. A slow
-  // catalog is no sign of a frozen server, so the server is not marked.
-  private async withinCatalogWait<T>(work: Promise<T>): Promise<T> {
-    let timer: unknown;
-    const expired = new Promise<never>((_resolve, reject) => {
-      timer = this.deadlineScheduler.setTimeout(
-        () => reject(new Error("OpenCode catalog wait expired.")),
-        this.eventStreamDeadlineMs,
-      );
-    });
-    try {
-      return await Promise.race([work, expired]);
-    } finally {
-      this.deadlineScheduler.clearTimeout(timer);
-    }
-  }
-
-  // A pause on the deadline scheduler, ended early by the signal.
-  private pause(ms: number, signal?: AbortSignal): Promise<void> {
-    return pauseFor(this.deadlineScheduler, ms, signal);
-  }
-
-  // A request a turn makes before its stream reads. A frozen server accepts
-  // the connection and never answers, so only this bound reaches the mark.
-  // At the bound, a server that answers health is setting up the folder: the
-  // same request keeps waiting, up to the folder setup bound. The bounded
-  // signal follows the turn's signal for the response lifetime.
-  private async withinDeadline<T>(
-    work: (signal: AbortSignal) => Promise<T>,
-    options: { signal?: AbortSignal; notice?: EventSink } = {},
-  ): Promise<T> {
-    const lease = this.lease!;
-    const serverPid = lease.pid;
-    const bounded = new AbortController();
-    if (options.signal?.aborted) bounded.abort();
-    options.signal?.addEventListener("abort", () => bounded.abort(), {
-      once: true,
-    });
-    let expired: "unresponsive" | "setup" | null = null;
-    let stopped = false;
-    let waiting = true;
-    const stop = () => {
-      stopped = true;
-      bounded.abort();
+  private providerAccess(): ProviderAccess {
+    return {
+      cwd: this.cwd,
+      model: this.model,
+      lease: this.lease,
+      eventStreamDeadlineMs: this.eventStreamDeadlineMs,
+      stopped: () => this.abortRequested,
+      request: (path, init) => this.request(path, init),
+      pause: (ms, signal) => this.pause(ms, signal),
+      catalog: () => this.withinCatalogWait(this.catalog()),
     };
-    this.stopPreStreamWait = stop;
-    const expire = (reason: "unresponsive" | "setup") => {
-      if (!waiting) return;
-      expired = reason;
-      bounded.abort();
-    };
-    let timer = this.deadlineScheduler.setTimeout(() => {
-      void this.probeServer(lease)
-        .then((probe) => {
-          if (!waiting) return;
-          if (probe !== "healthy") {
-            expire("unresponsive");
-            return;
-          }
-          if (!this.folderSetupNoticeShown) {
-            this.folderSetupNoticeShown = true;
-            try {
-              options.notice?.({
-                kind: "system_text",
-                text: OPENCODE_FOLDER_SETUP_NOTICE,
-              });
-            } catch {
-              /* A notice cannot end the wait. */
-            }
-          }
-          timer = this.deadlineScheduler.setTimeout(
-            () => expire("setup"),
-            OPENCODE_FOLDER_SETUP_LIMIT_MS - this.eventStreamDeadlineMs,
-          );
-        })
-        // Not expected: the wait then ends as at a server that is not healthy.
-        .catch(() => expire("unresponsive"));
-    }, this.eventStreamDeadlineMs);
-    try {
-      const result = await work(bounded.signal);
-      // A stop that landed after the answer and before this line.
-      if (stopped) throw new OpenCodeTurnStopped();
-      return result;
-    } catch (error) {
-      if (stopped) throw new OpenCodeTurnStopped();
-      if (expired === "setup")
-        throw new OpenCodeFolderSetupFailure(OPENCODE_FOLDER_SETUP_FAILURE, {
-          cause: error,
-        });
-      if (expired !== "unresponsive") throw error;
-      lease.markUnresponsive(serverPid, false);
-      throw new OpenCodeTurnFailure(OPENCODE_SERVER_UNRESPONSIVE_FAILURE, {
-        cause: error,
-      });
-    } finally {
-      waiting = false;
-      if (this.stopPreStreamWait === stop) this.stopPreStreamWait = null;
-      this.deadlineScheduler.clearTimeout(timer);
-    }
   }
 
-  // 1010dd4b: the folder's Isomux MCP servers become the supervisor's
-  // current list before every prompt, so a change reaches the next turn
-  // without a new server. 2.1.4 keeps a run-time add per folder until the
-  // server stops, above any config layer's server of that name
-  // (config/plugin/mcp.ts:51-53). Removal reads the folder's list and is
-  // stateless, so it holds across an Isomux restart that adopted the
-  // server: every name with Isomux's prefix (shared/mcp-servers.ts) that
-  // the list lacks is Isomux's to remove. A PUT answers before the server
-  // connects (probe, 2026-10-25), so a slow MCP server does not hold the
-  // turn.
-  private async syncMcpServers(
-    signal: AbortSignal,
-    notice: EventSink,
-  ): Promise<void> {
-    // Below standard the session's own servers: the office one carries this
-    // agent's token, so it never goes in the server's list every folder gets.
-    const servers = this.limited
-      ? this.limited.mcpServers
-      : this.lease!.mcpServers;
-    const body: unknown = await this.withinDeadline(
-      (bounded) =>
-        this.request(folderPath("/api/mcp", this.cwd), {
-          signal: bounded,
-        }).then((r) => r.json()),
-      { signal, notice },
-    );
-    const serverKey = this.lease!.serverKey;
-    let kept = sentMcpServers.get(this.supervisor);
-    if (!kept || kept.serverKey !== serverKey) {
-      kept = { serverKey, sent: new Map() };
-      sentMcpServers.set(this.supervisor, kept);
-    }
-    const sent = kept.sent;
-    const key = (name: string) => `${this.cwd}\0${name}`;
-    const wanted = new Set(servers.map((server) => server.name));
-    const listed = new Set<string>();
-    const path = (name: string) =>
-      folderPath(`/api/experimental/mcp/${encodeURIComponent(name)}`, this.cwd);
-    // Every request names its own server, and OpenCode 2.2.5 applies each
-    // under its reconcile lock (core/src/mcp/index.ts), so they all go out
-    // together. allSettled: none outlives the sync, and the first failure in
-    // the old order (removals in list order, then adds) is the one thrown.
-    const requests: Promise<void>[] = [];
-    for (const row of listData(body).map(asRecord)) {
-      const name = stringField(row, "name");
-      if (!name) continue;
-      listed.add(name);
-      // Isomux's: the member's connections (prefix), and below standard the
-      // office server a run at another stop left in this folder.
-      const isomuxs =
-        name.startsWith(MCP_SERVER_PREFIX) ||
-        (this.limited !== undefined && name === OPENCODE_OFFICE_MCP_SERVER);
-      if (!isomuxs || wanted.has(name)) continue;
-      sent.delete(key(name));
-      requests.push(
-        this.request(path(name), { method: "DELETE", signal }).then(
-          () => {},
-          (error: unknown) => {
-            // Another turn in the folder removed it first.
-            if (asRecord(error).statusCode !== 404) throw error;
-          },
-        ),
-      );
-    }
-    for (const server of servers) {
-      const hash = mcpServerHash(server);
-      // A server the folder still lists with the config Isomux sent: a
-      // repeated PUT costs up to 0.94 s (probe, 2026-10-25) and changes
-      // nothing. One OpenCode marks failed stays listed; OpenCode retries it.
-      if (listed.has(server.name) && sent.get(key(server.name)) === hash)
-        continue;
-      sent.delete(key(server.name));
-      requests.push(
-        this.request(path(server.name), {
-          method: "PUT",
-          signal,
-          body: JSON.stringify({ config: openCodeMcpServerConfig(server) }),
-        }).then(() => {
-          sent.set(key(server.name), hash);
-        }),
-      );
-    }
-    const failed = (await Promise.allSettled(requests)).find(
-      (result): result is PromiseRejectedResult => result.status === "rejected",
-    );
-    if (failed) throw failed.reason;
-  }
-
-  // C3: 2.1.4 drops a malformed OPENCODE_CONFIG_CONTENT with only a
-  // warning, and the folder then runs without Isomux's rules. Isomux's top
-  // layer is the document without a path that defines the cron agent: a
-  // well-known remote document has no path either. Once per server process
-  // and folder; only a pass is kept.
-  private async requireIsomuxConfig(
-    signal: AbortSignal,
-    notice: EventSink,
-  ): Promise<void> {
-    const serverKey = this.lease!.serverKey;
-    let kept = checkedConfigs.get(this.supervisor);
-    if (!kept || kept.serverKey !== serverKey) {
-      kept = { serverKey, folders: new Set() };
-      checkedConfigs.set(this.supervisor, kept);
-    }
-    if (kept.folders.has(this.cwd)) return;
-    const body: unknown = await this.withinDeadline(
-      (bounded) =>
-        this.request(folderPath("/api/config", this.cwd), {
-          signal: bounded,
-        }).then((r) => r.json()),
-      { signal, notice },
-    );
-    const entries = Array.isArray(body) ? body.map(asRecord) : [];
-    const loaded = entries.some((entry) => {
-      if (entry.type !== "document" || entry.path !== undefined) return false;
-      const agent = asRecord(asRecord(entry.info).agents)[OPENCODE_CRON_AGENT];
-      return typeof agent === "object" && agent !== null;
-    });
-    if (!loaded)
-      throw new OpenCodeTurnFailure(OPENCODE_SETTINGS_MISSING_FAILURE);
-    kept.folders.add(this.cwd);
-  }
-
-  // Below standard, before every prompt (task e77304b1): the folder loads
-  // no config layer but Isomux's and the member's config dir (the limited
-  // server runs with project config off; this fails closed if a later
-  // OpenCode ignores that), and no MCP server but ours is named like the
-  // office one. Config layers name a server before /api/mcp lists it.
-  private async requireLimitedFolder(
-    signal: AbortSignal,
-    notice: EventSink,
-  ): Promise<void> {
-    const read = (path: string): Promise<unknown> =>
-      this.withinDeadline(
-        (bounded) =>
-          this.request(folderPath(path, this.cwd), { signal: bounded }).then(
-            (r) => r.json(),
-          ),
-        { signal, notice },
-      );
-    const config = await read("/api/config");
-    const refusal =
-      openCodeConfigLayersRefusal(
-        config,
-        this.lease!.configDir,
-        openCodeConfigFilePath(this.lease!.profileDir),
-      ) ??
-      openCodeMcpCollisionRefusal(
-        config,
-        await read("/api/mcp"),
-        (this.limited?.mcpServers ?? []).map((server) => server.name),
-      );
-    if (refusal) throw new OpenCodeTurnFailure(refusal);
-  }
-
-  // S2: OpenCode loads plugins fail-open, lazily per folder, and a project
-  // plugin with the same id displaces Isomux's, so before every prompt the
-  // folder's plugin rows must show the Isomux plugin active and alone with
-  // its id. 2.1.4 named an active row by the plugin's entry file and a failed
-  // one by the folder (gate sp-p3, 2026-10-25); 2.2.5 names both by the
-  // folder.
-  private async requireSafetyPlugin(
-    signal: AbortSignal,
-    notice: EventSink,
-  ): Promise<void> {
-    const dir = openCodeSafetyPluginDir(this.lease!.profileDir);
-    const ours = (row: Record<string, unknown>): boolean => {
-      const source = asRecord(row.source);
-      return (
-        source.type === "local" &&
-        (source.path === dir || source.path === join(dir, "index.js"))
-      );
-    };
-    const refuse = (detail: OpenCodeSafetyPluginDetail) =>
-      new OpenCodeTurnFailure(OPENCODE_SAFETY_PLUGIN_MISSING_FAILURE, {
-        detail,
-      });
-    for (let waited = 0; ; waited += OPENCODE_LIST_POLL_MS) {
-      const body: unknown = await this.withinDeadline(
-        (bounded) =>
-          this.request(folderPath("/api/plugin", this.cwd), {
-            signal: bounded,
-          }).then((r) => r.json()),
-        { signal, notice },
-      );
-      const rows = listData(body).map(asRecord);
-      const claimants = rows.filter(
-        (row) => row.id === OPENCODE_SAFETY_PLUGIN_ID,
-      );
-      const own = rows.filter(ours);
-      // Another row with the plugin's id, or two of them: an impostor.
-      if (claimants.some((row) => !ours(row)) || claimants.length > 1)
-        throw refuse("safety_plugin:impostor");
-      const failed = own.find((row) => {
-        const status = asRecord(row.state).status;
-        return status !== "active" && status !== "loading";
-      });
-      if (failed) {
-        // 2.1.4 gives a failed module load a ref, which names its line in
-        // the OpenCode log (plugin/supervisor.ts:61).
-        const ref = asRecord(failed.state).ref;
-        const id =
-          typeof ref === "string" ? /^err_([0-9a-f]{8})$/.exec(ref)?.[1] : null;
-        throw refuse(
-          id ? `safety_plugin:failed:err_${id}` : "safety_plugin:failed",
-        );
-      }
-      if (
-        own.some(
-          (row) =>
-            asRecord(row.state).status === "active" &&
-            row.id === OPENCODE_SAFETY_PLUGIN_ID,
-        )
-      )
-        return;
-      // An empty list, our row loading, or no row of ours yet: the folder's
-      // plugins still load (active after 357-1842 ms in 20 new folders,
-      // 2026-10-25).
-      // The log names what the last poll saw.
-      if (waited >= this.eventStreamDeadlineMs)
-        throw refuse(
-          own.some((row) => asRecord(row.state).status === "loading")
-            ? "safety_plugin:timeout:ours_loading"
-            : own.length > 0
-              ? "safety_plugin:timeout:ours_active_unnamed"
-              : rows.length > 0
-                ? "safety_plugin:timeout:not_listed"
-                : "safety_plugin:timeout:empty",
-        );
-      await this.pause(OPENCODE_LIST_POLL_MS, signal);
-      if (signal.aborted || this.abortRequested) return;
-    }
-  }
-
-  // One health request, bounded by the adoption health timeout on the
-  // deadline scheduler. "refused" is a failed connection: a killed server
-  // closes its listener with its streams.
-  private async probeServer(
-    lease: OpenCodeLease,
-  ): Promise<OpenCodeServerProbe> {
-    const probe = new AbortController();
-    const timer = this.deadlineScheduler.setTimeout(
-      () => probe.abort(),
-      OPENCODE_ADOPTION_HEALTH_TIMEOUT_MS,
-    );
-    try {
-      const response = await fetch(new URL("/api/info", lease.baseUrl), {
-        headers: { authorization: lease.authHeader },
-        signal: probe.signal,
-      });
-      await response.body?.cancel().catch(() => undefined);
-      return response.ok ? "healthy" : "unhealthy";
-    } catch {
-      return probe.signal.aborted ? "silent" : "refused";
-    } finally {
-      this.deadlineScheduler.clearTimeout(timer);
-    }
-  }
-
-  private async request(
-    path: string,
-    init: RequestInit = {},
-  ): Promise<Response> {
-    if (!this.lease) throw new Error("OpenCode transport is not initialized.");
-    const url = new URL(path, this.lease.baseUrl);
-    const response = await fetch(url, {
-      ...init,
-      headers: {
-        authorization: this.lease.authHeader,
-        // 2.6.6 compresses the stream for a client that takes gzip, as Bun's
-        // fetch does. On loopback that gains nothing.
-        ...(path === "/api/event" ? { "accept-encoding": "identity" } : {}),
-        ...(init.body ? { "content-type": "application/json" } : {}),
-        ...init.headers,
-      },
-    });
-    if (!response.ok) {
-      const notFound =
-        response.status === 404
-          ? await notFoundIn(response)
-          : (await response.body?.cancel().catch(() => undefined), undefined);
-      throw Object.assign(
-        new Error(`OpenCode HTTP ${response.status} at ${url.pathname}.`),
-        { statusCode: response.status, ...notFound },
-      );
-    }
-    return response;
-  }
-
-  private async classifyProviderFailure(
+  private classifyProviderFailure(
     error: SafeOpenCodeError,
     signal: AbortSignal,
   ): Promise<OpenCodeProviderFailure> {
-    if (error.statusCode === 403) return "model_refused";
-    if (error.statusCode === 401 || error.name === "provider.auth")
-      return "authentication";
-    if (error.name !== "provider.no-route") return null;
-    // R4: 2.1.4 lists no provider for a moment after a start, and an
-    // unknown model fails at once. An empty list is waited for, as the
-    // catalog is; a list that stays empty decides nothing.
-    try {
-      for (let waited = 0; ; waited += OPENCODE_LIST_POLL_MS) {
-        // A Stop or a close ends the wait: nothing reads the answer.
-        if (signal.aborted || this.abortRequested) return null;
-        const providers = listData(
-          await this.request(folderPath("/api/provider", this.cwd), {
-            signal,
-          }).then((r) => r.json()),
-        ).map(asRecord);
-        if (providers.length > 0) {
-          const provider = splitModel(this.model)[0];
-          // A connected provider without the model: OpenCode no longer has it.
-          // 2.2.5 says "enabled" for a provider set up in config and "auto"
-          // for one found from an env key or a sign-in; a provider with no
-          // key has no row (probed 2026-11-24). "disabled" and unknown
-          // values stay not connected on purpose.
-          return providers.some(
-            (row) =>
-              row.id === provider &&
-              CONNECTED_ACTIVATIONS.has(String(row.activation)),
-          )
-            ? "model_gone"
-            : "provider_not_connected";
-        }
-        if (waited >= this.eventStreamDeadlineMs) return null;
-        await this.pause(OPENCODE_LIST_POLL_MS, signal);
-      }
-    } catch {
-      return null;
-    }
+    return classifyProviderFailure(this.providerAccess(), error, signal);
   }
 
-  // The sign-in line and its OPENCODE_API_KEY guidance only when that key
-  // would fix the failure: a model of a provider the key serves that is not
-  // free, on a server started without the key. Otherwise a free model's
-  // refusal, a rejected key or another provider's failure would read as
-  // missing sign-in (task 10a09ec8). OpenCode's own words go with either.
-  private async signInFailure(
+  private signInFailure(
     error: SafeOpenCodeError,
     failure: "authentication" | "provider_not_connected",
-  ): Promise<{ error: LogText; authNeeded: boolean; pickModel?: true }> {
-    const provider = splitModel(this.model)[0];
-    const words = providerText(error.message);
-    const withWords = (line: LogText): LogText =>
-      words === null
-        ? line
-        : joinLogText([line, openCodeProviderLine(provider, words)], "\n");
-    if (await this.needsOpenCodeKey(provider))
-      return { error: withWords(OPENCODE_AUTH_FAILURE), authNeeded: true };
-    // A model of a connected provider fixes the turn.
-    if (failure === "provider_not_connected")
-      return {
-        error: withWords(
-          openCodeModelUnavailableFailure(this.model, words !== null),
-        ),
-        authNeeded: false,
-        pickModel: true,
-      };
-    // Without OpenCode's words, another model is the fix that needs no
-    // config.
-    if (words === null)
-      return {
-        error: `OpenCode could not sign in to the provider of model \`${this.model}\`.`,
-        authNeeded: false,
-        pickModel: true,
-      };
-    return { error: openCodeProviderLine(provider, words), authNeeded: false };
-  }
-
-  private async needsOpenCodeKey(provider: string): Promise<boolean> {
-    if (!OPENCODE_KEY_PROVIDERS.has(provider)) return false;
-    if (this.lease?.hasLaunchVariable("OPENCODE_API_KEY") === true)
-      return false;
-    // A catalog that does not load, or a model it does not list, is not free.
-    const models = await this.withinCatalogWait(this.catalog()).catch(() => []);
-    return models.find((model) => model.id === this.model)?.isFree !== true;
+  ): Promise<SignInFailure> {
+    return signInFailure(this.providerAccess(), error, failure);
   }
 }
-
-// The subagent an entry of the background list is; null for other work.
-function childOf(key: string): string | null {
-  return key.startsWith("agent:") ? key.slice("agent:".length) : null;
-}
-
-// GET /api/provider activations of a connected provider.
-const CONNECTED_ACTIVATIONS = new Set(["enabled", "auto"]);
-
-const TERMINAL_FRAMES = new Set([
-  "session.execution.succeeded",
-  "session.execution.failed",
-  "session.execution.interrupted",
-]);
 
 const OPEN_PART_REPLAY_FRAMES = new Set([
   OPEN_TEXT_REPLAY,
   OPEN_REASONING_REPLAY,
 ]);
-
-// An event stream a read between turns hands to the turn of OpenCode's own
-// it found: the reader, what it decoded and did not parse yet, and the
-// read's request, which the turn's end aborts.
-interface OpenedEventStream {
-  reader: ReadableStreamDefaultReader<Uint8Array>;
-  decoder: TextDecoder;
-  buffer: string;
-  stop: AbortController;
-}
-
-// The execution a turn of OpenCode's own runs: the synthetic item that woke
-// it, and the server time of its start.
-interface EngineTurnInput {
-  id: string | null;
-  at?: number;
-}
-
-export function splitModel(model: string): [string, string] {
-  const slash = model.indexOf("/");
-  if (slash < 1 || slash === model.length - 1) {
-    throw new Error("OpenCode model must use provider/model form.");
-  }
-  return [model.slice(0, slash), model.slice(slash + 1)];
-}
-
-function allowSession(raw: unknown): { id: string } {
-  const id = stringField(asRecord(asRecord(raw).data), "id");
-  if (!id) throw new Error("OpenCode returned an invalid session shape.");
-  return { id };
-}
-
-// The member's messages and the model's answers. The items OpenCode writes
-// itself (a model or agent switch, an idle marker, an instruction update)
-// are not part of the conversation, and no fork can target them.
-export function allowMessages(raw: unknown): NormalizedMessage[] {
-  if (!Array.isArray(raw)) {
-    throw new Error("OpenCode returned an invalid message list.");
-  }
-  const messages: NormalizedMessage[] = [];
-  for (const value of raw) {
-    const item = asRecord(value);
-    if (item.type !== "user" && item.type !== "assistant") continue;
-    const uuid = stringField(item, "id");
-    if (!uuid) throw new Error("OpenCode returned an invalid message shape.");
-    const text =
-      item.type === "user"
-        ? (stringField(item, "text") ?? "")
-        : (Array.isArray(item.content) ? item.content.map(asRecord) : [])
-            .filter((part) => part.type === "text")
-            .map((part) => stringField(part, "text") ?? "")
-            .join("");
-    messages.push({ uuid, role: item.type, text });
-  }
-  return messages;
-}
-
-// What the Isomux side knows about a failure. Every field is Isomux-authored:
-// `failure` is the text the member reads.
-export interface OpenCodeErrorContext {
-  agentId?: string;
-  failure?: string;
-  step?: OpenCodeTurnStep;
-  openCodeLog?: string;
-  detail?: OpenCodeSafetyPluginDetail;
-}
-
-// Why the safety plugin check refused a turn. A timeout names what the last
-// poll saw: no plugins, plugins but no row of ours, or our row unusable.
-export type OpenCodeSafetyPluginDetail =
-  | "safety_plugin:impostor"
-  | "safety_plugin:failed"
-  | `safety_plugin:failed:err_${string}`
-  | "safety_plugin:timeout:empty"
-  | "safety_plugin:timeout:not_listed"
-  | "safety_plugin:timeout:ours_loading"
-  | "safety_plugin:timeout:ours_active_unnamed";
-
-// Where in send() a turn failed. Every step before "prompt" runs before
-// OpenCode has the prompt. Choosing the effort has no step: it cannot fail.
-export type OpenCodeTurnStep =
-  | "acquire"
-  | "session"
-  | "begin_turn"
-  | "event_stream"
-  | "recovery"
-  | "environment"
-  | "mcp"
-  | "config"
-  | "safety_plugin"
-  | "access"
-  | "permissions"
-  | "agent"
-  | "instructions"
-  | "model"
-  | "prompt";
-
-export interface OpenCodeStreamFrame {
-  type: string;
-  at: string;
-}
-
-// How a silence's recovery ended. completed: the session finished during the
-// silence, and the turn settles from the replay. ended: the turn ended or
-// was stopped during the recovery. error: the recovery threw.
-export type OpenCodeSilenceOutcome =
-  "recovered" | "completed" | "failed_alone" | "marked" | "ended" | "error";
-
-// A turn's event stream sent nothing until the deadline. Every field is
-// Isomux-authored or an OpenCode name in a fixed shape; no frame body.
-export interface OpenCodeStreamSilence {
-  agentId?: string;
-  sessionId: string;
-  // 1 for the turn's first silence.
-  silence: number;
-  deadlineAt: string;
-  // The last frame on the stream, from any session or the server.
-  lastEvent?: OpenCodeStreamFrame;
-  // The last frame of the turn's own session.
-  lastTurnEvent?: OpenCodeStreamFrame;
-  promptSentAt?: string;
-  // At the deadline, in this order: no prompt sent yet, a permission request
-  // the member has not answered, a running tool, a provider retry, a model
-  // step that has not ended, or none of these.
-  waitingOn:
-    "prompt_not_sent" | "permission" | "tool" | "retry" | "model" | "none";
-  tools?: string[];
-  permissions?: string[];
-  // The retry's number: 1 for the first retry.
-  retryAttempt?: number;
-  subagents?: number;
-  probe?: OpenCodeServerProbe;
-  outcome: OpenCodeSilenceOutcome;
-  openCodeLog?: string;
-}
-
-// A turn that failed only because the shared server stopped responding or
-// stopped, before it had any effect, and that the transport sent again once
-// (task 824be3df). Every field is Isomux-authored; no prompt text.
-export interface OpenCodeTurnRetry {
-  agentId?: string;
-  sessionId: string;
-  // unresponsive: the server was marked; stopped: its process was gone.
-  failure: "unresponsive" | "stopped";
-  // The step the first attempt failed in.
-  step?: OpenCodeTurnStep;
-  // The server the first attempt ran on, so a repeat on new servers shows.
-  serverPid: number;
-}
-
-export type OpenCodeTurnRetrySink = (
-  retry: Readonly<OpenCodeTurnRetry>,
-) => void;
-
-// How a drop of the turn's stream ended. ended: the member stopped the turn,
-// or it settled, during the recovery. failed: the turn failed, for reason.
-export type OpenCodeDropOutcome =
-  "recovered" | "completed" | "server_stopped" | "ended" | "failed";
-
-export type OpenCodeDropFailure =
-  | "prompt_unconfirmed"
-  | "nothing_received"
-  | "drop_limit"
-  | "server_unhealthy"
-  | "resubscribe_failed";
-
-// The turn's event stream reset or ended before the turn settled. Every field
-// is Isomux-authored or an OpenCode name in a fixed shape; no frame body and
-// no error message.
-export interface OpenCodeStreamDrop {
-  agentId?: string;
-  sessionId: string;
-  // 1 for the turn's first drop.
-  drop: number;
-  droppedAt: string;
-  how: "reset" | "ended";
-  // A reset's error, from allowTransportError.
-  errorName?: string;
-  errorCode?: string;
-  // The chunks the dropped connection delivered, and the time since its last.
-  chunks: number;
-  sinceLastChunkMs?: number;
-  lastEvent?: OpenCodeStreamFrame;
-  lastTurnEvent?: OpenCodeStreamFrame;
-  promptSentAt?: string;
-  waitingOn: OpenCodeStreamSilence["waitingOn"];
-  tools?: string[];
-  permissions?: string[];
-  retryAttempt?: number;
-  subagents?: number;
-  // OpenCode answered the prompt with the turn's input id.
-  promptConfirmed: boolean;
-  probe?: OpenCodeServerProbe;
-  outcome: OpenCodeDropOutcome;
-  // Only with outcome "failed".
-  reason?: OpenCodeDropFailure;
-  openCodeLog?: string;
-}
-
-export type OpenCodeStreamDropSink = (
-  drop: Readonly<OpenCodeStreamDrop>,
-) => void;
-
-export type OpenCodeStreamSilenceSink = (
-  silence: Readonly<OpenCodeStreamSilence>,
-) => void;
-
-export type OpenCodeSafeErrorSink = (
-  error: Readonly<SafeOpenCodeError>,
-  context?: Readonly<OpenCodeErrorContext>,
-) => void;
-
-// name: the 2.1.4 error type of an OpenCode failure ("provider.auth"), or a
-// reviewed class name of a local one.
-// OpenCode answers a route of a session it does not have with 404 and
-// {"_tag":"SessionNotFoundError","sessionID":...} (2.2.5, measured
-// 2026-11-15): that id, as sessionNotFound. 2.4.4 answers the prompt of a
-// session whose folder is gone with 404 and
-// {"_tag":"LocationNotFoundError","location":{"directory":...}} (measured
-// 2026-12-09): that folder, as locationNotFound. Reads at most 4 KiB of the
-// body.
-const SESSION_NOT_FOUND_BODY_MAX = 4096;
-async function notFoundIn(
-  response: Response,
-): Promise<
-  { sessionNotFound: string } | { locationNotFound: string } | undefined
-> {
-  const reader = response.body?.getReader();
-  if (!reader) return undefined;
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (size <= SESSION_NOT_FOUND_BODY_MAX) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      size += value.byteLength;
-    }
-  } catch {
-    return undefined;
-  } finally {
-    await reader.cancel().catch(() => undefined);
-  }
-  if (size > SESSION_NOT_FOUND_BODY_MAX) return undefined;
-  try {
-    const body = asRecord(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-    if (body._tag === "SessionNotFoundError") {
-      const sessionNotFound = stringField(body, "sessionID");
-      return sessionNotFound ? { sessionNotFound } : undefined;
-    }
-    if (body._tag === "LocationNotFoundError") {
-      const locationNotFound = stringField(
-        asRecord(body.location),
-        "directory",
-      );
-      return locationNotFound ? { locationNotFound } : undefined;
-    }
-    return undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export interface SafeOpenCodeError {
-  name?: string;
-  code?: string;
-  message?: string;
-  statusCode?: number;
-  isRetryable?: boolean;
-  // A plan limit's reset (epoch ms), when OpenCode names one.
-  resetsAtMs?: number;
-}
-
-// Exception messages, paths, headers and arbitrary names can contain secrets.
-// Project local failures onto reviewed class names and a valid HTTP status.
-function allowTransportError(error: unknown): SafeOpenCodeError {
-  const value = asRecord(error);
-  const names = [
-    "Error",
-    "TypeError",
-    "SyntaxError",
-    "RangeError",
-    "ReferenceError",
-    "URIError",
-    "EvalError",
-    "AggregateError",
-    "AbortError",
-    "TimeoutError",
-  ];
-  const name =
-    typeof value.name === "string" && names.includes(value.name)
-      ? value.name
-      : "UnknownError";
-  const status = value.statusCode;
-  const codes = [
-    "ConnectionRefused",
-    "ECONNREFUSED",
-    "ECONNRESET",
-    "EPIPE",
-    "ETIMEDOUT",
-    "ENOTFOUND",
-    "EAI_AGAIN",
-    "ERR_STREAM_PREMATURE_CLOSE",
-  ];
-  return {
-    name,
-    ...(typeof value.code === "string"
-      ? { code: codes.includes(value.code) ? value.code : "UnknownCode" }
-      : {}),
-    ...(typeof status === "number" &&
-    Number.isInteger(status) &&
-    status >= 100 &&
-    status <= 599
-      ? { statusCode: status }
-      : {}),
-  };
-}
-
-// OpenCode names (event, tool and permission types) go to the journal only
-// in this shape, so no free text from OpenCode or a provider reaches it.
-function safeJournalName(value: unknown): string {
-  return typeof value === "string" && /^[a-zA-Z0-9._:-]{1,80}$/.test(value)
-    ? value
-    : "unknown";
-}
-
-// A structured error {type, message, status, response, retryAfterMs}. The
-// response body is the provider's raw answer (T10). For a plan limit, one
-// date match is read from it, the reset; nothing else of it is kept or
-// logged.
-function allowError(value: unknown): SafeOpenCodeError {
-  const error = asRecord(value);
-  const status = error.status;
-  const resetsAtMs = PLAN_LIMIT_TYPES.has(error.type as string)
-    ? planLimitReset(error, Date.now())
-    : undefined;
-  return {
-    ...(typeof error.type === "string" ? { name: error.type } : {}),
-    ...(typeof error.message === "string" ? { message: error.message } : {}),
-    ...(typeof status === "number" &&
-    Number.isInteger(status) &&
-    status >= 100 &&
-    status <= 599
-      ? { statusCode: status }
-      : {}),
-    ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
-  };
-}
-
-// The limits of the OpenCode Zen and Go plans behind OPENCODE_API_KEY, by the
-// 2.4.4 error type: each stops until the reset.
-const PLAN_LIMIT_TYPES = new Set([
-  "provider.quota",
-  "provider.free-limit",
-  "provider.go-limit",
-  "provider.budget-limit",
-]);
-
-// A reset further away than this is no reset, as in OpenCode's own TUI.
-const PLAN_LIMIT_MAX_RESET_MS = 45 * 24 * 60 * 60 * 1000;
-
-// When a plan limit resets, as OpenCode's TUI reads it: the body's
-// "resetsAt", else retryAfterMs. Undefined when neither is in bounds.
-function planLimitReset(
-  error: Record<string, unknown>,
-  now: number,
-): number | undefined {
-  const inBounds = (at: number) =>
-    Number.isFinite(at) && at > now && at <= now + PLAN_LIMIT_MAX_RESET_MS;
-  const body = asRecord(error.response).body;
-  if (typeof body === "string") {
-    const match = /"resetsAt"\s*:\s*"([^"]{1,64})"/.exec(body);
-    const at = match ? Date.parse(match[1]) : NaN;
-    if (inBounds(at)) return at;
-  }
-  const retryAfterMs = error.retryAfterMs;
-  if (typeof retryAfterMs === "number" && inBounds(now + retryAfterMs))
-    return now + retryAfterMs;
-  return undefined;
-}
-
-export type OpenCodeProviderFailure =
-  | "authentication"
-  | "model_refused"
-  | "model_gone"
-  | "provider_not_connected"
-  | null;
-
-// The providers OPENCODE_API_KEY signs in to: OpenCode Zen and OpenCode Go.
-const OPENCODE_KEY_PROVIDERS = new Set(["opencode", "opencode-go"]);
-
-// A refusal of the OpenCode Zen or Go plan behind OPENCODE_API_KEY: a usage
-// limit stop, which the office fallback acts on (server/provider-fallback.ts),
-// with the reset when the refusal names one.
-function openCodePlanLimit(
-  error: Readonly<SafeOpenCodeError>,
-  model: string,
-): boolean {
-  return (
-    PLAN_LIMIT_TYPES.has(error.name ?? "") &&
-    OPENCODE_KEY_PROVIDERS.has(splitModel(model)[0])
-  );
-}

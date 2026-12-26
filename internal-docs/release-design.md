@@ -528,7 +528,7 @@ Shipped (the shell-drivable slice):
   annotated CalVer tag, push, GitHub Release with an optional hand-written
   note from `--notes-file`) and `scripts/update.sh`
   (everything above; no state snapshot since 2026-10).
-  Failure paths are exercised in `scripts/update-sh.test.ts` /
+  Failure paths are exercised in `scripts/update-sh*.test.ts` /
   `scripts/release-sh.test.ts` against sandboxed fixtures.
 - Installer integration: `deploy/install.sh` writes
   `/etc/isomux/update.conf`, installs `isomux-update`, installs the bun

@@ -11,7 +11,8 @@ import {
   evaluateProposedAction,
   type ProposedAction,
 } from "../../safety-policy.ts";
-import { OpenCodeTransport, type OpenCodeErrorContext } from "./transport.ts";
+import { OpenCodeTransport } from "./transport.ts";
+import type { OpenCodeErrorContext } from "./transport-types.ts";
 import { scrubCredentials } from "../provider-text.ts";
 import type { NormalizedEvent } from "../types.ts";
 import {

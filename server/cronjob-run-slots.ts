@@ -174,3 +174,5 @@ export function createRunSlots() {
     },
   };
 }
+
+export type RunSlots = ReturnType<typeof createRunSlots>;

@@ -38,15 +38,14 @@ import {
 } from "../../../shared/i18n/log-message.ts";
 import { translatorFor } from "../../../shared/i18n/translate.ts";
 import { OPENCODE_TRACER_MODEL } from "../../../shared/types.ts";
-import {
-  detectOpenCodeAuthError,
-  discoverOpenCodeModels,
-  OpenCodeTransport,
-  splitModel,
-  type OpenCodeContextBreakdown,
-  type OpenCodePromptPart,
-  type OpenCodeSafeErrorSink,
-} from "./transport.ts";
+import { discoverOpenCodeModels } from "./catalog.ts";
+import { detectOpenCodeAuthError, splitModel } from "./transport-failures.ts";
+import { OpenCodeTransport } from "./transport.ts";
+import type {
+  OpenCodeContextBreakdown,
+  OpenCodePromptPart,
+  OpenCodeSafeErrorSink,
+} from "./transport-types.ts";
 import {
   OPENCODE_CRON_AGENT,
   OPENCODE_INTERACTIVE_BYPASS_AGENT,
@@ -84,7 +83,7 @@ import { makeEmptyFolder } from "../empty-folder-host.ts";
 import { OneShotUsageLimitError } from "../one-shot-errors.ts";
 import { openCodeProfilePaths } from "./profile-paths.ts";
 import type { AgentMcpServer } from "../../mcp-servers.ts";
-import type { OpenCodeLimitedSession } from "./transport.ts";
+import type { OpenCodeLimitedSession } from "./transport-types.ts";
 import { AGENT_ROOT } from "../../split/roots.ts";
 import { markedEnv } from "../../agent-host.ts";
 import { hostForEnv, isMemberEnv } from "../../member-hosts.ts";

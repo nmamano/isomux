@@ -1125,7 +1125,7 @@ describe("an agent whose manager has their own OS user", () => {
     const stateRoot = STATE_ROOT.replace(/\/+$/, "");
     // The OpenCode authority socket is the one office path a prompt names:
     // a route, not a file, and the transport puts a member's own socket in
-    // its place (opencode/transport.ts fillAuthority).
+    // its place (opencode/transport-session.ts fillAuthority).
     const socket = openCodeAuthoritySocketPath();
     const offending = (raw: string) => {
       const text = raw.replaceAll(socket, "<authority socket>");

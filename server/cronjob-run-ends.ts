@@ -8,7 +8,7 @@
 import { errMessage } from "../shared/errors.ts";
 import type { Cronjob, CronjobRun } from "../shared/types.ts";
 import { failureNotice, type FailureNotice } from "./cronjob-failure-notice.ts";
-import type { CronPersistence } from "./cronjob-manager.ts";
+import type { CronPersistence } from "./cronjob-manager-deps.ts";
 import { timeZoneForUserId } from "./env-loader.ts";
 
 export interface RunRowEnd {

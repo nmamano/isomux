@@ -26,7 +26,7 @@ import { removeStateDir } from "./temp-state.ts";
 import {
   OPENCODE_EVENT_STREAM_LOST_FAILURE,
   OPENCODE_SERVER_STOPPED_FAILURE,
-} from "../backends/opencode/transport.ts";
+} from "../backends/opencode/failure-texts.ts";
 import { createAgentManager, type LimitResumeClock } from "../agent-manager.ts";
 import { OfficeState } from "../../shared/office-state.ts";
 import { translatorForLanguage } from "../i18n.ts";

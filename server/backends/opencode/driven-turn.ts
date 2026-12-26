@@ -1,16 +1,16 @@
 // Test support: one OpenCodeTransport turn on a driven clock, against the
 // fake server, for the tests of the stream deadline, its recovery, a dropped
 // stream and the progress check. Nothing here is product code.
-import {
-  OPENCODE_EVENT_STREAM_LOST_FAILURE,
-  OPENCODE_SERVER_UNRESPONSIVE_FAILURE,
-  OpenCodeTransport,
-  type OpenCodeErrorContext,
-  type OpenCodeStreamDrop,
-  type OpenCodeStreamSilence,
-  type OpenCodeTransportOptions,
-  type SafeOpenCodeError,
-} from "./transport.ts";
+import { OPENCODE_EVENT_STREAM_LOST_FAILURE } from "./failure-texts.ts";
+import { OPENCODE_SERVER_UNRESPONSIVE_FAILURE } from "./transport-failures.ts";
+import { OpenCodeTransport } from "./transport.ts";
+import type {
+  OpenCodeErrorContext,
+  OpenCodeStreamDrop,
+  OpenCodeStreamSilence,
+  OpenCodeTransportOptions,
+  SafeOpenCodeError,
+} from "./transport-types.ts";
 import {
   drivenClock,
   FAKE_CWD,

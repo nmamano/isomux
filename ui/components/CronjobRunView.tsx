@@ -59,7 +59,7 @@ const STATUS_COLOR: Record<CronjobRun["status"], string> = {
 // Cronjob runs are resumable: the job's maker and office owners can send
 // follow-up turns into a past run, and edit-to-fork lets them branch from any
 // prior user message. Everyone else who sees the job reads the transcript. The
-// server-side handlers live in cronjob-manager.ts (sendRunMessage,
+// server-side handlers live in cronjob-run-follow-ups.ts (sendRunMessage,
 // editRunMessage), reached via the REST routes cron.runMessage (POST) /
 // cron.editRunMessage (PATCH).
 export function CronjobRunView({

@@ -2,7 +2,7 @@
 // e47be82a): the approval request, the reply, and the denied tool.
 
 import { afterEach, describe, expect, it } from "bun:test";
-import { OPENCODE_PERMISSION_ID_WARNING } from "./transport.ts";
+import { OPENCODE_PERMISSION_ID_WARNING } from "./transport-failures.ts";
 import { fixtureTurn, loadFixture } from "./fake-opencode-v2.ts";
 import { SAFETY_WARNING } from "../codex/safety-hook.ts";
 import type { NormalizedEvent } from "../types.ts";

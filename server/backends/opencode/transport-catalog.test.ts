@@ -1,11 +1,9 @@
 // The model catalog the transport reads for the picker and for each turn (E4a).
 
 import { afterEach, describe, expect, it } from "bun:test";
-import {
-  discoverOpenCodeModels,
-  OpenCodeTransport,
-  OPENCODE_EFFORT_CATALOG_UNAVAILABLE,
-} from "./transport.ts";
+import { discoverOpenCodeModels } from "./catalog.ts";
+import { OpenCodeTransport } from "./transport.ts";
+import { OPENCODE_EFFORT_CATALOG_UNAVAILABLE } from "./transport-failures.ts";
 import {
   FAKE_CWD,
   fakeOpenCode,

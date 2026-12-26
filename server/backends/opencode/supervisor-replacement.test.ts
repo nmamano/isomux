@@ -20,7 +20,7 @@ import {
   reloadOpenCodeServer,
 } from "./supervisor.ts";
 import { openCodeProfilePaths } from "./profile-paths.ts";
-import { discoverOpenCodeModels } from "./transport.ts";
+import { discoverOpenCodeModels } from "./catalog.ts";
 import type { OpenCodeServerHealth } from "./server-health.ts";
 import { expectRejection } from "../../test-support/expect-rejection.ts";
 import { makeHealthOnlyBinary } from "../../test-support/opencode-fake-binary.ts";
