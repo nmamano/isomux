@@ -60,7 +60,7 @@
     "highlight.js": "11.13.0",
     "katex": "0.19.1",
     "marked": "18.4.2",
-    "mermaid": "12.4.1",
+    "mermaid": "13.0.0",
     "nodemailer": "10.6.7",
     "openid-client": "6.9.1",
     "path-to-regexp-6": "npm:path-to-regexp@6.3.0",

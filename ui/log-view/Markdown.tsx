@@ -391,8 +391,8 @@ marked.use({
   ],
 });
 
-// Lazy singleton: mermaid is ~1MB minified, so we only fetch it the first
-// time a message containing a mermaid block reaches the renderer.
+// Lazy singleton: mermaid is large, so we only fetch it the first time a
+// message containing a mermaid block reaches the renderer.
 let mermaidPromise: Promise<typeof import("mermaid").default> | null = null;
 let katexPromise: Promise<typeof import("katex").default> | null = null;
 // Monotonically-unique per-render id. Mermaid uses the id we pass to render()
@@ -405,22 +405,24 @@ function getMermaid() {
   if (!mermaidPromise) {
     mermaidPromise = import("mermaid").then((mod) => {
       const m = mod.default;
-      const mode =
-        document.documentElement.getAttribute("data-theme-mode") === "dark"
-          ? "dark"
-          : "default";
+      const page = document.documentElement;
+      // Mermaid measures text on a canvas, which cannot read var(--font-ui).
+      const fontFamily = getComputedStyle(page)
+        .getPropertyValue("--font-ui")
+        .trim();
       m.initialize({
         startOnLoad: false,
-        theme: mode,
+        // Mermaid 13 gives "dark" and "default" a new look. "classic" is the
+        // look the chat has always had.
+        theme:
+          page.getAttribute("data-theme-mode") === "dark"
+            ? "classic-dark"
+            : "classic",
         securityLevel: "strict",
-        fontFamily: "var(--font-ui)",
-        // Mermaid 12's default layout, ELK, loads ~1.5 MB more script and
-        // takes about three times as long to draw a simple flowchart.
-        layout: "dagre",
-        // On a failed render, draw no error graphic of mermaid's own and
-        // remove the temporary element render() adds to document.body; our
-        // in-chat error card is the only error shown.
-        suppressErrorRendering: true,
+        ...(fontFamily ? { fontFamily } : {}),
+        // Plain colours. The default writes CSS relative colours, and a Safari
+        // that does not know them draws black text on a dark box.
+        output: { cssVariables: false },
       });
       return m;
     });
@@ -633,7 +635,7 @@ export function Markdown({
     // where `content: attr(data-loading)` picks them up (ui/styles.ts). Set
     // here rather than in the emitted html because the tokenizer is
     // module-scope and has no translator.
-    for (const node of root.querySelectorAll<HTMLElement>(".mermaid"))
+    for (const node of root.querySelectorAll<HTMLElement>("div.mermaid"))
       node.dataset.loading = i18n.t("cards.markdown.rendering");
   }, [html, i18n]);
 
@@ -709,8 +711,10 @@ export function Markdown({
   useEffect(() => {
     const root = containerRef.current;
     if (!root) return;
+    // "div": a raw <svg class="mermaid"> in a message is a picture, not a
+    // diagram to draw.
     const nodes = Array.from(
-      root.querySelectorAll<HTMLElement>(".mermaid:not([data-processed])"),
+      root.querySelectorAll<HTMLElement>("div.mermaid:not([data-processed])"),
     );
     if (nodes.length === 0) return;
     const sources = nodes.map(
@@ -736,14 +740,14 @@ export function Markdown({
           const node = nodes[i];
           const id = `mmd-${++mermaidIdCounter}`;
           try {
-            const { svg } = await m.render(id, sources[i]);
+            // Without a width, a gantt chart is laid out for a wide page and
+            // shrunk into the chat, where its text is too small to read.
+            const { svg } = await m.render(id, sources[i], {
+              availableWidth: node.clientWidth,
+            });
             node.innerHTML = svg;
             node.setAttribute("data-processed", "true");
           } catch (e) {
-            // render() draws into a temporary element on document.body
-            // (id "d" + id). Some of its failure paths throw without
-            // removing it, which leaves it on the page outside the chat.
-            document.getElementById(`d${id}`)?.remove();
             const msg = e instanceof Error ? e.message : String(e);
             markError(
               node,
