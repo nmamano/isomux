@@ -484,6 +484,11 @@ if (prior) {
       `Process ${prior.pid} may be an OpenCode server that is still running. Stop process ${prior.pid}, then try again.`,
     );
   await stop(prior);
+  // The record stays, so the next start or stop finds it.
+  if (!(await exited(prior, 1_000)))
+    throw new Error(
+      `Process ${prior.pid} is an OpenCode server that is still running. Stop process ${prior.pid}, then try again.`,
+    );
 }
 await copyVersionOneDatabase();
 

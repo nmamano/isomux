@@ -14,7 +14,7 @@ import { profileKeyForOwner } from "../../opencode-profile-keys.ts";
 import { errMessage } from "../../../shared/errors.ts";
 import { ADMIN_SOCKET_PATH, STATE_ROOT } from "../../config.ts";
 import { AGENT_ROOT } from "../../split/roots.ts";
-import { runAtServerStop } from "../../server-stop.ts";
+import { runAtServerStop, serverStopping } from "../../server-stop.ts";
 import { openCodeUnsupportedReason } from "./runtime.ts";
 import {
   openCodeConfigFilePath,
@@ -56,9 +56,11 @@ import {
 } from "./server-health.ts";
 
 export const OPENCODE_IDLE_SHUTDOWN_MS = 10 * 60 * 1000;
+// How long a server may still end after the stop helper answered.
+const STOP_SETTLE_MS = 1_000;
 
-// Thrown by a supervisor that close() stopped for good: it starts no server
-// and grants no lease or turn.
+// Thrown by a supervisor that close() stopped: it starts no server and grants
+// no lease or turn.
 export class OpenCodeSupervisorClosedError extends Error {}
 
 interface ServerRecord {
@@ -78,6 +80,28 @@ interface ServerRecord {
 // adoption keeps it.
 function recordIdentity(record: ServerRecord): string {
   return `${record.pid}:${record.startTicks ?? ""}`;
+}
+
+function recordedServerRuns(record: ServerRecord): boolean {
+  return (
+    processIdentityMatches(record.pid, record.startTicks) &&
+    processIsRunning(record.pid)
+  );
+}
+
+// The record file is agent space: its pid becomes a path under /proc in this
+// process, and its port part of a URL.
+function isServerRecord(value: unknown): value is ServerRecord {
+  const { pid, port, startTicks } = (value ?? {}) as Partial<ServerRecord>;
+  return (
+    Number.isSafeInteger(pid) &&
+    pid! > 0 &&
+    Number.isSafeInteger(port) &&
+    port! > 0 &&
+    port! <= 65_535 &&
+    (startTicks === undefined ||
+      (typeof startTicks === "string" && /^\d+$/.test(startTicks)))
+  );
 }
 
 // This process's OS user and passwd home, as the safety policy's ~<user>
@@ -361,7 +385,7 @@ export class OpenCodeSupervisor {
   private serverLeaseCount: { key: string; count: number } | null = null;
   // A member's reload waits for the replacement, like a stale record.
   private reloadRequested = false;
-  // Set by close(); never reset.
+  // Set by close(); reset only by reopen().
   private closed = false;
   // Set by leaveHost(); never reset.
   private leaving = false;
@@ -720,7 +744,7 @@ export class OpenCodeSupervisor {
     if (this.hasServer) await this.shutdown();
   }
 
-  // Set by close(): nothing starts on it again.
+  // Set by close(): nothing starts on it until reopen().
   get isClosed(): boolean {
     return this.closed;
   }
@@ -752,6 +776,12 @@ export class OpenCodeSupervisor {
   close(): Promise<void> {
     this.closed = true;
     return this.shutdown();
+  }
+
+  // After a change of host that failed: the member stays on this host. Not
+  // another supervisor beside this one: each would stop the other's server.
+  reopen(): void {
+    if (!this.leaving) this.closed = false;
   }
 
   private assertOpen(): void {
@@ -811,9 +841,11 @@ export class OpenCodeSupervisor {
     }
   }
 
+  // A stop that failed is not the caller's failure: the server still runs, and
+  // the start helper adopts or replaces it.
   private async stopInFlight(): Promise<void> {
     const server = this.server;
-    if (server.phase === "stopping") await server.done;
+    if (server.phase === "stopping") await server.done.catch(() => undefined);
   }
 
   private beginStart(replaceMarked: boolean): Promise<void> {
@@ -892,13 +924,13 @@ export class OpenCodeSupervisor {
     // section 3.2): the agent host does all of it as the agent user.
     const host = this.host;
     const record = this.record;
+    // The helper stops the server that the record file names, which can be
+    // another one than this process knows: one that an earlier office left.
+    // Read first: the helper empties the file, also when that server lives on.
+    const filed = await this.readRecord();
     await host.fs.mkdir(this.profileDir, 0o777);
-    // The helper stops the server that the record file names, and that file
-    // can have moved with the profile.
-    if (this.leaving && record && !(await this.readRecord()))
-      await host.fs.writeText(this.recordPath, JSON.stringify(record), {
-        mode: 0o600,
-      });
+    // The file can have moved with the profile.
+    if (this.leaving && record && !filed) await this.writeRecord(record);
     await host.run(this.helperCommand(), {
       env: {
         ...host.baseEnv(),
@@ -914,15 +946,36 @@ export class OpenCodeSupervisor {
       },
       output: "ignore",
     });
-    // The helper's own failure is not read. After a stop for good, a member's
-    // files may move, so a server that still runs is a failed stop.
+    // The helper's own failure is not read. A server that still runs is a
+    // failed stop: a member's files may move after a stop for good, and after
+    // another one the next server would run beside it on the same profile.
+    const running = () =>
+      [filed, record].filter(
+        (one): one is ServerRecord => one !== null && recordedServerRuns(one),
+      );
+    // While the threads of a process end, it can read as gone and then as
+    // running: the helper can answer before the last one ended.
+    const deadline = performance.now() + STOP_SETTLE_MS;
+    let left = running();
+    while (left.length > 0 && performance.now() < deadline) {
+      await Bun.sleep(10);
+      left = running();
+    }
+    if (left.length === 0) return;
+    const pids = [...new Set(left.map(({ pid }) => pid))].join(" and ");
+    // The next stop finds it by the file.
+    const now = await this.readRecord();
     if (
-      this.closed &&
-      record &&
-      processIdentityMatches(record.pid, record.startTicks) &&
-      processIsRunning(record.pid)
+      !now ||
+      !left.some((one) => recordIdentity(one) === recordIdentity(now))
     )
-      throw new Error(`process ${record.pid} still runs`);
+      await this.writeRecord(left[0]).catch((err: unknown) => {
+        console.error(
+          `[opencode] The record of server process ${pids} was not written back:`,
+          errMessage(err),
+        );
+      });
+    throw new Error(`OpenCode server process ${pids} still runs`);
   }
 
   // Every start and stop runs under an exclusive lock on the record file:
@@ -1225,12 +1278,19 @@ export class OpenCodeSupervisor {
 
   private async readRecord(): Promise<ServerRecord | null> {
     try {
-      return JSON.parse(
+      const record: unknown = JSON.parse(
         await this.host.fs.readText(this.recordPath),
-      ) as ServerRecord;
+      );
+      return isServerRecord(record) ? record : null;
     } catch {
       return null;
     }
+  }
+
+  private async writeRecord(record: ServerRecord): Promise<void> {
+    await this.host.fs.writeText(this.recordPath, JSON.stringify(record), {
+      mode: 0o600,
+    });
   }
 }
 
@@ -1314,7 +1374,8 @@ const leavingSupervisors = new Set<Promise<void>>();
 
 // The one lookup of environmentSupervisors. A supervisor of the host before,
 // or with the profile folder of that host, closes and leaves the map: it
-// would run the member's turns there.
+// would run the member's turns there. One that a failed change of host closed
+// opens again after the change, so a profile never has two on one host.
 function supervisorOf(environmentKey: string): OpenCodeSupervisor | undefined {
   const key = supervisorKey(environmentKey);
   const supervisor = environmentSupervisors.get(key);
@@ -1326,9 +1387,14 @@ function supervisorOf(environmentKey: string): OpenCodeSupervisor | undefined {
     supervisor.profileDir === profileDir ||
     profileDir.startsWith(`${NOT_READY_PATH}/`) ||
     openCodeProfileOwner(environmentKey) !== supervisor.hostMember;
-  if (onHostNow(environmentKey, supervisor.hostMember) && sameFolder)
-    // A closed one waits for its stop (stopOpenCodeServers): no caller gets it.
-    return supervisor.isClosed ? undefined : supervisor;
+  if (onHostNow(environmentKey, supervisor.hostMember) && sameFolder) {
+    if (!supervisor.isClosed) return supervisor;
+    // It waits for its stop (stopOpenCodeServers, or the office's).
+    if (profileHostSwitching(environmentKey) || serverStopping())
+      return undefined;
+    supervisor.reopen();
+    return supervisor;
+  }
   environmentSupervisors.delete(key);
   const left: Promise<void> = supervisor
     .leaveHost()
@@ -1376,6 +1442,21 @@ export async function awaitOpenCodeServerSettings(
   await supervisor.waitUntilCurrent();
 }
 
+// Where the profile of this key is now: an isolated member's is in their agent
+// space.
+function profilePlace(environmentKey: string): {
+  owner: string | undefined;
+  host: AgentHost;
+  profileDir: string;
+} {
+  const owner = openCodeProfileOwner(environmentKey);
+  return {
+    owner,
+    host: owner === undefined ? officeAgentHost() : hostFor(owner),
+    profileDir: openCodeProfilePaths(environmentKey).profileDir,
+  };
+}
+
 // A member's /reload-plugins for the server of this environment key. With no
 // supervisor in this process, no server of this process runs, but one an
 // earlier process left would be adopted with the old plugins: the
@@ -1386,10 +1467,7 @@ export async function reloadOpenCodeServer(
 ): Promise<"reloaded" | "pending"> {
   const supervisor = supervisorOf(environmentKey);
   if (supervisor) return supervisor.requestReload();
-  const { profileDir } = openCodeProfilePaths(environmentKey);
-  // An isolated member's profile is in their agent space.
-  const owner = openCodeProfileOwner(environmentKey);
-  const host = owner === undefined ? officeAgentHost() : hostFor(owner);
+  const { profileDir, host } = profilePlace(environmentKey);
   if (await host.fs.exists(profileDir))
     await host.fs.writeText(join(profileDir, "server.replace"), "", {
       mode: 0o600,
@@ -1399,6 +1477,7 @@ export async function reloadOpenCodeServer(
 
 // Throws AgentMovingError while the member's OS user is switched and no
 // server runs for them, and for an env of another host than theirs now.
+// Throws OpenCodeSupervisorClosedError while the office stops and none is open.
 // `mcpServers` undefined keeps the list the profile's supervisor has: callers
 // that do not start an agent session (a model list, a transcript read) must
 // not drop the servers.
@@ -1421,6 +1500,11 @@ export function openCodeSupervisorForEnvironment(
   const key = supervisorKey(environmentKey);
   let supervisor = supervisorOf(environmentKey);
   if (!supervisor) {
+    // Its server would outlive the office.
+    if (serverStopping())
+      throw new OpenCodeSupervisorClosedError(
+        "OpenCode server closed: the office is stopping.",
+      );
     // The one that runs serves until the switch stops it (the stop of a turn
     // needs it); a new one could outlive the switch on the host before.
     if (profileHostSwitching(environmentKey)) throw new AgentMovingError();
@@ -1442,26 +1526,47 @@ export function openCodeSupervisorForEnvironment(
 
 // The servers of these environment keys stop and their supervisors close and
 // go, so the next acquire starts one where the profile is now (a member's
-// move to their own OS user, server/member-move.ts). A caller that still
-// holds an old supervisor is refused.
+// move to their own OS user, server/member-move.ts). Also a server that an
+// earlier office process left, which no supervisor knows. Rejects when one
+// still runs, once every stop has ended: nothing is stopped after it.
 export async function stopOpenCodeServers(
   environmentKeys: string[],
 ): Promise<void> {
-  await Promise.all(
-    environmentKeys.map(async (environmentKey) => {
-      // One of another host leaves here.
-      supervisorOf(environmentKey);
-      const key = supervisorKey(environmentKey);
-      const supervisor = environmentSupervisors.get(key);
-      if (!supervisor) return;
-      // Out of the map only once its server stopped: after a failed stop, the
-      // next switch stops it again.
-      await supervisor.close();
-      if (environmentSupervisors.get(key) === supervisor)
-        environmentSupervisors.delete(key);
-    }),
-  );
+  const stops = await Promise.allSettled(environmentKeys.map(stopServerOf));
   await Promise.all(leavingSupervisors);
+  const errors = stops.flatMap((stop) =>
+    stop.status === "rejected" ? [stop.reason as unknown] : [],
+  );
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1)
+    throw new Error(errors.map((err) => errMessage(err)).join("; "));
+}
+
+async function stopServerOf(environmentKey: string): Promise<void> {
+  // One of another host leaves here.
+  supervisorOf(environmentKey);
+  const key = supervisorKey(environmentKey);
+  const supervisor = environmentSupervisors.get(key);
+  if (!supervisor) return stopLeftServer(environmentKey);
+  // Out of the map only once its server stopped: after a failed stop, the
+  // next switch stops it again.
+  await supervisor.close();
+  if (supervisor.isClosed && environmentSupervisors.get(key) === supervisor)
+    environmentSupervisors.delete(key);
+}
+
+// The server that the record file names, with no supervisor in this process.
+// An empty file runs the helper too: a start can hold its lock.
+async function stopLeftServer(environmentKey: string): Promise<void> {
+  const { owner, host, profileDir } = profilePlace(environmentKey);
+  // A host that is not ready has no folder and runs nothing. An error would
+  // stop the rerun of a switch that did not finish.
+  if (profileDir.startsWith(`${NOT_READY_PATH}/`)) return;
+  const left = new OpenCodeSupervisor({
+    profileDir,
+    launchEnv: owner === undefined ? {} : tagMemberEnv({}, owner),
+  });
+  if (await host.fs.exists(left.recordPath)) await left.close();
 }
 
 // Tests: stop every OpenCode server this process's supervisors run, as the

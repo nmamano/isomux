@@ -7,11 +7,19 @@
 // The hosts are the stand-ins of member-host-fixture.ts, and both run the
 // helper here, so a server is a real process of this test's user.
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { existsSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   localAgentHost,
   tagMemberEnv,
+  type AgentHost,
   type RunOptions,
 } from "../../agent-host.ts";
 import {
@@ -34,25 +42,35 @@ import {
 } from "../../test-support/member-host-fixture.ts";
 import { makeHealthOnlyBinary } from "../../test-support/opencode-fake-binary.ts";
 import { alive } from "../../test-support/opencode-server-process.ts";
+import * as serverStop from "../../server-stop.ts";
 import { createMember, deleteUserById } from "../../users.ts";
 import { openCodeProfileKey } from "./access.ts";
 import { createOpenCodeBackend } from "./adapter.ts";
 import { openCodeProfilePaths } from "./profile-paths.ts";
 import {
   awaitOpenCodeServerSettings,
+  OpenCodeSupervisor,
   openCodeSupervisorForEnvironment,
   OpenCodeSupervisorClosedError,
   reloadOpenCodeServer,
   stopOpenCodeServers,
   updateOpenCodeSupervisorSettings,
 } from "./supervisor.ts";
-import { NO_GEMINI, root, stopSupervisors } from "./supervisor-fixture.ts";
+import {
+  NO_GEMINI,
+  root,
+  stopSupervisors,
+  within,
+} from "./supervisor-fixture.ts";
 
 let iso: IsolatedMember;
 let alice: string;
 let keys: string[];
 let binary: string;
+let launchMarker: string;
 let made = 0;
+// The servers leaveServer started.
+const left: number[] = [];
 
 // The stand-ins' processes run here, without the tag a local host refuses.
 const runHere = (argv: string[], options: RunOptions = {}) =>
@@ -66,7 +84,7 @@ beforeEach(async () => {
   if (!user.ok) throw new Error(user.error);
   alice = user.user.id;
   iso = await isolateMember(alice);
-  ({ binary } = await makeHealthOnlyBinary(await root()));
+  ({ binary, launchMarker } = await makeHealthOnlyBinary(await root()));
   for (const { host } of [iso.office, iso.member])
     Object.assign(host, {
       run: runHere,
@@ -81,6 +99,8 @@ afterEach(async () => {
   setMemberSwitchPhase(alice, null);
   await stopOpenCodeServers(keys);
   await stopSupervisors();
+  for (const pid of left.splice(0))
+    if (alive(pid)) process.kill(pid, "SIGKILL");
   switchOff();
   for (const key of keys)
     rmSync(openCodeProfilePaths(key).profileDir, {
@@ -306,8 +326,10 @@ describe("the supervisor of a member's key", () => {
 
   // The files are copied next, and the server would write in them. So also at
   // the next try of the switch, which must still know the server.
+  // A lookup between opens the same one again: a second one beside it would
+  // share the server, and the idle timer of the first could stop it in use.
   // MUTANTS: a stop that trusts its helper; a stop that forgets the server
-  // before it ended; a lookup that gives the one that waits for its stop.
+  // before it ended; a lookup that makes a second one.
   for (const between of ["no call", "a lookup", "a turn"] as const)
     it(`a stop whose helper fails while the server lives rejects, and the next one stops it (${between} between)`, async () => {
       switchOff();
@@ -329,7 +351,8 @@ describe("the supervisor of a member's key", () => {
       const pids = [pid];
       if (between === "no call") await failing();
       else {
-        expect(lookup(key)).not.toBe(old);
+        expect(lookup(key) === old).toBe(true);
+        expect(old.isClosed).toBe(false);
         if (between === "a turn") pids.push(await startOf(key));
       }
       await stopOpenCodeServers([key]);
@@ -378,6 +401,420 @@ describe("the supervisor of a member's key", () => {
     expect(await connectMemberHost(alice)).toBeTruthy();
     expect(lookup(keys[0]).profileDir.startsWith(`${iso.home}/`)).toBe(true);
   });
+});
+
+type Run = AgentHost["run"];
+const recordOf = (key: string) =>
+  join(openCodeProfilePaths(key).profileDir, "server.lock");
+const recordedPid = (key: string) =>
+  (JSON.parse(readFileSync(recordOf(key), "utf8")) as { pid: number }).pid;
+// The pid of each server start of this test, in order.
+const launches = () =>
+  readFileSync(launchMarker, "utf8").split("\n").filter(Boolean).map(Number);
+const hostNow = () =>
+  hostFor(alice).member === undefined ? iso.office.host : iso.member.host;
+
+async function withRun<T>(run: Run, work: () => Promise<T>): Promise<T> {
+  const host = hostNow();
+  Object.assign(host, { run });
+  try {
+    return await work();
+  } finally {
+    Object.assign(host, { run: runHere });
+  }
+}
+
+// Stop helpers that end no server. The real one empties the record also
+// when the process outlives its SIGKILL.
+const HELPERS: Record<string, Run> = {
+  "does not run": async () => ({ exitCode: 1, stdout: "", stderr: "no" }),
+  "empties the record": async (_argv, options) => {
+    writeFileSync(options!.env!.OPENCODE_SERVER_RECORD!, "");
+    return { exitCode: 0, stdout: "", stderr: "" };
+  },
+};
+
+// A server that an office before this one started: its process and its record
+// are there, and no supervisor of this office knows it.
+describe.skipIf(process.platform !== "linux")(
+  "a server that no supervisor knows",
+  () => {
+    // Another revision than the one lookup() uses: no start adopts it.
+    async function leaveServer(key: string): Promise<number> {
+      const supervisor = new OpenCodeSupervisor({
+        profileDir: openCodeProfilePaths(key).profileDir,
+        launchEnv: envNow(),
+        environmentRevision: "the office before",
+        idleScheduler: {
+          setTimeout: () => 1 as unknown as ReturnType<typeof setTimeout>,
+          clearTimeout: () => {},
+        },
+      });
+      const lease = await supervisor.acquire();
+      lease.release();
+      left.push(lease.pid);
+      expect(alive(lease.pid)).toBe(true);
+      return lease.pid;
+    }
+
+    for (const [kind, before] of DIRECTIONS)
+      it(`${kind}: ends before the stop resolves, for both keys`, async () => {
+        await before();
+        const pids = [];
+        for (const key of keys) pids.push(await leaveServer(key));
+        setMemberSwitchPhase(alice, "held");
+        await stopOpenCodeServers(keys);
+        expect(pids.map(alive)).toEqual([false, false]);
+      }, 20_000);
+
+    // What the map of this office has for the key.
+    const KNOWN = {
+      "no supervisor": async () => {},
+      "a supervisor with no server": async (key: string) => void lookup(key),
+      // leaveServer replaces it, so the supervisor names a dead process.
+      "a supervisor of a server that ended": async (key: string) =>
+        void (await startOf(key)),
+    };
+    // MUTANTS: a check of the supervisor's own record only; of the file's
+    // only when it has none; a failed stop that leaves the record empty.
+    for (const [known, prepare] of Object.entries(KNOWN))
+      for (const [how, run] of Object.entries(HELPERS))
+        it(`${known}: a stop whose helper ${how} rejects until one ends it`, async () => {
+          const [key] = keys;
+          await prepare(key);
+          const pid = await leaveServer(key);
+          await withRun(run, async () => {
+            for (const attempt of [1, 2]) {
+              const failed = await stopOpenCodeServers([key]).then(
+                () => "resolved",
+                (error: Error) => error.message,
+              );
+              expect(failed, `attempt ${attempt}`).toContain(String(pid));
+            }
+          });
+          expect(alive(pid)).toBe(true);
+          await stopOpenCodeServers([key]);
+          expect(alive(pid)).toBe(false);
+        }, 20_000);
+
+    // The helper then finds nothing to stop, and says so with no error.
+    // MUTANT: a check of the file's record only.
+    it("a server whose record file is gone rejects the stop, and the next one ends it", async () => {
+      const [key] = keys;
+      const pid = await startOf(key);
+      rmSync(recordOf(key));
+      await expect(stopOpenCodeServers([key])).rejects.toThrow(String(pid));
+      expect(recordedPid(key)).toBe(pid);
+      await stopOpenCodeServers([key]);
+      expect(alive(pid)).toBe(false);
+    }, 20_000);
+
+    // The clock stands still, so a slow box cannot end the wait first.
+    // MUTANT: no wait after the helper's answer.
+    it("a server that ends just after its helper answered is a stop that worked", async () => {
+      const [key] = keys;
+      const pid = await leaveServer(key);
+      const clock = spyOn(performance, "now").mockReturnValue(0);
+      let late: Promise<unknown> | undefined;
+      try {
+        await withRun(
+          async (argv, options) => {
+            late = runHere(argv, options);
+            return { exitCode: 0, stdout: "", stderr: "" };
+          },
+          () => stopOpenCodeServers([key]),
+        );
+      } finally {
+        clock.mockRestore();
+        await late;
+      }
+      expect(alive(pid)).toBe(false);
+    }, 20_000);
+
+    // The switch ends when the stop rejects, and the next start would adopt a
+    // server that the other stop still ends.
+    it("one failed stop rejects only after the stop of the other key has ended", async () => {
+      const [failing, slow] = keys;
+      const failingPid = await leaveServer(failing);
+      const slowPid = await leaveServer(slow);
+      const slowDir = openCodeProfilePaths(slow).profileDir;
+      const reached = Promise.withResolvers<void>();
+      const open = Promise.withResolvers<void>();
+      await withRun(
+        async (argv, options) => {
+          if (options?.env?.OPENCODE_PROFILE_DIR !== slowDir)
+            return HELPERS["empties the record"](argv, options);
+          reached.resolve();
+          await open.promise;
+          return runHere(argv, options);
+        },
+        async () => {
+          let settled = false;
+          const stopped = stopOpenCodeServers(keys).then(
+            () => "resolved",
+            (error: Error) => error.message,
+          );
+          void stopped.then(() => (settled = true));
+          try {
+            expect(await within(reached.promise, 3_000)).toBeUndefined();
+            // The failed stop writes its record back as its last step.
+            const filed = () => readFileSync(recordOf(failing), "utf8");
+            while (filed() !== "") await Bun.sleep(1);
+            while (filed() === "") await Bun.sleep(5);
+            await Bun.sleep(50);
+            expect(settled).toBe(false);
+          } finally {
+            open.resolve();
+          }
+          const message = await stopped;
+          expect(message).toContain(String(failingPid));
+          expect(message).not.toContain(String(slowPid));
+        },
+      );
+      expect([alive(failingPid), alive(slowPid)]).toEqual([true, false]);
+    }, 20_000);
+
+    it("with no profile folder or no record nothing runs and nothing is made", async () => {
+      let runs = 0;
+      await withRun(
+        async (argv, options) => {
+          runs++;
+          return runHere(argv, options);
+        },
+        async () => {
+          const [none, empty] = keys.map(
+            (key) => openCodeProfilePaths(key).profileDir,
+          );
+          mkdirSync(empty, { recursive: true });
+          await stopOpenCodeServers(keys);
+          expect(existsSync(none)).toBe(false);
+          expect(readdirSync(empty)).toEqual([]);
+          expect(runs).toBe(0);
+          // The same stop with a record there does run.
+          writeFileSync(recordOf(keys[1]), "");
+          await stopOpenCodeServers(keys);
+          expect(runs).toBe(1);
+        },
+      );
+    });
+
+    // A go-on that did not finish has such a host, and its rerun must pass.
+    it("a host that is not ready is left alone, and the stop after it ends the server", async () => {
+      const [key] = keys;
+      const pid = await leaveServer(key);
+      forgetMemberHost(alice);
+      await stopOpenCodeServers([key]);
+      expect(alive(pid)).toBe(true);
+      expect(await connectMemberHost(alice)).toBeTruthy();
+      await stopOpenCodeServers([key]);
+      expect(alive(pid)).toBe(false);
+    }, 20_000);
+
+    // holdMember decides what a runner that is gone means.
+    it("a runner that is gone rejects the stop", async () => {
+      const [key] = keys;
+      await leaveServer(key);
+      const { host } = iso.member;
+      const { fs } = host;
+      const lost = () => Promise.reject(new Error("runner gone"));
+      Object.assign(host, {
+        fs: { ...fs, exists: lost, readText: lost, mkdir: lost },
+      });
+      try {
+        await withRun(lost, () =>
+          expect(stopOpenCodeServers([key])).rejects.toThrow("runner gone"),
+        );
+      } finally {
+        Object.assign(host, { fs });
+      }
+    }, 20_000);
+
+    // Two servers on one profile write one database, and the record names only
+    // the second. MUTANT: a start helper that does not look after its stop.
+    it("a start whose helper cannot end it is refused, and the record still names it", async () => {
+      const [key] = keys;
+      const pid = await leaveServer(key);
+      const preload = join(await root(), "no-signals.ts");
+      writeFileSync(
+        preload,
+        `const kill = process.kill.bind(process);
+process.kill = (pid, signal) =>
+  signal === 0 || Math.abs(pid) !== ${pid} ? kill(pid, signal) : true;
+`,
+      );
+      await withRun(
+        (argv, options) =>
+          runHere(
+            argv.flatMap((arg) =>
+              arg.endsWith("start-server.ts")
+                ? ["--preload", preload, arg]
+                : [arg],
+            ),
+            {
+              ...options,
+              env: {
+                ...options?.env,
+                ISOMUX_TEST_OPENCODE_STOP_GRACE_MS: "50",
+              },
+            },
+          ),
+        () =>
+          expect(lookup(key).acquire()).rejects.toThrow(`Process ${pid} is`),
+      );
+      expect([alive(pid), recordedPid(key), launches()]).toEqual([
+        true,
+        pid,
+        [pid],
+      ]);
+      const next = await startOf(key);
+      expect([alive(pid), alive(next), launches()]).toEqual([
+        false,
+        true,
+        [pid, next],
+      ]);
+    }, 20_000);
+
+    // The record is in the member's own space, and its pid goes into a path
+    // that the office reads. Each of these reaches a live process.
+    it("a record with a malformed pid or port names no process", async () => {
+      const [key] = keys;
+      const pid = await leaveServer(key);
+      const good = JSON.parse(readFileSync(recordOf(key), "utf8")) as object;
+      await withRun(HELPERS["does not run"], async () => {
+        for (const bad of [
+          { pid: String(pid) },
+          { pid: `../proc/${pid}` },
+          { port: 0 },
+          { port: "80" },
+        ]) {
+          writeFileSync(recordOf(key), JSON.stringify({ ...good, ...bad }));
+          const result = await stopOpenCodeServers([key]).then(
+            () => "resolved",
+            (error: Error) => error.message,
+          );
+          expect([bad, result]).toEqual([bad, "resolved"]);
+        }
+        // The same record, well formed.
+        writeFileSync(recordOf(key), JSON.stringify(good));
+        await expect(stopOpenCodeServers([key])).rejects.toThrow(String(pid));
+      });
+    }, 20_000);
+  },
+);
+
+describe("a supervisor whose stop failed", () => {
+  async function failedStop(key: string): Promise<OpenCodeSupervisor> {
+    const supervisor = lookup(key);
+    await startOf(key);
+    Object.assign(iso.member.host, {
+      run: async () => ({ exitCode: 1, stdout: "", stderr: "failed" }),
+    });
+    try {
+      await expect(stopOpenCodeServers([key])).rejects.toThrow();
+    } finally {
+      Object.assign(iso.member.host, { run: runHere });
+    }
+    expect(supervisor.isClosed).toBe(true);
+    return supervisor;
+  }
+
+  it("stays closed while the switch runs, and takes a saved setting after it", async () => {
+    const [key] = keys;
+    const supervisor = await failedStop(key);
+    const saved = [{ name: "saved-server" } as never];
+    setMemberSwitchPhase(alice, "held");
+    updateOpenCodeSupervisorSettings(key, envNow(), "rev", saved);
+    expect(thrown(() => lookup(key))).toBeInstanceOf(AgentMovingError);
+    expect([supervisor.isClosed, supervisor.mcpServers]).toEqual([true, []]);
+    setMemberSwitchPhase(alice, null);
+    updateOpenCodeSupervisorSettings(key, envNow(), "rev", saved);
+    expect(supervisor.mcpServers).toEqual(saved);
+    expect(lookup(key) === supervisor).toBe(true);
+    const lease = await supervisor.acquire();
+    lease.release();
+  }, 20_000);
+
+  // The stop of an idle server, and the one that a new revision asks for: the
+  // supervisor stays open, and a server it lost would live through the switch.
+  // MUTANT: a check of a stop for good only.
+  const STOPS = {
+    "an idle stop": (supervisor: OpenCodeSupervisor) => supervisor.shutdown(),
+    "a replacement": (_: OpenCodeSupervisor, key: string) =>
+      lookup(key, envNow(), "next").acquire(),
+  };
+  for (const [name, stop] of Object.entries(STOPS))
+    it(`${name} whose helper empties the record writes it back and starts nothing beside`, async () => {
+      const [key] = keys;
+      const supervisor = lookup(key);
+      const pid = await startOf(key);
+      await withRun(
+        (argv, options) =>
+          options?.env?.OPENCODE_SERVER_ACTION === "stop"
+            ? HELPERS["empties the record"](argv, options)
+            : runHere(argv, options),
+        () => expect(stop(supervisor, key)).rejects.toThrow(String(pid)),
+      );
+      expect([alive(pid), recordedPid(key), launches()]).toEqual([
+        true,
+        pid,
+        [pid],
+      ]);
+      await stopOpenCodeServers([key]);
+      expect(alive(pid)).toBe(false);
+    }, 20_000);
+
+  // MUTANT: stopInFlight that passes the stop's error on.
+  it("an acquire during an idle stop that fails gets a server, and the only one", async () => {
+    const [key] = keys;
+    const supervisor = lookup(key);
+    const pid = await startOf(key);
+    const reached = Promise.withResolvers<void>();
+    const open = Promise.withResolvers<void>();
+    await withRun(
+      async (argv, options) => {
+        if (options?.env?.OPENCODE_SERVER_ACTION !== "stop")
+          return runHere(argv, options);
+        reached.resolve();
+        await open.promise;
+        return HELPERS["does not run"](argv, options);
+      },
+      async () => {
+        const stopped = supervisor.shutdown().then(
+          () => "resolved",
+          (error: Error) => error.message,
+        );
+        await reached.promise;
+        const acquired = supervisor.acquire();
+        open.resolve();
+        const lease = await acquired;
+        // The start helper adopts the server or replaces it: not asserted,
+        // since a changed network address of the box alone replaces it.
+        expect(launches().filter(alive)).toEqual([lease.pid]);
+        lease.release();
+        expect(await stopped).toContain(String(pid));
+      },
+    );
+  }, 20_000);
+
+  // What starts now would outlive the office.
+  it("is not opened again while the office stops, and none is made", async () => {
+    const [closed, other] = keys;
+    const supervisor = await failedStop(closed);
+    const stopping = spyOn(serverStop, "serverStopping").mockReturnValue(true);
+    try {
+      for (const key of [closed, other])
+        expect(thrown(() => lookup(key))).toBeInstanceOf(
+          OpenCodeSupervisorClosedError,
+        );
+      expect(supervisor.isClosed).toBe(true);
+      stopping.mockReturnValue(false);
+      const open = lookup(other);
+      stopping.mockReturnValue(true);
+      expect(lookup(other) === open).toBe(true);
+    } finally {
+      stopping.mockRestore();
+    }
+  }, 20_000);
 });
 
 it("a conversation read after the change asks for the server of the new host", async () => {
