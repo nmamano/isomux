@@ -11,11 +11,15 @@ import {
   memoized,
   type ShellSyntax,
   type ShellWord,
+  wholeLine,
 } from "./safety-policy-words.ts";
 import {
+  type Condition,
   arithmeticEnd,
   arithmeticExpansion,
   backtickBody,
+  CaseScan,
+  conditionEnd,
   decodeAnsiC,
   matchClose,
   NESTING_CAP,
@@ -102,12 +106,34 @@ function placeWords(
  * Inside single quotes they don't, which falls out of consuming those spans
  * whole. The substitution leaves a `$()` placeholder in the surrounding word so
  * it still reads as "not a literal PID".
+ *
+ * A [[ ]] is one command (task 704de0c3): its && || ( ) < and > are words of
+ * it, and only the substitutions in it run. See EvaluationMemo.splitTests
+ * for a line a shell with no [[ may run.
  */
 export function parseCommands(
   cmd: string,
   keepInputTargets = false,
   keepOutputTargets = false,
   syntax?: ShellSyntax[],
+): ShellWord[][] {
+  return parseText(
+    cmd,
+    keepInputTargets,
+    keepOutputTargets,
+    syntax,
+    wholeLine(cmd),
+  );
+}
+
+/** parseCommands. own: the text is the whole command or a substitution in
+ *  it, not a line it runs. */
+function parseText(
+  cmd: string,
+  keepInputTargets: boolean,
+  keepOutputTargets: boolean,
+  syntax: ShellSyntax[] | undefined,
+  own: boolean,
 ): ShellWord[][] {
   // A guard only: each nested parse sits in a span matchClose has already
   // matched to its full depth, and it throws first. Backticks, which skip
@@ -117,11 +143,22 @@ export function parseCommands(
   try {
     // A syntax call fills the caller's array, so it always parses.
     if (!memo || syntax)
-      return parseUncached(cmd, keepInputTargets, keepOutputTargets, syntax);
+      return parseUncached(
+        cmd,
+        keepInputTargets,
+        keepOutputTargets,
+        syntax,
+        own,
+      );
     return memoized(
-      memo.parses[Number(keepInputTargets) + 2 * Number(keepOutputTargets)],
+      memo.parses[
+        Number(keepInputTargets) +
+          2 * Number(keepOutputTargets) +
+          4 * Number(own)
+      ],
       cmd,
-      () => parseUncached(cmd, keepInputTargets, keepOutputTargets),
+      () =>
+        parseUncached(cmd, keepInputTargets, keepOutputTargets, undefined, own),
     );
   } finally {
     parseDepth--;
@@ -134,11 +171,18 @@ const opensCommand = (word: ShellWord) =>
   !word.quoted &&
   (COMMAND_KEYWORDS.includes(word.text) || word.text === "time");
 
+// The words of a [[ ]] after which a term starts: !( is a ! and a group.
+const TERM_OPENERS = ["[[", "&&", "||", "(", "!"];
+
+/** A word as written, with the line continuations bash removes taken out. */
+const joinedLines = (raw: string) => raw.replaceAll("\\\n", "");
+
 function parseUncached(
   cmd: string,
   keepInputTargets: boolean,
   keepOutputTargets: boolean,
-  syntax?: ShellSyntax[],
+  syntax: ShellSyntax[] | undefined,
+  own: boolean,
 ): ShellWord[][] {
   const commands: ShellWord[][] = [];
   let words: ShellWord[] = [];
@@ -178,10 +222,25 @@ function parseUncached(
     groups.at(-1)?.push(...pieces);
     closedGroup = pieces;
   };
-  // Inside [[ ]], and at the operand of its =~: there ( ) and | are part
-  // of the regex word, so a # after one starts no comment.
-  let test = false;
-  let regex = false;
+  // The last [[ ]] read, and whether i is in it, its ]] included.
+  let test: Condition | null = null;
+  const inTest = () => test !== null && i < test.end;
+  // No [[ before this index starts a test: one before it failed here.
+  let noTestBefore = 0;
+  // Where the command stands for a reserved word, after its first `scanned`
+  // words. It takes them at the next [[.
+  let scan = new CaseScan();
+  let scanned = 0;
+  // Whether bash reads a [[ that comes now as a reserved word.
+  const startsTest = (): boolean => {
+    for (; scanned < words.length; scanned++) {
+      const { quoted, raw, text } = words[scanned];
+      scan.word(!quoted && joinedLines(raw ?? "") === text ? text : null);
+    }
+    scan.word("[[");
+    scanned++;
+    return scan.opensTest();
+  };
   let wordStart = -1;
   let i = 0;
   const mark = () => {
@@ -195,17 +254,24 @@ function parseUncached(
     // An explicit empty word (`''`, `""`) is still an argument: `git -C ''`
     // gives -C its value rather than the next word.
     if (!cur && !curQuoted) return;
-    const plain = !curQuoted && raw === cur && !dropWord;
-    const before = words.at(-1);
+    const plain = !curQuoted && joinedLines(raw) === cur && !dropWord;
+    // [[ is a reserved word only where a command starts (not after \if).
     if (
       plain &&
       cur === "[[" &&
+      !inTest() &&
+      i >= noTestBefore &&
       !redirected &&
-      (!before || opensCommand(before))
-    )
-      test = true;
-    else if (plain && cur === "]]") test = false;
-    regex = test && plain && cur === "=~";
+      (own || !memo?.splitTests) &&
+      startsTest()
+    ) {
+      const found = conditionEnd(cmd, i);
+      if ("end" in found) {
+        scan.testRead();
+        test = found;
+        if (!own && memo) memo.sawTest = true;
+      } else noTestBefore = found.failed;
+    }
     const expansion = {
       ...(curRefs.length ? { refs: curRefs } : {}),
       ...(curQuotedAt.length ? { quotedAt: curQuotedAt } : {}),
@@ -252,8 +318,20 @@ function parseUncached(
     curQuotedAt = [];
     curOutputAt = [];
   };
+  /** An operator of a [[ ]] at i, as a word of it. */
+  const testOperator = (operator: string) => {
+    mark();
+    cur = operator;
+    i += operator.length;
+    endWord();
+  };
   const endCommand = () => {
     endWord();
+    // A redirect with no target ends here (bash refuses it): the first word
+    // of the next command is not its target.
+    dropWord = false;
+    keepAsRedirect = false;
+    arrow = false;
     // The pipe is stdin unless an fd-0 redirect of the command replaces it.
     if (pipeInto !== null && words.length) {
       // cat passes on the word that was its own stdin.
@@ -299,6 +377,8 @@ function parseUncached(
       });
     stdinRedirect = undefined;
     words = [];
+    scan = new CaseScan();
+    scanned = 0;
     redirected = false;
     substitutions = [];
     arithmetic = [];
@@ -311,11 +391,12 @@ function parseUncached(
     for (const body of span.commands) {
       const nested: ShellSyntax[] = [];
       commands.push(
-        ...parseCommands(
+        ...parseText(
           body,
           keepInputTargets,
           keepOutputTargets,
           syntax ? nested : undefined,
+          own,
         ),
       );
       if (syntax) {
@@ -338,11 +419,12 @@ function parseUncached(
   ) => {
     const nested: ShellSyntax[] = [];
     commands.push(
-      ...parseCommands(
+      ...parseText(
         text,
         keepInputTargets,
         keepOutputTargets,
         syntax ? nested : undefined,
+        own,
       ),
     );
     if (!syntax) return;
@@ -470,14 +552,29 @@ function parseUncached(
       i += 2;
       continue;
     }
-    if ((ch === "<" || ch === ">") && cmd[i + 1] === "(" && !cur) {
-      // Process substitution: the command runs, and the word is the
-      // /dev/fd path bash gives it.
+    if ((ch === "<" || ch === ">") && cmd[i + 1] === "(") {
+      // Process substitution, also inside a word (x=<(cmd)): the command
+      // runs, and the /dev/fd path bash gives it is part of the word.
       const end = matchClose(cmd, i + 1, "command");
       parseBody(i + 2, end);
       if (wordStart < 0) wordStart = i;
       cur += "/dev/fd/63";
       i = end + 1;
+      continue;
+    }
+    // A [[ ends at a newline or a ( too, and its test starts there.
+    if (cur === "[[" && !curQuoted && (ch === "\n" || ch === "(")) endWord();
+    // In a test an operator is a word of it, and a newline ends a word.
+    if (inTest() && "\n&|<>".includes(ch)) {
+      if (test!.parts.has(i)) {
+        mark();
+        cur += ch;
+        i++;
+        continue;
+      }
+      endWord();
+      if (ch === "\n") i++;
+      else testOperator(cmd[i + 1] === ch ? ch + ch : ch);
       continue;
     }
     if (ch === ">" || ch === "<") {
@@ -543,12 +640,6 @@ function parseUncached(
               : false;
       continue;
     }
-    if (ch === "|" && regex) {
-      mark();
-      cur += ch;
-      i++;
-      continue;
-    }
     if (ch === ";" || ch === "|" || ch === "&" || ch === "\n") {
       // &> and &>> redirect both descriptors; their ampersand is not a job.
       if (ch === "&" && cmd[i + 1] === ">") {
@@ -593,10 +684,15 @@ function parseUncached(
         break;
       }
     }
-    const groupEnd =
-      ch === "(" &&
-      (regex ||
-        (/[@!+*?]$/.test(cur) && (cur !== "!" || (named && !curQuoted))))
+    // Where a term of a [[ ]] starts, too.
+    const before = words.at(-1);
+    if (before && !before.quoted && TERM_OPENERS.includes(before.text))
+      named = false;
+    const groupEnd = inTest()
+      ? (test!.parts.get(i) ?? cmd.length)
+      : ch === "(" &&
+          /[@!+*?]$/.test(cur) &&
+          (cur !== "!" || (named && !curQuoted))
         ? matchClose(cmd, i, "word")
         : cmd.length;
     if (groupEnd < cmd.length) {
@@ -625,6 +721,11 @@ function parseUncached(
         i = end + 1;
         continue;
       }
+    }
+    if (inTest() && (ch === "(" || ch === ")")) {
+      endWord();
+      testOperator(ch);
+      continue;
     }
     if (ch === "(" || ch === ")") {
       endCommand();

@@ -134,17 +134,40 @@ export function checkBashSafety(
   };
 }
 
+/** The check of one line as bash reads it. When a program that may have no
+ *  [[ (dash) runs a line with a test in it, also as that program reads it
+ *  (EvaluationMemo.splitTests). */
 function checkBashOnce(
   commandValue: unknown,
   cwd: unknown,
   codexHome: string | null | undefined,
   shell: AgentShell,
 ): PolicyDecision {
+  const { decision, splits } = checkBashReading(
+    commandValue,
+    cwd,
+    codexHome,
+    shell,
+    false,
+  );
+  return decision.decision === "allow" && splits
+    ? checkBashReading(commandValue, cwd, codexHome, shell, true).decision
+    : decision;
+}
+
+function checkBashReading(
+  commandValue: unknown,
+  cwd: unknown,
+  codexHome: string | null | undefined,
+  shell: AgentShell,
+  splitTests: boolean,
+): { decision: PolicyDecision; splits: boolean } {
   const outer = memo;
   const line = typeof commandValue === "string" ? commandValue : undefined;
   const fresh = (): EvaluationMemo => ({
     command: line,
-    parses: [0, 1, 2, 3].map(() => new Map<string, ShellWord[][]>()),
+    ...(splitTests ? { splitTests } : {}),
+    parses: Array.from({ length: 8 }, () => new Map<string, ShellWord[][]>()),
     lines: new Map(),
     commands: [0, 1].map(() => new Map<string, EffectiveCommand[]>()),
     candidates: new WeakMap(),
@@ -165,11 +188,16 @@ function checkBashOnce(
       memo!.functions = commandFunctions(line, fresh);
       memo!.stripped = stripHeredocBodies(line);
     }
-    return checkBashCommand(commandValue, cwd, codexHome, shell);
+    const decision = checkBashCommand(commandValue, cwd, codexHome, shell);
+    return {
+      decision,
+      splits: Boolean(memo!.sawTest && memo!.otherShell),
+    };
   } catch (error) {
     // Nested past NESTING_CAP, or past a budget of the line: no check sees
     // every command the line may run.
-    if (error instanceof TooDeep) return denyPastCap();
+    if (error instanceof TooDeep)
+      return { decision: denyPastCap(), splits: false };
     throw error;
   } finally {
     setEvaluationMemo(outer);

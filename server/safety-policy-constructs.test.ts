@@ -139,13 +139,43 @@ describe("process substitution", () => {
     ["tee >(cat > ~/.isomux/x) < /tmp/a", "touch ~/.isomux/x"],
     ["echo x > >(cat > ~/.isomux/x)", "touch ~/.isomux/x"],
     ["wc -l <(pkill node)", "pkill node"],
+    // It may stand inside a word (task 704de0c3).
+    ["wc -l --files0-from=<(pkill node)", "pkill node"],
+    ["echo x<(pkill node)", "pkill node"],
+    ["echo x>(pkill node)", "pkill node"],
+    ["echo 2>(pkill node)", "pkill node"],
+    ['echo "$a"<(pkill node)y', "pkill node"],
+    ["v=<(pkill node)", "pkill node"],
+    // A case in it, inside $( ), keeps its pattern's ).
+    ['echo "$(echo x<(case a in a) :;; esac); pkill node)"', "pkill node"],
+    ["echo x<(touch ~/.isomux/x)", "touch ~/.isomux/x"],
+    ["echo x<(cat .env)", "cat .env"],
   ])("%p", (command, bare) => {
     expect(reason(command)).toBe(reason(bare));
   });
 
-  it("allows a harmless substitution", () => {
-    allows("diff <(ls /tmp) <(ls ~/.isomux)");
+  it.each([
+    "diff <(ls /tmp) <(ls ~/.isomux)",
+    "diff --from-file=<(ls /tmp) /tmp/a",
+    "v=<(ls /tmp)",
+  ])("allows the harmless %p", allows);
+});
+
+// bash ends the body at the closing backtick, so the next line is a command.
+describe("a heredoc in backticks with no body in them", () => {
+  it.each([
+    "x=`cat <<E`\n§\nE",
+    'x="`cat <<E`"\n§\nE',
+    "x=$(echo `cat <<E`)\n§\nE",
+    "x=`echo \\`cat <<E\\``\n§\nE",
+  ])("%j", (form) => {
+    expect(reason(form.replace("§", "pkill node"))).toBe(reason("pkill node"));
   });
+
+  it.each(["x=`cat <<E\npkill node\nE\n`; ls", "x=$(cat <<E)\npkill node\nE"])(
+    "allows the body %j",
+    allows,
+  );
 });
 
 describe("redirect forms", () => {
@@ -159,6 +189,14 @@ describe("redirect forms", () => {
   ])("denies the write %p", (command) => {
     expect(reason(command)).toBe(stateRoot);
   });
+
+  // bash refuses the redirect, and an interactive one runs the next line.
+  it.each(["cat <\n", "cat < < ||\n", "echo x >\n"])(
+    "reads the command after %j, a redirect with no target",
+    (start) => {
+      expect(reason(`${start}touch ~/.isomux/x`)).toBe(stateRoot);
+    },
+  );
 
   it.each(["cat 0<> .env", "cat <> .env"])("denies the read %p", (command) => {
     expect(reason(command)).toBe(reason("cat .env"));

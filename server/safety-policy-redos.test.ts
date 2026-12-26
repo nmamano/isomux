@@ -57,6 +57,9 @@ describe("the safety hook on crafted command text", () => {
       "touch ./*[![.x]",
       `touch ./*[!${"[.".repeat(50_000)}x]`,
     ],
+    // Each may start a test (task 704de0c3).
+    ["many [[ words", "echo [[ [[", `echo ${"[[ ".repeat(3000)}`],
+    ["many tests bash refuses", "! [[ a b", "! [[ a b ".repeat(1000)],
   ])(
     "%s gets its short form's verdict, fast",
     (_, short, long) => {

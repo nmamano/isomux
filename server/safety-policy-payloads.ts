@@ -234,6 +234,31 @@ export function commandPayloads(
   cmd: EffectiveCommand,
   variables?: Variables,
 ): Payload[] {
+  const payloads = payloadsOf(cmd, variables);
+  if (memo && payloads.length && !TEST_SHELLS.includes(cmd.name))
+    memo.otherShell = true;
+  return payloads;
+}
+
+// The shells that read [[ as bash does, and bash's own builtins that run a
+// line. Any other program may run its line in a shell with no [[ (dash).
+const TEST_SHELLS = [
+  "bash",
+  "rbash",
+  "zsh",
+  "ksh",
+  "mksh",
+  "eval",
+  "trap",
+  "source",
+  ".",
+  "mapfile",
+  "readarray",
+  "compgen",
+  "complete",
+];
+
+function payloadsOf(cmd: EffectiveCommand, variables?: Variables): Payload[] {
   const { args } = cmd;
   const plain = (index: number) => !args[index].redirect;
   // A command named by a value the hook cannot read may be eval, source, a
@@ -509,7 +534,9 @@ function uncachedLinePayloads(line: string): LinePayloads {
           for (const value of variable.values) add(promptLines(value.text));
         }
   for (const payload of variables.arithmeticPayloads ?? []) add(payload);
-  commandVariablePayloads(variables).forEach(add);
+  const fromVariables = commandVariablePayloads(variables);
+  if (memo && fromVariables.length) memo.otherShell = true;
+  fromVariables.forEach(add);
   const aliases = new Map<string, string[]>();
   if (collectAliases(stripped, variables, aliases, 0)) unknown = true;
   if (aliases.size)

@@ -179,7 +179,8 @@ export type CwdStep = ShellWord | "home" | "unknown";
  * key or leaves the memo. Callers must not change a cached result.
  */
 export type EvaluationMemo = {
-  /** Indexed by keepInputTargets + 2 * keepOutputTargets. */
+  /** Indexed by keepInputTargets + 2 * keepOutputTargets + 4 for the whole
+   *  command's own text. */
   parses: Map<string, ShellWord[][]>[];
   lines: Map<string, string[]>;
   /** Indexed by keepInputTargets. */
@@ -212,17 +213,29 @@ export type EvaluationMemo = {
   command?: string;
   /** The whole command with its heredocs as here-strings. */
   stripped?: string;
+  /** Read [[ in a line the command runs as a shell with no [[ does: each &&
+   *  and || in it ends a command (task 704de0c3). The command itself is
+   *  bash's. */
+  splitTests?: true;
+  /** Set when a line the command runs was read with a [[ ]] in it. */
+  sawTest?: true;
+  /** Set when a program that may have no [[ runs a line (commandPayloads,
+   *  commandVariablePayloads). */
+  otherShell?: true;
 };
 export let memo: EvaluationMemo | null = null;
+
+/** Whether a line is the whole command, not a line it runs. */
+export function wholeLine(line: string): boolean {
+  return memo !== null && (line === memo.command || line === memo.stripped);
+}
 
 /** The functions the whole command may define, when the line is that
  *  command (commandFunctions); undefined for a line it runs. */
 export function wholeLineFunctions(
   line: string,
 ): Set<string> | "any" | undefined {
-  return memo && (line === memo.command || line === memo.stripped)
-    ? memo.functions
-    : undefined;
+  return wholeLine(line) ? memo?.functions : undefined;
 }
 
 /** Whether a name word, as written, may call a function of the line

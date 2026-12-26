@@ -776,9 +776,9 @@ export function collectVariables(
       }
       const words = node.words.filter((word) => !word.redirect);
       // [[ ]] evaluates both operands of an integer operator as arithmetic.
-      // The parser splits [[ at && || ( and a keyword may come first, so
-      // the operator is read in every command: `[ 1 -eq x ]` reads a little
-      // too much, which fails closed.
+      // A keyword may come first, and a [[ a shell with no [[ may run is
+      // split at && || (, so the operator is read in every command: `[ 1 -eq
+      // x ]` reads a little too much, which fails closed.
       words.forEach((word, index) => {
         if (word.quoted || !TEST_INTEGER_OPERATORS.includes(word.text)) return;
         for (const operand of [words[index - 1], words[index + 1]])
