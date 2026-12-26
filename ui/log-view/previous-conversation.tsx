@@ -8,6 +8,7 @@ import { sessionResumeLabel } from "../../shared/session-label.ts";
 import { formatDateTime } from "../../shared/i18n/time.ts";
 import type { SessionInfo } from "../../shared/types.ts";
 import { useI18n } from "../i18n.tsx";
+import { dialogSaveBtn } from "../components/dialog-styles.ts";
 import { send } from "../ws.ts";
 import { newLogRequestId } from "../agent-log.ts";
 import {
@@ -127,25 +128,17 @@ export function SessionReadComposer({
         fontSize: isMobile ? 13 : 12,
       }}
     >
-      <span style={{ flex: 1, minWidth: 160 }}>
-        {t("logView.sessionReadComposer")}
-      </span>
       <button
         type="button"
         data-session-read-composer-back=""
         onClick={onBack}
-        style={{
-          padding: "4px 10px",
-          borderRadius: 6,
-          border: "1px solid var(--accent-text)",
-          background: "none",
-          color: "var(--accent-text)",
-          cursor: "pointer",
-          font: "inherit",
-        }}
+        style={{ ...dialogSaveBtn, fontSize: isMobile ? 13 : 12 }}
       >
         {t("logView.sessionReadBack")}
       </button>
+      <span style={{ flex: 1, minWidth: 160 }}>
+        {t("logView.sessionReadComposer")}
+      </span>
     </div>
   );
 }
