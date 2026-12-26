@@ -166,6 +166,8 @@ witnesses=(
   MRDraftsTg:W_RefusedRead MRDraftsTg:W_RefusedRemoved MRDraftsTg:W_RefusedMoved
   MRDelegateTg:W_Sent
   MRRaceTg:W_RingAgain MRRaceTg:W_Restart
+  MRRaceWa:W_OnlyInMemory MRRaceDc:W_OnlyInMemory MRRaceTg:W_OnlyInMemory
+  MRRaceWa:W_MemoryAgain MRRaceDc:W_MemoryAgain MRRaceTg:W_MemoryAgain
   MRMembersTg:W_Flush MRMembersTg:W_Restored MRMembersTg:W_RefusedRemoved
   TPChange:W_HandOver TPChange:W_OldBatch TPChange:W_LeftToNewLoop
   TPChange:W_SeenSince TPChange:W_SameBot TPChange:W_NewBotHeard
@@ -208,6 +210,8 @@ mutants=(
   'tokenUpdates:"tokenUpdates":MRDelegateDc:OnlyMemberChanges'
   'noRingKey:"noRingKey":MRRaceWa:SendOnce'
   'noRingKeyDc:"noRingKey":MRRaceDc:SendOnce'
+  'failedWriteThrows:"failedWriteThrows":MRRaceWa:SendOnce'
+  'failedWriteThrowsDc:"failedWriteThrows":MRRaceDc:SendOnce'
   'keepRoutes:"keepRoutes":MRMembersOwnerWa:OnlyRoutedAgent'
   'lazyMark:"lazyMark":MRInboundWa:NoSilentRevive'
   'lazyMarkDc:"lazyMark":MRInboundDc:NoSilentRevive'
@@ -227,6 +231,8 @@ mutants=(
   'noSendRecheckTg:"noSendRecheck":MRDraftsTg:SendOnLiveRoute'
   'tokenUpdatesTg:"tokenUpdates":MRDelegateTg:OnlyMemberChanges'
   'noRingKeyTg:"noRingKey":MRRaceTg:SendOnce'
+  'failedWriteThrowsTg:"failedWriteThrows":MRRaceTg:SendOnce'
+  'unsavedForgottenTg:"unsavedForgotten":MRRaceTg:SendOnce'
   'noEarlyMarkRestartTg:"noEarlyMark":MRRaceTg:AgentToldTruth'
   'clearNotMineTg:"clearNotMine":MRDraftsTg:AgentToldTruth'
   'wentWithoutRingTg:"wentWithoutRing":MRDraftsTg:WentToldTruth'

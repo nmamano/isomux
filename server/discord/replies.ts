@@ -33,8 +33,8 @@ import {
 } from "../../shared/discord.ts";
 import type { AskEntry, Attachment } from "../../shared/types.ts";
 import type { AgentAccess } from "../../shared/agent-access.ts";
+import type { SentIds } from "../messaging/sent-ids.ts";
 import type { AskStore } from "../asks.ts";
-import type { IdRing } from "../whatsapp/routes-store.ts";
 import {
   mayHaveGoneOutOpening,
   notSentAnswer,
@@ -101,7 +101,7 @@ export interface DiscordRepliesDeps {
   rest: Pick<DiscordRest, "postMessage" | "channel">;
   asks: Pick<AskStore, "create" | "listForAgent">;
   // The ask ids whose reply went out, per member.
-  sent(userId: string): IdRing;
+  sent: SentIds;
   // A 401 on a post: the supervisor marks the bot dead and pages once.
   tokenRefused(userId: string, botId: string): void;
   // A reply's files (server/messaging/reply-files.ts).
@@ -613,9 +613,9 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
       const label = JSON.stringify(route?.name ?? "the route");
       // An earlier Send may have gone out (tasks 6f8bf5b4, 9bc398c2).
       const maybeOut = draft.mayHaveGoneOut === true;
-      // In the sent ring, it went out for sure (task 8f46c893).
-      const ring = deps.sent(userId);
-      const earlier: SentEarlier = ring.has(sentAskKey(entry.id))
+      // Among the sent ids, it went out for sure (task 8f46c893).
+      const sentIds = deps.sent.of(userId);
+      const earlier: SentEarlier = sentIds.has(sentAskKey(entry.id))
         ? "out"
         : maybeOut
           ? "maybe"
@@ -638,7 +638,7 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
         `Sent: your Discord reply to ${label} went out.` +
         (note ? ` The member added: ${note}` : "");
       // A reply that went out already: say so again.
-      if (ring.has(sentAskKey(entry.id)))
+      if (sentIds.has(sentAskKey(entry.id)))
         return {
           kind: "deliver",
           outcome: "replied",
@@ -760,7 +760,7 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
           deps.tokenRefused(userId, route.botId);
         return answerFailure(result.reason, result.code, files.length > 0);
       }
-      ring.add(sentAskKey(entry.id));
+      deps.sent.add(userId, [sentAskKey(entry.id)]);
       return {
         kind: "deliver",
         outcome: "replied",

@@ -27,10 +27,10 @@ import {
   type SentEarlier,
 } from "../messaging/replies.ts";
 import { WHATSAPP_CHAT_LOG_MAX, type ChatLog } from "./chat-log.ts";
-import type { IdRing } from "./routes-store.ts";
 import type { WhatsAppRoutes } from "./routes.ts";
 import type { WhatsAppSupervisor } from "./supervisor.ts";
 import type { AgentAccess } from "../../shared/agent-access.ts";
+import type { SentIds } from "../messaging/sent-ids.ts";
 import {
   filesNotAllowed,
   replyFilesField,
@@ -76,7 +76,7 @@ export interface WhatsAppRepliesDeps {
   supervisor: Pick<WhatsAppSupervisor, "send">;
   // The ids the agents sent, per member (the own-send filter and the quote
   // trigger of inbound.ts).
-  sent(userId: string): IdRing;
+  sent: SentIds;
   // The chat's log (chat-log.ts): an agent's send goes in it, and a read
   // reads it.
   chatLog(userId: string, chat: string): ChatLog;
@@ -261,8 +261,7 @@ export function createWhatsAppReplies(
   // Every part's id of a send that went out: the own-send filter and the
   // quote trigger (A7).
   function markSent(userId: string, result: { id: string; ids?: string[] }) {
-    const ring = deps.sent(userId);
-    for (const id of result.ids ?? [result.id]) ring.add(id);
+    deps.sent.add(userId, result.ids ?? [result.id]);
   }
 
   // An agent's send in the chat log, or its echo, logged first, marked as
@@ -324,7 +323,7 @@ export function createWhatsAppReplies(
       // A failure of the policy core is a 500 with its code, never "dead".
       if (isPolicyFailure(problem)) return uncheckedRoute(problem);
       if (problem) return { ok: false, ...routeDead };
-      const sent = deps.sent(userId);
+      const sentIds = deps.sent.of(userId);
       const messages = deps
         .chatLog(userId, route.chat)
         .lines()
@@ -333,7 +332,7 @@ export function createWhatsAppReplies(
           from: l.from,
           text: l.text,
           at: new Date(l.ts).toISOString(),
-          ...(l.agent || sent.has(l.id) ? { agent: true as const } : {}),
+          ...(l.agent || sentIds.has(l.id) ? { agent: true as const } : {}),
         }));
       return { ok: true, messages };
     },
@@ -508,9 +507,9 @@ export function createWhatsAppReplies(
       const label = JSON.stringify(route?.name ?? "the contact");
       // An earlier Send may have gone out (tasks 6f8bf5b4, 9bc398c2).
       const maybeOut = draft.mayHaveGoneOut === true;
-      // In the sent ring, it went out for sure (task 8f46c893).
-      const ring = deps.sent(userId);
-      const earlier: SentEarlier = ring.has(sentAskKey(entry.id))
+      // Among the sent ids, it went out for sure (task 8f46c893).
+      const sentIds = deps.sent.of(userId);
+      const earlier: SentEarlier = sentIds.has(sentAskKey(entry.id))
         ? "out"
         : maybeOut
           ? "maybe"
@@ -542,7 +541,7 @@ export function createWhatsAppReplies(
         `Sent: your WhatsApp reply to ${label} went out.` +
         (note ? ` The member added: ${note}` : "");
       // A5 does not apply to a reply that went out already: say so again.
-      if (ring.has(sentAskKey(entry.id)))
+      if (sentIds.has(sentAskKey(entry.id)))
         return {
           kind: "deliver",
           outcome: "replied",
@@ -604,8 +603,10 @@ export function createWhatsAppReplies(
         return { kind: "fail", ...sendError(result.reason, "reply") };
       // The ask key first: it is the guard against a second send. The
       // message ids feed the own-send filter and the quote trigger (A7).
-      ring.add(sentAskKey(entry.id));
-      markSent(userId, result);
+      deps.sent.add(userId, [
+        sentAskKey(entry.id),
+        ...(result.ids ?? [result.id]),
+      ]);
       logSend(userId, route.chat, result.id, outgoing);
       return {
         kind: "deliver",

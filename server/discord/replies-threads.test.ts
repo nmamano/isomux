@@ -30,6 +30,7 @@ import type {
 } from "./rest.ts";
 import { createDiscordRoutes } from "./routes.ts";
 import { openDiscordSentRing } from "./store.ts";
+import { createSentIds } from "../messaging/sent-ids.ts";
 
 const U = "u-alice";
 const BOT = "1100000000000000001";
@@ -233,7 +234,9 @@ function harness() {
       },
     },
     asks,
-    sent: (userId) => openDiscordSentRing(root, userId),
+    sent: createSentIds("discord", (userId) =>
+      openDiscordSentRing(root, userId),
+    ),
     tokenRefused: (userId, botId) => void h.refused.push(`${userId}:${botId}`),
     // No case here sends files (replies-files.test.ts does).
     probeFile: () => Promise.reject(new Error("no files in this rig")),

@@ -8,16 +8,22 @@
       }
     },
     {
+      "path": "server/messaging/sent-ids.ts",
+      "symbols": {
+        "createSentIds": "a89c2deb6e79dc37a6f58201022e430c629f13042a1a80de9b24e1217ff961c4"
+      }
+    },
+    {
       "path": "server/whatsapp/replies.ts",
       "symbols": {
-        "createWhatsAppReplies": "ccae249e4c2c0184f40d6a69dcaf6c17fc785f484b0fbe4e90dab0a4ff271c17",
+        "createWhatsAppReplies": "d9ba27fb81a379980f0dd922ff3af3d088409d70e14e813b30f7272f3ae6f163",
         "isWhatsAppSendAnswer": "cd70fa717f2631e97d26cfd445d816db31939c0d63ac1b4f91ba509965cbb559"
       }
     },
     {
       "path": "server/discord/replies.ts",
       "symbols": {
-        "createDiscordReplies": "3260d155d0c0b9222bf4a99dbe51a2adc857d8424899f123f4d00a42056dc655",
+        "createDiscordReplies": "32949b2cce47d16dc90b58f0f14945d9bcbba48c3412cd868c112e82f9dec32d",
         "placeOf": "b8bbe4a9c60a05e1f462aead0594703941fdc2c52c5d90f6ebb2185015887a1e"
       }
     },
@@ -48,7 +54,7 @@
     {
       "path": "server/telegram/replies.ts",
       "symbols": {
-        "createTelegramReplies": "3851384e6f5216414fcd0f271c35ffd2f3f5a809bf3bd6edb46298477ad594d2"
+        "createTelegramReplies": "7d2490e780fdb4e36189db002f9a93fd6bc930798f3133a6329d8f596b468ce1"
       }
     },
     {
@@ -112,7 +118,7 @@
     {
       "path": "server/office-users-routes.ts",
       "symbols": {
-        "createUsersRoutes": "1349a06c14943eb382844a095115261cf1072597a280e7e3e2e07f8fca907832",
+        "createUsersRoutes": "535b6a09dd7482c849b8a55ed3753fde74908d27e5ebc7f798299fa37971ae0e",
         "createUsersRoutes.giveBackFromHeir": "8a9e6c041441518bae1a4647c5c97d2f897c11583bd9f77c74b456e739caceaf"
       }
     },

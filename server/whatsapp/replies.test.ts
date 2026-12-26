@@ -5,7 +5,7 @@
 // supervisor's own send is pinned in supervisor.test.ts). Who may answer the
 // ask is pinned in server/routes/handlers/asks-messaging-drafts.test.ts.
 
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -42,6 +42,7 @@ import {
 import type { AskEntry } from "../../shared/types.ts";
 import type { AgentAccess } from "../../shared/agent-access.ts";
 import { splitAskPrompt } from "../../ui/log-view/ask-prompt-diff.ts";
+import { createSentIds } from "../messaging/sent-ids.ts";
 
 const U = "u-alice";
 const V = "u-bob";
@@ -98,7 +99,8 @@ function harness() {
   // The replies' clock (the direct-send window).
   const clock = { t: 1_800_000_000_000 };
   // The chat log's disk fails (a full disk): every write throws.
-  const flags = { logThrows: false };
+  // sentThrows: the same for the sent ring.
+  const flags = { logThrows: false, sentThrows: false };
   const make = (): WhatsAppReplies =>
     createWhatsAppReplies({
       routes,
@@ -113,7 +115,16 @@ function harness() {
           return answers.shift() ?? { ok: true, id: `3EB0${sends.length}` };
         },
       },
-      sent: (userId) => openIdRing(root, userId, "sent"),
+      sent: createSentIds("whatsapp", (userId) => {
+        const ring = openIdRing(root, userId, "sent");
+        if (!flags.sentThrows) return ring;
+        return {
+          has: ring.has,
+          add: () => {
+            throw new Error("ENOSPC");
+          },
+        };
+      }),
       probeFile: () => Promise.reject(new Error("no files in this rig")),
       copyFile: () => Promise.reject(new Error("no files in this rig")),
       filePath: () => null,
@@ -770,6 +781,22 @@ describe("whatsapp replies: a row that sends at once", () => {
     expect(h.sends).toHaveLength(2);
     expect(h.sends[1].requestId).not.toBe(h.sends[0].requestId);
     expect(openIdRing(h.root, U, "sent").has("3EB02")).toBe(true);
+  });
+
+  // An error here makes the agent send the message again.
+  // MUTANT: a failed write of the sent ring that fails the reply.
+  it("a message that went out is a sent message when its id cannot be saved (task e7402e43)", async () => {
+    const h = harness();
+    direct(h);
+    h.flags.sentThrows = true;
+    const quiet = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await h.replies.reply("agent-a", h.momId, "hi")).toEqual(sentOk);
+    } finally {
+      quiet.mockRestore();
+    }
+    expect(h.sends).toHaveLength(1);
+    expect(openIdRing(h.root, U, "sent").has("3EB01")).toBe(false);
   });
 
   it("the row's prefix goes before the text, joined by one space, as the row is at send time, on both paths; a cleared prefix sends the text alone", async () => {

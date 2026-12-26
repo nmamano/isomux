@@ -47,6 +47,7 @@ import {
 } from "../policy/cedar.ts";
 import { takePolicyEvents } from "../policy/policy-events.ts";
 import { openDiscordSentRing } from "./store.ts";
+import { createSentIds } from "../messaging/sent-ids.ts";
 
 const U = "u-alice";
 const V = "u-bob";
@@ -200,7 +201,9 @@ function harness() {
         channel: async () => ({ ok: false, reason: "missing", error: "" }),
       },
       asks,
-      sent: (userId) => openDiscordSentRing(root, userId),
+      sent: createSentIds("discord", (userId) =>
+        openDiscordSentRing(root, userId),
+      ),
       tokenRefused: (userId, botId) =>
         void h.refused.push(`${userId}:${botId}`),
       // No case here sends files (replies-files.test.ts does).

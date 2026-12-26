@@ -160,7 +160,8 @@ VARIABLES
               \* catch-up reads (held) and those an older one still holds
               \* (old): neither flushes
     draft,    \* slot -> the draft record
-    ring,     \* drafts whose reply went out (the persistent sent ring)
+    ring,     \* <<draft, where>>: a draft whose reply went out, "disk" in
+              \* the persistent sent ring, "memory" when its write failed
     dedup,    \* drafts the WhatsApp bridge or Discord's nonce remembers
     unsure,   \* drafts whose last send try may or may not have gone out
     excused,  \* drafts whose dedup memory was lost while unsure
@@ -671,16 +672,32 @@ Unsure(dr, d, k) == [Done(dr, d, "open", k) EXCEPT ![d].maybe = TRUE]
 \* or "May have gone out" after the mark.
 NotSent(d) == IF draft[d].maybe THEN "maybe" ELSE "notsent"
 
+\* The office knows that d's reply went out (sent-ids.ts): from the sent ring
+\* on disk, or from its memory after a failed write.
+RingHas(d) == <<d, "disk">> \in ring \/ <<d, "memory">> \in ring
+OnlyInMemory(d) == <<d, "memory">> \in ring /\ <<d, "disk">> \notin ring
+
 \* What the agent reads when Don't send, a dismiss, a Postpone or a Rewrite
 \* closes the draft: "Went out" when ask:<id> is in the sent ring (8f46c893),
 \* else as NotSent. Bug wentWithoutRing: "Went out" on the mark alone.
 NoSendTold(d) ==
-  IF d \in ring \/ (Bug("wentWithoutRing") /\ draft[d].maybe) THEN "went"
+  IF RingHas(d) \/ (Bug("wentWithoutRing") /\ draft[d].maybe) THEN "went"
   ELSE NotSent(d)
 
 \* Telegram: nothing remembers a send, so a try whose outcome is not known
 \* excuses its draft from SendOnce (limit noDedup).
 Remembered(dd, d) == IF App = "tg" THEN dd ELSE dd \cup {d}
+
+\* The write of the sent ring after an ok send can fail (family disk; task
+\* e7402e43). The office then remembers the key in memory, and the send is
+\* still ok. Bug failedWriteThrows (before that task): the failed write is an
+\* error, so nothing is remembered and the agent is not told. Bug
+\* unsavedForgotten: the send is ok, but nothing is remembered.
+Saves == IF Fam("disk") THEN BOOLEAN ELSE {TRUE}
+RingAfter(d, saved) ==
+  IF saved THEN ring \cup {<<d, "disk">>}
+  ELSE IF Bug("failedWriteThrows") \/ Bug("unsavedForgotten") THEN ring
+  ELSE ring \cup {<<d, "memory">>}
 
 SendOutcome(d, k, extraBad, dr) ==
   \E o \in {"ok", "failed", "unknownOut", "unknownNot"} :
@@ -688,13 +705,14 @@ SendOutcome(d, k, extraBad, dr) ==
                    THEN excused \cup {d} ELSE excused
     /\ CASE o = "ok" ->
            /\ out' = [out EXCEPT ![d] = out[d] + Went(d)]
-           /\ ring' = ring \cup {d}
            /\ dedup' = Remembered(dedup, d)
            /\ unsure' = unsure \ {d}
            /\ bad' = bad \cup extraBad \cup WithdrawnBad(d)
            /\ wit' = wit \cup {"sent"}
-           /\ \E delivered \in BOOLEAN :
-                IF alive[draft[d].agent] /\ delivered
+           /\ \E saved \in Saves, delivered \in BOOLEAN :
+                /\ ring' = RingAfter(d, saved)
+                /\ IF alive[draft[d].agent] /\ delivered
+                      /\ (saved \/ ~Bug("failedWriteThrows"))
                   THEN /\ told' = [told EXCEPT ![d] = "sent"]
                        /\ draft' = Done(dr, d, "closed", k)
                   ELSE /\ draft' = Done(dr, d, "open", k)
@@ -751,7 +769,7 @@ Answer(d, who, kind) ==
        /\ wit' = wit \cup (IF kind = "postpone" THEN {"postpone"}
                            ELSE IF kind = "rewrite" THEN {"rewrite"} ELSE {})
        /\ UNCHANGED <<ring, dedup, unsure, excused, out, route>>
-     ELSE IF d \in ring /\ ~Bug("noRingKey") THEN
+     ELSE IF RingHas(d) /\ ~Bug("noRingKey") THEN
        \* It went out before: say so again, send nothing.
        /\ alive[draft[d].agent]
        /\ told' = [told EXCEPT ![d] = "sent"]
@@ -813,9 +831,12 @@ Withdraw(d) ==
 \* Limit restart: the office restarts with sends on their way. Each may have
 \* gone out. The WhatsApp bridge restarts with it and forgets its sends;
 \* Discord keeps its nonces; Telegram remembers no send. The sent ring is on
-\* disk. The early mark is on disk too, so a cut send leaves its draft
-\* marked.
+\* disk, but a key that was only in memory is lost. The early mark is on disk
+\* too, so a cut send or a lost key leaves its draft marked. A lost key is
+\* excused here, not at its failed write: until the restart the office must
+\* know it. On Discord the nonce still answers for it (unsure: NonceExpire).
 Flying == {d \in Drafts : draft[d].fly > 0}
+Lost == {d \in Drafts : OnlyInMemory(d)}
 
 Restart ==
   /\ Fam("drafts") /\ Limit("restart")
@@ -826,13 +847,14 @@ Restart ==
                      [] App = "dc" -> dedup \cup S
                      [] App = "tg" -> dedup
        /\ excused' = excused \cup (IF App \in {"wa", "tg"}
-                                     THEN (dedup \cap unsure) \cup Flying
-                                     ELSE {})
-       /\ unsure' = unsure \cup Flying
+                                     THEN (dedup \cap unsure) \cup Flying \cup Lost
+                                     ELSE Lost \ dedup')
+       /\ unsure' = unsure \cup Flying \cup Lost
        /\ draft' = [d \in Drafts |-> [draft[d] EXCEPT !.fly = 0]]
+  /\ ring' = {x \in ring : x[2] = "disk"}
   /\ wit' = wit \cup {"restart"}
   /\ UNCHANGED <<phase, manager, alive, access, route, unfit, pending, missed,
-                 gate, ring, told, stepAsk, bad, nOut, nReplies, steps>>
+                 gate, told, stepAsk, bad, nOut, nReplies, steps>>
 
 \* Limit restart (WhatsApp): the bridge child alone restarts.
 BridgeRestart ==
@@ -1123,7 +1145,8 @@ ExactText == "wrongText" \notin bad
 SendOnLiveRoute == "startDead" \notin bad
 OnlyRoutedChat == "wrongChat" \notin bad
 \* ... at most once, except when a restart or Discord's nonce window lost
-\* the memory of a send that may have gone out, or, on Telegram, which
+\* the memory of a send that may have gone out, or a restart lost a key that
+\* was only in memory, or, on Telegram, which
 \* remembers no send, after a try whose outcome is not known (that draft
 \* only).
 SendOnce == \A d \in Drafts : out[d] <= 1 \/ d \in excused
@@ -1155,7 +1178,7 @@ TypeOK ==
   /\ missed \in [Chats -> {"none", "posted", "under", "noted"}]
   /\ gate \in [st : {"down", "ready", "up"}, held : SUBSET Chats,
               old : SUBSET Chats]
-  /\ ring \subseteq Drafts /\ dedup \subseteq Drafts
+  /\ ring \subseteq (Drafts \X {"disk", "memory"}) /\ dedup \subseteq Drafts
   /\ out \in [Drafts -> 0..3]
 
 \* Witnesses: a step that must be reachable. Each is violated when it fires.
@@ -1184,7 +1207,11 @@ W_Went == ~\E d \in Drafts : told[d] = "went"
 \* A Send went out to a live agent whose deliver was refused: no office
 \* change has run, so no kill.
 W_DeliverRefused == ~\E d \in Drafts :
-  draft[d].st = "open" /\ d \in ring /\ steps = 0
+  draft[d].st = "open" /\ RingHas(d) /\ steps = 0
+\* A key that only the office's memory has, and a second Send answered from it.
+W_OnlyInMemory == ~\E d \in Drafts : OnlyInMemory(d)
+W_MemoryAgain == ~\E d \in Drafts :
+  OnlyInMemory(d) /\ "ringAgain" \in wit /\ out[d] = 1
 W_Restart == "restart" \notin wit
 \* A refusal of each kind, from the state at the Send.
 W_RefusedRemoved == ~\E d \in Drafts :

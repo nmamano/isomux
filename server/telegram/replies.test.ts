@@ -35,6 +35,7 @@ import {
 } from "./replies.ts";
 import { createTelegramRoutes } from "./routes.ts";
 import { SENT_FILE, openSeenRing, readRoutes } from "./store.ts";
+import { createSentIds } from "../messaging/sent-ids.ts";
 
 const U = "u-alice";
 const CHAT = "-1001234567890";
@@ -108,7 +109,9 @@ function harness() {
         },
       },
       asks,
-      sent: (userId) => openSeenRing(root, userId, SENT_FILE),
+      sent: createSentIds("telegram", (userId) =>
+        openSeenRing(root, userId, SENT_FILE),
+      ),
       probeFile: () => Promise.reject(new Error("no files in this rig")),
       copyFile: () => Promise.reject(new Error("no files in this rig")),
       filePath: () => {

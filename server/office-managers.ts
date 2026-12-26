@@ -218,6 +218,7 @@ import {
   createMessagingReplies,
   type MessagingRoutesApi,
 } from "./messaging/replies.ts";
+import { createSentIds } from "./messaging/sent-ids.ts";
 import type { EmitContext } from "./events/emit.ts";
 import type { EventId, EventPayloads } from "./events/registry.ts";
 import type { StartServerOpts } from "./isomux-office.ts";
@@ -1090,6 +1091,11 @@ export function createManagers(
     name: "whatsapp",
     checkAgent: (agentId) => routes.checkAgent(agentId),
   });
+  // One for the replies and the inbound path: an id that waits in memory
+  // counts for both.
+  const whatsappSent = createSentIds("whatsapp", (userId) =>
+    openIdRing(STATE_ROOT, userId, "sent"),
+  );
   const whatsappInbound = createWhatsAppInbound({
     clock: {
       now: () => Date.now(),
@@ -1100,7 +1106,7 @@ export function createManagers(
     route: (userId, chat) => routes.forChat(userId, chat),
     linkedAt: (userId) => readLink(STATE_ROOT, userId)?.linkedAt ?? null,
     seen: (userId) => openIdRing(STATE_ROOT, userId, "seen"),
-    sent: (userId) => openIdRing(STATE_ROOT, userId, "sent"),
+    sent: (userId) => whatsappSent.of(userId),
     chatLog: (userId, chat) => openChatLog(STATE_ROOT, userId, chat),
     check: (userId, route) => routes.check(userId, route),
     memberName: (userId) => getUserById(userId)?.name ?? "the member",
@@ -1171,7 +1177,7 @@ export function createManagers(
     },
     asks: askStore,
     supervisor: whatsappSupervisor,
-    sent: (userId) => openIdRing(STATE_ROOT, userId, "sent"),
+    sent: whatsappSent,
     chatLog: (userId, chat) => openChatLog(STATE_ROOT, userId, chat),
     memberName: (userId) => getUserById(userId)?.name ?? "the member",
     ...replyFiles,
@@ -1283,7 +1289,9 @@ export function createManagers(
         : discordSupervisor.view(userId, botId),
     rest: discordRest,
     asks: askStore,
-    sent: (userId) => openDiscordSentRing(STATE_ROOT, userId),
+    sent: createSentIds("discord", (userId) =>
+      openDiscordSentRing(STATE_ROOT, userId),
+    ),
     tokenRefused: (userId, botId) =>
       discordSupervisor.tokenRefused(userId, botId),
     ...replyFiles,
@@ -1371,7 +1379,9 @@ export function createManagers(
         telegramSupervisor.send(userId, route, text, replyTo, files),
     },
     asks: askStore,
-    sent: (userId) => openSeenRing(STATE_ROOT, userId, SENT_FILE),
+    sent: createSentIds("telegram", (userId) =>
+      openSeenRing(STATE_ROOT, userId, SENT_FILE),
+    ),
     ...replyFiles,
     now: () => Date.now(),
   });

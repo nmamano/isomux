@@ -47,6 +47,7 @@ import {
 import type { DiscordPostReq, DiscordPostResult } from "./rest.ts";
 import { createDiscordRoutes } from "./routes.ts";
 import { openDiscordSentRing } from "./store.ts";
+import { createSentIds } from "../messaging/sent-ids.ts";
 
 const U = "u-alice";
 const BOT = "1100000000000000001";
@@ -186,7 +187,9 @@ function harness() {
       channel: async () => ({ ok: false, reason: "missing", error: "" }),
     },
     asks,
-    sent: (userId) => openDiscordSentRing(root, userId),
+    sent: createSentIds("discord", (userId) =>
+      openDiscordSentRing(root, userId),
+    ),
     tokenRefused: () => {},
     // The office wiring: probeReadFile with no cap, against the agent's cwd.
     probeFile: async (agentId, rawPath) => {

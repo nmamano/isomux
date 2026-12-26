@@ -39,7 +39,7 @@
 // builders' handling of hostile outside text and sender names is pinned in
 // server/whatsapp/block.test.ts and server/discord/block.test.ts.
 
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -51,7 +51,12 @@ import type {
   DiscordReplyMode,
 } from "../../shared/discord.ts";
 import type { AskEntry } from "../../shared/types.ts";
-import { createAskStore } from "../../server/asks.ts";
+import { createAskStore, type AskStore } from "../../server/asks.ts";
+import {
+  askHandlers,
+  type AsksDeps,
+} from "../../server/routes/handlers/asks.ts";
+import { userCapabilities } from "../../server/policy/capabilities.ts";
 import type {
   MessagingAnswerInput,
   MessagingAnswerResult,
@@ -62,7 +67,7 @@ import { createDiscordRoutes } from "../../server/discord/routes.ts";
 import { openDiscordSentRing } from "../../server/discord/store.ts";
 import { createWhatsAppReplies } from "../../server/whatsapp/replies.ts";
 import { createWhatsAppRoutes } from "../../server/whatsapp/routes.ts";
-import { openIdRing } from "../../server/whatsapp/routes-store.ts";
+import { openIdRing, type IdRing } from "../../server/whatsapp/routes-store.ts";
 import { openChatLog } from "../../server/whatsapp/chat-log.ts";
 import type { TelegramReplyMode } from "../../shared/telegram.ts";
 import type { TelegramApi } from "../../server/telegram/api.ts";
@@ -90,6 +95,7 @@ import {
   type MemberSpec,
 } from "../guard-calls.ts";
 import { parseConformanceBlock, strings, stringSet } from "../tla-literal.ts";
+import { createSentIds } from "../../server/messaging/sent-ids.ts";
 
 const SPEC = readFileSync(join(import.meta.dir, "MessagingRoutes.tla"), "utf8");
 const DEFS = parseConformanceBlock(SPEC);
@@ -245,8 +251,23 @@ function office() {
       quarantine: () => true,
     },
   });
-  return { root, agents, asks };
+  return { root, agents, asks, disk: { full: false, failed: 0 } };
 }
+
+// A sent ring whose writes fail while the disk is full.
+const onDisk =
+  (disk: Rig["disk"], open: (userId: string) => IdRing) =>
+  (userId: string): IdRing => {
+    const ring = open(userId);
+    return {
+      has: ring.has,
+      add(id) {
+        if (!disk.full) return ring.add(id);
+        disk.failed++;
+        throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+      },
+    };
+  };
 
 // What went out: the text and where (the chat, or the Discord channel), with
 // the dedup key the transport got (request id or nonce).
@@ -291,12 +312,17 @@ interface Rig {
   // A channel route to A2 that covers the draft's channel (dc only).
   shadow?(): void;
   agents: Map<string, FakeAgent>;
+  asks: AskStore;
+  // The replies as the asks handler gets them.
+  replies: NonNullable<AsksDeps["messaging"]>;
+  // full: every write of the sent ring fails; failed counts them.
+  disk: { full: boolean; failed: number };
 }
 
 const MAIN_CHAT = "447700900123@s.whatsapp.net";
 
 function waRig(): Rig {
-  const { root, agents, asks } = office();
+  const { root, agents, asks, disk } = office();
   let n = 0;
   const routes = createWhatsAppRoutes({
     stateRoot: root,
@@ -327,7 +353,10 @@ function waRig(): Rig {
         return { ok: true, id: `3EB0${out.length}` };
       },
     },
-    sent: (userId) => openIdRing(root, userId, "sent"),
+    sent: createSentIds(
+      "whatsapp",
+      onDisk(disk, (userId) => openIdRing(root, userId, "sent")),
+    ),
     chatLog: (userId, chat) => openChatLog(root, userId, chat),
     // No case here sends files (the replies tests do).
     probeFile: () => Promise.reject(new Error("no files in this rig")),
@@ -355,6 +384,9 @@ function waRig(): Rig {
     out,
     events,
     agents,
+    asks,
+    replies,
+    disk,
     target: MAIN_CHAT,
     routeId: () => id,
     reply: (text, agentId = A1) =>
@@ -435,7 +467,7 @@ function viewOf(): DiscordBotView {
 }
 
 function dcRig(): Rig {
-  const { root, agents, asks } = office();
+  const { root, agents, asks, disk } = office();
   let n = 0;
   const routes = createDiscordRoutes({
     stateRoot: root,
@@ -472,7 +504,10 @@ function dcRig(): Rig {
       channel: async () => ({ ok: false, reason: "missing", error: "" }),
     },
     asks,
-    sent: (userId) => openDiscordSentRing(root, userId),
+    sent: createSentIds(
+      "discord",
+      onDisk(disk, (userId) => openDiscordSentRing(root, userId)),
+    ),
     tokenRefused: () => {},
     now: () => T0,
     newNonce: () => `nonce-${++nonces}`,
@@ -508,6 +543,9 @@ function dcRig(): Rig {
     out,
     events,
     agents,
+    asks,
+    replies,
+    disk,
     target: GENERAL,
     routeId: () => id,
     reply: (text, agentId = A1) =>
@@ -554,7 +592,7 @@ function dcRig(): Rig {
 const TG_CHAT = "-1001234567890";
 
 function tgRig(): Rig {
-  const { root, agents, asks } = office();
+  const { root, agents, asks, disk } = office();
   let n = 0;
   const routes = createTelegramRoutes({
     stateRoot: root,
@@ -611,7 +649,10 @@ function tgRig(): Rig {
     botLive: (userId) => supervisor.canSend(userId),
     supervisor,
     asks,
-    sent: (userId) => openSeenRing(root, userId, SENT_FILE),
+    sent: createSentIds(
+      "telegram",
+      onDisk(disk, (userId) => openSeenRing(root, userId, SENT_FILE)),
+    ),
     // No case here sends files (the replies tests do).
     probeFile: () => Promise.reject(new Error("no files in this rig")),
     copyFile: () => Promise.reject(new Error("no files in this rig")),
@@ -641,6 +682,9 @@ function tgRig(): Rig {
     out,
     events,
     agents,
+    asks,
+    replies,
+    disk,
     target: TG_CHAT,
     routeId: () => id,
     reply: (text, agentId = A1) =>
@@ -898,6 +942,117 @@ describe("MessagingRoutes.tla SEND_AFTER", () => {
       expect({ app, second }).toEqual({ app, second: first });
     }
   });
+});
+
+// --- A failed write after the send ---------------------------------------------
+
+// The member's answers to one draft, in order, through the real asks handler.
+// refused: the agent cannot be told this time (a usage cap).
+async function throughHandler(
+  app: App,
+  full: boolean,
+  answers: { text: string; refused?: true }[],
+) {
+  const rig = RIGS[app]();
+  const { id } = await drafted(rig);
+  rig.disk.full = full;
+  const told: string[] = [];
+  let refused = false;
+  const handlers = askHandlers({
+    store: rig.asks,
+    history: {
+      record: () => {},
+      recordEvent: () => {},
+    } as Partial<AsksDeps["history"]> as AsksDeps["history"],
+    agent: () => ({ roomId: "r1", managerUserId: U }),
+    app: () => null,
+    memberByName: () => null,
+    memberName: () => "Morgan",
+    memberCanSeeRoom: () => true,
+    memberRoomHidden: () => false,
+    roomMemberIds: () => [],
+    isOfficeOwner: () => false,
+    canReadAgentLogs: () => false,
+    messaging: rig.replies,
+    deliver: async (_identity, _entry, text) => {
+      if (refused)
+        return { ok: false, status: 429, code: "usage_cap", message: "capped" };
+      told.push(text);
+      return { ok: true };
+    },
+  } as Partial<AsksDeps> as AsksDeps);
+  const member: string[] = [];
+  for (const answer of answers) {
+    refused = answer.refused === true;
+    const r = await handlers["asks.reply"]({
+      identity: {
+        scope: "user",
+        userId: U,
+        role: "member",
+        capabilities: userCapabilities(),
+      },
+      params: { askId: id },
+      body: { text: answer.text },
+      rawBody: "",
+      query: new URLSearchParams(),
+      req: new Request("http://localhost/"),
+    });
+    member.push(r.kind === "error" ? `${r.status} ${r.code}` : r.kind);
+  }
+  return {
+    // What the member and the agent read, what went out, and the ask.
+    seen: {
+      member,
+      told,
+      out: rig.out.length,
+      open: rig.asks.get(id) !== null,
+    },
+    failed: rig.disk.failed,
+  };
+}
+
+// The model's key in memory ("memory" in ring) against a key on disk.
+describe("a failed write after the send (task e7402e43)", () => {
+  let quiet: ReturnType<typeof spyOn>;
+  beforeEach(() => {
+    quiet = spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => quiet.mockRestore());
+
+  const NOT_TOLD = "429 messaging_sent_not_told";
+  // MUTANTS: the failed write throws (a Send that went out is an error, in
+  // every case); the write is logged and the key forgotten (cases 2 and 3:
+  // out is 2, or the agent reads that it may have gone out).
+  const cases = {
+    "a Send closes the ask and the agent is told": {
+      answers: [{ text: "Send" }],
+      member: ["noContent"],
+    },
+    "the agent could not be told, a second Send": {
+      answers: [{ text: "Send", refused: true as const }, { text: "Send" }],
+      member: [NOT_TOLD, "noContent"],
+    },
+    "the agent could not be told, then Don't send": {
+      answers: [
+        { text: "Send", refused: true as const },
+        { text: "Don't send" },
+      ],
+      member: [NOT_TOLD, "noContent"],
+    },
+  };
+  for (const app of APPS)
+    for (const [name, { answers, member }] of Object.entries(cases))
+      it(`${app}: ${name}; one post, and the member and the agent read the same as with a good disk`, async () => {
+        const good = await throughHandler(app, false, answers);
+        expect(good).toEqual({
+          seen: { member, told: [expect.any(String)], out: 1, open: false },
+          failed: 0,
+        });
+        const bad = await throughHandler(app, true, answers);
+        expect(bad.seen).toEqual(good.seen);
+        // The enabling condition: a write did fail.
+        expect(bad.failed).toBeGreaterThan(0);
+      });
 });
 
 // --- SEND_ANSWERS -------------------------------------------------------------

@@ -42,7 +42,7 @@ export interface WhatsAppInboundDeps {
   // When the member's current link was accepted, or null when not linked.
   linkedAt(userId: string): number | null;
   seen(userId: string): IdRing;
-  sent(userId: string): IdRing;
+  sent(userId: string): Pick<IdRing, "has">;
   // The chat's log (chat-log.ts).
   chatLog(userId: string, chat: string): ChatLog;
   // Re-reads the row's agent; a reason marks the row dead and delivers

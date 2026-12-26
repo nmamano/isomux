@@ -24,7 +24,6 @@ import { TELEGRAM_APP, type TelegramRoute } from "../../shared/telegram.ts";
 import type { AskEntry, Attachment } from "../../shared/types.ts";
 import { isPolicyFailure } from "../policy/schedules.ts";
 import type { AskStore } from "../asks.ts";
-import type { IdRing } from "../whatsapp/routes-store.ts";
 import {
   quoteDraft,
   mayHaveGoneOutOpening,
@@ -40,6 +39,7 @@ import {
   type MessagingReplyFailure,
 } from "../messaging/replies.ts";
 import type { AgentAccess } from "../../shared/agent-access.ts";
+import type { SentIds } from "../messaging/sent-ids.ts";
 import {
   filesNotAllowed,
   readReplyCopies,
@@ -91,7 +91,7 @@ export interface TelegramRepliesDeps {
   supervisor: Pick<TelegramSupervisor, "send">;
   asks: Pick<AskStore, "create" | "listForAgent">;
   // The ask ids whose reply went out, per member.
-  sent(userId: string): IdRing;
+  sent: SentIds;
   // A reply's files (server/messaging/reply-files.ts).
   probeFile: ReplyFilesDeps["probeFile"];
   copyFile: ReplyFilesDeps["copyFile"];
@@ -407,10 +407,10 @@ export function createTelegramReplies(
       const label = JSON.stringify(route?.name ?? "the route");
       // An earlier Send may have gone out (tasks 6f8bf5b4, 9bc398c2).
       const maybeOut = draft.mayHaveGoneOut === true;
-      // In the sent ring, it went out for sure (task 8f46c893).
-      const ring = deps.sent(userId);
+      // Among the sent ids, it went out for sure (task 8f46c893).
+      const sentIds = deps.sent.of(userId);
       const key = sentAskKey(entry.id);
-      const earlier: SentEarlier = ring.has(key)
+      const earlier: SentEarlier = sentIds.has(key)
         ? "out"
         : maybeOut
           ? "maybe"
@@ -433,7 +433,7 @@ export function createTelegramReplies(
         `Sent: your Telegram reply to ${label} went out.` +
         (note ? ` The member added: ${note}` : "");
       // A reply that went out already: say so again.
-      if (ring.has(key))
+      if (sentIds.has(key))
         return {
           kind: "deliver",
           outcome: "replied",
@@ -521,7 +521,7 @@ export function createTelegramReplies(
           error: failure.error,
         };
       }
-      ring.add(key);
+      deps.sent.add(userId, [key]);
       return {
         kind: "deliver",
         outcome: "replied",

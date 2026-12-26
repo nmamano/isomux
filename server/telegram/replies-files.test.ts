@@ -51,6 +51,7 @@ import {
 } from "./replies.ts";
 import { createTelegramRoutes } from "./routes.ts";
 import { SENT_FILE, openSeenRing } from "./store.ts";
+import { createSentIds } from "../messaging/sent-ids.ts";
 
 const U = "u-alice";
 const CHAT = "-1001234567890";
@@ -147,7 +148,9 @@ function harness() {
       },
     },
     asks,
-    sent: (userId) => openSeenRing(root, userId, SENT_FILE),
+    sent: createSentIds("telegram", (userId) =>
+      openSeenRing(root, userId, SENT_FILE),
+    ),
     // The office wiring: probeReadFile with no cap, against the agent's cwd.
     probeFile: async (agentId, rawPath) => {
       if (!agents.has(agentId)) return null;

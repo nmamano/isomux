@@ -49,6 +49,7 @@ import {
 import { createWhatsAppRoutes } from "./routes.ts";
 import { openIdRing } from "./routes-store.ts";
 import type { WhatsAppSendResult } from "./supervisor.ts";
+import { createSentIds } from "../messaging/sent-ids.ts";
 
 const U = "u-alice";
 const MOM = "447700900123@s.whatsapp.net";
@@ -138,7 +139,9 @@ function harness() {
         return h.answers.shift() ?? { ok: true, id: `3EB0${h.sends.length}` };
       },
     },
-    sent: (userId) => openIdRing(root, userId, "sent"),
+    sent: createSentIds("whatsapp", (userId) =>
+      openIdRing(root, userId, "sent"),
+    ),
     chatLog: (userId, chat) => openChatLog(root, userId, chat),
     memberName: () => "Morgan",
     // The office wiring: probeReadFile with no cap, against the agent's cwd.
