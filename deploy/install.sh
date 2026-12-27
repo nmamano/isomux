@@ -4425,6 +4425,11 @@ CGROUP_ROOT=/sys/fs/cgroup
 OFFICE_MEMORY_MIN_MIB=4096
 OFFICE_MEMORY_RESERVE_MIB=1024
 OFFICE_SWAP_MAX_MIB=6144
+# For the unit's drop-in, so with systemd's $$ and %%. It runs in the unit's
+# .control group, as the office's user. ExecStartPre would come too late:
+# systemd starts it in the unit's own folder.
+# shellcheck disable=SC2016
+OFFICE_UNSPLIT_LINE='ExecStopPost=-/bin/sh -c '\''IFS= read -r g </proc/self/cgroup; g="/sys/fs/cgroup$${g#0::}"; g="$${g%%/.control}"; [ -d "$$g/agents" ] && echo -memory >"$$g/cgroup.subtree_control"'\'
 # Where deploy/install.sh puts this tool, and what the re-stamp timer runs.
 OOM_TOOL_PATH=/usr/local/sbin/isomux-oom-protect
 RESTAMP_UNIT=isomux-oom-restamp
@@ -4687,6 +4692,10 @@ configure_office_memory_cap() {
 apply_user_office_memory_cap() {
   local pid=$1 memory_max_mib=$2 cgroup uid user
   cgroup=$(sed -n 's/^0:://p' "$PROC_ROOT/$pid/cgroup" 2>/dev/null | head -n 1) || cgroup=""
+  # The cap is the unit's, and the server can be in a group below it.
+  case $cgroup in
+    *.service/office | *.service/agents) cgroup=${cgroup%/*} ;;
+  esac
   uid=$(sed -n 's|.*/user@\([0-9][0-9]*\)\.service/.*|\1|p' <<<"$cgroup")
   if [[ -z $uid ]] || ! user=$(id -nu "$uid" 2>/dev/null); then
     warn "office memory cap written but not applied: user id ${uid:-unknown} of the user-level office (pid $pid) has no user name. It applies after a reboot."
@@ -4740,7 +4749,16 @@ office_memory_dropin_text() {
     "[Service]" \
     "MemoryMax=${memory_max_mib}M" \
     "MemoryHigh=infinity" \
-    "MemorySwapMax=${OFFICE_SWAP_MAX_MIB}M"
+    "MemorySwapMax=${OFFICE_SWAP_MAX_MIB}M" \
+    "# The office splits its unit, so that this memory limit reaches its agents" \
+    "# and not the server (server/office-groups.ts). The variable tells it that" \
+    "# this start may do that." \
+    "Delegate=memory" \
+    "Environment=ISOMUX_MEMORY_GROUPS=1" \
+    "# Takes the split back after a stop. Else one process that outlived the stop" \
+    "# makes systemd refuse each later start. Here and not in a file of the" \
+    "# release, so that an older release has it too." \
+    "$OFFICE_UNSPLIT_LINE"
 }
 
 # Bring each office memory drop-in THIS tool wrote (it carries the marker) to
@@ -5060,6 +5078,8 @@ find_user_isomux_pid() {
   for proc in "$PROC_ROOT"/[0-9]*; do
     pid=${proc##*/}
     grep -qs '/user@[0-9]*\.service/.*/isomux\.service' "$proc/cgroup" || continue
+    # In a split unit, never the server: an orphan of an agent, for example.
+    grep -qs '/isomux\.service/agents$' "$proc/cgroup" && continue
     ppid=$(awk '/^PPid:/ { print $2 }' "$proc/status" 2>/dev/null) || continue
     grep -qs '/user@[0-9]*\.service/.*/isomux\.service' \
       "$PROC_ROOT/$ppid/cgroup" && continue

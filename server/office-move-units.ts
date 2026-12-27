@@ -26,7 +26,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { RunResult } from "./app-supervisor.ts";
-import { isProtectedUnitEntry } from "./office-units.ts";
+import { isProtectedUnitEntry, unitCgroupPath } from "./office-units.ts";
 import type { AgentUnit, TransientExec } from "../shared/office-move.ts";
 
 /** The record of the units the move lock changed, in the state root. */
@@ -385,9 +385,8 @@ export function officeRestartPolicy(
   cgroupText: string,
   run: UnitRunner,
 ): { unit: string; manager: "user" | "system"; restart: string } | null {
-  const line = cgroupText.split("\n").find((l) => l.startsWith("0::"));
-  if (line === undefined) return null;
-  const parts = line.slice("0::".length).split("/");
+  const parts = unitCgroupPath(cgroupText)?.split("/");
+  if (!parts) return null;
   const leaf = parts[parts.length - 1];
   if (!leaf.endsWith(".service")) return null;
   const underUser = parts.some((p) => /^user@\d+\.service$/.test(p));

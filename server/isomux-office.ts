@@ -100,6 +100,7 @@ import type { EnqueueResult, UserSendAcceptance } from "./internal-types.ts";
 import { runPreUseridBackupIfNeeded } from "./migrations.ts";
 import { setProcessName } from "./process-name.ts";
 import { armStopReap } from "./stop-reap.ts";
+import { splitOfficeGroups } from "./office-groups.ts";
 import { restartOfficeProcess, runAtServerStop } from "./server-stop.ts";
 import { normalizeBunRunPath } from "./bun-run-path.ts";
 import { agentOomStampSweep } from "./oom-stamp.ts";
@@ -7620,7 +7621,12 @@ export async function runOfficeMain(): Promise<void> {
   // grace after the signal, so a process that ignores SIGTERM cannot hold the
   // restart for the unit's stop timeout (server/stop-reap.ts). Decided before
   // the marker is set: every process this office starts inherits it.
-  bootStep("armStopReap", armStopReap);
+  const reapTarget = bootStep("armStopReap", armStopReap);
+  // The memory limit of the unit then reaches the agents only. Before anything
+  // is started: the kernel refuses it beside processes in the unit's folder.
+  const groups = bootStep("splitOfficeGroups", () =>
+    splitOfficeGroups({ env: process.env, target: reapTarget }),
+  );
   // A locked office (task cdd7883d) starts nothing but the locked page: no
   // auth state, secrets proxy, agent, schedule or bridge. The root marker's
   // dir is the constant, never an override from the environment.
@@ -7690,6 +7696,7 @@ export async function runOfficeMain(): Promise<void> {
     startLocalProcessGuard({
       onTable: agentOomStampSweep(),
       beforeTick: () => noteLoopActivity("timer", "process-guard"),
+      groups,
     }),
   );
   // Split mode (task 01f5038c): agents run as a second OS user through the

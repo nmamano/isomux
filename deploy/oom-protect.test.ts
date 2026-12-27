@@ -29,6 +29,7 @@ import {
 import { tmpdir } from "os";
 import { join } from "path";
 import { MACHINE_NOW } from "../server/memory-guard.ts";
+import { OFFICE_GROUPS_ENV } from "../server/office-groups.ts";
 
 const SCRIPT = new URL("./oom-protect.sh", import.meta.url).pathname;
 const SRC = readFileSync(SCRIPT, "utf8");
@@ -259,6 +260,18 @@ describe("find_user_isomux_pid: the server, not the agents beside it", () => {
     fakeProc(root, 500, { cgroup: USER_CG, ppid: 1 });
     fakeProc(root, 501, { cgroup: USER_CG, ppid: 500, comm: "claude" });
     fakeProc(root, 502, { cgroup: USER_CG, ppid: 501, comm: "bun" });
+    const { out } = await run(root, `find_user_isomux_pid`);
+    expect(out.trim()).toBe("500");
+  });
+
+  it("is never an agent's orphan in a split unit, also one of an earlier start", async () => {
+    const root = mkdtempSync(join(dir, "proc-user-split-"));
+    // Its parent is the user manager, as the server's is.
+    fakeProc(root, 400, { cgroup: `${USER_CG}/agents`, ppid: 1, comm: "sh" });
+    const none = await run(root, `find_user_isomux_pid`);
+    expect(none.out.trim()).toBe("");
+    fakeProc(root, 500, { cgroup: `${USER_CG}/office`, ppid: 1 });
+    fakeProc(root, 501, { cgroup: `${USER_CG}/agents`, ppid: 500 });
     const { out } = await run(root, `find_user_isomux_pid`);
     expect(out.trim()).toBe("500");
   });
@@ -613,6 +626,47 @@ configure_office_memory_cap
     expect(r.out).toContain("daemon-reload");
   });
 
+  // server/office-groups.ts makes the groups. Only the memory controller:
+  // more would change how the box shares CPU time between its services.
+  it("lets the office split its unit, and says so to the start that can", async () => {
+    const { dropin } = await runCap({ memMib: 7941 });
+    expect(dropin).toMatch(/^Delegate=memory$/m);
+    expect(dropin).toMatch(
+      new RegExp(`^Environment=${OFFICE_GROUPS_ENV}=1$`, "m"),
+    );
+  });
+
+  // With the split still on, one process that outlived the stop makes systemd
+  // refuse each later start (219/CGROUP). A failure of the line itself must
+  // not count, and it runs in the unit's .control group.
+  it.each([
+    ["a split unit", ["office", "agents", ".control"], "/.control", "-memory"],
+    ["a split unit, from its own folder", ["office", "agents"], "", "-memory"],
+    ["a unit that is not split", [".control"], "/.control", "untouched"],
+  ])("turns the split off after the stop of %s", async (_n, made, at, want) => {
+    const { dropin } = await runCap({ memMib: 7941 });
+    const [, line] = /^ExecStopPost=-\/bin\/sh -c '(.*)'$/m.exec(dropin!)!;
+    const root = mkdtempSync(join(dir, "stop-post-"));
+    const unit = join(root, "cg", "isomux.service");
+    for (const name of made) mkdirSync(join(unit, name), { recursive: true });
+    writeFileSync(join(unit, "cgroup.subtree_control"), "untouched\n");
+    writeFileSync(join(root, "self"), `0::/isomux.service${at}\n`);
+    // As systemd reads it.
+    const text = line.replaceAll("$$", "$").replaceAll("%%", "%");
+    expect(text).toContain("/proc/self/cgroup");
+    expect(text).toContain("/sys/fs/cgroup");
+    const proc = Bun.spawn([
+      "/bin/sh",
+      "-c",
+      text
+        .replaceAll("/proc/self/cgroup", join(root, "self"))
+        .replaceAll("/sys/fs/cgroup", join(root, "cg")),
+    ]);
+    await proc.exited;
+    const control = readFileSync(join(unit, "cgroup.subtree_control"), "utf8");
+    expect(control.trim()).toBe(want);
+  });
+
   it("does not make a previously usable box below 4 GiB smaller", async () => {
     const r = await runCap({ memMib: 2048 });
     expect(r.exit).toBe(0);
@@ -682,6 +736,8 @@ describe("office memory cap on a user-level office", () => {
     systemOffice?: boolean;
     reload?: "applies" | "mismatch" | "fails";
     unknownUid?: boolean;
+    /** The server's group in a split unit. */
+    group?: string;
   }) {
     const root = mkdtempSync(join(dir, "user-memory-cap-"));
     const meminfo = join(root, "meminfo");
@@ -699,7 +755,8 @@ describe("office memory cap on a user-level office", () => {
     const userDir = join(cgroupRoot, USER_CGROUP);
     if (opts.userOffice) {
       // The server, whose parent is outside the unit's cgroup.
-      fakeProc(procRoot, 4242, { cgroup: `0::${USER_CGROUP}`, ppid: 1 });
+      const cgroup = `0::${USER_CGROUP}${opts.group ?? ""}`;
+      fakeProc(procRoot, 4242, { cgroup, ppid: 1 });
       // Before the reload the user manager has not applied the drop-in.
       writeCgroup(userDir, "max", "max", "max");
     }
@@ -805,17 +862,24 @@ echo "rc=$?"
     expect(dry.out).toContain(join("user", "20-memory.conf"));
   });
 
-  it("reloads the running office's user manager as its user, then confirms the cap in its cgroup", async () => {
-    const r = await runUserCap({ userOffice: true });
-    expect(r.out).toContain("rc=0");
-    expect(r.runuserCalls).toEqual([
-      `-u ${USER} -- env -i XDG_RUNTIME_DIR=/run/user/${UID} systemctl --user daemon-reload`,
-    ]);
-    expect(r.warnings).toEqual([]);
-    expect(r.confirmations).toHaveLength(1);
-    // The confirmation is the whole report: no "when the office starts".
-    expect(r.tagged).toEqual(r.confirmations);
-  });
+  it.each([
+    ["", undefined],
+    // The cap is the unit's, not that of the server's group.
+    [", in a split unit too", "/office"],
+  ])(
+    "reloads the running office's user manager as its user, then confirms the cap in its cgroup%s",
+    async (_name, group) => {
+      const r = await runUserCap({ userOffice: true, group });
+      expect(r.out).toContain("rc=0");
+      expect(r.runuserCalls).toEqual([
+        `-u ${USER} -- env -i XDG_RUNTIME_DIR=/run/user/${UID} systemctl --user daemon-reload`,
+      ]);
+      expect(r.warnings).toEqual([]);
+      expect(r.confirmations).toHaveLength(1);
+      // The confirmation is the whole report: no "when the office starts".
+      expect(r.tagged).toEqual(r.confirmations);
+    },
+  );
 
   it("warns with the kernel's values when the reload did not apply the cap", async () => {
     const r = await runUserCap({ userOffice: true, reload: "mismatch" });

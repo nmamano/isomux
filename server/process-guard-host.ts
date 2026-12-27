@@ -17,6 +17,7 @@ import {
   type ProcessStop,
 } from "./process-guard.ts";
 import { createMemoryGuard } from "./memory-guard.ts";
+import type { OfficeGroups } from "./office-groups.ts";
 import { readProcTable, type ProcTable } from "./proc-table.ts";
 
 // Stops that no office listened to yet.
@@ -31,6 +32,12 @@ export interface GuardHost {
     env: Record<string, string | undefined>,
     options: { isolated: boolean; cap?: number },
   ): void;
+  // The argv to spawn for `argv`: in a split unit (office-groups.ts) it starts
+  // in the agents' group.
+  argvFor(
+    argv: string[],
+    options: { env: Record<string, string | undefined>; cwd?: string },
+  ): string[];
   // The last stop of the session that `env` names.
   stopOf(env: Record<string, string | undefined>): ProcessStop | null;
   // Every stop from now on, the held ones first.
@@ -43,6 +50,8 @@ export interface GuardHost {
     // from the first child on.
     onTable?: (table: ProcTable) => void;
     beforeTick?: () => void;
+    // The agents' own group (office-groups.ts).
+    groups?: OfficeGroups | null;
   }): () => void;
 }
 
@@ -75,7 +84,9 @@ export function createGuardHost(): GuardHost {
 
   // By marker: the memory guard's stops that ended an engine.
   const memoryStops = new Map<string, ProcessStop>();
+  let groups: OfficeGroups | null = null;
   const memory = createMemoryGuard({
+    agentsGroup: () => groups?.agentsPath ?? null,
     sessions: (table) =>
       [...guards.values()].flatMap((guard) => guard.sessionsIn(table)),
     onStop: (stop) => {
@@ -131,6 +142,7 @@ export function createGuardHost(): GuardHost {
       child.once("exit", ended);
       child.once("close", ended);
     },
+    argvFor: (argv, options) => groups?.startThere(argv, options) ?? argv,
     stopOf(env) {
       const marker = markerOf(env);
       if (!marker) return null;
@@ -145,10 +157,11 @@ export function createGuardHost(): GuardHost {
       for (const stop of held.splice(0)) listener(stop);
       return () => listeners.delete(listener);
     },
-    start({ office, onTable, beforeTick } = {}) {
+    start({ office, onTable, beforeTick, groups: split } = {}) {
       if (process.platform !== "linux") return () => {};
       running = true;
       tableReader = onTable;
+      groups = split ?? null;
       if (office !== undefined) guardOf(office);
       const tick = () => {
         if (guards.size > 0) beforeTick?.();
@@ -157,6 +170,11 @@ export function createGuardHost(): GuardHost {
           memory.tick();
         } catch (error) {
           console.error("[memory-guard] a check failed:", error);
+        }
+        try {
+          groups?.tick();
+        } catch (error) {
+          console.error("[memory-groups] a check failed:", error);
         }
         if (guards.size === 0) {
           readWithoutGuard();
@@ -176,6 +194,7 @@ export function createGuardHost(): GuardHost {
       return () => {
         running = false;
         tableReader = undefined;
+        groups = null;
         childStarted = false;
         lastRead = null;
         clearInterval(timer);

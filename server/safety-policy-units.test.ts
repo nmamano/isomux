@@ -308,6 +308,13 @@ describe("officeUnitFromCgroup", () => {
         ].join("\n"),
       ),
     ).toBe("isomux.service");
+    // A split unit (office-groups.ts): the hook runs in either group.
+    for (const group of ["office", "agents"])
+      expect(
+        officeUnitFromCgroup(
+          `0::/user.slice/user-1001.slice/user@1001.service/app.slice/isomux.service/${group}\n`,
+        ),
+      ).toBe("isomux.service");
   });
 
   it("names none for a session, a scope, a system unit or no text", () => {
@@ -315,6 +322,9 @@ describe("officeUnitFromCgroup", () => {
       "0::/user.slice/user-1001.slice/session-3.scope\n",
       "0::/user.slice/user-1001.slice/user@1001.service/app.slice/run-r1a2b3.scope\n",
       "0::/system.slice/isomux.service\n",
+      "0::/system.slice/isomux.service/agents\n",
+      "0::/user.slice/user-1001.slice/user@1001.service/agents\n",
+      "0::/user.slice/user-1001.slice/user@1001.service/app.slice/x.scope/agents\n",
       "0::/\n",
       "",
     ])

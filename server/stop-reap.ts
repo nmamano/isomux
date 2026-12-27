@@ -24,6 +24,7 @@
 import { readdirSync, readFileSync } from "fs";
 import { join } from "path";
 
+import { unitCgroupPath } from "./office-units.ts";
 import { OFFICE_PROCESS_NAME } from "./process-name.ts";
 import { setStopFinalStep } from "./server-stop.ts";
 
@@ -72,10 +73,8 @@ export function stopReapCgroup(
   if (env[OFFICE_PID_ENV]) return null;
   const execPid = Number(env.SYSTEMD_EXEC_PID);
   if (!Number.isInteger(execPid) || execPid <= 1) return null;
-  const line = procSelfCgroup.split("\n").find((l) => l.startsWith("0::"));
-  if (!line) return null;
-  const path = line.slice("0::".length).trim();
-  if (!OFFICE_UNIT.test(path.split("/").pop() ?? "")) return null;
+  const path = unitCgroupPath(procSelfCgroup);
+  if (!path || !OFFICE_UNIT.test(path.split("/").pop() ?? "")) return null;
 
   const keep = [pid];
   let current = pid;
@@ -234,9 +233,10 @@ export async function reapLeftovers(
 /**
  * At the office's entry: reap the unit's cgroup at the stop when this process
  * is the unit's own office, then mark the environment so no office started
- * below ever does.
+ * below ever does. Returns what it reaps: null when this is not the unit's
+ * own office.
  */
-export function armStopReap(): void {
+export function armStopReap(): StopReapTarget | null {
   let target: StopReapTarget | null = null;
   try {
     target = stopReapCgroup(
@@ -249,9 +249,10 @@ export function armStopReap(): void {
     // No /proc/self/cgroup (not Linux): nothing to reap.
   }
   markOfficeProcess();
-  if (!target) return;
+  if (!target) return null;
   const { dir, keep } = target;
   setStopFinalStep((signalAt) =>
     reapLeftovers(dir, keep, { deadline: signalAt + STOP_REAP_GRACE_MS }),
   );
+  return target;
 }

@@ -7,6 +7,7 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -16,6 +17,7 @@ import {
 import { tmpdir } from "os";
 import { join } from "path";
 
+import { OFFICE_GROUPS_ENV } from "./office-groups.ts";
 import {
   OFFICE_PID_ENV,
   type ProcInfo,
@@ -49,6 +51,16 @@ describe("stopReapCgroup: which office reaps", () => {
     expect(got).toEqual({ dir: UNIT_DIR, keep: [SELF] });
   });
 
+  test("the office of a split unit (office-groups.ts): armed for the whole unit", () => {
+    const got = stopReapCgroup(
+      { SYSTEMD_EXEC_PID: String(SELF) },
+      SELF,
+      `0::${UNIT_PATH}/office\n`,
+      table({ [SELF]: { ppid: 1035, comm: "isomux" } }),
+    );
+    expect(got).toEqual({ dir: UNIT_DIR, keep: [SELF] });
+  });
+
   test("an office under a wrapper (ExecStart=bun run dev): armed, keeps every wrapper up to the exec pid", () => {
     // The wrappers wait for the office to exit, so killing them would only
     // cost the grace at every stop.
@@ -77,9 +89,10 @@ describe("stopReapCgroup: which office reaps", () => {
   test("an office started inside the live office's tree: not armed, even without the marker", () => {
     // Before the live office runs this code, its agents carry no marker, so
     // the ancestor named "isomux" is the only guard.
-    expect(
-      stopReapCgroup({ SYSTEMD_EXEC_PID: "1000" }, SELF, CGROUP, table(NESTED)),
-    ).toBeNull();
+    for (const text of [CGROUP, `0::${UNIT_PATH}/agents\n`])
+      expect(
+        stopReapCgroup({ SYSTEMD_EXEC_PID: "1000" }, SELF, text, table(NESTED)),
+      ).toBeNull();
     // The same tree whose top is not an office arms: the name is what decides.
     expect(
       stopReapCgroup(
@@ -445,6 +458,16 @@ const HAS_USER_SYSTEMD =
     stdout: "ignore",
     stderr: "ignore",
   }).exitCode === 0;
+// The unit is a split one (office-groups.ts) where the user manager can limit
+// memory: the only test of the split on a real kernel.
+const USER_MANAGER = `/sys/fs/cgroup/user.slice/user-${process.getuid?.()}.slice/user@${process.getuid?.()}.service`;
+const CAN_SPLIT =
+  HAS_USER_SYSTEMD &&
+  existsSync(`${USER_MANAGER}/cgroup.controllers`) &&
+  readFileSync(`${USER_MANAGER}/cgroup.controllers`, "utf8")
+    .split(/\s+/)
+    .includes("memory");
+const UNIT_MAX = 4 * 2 ** 30;
 // The unit's own stop timeout. A stop that waits for it is the bug.
 const UNIT_STOP_TIMEOUT_S = 30;
 // Grace (5 s) plus the hooks and the kill pass, with room for a loaded box.
@@ -492,6 +515,12 @@ describe("a systemd stop of the office", () => {
           `--working-directory=${REPO}`,
           "-p",
           `TimeoutStopSec=${UNIT_STOP_TIMEOUT_S}`,
+          ...(CAN_SPLIT
+            ? [
+                ...["-p", "Delegate=memory", "-p", `MemoryMax=${UNIT_MAX}`],
+                ...["-E", `${OFFICE_GROUPS_ENV}=1`],
+              ]
+            : []),
           "-p",
           `StandardOutput=append:${log}`,
           "-p",
@@ -552,6 +581,30 @@ describe("a systemd stop of the office", () => {
           state: "active",
           leftoverAlive: true,
         });
+
+        if (CAN_SPLIT) {
+          const show = ["systemctl", "--user", "show", "--value", unit];
+          const main = run([...show, "--property=MainPID"]).out;
+          const path = run([...show, "--property=ControlGroup"]).out;
+          const groupOf = (pid: number | string) =>
+            readFileSync(`/proc/${pid}/cgroup`, "utf8").trim();
+          const movedBy = performance.now() + 5_000;
+          while (
+            groupOf(leftover) !== `0::${path}/agents` &&
+            performance.now() < movedBy
+          )
+            await Bun.sleep(100);
+          expect([groupOf(main), groupOf(leftover)]).toEqual([
+            `0::${path}/office`,
+            `0::${path}/agents`,
+          ]);
+          const max = readFileSync(
+            `/sys/fs/cgroup${path}/agents/memory.max`,
+            "utf8",
+          );
+          expect(Number(max)).toBeGreaterThan(UNIT_MAX / 2);
+          expect(Number(max)).toBeLessThan(UNIT_MAX);
+        }
 
         const stopAt = performance.now();
         expect(

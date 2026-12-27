@@ -38,15 +38,32 @@ export function unitPrefixFor(stateRoot: string, isDefault: boolean): string {
 export const unitNameFor = (prefix: string, appName: string): string =>
   `${prefix}${appName}.service`;
 
+// The groups of a split unit (office-groups.ts).
+export const OFFICE_GROUP = "office";
+export const AGENTS_GROUP = "agents";
+
+// The group in cgroup v2 of an office's process, from the text of
+// /proc/self/cgroup, without the part that office-groups.ts adds: for
+// "<unit>.service/office" and "<unit>.service/agents" the unit's own. Null
+// with no cgroup v2 line.
+export function unitCgroupPath(text: string): string | null {
+  // On a hybrid hierarchy the v2 line comes after the v1 lines.
+  const line = text.split("\n").find((l) => l.startsWith("0::"));
+  if (line === undefined) return null;
+  const path = line.slice("0::".length).trim();
+  const split = /^(.*\.service)\/([^/]+)$/.exec(path);
+  return split && [OFFICE_GROUP, AGENTS_GROUP].includes(split[2])
+    ? split[1]
+    : path;
+}
+
 // The office's own user unit, from the text of /proc/self/cgroup: the
 // `*.service` leaf when it runs under the user manager (`user@<uid>.service/`).
 // Null for a session scope or a system unit: the user unit paths do not apply
 // to a system unit, which is root-owned.
 export function officeUnitFromCgroup(text: string): string | null {
-  // The unified (v2) line; on a hybrid hierarchy it comes after the v1 lines.
-  const line = text.split("\n").find((l) => l.startsWith("0::"));
-  if (line === undefined) return null;
-  const parts = line.slice("0::".length).split("/");
+  const parts = unitCgroupPath(text)?.split("/");
+  if (!parts) return null;
   const leaf = parts[parts.length - 1];
   const underUserManager = parts.some((p) => /^user@\d+\.service$/.test(p));
   if (!underUserManager || !leaf.endsWith(".service")) return null;

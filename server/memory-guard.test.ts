@@ -261,7 +261,7 @@ function signal(target: number, sig: NodeJS.Signals): boolean {
   return true;
 }
 
-function newGuard(): MemoryGuard {
+function newGuard(agentsGroup?: () => string | null): MemoryGuard {
   return createMemoryGuard({
     sessions: (table) => {
       tableReads++;
@@ -274,6 +274,7 @@ function newGuard(): MemoryGuard {
     signal,
     onStop: (stop) => stops.push(stop),
     log: (line) => lines.push(line),
+    agentsGroup,
   });
 }
 
@@ -890,6 +891,54 @@ describe("a group at its limit on a machine with free memory", () => {
     limited(UNIT, FULL, { ...spent });
     ticks(newGuard(), 8);
     expect(alive([...runaway, outside])).toEqual([outside]);
+  });
+});
+
+// office-groups.ts: the server in one group, the agents in another.
+describe("a unit that is split", () => {
+  const FULL = GROUP_SHORT / 2;
+  const noSwap = { swapMaxMb: 0 };
+  let runaway: number[];
+  // An agent's command that could not be moved.
+  let left: number[];
+
+  beforeEach(() => {
+    writeFileSync(join(proc, "self", "cgroup"), `0::${UNIT}/office\n`);
+    for (const pid of [SELF, SELF_PARENT])
+      put(pid, { group: `${UNIT}/office` });
+    const a = agent("agent-a");
+    left = command(a.engine, a.marker, LARGE_MB + 100).pids;
+    for (const pid of left) put(pid, { group: `${UNIT}/office` });
+    runaway = command(a.engine, a.marker, LARGE_MB).pids;
+    for (const pid of [...a.pids, ...runaway])
+      put(pid, { group: `${UNIT}/agents` });
+    available(EASY);
+  });
+
+  it("ends a command of the agents' group when that is full, whatever the unit has left", () => {
+    limited(UNIT, 0.5);
+    limited(`${UNIT}/agents`, FULL, { ...noSwap, maxMb: 4_800 });
+    ticks(newGuard(), LONG);
+    expect(signals).toEqual([]);
+    // Made after the guard: it is asked at each tick.
+    let made: string | null = null;
+    const guard = newGuard(() => made);
+    ticks(guard, 1);
+    made = `${UNIT}/agents`;
+    ticks(guard, LONG);
+    expect(alive([...runaway, ...left])).toEqual(left);
+    expect(stops).toHaveLength(1);
+  });
+
+  it("ends the largest command of the whole unit when the unit is full first", () => {
+    limited(`${UNIT}/agents`, 0.5, { maxMb: 4_800 });
+    limited(UNIT, FULL, noSwap);
+    ticks(
+      newGuard(() => `${UNIT}/agents`),
+      LONG,
+    );
+    expect(alive([...runaway, ...left])).toEqual(runaway);
+    expect(stops).toHaveLength(1);
   });
 });
 

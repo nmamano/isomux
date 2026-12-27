@@ -733,24 +733,32 @@ describe("the office unit's restart policy", () => {
         },
       ],
     );
-    expect({
-      user: officeRestartPolicy(
-        `0::/user.slice/user-${UID}.slice/user@${UID}.service/app.slice/isomux.service\n`,
-        em.run,
-      ),
-      system: officeRestartPolicy("0::/system.slice/isomux.service\n", em.run),
-      session: officeRestartPolicy(
-        `0::/user.slice/user-${UID}.slice/session-3.scope\n`,
-        em.run,
-      ),
-    }).toEqual({
-      user: { unit: "isomux.service", manager: "user", restart: "always" },
-      system: {
-        unit: "isomux.service",
-        manager: "system",
-        restart: "on-failure",
-      },
-      session: null,
-    });
+    const userManager = `/user.slice/user-${UID}.slice/user@${UID}.service`;
+    // Also in a split unit (office-groups.ts).
+    for (const group of ["", "/office", "/agents"])
+      expect({
+        user: officeRestartPolicy(
+          `0::${userManager}/app.slice/isomux.service${group}\n`,
+          em.run,
+        ),
+        system: officeRestartPolicy(
+          `0::/system.slice/isomux.service${group}\n`,
+          em.run,
+        ),
+        manager: officeRestartPolicy(`0::${userManager}${group}\n`, em.run),
+        session: officeRestartPolicy(
+          `0::/user.slice/user-${UID}.slice/session-3.scope${group}\n`,
+          em.run,
+        ),
+      }).toEqual({
+        user: { unit: "isomux.service", manager: "user", restart: "always" },
+        system: {
+          unit: "isomux.service",
+          manager: "system",
+          restart: "on-failure",
+        },
+        manager: null,
+        session: null,
+      });
   });
 });

@@ -15,6 +15,25 @@ one program that ignored SIGTERM held an office still for 32 minutes.
   `MemorySwapMax` = 6 GiB. An honest load swaps at the cap; with the swap full
   the kernel ends the largest process. An update brings a cap that the tool
   wrote to these values, and adds none.
+- **The split** (`server/office-groups.ts`): at its start the office makes two
+  groups in its unit, `office` with the server and `agents` with everything
+  else. `agents` gets the unit's `MemoryMax` less 20%, at most 1.5 GiB, and no
+  `memory.high`: that would slow all agents at once. So the kernel reclaims
+  from the agents and ends only their processes, and the server does not wait.
+  - The tool's drop-in delegates the memory controller and tells the office so
+    by `ISOMUX_MEMORY_GROUPS=1`. No drop-in, no systemd or a failed step: one
+    group, and the guard works on that.
+  - What the agent host starts goes through a small shell that moves itself to
+    `agents` and then becomes the program. A move after the start is too late:
+    what a process took before it stays charged to `office`, 14 MB of each
+    Claude engine and 80 MB of the OpenCode server (measured). A tick moves the
+    rest, such as a terminal. One move takes about 9 ms, at times 300 ms, so
+    never on the event loop.
+  - `ExecStopPost` turns the memory controller off for the two groups. With it
+    on, one process that outlived the stop (stuck in disk I/O) makes systemd
+    refuse each later start with `219/CGROUP`.
+  - The agent runner of a member with their own OS user is outside this unit
+    and has no cap. The guard's rule for the whole machine works there.
 - **The memory guard** (`server/memory-guard.ts`), in the office and in each
   agent runner, acts before that and says in the chat what it ended.
 - **earlyoom** at `-m 5,5`, the last line: always SIGKILL. With a lower second
@@ -23,13 +42,13 @@ one program that ignored SIGTERM held an office still for 32 minutes.
 What is available at the cap, with 0.6 GB for the system. The guard's line for
 the whole machine is 10%, earlyoom's 5%.
 
-| RAM | `MemoryMax` | Available at the cap |
-| --- | --- | --- |
-| 4 GiB | 2611 MiB | 22% |
-| 8 GiB (7941 MiB) | 5879 MiB | 18% (measured: 15-18%) |
-| 16 GiB | 13056 MiB | 17% |
-| 24 GiB | 20019 MiB | 16% |
-| 64 GiB | 54835 MiB | 15% |
+| RAM | `MemoryMax` | Of it, the agents | Available at the cap |
+| --- | --- | --- | --- |
+| 4 GiB | 2611 MiB | 2088 MiB | 22% |
+| 8 GiB (7941 MiB) | 5879 MiB | 4703 MiB | 18% (measured: 15-18%) |
+| 16 GiB | 13056 MiB | 11520 MiB | 17% |
+| 24 GiB | 20019 MiB | 18483 MiB | 16% |
+| 64 GiB | 54835 MiB | 53299 MiB | 15% |
 
 Measured on the 8 GiB row, with 24 simulated agents and a repeated cold build:
 the old brake and this cap lose no process. No brake with the old

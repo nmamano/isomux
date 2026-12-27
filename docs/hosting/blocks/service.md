@@ -14,7 +14,7 @@ After=network.target
 StartLimitIntervalSec=0
 
 [Service]
-WorkingDirectory="$PWD"
+WorkingDirectory=$PWD
 Environment="PATH=$HOME/.bun/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 ExecStart="$HOME/.bun/bin/bun" run dev
 Restart=on-failure

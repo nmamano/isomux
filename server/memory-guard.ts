@@ -141,12 +141,15 @@ function readGroup(
 export function readMemory(roots: {
   procRoot: string;
   cgroupRoot: string;
+  // Where to start instead of this process's group: that of the agents
+  // (office-groups.ts).
+  group?: string | null;
 }): MemoryReading {
   const { procRoot, cgroupRoot } = roots;
   const info = numbersOf(readText(`${procRoot}/meminfo`));
   const infoBytes = (name: string) => (info.get(name) ?? 0) * 1024;
   let group: GroupMemory | null = null;
-  const own = cgroupOf(procRoot, "self");
+  const own = roots.group ?? cgroupOf(procRoot, "self");
   for (let path = own; path !== null; path = parentGroup(path)) {
     const read = readGroup(
       cgroupRoot,
@@ -181,6 +184,8 @@ export interface MemoryGuardOptions {
   // The sessions of this guard, with every process of the read.
   sessions: (table: ProcTable) => SessionProcesses[];
   onStop: (stop: ProcessStop) => void;
+  // The agents' own group (office-groups.ts), or null. Read at each tick.
+  agentsGroup?: () => string | null;
   procRoot?: string;
   cgroupRoot?: string;
   // This process and its ancestors are never signalled.
@@ -623,7 +628,8 @@ export function createMemoryGuard(options: MemoryGuardOptions): MemoryGuard {
   return {
     tick() {
       const at = now();
-      const reading = readMemory({ procRoot, cgroupRoot });
+      const from = options.agentsGroup?.() ?? null;
+      const reading = readMemory({ procRoot, cgroupRoot, group: from });
       const { machine, group } = reading;
       const machineLeft = machine ? machineShare(machine) : 1;
       const groupLeft = group ? freeShare(group) : 1;

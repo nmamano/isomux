@@ -350,7 +350,7 @@ const localGuard = createGuardHost();
 export function startLocalProcessGuard(
   options: Pick<
     NonNullable<Parameters<typeof localGuard.start>[0]>,
-    "onTable" | "beforeTick"
+    "onTable" | "beforeTick" | "groups"
   >,
 ): () => void {
   return localGuard.start({ ...options, office: OFFICE_MARKER });
@@ -411,7 +411,8 @@ function spawnLocalChild(
   if (options.isolate) return spawnIsolatedLocalChild(argv, options, env);
   // detached: the child leads its own process group, so signalGroup reaches
   // its descendants too.
-  const child = spawn(argv[0], argv.slice(1), {
+  const [file, ...args] = localGuard.argvFor(argv, { env, cwd: options.cwd });
+  const child = spawn(file, args, {
     cwd: options.cwd,
     env,
     stdio: ["pipe", "pipe", options.stderr ?? "pipe"],
@@ -456,7 +457,9 @@ function spawnIsolatedLocalChild(
     ...{ dieWithParent: true, statusFd: 3 },
     ...{ env, processCap },
   });
-  const child = spawn(wrapped[0], wrapped.slice(1), {
+  const inGroup = { env, cwd: options.cwd };
+  const [file, ...args] = localGuard.argvFor(wrapped, inGroup);
+  const child = spawn(file, args, {
     cwd: options.cwd,
     env,
     stdio: ["pipe", "pipe", options.stderr ?? "pipe", "pipe"],
@@ -534,9 +537,11 @@ async function runLocal(
       }),
       output,
     );
-  const proc = Bun.spawn(argv, {
+  const env = options.env ?? process.env;
+  // The shared OpenCode server comes from here too, by its start helper.
+  const proc = Bun.spawn(localGuard.argvFor(argv, { env, cwd: options.cwd }), {
     cwd: options.cwd,
-    env: options.env ?? process.env,
+    env,
     stdout: output,
     stderr: output,
   });
@@ -617,7 +622,9 @@ export const localAgentHost: AgentHost = {
   bunPath: () => process.execPath,
   ...officeEnginePaths,
   spawnPipe: (argv) =>
-    Bun.spawn(argv, { stdin: "pipe", stdout: "pipe", stderr: "inherit" }),
+    Bun.spawn(localGuard.argvFor(argv, { env: process.env }), {
+      ...{ stdin: "pipe", stdout: "pipe", stderr: "inherit" },
+    }),
   spawnChild: spawnLocalChild,
   run: runLocal,
   fs: localAgentFs,
