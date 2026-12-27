@@ -3,6 +3,9 @@
 // acked one names who acked and offers no Ack; a plain ask shows neither.
 // Through the real App and store. The card's markers: [data-ask-page] holds
 // the alarm state, [data-ask-ack] is the Ack button.
+// A page with no agent has all its buttons in one row (task af5e4927, Nil:
+// "why do you ever put 2 buttons stacked when there's room for them side by
+// side").
 
 import { expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
@@ -95,4 +98,40 @@ it("an acked ask whose acker is gone still shows it as acked", async () => {
   const view = await openInbox();
   expect(alarm(view, "q1")?.dataset.askPage).toBe("acked");
   expect(ackButton(view, "q1")).toBeNull();
+});
+
+// The markers of a page's own buttons, in order, inside `el`.
+const BUTTONS = ["renew-link", "ack", "office-link", "dismiss"];
+const buttonsIn = (el: Element | null | undefined) =>
+  Array.from(
+    el?.querySelectorAll(BUTTONS.map((b) => `[data-ask-${b}]`).join()) ?? [],
+  ).map((b) => BUTTONS.find((name) => b.hasAttribute(`data-ask-${name}`)));
+
+it("a page with no agent has all its buttons in one row, and the others keep their place when Ack goes", async () => {
+  const page: AskMemberWire = {
+    ...ringing("q1", 3_000),
+    agentId: "",
+    office: { feature: "sign-in-links", name: "Sign-in links" },
+    link: "/integrations/messaging",
+    signInLinkRenewal: { tokenPrefix: "abcd1234" },
+  };
+  setAsks([page]);
+  const view = await openInbox();
+  const row = () =>
+    card(view, "q1")?.querySelector("[data-ask-dismiss]")?.parentElement;
+  const before = buttonsIn(row());
+  expect([...before].sort()).toEqual([...BUTTONS].sort());
+  // None of them is also outside the row.
+  expect(buttonsIn(card(view, "q1"))).toEqual(before);
+  await act(async () =>
+    shimEmit({
+      type: "ask_upserted",
+      entry: { ...page, page: acked("q1", 3_000, "member").page },
+    } as never),
+  );
+  expect(alarm(view, "q1")?.dataset.askPage).toBe("acked");
+  // A second click on Ack must not land on the button that took its place.
+  const after = buttonsIn(row());
+  for (const name of ["renew-link", "office-link", "dismiss"])
+    expect([name, after.indexOf(name)]).toEqual([name, before.indexOf(name)]);
 });

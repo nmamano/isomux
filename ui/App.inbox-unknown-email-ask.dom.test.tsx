@@ -136,8 +136,8 @@ it("shows the card's address as plain text with Add to member and Create member;
   expect(picker(view, "q2")).toBeNull();
 });
 
-it("Add to member, Create member and Dismiss are one row, in that order; the address line is above it; another office page keeps Dismiss alone", async () => {
-  setAsks([unknownCard("q1", 3_000), officeAsk("q2", 2_000)]);
+it("Add to member, Create member and Dismiss are one row, in that order; the address line is above it", async () => {
+  setAsks([unknownCard("q1", 3_000)]);
   serveAddress(async () => ({ address: ADDRESS }));
   const view = await openInbox();
   expect(card(view, "q1")?.textContent).toContain(ADDRESS);
@@ -157,7 +157,6 @@ it("Add to member, Create member and Dismiss are one row, in that order; the add
   expect(
     card(view, "q1")?.querySelectorAll("select[data-unknown-email-add]").length,
   ).toBe(1);
-  expect(dismissRow(view, "q2")).toEqual(["dismiss"]);
 });
 
 it("while the address is read, the line with the loading dots in the address's place, a disabled picker and a disabled Create member are already in place", async () => {

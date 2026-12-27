@@ -135,7 +135,7 @@ import {
 } from "./AskUnknownEmailBlock.tsx";
 import { AskStepBlock, useStepView } from "./AskStepBlock.tsx";
 import { AskIdChip } from "./AskIdChip.tsx";
-import { AskPageLine } from "./AskPageLine.tsx";
+import { AskAckButton, AskPageLine } from "./AskPageLine.tsx";
 import { PRIORITY_COLORS, PRIORITY_ORDER } from "../task-priority.ts";
 import { fitComposer, placeComposerCaret } from "../composer-height.ts";
 import { citationBlock, insertCite } from "./cite.ts";
@@ -1147,6 +1147,47 @@ function ReplyAskCard({
       </>
     );
   }
+  // Under an agent's prompt; in the one button row of an ask with no agent.
+  const hasLinkButtons =
+    (link && linkLabel !== null && openLink) ||
+    outside ||
+    entry.originalPrompt !== undefined;
+  const linkButtons = (
+    <>
+      {link && linkLabel !== null && openLink && (
+        <button
+          type="button"
+          data-ask-office-link={entry.link}
+          onClick={() => openLink(link)}
+          style={secondaryButton}
+        >
+          {"askId" in link && link.askId
+            ? t("asks.openAsk", { id: link.askId })
+            : t("asks.openLink", { page: linkLabel })}
+        </button>
+      )}
+      {outside && (
+        <OutsideLinkButton link={entry.link} style={secondaryButton} />
+      )}
+      {entry.originalPrompt !== undefined && (
+        <button
+          type="button"
+          data-ask-show-original=""
+          onClick={() => setShowOriginal((v) => !v)}
+          style={secondaryButton}
+        >
+          {showOriginal ? t("asks.hideOriginal") : t("asks.showOriginal")}
+        </button>
+      )}
+    </>
+  );
+  const ackButton = entry.page?.state === "ringing" && (
+    <AskAckButton
+      acking={acking}
+      onAck={() => void ackPage()}
+      style={secondaryButton}
+    />
+  );
   // An ask with no agent: Dismiss is its one answer, with no words.
   const dismissButton = (
     <button
@@ -1777,9 +1818,7 @@ function ReplyAskCard({
                 : t("cards.toolResult.showMore")}
             </button>
           )}
-          {((link && linkLabel !== null && openLink) ||
-            outside ||
-            entry.originalPrompt !== undefined) && (
+          {hasLinkButtons && !noAgent && (
             <div
               style={{
                 display: "flex",
@@ -1788,33 +1827,7 @@ function ReplyAskCard({
                 marginTop: 7,
               }}
             >
-              {link && linkLabel !== null && openLink && (
-                <button
-                  type="button"
-                  data-ask-office-link={entry.link}
-                  onClick={() => openLink(link)}
-                  style={secondaryButton}
-                >
-                  {"askId" in link && link.askId
-                    ? t("asks.openAsk", { id: link.askId })
-                    : t("asks.openLink", { page: linkLabel })}
-                </button>
-              )}
-              {outside && (
-                <OutsideLinkButton link={entry.link} style={secondaryButton} />
-              )}
-              {entry.originalPrompt !== undefined && (
-                <button
-                  type="button"
-                  data-ask-show-original=""
-                  onClick={() => setShowOriginal((v) => !v)}
-                  style={secondaryButton}
-                >
-                  {showOriginal
-                    ? t("asks.hideOriginal")
-                    : t("asks.showOriginal")}
-                </button>
-              )}
+              {linkButtons}
             </div>
           )}
           {showOriginal && entry.originalPrompt !== undefined && (
@@ -1855,12 +1868,6 @@ function ReplyAskCard({
             onRunning={setActionRunning}
           />
         )}
-        {entry.signInLinkRenewal && (
-          <AskRenewLinkBlock
-            tokenPrefix={entry.signInLinkRenewal.tokenPrefix}
-            isMobile={isMobile}
-          />
-        )}
         {entry.companyPausedCard && (
           <CompanyPausedList isMobile={isMobile} loading />
         )}
@@ -1881,12 +1888,11 @@ function ReplyAskCard({
         {entry.page && (
           <AskPageLine
             page={entry.page}
-            acking={acking}
-            onAck={() => void ackPage()}
             isMobile={isMobile}
             fontSize={fontSize}
-            buttonStyle={secondaryButton}
-          />
+          >
+            {!noAgent && ackButton}
+          </AskPageLine>
         )}
         {ruleSection}
         {!hideAnswer &&
@@ -1961,15 +1967,22 @@ function ReplyAskCard({
           )}
         {!hideAnswer && tagRow}
         {/* An ask with no agent (task 74e8fc07): nobody reads a reply, so it
-          has only Dismiss (and an unknown-email card's Add to member and
-          Create member), with Ack above while it rings. The row wraps, so
-          Dismiss stays on a phone. */}
+          has no answer but Dismiss. All its buttons share one row, which wraps
+          only when it is full (Nil, task af5e4927). Ack is last: it goes away
+          once acked, and no button may move under a second click. */}
         {noAgent ? (
           <div
             style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 7 }}
           >
-            {/* An unknown-email card: Add to member, Create member, then
-              Dismiss. */}
+            {entry.signInLinkRenewal && (
+              <AskRenewLinkBlock
+                tokenPrefix={entry.signInLinkRenewal.tokenPrefix}
+                isMobile={isMobile}
+                padding={buttonPad}
+              />
+            )}
+            {linkButtons}
+            {/* An unknown-email card: Add to member, Create member. */}
             {entry.unknownEmailCard && (
               <UnknownEmailAddPicker
                 address={unknownEmailAddress}
@@ -1983,6 +1996,7 @@ function ReplyAskCard({
               />
             )}
             {dismissButton}
+            {ackButton}
           </div>
         ) : hideAnswer ? null : (
           <form

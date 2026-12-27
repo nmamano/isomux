@@ -1,7 +1,8 @@
 // The Re-enable button of a sign-in-links page (task 1492af52): a guest asked
 // to re-enable an expired sign-in link, and one click gives the same link
 // another 3 days (POST /api/invites/:prefix/extend). The server closes the
-// page once the link is extended, so the card goes away on success.
+// page once the link is extended, so the card goes away on success. It is a part
+// of the card's button row: a failure takes a line of its own under the buttons.
 
 import { useState } from "react";
 import { apiFetch, ApiError } from "../api.ts";
@@ -10,9 +11,12 @@ import { useI18n } from "../i18n.tsx";
 export function AskRenewLinkBlock({
   tokenPrefix,
   isMobile,
+  padding,
 }: {
   tokenPrefix: string;
   isMobile: boolean;
+  /** Of the row's buttons. */
+  padding: string;
 }) {
   const { t } = useI18n();
   const [pending, setPending] = useState(false);
@@ -37,15 +41,14 @@ export function AskRenewLinkBlock({
   }
 
   return (
-    <div>
+    <>
       <button
         type="button"
         data-ask-renew-link=""
         disabled={pending}
         onClick={() => void reEnable()}
         style={{
-          marginTop: 6,
-          padding: isMobile ? "8px 14px" : "5px 14px",
+          padding,
           borderRadius: 8,
           border: "none",
           background: "var(--accent-text)",
@@ -62,7 +65,8 @@ export function AskRenewLinkBlock({
         <div
           role="alert"
           style={{
-            marginTop: 6,
+            order: 1,
+            flexBasis: "100%",
             color: "var(--red-text)",
             fontSize: isMobile ? 13 : 12,
           }}
@@ -70,6 +74,6 @@ export function AskRenewLinkBlock({
           {error}
         </div>
       )}
-    </div>
+    </>
   );
 }

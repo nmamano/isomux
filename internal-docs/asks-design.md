@@ -45,7 +45,7 @@ A backup run refused for free space (task ba85a430) opens the same ring-nobody s
 - Load check: an ask with `agentId: ""` has one member, a page and exactly one of `office` and `app`, and none of room, member list, options, link, affordances, step, secret, sudo or reply draft; `office` is never on an agent's ask. An older server loads it (its check wants a string `agentId`) and shows it to nobody, since no room has agent "".
 - Audience: its member only (`askVisibleTo`, no room). Office owners see an app's ask with no agent as another member's; nobody else sees an office ask, also on `GET /api/asks/:askId` and the socket's removal push.
 - Answers: reply, simplify, rewrite, postpone and run are 409 `no_agent`; dismiss closes it with no message to anyone. The 500-ask cap is per agent and leaves these out; the 50 paged asks cap counts them per source.
-- UI: the Asks tab lists them as runs under their source's name, placed by the sort like any ask (task dcb409d4; see the UI section), with only the priority filter; the card has Ack and Dismiss and no reply field.
+- UI: the Asks tab lists them as runs under their source's name, placed by the sort like any ask (task dcb409d4; see the UI section), with only the priority filter; the card has one button row (the buttons to the pages it names, Dismiss, and Ack last while it rings, so nothing moves on an ack) and no reply field.
 
 ## History
 

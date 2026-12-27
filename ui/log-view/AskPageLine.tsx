@@ -1,8 +1,9 @@
 // A paged ask's alarm on its card (task 74e8fc07): a bell and the state, and
-// Ack while it rings. The ack stops the alerts on every member's Discord and
-// devices; the ask stays open for a reply.
+// Ack while it rings: beside the state, or in the button row of an ask with no
+// agent. The ack stops the alerts on every member's Discord and devices; the
+// ask stays open for a reply.
 
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import type { AskPageWire } from "../../shared/types.ts";
 import { useI18n } from "../i18n.tsx";
 import { Data } from "../components/Data.tsx";
@@ -29,20 +30,41 @@ function Bell({ size }: { size: number }) {
   );
 }
 
-export function AskPageLine({
-  page,
+export function AskAckButton({
   acking,
   onAck,
-  isMobile,
-  fontSize,
-  buttonStyle,
+  style,
 }: {
-  page: AskPageWire;
   acking: boolean;
   onAck: () => void;
+  style: CSSProperties;
+}) {
+  const { t } = useI18n();
+  return (
+    <button
+      type="button"
+      data-ask-ack=""
+      title={t("asks.page.ackTitle")}
+      disabled={acking}
+      onClick={onAck}
+      style={style}
+    >
+      {t("asks.page.ack")}
+    </button>
+  );
+}
+
+export function AskPageLine({
+  page,
+  isMobile,
+  fontSize,
+  children,
+}: {
+  page: AskPageWire;
   isMobile: boolean;
   fontSize: number;
-  buttonStyle: CSSProperties;
+  /** Beside the state. */
+  children?: ReactNode;
 }) {
   const { t, rich } = useI18n();
   const ringing = page.state === "ringing";
@@ -76,18 +98,7 @@ export function AskPageLine({
         <Bell size={isMobile ? 15 : 14} />
         {label}
       </span>
-      {ringing && (
-        <button
-          type="button"
-          data-ask-ack=""
-          title={t("asks.page.ackTitle")}
-          disabled={acking}
-          onClick={onAck}
-          style={buttonStyle}
-        >
-          {t("asks.page.ack")}
-        </button>
-      )}
+      {children}
     </div>
   );
 }
