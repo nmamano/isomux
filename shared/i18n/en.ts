@@ -5219,6 +5219,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.usageCap.headsUp":
     "Office usage is close to today's member limit. Member turns pause when it is reached.",
   "systemEntries.agentStopped": "Agent stopped: {status}.",
+  "systemEntries.memoryLimit.command":
+    "Isomux ended a command of this conversation because the office was running out of memory: {name} used {size}.",
+  "systemEntries.memoryLimit.session":
+    "Isomux stopped this session because the office was running out of memory: {name} used {size}. The conversation is saved. Send a message to continue.",
+  "systemEntries.memoryLimit.server":
+    "Isomux stopped the OpenCode server that your agents share because the office was running out of memory: it used {size}. The conversation is saved. Send a message to continue.",
   "systemEntries.processLimit.session":
     "Isomux stopped this session because it ran too much at once: {processes} processes with {threads} threads. The conversation is saved. Send a message to continue.",
   "systemEntries.processLimit.group":

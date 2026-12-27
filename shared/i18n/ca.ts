@@ -5372,6 +5372,12 @@ Coses que pots fer per ell:
   "systemEntries.usageCap.headsUp":
     "L'ús de l'oficina és a prop del límit d'avui per als membres. Els torns dels membres es posen en pausa quan s'hi arriba.",
   "systemEntries.agentStopped": "L'agent s'ha aturat: {status}.",
+  "systemEntries.memoryLimit.command":
+    "Isomux ha aturat una ordre d'aquesta conversa perquè l'oficina es quedava sense memòria: {name} feia servir {size}.",
+  "systemEntries.memoryLimit.session":
+    "Isomux ha aturat aquesta sessió perquè l'oficina es quedava sense memòria: {name} feia servir {size}. La conversa està desada. Envia un missatge per continuar.",
+  "systemEntries.memoryLimit.server":
+    "Isomux ha aturat el servidor d'OpenCode que comparteixen els teus agents perquè l'oficina es quedava sense memòria: feia servir {size}. La conversa està desada. Envia un missatge per continuar.",
   "systemEntries.processLimit.session":
     "Isomux ha aturat aquesta sessió perquè executava massa coses alhora: {processes} processos amb {threads} fils. La conversa està desada. Envia un missatge per continuar.",
   "systemEntries.processLimit.group":

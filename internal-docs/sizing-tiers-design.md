@@ -4,7 +4,38 @@ Design for task f057617f (memory capacity, OOM isolation, per-office resource
 defaults). Companion to `hosted-isomux-design.md` (single-tenant-per-VPS) and
 the Contabo supplier pilot (task b223ebc3).
 
-## STATUS 2026-08-20: the launch gate (read this first)
+## Current policy: one hard cap, and a guard (read this first)
+
+This replaces every `MemoryHigh` below (task 61268af1). `MemoryHigh` on the
+office's unit slows every process in it, the server too, and ends none. It also
+holds the machine's free memory above earlyoom's lines, so with the swap full
+one program that ignored SIGTERM held an office still for 32 minutes.
+
+- **The cap:** `MemoryMax` = 85% of (RAM - 1 GiB), `MemoryHigh=infinity`,
+  `MemorySwapMax` = 6 GiB. An honest load swaps at the cap; with the swap full
+  the kernel ends the largest process. An update brings a cap that the tool
+  wrote to these values, and adds none.
+- **The memory guard** (`server/memory-guard.ts`), in the office and in each
+  agent runner, acts before that and says in the chat what it ended.
+- **earlyoom** at `-m 5,5`, the last line: always SIGKILL. With a lower second
+  value a program that ignores SIGTERM can stay between the two.
+
+What is available at the cap, with 0.6 GB for the system. The guard's line for
+the whole machine is 10%, earlyoom's 5%.
+
+| RAM | `MemoryMax` | Available at the cap |
+| --- | --- | --- |
+| 4 GiB | 2611 MiB | 22% |
+| 8 GiB (7941 MiB) | 5879 MiB | 18% (measured: 15-18%) |
+| 16 GiB | 13056 MiB | 17% |
+| 24 GiB | 20019 MiB | 16% |
+| 64 GiB | 54835 MiB | 15% |
+
+Measured on the 8 GiB row, with 24 simulated agents and a repeated cold build:
+the old brake and this cap lose no process. No brake with the old
+`MemoryMax` (RAM - 1 GiB) lost 3 of the 24 to earlyoom at `-m 10,5`.
+
+## STATUS 2026-08-20: the launch gate
 
 The converged story (Nil + Isomux PM + Personal Site Agent, 2026-08-18/19) is
 four measures in a causal chain, each answering one question:
@@ -40,7 +71,7 @@ memory-safety path) is pending Nil's ruling.
 `/usr/local/sbin/isomux-oom-protect`, `--dry-run` supported) already gives every
 new box:
 
-- **earlyoom** at `-m 10,5 -s 100,100`, `--avoid`
+- **earlyoom** at `-m 5,5 -s 100,100`, `--avoid`
   `^(systemd|systemd-.+|sshd|tailscaled|caddy|earlyoom|isomux)$`, and no
   `--prefer`. Something is killed while there is still
   memory to act with, instead of the box thrashing into the kernel's
@@ -59,12 +90,11 @@ new box:
   2026-08-02, shipped as task 99d7f273) created only when the box reports zero
   total swap and the disk has room. Existing swap of any size is reported and
   left untouched.
-- **The office-unit memory cap** on installer-managed system services:
-  `MemoryMax` is box RAM minus a provisional 1 GiB reserve, `MemoryHigh` is 85%
-  of that result, and `MemorySwapMax` is a fixed 6 GiB. Boxes below 4 GiB RAM
+- **The office-unit memory cap**, for the system unit and the user unit:
+  see "Current policy" at the top. Boxes below 4 GiB RAM
   are left uncapped rather than made unusable by an Entry-tier reserve. The
   tool reads all three cgroup values back when the service is already running.
-  User-level self-hosted services do not receive this system-unit drop-in.
+  A user-level office gets the same cap by a drop-in for the user unit.
 
 The 8 GiB figure reverses this doc's original 2 GiB small-swap stance, by
 measurement: what hurts is running *out* of swap mid-spike, not swap existing.

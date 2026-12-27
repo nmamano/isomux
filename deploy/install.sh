@@ -4516,8 +4516,8 @@ Usage: isomux-oom-protect [--dry-run] [--restamp] [--fit-box] [--update-converge
                and on a Hosted box grow the root partition to fill the disk.
                This is what the $FIT_BOX_UNIT unit runs at each boot.
   --update-converge
-               repair the installed memory policy without creating swap or
-               adding an office memory cap
+               repair the installed memory policy, an office memory cap this
+               tool wrote included, without creating swap or adding a cap
   --dry-run    print what would change, change nothing
 EOF
 }
@@ -4563,7 +4563,11 @@ install_earlyoom() {
 # the packaged command line is replaced outright, so there is exactly one place
 # that decides how the daemon runs.
 #
-# -m 10,5      warn-kill at 10% memory left, force-kill at 5%
+# -m 5,5       SIGKILL at 5% memory left, with no SIGTERM first. With a lower
+#              second value a program that ignores SIGTERM can hold the memory
+#              between the two for as long as it runs (task 61268af1). Under the
+#              office's own guard (server/memory-guard.ts), which acts from 10%
+#              on and says in the chat what it ended.
 # -s 100,100   ignore swap entirely. The default only kills once BOTH memory
 #              and swap are nearly full, which on a box with a large swap file
 #              means the kill never arrives: the machine spends the whole
@@ -4597,7 +4601,7 @@ configure_earlyoom() {
 # /etc/default/earlyoom is not consulted.
 [Service]
 ExecStart=
-ExecStart=/usr/bin/earlyoom -m 10,5 -s 100,100 -r 3600 --avoid '^(systemd|systemd-.+|sshd|tailscaled|caddy|earlyoom|isomux)$'
+ExecStart=/usr/bin/earlyoom -m 5,5 -s 100,100 -r 3600 --avoid '^(systemd|systemd-.+|sshd|tailscaled|caddy|earlyoom|isomux)$'
 # The process that decides who dies must never be a candidate itself.
 OOMScoreAdjust=-1000
 Nice=-20
@@ -4610,11 +4614,19 @@ EOF
 # --- office memory bounds --------------------------------------------------
 
 # Keep the office inside the box instead of letting its build and agent
-# processes consume the operator's last login shell. The 1 GiB reserve is a
-# provisional entry-tier value, pending the release-shaped acceptance run. It
-# is not sensible on a small self-hosted box: below 4 GiB it would remove too
-# much of the RAM that made the office usable before this tool ran, so those
-# boxes keep their existing uncapped behavior.
+# processes consume the operator's last login shell. The cap is 85% of the RAM
+# less 1 GiB. That leaves 15% or more of the machine available at the cap, above
+# the lines where the office's guard and earlyoom end processes for the whole
+# machine: an honest load at the cap swaps, and loses nothing. It is not
+# sensible on a small self-hosted box: below 4 GiB it would remove too much of
+# the RAM that made the office usable before this tool ran, so those boxes keep
+# their existing uncapped behavior.
+#
+# MemoryHigh is written as infinity, so that a reload takes an older version's
+# brake off a running office. Over MemoryHigh the kernel slows every process of
+# the unit, the server too, and ends none: with the swap full, one program held
+# an office still for 32 minutes (task 61268af1). At MemoryMax with the swap
+# full it ends the largest one.
 #
 # MemorySwapMax stays at 6 GiB even when the box has less swap. In that case the
 # global swap supply binds first, so scaling this cgroup value down would only
@@ -4635,7 +4647,7 @@ EOF
 # office is loaded but stopped keeps its old config until it reloads; the
 # service.md setup reloads it.
 configure_office_memory_cap() {
-  local mem_total_kib mem_total_mib memory_max_mib memory_high_mib
+  local mem_total_kib mem_total_mib memory_max_mib
   mem_total_kib=$(awk '$1 == "MemTotal:" { print $2; exit }' "$MEMINFO_PATH" 2>/dev/null || true)
   if [[ ! $mem_total_kib =~ ^[0-9]+$ ]]; then
     warn "could not read MemTotal from $MEMINFO_PATH, so the office memory cap was not written"
@@ -4646,11 +4658,10 @@ configure_office_memory_cap() {
     warn "this box has ${mem_total_mib} MiB RAM; leaving the office uncapped because the measured 1 GiB reserve is not suitable below ${OFFICE_MEMORY_MIN_MIB} MiB"
     return 0
   fi
-  memory_max_mib=$((mem_total_mib - OFFICE_MEMORY_RESERVE_MIB))
-  memory_high_mib=$((memory_max_mib * 85 / 100))
+  memory_max_mib=$(((mem_total_mib - OFFICE_MEMORY_RESERVE_MIB) * 85 / 100))
 
-  office_memory_dropin_text "$memory_max_mib" "$memory_high_mib" | write_file "$OFFICE_MEMORY_DROPIN" 644
-  office_memory_dropin_text "$memory_max_mib" "$memory_high_mib" | write_file "$OFFICE_USER_MEMORY_DROPIN" 644
+  office_memory_dropin_text "$memory_max_mib" | write_file "$OFFICE_MEMORY_DROPIN" 644
+  office_memory_dropin_text "$memory_max_mib" | write_file "$OFFICE_USER_MEMORY_DROPIN" 644
   run systemctl daemon-reload
 
   local cgroup user_pid running=""
@@ -4659,13 +4670,13 @@ configure_office_memory_cap() {
     running=1
     # An unconfirmed readback is a warning here, not a failed install: only
     # --fit-box, which systemd watches, turns it into a failed run.
-    apply_user_office_memory_cap "$user_pid" "$memory_max_mib" "$memory_high_mib" || true
+    apply_user_office_memory_cap "$user_pid" "$memory_max_mib" || true
   fi
   [[ -n $DRY_RUN ]] && return 0
   cgroup=$(systemctl show isomux.service --property=ControlGroup --value 2>/dev/null || true)
   if [[ -n $cgroup && -d $CGROUP_ROOT$cgroup ]]; then
     running=1
-    confirm_office_memory_cap "office" "$cgroup" "$memory_max_mib" "$memory_high_mib" || true
+    confirm_office_memory_cap "office" "$cgroup" "$memory_max_mib" || true
   fi
   [[ -n $running ]] || log "office memory cap written; it takes effect when the office starts"
 }
@@ -4674,7 +4685,7 @@ configure_office_memory_cap() {
 # drop-in reaches the running unit. Through the manager's private socket, with
 # a clean environment: there is no user D-Bus session to reach from root.
 apply_user_office_memory_cap() {
-  local pid=$1 memory_max_mib=$2 memory_high_mib=$3 cgroup uid user
+  local pid=$1 memory_max_mib=$2 cgroup uid user
   cgroup=$(sed -n 's/^0:://p' "$PROC_ROOT/$pid/cgroup" 2>/dev/null | head -n 1) || cgroup=""
   uid=$(sed -n 's|.*/user@\([0-9][0-9]*\)\.service/.*|\1|p' <<<"$cgroup")
   if [[ -z $uid ]] || ! user=$(id -nu "$uid" 2>/dev/null); then
@@ -4686,22 +4697,22 @@ apply_user_office_memory_cap() {
     return 0
   fi
   [[ -n $DRY_RUN ]] && return 0
-  confirm_office_memory_cap "user-level office" "$cgroup" "$memory_max_mib" "$memory_high_mib"
+  confirm_office_memory_cap "user-level office" "$cgroup" "$memory_max_mib"
 }
 
 # Read the cap back from the kernel: what systemd reports is what was asked for.
 # Returns 1 when the kernel holds something else.
 confirm_office_memory_cap() {
-  local what=$1 cgroup=$2 memory_max_mib=$3 memory_high_mib=$4
+  local what=$1 cgroup=$2 memory_max_mib=$3
   local expected_max expected_high expected_swap actual_max actual_high actual_swap
   expected_max=$((memory_max_mib * 1024 * 1024))
-  expected_high=$((memory_high_mib * 1024 * 1024))
+  expected_high=max
   expected_swap=$((OFFICE_SWAP_MAX_MIB * 1024 * 1024))
   actual_max=$(cat "$CGROUP_ROOT$cgroup/memory.max" 2>/dev/null || true)
   actual_high=$(cat "$CGROUP_ROOT$cgroup/memory.high" 2>/dev/null || true)
   actual_swap=$(cat "$CGROUP_ROOT$cgroup/memory.swap.max" 2>/dev/null || true)
   if [[ $actual_max == "$expected_max" && $actual_high == "$expected_high" && $actual_swap == "$expected_swap" ]]; then
-    log "$what memory cap confirmed in the running cgroup: MemoryMax=${memory_max_mib}M, MemoryHigh=${memory_high_mib}M, MemorySwapMax=${OFFICE_SWAP_MAX_MIB}M"
+    log "$what memory cap confirmed in the running cgroup: MemoryMax=${memory_max_mib}M, MemorySwapMax=${OFFICE_SWAP_MAX_MIB}M"
   else
     warn "$what memory cap NOT confirmed in the running cgroup: asked for $expected_max/$expected_high/$expected_swap bytes, kernel reports ${actual_max:-unreadable}/${actual_high:-unreadable}/${actual_swap:-unreadable}"
     return 1
@@ -4723,12 +4734,12 @@ confirm_office_memory_cap() {
 # The text of the office memory drop-in for the given limits, in MiB. The one
 # source of that text, for an install and for --fit-box.
 office_memory_dropin_text() {
-  local memory_max_mib=$1 memory_high_mib=$2
+  local memory_max_mib=$1
   printf '%s\n' \
     "# Written by isomux-oom-protect from this box's RAM at the time the tool ran." \
     "[Service]" \
     "MemoryMax=${memory_max_mib}M" \
-    "MemoryHigh=${memory_high_mib}M" \
+    "MemoryHigh=infinity" \
     "MemorySwapMax=${OFFICE_SWAP_MAX_MIB}M"
 }
 
@@ -4738,31 +4749,30 @@ office_memory_dropin_text() {
 # A drop-in without the marker is the operator's, and a box without one was
 # installed uncapped: both are left as they are, as an update leaves them.
 fit_office_memory_cap() {
-  local mem_total_kib mem_total_mib memory_max_mib memory_high_mib
+  local mem_total_kib mem_total_mib memory_max_mib
   mem_total_kib=$(awk '$1 == "MemTotal:" { print $2; exit }' "$MEMINFO_PATH" 2>/dev/null || true)
   if [[ ! $mem_total_kib =~ ^[0-9]+$ ]]; then
     warn "could not read MemTotal from $MEMINFO_PATH, so the office memory cap was not fitted"
     return 1
   fi
   mem_total_mib=$((mem_total_kib / 1024))
-  memory_max_mib=$((mem_total_mib - OFFICE_MEMORY_RESERVE_MIB))
-  memory_high_mib=$((memory_max_mib * 85 / 100))
+  memory_max_mib=$(((mem_total_mib - OFFICE_MEMORY_RESERVE_MIB) * 85 / 100))
 
   local rc=0 file system_changed="" user_changed=""
   for file in "$OFFICE_MEMORY_DROPIN" "$OFFICE_USER_MEMORY_DROPIN"; do
     [[ -f $file ]] || continue
     grep -qs '^# Written by isomux-oom-protect' "$file" || continue
-    office_memory_dropin_text "$memory_max_mib" "$memory_high_mib" | cmp -s - "$file" && continue
+    office_memory_dropin_text "$memory_max_mib" | cmp -s - "$file" && continue
     if ((mem_total_mib < OFFICE_MEMORY_MIN_MIB)); then
       warn "this box has ${mem_total_mib} MiB RAM, under ${OFFICE_MEMORY_MIN_MIB} MiB; leaving the office memory cap in $file as it is"
       continue
     fi
-    if ! office_memory_dropin_text "$memory_max_mib" "$memory_high_mib" | write_file "$file" 644; then
+    if ! office_memory_dropin_text "$memory_max_mib" | write_file "$file" 644; then
       warn "could not rewrite $file; the office keeps its old memory cap"
       rc=1
       continue
     fi
-    log "office memory cap in $file fitted to this box's RAM: MemoryMax=${memory_max_mib}M, MemoryHigh=${memory_high_mib}M"
+    log "office memory cap in $file fitted to this box's RAM: MemoryMax=${memory_max_mib}M"
     if [[ $file == "$OFFICE_MEMORY_DROPIN" ]]; then system_changed=1; else user_changed=1; fi
   done
   [[ -n $system_changed || -n $user_changed ]] || return "$rc"
@@ -4776,7 +4786,7 @@ fit_office_memory_cap() {
     user_pid=$(find_user_isomux_pid) || user_pid=""
     if [[ -n $user_pid ]]; then
       running=1
-      apply_user_office_memory_cap "$user_pid" "$memory_max_mib" "$memory_high_mib" || rc=1
+      apply_user_office_memory_cap "$user_pid" "$memory_max_mib" || rc=1
     fi
   fi
   [[ -n $DRY_RUN ]] && return "$rc"
@@ -4784,7 +4794,7 @@ fit_office_memory_cap() {
     cgroup=$(systemctl show isomux.service --property=ControlGroup --value 2>/dev/null || true)
     if [[ -n $cgroup && -d $CGROUP_ROOT$cgroup ]]; then
       running=1
-      confirm_office_memory_cap "office" "$cgroup" "$memory_max_mib" "$memory_high_mib" || rc=1
+      confirm_office_memory_cap "office" "$cgroup" "$memory_max_mib" || rc=1
     fi
   fi
   [[ -n $running ]] || log "the new office memory cap takes effect when the office starts"
@@ -5400,8 +5410,14 @@ main() {
   install_earlyoom || have_earlyoom=""
   [[ -z $have_earlyoom ]] || configure_earlyoom
   # The office memory cap is an install-time decision. An update never adds
-  # a cap to a box installed without one (Nil, 2026-09-03).
-  [[ -n $UPDATE_CONVERGE ]] || configure_office_memory_cap
+  # a cap to a box installed without one (Nil, 2026-09-03); one this tool wrote
+  # gets today's values. A cap the kernel did not take has warned already, and
+  # must not keep the box from the steps below.
+  if [[ -n $UPDATE_CONVERGE ]]; then
+    fit_office_memory_cap || true
+  else
+    configure_office_memory_cap
+  fi
   configure_kill_order
   install_fit_box_unit || true
   configure_swappiness
@@ -5410,11 +5426,10 @@ main() {
   if [[ -n $UPDATE_CONVERGE ]]; then
     log "Memory-pressure policy converged without changing swap."
   elif [[ -n $have_earlyoom ]]; then
-    log "Out-of-memory protection is on: when free memory drops under 10%, one"
-    log "process is killed, usually the largest one the office started, instead of"
-    log "the whole box becoming unresponsive. SSH, DNS, networking and the office"
-    log "server are killed last (and Tailscale, if this box uses it). Message a"
-    log "killed agent to bring it back."
+    log "Out-of-memory protection is on: when memory runs out, the largest command"
+    log "of an agent ends, instead of the whole box becoming unresponsive. SSH, DNS,"
+    log "networking and the office server end last (and Tailscale, if this box uses"
+    log "it). Message an agent that ended to bring it back."
   else
     log "Kill order and swap settings applied, but earlyoom is not installed, so"
     log "nothing steps in early under memory pressure."

@@ -5367,6 +5367,12 @@ Cosas que puedes hacer por él:
   "systemEntries.usageCap.headsUp":
     "El uso de la oficina está cerca del límite de hoy para los miembros. Los turnos de los miembros se pausan cuando se alcanza.",
   "systemEntries.agentStopped": "El agente se detuvo: {status}.",
+  "systemEntries.memoryLimit.command":
+    "Isomux detuvo un comando de esta conversación porque la oficina se quedaba sin memoria: {name} usaba {size}.",
+  "systemEntries.memoryLimit.session":
+    "Isomux detuvo esta sesión porque la oficina se quedaba sin memoria: {name} usaba {size}. La conversación está guardada. Envía un mensaje para continuar.",
+  "systemEntries.memoryLimit.server":
+    "Isomux detuvo el servidor de OpenCode que comparten tus agentes porque la oficina se quedaba sin memoria: usaba {size}. La conversación está guardada. Envía un mensaje para continuar.",
   "systemEntries.processLimit.session":
     "Isomux detuvo esta sesión porque ejecutaba demasiado a la vez: {processes} procesos con {threads} hilos. La conversación está guardada. Envía un mensaje para continuar.",
   "systemEntries.processLimit.group":

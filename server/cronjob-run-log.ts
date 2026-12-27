@@ -1,7 +1,7 @@
 // The log of a schedule's run: each event of the engine becomes an entry, and
 // its usage goes to the run's session.
 import { PROCESS_STOP_DEATH_MS, processStopLine } from "./process-stop-text.ts";
-import type { ProcessStop } from "./process-guard.ts";
+import { stopEndsEngine, type ProcessStop } from "./process-guard.ts";
 import {
   logTextFields,
   msg,
@@ -305,7 +305,7 @@ export function createRunLog(ctx: {
     if (!active) emitRunErrorEntry(jobId, runId, line);
     else {
       writeLog(active, "error", line);
-      if (stop.scope !== "group")
+      if (stopEndsEngine(stop))
         active.processesStopped = { at: Date.now(), line };
     }
     return true;

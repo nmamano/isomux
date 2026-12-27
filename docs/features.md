@@ -204,7 +204,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 - **Per-agent session history** with `/resume` support.
 - **Kill** removes agent and frees desk.
 - **Office address** - self-hosted owners can set the public URL and external access in Settings → Office → Address. Hosted offices show the Isomux-managed address read-only.
-- **Survives a memory spike** - the office biases the out-of-memory kill toward the runaway agent or build, not itself. [One root command](hosting-reference.md#running-out-of-memory) adds box-wide protection and keeps SSH reachable. Linux only.
+- **Survives a memory spike** - Isomux ends the runaway command, not the office, and the chat says so. [One root command](hosting-reference.md#running-out-of-memory) adds box-wide protection and keeps SSH reachable. Linux only.
 - **Office audit log:** Filter logs by actor, target, operation, or time. The log keeps task history and snapshots of memory and instructions. Owners can restore deleted tasks from their audit rows.
 - **Terminal recording:** With **Record terminals** on in Settings → Housekeeping → Audit log, owners can replay each terminal session from its audit row: what the terminal showed and who typed when. Keystrokes are never saved. Off by default, and a recorded terminal tells everyone who opens it.
 - **Local backups:** Isomux keeps seven daily office backups by default. Owners set how often, how many and the folder in Settings → Housekeeping → Storage.

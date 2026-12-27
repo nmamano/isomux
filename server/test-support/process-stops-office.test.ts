@@ -90,6 +90,15 @@ function stopOf(
   };
 }
 
+// One command of the agent, ended for its memory: its engine goes on.
+function memoryStopOf(owner: string): ProcessStop {
+  return {
+    ...stopOf(owner, "command"),
+    ...{ reason: "memory", processes: 3, threads: 9 },
+    command: { name: "hog-1234", bytes: 5 * 1024 ** 3 },
+  };
+}
+
 async function waitUntil(pred: () => boolean, label: string): Promise<void> {
   const deadline = Date.now() + 2_500;
   while (!pred()) {
@@ -193,13 +202,34 @@ describe("a stop of an agent's session", () => {
     expect(notes(id)[0]).toContain("go on");
   });
 
-  it("does not hide the death of an engine that the stop left running", async () => {
+  it.each([
+    ["a group", (id: string) => stopOf(id, "group")],
+    ["a command", memoryStopOf],
+  ])("of %s does not hide the later death of the engine", async (_n, make) => {
     const id = await agent("Worker");
     const session = await startTurn(id, "hello");
-    tell(stopOf(id, "group"));
+    tell(make(id));
     session.push({ kind: "error", message: DEATH });
     await waitUntil(() => errors(id).length === 2, "the death's own line");
     expect(guardLines(id)).toHaveLength(1);
+  });
+
+  it("for memory names the program and its size, in the chat and in the agent's note", async () => {
+    const id = await agent("Worker");
+    const session = await startTurn(id, "the build");
+    tell(memoryStopOf(id));
+    expect(guardLines(id)).toHaveLength(1);
+    expect(guardLines(id)[0].content).toMatch(/5(\.0)? GB/);
+    // The turn goes on: only its command ended.
+    expect(stateOf(id)).toBe("thinking");
+    session.completeTurn({ text: "done" });
+    await waitUntil(() => stateOf(id) !== "thinking", "the turn's end");
+    await startTurn(id, "go on");
+    expect(notes(id)).toHaveLength(1);
+    expect(notes(id)[0]).toContain("hog-1234");
+    expect(notes(id)[0]).toMatch(/5(\.0)? GB/);
+    expect(notes(id)[0]).toMatch(/memory/i);
+    expect(notes(id)[0]).toContain("go on");
   });
 
   it("gives each stop a line of its own", async () => {
@@ -257,32 +287,39 @@ describe("who hears of a stop", () => {
     expect(guardLines(hers)).toHaveLength(1);
   });
 
-  it("is a schedule's run: one line in its log, and the reason of its failure", async () => {
-    const job = srv.cronjobManager.addCronjob({
-      name: "Nightly",
-      schedule: { type: "interval", minutes: 60 },
-      prompt: "do the thing",
-      cwd: srv.workDir,
-      agentType: "claude",
-      modelFamily: "opus",
-      effort: "medium",
-      permissionMode: "bypassPermissions",
-      username: "Morgan",
-      userId: getUserByName("Morgan")!.id,
-    });
-    const run = srv.cronjobManager.runCronjobNow(job.id, "Morgan")!;
-    const stream = cronjobRunStreamId(run.id);
-    await waitUntil(() => sent(stream).length === 1, "the run's turn");
-    tell(stopOf(stream));
-    srv.fakeBackend
-      .sessionForAgent(stream)!
-      .push({ kind: "error", message: DEATH });
-    const now = () => srv.cronjobManager.getRunTranscript(job.id, run.id);
-    await waitUntil(() => now().run?.status === "failed", "the run's end");
-    const lines = now().entries.filter((e) => e.kind === "error");
-    expect(lines).toHaveLength(1);
-    expect(lines[0].content).toMatch(/1[^\d]?234/);
-  });
+  it.each([
+    ["is", "session", 1],
+    // Its engine went on, and died of something else.
+    ["of a command, not", "command", 2],
+  ] as const)(
+    "is a schedule's run: one line in its log, and the reason of its failure (%s)",
+    async (_n, scope, count) => {
+      const job = srv.cronjobManager.addCronjob({
+        name: "Nightly",
+        schedule: { type: "interval", minutes: 60 },
+        prompt: "do the thing",
+        cwd: srv.workDir,
+        agentType: "claude",
+        modelFamily: "opus",
+        effort: "medium",
+        permissionMode: "bypassPermissions",
+        username: "Morgan",
+        userId: getUserByName("Morgan")!.id,
+      });
+      const run = srv.cronjobManager.runCronjobNow(job.id, "Morgan")!;
+      const stream = cronjobRunStreamId(run.id);
+      await waitUntil(() => sent(stream).length === 1, "the run's turn");
+      tell(scope === "command" ? memoryStopOf(stream) : stopOf(stream));
+      srv.fakeBackend
+        .sessionForAgent(stream)!
+        .push({ kind: "error", message: DEATH });
+      const now = () => srv.cronjobManager.getRunTranscript(job.id, run.id);
+      await waitUntil(() => now().run?.status === "failed", "the run's end");
+      const lines = now().entries.filter((e) => e.kind === "error");
+      expect(lines).toHaveLength(count);
+      expect(lines[0].content).toMatch(/1[^\d]?234/);
+    },
+  );
 });
 
 // An office that an agent's shell started has that session's marker in its own

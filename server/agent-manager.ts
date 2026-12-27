@@ -295,7 +295,7 @@ import { createAgentSkills } from "./agent-skills.ts";
 import { measureStorageCached, type StorageRoots } from "./storage-usage.ts";
 import { productionStorageRoots } from "./storage-roots.ts";
 import { processStopLine, processStopNote } from "./process-stop-text.ts";
-import type { ProcessStop } from "./process-guard.ts";
+import { stopEndsEngine, type ProcessStop } from "./process-guard.ts";
 import { pushStopArm, settleStopArm } from "./stop-notice-arms.ts";
 import {
   AUTO_HANDOFF_FRESH_NOTICE,
@@ -1583,7 +1583,7 @@ export function createAgentManager(deps: ManagerDeps) {
     if (!managed || managerStopped) return false;
     if (member !== undefined && managed.info.userId !== member) return false;
     // A shared server's other sessions go on, and so does this one's engine.
-    if (stop.scope !== "group") managed.processesStoppedAt = Date.now();
+    if (stopEndsEngine(stop)) managed.processesStoppedAt = Date.now();
     addLogEntry(agentId, "error", processStopLine(stop));
     settleStopArm(managed, pushStopArm(managed, processStopNote(stop)), true);
     return true;

@@ -53,9 +53,9 @@ import {
 const SIGNAL_EXIT_MIN = 129;
 const SIGNAL_EXIT_MAX = 192;
 
-// The two we can name a likely cause for when the office is not stopping. Both
-// are what the box's OOM killer (earlyoom here) uses: SIGTERM first, SIGKILL if
-// the process ignores it.
+// The two we can name a likely cause for when the office is not stopping: what
+// an out-of-memory killer sends (the kernel and earlyoom SIGKILL, an earlyoom
+// with its packaged values SIGTERM first).
 const SIGTERM_EXIT = 143;
 const SIGKILL_EXIT = 137;
 

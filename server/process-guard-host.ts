@@ -1,4 +1,5 @@
-// The process guard (process-guard.ts) of one spawning process: the office
+// The process guard (process-guard.ts) and the memory guard (memory-guard.ts)
+// of one spawning process: the office
 // for its own children, an agent runner for its. A child is known by the
 // marker in its environment, which the office puts there.
 
@@ -11,9 +12,11 @@ import {
   parseProcessMarker,
   PROCESS_MARKER_ENV,
   sessionTaskCap,
+  stopEndsEngine,
   type ProcessGuard,
   type ProcessStop,
 } from "./process-guard.ts";
+import { createMemoryGuard } from "./memory-guard.ts";
 import { readProcTable, type ProcTable } from "./proc-table.ts";
 
 // Stops that no office listened to yet.
@@ -57,7 +60,11 @@ export function createGuardHost(): GuardHost {
 
   const onStop = (stop: ProcessStop) => {
     console.warn(
-      `[process-guard] stopped ${stop.scope} ${stop.marker}: ${stop.processes} processes, ${stop.threads} threads`,
+      `[process-guard] stopped ${stop.scope} ${stop.marker}: ${stop.processes} processes, ${stop.threads} threads${
+        stop.command
+          ? `, out of memory: ${stop.command.name}, ${Math.round(stop.command.bytes / 2 ** 20)} MiB`
+          : ""
+      }`,
     );
     if (listeners.size === 0) {
       held.push(stop);
@@ -65,6 +72,17 @@ export function createGuardHost(): GuardHost {
     }
     for (const listener of [...listeners]) listener(stop);
   };
+
+  // By marker: the memory guard's stops that ended an engine.
+  const memoryStops = new Map<string, ProcessStop>();
+  const memory = createMemoryGuard({
+    sessions: (table) =>
+      [...guards.values()].flatMap((guard) => guard.sessionsIn(table)),
+    onStop: (stop) => {
+      if (stopEndsEngine(stop)) memoryStops.set(stop.marker, stop);
+      onStop(stop);
+    },
+  });
 
   function guardOf(office: string): ProcessGuard {
     let guard = guards.get(office);
@@ -116,7 +134,11 @@ export function createGuardHost(): GuardHost {
     stopOf(env) {
       const marker = markerOf(env);
       if (!marker) return null;
-      return guards.get(marker.office)?.stopOf(marker.text) ?? null;
+      return (
+        guards.get(marker.office)?.stopOf(marker.text) ??
+        memoryStops.get(marker.text) ??
+        null
+      );
     },
     listen(listener) {
       listeners.add(listener);
@@ -129,11 +151,17 @@ export function createGuardHost(): GuardHost {
       tableReader = onTable;
       if (office !== undefined) guardOf(office);
       const tick = () => {
+        if (guards.size > 0) beforeTick?.();
+        // First: it matters most that this one comes in time.
+        try {
+          memory.tick();
+        } catch (error) {
+          console.error("[memory-guard] a check failed:", error);
+        }
         if (guards.size === 0) {
           readWithoutGuard();
           return;
         }
-        beforeTick?.();
         for (const guard of guards.values()) {
           try {
             guard.tick();
@@ -152,6 +180,7 @@ export function createGuardHost(): GuardHost {
         lastRead = null;
         clearInterval(timer);
         guards.clear();
+        memoryStops.clear();
       };
     },
   };

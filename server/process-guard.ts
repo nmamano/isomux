@@ -8,6 +8,7 @@
 
 import { randomBytes } from "crypto";
 import { readFileSync } from "fs";
+import { cleanName } from "./process-session-end.ts";
 import {
   childrenByParent,
   procPids,
@@ -69,11 +70,14 @@ export interface ProcessStop {
   marker: string;
   processes: number;
   threads: number;
-  reason: "processes" | "threads";
+  // "memory": memory-guard.ts, with `command`.
+  reason: "processes" | "threads" | "memory";
   // "group": processes with no engine of their own among them, so the agent's
   // session goes on: one session of a shared server, or what an ended session
-  // left behind.
-  scope: "session" | "group" | "server";
+  // left behind. "command": one command, and all else goes on.
+  scope: "session" | "group" | "server" | "command";
+  // Its largest process, and the memory and swap of all its processes.
+  command?: { name: string; bytes: number };
 }
 
 export interface GuardedSession {
@@ -92,6 +96,17 @@ export interface SessionCount {
   pids: Map<number, string>;
   // The marker of the shared server above these processes.
   server?: string;
+}
+
+// Whether the agent's engine ended with it.
+export const stopEndsEngine = ({ scope }: ProcessStop): boolean =>
+  scope === "session" || scope === "server";
+
+// SessionCount with what the memory guard needs to know the engine.
+export interface SessionProcesses extends SessionCount {
+  // The process that a stop must not take for a command: the engine, or the
+  // shared server. Undefined when it is gone.
+  enginePid?: number;
 }
 
 type ReadMarker = (pid: number, starttime: string) => string | null;
@@ -262,6 +277,8 @@ export interface ProcessGuard {
   rootExited(marker: string, rootPid?: number): void;
   // The last stop of a marker, for the exit frame of its root.
   stopOf(marker: string): ProcessStop | null;
+  // The sessions of this office in this read, the markers read always.
+  sessionsIn(table: ProcTable): SessionProcesses[];
   tick(): void;
 }
 
@@ -310,15 +327,63 @@ export function createProcessGuard(options: ProcessGuardOptions): ProcessGuard {
 
   function readTable(): ProcTable {
     const table = readProcTable(procRoot);
-    kept = new Set([0, 1]);
-    for (
-      let pid: number | undefined = selfPid;
-      pid !== undefined && !kept.has(pid);
-      pid = table.get(pid)?.ppid
-    )
-      kept.add(pid);
-    for (const pid of markers.keys()) if (!table.has(pid)) markers.delete(pid);
+    use(table);
     return table;
+  }
+
+  function use(table: ProcTable): void {
+    kept = keptPids(table, selfPid);
+    for (const pid of markers.keys()) if (!table.has(pid)) markers.delete(pid);
+  }
+
+  const nameOf = (pid: number): string => {
+    try {
+      return readFileSync(`${procRoot}/${pid}/comm`, "utf8").trim();
+    } catch {
+      return "";
+    }
+  };
+
+  // The engine of a session: its root, or in a PID namespace the command
+  // inside (outer bwrap, the namespace's init, the command). The init also
+  // takes orphans, so the first of its children counts, by start time: pids
+  // there can start again from the lowest. Of a shared server the root is not
+  // registered, since another process started it.
+  function engineOf(
+    { marker, pids }: SessionCount,
+    table: ProcTable,
+    children: Map<number, number[]>,
+  ): number | undefined {
+    const first = (among: Iterable<number>): number | undefined =>
+      [...among].reduce<number | undefined>(
+        (best, pid) =>
+          best === undefined ||
+          BigInt(table.get(pid)!.starttime) < BigInt(table.get(best)!.starttime)
+            ? pid
+            : best,
+        undefined,
+      );
+    let pid: number | undefined;
+    if (parseProcessMarker(marker)?.kind === "server")
+      pid = first(
+        [...pids.keys()].filter((each) => !pids.has(table.get(each)!.ppid)),
+      );
+    else pid = sessions.get(marker)?.rootPid;
+    if (pid === undefined || !pids.has(pid)) return undefined;
+    const below = (parent: number) =>
+      (children.get(parent) ?? []).filter((each) => pids.has(each));
+    for (let depth = 0; depth < 2 && nameOf(pid) === "bwrap"; depth++) {
+      const inner = first(below(pid));
+      if (inner === undefined) return undefined;
+      pid = inner;
+    }
+    // Codex's launcher script becomes the engine, but under a Bun without
+    // execve it starts it as a child.
+    if (nameOf(pid) === "bun")
+      return (
+        first(below(pid).filter((each) => nameOf(each) === "codex")) ?? pid
+      );
+    return pid;
   }
 
   const ours = (marker: string) =>
@@ -482,6 +547,14 @@ export function createProcessGuard(options: ProcessGuardOptions): ProcessGuard {
       if (sessions.get(marker)?.rootPid === rootPid) sessions.delete(marker);
     },
     stopOf: (marker) => stops.get(marker) ?? null,
+    sessionsIn(table) {
+      use(table);
+      const children = childrenByParent(table);
+      return count(true, table).counts.map((each) => ({
+        ...each,
+        enginePid: engineOf(each, table, children),
+      }));
+    },
     tick() {
       const at = now();
       const entries = procPids(procRoot).length;
@@ -533,10 +606,8 @@ export function createProcessGuard(options: ProcessGuardOptions): ProcessGuard {
 // copy with the known fields only, or null.
 export function checkedProcessStop(value: unknown): ProcessStop | null {
   if (typeof value !== "object" || value === null) return null;
-  const { stopId, marker, processes, threads, reason, scope } = value as Record<
-    keyof ProcessStop,
-    unknown
-  >;
+  const { stopId, marker, processes, threads, reason, scope, command } =
+    value as Record<keyof ProcessStop, unknown>;
   const text = (v: unknown): v is string =>
     typeof v === "string" && v.length > 0 && v.length <= 300;
   const amount = (v: unknown): v is number =>
@@ -544,10 +615,24 @@ export function checkedProcessStop(value: unknown): ProcessStop | null {
   if (!text(stopId) || !text(marker) || !parseProcessMarker(marker))
     return null;
   if (!amount(processes) || !amount(threads)) return null;
-  if (reason !== "processes" && reason !== "threads") return null;
-  if (scope !== "session" && scope !== "group" && scope !== "server")
+  if (
+    scope !== "session" &&
+    scope !== "group" &&
+    scope !== "server" &&
+    scope !== "command"
+  )
     return null;
-  return { stopId, marker, processes, threads, reason, scope };
+  const stop: Omit<ProcessStop, "reason"> = {
+    ...{ stopId, marker, processes, threads, scope },
+  };
+  if (reason === "processes" || reason === "threads")
+    return { ...stop, reason };
+  if (reason !== "memory" || typeof command !== "object" || command === null)
+    return null;
+  const { name, bytes } = command as Record<"name" | "bytes", unknown>;
+  if (typeof name !== "string" || !amount(bytes)) return null;
+  // The name goes into the agent's note.
+  return { ...stop, reason, command: { name: cleanName(name), bytes } };
 }
 
 // The environment with a marker of `office`. With an owner always a new one:
@@ -583,7 +668,19 @@ export function dropOwnProcessMarker(): void {
 const threadsOf = (counts: readonly SessionCount[]): number =>
   counts.reduce((sum, { threads }) => sum + threads, 0);
 
-function sendSignal(target: number, sig: NodeJS.Signals): boolean {
+// Never signalled: init, `selfPid` and its ancestors.
+export function keptPids(table: ProcTable, selfPid: number): Set<number> {
+  const kept = new Set([0, 1]);
+  for (
+    let pid: number | undefined = selfPid;
+    pid !== undefined && !kept.has(pid);
+    pid = table.get(pid)?.ppid
+  )
+    kept.add(pid);
+  return kept;
+}
+
+export function sendSignal(target: number, sig: NodeJS.Signals): boolean {
   try {
     process.kill(target, sig);
     return true;

@@ -28,6 +28,7 @@ import {
 } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { MACHINE_NOW } from "../server/memory-guard.ts";
 
 const SCRIPT = new URL("./oom-protect.sh", import.meta.url).pathname;
 const SRC = readFileSync(SCRIPT, "utf8");
@@ -536,6 +537,8 @@ describe("office memory cap", () => {
     dryRun?: boolean;
     running?: boolean;
     mismatch?: boolean;
+    /** memory.high of the running office, "max" when not given. */
+    high?: number;
   }) {
     const root = mkdtempSync(join(dir, "memory-cap-"));
     const meminfo = join(root, "meminfo");
@@ -546,16 +549,12 @@ describe("office memory cap", () => {
     writeFileSync(meminfo, `MemTotal:       ${opts.memMib * 1024} kB\n`);
     if (opts.running) {
       mkdirSync(cgroupDir, { recursive: true });
-      const maxMib = opts.memMib - 1024;
-      const highMib = Math.floor((maxMib * 85) / 100);
+      const maxMib = Math.floor(((opts.memMib - 1024) * 85) / 100);
       writeFileSync(
         join(cgroupDir, "memory.max"),
         `${opts.mismatch ? 1 : maxMib * 1024 * 1024}\n`,
       );
-      writeFileSync(
-        join(cgroupDir, "memory.high"),
-        `${highMib * 1024 * 1024}\n`,
-      );
+      writeFileSync(join(cgroupDir, "memory.high"), `${opts.high ?? "max"}\n`);
       writeFileSync(
         join(cgroupDir, "memory.swap.max"),
         `${6144 * 1024 * 1024}\n`,
@@ -601,11 +600,15 @@ configure_office_memory_cap
     };
   }
 
-  it("writes the measured entry-box values and a fixed 6 GiB swap cap", async () => {
+  // The cap is 85% of the RAM less 1 GiB. A MemoryHigh there slowed every
+  // process of the office, the server among them, and ended none (task
+  // 61268af1). Written out and not only left out: a reload then resets a
+  // running office.
+  it("writes the measured entry-box values, a fixed 6 GiB swap cap and no brake", async () => {
     const r = await runCap({ memMib: 7941 });
     expect(r.exit).toBe(0);
-    expect(r.dropin).toContain("MemoryMax=6917M");
-    expect(r.dropin).toContain("MemoryHigh=5879M");
+    expect(r.dropin).toMatch(/^MemoryMax=5879M$/m);
+    expect(r.dropin).toMatch(/^MemoryHigh=infinity$/m);
     expect(r.dropin).toContain("MemorySwapMax=6144M");
     expect(r.out).toContain("daemon-reload");
   });
@@ -623,7 +626,7 @@ configure_office_memory_cap
     expect(r.exit).toBe(0);
     expect(r.dropin).toBeNull();
     expect(r.out).toContain("would write");
-    expect(r.out).toContain("MemoryMax=6917M");
+    expect(r.out).toContain("MemoryMax=5879M");
     expect(r.out).toContain("MemorySwapMax=6144M");
   });
 
@@ -639,6 +642,10 @@ configure_office_memory_cap
     });
     expect(bad.out).toContain("office memory cap NOT confirmed");
     expect(bad.out).toContain("kernel reports 1/");
+    // The brake of an older version is still on.
+    const braked = await runCap({ memMib: 7941, running: true, high: 1 });
+    expect(braked.out).toContain("office memory cap NOT confirmed");
+    expect(braked.exit).toBe(0);
     // Task 644649b3: only --fit-box turns an unconfirmed readback into a
     // failed run. The install keeps going, under the script's own set -e.
     expect(bad.exit).toBe(0);
@@ -657,8 +664,8 @@ describe("office memory cap on a user-level office", () => {
   const USER_CGROUP = `/user.slice/user-${UID}.slice/user@${UID}.service/app.slice/isomux.service`;
   const SYSTEM_CGROUP = "/system.slice/isomux.service";
   // 7941 MiB of RAM: the entry-box values pinned in the block above.
-  const MAX = 6917 * 1024 * 1024;
-  const HIGH = 5879 * 1024 * 1024;
+  const MAX = 5879 * 1024 * 1024;
+  const HIGH = "max";
   const SWAP = 6144 * 1024 * 1024;
 
   function writeCgroup(d: string, max: string, high: string, swap: string) {
@@ -759,7 +766,7 @@ echo "rc=$?"
       confirmations: lines.filter(
         (l) =>
           l.startsWith("[isomux-oom-protect]") &&
-          l.includes("MemoryMax=6917M") &&
+          l.includes("MemoryMax=5879M") &&
           !l.includes("warning:"),
       ),
       // Everything the run logged (the stub systemctl and rc= are untagged).
@@ -777,7 +784,7 @@ echo "rc=$?"
   it("writes the user drop-in with the system drop-in's content, also with no office running", async () => {
     const r = await runUserCap({});
     expect(r.out).toContain("rc=0");
-    expect(r.systemDropin).toContain("MemoryMax=6917M");
+    expect(r.systemDropin).toContain("MemoryMax=5879M");
     expect(r.userDropin).toBe(r.systemDropin);
     expect(r.runuserCalls).toEqual([]);
     // No office runs on either shape, so it names no unit: the old line
@@ -823,7 +830,7 @@ echo "rc=$?"
   it("warns with the command to run when the reload fails, and does not stop the run", async () => {
     const r = await runUserCap({ userOffice: true, reload: "fails" });
     expect(r.out).toContain("rc=0");
-    expect(r.userDropin).toContain("MemoryMax=6917M");
+    expect(r.userDropin).toContain("MemoryMax=5879M");
     expect(r.confirmations).toEqual([]);
     expect(r.warnings).toHaveLength(1);
     expect(r.warnings[0]).toContain("systemctl --user daemon-reload");
@@ -1064,6 +1071,8 @@ describe("the command line", () => {
       [
         "install_earlyoom",
         "configure_earlyoom",
+        // Only what this tool wrote before.
+        "fit_office_memory_cap",
         "configure_kill_order",
         "install_fit_box_unit",
         "configure_swappiness",
@@ -1225,6 +1234,16 @@ describe("the earlyoom drop-in", () => {
     return args;
   }
 
+  // With a second, lower value it sends SIGTERM first, and a program that
+  // ignores it can stay between the two for ever (task 61268af1).
+  it("sends SIGKILL from the start, after the memory guard had its turn", async () => {
+    const args = await earlyoomArgs();
+    const [warn, kill] = args[args.indexOf("-m") + 1].split(",").map(Number);
+    expect(kill).toBe(warn);
+    // server/memory-guard.ts says in the chat what it ended.
+    expect(warn / 100).toBeLessThan(MACHINE_NOW);
+  });
+
   it("gives no process a bonus for its name: --avoid is the only name rule", async () => {
     const args = await earlyoomArgs();
     // earlyoom's three name-matching options.
@@ -1273,8 +1292,8 @@ describe("the earlyoom drop-in", () => {
 // drop-in's values into the fake cgroup, as systemd does, so a confirmed
 // readback is only possible after a reload of the right file.
 describe("--fit-box: a resized box at boot", () => {
-  // The drop-in configure_office_memory_cap wrote on an Entry box (7941 MiB,
-  // the values pinned in "office memory cap" above).
+  // The drop-in that the tool wrote on an Entry box (7941 MiB) before task
+  // 61268af1, with the brake that an update takes away.
   const ENTRY_DROPIN = [
     "# Written by isomux-oom-protect from this box's RAM at the time the tool ran.",
     "[Service]",
@@ -1283,11 +1302,11 @@ describe("--fit-box: a resized box at boot", () => {
     "MemorySwapMax=6144M",
     "",
   ].join("\n");
-  // The box after the move: MemoryMax = 24000 - 1024, MemoryHigh = 85% of it.
+  // The box after the move: MemoryMax = 85% of 24000 - 1024.
   const POWER_MIB = 24000;
   const POWER_VALUES = {
-    MemoryMax: "22976M",
-    MemoryHigh: "19529M",
+    MemoryMax: "19529M",
+    MemoryHigh: "infinity",
     MemorySwapMax: "6144M",
   };
   const SYSTEM_CGROUP = "/system.slice/isomux.service";
@@ -1344,6 +1363,8 @@ describe("--fit-box: a resized box at boot", () => {
      * read-only /etc. A directory mode cannot model it: write_file runs
      * install -d, which restores the mode of a directory its caller owns. */
     failWrite?: boolean;
+    /** What runs. Default: main --fit-box, as at a boot. */
+    command?: string;
   }
 
   const SDA1 = {
@@ -1424,7 +1445,7 @@ apply_dropin() {
   while IFS='=' read -r key value; do
     case $key in
       MemoryMax) echo $(( \${value%M} * 1024 * 1024 )) >"$cg/memory.max" ;;
-      MemoryHigh) echo $(( \${value%M} * 1024 * 1024 )) >"$cg/memory.high" ;;
+      MemoryHigh) if [[ $value == infinity ]]; then echo max; else echo $(( \${value%M} * 1024 * 1024 )); fi >"$cg/memory.high" ;;
       MemorySwapMax) echo $(( \${value%M} * 1024 * 1024 )) >"$cg/memory.swap.max" ;;
     esac
   done <"$file"
@@ -1543,7 +1564,7 @@ PATH=${path}
 hash -r
 if command -v growpart >/dev/null; then echo "PROBE growpart=present"; else echo "PROBE growpart=absent"; fi
 ${box.failWrite ? "write_file() { cat >/dev/null; return 1; }" : ""}
-main --fit-box
+${box.command ?? "main --fit-box"}
 `;
     const proc = Bun.spawn(["bash", "-c", script], {
       stdout: "pipe",
@@ -1558,11 +1579,9 @@ main --fit-box
     const callLines = readFileSync(calls, "utf8").split("\n").filter(Boolean);
     const read = (f: string) =>
       existsSync(f) ? readFileSync(f, "utf8") : null;
-    const cg = (c: string) => {
+    const cg = (c: string, file = "memory.max") => {
       const d = join(cgroupRoot, c);
-      return existsSync(d)
-        ? readFileSync(join(d, "memory.max"), "utf8").trim()
-        : null;
+      return existsSync(d) ? readFileSync(join(d, file), "utf8").trim() : null;
     };
     return {
       out,
@@ -1581,6 +1600,8 @@ main --fit-box
       userDropin: read(userDropin),
       systemCgroupMax: cg(SYSTEM_CGROUP),
       userCgroupMax: cg(USER_CGROUP),
+      systemCgroupHigh: cg(SYSTEM_CGROUP, "memory.high"),
+      userCgroupHigh: cg(USER_CGROUP, "memory.high"),
     };
   }
 
@@ -1675,6 +1696,61 @@ configure_office_memory_cap`,
     expect(r.reloads).toContain("systemctl daemon-reload");
   });
 
+  // Boxes that have the brake lose it with the update that brings this, not
+  // at their next boot. The steps that are not of the cap only say they ran.
+  describe("an update", () => {
+    const command =
+      [
+        ...["install_earlyoom", "configure_earlyoom", "configure_kill_order"],
+        ...["install_fit_box_unit", "configure_swappiness", "configure_swap"],
+      ]
+        .map((step) => `${step}() { echo "STEP ${step}"; }`)
+        .join("\n") + "\nmain --update-converge";
+    const box = { memMib: 7941, command };
+
+    it("takes the brake from a running office, system or user level", async () => {
+      const system = await fitBox({
+        ...box,
+        ...{ systemDropin: ENTRY_DROPIN, systemOffice: true },
+      });
+      expect(system.exit).toBe(0);
+      expect(system.systemCgroupHigh).toBe("max");
+      expect(system.systemCgroupMax).toBe(`${5879 * 1024 * 1024}`);
+      expect(system.systemDropin).toBe(await installText(7941));
+      const user = await fitBox({
+        ...box,
+        ...{ userDropin: ENTRY_DROPIN, userOffice: true },
+      });
+      expect(user.exit).toBe(0);
+      expect(user.userCgroupHigh).toBe("max");
+    });
+
+    it("goes on to the kill order when the kernel did not take the cap", async () => {
+      const r = await fitBox({
+        ...box,
+        ...{ systemDropin: ENTRY_DROPIN, systemOffice: true },
+        reload: "ignored",
+      });
+      expect(r.systemCgroupHigh).toBe(`${5879 * 1024 * 1024}`);
+      expect(r.reloads).toContain("systemctl daemon-reload");
+      expect(r.out).toContain("NOT confirmed");
+      expect(r.out).toContain("STEP configure_kill_order");
+      expect(r.out).toContain("STEP configure_swappiness");
+      expect(r.exit).toBe(0);
+    });
+
+    it("leaves an operator's own drop-in and an uncapped box as they are", async () => {
+      const operators = "[Service]\nMemoryHigh=3000M\n";
+      const mine = await fitBox({ ...box, systemDropin: operators });
+      const none = await fitBox(box);
+      expect([mine.exit, none.exit]).toEqual([0, 0]);
+      expect(mine.systemDropin).toBe(operators);
+      expect([none.systemDropin, none.userDropin]).toEqual([null, null]);
+      expect([...mine.reloads, ...none.reloads]).toEqual([]);
+      expect(none.out).toContain("STEP configure_kill_order");
+    });
+  });
+
   it("never touches a drop-in without its marker, nor adds one where there is none", async () => {
     const operators = "[Service]\nMemoryMax=4000M\nMemoryHigh=3000M\n";
     const mine = await fitBox({ memMib: POWER_MIB, systemDropin: operators });
@@ -1721,7 +1797,7 @@ configure_office_memory_cap`,
       systemDropin: ENTRY_DROPIN,
       systemOffice: true,
     });
-    expect(ok.systemCgroupMax).toBe(`${22976 * 1024 * 1024}`);
+    expect(ok.systemCgroupMax).toBe(`${19529 * 1024 * 1024}`);
     expect(ok.exit).toBe(0);
 
     const ignored = await fitBox({
@@ -1745,7 +1821,7 @@ configure_office_memory_cap`,
     expect(
       ok.reloads.filter((l) => l.includes("systemctl --user daemon-reload")),
     ).toHaveLength(1);
-    expect(ok.userCgroupMax).toBe(`${22976 * 1024 * 1024}`);
+    expect(ok.userCgroupMax).toBe(`${19529 * 1024 * 1024}`);
     expect(ok.exit).toBe(0);
 
     const ignored = await fitBox({

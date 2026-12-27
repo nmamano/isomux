@@ -6,6 +6,9 @@ sizing) waiting on its swap arm. Task 6ce6b700.
 
 Read the design doc first: this note is the measurement, not the argument.
 
+The limits here (`MemoryMax` 6917 MiB with `MemoryHigh` 5879 MiB) are not the
+ones that ship: `sizing-tiers-design.md`, "Current policy", has those.
+
 ## What this is, and what it is not
 
 This is a **resource-envelope and sensitivity benchmark**, not a
