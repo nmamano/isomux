@@ -6,8 +6,8 @@
 // apart.
 
 import { expect, it } from "bun:test";
-import { isInAppView } from "./in-app-view.ts";
-import { IOS_UA } from "../ui/test-support/ios-browsers.ts";
+import { isInAppView, isIsomuxApp } from "./in-app-view.ts";
+import { ANDROID_ISOMUX_APP, IOS_UA } from "../ui/test-support/ios-browsers.ts";
 
 const ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 8";
 // An iPad app's view: a Mac user agent with the app's token.
@@ -59,6 +59,15 @@ for (const [label, ua, inApp] of [
   ],
   ["Android Facebook", `${WV} [FB_IAB/FB4A;FBAV/456.0.0.38.109;]`, true],
   ["a plain Android WebView", WV, true],
+  // Our own app, where the invite link must sign in (task 49e075ad). Offices
+  // from before the app know no IsomuxApp token: its user agents pass there by
+  // their other parts.
+  ["the Isomux app on an iPhone", IOS_UA.isomuxApp, false],
+  ["the Isomux app on an iPad", IOS_UA.ipadIsomuxApp, false],
+  ["the Isomux app on Android", ANDROID_ISOMUX_APP, false],
+  // The token alone is enough.
+  ["an iPhone view with our token", `${IOS_UA.webview} IsomuxApp/1.0`, false],
+  ["an Android view with our token", `${WV} IsomuxApp/1.0`, false],
   // Computers and clients with no browser token: never an in-app view.
   [
     "desktop Chrome",
@@ -87,3 +96,17 @@ it("has an in-app view with Safari's token, one with no browser token, an iPad o
   expect(WV).toContain("; wv)");
   expect(WV).not.toMatch(/FB_IAB|Instagram|GSA\//);
 });
+
+for (const [label, ua, app] of [
+  ["the Isomux app on an iPhone", IOS_UA.isomuxApp, true],
+  ["the Isomux app on an iPad", IOS_UA.ipadIsomuxApp, true],
+  ["the Isomux app on Android", ANDROID_ISOMUX_APP, true],
+  ["iPhone Safari", IOS_UA.safari, false],
+  ["a plain iPhone WKWebView", IOS_UA.webview, false],
+  ["a plain Android WebView", WV, false],
+  ["no user agent", null, false],
+] as const) {
+  it(`${label} ${app ? "is" : "is not"} our app`, () => {
+    expect(isIsomuxApp(ua)).toBe(app);
+  });
+}

@@ -1,0 +1,4 @@
+dist/
+# Made by XcodeGen from ios-ui-test/project.yml.
+ios-ui-test/*.xcodeproj
+ios-ui-test/Info.plist

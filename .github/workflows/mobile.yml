@@ -1,0 +1,170 @@
+name: Mobile
+
+# The phone apps (internal-docs/mobile-apps.md): build each one, start it on an
+# Android emulator and an iOS simulator, sign in to a scratch office
+# (mobile/test/office.ts), and keep the screenshots. Started by hand or by a
+# push to a mobile/* branch, never by main or a pull request.
+#
+# No secrets and no signing here. Standard runners, macOS included, are free
+# for a public repository; a larger runner is not, so do not use one.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["mobile/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      # Capacitor's command line needs Node 24.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: sh mobile/test/build-app.sh android
+        timeout-minutes: 5
+      - name: Build the office's pages
+        timeout-minutes: 5
+        run: bun run build:ui
+      - name: Build the app
+        timeout-minutes: 15
+        working-directory: mobile/android
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          ./gradlew --no-daemon assembleDebug
+      - name: Start an emulator
+        timeout-minutes: 12
+        env:
+          # avdmanager and the emulator have different defaults for this.
+          ANDROID_AVD_HOME: /home/runner/avd
+        run: |
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          image="system-images;android-36;google_apis;x86_64"
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes | "$tools/sdkmanager" --install emulator platform-tools "$image" > /dev/null
+          echo no | "$tools/avdmanager" create avd --name phone --package "$image" --device pixel_7
+          "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          emulator=$!
+          for _ in $(seq 1 120); do
+            kill -0 "$emulator" 2>/dev/null || { cat emulator.log; exit 1; }
+            [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && exit 0
+            sleep 4
+          done
+          tail -40 emulator.log
+          exit 1
+      - name: Sign in to an office
+        timeout-minutes: 12
+        run: |
+          adb="$ANDROID_HOME/platform-tools/adb"
+          bun mobile/test/office.ts > office.log 2>&1 &
+          timeout 120 sh -c 'until grep -q ^ready office.log; do sleep 1; done'
+          # The office and its door, at the same address on the phone.
+          "$adb" reverse tcp:4170 tcp:4170
+          "$adb" reverse tcp:4171 tcp:4171
+          "$adb" install mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          "$adb" logcat -v time > phone.log &
+          mkdir -p screenshots
+          node mobile/test/android.ts screenshots
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          path: |
+            screenshots
+            emulator.log
+            phone.log
+            office.log
+
+  ios:
+    runs-on: macos-26
+    # This Mac's speed changes.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: sh mobile/test/build-app.sh ios
+        timeout-minutes: 5
+      - name: Build the office's pages
+        timeout-minutes: 5
+        run: bun run build:ui
+      - name: Build the app
+        timeout-minutes: 25
+        run: |
+          xcodebuild build -project mobile/ios/App/App.xcodeproj -scheme App \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO -quiet
+          # The test's office on this computer has no https.
+          plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' \
+            build-ios/Build/Products/Debug-iphonesimulator/App.app/Info.plist
+      - name: Start a simulator
+        timeout-minutes: 12
+        run: |
+          curl -sSfL -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip" | shasum -a 256 -c
+          unzip -q xcodegen.zip
+          xcodegen/bin/xcodegen --spec mobile/ios-ui-test/project.yml
+          phone=$(xcrun simctl list devices available --json |
+            jq -r '[.devices[][] | select(.name | startswith("iPhone"))][-1].udid')
+          echo "phone=$phone" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$phone" -b
+      - name: Sign in to an office
+        timeout-minutes: 30
+        run: |
+          bun mobile/test/office.ts > office.log 2>&1 &
+          for _ in $(seq 1 120); do grep -q ^ready office.log && break; sleep 1; done
+          grep ^ready office.log
+          classes=$(sed -n 's/^final class \([A-Za-z]*\): .*/\1/p' mobile/ios-ui-test/*.swift)
+          [ -n "$classes" ] || { echo "no test class"; exit 1; }
+          # Each one starts from a fresh install, also after a red one.
+          red=0
+          for class in $classes; do
+            xcrun simctl uninstall "$phone" com.isomux.app
+            xcrun simctl install "$phone" build-ios/Build/Products/Debug-iphonesimulator/App.app
+            xcodebuild test -project mobile/ios-ui-test/PhoneTest.xcodeproj -scheme PhoneTest \
+              -only-testing "PhoneTest/$class" -destination "id=$phone" \
+              -resultBundlePath "results/$class.xcresult" CODE_SIGNING_ALLOWED=NO || red=1
+          done
+          exit $red
+      - name: Take the screenshots out of the test results
+        if: always()
+        run: |
+          mkdir -p screenshots
+          for result in results/*.xcresult; do
+            [ -d "$result" ] || continue
+            rm -rf attachments
+            xcrun xcresulttool export attachments --path "$result" --output-path attachments
+            jq -r '.[].attachments[] | [.exportedFileName, .suggestedHumanReadableName] | @tsv' attachments/manifest.json |
+              while IFS="$(printf '\t')" read -r file name; do
+                case "$name" in ios-*) cp "attachments/$file" "screenshots/$name" ;; esac
+              done
+          done
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios
+          path: |
+            screenshots
+            office.log

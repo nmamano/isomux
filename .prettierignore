@@ -10,3 +10,6 @@ deploy/container/seccomp/docker-default.json
 deploy/kubernetes/seccomp/*/isomux-chromium-v1.json
 # Bend 2 compiler output; check.sh compares it byte for byte.
 formal/authority-bend/core.mjs
+# The native projects as Capacitor and Xcode write them.
+mobile/android/
+mobile/ios/

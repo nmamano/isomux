@@ -5491,4 +5491,18 @@ export const zh: Catalog = {
   "officeInstall.notice": "Isomux 作为应用使用效果更好。",
   "officeInstall.noticeSteps": "Isomux 作为应用使用效果更好。{steps}",
   "officeInstall.install": "安装",
+  "mobile.addressLabel": "办公室地址或登录链接",
+  "mobile.continue": "继续",
+  "mobile.looking": "正在查找办公室…",
+  "mobile.cancel": "取消",
+  "mobile.open": "打开",
+  "mobile.opening": "正在打开…",
+  "mobile.otherOffice": "使用其他地址",
+  "mobile.error.invalid": "请输入办公室地址，例如 office.example.com。",
+  "mobile.error.needsHttps": "请使用以 https:// 开头的地址。",
+  "mobile.error.notOffice": "该地址没有 Isomux 办公室。",
+  "mobile.error.unreachable":
+    "该地址没有响应。如果办公室使用 Tailscale，请检查 Tailscale 是否已开启。",
+  "mobile.noOffice": "还没有办公室？它在你自己或公司的服务器上运行。",
+  "mobile.guide": "在 Linux 电脑上搭建",
 };

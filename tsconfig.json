@@ -29,6 +29,7 @@
     "control-plane",
     "deploy",
     "formal",
+    "mobile",
     "scripts",
     "site-host",
     "middleware.ts"

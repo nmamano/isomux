@@ -1,0 +1,21 @@
+# The phone apps
+
+One Capacitor project for iPhone and Android. The plan and its reasons:
+[internal-docs/mobile-apps.md](../internal-docs/mobile-apps.md).
+
+- `web/`: the app's own page, the first screen. `bun build.ts` puts it in
+  `dist/`, and `bun run cap sync` copies that into the native projects. The
+  strings are the `mobile.*` keys of `shared/i18n`.
+- `ios/`, `android/`: the native projects. Capacitor made them; we keep them in
+  git and change them by hand. `OfficeView` is our plugin: it opens an office in
+  a second web view, which has no Capacitor bridge and stays on the office's
+  address.
+- `test/office.ts`: a scratch office for the phone tests. Its first lines say
+  how a test gets a sign-in code or link.
+- `test/`, `ios-ui-test/`: the phone tests. They run on GitHub's emulator and
+  simulator (`.github/workflows/mobile.yml`), on a push to a `mobile/*` branch
+  or by hand, because they need Xcode and the Android SDK.
+
+`test/build-app.sh ios` (or `android`) makes a native project from a clean
+checkout. It makes the test build, which also opens `http://` offices; the app
+of the stores takes only `https://`.

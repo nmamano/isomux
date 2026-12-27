@@ -1,0 +1,68 @@
+// The entry of the app's own page: the first screen, and the native parts it
+// asks for. Capacitor puts window.Capacitor on the page before this runs, so
+// no package of it is imported here.
+
+import { OFFICE_CARD_PATH } from "../../shared/floors.ts";
+import { CATALOGS, translatorFor } from "../../shared/i18n/translate.ts";
+import type { SupportedLanguageCode } from "../../shared/languages.ts";
+import { mountFirstScreen } from "./first-screen.ts";
+import {
+  toOfficeAnswer,
+  type HttpResult,
+  type OfficeViewEnd,
+} from "./native.ts";
+
+interface Capacitor {
+  nativePromise(
+    plugin: string,
+    method: string,
+    options: object,
+  ): Promise<unknown>;
+}
+
+// mobile/build.ts sets it; true only in the test build.
+declare const ALLOW_HTTP: boolean;
+
+const CARD_TIMEOUT_MS = 8_000;
+
+const { Capacitor } = window as unknown as { Capacitor: Capacitor };
+
+const code = navigator.language.split("-")[0];
+const language: SupportedLanguageCode =
+  code in CATALOGS ? (code as SupportedLanguageCode) : "en";
+document.documentElement.lang = language;
+
+mountFirstScreen(document.getElementById("screen")!, {
+  native: {
+    readCard(origin) {
+      const read = Capacitor.nativePromise("CapacitorHttp", "request", {
+        method: "GET",
+        url: origin + OFFICE_CARD_PATH,
+        headers: { Accept: "application/json" },
+        disableRedirects: true,
+        connectTimeout: CARD_TIMEOUT_MS,
+        readTimeout: CARD_TIMEOUT_MS,
+      }).then((result) => toOfficeAnswer(result as HttpResult));
+      // The native timeouts do not cover the name lookup or a slow body.
+      const late = new Promise<null>((resolve) =>
+        setTimeout(resolve, CARD_TIMEOUT_MS, null),
+      );
+      return Promise.race([read, late]);
+    },
+    async openOffice({ url, origin }) {
+      const { ended } = (await Capacitor.nativePromise("OfficeView", "open", {
+        url,
+        origin,
+      })) as { ended: OfficeViewEnd };
+      return ended;
+    },
+    openOutside(url) {
+      Capacitor.nativePromise("OfficeView", "openOutside", { url }).catch(
+        () => {},
+      );
+    },
+  },
+  storage: localStorage,
+  allowHttp: ALLOW_HTTP,
+  t: translatorFor(language).t,
+});

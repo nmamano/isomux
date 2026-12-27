@@ -6172,4 +6172,21 @@ Cosas que puedes hacer por él:
   "officeInstall.notice": "Isomux funciona mejor como app.",
   "officeInstall.noticeSteps": "Isomux funciona mejor como app. {steps}",
   "officeInstall.install": "Instalar",
+  "mobile.addressLabel": "Dirección de tu oficina o enlace de inicio de sesión",
+  "mobile.continue": "Continuar",
+  "mobile.looking": "Buscando la oficina…",
+  "mobile.cancel": "Cancelar",
+  "mobile.open": "Abrir",
+  "mobile.opening": "Abriendo…",
+  "mobile.otherOffice": "Usar otra dirección",
+  "mobile.error.invalid":
+    "Escribe la dirección de una oficina, como office.example.com.",
+  "mobile.error.needsHttps": "Usa una dirección que empiece por https://.",
+  "mobile.error.notOffice":
+    "No hay ninguna oficina de Isomux en esa dirección.",
+  "mobile.error.unreachable":
+    "Esa dirección no responde. Si tu oficina está en Tailscale, comprueba que Tailscale esté activado.",
+  "mobile.noOffice":
+    "¿Aún no tienes oficina? Funciona en tu propio servidor o en el de tu empresa.",
+  "mobile.guide": "Crear una en un ordenador con Linux",
 };

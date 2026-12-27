@@ -1,0 +1,28 @@
+# A test-only Xcode project, made by XcodeGen in the mobile workflow. It drives
+# the installed app from outside, so the app's own project needs no test target.
+name: PhoneTest
+options:
+  deploymentTarget:
+    iOS: "17.4"
+targets:
+  PhoneTest:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: .
+        includes: ["*.swift"]
+    info:
+      path: Info.plist
+      properties:
+        # The test asks the office's door on this computer, without https.
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.isomux.app.uitest
+      SWIFT_VERSION: "5.0"
+schemes:
+  PhoneTest:
+    build:
+      targets:
+        PhoneTest: [test]
+    test:
+      targets: [PhoneTest]

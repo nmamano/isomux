@@ -1,0 +1,18 @@
+{
+  "name": "isomux-mobile",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:web": "bun build.ts",
+    "sync": "cap sync"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.2.1",
+    "@capacitor/core": "9.2.1",
+    "@capacitor/ios": "9.2.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.1",
+    "typescript": "5.9.3"
+  }
+}

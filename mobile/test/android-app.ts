@@ -1,0 +1,69 @@
+// The app on the connected Android phone or emulator, for the tests. It must
+// be a debug build: only that one opens its web views to a test.
+
+import { join } from "node:path";
+import { _android, type Page } from "playwright-core";
+
+const APP_ID = "com.isomux.app";
+const FIRST_SCREEN = "https://localhost/";
+
+const [device] = await _android.devices();
+if (!device) throw new Error("no Android device is connected");
+
+export const closeApp = () => device.shell(`am force-stop ${APP_ID}`);
+
+// The state of a fresh install.
+export const clearApp = () => device.shell(`pm clear ${APP_ID}`);
+
+export async function startApp() {
+  await closeApp();
+  await device.shell(`am start -W -n ${APP_ID}/.MainActivity`);
+  const view = await device.webView({ pkg: APP_ID }, { timeout: 60_000 });
+  const context = (await view.page()).context();
+  context.setDefaultTimeout(30_000);
+
+  // The page of each web view of the app: the first screen stays under an
+  // office that is open.
+  async function page(isIt: (url: string) => boolean): Promise<Page> {
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      const found = context.pages().find((page) => isIt(page.url()));
+      if (found) return found;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    const open = context.pages().map((page) => page.url());
+    throw new Error(`the app shows only: ${open.join(", ") || "nothing"}`);
+  }
+
+  return {
+    firstScreen: () => page((url) => url.startsWith(FIRST_SCREEN)),
+    // origin: the office's, for example http://localhost:4170.
+    office: (origin: string) => page((url) => url.startsWith(`${origin}/`)),
+  };
+}
+
+// The phone's back button.
+export const goBack = () => device.shell("input keyevent KEYCODE_BACK");
+
+export const goHome = () => device.shell("input keyevent KEYCODE_HOME");
+
+// The app's icon, as the phone's own launcher opens it.
+export const tapIcon = () =>
+  device.shell(`monkey -p ${APP_ID} -c android.intent.category.LAUNCHER 1`);
+
+// Which screen of the app is in front: ".MainActivity" is the first screen.
+// null: another app, such as a browser.
+export async function inFront(): Promise<string | null> {
+  const phone = String(await device.shell("dumpsys activity activities"));
+  return (
+    /topResumedActivity=.*com\.isomux\.app\/(\.\w+)/.exec(phone)?.[1] ?? null
+  );
+}
+
+// The phone's own picture as a PNG, status bar included.
+export const picture = () => device.screenshot();
+
+export const screenshot = (folder: string, name: string) =>
+  device.screenshot({ path: join(folder, `android-${name}.png`) });
+
+export const disconnect = () => device.close();

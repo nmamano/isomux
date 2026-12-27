@@ -1,0 +1,9 @@
+{
+  "appId": "com.isomux.app",
+  "appName": "Isomux",
+  "webDir": "dist",
+  "backgroundColor": "#0a0e16",
+  "plugins": {
+    "SystemBars": { "style": "DARK" }
+  }
+}

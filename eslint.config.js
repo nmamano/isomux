@@ -30,6 +30,10 @@ export default tseslint.config(
       "node_modules/",
       "ui/dist/",
       "browser-extension/dist/",
+      // The phone apps' built page, and its copies in the native projects.
+      "mobile/dist/",
+      "mobile/android/",
+      "mobile/ios/",
       "ui/sw.js",
       "internal-docs/",
       "server/backends/codex/_generated/",

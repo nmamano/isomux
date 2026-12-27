@@ -6011,6 +6011,23 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "officeInstall.notice": "Isomux works better as an app.",
   "officeInstall.noticeSteps": "Isomux works better as an app. {steps}",
   "officeInstall.install": "Install",
+  // The phone app's first screen (mobile/web/first-screen.ts).
+  "mobile.addressLabel": "Your office's address or sign-in link",
+  "mobile.continue": "Continue",
+  "mobile.looking": "Looking for the office…",
+  "mobile.cancel": "Cancel",
+  "mobile.open": "Open",
+  "mobile.opening": "Opening…",
+  "mobile.otherOffice": "Use another address",
+  "mobile.error.invalid":
+    "Enter an office address, such as office.example.com.",
+  "mobile.error.needsHttps": "Use an address that starts with https://.",
+  "mobile.error.notOffice": "There is no Isomux office at that address.",
+  "mobile.error.unreachable":
+    "That address doesn't answer. If your office is on Tailscale, check that Tailscale is on.",
+  "mobile.noOffice":
+    "No office yet? It runs on your own server or your company's.",
+  "mobile.guide": "Set one up on a Linux computer",
 } as const satisfies Record<string, string>;
 
 export type MessageKey = keyof typeof en;

@@ -8,12 +8,13 @@
 // office from before the card ("outdated"), a locked office ("locked"), and
 // anything else (null).
 
-import {
-  MAX_FLOOR_NAME_CHARS,
-  OFFICE_CARD_PATH,
-  type OfficeCard,
-} from "../shared/floors.ts";
+import { OFFICE_CARD_PATH, type OfficeCard } from "../shared/floors.ts";
 import { LOCKED_HEADER } from "../shared/errors.ts";
+import {
+  readOfficeAnswer,
+  type OfficeAnswer,
+  type OfficeReading,
+} from "../shared/office-answer.ts";
 
 export const OFFICE_PROBE_TIMEOUT_MS = 8_000;
 export const OFFICE_CARD_MAX_BYTES = 4096;
@@ -42,7 +43,7 @@ export interface OfficeProbeOptions {
 export async function probeOffice(
   origin: string,
   opts: OfficeProbeOptions = {},
-): Promise<OfficeCard | "outdated" | "locked" | null> {
+): Promise<OfficeReading> {
   const doFetch = opts.fetch ?? fetch;
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -52,7 +53,7 @@ export async function probeOffice(
       resolve(null);
     }, opts.timeoutMs ?? OFFICE_PROBE_TIMEOUT_MS);
   });
-  const read = async (): Promise<OfficeCard | "outdated" | "locked" | null> => {
+  const read = async (): Promise<OfficeReading> => {
     const res = await doFetch(origin + OFFICE_CARD_PATH, {
       method: "GET",
       redirect: "manual",
@@ -60,20 +61,20 @@ export async function probeOffice(
       headers: { Accept: "application/json" },
       signal: controller.signal,
     });
-    if (res.status === 503 && res.headers.get(LOCKED_HEADER) === "1") {
-      void res.body?.cancel().catch(() => {});
-      return "locked";
-    }
-    if (res.status === 401 && res.body && isJson(res)) {
+    const answer: OfficeAnswer = {
+      status: res.status,
+      contentType: res.headers.get("content-type"),
+      locked: res.headers.get(LOCKED_HEADER),
+      text: "",
+    };
+    if (res.body && (res.status === 200 || res.status === 401)) {
       const text = await readCapped(res.body, OFFICE_CARD_MAX_BYTES);
-      return text !== null && isWallRefusal(text) ? "outdated" : null;
-    }
-    if (res.status !== 200 || !res.body) {
+      if (text === null) return null;
+      answer.text = text;
+    } else {
       void res.body?.cancel().catch(() => {});
-      return null;
     }
-    const text = await readCapped(res.body, OFFICE_CARD_MAX_BYTES);
-    return text === null ? null : parseCard(text);
+    return readOfficeAnswer(answer);
   };
   try {
     return await Promise.race([read().catch(() => null), timedOut]);
@@ -102,49 +103,4 @@ async function readCapped(
     chunks.push(value);
   }
   return new TextDecoder().decode(Buffer.concat(chunks));
-}
-
-function isJson(res: Response): boolean {
-  return (res.headers.get("content-type") ?? "").startsWith("application/json");
-}
-
-// An office from before the card has no route for it, so its auth wall
-// answers a cookieless JSON request with 401 and exactly this body
-// (server/auth-middleware.ts unauthorized(), every release up to v2026.10.29).
-function isWallRefusal(text: string): boolean {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    return false;
-  }
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
-  const keys = Object.keys(raw);
-  return (
-    keys.length === 1 &&
-    (raw as Record<string, unknown>).error === "unauthenticated"
-  );
-}
-
-function parseCard(text: string): OfficeCard | null {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const { isomux, name } = raw as Record<string, unknown>;
-  if (isomux !== 1) return null;
-  if (name === null) return { isomux: 1, name: null };
-  if (typeof name !== "string") return null;
-  return { isomux: 1, name: cutName(name.trim()) || null };
-}
-
-// At most MAX_FLOOR_NAME_CHARS UTF-16 units, never half a surrogate pair.
-function cutName(name: string): string {
-  if (name.length <= MAX_FLOOR_NAME_CHARS) return name;
-  let cut = name.slice(0, MAX_FLOOR_NAME_CHARS);
-  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
-  return cut.trimEnd();
 }

@@ -41,10 +41,16 @@ export function iosBrowser(userAgent: string): IosBrowser {
 // or iPod: curl and desktop bots send no Safari/ token either. On Android,
 // "; wv)" marks a plain WebView.
 export function isInAppView(userAgent: string | null): boolean {
-  if (!userAgent) return false;
+  if (!userAgent || isIsomuxApp(userAgent)) return false;
   if (/\bAndroid\b/.test(userAgent))
     return IN_APP_TOKENS.test(userAgent) || /; wv\)/.test(userAgent);
   if (/iPhone|iPad|iPod/.test(userAgent))
     return iosBrowser(userAgent) === "in-app";
   return IN_APP_TOKENS.test(userAgent);
+}
+
+// Our own phone app (mobile/), whose web view adds this token to the user
+// agent. It is no other app's browser: the office opens in it.
+export function isIsomuxApp(userAgent: string | null): boolean {
+  return /\bIsomuxApp\//.test(userAgent ?? "");
 }

@@ -1,0 +1,254 @@
+// The office that the phone tests sign in to: a real one from this checkout,
+// with its own state in a temporary folder, on http://localhost. Its mail
+// goes nowhere but here.
+//
+//   bun run build:ui                       (its pages, once)
+//   bun mobile/test/office.ts [port]        (4170; the door is the next port)
+//
+// It prints "ready" when the office takes a sign-in. The member is Ana,
+// ana@example.com, in the office "Test office". A test asks the door:
+//
+//   GET /code   the newest sign-in code mailed to Ana; 404 before the first
+//   GET /link   a new sign-in link for Ana
+//   GET /text/<key>   the English text of a key of shared/i18n, for the iPhone
+//                     test, which finds a control only by what a person reads
+//
+// Any other path of the door answers as a website that is no office.
+
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildServerEnv } from "../../scripts/conformance/env.ts";
+import { CATALOGS } from "../../shared/i18n/translate.ts";
+import { claimOwner } from "../../scripts/install-smoke/claim.ts";
+
+const ROOT = join(import.meta.dir, "../..");
+const PORT = Number(process.argv[2] ?? 4170);
+const OFFICE = `http://localhost:${PORT}`;
+const ANA = "ana@example.com";
+const OWNER = "owner@example.com";
+
+const run = mkdtempSync(join(tmpdir(), "isomux-phone-office-"));
+const env = buildServerEnv(process.env, run, PORT);
+env.HOME = `${run}/home`;
+mkdirSync(env.HOME);
+mkdirSync(env.TMPDIR);
+mkdirSync(env.ISOMUX_HOME);
+// Only this computer reaches it.
+writeFileSync(
+  join(env.ISOMUX_HOME, "office-config.json"),
+  JSON.stringify({ networkBind: "loopback" }),
+);
+
+// The newest mail to each address.
+const newest = new Map<string, string>();
+
+// As much of a mail server as the office needs.
+const mail = createServer((socket) => {
+  let inBody = false;
+  let to = "";
+  let text = "";
+  let rest = "";
+  const say = (line: string) => socket.write(`${line}\r\n`);
+  socket.on("error", () => {});
+  say("220 localhost");
+  socket.on("data", (chunk) => {
+    const lines = (rest + chunk.toString()).split("\r\n");
+    rest = lines.pop()!;
+    for (const line of lines) {
+      if (inBody) {
+        if (line !== ".") {
+          text += `${line}\n`;
+          continue;
+        }
+        inBody = false;
+        newest.set(to, plain(text));
+        say("250 taken");
+        continue;
+      }
+      const verb = line.slice(0, 4).toUpperCase();
+      if (verb === "EHLO") say("250-localhost\r\n250 AUTH PLAIN");
+      else if (verb === "AUTH") say("235 welcome");
+      else if (verb === "RCPT") {
+        to = /<(.*)>/.exec(line)?.[1] ?? "";
+        say("250 fine");
+      } else if (verb === "DATA") {
+        inBody = true;
+        text = "";
+        say("354 go on");
+      } else if (verb === "QUIT") {
+        say("221 bye");
+        socket.end();
+      } else say("250 fine");
+    }
+  });
+});
+
+// A mail's text without the line breaks and codes of quoted-printable.
+function plain(text: string): string {
+  if (!/^content-transfer-encoding: quoted-printable/im.test(text)) return text;
+  return text
+    .replaceAll("=\n", "")
+    .replace(/=([0-9A-F]{2})/g, (_, hex: string) =>
+      String.fromCharCode(parseInt(hex, 16)),
+    );
+}
+
+async function until<T>(
+  what: string,
+  read: () => T | null | undefined | Promise<T | null | undefined>,
+): Promise<T> {
+  for (let tries = 0; tries < 240; tries++) {
+    const value = await read();
+    if (value) return value;
+    await Bun.sleep(250);
+  }
+  throw new Error(`no ${what} after a minute`);
+}
+
+let server: Bun.Subprocess | null = null;
+
+async function start(): Promise<void> {
+  const started = Bun.spawn(["bun", "server/isomux-office.ts"], {
+    cwd: ROOT,
+    env,
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  server = started;
+  // Without its server the office is of no use to a test.
+  void started.exited.then(() => {
+    if (server === started) void stop(1);
+  });
+  await until("answer from the office", () =>
+    fetch(`${OFFICE}/readyz`).then(
+      (res) => res.ok,
+      () => false,
+    ),
+  );
+}
+
+async function stopServer(): Promise<void> {
+  const running = server;
+  server = null;
+  running?.kill();
+  await running?.exited;
+}
+
+async function stop(code: number): Promise<never> {
+  await stopServer();
+  rmSync(run, { recursive: true, force: true });
+  process.exit(code);
+}
+for (const signal of ["SIGINT", "SIGTERM"] as const)
+  process.on(signal, () => void stop(0));
+
+let cookie = "";
+let anaId = "";
+
+// A request of the owner.
+async function ask(
+  method: string,
+  path: string,
+  body?: object,
+): Promise<unknown> {
+  const res = await fetch(OFFICE + path, {
+    method,
+    headers: {
+      Cookie: cookie,
+      Origin: OFFICE,
+      "Content-Type": "application/json",
+    },
+    body: body && JSON.stringify(body),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+
+async function setUp(): Promise<void> {
+  await new Promise<void>((resolve) =>
+    mail.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const mailPort = (mail.address() as { port: number }).port;
+  await start();
+  const key = readFileSync(join(env.ISOMUX_HOME, "setup-key"), "utf8").trim();
+  cookie = await claimOwner(OFFICE, OFFICE, {
+    kind: "setup-link",
+    name: "Olga",
+    url: `${OFFICE}/setup#key=${key}`,
+  });
+  const { version } = (await ask("GET", "/api/office/settings")) as {
+    version: string;
+  };
+  await ask("PUT", "/api/office/settings", { name: "Test office", version });
+  // Email sign-in needs a public address, which the office reads at its start.
+  await ask("PUT", "/api/office/access", {
+    externalAccess: true,
+    publicOrigin: OFFICE,
+  });
+  await stopServer();
+  await start();
+  await ask("PUT", "/api/mail-settings", {
+    host: "127.0.0.1",
+    port: mailPort,
+    tls: "none",
+    user: "office",
+    password: "none",
+    from: "office@example.com",
+  });
+  // It also needs the owner's own address, confirmed by a link.
+  await ask("PUT", "/api/users/Olga/email", { email: OWNER });
+  const token = await until("mail to the owner", () =>
+    /\/i\/([\w-]+)/.exec(newest.get(OWNER) ?? "")?.at(1),
+  );
+  await fetch(`${OFFICE}/auth/accept`, {
+    method: "POST",
+    headers: { Cookie: cookie, Origin: OFFICE },
+    body: new URLSearchParams({ token }),
+  });
+  // Refused while the address is not confirmed.
+  await ask("PUT", "/api/email-sign-in", { enabled: true });
+  const ana = await ask("POST", "/api/users", { name: "Ana", role: "member" });
+  anaId = (ana as { user: { id: string } }).user.id;
+  await ask("PUT", "/api/users/Ana/email", { email: ANA });
+}
+
+try {
+  await setUp();
+} catch (error) {
+  console.error(error);
+  await stop(1);
+}
+
+Bun.serve({
+  hostname: "127.0.0.1",
+  port: PORT + 1,
+  async fetch(req) {
+    const { pathname } = new URL(req.url);
+    if (pathname === "/code") {
+      const code = /^\d{10}$/m.exec(newest.get(ANA) ?? "")?.[0];
+      return new Response(code, { status: code ? 200 : 404 });
+    }
+    if (pathname === "/link") {
+      const made = await ask("POST", "/api/invites", { userId: anaId });
+      return new Response((made as { url: string }).url);
+    }
+    if (pathname.startsWith("/text/")) {
+      const texts: Record<string, string> = CATALOGS.en;
+      const text = texts[pathname.slice("/text/".length)];
+      return new Response(text, { status: text ? 200 : 404 });
+    }
+    return new Response("<!doctype html><title>A website</title>", {
+      headers: { "Content-Type": "text/html" },
+    });
+  },
+});
+console.log(`ready: ${OFFICE}, door http://localhost:${PORT + 1}`);

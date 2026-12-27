@@ -66,10 +66,12 @@ export async function buildBrowserExtension(
     rmSync(temporary, { force: true });
   }
 }
-// Replaces each catalog in `catalogs` with its browser.* keys only, so the
-// extension build changes only when a string the extension shows changes.
+// Replaces each catalog in `catalogs` with the keys of one app only, so the
+// extension build changes only when a string the extension shows changes. The
+// phone apps' build (mobile/build.ts) keeps "mobile.".
 export function extensionCatalogs(
   catalogs: Record<string, Catalog> = CATALOGS,
+  prefix = "browser.",
 ): BunPlugin {
   const codes = new Map(
     Object.keys(catalogs).map((code) => [
@@ -88,10 +90,10 @@ export function extensionCatalogs(
         (args) => {
           const code = codes.get(args.path)!;
           const kept = Object.entries(catalogs[code]).filter(([key]) =>
-            key.startsWith("browser."),
+            key.startsWith(prefix),
           );
           if (kept.length === 0)
-            throw new Error(`Catalog ${code} has no browser.* key`);
+            throw new Error(`Catalog ${code} has no ${prefix}* key`);
           return {
             contents: `export const ${code} = ${JSON.stringify(Object.fromEntries(kept))};\n`,
             loader: "ts",

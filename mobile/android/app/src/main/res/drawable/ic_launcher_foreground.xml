@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Isomux's mark, as in ui/index.html. The iPhone icon has the same shapes. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="2"
+        android:scaleY="2"
+        android:translateX="22"
+        android:translateY="22">
+        <path
+            android:fillColor="#209050"
+            android:pathData="M2,10 L16,18 L16,30 L2,22 Z" />
+        <path
+            android:fillColor="#186840"
+            android:pathData="M30,10 L16,18 L16,30 L30,22 Z" />
+        <path
+            android:fillColor="#0D1117"
+            android:pathData="M16,8 L24,12.5 L16,17 L8,12.5 Z" />
+        <path
+            android:fillColor="#E6F5EC"
+            android:pathData="M12.64,11.04 L15.77,12.22 L15.77,12.98 L12.64,14.19 L12.64,13.42 L14.91,12.62 L12.64,11.81 Z" />
+        <path
+            android:fillColor="#E6F5EC"
+            android:pathData="M16,15.34 L18.97,15.34 L17.8,15.92 L16,15.92 Z" />
+        <path
+            android:fillColor="#3AC874"
+            android:pathData="M16,2 L2,10 L8,12.5 L16,8 Z" />
+        <path
+            android:fillColor="#4BE88A"
+            android:pathData="M16,2 L30,10 L24,12.5 L16,8 Z" />
+        <path
+            android:fillColor="#30B76A"
+            android:pathData="M2,10 L16,18 L16,17 L8,12.5 Z" />
+        <path
+            android:fillColor="#41D57E"
+            android:pathData="M30,10 L16,18 L16,17 L24,12.5 Z" />
+    </group>
+</vector>

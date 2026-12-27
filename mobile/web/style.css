@@ -1,0 +1,138 @@
+/* The colours of the office's dark theme (ui/themes.ts). */
+:root {
+  color-scheme: dark;
+  background: #0a0e16;
+  color: #e0e8f5;
+  font:
+    17px/1.45 system-ui,
+    sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  display: flex;
+  flex-direction: column;
+  max-width: 26rem;
+  min-height: 100dvh;
+  margin: 0 auto;
+  /* The iPhone gives the inset after the first paint: 14vh is more than it, so
+     the page does not jump. */
+  padding: max(14vh, env(safe-area-inset-top) + 16px)
+    calc(env(safe-area-inset-right) + 24px)
+    calc(env(safe-area-inset-bottom) + 24px)
+    calc(env(safe-area-inset-left) + 24px);
+}
+
+img {
+  width: 88px;
+  height: 88px;
+  margin: 0 auto 32px;
+}
+
+#screen,
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+p,
+h1 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+h1 {
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+
+label p {
+  margin-bottom: 8px;
+  color: #c0c8d8;
+}
+
+input,
+button {
+  width: 100%;
+  min-height: 52px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  font: inherit;
+}
+
+input {
+  border: 1px solid #3b4761;
+  background: #0f1420;
+  color: inherit;
+}
+
+input::placeholder {
+  color: #768bb4;
+}
+
+button {
+  border: 0;
+  background: #1f293d;
+  color: inherit;
+}
+
+button[data-action="look"],
+button[data-action="open"] {
+  background: #7eb8ff;
+  color: #0a0e16;
+  font-weight: 600;
+}
+
+button:active {
+  opacity: 0.7;
+}
+
+:focus-visible {
+  outline: 2px solid #7eb8ff;
+  outline-offset: 2px;
+}
+
+.office {
+  margin-bottom: 10px;
+  text-align: center;
+}
+
+.office p,
+[role="status"] {
+  color: #a3afc7;
+  text-align: center;
+}
+
+[role="alert"] {
+  color: #ffa198;
+}
+
+.help {
+  margin-top: 28px;
+  color: #a3afc7;
+  text-align: center;
+}
+
+.help a {
+  display: inline-block;
+  padding: 12px;
+  color: #7eb8ff;
+}
+
+.data {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e0e8f5;
+  font-family: ui-monospace, monospace;
+  font-size: 0.92em;
+}

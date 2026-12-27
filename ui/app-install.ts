@@ -7,7 +7,11 @@
 // installed office's own window cannot install either: it sends the member to
 // a browser (Nil, 2026-10-30).
 
-import { iosBrowser, type IosBrowser } from "../shared/in-app-view.ts";
+import {
+  iosBrowser,
+  isIsomuxApp,
+  type IosBrowser,
+} from "../shared/in-app-view.ts";
 import { isIos, readPushEnv, type PushEnv } from "./push-subscription.ts";
 import { isTouchPrimary } from "./touch-primary.ts";
 
@@ -54,17 +58,20 @@ export function turnOffInstall(): void {
   installOff = true;
 }
 
+const NO_INSTALL: InstallEnv = {
+  ios: false,
+  standalone: false,
+  promptSupported: false,
+  handheld: false,
+  iosBrowser: null,
+};
+
 export function readInstallEnv(): InstallEnv {
   // A pure test file has no window: it reads as a browser that cannot install.
-  if (typeof window === "undefined" || installOff)
-    return {
-      ios: false,
-      standalone: false,
-      promptSupported: false,
-      handheld: false,
-      iosBrowser: null,
-    };
+  if (typeof window === "undefined" || installOff) return NO_INSTALL;
   const env = readPushEnv();
+  // In our phone app, the office is installed already.
+  if (isIsomuxApp(env.userAgent)) return { ...NO_INSTALL, handheld: true };
   const ios = isIos(env);
   return {
     ios,

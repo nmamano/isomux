@@ -2,6 +2,7 @@
 // (ui/components/PushDevicesBlock.tsx, server/web-push-*.ts).
 
 import { apiFetch } from "./api.ts";
+import { isIsomuxApp } from "../shared/in-app-view.ts";
 import { base64UrlDecode, pushDeviceId } from "../shared/web-push.ts";
 
 // The longest a sign-out waits for this device to be forgotten.
@@ -44,8 +45,10 @@ export function isIos(
   );
 }
 
-// iOS offers Web Push only to a site opened from the Home Screen.
+// iOS offers Web Push only to a site opened from the Home Screen. Our phone
+// app has none on either phone.
 export function pushSupport(env: PushEnv): PushSupport {
+  if (isIsomuxApp(env.userAgent)) return "unsupported";
   if (isIos(env) && !env.standalone) return "ios-install";
   return env.hasPush ? "ok" : "unsupported";
 }

@@ -24,10 +24,19 @@ export const IOS_UA = {
   google: `${IOS} ${WEBKIT} GSA/312.0.623353870 Mobile/15E148 Safari/604.1`,
   // A plain WKWebView, and the Home Screen app: no browser token at all.
   webview: `${IOS} ${WEBKIT} Mobile/15E148`,
+  // Our own phone app (mobile/ios OfficeViewController userAgentEnd): Safari's
+  // end, and the app's token. An iPad's web view asks for desktop sites.
+  isomuxApp: `${IOS} ${WEBKIT} Version/17.4 Mobile/15E148 Safari/604.1 IsomuxApp/1.0`,
+  ipadIsomuxApp: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ${WEBKIT} Version/17.4 Mobile/15E148 Safari/604.1 IsomuxApp/1.0`,
   // iPadOS Safari asks for desktop sites.
   ipadSafari:
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
 } as const;
+
+// Our phone app on Android (OfficeActivity setUp): the web view's own user
+// agent without "; wv", and the app's token.
+export const ANDROID_ISOMUX_APP =
+  "Mozilla/5.0 (Linux; Android 16; Pixel 7 Build/BP2A.250605.031) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0.7339.51 Mobile Safari/537.36 IsomuxApp/1.0";
 
 // An iPhone browser tab with the given user agent.
 export function iphoneWith(userAgent: string): DeviceNavigator {

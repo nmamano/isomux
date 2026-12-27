@@ -12,6 +12,7 @@ import {
   pushSupport,
   type PushEnv,
 } from "./push-subscription.ts";
+import { ANDROID_ISOMUX_APP, IOS_UA } from "./test-support/ios-browsers.ts";
 
 const IPHONE =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
@@ -61,6 +62,19 @@ describe("pushSupport", () => {
         }),
       ),
     ).toBe("unsupported");
+  });
+
+  // The Home Screen is no way to push there (task 49e075ad): the person has
+  // the app.
+  it("never asks the phone app to install the office", () => {
+    for (const device of [
+      { userAgent: IOS_UA.isomuxApp, platform: "iPhone", maxTouchPoints: 5 },
+      { userAgent: IOS_UA.ipadIsomuxApp, maxTouchPoints: 5 },
+      { userAgent: ANDROID_ISOMUX_APP, platform: "Linux armv8l" },
+    ])
+      expect(pushSupport(env({ ...device, hasPush: false }))).toBe(
+        "unsupported",
+      );
   });
 });
 

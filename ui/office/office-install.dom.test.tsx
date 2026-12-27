@@ -11,7 +11,8 @@ import { setUpDomTestFile } from "../test-support/dom.ts";
 setUpDomTestFile();
 const { fireEvent, act } = await import("@testing-library/react");
 const { heldInstallPrompt, readInstallEnv } = await import("../app-install.ts");
-const { IOS_UA, iphoneWith } = await import("../test-support/ios-browsers.ts");
+const { ANDROID_ISOMUX_APP, IOS_UA, iphoneWith } =
+  await import("../test-support/ios-browsers.ts");
 const { expectInlineInstallSteps } =
   await import("../test-support/install-steps.ts");
 const { en } = await import("../../shared/i18n/en.ts");
@@ -215,5 +216,24 @@ for (const [label, device, browser] of [
   it(`reads the iPhone browser in ${label}: ${String(browser)}`, () => {
     onDevice(device);
     expect(readInstallEnv().iosBrowser).toBe(browser);
+  });
+}
+
+// The office is in our phone app already (task 49e075ad). The Android web view
+// is Chromium, so it can have the event's handler.
+for (const [label, device] of [
+  ["an iPhone", iphoneWith(IOS_UA.isomuxApp)],
+  ["an iPad", { ...iphoneWith(IOS_UA.ipadIsomuxApp), platform: "MacIntel" }],
+  ["Android", { ...ANDROID, userAgent: ANDROID_ISOMUX_APP }],
+] as const) {
+  it(`offers no install in the phone app on ${label}`, () => {
+    asChrome(device);
+    expect(readInstallEnv()).toEqual({
+      ios: false,
+      standalone: false,
+      promptSupported: false,
+      handheld: true,
+      iosBrowser: null,
+    });
   });
 }

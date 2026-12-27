@@ -15,6 +15,7 @@
     "browser-extension/**/*.test.tsx",
     "companion/**/*.test.ts",
     "formal/**/*.test.ts",
+    "mobile/**/*.test.ts",
     "server/**/*.test.ts",
     "server/**/*.test.tsx",
     "shared/**/*.test.ts",
