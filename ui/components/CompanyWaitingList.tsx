@@ -23,6 +23,7 @@ import { formatDateTime } from "../../shared/i18n/time.ts";
 import { apiFetch, ApiError } from "../api.ts";
 import { useConfirmStep } from "../hooks/useConfirmStep.ts";
 import { useI18n } from "../i18n.tsx";
+import { tagLook } from "../log-view/AskTags.tsx";
 import { noTranslate } from "../no-translate.ts";
 import { useAppState } from "../store.tsx";
 import { hint, subLabel } from "./access-shared.tsx";
@@ -197,7 +198,7 @@ export function CompanyWaitingList({
             data-company-waiting-dismiss=""
             disabled={busy}
             onClick={() => void send(person, { do: "dismiss" })}
-            style={button}
+            style={{ ...button, ...tagLook("dismiss") }}
           >
             {t("settings.companySignIn.waiting.dismiss")}
           </button>

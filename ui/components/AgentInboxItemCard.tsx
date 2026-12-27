@@ -7,6 +7,7 @@
 import { useState } from "react";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
+import { tagLook } from "../log-view/AskTags.tsx";
 import { ChoiceInteractionCard } from "../log-view/ChoiceInteractionCard.tsx";
 import { filledSecondaryBtn } from "./dialog-styles.ts";
 import { logEntryText } from "../../shared/i18n/log-message.ts";
@@ -185,6 +186,7 @@ export function AgentInboxItemCard({
             onClick={() => void sendDismiss()}
             style={{
               ...button,
+              ...tagLook("dismiss"),
               cursor: dismiss === "sending" ? "wait" : "pointer",
             }}
           >

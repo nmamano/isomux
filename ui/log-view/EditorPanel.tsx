@@ -40,6 +40,7 @@ import {
   setEditorViewState,
   type PersistedTab,
 } from "./editor-state.ts";
+import { tagLook } from "./AskTags.tsx";
 import { citationBlock, citedLines } from "./cite.ts";
 import { CiteSelectionButton } from "./CiteSelectionButton.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -1542,10 +1543,7 @@ export function EditorPanel({
               >
                 {i18n.t("panels.editor.reload")}
               </button>
-              <button
-                onClick={dismissBanner}
-                style={bannerBtn("var(--text-secondary)")}
-              >
+              <button onClick={dismissBanner} style={dismissBannerBtn}>
                 {i18n.t("common.dismiss")}
               </button>
             </>
@@ -1589,10 +1587,7 @@ export function EditorPanel({
                   reason: activeTab.banner.message,
                 })}
               </span>
-              <button
-                onClick={dismissBanner}
-                style={bannerBtn("var(--red-text)")}
-              >
+              <button onClick={dismissBanner} style={dismissBannerBtn}>
                 {i18n.t("common.dismiss")}
               </button>
             </>
@@ -1616,7 +1611,7 @@ export function EditorPanel({
           <span style={{ flex: 1 }}>{pendingError}</span>
           <button
             onClick={() => setPendingError(null)}
-            style={bannerBtn("var(--red-text)")}
+            style={dismissBannerBtn}
           >
             {i18n.t("common.dismiss")}
           </button>
@@ -1877,3 +1872,11 @@ function bannerBtn(color: string): React.CSSProperties {
     cursor: "pointer",
   };
 }
+
+// Over the page's ground: on a banner's own tint the label falls below 4.5:1.
+const dismissLook = tagLook("dismiss");
+const dismissBannerBtn: React.CSSProperties = {
+  ...bannerBtn(dismissLook.color),
+  ...dismissLook,
+  background: `linear-gradient(${dismissLook.background}, ${dismissLook.background}) var(--bg-base)`,
+};

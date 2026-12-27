@@ -82,7 +82,7 @@ export function UnknownEmailAddressLine({
 // members Settings can open, sorted by name as there. A pick writes nothing:
 // it opens Settings on that member with the address in their sign-in email
 // field, unsaved, and the picker goes back to its placeholder. `style` is
-// Dismiss's.
+// the card's secondary button.
 export function UnknownEmailAddPicker({
   address,
   style,
@@ -129,8 +129,8 @@ export function UnknownEmailAddPicker({
   );
 }
 
-// Create member, for the card's button row. `style` is Dismiss's, so both
-// buttons have the same size, fill and border.
+// Create member, for the card's button row. `style` is the card's secondary
+// button, which has Dismiss's size.
 export function UnknownEmailCreateButton({
   address,
   style,

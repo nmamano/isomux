@@ -151,6 +151,7 @@ import { VoiceInputAlert } from "./VoiceInputAlert.tsx";
 import {
   TAG_LABEL,
   tagHue,
+  tagLook,
   hasSuggestions,
   AUTOMATE_LABEL,
   AUTOMATE_FADED,
@@ -1153,7 +1154,7 @@ function ReplyAskCard({
       data-ask-dismiss=""
       disabled={answerOff}
       onClick={() => answer("dismiss", "")}
-      style={secondaryButton}
+      style={{ ...secondaryButton, ...tagLook("dismiss") }}
     >
       {t("asks.dismiss")}
     </button>
@@ -1430,7 +1431,6 @@ function ReplyAskCard({
       {offered.map((name) => {
         const sends = !automateOpen && tag === name;
         const recommended = name === recommendedTag;
-        const hue = tagHue(name);
         return (
           <button
             key={name}
@@ -1451,14 +1451,14 @@ function ReplyAskCard({
               gap: 6,
               padding: recommended ? markedPad : buttonPad,
               borderRadius: 8,
-              border: `1px solid ${hue.text}`,
+              ...tagLook(name),
               // Filled as the options are: the text colour as the fill and
               // the page's ground as the text, readable in every theme.
-              background: sends ? hue.text : hue.tint,
-              color: sends ? "var(--bg-base)" : hue.text,
+              ...(sends
+                ? { background: tagHue(name).text, color: "var(--bg-base)" }
+                : {}),
               fontFamily: "var(--font-ui)",
               fontSize: buttonFont,
-              fontWeight: 600,
               lineHeight: 1.35,
               cursor: "pointer",
             }}

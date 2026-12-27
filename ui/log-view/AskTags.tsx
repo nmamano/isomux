@@ -19,6 +19,18 @@ export const tagHue = (tag: AskTag) => ({
   text: `var(--ask-${tag}-text)`,
   tint: `color-mix(in srgb, var(--ask-${tag}) 14%, transparent)`,
 });
+// A tag button's colours, laid over the button's own size and shape. Every
+// button named Dismiss takes tagLook("dismiss"), also off an ask card: it has
+// one colour everywhere (Nil, task 10e10d9b).
+export const tagLook = (tag: AskTag) => {
+  const { text, tint } = tagHue(tag);
+  return {
+    border: `1px solid ${text}`,
+    background: tint,
+    color: text,
+    fontWeight: 600,
+  } as const;
+};
 // The suggestions above the field: a tap puts their words in the field in
 // place of what it held, and a tap on the one the field holds sends it, as
 // an option's does (task 6439c0f5). "File as a task" is words too: the agent
