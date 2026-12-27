@@ -49,7 +49,6 @@ import {
   rsyncPayloads,
 } from "./safety-policy-programs.ts";
 import { quotedThroughout } from "./safety-policy-quoting.ts";
-import { startsWithGlob } from "./safety-policy-state-glob.ts";
 import { callTextNeverRuns, FUNCTION_LINE } from "./safety-policy-call-text.ts";
 import { type XargsOption, xargsRuns } from "./xargs-input.ts";
 import { readerRuns } from "./safety-policy-unlisted.ts";
@@ -1770,8 +1769,7 @@ export function commandLines(
  * one and none holds a value the hook does not know. A plain word is no
  * other line: "$@" runs it as a command (commandCandidates). at: the
  * indices in args. unseen: the line does not show what runs the arguments,
- * so each line is only a guess (Payload.unseen), and the cutGlobs of the
- * joined one are marked.
+ * so each line is only a guess (Payload.unseen).
  */
 function argumentLines(
   args: ShellWord[],
@@ -1790,28 +1788,14 @@ function argumentLines(
     }));
   const joined = at.slice(joinFrom);
   if (lines.length && joined.length > 1 && !joined.some(unknown)) {
-    const texts = joined.map((k) => args[k].text);
-    const cutGlobs: number[] = [];
-    let offset = 0;
-    for (const text of unseen ? texts : []) {
-      const first = CUT_BY_REDIRECT.exec(text)?.[1];
-      if (first && startsWithGlob(first)) cutGlobs.push(offset);
-      offset += text.length + 1;
-    }
     lines.unshift({
-      text: texts.join(" "),
+      text: joined.map((k) => args[k].text).join(" "),
       at: joined,
-      cutGlobs,
       ...(unseen ? { unseen } : {}),
     });
   }
   return lines;
 }
-
-// The first word of a text, where a redirect ends it, also as an arrow of its
-// own ("* => b").
-const CUT_BY_REDIRECT =
-  /^((?:"[^"]*"|'[^']*'|[^\s;&|<>()$`'"\\])+)(?:[ \t]+[-=]+)?[ \t]*[<>](?!\()/;
 
 /** Whether a script operand is a process substitution: its text is on the
  *  line, also where scriptPayloads cannot read it. */

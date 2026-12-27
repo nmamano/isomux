@@ -7,11 +7,25 @@
 
 import { describe, expect, it } from "bun:test";
 import { homedir } from "os";
+import { basename, dirname } from "path";
 import { STATE_ROOT } from "./config.ts";
 import { evaluateProposedAction } from "./safety-policy.ts";
 
 function decide(command: string, cwd = "/tmp/project") {
   return evaluateProposedAction({ kind: "shell", command }, { cwd }).decision;
+}
+
+/** The words and targets a refusal names; none when the command passes. */
+function namedLines(command: string, cwd: string): string[] {
+  const result = evaluateProposedAction({ kind: "shell", command }, { cwd });
+  const reason = result.decision === "deny" ? result.reason : "";
+  return [
+    ...reason
+      .replaceAll(command, "")
+      .matchAll(
+        /^Bash (?:target|word): (.*?)(?: \((?:written by|in) .*\))?$/gm,
+      ),
+  ].map((match) => match[1]);
 }
 
 describe("a script's argument that is an attribute selector passes", () => {
@@ -84,7 +98,6 @@ describe("a bracket glob that may name more than an operand is refused", () => {
 describe("a selector hides no other word of its line", () => {
   const rows: [string, string?][] = [
     [`bash foo.sh touch ~/.isomux/x '[data-ask="a"]'`],
-    [`bash foo.sh out '[data-ask="a"]' '*"b"'`],
     [`bash foo.sh 'prog [data-ask="a"]; rm -rf ~/.isomux'`],
     [`bash foo.sh "prog *" '[data-ask="a"]'`, homedir()],
   ];
@@ -110,6 +123,12 @@ describe("a glob before a quoted redirect passes as a script's argument", () => 
     `source foo.sh out '[data-x]=>Ines'`,
     `bash -s out '[data-x]=>Ines' < foo.sh`,
     `$C out '[data-x]=>Ines'`,
+    // The glob is not the first word, or its redirect is another argument.
+    `bash foo.sh out '[data-ask="a"]' '*"b"'`,
+    `bash foo.sh out '*=>f' '?"b"'`,
+    `bash foo.sh out '*=>f' '*='`,
+    `bash foo.sh out '[x]=' '>Ines'`,
+    `bash foo.sh 'prog *.txt > f'`,
   ];
   for (const command of rows)
     it(command, () => {
@@ -130,12 +149,6 @@ describe("a glob before a redirect that may be real stays refused", () => {
     [`bash foo.sh out '[x]=> ~/.isomux/f'`, "~/.isomux/"],
     [`bash foo.sh out '[x]=> f; rm -rf ~/.isomux'`, "~/.isomux/"],
     [`bash foo.sh out '[x]=> f; touch' ~/.isomux/x`, "~/.isomux/"],
-    [`bash foo.sh out '*=>f' '?"b"'`, `?"b"`],
-    // The same text in an argument of its own.
-    [`bash foo.sh out '*=>f' '*='`, "*="],
-    [`bash foo.sh out '[x]=' '>Ines'`, "[x]="],
-    // The whole argument may be a command line.
-    [`bash foo.sh 'prog *.txt > f'`, "*.txt"],
     // No quotes: bash globs it and opens the file.
     ["out [data-x]=>Ines", "[data-x]="],
     // A program whose words the check knows.
@@ -282,4 +295,119 @@ describe("a relative write in an unknown folder stays refused", () => {
         `Bash target: ${target}`,
       );
     });
+});
+
+// A search text in a script's argument, read as a line, is a program and a
+// glob (task 2ae9da19). The line does not show that anything runs it, so the
+// glob is refused only where it may be a protected path.
+describe("a search text in a script's argument passes", () => {
+  const pattern = `'POST .*bots?.*(play|start)'`;
+  const rows = [
+    // A segment that can match . or ..
+    `bash x.sh applog 20 ${pattern} 2 > /tmp/al-start.txt`,
+    `bash x.sh applog 20 'GET .*bots?.*(play|start)' 2`,
+    `bash x.sh 'POST .*'`,
+    `bash x.sh 'POST /api/.*'`,
+    `bash x.sh 'POST .*' "$Q"`,
+    `bash x.sh 'install .*'`,
+    `bash x.sh 'cp .* .*foo'`,
+    `bash x.sh applog 'curl -o .*'`,
+    `bash x.sh 'a > .*'`,
+    // A glob that can match an option, for a program with no grammar.
+    `bash x.sh 'POST [a-z]+'`,
+    `bash x.sh 'POST *'`,
+    `bash x.sh 'error [0-9]+ of .*'`,
+    // Each way to a script the line does not show.
+    `timeout 5 bash x.sh ${pattern}`,
+    `xargs bash x.sh 'POST .*'`,
+    `source x.sh 'POST .*'`,
+    `$C 'POST .*'`,
+    `bash x.sh 'bash y.sh "POST .*"'`,
+    // The same text where the check reads no line, and a literal path.
+    `bash x.sh 'POST /api/x'`,
+    `./x.sh 'POST .*bots?.*'`,
+    `python3 x.py 'POST .*bots?.*'`,
+    `grep -E 'POST .*bots?.*' app.log`,
+  ];
+  for (const cwd of ["/tmp/project", `${homedir()}/proj`])
+    for (const command of rows)
+      it(`${command} in ${cwd.replace(homedir(), "~")}`, () => {
+        expect(decide(command, cwd)).toBe("allow");
+      });
+
+  it("with many such words in one call", () => {
+    expect(decide(`bash x.sh 'POST ${".* ".repeat(30)}'`)).toBe("allow");
+  });
+});
+
+describe("a glob the line shows being run stays refused", () => {
+  // [command, the word or target its refusal names]
+  const rows: [string, string][] = [
+    [`bash -c 'POST .*'`, ".*"],
+    [`eval 'POST .*'`, ".*"],
+    [`xargs POST .*`, ".*"],
+    [`bash -c 'eval "$1"' _ 'POST .*'`, ".*"],
+    [`f(){ eval "$1"; }; f 'POST .*'`, ".*"],
+    [`$(echo eval) 'POST .*'`, ".*"],
+    [`bash x.sh 'eval POST .*'`, ".*"],
+    [`bash -c 'POST [a-z]+'`, "[a-z]+"],
+    [`bash x.sh 'eval POST [a-z]+'`, "[a-z]+"],
+    // A program whose options the check knows.
+    [`bash x.sh 'install [a-z]+'`, "[a-z]+"],
+    [`bash x.sh 'git [r]m -rf y'`, "[r]m"],
+    // Output of a command in the target.
+    [`bash x.sh 'touch $(echo .*)'`, "$(echo .*)"],
+  ];
+  for (const [command, named] of rows)
+    it(command, () => {
+      expect(namedLines(command, "/tmp/project")).toContain(named);
+    });
+});
+
+describe("a search text that may be a protected path stays refused", () => {
+  // [command, folder below home]
+  const rows: [string, string][] = [
+    [`bash x.sh 'touch ~/.isomux/x'`, "proj"],
+    [`bash x.sh 'touch ~/.*/x'`, "proj"],
+    // .. and then a name that can be .isomux.
+    [`bash x.sh 'touch .*/.iso*/x'`, "proj"],
+    [`bash x.sh 'touch .*/.*/x'`, "proj"],
+    [`bash x.sh 'touch .*/.*/.iso*/x'`, "proj/a"],
+    [`bash x.sh 'touch {a,.*/.iso*}/x'`, "proj"],
+    // The glob itself can be .isomux.
+    [`bash x.sh 'POST .*'`, ""],
+    [`bash x.sh 'POST *'`, ""],
+    [`bash x.sh 'a > .*'`, ""],
+    // . and then the home folder.
+    [
+      `bash x.sh 'touch ${dirname(homedir())}/.*/${basename(homedir())}/.iso*/x'`,
+      "proj",
+    ],
+  ];
+  for (const [command, folder] of rows)
+    it(`${command} in ~/${folder}`, () => {
+      const result = evaluateProposedAction(
+        { kind: "shell", command },
+        { cwd: `${homedir()}/${folder}` },
+      );
+      const reason = result.decision === "deny" ? result.reason : "";
+      expect(reason.replaceAll(command, "")).toContain("~/.isomux/");
+    });
+});
+
+describe("the check reads a limited number of . and .. for a glob", () => {
+  // Far below the root, so no reading reaches a protected path.
+  const cwd = "/srv/a/b/c/d/e/f/g";
+  const dots = (segments: number) => Array(segments).fill(".*").join("/");
+
+  it("three segments of one word pass, four are refused", () => {
+    expect(decide(`bash x.sh 'POST ${dots(3)}'`, cwd)).toBe("allow");
+    const four = `bash x.sh 'POST ${dots(4)}'`;
+    expect(namedLines(four, cwd)).toContain(dots(4));
+  });
+
+  it("a call with too many such words is refused", () => {
+    const command = `bash x.sh 'POST ${`${dots(3)} `.repeat(300)}'`;
+    expect(namedLines(command, cwd)).toContain(dots(3));
+  });
 });

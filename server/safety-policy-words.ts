@@ -202,6 +202,8 @@ export type EvaluationMemo = {
   payloads: FindBudget;
   /** What is left of WORD_READING_CAP (spendWordReading). */
   wordReadingLeft: number;
+  /** What is left of DOT_READING_CAP (takeDotReadings). */
+  dotReadingsLeft: number;
   /** What is left of ALIAS_WORK_CAP (spendAliasWork). */
   aliasWorkLeft: number;
   /** The words of the line's calls of its own functions and its array
@@ -317,11 +319,6 @@ export type Payload = {
   /** The line is the whole text of args[at[0]] as written: a fixed line
    *  of the line goes back into that word (task 00dfd2b1). */
   whole?: true;
-  /** The offsets in text of the globs that are no option of an unlisted
-   *  program: each starts an argument of a script the line does not show,
-   *  and a redirect in the same argument ends it ('[a]=>b', task
-   *  9f6337df). */
-  cutGlobs?: number[];
   /** The line is an argument, or the arguments joined, of a script the line
    *  above does not show: only a guess that anything runs it. */
   unseen?: true;

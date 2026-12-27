@@ -78,15 +78,35 @@ export function namesProtectedFolder(line: string): boolean {
  * fold: only one that starts with a literal dot can (globskipdots off).
  */
 export function mayBeDotSegment(text: string): boolean {
-  return text
-    .split("/")
-    .some(
-      (segment) =>
-        segment.startsWith(".") &&
-        !/^\.[^.*?[@!+]/.test(segment) &&
-        hasGlob(segment) &&
-        (segmentMayBe(segment, ".") || segmentMayBe(segment, "..")),
+  return text.split("/").some((segment) => dotNames(segment).length > 0);
+}
+
+/** Which of . and .. a glob segment can match. */
+function dotNames(segment: string): string[] {
+  return segment.startsWith(".") &&
+    !/^\.[^.*?[@!+]/.test(segment) &&
+    hasGlob(segment)
+    ? [".", ".."].filter((name) => segmentMayBe(segment, name))
+    : [];
+}
+
+/** The most readings of one word: three segments that match both. */
+const WORD_DOT_CAP = 27;
+
+/**
+ * The paths a glob path can be where at least one segment matches . or ..
+ * (mayBeDotSegment). null past the cap.
+ */
+export function dotReadings(text: string): string[] | null {
+  let readings = [""];
+  for (const [k, segment] of text.split("/").entries()) {
+    const names = [segment, ...dotNames(segment)];
+    if (readings.length * names.length > WORD_DOT_CAP) return null;
+    readings = readings.flatMap((path) =>
+      names.map((name) => (k ? `${path}/${name}` : name)),
     );
+  }
+  return readings.filter((path) => path !== text);
 }
 
 /**

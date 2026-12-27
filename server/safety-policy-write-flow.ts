@@ -90,6 +90,7 @@ import {
   pwdIsBashs,
   seededVariables,
   splitFields,
+  takeDotReadings,
   VARIABLE_VALUE_CAP,
 } from "./safety-policy-expansion.ts";
 import {
@@ -99,6 +100,7 @@ import {
   withVariable,
 } from "./safety-policy-variables.ts";
 import {
+  dotReadings,
   attributeSelector,
   expandWordBraces,
   globMayHoldStateRoot,
@@ -736,8 +738,24 @@ function shellWriteFlow(
       }
       const glob = dynamic && hasGlob(result.text);
       if (glob && mayBeDotSegment(result.text)) {
-        decision = denyShellPath(target.text, true, undefined, writer);
-        return;
+        // In a script's argument the word is more likely a search text
+        // (POST .*), so it is refused only where a reading reaches a
+        // protected path (task 2ae9da19).
+        const readings = payload?.unseen ? dotReadings(result.text) : null;
+        if (!readings || !takeDotReadings(readings.length)) {
+          decision = denyShellPath(target.text, true, undefined, writer);
+          return;
+        }
+        // A . or .. that is only a folder above the state root is no
+        // refusal: in ~/project, .. is one for every such text.
+        const dots: ShellWord = target.possible
+          ? { ...target, possible: "part" }
+          : target;
+        for (const text of readings)
+          if (
+            checkResolved(text, dots, directories, hasGlob(text), false, writer)
+          )
+            return;
       }
       if (
         glob &&
@@ -1735,17 +1753,12 @@ function shellWriteFlow(
         )
       )
         return null;
-      // Nor is the glob a quoted redirect ends (cutGlobs), but where a
-      // runner may run it as a line. The offsets hold where no heredoc body
-      // was cut from the text.
-      if (
-        stripped === command &&
-        word.span &&
-        payload?.cutGlobs?.includes(word.span[0]) &&
-        !runnerWords.has(index)
-      )
-        return { dash: false };
-      return attributeSelector(word.raw ?? word.text);
+      const selector = attributeSelector(word.raw ?? word.text);
+      // Nor is any glob in a script's argument, which is more likely a
+      // search text (task 2ae9da19), but where a runner may run it as a line.
+      return !selector && payload?.unseen && !runnerWords.has(index)
+        ? { dash: false }
+        : selector;
     };
     // A selector that can match the name -: each word list is read with the
     // - in its place too.

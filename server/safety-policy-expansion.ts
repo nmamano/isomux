@@ -294,6 +294,15 @@ export function spendWordReading(steps: number): void {
   if (memo && (memo.wordReadingLeft -= steps) < 0) throw new TooDeep();
 }
 
+/** The readings with . and .. the globs of one tool call may have
+ *  (dotReadings, task 2ae9da19). */
+export const DOT_READING_CAP = 1024;
+
+/** Takes count of DOT_READING_CAP; false past it. */
+export function takeDotReadings(count: number): boolean {
+  return !memo || (memo.dotReadingsLeft -= count) >= 0;
+}
+
 /**
  * The aliases expandAliasValue may read for one tool call, and the text it
  * may build, in one count: aliases of aliases double both (task 96c5274e).

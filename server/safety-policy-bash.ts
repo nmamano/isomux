@@ -26,6 +26,7 @@ import {
 } from "./safety-policy-words.ts";
 import {
   ALIAS_WORK_CAP,
+  DOT_READING_CAP,
   PAYLOAD_READ_CAP,
   PAYLOAD_TEXT_CAP,
   WORD_READING_CAP,
@@ -180,6 +181,7 @@ function checkBashReading(
       text: PAYLOAD_TEXT_CAP + 4 * String(commandValue).length,
     },
     wordReadingLeft: WORD_READING_CAP,
+    dotReadingsLeft: DOT_READING_CAP,
     aliasWorkLeft: ALIAS_WORK_CAP,
   });
   setEvaluationMemo(fresh());
