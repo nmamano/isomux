@@ -56,8 +56,10 @@ export async function waitHealthy(
           Math.max(1, Math.min(300, deadline - clock.now())),
         ),
       });
-      const body = (await response.json()) as { version?: string };
-      if (response.ok) {
+      const body = (await response.json()) as { version?: unknown };
+      // Another process that took the port can answer any path with JSON. The
+      // child then exits with its bind error, which openCodePortTaken reads.
+      if (response.ok && typeof body.version === "string") {
         // This child cannot change version while we wait. A ready server
         // is useful even if its reply crossed the deadline.
         return body.version === OPENCODE_CLI_VERSION;

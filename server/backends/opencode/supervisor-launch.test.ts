@@ -32,16 +32,30 @@ import {
 } from "./supervisor-fixture.ts";
 
 afterEach(stopSupervisors);
+// The start's own error line. The message also holds the source lines that
+// Bun prints around it, with their line numbers.
+function startupError(failure: unknown): string {
+  const message = failure instanceof Error ? failure.message : "";
+  const line = /^error: .*$/m.exec(message)?.[0];
+  expect(line, `an error line in: ${message}`).toBeDefined();
+  return line!;
+}
+
 describe("OpenCode shared server supervisor", () => {
-  it.each(["exit 1", "kill -KILL $$"])(
-    "fails once without signaling an exited child: %s",
-    async (exit) => {
+  // The end is a number or a code from the system, never the child's output,
+  // which can hold a secret: the message reaches members and logs.
+  it.each([
+    ["exit 37", "37"],
+    ["kill -KILL $$", "SIGKILL"],
+  ])(
+    "fails once without signaling an exited child, and says how it ended: %s",
+    async (exit, end) => {
       const path = await root();
       const marker = join(path, "starts");
       const binary = join(path, "broken-opencode");
       await writeFile(
         binary,
-        `#!/bin/sh\nprintf x >> ${JSON.stringify(marker)}\nprintf 'wrong architecture' >&2\n${exit}\n`,
+        `#!/bin/sh\nprintf x >> ${JSON.stringify(marker)}\nprintf 'wrong architecture'\nprintf 'wrong architecture' >&2\n${exit}\n`,
       );
       await chmod(binary, 0o700);
       const supervisor = new OpenCodeSupervisor({
@@ -58,10 +72,55 @@ describe("OpenCode shared server supervisor", () => {
       expect(failure).toBeInstanceOf(Error);
       expect((failure as Error).message).toMatch(/ISOMUX_OPENCODE_DEBUG=1/);
       expect((failure as Error).message).not.toContain("Refusing to signal");
+      expect(startupError(failure)).toMatch(new RegExp(`\\b${end}\\b`));
+      expect((failure as Error).message).not.toContain("wrong architecture");
       expect(await readFile(marker, "utf8")).toBe("x");
     },
     10_000,
   );
+
+  it("says why a child never ran", async () => {
+    const path = await root();
+    const binary = join(path, "no-interpreter-opencode");
+    await writeFile(binary, "#!/nonexistent/interpreter\n");
+    await chmod(binary, 0o700);
+    const supervisor = makeSupervisor(path, undefined, 1000, {}, binary);
+    const failure = await supervisor.acquire().then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(startupError(failure)).toMatch(/\bENOENT\b/);
+  }, 10_000);
+
+  // The start stops this child itself: its own signal is not how the child
+  // ended.
+  it("does not report its own stop as the end of a child that answers with another version", async () => {
+    const path = await root();
+    const answered = join(path, "answered-pid");
+    const binary = join(path, "other-version-opencode");
+    await writeFile(
+      binary,
+      `#!/usr/bin/env bun
+import { writeFileSync } from "node:fs";
+const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
+Bun.serve({ hostname: "127.0.0.1", port, fetch() {
+  writeFileSync(${JSON.stringify(answered)}, String(process.pid));
+  return Response.json({ version: "0.0.0", pid: process.pid });
+}});
+await new Promise(() => {});
+`,
+    );
+    await chmod(binary, 0o700);
+    const supervisor = makeSupervisor(path, undefined, 1000, {}, binary);
+    const failure = await supervisor.acquire().then(
+      () => null,
+      (error: unknown) => error,
+    );
+    const pid = Number(await readFile(answered, "utf8"));
+    expect(pid, "the child answered").toBeGreaterThan(0);
+    expect(alive(pid), "the start stopped it").toBe(false);
+    expect(startupError(failure)).not.toMatch(/SIG[A-Z]+|exit code/);
+  }, 10_000);
 
   // R5: plain 2.1.4 serve has no port retry of its own; when another process
   // takes the port start-server picked, the child exits 1 with this line on
@@ -69,7 +128,7 @@ describe("OpenCode shared server supervisor", () => {
   async function portTakenBinary(
     path: string,
     taken: number,
-    otherPort = false,
+    loss: "bind" | "other port's line" | "foreign answer" = "bind",
   ) {
     const marker = join(path, "port-attempts");
     // What each attempt did, for the failure message (task 0e6ed4bd).
@@ -85,9 +144,22 @@ const events = ${JSON.stringify(events)};
 process.on("exit", (code) => appendFileSync(events, \`exit \${port} \${code}\\n\`));
 const before = existsSync(marker) ? readFileSync(marker, "utf8").split("\\n").filter(Boolean).length : 0;
 appendFileSync(marker, port + "\\n");
-if (before < ${taken}) {
+const foreignAnswer = ${loss === "foreign answer"};
+if (foreignAnswer && !(existsSync(events) && readFileSync(events, "utf8").includes("foreign "))) {
+  // The process that took the port answers every path with JSON. It has
+  // answered the start in full once the start asks again; then this child
+  // binds the same port and fails as 2.1.4 does.
+  let requests = 0;
+  const askedAgain = Promise.withResolvers();
+  Bun.serve({ hostname: "127.0.0.1", port, fetch() {
+    if (++requests === 2) askedAgain.resolve();
+    return Response.json({ ok: true });
+  }});
+  appendFileSync(events, \`foreign \${port}\\n\`);
+  await askedAgain.promise;
+} else if (before < ${taken}) {
   appendFileSync(events, \`taken \${port}\\n\`);
-  const named = ${otherPort ? "port + 1" : "port"};
+  const named = ${loss === "other port's line" ? "port + 1" : "port"};
   process.stderr.write(\`timestamp=2026-10-25T00:00:00.000Z level=ERROR message="cli process failed" cause="Cause([Fail(ServeError (cause: Error: Failed to start server. Is port \${named} in use?))])"\\n\`);
   process.exit(1);
 }
@@ -121,7 +193,8 @@ await new Promise(() => {});
         `${String(error)}\nattempts:\n${await read(marker)}events:\n${await read(events)}`,
       );
     };
-    return { supervisor, attempts, explain };
+    const eventLog = () => readFile(events, "utf8");
+    return { supervisor, attempts, eventLog, explain };
   }
 
   // One planted loss: the other retries stay free for a port that another
@@ -142,6 +215,25 @@ await new Promise(() => {});
     lease.release();
   }, 20_000);
 
+  // The start reads the taker's answer before the child has tried to bind.
+  it("starts on a new port when the process that took the port answers with JSON", async () => {
+    const { supervisor, attempts, eventLog, explain } = await portTakenBinary(
+      await root(),
+      0,
+      "foreign answer",
+    );
+    const lease = await supervisor.acquire().catch(async (error: unknown) => {
+      throw await explain(error);
+    });
+    const events = await eventLog();
+    const foreign = /^foreign (\d+)$/m.exec(events)?.[1];
+    expect(foreign, events).toBeDefined();
+    // MUTANT: the taker's answer ends the start, so the child never binds.
+    expect(events).toContain(`bind-failed ${foreign} EADDRINUSE`);
+    expect(new URL(lease.baseUrl).port).toBe(String((await attempts()).at(-1)));
+    lease.release();
+  }, 20_000);
+
   it("fails after the fourth lost port, and does not take another process's port line as its own", async () => {
     const lost = await portTakenBinary(await root(), 4);
     const failure = await lost.supervisor.acquire().then(
@@ -151,7 +243,7 @@ await new Promise(() => {});
     expect(failure).toBeInstanceOf(Error);
     // MUTANT: an unbounded retry.
     expect(await lost.attempts()).toHaveLength(4);
-    const other = await portTakenBinary(await root(), 1, true);
+    const other = await portTakenBinary(await root(), 1, "other port's line");
     expect(
       await other.supervisor.acquire().then(
         () => null,

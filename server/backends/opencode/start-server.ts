@@ -643,11 +643,22 @@ for (let attempt = 0; attempt < 40; attempt++) {
       modelsPath,
     }),
   });
-  child.on("error", () => {});
+  let spawnError: string | undefined;
+  child.on("error", (error: NodeJS.ErrnoException) => {
+    spawnError = error.code;
+  });
   await Promise.all([stdout.close(), stderr.close(), status?.close()]);
   child.unref();
   let identityLostAfterHealth = false;
   const healthy = child.pid ? await waitHealthy(child, port, password) : false;
+  // Read before the stop below ends the child. Never the child's output: it
+  // can hold secrets, and this goes into the chat and the logs.
+  const childEnd =
+    spawnError ??
+    child.signalCode ??
+    (child.exitCode === null
+      ? "no valid answer"
+      : `exit code ${child.exitCode}`);
   if (child.pid && healthy) {
     const startTicks = readProcessStartTicks(child.pid);
     if (startTicks) {
@@ -706,7 +717,7 @@ for (let attempt = 0; attempt < 40; attempt++) {
     ? ` Startup output is in ${debugDir}.`
     : " Set ISOMUX_OPENCODE_DEBUG=1 to keep the startup output.";
   throw new Error(
-    `Pinned OpenCode server failed during startup.${debugAdvice}`,
+    `Pinned OpenCode server failed during startup (${childEnd}).${debugAdvice}`,
   );
 }
 if (!started)

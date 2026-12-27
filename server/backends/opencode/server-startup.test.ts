@@ -68,6 +68,22 @@ describe("OpenCode startup deadline", () => {
     expect(f.requests()).toBe(1);
   });
 
+  // Another process can take the port before the child binds it. Its answer
+  // says nothing about the child, which still starts or fails its own bind.
+  it.each([
+    ["no version", { object: "list" }],
+    ["a version that is not text", { version: 2 }],
+  ])("keeps waiting after a 2xx JSON answer with %s", async (_why, foreign) => {
+    const f = fixture(0);
+    const fetch = f.runtime.fetch;
+    f.runtime.fetch = async (url, options) => {
+      const own = await fetch(url, options);
+      return f.requests() === 1 ? Response.json(foreign) : own;
+    };
+    expect(await waitHealthy(f.child, PORT, "fixture", f.runtime)).toBe(true);
+    expect(f.requests()).toBe(2);
+  });
+
   it("accepts a healthy reply that crosses the deadline", async () => {
     const f = fixture(0);
     const fetch = f.runtime.fetch;
