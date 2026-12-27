@@ -212,6 +212,13 @@ export const SHARED_AREAS: {
 export const SHARED_PROCESS_ENV = "ISOMUX_TEST_SHARED_PROCESS";
 
 /**
+ * Names a file to which the preload appends each `file time` line of this
+ * repository's test files (server/test-support/file-boundary.ts), for
+ * scripts/test-cost.ts.
+ */
+export const FILE_TIMES_ENV = "ISOMUX_FILE_TIMES";
+
+/**
  * Shared files that keep a process of their own, each with the reason: the
  * leak seen in a shared process, or its time when it is slow (5 s or more in
  * CI). A slow file gains nothing from sharing, and the others would wait

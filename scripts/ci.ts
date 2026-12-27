@@ -19,6 +19,7 @@ import {
   rssLines,
 } from "./heap-report";
 import {
+  FILE_TIMES_ENV,
   MAX_WORKERS,
   stallLines,
   waitingCpuLinesIn,
@@ -462,13 +463,17 @@ function definition(name: StageName): Stage {
 
 /**
  * The extra environment of one stage: for a heap stage, the heap report to
- * `reportPath` after the inherited NODE_OPTIONS. Undefined for other stages.
+ * `reportPath` after the inherited NODE_OPTIONS; for the OpenCode live stage,
+ * no FILE_TIMES_ENV. Undefined for other stages.
  */
 export function stageEnv(
   stage: Stage,
   reportPath: string,
   inherited = process.env.NODE_OPTIONS,
 ): Record<string, string> | undefined {
+  // It runs files of the bun test stage again, with their live cases: those
+  // times are not that stage's (scripts/test-cost.ts).
+  if (stage.name === "opencode live") return { [FILE_TIMES_ENV]: "" };
   return stage.heap ? heapEnv(reportPath, inherited) : undefined;
 }
 

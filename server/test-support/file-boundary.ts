@@ -11,9 +11,13 @@
 // file before (bun 1.5.0). A file alone in its process has no file after it,
 // so nothing is checked at its end.
 import { plugin } from "bun";
-import { relative } from "path";
+import { appendFileSync } from "fs";
+import { join, relative, resolve } from "path";
 
-import { SHARED_PROCESS_ENV } from "../../scripts/test-shards.ts";
+import {
+  FILE_TIMES_ENV,
+  SHARED_PROCESS_ENV,
+} from "../../scripts/test-shards.ts";
 
 /** The test file names bun runs (scripts/test-shards.ts TEST_FILE). */
 const TEST_FILE =
@@ -30,6 +34,26 @@ const LIBRARY_ENV = new Set([
 ]);
 
 type Env = Record<string, string | undefined>;
+
+const REPO = join(import.meta.dir, "../..");
+
+/**
+ * Appends a file's time to the file that FILE_TIMES_ENV names. Only for this
+ * repository's files: a test that starts a bun test of its own on files in a
+ * temp folder passes the variable on, because a Bun.spawn with no env option
+ * gives the child the environment this process started with.
+ */
+function recordTime(path: string, seconds: string): void {
+  const times = process.env[FILE_TIMES_ENV];
+  const file = relative(REPO, resolve(path));
+  if (!times || file.startsWith("..")) return;
+  try {
+    appendFileSync(times, `file time ${file} [${seconds}s]\n`);
+  } catch {
+    // The times only inform: scripts/test-cost.ts names the file as not
+    // measured, and the run keeps its result.
+  }
+}
 
 /** The names whose value differs between two environments, sorted. */
 export function envChanges(before: Env, after: Env): string[] {
@@ -65,8 +89,9 @@ export function watchTestFiles(): { leaks: string[]; finish: () => void } {
   const end = (next: boolean) => {
     if (!current) return;
     const path = relative(process.cwd(), current.path);
-    const seconds = (performance.now() - current.started) / 1_000;
-    console.log(`file time ${path} [${seconds.toFixed(2)}s]`);
+    const seconds = ((performance.now() - current.started) / 1_000).toFixed(2);
+    console.log(`file time ${path} [${seconds}s]`);
+    recordTime(current.path, seconds);
     if (!next) return;
     const left = leftByFile(baseline);
     if (left.length === 0) return;

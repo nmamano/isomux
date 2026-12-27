@@ -47,6 +47,9 @@
 # (the deny list is a gitignored file of this clone); a CI run measures the
 # headroom from the merge base with main, or with origin/main for a commit
 # already on main, and is red before the remote on a hit.
+# When no test step was red, the remote half ends with scripts/test-cost.ts: the
+# test time that the diff's own test files add to CI's bun test stage, against
+# the times that the last green CI run left there. It changes no verdict.
 # It writes no file here: the caller redirects its output. The first line is
 # the commit's sha and the last is exit=<n>: 0 green, 1 red, 2 refused (nothing
 # was sent), 3 no verdict. A step stopped by a signal or out of memory gives 3,
@@ -72,7 +75,8 @@
 # ~/.cargo/bin, and for a gate's control-plane tests bwrap (bubblewrap) that may
 # make a user namespace; it needs no sudo. It keeps
 # ~/.cache/isomux-ci-remote: a bare repo, the pinned node, bun, Postgres,
-# Cedar CLI and cvc5, and the bun package cache. A run's checkout and HOME live in runs/<id>
+# Cedar CLI and cvc5, the bun package cache, and the test times of the last
+# green CI run (file-times). A run's checkout and HOME live in runs/<id>
 # there, and its TMPDIR and database in /dev/shm, in memory; all are deleted
 # when the run ends. The container stage removes its image but leaves Docker
 # build cache in the daemon, which BuildKit's garbage collection bounds.
@@ -561,6 +565,7 @@ gate_run() {
   fi
   gate_args() {
     GATE_ARGS=(${GATE_WEB:+--web} --wait "$wait_s")
+    [[ -z $base || $base == none ]] || GATE_ARGS+=(--base "$base")
     for arg in "${cps[@]}"; do GATE_ARGS+=(--cp "$(printf '%q' "$arg")"); done
     for arg in "${lints[@]}"; do GATE_ARGS+=(--lint "$(printf '%q' "$arg")"); done
     GATE_ARGS+=(-- "${paths[@]}")
@@ -878,7 +883,7 @@ remote_main() {
         "$1/pg_ctl" -D "$TMPDIR/pg" -o "-p $3 -h 127.0.0.1 -k $TMPDIR" -l "$2/pg.log" -w start >>"$2/pg-setup.log" 2>&1 ||
         exit 3
       : >"$2/started"
-      nice -n 10 timeout -k 30s "$4" bun run ci >"$2/ci.log" 2>&1
+      ISOMUX_FILE_TIMES=$2/file-times nice -n 10 timeout -k 30s "$4" bun run ci >"$2/ci.log" 2>&1
     ' _ "$pg_bin" "$run" "$PG_PORT" "$RUN_LIMIT" 9>&-) &
   local ci_pid=$!
   # -s: tail checks the pid at this interval (1 s by default).
@@ -897,7 +902,13 @@ remote_main() {
     tail -n 50 "$run/pg.log" 2>/dev/null
   fi
   [[ $ci_status -eq 124 ]] && say "✗ bun run ci passed the $RUN_LIMIT limit"
-  [[ $ci_status -eq 0 ]] && exit 0
+  if ((ci_status == 0)); then
+    # A gate compares a diff's tests with these times (scripts/test-cost.ts). A
+    # commit that is too old to write them leaves the last ones.
+    [[ ! -s $run/file-times ]] || mv -f "$run/file-times" "$root/file-times" ||
+      say "⚠ could not keep this run's test times"
+    exit 0
+  fi
   exit 1
 }
 
@@ -954,15 +965,16 @@ take_gate_slot() {
   done
 }
 
-# --remote-gate <sha> <id> [--web] [--wait <seconds>] [--cp <path>]...
-#   [--lint <path>]... -- [<test path>]...
+# --remote-gate <sha> <id> [--web] [--base <sha>] [--wait <seconds>]
+#   [--cp <path>]... [--lint <path>]... -- [<test path>]...
 # Exits 0 green, 1 red, 3 no verdict, 4 no slot within the wait.
 remote_gate_main() {
-  local sha=$1 id=$2 web="" cps=() lints=()
+  local sha=$1 id=$2 web="" base="" cps=() lints=()
   shift 2
   while (($# > 0)); do
     case $1 in
       --web) web=1 && shift ;;
+      --base) base=$2 && shift 2 ;;
       --wait) GATE_WAIT=$2 && shift 2 ;;
       --cp) cps+=("./$2") && shift 2 ;;
       --lint) lints+=("./$2") && shift 2 ;;
@@ -1030,9 +1042,10 @@ remote_gate_main() {
     "${sandbox[@]}" nice -n 19 timeout -k 30s "$GATE_RUN_LIMIT" bash -c '
       : >"$1/started"
       export RUN=$1 PG_BIN=$3 PG_PORT=$4
-      web=$2 cp_tmp=$(($5 * 1024 * 1024))
-      shift 5
-      red=0 none=0
+      web=$2 cp_tmp=$(($5 * 1024 * 1024)) base=$6 ci_times=$7
+      shift 7
+      # timed: every test the gate was asked for ran and passed.
+      red=0 none=0 timed=1
       step() {
         echo "$1" >"$RUN/step"
         echo "→ $1"
@@ -1059,7 +1072,7 @@ remote_gate_main() {
         run_tests() {
           (($# > 0)) || return 0
           echo "  bun test $*"
-          bun scripts/gate-bun-test.ts "$@"
+          ISOMUX_FILE_TIMES=$RUN/file-times bun scripts/gate-bun-test.ts "$@"
           local rc=$?
           if ((rc >= 128)); then
             killed=$rc
@@ -1125,10 +1138,12 @@ remote_gate_main() {
         if [[ -n $built ]]; then
           step "bun test"
           echo "  bun test $*"
-          bun scripts/gate-bun-test.ts "$@"
+          ISOMUX_FILE_TIMES=$RUN/file-times bun scripts/gate-bun-test.ts "$@"
           rc=$?
+          ((rc == 0)) || timed=""
           ((rc == 0)) || stopped "$rc" "bun test" || red=1
         else
+          timed=""
           echo "✗ bun test did not run: it needs build:ui"
         fi
       fi
@@ -1141,6 +1156,7 @@ remote_gate_main() {
         bwrap --dev-bind / / --unshare-net --unshare-pid --proc /proc --die-with-parent \
           --size "$cp_tmp" --tmpfs "$TMPDIR" -- bash -c cp_tests
         rc=$?
+        ((rc == 0)) || timed=""
         case $rc in
           0) ;;
           10) red=1 ;;
@@ -1158,10 +1174,14 @@ remote_gate_main() {
         rc=$?
         ((rc == 0)) || stopped "$rc" ci:web || { echo "✗ ci:web failed"; red=1; }
       fi
+
+      # Last, where a reader of the log looks. It only informs.
+      [[ -z $base || -z $timed ]] ||
+        bun scripts/test-cost.ts "$base" "$RUN/file-times" "$ci_times"
       ((red)) && exit 1
       ((none)) && exit 3
       exit 0
-    ' _ "$run" "$web" "$pg_bin" "$PG_PORT" "$GATE_CP_TMP_MIB" "${paths[@]}" 8>&-)
+    ' _ "$run" "$web" "$pg_bin" "$PG_PORT" "$GATE_CP_TMP_MIB" "$base" "$root/file-times" "${paths[@]}" 8>&-)
   local status=$?
   [[ -e $run/started ]] || setup_failed "the gate scope did not start"
   # The shell above gives 0, 1 or 3; any other code is not a verdict.

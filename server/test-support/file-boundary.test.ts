@@ -4,12 +4,16 @@
 // leaves to bun, which puts them back between files since 1.5: the canaries
 // below fail if a bun upgrade stops doing that.
 import { afterAll, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { envChanges } from "./file-boundary.ts";
-import { SHARED_PROCESS_ENV } from "../../scripts/test-shards.ts";
+import { parseFileTimes } from "../../scripts/test-cost.ts";
+import {
+  FILE_TIMES_ENV,
+  SHARED_PROCESS_ENV,
+} from "../../scripts/test-shards.ts";
 
 const REPO = join(import.meta.dir, "../..");
 const dir = mkdtempSync(join(tmpdir(), "isomux-file-boundary-"));
@@ -36,10 +40,13 @@ const clean = file(
 
 // As a shared process of scripts/test-shards.ts runs them, or (shared:
 // false) as a gate runs several files in one process.
-async function run(paths: string[], shared = true) {
+async function run(paths: string[], shared = true, times = "") {
   // No env option: the child gets this process's start environment, without
   // what the preload set, and runs the preload itself.
-  const env = shared ? [`${SHARED_PROCESS_ENV}=1`] : [`${SHARED_PROCESS_ENV}=`];
+  const env = [
+    `${SHARED_PROCESS_ENV}=${shared ? "1" : ""}`,
+    `${FILE_TIMES_ENV}=${times}`,
+  ];
   const child = Bun.spawn(["env", ...env, "bun", "test", ...paths], {
     cwd: REPO,
     stdout: "pipe",
@@ -204,6 +211,25 @@ test("sets and puts back", () => {
     "restores.test.ts",
     "clean.test.ts",
   ]);
+}, 60_000);
+
+// A test that starts a bun test of its own runs it on files in a temp folder,
+// and that run can get the variable too: only this repository's files count.
+it("adds the times of this repository's test files, and no other file's, to the file that FILE_TIMES_ENV names", async () => {
+  const times = join(dir, "file-times");
+  // Another process of the run wrote first.
+  writeFileSync(times, "file time server/earlier.test.ts [1.00s]\n");
+  const own = ["shared/blob-version.test.ts", "shared/agent-access.test.ts"];
+  const r = await run([`./${own[0]}`, clean, `./${own[1]}`], true, times);
+  expect(r.code, r.text).toBe(0);
+  expect(r.text).toContain("clean.test.ts [");
+  const written = parseFileTimes(readFileSync(times, "utf8"));
+  expect([...written.keys()].sort()).toEqual(
+    ["server/earlier.test.ts", ...own].sort(),
+  );
+  // The times only inform: a file that cannot be written fails no test.
+  const lost = await run([`./${own[0]}`], true, join(dir, "missing", "times"));
+  expect(lost.code, lost.text).toBe(0);
 }, 60_000);
 
 it("lists the names whose value differs, added, removed or changed", () => {

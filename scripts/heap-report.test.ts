@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { printSummary, runStage, stageEnv, stages } from "./ci";
+import { FILE_TIMES_ENV } from "./test-shards";
 import {
   HEAP_WARN_RATIO,
   heapEnv,
@@ -535,6 +536,20 @@ describe("the CI stages", () => {
         stage: stage.name,
         report: stageEnv(stage, "/r/x.heap")?.ISOMUX_HEAP_REPORT,
       }).toEqual({ stage: stage.name, report: undefined });
+  });
+
+  // The live stage runs files of the bun test stage again, for longer. Its
+  // times must not replace that stage's in the gate's cost line.
+  it("only the bun test stage hands on the file for the test times, not the OpenCode live stage", () => {
+    const timesIn = (name: string) => {
+      const stage = stages.find((s) => s.name === name)!;
+      return {
+        [FILE_TIMES_ENV]: "/r/file-times",
+        ...stageEnv(stage, "/r/x.heap"),
+      }[FILE_TIMES_ENV];
+    };
+    expect(timesIn("bun test")).toBe("/r/file-times");
+    expect(timesIn("opencode live")).toBe("");
   });
 
   it("a stage's peak RSS is its largest process, a grandchild too, also when the stage fails", async () => {

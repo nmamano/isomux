@@ -25,6 +25,8 @@ type GateRun = {
   sha: string;
   id: string;
   web: boolean;
+  /** The commit that the diff starts from; undefined with no main. */
+  base: string | undefined;
   /** Seconds, or undefined when the local half leaves the default. */
   wait: number | undefined;
   controlPlane: string[];
@@ -51,6 +53,7 @@ function gateRun(line: string | undefined): GateRun {
     sha: words[4]!,
     id: words[5]!,
     web: false,
+    base: undefined,
     wait: undefined,
     controlPlane: [],
     lint: [],
@@ -60,6 +63,7 @@ function gateRun(line: string | undefined): GateRun {
   for (; i < words.length && words[i] !== "--"; i++) {
     const flag = words[i];
     if (flag === "--web") run.web = true;
+    else if (flag === "--base") run.base = words[++i]!;
     else if (flag === "--wait") run.wait = Number(words[++i]);
     else if (flag === "--cp") run.controlPlane.push(words[++i]!);
     else if (flag === "--lint") run.lint.push(words[++i]!);
@@ -300,6 +304,7 @@ describe("ci-remote --gate, the tests the diff selects", () => {
     expect(gateRun(runs[0])).toMatchObject({
       sha: head,
       web: false,
+      base,
       controlPlane: ["control-plane/mod.test.ts"],
       lint: ["server/mod.ts"],
       tests: ["server/a.test.ts", "server/mod.test.ts"],
@@ -419,7 +424,9 @@ describe("ci-remote --gate, the tests the diff selects", () => {
       merge: true,
     });
     expectFrame(r, head, 0);
-    expect(gateRun(f.remoteRuns()[0]).tests).toEqual(["server/a.test.ts"]);
+    const sent = gateRun(f.remoteRuns()[0]);
+    expect(sent.tests).toEqual(["server/a.test.ts"]);
+    expect(sent.base).toBeUndefined();
   });
 
   // A selector that fails must not turn into a gate that tests less.

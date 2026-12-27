@@ -28,7 +28,7 @@ import {
   stub,
   read,
 } from "./ci-remote-fixture.ts";
-import { STALL_MARK, stallLines } from "./test-shards.ts";
+import { FILE_TIMES_ENV, STALL_MARK, stallLines } from "./test-shards.ts";
 
 afterEach(removeDirs);
 afterAll(() => {
@@ -204,6 +204,11 @@ async function remote(opts: {
   leak?: boolean;
   /** pg_ctl writes this many lines to its -l log; by default it writes none. */
   pgLogLines?: number;
+  /**
+   * `bun run ci` leaves the file of its test times empty. By default it and
+   * the gate's test steps write there, as the test preload does.
+   */
+  noTimes?: boolean;
   /** `bun run ci` sleeps this long (a sleep(1) argument) before it exits. */
   ciSleep?: string;
   /**
@@ -357,6 +362,15 @@ if [[ $1 == scripts/gate-bun-test.ts ]]; then
   }
 fi
 echo "$* $PWD" >> "${dir}/bun.log"
+if [[ $1 == scripts/test-cost.ts ]]; then
+  printf '%s\\n' "$@" > "${dir}/cost-args"
+  cp "$3" "${dir}/cost-run-times"
+  echo "the cost line"
+  exit 1
+fi
+if [[ $* == "run ci" || $1 == test ]] && [[ -n \${${FILE_TIMES_ENV}:-} ]]; then
+  ${opts.noTimes ? `: >> "$${FILE_TIMES_ENV}"` : `echo "file time $* [1.00s]" >> "$${FILE_TIMES_ENV}"`}
+fi
 echo "\${EPOCHREALTIME//[.,]/}" >> "${dir}/bun-times"
 # A suite writes temp files; record only a TMPDIR that took one.
 : > "$TMPDIR/bun-was-here" && echo "$*|$TMPDIR" >> "${dir}/bun-tmpdirs"
@@ -681,6 +695,9 @@ function runId(): string {
   return `20261006T000000Z-${Math.random().toString(16).slice(2, 10).padEnd(8, "0")}`;
 }
 
+/** The test times of an earlier green CI run. */
+const OLD_TIMES = "file time server/old.test.ts [9.00s]\n";
+
 describe("ci-remote, the remote half", () => {
   /**
    * The suite's temp files and the database are most of a run's writes: they
@@ -725,9 +742,12 @@ describe("ci-remote, the remote half", () => {
 
   it("exits 0 for a green run, leaves only its cache and reports no load", async () => {
     const r = await remote({ ci: 0, pgLogLines: 1000 });
+    writeFileSync(join(r.root, "file-times"), OLD_TIMES);
     const id = runId();
     const res = r.run(id);
     expect(res.status, res.out).toBe(0);
+    // The gate compares a diff's tests with the times of this run.
+    expect(read(join(r.root, "file-times"))).toBe("file time run ci [1.00s]\n");
     expect(res.out).toContain("ci output");
     expect(r.bunCalls()).toEqual([
       "install --frozen-lockfile",
@@ -759,8 +779,10 @@ describe("ci-remote, the remote half", () => {
     "exits 1 and reports the load when bun run ci ran and exited %d",
     async (code) => {
       const r = await remote({ ci: code, pgLogLines: 1000 });
+      writeFileSync(join(r.root, "file-times"), OLD_TIMES);
       const res = r.run(runId());
       expect(res.status, res.out).toBe(1);
+      expect(read(join(r.root, "file-times"))).toBe(OLD_TIMES);
       const limit = /^RUN_LIMIT=(\S+)$/m.exec(readFileSync(SCRIPT, "utf8"));
       expect(limit).not.toBeNull();
       expect(res.out.includes(limit![1]!)).toBe(code === 124);
@@ -769,9 +791,21 @@ describe("ci-remote, the remote half", () => {
     30_000,
   );
 
-  // A green: a failed cleanup must turn it neither red nor into no verdict.
+  // As for a commit that is too old to write the times.
+  it("keeps the last test times when a green run wrote none", async () => {
+    const r = await remote({ ci: 0, noTimes: true });
+    writeFileSync(join(r.root, "file-times"), OLD_TIMES);
+    const res = r.run(runId());
+    expect(res.status, res.out).toBe(0);
+    expect(read(join(r.root, "file-times"))).toBe(OLD_TIMES);
+  });
+
+  // A green: a failed cleanup, or test times that it cannot keep, must turn it
+  // neither red nor into no verdict.
   it("keeps a green verdict when its cleanup fails, and says so", async () => {
     const r = await remote({ ci: 0, scopeStuck: true });
+    stub(join(r.dir, "bin", "mv"), 'echo "mv $*" >> "${0%/*}/mv.log"; exit 1');
+    writeFileSync(join(r.root, "file-times"), OLD_TIMES);
     const id = runId();
     const run = join(r.root, "runs", id);
     const res = r.run(id);
@@ -781,6 +815,8 @@ describe("ci-remote, the remote half", () => {
     expect(existsSync(`/dev/shm/icr-${id.split("-")[1]}`)).toBe(true);
     expect(res.stderr).toContain(run);
     expect(res.status, res.out).toBe(0);
+    expect(read(join(r.dir, "bin", "mv.log"))).toContain("file-times");
+    expect(read(join(r.root, "file-times"))).toBe(OLD_TIMES);
   }, 30_000);
 
   it.each([
@@ -890,8 +926,10 @@ const TEST = "test ./server/a.test.ts";
 const CP_TEST = "test ./control-plane/store.test.ts";
 const CP_DOM = "test ./control-plane/web/page.dom.test.tsx";
 /** Flags that ask for every optional step, and what each step calls. */
+const BASE = "0123456789abcdef0123456789abcdef01234567";
 const ALL_FLAGS = [
   "--web",
+  ...["--base", BASE],
   ...["--cp", "control-plane/web/page.dom.test.tsx"],
   ...["--cp", "control-plane/store.test.ts"],
   ...["--lint", "server/a.ts"],
@@ -899,6 +937,8 @@ const ALL_FLAGS = [
 ];
 const LINT = "run lint ./server/a.ts ./ui/a b.tsx";
 const ALL_STEPS = [TSC, LINT, ...BUILDS, TEST, CP_TEST, CP_DOM, "run ci:web"];
+const TEST_STEPS = [TEST, CP_TEST, CP_DOM];
+const COST = `scripts/test-cost.ts ${BASE}`;
 
 async function until(cond: () => boolean, what: string): Promise<void> {
   for (let i = 0; i < 1000; i++) {
@@ -946,8 +986,9 @@ describe("ci-remote --remote-gate, the remote half", () => {
   it("runs every step it is asked for, in order, the control-plane tests on a Postgres of their own", async () => {
     const r = await remote({ realRunner: true });
     const res = r.gate(runId(), ["server/a.test.ts"], ALL_FLAGS);
+    // The cost line exits 1 here: it only informs.
     expect(res.status, res.out).toBe(0);
-    expect(r.bunCalls()).toEqual([...INSTALLS, ...ALL_STEPS]);
+    expect(r.bunCalls()).toEqual([...INSTALLS, ...ALL_STEPS, COST]);
     // One server for both control-plane calls, and none after them.
     const lines = (name: string) => read(join(r.dir, name)).trim().split("\n");
     expect(lines("pg-was-up")).toEqual([CP_TEST, CP_DOM]);
@@ -955,6 +996,12 @@ describe("ci-remote --remote-gate, the remote half", () => {
     expect(r.pgDataDirs()[0]).toStartWith("/dev/shm/");
     expect(lines("pg-ctl.log")).toContain("stop");
     expect(lines("web-saw-pg")).toEqual([""]);
+    // The cost line gets the times of both test steps, and CI's.
+    expect(res.out).toContain("the cost line");
+    expect(lines("cost-run-times")).toEqual(
+      TEST_STEPS.map((step) => `file time ${step} [1.00s]`),
+    );
+    expect(lines("cost-args").at(-1)).toBe(join(r.root, "file-times"));
   });
 
   it("installs, runs tsc, builds the UI and tests the given paths, then cleans up", async () => {
@@ -1016,7 +1063,15 @@ describe("ci-remote --remote-gate, the remote half", () => {
       const r = await remote({ killed, fail });
       const res = r.gate(runId(), ["server/a.test.ts"], ALL_FLAGS);
       expect(res.status, res.out).toBe(exit);
-      expect(r.bunCalls()).toEqual([...INSTALLS, ...ALL_STEPS]);
+      // Without the times of every test, the cost line would mislead.
+      const timed = !TEST_STEPS.some((step) =>
+        [...killed, ...fail].includes(step),
+      );
+      expect(r.bunCalls()).toEqual([
+        ...INSTALLS,
+        ...ALL_STEPS,
+        ...(timed ? [COST] : []),
+      ]);
     },
   );
 
@@ -1121,7 +1176,11 @@ describe("ci-remote --remote-gate, the remote half", () => {
     "exits $exit, without the tests that need the UI, when $killed is killed and $fail is red",
     async ({ fail, killed, exit }) => {
       const r = await remote({ fail, killed });
-      const res = r.gate(runId(), ["server/a.test.ts"], ["--web"]);
+      const res = r.gate(
+        runId(),
+        ["server/a.test.ts"],
+        ["--web", "--base", BASE],
+      );
       expect(res.status, res.out).toBe(exit);
       expect(r.bunCalls()).toEqual([...INSTALLS, TSC, ...BUILDS, "run ci:web"]);
     },
