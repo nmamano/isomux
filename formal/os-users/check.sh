@@ -104,6 +104,8 @@ declare -A witness_model=([W_EnableNew]=MCEnableNew [W_EnableReopen]=MCEnableReo
   [W_ReopenRefused]=MCReopenOther [W_AppsStopRefused]=MCAppsShared
   [W_AppsCheckedShared]=MCAppsShared [W_AppsCheckedAdopted]=MCAppsAdopted
   [W_AppsCheckedLast]=MCAppsReopen [W_AppsAfterReopen]=MCAppsReopen
+  [W_DisableRefusedApp]=MCAppsShared [W_DisableRefusedNoApp]=MCAppsShared
+  [W_KeepRunnerDown]=MCAppsShared
   [W_FdKeepsOwn]=FdCode [W_FdKeepsMember]=FdCode [W_FdAppStays]=FdCode
   [W_FdKilledPassed]=FdCode [W_FdHeirIsolated]=FdHeir [W_FdGivenBack]=FdCode
   [W_FdBrokenTakes]=FdBroken)
@@ -140,6 +142,7 @@ witnesses=(W_AgentRuns W_Fork W_FakeEnv W_BrokerOwn W_RuntimeLinked W_LinkOutliv
   W_LockedStopped W_Unlocked W_EnableNew W_EnableReopen W_EnableExisting
   W_EnableResume W_PrivateGroupRefused W_ReopenRefused W_AppsStopRefused
   W_AppsCheckedShared W_AppsCheckedAdopted W_AppsCheckedLast W_AppsAfterReopen
+  W_DisableRefusedApp W_DisableRefusedNoApp W_KeepRunnerDown
   W_FdKeepsOwn W_FdKeepsMember W_FdAppStays W_FdKilledPassed W_FdHeirIsolated
   W_FdGivenBack W_FdBrokenTakes)
 

@@ -448,13 +448,17 @@ describe("the model reads what the block copies", () => {
   });
 
   // Task 0b07e33e: each apps model holds only if a disable that keeps the
-  // files finds an app in it.
+  // files finds an app in it. Task c59d2df1: and only if a disable meets a
+  // runner that is down, refused without --keep-files and passed with it.
   it.each([
     ["W_AppsStopRefused", "MCAppsShared"],
     ["W_AppsCheckedShared", "MCAppsShared"],
     ["W_AppsCheckedAdopted", "MCAppsAdopted"],
     ["W_AppsCheckedLast", "MCAppsReopen"],
     ["W_AppsAfterReopen", "MCAppsReopen"],
+    ["W_DisableRefusedApp", "MCAppsShared"],
+    ["W_DisableRefusedNoApp", "MCAppsShared"],
+    ["W_KeepRunnerDown", "MCAppsShared"],
   ])("%s is reached in %s", (witness, model) => {
     const check = readFileSync(join(HERE, "check.sh"), "utf8");
     expect(check).toContain(`[${witness}]=${model}`);

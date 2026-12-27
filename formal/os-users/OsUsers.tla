@@ -1049,18 +1049,32 @@ RootStep ==
                    /\ UNCHANGED <<mode, record, everUid, rcAllowed,
                                   lingerBefore, killScan, scanning, killRound,
                                   rcStart>>
-         [] Step = "office-disable" /\ ~Keeps /\ AppsOf(M) # {} /\ ~unitUp[U] ->
-              \* Without --keep-files the office needs the member's runner,
-              \* also to stop the apps: refused.
+         [] Step = "office-disable" /\ ~Keeps /\ MayApps /\ ~unitUp[U] ->
+              \* Without --keep-files the member's runner must answer
+              \* (memberRunnerAnswers), with or without an app: refused.
+              \* With MayApps FALSE no disable has the --keep-files steps,
+              \* which would do nothing more there: the plain steps stand for
+              \* both kinds, so they pass with the runner down. Without
+              \* MayApps in this guard, those models would lose the disable
+              \* whose runner is down, and no witness would show it.
               /\ rootPc' = Idle
+              /\ seen' = seen \cup {IF AppsOf(M) = {} THEN "disableRefused-noApp"
+                                    ELSE "disableRefused-app"}
               /\ UNCHANGED <<closed, appUnits>>
-              /\ UNCHANGED RootVars
+              /\ UNCHANGED <<procs, mode, record, everUid, userExists, expired,
+                             made, adopted, rcAllowed, shareExists, envFile,
+                             linger, lingerBefore, mgrUp, unitOn, unitUp,
+                             linkSrc, fake, planted, homeData, killScan,
+                             scanning, killRound, rcStart>>
          [] Step = "office-disable" ->
               \* member-move-out.ts: hold the member (its agents' process
               \* groups end through the runner), move the files back, forget
               \* the record. Files outside the agent space stay (K11).
               \* The apps move to the office through the runner; with
-              \* --keep-files nothing stops here that apps-stop left.
+              \* --keep-files nothing stops here that apps-stop left, and
+              \* the runner may be gone.
+              /\ seen' = IF Keeps /\ ~unitUp[U]
+                         THEN seen \cup {"keptRunnerDown"} ELSE seen
               /\ appUnits' = IF Keeps THEN appUnits ELSE appUnits \ AppsOf(M)
               /\ record' = [record EXCEPT ![M] = "none"]
               /\ mode' = [mode EXCEPT ![M] = IF @ = "removed" THEN @ ELSE "office"]
@@ -1070,7 +1084,7 @@ RootStep ==
                              rcAllowed, shareExists, envFile, linger,
                              lingerBefore, mgrUp, unitOn, unitUp, linkSrc, fake,
                              planted, homeData, killScan, scanning, killRound,
-                             rcStart, seen>>
+                             rcStart>>
          [] Step = "unit-stop" ->
               \* systemctl disable --now: the unit's cgroup ends and its run
               \* dir goes (K5).
@@ -1405,6 +1419,12 @@ W_AppsStopRefused == "appsStopRefused" \notin seen
 W_AppsCheckedShared == "appsChecked-disable-shared" \notin seen
 W_AppsCheckedAdopted == "appsChecked-disable-adopted" \notin seen
 W_AppsCheckedLast == "appsChecked-disable" \notin seen
+\* A disable without --keep-files is refused while the runner is down, for a
+\* member with an app and for one with none.
+W_DisableRefusedApp == "disableRefused-app" \notin seen
+W_DisableRefusedNoApp == "disableRefused-noApp" \notin seen
+\* A disable with --keep-files gives the member up while the runner is down.
+W_KeepRunnerDown == "keptRunnerDown" \notin seen
 \* An app runs while no root command runs, after a user opened again.
 W_AppsAfterReopen == ~("enabled-reopen" \in seen /\ rootPc = Idle
                        /\ \E a \in appUnits : mgrUp[a.u])

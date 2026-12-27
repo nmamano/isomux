@@ -57,7 +57,9 @@
         "reinstallMemberRuntime": "e53e115ad2bb4e936f9c891858d3cb3610cacf74a5ccd2241105c3e06e6a5c80",
         "hostForEnv": "e6e6f71fa8ca977926a888f485b720b1d8f442d1b97d18abb9b773c5d6ea44df",
         "refuseMemberEnv": "44d159609ea237d2e55da578b12f491a794d0fdb92e19b5c24766ac31300e2a1",
-        "forgetMemberHost": "2aa0c47cf1ffd4ac06251e0a31ea10e6dd87c1cb741a7c4ccceed75a803297ef"
+        "forgetMemberHost": "2aa0c47cf1ffd4ac06251e0a31ea10e6dd87c1cb741a7c4ccceed75a803297ef",
+        "hostAnswers": "deb2f5b6eb75e348b2c850ffd2c098f20e1afea250d770e738039f5f9e0741f9",
+        "memberRunnerAnswers": "a948b4296ff1edd3a421a13fb52717af173dbacb792d16c289c9fbcb05c5af6e"
       }
     },
     {
@@ -132,7 +134,8 @@
     {
       "path": "server/member-user-admin.ts",
       "symbols": {
-        "handleVerb": "a293dd577df025bf8daa5edb39c451e9743ea66eb72f98ee5b9f1ff28274e6c3"
+        "handleVerb": "6f6b5da3fcbef55c4ed637cfc03b5e1dfa7bf6ab454122f8163fb65303089e12",
+        "disableMove": "de503815c01237673312481e246aa07be2108f442c8c508855d997d0d51e1412"
       }
     },
     {
