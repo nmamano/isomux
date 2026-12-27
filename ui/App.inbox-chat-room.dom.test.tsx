@@ -16,7 +16,7 @@ const { recordRawStyles, rawStyle } =
   await import("./test-support/raw-style.ts");
 recordRawStyles();
 const { resolveVars } = await import("./test-support/css-vars.ts");
-const { act, fireEvent } = await import("@testing-library/react");
+const { act, fireEvent, waitFor } = await import("@testing-library/react");
 const { CHAT_PANEL_WIDTH, CHAT_PANEL_RIGHT } =
   await import("./AppWidgetPage.tsx");
 const {
@@ -126,6 +126,7 @@ async function onPhone(
       innerHeight: number;
       offsetTop: number;
       height: number;
+      silent?: boolean;
     }) => Promise<void>,
   ) => Promise<void>,
 ) {
@@ -175,6 +176,7 @@ async function onPhone(
         offsetTop: next.offsetTop,
         height: next.height,
       });
+      if (next.silent) return;
       await act(async () => {
         viewport.dispatchEvent(new Event("resize"));
         window.dispatchEvent(new Event("resize"));
@@ -239,6 +241,12 @@ for (const banner of [0, 40]) {
         expect(box.height).toBeGreaterThanOrEqual(0.8 * (400 - banner) - 59);
       await move({ innerHeight: 800, offsetTop: 120, height: 400 });
       checkBox(view, banner, 120, 520);
+      // The keyboard grows and iOS sends no event for it (task 80903e4b).
+      await move({ innerHeight: 800, offsetTop: 0, height: 360, silent: true });
+      await waitFor(() => void checkBox(view, banner, banner, 360), {
+        // Without the page's whole DOM in the message.
+        onTimeout: (error) => error,
+      });
 
       // The Home Screen app's keyboard: the window shrinks too, and WebKit
       // reports an offsetTop the shrunk window cannot hold (e829a1b56).

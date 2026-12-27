@@ -63,7 +63,7 @@ export function OutboxRows({
         marginBottom: 8,
         maxHeight: isMobile ? 200 : 240,
         overflowY: "auto",
-        // In the composer's flex column only the asks stack gives way.
+        // It scrolls by itself; in the composer's column others give way.
         flexShrink: 0,
       }}
     >

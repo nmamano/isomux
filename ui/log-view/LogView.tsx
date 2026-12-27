@@ -26,6 +26,7 @@ import { sendFailureText } from "../send-failure.ts";
 import type { AgentSettingsSection } from "../components/EditAgentDialog.tsx";
 import { sessionResumeLabel } from "../../shared/session-label.ts";
 import { useAppState, useDispatch, useFeatures } from "../store.tsx";
+import { composerAboveStyle } from "./composer-above.ts";
 import { PINNED_BAR_HEIGHT } from "./pinned-message.ts";
 import { ChatTranscript, useChatTranscript } from "./ChatTranscript.tsx";
 import { citationBlock, insertCite } from "./cite.ts";
@@ -349,8 +350,14 @@ export function LogView({
     const h = area?.height ?? null;
     const prev = prevAreaHeight.current;
     prevAreaHeight.current = h;
-    if (h !== null && prev !== null && h < prev && scrollRef.current)
+    if (h === null || prev === null || h >= prev) return;
+    if (scrollRef.current)
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    // The parts above the message row just got lower too: a field in them, as
+    // an open ask's reply, stays in view for the member who types there.
+    const focused = document.activeElement;
+    if (focused?.closest("[data-composer-above]"))
+      focused.scrollIntoView({ block: "nearest" });
   }, [area?.height]);
 
   // Build the full popover's command list with localized descriptions.
@@ -1045,6 +1052,9 @@ export function LogView({
               display: "flex",
               flexDirection: "column",
               position: "relative",
+              // With a full composer above a phone's keyboard this box is
+              // lower than the portrait, which must not cover the composer.
+              overflow: isMobile ? "clip" : undefined,
             }}
           >
             {/* Floating agent portrait: absolute in this wrapper, outside the
@@ -1252,10 +1262,11 @@ export function LogView({
             )}
           </div>
 
-          {/* Input. It shrinks only by the open asks stack, so the textarea
-          stays in the shell however tall the asks are; every other child
-          keeps its content height. The box above keeps the pinned bar's
-          height, always, so the bar never covers the stack's toggle. */}
+          {/* Input. The message row never shrinks, so it stays in the shell
+          whatever stands above it: on a phone the box of those parts gives
+          way, on a desktop only the open asks stack. The box above the input
+          keeps the pinned bar's height, always, so the bar never covers the
+          stack's toggle. */}
           <div
             ref={composerRef}
             data-chat-composer=""
@@ -1330,39 +1341,43 @@ export function LogView({
             {/* Mounted during a read, so the draft, its files and the mic's
             words stay; nothing in it shows or acts until the read closes. */}
             <div style={{ display: reading ? "none" : "contents" }}>
-              <AsksStack
-                key={agent.id}
-                agentId={agent.id}
-                isMobile={isMobile}
-                maxHeight={
-                  isMobile && visibleHeight != null
-                    ? Math.round(visibleHeight * MOBILE_VISIBLE_SHARE)
-                    : undefined
-                }
-              />
-              <SessionSwapIndicator swapping={agent.sessionSwapping ?? false} />
-              <ComposerNotices
-                editError={editError}
-                showSendError={showSendError}
-                saveError={saveError}
-                voice={voice}
-                isMobile={isMobile}
-              />
-              <QueueChips
-                queue={chatVisibleQueue(agent.queue)}
-                agentId={agent.id}
-                isMobile={isMobile}
-              />
-              <OutboxRows
-                agentId={agent.id}
-                isMobile={isMobile}
-                onEdit={editFailedAttempt}
-              />
-              <StagedAttachments
-                attachments={stagedAttachments}
-                onRemove={removeStaged}
-                isMobile={isMobile}
-              />
+              <div data-composer-above="" style={composerAboveStyle(isMobile)}>
+                <AsksStack
+                  key={agent.id}
+                  agentId={agent.id}
+                  isMobile={isMobile}
+                  maxHeight={
+                    isMobile && visibleHeight != null
+                      ? Math.round(visibleHeight * MOBILE_VISIBLE_SHARE)
+                      : undefined
+                  }
+                />
+                <SessionSwapIndicator
+                  swapping={agent.sessionSwapping ?? false}
+                />
+                <ComposerNotices
+                  editError={editError}
+                  showSendError={showSendError}
+                  saveError={saveError}
+                  voice={voice}
+                  isMobile={isMobile}
+                />
+                <QueueChips
+                  queue={chatVisibleQueue(agent.queue)}
+                  agentId={agent.id}
+                  isMobile={isMobile}
+                />
+                <OutboxRows
+                  agentId={agent.id}
+                  isMobile={isMobile}
+                  onEdit={editFailedAttempt}
+                />
+                <StagedAttachments
+                  attachments={stagedAttachments}
+                  onRemove={removeStaged}
+                  isMobile={isMobile}
+                />
+              </div>
               {(skillsOpen || showSlashMenu) && (
                 <SkillsPopover
                   skills={agentCmds?.skills ?? []}
@@ -1378,7 +1393,12 @@ export function LogView({
               )}
               <div
                 data-chat-input-row=""
-                style={{ display: "flex", alignItems: "flex-start", gap: 8 }}
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: 8,
+                  flexShrink: 0,
+                }}
               >
                 <button
                   onClick={() => fileInputRef.current?.click()}

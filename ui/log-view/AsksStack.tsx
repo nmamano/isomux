@@ -37,6 +37,12 @@ const MAX_HEIGHT_MOBILE = "45vh";
 // iOS does not shrink vh when the keyboard opens, so a vh cap let a tall ask
 // push the chat input below the keyboard (task 589a8f4f).
 export const MOBILE_VISIBLE_SHARE = 0.4;
+// The open stack's header and about two lines of the first ask. Below this the
+// box around it scrolls (composer-above.ts).
+const PHONE_OPEN_MIN_HEIGHT = 64;
+
+// The faded bottom edge while more cards wait below.
+const FADE_PX = 28;
 
 function Chevron({ open, size }: { open: boolean; size: number }) {
   return (
@@ -260,8 +266,7 @@ export function AsksStack({
       </>
     );
 
-  const fade =
-    "linear-gradient(to bottom, black calc(100% - 28px), transparent)";
+  const fade = `linear-gradient(to bottom, black calc(100% - ${FADE_PX}px), transparent)`;
   return (
     <>
       {resultCards}
@@ -271,7 +276,7 @@ export function AsksStack({
           marginBottom: 10,
           display: "flex",
           flexDirection: "column",
-          minHeight: 0,
+          minHeight: isMobile ? PHONE_OPEN_MIN_HEIGHT : 0,
         }}
       >
         <div
@@ -335,6 +340,8 @@ export function AsksStack({
               : MAX_HEIGHT_DESKTOP,
             minHeight: 0,
             overflowY: "auto",
+            // A reply being typed stops above the fade.
+            scrollPaddingBottom: FADE_PX,
             ...(moreBelow ? { maskImage: fade, WebkitMaskImage: fade } : {}),
           }}
         >

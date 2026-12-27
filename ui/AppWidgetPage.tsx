@@ -86,7 +86,7 @@ import { useComposerVoice } from "./hooks/useComposerVoice.ts";
 import { joinSpoken } from "./spoken-punctuation.ts";
 import { MicIcon } from "./components/MicIcon.tsx";
 import { VoiceInputAlert } from "./log-view/VoiceInputAlert.tsx";
-import { visibleArea } from "./visible-area.ts";
+import { followVisibleArea, visibleArea } from "./visible-area.ts";
 
 // setTimeout runs a longer delay at once, and an app session lasts 30 days.
 // A clamped timer fires early only to read the status again; the recheck
@@ -298,15 +298,7 @@ export function usePhonePanelBox(
       const top = Math.max(visibleTop + 8, bottom - share * layout);
       setBox({ top, height: Math.max(0, bottom - top) });
     };
-    update();
-    vv.addEventListener("resize", update);
-    vv.addEventListener("scroll", update);
-    window.addEventListener("resize", update);
-    return () => {
-      vv.removeEventListener("resize", update);
-      vv.removeEventListener("scroll", update);
-      window.removeEventListener("resize", update);
-    };
+    return followVisibleArea(update);
   }, [active, open, dock, share]);
   return active ? box : null;
 }

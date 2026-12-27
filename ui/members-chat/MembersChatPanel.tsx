@@ -70,6 +70,7 @@ import {
 import { isTouchPrimary } from "../touch-primary.ts";
 import { PageNavButton } from "../components/PageNavButton.tsx";
 import { usePageCloseLabel } from "../page-close.tsx";
+import { composerAboveStyle } from "../log-view/composer-above.ts";
 import { PHONE_TOP } from "../safe-area.ts";
 
 // The char counter appears once a draft is this close to the cap.
@@ -1031,7 +1032,10 @@ export function MembersChatPanel({
       <div
         style={{
           position: "relative",
-          flexShrink: 0,
+          // On a phone the box above the message row gives way (composer-above.ts).
+          ...(isMobile
+            ? { display: "flex", flexDirection: "column", minHeight: 0 }
+            : { flexShrink: 0 }),
           padding: isMobile ? "10px 12px 10px 11px" : "10px 18px 10px 11px",
           paddingBottom: isMobile
             ? "calc(10px + env(safe-area-inset-bottom, 0px))"
@@ -1043,47 +1047,6 @@ export function MembersChatPanel({
           transition: "background 0.15s, border-color 0.15s",
         }}
       >
-        {replyingTo && (
-          <div
-            data-members-chat-composer-quote
-            style={{ display: "flex", alignItems: "center", gap: 8 }}
-          >
-            <ReplyQuote
-              reply={{
-                id: replyingTo.id,
-                userName: replyingTo.userName,
-                excerpt: membersChatExcerpt(
-                  replyingTo.content,
-                  replyingTo.attachments,
-                ),
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => setReplyingTo(null)}
-              aria-label={t("membersChat.cancelReply")}
-              title={t("membersChat.cancelReply")}
-              style={{
-                border: "none",
-                background: "transparent",
-                color: "var(--text-muted)",
-                cursor: "pointer",
-                padding: 8,
-              }}
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                aria-hidden="true"
-              >
-                <path d="m4 4 8 8M12 4l-8 8" />
-              </svg>
-            </button>
-          </div>
-        )}
         <input
           ref={fileInputRef}
           type="file"
@@ -1091,34 +1054,153 @@ export function MembersChatPanel({
           style={{ display: "none" }}
           onChange={(e) => addFiles(e.target.files)}
         />
-        {(error || loadFailed) && (
-          <div
-            role="alert"
-            style={{
-              marginBottom: 8,
-              color: "var(--red-text)",
-              fontSize: isMobile ? 12 : 11,
-            }}
-          >
-            {error ? errorText(error, t) : t("membersChat.loadFailed")}
-            {loadFailed && onRetry && (
+        <div data-composer-above="" style={composerAboveStyle(isMobile)}>
+          {replyingTo && (
+            <div
+              data-members-chat-composer-quote
+              style={{ display: "flex", alignItems: "center", gap: 8 }}
+            >
+              <ReplyQuote
+                reply={{
+                  id: replyingTo.id,
+                  userName: replyingTo.userName,
+                  excerpt: membersChatExcerpt(
+                    replyingTo.content,
+                    replyingTo.attachments,
+                  ),
+                }}
+              />
               <button
-                onClick={onRetry}
+                type="button"
+                onClick={() => setReplyingTo(null)}
+                aria-label={t("membersChat.cancelReply")}
+                title={t("membersChat.cancelReply")}
                 style={{
-                  marginLeft: 8,
-                  padding: "8px 12px",
-                  background: "var(--bg-code)",
-                  color: "var(--text-primary)",
-                  border: "1px solid var(--border)",
-                  borderRadius: 6,
+                  border: "none",
+                  background: "transparent",
+                  color: "var(--text-muted)",
                   cursor: "pointer",
+                  padding: 8,
                 }}
               >
-                {t("membersChat.retry")}
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  aria-hidden="true"
+                >
+                  <path d="m4 4 8 8M12 4l-8 8" />
+                </svg>
               </button>
-            )}
-          </div>
-        )}
+            </div>
+          )}
+          {(error || loadFailed) && (
+            <div
+              role="alert"
+              style={{
+                marginBottom: 8,
+                color: "var(--red-text)",
+                fontSize: isMobile ? 12 : 11,
+              }}
+            >
+              {error ? errorText(error, t) : t("membersChat.loadFailed")}
+              {loadFailed && onRetry && (
+                <button
+                  onClick={onRetry}
+                  style={{
+                    marginLeft: 8,
+                    padding: "8px 12px",
+                    background: "var(--bg-code)",
+                    color: "var(--text-primary)",
+                    border: "1px solid var(--border)",
+                    borderRadius: 6,
+                    cursor: "pointer",
+                  }}
+                >
+                  {t("membersChat.retry")}
+                </button>
+              )}
+            </div>
+          )}
+          {!peerRemoved && staged.length > 0 && (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 6,
+                marginBottom: 8,
+              }}
+            >
+              {staged.map((att) => (
+                <div
+                  key={att.id}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "4px 8px",
+                    borderRadius: 6,
+                    background: att.error ? "var(--red-bg)" : "var(--bg-hover)",
+                    border: `1px solid ${att.error ? "var(--red)" : "var(--border)"}`,
+                    fontSize: isMobile ? 13 : 11,
+                    fontFamily: "var(--font-ui)",
+                    color: att.error
+                      ? "var(--red-text)"
+                      : "var(--text-secondary)",
+                    maxWidth: "100%",
+                  }}
+                >
+                  {att.mediaType.startsWith("image/")
+                    ? "🖼️"
+                    : att.mediaType === "application/pdf"
+                      ? "📄"
+                      : "📎"}
+                  <span
+                    style={{
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      maxWidth: 150,
+                    }}
+                  >
+                    {att.originalName}
+                  </span>
+                  {att.uploading && (
+                    <span style={{ color: "var(--text-ghost)" }}>
+                      {t("membersChat.uploading")}
+                    </span>
+                  )}
+                  {att.error && (
+                    <span style={{ fontSize: isMobile ? 11 : 10 }}>
+                      {errorText(att.error, t)}
+                    </span>
+                  )}
+                  <button
+                    onClick={() =>
+                      setStaged((prev) => prev.filter((s) => s.id !== att.id))
+                    }
+                    style={{
+                      background: "none",
+                      border: "none",
+                      color: att.error
+                        ? "var(--red-text)"
+                        : "var(--text-ghost)",
+                      cursor: "pointer",
+                      padding: "0 2px",
+                      fontSize: 14,
+                      lineHeight: 1,
+                      flexShrink: 0,
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
         {peerRemoved ? (
           <div
             data-peer-removed=""
@@ -1132,85 +1214,15 @@ export function MembersChatPanel({
           </div>
         ) : (
           <>
-            {staged.length > 0 && (
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  gap: 6,
-                  marginBottom: 8,
-                }}
-              >
-                {staged.map((att) => (
-                  <div
-                    key={att.id}
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 6,
-                      padding: "4px 8px",
-                      borderRadius: 6,
-                      background: att.error
-                        ? "var(--red-bg)"
-                        : "var(--bg-hover)",
-                      border: `1px solid ${att.error ? "var(--red)" : "var(--border)"}`,
-                      fontSize: isMobile ? 13 : 11,
-                      fontFamily: "var(--font-ui)",
-                      color: att.error
-                        ? "var(--red-text)"
-                        : "var(--text-secondary)",
-                      maxWidth: "100%",
-                    }}
-                  >
-                    {att.mediaType.startsWith("image/")
-                      ? "🖼️"
-                      : att.mediaType === "application/pdf"
-                        ? "📄"
-                        : "📎"}
-                    <span
-                      style={{
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                        maxWidth: 150,
-                      }}
-                    >
-                      {att.originalName}
-                    </span>
-                    {att.uploading && (
-                      <span style={{ color: "var(--text-ghost)" }}>
-                        {t("membersChat.uploading")}
-                      </span>
-                    )}
-                    {att.error && (
-                      <span style={{ fontSize: isMobile ? 11 : 10 }}>
-                        {errorText(att.error, t)}
-                      </span>
-                    )}
-                    <button
-                      onClick={() =>
-                        setStaged((prev) => prev.filter((s) => s.id !== att.id))
-                      }
-                      style={{
-                        background: "none",
-                        border: "none",
-                        color: att.error
-                          ? "var(--red-text)"
-                          : "var(--text-ghost)",
-                        cursor: "pointer",
-                        padding: "0 2px",
-                        fontSize: 14,
-                        lineHeight: 1,
-                        flexShrink: 0,
-                      }}
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+            <div
+              data-chat-input-row=""
+              style={{
+                display: "flex",
+                alignItems: "flex-start",
+                gap: 8,
+                flexShrink: 0,
+              }}
+            >
               <button
                 onClick={() => fileInputRef.current?.click()}
                 style={composerToolBtn}

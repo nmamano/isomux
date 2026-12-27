@@ -345,7 +345,12 @@ builds and executes the extension bundle against a fake Chrome API.
 `scripts/build-browser-extension.test.ts` fails when the build differs from
 the version recorded in `browser-extension/dist-fingerprint.json`.
 
-The real-Chrome checks are the opt-in `server/browser-extension-*.live.test.ts`
+`ui/phone-composer.live.test.ts` checks in real Chrome that a phone's message
+row stays whole above the keyboard. Run it by hand after a change to a chat's
+composer: `ISOMUX_TEST_LIVE=1 bun test ./ui/phone-composer.live.test.ts`. It
+spends no credits.
+
+The browser extension's checks are the opt-in `server/browser-extension-*.live.test.ts`
 files, with a new profile and no real accounts. They need
 `/usr/bin/google-chrome` with the CDP `Extensions.loadUnpacked` command and
 `xvfb-run`. Run each file alone:

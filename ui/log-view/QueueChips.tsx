@@ -16,6 +16,11 @@ import { SenderDevice, messagingSenderLabel } from "./message-sender.tsx";
 import { QueueChipText } from "./QueueChipText.tsx";
 import { sendQueueNow } from "./send-now.ts";
 
+// Above a phone's keyboard the list gives way down to about one message, with
+// the header (20) and the gap (6) on top of it.
+const PHONE_LIST_MIN_HEIGHT = 44;
+const PHONE_MIN_HEIGHT = 20 + 6 + PHONE_LIST_MIN_HEIGHT;
+
 export function QueueChips({
   queue,
   agentId,
@@ -39,6 +44,9 @@ export function QueueChips({
         flexDirection: "column",
         gap: 6,
         marginBottom: 8,
+        minHeight: isMobile ? PHONE_MIN_HEIGHT : undefined,
+        // Before an ask the member opened: its reply field needs the space.
+        flexShrink: isMobile ? 4 : undefined,
       }}
     >
       <div
@@ -85,6 +93,7 @@ export function QueueChips({
           // Keep the textarea reachable when many messages are queued. The cap
           // is 50 server-side so this can grow tall; constrain and scroll.
           maxHeight: isMobile ? 200 : 240,
+          minHeight: isMobile ? PHONE_LIST_MIN_HEIGHT : undefined,
           overflowY: "auto",
         }}
       >
