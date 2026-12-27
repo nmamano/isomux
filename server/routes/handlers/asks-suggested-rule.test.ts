@@ -11,6 +11,8 @@
 import { describe, expect, it } from "bun:test";
 import type { AsksDeps } from "./asks.ts";
 import type { AskClosure, AskEntry, AskStep } from "../../../shared/types.ts";
+import { type Identity } from "../../identity/index.ts";
+import { agentCapabilities } from "../../policy/capabilities.ts";
 import type { AskChange } from "../../asks.ts";
 import { rig } from "../../test-support/ask-routes-fixture.ts";
 
@@ -440,5 +442,75 @@ describe("a rule where none may go", () => {
       );
     expect([t.dispatched, t.delivered]).toEqual([[], []]);
     expect(t.store.get(id)?.simplifyRequestedAt).toBeUndefined();
+  });
+});
+describe("the rule stage's satisfied step", () => {
+  // The ask after the member's "You do it" answer: open at the rule stage.
+  const ruleStage = (id: string): AskEntry =>
+    stored(id, {
+      automateRequest: {
+        at: 2,
+        words: "You do it",
+        answer: { outcome: "replied", text: "You do it", at: 3 },
+      },
+    });
+  const sentStep = {
+    kind: "instructions-line",
+    scope: "member",
+    line: LINE,
+    targetId: "u1",
+  } as AskStep;
+  const agentIdentity: Identity = {
+    scope: "agent",
+    userId: "u1",
+    agentId: "a1",
+    role: "member",
+    capabilities: agentCapabilities(false),
+  };
+
+  function editRig(held: boolean) {
+    return ruleRig(
+      {
+        steps: {
+          check: async () => ({ ok: true, step: sentStep }),
+          isStepDone: async () => held,
+        },
+      },
+      [ruleStage("abcd0042")],
+    );
+  }
+
+  // The agent's edit: the route passes its own ask finder.
+  const callEdit = (t: ReturnType<typeof editRig>, id: string) =>
+    t.outcome(
+      t.handlers["agents.editAsk"]({
+        ...t.ctx(),
+        identity: agentIdentity,
+        params: { id: "a1", askId: id },
+        body: { step: sentStep },
+      }),
+    );
+
+  it("the agent attaches a rule whose line the instructions already hold: the ask closes as done with the rule, and no save route runs", async () => {
+    const t = editRig(true);
+    const id = "abcd0042";
+    expect(await callEdit(t, id)).toBe("json 200");
+    // No save route: the line is already in the instructions.
+    expect(t.routed).toEqual([]);
+    expect(t.dispatched).toEqual([]);
+    expect(t.store.get(id)).toBeNull();
+    expect(t.closures.map((c) => [c.outcome, c.rule])).toEqual([
+      ["replied", LINE],
+    ]);
+  });
+
+  it("a rule whose line does not hold yet: the ask stays open with the step, as before", async () => {
+    const t = editRig(false);
+    const id = "abcd0042";
+    expect(await callEdit(t, id)).toBe("json 200");
+    expect(t.store.get(id)?.step).toEqual(sentStep);
+    expect(t.closures).toEqual([]);
+    expect(t.routed).toEqual([]);
+    expect(t.dispatched).toEqual([]);
   });
 });

@@ -810,6 +810,52 @@ export function askWrites(deps: AsksDeps, context: AskHandlerContext) {
     // An answer on its way closes the ask by its id: an edit now would take
     // the answer to the text before it (task 41d23a98).
     if (delivering.has(askId)) return answerOnItsWay(actor ? "app" : "agent");
+    // The rule stage's last act: the agent attaches an instructions-line
+    // step whose line the target instructions already hold — it acted
+    // before editing, as the rule stage asks. The ask then closes as done
+    // with the rule saved: left open, it pins a card whose only offer is a
+    // save that is already true, until the member taps or the agent deletes.
+    if (
+      step &&
+      step.kind === "instructions-line" &&
+      atRuleStage(prev) &&
+      prev.step === undefined
+    ) {
+      const satisfied = await deps.steps.isStepDone({ ...prev, step });
+      if (satisfied) {
+        // The step goes on the entry first, so the close's record carries
+        // the rule (askClosureFor reads the entry's step).
+        const edited = store.edit(
+          askId,
+          prompt ?? prev.prompt,
+          body.link === "" ? null : (body.link as string | undefined),
+          options,
+          resolved.affordances,
+          recommended,
+          priority,
+          actor,
+          {
+            recommendedTag: tag.recommendedTag,
+            recommendedText: tag.recommendedText,
+            automateText: automateText.automateText,
+            automateScope: automateText.automateScope,
+            step,
+          },
+        );
+        if (!edited) return notFound();
+        try {
+          const closed = store.remove(askId, { outcome: "done" });
+          if (closed) return ok(wire(closed));
+          return notFound();
+        } catch (err) {
+          console.error(
+            `[asks] ${askId}'s satisfied rule could not close its ask:`,
+            err,
+          );
+          return ok(wire(edited));
+        }
+      }
+    }
     const entry = store.edit(
       askId,
       prompt ?? prev.prompt,
