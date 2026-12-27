@@ -86,9 +86,21 @@ const ASK: AskEntry = {
   updatedAt: 1,
 };
 
+// Opens the read of a past conversation over the chat, through the store.
+let openRead: () => void = () => {};
+
 function Page({ asks }: { asks: AskEntry[] }) {
   const state = useAppState();
   const dispatch = useDispatch();
+  useEffect(() => {
+    openRead = () =>
+      dispatch({
+        type: "session_read_sent",
+        agentId: agent.id,
+        sessionId: "sess-past",
+        requestId: "read0001",
+      });
+  }, [dispatch]);
   useEffect(() => {
     dispatch({ type: "asks_loaded", entries: asks, revision: 0 });
   }, [dispatch, asks]);
@@ -395,6 +407,29 @@ it("on an iPhone with the asks stack open, the pill sits just above the message 
     ];
     expect(pills.length).toBe(1);
     expect(pillBox(pills[0])).toEqual(fromChat);
+  } finally {
+    cleanup();
+  }
+});
+
+// The selection stays in the chat under the read: a press on the pill would
+// put it in a draft the member does not see.
+it("a read of a past conversation over the chat hides the pill of the chat's selection", async () => {
+  const { view, cleanup } = await selectOn({
+    coarse: true,
+    userAgent: IPHONE,
+    platform: "iPhone",
+  });
+  try {
+    expect(pill() === null).toBe(false);
+    await act(async () => openRead());
+    await settle();
+    expect(view.container.querySelectorAll("[data-session-read]").length).toBe(
+      1,
+    );
+    // The selection did not go away by itself.
+    expect(window.getSelection()!.toString()).toBe(REPLY);
+    expect(pill() === null).toBe(true);
   } finally {
     cleanup();
   }

@@ -25,6 +25,7 @@ const { LogView } = await import("./LogView.tsx");
 const { StateCtx, StoreProvider, useAppState } = await import("../store.tsx");
 const { setApiShim } = await import("../api.ts");
 const { setShim, connect } = await import("../ws.ts");
+const { fakeGeometry } = await import("../test-support/scroll-geometry.ts");
 setShim(() => {});
 afterAll(() => {
   connect(
@@ -123,32 +124,6 @@ const px = (value: string) => {
   const match = /(-?\d+(?:\.\d+)?)px/.exec(value);
   return match ? Number(match[1]) : null;
 };
-
-// The log scroller with a fake geometry: every scrollTop write is recorded.
-function fakeGeometry(scroller: HTMLElement) {
-  const geometry = { scrollTop: 0, scrollHeight: 1000, clientHeight: 200 };
-  const writes: number[] = [];
-  Object.defineProperty(scroller, "scrollTop", {
-    configurable: true,
-    get: () => geometry.scrollTop,
-    set: (value: number) => {
-      writes.push(value);
-      geometry.scrollTop = Math.min(
-        value,
-        geometry.scrollHeight - geometry.clientHeight,
-      );
-    },
-  });
-  Object.defineProperty(scroller, "scrollHeight", {
-    configurable: true,
-    get: () => geometry.scrollHeight,
-  });
-  Object.defineProperty(scroller, "clientHeight", {
-    configurable: true,
-    get: () => geometry.clientHeight,
-  });
-  return { geometry, writes };
-}
 
 const realPause = (ms: number) =>
   act(async () => {

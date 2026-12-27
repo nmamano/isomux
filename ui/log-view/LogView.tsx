@@ -42,6 +42,7 @@ import { OutboxRows } from "./OutboxRows.tsx";
 import { AsksStack, MOBILE_VISIBLE_SHARE } from "./AsksStack.tsx";
 import { useSwipeLeftRight } from "../hooks/useSwipeLeftRight.ts";
 import { getDevice } from "../device-settings.ts";
+import { selectionInside, useChatFollow } from "./use-chat-follow.ts";
 import { useSelectionCite } from "./useSelectionCite.ts";
 import { CiteSelectionButton } from "./CiteSelectionButton.tsx";
 import {
@@ -95,6 +96,7 @@ import {
   openSessionRead,
   previousSession,
   SessionReadComposer,
+  SESSION_READ_LAYER,
   SessionReadView,
   useSessionReadResend,
 } from "./previous-conversation.tsx";
@@ -105,17 +107,6 @@ import {
 
 // The composer's list when the draft has no attachments.
 const NO_ATTACHMENTS: DraftAttachment[] = [];
-
-// True when the member has a text selection inside el.
-function selectionInside(el: HTMLElement): boolean {
-  const sel = window.getSelection();
-  return !!(
-    sel &&
-    !sel.isCollapsed &&
-    sel.anchorNode &&
-    el.contains(sel.anchorNode)
-  );
-}
 
 export function LogView({
   agent,
@@ -170,7 +161,15 @@ export function LogView({
     noTranslate: false,
   };
   const inboxAction = useInboxNavAction(onOpenInbox, agent.id);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const liveFollow = useChatFollow();
+  const {
+    scrollRef,
+    following: autoScroll,
+    setFollowing: setAutoScroll,
+    attach: attachLive,
+  } = liveFollow;
+  // The scroll of a previous conversation while it is open for reading.
+  const readFollow = useChatFollow();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const {
@@ -224,15 +223,6 @@ export function LogView({
     text = voice.reconcileEdit(text);
     dispatch({ type: "set_draft", agentId: agent.id, text });
   }
-  // Whether the view follows the bottom. The ref mirrors the state for the
-  // image load listener and the resize observer below, which must see the
-  // member's latest scroll, not the value from the render that created them.
-  const [autoScroll, setAutoScrollState] = useState(true);
-  const followRef = useRef(true);
-  const setAutoScroll = useCallback((follow: boolean) => {
-    followRef.current = follow;
-    setAutoScrollState(follow);
-  }, []);
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [slashMenuDismissed, setSlashMenuDismissed] = useState(false);
   const topic = useTopicEditor(agent, logs);
@@ -289,37 +279,15 @@ export function LogView({
     onSwipeRight ?? (() => {}),
     isMobile,
   );
-  // An image that loads late, or a scroller that shrinks (the composer),
-  // moves the bottom with no logs change and no scroll event. Follow those
-  // here: Safari before 27 has no scroll anchoring, and there the view stayed
-  // where the old bottom was. Other growth is left alone: a card the member
-  // expands at the bottom must open downward, not scroll away.
-  const stopFollowingResizesRef = useRef<(() => void) | null>(null);
   const messagesRef: RefCallback<HTMLDivElement> = useCallback(
     (node: HTMLDivElement | null) => {
-      scrollRef.current = node;
+      attachLive(node);
       swipeRef(node);
-      stopFollowingResizesRef.current?.();
-      stopFollowingResizesRef.current = null;
-      if (!node) return;
-      const pin = () => {
-        if (!followRef.current || selectionInside(node)) return;
-        node.scrollTop = node.scrollHeight;
-      };
-      // load does not bubble; a capture listener sees every image inside.
-      node.addEventListener("load", pin, true);
-      const observer =
-        typeof ResizeObserver === "undefined" ? null : new ResizeObserver(pin);
-      observer?.observe(node);
-      stopFollowingResizesRef.current = () => {
-        node.removeEventListener("load", pin, true);
-        observer?.disconnect();
-      };
     },
     // useSwipeLeftRight returns a stable callback (memoized internally), so
     // omitting swipeRef from deps is safe.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
+    [attachLive],
   );
 
   // Dismiss edit textarea when agent is no longer idle (e.g. another tab sent a message)
@@ -357,7 +325,7 @@ export function LogView({
     const focused = document.activeElement;
     if (focused?.closest("[data-composer-above]"))
       focused.scrollIntoView({ block: "nearest" });
-  }, [area?.height]);
+  }, [area?.height, scrollRef]);
 
   // Build the full popover's command list with localized descriptions.
   const agentCmds = slashCommands.get(agent.id);
@@ -425,7 +393,7 @@ export function LogView({
         el.scrollTop = el.scrollHeight;
       });
     });
-  }, [logs, autoScroll, agent.state]);
+  }, [logs, autoScroll, agent.state, scrollRef]);
 
   // Auto-resize textarea and place cursor at end when draft is restored
   useEffect(() => {
@@ -453,6 +421,10 @@ export function LogView({
     placeComposerCaret(ta, composerFocusCaret, isMobile);
   }, [composerFocusCaret, agent.id, dispatch, isMobile]);
 
+  const sessionRead = sessionReads.get(agent.id);
+  // While a past conversation is open for reading, the composer is read only.
+  const reading = sessionRead !== undefined;
+
   // Cite-from-selection: when the member highlights text in the chat log, show
   // a floating "Cite" pill that inserts the selection into the draft as a
   // triple-quoted block. citeMode says where the pill goes on this device:
@@ -464,22 +436,13 @@ export function LogView({
   // selection-only, with the chat's existing scroll path owning geometry
   // invalidation.
   const chatCiteMode = useMemo(() => citeModeHere(), []);
-  const citeEnabled = chatCiteMode !== null && !editingLogEntryId;
+  // A read covers the live chat, and the pill of a selection still in it.
+  const citeEnabled = chatCiteMode !== null && !editingLogEntryId && !reading;
   const { cite, clearCite } = useSelectionCite(scrollRef, citeEnabled);
 
-  const lastScrollTopRef = useRef(0);
   function handleScroll() {
     if (!scrollRef.current) return;
-    const { scrollTop, scrollHeight, clientHeight } = scrollRef.current;
-    // Only a move up leaves the bottom. Content that grew between a pin and
-    // its scroll event (an image loading) widens the gap without moving the
-    // view up, and the image load listener re-pins it.
-    const movedUp = scrollTop < lastScrollTopRef.current;
-    lastScrollTopRef.current = scrollTop;
-    setAutoScroll(
-      scrollHeight - scrollTop - clientHeight < 50 ||
-        (followRef.current && !movedUp),
-    );
+    liveFollow.onScroll();
     recomputePinned();
     // Hide cite pill when the chat scrolls - its cached viewport rect goes
     // stale and `selectionchange` won't fire for a pure scroll. The hook
@@ -529,9 +492,6 @@ export function LogView({
     };
   }, [agent.id, firstEntryId, dispatch]);
   const sessionsData = sessionsList.get(agent.id);
-  const sessionRead = sessionReads.get(agent.id);
-  // While a past conversation is open for reading, the composer is read only.
-  const reading = sessionRead !== undefined;
   const sessionReadRef = useRef(sessionRead);
   useEffect(() => {
     sessionReadRef.current = sessionRead;
@@ -954,6 +914,9 @@ export function LogView({
   }
   handleSendRef.current = handleSend;
 
+  // The scroller the jump-to-bottom button follows: the one in view.
+  const jumpFollow = reading ? readFollow : liveFollow;
+
   return (
     <div
       ref={panels.shellRef}
@@ -1237,6 +1200,7 @@ export function LogView({
             {sessionRead && (
               <SessionReadView
                 read={sessionRead}
+                follow={readFollow}
                 session={
                   sessionsData?.sessions.find(
                     (s) => s.sessionId === sessionRead.sessionId,
@@ -1286,16 +1250,10 @@ export function LogView({
             {/* Scroll to bottom - anchored above the composer's top edge so it
             can never overlap the input controls, no matter how tall the
             composer grows (multiline draft, queue chips, attachments). */}
-            {!autoScroll && !sessionRead && (
+            {!jumpFollow.following && (
               <button
                 data-jump-to-bottom=""
-                onClick={() => {
-                  if (scrollRef.current) {
-                    scrollRef.current.scrollTop =
-                      scrollRef.current.scrollHeight;
-                  }
-                  setAutoScroll(true);
-                }}
+                onClick={jumpFollow.toBottom}
                 style={{
                   position: "absolute",
                   bottom: `calc(100% + ${JUMP_GAP}px)`,
@@ -1312,7 +1270,7 @@ export function LogView({
                   alignItems: "center",
                   justifyContent: "center",
                   boxShadow: "0 2px 8px rgba(0,0,0,0.3)",
-                  zIndex: 5,
+                  zIndex: reading ? SESSION_READ_LAYER + 1 : 5,
                   transition: "opacity 0.15s",
                 }}
                 title={i18n.t("logView.scrollToBottom")}

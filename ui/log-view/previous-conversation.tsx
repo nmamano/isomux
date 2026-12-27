@@ -3,7 +3,7 @@
 // read only. The agent does not see it. The read lives in the store
 // (sessionReads), so App's Escape and Back can close it too.
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo } from "react";
 import { sessionResumeLabel } from "../../shared/session-label.ts";
 import { formatDateTime } from "../../shared/i18n/time.ts";
 import type { SessionInfo } from "../../shared/types.ts";
@@ -22,6 +22,7 @@ import {
   PreviousConversationContext,
   PreviousConversationLink,
 } from "./previous-conversation-link.tsx";
+import type { ChatFollow } from "./use-chat-follow.ts";
 
 export { PreviousConversationContext };
 
@@ -143,6 +144,10 @@ export function SessionReadComposer({
   );
 }
 
+/** The read view's layer: over the pinned line and the floating portrait too.
+ *  The jump-to-bottom button goes one above it. */
+export const SESSION_READ_LAYER = 11;
+
 /** The read view of a past session: over the live chat in the same pane,
  *  which stays laid out under it. A banner with its title and date, the
  *  link to the session before it, then the session's entries with no
@@ -150,12 +155,14 @@ export function SessionReadComposer({
  *  abort). */
 export function SessionReadView({
   read,
+  follow,
   session,
   before,
   onOpen,
   isMobile,
 }: {
   read: SessionRead;
+  follow: ChatFollow;
   // The session read, from the sessions list; null while the list is not in.
   session: SessionInfo | null;
   // The session before it; null for the oldest.
@@ -167,7 +174,7 @@ export function SessionReadView({
   const untitled = t("common.untitledConversation");
   const entries = read.entries;
   const view = useChatTranscript(entries, false);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const { attach, onScroll, toBottom } = follow;
   const hasCarried = entries.some(
     (e) => e.kind === "system" && e.metadata?.carriedReply === true,
   );
@@ -181,22 +188,22 @@ export function SessionReadView({
         : null,
     [before, untitled, onOpen],
   );
-  // Opens at the end of the conversation, as a chat does.
+  // Opens at the end of the conversation, as a chat does. Before the paint: the
+  // read before it can have left the jump-to-bottom button on.
   const done = read.state === "complete";
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (done && el) el.scrollTop = el.scrollHeight;
-  }, [done, read.requestId]);
+  useLayoutEffect(() => {
+    toBottom();
+  }, [done, read.requestId, toBottom]);
   const title = session ? sessionResumeLabel(session, untitled) : untitled;
   return (
     <div
       data-session-read={read.sessionId}
-      ref={scrollRef}
+      ref={attach}
+      onScroll={onScroll}
       style={{
         position: "absolute",
         inset: 0,
-        // Over the pinned line and the floating portrait too.
-        zIndex: 11,
+        zIndex: SESSION_READ_LAYER,
         overflowY: "auto",
         overflowX: "hidden",
         padding: isMobile ? "0 12px 12px" : "0 24px 16px",

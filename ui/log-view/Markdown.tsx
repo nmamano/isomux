@@ -406,6 +406,13 @@ let katexPromise: Promise<typeof import("katex").default> | null = null;
 // counter (rather than Date.now() + index) keeps every render unique even if
 // many Markdown components mount on the same tick.
 let mermaidIdCounter = 0;
+
+/** A diagram or math that draws after its message grows as a late image does.
+ *  Say so with an image's event: a chat at its end stays there on it
+ *  (use-chat-follow.ts). */
+function announceLateDraw(el: HTMLElement): void {
+  el.dispatchEvent(new Event("load"));
+}
 function getMermaid() {
   if (!mermaidPromise) {
     const load = import("mermaid").then((mod) => {
@@ -804,6 +811,8 @@ export function Markdown({
               msg,
               sources[i],
             );
+          } finally {
+            announceLateDraw(node);
           }
         }
       })
@@ -817,6 +826,13 @@ export function Markdown({
       setLost([]);
     };
   }, [html, i18n]);
+
+  // React draws a lost diagram's Reload line and source after setLost, later
+  // than the draw loop's own announcement.
+  useLayoutEffect(() => {
+    if (lost.length > 0 && containerRef.current)
+      announceLateDraw(containerRef.current);
+  }, [lost]);
 
   useEffect(() => {
     const root = containerRef.current;
@@ -845,6 +861,7 @@ export function Markdown({
             node.dataset.processed = "";
           }
         }
+        announceLateDraw(root);
       })
       .catch(() => {
         // Keep every source visible when the lazy chunk cannot load.

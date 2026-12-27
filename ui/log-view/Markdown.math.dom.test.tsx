@@ -6,21 +6,8 @@ setUpDomTestFile();
 const { render, waitFor } = await import("@testing-library/react");
 const { Markdown } = await import("./Markdown.tsx");
 const { onLanguage } = await import("../test-support/language-fixture.tsx");
-
-function skipStylesheetFetch() {
-  const settings = (
-    window as unknown as {
-      happyDOM: {
-        settings: {
-          disableCSSFileLoading: boolean;
-          handleDisabledFileLoadingAsSuccess: boolean;
-        };
-      };
-    }
-  ).happyDOM.settings;
-  settings.disableCSSFileLoading = true;
-  settings.handleDisabledFileLoadingAsSuccess = true;
-}
+const { skipStylesheetFetch } =
+  await import("../test-support/skip-stylesheet.ts");
 
 it("lazy-loads styled, accessible KaTeX for inline and display math", async () => {
   skipStylesheetFetch();
