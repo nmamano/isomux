@@ -42,6 +42,14 @@ function captureConsole(): string[] {
   return lines;
 }
 
+// The lines that say a reading went from one model to the other.
+const modelChanges = (lines: string[]) =>
+  lines.filter((line) =>
+    [VOICE_SPEAK_MODEL, VOICE_SPEAK_SECOND_MODEL].every((model) =>
+      line.includes(model),
+    ),
+  );
+
 // --- Google's side ------------------------------------------------------------
 
 const event = (type: string, data: object) =>
@@ -352,6 +360,11 @@ it("names each refusal before the first audio, asks again only after an outage, 
         name,
         result: { status: answer.status },
       });
+    // Logged at the change, so also when the second model refuses too.
+    expect({ name, changes: modelChanges(lines).length }).toEqual({
+      name,
+      changes: failure === "quotaReached" ? 1 : 0,
+    });
     const everything = JSON.stringify(result) + lines.join("\n");
     expect({ name, leak: everything.includes("isomux-private") }).toEqual({
       name,
@@ -380,7 +393,8 @@ it("reads the text when the second request after an outage works", async () => {
 });
 
 // Each model has a limit of its own.
-it("a used-up limit asks the second model for the same reading, and the next reading asks the first again", async () => {
+it("a used-up limit asks the second model for the same reading and logs the change, and the next reading asks the first again", async () => {
+  const lines = captureConsole();
   const g = google([http(429), "stream", "stream"]);
   const finish = async (n: number, result: Promise<SpeakGoogleResult>) => {
     for (let i = 0; i < 200 && g.calls.length <= n; i++) await Bun.sleep(1);
@@ -404,6 +418,12 @@ it("a used-up limit asks the second model for the same reading, and the next rea
     input: [{ content: [{ text: "Two eggs." }] }],
   });
   expect(next).toMatchObject({ model: VOICE_SPEAK_MODEL });
+  // One line for the first reading, and none for the one that did not change.
+  expect(lines).toHaveLength(1);
+  expect(modelChanges(lines)).toHaveLength(1);
+  expect(lines[0]).toMatch(/^"?\[voice\]/);
+  for (const secret of ["Two eggs", KEY, "isomux-private"])
+    expect(lines[0]).not.toContain(secret);
 });
 
 // The 200 is already out, so the event decides, not the HTTP status.

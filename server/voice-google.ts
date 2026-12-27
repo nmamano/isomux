@@ -49,6 +49,9 @@ export function speakGoogle(
     } catch (caught) {
       if (!(caught instanceof SpeechError) || caught.failure !== "quotaReached")
         throw caught;
+      console.log(
+        `[voice] Google speech: ${VOICE_SPEAK_MODEL} is at its limit, asking ${VOICE_SPEAK_SECOND_MODEL}`,
+      );
       return openReading(VOICE_SPEAK_SECOND_MODEL, request, deps, signal);
     }
   };
