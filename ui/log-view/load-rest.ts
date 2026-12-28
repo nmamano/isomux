@@ -15,12 +15,18 @@ import {
 } from "react";
 import type { LogEntry } from "../../shared/types.ts";
 import { loadRestOfLog } from "../agent-log.ts";
+import { useCan } from "../hooks/useCan.ts";
 import { useAppState, useDispatch } from "../store.tsx";
 
-// recent: the chat shows its last entries (or loads them). loadingRest: the
-// whole load runs and the chat shows entries that are not the whole log.
-// complete: the chat shows (or reloads) the whole log.
-export type ChatLevel = "recent" | "loadingRest" | "complete";
+// loading: the first load runs, or is about to be asked, and the chat shows no
+// entry from before it (live entries may show). recent: the chat shows its last
+// entries. loadingRest: the whole load runs and the chat shows entries that are
+// not the whole log. complete: the chat shows (or reloads) the whole log.
+export type ChatLevel = "loading" | "recent" | "loadingRest" | "complete";
+
+/** Whether the chat may have older entries than the ones it shows. */
+export const isPartial = (level: ChatLevel | null): boolean =>
+  level !== null && level !== "complete";
 
 export interface ChatRest {
   // null: no stream, or a server that keeps the connect replay (W2).
@@ -36,13 +42,34 @@ export function useLoadRest(
   agentId: string | null,
   logs: readonly LogEntry[],
 ): ChatRest {
-  const { logStreams, logsComplete, logsOnOpen } = useAppState();
+  const {
+    agents,
+    logs: storeLogs,
+    logStreams,
+    logsComplete,
+    logsOnOpen,
+  } = useAppState();
+  const canRead = useCan("logs", "read");
   const dispatch = useDispatch();
   const stream = agentId ? logStreams.get(agentId) : undefined;
   let level: ChatLevel | null = null;
-  if (logsOnOpen && agentId && stream) {
+  const empty = !agentId || (storeLogs.get(agentId)?.length ?? 0) === 0;
+  if (logsOnOpen && agentId && !stream) {
+    // The effect that asks runs after this commit (useAgentLog).
+    if (canRead && empty && agents.some((agent) => agent.id === agentId))
+      level = "loading";
+  } else if (logsOnOpen && agentId && stream) {
     if (stream.state === "complete" || logsComplete.has(agentId))
       level = "complete";
+    // No older entry can stand above an empty chat.
+    else if (stream.state === "recent" && empty) level = "complete";
+    // Entries are only appended during a load: a first one that came live
+    // means that every one did.
+    else if (
+      stream.state === "loading" &&
+      (logs.length === 0 || stream.live.some((e) => e.id === logs[0].id))
+    )
+      level = "loading";
     else if (stream.state === "loading" && stream.tail === undefined)
       level = "loadingRest";
     else level = "recent";
@@ -50,7 +77,7 @@ export function useLoadRest(
   const loadRest = useCallback(() => {
     if (agentId) loadRestOfLog(dispatch, agentId);
   }, [agentId, dispatch]);
-  const partial = level === "recent" || level === "loadingRest";
+  const partial = isPartial(level);
 
   // D6. While the chat is not whole, the entry at the top of the view and its
   // offset from the container's top are saved at each commit and scroll. When

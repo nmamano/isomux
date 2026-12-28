@@ -11,6 +11,7 @@ import { useI18n } from "../i18n.tsx";
 import { dialogSaveBtn } from "../components/dialog-styles.ts";
 import { send } from "../ws.ts";
 import { newLogRequestId } from "../agent-log.ts";
+import { noteLoadAsked, useLoadWatch } from "../load-watch.ts";
 import {
   useAppState,
   useDispatch,
@@ -58,6 +59,7 @@ export function openSessionRead(
   const requestId = newLogRequestId();
   sentOn.set(requestId, lastSocketGen);
   dispatch({ type: "session_read_sent", agentId, sessionId, requestId });
+  noteLoadAsked();
   send({ type: "open_log", agentId, requestId, sessionId });
   return requestId;
 }
@@ -81,11 +83,13 @@ export function closeSessionRead(
   dispatch({ type: "session_read_closed", agentId });
 }
 
-/** Send the agent's read again after a reconnect, while it still loads. */
+/** Send the agent's read again after a reconnect, while it still loads, and
+ *  watch it (ui/load-watch.ts). */
 export function useSessionReadResend(agentId: string): void {
   const { sessionReads, logSocketGen, logsOnOpen } = useAppState();
   const dispatch = useDispatch();
   const read = sessionReads.get(agentId);
+  useLoadWatch(read?.requestId, read?.state);
   useEffect(() => {
     lastSocketGen = logSocketGen;
   });

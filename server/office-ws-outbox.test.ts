@@ -8,6 +8,7 @@ import {
   OUTBOX_PUMP_BUDGET_BYTES,
   type OutboxSocket,
 } from "./office-ws-outbox.ts";
+import { LOG_ACK_BYTES } from "../shared/log-stream.ts";
 
 // A socket whose Bun-side buffer the test sets by hand. `replies` scripts the
 // send() return values in order; past the script every send returns its length.
@@ -353,7 +354,8 @@ describe("OfficeOutbox background lane", () => {
 // empty while the kernel and the network hold megabytes, so the lane also
 // counts what it sent and the client has not acked (log_ack). In flight stays
 // at most the larger of BACKGROUND_MIN_WINDOW and what the client acked in the
-// last BACKGROUND_TARGET_MS; one frame bigger than that goes alone.
+// last BACKGROUND_TARGET_MS. The client may hold up to LOG_ACK_BYTES with no
+// ack, so with less than that in flight a frame of any size goes.
 describe("OfficeOutbox background window", () => {
   const KB = 1024;
   // Three fit under the floor, a fourth does not.
@@ -408,19 +410,51 @@ describe("OfficeOutbox background window", () => {
     expect(sent).toHaveLength(12);
   });
 
-  it("a frame bigger than the window goes only when nothing is in flight", () => {
+  it("a frame bigger than the window waits while LOG_ACK_BYTES are in flight, and goes under that", () => {
     const { box, s, ack, names } = rig();
     const big = 100 * KB;
-    box.sendBackground(
-      "x",
-      producer([...frames("big", 2, big), ...frames("small", 1, 10 * KB)]).it,
-    );
+    box.sendBackground("x", producer(frames("big", 2, big)).it);
     s.runAll();
     expect(names()).toEqual(["big0"]);
-    ack(big / 2, 10);
+    ack(big - LOG_ACK_BYTES, 10);
     expect(names()).toEqual(["big0"]);
-    ack(big / 2, 20);
+    ack(1, 20);
     expect(names()).toEqual(["big0", "big1"]);
+  });
+
+  // Task e390a963. The client acks per LOG_ACK_BYTES and at the replay's end
+  // (ui/ws-log-ack.dom.test.tsx): the server must not wait for an ack of the
+  // bytes the client holds back, or the chat never loads.
+  it("a replay whose small frames come before a large one arrives whole at a client that acks per LOG_ACK_BYTES", () => {
+    const { box, sent, s, names } = rig();
+    const small = 5 * KB;
+    const large = 60 * KB;
+    // Enabling conditions: the client owes no ack after the small frames, and
+    // the large one does not fit the window with them.
+    expect(2 * small).toBeLessThan(LOG_ACK_BYTES);
+    expect(2 * small + large).toBeGreaterThan(BACKGROUND_MIN_WINDOW);
+    box.sendBackground(
+      "x",
+      producer([
+        ...frames("small", 2, small),
+        ...frames("large", 1, large),
+        "done",
+      ]).it,
+    );
+    let read = 0;
+    let unacked = 0;
+    for (;;) {
+      s.runAll();
+      if (read === sent.length) break;
+      const frame = sent[read++];
+      unacked += frame.length;
+      if (unacked >= LOG_ACK_BYTES || frame === "done") {
+        box.ackBackground(unacked);
+        unacked = 0;
+      }
+    }
+    expect(names()).toEqual(["small0", "small1", "large0", "done"]);
+    expect(box.backlogged).toBe(false);
   });
 
   it("a chat opened while a prefetch waits on the window goes first, and a cancelled producer's frames never go", () => {

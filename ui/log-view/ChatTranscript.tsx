@@ -32,6 +32,7 @@ import { copySelectionAsPlainText } from "./plain-copy.ts";
 import {
   ChatJump,
   ChatLevelContext,
+  isPartial,
   type ChatJumpFn,
   type ChatRest,
   type JumpTarget,
@@ -312,7 +313,7 @@ export function ChatTranscript({
   const outcomes = useMemo(() => secretRequestOutcomes(logs), [logs]);
   const origins = useMemo(() => askOrigins(logs), [logs]);
   const level = rest?.level ?? null;
-  const partial = level === "recent" || level === "loadingRest";
+  const partial = isPartial(level);
 
   // Jumps from links in this transcript (task 9ebe887d slice 3): ring the
   // entry in this surface only. In a chat that is not whole, a target that is
@@ -352,7 +353,7 @@ export function ChatTranscript({
       }
       if (!partial) return;
       pending.current = { target, agent: logs[0]?.agentId };
-      if (level === "recent") rest?.loadRest();
+      if (level !== "loadingRest") rest?.loadRest();
     },
     [resolve, reveal, partial, level, rest, logs],
   );
@@ -409,7 +410,13 @@ export function ChatTranscript({
                           {t("logView.rest.loadOlder")}
                         </button>
                       ) : (
-                        <span>{t("logView.rest.loadingOlder")}</span>
+                        <span>
+                          {t(
+                            level === "loading"
+                              ? "common.loading"
+                              : "logView.rest.loadingOlder",
+                          )}
+                        </span>
                       )}
                     </div>
                   )}

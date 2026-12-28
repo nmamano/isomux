@@ -20,6 +20,12 @@ let connHandler: ConnHandler | null = null;
 const rawListeners = new Set<RawHandler>();
 const binaryListeners = new Set<(data: ArrayBuffer) => void>();
 let socketGen = 0;
+// The last socket that brought its full_state.
+let hydratedGen = -1;
+// The answers to chat loads (ui/load-watch.ts): how many this tab got, and
+// when the last one came on the current socket.
+let answerCount = 0;
+let answerAt: number | null = null;
 let pongTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -129,6 +135,26 @@ function forceReconnect() {
   connect(handler, connHandler ?? undefined);
 }
 
+/** The answers to chat loads: each lane frame of any load, and each refusal.
+ *  `count` is for the tab; `at` (Date.now) is null until one comes on the
+ *  current socket. A count, so an ask and an answer in one ms keep their
+ *  order. */
+export function loadAnswers(): { count: number; at: number | null } {
+  return { count: answerCount, at: answerAt };
+}
+
+/** Whether the current socket brought its full_state. */
+export function socketHydrated(): boolean {
+  return hydratedGen === socketGen;
+}
+
+/** Replace the socket with a new one, also when the link answers. */
+export function renewLink(): void {
+  // The shim has no link to renew (the demo, the DOM tests).
+  if (shimHandler) return;
+  forceReconnect();
+}
+
 function onVisible() {
   if (document.visibilityState !== "visible") return;
   verifyLink();
@@ -197,6 +223,7 @@ export function connect(onMessage: MessageHandler, onConn?: ConnHandler) {
   // A pong grace left from the old socket would replace the new one.
   clearPongTimer();
   const myGen = ++socketGen;
+  answerAt = null;
   if (socket) {
     // Every replacement reports the link down, whatever started it (onclose
     // backoff, heartbeat, verifyLink, connect timeout). The store stays
@@ -255,6 +282,11 @@ export function connect(onMessage: MessageHandler, onConn?: ConnHandler) {
       msg = JSON.parse(data) as ServerMessage;
     } catch {}
     if (msg?.type === "pong") return;
+    if (msg?.type === "full_state") hydratedGen = myGen;
+    if (msg && (laneFrame(msg) || msg.type === "log_open_done")) {
+      answerCount += 1;
+      answerAt = Date.now();
+    }
     // Flow control of the server's background lane: ack every lane frame,
     // before the store sees it, so a frame the store drops as stale is
     // acked too.

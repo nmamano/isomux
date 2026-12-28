@@ -119,28 +119,34 @@ it("a loaded card scrolls at once in the surface that asked, and loads nothing",
   });
 });
 
-it("a card older than the window loads the rest from the surface that asked, and that surface alone scrolls to it, once", async () => {
-  await withScrolls(async (scrolled) => {
-    const { loads, tree } = rig();
-    const view = render(tree([reply], "recent"));
-    // The card is not loaded, and the link still shows.
-    expect(linkIn("two")).not.toBeNull();
-    await act(async () => fireEvent.click(linkIn("two")!));
-    expect(loads).toEqual({ one: 0, two: 1 });
-    view.rerender(tree([reply], "loadingRest"));
-    expect(scrolled).toEqual([]);
-    await act(async () => {
-      view.rerender(tree([call, result, reply], "complete"));
+// "loading": the reply came live during the chat's first load, and the whole
+// load that replaces it shows no older entry yet either (task e390a963).
+for (const [from, during] of [
+  ["recent", "loadingRest"],
+  ["loading", "loading"],
+] as const)
+  it(`at "${from}", a card older than the window loads the rest from the surface that asked, and that surface alone scrolls to it, once`, async () => {
+    await withScrolls(async (scrolled) => {
+      const { loads, tree } = rig();
+      const view = render(tree([reply], from));
+      // The card is not loaded, and the link still shows.
+      expect(linkIn("two")).not.toBeNull();
+      await act(async () => fireEvent.click(linkIn("two")!));
+      expect(loads).toEqual({ one: 0, two: 1 });
+      view.rerender(tree([reply], during));
+      expect(scrolled).toEqual([]);
+      await act(async () => {
+        view.rerender(tree([call, result, reply], "complete"));
+      });
+      expect(scrolled).toEqual(["two:call"]);
+      // A later entry does not scroll again.
+      await act(async () => {
+        view.rerender(tree([call, result, reply, later], "complete"));
+      });
+      expect(scrolled).toEqual(["two:call"]);
+      view.unmount();
     });
-    expect(scrolled).toEqual(["two:call"]);
-    // A later entry does not scroll again.
-    await act(async () => {
-      view.rerender(tree([call, result, reply, later], "complete"));
-    });
-    expect(scrolled).toEqual(["two:call"]);
-    view.unmount();
   });
-});
 
 it("a whole load without the card drops the jump", async () => {
   await withScrolls(async (scrolled) => {

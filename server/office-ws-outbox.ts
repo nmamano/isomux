@@ -27,8 +27,13 @@
 // can still wait in the kernel, a proxy or the network, so the lane also has
 // a window: the client acks the lane frames it received (log_ack), and the
 // lane keeps at most the window sent and not acked (BACKGROUND_MIN_WINDOW).
+// The client holds back an ack until LOG_ACK_BYTES came, so the lane never
+// waits with less than that in flight: that ack might never come.
 //
-// LEAF: no office imports, so the queue is unit-testable with a fake socket.
+// LEAF: no office imports but the wire's constants, so the queue is
+// unit-testable with a fake socket.
+
+import { LOG_ACK_BYTES } from "../shared/log-stream.ts";
 
 // What Bun may hold for this socket before the pump waits for a drain. Low,
 // because a frame that bypasses the queue (the heartbeat pong) waits behind
@@ -146,7 +151,7 @@ export class OfficeOutbox {
   }
 
   // The client's log_ack: `bytes` of lane frames arrived. In flight clamps at
-  // 0. A frame bigger than the window goes only when nothing is in flight.
+  // 0. A frame bigger than the window goes once less than LOG_ACK_BYTES is.
   ackBackground(bytes: number): void {
     if (this.disposed || !Number.isSafeInteger(bytes) || bytes < 0) return;
     const freed = Math.min(bytes, this.inFlight);
@@ -237,11 +242,11 @@ export class OfficeOutbox {
   }
 
   // Whether a lane frame of `bytes` fits the window: in flight stays at most
-  // the window, or nothing is in flight (a frame bigger than the window).
+  // the window, or the client may hold all of it with no ack to send.
   private fits(bytes: number): boolean {
     const since = this.now() - BACKGROUND_TARGET_MS;
     while (this.acks.length > 0 && this.acks[0].at <= since) this.acks.shift();
-    if (this.inFlight === 0) return true;
+    if (this.inFlight < LOG_ACK_BYTES) return true;
     let acked = 0;
     for (const ack of this.acks) acked += ack.bytes;
     return this.inFlight + bytes <= Math.max(BACKGROUND_MIN_WINDOW, acked);

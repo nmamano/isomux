@@ -19,7 +19,7 @@ import { useI18n } from "../i18n.tsx";
 import type { Translator } from "../../shared/i18n/translate.ts";
 import { describeIsomuxRoute } from "./isomux-curl-labels.ts";
 import { isomuxRequestForToolCall } from "./tool-call-groups.ts";
-import { ChatJump, ChatLevelContext } from "./load-rest.ts";
+import { ChatJump, ChatLevelContext, isPartial } from "./load-rest.ts";
 import { jumpToLogEntry } from "./jump-to-entry.ts";
 import { InlineMarkdown } from "../members-chat/InlineMarkdown.tsx";
 import { AskPrompt } from "./AskPrompt.tsx";
@@ -241,8 +241,7 @@ export function AskLink({
   const chatJump = useContext(ChatJump);
   const level = useContext(ChatLevelContext);
   const linked =
-    origin !== undefined ||
-    (chatJump !== null && (level === "recent" || level === "loadingRest"));
+    origin !== undefined || (chatJump !== null && isPartial(level));
   const jump = (event: { currentTarget: Element }) => {
     if (chatJump)
       chatJump(

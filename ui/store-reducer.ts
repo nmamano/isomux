@@ -454,6 +454,10 @@ function reduceAction(state: AppState, action: Action): AppState {
       const needsAttention = new Set(state.needsAttention);
       needsAttention.delete(action.agentId);
       const logsComplete = withoutMark(state.logsComplete, action.agentId);
+      // The server dropped its subscription: a chat of the same agent, back
+      // after a revive, loads again.
+      const logStreams = new Map(state.logStreams);
+      logStreams.delete(action.agentId);
       const sidePanels = new Map(state.sidePanels);
       sidePanels.delete(action.agentId);
       const pendingEditorPaths = new Map(state.pendingEditorPaths);
@@ -467,6 +471,7 @@ function reduceAction(state: AppState, action: Action): AppState {
       return {
         ...state,
         logsComplete,
+        logStreams,
         agents: state.agents.filter((a) => a.id !== action.agentId),
         logs,
         logEntryIds,
@@ -870,16 +875,18 @@ function reduceAction(state: AppState, action: Action): AppState {
       // just-cleared conversation back a moment later.
       const logsReplay = clearStreamInReplay(state.logsReplay, action.agentId);
       // A load in flight goes on (the server restarts it from the new log):
-      // what it buffered belongs to the old conversation.
-      const loading = state.logStreams.get(action.agentId);
-      const logStreams =
-        loading?.state === "loading"
-          ? new Map(state.logStreams).set(action.agentId, {
-              ...loading,
-              replay: [],
-              live: [],
-            })
-          : state.logStreams;
+      // what it buffered belongs to the old conversation. A chat that had its
+      // last entries is whole now: the server sends every entry of the new
+      // conversation after the clear.
+      const stream = state.logStreams.get(action.agentId);
+      const logStreams = stream
+        ? new Map(state.logStreams).set(action.agentId, {
+            ...stream,
+            state: stream.state === "loading" ? "loading" : "complete",
+            replay: [],
+            live: [],
+          })
+        : state.logStreams;
       // A conversation boundary (new-conversation/clear, resume, edit-fork)
       // retires the unread dot everywhere: the dot points at a turn that just
       // got wiped/replaced. Server-broadcast, so ALL connected clients clear

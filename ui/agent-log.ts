@@ -7,15 +7,22 @@
 // earlier open) is kept. loadRestOfLog asks for the whole log. The last
 // unmount while the surface's own load is in flight sends close_log. After a
 // load the subscription stays, so live entries keep the stored log fresh and
-// a reopen sends nothing.
+// a reopen sends nothing. A load on screen that gets no answer is watched
+// (ui/load-watch.ts).
 //
 // Only when the server's last full_state said logsOnOpen (W2): an older
 // server keeps the connect replay, and nothing is sent.
 
 import { useEffect } from "react";
 import { RECENT_TAIL } from "../shared/log-stream.ts";
+import type { AgentInfo } from "../shared/types.ts";
 import { send } from "./ws.ts";
 import { useCan } from "./hooks/useCan.ts";
+import {
+  noteLoadAsked,
+  resetLoadWatchForTests,
+  useLoadWatch,
+} from "./load-watch.ts";
 import {
   useAppState,
   useDispatch,
@@ -62,6 +69,7 @@ export function sendOpenLog(
     requestId,
     ...(tail === undefined ? {} : { tail }),
   });
+  noteLoadAsked();
   send({
     type: "open_log",
     agentId,
@@ -114,12 +122,15 @@ export function loadRestOfLog(
 /** Load the agent's chat while the caller is mounted. Returns the stream's
  *  state, or null when there is no stream (no agent, or not asked yet). */
 export function useAgentLog(agentId: string | null): LogStream["state"] | null {
-  const { logStreams, logsOnOpen, logSocketGen, logsComplete } = useAppState();
+  const { agents, logStreams, logsOnOpen, logSocketGen, logsComplete } =
+    useAppState();
   const dispatch = useDispatch();
+  const listed = agents.some((agent) => agent.id === agentId);
   // A pack without logs would never hear its refusal (log_open_done is a
   // logs push): it asks for nothing.
   const canRead = useCan("logs", "read");
   const stream = agentId ? logStreams.get(agentId) : undefined;
+  useLoadWatch(stream?.requestId, stream?.state);
   // After the cleanups of this commit: an unmount reads the commit before.
   useEffect(() => {
     lastStreams = logStreams;
@@ -158,7 +169,14 @@ export function useAgentLog(agentId: string | null): LogStream["state"] | null {
   const hasStream = stream !== undefined;
   const wasWhole = agentId ? logsComplete.has(agentId) : false;
   useEffect(() => {
-    if (!agentId || !logsOnOpen || !canRead) return;
+    if (!agentId) return;
+    // The server drops the subscription of an agent that goes: a surface
+    // that stays asks again when the agent is back.
+    if (!listed) {
+      ownOpens.delete(agentId);
+      return;
+    }
+    if (!logsOnOpen || !canRead) return;
     // Lazy-loaded state stays as it is: a recent chat loads its rest only
     // when asked (loadRestOfLog).
     if (hasStream) return;
@@ -169,6 +187,7 @@ export function useAgentLog(agentId: string | null): LogStream["state"] | null {
     sendOwnOpen(dispatch, agentId, wasWhole);
   }, [
     agentId,
+    listed,
     logsOnOpen,
     canRead,
     logSocketGen,
@@ -187,13 +206,19 @@ export function mountedLogAgents(): ReadonlySet<string> {
 }
 
 /** Whether a chat on screen has not sent its load on this socket yet: the
- *  prefetch waits for it. A load the server refused does not hold it. */
+ *  prefetch waits for it. A load the server refused does not hold it, nor
+ *  does an agent that is gone. */
 export function mountedLoadPending(
   streams: ReadonlyMap<string, LogStream>,
   socketGen: number,
+  agents: readonly AgentInfo[],
 ): boolean {
   for (const agentId of mounts.keys())
-    if (!streams.has(agentId) && ownOpens.get(agentId)?.socketGen !== socketGen)
+    if (
+      !streams.has(agentId) &&
+      ownOpens.get(agentId)?.socketGen !== socketGen &&
+      agents.some((agent) => agent.id === agentId)
+    )
       return true;
   return false;
 }
@@ -204,4 +229,5 @@ export function resetAgentLogForTests(): void {
   ownOpens.clear();
   lastSocketGen = 0;
   lastLogsOnOpen = false;
+  resetLoadWatchForTests();
 }

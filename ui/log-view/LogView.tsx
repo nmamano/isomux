@@ -1106,7 +1106,8 @@ export function LogView({
                   isMobile={isMobile}
                 />
               )}
-              {logs.length === 0 && (
+              {/* While the first load runs, the transcript's row says so. */}
+              {logs.length === 0 && rest.level !== "loading" && (
                 <div
                   style={{
                     color: "var(--text-ghost)",

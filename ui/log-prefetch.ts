@@ -69,7 +69,8 @@ export function LogPrefetcher({ backOpen }: { backOpen: boolean }): ReactNode {
       const { state: now, backOpen: back } = latest.current;
       if (!now.logsOnOpen || !now.connected) return;
       // A chat on screen that has not sent its load goes first.
-      if (mountedLoadPending(now.logStreams, now.logSocketGen)) return;
+      if (mountedLoadPending(now.logStreams, now.logSocketGen, now.agents))
+        return;
       const mounted = mountedLogAgents();
       const next = nextPrefetchAgent(
         now.agents,
