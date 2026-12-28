@@ -1,10 +1,11 @@
 // Reads the agents' tokens again into logins.json: a restart of the office
-// ends the old ones.
+// ends the old ones. It also starts the stand-in mail server again.
 //
 //   bun scripts/closed-office/tokens-command.ts NAME OUT_DIR
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { asCookie, containers, Office, officeClient } from "./docker.ts";
+import { startMail } from "./doors.ts";
 import { agentToken, type Keep } from "./keep.ts";
 
 const [name, out] = process.argv.slice(2);
@@ -13,7 +14,8 @@ const read = (file: string) =>
   JSON.parse(readFileSync(join(out, file), "utf8"));
 const keep = read("keep.json") as Keep;
 const logins = read("logins.json") as Record<string, unknown>;
-const box = containers(name).office;
+const { office: box } = containers(name);
+await startMail(containers(name));
 const client = officeClient(box);
 const office = new Office(client);
 for (const [role, { id, label }] of Object.entries(keep.agents))

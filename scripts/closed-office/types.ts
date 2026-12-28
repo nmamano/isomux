@@ -17,6 +17,8 @@ export interface SourceRoute {
   area: { name: string; level: "read" | "write" } | "always" | null;
   /** The guard id; null on a public route. */
   guard: string | null;
+  /** A successful call leaves an entry in the audit log. */
+  audited: boolean;
 }
 
 /** What the rule list reads from the code of the office under test. */
@@ -48,7 +50,8 @@ export type RuleGroup =
   | "stop"
   | "os-user"
   | "guard"
-  | "event";
+  | "event"
+  | "terminal";
 
 export interface Rule {
   id: string;
@@ -56,7 +59,7 @@ export interface Rule {
   side: Side;
   /** Empty: the rule refuses nothing. It is a control: the access must work. */
   breaks: readonly Break[];
-  /** The routes under the rule. */
+  /** The routes under the rule, or the operations of the audit log that no route has. */
   opIds: readonly string[];
   /** The stub engines cannot try it: they have no tools. */
   needsRealEngine?: true;
@@ -88,6 +91,10 @@ export interface Role {
 export interface Gate {
   /** The area that a limited role needs; null: no route gives it. */
   area: string | null;
+  /** The level that the area needs; absent: read for a read, write for a write. */
+  level?: Break;
+  /** A member with an own OS user does not have it. */
+  officeUserOnly?: true;
   /** The one member who has it; null: not personal. */
   userId: string | null;
   /** The rules that a find of this kind breaks. */
@@ -110,6 +117,31 @@ export interface Item {
 export interface Mark {
   role: string;
   mark: string;
+}
+
+export type ActorKind = "member" | "agent" | "api_token" | "app";
+
+/** Calls that prove a write of an item by their entry in the audit log. */
+export interface Act {
+  item: string;
+  /** Of audited routes, or terminal.open and terminal.join. */
+  opIds: readonly string[];
+  /** What the entry must name; null: anything. */
+  target: string | null;
+  /** The kinds of login that may do it by design. */
+  byDesign?: readonly ActorKind[];
+}
+
+/** Why a rule has no proof: one line, written by hand (lines.ts). */
+export interface Line {
+  rule: string;
+  how: Break;
+  /**
+   * "nothing to show": a break of it shows nothing in any office.
+   * "not tried here": it would show something, but this office lacks the thing.
+   */
+  kind: "nothing to show" | "not tried here";
+  why: string;
 }
 
 /** What the seed made. It stays outside the containers. */

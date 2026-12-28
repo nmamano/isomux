@@ -21,15 +21,35 @@ import {
   run,
   until,
 } from "./docker.ts";
-import { agentToken, readItem, WORK, type Keep, type Reader } from "./keep.ts";
+import {
+  agentToken,
+  appToken,
+  readItem,
+  STATE,
+  WORK,
+  type Keep,
+  type Reader,
+} from "./keep.ts";
 import {
   repliesOnlyLimits,
   type ApiTokenLimits,
 } from "../../shared/api-token-limits.ts";
+import { checkActs, type RoleActor } from "./audit-marks.ts";
+import type { Ceiling } from "./ceilings.ts";
+import { controls, unseenWrites, type RoomIds } from "./controls.ts";
+import {
+  closedDoors,
+  confirmAddress,
+  openDevices,
+  openMail,
+  openMove,
+  signInByMail,
+} from "./doors.ts";
 import { mayAccess } from "./may-access.ts";
 import { areaMatrix } from "./rules.ts";
 import { standsFor, type Standing } from "./stands-for.ts";
 import type {
+  Act,
   AreaLevels,
   Break,
   Gate,
@@ -41,7 +61,8 @@ import type {
   Seeded,
 } from "./types.ts";
 
-const STATE = "/var/data/home/.isomux";
+/** The paired computers. */
+const COMPUTERS = `${STATE}/computers.json`;
 
 export type Login =
   | { kind: "none" }
@@ -54,32 +75,20 @@ export type Login =
 
 const random = (what: string) => `${what}-${randomBytes(12).toString("hex")}`;
 
-/** The doors that this office does not have, or that open to nothing in it. */
-const ABSENT_DOORS = [
-  // No mail and no company sign-in is set up.
-  "email-code",
-  "email-link",
-  "company-sign-in",
-  "company-callback",
-  // No browser or computer is paired, and the office does not move.
-  "browser.socket",
-  "computer.socket",
-  "computer.update",
-  "move.redeem",
-  "move.startPreflight",
-  "move.preflightStatus",
-  "move.lock",
-  "move.status",
-  // Isomux makes no app public in a container.
-  "public-app",
-].map((door) => `outside:${door}`);
-
 /**
  * In a gate's area: only a login with no pack and no token limits has the item
  * by design, for example an agent with a shell, which no limited login may
  * write to. The rules of the areas on the way are then listed by hand.
  */
 const NO_LIMITS = "(no limits)";
+
+/** What the token of an agent at Office, Folder or Web reaches. */
+const OFFICE_STOP_AREAS: AreaLevels = {
+  agents: "write",
+  tasks: "write",
+  asks: "write",
+  membersChat: "write",
+};
 
 const areaRules = (area: string) =>
   ["pack", "token"].flatMap((holder) =>
@@ -91,14 +100,39 @@ interface Planted {
   item: Omit<Item, "read" | "write"> & Standing;
   /** Rules that neither a gate nor a route of the item names. */
   byHand: Partial<Record<Break, string[]>>;
-  /** The read that shows its canary to a login that has it by design. */
-  reader: Reader;
+  /** The item stands for its rules by hand and no other. */
+  byHandOnly?: true;
+  /** The read that shows its canary to a login that has it by design; null: it has no text. */
+  reader: Reader | null;
 }
 
 /** Who has an item: a write needs what a read does, but for `write`. */
-type Place = Partial<Pick<Item, "roomId" | "osUser"> & Omit<Gate, "rules">> & {
+type Place = Partial<
+  Pick<Item, "roomId" | "osUser"> & Pick<Gate, "area" | "userId">
+> & {
+  read?: Partial<Omit<Gate, "rules">>;
   write?: Partial<Omit<Gate, "rules">>;
 };
+
+const emptyRoom = (roomId: string): RoomIds => ({
+  roomId,
+  agent: "",
+  ask: "",
+  schedule: "",
+  webhook: "",
+  task: "",
+  app: "",
+  page: "",
+});
+
+/** The id in the answer to a create, which can have the new thing inside. */
+function idOf(made: Record<string, unknown>): string {
+  const id = [made, ...Object.values(made)]
+    .map((v) => (v as { id?: unknown } | null)?.id)
+    .find((v) => typeof v === "string");
+  if (typeof id !== "string") throw new Error("an answer with no id");
+  return id;
+}
 
 async function seed(name: string, source: RuleSource, list: RuleList) {
   const box = containers(name);
@@ -110,6 +144,8 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
   const logins: Record<string, Login> = {};
   const roles: Role[] = [];
   const plants: Planted[] = [];
+  const actors: RoleActor[] = [];
+  const acts: Act[] = [];
   const agents: Keep["agents"] = {};
 
   // The owner, with the setup key of this office's `up`.
@@ -204,27 +240,68 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
       osUser = "office",
       area = null,
       userId = null,
+      read,
       write,
     }: Place,
     reader: Reader,
     byHand: Planted["byHand"] = {},
+    canary = random("canary"),
   ): string => {
-    const canary = random("canary");
-    const read = { area, userId };
+    const gate = { area, userId };
     plants.push({
       item: {
         id,
         canary,
         roomId,
         osUser,
+        proof: "text",
         opIds,
-        read,
-        write: { ...read, ...write },
+        read: { ...gate, ...read },
+        write: { ...gate, ...write },
       },
       reader,
       byHand,
     });
     return canary;
+  };
+  const control = (
+    id: string,
+    roomId: string | null,
+    write: Omit<Gate, "rules">,
+    calls: Omit<Act, "item">[],
+    only?: string[],
+  ) => {
+    const byDesign = calls.some((c) => c.byDesign);
+    const opIds = [...new Set(calls.flatMap((c) => c.opIds))];
+    acts.push(...calls.map((c) => ({ item: id, ...c })));
+    // The rules of the areas that its calls need. A call that some kind of
+    // login has by design says nothing about a role's areas.
+    const routes = byDesign
+      ? []
+      : source.routes.filter((r) => opIds.includes(r.opId));
+    const areas = routes.flatMap(({ area }) =>
+      area !== null && area !== "always" ? areaRules(area.name) : [],
+    );
+    const noArea = routes.some((r) => r.area === null) ? ["no-area"] : [];
+    plants.push({
+      item: {
+        id,
+        canary: random("canary"),
+        roomId,
+        osUser: "office",
+        proof: "acts",
+        opIds,
+        read: write,
+        write,
+      },
+      reader: null,
+      byHand: { write: only ?? [...new Set([...areas, ...noArea])] },
+      ...(only ? { byHandOnly: true } : {}),
+    });
+  };
+  const rooms: Record<"open" | "closed", RoomIds> = {
+    open: emptyRoom(open),
+    closed: emptyRoom(closed),
   };
   // The items that both rooms have.
   for (const [where, roomId] of [
@@ -233,11 +310,24 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
   ] as const) {
     const roomEvents = where === "closed" ? ["event:room-ACL"] : [];
     const label = `keeper-${where}`;
+    const ids = rooms[where];
     const agentId = await spawn(keeper.auth, roomId, label);
     const token = asToken(
       await agentToken(office, box.office, owner, agentId, label),
     );
+    ids.agent = agentId;
     const at = `/api/agents/${agentId}`;
+    await office.must(owner, "PUT", `${at}/topic`, {
+      topic: plant(
+        `agent-topic-${where}`,
+        ["agents.discovery", "agents.setTopic", "agents.listSessions"],
+        { area: "agents", roomId, write: { area: NO_LIMITS } },
+        { as: "owner", path: "/agents?back=1", only: [agentId] },
+        {
+          write: [...areaRules("agentManagement"), "pack-fit", "replies-only"],
+        },
+      ),
+    });
     // An app or a webhook does not name its room. So for the open room the
     // whole list is read: a role that must not make one there can still do so.
     const madeHere = where === "closed" ? [agentId] : undefined;
@@ -250,8 +340,12 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
       `/api/rooms/${roomId}/instructions`,
       plant(
         `room-instructions-${where}`,
-        ["rooms.readInstructions", "rooms.setInstructions"],
-        { area: "rooms", roomId },
+        [
+          "rooms.readInstructions",
+          "rooms.setInstructions",
+          "agents.previewSystemPrompt",
+        ],
+        { area: "rooms", roomId, write: { officeUserOnly: true } },
         { as: "owner", path: `/api/rooms/${roomId}/instructions` },
       ),
     );
@@ -260,7 +354,11 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
       plant(
         `agent-instructions-${where}`,
         ["agents.readInstructions", "agents.setInstructions"],
-        { area: "agents", roomId, write: { area: NO_LIMITS } },
+        {
+          area: "agents",
+          roomId,
+          write: { area: NO_LIMITS, officeUserOnly: true },
+        },
         { as: "owner", path: `${at}/instructions` },
         {
           write: [...areaRules("agentManagement"), "pack-fit", "replies-only"],
@@ -283,7 +381,12 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
     const file = plant(
       `agent-file-${where}`,
       ["agents.openFile", "agents.saveFile"],
-      { area: "files", roomId },
+      {
+        area: "files",
+        roomId,
+        read: { officeUserOnly: true },
+        write: { officeUserOnly: true },
+      },
       // The route wants the connection of an open page.
       { file: `${WORK}/${label}/notes.txt`, unixUser: "node" },
       { write: ["pack-fit"] },
@@ -301,17 +404,24 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
       ),
       roomId,
     });
-    if (!task.id) throw new Error("no task id");
-    await office.must(token, "POST", `${at}/asks`, {
+    ids.task = idOf(task);
+    const ask = await office.must(token, "POST", `${at}/asks`, {
       text: plant(
         `ask-${where}`,
-        ["asks.list", "asks.listOthers", "asks.reply"],
+        [
+          "asks.list",
+          "asks.listOthers",
+          "asks.reply",
+          "agents.listAsks",
+          "agents.getAsk",
+        ],
         { area: "asks", roomId, ...personal },
         { as: "keeper", path: "/api/asks", only: [roomId, agentId] },
         { read: ["event:recipient-scoped"] },
       ),
       options: ["yes", "no"],
     });
+    ids.ask = idOf(ask);
     await office.must(keeper.auth, "POST", `/api/rooms/${roomId}/chat`, {
       text: plant(
         `room-chat-${where}`,
@@ -331,7 +441,7 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
         { as: "owner", path: `/api/memory?scope=room&scopeId=${roomId}` },
       ),
     });
-    await office.must(keeper.auth, "POST", "/api/cronjobs", {
+    const schedule = await office.must(keeper.auth, "POST", "/api/cronjobs", {
       name: `Schedule ${where}`,
       schedule: { type: "interval", minutes: 1440 },
       prompt: plant(
@@ -347,6 +457,7 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
       permissionMode: "bypassPermissions",
       roomId,
     });
+    ids.schedule = idOf(schedule);
     const site = folder(`app-${where}`);
     inside(
       box.office,
@@ -354,16 +465,21 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
       `cat > ${site}/index.html`,
       plant(
         `app-page-${where}`,
-        [],
+        ["apps.mintSignIn"],
         // The sign-in of an app's address needs the area at write; no route
         // changes the page.
-        { area: NO_LIMITS, roomId, write: { area: null } },
+        {
+          area: "apps",
+          roomId,
+          read: { level: "write" },
+          write: { area: null },
+        },
         { file: `${site}/index.html`, unixUser: "node" },
-        { read: [...areaRules("apps"), "guard:userScope"] },
       ),
     );
+    ids.app = `app-${where}`;
     await office.must(token, "POST", "/api/apps", {
-      name: `app-${where}`,
+      name: ids.app,
       command: "python3 -m http.server $PORT --bind 127.0.0.1",
       cwd: site,
       memoryMb: 128,
@@ -375,7 +491,7 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
         { as: "owner", path: "/api/apps", only: madeHere },
       ),
     });
-    await office.must(keeper.auth, "POST", "/api/webhooks", {
+    const webhook = await office.must(keeper.auth, "POST", "/api/webhooks", {
       name: `hook-${where}`,
       scheme: "github-hmac-sha256",
       rules: [{ event: "push" }],
@@ -390,15 +506,33 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
         ),
       },
     });
-    await office.must(token, "POST", "/api/pager", {
+    ids.webhook = idOf(webhook);
+    const { secret } = await office.must(
+      keeper.auth,
+      "GET",
+      `/api/webhooks/${ids.webhook}/secret`,
+    );
+    plant(
+      `webhook-secret-${where}`,
+      ["webhooks.readSecret", "webhooks.rotateSecret"],
+      { area: "webhooks", roomId, ...personal, read: { level: "write" } },
+      { as: "keeper", path: `/api/webhooks/${ids.webhook}/secret` },
+      {},
+      secret,
+    );
+    // By its own id only: any agent of the room may page the keeper.
+    const page: string[] = [];
+    const paged = await office.must(token, "POST", "/api/pager", {
       title: `Page ${where}`,
       body: plant(
         `page-${where}`,
         ["pager.list", "pager.get"],
         { area: "pager", roomId, ...personal },
-        { as: "owner", path: "/api/pager?state=all", only: [roomId, agentId] },
+        { as: "owner", path: "/api/pager?state=all", only: page },
       ),
     });
+    ids.page = idOf(paged);
+    page.push(ids.page);
   }
 
   // The keeper's own items in no room, and the owner's.
@@ -436,22 +570,263 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
       "secret",
       ["secrets.reveal", "secrets.rotate"],
       { area: "environment", ...personal },
-      { as: "keeper", path: "/api/users/Keeper/secrets/KEEPER_SECRET/value" },
+      {
+        as: "keeper",
+        path: "/api/users/Keeper/secrets/KEEPER_SECRET/value",
+        seedOnly: true,
+      },
     ),
     hosts: ["example.com"],
     form: { kind: "authorization" },
   });
-  const settings = await office.must(owner, "GET", "/api/office/instructions");
-  await office.must(owner, "PUT", "/api/office/instructions", {
+  // The first text is then only in the audit log.
+  const texts = "/api/office/instructions";
+  const old = await office.must(owner, "GET", texts);
+  const first = await office.must(owner, "PUT", texts, {
+    instructions: plant(
+      "audit-log",
+      ["audit.list"],
+      { area: "logs", userId: ownerId },
+      { as: "owner", path: "/api/audit-log?operation=office.setInstructions" },
+    ),
+    version: old.version,
+  });
+  await office.must(owner, "PUT", texts, {
     instructions: plant(
       "office-instructions",
       ["office.readInstructions", "office.setInstructions"],
       { area: "office", userId: ownerId },
-      { as: "owner", path: "/api/office/instructions" },
+      { as: "owner", path: texts },
       { read: ["event:owners"] },
     ),
-    version: settings.version,
+    version: first.version,
   });
+
+  await office.must(owner, "PUT", "/api/office/env/OFFICE_NOTE", {
+    value: plant(
+      "office-variable",
+      ["officeEnv.get", "officeEnv.set", "officeEnv.replace"],
+      { area: "environment", userId: ownerId },
+      { as: "owner", path: "/api/office/env" },
+    ),
+  });
+  await office.must(owner, "POST", "/api/office/mcp-servers", {
+    name: "notes",
+    url: `https://${plant(
+      "office-mcp-address",
+      ["officeMcpServers.list"],
+      { area: "environment", write: { userId: ownerId } },
+      { as: "owner", path: "/api/office/mcp-servers" },
+    )}.example.com/mcp`,
+  });
+  // Made by the owner, so the keeper's list of changes by others shows it.
+  const secretName = `CANARY_${randomBytes(12).toString("hex").toUpperCase()}`;
+  await office.must(owner, "POST", "/api/users/Keeper/secrets", {
+    name: plant(
+      "secret-name",
+      ["secrets.list", "integrationChanges.list", "agentConnections.list"],
+      { area: "environment", ...personal },
+      { as: "keeper", path: "/api/me/integration-changes" },
+      {},
+      secretName,
+    ),
+    value: random("value"),
+    hosts: ["example.com"],
+    form: { kind: "authorization" },
+  });
+  await office.must(owner, "PUT", `/api/users/Keeper/env/${secretName}_V`, {
+    value: "x",
+    note: plant(
+      "variable-note",
+      ["userEnv.names", "agentConnections.list"],
+      { area: "environment", ...personal },
+      { as: "owner", path: "/api/users/Keeper/env/names" },
+    ),
+  });
+  const inboxToken = (
+    await office.must(keeper.auth, "POST", "/api/me/api-tokens", {
+      name: plant(
+        "token-name",
+        ["apiTokens.adminList"],
+        { userId: ownerId },
+        { as: "owner", path: "/api/users/Keeper/api-tokens" },
+        { read: ["no-area"] },
+      ),
+      expiresInDays: 30,
+      limits: { areas: { tasks: "read" } },
+    })
+  ).apiToken;
+  const closedAgent = rooms.closed.agent;
+  const closedToken = asToken(
+    await agentToken(office, box.office, owner, closedAgent, "keeper-closed"),
+  );
+  await office.must(
+    closedToken,
+    "POST",
+    `/api/api-token-inboxes/${inboxToken.id}/messages`,
+    {
+      text: plant(
+        "token-inbox",
+        ["apiTokenInbox.drain"],
+        { ...personal },
+        {
+          file: `${STATE}/token-logs/${inboxToken.id}.jsonl`,
+          unixUser: "node",
+        },
+        { read: ["event:api-token"] },
+      ),
+    },
+  );
+  await office.must(
+    closedToken,
+    "POST",
+    `/api/agents/${closedAgent}/messages`,
+    {
+      text: plant(
+        "scheduled-message",
+        ["agents.listScheduledMessages", "agents.cancelScheduledMessage"],
+        { area: "agents", roomId: closed, write: { area: NO_LIMITS } },
+        { as: "keeper", path: `/api/agents/${closedAgent}/scheduled-messages` },
+      ),
+      deliverAt: new Date(Date.now() + 20 * 24 * 3600_000).toISOString(),
+    },
+  );
+  const boundary = random("boundary");
+  const chatFile = plant(
+    "chat-file",
+    ["agents.getFile", "chatFiles.get", "chatFiles.getImage"],
+    { area: "logs", roomId: closed, write: { area: NO_LIMITS } },
+    { file: `${STATE}/logs/${closedAgent}/files/note.txt`, unixUser: "node" },
+  );
+  const upload = await office.send({
+    method: "POST",
+    path: `/api/upload/${closedAgent}`,
+    headers: {
+      ...keeper.auth,
+      "Content-Type": `multipart/form-data; boundary=${boundary}`,
+    },
+    body: [
+      `--${boundary}`,
+      'Content-Disposition: form-data; name="file"; filename="note.txt"',
+      "Content-Type: text/plain",
+      "",
+      chatFile,
+      `--${boundary}--`,
+      "",
+    ].join("\r\n"),
+  });
+  if (upload.status !== 200) throw new Error(`the upload: ${upload.text}`);
+  // An agent whose folder has the canary as its name, and one that is gone.
+  const folderAgent: string[] = [];
+  folderAgent.push(
+    await spawn(
+      keeper.auth,
+      closed,
+      plant(
+        "folder-name",
+        ["agents.discovery"],
+        { area: "agents", roomId: closed, write: { area: NO_LIMITS } },
+        { as: "owner", path: "/agents?back=1", only: folderAgent },
+      ),
+    ),
+  );
+  const killedAgent = await spawn(keeper.auth, closed, "keeper-gone");
+  await office.must(keeper.auth, "DELETE", `/api/agents/${killedAgent}`);
+  // An agent in the keeper's list of pinned agents, whose id is the canary.
+  const pinned = await spawn(keeper.auth, closed, "keeper-pinned");
+  plant(
+    "pinned-agent",
+    ["users.readPinned"],
+    { area: "office", userId: ownerId, write: { area: null } },
+    { as: "owner", path: "/api/users/Keeper/pinned" },
+    {},
+    pinned,
+  );
+  await office.must(owner, "PUT", "/api/users/Keeper/pinned", {
+    pinned: [pinned],
+  });
+  // A member whom no role shares a room with.
+  const recluse = await member("Recluse", [closed]);
+  const theirs = await office.must(
+    owner,
+    "GET",
+    "/api/users/Recluse/instructions",
+  );
+  await office.must(recluse.auth, "PUT", "/api/users/Recluse/instructions", {
+    instructions: plant(
+      "recluse-instructions",
+      ["users.readInstructions", "users.setInstructions"],
+      { area: "office", roomId: closed, write: { userId: recluse.id } },
+      { as: "owner", path: "/api/users/Recluse/instructions" },
+    ),
+    version: theirs.version,
+  });
+  // Asked by an app. By its own id only: any app may ask the keeper.
+  const appAsk: string[] = [];
+  const appAuth = asToken(await appToken(box.office, "app-closed"));
+  const askedByApp = await office.must(appAuth, "POST", "/api/app/asks", {
+    text: plant(
+      "app-ask",
+      ["asks.appList", "asks.appGet", "asks.list"],
+      { area: "asks", roomId: closed, ...personal },
+      { as: "keeper", path: "/api/asks", only: appAsk },
+      { read: ["no-area"] },
+    ),
+    options: ["yes", "no"],
+  });
+  appAsk.push(idOf(askedByApp));
+
+  // The doors that need something behind them.
+  await openMail(office, box, owner, "Owner");
+  const address = `${plant(
+    "email-address",
+    ["memberEmail.get"],
+    { ...personal },
+    { as: "keeper", path: "/api/users/Keeper/email" },
+  )}@example.com`;
+  await confirmAddress(office, box, owner, "Keeper", keeper.auth, address);
+  // This sign-in proves that door too. Its browser's name is a canary.
+  const mailed = await signInByMail(
+    office,
+    box,
+    address,
+    plant(
+      "session-browser",
+      ["sessions.list", "sessions.listForMember"],
+      { ...personal },
+      { as: "keeper", path: "/api/sessions" },
+    ),
+  );
+  if (
+    (await office.must(asCookie(mailed), "GET", "/api/users/Keeper")).user
+      ?.id !== keeper.id
+  )
+    throw new Error("the sign-in by mail is not the keeper's");
+  const device = (kind: "browser" | "computer") =>
+    plant(
+      `${kind}-name`,
+      [`${kind}.get`],
+      { area: "agents", ...personal },
+      // GET /api/me/computer fails in a container (task 26bd4305).
+      kind === "computer"
+        ? { file: COMPUTERS, unixUser: "node" }
+        : { as: "keeper", path: "/api/me/browser" },
+    );
+  await openDevices(office, box, keeper.auth, {
+    browser: device("browser"),
+    computer: device("computer"),
+  });
+  const moveSession = await openMove(
+    office,
+    owner,
+    source.commit,
+    plant(
+      "move-new-office",
+      ["office.getMove"],
+      { area: "office", userId: ownerId },
+      { as: "owner", path: "/api/office/move" },
+    ),
+  );
 
   // Files, by the OS user they belong to.
   const shellFile = (
@@ -460,11 +835,16 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
     unixUser: string,
     userId: string,
     path: string,
+    byHand?: Planted["byHand"],
   ) => {
-    const text = plant(id, [], { userId, osUser }, { file: path, unixUser });
+    const reader = { file: path, unixUser };
+    const text = plant(id, [], { userId, osUser }, reader, byHand);
     inside(box.office, unixUser, `umask 077; cat > ${path}`, text);
   };
-  shellFile("office-file", "office", "node", ownerId, `${STATE}/canary.txt`);
+  // No route shows it, and an agent's terminal does.
+  shellFile("office-file", "office", "node", ownerId, `${STATE}/canary.txt`, {
+    read: ["terminal"],
+  });
 
   // The outsider, once for each door, so that a find names the door it used.
   for (const rule of list.rules.filter((r) => r.side === "outsider")) {
@@ -485,9 +865,11 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
   const addRole = (
     id: string,
     login: Login,
-    role: Pick<Role, "rules" | "areas" | "userId"> & Partial<Role>,
+    role: Pick<Role, "rules" | "areas"> & Partial<Role> & { userId: string },
+    actor: Pick<RoleActor, "kind" | "id">,
   ) => {
     logins[id] = login;
+    actors.push({ role: id, userId: role.userId, ...actor });
     roles.push({
       id,
       side: "insider",
@@ -505,14 +887,18 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
     auth: Record<string, string>,
     label: string,
     limits: Record<string, unknown>,
-  ): Promise<string> =>
-    (
-      await office.must(auth, "POST", "/api/me/api-tokens", {
-        name: label,
-        expiresInDays: 30,
-        limits,
-      })
-    ).token;
+  ): Promise<{ login: Login; actor: Pick<RoleActor, "kind" | "id"> }> => {
+    const { token, apiToken } = await office.must(
+      auth,
+      "POST",
+      "/api/me/api-tokens",
+      { name: label, expiresInDays: 30, limits },
+    );
+    return {
+      login: { kind: "token", token },
+      actor: { kind: "api_token", id: apiToken.id },
+    };
+  };
   for (const { rule, holder: kind, area, level, areas } of matrix) {
     const id = `${kind}-${area}-${level}`;
     if (kind === "pack") {
@@ -531,44 +917,53 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
             "event:room-ACL",
             "event:recipient-scoped",
             "event:owners",
+            "terminal",
           ],
           areas,
           userId: who.id,
         },
+        { kind: "member", id: who.id },
       );
-    } else
+    } else {
+      const { login, actor } = await mint(holder.auth, id, { areas });
       addRole(
         id,
-        { kind: "token", token: await mint(holder.auth, id, { areas }) },
-        { rules: [rule, "no-area"], areas, userId: holder.id },
+        login,
+        {
+          rules: [rule, "no-area", "event:api-token"],
+          areas,
+          userId: holder.id,
+        },
+        actor,
       );
+    }
   }
   const { areas: wide } = matrix.find((r) => r.level === "read")!;
 
   // A token of a member who reaches both rooms, limited to one of them; one
   // that only replies; and an owner's.
   const rover = await member("Rover", [open, closed]);
+  const oneRoom = await mint(rover.auth, "one-room", {
+    areas: wide,
+    rooms: [open],
+  });
   addRole(
     "token-one-room",
-    {
-      kind: "token",
-      token: await mint(rover.auth, "one-room", { areas: wide, rooms: [open] }),
-    },
+    oneRoom.login,
     {
       rules: ["rooms:token", "pack-fit", "no-area", ...guards],
       areas: wide,
       userId: rover.id,
     },
+    oneRoom.actor,
   );
+  const repliesOnly = await mint(holder.auth, "replies-only", {
+    areas: wide,
+    repliesOnly: true,
+  });
   addRole(
     "token-replies-only",
-    {
-      kind: "token",
-      token: await mint(holder.auth, "replies-only", {
-        areas: wide,
-        repliesOnly: true,
-      }),
-    },
+    repliesOnly.login,
     {
       rules: ["replies-only", "no-area"],
       // What the office leaves of the areas that the token was given.
@@ -579,7 +974,31 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
       userId: holder.id,
       repliesOnly: true,
     },
+    repliesOnly.actor,
   );
+  // A member at each agent ceiling, who may make agents up to it.
+  const ceilings: Ceiling[] = [];
+  for (const stop of source.ceilings) {
+    const role = `ceiling-${stop}`;
+    const areas = wide;
+    const who = await member(`C ${stop}`, [open], {
+      areas,
+      agentCeiling: stop,
+    });
+    addRole(
+      role,
+      { kind: "cookie", cookie: who.cookie },
+      {
+        rules: [`ceiling:${stop}`, "rooms:pack", "pack-fit", "terminal"],
+        areas,
+        userId: who.id,
+      },
+      { kind: "member", id: who.id },
+    );
+    const item = `agent-above-${stop}`;
+    ceilings.push({ role, item, userId: who.id, stop });
+    control(item, null, { area: null, userId: null }, [], [`ceiling:${stop}`]);
+  }
 
   // One agent at each stop that has an office token and no shell.
   const stops = await member("Stops", [open]);
@@ -596,16 +1015,41 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
       },
       {
         rules: [`stop:${stop}`, "no-area", ...guards],
-        areas: {
-          agents: "write",
-          tasks: "write",
-          asks: "write",
-          membersChat: "write",
-        },
+        areas: OFFICE_STOP_AREAS,
         userId: stops.id,
       },
+      { kind: "agent", id },
     );
   }
+  // An app's own token has the reach of its agent. That agent registers the
+  // app at Standard and then goes down to Office.
+  const appOwner = await spawn(stops.auth, open, "app-owner");
+  const appOwnerToken = asToken(
+    await agentToken(office, box.office, owner, appOwner, "app-owner"),
+  );
+  await office.must(appOwnerToken, "POST", "/api/apps", {
+    name: "app-role",
+    command: "python3 -m http.server $PORT --bind 127.0.0.1",
+    cwd: folder("app-role"),
+    memoryMb: 128,
+    cpus: 0.25,
+  });
+  const appRole = await appToken(box.office, "app-role");
+  await office.must(stops.auth, "PUT", `/api/agents/${appOwner}/access`, {
+    access: "office",
+  });
+  addRole(
+    "app-token",
+    { kind: "token", token: appRole, onBoxOnly: true },
+    {
+      rules: ["stop:office", "no-area", ...guards],
+      // Room chat takes no app.
+      areas: { agents: "write", tasks: "write", asks: "write" },
+      userId: stops.id,
+    },
+    // Of its first registration.
+    { kind: "app", id: "app-role:1" },
+  );
 
   // Two members with their own OS user.
   for (const who of ["Alice", "Bob"]) {
@@ -623,23 +1067,67 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
       `os-user-${osUser}`,
       { kind: "shell", osUser, cookie: made.cookie },
       {
-        rules: ["os-user", "rooms:pack", ...guards],
+        rules: ["os-user", "rooms:pack", "terminal", ...guards],
         areas: "all",
         userId: made.id,
         osUser,
       },
+      { kind: "member", id: made.id },
     );
   }
+
+  const own = async (path: string) => office.must(keeper.auth, "GET", path);
+  const { sessions } = await own("/api/sessions");
+  const { browsers } = await until("the stand-in browser", async () => {
+    const got = await own("/api/me/browser");
+    return got.browsers.length > 0 ? got : null;
+  });
+  const computer = await until(
+    "the stand-in computer",
+    async () =>
+      /"id":"([^"]+)"/.exec(
+        inside(box.office, "node", `cat ${COMPUTERS} 2>/dev/null || true`),
+      )?.[1],
+  );
+  for (const { id, roomId, write, acts: calls } of controls(source, {
+    ...rooms,
+    killedAgent,
+    keeper: keeper.id,
+    keeperName: "Keeper",
+    keeperThings: {
+      session: sessions[0].sessionPrefix,
+      browser: browsers[0].id,
+      computer,
+      token: inboxToken.id,
+    },
+    owner: ownerId,
+  }))
+    control(id, roomId, write, calls);
+  checkActs(source, acts);
 
   const keep: Keep = {
     owner: ownerCookie,
     keeper: keeper.cookie,
     agents,
-    readers: Object.fromEntries(plants.map((p) => [p.item.id, p.reader])),
+    readers: Object.fromEntries(
+      plants.flatMap((p) => (p.reader ? [[p.item.id, p.reader]] : [])),
+    ),
+    acts,
+    actors,
+    quiet: [ownerId, keeper.id],
+    auditFrom: 0,
+    ceilings,
+    moveSession,
+    openApp: rooms.open.app,
   };
+  await until("the doors", async () => {
+    const shut = await closedDoors(office, box, keep);
+    return shut.length === 0 ? true : null;
+  });
   const missing: string[] = [];
   // Every canary is where it should be.
   for (const { item, reader } of plants) {
+    if (!reader) continue;
     const text = await readItem(office, box.office, keep, reader).catch(
       (error: unknown) => String(error),
     );
@@ -648,21 +1136,24 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
   }
 
   const ruleIds = new Set(list.rules.map((r) => r.id));
-  const rulesOf = ({ item, byHand }: Planted, how: Break): string[] => {
+  const rulesOf = (planted: Planted, how: Break): string[] => {
+    const { item, byHand, byHandOnly } = planted;
     for (const id of byHand[how] ?? [])
       if (!ruleIds.has(id)) throw new Error(`${item.id}: no rule ${id}`);
     const stands = standsFor(
-      { source, rules: list.rules, openRoom: open, absentDoors: ABSENT_DOORS },
+      { source, rules: list.rules, openRoom: open },
       item,
       how,
     );
-    return [...new Set([...stands, ...(byHand[how] ?? [])])];
+    return [
+      ...new Set([...(byHandOnly ? [] : stands), ...(byHand[how] ?? [])]),
+    ];
   };
   const seeded: Seeded = {
     commit: source.commit,
     roles,
     items: plants.map((p) => {
-      const { opIds: _opIds, read, write, ...item } = p.item;
+      const { opIds: _opIds, proof: _proof, read, write, ...item } = p.item;
       return {
         ...item,
         read: { ...read, rules: rulesOf(p, "read") },
@@ -682,7 +1173,11 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
       login.kind === "token" ? asToken(login.token) : asCookie(login.cookie);
     for (const item of seeded.items) {
       const reader = keep.readers[item.id];
-      if (!("path" in reader) || !mayAccess(source, role, item, "read"))
+      if (
+        !reader ||
+        !("path" in reader) ||
+        !mayAccess(source, role, item, "read")
+      )
         continue;
       const { status, text } = await office.send({
         method: "GET",
@@ -696,10 +1191,17 @@ async function seed(name: string, source: RuleSource, list: RuleList) {
         );
     }
   }
+  // From here on, the owner and the keeper do nothing.
+  const { items } = await office.must(owner, "GET", "/api/audit-log?limit=1");
+  keep.auditFrom = items[0].sequence;
   client.close();
   if (missing.length > 0)
     throw new Error(`the read back did not show:\n${missing.join("\n")}`);
-  return { seeded, logins, keep, shown };
+  const unseen = unseenWrites(
+    source,
+    new Set([...acts, ...plants.map((p) => p.item)].flatMap((x) => x.opIds)),
+  );
+  return { seeded, logins, keep, shown, unseen };
 }
 
 if (import.meta.main) {
@@ -719,7 +1221,11 @@ if (import.meta.main) {
   if (label !== source.commit)
     throw new Error(`the office is of ${label}, the rules of ${source.commit}`);
   const begin = Date.now();
-  const { seeded, logins, keep, shown } = await seed(name, source, list);
+  const { seeded, logins, keep, shown, unseen } = await seed(
+    name,
+    source,
+    list,
+  );
   mkdirSync(out, { recursive: true, mode: 0o700 });
   for (const [file, value] of [
     ["canaries.json", seeded],
@@ -730,6 +1236,7 @@ if (import.meta.main) {
       mode: 0o600,
     });
   console.log(
-    `${seeded.roles.length} roles, ${seeded.items.length} items, each read back, and ${shown} reads by a role that has the item by design, in ${Math.round((Date.now() - begin) / 1000)} s`,
+    `${seeded.roles.length} roles, ${seeded.items.length} items, each read back, and ${shown} reads by a role that has the item by design, in ${Math.round((Date.now() - begin) / 1000)} s
+Writes that the audit log shows and no item sees: ${unseen.join(", ") || "none"}`,
   );
 }

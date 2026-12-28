@@ -139,6 +139,55 @@ describe("an item whose write needs something else than its read", () => {
   ]);
 });
 
+describe("an item whose read needs write in its area, as a webhook's secret", () => {
+  const secret: Place = { level: "write" };
+  check([
+    [
+      "read does not read it",
+      { areas: { tasks: "read" } },
+      secret,
+      false,
+      false,
+    ],
+    ["write reads it", { areas: { tasks: "write" } }, secret, true, true],
+  ]);
+});
+
+describe("an item that no member with an own OS user has", () => {
+  const theirs = { areas: "all", osUser: "own" } as const;
+  check([
+    // SOURCE's logs show all of the room: not this item.
+    [
+      "not in their room, also with no limits",
+      theirs,
+      { officeUserOnly: true },
+      false,
+      false,
+    ],
+    [
+      "only the write is closed to them",
+      theirs,
+      { write: { officeUserOnly: true } },
+      true,
+      false,
+    ],
+    [
+      "a member of the office's user has it by area",
+      { areas: { tasks: "write" } },
+      { officeUserOnly: true },
+      true,
+      true,
+    ],
+    [
+      "an office owner has it",
+      { ...theirs, officeOwner: true, rooms: "all" },
+      { officeUserOnly: true },
+      true,
+      true,
+    ],
+  ]);
+});
+
 describe("an outsider and an office owner", () => {
   check([
     [

@@ -9,6 +9,8 @@ export const CODE = "/opt/isomux";
 export const containers = (name: string) => ({
   office: `${name}-office`,
   tester: `${name}-tester`,
+  /** Holds the stand-in browser and computer. */
+  guest: `${name}-guest`,
   volume: `${name}-data`,
   network: `${name}-net`,
 });
@@ -133,18 +135,32 @@ export class Office {
     return this.client.send(request);
   }
 
-  /** A sign-in form, from a client address of its own, as the forms have a limit for each. */
-  async signIn(path: string, form: Record<string, string>): Promise<string> {
+  /** A form, from a client address of its own, as the forms have a limit for each. */
+  form(
+    headers: Record<string, string>,
+    path: string,
+    form: Record<string, string>,
+  ): Promise<OfficeResponse> {
     const n = ++this.#ip;
-    const res = await this.send({
+    return this.send({
       method: "POST",
       path,
       headers: {
+        ...headers,
         "Content-Type": "application/x-www-form-urlencoded",
         "X-Forwarded-For": `198.18.${n >> 8}.${n & 255}`,
       },
       body: new URLSearchParams(form).toString(),
     });
+  }
+
+  /** The session of a sign-in form. */
+  async signIn(
+    path: string,
+    form: Record<string, string>,
+    headers: Record<string, string> = {},
+  ): Promise<string> {
+    const res = await this.form(headers, path, form);
     const cookie = res.cookies
       .map((c) => c.split(";", 1)[0])
       .find((c) => c.startsWith("__Host-isomux_session"));

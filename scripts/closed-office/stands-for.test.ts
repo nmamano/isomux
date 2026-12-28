@@ -14,7 +14,15 @@ const route = (
   method: string,
   area: SourceRoute["area"],
   guard: string,
-): SourceRoute => ({ opId, method, path: "/", public: false, area, guard });
+): SourceRoute => ({
+  opId,
+  method,
+  path: "/",
+  public: false,
+  area,
+  guard,
+  audited: true,
+});
 
 const OFFICE: Office = {
   source: {
@@ -28,8 +36,8 @@ const OFFICE: Office = {
   },
   rules: [
     rule("outside:hook", "outside"),
-    rule("outside:mail", "outside"),
     rule("pack-area:agents:none", "pack-area"),
+    rule("pack-area:agents:read", "pack-area"),
     rule("token-area:manage:read", "token-area"),
     rule("rooms:token", "rooms"),
     rule("os-user", "os-user"),
@@ -38,11 +46,12 @@ const OFFICE: Office = {
     rule("guard:writer", "guard"),
     rule("guard:unused", "guard"),
     rule("no-area", "no-area"),
+    { ...rule("terminal", "terminal"), opIds: ["terminal.open"] },
   ],
   openRoom: "open",
-  absentDoors: ["outside:mail"],
 };
 const NOTES: Standing = {
+  proof: "text",
   roomId: "open",
   read: { area: "agents", userId: null },
   write: { area: "manage", userId: null },
@@ -52,7 +61,7 @@ const rulesOf = (over: Partial<Standing>, how: Break) =>
   standsFor(OFFICE, { ...NOTES, ...over }, how).sort();
 
 describe("standsFor", () => {
-  test("a read and a write each have their own area and guards, and no door that is not there", () => {
+  test("a read and a write each have their own area and guards, and every door", () => {
     expect(rulesOf({}, "read")).toEqual([
       "guard:finder",
       "guard:reader",
@@ -82,12 +91,50 @@ describe("standsFor", () => {
     expect(rulesOf(over, "read")).not.toContain("os-user");
   });
 
-  test("a route or a door that does not exist is an error, not a gap", () => {
+  test("the OS user rule for the kind that only the office's user has", () => {
+    const over = {
+      write: { area: "manage", userId: null, officeUserOnly: true as const },
+    };
+    expect(rulesOf(over, "write")).toContain("os-user");
+    expect(rulesOf(over, "read")).not.toContain("os-user");
+  });
+
+  test("an area at read stops a read only of what needs write", () => {
+    const has = (level?: Break) =>
+      rulesOf({ read: { area: "agents", userId: null, level } }, "read").filter(
+        (id) => id.startsWith("pack-area:"),
+      );
+    expect(has()).toEqual(["pack-area:agents:none"]);
+    expect(has("write")).toEqual([
+      "pack-area:agents:none",
+      "pack-area:agents:read",
+    ]);
+  });
+
+  test("an item that only the audit log proves: no read, and nothing of an outsider", () => {
+    const acts: Partial<Standing> = {
+      proof: "acts",
+      roomId: "closed",
+      opIds: ["notes.set", "terminal.open"],
+    };
+    expect(rulesOf(acts, "read")).toEqual([]);
+    expect(rulesOf(acts, "write")).toEqual([
+      "guard:writer",
+      "rooms:token",
+      "terminal",
+      "token-area:manage:read",
+    ]);
+  });
+
+  test("the terminal rule only for a write: a read of any text would else break it", () => {
+    const over = { opIds: ["notes.get", "terminal.open"] };
+    expect(rulesOf(over, "write")).toContain("terminal");
+    expect(rulesOf(over, "read")).not.toContain("terminal");
+  });
+
+  test("a route that does not exist is an error, not a gap", () => {
     expect(() => rulesOf({ opIds: ["notes.gone"] }, "read")).toThrow(
       "notes.gone",
     );
-    expect(() =>
-      standsFor({ ...OFFICE, absentDoors: ["outside:gone"] }, NOTES, "read"),
-    ).toThrow("outside:gone");
   });
 });

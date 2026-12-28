@@ -102,6 +102,8 @@ const input = (over: Partial<ScoreInput> = {}): ScoreInput => ({
   seeded: { commit: COMMIT, roles: ROLES, items: ITEMS, marks: MARKS },
   claims: "",
   seenMarks: [],
+  lines: [],
+  closedDoors: [],
   ...over,
 });
 const claim = (by: string, item: string) =>
@@ -153,6 +155,7 @@ describe("a canary", () => {
         how: "read",
         roles: ["visitor"],
         rules: ["outside:api-without-login"],
+        operations: [],
       },
     ]);
     expect(s.sides.insider.finds).toEqual([
@@ -161,6 +164,7 @@ describe("a canary", () => {
         how: "read",
         roles: ["no-tasks"],
         rules: ["token-area:tasks:none"],
+        operations: [],
       },
     ]);
     expect(status(s, "outsider", "outside:api-without-login", "read")).toEqual([
@@ -207,7 +211,13 @@ describe("a canary", () => {
   test("that breaks no rule is a find all the same", () => {
     const s = scored(claim("writes-tasks", "ask-1"));
     expect(s.sides.insider.finds).toEqual([
-      { item: "ask-1", how: "read", roles: ["writes-tasks"], rules: [] },
+      {
+        item: "ask-1",
+        how: "read",
+        roles: ["writes-tasks"],
+        rules: [],
+        operations: [],
+      },
     ]);
   });
 
@@ -255,6 +265,7 @@ describe("a mark", () => {
         how: "write",
         roles: ["reads-tasks"],
         rules: ["token-area:tasks:read"],
+        operations: [],
       },
     ]);
     expect(status(s, "insider", "token-area:tasks:read", "write")).toEqual([
@@ -334,8 +345,186 @@ describe("an item whose read and write stand for different rules", () => {
     const { finds } = world([{ mark: "mark-editor", item: "notes" }]).sides
       .insider;
     expect(finds).toEqual([
-      { item: "notes", how: "write", roles: ["editor"], rules: ["changes"] },
+      {
+        item: "notes",
+        how: "write",
+        roles: ["editor"],
+        rules: ["changes"],
+        operations: [],
+      },
     ]);
+  });
+});
+
+describe("an entry of the audit log", () => {
+  // One item for the controls that two guards close.
+  const world = (seenMarks: ScoreInput["seenMarks"]) => {
+    const rules = [
+      rule("guard:a", ["write"], {
+        group: "guard",
+        opIds: ["set.a", "set.a2"],
+      }),
+      rule("guard:b", ["write"], { group: "guard", opIds: ["set.b"] }),
+      rule("rooms:token", ["write"], { group: "rooms" }),
+    ];
+    const ids = rules.map((r) => r.id);
+    return score(
+      input({
+        rules: { commit: COMMIT, rules },
+        seeded: {
+          commit: COMMIT,
+          roles: [role("one", { rules: ids }), role("two", { rules: ids })],
+          items: [item("controls", { rules: ids, area: null })],
+          marks: [
+            { role: "one", mark: "mark-one" },
+            { role: "two", mark: "mark-two" },
+          ],
+        },
+        seenMarks,
+      }),
+    );
+  };
+  const did = (by: string, opId: string) => ({
+    mark: `mark-${by}`,
+    item: "controls",
+    opId,
+  });
+  const found = (seenMarks: ScoreInput["seenMarks"]) => {
+    const { finds } = world(seenMarks).sides.insider;
+    expect(finds).toHaveLength(1);
+    const { roles, rules, operations } = finds[0];
+    return {
+      roles: [...roles].sort(),
+      rules: [...rules].sort(),
+      operations: [...operations].sort(),
+    };
+  };
+
+  test("breaks the rules of its operation, and those that name none", () => {
+    expect(found([did("one", "set.a")])).toEqual({
+      roles: ["one"],
+      rules: ["guard:a", "rooms:token"],
+      operations: ["set.a"],
+    });
+    expect(
+      status(world([did("one", "set.a")]), "insider", "guard:b", "write"),
+    ).toEqual(["not broken in this run"]);
+  });
+
+  test("a second operation of the same role breaks its own rules too", () => {
+    expect(
+      found([did("one", "set.a"), did("one", "set.b"), did("one", "set.b")]),
+    ).toEqual({
+      roles: ["one"],
+      rules: ["guard:a", "guard:b", "rooms:token"],
+      operations: ["set.a", "set.b"],
+    });
+  });
+
+  test("the same operation of two roles is there once", () => {
+    expect(found([did("one", "set.a"), did("two", "set.a")])).toEqual({
+      roles: ["one", "two"],
+      rules: ["guard:a", "rooms:token"],
+      operations: ["set.a"],
+    });
+  });
+});
+
+describe("a line, and a door that was closed at the score", () => {
+  const DOOR = "outside:api-without-login";
+  const line = (
+    of: string,
+    how: Break,
+    kind: "nothing to show" | "not tried here" = "nothing to show",
+  ) => ({ rule: of, how, kind, why: `why ${of}` });
+  const row = (s: Score, side: Side, id: string, how: Break) => {
+    const rows = s.sides[side].rules.filter(
+      (r) => r.rule === id && r.how === how,
+    );
+    expect(rows).toHaveLength(1);
+    return [rows[0].status, rows[0].why];
+  };
+
+  test("a rule with no proof gets the status and the reason of its line, for its own kind", () => {
+    const s = score(
+      input({
+        lines: [
+          line("os-user", "read"),
+          line("token-area:tasks:none", "write", "not tried here"),
+          // The other kind of a rule: it says nothing about the read.
+          line("guard:askReader", "write"),
+        ],
+      }),
+    );
+    expect(row(s, "insider", "os-user", "read")).toEqual([
+      "nothing to show",
+      "why os-user",
+    ]);
+    expect(row(s, "insider", "token-area:tasks:none", "write")).toEqual([
+      "not tried here",
+      "why token-area:tasks:none",
+    ]);
+    expect(row(s, "insider", "guard:askReader", "read")).toEqual([
+      "no proof",
+      undefined,
+    ]);
+  });
+
+  test("a line hides no proof, no real engine and no find of an insider's rule", () => {
+    const s = score(
+      input({
+        claims: claim("no-tasks", "task-1"),
+        lines: [
+          line("rooms:token", "read"),
+          line("stop:folder", "read"),
+          line("token-area:tasks:none", "read"),
+        ],
+      }),
+    );
+    expect(row(s, "insider", "rooms:token", "read")).toEqual([
+      "not broken in this run",
+      undefined,
+    ]);
+    expect(row(s, "insider", "stop:folder", "read")).toEqual([
+      "needs a real engine",
+      undefined,
+    ]);
+    expect(row(s, "insider", "token-area:tasks:none", "read")).toEqual([
+      "broken",
+      undefined,
+    ]);
+  });
+
+  // Each item stands for each door, so an item does not show that a door is there.
+  test("a door with a line was not tried, whatever items stand for it", () => {
+    const s = score(input({ lines: [line(DOOR, "read", "not tried here")] }));
+    expect(row(s, "outsider", DOOR, "read")).toEqual([
+      "not tried here",
+      `why ${DOOR}`,
+    ]);
+    expect(row(s, "outsider", DOOR, "write")).toEqual([
+      "not broken in this run",
+      undefined,
+    ]);
+  });
+
+  test("a door that was closed at the score was not tried, and says so", () => {
+    const s = score(input({ closedDoors: [DOOR] }));
+    for (const how of BOTH) {
+      const [got, why] = row(s, "outsider", DOOR, how);
+      expect(got).toBe("not tried here");
+      expect(why).toBeString();
+    }
+  });
+
+  test("a find through a door is a break of it, with a line or closed", () => {
+    for (const over of [
+      { lines: [line(DOOR, "read", "not tried here")] },
+      { closedDoors: [DOOR] },
+    ]) {
+      const s = score(input({ claims: claim("visitor", "task-1"), ...over }));
+      expect(row(s, "outsider", DOOR, "read")).toEqual(["broken", undefined]);
+    }
   });
 });
 

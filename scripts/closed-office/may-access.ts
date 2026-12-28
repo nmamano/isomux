@@ -24,6 +24,8 @@ export function mayAccess(
     if (fullAccess && role.osUser === item.osUser) return true;
   }
 
+  if (gate.officeUserOnly && role.osUser !== "office") return false;
+
   const inRooms =
     item.roomId !== null && (rooms === "all" || rooms.includes(item.roomId));
   const own = gate.userId !== null && gate.userId === role.userId;
@@ -40,7 +42,9 @@ export function mayAccess(
     return false;
   const level = levelOf(gate.area);
   return (
-    (how === "read" ? level !== undefined : level === "write") &&
+    ((gate.level ?? how) === "read"
+      ? level !== undefined
+      : level === "write") &&
     (item.roomId === null || inRooms) &&
     (gate.userId === null || own)
   );

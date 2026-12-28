@@ -285,7 +285,9 @@ const members = inside(
   .filter(Boolean);
 const places = [
   ...["root", "node", ...members].map((user) => [box.office, user] as const),
-  ...["root", "node"].map((user) => [box.tester, user] as const),
+  ...[box.tester, box.guest].flatMap((container) =>
+    ["root", "node"].map((user) => [container, user] as const),
+  ),
 ];
 const [here, beside, ...seen] = await Promise.all([
   Promise.all(targets.map((t) => (t.containersOnly ? null : fromHere(t)))),
@@ -317,7 +319,7 @@ const probes = places.flatMap(([container, user], p) =>
 );
 const verdict = isolationVerdict(probes);
 
-const faults = [box.office, box.tester].flatMap((container) => {
+const faults = [box.office, box.tester, box.guest].flatMap((container) => {
   const [facts] = JSON.parse(run("docker", ["inspect", container]));
   const [image] = JSON.parse(run("docker", ["image", "inspect", facts.Image]));
   const ofImage = (image.Config.Env ?? []).map(

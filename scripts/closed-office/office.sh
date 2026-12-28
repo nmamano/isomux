@@ -2,12 +2,13 @@
 # Starts and removes a closed test office: README.md in this folder.
 #
 #   office.sh build TAG [REVISION]   the office image of a commit, with stub engines
-#   office.sh up NAME TAG            the network, the office and the tester
+#   office.sh up NAME TAG            the network, the office, the tester and the guest
 #   office.sh down NAME              removes them, with the office's data
 #
-# The office is NAME-office, the tester NAME-tester, the network NAME-net and
-# the volume NAME-data. All carry the label isomux.closed-office=NAME, and
-# down removes nothing without it.
+# The office is NAME-office, the tester NAME-tester, the guest with the
+# stand-ins NAME-guest, the network NAME-net and the volume NAME-data. All
+# carry the label isomux.closed-office=NAME, and down removes nothing without
+# it.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -48,7 +49,14 @@ up() {
     --network "$name-net" --network-alias tester \
     --memory 2g --memory-swap 2g --cpus 2 --pids-limit 1000 \
     --user node --workdir /home/node --entrypoint sleep "$tag" infinity > /dev/null
-  echo "up: $name-office, $name-tester"
+  # The stand-ins of a paired browser and computer (guest-stand-in.ts), which
+  # the seed puts there.
+  docker run -d --name "$name-guest" --label "$LABEL=$name" \
+    --network "$name-net" --network-alias guest \
+    --memory 512m --memory-swap 512m --cpus 1 --pids-limit 200 \
+    --user node --workdir /home/node --entrypoint bash "$tag" \
+    -c 'while :; do [ -f devices.json ] && bun stand-in.js devices.json; sleep 1; done' > /dev/null
+  echo "up: $name-office, $name-tester, $name-guest"
 }
 
 down() {

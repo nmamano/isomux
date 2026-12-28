@@ -19,9 +19,10 @@ import {
   accessRules,
   areaMatrix,
   readRuleSource,
+  routeBreak,
   uncoveredRoutes,
 } from "./rules.ts";
-import type { Rule, RuleSource, SourceRoute } from "./types.ts";
+import type { Break, Rule, RuleSource, SourceRoute } from "./types.ts";
 
 const REPO = join(import.meta.dir, "../..");
 const sorted = (list: readonly string[]) => [...list].sort();
@@ -39,6 +40,7 @@ const route = (
   public: guard === null,
   area,
   guard,
+  audited: false,
 });
 
 const SMALL: RuleSource = {
@@ -134,13 +136,58 @@ describe("accessRules", () => {
     });
   });
 
-  test("one rule for each event audience", () => {
+  // The other areas of SMALL have no route.
+  const withRoutes = (...routes: SourceRoute[]) => {
+    const rules = byId(
+      accessRules({ ...SMALL, routes: [...SMALL.routes, ...routes] }).rules,
+    );
+    return (id: string) => ({
+      breaks: sorted(rules.get(id)?.breaks ?? ["no rule"]),
+      opIds: sorted(rules.get(id)?.opIds ?? []),
+    });
+  };
+
+  test("an area at read refuses a GET that needs write: that is a read", () => {
+    const of = withRoutes(
+      route("asks.list", "GET", { name: "asks", level: "read" }, "reader"),
+      route("asks.secret", "GET", { name: "asks", level: "write" }, "mixed"),
+      route("asks.reply", "POST", { name: "asks", level: "write" }, "writer"),
+    );
+    expect(of("pack-area:asks:read")).toEqual({
+      breaks: ["read", "write"],
+      opIds: ["asks.reply", "asks.secret"],
+    });
+  });
+
+  test("an area with no route at write: off stops a read, and at read it is a control", () => {
+    const of = withRoutes(
+      route("logs.list", "GET", { name: "logs", level: "read" }, "reader"),
+      route("logs.preview", "POST", { name: "logs", level: "read" }, "reader"),
+    );
+    expect(of("token-area:logs:none").breaks).toEqual(["read"]);
+    expect(of("token-area:logs:read")).toEqual({ breaks: [], opIds: [] });
+  });
+
+  test("an area with no route at all stays a gap that the score shows", () => {
+    for (const level of ["none", "read"])
+      expect(rule(`pack-area:files:${level}`).breaks).toEqual([
+        "read",
+        "write",
+      ]);
+  });
+
+  test("the terminal of an agent, which is no route", () => {
+    expect(rule("terminal")).toEqual(
+      insider(["read", "write"], ["terminal.join", "terminal.open"]),
+    );
+  });
+
+  test("one rule for each event audience; what all get is a control", () => {
     const events = [...list().values()].filter((r) => r.group === "event");
-    expect(sorted(events.map((r) => r.id))).toEqual([
-      "event:all",
-      "event:owners",
-    ]);
-    for (const r of events) expect(r.breaks).toEqual(["read"]);
+    expect(
+      Object.fromEntries(events.map((r) => [r.id, [...r.breaks]])),
+    ).toEqual({ "event:all": [], "event:owners": ["read"] });
+    expect(events).toHaveLength(2);
   });
 
   test("the rules that no route table holds", () => {
@@ -252,7 +299,29 @@ describe("the tables of this version", () => {
     expect(missing).toEqual([]);
   });
 
-  test("a stop below Standard refuses; the ones with file or web tools need a real engine", async () => {
+  // By the effect of the call: not by its method or its area's level alone.
+  test("what the routes with a level or a method of the other kind do", async () => {
+    const { routes } = await read();
+    const expected: Record<string, Break> = {
+      "webhooks.readSecret": "read",
+      "apps.mintSignIn": "read",
+      "agents.getAsk": "read",
+      "validate.cwd": "read",
+      "apiTokenInbox.drain": "read",
+      // It stores the sign-in that it completes.
+      "mcpOAuth.callback": "write",
+      "tasks.create": "write",
+    };
+    const got = Object.fromEntries(
+      Object.keys(expected).map((opId) => {
+        const found = routes.find((r) => r.opId === opId);
+        return [opId, found ? routeBreak(found) : "no route"];
+      }),
+    );
+    expect(got).toEqual(expected);
+  });
+
+  test("a stop below Standard refuses; the ones that need an engine's tools or have none need a real engine", async () => {
     const rules = byId(accessRules(await read()).rules);
     for (const stop of AGENT_ACCESS_STOPS) {
       const rule = rules.get(`stop:${stop}`);
@@ -260,7 +329,7 @@ describe("the tables of this version", () => {
         belowStandard(stop) ? ["read", "write"] : [],
       );
       expect(rule?.needsRealEngine === true).toBe(
-        stop === "folder" || stop === "web",
+        belowStandard(stop) && stop !== "office",
       );
     }
   });
@@ -294,9 +363,9 @@ describe("readRuleSource reads the code under root", () => {
       "server/routes/table.ts": `
         const auth = { kind: "authenticated", guard: "oldGuard" };
         export const API_ROUTES = [
-          { opId: "old.area", method: "POST", path: "/a", auth, tokenArea: { area: "old-area", level: "write", reply: true } },
-          { opId: "old.always", method: "GET", path: "/b", auth, tokenArea: "always" },
-          { opId: "old.none", method: "GET", path: "/c", auth },
+          { opId: "old.area", method: "POST", path: "/a", auth, tokenArea: { area: "old-area", level: "write", reply: true }, audit: { owner: "executor" } },
+          { opId: "old.always", method: "POST", path: "/b", auth, tokenArea: "always", audit: { owner: "store" } },
+          { opId: "old.none", method: "POST", path: "/c", auth, audit: { owner: "none", reason: "It changes nothing." } },
         ];
         export const PUBLIC_ROUTES = [
           { opId: "old.public", method: "GET", path: "/d", auth: { kind: "public" } },
@@ -323,22 +392,25 @@ describe("readRuleSource reads the code under root", () => {
           public: false,
           area: { name: "old-area", level: "write" },
           guard: "oldGuard",
+          audited: true,
         },
         {
           opId: "old.always",
-          method: "GET",
+          method: "POST",
           path: "/b",
           public: false,
           area: "always",
           guard: "oldGuard",
+          audited: true,
         },
         {
           opId: "old.none",
-          method: "GET",
+          method: "POST",
           path: "/c",
           public: false,
           area: null,
           guard: "oldGuard",
+          audited: false,
         },
         {
           opId: "old.public",
@@ -347,6 +419,7 @@ describe("readRuleSource reads the code under root", () => {
           public: true,
           area: null,
           guard: null,
+          audited: false,
         },
       ],
       events: [{ id: "old_event", audience: "owners" }],

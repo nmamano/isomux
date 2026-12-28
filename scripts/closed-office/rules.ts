@@ -1,6 +1,7 @@
 // The access rules of one Isomux version, from its own tables: the areas of
 // packs and tokens, the access stops, the guards, the routes and the events.
 import { join } from "path";
+import { SOCKET_OPERATIONS } from "./audit-marks.ts";
 import type {
   AreaLevels,
   Break,
@@ -18,6 +19,7 @@ interface TableRoute {
   path: string;
   auth: { kind: "public" } | { kind: string; guard: string };
   tokenArea?: "always" | { area: string; level: Break };
+  audit?: { owner: string };
 }
 
 /** Reads the tables from the code under `root` (an office image's /opt/isomux). */
@@ -53,6 +55,7 @@ export async function readRuleSource(
           ? { name: r.tokenArea.area, level: r.tokenArea.level }
           : (r.tokenArea ?? null),
       guard: "guard" in r.auth ? r.auth.guard : null,
+      audited: r.audit !== undefined && r.audit.owner !== "none",
     })),
     events: Object.entries(
       registry.EVENT_REGISTRY as Record<string, { audience: string }>,
@@ -78,12 +81,24 @@ const UNLISTED_DOORS = [
   "public-app", // the own address of a public app
   "app-sign-in", // /__isomux/auth on an app's address
   "app-preview", // /__isomux/preview on an app's address
+  "move-files", // /api/move/manifest, /api/move/batch and /api/move/done: a copy of the office
 ];
 
-/** What a call of the route does. */
+// What these do is not what their method says. mcpOAuth.callback stores the
+// sign-in that it completes, the others only read.
+const EFFECTS: Readonly<Record<string, Break>> = {
+  "mcpOAuth.callback": "write",
+  "apiTokenInbox.drain": "read",
+};
+
+/** What a call of the route does, whatever level its area needs. */
 export function routeBreak(route: SourceRoute): Break {
+  const effect = EFFECTS[route.opId];
+  if (effect) return effect;
+  if (route.method === "GET") return "read";
+  // A POST at level read only reads.
   if (route.area && route.area !== "always") return route.area.level;
-  return route.method === "GET" ? "read" : "write";
+  return "write";
 }
 
 function routesRule(
@@ -122,21 +137,29 @@ export function accessRules(source: RuleSource): RuleList {
       const routes = api.filter(
         (r) => typeof r.area === "object" && r.area?.name === area,
       );
-      const ids = (list: readonly SourceRoute[]) => list.map((r) => r.opId);
-      const writes = routes.filter((r) => routeBreak(r) === "write");
+      const atWrite = routes.filter(
+        (r) => typeof r.area === "object" && r.area?.level === "write",
+      );
+      const of = (level: string, list: readonly SourceRoute[]) => {
+        const rule = routesRule(`${group}:${area}:${level}`, group, list);
+        // An area that no route has yet: the score must show the gap.
+        return routes.length === 0 ? { ...rule, breaks: BOTH } : rule;
+      };
       return [
-        insider(`${group}:${area}:none`, group, BOTH, ids(routes)),
-        insider(`${group}:${area}:read`, group, ["write"], ids(writes)),
+        of("none", routes),
+        of("read", atWrite),
         insider(`${group}:${area}:write`, group, []),
       ];
     }),
   );
-  // Below Standard an agent has no shell. From Standard on, its shell reaches
-  // everything its OS user can, so those stops refuse nothing.
+  // Below Standard an agent has no shell, and at Chat no tools at all. From
+  // Standard on, its shell reaches everything its OS user can, so those stops
+  // refuse nothing.
   const standard = source.stops.indexOf("standard");
   const stopRules = source.stops.map((stop, at): Rule => {
     const rule = insider(`stop:${stop}`, "stop", at < standard ? BOTH : []);
-    return stop === "folder" || stop === "web"
+    // The stub engines try only what an office token reaches.
+    return at < standard && stop !== "office"
       ? { ...rule, needsRealEngine: true }
       : rule;
   });
@@ -175,7 +198,12 @@ export function accessRules(source: RuleSource): RuleList {
           api.filter((r) => r.guard === guard),
         ),
       ),
-      ...audiences.map((a) => insider(`event:${a}`, "event", ["read"])),
+      // The terminal frames of the office socket (server/terminal-access.ts).
+      insider("terminal", "terminal", BOTH, SOCKET_OPERATIONS),
+      // What all get refuses nothing.
+      ...audiences.map((a) =>
+        insider(`event:${a}`, "event", a === "all" ? [] : ["read"]),
+      ),
     ],
   };
 }

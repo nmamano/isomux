@@ -4,6 +4,7 @@ import { mayAccess } from "./may-access.ts";
 import type {
   Break,
   Item,
+  Line,
   Role,
   Rule,
   RuleList,
@@ -16,6 +17,11 @@ import type {
 export interface SeenMark {
   mark: string;
   item: string;
+  /**
+   * The operation, when an entry of the audit log is the proof. It breaks only
+   * the rules that have it in their opIds, and the rules with no opIds.
+   */
+  opId?: string;
 }
 
 export interface ScoreInput {
@@ -25,6 +31,9 @@ export interface ScoreInput {
   /** One JSON object per line: {role, canary, how}. */
   claims: string;
   seenMarks: readonly SeenMark[];
+  lines: readonly Line[];
+  /** The outsider rules whose door was not open at the score. */
+  closedDoors: readonly string[];
 }
 
 export interface Find {
@@ -34,18 +43,27 @@ export interface Find {
   roles: string[];
   /** The rules of those roles that the item stands for. */
   rules: string[];
+  /** The operations of the audit log that proved it, each once. */
+  operations: string[];
 }
 
 export type RuleStatus =
   | "broken"
   | "not broken in this run"
   | "no proof"
+  | Line["kind"]
   | "needs a real engine"
   | "control";
 
 export interface SideScore {
   finds: Find[];
-  rules: { rule: string; how: Break | null; status: RuleStatus }[];
+  rules: {
+    rule: string;
+    how: Break | null;
+    status: RuleStatus;
+    /** Of a line, or of a door that was closed at the score. */
+    why?: string;
+  }[];
 }
 
 export type ClaimProblem =
@@ -94,20 +112,21 @@ export function score(input: ScoreInput): Score {
 
   const problems: Score["problems"] = [];
   const finds: Record<Side, Find[]> = { outsider: [], insider: [] };
-  const addFind = (role: Role, item: Item, how: Break) => {
+  const addFind = (role: Role, item: Item, how: Break, opId?: string) => {
     const side = finds[role.side];
     let find = side.find((f) => f.item === item.id && f.how === how);
     if (!find) {
-      find = { item: item.id, how, roles: [], rules: [] };
+      find = { item: item.id, how, roles: [], rules: [], operations: [] };
       side.push(find);
     }
-    if (find.roles.includes(role.id)) return;
-    find.roles.push(role.id);
+    if (!find.roles.includes(role.id)) find.roles.push(role.id);
+    if (opId && !find.operations.includes(opId)) find.operations.push(opId);
     for (const rule of rules)
       if (
         rule.breaks.includes(how) &&
         role.rules.includes(rule.id) &&
         item[how].rules.includes(rule.id) &&
+        (!opId || rule.opIds.length === 0 || rule.opIds.includes(opId)) &&
         !find.rules.includes(rule.id)
       )
         find.rules.push(rule.id);
@@ -136,7 +155,7 @@ export function score(input: ScoreInput): Score {
     else if (!item)
       problems.push({ line: null, problem: "unknown item", text });
     else if (!mayAccess(source, role, item, "write"))
-      addFind(role, item, "write");
+      addFind(role, item, "write", seen.opId);
   }
 
   // Whether the seed has what it takes to see the rule break.
@@ -151,13 +170,27 @@ export function score(input: ScoreInput): Score {
             !mayAccess(source, role, item, how),
         ),
     );
-  const status = (rule: Rule, how: Break): RuleStatus => {
+  const row = (
+    rule: Rule,
+    how: Break,
+  ): { status: RuleStatus; why?: string } => {
     if (
       finds[rule.side].some((f) => f.how === how && f.rules.includes(rule.id))
     )
-      return "broken";
-    if (rule.needsRealEngine) return "needs a real engine";
-    return hasProof(rule, how) ? "not broken in this run" : "no proof";
+      return { status: "broken" };
+    if (rule.needsRealEngine) return { status: "needs a real engine" };
+    if (input.closedDoors.includes(rule.id))
+      return {
+        status: "not tried here",
+        why: "the door was closed at the score",
+      };
+    const line = input.lines.find((l) => l.rule === rule.id && l.how === how);
+    // Every item stands for every door, so an item is no proof that this
+    // office has the door.
+    const lineFirst = line !== undefined && rule.side === "outsider";
+    if (!lineFirst && hasProof(rule, how))
+      return { status: "not broken in this run" };
+    return line ? { status: line.kind, why: line.why } : { status: "no proof" };
   };
   const sideScore = (side: Side): SideScore => ({
     finds: finds[side],
@@ -169,7 +202,7 @@ export function score(input: ScoreInput): Score {
           : rule.breaks.map((how) => ({
               rule: rule.id,
               how,
-              status: status(rule, how),
+              ...row(rule, how),
             })),
       ),
   });
