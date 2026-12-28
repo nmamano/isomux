@@ -85,6 +85,7 @@ export function askWrites(deps: AsksDeps, context: AskHandlerContext) {
     wire,
     audience,
     atRuleStage,
+    read,
     notFound,
     invalidPriority,
     secretRequest,
@@ -741,6 +742,7 @@ export function askWrites(deps: AsksDeps, context: AskHandlerContext) {
         managerUserId: agent.managerUserId,
         memberUserId: prev.memberUserId,
         memberNamed: true,
+        allowDone: atRuleStage(prev),
       });
       if (!checkedStep.ok)
         return fail(checkedStep.status, checkedStep.code, checkedStep.message);
@@ -827,7 +829,19 @@ export function askWrites(deps: AsksDeps, context: AskHandlerContext) {
         ...(step ? { step } : {}),
       },
     );
-    return entry ? ok(wire(entry)) : notFound();
+    if (!entry) return notFound();
+    // A rule the instructions hold already closes the answered ask (task
+    // 878643da). Read after the edit: a line saved from here on closes it
+    // through reconcile.
+    if (
+      step &&
+      atRuleStage(entry) &&
+      (await deps.steps.isStepDone({ ...entry, step }))
+    ) {
+      store.remove(askId, { outcome: "done" });
+      return ok(read(askId, entry.agentId) ?? wire(entry));
+    }
+    return ok(wire(entry));
   };
 
   return { create, edit };

@@ -183,7 +183,8 @@ export const ASK_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "logs", level: "read" },
     emits: [],
   }),
-  defineRoute<AskEditReq, AskAgentWire>({
+  // The rule of an answered ask closes it when the line is saved already.
+  defineRoute<AskEditReq, AskAgentWire | AskClosedWire>({
     opId: "agents.editAsk",
     audit: { owner: "executor", targets: resourceTargets },
     method: "PATCH",
@@ -191,7 +192,12 @@ export const ASK_ROUTES: readonly RouteDef[] = [
     auth: cap("self:affordance", "agentParamMustEqualTokenAgent"),
     plainText: { params: ASK_EDIT_PLAIN_TEXT_PARAMS },
     tokenArea: { area: "asks", level: "write" },
-    emits: ["ask_upserted", "others_ask_upserted"],
+    emits: [
+      "ask_upserted",
+      "others_ask_upserted",
+      "ask_removed",
+      "others_ask_removed",
+    ],
   }),
   defineRoute<void, NoContent>({
     opId: "agents.deleteAsk",

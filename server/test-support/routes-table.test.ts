@@ -302,7 +302,12 @@ const SPEC_ROUTE_CONTRACT: Record<
   // (task a49856f7); a secret request never does.
   "agents.editAsk": {
     caps: ["self:affordance"],
-    emits: ["ask_upserted", "others_ask_upserted"],
+    emits: [
+      "ask_upserted",
+      "others_ask_upserted",
+      "ask_removed",
+      "others_ask_removed",
+    ],
   },
   "agents.deleteAsk": {
     caps: ["self:affordance"],

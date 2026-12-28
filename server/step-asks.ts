@@ -12,9 +12,10 @@
 // built from the state when it runs: a member's rooms and name now.
 //
 // One predicate per kind (isStepDone) reads the current state. The create
-// refuses a step that is done (409 step_done), and every hook that may have
-// done one calls reconcile, which closes each open step ask whose predicate
-// holds. A hook says only that something changed. A family can hold the ask
+// refuses a step that is done (409 step_done); the rule stage of an answered
+// ask takes it (allowDone), and the ask closes. Every hook that may have done
+// one calls reconcile, which closes each open step ask whose predicate holds.
+// A hook says only that something changed. A family can hold the ask
 // of a done step open (held, task 34574d6e) until the member closes it with
 // closeSeen.
 //
@@ -636,6 +637,9 @@ export function createStepAsks(deps: StepAskDeps) {
       managerUserId: string | null;
       memberUserId: string;
       memberNamed: boolean;
+      // A done step is taken, not refused: the caller closes its ask. Its
+      // action never runs, so the member needs no right to run it.
+      allowDone?: boolean;
     }): Promise<StepCheck> {
       const completed = complete(input);
       if (!completed.ok) return completed;
@@ -643,6 +647,8 @@ export function createStepAsks(deps: StepAskDeps) {
       const fam = family(step.kind);
       const unfit = fam.afterComplete?.(step);
       if (unfit) return unfit;
+      if (input.allowDone && (await isDone(step, input.memberUserId, null)))
+        return { ok: true, step, link: stepLink(step) };
       if (isActionStep(step)) {
         const refused = actionRefusal(step, input.agentId, input.memberUserId);
         if (refused) return refused;

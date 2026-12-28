@@ -418,27 +418,23 @@ describe("the agent adds the rule to the same ask (task 1b4dfa91)", () => {
     ]);
   });
 
-  it("a bad rule or a line already there is refused as for a rule ask, and the rule stage stays", async () => {
+  it("a bad rule is refused as for a rule ask, and the rule stage stays", async () => {
     const w = await world();
-    await w.writeByHand("Keep it short.");
     const made = await w.atRuleStage("Ship it?");
-    for (const [step, status, code] of [
-      [lineStep("a\nb"), 400, "invalid_request"],
-      [{ kind: "browser-pairing" }, 400, "invalid_request"],
-      [lineStep("Keep it short."), 409, "step_done"],
-    ] as const) {
+    for (const step of [lineStep("a\nb"), { kind: "browser-pairing" }]) {
       const r = await w.patch(made.id, { step });
       expect({ step, status: r.status, code: r.code }).toEqual({
         step,
-        status,
-        code,
+        status: 400,
+        code: "invalid_request",
       });
     }
     const now = await w.read(made.id);
-    expect([now.step, now.automateRequest?.answer?.outcome]).toEqual([
-      undefined,
-      "replied",
-    ]);
+    expect([
+      now.closed === undefined,
+      now.step,
+      now.automateRequest?.answer?.outcome,
+    ]).toEqual([true, undefined, "replied"]);
   });
 
   it("through /mcp: edit_ask adds the rule at the rule stage", async () => {
@@ -528,6 +524,119 @@ describe("the rule is settled in the same ask (task 1b4dfa91)", () => {
     await addRule(w, made.id);
     await w.writeByHand(`Keep it short.\n${LINE}`);
     await waitUntil(async () => !(await isOpen(w, made.id)), "closed");
+    const closed = (await w.read(made.id)).closed;
+    expect([closed?.outcome, closed?.answer, closed?.rule]).toEqual([
+      "replied",
+      "Ship now",
+      LINE,
+    ]);
+  });
+
+  it("a rule whose line is there already (task 878643da) closes the ask in the edit: the answer plus the rule, in the reply too; nothing is written and the agent gets no notice", async () => {
+    const w = await world();
+    const cases = [
+      ["reply", { text: "Ship now" }, "replied", "Ship now", RULE_WORDS],
+      ["dismiss", {}, "dismissed", undefined, ""],
+      ["postpone", { text: "Monday" }, "postponed", "Monday", RULE_WORDS],
+    ] as const;
+    const text = ["Keep it short.", ...cases.map(([v]) => `${LINE} (${v})`)];
+    await w.writeByHand(text.join("\n"));
+    for (const [verb, json, outcome, answerText, words] of cases) {
+      const line = `${LINE} (${verb})`;
+      const made = await w.atRuleStage(`Ship ${verb}?`, verb, json, words);
+      const r = await w.patch(made.id, { step: lineStep(line) });
+      expect([verb, r.status, r.code]).toEqual([verb, 200, undefined]);
+      const replied = (r.body as { closed?: Closed }).closed;
+      const stored = await w.read(made.id);
+      for (const closed of [replied, stored.closed])
+        expect({
+          verb,
+          outcome: closed?.outcome,
+          answer: closed?.answer,
+          automate: closed?.automate,
+          rule: closed?.rule,
+        }).toEqual({
+          verb,
+          outcome,
+          answer: answerText,
+          automate: words,
+          rule: line,
+        });
+      const kinds = (stored.events ?? []).map((e) => e.kind as string);
+      expect({ verb, kinds: kinds.slice(-2) }).toEqual({
+        verb,
+        kinds: ["answered", "edited"],
+      });
+    }
+    const listed = (await call(w.srv, "GET", "/api/asks", w.member))
+      .body as AskEntry[];
+    expect(listed.length).toBe(0);
+    expect(await w.instructions()).toBe(text.join("\n"));
+    // A notice or a message would come after the reply.
+    await sleep(100);
+    expect(w.doneLines()).toEqual([]);
+    expect(w.sent()).toHaveLength(cases.length);
+  });
+
+  it("a new rule after a Change whose line is there already closes the ask with the new line", async () => {
+    const w = await world();
+    const tuned = "Copy changes only: go with your pick.";
+    await w.writeByHand(tuned);
+    const made = await w.atRuleStage("Ship it?");
+    await addRule(w, made.id);
+    expect(await isOpen(w, made.id)).toBe(true);
+    expect(
+      (await w.answer(made.id, "rewrite", { text: "Only copy changes" }))
+        .status,
+    ).toBe(204);
+    await waitUntil(() => w.sent().length === 2, "change delivered");
+    await addRule(w, made.id, tuned);
+    const closed = (await w.read(made.id)).closed;
+    expect([closed?.outcome, closed?.answer, closed?.rule]).toEqual([
+      "replied",
+      "Ship now",
+      tuned,
+    ]);
+    expect(await w.instructions()).toBe(tuned);
+  });
+
+  it("the member who answered cannot change the instructions: a line not there is 403 and the ask stays open; a line there already closes it, as nothing is left to write", async () => {
+    const w = await world();
+    const casey = await w.srv.seedMember("Casey");
+    const access = await call(
+      w.srv,
+      "PUT",
+      `/api/users/${casey.username}/access`,
+      w.member,
+      { allowedRooms: [w.srv.agentManager.getRooms()[0].id] },
+    );
+    expect(access.status).toBe(200);
+    const made = await w.open("Ship it?", { member: casey.username });
+    const session = { rawSessionId: casey.rawSessionId };
+    const answered = await call(
+      w.srv,
+      "POST",
+      `/api/asks/${made.id}/reply`,
+      session,
+      { text: "Ship now", automate: RULE_WORDS },
+    );
+    expect(answered.status).toBe(204);
+    await waitUntil(() => w.sent().length === 1, "answer delivered");
+    const step = { ...lineStep(), scope: "member" as const };
+    const refused = await w.patch(made.id, { step });
+    expect([refused.status, refused.code]).toEqual([403, "member_not_allowed"]);
+    expect(await isOpen(w, made.id)).toBe(true);
+    const path = `/api/users/${w.owner.username}/instructions`;
+    const { version } = (await call(w.srv, "GET", path, w.member)).body as {
+      version: string;
+    };
+    const wrote = await call(w.srv, "PUT", path, w.member, {
+      instructions: LINE,
+      version,
+    });
+    expect(wrote.status).toBe(200);
+    const r = await w.patch(made.id, { step });
+    expect([r.status, r.code]).toEqual([200, undefined]);
     const closed = (await w.read(made.id)).closed;
     expect([closed?.outcome, closed?.answer, closed?.rule]).toEqual([
       "replied",
