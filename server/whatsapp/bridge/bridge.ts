@@ -58,7 +58,40 @@ type Event =
       text: string;
       mentionsMe: boolean;
       quotedId: string | null;
+      kind?: Kind;
+      fileName?: string;
+      ownSend?: true;
+      media?: Media;
     };
+
+// WhatsAppMediaRef of server/whatsapp/protocol.ts.
+interface Media {
+  type: "image" | "video" | "audio" | "document";
+  key: string;
+  path: string;
+  host: string | null;
+  mediaType: string;
+  size: number | null;
+}
+
+// WHATSAPP_MESSAGE_KINDS of server/whatsapp/protocol.ts, which reads a kind it
+// does not know as "other".
+type Kind =
+  | "photo"
+  | "video"
+  | "voice note"
+  | "audio"
+  | "file"
+  | "sticker"
+  | "contact"
+  | "location"
+  | "poll"
+  | "event"
+  | "view-once photo"
+  | "view-once video"
+  | "view-once voice note"
+  | "view-once message"
+  | "other";
 
 // The parts of Baileys this file uses.
 interface Creds {
@@ -89,18 +122,35 @@ interface MessageKey {
   fromMe?: boolean | null;
   participant?: string | null;
   participantAlt?: string;
+  // WhatsApp kept a view-once message's content from linked devices.
+  isViewOnce?: boolean;
 }
 interface ContextInfo {
   stanzaId?: string | null;
   mentionedJid?: string[] | null;
 }
-interface MessageContent {
-  conversation?: string | null;
-  extendedTextMessage?: {
-    text?: string | null;
-    contextInfo?: ContextInfo | null;
-  } | null;
+// One field of a message's content: a kind of message, or a wrapper around
+// another content.
+interface ContentPart {
+  text?: string | null;
+  caption?: string | null;
+  fileName?: string | null;
+  ptt?: boolean | null;
+  viewOnce?: boolean | null;
+  url?: string | null;
+  directPath?: string | null;
+  mediaKey?: Uint8Array | null;
+  mimetype?: string | null;
+  fileLength?: number | Long | null;
+  contextInfo?: ContextInfo | null;
+  message?: MessageContent | null;
 }
+type MessageContent = {
+  conversation?: string | null;
+  messageContextInfo?: {
+    messageAssociation?: { associationType?: number | null } | null;
+  } | null;
+} & { [part in PartName]?: ContentPart | null };
 interface WAMessage {
   key: MessageKey;
   message?: MessageContent | null;
@@ -178,9 +228,6 @@ interface Baileys {
   fetchLatestWaWebVersion(options: {
     signal?: AbortSignal;
   }): Promise<{ version: WAVersion; isLatest: boolean }>;
-  normalizeMessageContent(
-    m: MessageContent | null | undefined,
-  ): MessageContent | undefined;
   jidNormalizedUser(jid: string | undefined): string;
   // A message that counts as chat activity: not a protocol message, a
   // reaction or a poll vote.
@@ -291,6 +338,10 @@ interface SendRecord {
   run: Promise<void> | null;
 }
 const sends = new Map<string, SendRecord>();
+// The ids of every part that went out. The server learns them only after a
+// send's last part, and never after a failure at a later part, so the
+// message event says it (ownSend).
+const sentIds = new Set<string>();
 
 type SendFile = { path: string; name: string; mediaType: string };
 
@@ -369,6 +420,7 @@ function sendReply(cmd: Extract<Command, { op: "send" }>): void {
           .catch(() => null);
         if (!id) return;
         record.ids.push(id);
+        sentIds.add(id);
       }
     })().finally(() => {
       record.run = null;
@@ -489,6 +541,164 @@ async function onHistory(
       announceChat(pn, phoneOf(pn), false);
 }
 
+// The wrappers: those of Baileys' normalizeMessageContent, then those it does
+// not open.
+const VIEW_ONCE_WRAPPERS = [
+  "viewOnceMessage",
+  "viewOnceMessageV2",
+  "viewOnceMessageV2Extension",
+] as const;
+const WRAPPERS = [
+  "ephemeralMessage",
+  ...VIEW_ONCE_WRAPPERS,
+  "documentWithCaptionMessage",
+  "editedMessage",
+  "associatedChildMessage",
+  "groupStatusMessage",
+  "groupStatusMessageV2",
+  "lottieStickerMessage",
+  "pollCreationMessageV4",
+  "groupMentionedMessage",
+  "botInvokeMessage",
+  "botForwardedMessage",
+] as const;
+const WRAPPER_DEPTH = 5;
+
+// The content that gives a line without a text. A reaction, a poll vote, a
+// delete, an edit, an album's header (its photos come as their own messages)
+// and the other protocol messages are not here: they give none.
+const KIND_OF_PART = {
+  imageMessage: "photo",
+  videoMessage: "video",
+  ptvMessage: "video",
+  audioMessage: "audio",
+  documentMessage: "file",
+  stickerMessage: "sticker",
+  stickerPackMessage: "sticker",
+  contactMessage: "contact",
+  contactsArrayMessage: "contact",
+  locationMessage: "location",
+  liveLocationMessage: "location",
+  pollCreationMessage: "poll",
+  pollCreationMessageV2: "poll",
+  pollCreationMessageV3: "poll",
+  pollCreationMessageV5: "poll",
+  eventMessage: "event",
+  templateMessage: "other",
+  highlyStructuredMessage: "other",
+  buttonsMessage: "other",
+  listMessage: "other",
+  interactiveMessage: "other",
+  templateButtonReplyMessage: "other",
+  buttonsResponseMessage: "other",
+  listResponseMessage: "other",
+  interactiveResponseMessage: "other",
+  productMessage: "other",
+  orderMessage: "other",
+  invoiceMessage: "other",
+  groupInviteMessage: "other",
+  sendPaymentMessage: "other",
+  requestPaymentMessage: "other",
+  paymentInviteMessage: "other",
+  richResponseMessage: "other",
+  // WhatsApp keeps its content from linked devices.
+  placeholderMessage: "other",
+} as const satisfies Record<string, Kind>;
+const PART_NAMES = Object.keys(KIND_OF_PART) as (keyof typeof KIND_OF_PART)[];
+
+type PartName =
+  (typeof WRAPPERS)[number] | keyof typeof KIND_OF_PART | "extendedTextMessage";
+
+// WAProto's MessageAssociation types that make a message a second copy or a
+// part of another one: event cover, HD video, poll media, HD image, sticker
+// annotation, motion photo, HEVC video. One HD photo is one line.
+const COPY_ASSOCIATIONS = new Set([3, 5, 7, 10, 11, 12, 19]);
+
+// The server fetches the file (media.ts); the bridge passes on where it is.
+const MEDIA_TYPE_OF_KIND: { [K in Kind]?: Media["type"] } = {
+  photo: "image",
+  video: "video",
+  "voice note": "audio",
+  audio: "audio",
+  file: "document",
+};
+
+function mediaOf(kind: Kind, part: ContentPart): Media | null {
+  const type = MEDIA_TYPE_OF_KIND[kind];
+  const url = part.url ? URL.parse(part.url) : null;
+  const path = part.directPath || (url && url.pathname + url.search);
+  if (!type || !part.mediaKey?.length || !path) return null;
+  const size = part.fileLength;
+  return {
+    type,
+    key: Buffer.from(part.mediaKey).toString("base64"),
+    path,
+    host: url?.hostname ?? null,
+    mediaType: part.mimetype ?? "",
+    size: typeof size === "number" ? size : (size?.toNumber() ?? null),
+  };
+}
+
+interface ReadContent {
+  text: string;
+  kind?: Kind;
+  fileName?: string;
+  media?: Media;
+  context: ContextInfo | null;
+}
+
+// What a message says, or null when it gives no line.
+function readContent(m: WAMessage): ReadContent | null {
+  let content = m.message ?? null;
+  let viewOnce = m.key.isViewOnce === true;
+  let copy = false;
+  for (let depth = 0; content; depth++) {
+    const type =
+      content.messageContextInfo?.messageAssociation?.associationType;
+    if (typeof type === "number" && COPY_ASSOCIATIONS.has(type)) copy = true;
+    const at: MessageContent = content;
+    const wrapper = WRAPPERS.find((w) => at[w]);
+    if (!wrapper || depth === WRAPPER_DEPTH) break;
+    if (VIEW_ONCE_WRAPPERS.some((w) => w === wrapper)) viewOnce = true;
+    content = at[wrapper]?.message ?? null;
+  }
+  const text = content?.conversation ?? content?.extendedTextMessage?.text;
+  if (typeof text === "string" && text.length > 0)
+    return { text, context: content?.extendedTextMessage?.contextInfo ?? null };
+  if (copy) return null;
+
+  const name = PART_NAMES.find((n) => content?.[n]);
+  const part = name && content?.[name];
+  if (!part)
+    return viewOnce
+      ? { text: "", kind: "view-once message", context: null }
+      : null;
+  const context = part.contextInfo ?? null;
+  const kind: Kind =
+    name === "audioMessage" && part.ptt ? "voice note" : KIND_OF_PART[name];
+  // Business messages and polls come in a view-once wrapper too. The caption
+  // stays out: the server keeps the lines.
+  if (viewOnce || part.viewOnce === true)
+    switch (kind) {
+      case "photo":
+      case "video":
+      case "voice note":
+        return { text: "", kind: `view-once ${kind}`, context };
+      case "audio":
+        return { text: "", kind: "view-once message", context };
+    }
+  const media = mediaOf(kind, part);
+  return {
+    text: typeof part.caption === "string" ? part.caption : "",
+    kind,
+    ...(kind === "file" && typeof part.fileName === "string" && part.fileName
+      ? { fileName: part.fileName }
+      : {}),
+    ...(media ? { media } : {}),
+    context,
+  };
+}
+
 const timestampMs = (t: WAMessage["messageTimestamp"]): number => {
   if (typeof t === "number") return t * 1000;
   if (t && typeof t.toNumber === "function") return t.toNumber() * 1000;
@@ -522,11 +732,9 @@ async function onMessage(m: WAMessage, s: Socket): Promise<void> {
   }
   if (!allow.has(chat)) return;
 
-  const content = baileys.normalizeMessageContent(m.message);
-  const text =
-    content?.conversation ?? content?.extendedTextMessage?.text ?? null;
-  if (typeof text !== "string" || text.length === 0) return;
-  const context = content?.extendedTextMessage?.contextInfo ?? null;
+  const content = readContent(m);
+  if (!content) return;
+  const { text, kind, fileName, media, context } = content;
 
   const fromMe = key.fromMe === true;
   const me = state.creds.me;
@@ -569,6 +777,15 @@ async function onMessage(m: WAMessage, s: Socket): Promise<void> {
     text,
     mentionsMe,
     quotedId: context?.stanzaId ?? null,
+    ...(kind ? { kind } : {}),
+    ...(fileName ? { fileName } : {}),
+    // Read after the awaits: sendMessage has answered by then. The office
+    // has the file of its own send.
+    ...(fromMe && sentIds.has(key.id)
+      ? { ownSend: true as const }
+      : media
+        ? { media }
+        : {}),
   });
 }
 

@@ -75,7 +75,7 @@ Isomux turns off the telemetry and error reports of Claude Code, the analytics a
 
 An office whose egress allows only Bedrock also needs the AWS STS endpoint when it uses an IAM role, and its update source (GitHub or the container registry) when it updates. When the release check cannot reach GitHub, the office keeps working and shows no update. On an installer-managed server, a `REPO_URL` that is not a GitHub repository in `update.conf` turns the release check off.
 
-The server's HTTP requests (the release check, the seat count, the pager, push, and the Discord and Telegram APIs) and the agents use the company proxy in `HTTPS_PROXY`, and the secret proxy sends its traffic through it too. Mail (SMTP), the WhatsApp bridge and the Discord gateway connect directly.
+The server's HTTP requests (the release check, the seat count, the pager, push, the Discord and Telegram APIs, and the files of WhatsApp messages from `*.whatsapp.net`) and the agents use the company proxy in `HTTPS_PROXY`, and the secret proxy sends its traffic through it too. Mail (SMTP), the WhatsApp bridge and the Discord gateway connect directly.
 
 **Hosted Isomux** is the exception to "no access": Isomux LLC rents the server for the customer. It holds an SSH key only during the setup, and keeps the controls of a renter (reboot, power off, reinstall and the provider's rescue system). The [Hosted privacy policy](https://isomux.com/hosted-privacy) names the providers.
 
@@ -326,6 +326,7 @@ A webhook lets an outside service, such as GitHub, send a message to an agent or
 - **What reaches the agent.** The messages arrive in a data block, as for webhooks. A contact can still write text that the model follows.
 - **Replies.** By default a reply opens an ask, and it goes out only when the member answers Send from a browser session. The agent cannot edit a draft after the member can see it. The member can turn off the Send step for one chat, from a browser session. Then the agent sends as the member, to that chat only. A reply can attach files, checked and copied as on Discord (section 4.9).
 - **Saved messages.** The last 100 messages of each chosen chat are kept for that chat's agent only.
+- **Files.** Photos, videos, audio and documents up to 20 MB are saved with the agent's chat files, only when their message goes to the agent. The server downloads them from WhatsApp's media servers (`*.whatsapp.net`) and checks their signature. A sender cannot make it connect to another host. A file's key is kept with the saved messages until the agent gets the message. View-once messages are never saved.
 
 ### 4.9 Discord
 

@@ -1,6 +1,6 @@
 // The recent messages of each routed WhatsApp chat on disk (task 682fd65a),
 // in STATE_ROOT/whatsapp/<userId>/chats/<chat>.json: the last
-// WHATSAPP_CHAT_LOG_MAX text messages, the agents' own sends too. A delivery
+// WHATSAPP_CHAT_LOG_MAX messages, the agents' own sends too. A delivery
 // (inbound.ts) takes every line not yet delivered, so the lines that did not
 // wake the agent survive a restart; messaging_read (replies.ts) reads the
 // last lines. Files are 0600 and written atomically; nothing is written when
@@ -16,16 +16,28 @@ import {
 } from "fs";
 import { join } from "path";
 import { APP_MESSAGE_MAX_CHARS } from "../app-message-limits.ts";
-import { cutTo } from "../messaging/block-json.ts";
+import { cutTo, escapedLength } from "../messaging/block-json.ts";
+import {
+  mediaField,
+  messageKindOf,
+  type WhatsAppMediaRef,
+  type WhatsAppMessageKind,
+} from "./protocol.ts";
 import { memberDir } from "./store.ts";
 
 export const WHATSAPP_CHAT_LOG_MAX = 100;
+export const CHAT_LOG_FILE_NAME_MAX = 200;
 const CHATS_DIR = "chats";
 
 // A contact (<digits>@s.whatsapp.net or <digits>@lid) or a group (@g.us).
 // Only such an id is a file name.
 export const WHATSAPP_CHAT_RE =
   /^(?:[0-9]{5,20}@(?:s\.whatsapp\.net|lid)|[0-9-]{5,40}@g\.us)$/;
+
+export interface SavedFile {
+  agentId: string;
+  name: string;
+}
 
 export interface ChatLogLine {
   // The WhatsApp message id.
@@ -36,6 +48,15 @@ export interface ChatLogLine {
   fromMe: boolean;
   // Cut to APP_MESSAGE_MAX_CHARS at append.
   text: string;
+  // A message that is not plain text (protocol.ts), and a document's name,
+  // cut to CHAT_LOG_FILE_NAME_MAX at append.
+  kind?: WhatsAppMessageKind;
+  fileName?: string;
+  // The message's file, until the line is delivered (protocol.ts).
+  media?: WhatsAppMediaRef;
+  // The file as saved, and the agent whose files hold it: after the row
+  // moves, the name says nothing to the new agent.
+  saved?: SavedFile;
   // Went to the agent in a delivery.
   delivered?: true;
   // An agent's own send: never delivered.
@@ -48,8 +69,13 @@ export interface ChatLog {
   // Adds the line and saves the log; the oldest line goes past the cap.
   // False, with no change, when the id is already logged.
   append(line: ChatLogLine): boolean;
-  // Sets the flag on each logged line with one of the ids, and saves.
-  mark(ids: Iterable<string>, flag: "delivered" | "agent"): void;
+  // Sets the flag on each logged line with one of the ids, with its saved
+  // file by id, removes the line's media, and saves once.
+  mark(
+    ids: Iterable<string>,
+    flag: "delivered" | "agent",
+    saved?: ReadonlyMap<string, SavedFile>,
+  ): void;
 }
 
 function isLine(v: unknown): v is ChatLogLine {
@@ -64,16 +90,35 @@ function isLine(v: unknown): v is ChatLogLine {
   );
 }
 
-// Only the flags that are exactly true.
-const cleanLine = (l: ChatLogLine): ChatLogLine => ({
-  id: l.id,
-  ts: l.ts,
-  from: l.from,
-  fromMe: l.fromMe,
-  text: l.text,
-  ...(l.delivered === true ? { delivered: true as const } : {}),
-  ...(l.agent === true ? { agent: true as const } : {}),
-});
+function savedFileOf(v: unknown): SavedFile | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const { agentId, name } = v as Record<string, unknown>;
+  return typeof agentId === "string" && typeof name === "string"
+    ? { agentId, name }
+    : undefined;
+}
+
+// Only the known kinds, and the flags that are exactly true. The media stays
+// only on a line that a delivery can still take.
+function cleanLine(l: ChatLogLine): ChatLogLine {
+  const saved = savedFileOf(l.saved);
+  const open = l.delivered !== true && l.agent !== true;
+  return {
+    id: l.id,
+    ts: l.ts,
+    from: l.from,
+    fromMe: l.fromMe,
+    text: l.text,
+    ...(typeof l.kind === "string" ? { kind: messageKindOf(l.kind) } : {}),
+    ...(typeof l.fileName === "string" && l.fileName
+      ? { fileName: l.fileName }
+      : {}),
+    ...(open ? mediaField(l.kind, l.media) : {}),
+    ...(saved ? { saved } : {}),
+    ...(l.delivered === true ? { delivered: true as const } : {}),
+    ...(l.agent === true ? { agent: true as const } : {}),
+  };
+}
 
 function logFile(stateRoot: string, userId: string, chat: string): string {
   return join(memberDir(stateRoot, userId), CHATS_DIR, `${chat}.json`);
@@ -119,18 +164,25 @@ export function openChatLog(
         line.text.length > APP_MESSAGE_MAX_CHARS
           ? cutTo(line.text, APP_MESSAGE_MAX_CHARS)
           : line.text;
-      lines.push(cleanLine({ ...line, text }));
+      const fileName =
+        line.fileName && escapedLength(line.fileName) > CHAT_LOG_FILE_NAME_MAX
+          ? cutTo(line.fileName, CHAT_LOG_FILE_NAME_MAX)
+          : line.fileName;
+      lines.push(cleanLine({ ...line, text, fileName }));
       while (lines.length > WHATSAPP_CHAT_LOG_MAX) lines.shift();
       write(lines);
       return true;
     },
-    mark(ids, flag) {
+    mark(ids, flag, saved) {
       const want = new Set(ids);
       const lines = read();
       let changed = false;
       for (const l of lines)
         if (want.has(l.id) && l[flag] !== true) {
           l[flag] = true;
+          const file = saved?.get(l.id);
+          if (file) l.saved = file;
+          delete l.media;
           changed = true;
         }
       if (changed) write(lines);

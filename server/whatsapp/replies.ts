@@ -26,6 +26,7 @@ import {
   type MessagingAnswerInput,
   type SentEarlier,
 } from "../messaging/replies.ts";
+import { kindFields } from "./block.ts";
 import { WHATSAPP_CHAT_LOG_MAX, type ChatLog } from "./chat-log.ts";
 import type { WhatsAppRoutes } from "./routes.ts";
 import type { WhatsAppSupervisor } from "./supervisor.ts";
@@ -331,6 +332,12 @@ export function createWhatsAppReplies(
         .map((l) => ({
           from: l.from,
           text: l.text,
+          ...kindFields({
+            kind: l.kind,
+            fileName: l.fileName,
+            // The log stays when the row moves: only this agent's own files.
+            savedAs: l.saved?.agentId === agentId ? l.saved.name : undefined,
+          }),
           at: new Date(l.ts).toISOString(),
           ...(l.agent || sentIds.has(l.id) ? { agent: true as const } : {}),
         }));

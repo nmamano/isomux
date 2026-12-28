@@ -77,6 +77,11 @@ export interface MessagingReadLine {
   text: string;
   at: string;
   agent?: true;
+  // A message that is not plain text: what it is, for example "photo", and a
+  // document's name. text is then its caption, or "".
+  kind?: string;
+  // savedAs: its name in the agent's files, once saved there.
+  attachments?: { name: string; savedAs?: string }[];
 }
 
 export interface MessagingReadResult {

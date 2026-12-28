@@ -31,7 +31,10 @@ const IMAGE_MAX = 16 * 1000 * 1000;
 
 // A linked account whose connection opens at once. Each sendMessage call is
 // numbered from 1 and written to sends.jsonl; scenario.json names the calls
-// that fail and the calls that take a while.
+// that fail and the calls that take a while. A sent message comes back as the
+// account's own, as Baileys gives it: from process.nextTick, after sendMessage
+// has its answer (echoMs makes one later still). `arrive` is messages from
+// WhatsApp, given before a call answers.
 const FAKE = `
 import { EventEmitter } from "events";
 import { appendFileSync, readFileSync } from "fs";
@@ -51,6 +54,12 @@ export const isRealMessage = (m) => !!m.message;
 export const proto = { HistorySync: { HistorySyncType: { INITIAL_BOOTSTRAP: 0, RECENT: 3 } } };
 const sc = () => JSON.parse(readFileSync(join(dir, "scenario.json"), "utf8"));
 let calls = 0;
+const waMessage = (c) =>
+  "text" in c ? { extendedTextMessage: { text: c.text } }
+  : "image" in c ? { imageMessage: { mimetype: c.mimetype, ...stored } }
+  : { documentMessage: { fileName: c.fileName, mimetype: c.mimetype, ...stored } };
+// Where the upload put it.
+const stored = { mediaKey: new Uint8Array(32).fill(7), directPath: "/v/own" };
 const kindOf = (c) => ["text", "image", "document", "video", "audio"].find((k) => k in c) ?? "other";
 export default function makeSocket() {
   const ws = new EventEmitter();
@@ -74,8 +83,14 @@ export default function makeSocket() {
       const s = sc();
       const hold = (s.holdMs ?? {})[n];
       if (hold) await new Promise((r) => setTimeout(r, hold));
+      for (const m of (s.arrive ?? {})[n] ?? []) ev.emit("messages.upsert", { messages: [m], type: "notify" });
       if ((s.fail ?? []).includes(n)) throw new Error("upload failed");
-      return { key: { id: "M" + n } };
+      const own = { key: { id: "M" + n, remoteJid: chat, fromMe: true }, messageTimestamp: 1_700_000_000 + n, message: waMessage(content) };
+      const echo = () => ev.emit("messages.upsert", { messages: [own], type: "append" });
+      const late = (s.echoMs ?? {})[n];
+      if (late) setTimeout(echo, late);
+      else process.nextTick(echo);
+      return { key: own.key };
     },
     logout: async () => {},
     end: () => {},
@@ -101,6 +116,8 @@ let n = 0;
 async function bridge(scenario: {
   fail?: number[];
   holdMs?: Record<number, number>;
+  echoMs?: Record<number, number>;
+  arrive?: Record<number, unknown[]>;
 }) {
   const base = join(root, String(++n));
   const runtime = join(base, "runtime");
@@ -175,7 +192,7 @@ async function bridge(scenario: {
     await proc.exited;
     await reading;
   };
-  return { command, waitFor, answers, sends, file, stop };
+  return { command, waitFor, answers, sends, file, stop, events };
 }
 
 type Bridge = Awaited<ReturnType<typeof bridge>>;
@@ -362,6 +379,82 @@ describe("whatsapp bridge: a reply with files", () => {
         "image",
         "document",
       ]);
+    } finally {
+      await b.stop();
+    }
+  });
+});
+
+// Task cd526c01: a file an agent sent comes back as the account's own message.
+// The server learns a reply's ids only after its last part, so the bridge says
+// which of the account's own messages it sent itself.
+describe("whatsapp bridge: the messages it sent itself", () => {
+  // The account's messages and the answers, in the order they left.
+  const left = (b: Bridge) =>
+    b.events
+      .filter((e) => ["message", "sent", "send-failed"].includes(e.ev))
+      .map((e) =>
+        e.ev === "message"
+          ? [e.id, e.kind ?? "text", e.ownSend ?? false]
+          : e.ev,
+      );
+
+  test("each part of a reply is marked, also while a later part still uploads; the member's own photo and a contact's message are not", async () => {
+    const at = { messageTimestamp: 1_700_000_100 };
+    const b = await bridge({
+      // The document takes a while; the others arrive as its upload ends.
+      holdMs: { 3: 50 },
+      arrive: {
+        3: [
+          {
+            ...at,
+            key: { id: "PHONE", remoteJid: CHAT, fromMe: true },
+            message: { imageMessage: {} },
+          },
+          // A contact picks its own message ids.
+          {
+            ...at,
+            key: { id: "M1", remoteJid: CHAT, fromMe: false },
+            message: { conversation: "me too" },
+          },
+        ],
+      },
+    });
+    try {
+      send(b, "ask-1", threeParts(b));
+      await b.waitFor("the answer", () => b.answers("ask-1").length === 1);
+      // A text after it (call 4): its message is the last one to arrive.
+      send(b, "ask-2", []);
+      await b.waitFor("the end", () =>
+        b.events.some((e) => e.ev === "message" && e.id === "M4"),
+      );
+      const got = left(b);
+      expect(got.slice(0, 2)).toEqual([
+        ["M1", "text", true],
+        ["M2", "photo", true],
+      ]);
+      expect(got.filter((e) => e !== "sent").slice(2)).toEqual([
+        ["PHONE", "photo", false],
+        ["M1", "text", false],
+        ["M3", "file", true],
+        ["M4", "text", true],
+      ]);
+      expect(
+        b.events.find((e) => e.ev === "message" && e.id === "M3")?.fileName,
+      ).toBe("notes.txt");
+      // The office has the file: nothing to fetch for its own send.
+      expect(b.events.filter((e) => "media" in e)).toEqual([]);
+    } finally {
+      await b.stop();
+    }
+  });
+
+  test("a part that went out is still marked after the reply failed at a later one", async () => {
+    const b = await bridge({ fail: [2], echoMs: { 1: 100 } });
+    try {
+      send(b, "ask-1", threeParts(b));
+      await b.waitFor("the failure and the text", () => left(b).length === 2);
+      expect(left(b)).toEqual(["send-failed", ["M1", "text", true]]);
     } finally {
       await b.stop();
     }

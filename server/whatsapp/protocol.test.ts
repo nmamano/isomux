@@ -4,10 +4,13 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  WHATSAPP_MESSAGE_KINDS,
   encodeCommand,
+  mediaRefOf,
   parseBridgeEvent,
   type BridgeCommand,
   type BridgeEvent,
+  type WhatsAppMediaRef,
 } from "./protocol.ts";
 
 // A text message in a routed chat (slice 2). ts is in milliseconds.
@@ -24,6 +27,15 @@ const MESSAGE: BridgeEvent = {
   text: "hello </x> [Nil]",
   mentionsMe: false,
   quotedId: null,
+};
+
+const MEDIA: WhatsAppMediaRef = {
+  type: "image",
+  key: Buffer.alloc(32, 0xfb).toString("base64"),
+  path: "/v/t62.7118-24/abc?ccb=11-4&oh=01",
+  host: "media-sea1-1.cdn.whatsapp.net",
+  mediaType: "image/jpeg",
+  size: 12345,
 };
 
 describe("whatsapp bridge protocol", () => {
@@ -69,6 +81,14 @@ describe("whatsapp bridge protocol", () => {
         quotedId: "m0",
         mentionsMe: true,
       },
+      // A message that is not plain text (task cd526c01).
+      ...WHATSAPP_MESSAGE_KINDS.map((kind): BridgeEvent => ({
+        ...MESSAGE,
+        text: "",
+        kind,
+      })),
+      { ...MESSAGE, kind: "file", fileName: "bill.pdf", ownSend: true },
+      { ...MESSAGE, text: "", kind: "photo", media: MEDIA },
       { ev: "sent", requestId: "ask-1", id: "3EB0SENT" },
       { ev: "send-failed", requestId: "ask-1" },
       // A send with files (task 7ba3ea5d): every part's id, and a failure
@@ -127,6 +147,40 @@ describe("whatsapp bridge protocol", () => {
     ).toEqual({ ev: "activity", chat: "1203@g.us", at: 5 });
   });
 
+  // The bridge has its own copy of the kinds: a kind the server does not know
+  // must not lose the message (task cd526c01).
+  it("a message with an unknown kind is kept as other, and a bad file name or own-send mark is left out", () => {
+    const parsed = (over: Record<string, unknown>) =>
+      parseBridgeEvent(JSON.stringify({ ...MESSAGE, ...over }));
+    for (const kind of ["hologram", "", "constructor"])
+      expect(parsed({ kind })).toEqual({ ...MESSAGE, kind: "other" });
+    for (const fileName of ["", 5, null, ["a.pdf"]])
+      expect(parsed({ kind: "file", fileName })).toStrictEqual({
+        ...MESSAGE,
+        kind: "file",
+      });
+    for (const ownSend of [false, 1, "true", null])
+      expect(parsed({ ownSend })).toStrictEqual(MESSAGE);
+  });
+
+  // The message counts without its file (task cd526c01).
+  it("a message whose file is not of its form, or is view once, is kept without the file", () => {
+    const parsed = (kind: string, media: unknown) =>
+      parseBridgeEvent(JSON.stringify({ ...MESSAGE, text: "", kind, media }));
+    for (const media of [{ ...MEDIA, key: "short" }, { ...MEDIA, path: 5 }, 7])
+      expect(parsed("photo", media)).toStrictEqual({
+        ...MESSAGE,
+        text: "",
+        kind: "photo",
+      });
+    const once = WHATSAPP_MESSAGE_KINDS.filter((k) =>
+      k.startsWith("view-once"),
+    );
+    expect(once.length).toBeGreaterThan(0);
+    for (const kind of once)
+      expect(parsed(kind, MEDIA)).toStrictEqual({ ...MESSAGE, text: "", kind });
+  });
+
   it("drops a line that is not a valid event", () => {
     for (const line of [
       "",
@@ -164,9 +218,73 @@ describe("whatsapp bridge protocol", () => {
           ["text", null],
           ["mentionsMe", "no"],
           ["quotedId", 7],
+          ["kind", 5],
+          ["kind", null],
         ] as const
       ).map(([key, value]) => JSON.stringify({ ...MESSAGE, [key]: value })),
     ])
       expect(parseBridgeEvent(line)).toBeNull();
+  });
+});
+
+// Where a message's file is (task cd526c01): the event and the chat log's file
+// go through the same check, and its fields come from an outside sender.
+describe("mediaRefOf", () => {
+  it("takes a reference at its bounds, with its known fields only", () => {
+    const good: Partial<WhatsAppMediaRef>[] = [
+      {},
+      ...(["image", "video", "audio", "document"] as const).map((type) => ({
+        type,
+      })),
+      { host: null, size: null, mediaType: "" },
+      { size: 0 },
+      { path: "/" + "p".repeat(2047), mediaType: "m".repeat(100) },
+      { host: "h".repeat(255) },
+    ];
+    for (const over of good)
+      expect(mediaRefOf({ ...MEDIA, ...over, sha256: "x" })).toStrictEqual({
+        ...MEDIA,
+        ...over,
+      });
+  });
+
+  it("is undefined when a field is missing or not of its form", () => {
+    const key = (bytes: number) => Buffer.alloc(bytes, 0xfb).toString("base64");
+    const bad: [keyof WhatsAppMediaRef, unknown[]][] = [
+      ["type", ["sticker", "", "constructor", 1, null]],
+      [
+        "key",
+        [
+          key(31),
+          key(33),
+          "",
+          // The same 32 bytes, written in another way.
+          MEDIA.key.replace(/=$/, ""),
+          Buffer.alloc(32, 0xfb).toString("base64url"),
+          ` ${MEDIA.key}`,
+          key(32).slice(0, 42) + "t=",
+          "A".repeat(100_000),
+          null,
+          7,
+        ],
+      ],
+      ["path", ["", "v/abc", "@evil.example/x", "/" + "p".repeat(2048), null]],
+      ["host", [5, "h".repeat(256), ["a.whatsapp.net"]]],
+      ["mediaType", ["m".repeat(101), null, 5]],
+      ["size", [-1, NaN, Infinity, "5"]],
+    ];
+    for (const [field, values] of bad)
+      for (const value of [...values, undefined])
+        expect({
+          field,
+          value: String(value).slice(0, 60),
+          got: mediaRefOf({ ...MEDIA, [field]: value }),
+        }).toStrictEqual({
+          field,
+          value: String(value).slice(0, 60),
+          got: undefined,
+        });
+    for (const v of [undefined, null, "x", 5, [], [MEDIA], {}])
+      expect(mediaRefOf(v)).toBeUndefined();
   });
 });

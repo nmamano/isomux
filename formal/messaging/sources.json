@@ -28,7 +28,7 @@
     {
       "path": "server/whatsapp/replies.ts",
       "symbols": {
-        "createWhatsAppReplies": "72af3ff12fa6d862868012ab8180ab17945bbc02ef7f6803a226eb1dfe889632",
+        "createWhatsAppReplies": "6bd055849deb39f7d64d26015e7d106fa6472e0f98809c88da867393ac747d97",
         "isWhatsAppSendAnswer": "cd70fa717f2631e97d26cfd445d816db31939c0d63ac1b4f91ba509965cbb559"
       }
     },
@@ -54,7 +54,7 @@
     {
       "path": "server/whatsapp/inbound.ts",
       "symbols": {
-        "createWhatsAppInbound": "71007883df4c4704bf01389790e61f4d4d41fc2952998e0a1e7d6cb2989830b3"
+        "createWhatsAppInbound": "95bb156a25deb1d8596b155c5f72e29b12ff102345ae2cd509e145258f052ab3"
       }
     },
     {
@@ -97,7 +97,7 @@
     {
       "path": "server/whatsapp/bridge/bridge.ts",
       "symbols": {
-        "sendReply": "4a6cb27fca4379bc63a73797f66df60cccbda48730b5dc622e41d0d450ea76af"
+        "sendReply": "cdf2ade82eb1a172949746c89c32d77ef973128f8a6f659bdd86e389b9b7eab8"
       }
     },
     {

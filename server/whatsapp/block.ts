@@ -12,6 +12,7 @@ import {
   escapedJson,
   escapedLength,
 } from "../messaging/block-json.ts";
+import type { WhatsAppMessageKind } from "./protocol.ts";
 
 export interface WhatsAppBlockLine {
   // The row name, the member's saved name for a group participant, its
@@ -19,6 +20,11 @@ export interface WhatsAppBlockLine {
   // phone text. Never the contact's own WhatsApp name.
   from: string;
   text: string;
+  // A message that is not plain text, and a document's name (protocol.ts).
+  kind?: WhatsAppMessageKind;
+  fileName?: string;
+  // The file's name among the delivery's attachments, once saved.
+  savedAs?: string;
   // A line since the last delivery that did not wake the agent (inbound.ts).
   context?: true;
 }
@@ -39,6 +45,38 @@ export interface WhatsAppBlockInput {
 
 export const WHATSAPP_CUT_MARKER = CUT_MARKER;
 
+// The kinds with no file behind them.
+const NO_FILE_KINDS: ReadonlySet<WhatsAppMessageKind> = new Set([
+  "contact",
+  "location",
+  "poll",
+  "event",
+  "other",
+]);
+const NOT_SAVED_NOTICE =
+  "A photo, voice note or other file with no `savedAs` was not saved: you cannot open it.";
+
+// How an agent sees what a line that is not plain text is: in a delivery and
+// in messaging_read.
+export function kindFields(line: {
+  kind?: WhatsAppMessageKind;
+  fileName?: string;
+  savedAs?: string;
+}): {
+  kind?: WhatsAppMessageKind;
+  attachments?: { name: string; savedAs?: string }[];
+} {
+  const { kind, fileName, savedAs } = line;
+  // A photo or a voice note has no name of its own.
+  const name = fileName ?? savedAs;
+  return {
+    ...(kind ? { kind } : {}),
+    ...(name
+      ? { attachments: [{ name, ...(savedAs ? { savedAs } : {}) }] }
+      : {}),
+  };
+}
+
 export function buildWhatsAppBlock(input: WhatsAppBlockInput): string {
   const { routeId, routeName, memberName, direct, reservedChars } = input;
   const head = [
@@ -47,17 +85,32 @@ export function buildWhatsAppBlock(input: WhatsAppBlockInput): string {
     direct
       ? `To answer, reply to route ${routeId} (messaging_reply, or page \`messaging-apps\`): it goes out at once from ${escapedJson(memberName)}'s WhatsApp.`
       : `To answer, draft a reply to route ${routeId} (messaging_reply, or page \`messaging-apps\`): ${escapedJson(memberName)} approves it before it goes out.`,
-    "<messaging-data>",
   ];
-  const tail = "</messaging-data>";
-  const render = (json: string) => [...head, json, tail].join("\n");
-  const budget = APP_MESSAGE_MAX_CHARS - reservedChars - render("").length;
-
+  const notSaved = (lines: ReturnType<typeof kindFields>[]) =>
+    lines.some(
+      (l) =>
+        l.kind &&
+        !NO_FILE_KINDS.has(l.kind) &&
+        !l.attachments?.some((a) => a.savedAs),
+    );
+  const render = (json: string, notice: boolean) =>
+    [
+      ...head,
+      ...(notice ? [NOT_SAVED_NOTICE] : []),
+      "<messaging-data>",
+      json,
+      "</messaging-data>",
+    ].join("\n");
   const messages = input.lines.map((line) => ({
     from: line.from,
     text: line.text,
+    ...kindFields(line),
     ...(line.context ? { context: true as const } : {}),
   }));
+  const budget =
+    APP_MESSAGE_MAX_CHARS -
+    reservedChars -
+    render("", notSaved(messages)).length;
   let omitted = 0;
   let json = escapedJson({ messages });
   // The oldest context lines go first, and the JSON says how many.
@@ -82,6 +135,9 @@ export function buildWhatsAppBlock(input: WhatsAppBlockInput): string {
         escapedLength(messages[i].text) > escapedLength(messages[longest].text)
       )
         longest = i;
+    // Shorter than the marker (an album's empty texts): a cut adds length.
+    if (escapedLength(messages[longest].text) <= escapedLength(CUT_MARKER))
+      break;
     const over = json.length - budget;
     const share = Math.max(0, escapedLength(messages[longest].text) - over);
     messages[longest].text = cutTo(messages[longest].text, share);
@@ -93,5 +149,5 @@ export function buildWhatsAppBlock(input: WhatsAppBlockInput): string {
     omitted++;
     json = escapedJson({ omitted, messages });
   }
-  return render(json);
+  return render(json, notSaved(messages));
 }

@@ -18,11 +18,13 @@ import { join } from "path";
 import { tmpdir } from "os";
 import { APP_MESSAGE_MAX_CHARS } from "../app-message-limits.ts";
 import {
+  CHAT_LOG_FILE_NAME_MAX,
   WHATSAPP_CHAT_LOG_MAX,
   openChatLog,
   removeChatLog,
   type ChatLogLine,
 } from "./chat-log.ts";
+import type { WhatsAppMediaRef } from "./protocol.ts";
 import {
   ensureMemberDir,
   memberDir,
@@ -131,6 +133,113 @@ describe("whatsapp chat log", () => {
     // The condition: a short text is kept as it is.
     openChatLog(r, U, MOM).append(line(2, { text: "short" }));
     expect(openChatLog(r, U, MOM).lines()[1].text).toBe("short");
+  });
+
+  // Task cd526c01.
+  it("keeps a message's kind and a document's name over a reopen, and cuts a long name", () => {
+    const r = linkedRoot();
+    const log = openChatLog(r, U, MOM);
+    const photo = line(1, { text: "", kind: "photo" });
+    const bill = line(2, { kind: "file", fileName: "bill.pdf" });
+    const long = "\u{1F4C4}".repeat(CHAT_LOG_FILE_NAME_MAX);
+    log.append(photo);
+    log.append(bill);
+    log.append(line(3, { kind: "file", fileName: long }));
+    log.append(line(4));
+    log.mark(["m1", "m2"], "delivered");
+    const lines = openChatLog(r, U, MOM).lines();
+    expect([lines[0], lines[1], lines[3]]).toStrictEqual([
+      { ...photo, delivered: true },
+      { ...bill, delivered: true },
+      line(4),
+    ]);
+    const cut = lines[2].fileName ?? "";
+    expect(cut.length).toBeLessThanOrEqual(CHAT_LOG_FILE_NAME_MAX);
+    expect(cut.length).toBeGreaterThan(CHAT_LOG_FILE_NAME_MAX / 2);
+    expect(cut.isWellFormed()).toBe(true);
+  });
+
+  it("a stored line with a kind this version does not know is kept as other", () => {
+    const r = linkedRoot();
+    openChatLog(r, U, MOM).append(line(1, { text: "the marker text" }));
+    const [file] = filesWith(r, "the marker text");
+    writeFileSync(
+      file,
+      JSON.stringify([
+        { ...line(1), kind: "hologram" },
+        { ...line(2), kind: "file", fileName: 7 },
+      ]),
+    );
+    expect(openChatLog(r, U, MOM).lines()).toStrictEqual([
+      line(1, { kind: "other" }),
+      line(2, { kind: "file" }),
+    ]);
+  });
+
+  // Part 2: the reference holds the file's key, so it stays only as long as a
+  // delivery can need it.
+  describe("a message's file", () => {
+    const MEDIA: WhatsAppMediaRef = {
+      type: "image",
+      key: Buffer.alloc(32, 0xfb).toString("base64"),
+      path: "/v/t62.7118-24/abc?oh=01",
+      host: "media-sea1-1.cdn.whatsapp.net",
+      mediaType: "image/jpeg",
+      size: 12345,
+    };
+    const photo = (i: number) => line(i, { kind: "photo", media: MEDIA });
+
+    it("stays over a reopen until the line is delivered or is the agent's; the saved names come with the mark", () => {
+      const r = linkedRoot();
+      const log = openChatLog(r, U, MOM);
+      for (let i = 1; i <= 5; i++) log.append(photo(i));
+      expect(openChatLog(r, U, MOM).lines()).toStrictEqual(
+        [1, 2, 3, 4, 5].map(photo),
+      );
+      const saved = { agentId: "agent-a", name: "photo_2.jpg" };
+      log.mark(["m1", "m2"], "delivered", new Map([["m2", saved]]));
+      log.mark(["m3"], "agent");
+      log.mark(["m4"], "delivered");
+      const plain = (i: number) => line(i, { kind: "photo" });
+      expect(openChatLog(r, U, MOM).lines()).toStrictEqual([
+        { ...plain(1), delivered: true },
+        { ...plain(2), saved, delivered: true },
+        { ...plain(3), agent: true },
+        { ...plain(4), delivered: true },
+        photo(5),
+      ]);
+      // The disk too: one key is left, the open line's.
+      const [file] = filesWith(r, "photo_2.jpg");
+      expect(readFileSync(file, "utf8").split(MEDIA.key)).toHaveLength(2);
+    });
+
+    it("a stored file reference or saved name that is not of its form is left out, and the line stays", () => {
+      const r = linkedRoot();
+      openChatLog(r, U, MOM).append(line(1, { text: "the marker text" }));
+      const [file] = filesWith(r, "the marker text");
+      const saved = { agentId: "agent-a", name: "photo.jpg" };
+      writeFileSync(
+        file,
+        JSON.stringify([
+          { ...photo(1), media: { ...MEDIA, key: "short" } },
+          { ...line(2), kind: "view-once photo", media: MEDIA },
+          { ...line(3), saved: { agentId: 5, name: "photo.jpg" } },
+          { ...line(4), saved: { agentId: "agent-a" } },
+          { ...line(5), saved: "photo.jpg" },
+          { ...line(6), saved: { ...saved, more: 1 } },
+          photo(7),
+        ]),
+      );
+      expect(openChatLog(r, U, MOM).lines()).toStrictEqual([
+        line(1, { kind: "photo" }),
+        line(2, { kind: "view-once photo" }),
+        line(3),
+        line(4),
+        line(5),
+        line(6, { saved }),
+        photo(7),
+      ]);
+    });
   });
 
   it("keeps each chat apart; removing one chat's log keeps the other", () => {

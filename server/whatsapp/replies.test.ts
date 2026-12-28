@@ -1123,6 +1123,112 @@ describe("whatsapp replies: read", () => {
     ]);
   });
 
+  // Task cd526c01: the read shows what a delivery shows.
+  it("a line that is not plain text has its kind, and a document its name, the agent's own file too", () => {
+    const h = harness();
+    const log = openChatLog(h.root, U, MOM);
+    const line = { ts: T, from: "Mom", fromMe: false, text: "" };
+    log.append({ ...line, id: "p", kind: "photo" });
+    log.append({ ...line, id: "t", text: "[photo]" });
+    log.append({
+      ...line,
+      id: "d",
+      from: "Morgan",
+      fromMe: true,
+      kind: "file",
+      fileName: "plan.pdf",
+      agent: true,
+    });
+    const at = new Date(T).toISOString();
+    const read = h.replies.read("agent-a", h.momId, undefined);
+    expect(read).toStrictEqual({
+      ok: true,
+      messages: [
+        { from: "Mom", text: "", at, kind: "photo" },
+        { from: "Mom", text: "[photo]", at },
+        {
+          from: "Morgan",
+          text: "",
+          at,
+          kind: "file",
+          attachments: [{ name: "plan.pdf" }],
+          agent: true,
+        },
+      ],
+    });
+  });
+
+  // Part 2. The row can move to another agent, and its log stays: a name
+  // means nothing next to another agent's files.
+  it("a saved file has its name there only for the agent that got it; where a file is and its key are never in an answer", () => {
+    const h = harness();
+    const log = openChatLog(h.root, U, MOM);
+    const media = {
+      type: "image" as const,
+      key: Buffer.alloc(32, 0xfb).toString("base64"),
+      path: "/v/secret-path",
+      host: null,
+      mediaType: "image/jpeg",
+      size: null,
+    };
+    const add = (id: string, over: object) =>
+      log.append({
+        id,
+        ts: T,
+        from: "Mom",
+        fromMe: false,
+        text: id,
+        media,
+        ...over,
+      });
+    add("p", { kind: "photo" });
+    add("d", { kind: "file", fileName: "my bill?.pdf" });
+    add("other-p", { kind: "photo" });
+    add("other-d", { kind: "file", fileName: "plan.pdf" });
+    add("waits", { kind: "photo" });
+    const by = (agentId: string, name: string) => ({ agentId, name });
+    log.mark(
+      ["p", "d", "other-p", "other-d"],
+      "delivered",
+      new Map([
+        ["p", by("agent-a", "photo_2.jpg")],
+        ["d", by("agent-a", "my bill_.pdf")],
+        ["other-p", by("agent-b", "photo.jpg")],
+        ["other-d", by("agent-b", "plan_3.pdf")],
+      ]),
+    );
+    // The condition: the log does hold the file of the line that waits.
+    expect(log.lines().at(-1)?.media).toEqual(media);
+    const read = h.replies.read("agent-a", h.momId, undefined);
+    if (!read.ok) throw new Error(`read refused: ${read.status}`);
+    const at = new Date(T).toISOString();
+    expect(read.messages).toStrictEqual([
+      {
+        from: "Mom",
+        text: "p",
+        at,
+        kind: "photo",
+        attachments: [{ name: "photo_2.jpg", savedAs: "photo_2.jpg" }],
+      },
+      {
+        from: "Mom",
+        text: "d",
+        at,
+        kind: "file",
+        attachments: [{ name: "my bill?.pdf", savedAs: "my bill_.pdf" }],
+      },
+      { from: "Mom", text: "other-p", at, kind: "photo" },
+      {
+        from: "Mom",
+        text: "other-d",
+        at,
+        kind: "file",
+        attachments: [{ name: "plan.pdf" }],
+      },
+      { from: "Mom", text: "waits", at, kind: "photo" },
+    ]);
+  });
+
   it("a read marks nothing: the lines are delivered later as before", () => {
     const h = harness();
     seed(h, 4);

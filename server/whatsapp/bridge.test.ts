@@ -12,6 +12,11 @@ import {
 } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import {
+  WHATSAPP_MESSAGE_KINDS,
+  parseBridgeEvent,
+  type WhatsAppMessageKind,
+} from "./protocol.ts";
 
 const BRIDGE = join(import.meta.dir, "bridge", "bridge.ts");
 const root = mkdtempSync(join(tmpdir(), "wa-bridge-test-"));
@@ -42,15 +47,32 @@ export const jidNormalizedUser = (j) => j;
 // As Baileys: the user part only, without the device or the server.
 const userOf = (j) => (typeof j === "string" ? j.split("@")[0].split(":")[0].split("_")[0] : undefined);
 export const areJidsSameUser = (a, b) => userOf(a) === userOf(b);
-export const normalizeMessageContent = (m) => m;
+// As Baileys 7.0.0-rc14: these wrappers and no others, five deep.
+export const normalizeMessageContent = (m) => {
+  if (!m) return undefined;
+  for (let i = 0; i < 5; i++) {
+    const inner = m?.ephemeralMessage || m?.viewOnceMessage || m?.documentWithCaptionMessage || m?.viewOnceMessageV2 || m?.viewOnceMessageV2Extension || m?.editedMessage || m?.associatedChildMessage || m?.groupStatusMessage || m?.groupStatusMessageV2;
+    if (!inner) break;
+    m = inner.message;
+  }
+  return m;
+};
 // As Baileys: content, and not a protocol message, a reaction or a poll vote.
-export const isRealMessage = (m) => !!m.message && !m.message.protocolMessage && !m.message.reactionMessage && !m.message.pollUpdateMessage;
+export const isRealMessage = (m) => { const c = normalizeMessageContent(m.message); return !!c && !c.protocolMessage && !c.reactionMessage && !c.pollUpdateMessage; };
 const qr = (ref) => "https://wa.me/settings/linked_devices#" + ref + ",NOISE,IDENT,OLD,1";
 // As WAProto.
 const HistorySyncType = { INITIAL_BOOTSTRAP: 0, INITIAL_STATUS_V3: 1, FULL: 2, RECENT: 3, PUSH_NAME: 4, NON_BLOCKING_DATA: 5, ON_DEMAND: 6 };
 export const proto = { HistorySync: { HistorySyncType } };
 // A scenario's {long: n} is a protobuf Long, as Baileys gives int64 fields.
 const longs = (chats) => chats.map((c) => c.conversationTimestamp?.long === undefined ? c : { ...c, conversationTimestamp: { low: c.conversationTimestamp.long, high: 0, unsigned: true, toNumber: () => c.conversationTimestamp.long } });
+// A scenario's {bytes: base64} is a bytes field, and {long: n} an int64 one,
+// as Baileys decodes a message.
+const decoded = (v) =>
+  Array.isArray(v) ? v.map(decoded)
+  : !v || typeof v !== "object" ? v
+  : typeof v.bytes === "string" ? new Uint8Array(Buffer.from(v.bytes, "base64"))
+  : typeof v.long === "number" ? { low: v.long, high: 0, unsigned: true, toNumber: () => v.long }
+  : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, decoded(x)]));
 export default function makeSocket(config) {
   seen.version = config.version ?? "none";
   // Which history syncs the bridge asks Baileys to process.
@@ -68,7 +90,7 @@ export default function makeSocket(config) {
     refresh: () => ws.emit("CB:notification,type:companion_reg_refresh", { tag: "notification", attrs: {}, content: [{ tag: "companion_reg_refresh", attrs: {} }] }),
     oddRefresh: () => ws.emit("CB:notification,type:companion_reg_refresh", { tag: "notification", attrs: {}, content: [{ tag: "other", attrs: {} }] }),
     paired: () => { creds.me = { id: "447700900123:4@s.whatsapp.net" }; creds.account = {}; ev.emit("creds.update", creds); },
-    messages: () => ev.emit("messages.upsert", { messages: s.messages, type: "notify" }),
+    messages: () => ev.emit("messages.upsert", { messages: decoded(s.messages), type: "notify" }),
     // The linked account, as a linked device sees itself: a device suffix on
     // both forms of its id.
     me: () => { creds.me = { id: "447700900123:4@s.whatsapp.net", lid: "999:4@lid" }; },
@@ -680,5 +702,544 @@ describe("whatsapp bridge", () => {
         ["M2", "Eve Saved"],
       ],
     });
+  });
+});
+
+// Task cd526c01: a message that is not plain text was dropped with no trace.
+// The content shapes are those of the pinned Baileys' WAProto.
+describe("whatsapp bridge: messages that are not plain text", () => {
+  const GROUP = "120363000000000001@g.us";
+  const JO = "447700900456@s.whatsapp.net";
+  const wrap = (wrapper: string, message: unknown) => ({
+    [wrapper]: { message },
+  });
+  const associated = (associationType: number) => ({
+    messageContextInfo: { messageAssociation: { associationType } },
+  });
+
+  type Case = {
+    name: string;
+    message: Record<string, unknown> | null;
+    key?: Record<string, unknown>;
+    // What the agent learns; null when the message gives no line.
+    want: {
+      kind?: WhatsAppMessageKind;
+      text: string;
+      fileName?: string;
+    } | null;
+  };
+  const kind = (
+    k: WhatsAppMessageKind,
+    name: string,
+    message: Case["message"],
+    over: { text?: string; fileName?: string; key?: Case["key"] } = {},
+  ): Case => ({
+    name,
+    message,
+    key: over.key,
+    want: {
+      kind: k,
+      text: over.text ?? "",
+      ...(over.fileName ? { fileName: over.fileName } : {}),
+    },
+  });
+  const none = (name: string, message: Case["message"]): Case => ({
+    name,
+    message,
+    want: null,
+  });
+  const text = (name: string, message: Case["message"], t: string): Case => ({
+    name,
+    message,
+    want: { text: t },
+  });
+
+  // Runs the cases as one batch of a routed group; the events by case name,
+  // in the order they came.
+  async function lines(cases: Case[]) {
+    const { events } = await run(
+      {
+        steps: ["me", "messages"],
+        versionLatest: true,
+        routes: [GROUP],
+        messages: cases.map((c, i) => ({
+          key: { id: `C${i}`, remoteJid: GROUP, participant: JO, ...c.key },
+          messageTimestamp: 1_700_000_000 + i,
+          message: c.message,
+        })),
+      },
+      { method: "qr" },
+    );
+    return events
+      .filter((e) => e.ev === "message")
+      .map((e) => ({ name: cases[Number(String(e.id).slice(1))].name, e }));
+  }
+
+  async function check(cases: Case[]) {
+    const got = (await lines(cases)).map(({ name, e }) => ({
+      name,
+      text: e.text,
+      ...("kind" in e ? { kind: e.kind } : {}),
+      ...("fileName" in e ? { fileName: e.fileName } : {}),
+      // The server takes the event as it is.
+      parsed: Bun.deepEquals(parseBridgeEvent(JSON.stringify(e)), e),
+    }));
+    expect(got).toEqual(
+      cases
+        .filter((c) => c.want)
+        .map((c) => ({ name: c.name, ...c.want!, parsed: true })),
+    );
+  }
+
+  const KINDS: Case[] = [
+    kind("photo", "a photo", { imageMessage: { mimetype: "image/jpeg" } }),
+    kind(
+      "photo",
+      "a photo with a caption",
+      { imageMessage: { caption: "the menu" } },
+      { text: "the menu" },
+    ),
+    kind(
+      "photo",
+      "a disappearing photo",
+      wrap("ephemeralMessage", { imageMessage: { caption: "soon gone" } }),
+      { text: "soon gone" },
+    ),
+    // The first message of a participant carries a key next to its content.
+    kind("photo", "a photo with a sender key", {
+      senderKeyDistributionMessage: { groupId: GROUP },
+      messageContextInfo: { deviceListMetadataVersion: 2 },
+      imageMessage: {},
+    }),
+    kind(
+      "video",
+      "a video",
+      { videoMessage: { caption: "look" } },
+      { text: "look" },
+    ),
+    kind("video", "a round video", { ptvMessage: {} }),
+    kind("voice note", "a voice note", { audioMessage: { ptt: true } }),
+    kind("audio", "an audio file", { audioMessage: { ptt: false } }),
+    kind(
+      "file",
+      "a document",
+      { documentMessage: { fileName: "bill.pdf" } },
+      { fileName: "bill.pdf" },
+    ),
+    kind(
+      "file",
+      "a document with a caption",
+      wrap("documentWithCaptionMessage", {
+        documentMessage: { fileName: "bill.pdf", caption: "to pay" },
+      }),
+      { fileName: "bill.pdf", text: "to pay" },
+    ),
+    kind("file", "a document with no name", {
+      documentMessage: { fileName: "" },
+    }),
+    kind("sticker", "a sticker", { stickerMessage: {} }),
+    kind(
+      "sticker",
+      "an animated sticker",
+      wrap("lottieStickerMessage", { stickerMessage: {} }),
+    ),
+    kind("sticker", "a sticker pack", { stickerPackMessage: {} }),
+    kind("contact", "a contact", { contactMessage: { displayName: "Bo" } }),
+    kind("contact", "contacts", { contactsArrayMessage: { contacts: [] } }),
+    kind("location", "a location", { locationMessage: {} }),
+    kind("location", "a live location", { liveLocationMessage: {} }),
+    kind("poll", "a poll", { pollCreationMessage: { name: "When?" } }),
+    kind("poll", "a poll V2", { pollCreationMessageV2: {} }),
+    kind("poll", "a poll V3", { pollCreationMessageV3: {} }),
+    kind(
+      "poll",
+      "a poll V4",
+      wrap("pollCreationMessageV4", { pollCreationMessageV3: {} }),
+    ),
+    kind("poll", "a poll V5", { pollCreationMessageV5: {} }),
+    kind("event", "an event", { eventMessage: { name: "Lunch" } }),
+    ...[
+      "templateMessage",
+      "buttonsMessage",
+      "listMessage",
+      "interactiveMessage",
+      "templateButtonReplyMessage",
+      "buttonsResponseMessage",
+      "listResponseMessage",
+      "interactiveResponseMessage",
+      "productMessage",
+      "orderMessage",
+      "invoiceMessage",
+      "groupInviteMessage",
+      "sendPaymentMessage",
+      "requestPaymentMessage",
+      "paymentInviteMessage",
+      "placeholderMessage",
+      "highlyStructuredMessage",
+      "richResponseMessage",
+    ].map((m) => kind("other", m, { [m]: {} })),
+  ];
+
+  // The caption of a view-once message stays out: the chat log keeps lines.
+  const VIEW_ONCE: Case[] = [
+    ...["viewOnceMessage", "viewOnceMessageV2"].flatMap((w) => [
+      kind(
+        "view-once photo",
+        `a photo in ${w}`,
+        wrap(w, { imageMessage: { caption: "secret" } }),
+      ),
+      kind("view-once video", `a video in ${w}`, wrap(w, { videoMessage: {} })),
+    ]),
+    kind(
+      "view-once voice note",
+      "a voice note in viewOnceMessageV2Extension",
+      wrap("viewOnceMessageV2Extension", { audioMessage: { ptt: true } }),
+    ),
+    kind(
+      "view-once photo",
+      "a disappearing view-once photo",
+      wrap(
+        "ephemeralMessage",
+        wrap("viewOnceMessageV2", { imageMessage: { caption: "secret" } }),
+      ),
+    ),
+    kind("view-once photo", "a photo with the flag only", {
+      imageMessage: { viewOnce: true, caption: "secret" },
+    }),
+    kind("view-once video", "a video with the flag only", {
+      videoMessage: { viewOnce: true },
+    }),
+    kind("view-once voice note", "a voice note with the flag only", {
+      audioMessage: { ptt: true, viewOnce: true },
+    }),
+    kind(
+      "view-once photo",
+      "a photo whose key says view once",
+      { imageMessage: { caption: "secret" } },
+      { key: { isViewOnce: true } },
+    ),
+    // WhatsApp keeps the content from linked devices.
+    kind("view-once message", "no content at all", null, {
+      key: { isViewOnce: true },
+    }),
+    kind(
+      "view-once message",
+      "a sender key and no content",
+      { senderKeyDistributionMessage: { groupId: GROUP } },
+      { key: { isViewOnce: true } },
+    ),
+    kind(
+      "view-once message",
+      "an empty wrapper",
+      wrap("viewOnceMessageV2", {}),
+    ),
+    // A business message comes inside the wrapper too, and is no view-once.
+    kind(
+      "other",
+      "a business message in viewOnceMessage",
+      wrap("viewOnceMessage", { interactiveMessage: {} }),
+    ),
+    kind(
+      "poll",
+      "a poll in viewOnceMessage",
+      wrap("viewOnceMessage", { pollCreationMessage: {} }),
+    ),
+    text(
+      "a text in viewOnceMessage",
+      wrap("viewOnceMessage", { extendedTextMessage: { text: "plain" } }),
+      "plain",
+    ),
+  ];
+
+  test("each kind gives its line, with the caption as the text and a document's name; every kind the server knows comes from here", async () => {
+    await check([...KINDS, ...VIEW_ONCE]);
+    expect(
+      [...new Set([...KINDS, ...VIEW_ONCE].map((c) => c.want?.kind))]
+        .filter(Boolean)
+        .sort(),
+    ).toEqual([...WHATSAPP_MESSAGE_KINDS].sort());
+  });
+
+  test("a text stays a text with no kind, also in a wrapper Baileys does not open; a photo in one is a photo", async () => {
+    await check([
+      text("plain", { conversation: "hi" }, "hi"),
+      text("with a link", { extendedTextMessage: { text: "x.com" } }, "x.com"),
+      ...[
+        "groupMentionedMessage",
+        "botInvokeMessage",
+        "botForwardedMessage",
+      ].flatMap((w) => [
+        text(
+          `a text in ${w}`,
+          wrap(w, { extendedTextMessage: { text: "in here" } }),
+          "in here",
+        ),
+        kind(
+          "photo",
+          `a photo in a disappearing ${w}`,
+          wrap("ephemeralMessage", wrap(w, { imageMessage: { caption: "c" } })),
+          { text: "c" },
+        ),
+      ]),
+    ]);
+  });
+
+  test("a reaction, a vote, a delete, an edit and the other protocol messages give no line", async () => {
+    await check([
+      none("a reaction", { reactionMessage: { text: "x" } }),
+      none("an encrypted reaction", { encReactionMessage: {} }),
+      none("a poll vote", { pollUpdateMessage: {} }),
+      none("a delete", { protocolMessage: { type: 0 } }),
+      none(
+        "an edited caption",
+        wrap("editedMessage", {
+          protocolMessage: {
+            type: 14,
+            editedMessage: { imageMessage: { caption: "new" } },
+          },
+        }),
+      ),
+      none("an encrypted edit", { secretEncryptedMessage: {} }),
+      none("a pin", { pinInChatMessage: {} }),
+      none("a kept message", { keepInChatMessage: {} }),
+      none("an event answer", { encEventResponseMessage: {} }),
+      none("a sender key", { senderKeyDistributionMessage: {} }),
+      none("not decrypted yet", null),
+      none("an empty text", { conversation: "" }),
+      // Each photo of an album comes as its own message.
+      none("an album's header", { albumMessage: { expectedImageCount: 2 } }),
+      // The run got to the end of the batch.
+      text("the last one", { conversation: "end" }, "end"),
+    ]);
+  });
+
+  test("a second copy or a part of another message gives no second line, inside its wrapper or not; an album's photo and an unknown relation give theirs", async () => {
+    const COPIES = [3, 5, 7, 10, 11, 12, 19];
+    await check(
+      [0, 1, 2, ...COPIES, 99].flatMap((type) => {
+        const photo = { imageMessage: { caption: `t${type}` } };
+        const shapes = {
+          "on the message": { ...photo, ...associated(type) },
+          "outside its wrapper": {
+            ...wrap("associatedChildMessage", photo),
+            ...associated(type),
+          },
+          "inside its wrapper": wrap("associatedChildMessage", {
+            ...photo,
+            ...associated(type),
+          }),
+        };
+        return Object.entries(shapes).map(([where, message]) =>
+          COPIES.includes(type)
+            ? none(`type ${type} ${where}`, message)
+            : kind("photo", `type ${type} ${where}`, message, {
+                text: `t${type}`,
+              }),
+        );
+      }),
+    );
+  });
+
+  // Part 2: the event says where the file is and holds its key, and the
+  // server fetches it (media.ts). The bridge itself downloads nothing.
+  describe("the file behind a message", () => {
+    const KEY = Buffer.alloc(32, 0xfb).toString("base64");
+    const PATH = "/v/t62.7118-24/abc?ccb=11-4&oh=01";
+    const HOST = "media-sea1-1.cdn.whatsapp.net";
+    // The fields WAProto gives every kind of file.
+    const file = (over: Record<string, unknown> = {}) => ({
+      url: `https://${HOST}/v/other?x=1`,
+      directPath: PATH,
+      mediaKey: { bytes: KEY },
+      mimetype: "a/b; c=d",
+      fileLength: { long: 12345 },
+      ...over,
+    });
+    const media = (over: Record<string, unknown> = {}) => ({
+      type: "image",
+      key: KEY,
+      path: PATH,
+      host: HOST,
+      mediaType: "a/b; c=d",
+      size: 12345,
+      ...over,
+    });
+    async function checkMedia(
+      cases: [
+        name: string,
+        message: Record<string, unknown>,
+        want: Record<string, unknown> | null,
+        key?: Record<string, unknown>,
+      ][],
+    ) {
+      const got = await lines(
+        cases.map(([name, message, , key]) => ({
+          name,
+          message,
+          key,
+          want: null,
+        })),
+      );
+      expect(
+        got.map(({ name, e }) => ({
+          name,
+          media: e.media ?? null,
+          // The server takes the event as it is, the file too.
+          parsed: Bun.deepEquals(parseBridgeEvent(JSON.stringify(e)), e),
+        })),
+      ).toEqual(
+        cases.map(([name, , want]) => ({ name, media: want, parsed: true })),
+      );
+    }
+
+    test("a photo, a video, a sound and a document say where their file is, in a wrapper too", async () => {
+      await checkMedia([
+        ["photo", { imageMessage: file() }, media()],
+        ["video", { videoMessage: file() }, media({ type: "video" })],
+        ["round video", { ptvMessage: file() }, media({ type: "video" })],
+        [
+          "voice note",
+          { audioMessage: file({ ptt: true }) },
+          media({ type: "audio" }),
+        ],
+        ["audio", { audioMessage: file() }, media({ type: "audio" })],
+        [
+          "document",
+          { documentMessage: file({ fileName: "bill.pdf" }) },
+          media({ type: "document" }),
+        ],
+        [
+          "captioned document that disappears",
+          wrap(
+            "ephemeralMessage",
+            wrap("documentWithCaptionMessage", { documentMessage: file() }),
+          ),
+          media({ type: "document" }),
+        ],
+        [
+          "photo of an album",
+          wrap("associatedChildMessage", { imageMessage: file() }),
+          media(),
+        ],
+      ]);
+    });
+
+    test("the url stands in for a missing path; what the sender left out is null or empty", async () => {
+      await checkMedia([
+        [
+          "no path",
+          { imageMessage: file({ directPath: null }) },
+          media({ path: "/v/other?x=1" }),
+        ],
+        [
+          "no url",
+          { imageMessage: file({ url: null }) },
+          media({ host: null }),
+        ],
+        [
+          "a url that is none",
+          { imageMessage: file({ url: "nope" }) },
+          media({ host: null }),
+        ],
+        [
+          "no size",
+          { imageMessage: file({ fileLength: null }) },
+          media({ size: null }),
+        ],
+        [
+          "a size that is a number",
+          { imageMessage: file({ fileLength: 7 }) },
+          media({ size: 7 }),
+        ],
+        [
+          "no media type",
+          { imageMessage: file({ mimetype: null }) },
+          media({ mediaType: "" }),
+        ],
+      ]);
+    });
+
+    test("there is none on a view-once message in any form, on a sticker, or with no key or no place", async () => {
+      await checkMedia([
+        ...["viewOnceMessage", "viewOnceMessageV2"].map(
+          (w): [string, Record<string, unknown>, null] => [
+            `photo in ${w}`,
+            wrap(w, { imageMessage: file() }),
+            null,
+          ],
+        ),
+        [
+          "voice note in viewOnceMessageV2Extension",
+          wrap("viewOnceMessageV2Extension", {
+            audioMessage: file({ ptt: true }),
+          }),
+          null,
+        ],
+        ["photo's flag", { imageMessage: file({ viewOnce: true }) }, null],
+        ["audio's flag", { audioMessage: file({ viewOnce: true }) }, null],
+        [
+          "the key's flag",
+          { videoMessage: file() },
+          null,
+          { isViewOnce: true },
+        ],
+        ["sticker", { stickerMessage: file() }, null],
+        ["no key", { imageMessage: file({ mediaKey: null }) }, null],
+        [
+          "an empty key",
+          { imageMessage: file({ mediaKey: { bytes: "" } }) },
+          null,
+        ],
+        [
+          "no path and no url",
+          { imageMessage: file({ directPath: "", url: "" }) },
+          null,
+        ],
+        ["the last one, a photo", { imageMessage: file() }, media()],
+      ]);
+    });
+  });
+
+  // A group that waits for a mention, or for an answer to the agent, hangs
+  // on these two fields (inbound.ts).
+  test("the mention and the quote come from the message that gave the kind, wrapped or not", async () => {
+    const contextInfo = {
+      stanzaId: "QUOTED",
+      mentionedJid: ["999@lid"],
+    };
+    const cases = [
+      { conversation: "no context" },
+      { extendedTextMessage: { text: "@me", contextInfo } },
+      { imageMessage: { caption: "@me look", contextInfo } },
+      { audioMessage: { ptt: true, contextInfo } },
+      wrap("documentWithCaptionMessage", {
+        documentMessage: { fileName: "a.pdf", contextInfo },
+      }),
+      { locationMessage: { contextInfo } },
+      wrap("lottieStickerMessage", { stickerMessage: { contextInfo } }),
+      wrap("pollCreationMessageV4", { pollCreationMessage: { contextInfo } }),
+      wrap("viewOnceMessageV2", { imageMessage: { contextInfo } }),
+      wrap("groupMentionedMessage", {
+        extendedTextMessage: { text: "@me", contextInfo },
+      }),
+      { interactiveMessage: { contextInfo } },
+    ].map((message, i) => ({
+      name: `${i} ${JSON.stringify(message).slice(0, 60)}`,
+      message,
+      want: null,
+    }));
+    expect(
+      (await lines(cases)).map(({ name, e }) => ({
+        name,
+        mentionsMe: e.mentionsMe,
+        quotedId: e.quotedId,
+      })),
+    ).toEqual(
+      cases.map(({ name }, i) => ({
+        name,
+        mentionsMe: i > 0,
+        quotedId: i > 0 ? "QUOTED" : null,
+      })),
+    );
   });
 });

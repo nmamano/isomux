@@ -167,6 +167,7 @@ import {
   type WhatsAppRoutes,
 } from "./whatsapp/routes.ts";
 import { createWhatsAppInbound } from "./whatsapp/inbound.ts";
+import { downloadWhatsAppMedia } from "./whatsapp/media.ts";
 import { openChatLog } from "./whatsapp/chat-log.ts";
 import {
   createWhatsAppReplies,
@@ -1134,7 +1135,11 @@ export function createManagers(
     paused: bridgePaused,
     check: (userId, route) => routes.check(userId, route),
     memberName: (userId) => getUserById(userId)?.name ?? "the member",
-    deliver: (_userId, route, text) =>
+    download: (ref) =>
+      downloadWhatsAppMedia(ref, { fetch: (url, init) => fetch(url, init) }),
+    saveFile: (agentId, name, bytes) =>
+      saveFile(agentId, Buffer.from(bytes), mimeTypeForFilename(name), name),
+    deliver: (_userId, route, text, attachments) =>
       agentManager.enqueueMessage(route.agentId, {
         sender: {
           kind: "messaging",
@@ -1143,6 +1148,7 @@ export function createManagers(
           routeName: route.name,
         },
         text,
+        ...(attachments.length > 0 ? { attachments } : {}),
       }).ok,
   });
   whatsappSupervisor = createWhatsAppSupervisor({

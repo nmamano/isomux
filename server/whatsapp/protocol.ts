@@ -55,7 +55,107 @@ export type BridgeEvent =
   | { ev: "send-failed"; requestId: string; partial?: true }
   | BridgeMessage;
 
-// A text message in a routed chat. sender is the participant in a group and
+// What a message that is not plain text is. "view-once message" is one whose
+// content WhatsApp keeps from linked devices; "other" is a business, payment
+// or invite message.
+export const WHATSAPP_MESSAGE_KINDS = [
+  "photo",
+  "video",
+  "voice note",
+  "audio",
+  "file",
+  "sticker",
+  "contact",
+  "location",
+  "poll",
+  "event",
+  "view-once photo",
+  "view-once video",
+  "view-once voice note",
+  "view-once message",
+  "other",
+] as const;
+export type WhatsAppMessageKind = (typeof WHATSAPP_MESSAGE_KINDS)[number];
+
+// A kind from the bridge or from a file. One this version does not know is
+// "other": the message still gives its line.
+export const messageKindOf = (kind: string): WhatsAppMessageKind =>
+  WHATSAPP_MESSAGE_KINDS.find((k) => k === kind) ?? "other";
+
+const MEDIA_KEY_BYTES = 32;
+const MEDIA_KEY_CHARS = 44;
+const MEDIA_PATH_MAX = 2048;
+const MEDIA_HOST_MAX = 255;
+const MEDIA_TYPE_MAX = 100;
+
+// Where a message's file is and the key that opens it. host is null when the
+// message names none.
+export interface WhatsAppMediaRef {
+  type: "image" | "video" | "audio" | "document";
+  // 32 bytes, base64.
+  key: string;
+  path: string;
+  host: string | null;
+  mediaType: string;
+  // As the sender says it: a hint only.
+  size: number | null;
+}
+
+// The length, and the one base64 form of the bytes.
+const isMediaKey = (bytes: Buffer, key: string): boolean =>
+  bytes.length === MEDIA_KEY_BYTES && bytes.toString("base64") === key;
+
+// A reference from the bridge or from the chat log's file, or undefined when
+// a field is not of its form.
+export function mediaRefOf(v: unknown): WhatsAppMediaRef | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const { type, key, path, host, mediaType, size } = v as Record<
+    string,
+    unknown
+  >;
+  if (
+    (type !== "image" &&
+      type !== "video" &&
+      type !== "audio" &&
+      type !== "document") ||
+    typeof key !== "string" ||
+    key.length !== MEDIA_KEY_CHARS ||
+    !isMediaKey(Buffer.from(key, "base64"), key) ||
+    typeof path !== "string" ||
+    !path.startsWith("/") ||
+    path.length > MEDIA_PATH_MAX ||
+    !isStringOrNull(host) ||
+    (host !== null && host.length > MEDIA_HOST_MAX) ||
+    typeof mediaType !== "string" ||
+    mediaType.length > MEDIA_TYPE_MAX ||
+    (size !== null &&
+      !(typeof size === "number" && Number.isFinite(size) && size >= 0))
+  )
+    return undefined;
+  return { type, key, path, host, mediaType, size };
+}
+
+// The kinds whose file the office saves: never a view-once message's.
+const SAVED_KINDS: ReadonlySet<unknown> = new Set<WhatsAppMessageKind>([
+  "photo",
+  "video",
+  "voice note",
+  "audio",
+  "file",
+]);
+
+// The file reference of a message or a log line of this kind, as a field.
+export function mediaField(
+  kind: unknown,
+  media: unknown,
+): { media?: WhatsAppMediaRef } {
+  const ref = SAVED_KINDS.has(kind) ? mediaRefOf(media) : undefined;
+  return ref ? { media: ref } : {};
+}
+
+// A message in a routed chat: a text, or a kind with its caption (or "") as
+// the text. fileName: a document's name, from its sender. ownSend: this
+// bridge sent it for an agent. sender is the participant in a group and
 // the chat otherwise; senderName is the member's saved name for it, or null.
 // senderPhone is its number when WhatsApp gives one (null for a LID-only
 // participant). mentionsMe: it mentions the linked account. quotedId: the
@@ -73,6 +173,11 @@ export interface BridgeMessage {
   text: string;
   mentionsMe: boolean;
   quotedId: string | null;
+  kind?: WhatsAppMessageKind;
+  fileName?: string;
+  ownSend?: true;
+  // Never on a view-once message or an own send.
+  media?: WhatsAppMediaRef;
 }
 
 // The Baileys DisconnectReason codes the supervisor acts on.
@@ -161,7 +266,7 @@ const isStringOrNull = (v: unknown): v is string | null =>
 // other field the bridge might add never passes.
 function parseMessage(e: Record<string, unknown>): BridgeMessage | null {
   const { id, chat, group, ts, fromMe, sender, senderName, senderPhone } = e;
-  const { text, mentionsMe, quotedId } = e;
+  const { text, mentionsMe, quotedId, kind, fileName, ownSend, media } = e;
   if (
     typeof id !== "string" ||
     typeof chat !== "string" ||
@@ -173,7 +278,8 @@ function parseMessage(e: Record<string, unknown>): BridgeMessage | null {
     !isStringOrNull(senderPhone) ||
     typeof text !== "string" ||
     typeof mentionsMe !== "boolean" ||
-    !isStringOrNull(quotedId)
+    !isStringOrNull(quotedId) ||
+    (kind !== undefined && typeof kind !== "string")
   )
     return null;
   return {
@@ -189,5 +295,9 @@ function parseMessage(e: Record<string, unknown>): BridgeMessage | null {
     text,
     mentionsMe,
     quotedId,
+    ...(kind !== undefined ? { kind: messageKindOf(kind) } : {}),
+    ...(typeof fileName === "string" && fileName ? { fileName } : {}),
+    ...(ownSend === true ? { ownSend: true as const } : {}),
+    ...mediaField(kind, media),
   };
 }
