@@ -27,6 +27,8 @@ import {
   setApiTokensHeldCount,
 } from "../device-settings.ts";
 import { Pill } from "../integrations/kit.tsx";
+import { CopyButton } from "./CopyButton.tsx";
+import { Data } from "./Data.tsx";
 import { RoomPicker } from "./RoomPicker.tsx";
 import { TokenSendReachLine } from "./TokenSendReachLine.tsx";
 import { AREA_LABEL, AreaLevelsGrid, LEVEL_LABEL } from "./AreaLevelsGrid.tsx";
@@ -567,8 +569,26 @@ export function accessSummary(
   });
 }
 
+// The token's id, which a member gives to an agent that writes to the token
+// first. null, while the token list loads, holds the width of an id (16
+// characters).
+function TokenIdLine({ id }: { id: string | null }) {
+  const { rich } = useI18n();
+  return (
+    <div style={{ ...hint, display: "flex", alignItems: "center", gap: 6 }}>
+      <span>
+        {rich("settings.apiTokens.idLine", {
+          id: <Data>{id ?? "\u00a0".repeat(16)}</Data>,
+        })}
+      </span>
+      <CopyButton getText={() => id ?? ""} size={22} disabled={id === null} />
+    </div>
+  );
+}
+
 // While the token list loads: `count` blank cards of the ApiTokenCards shape,
-// the first saying Loading, Revoke disabled; for 0, the one Loading line.
+// the first saying Loading, with Copy and Revoke disabled; for 0, the one
+// Loading line.
 export function HeldApiTokenCards({ count }: { count: number }): ReactNode {
   const { t } = useI18n();
   if (count === 0) return <p style={hint}>{t("common.loading")}</p>;
@@ -581,6 +601,7 @@ export function HeldApiTokenCards({ count }: { count: number }): ReactNode {
           <strong style={{ fontSize: 13 }}>
             {i === 0 ? t("common.loading") : "\u00a0"}
           </strong>
+          <TokenIdLine id={null} />
           <div style={hint}>{"\u00a0"}</div>
           <div style={hint}>{"\u00a0"}</div>
           <div style={hint}>{"\u00a0"}</div>
@@ -606,9 +627,9 @@ function expiredIds(tokens: readonly ApiTokenWire[]): Set<string> {
   );
 }
 
-// One card per token: name, prefix, expiry, last request, access and Revoke. The
-// member's own pane and an owner's view of a member share it. An expired token
-// carries an Expired pill and a muted name.
+// One card per token: name, id, prefix, expiry, last request, access and
+// Revoke. The member's own pane and an owner's view of a member share it. An
+// expired token carries an Expired pill and a muted name.
 export function ApiTokenCards({
   tokens,
   onRevoke,
@@ -657,6 +678,7 @@ export function ApiTokenCards({
               </Pill>
             </span>
           )}
+          <TokenIdLine id={token.id} />
           <div style={hint}>
             {token.tokenPrefix}… ·{" "}
             {token.expiresAt === null

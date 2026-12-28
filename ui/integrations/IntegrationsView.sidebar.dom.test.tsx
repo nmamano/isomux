@@ -181,7 +181,7 @@ describe("on a phone", () => {
     const view = await open(phone);
     await tab(view, "api-tokens");
     const revoke = view.container.querySelector<HTMLElement>(
-      '[data-api-token="tok1"] button',
+      '[data-api-token="tok1"] button:not(.copy-btn)',
     )!;
     await click(revoke);
     expect(revoke.hasAttribute("data-confirm-armed")).toBe(true);

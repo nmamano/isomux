@@ -157,7 +157,8 @@ export function meRoutes(call: DemoCall): unknown {
     case "POST /api/me/api-tokens": {
       const b = (body ?? {}) as ApiTokenCreateReq;
       const now = Date.now();
-      const id = `demo-${now}`;
+      // 16 hex characters, as the server's ids.
+      const id = now.toString(16).padStart(16, "3f9c2");
       const apiToken: ApiTokenWire = {
         id,
         name: b.name,

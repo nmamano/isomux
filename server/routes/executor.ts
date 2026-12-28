@@ -539,7 +539,7 @@ export function authorizeRoute(
     return fail(
       403,
       "forbidden",
-      "This API token may only reply to an agent that wrote to it.",
+      "This API token can only reply to an agent that wrote to it. Only an agent that the token's member manages, at Standard access or higher and in a room the token reaches, can write to it.",
       { area: "agents", level: "write", repliesOnly: true },
     );
   // A replies-only token writes in no full-access area and manages no agent:

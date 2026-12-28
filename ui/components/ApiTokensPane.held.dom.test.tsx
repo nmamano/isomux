@@ -2,7 +2,7 @@
 // loads (task 23f88919, the UI rule in AGENTS.md): before GET
 // /api/me/api-tokens answers, the list draws as many blank token cards as it
 // showed when it last loaded on this device (stored per member name, the signed-in
-// member's), or the one Loading line for none, with Revoke disabled.
+// member's), or the one Loading line for none, with Copy and Revoke disabled.
 //
 // happy-dom lays nothing out: blockShape compares the block and control tree
 // drawn while the read waits with the tree drawn once it answered. GET
@@ -120,8 +120,9 @@ for (const stored of [null, 0, 2]) {
     expect(read.pending()).toBe(1);
     expect(cards(root).length).toBe(0);
     expect(root.textContent).toContain(loading);
+    // Copy (the ID) and Revoke on each held card.
     const held = heldControls(root);
-    expect(held.length).toBe(n);
+    expect(held.length).toBe(2 * n);
     expect(held.every((c) => (c as HTMLButtonElement).disabled)).toBe(true);
     if (n > 0) expect(busy(root)).toBe(1);
     const shape = blockShape(root);
@@ -134,12 +135,12 @@ for (const stored of [null, 0, 2]) {
   });
 }
 
-it("a held Revoke sends nothing", async () => {
+it("a held card's buttons send nothing", async () => {
   setApiTokensHeldCount(SELF, 2);
   const read = serve(tokens(2));
   const root = await mount();
   const buttons = heldControls(root);
-  expect(buttons.length).toBe(2);
+  expect(buttons.length).toBe(4);
   // Revoke asks first: two clicks would send it on a real card.
   for (const button of buttons) for (let i = 0; i < 2; i++) await click(button);
   await settle();
@@ -157,7 +158,7 @@ it("stores the count of each load, revoke and create, for the signed-in member",
   expect(getApiTokensHeldCount(SELF)).toBe(3);
 
   const revoke = root.querySelector<HTMLButtonElement>(
-    '[data-api-token="t0"] button',
+    '[data-api-token="t0"] button:not(.copy-btn)',
   )!;
   await click(revoke);
   await click(revoke);
@@ -202,7 +203,7 @@ it("before the session arrives it holds the rows of the only member this device 
   const early = { sessionContext: null, hasReceivedInitialState: false };
   setApiTokensHeldCount(SELF, 2);
   serve(tokens(2));
-  expect(heldControls(await mount(early)).length).toBe(2);
+  expect(heldControls(await mount(early)).length).toBe(4);
   cleanup();
 
   setApiTokensHeldCount("Zed", 4);
@@ -214,7 +215,7 @@ it("a failed first read drops the held cards, shows the error and keeps the stor
   setApiTokensHeldCount(SELF, 2);
   const read = serve(tokens(2));
   const root = await mount();
-  expect(heldControls(root).length).toBe(2);
+  expect(heldControls(root).length).toBe(4);
   await read.fail();
 
   expect(root.textContent).toContain(en.t("settings.apiTokens.loadFailed"));

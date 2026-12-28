@@ -14,6 +14,7 @@ import {
 import {
   AGENT_SENDER_LIMITED,
   API_TOKEN_REPLIES_ONLY,
+  formatApiTokenDevice,
 } from "../shared/identity.ts";
 import { appHostingUnsupportedReason } from "./app-hosting.ts";
 import type { IsolationForm } from "./process-isolation.ts";
@@ -158,7 +159,7 @@ Use the features below and local files, not your engine's own (published pages, 
 - Another agent should know something, you need its answer, or its turn should stop: message or stop it. Page: \`messaging\`.
 - Your whole room should know something, or you need its posts: use its chat. It notifies no agent. One person gets an Ask, an agent a message. Page: \`room-chat\`.
 - You have work to delegate: spawn a worker in your room's back room instead of using your engine's subagents. You can keep it for later work. The member asks for a new agent: spawn it at a front desk. Page: \`spawning\`.
-- A member writes through an API-token inbox (their label has a reply handle such as \`(pat-123)\`): reply at that inbox, not only in this chat. Page: \`messaging\`.
+- A member writes through an API-token inbox (label like \`${formatApiTokenDevice("Phone", "3f9c2a7b1d4e8056")}\`): reply at that inbox, not only in this chat. Page: \`messaging\`.
 - Your manager must act and may not be watching the office: page them. Page: \`pager\`.
 - You are about to leave the member a step (a command, a click, a setting, a browser tab): do it yourself or through another agent when a route or tool allows it. If Isomux lacks the route, offer to report it with \`/isomux-report-bug\`. Page: \`asks\`.
 - You need the member to unblock you (a decision, an answer, an action only they can take): open an Ask. Write only what they must decide or do and your pick, in one or two short sentences, with any exact outside URL; put what you did and how things work in the chat. Page: \`asks\`.

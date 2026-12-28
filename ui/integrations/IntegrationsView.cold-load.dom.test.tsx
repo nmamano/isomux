@@ -167,7 +167,9 @@ describe("before the session arrives", () => {
     setApiTokensHeldCount("Ricky", 2);
     const release = fake.hold("/api/me/api-tokens");
     const held = (view: View) =>
-      view.container.querySelectorAll('[aria-busy="true"] button').length;
+      view.container.querySelectorAll(
+        '[aria-busy="true"] button:not(.copy-btn)',
+      ).length;
     const view = await open(cold(OWNER), { request: { tab: "api-tokens" } });
     const first = held(view);
     await arrive(view, settled);

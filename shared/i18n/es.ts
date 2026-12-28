@@ -1638,6 +1638,7 @@ Cosas que puedes hacer por él:
   "settings.apiTokens.clipboardBlocked":
     "Portapapeles bloqueado. El token de arriba está seleccionado: cópialo a mano.",
   "settings.apiTokens.empty": "No hay tokens de API.",
+  "settings.apiTokens.idLine": "ID: {id}",
   "settings.apiTokens.neverExpires": "no caduca nunca",
   "settings.apiTokens.expiresOn": "caduca el {date}",
   "settings.apiTokens.expired": "Caducado",

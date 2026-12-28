@@ -253,6 +253,40 @@ describe("API token cards: access", () => {
   });
 });
 
+// Task 34554088: a member gives the id to an agent, which writes to the token
+// first. Copy writes the bare id, with no label around it.
+describe("API token card: id", () => {
+  it("shows each token's id, and Copy writes only that id", async () => {
+    const ids = ["3f9c2a7b1d4e8056", "a01b22c3d4e5f607"];
+    listed = [
+      { ...token(ids[0]), name: "phone" },
+      { ...token(ids[1], { repliesOnly: true }), name: "script" },
+    ];
+    const written: string[] = [];
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text: string) => void written.push(text) },
+    });
+    try {
+      const view = await mount();
+      for (const id of ids) {
+        const card = el<HTMLElement>(view, `[data-api-token="${id}"]`);
+        expect(card.textContent).toContain(id);
+        const copy = card.querySelectorAll<HTMLElement>(".copy-btn");
+        expect(copy.length).toBe(1);
+        await act(async () => {
+          fireEvent.click(copy[0]);
+        });
+      }
+      expect(written).toEqual(ids);
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+});
+
 // A token stops working at once when it is revoked, with no Undo (task
 // c6589760): Revoke asks first.
 describe("API token card: revoke", () => {
@@ -261,7 +295,7 @@ describe("API token card: revoke", () => {
     const view = await mount();
     const revoke = (id: string) => {
       const buttons = view.container.querySelectorAll<HTMLElement>(
-        `[data-api-token="${id}"] button`,
+        `[data-api-token="${id}"] button:not(.copy-btn)`,
       );
       expect(buttons).toHaveLength(1);
       return buttons[0];
@@ -364,7 +398,9 @@ describe("API token card: expired", () => {
     ).toBe(true);
     for (let i = 0; i < 2; i++)
       await act(async () => {
-        fireEvent.click(card(view, "past").querySelector("button")!);
+        fireEvent.click(
+          card(view, "past").querySelector("button:not(.copy-btn)")!,
+        );
       });
     expect(revoked).toEqual(["/api/me/api-tokens/past"]);
   });

@@ -1599,6 +1599,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.apiTokens.clipboardBlocked":
     "Clipboard blocked. The token above is selected - copy it manually.",
   "settings.apiTokens.empty": "No API tokens.",
+  "settings.apiTokens.idLine": "ID: {id}",
   "settings.apiTokens.neverExpires": "never expires",
   "settings.apiTokens.expiresOn": "expires {date}",
   "settings.apiTokens.expired": "Expired",

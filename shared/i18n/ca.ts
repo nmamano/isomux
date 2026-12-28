@@ -1633,6 +1633,7 @@ Coses que pots fer per ell:
   "settings.apiTokens.clipboardBlocked":
     "Porta-retalls bloquejat. El token de dalt està seleccionat: copia'l a mà.",
   "settings.apiTokens.empty": "No hi ha tokens d'API.",
+  "settings.apiTokens.idLine": "ID: {id}",
   "settings.apiTokens.neverExpires": "no caduca mai",
   "settings.apiTokens.expiresOn": "caduca el {date}",
   "settings.apiTokens.expired": "Caducat",

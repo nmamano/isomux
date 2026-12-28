@@ -161,11 +161,14 @@ export function CopyButton({
   getText,
   onCopyFailed,
   size = 24,
+  disabled,
 }: {
   // A promise is text still being fetched; see writePending.
   getText: () => string | Promise<string>;
   onCopyFailed?: () => void;
   size?: number;
+  // While the text to copy still loads.
+  disabled?: boolean;
 }) {
   const { copied, failed, copy, fail } = useClipboardCopy();
   const { t } = useI18n();
@@ -189,6 +192,7 @@ export function CopyButton({
   return (
     <button
       onClick={() => void onClick()}
+      disabled={disabled}
       className="copy-btn"
       // Not in the chat's HTML file (chat-export.ts).
       data-chat-export="omit"

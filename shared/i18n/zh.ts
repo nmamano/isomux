@@ -1456,6 +1456,7 @@ export const zh: Catalog = {
   "settings.apiTokens.clipboardBlocked":
     "剪贴板被阻止。上方的令牌已选中，请手动复制。",
   "settings.apiTokens.empty": "没有 API 令牌。",
+  "settings.apiTokens.idLine": "ID：{id}",
   "settings.apiTokens.neverExpires": "永不过期",
   "settings.apiTokens.expiresOn": "{date} 过期",
   "settings.apiTokens.expired": "已过期",

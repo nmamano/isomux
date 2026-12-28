@@ -25,6 +25,8 @@ A token has the issuing member's operational reach: agents and their conversatio
 
 A token with a pack writes only to agents whose access fits inside it: an agent at Chat, or an agent at Office when the token has write in agents, tasks and asks and at least read in room chats (and, for a room-limited token, every room of the agent's manager). To any other agent it can only reply, after that agent wrote to it: a send, a stop, or a queue cancel, which the agent treats as data. It can spawn or revive only an agent that fits. A refusal is `403` with code `agent_does_not_fit`; a refused message is lost, and the token's member gets an ask in their Inbox, at most once a day per token. A task it creates, or a change of its that carries text, carries `limited: true`. A pack with write in an area that equals full access is outside this rule; a replies-only token never is.
 
+Only an agent that you manage, at Standard access or higher and in the token's rooms, can write to a token. To let it write first, give it the ID on the token's card.
+
 A member's permission pack caps every token of theirs to its areas, live. Their agents spawn, revive and move only up to the pack's agent level: above it, the call returns `403` with code `above_agent_ceiling` (an owner gets `409 above_member_ceiling`). Their agents work in their room's folder: they create no room (`403 pack_creates_no_room`), and a `cwd` at spawn other than the room's, an agent folder change or a room `cwd` returns `403 pack_sets_no_folder`. A Folder or Web spawn in a room with no folder starts at Office.
 
 The form marks the areas where write equals full access: with them a token can make an agent act with all of its member's reach, for example by changing its memory.
@@ -66,7 +68,7 @@ The send response contains `messageId`, `sentAt` and `sequence`. `messageId` is 
 
 To send files, upload them first with a multipart `POST /api/agents/$AGENT_ID/uploads` (`-F file=@report.pdf`), then put the `attachments` array it returns in the message body next to `text`.
 
-The agent sees the message with a label such as `[Nil (API token "Phone alerts" (pat-123))]`. If the target agent is waiting for a permission answer, the next API-token message to that agent is used as the answer instead of a new chat message.
+The agent sees the message with a label such as `[Nil (API token "Phone alerts" (3f9c2a7b1d4e8056))]`. If the target agent is waiting for a permission answer, the next API-token message to that agent is used as the answer instead of a new chat message.
 
 ### Receive replies from office agents
 
@@ -88,7 +90,7 @@ The socket is receive-only. Send messages through REST. Each new send or reply p
 ```json
 {
   "type": "api_token_log_entry",
-  "tokenId": "pat-123",
+  "tokenId": "3f9c2a7b1d4e8056",
   "entry": {
     "sequence": 124,
     "id": "message-123",

@@ -141,9 +141,9 @@ for (const stored of [null, 0, 2]) {
     expect(read.pending()).toBe(1);
     expect(cards(body).length).toBe(0);
     expect(body.textContent).toContain(loading);
-    // One disabled Revoke per held card, inside the busy part.
+    // Copy (the ID) and Revoke per held card, disabled, inside the busy part.
     const held = heldControls(body);
-    expect(held.length).toBe(n);
+    expect(held.length).toBe(2 * n);
     expect(held.every((c) => (c as HTMLButtonElement).disabled)).toBe(true);
     if (n > 0) expect(busy(body)).toBe(1);
     const shape = blockShape(body);
@@ -156,12 +156,12 @@ for (const stored of [null, 0, 2]) {
   });
 }
 
-it("a held Revoke sends nothing", async () => {
+it("a held card's buttons send nothing", async () => {
   setApiTokensHeldCount(BETH, 2);
   const read = serve(tokens(2));
   const body = await mount();
   const buttons = heldControls(body);
-  expect(buttons.length).toBe(2);
+  expect(buttons.length).toBe(4);
   // Revoke asks first: two clicks would send it on a real card.
   for (const button of buttons)
     for (let i = 0; i < 2; i++)
@@ -185,7 +185,7 @@ it("stores the count of each load and each revoke, for this member's name", asyn
   expect(getApiTokensHeldCount(BETH)).toBe(3);
 
   const revoke = body.querySelector<HTMLButtonElement>(
-    '[data-api-token="b0"] button',
+    '[data-api-token="b0"] button:not(.copy-btn)',
   )!;
   for (let i = 0; i < 2; i++)
     await act(async () => {
@@ -203,7 +203,7 @@ it("a failed first read drops the held cards, shows the error and keeps the stor
   setApiTokensHeldCount(BETH, 2);
   const read = serve(tokens(2));
   const body = await mount();
-  expect(heldControls(body).length).toBe(2);
+  expect(heldControls(body).length).toBe(4);
   await read.fail();
 
   expect(body.textContent).toContain(en.t("settings.apiTokens.loadFailed"));

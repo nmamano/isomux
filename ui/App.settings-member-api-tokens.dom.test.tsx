@@ -144,7 +144,9 @@ describe("API tokens on a member's profile", () => {
     expect(cardIds(view)).toEqual(["b1", "b2"]);
     expect(adminRequests()).toEqual(["GET /api/users/Beth/api-tokens"]);
 
-    const button = view.container.querySelector('[data-api-token="b1"] button');
+    const button = view.container.querySelector(
+      '[data-api-token="b1"] button:not(.copy-btn)',
+    );
     expect(button).not.toBeNull();
     // Revoke asks first (task c6589760): the first click only arms it.
     await act(async () => {
