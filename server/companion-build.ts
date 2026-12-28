@@ -69,9 +69,12 @@ export type CompanionBinary = { path: string; build: string };
 
 export function companionBuilder(
   stateDir: string,
-  // Tests only: runs the bun build command; resolves to its exit code and
-  // stderr.
-  run: (cmd: string[]) => Promise<{ code: number; stderr: string }> = runBuild,
+  // Tests only: runs the bun build command in cwd; resolves to its exit code
+  // and stderr.
+  run: (
+    cmd: string[],
+    cwd: string,
+  ) => Promise<{ code: number; stderr: string }> = runBuild,
 ): (target?: CompanionTarget) => Promise<CompanionBinary | null> {
   const root = join(stateDir, "companion");
   // One build at a time per target; every request during it waits for the
@@ -100,18 +103,24 @@ export function companionBuilder(
       const partial = join(targetRoot, `${key}.partial`);
       rmSync(partial, { recursive: true, force: true });
       mkdirSync(partial, { recursive: true });
-      const { code, stderr } = await run([
-        process.execPath,
-        "build",
-        "--compile",
-        `--target=${bun}`,
-        ...flags,
-        "--define",
-        `ISOMUX_COMPANION_BUILD=${JSON.stringify(key)}`,
-        join(REPO, "companion", "main.ts"),
-        "--outfile",
-        join(partial, file),
-      ]);
+      // Bun unpacks the fetched runtime of the target in the current folder,
+      // and the office's user cannot write the code folder of a container
+      // image.
+      const { code, stderr } = await run(
+        [
+          process.execPath,
+          "build",
+          "--compile",
+          `--target=${bun}`,
+          ...flags,
+          "--define",
+          `ISOMUX_COMPANION_BUILD=${JSON.stringify(key)}`,
+          join(REPO, "companion", "main.ts"),
+          "--outfile",
+          join(partial, file),
+        ],
+        partial,
+      );
       if (code !== 0 || !existsSync(join(partial, file))) {
         console.error(`[companion] build failed: ${stderr.slice(-2000)}`);
         rmSync(partial, { recursive: true, force: true });
@@ -161,9 +170,10 @@ export async function companionMacZip(
 
 async function runBuild(
   cmd: string[],
+  cwd: string,
 ): Promise<{ code: number; stderr: string }> {
   const child = Bun.spawn(cmd, {
-    cwd: REPO,
+    cwd,
     stdin: "ignore",
     stdout: "ignore",
     stderr: "pipe",

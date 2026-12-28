@@ -28,8 +28,9 @@ Render account.
 
 Run the local image check with `python3 deploy/container/smoke.py IMAGE`. It
 creates isolated containers and a temporary volume, disables networking, and
-checks setup, native executables, PTY, browser rendering, app HTTP/WebSockets,
-office restart, and container replacement. It deletes its containers and volume
+checks setup, native executables, PTY, browser rendering, the companion build
+(without its Windows and Mac targets, which need the network), app
+HTTP/WebSockets, office restart, and container replacement. It deletes its containers and volume
 when complete. It uses synthetic state and makes no provider login or model turn.
 
 With Docker Compose installed, `python3 deploy/container/compose-check.py IMAGE`

@@ -8,11 +8,11 @@ import subprocess
 import sys
 import tarfile
 
-ROOTS = ("server/", "shared/", "ui/", "browser-extension/", "skills/", "deploy/container/")
+ROOTS = ("server/", "shared/", "ui/", "browser-extension/", "companion/", "skills/", "deploy/container/")
 FILES = {
     "LICENSE", "package.json", "bun.lock", "api/chat.ts", "api/_rate-limit.ts", "api/_daily-budget.ts", "site/screenshot.png",
     "scripts/build.sh", "scripts/build-browser-extension.ts", "scripts/extension-zip.ts",
-    "scripts/publish-ui-dist.ts", "scripts/stamp-ui-build.ts", "scripts/rescue.ts",
+    "scripts/publish-ui-dist.ts", "scripts/stamp-ui-build.ts", "scripts/rescue.ts", "scripts/rescue-agent.md",
     "deploy/render/Dockerfile", "deploy/render/Dockerfile.dockerignore", "deploy/isomux-member-user.sh",
 }
 
@@ -23,7 +23,7 @@ def allowed(path):
         (path in FILES or path.startswith(ROOTS))
         and not any(part in ("private", "node_modules", "dist", "__pycache__") or part.startswith(".env") for part in parts)
         and not path.endswith((".test.ts", ".test.tsx", "_test.py", ".log"))
-        and not path.startswith("server/test-support/")
+        and not path.startswith(("server/test-support/", "companion/test-fixtures/"))
     )
 
 

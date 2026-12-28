@@ -9,10 +9,12 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { companionBuild, companionBuilder } from "./companion-build";
 
 const root = mkdtempSync(join(tmpdir(), "companion-build-"));
@@ -139,6 +141,33 @@ async function bundleStub(cmd: string[]) {
   await Bun.write(cmd[cmd.indexOf("--outfile") + 1], "binary");
   return { code: 0, stderr: "" };
 }
+
+// Bun unpacks the fetched runtime of a target in its current folder, and the
+// office's user cannot write the code folder of a container image (task
+// 26bd4305). The stand-in for Bun writes its current folder as the binary.
+test("the build runs inside the state folder, not in the code folder", async () => {
+  const state = join(root, "cwd");
+  mkdirSync(state);
+  const standIn = join(root, "bun-stand-in");
+  writeFileSync(
+    standIn,
+    `#!/bin/sh
+while [ "$1" != --outfile ]; do shift; done
+pwd -P > "$2"
+`,
+    { mode: 0o755 },
+  );
+  const bun = process.execPath;
+  process.execPath = standIn;
+  try {
+    const binary = await companionBuilder(state)("darwin-arm64");
+    expect(binary).not.toBeNull();
+    const cwd = readFileSync(binary!.path, "utf8").trim();
+    expect(cwd + sep).toStartWith(realpathSync(state) + sep);
+  } finally {
+    process.execPath = bun;
+  }
+});
 
 // Task 9d76155d: the Windows companion is a GUI program. It opens no console
 // window (a console program keeps one on the taskbar all the time).

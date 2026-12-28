@@ -84,6 +84,14 @@ export const WHOLE_TREE_TESTS: Record<string, string[]> = {
   "control-plane/web/lib/i18n/catalog.test.ts": [
     "control-plane/web/**/*.{ts,tsx}",
   ],
+  // Walks the imports and the path reads of the code in the container image.
+  "deploy/container/context.test.ts": [
+    "server/**/*.ts",
+    "shared/**/*.ts",
+    "companion/**/*.ts",
+    "deploy/container/*.ts",
+    "api/*.ts",
+  ],
   "deploy/install-docs.test.ts": ["**/*.md"],
   "formal/provisioning/conformance.test.ts": ["control-plane/**/*.ts"],
   "scripts/bun-pins.test.ts": ["**/*Dockerfile"],

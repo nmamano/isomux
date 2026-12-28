@@ -134,6 +134,28 @@ try:
     run("docker", "rm", name + "-second")
     print("PASS second data writer refused by supervisor lock", flush=True)
     print(execute("bun", "deploy/container/native-check.ts"), flush=True)
+    # The companion download, built as the office's user. The real targets fetch
+    # a Bun runtime and unpack it in the build's current folder. Here is no
+    # network, so a stand-in for Bun checks that it can write there and then
+    # compiles for this container, without --target.
+    execute("bun", "-e", """
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {companionBuilder} from './server/companion-build.ts';
+const state=mkdtempSync('/var/data/companion-check-');
+try {
+  writeFileSync(state+'/bun',`#!/bin/sh
+touch runtime-check && rm runtime-check || exit 1
+for arg do
+  shift
+  case $arg in --target=*) ;; *) set -- "$@" "$arg" ;; esac
+done
+exec bun "$@"
+`,{mode:0o755});
+  process.execPath=state+'/bun';
+  if(!await companionBuilder(state)('darwin-arm64'))throw new Error('the companion did not build');
+} finally { rmSync(state,{recursive:true,force:true}); }
+""")
+    print("PASS companion builds from the image as the office's user", flush=True)
     screenshot = "/tmp/" + name + "-browser.png"
     run("docker", "cp", name + ":/tmp/isomux-native-check.png", screenshot)
     print("Browser screenshot: " + screenshot, flush=True)
