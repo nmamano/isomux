@@ -117,9 +117,9 @@ export function CronjobRunView({
   // It fetches again on every HYDRATION, not once per mount: a WS reconnect
   // sends full_state, which drops every log stream except the focused agent's,
   // and the server's replay is agent-only - so this run's transcript is gone
-  // and nothing brings it back (pinned in store.test.ts). hydrationEpoch in the
-  // effect's deps is what makes the next hydration refetch it. Epoch 0 means
-  // nothing has hydrated yet: the full_state that is about to land would wipe
+  // and nothing brings it back (pinned in store.logs.test.ts). hydrationEpoch
+  // in the effect's deps is what makes the next hydration refetch it. Epoch 0
+  // means nothing has hydrated yet: the full_state that is about to land would wipe
   // whatever we fetched, so the effect waits for it rather than spending a
   // request twice.
   //

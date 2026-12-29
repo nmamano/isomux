@@ -6,7 +6,7 @@
 // comes back recent through the prefetch (the reconnect and the scroll are in
 // ui/App.chat-recent-reload.dom.test.tsx). The Copy menu, the jump and a window
 // that starts mid-turn are in ui/App.chat-recent-actions.dom.test.tsx; the
-// lane order in office-ws-replay.test.ts; the marks in ui/store.test.ts.
+// lane order in office-ws-replay.test.ts; the marks in ui/store.logs.test.ts.
 
 import { expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";

@@ -313,12 +313,14 @@ for (const provider of ["claude", "codex"] as const)
           state: statusOf(rowOf(view.container)).getAttribute(
             "data-provider-account-state",
           ),
+          status: statusOf(rowOf(view.container)).textContent,
           parts: parts(rowOf(view.container)),
           live: live(rowOf(view.container)),
         };
         const heldWidths = widths(rowOf(view.container));
         expect(held).toEqual({
           state: "checking",
+          status: t("settings.signIn.checking"),
           parts: PARTS[provider],
           live: [],
         });

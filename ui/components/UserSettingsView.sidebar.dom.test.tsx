@@ -181,6 +181,13 @@ describe("the groups", () => {
       expect(r, key).not.toBeNull();
       expect(before(housekeeping, r!), key).toBe(true);
     }
+    // The office's rows and your own each start right under their header.
+    const over = (key: string) =>
+      keyed(view, key)?.previousElementSibling?.textContent;
+    expect([over("office:general"), over("self:general")]).toEqual([
+      t("settings.sidebar.office"),
+      t("common.you"),
+    ]);
     for (const key of ["signIn", "address", "updates", "device"]) {
       const r = keyed(view, key);
       expect(r, key).not.toBeNull();

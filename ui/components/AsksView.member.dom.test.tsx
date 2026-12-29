@@ -2,8 +2,8 @@
 // open asks the page lists, and the card of another member's ask, which the
 // owner answers as their own (task d555a32e). The choice's storage has its
 // own owner ("asks member" in ui/device-settings.test.ts) and the slice its
-// own ("reducer: other members' asks" in ui/store.test.ts). A separate file
-// because each DOM file has a wall-time budget.
+// own ("reducer: other members' asks" in ui/store.asks.test.ts). A separate
+// file because each DOM file has a wall-time budget.
 import {
   afterAll,
   afterEach,

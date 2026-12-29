@@ -53,6 +53,22 @@ it("keeps browser sign-in available when the account check is unavailable", () =
   ).not.toBeNull();
 });
 
+it("names each scope on its own part, and says who the personal sign-in is for", () => {
+  const view = render(
+    createElement(ProviderSignInCard, {
+      provider: "claude",
+      scopes: ["office", "personal"],
+      accounts: [],
+    }),
+  );
+  const text = (scope: string) => scopeRoot(view.container, scope).textContent!;
+  const [office, personal] = [text("office"), text("personal")];
+  expect(office).toContain(t("settings.signIn.scopeOffice"));
+  expect(personal).toContain(t("settings.signIn.scopePersonal"));
+  expect(personal).toContain(t("settings.signIn.personalHint"));
+  expect(office).not.toContain(t("settings.signIn.personalHint"));
+});
+
 it("shows a shared login queue to members and reserves its cancel control for owners", async () => {
   const account = {
     provider: "claude" as const,
@@ -525,7 +541,7 @@ for (const late of [false, true]) {
 // A sign-out or cancel can push the not-connected account before its POST
 // returns: the Sign in button is back while the action still runs. It must
 // name that action, never "Signing in…" (task 5b0f2234).
-it("names a running sign-out on the Sign in button that the push brings back", async () => {
+it("names a running sign-out on the confirm button, and on the Sign in button that the push brings back", async () => {
   let finishSignOut!: () => void;
   const signedOut = {
     provider: "claude" as const,
@@ -564,6 +580,14 @@ it("names a running sign-out on the Sign in button that the push brings back", a
       view.getByRole("button", { name: t("settings.signIn.confirmSignOut") }),
     );
   });
+  // Until the push, the confirm button says that it runs and takes no press.
+  expect(
+    (
+      view.getByRole("button", {
+        name: t("settings.signIn.signingOut"),
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
   await act(async () => view.rerender(card(signedOut)));
   const button = () =>
     view.container.querySelector<HTMLButtonElement>(

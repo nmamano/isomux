@@ -279,7 +279,7 @@ it("a run-list answer that was already pending when access changed carries the o
   await act(async () => pending());
   const loaded = dispatched.filter((a) => a.type === "cronjob_runs_loaded");
   expect(loaded.length).toBeGreaterThan(0);
-  // The store drops an answer whose seq is not current (store.test.ts).
+  // The store drops an answer whose seq is not current (store.cronjobs.test.ts).
   expect(loaded.every((a) => "seq" in a && a.seq === startSeq)).toBe(true);
   view.unmount();
 });
