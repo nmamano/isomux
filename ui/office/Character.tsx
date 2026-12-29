@@ -1151,7 +1151,8 @@ export function DeskArms({ outfit }: { outfit: AgentOutfit }) {
 }
 
 /** The typing arms at a back room table, in the figure's own units: the table
- *  (BackRoomScreen) draws them over itself, behind the laptop's lid. */
+ *  (BackRoomScreen) draws them over itself, behind the laptop's lid. The
+ *  back room switches the tap off (back-room-still). */
 export function TableArms({ outfit }: { outfit: AgentOutfit }) {
   return (
     <TypingArms

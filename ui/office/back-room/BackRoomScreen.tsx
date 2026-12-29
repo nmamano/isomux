@@ -4,11 +4,14 @@
 // nameplate (status light and name), a purple bubble when unread and an amber
 // one when it waits on a prompt; a click or tap opens its log. The board on
 // the left wall lists each agent's name and topic, and a click on a line
-// opens that agent too (task a442aa4f). A working
-// agent types on its laptop (WorkingLaptop). The room zooms and pans with the
-// front's viewport code (task f0af4677). On a desktop, a figure dragged onto the ladder moves to the front, the
-// mirror of the trap door (task c18ef3e8), and onto a room tab moves to that
-// room (task 335384f8).
+// opens that agent too (task a442aa4f). A working agent
+// has its hands on its laptop (WorkingLaptop). The figures do not animate
+// (back-room-still): a hundred animated characters made the frame time 3 to 4
+// times the front view's (measured 2026-10-15), and static ones cost nothing
+// over it. The room zooms and pans with the front's viewport code (task
+// f0af4677). On a desktop, a figure dragged onto the ladder moves to the
+// front, the mirror of the trap door (task c18ef3e8), and onto a room tab
+// moves to that room (task 335384f8).
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentInfo } from "../../../shared/types.ts";
@@ -194,8 +197,8 @@ function Laptops({
 }
 
 /** A working agent's laptop, with the agent's hands on its keyboard. A drawing
- *  of its own, as small as the figure: the hands move, and a moving part in
- *  the table's drawing would paint the whole room again at each tap. */
+ *  of its own over the table, because the arms lie between the laptop's base
+ *  and its lid. The pose is still, as every figure here. */
 function WorkingLaptop({
   agent,
   layout,
