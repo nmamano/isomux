@@ -33,7 +33,7 @@ import {
   type DraftAttachment,
 } from "./log-view/draft-attachments.ts";
 import { restoreOutbox } from "./log-view/outbox.ts";
-import { closeSessionRead } from "./log-view/previous-conversation.tsx";
+import { useCloseSessionRead } from "./log-view/previous-conversation.tsx";
 import { ContextMenu } from "./components/ContextMenu.tsx";
 import {
   EditAgentDialog,
@@ -613,6 +613,7 @@ export function App({ routing = true }: { routing?: boolean }) {
       ? sessionReads.get(focusedAgentId)
       : undefined;
   const readOpen = focusedRead !== undefined;
+  const closeRead = useCloseSessionRead(focusedAgentId);
   // A back agent's log, however it was opened (the back screen, search, the
   // pager, the task board, Next/Prev), steps back to its room's back screen.
   // Render-phase derived state: the render that sees a focused back agent
@@ -874,7 +875,8 @@ export function App({ routing = true }: { routing?: boolean }) {
   // showed before is pushed onto the trail, so Back returns there (task
   // 68ead740); a boot open (a cold /agents/<id> link) has nothing before it.
   // A Pinned or Recent row passes `cycleList`, and Tab then walks it; every
-  // other open walks the room (listScope above).
+  // other open walks the room (listScope above). The agent's live chat shows,
+  // so a read of its past session closes.
   const openAgentChatAs = useCallback(
     (agentId: string, opts: { boot?: boolean; cycleList?: string[] } = {}) => {
       const agent = agents.find((a) => a.id === agentId);
@@ -886,9 +888,10 @@ export function App({ routing = true }: { routing?: boolean }) {
       );
       applyPage(null);
       roomBehindChat(agent);
+      closeRead(agent.id);
       dispatch({ type: "focus", agentId: agent.id });
     },
-    [agents, applyPage, roomBehindChat, dispatch],
+    [agents, applyPage, roomBehindChat, closeRead, dispatch],
   );
   const openAgentChat = useCallback(
     (agentId: string) => openAgentChatAs(agentId),
@@ -1473,7 +1476,7 @@ export function App({ routing = true }: { routing?: boolean }) {
       // Escape over a read of a past session goes back to the agent's
       // conversation (task cf2a3311); the chat stays open.
       if (e.key === "Escape" && focusedRead && focusedAgentId) {
-        closeSessionRead(dispatch, focusedAgentId, focusedRead);
+        closeRead(focusedAgentId);
         setSpawnPickerDesk(null);
         setCtxMenu(null);
         return;
@@ -1669,6 +1672,7 @@ export function App({ routing = true }: { routing?: boolean }) {
     page,
     loneShift,
     focusedRead,
+    closeRead,
     overviewOpen,
     openHumanChat,
     ctxMenu,
@@ -1780,7 +1784,7 @@ export function App({ routing = true }: { routing?: boolean }) {
         // conversation (task cf2a3311). The sync effect re-pushes the
         // entry the Back took, as for the drawer over a chat.
         entryRef.current = "none";
-        closeSessionRead(dispatch, focusedAgentId, focusedRead);
+        closeRead(focusedAgentId);
         return;
       }
       if (target !== null) {
@@ -1837,6 +1841,7 @@ export function App({ routing = true }: { routing?: boolean }) {
     resetToOffice,
     phoneDrawer,
     focusedRead,
+    closeRead,
     focusedAgentId,
   ]);
 

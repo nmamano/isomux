@@ -497,11 +497,6 @@ export function LogView({
     sessionReadRef.current = sessionRead;
   });
   useSessionReadResend(agent.id);
-  // Leaving the agent's chat (another agent, the office) leaves its read.
-  useEffect(
-    () => () => closeSessionRead(dispatch, agent.id, sessionReadRef.current),
-    [agent.id, dispatch],
-  );
   const closeRead = useCallback(
     () => closeSessionRead(dispatch, agent.id, sessionReadRef.current),
     [agent.id, dispatch],
@@ -1217,6 +1212,8 @@ export function LogView({
                     : null
                 }
                 onOpen={openRead}
+                tasks={taskMap}
+                onOpenTask={onOpenTask}
                 isMobile={isMobile}
               />
             )}

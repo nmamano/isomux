@@ -15,9 +15,11 @@ const { act, fireEvent } = await import("@testing-library/react");
 const lazy = await import("./lazy-chat-fixture.tsx");
 const { setApiShim } = await import("../api.ts");
 const { saveView } = await import("../view-persistence.ts");
+const { setChatSidebar } = await import("../device-settings.ts");
 type AgentInfo = import("../../shared/types.ts").AgentInfo;
 type LogEntry = import("../../shared/types.ts").LogEntry;
 type SessionInfo = import("../../shared/types.ts").SessionInfo;
+type TaskItem = import("../../shared/types.ts").TaskItem;
 type FakeSocket = import("./lazy-chat-fixture.tsx").FakeSocket;
 export type View = { container: HTMLElement };
 
@@ -194,3 +196,77 @@ export async function openRead(
   await finishRead(socket, entries);
   expect(readView(view)).not.toBeNull();
 }
+
+// Task and ask ids in a read (task 6291548e), for
+// ui/App.previous-conversation-chips.dom.test.tsx and -leave: a member's
+// message and an agent's text, each with the id of a task and of an open ask.
+export const B = lazy.agentIn("b1", 1);
+export const TASK_ID = "ce5e7fe0";
+export const ASK_ID = "a5a5e0f1";
+export const TASK = {
+  id: TASK_ID,
+  title: "A chip in a past conversation",
+  priority: "P1",
+  status: "open",
+  createdBy: "owner",
+  username: "owner",
+  createdAt: 1,
+  roomId: "r1",
+} as TaskItem;
+const withIds = (e: LogEntry): LogEntry => ({
+  ...e,
+  content: `Look at ${TASK_ID} and ${ASK_ID} now`,
+});
+export const MEMBER = withIds(userMessage("u-past"));
+export const AGENT = withIds(entry("p1", A.id));
+
+export async function deliverAsk(socket: FakeSocket, id: string) {
+  await deliver(socket, {
+    type: "ask_upserted",
+    entry: {
+      id,
+      agentId: A.id,
+      memberUserId: "u1",
+      prompt: `Question ${id}?`,
+      createdAt: 1_000,
+      updatedAt: 1_000,
+    },
+  });
+}
+
+// a1's chat open and whole, with the sidebar beside it, b1 in the room, and
+// the task and the ask in the store.
+export async function bootWithIds() {
+  setChatSidebar("open");
+  saveView("owner", { roomId: "r1", agentId: A.id, panel: null, lobby: false });
+  const { view, socket } = await lazy.boot("/", [A, B]);
+  expect(chatOpen(view)).toBe(true);
+  await deliver(socket, { type: "tasks", tasks: [TASK] });
+  await deliverAsk(socket, ASK_ID);
+  await finishOwn(socket, [userMessage("u-live"), "e1"]);
+  return { view, socket };
+}
+
+// The chip of an id in an entry of the read. An id that is no chip yet is a
+// data-chip-id span without the class.
+export const readChip = (view: View, entryId: string, id: string) =>
+  readView(view)?.querySelector<HTMLElement>(
+    `[data-log-entry-id="${entryId}"] .task-id-chip[data-chip-id="${id}"]`,
+  ) ?? null;
+export const shownRead = (view: View) =>
+  readView(view)?.getAttribute("data-session-read") ?? null;
+// Open the read and leave it loading, with the agent's text in it.
+export async function startRead(view: View, socket: FakeSocket) {
+  await click(liveLinks(view)[0]);
+  const open = readOpens(socket).at(-1)!;
+  await deliver(socket, {
+    type: "log_entry",
+    entry: AGENT,
+    requestId: open.requestId,
+  });
+  return open;
+}
+export const readCloses = (socket: FakeSocket) =>
+  commands(socket, "close_log").filter(
+    (c) => (c as { sessionId?: string }).sessionId !== undefined,
+  );

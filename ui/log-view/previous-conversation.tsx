@@ -3,7 +3,13 @@
 // read only. The agent does not see it. The read lives in the store
 // (sessionReads), so App's Escape and Back can close it too.
 
-import { useEffect, useLayoutEffect, useMemo } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { sessionResumeLabel } from "../../shared/session-label.ts";
 import { formatDateTime } from "../../shared/i18n/time.ts";
 import type { SessionInfo } from "../../shared/types.ts";
@@ -23,6 +29,7 @@ import {
   PreviousConversationContext,
   PreviousConversationLink,
 } from "./previous-conversation-link.tsx";
+import type { TaskMap } from "./task-links.tsx";
 import type { ChatFollow } from "./use-chat-follow.ts";
 
 export { PreviousConversationContext };
@@ -81,6 +88,31 @@ export function closeSessionRead(
       sessionId: read.sessionId,
     });
   dispatch({ type: "session_read_closed", agentId });
+}
+
+/** App's hold on the reads: one lasts while its agent has the focus, also
+ *  under a page over the chat, and closes when the focus leaves the agent.
+ *  Returns the close of an agent's read, whose identity does not change with
+ *  the reads: a loading read changes them at each frame. */
+export function useCloseSessionRead(
+  focusedAgentId: string | null,
+): (agentId: string) => void {
+  const { sessionReads } = useAppState();
+  const dispatch = useDispatch();
+  const readsRef = useRef(sessionReads);
+  useEffect(() => {
+    readsRef.current = sessionReads;
+  });
+  const close = useCallback(
+    (agentId: string) =>
+      closeSessionRead(dispatch, agentId, readsRef.current.get(agentId)),
+    [dispatch],
+  );
+  useEffect(() => {
+    if (focusedAgentId === null) return;
+    return () => close(focusedAgentId);
+  }, [focusedAgentId, close]);
+  return close;
 }
 
 /** Send the agent's read again after a reconnect, while it still loads, and
@@ -156,13 +188,16 @@ export const SESSION_READ_LAYER = 11;
  *  which stays laid out under it. A banner with its title and date, the
  *  link to the session before it, then the session's entries with no
  *  control that acts on the agent's conversation (no edit, retry or
- *  abort). */
+ *  abort). Task and ask ids are chips that open their page, as in the live
+ *  chat. */
 export function SessionReadView({
   read,
   follow,
   session,
   before,
   onOpen,
+  tasks,
+  onOpenTask,
   isMobile,
 }: {
   read: SessionRead;
@@ -172,6 +207,8 @@ export function SessionReadView({
   // The session before it; null for the oldest.
   before: SessionInfo | null;
   onOpen: (sessionId: string) => void;
+  tasks: TaskMap;
+  onOpenTask?: (id: string) => void;
   isMobile: boolean;
 }) {
   const { t, language } = useI18n();
@@ -261,7 +298,12 @@ export function SessionReadView({
         </div>
       )}
       <PreviousConversationContext.Provider value={link}>
-        <ChatTranscript logs={entries} view={view} isMobile={isMobile} />
+        <ChatTranscript
+          logs={entries}
+          view={view}
+          isMobile={isMobile}
+          entryProps={() => ({ tasks, onOpenTask })}
+        />
       </PreviousConversationContext.Provider>
     </div>
   );
