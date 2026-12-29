@@ -147,6 +147,7 @@ import {
   codexTurnSandboxPolicy,
 } from "./thread-config.ts";
 import { listThreadTurns } from "./thread-history.ts";
+import { holdThread, takeThread } from "./thread-writers.ts";
 import {
   CLIENT_INFO_NAME,
   CLIENT_INFO_VERSION,
@@ -561,6 +562,14 @@ export class CodexSession implements BackendSession {
       // already be in plan mode.
       let threadInPlanMode = false;
       if (this.opts.resumeThreadId) {
+        // The process of the session this one replaces can still hold the
+        // thread.
+        await takeThread(
+          this.opts.resumeThreadId,
+          this.client.processEnded?.(),
+          this.closing.promise,
+        );
+        if (this.closed) throw new Error("CodexSession: session is closed");
         // Resume an existing thread. Pass current settings as overrides so
         // a UI-side change to permissionMode/sandbox/model propagates
         // instead of being stuck on whatever the thread was born with -
@@ -605,6 +614,8 @@ export class CodexSession implements BackendSession {
           modelProvider?: string;
         }>("thread/start", startParams);
         this.threadId = startResp.thread.id;
+        const processEnded = this.client.processEnded?.();
+        if (processEnded) holdThread(this.threadId, processEnded);
         if (startResp.modelProvider)
           this.modelProvider = startResp.modelProvider;
       }
@@ -659,6 +670,9 @@ export class CodexSession implements BackendSession {
         model: this.opts.modelFamily,
       });
       this.markEnded();
+      // The office drops a session whose stream ended and does not close it.
+      // Left open, its App Server would run on and hold the thread.
+      void this.client.close();
     }
   }
 
@@ -2218,7 +2232,7 @@ export class CodexSession implements BackendSession {
     code: number | null,
     signal: NodeJS.Signals | null,
   ): void {
-    if (this.closed) return;
+    if (this.closed || this.ended) return;
     this.flushHeldLimitEvents();
     this.flushHeldRefusalRecords();
     this.claimedRefusalReasons = [];

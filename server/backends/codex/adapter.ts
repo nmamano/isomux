@@ -54,6 +54,7 @@ import {
   codexTurnSandboxPolicy,
 } from "./thread-config.ts";
 import { forkThreadBeforeItem, readThreadTurns } from "./thread-history.ts";
+import { holdThread } from "./thread-writers.ts";
 import {
   CLIENT_INFO_NAME,
   CLIENT_INFO_VERSION,
@@ -243,6 +244,9 @@ export const codexBackend: Backend = {
         sessionId,
         targetMessageId,
       );
+      // This client writes the child until its process ends, which is after
+      // the close below; the office resumes the child at once.
+      holdThread(childThreadId, client.processEnded());
       return {
         kind: "fork",
         sessionId: childThreadId,

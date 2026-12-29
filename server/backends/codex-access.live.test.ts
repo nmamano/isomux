@@ -678,6 +678,8 @@ async function runTurn(
     }
   } finally {
     session.close();
+    // Nothing of this run reaches the next one.
+    await session.processEnded();
   }
   return {
     requests: [...requests],
