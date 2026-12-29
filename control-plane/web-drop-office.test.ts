@@ -290,7 +290,8 @@ function expectRefused(
   if (result.kind !== "refused") throw new Error(`not refused: ${result.kind}`);
   const reference = /PAY-[0-9A-F]{10}/.exec(result.reason)?.[0];
   expect(reference).toBeDefined();
-  expect(result.reason).not.toContain(detail);
+  // The random reference can hold a short detail such as "500" by chance.
+  expect(result.reason.replace(reference!, "")).not.toContain(detail);
   const line = logged.find((entry) => entry.includes(reference!));
   expect(line).toContain(detail);
   expect(line).toContain(mine);
