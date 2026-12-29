@@ -220,11 +220,15 @@ function promptLane(
   return { base, head: git(f.repo, "rev-parse", "HEAD") };
 }
 
-/** The output lines that name a prompt size of the lane. */
+/**
+ * The ✗ lines that name a prompt size of the lane. The size is a word of its
+ * own: a ✗ line can also name a log, and its path can hold the same digits.
+ */
 const promptLines = (out: string, ...sizes: number[]) =>
-  out
-    .split("\n")
-    .filter((l) => l.includes("✗") && sizes.some((n) => l.includes(String(n))));
+  out.split("\n").filter((l) => {
+    const words = l.split(/\s+/);
+    return l.includes("✗") && sizes.some((n) => words.includes(String(n)));
+  });
 
 describe("ci-remote --gate, the system prompt headroom", () => {
   // How a red check and the remote's code combine is the page rows'.
