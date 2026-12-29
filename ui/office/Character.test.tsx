@@ -294,7 +294,7 @@ describe("Character in a chat", () => {
   });
 });
 
-// The screen light of the working pose on an animal head. An animal head has
+// The screen light of the working pose at a desk, on an animal head. An animal head has
 // several colours (a panda's white fur and black patches), so a wash in ONE lit
 // face colour paints over the markings. The light must ADD the same gain to
 // every pixel of the head that a human face gets, and only inside the face the
@@ -307,7 +307,11 @@ describe("Character animal heads under the screen light", () => {
     return doc;
   };
   const working = (outfit: AgentOutfit) =>
-    parse(renderToStaticMarkup(<Character state="thinking" outfit={outfit} />));
+    parse(
+      renderToStaticMarkup(
+        <Character state="thinking" outfit={outfit} atDesk />,
+      ),
+    );
   const light = (doc: ReturnType<typeof parse>) => {
     const el = doc.querySelector("[data-face-light]");
     if (!el) throw new Error("no face light in the working pose");

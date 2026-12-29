@@ -309,8 +309,7 @@ export function DeskUnit({
               sweating={sweating}
               backgroundCount={agent.backgroundTasks?.length ?? 0}
               seat={look ? SLEEP_SEAT[look] : undefined}
-              phone={look !== null}
-              chair={look === null}
+              atDesk={look === null}
             />
           </div>
 

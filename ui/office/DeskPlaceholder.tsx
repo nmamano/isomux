@@ -40,7 +40,7 @@ export function DeskPlaceholder({ desk }: { desk: OfficeShapeDesk }) {
         <div style={{ position: "absolute", left: 84, top: -16, zIndex: 1 }}>
           <svg overflow="visible" width={1} height={1}>
             <Silhouette color={TONE} opacity={1}>
-              <Character state="idle" outfit={PLACEHOLDER_OUTFIT} chair />
+              <Character state="idle" outfit={PLACEHOLDER_OUTFIT} atDesk />
             </Silhouette>
           </svg>
         </div>

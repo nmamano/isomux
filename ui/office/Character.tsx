@@ -518,7 +518,6 @@ export const FIGURE_CSS = `
   /* The parts. */
   .fig .fig-z { opacity: 0.9; animation: fig-z calc(4.8s * var(--fig-k, 1)) ease-in-out var(--fig-d, 0s) infinite; }
   .fig .fig-blink { animation: fig-blink calc(5.6s * var(--fig-k, 1)) linear var(--fig-d, 0s) infinite; }
-  .fig .fig-type { animation: fig-type calc(0.5s * var(--fig-k, 1)) steps(1, end) var(--fig-d, 0s) infinite; }
   .fig .fig-tap { animation: fig-tap calc(0.5s * var(--fig-k, 1)) steps(1, end) var(--fig-d, 0s) infinite; }
   .fig .fig-rise { animation: fig-rise calc(4.4s * var(--fig-k, 1)) ease-in-out var(--fig-d, 0s) infinite; }
   .fig .fig-wave { animation: fig-wave calc(4.4s * var(--fig-k, 1)) ease-in-out var(--fig-d, 0s) infinite; }
@@ -527,7 +526,6 @@ export const FIGURE_CSS = `
   .fig .fig-sweat { animation: fig-sweat 2.2s linear var(--fig-d, 0s) infinite; }
   @keyframes fig-z { 0%,100% { opacity: 0.45; transform: translate(-0.6px, 1.2px); } 50% { opacity: 1; transform: translate(0.8px, -1.6px); } }
   @keyframes fig-blink { 0%,94%,100% { transform: scaleY(1); } 97% { transform: scaleY(0.1); } }
-  @keyframes fig-type { 0% { transform: rotate(-4.5deg); } 50% { transform: rotate(4.5deg); } }
   @keyframes fig-tap { 0% { transform: rotate(-9deg); } 50% { transform: rotate(9deg); } }
   @keyframes fig-rise { 0%,40%,100% { transform: translateY(0); } 12% { transform: translateY(-2.6px); } 26% { transform: translateY(-0.7px); } }
   @keyframes fig-wave { 0%,40%,100% { transform: rotate(0deg); } 7%,23% { transform: rotate(-15deg); } 15%,31% { transform: rotate(13deg); } }
@@ -860,8 +858,11 @@ function Face({
   motion,
   muzzle,
   lids,
+  phone,
 }: {
   mood: Mood;
+  /** The eyes look down at the phone, whatever the mood. */
+  phone?: boolean;
   /** An animal head: the mouth sits lower and smaller, under the nose. */
   muzzle: boolean;
   /** The colour of the closed eyes. */
@@ -896,10 +897,10 @@ function Face({
     const [dx, dy, rx, ry] =
       mood === "happy"
         ? [0, 0, 1.65, 2.05]
-        : mood === "focus" || mood === "strain"
-          ? [-0.6, 0.5, 1.5, 1.8]
-          : mood === "down"
-            ? [0, 1.6, 1.5, 1.65]
+        : mood === "down" || phone
+          ? [0, 1.6, 1.5, 1.65]
+          : mood === "focus" || mood === "strain"
+            ? [-0.6, 0.5, 1.5, 1.8]
             : [0, 0, 1.55, 1.95];
     const open = (
       <>
@@ -1143,9 +1144,8 @@ export function Character({
   sweating = false,
   headCrop,
   backgroundCount = 0,
-  phone = false,
   chat = false,
-  chair = false,
+  atDesk = false,
   seat,
 }: {
   state: AgentState;
@@ -1163,15 +1163,15 @@ export function Character({
   backgroundCount?: number;
   /** Where an idle agent sleeps, when no desk stands in front of it. */
   seat?: SleepSeat;
-  /** Mid-turn, the agent works on a phone instead of typing at a screen: a
-   *  home seat has no monitor. */
-  phone?: boolean;
   /** In a chat's button and header: awake between turns, and mid-turn typing
    *  on a laptop. The chat's stylesheet (CHAT_PANEL_CSS) moves the parts and
    *  shows one of the two right arms. */
   chat?: boolean;
-  /** At a desk: the back of the agent's office chair, behind the figure. */
-  chair?: boolean;
+  /** A desk with a monitor and a keyboard stands in front of it (DeskUnit):
+   *  the office chair is behind the figure, and mid-turn the desk draws the
+   *  arms on its keyboard (DeskArms). Without it, the figure works on a phone:
+   *  it never types in the air. */
+  atDesk?: boolean;
 }) {
   // An animal head replaces the skin, the hair and the beard, and its paw
   // colour paints the arms and hands. A hat would cover its ears, so only a
@@ -1211,10 +1211,12 @@ export function Character({
       tilt = 0,
       lit = false,
       eyesAttr = false,
+      phone = false,
     }: {
       tilt?: number;
       lit?: boolean;
       eyesAttr?: boolean;
+      phone?: boolean;
     } = {},
   ) => (
     <g
@@ -1294,6 +1296,7 @@ export function Character({
       <Face
         mood={mood}
         eyesAttr={eyesAttr}
+        phone={phone}
         motion={motion}
         muzzle={animal !== null}
         lids={animal && DARK_EYE_FUR.has(animal) ? "#cdcac4" : INK}
@@ -1495,7 +1498,7 @@ export function Character({
         // it (the breath, the hop of a wave, the shudder of an error) and
         // starts a short settle each time the pose changes.
         className={m(
-          `fig fig-in-${vs === "waiting_for_response" ? "waiting" : vs}${chair ? " fig-at-desk" : ""}`,
+          `fig fig-in-${vs === "waiting_for_response" ? "waiting" : vs}${atDesk ? " fig-at-desk" : ""}`,
         )}
         style={motion ? figureMotion(uid) : undefined}
       >
@@ -1578,7 +1581,7 @@ export function Character({
     }
     const figure = (
       <>
-        {chair && !portrait && <Chair top={25} />}
+        {atDesk && !portrait && <Chair top={25} />}
         {!portrait && <SeatedLegs legs={legColor} shoes={shoeColor} />}
         <path d={TORSO_SEATED} fill={bc} />
         <TorsoShading seated />
@@ -1615,7 +1618,7 @@ export function Character({
       hCy = 25;
     return wrap(
       <>
-        {chair && <Chair top={30} />}
+        {atDesk && <Chair top={30} />}
         <Legs legs={legColor} shoes={shoeColor} />
         {torso}
         {neckwear(hCx, hCy)}
@@ -1668,7 +1671,7 @@ export function Character({
         {/* With each wave the figure rises a little. At a desk the chair
             stays where it is, so the rise is on the body; elsewhere it is on
             the whole svg. */}
-        {chair ? (
+        {atDesk ? (
           <>
             <Chair top={30} />
             <g className={m("fig-rise")}>{body}</g>
@@ -1685,10 +1688,10 @@ export function Character({
     );
   }
 
-  // Mid-turn on a home seat: head down over a phone held in both hands in
-  // front of the chest, thumbs tapping. No arm goes up, so it does not read
+  // Mid-turn with no desk in front: head down over a phone held in both hands
+  // in front of the chest, thumbs tapping. No arm goes up, so it does not read
   // as the waiting pose's raised hand.
-  if (phone) {
+  if (!atDesk) {
     const hCx = 26,
       hCy = 26;
     return wrap(
@@ -1696,7 +1699,7 @@ export function Character({
         <Legs legs={legColor} shoes={shoeColor} />
         {torso}
         {neckwear(hCx, hCy - 1)}
-        {head(hCx, hCy, sweating ? "strain" : "down")}
+        {head(hCx, hCy, sweating ? "strain" : "down", { phone: true })}
         {/* Forearms in to the middle, and the phone between the hands */}
         {arm(L, [15.4, 45.4], [21.4, 46.2])}
         {arm(R, [36.6, 45.4], [30.6, 46.2])}
@@ -1729,7 +1732,8 @@ export function Character({
     );
   }
 
-  // Mid-turn: leaning in, hands moving, and lit by the monitor.
+  // Mid-turn at a desk: leaning in, lit by the monitor. The desk draws the
+  // arms, on its keyboard: DeskArms.
   const hCx = 26,
     hCy = 25;
   const lightColor = animal ? faceLitColor("#000000") : faceLitColor(skin);
@@ -1779,20 +1783,11 @@ export function Character({
           )}
         </clipPath>
       </defs>
-      {chair && <Chair top={30} />}
+      {atDesk && <Chair top={30} />}
       <Legs legs={legColor} shoes={shoeColor} />
       {torso}
       {neckwear(hCx, hCy)}
       {head(hCx, hCy, sweating ? "strain" : "focus", { tilt: -3, lit: true })}
-      {/* Both forearms in over the keyboard. The pair rocks about the middle
-          of the shoulders, so the hands tap in turn with one motion. At a
-          desk the arms lie on its keyboard: DeskArms. */}
-      {!chair && (
-        <Pivot x={26} y={39.6} className={m("fig-type")}>
-          {arm(L, [15.2, 45.2], [20.6, 48.6])}
-          {arm(R, [36.8, 45.2], [31.4, 48.6])}
-        </Pivot>
-      )}
       {sweating && <SweatDrops headCx={hCx} headCy={hCy} />}
     </>,
   );

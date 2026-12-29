@@ -14,6 +14,7 @@ import { SKIN_COLORS } from "../../shared/outfit-options.ts";
 import { Character, faceLitColor } from "./Character.tsx";
 import { DeskSprite } from "./DeskSprite.tsx";
 import { DeskUnit } from "./DeskUnit.tsx";
+import { HOME_LOOKS, type HomeLook } from "./skins/home/look.ts";
 import { onLanguage } from "../test-support/language-fixture.tsx";
 
 const OUTFIT = {
@@ -99,19 +100,23 @@ describe("arms on the keyboard", () => {
   const sleeves = (markup: string) =>
     markup.split(`stroke="${OUTFIT.color}"`).length - 1;
 
+  const unit = (state: AgentState, look: HomeLook | null) =>
+    renderToStaticMarkup(
+      onLanguage(
+        "en",
+        <DeskUnit
+          agent={agent(state)}
+          look={look}
+          onClick={() => {}}
+          onContextMenu={() => {}}
+        />,
+      ),
+    );
+
   it("draws two arms in every state, on the desk only while mid-turn", () => {
     for (const midTurn of [true, false])
       for (const state of states(midTurn)) {
-        const markup = renderToStaticMarkup(
-          onLanguage(
-            "en",
-            <DeskUnit
-              agent={agent(state)}
-              onClick={() => {}}
-              onContextMenu={() => {}}
-            />,
-          ),
-        );
+        const markup = unit(state, null);
         expect({
           state,
           arms: sleeves(markup),
@@ -119,12 +124,47 @@ describe("arms on the keyboard", () => {
         }).toEqual({ state, arms: 2, onDesk: midTurn });
       }
   });
+
+  // A home look has furniture and no desk, so nothing else draws the arms.
+  it("leaves them on the figure, with a phone, on a home seat", () => {
+    for (const look of HOME_LOOKS)
+      for (const state of MID_TURN) {
+        const markup = unit(state, look);
+        expect({
+          look,
+          state,
+          arms: sleeves(markup),
+          phone: markup.includes("data-phone"),
+          officeChair: markup.includes("data-chair"),
+        }).toEqual({ look, state, arms: 2, phone: true, officeChair: false });
+      }
+  });
+});
+
+// Everywhere else (chat header, lobby, back room, home seats) the figure
+// stands with nothing in front of it. It is the default, so a new caller
+// cannot draw an agent that types in the air.
+describe("no desk in front", () => {
+  it("holds a phone in both hands while mid-turn, with no monitor's light", () => {
+    for (const midTurn of [true, false])
+      for (const state of states(midTurn)) {
+        const markup = renderToStaticMarkup(
+          <Character state={state} outfit={OUTFIT} />,
+        );
+        expect({
+          state,
+          phone: markup.includes("data-phone"),
+          arms: markup.split(`stroke="${OUTFIT.color}"`).length - 1,
+          lit: markup.includes("data-face-light"),
+        }).toEqual({ state, phone: midTurn, arms: 2, lit: false });
+      }
+  });
 });
 
 describe("face", () => {
   const character = (state: AgentState, portrait = false) =>
     renderToStaticMarkup(
-      <Character state={state} outfit={OUTFIT} portrait={portrait} />,
+      <Character state={state} outfit={OUTFIT} portrait={portrait} atDesk />,
     );
 
   it("catches the screen light only while the agent is mid-turn", () => {
@@ -154,7 +194,11 @@ describe("face", () => {
   it("paints the light in the face's own skin, not in a colour of its own", () => {
     for (const tone of SKIN_COLORS) {
       const markup = renderToStaticMarkup(
-        <Character state="thinking" outfit={{ ...OUTFIT, skin: tone }} />,
+        <Character
+          state="thinking"
+          outfit={{ ...OUTFIT, skin: tone }}
+          atDesk
+        />,
       );
       const lit = faceLitColor(tone);
       // Every stop of the gradient, so nobody can reintroduce one fixed pale
@@ -178,8 +222,8 @@ describe("face", () => {
   it("gives every character its own light definitions", () => {
     const two = renderToStaticMarkup(
       <>
-        <Character state="thinking" outfit={OUTFIT} />
-        <Character state="thinking" outfit={OUTFIT} />
+        <Character state="thinking" outfit={OUTFIT} atDesk />
+        <Character state="thinking" outfit={OUTFIT} atDesk />
       </>,
     );
     const ids = [...two.matchAll(/id="(face-[a-z]+-[^"]+)"/g)].map((m) => m[1]);
@@ -243,19 +287,23 @@ describe("face light, across every skin the picker offers", () => {
 });
 
 // Sweat is the long-stretch cue. DeskUnit decides when a stretch is long; the
-// character draws it only while it is typing, so a stale flag never leaves
+// character draws it only while it works, so a stale flag never leaves
 // drops on an agent that has stopped.
 describe("sweat", () => {
-  const sweaty = (state: AgentState) =>
+  const sweaty = (state: AgentState, atDesk: boolean) =>
     renderToStaticMarkup(
-      <Character state={state} outfit={OUTFIT} sweating />,
+      <Character state={state} outfit={OUTFIT} sweating atDesk={atDesk} />,
     ).includes("data-sweat");
 
   it("shows only on an agent that is mid-turn and asked to sweat", () => {
-    for (const state of MID_TURN)
-      expect([state, sweaty(state)]).toEqual([state, true]);
-    for (const state of NOT_MID_TURN)
-      expect([state, sweaty(state)]).toEqual([state, false]);
+    for (const atDesk of [true, false])
+      for (const midTurn of [true, false])
+        for (const state of states(midTurn))
+          expect([atDesk, state, sweaty(state, atDesk)]).toEqual([
+            atDesk,
+            state,
+            midTurn,
+          ]);
     expect(
       renderToStaticMarkup(
         <Character state="thinking" outfit={OUTFIT} />,
