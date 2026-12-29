@@ -206,7 +206,7 @@ describe("auth/invites: a link targets an existing member", () => {
 });
 
 // A legacy sign-in link row as invites.json held it before StoredInvite.userId:
-// bound to a username only. Returns the raw token.
+// bound to a username only, made by the owner Morgan. Returns the raw token.
 function plantLegacyLink(stateRoot: string, username: string): string {
   const raw = randomBytes(32).toString("base64url");
   const tokenHash = createHash("sha256").update(raw).digest("hex");
@@ -220,7 +220,7 @@ function plantLegacyLink(stateRoot: string, username: string): string {
     tokenPrefix: raw.slice(0, 8),
     username,
     role: "member",
-    createdBy: username,
+    createdBy: "Morgan",
     createdAt: now,
     expiresAt: now + INVITE_TTL_MS,
     consumed: false,

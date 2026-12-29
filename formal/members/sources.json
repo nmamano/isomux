@@ -13,15 +13,15 @@
     {
       "path": "server/auth/invites.ts",
       "symbols": {
-        "mintInvite": "6f9cbebdc1cb59be55f35b5f94c0c115b08a141642b8befd5e31f1f5bdab1439",
+        "mintInvite": "2f540569fd318f04f1b01d0c35b6f6cbf4f3de1a579758ceb76dba09b70f52ac",
         "inviteCreatesMember": "9589ef11042dfaaa6a92159d4d78737a55ca53e1e3cfd53a48b31fb3a022c843",
         "inviteTarget": "8adebaf97db70dcb4c9df4cd8b487fe7da0968108dd718873ebc744f5b9bc18f",
-        "removeInvitesOf": "ab63d1ffdb900fd39758f941efc16104991078cb173ef6b07bd8d4eb28caa85d",
+        "removeInvitesOf": "0c602637a3eb5604b7a54d7667fd2797b2c078dbaf22b9379714d3d5e1bfde2a",
         "revokeInvitesForUser": "8c38146e6d0ffe0b34799b4566e28aac8b3a48e151d7295a348886327a5ffbf5",
         "revokeInviteByPrefix": "4bc6627ca40a05f2c724e37f5830ab3c78716e06fbc5fb21aa50cbb6831f7668",
         "olderUnconsumedKeys": "1524302ede461e0b9a01480c8ce64630768b2ee7a4d1f4e76bcecd5f457fb673",
-        "extendRefusal": "159f7fa3a5ff27a8902b4af48ecaabe56d43e3a1f6ba2f93bd32fca6f0568b4d",
-        "extendInvite": "8642388a07f04e064866ae1bb34cc4245b067852909761fd92a5b9f77444584c"
+        "extendRefusal": "a4e8aeaa4c6898e7c5fe1b79ffb02785dbc513cceb5a82dd3e32108bebf90fbe",
+        "extendInvite": "f1bde787e54beac8046d145a8043b96660a3d11c1a22cfeedd40769bbc19f954"
       }
     },
     {
@@ -49,7 +49,7 @@
       "path": "server/office-users-routes.ts",
       "symbols": {
         "closedForRemoval": "a98934af14ac6aa76194d742fb0fbc3a74d720f3dd7435baa164853183028ef2",
-        "createUsersRoutes": "b29a7e421a2c7be0c9c48f0e050e73837597cae641ffbc384a4d25b168d6ab5b"
+        "createUsersRoutes": "223f20299ad58402c76ee8be7e01ea5b53cfdd289ab57d847df720a1766f7276"
       }
     },
     {
@@ -67,7 +67,7 @@
     {
       "path": "server/isomux-office.ts",
       "symbols": {
-        "applyAccessSettings": "70de1606752030b1123e52293a3209425de0a4d1cd44b83f8f365d978ad870c7"
+        "applyAccessSettings": "2b65a6e6753cf2c6ffd4c00a77f1ee8705de6879221c462e1cdcc40c9f019e29"
       }
     },
     {

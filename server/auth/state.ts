@@ -469,9 +469,15 @@ export const INVITE_TTL_MS = 3 * 24 * 60 * 60 * 1000;
 // bearer-URL exposure window by 72x compared to the standard TTL.
 export const SELF_INVITE_TTL_MS = 60 * 60 * 1000;
 
-// createdBy of the links the admin socket mints. A member name cannot hold
-// parentheses, so accept can tell these rows apart (session source "admin").
+// createdBy of the links the admin socket mints, with no createdById.
 export const ADMIN_CLI_CREATED_BY = "(admin-cli)";
+// Whether the admin socket made this link. A member can have that name too,
+// but their links carry their id.
+export function madeByAdminSocket(
+  row: Pick<StoredInvite, "createdBy" | "createdById">,
+): boolean {
+  return row.createdBy === ADMIN_CLI_CREATED_BY && !row.createdById;
+}
 
 export type RevokeResult = "ok" | "not_found" | "ambiguous";
 

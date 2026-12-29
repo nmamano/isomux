@@ -4,6 +4,7 @@
 // code that wires the move goes here; its routes' logic stays in
 // server/office-move*.ts.
 import { officeAuditStore, recordAudit } from "./audit-store.ts";
+import type { AuditActor } from "../shared/audit.ts";
 import { restartOfficeProcess } from "./server-stop.ts";
 import {
   loadServerConfig,
@@ -19,7 +20,6 @@ import { homedir, userInfo } from "os";
 import { join } from "path";
 import { buildPublicOrigin } from "./auth.ts";
 import { companyAllows } from "./company-sign-in/accounts.ts";
-import { COMPANY_SIGN_IN_ACTOR } from "./company-sign-in/card-keys.ts";
 import { appRegistry } from "./app-registry.ts";
 import { RECEPTIONIST_NAME } from "./welcome-opencode-model.ts";
 import {
@@ -154,16 +154,37 @@ export function clearOfficeMovePairing(): void {
   officeMovePreflights?.clear();
   endOfficeMovePull();
 }
-/** Company sign-in refused this member: the move that they began ends. */
-export function cancelOfficeMoveOf(userId: string): void {
-  if (!cancelMoveOf(STATE_ROOT, userId, new Date())) return;
-  clearOfficeMovePairing();
-  recordAudit({
-    actor: COMPANY_SIGN_IN_ACTOR,
-    operation: "office.cancelMove",
-    targets: ["office"],
-    fields: [],
-  });
+/** This member may give the office away no more: the move that they began
+ *  ends. Returns whether there was one. Throws only when the move is still
+ *  open. */
+export function cancelOfficeMoveOf(userId: string, actor: AuditActor): boolean {
+  // Also when the move could not end: what runs for it now stops.
+  const stop = () => {
+    try {
+      clearOfficeMovePairing();
+    } catch (err) {
+      console.error("[move] could not clear an ended pairing:", err);
+    }
+  };
+  try {
+    const name = getUserById(userId)?.name;
+    if (!cancelMoveOf(STATE_ROOT, userId, new Date(), name)) return false;
+  } catch (err) {
+    stop();
+    throw err;
+  }
+  stop();
+  try {
+    recordAudit({
+      actor,
+      operation: "office.cancelMove",
+      targets: ["office"],
+      fields: [],
+    });
+  } catch (err) {
+    console.error("[move] could not write the audit row:", err);
+  }
+  return true;
 }
 /** Per boot: the harness boots several offices in one process. */
 export function resetOfficeMove(seams: MoveSeams): void {
@@ -428,7 +449,8 @@ function buildOfficeMoveFrontDoor(seams: MoveSeams): OfficeMoveFrontDoor {
       now: () => new Date(),
     }),
     stateRoot: STATE_ROOT,
-    paused: (id) => !companyAllows(id, "move-code"),
+    paused: (id) =>
+      getUserById(id)?.role !== "owner" || !companyAllows(id, "move-code"),
     ours: () => ({
       release: version.release,
       commit: version.commit,

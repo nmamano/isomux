@@ -12,17 +12,13 @@
 // type check. Zero LLM.
 
 import { afterEach, beforeAll, describe, expect, it } from "bun:test";
-import { dirname } from "path";
 import { appRegistry } from "../app-registry.ts";
 import { officeAuditStore } from "../audit-store.ts";
-import { STATE_ROOT } from "../config.ts";
 import { companyCheckTurn } from "../company-sign-in/check.ts";
 import { companyStanding } from "../company-sign-in/accounts.ts";
 import { startOfficeCompanyChecks } from "../company-sign-in/office-checks.ts";
 import type { WayIn } from "../company-sign-in/rules.ts";
 import { EXTENSION_SOCKET_PATH } from "../browser-extension-service.ts";
-import { parseMoveCode } from "../office-move.ts";
-import type { MoveSeams } from "../office-move-wiring.ts";
 import { parsePairingKey } from "../../companion/office.ts";
 import { BROWSER_EXTENSION_PROTOCOL } from "../../shared/browser-extension-protocol.ts";
 import {
@@ -56,6 +52,7 @@ import {
   warmUp,
 } from "./company-sign-in-fixture.ts";
 import { ORIGIN } from "./email-sign-in-fixture.ts";
+import { move, moveCode, pairedMove } from "./office-move-calls.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
 import type { TestServer } from "./harness.ts";
 
@@ -266,57 +263,6 @@ async function appSession(o: Office): Promise<Credential> {
   };
 }
 
-// The new office's side, with no cookie.
-const moveCall = async (
-  o: Office,
-  method: string,
-  path: string,
-  { session, body }: { session?: string; body?: unknown },
-) => {
-  const res = await fetch(`${o.srv.baseUrl}${path}`, {
-    method,
-    headers: {
-      Connection: "close",
-      ...(session ? { Authorization: `Bearer ${session}` } : {}),
-      ...(body ? { "Content-Type": "application/json" } : {}),
-    },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-  });
-  return { status: res.status, body: (await res.json()) as unknown };
-};
-const mintedMoveCode = async (o: Office) =>
-  parseMoveCode(
-    String((await ok(asAnna(o, "POST", "/api/office/move/code"))).code),
-  )!.token;
-const NOWHERE = { release: null, commit: null, homePath: "/nowhere" };
-const redeem = (o: Office, token: string, newBox: unknown) =>
-  moveCall(o, "POST", "/api/move/redeem", { body: { token, newBox } });
-
-async function moveCode(o: Office): Promise<Credential> {
-  const token = await mintedMoveCode(o);
-  return {
-    // Another home path: only the holder of a good code hears of it, and the
-    // code stays.
-    use: async () => {
-      const { status } = await redeem(o, token, NOWHERE);
-      return status === 409 ? "open" : status;
-    },
-  };
-}
-async function pairedMove(o: Office): Promise<Credential> {
-  const token = await mintedMoveCode(o);
-  const { ours } = (await redeem(o, token, NOWHERE)).body as { ours: unknown };
-  const { session } = await ok(redeem(o, token, ours));
-  return {
-    use: async () => {
-      const { status } = await moveCall(o, "GET", "/api/move/status", {
-        session: String(session),
-      });
-      return status === 200 ? "open" : status;
-    },
-  };
-}
-
 // The session of the same way in, or the file that has its cases.
 const WAYS: Record<WayIn, Way[] | string> = {
   session: "company-sign-in-check.test.ts and company-sign-in-pause.test.ts",
@@ -386,7 +332,7 @@ const WAYS: Record<WayIn, Way[] | string> = {
     {
       name: "an office move code",
       owner: true,
-      make: moveCode,
+      make: (o) => moveCode(o.srv, o.sessions.Anna),
       onHold: 403,
       refused: 403,
       after: 403,
@@ -394,7 +340,7 @@ const WAYS: Record<WayIn, Way[] | string> = {
     {
       name: "a new office that paired",
       owner: true,
-      make: pairedMove,
+      make: (o) => pairedMove(o.srv, o.sessions.Anna),
       onHold: 401,
       refused: 401,
       after: 401,
@@ -407,13 +353,6 @@ const WAYS: Record<WayIn, Way[] | string> = {
   push: "company-sign-in-work.test.ts",
 };
 
-// An office where a move can pair: its home is the folder of the state root.
-const move = (): MoveSeams => ({
-  home: dirname(STATE_ROOT),
-  runUnits: () => ({ code: 0, stdout: "", stderr: "" }),
-  exec: () => Promise.resolve({ code: 0, stdout: "0\t.\n", timedOut: false }),
-  requestStop: () => {},
-});
 async function annasOffice(way: Way): Promise<Office> {
   const o = await connectedOffice(["Anna"], newProvider(), {
     server: { startServer: { rescue: { move: move() } } },

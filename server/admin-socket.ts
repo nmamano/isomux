@@ -70,6 +70,10 @@ export interface AdminSocketDeps {
   // auth mutex section, so it must stay synchronous. `saved: false`: a
   // device write failed and those devices still work.
   revokeDevices(userId: string): { count: number; saved: boolean };
+  // End the open office move that the person began: its code, or the new office
+  // that paired with it. Runs beside revokeDevices, so it is synchronous too.
+  // `saved: false`: the move is still open.
+  endMove(userId: string): { ended: boolean; saved: boolean };
 }
 
 export interface AdminSocketOptions {
@@ -455,11 +459,12 @@ export async function handleAdminMessage(
 
 // POST /admin/revoke {name}: ends every browser session of the user (every
 // device, the last owner's too: root can mint a new link at once), removes
-// their unused sign-in links, sign-in email, paired browsers and computers
-// and pending pairing codes, and disconnects their company account, in one
-// auth mutex section (revokeSignIns). Agents and API tokens stay; the answer
-// counts the live tokens and says whether an email was removed and a company
-// account disconnected.
+// their unused sign-in links and those that they made for others, their
+// sign-in email, paired browsers and computers and pending pairing codes, ends
+// the office move that they began, and disconnects their company account, in
+// one auth mutex section (revokeSignIns). Agents and API tokens stay; the
+// answer counts the live tokens and says whether an email was removed, a move
+// ended and a company account was disconnected.
 export async function handleRevoke(
   body: unknown,
   deps: AdminSocketDeps | undefined,
@@ -476,11 +481,12 @@ export async function handleRevoke(
   // come back at a restart. A failed links or email write does not stop the
   // later steps.
   const { sessions, links, linksSaved, email, companyAccount, inside } =
-    await revokeSignIns(
-      user,
-      () => deps?.revokeDevices(user.id) ?? { count: 0, saved: true },
-    );
-  const devices = inside.count;
+    await revokeSignIns(user, () => ({
+      devices: deps?.revokeDevices(user.id) ?? { count: 0, saved: true },
+      move: deps?.endMove(user.id) ?? { ended: false, saved: true },
+    }));
+  const devices = inside.devices.count;
+  const move = inside.move.ended;
   recordAudit({
     actor: ADMIN_ACTOR,
     operation: "admin.revoke",
@@ -493,13 +499,15 @@ export async function handleRevoke(
     !linksSaved ||
     !email.saved ||
     !companyAccount.saved ||
-    !inside.saved
+    !inside.devices.saved ||
+    !inside.move.saved
   )
     return jsonResponse(500, {
       ok: false,
       sessions: sessions.count,
       links,
       devices,
+      move,
       email: email.removed,
       companyAccount: companyAccount.removed,
       apiTokens,
@@ -518,9 +526,14 @@ export async function handleRevoke(
           : [
               "The company account could not be disconnected, so it still works.",
             ]),
-        inside.saved
+        inside.devices.saved
           ? "The paired devices are removed."
           : "The paired devices could not be removed, so they still work.",
+        ...(inside.move.saved
+          ? []
+          : [
+              "The office move they began could not be ended, so it still works.",
+            ]),
         "Run the command again.",
       ].join(" "),
     });
@@ -529,13 +542,14 @@ export async function handleRevoke(
     sessions: sessions.count,
     links,
     devices,
+    move,
     email: email.removed,
     companyAccount: companyAccount.removed,
     apiTokens,
   });
 }
 
-const ADMIN_ACTOR = {
+export const ADMIN_ACTOR = {
   kind: "admin_cli",
   id: "admin-cli",
   name: "admin-cli",

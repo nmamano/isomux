@@ -15,8 +15,8 @@
         "confirmAddressOf": "5e52e295d3d987a64ff6b32f4f527498303c39b3f81b8bbd2a56f03f5e8cc617",
         "confirmEmailInvite": "30942f7909ad509872ace91a67e7b5ff89753df23491808f3db9683eec4ab646",
         "emailLinkUsable": "125f934d6f1196b5909aa32abc2970e0f0cf27c17e9aec45641dec2249e8b1f1",
-        "extendRefusal": "159f7fa3a5ff27a8902b4af48ecaabe56d43e3a1f6ba2f93bd32fca6f0568b4d",
-        "mintInvite": "6f9cbebdc1cb59be55f35b5f94c0c115b08a141642b8befd5e31f1f5bdab1439",
+        "extendRefusal": "a4e8aeaa4c6898e7c5fe1b79ffb02785dbc513cceb5a82dd3e32108bebf90fbe",
+        "mintInvite": "2f540569fd318f04f1b01d0c35b6f6cbf4f3de1a579758ceb76dba09b70f52ac",
         "peekInvite": "a76995942013234aedc89096f69189d7e2ba306d8314d7bc0045517763ddea74",
         "revokeAddressBoundInvites": "21d76d43c1f938cee60e5d022912c02b91d1cddd8aa00414fa1fbb1c7a22ac2e",
         "revokeInvitesForUser": "8c38146e6d0ffe0b34799b4566e28aac8b3a48e151d7295a348886327a5ffbf5"
@@ -48,7 +48,7 @@
     {
       "path": "server/admin-socket.ts",
       "symbols": {
-        "handleRevoke": "dd86f9ff753d5c72a128ee437205f457af59eab70e6d5761d41f1c5a235a2389"
+        "handleRevoke": "80f4fd61d9e7510b77bdd9f23da1392a28b4d6c5fead7b92a2ae26dd7b783ce3"
       }
     },
     {

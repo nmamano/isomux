@@ -4,7 +4,7 @@ How to claim an office, invite people, add your own devices, and get back in.
 
 ## Who can do what
 
-An office has two roles. An owner creates members, sends them sign-in links, sets which rooms each member can open, revokes sessions, and changes office settings. A member works in the rooms an owner gives them and adds their own devices.
+An office has two roles. An owner creates members, sends them sign-in links, sets which rooms each member can open, revokes sessions, and changes office settings. A member works in the rooms an owner gives them and adds their own devices. When an owner becomes a member, the unused sign-in links they made for others and an office move they began end.
 
 Agents at Standard run shell commands as the server's user, so every member without a permission pack effectively has shell access to the server. Only invite people you trust.
 
@@ -79,7 +79,7 @@ On Linux, an owner can run a member's agents, terminals, apps and scheduled runs
 
 ## Delete a member
 
-Deleting a member ends their sessions, sign-in links, API tokens, and paired browsers and computers at once. Their agents, apps, schedules and webhooks pass to the oldest office owner. Their schedules and webhooks pass turned off, and their webhooks get a new secret. Apps they made in the browser, or that a deleted agent of theirs made, pass stopped. Read each schedule, then turn it back on. Give each webhook's sender the new secret, then turn the webhook on.
+Deleting a member ends their sessions, sign-in links, API tokens, and paired browsers and computers at once, with the unused sign-in links they made for others and an office move they began. Their agents, apps, schedules and webhooks pass to the oldest office owner. Their schedules and webhooks pass turned off, and their webhooks get a new secret. Apps they made in the browser, or that a deleted agent of theirs made, pass stopped. Read each schedule, then turn it back on. Give each webhook's sender the new secret, then turn the webhook on.
 
 Their secret values, MCP sign-ins and own Claude and Codex sign-ins are deleted at once. This does not revoke a key, an OAuth grant or a sign-in at its provider: revoke it there.
 
@@ -131,6 +131,6 @@ The same socket answers three more commands, for an operator with root on the bo
 
 - `POST /admin/sign-in-link {"name":"<name>"}`: a one-time sign-in link for any member or owner. An owner's link is valid for 15 minutes, a member's for 3 days. It replaces that person's earlier unused link.
 - `POST /admin/message {"agent":"<agent id or name>","text":"<text>"}`: sends a message to an agent as from its manager. It never answers a question that waits for the manager.
-- `POST /admin/revoke {"name":"<name>"}`: signs that person out on every device and removes their unused sign-in links, sign-in email, paired browsers and computers, and pending pairing codes. An owner sets their email again. Their agents and API tokens keep working: the answer counts the tokens, and the person or an owner revokes them in Settings. An owner's session can sign in as anyone in the office: when one is stolen, revoke everyone.
+- `POST /admin/revoke {"name":"<name>"}`: signs that person out on every device and removes their unused sign-in links, those they made for others, their sign-in email, paired browsers and computers, and pending pairing codes. An office move they began ends. An owner sets their email again. Their agents and API tokens keep working: the answer counts the tokens, and the person or an owner revokes them in Settings. An owner's session can sign in as anyone in the office: when one is stolen, revoke everyone.
 
 How access works inside the server (cookies, state files, origin checks) is in the [security audit](security-audit.md).

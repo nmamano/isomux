@@ -29,6 +29,7 @@ import {
 import { isAbsolute, join, relative, sep } from "node:path";
 import { readLockState, ROOT_MARKER_DIR } from "./lockdown.ts";
 import { CALVER_RELEASE_RE } from "./version.ts";
+import { lowercaseKey } from "../shared/identity.ts";
 import type { MoveBoxInfo } from "../shared/office-move.ts";
 
 /** The state file in the state root (0600). It holds the code key and the
@@ -564,18 +565,22 @@ export function cancelMove(stateRoot: string, now: Date): MoveState | null {
   return current;
 }
 
-/** Company sign-in refused this member: ends their "code" or "paired", and
- *  returns the state it ended. Null in every other case, also in "move". */
+/** This member may give the office away no more: ends their "code" or
+ *  "paired", and returns the state it ended. Null in every other case, also in
+ *  "move". */
 export function cancelMoveOf(
   stateRoot: string,
   userId: string,
   now: Date,
+  // Their name, for a state of a release that wrote no byId.
+  name?: string,
 ): MoveState | null {
   const { current } = readMoveState(stateRoot, now);
-  return current?.byId === userId &&
-    (current.state === "code" || current.state === "paired")
-    ? cancelMove(stateRoot, now)
-    : null;
+  if (current?.state !== "code" && current?.state !== "paired") return null;
+  const theirs = current.byId
+    ? current.byId === userId
+    : name !== undefined && lowercaseKey(current.by) === lowercaseKey(name);
+  return theirs ? cancelMove(stateRoot, now) : null;
 }
 
 /** The cancel by code in "move" or "moved": a code whose token hash matches

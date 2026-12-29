@@ -290,6 +290,7 @@ import { lowercaseKey } from "../shared/identity.ts";
 import { BROWSER_SHARE_DEVICE } from "../shared/browser-share.ts";
 import { MAX_LOG_REQUEST_ID_LENGTH } from "../shared/log-stream.ts";
 import {
+  ADMIN_ACTOR,
   ADMIN_SOCKET_DEVICE,
   startAdminSocket,
   type AdminSocketDeps,
@@ -749,6 +750,7 @@ import {
 import {
   type MoveSeams,
   endOfficeMovePull,
+  cancelOfficeMoveOf,
   clearOfficeMovePairing,
   resetOfficeMove,
   currentOfficeMove,
@@ -1234,6 +1236,14 @@ function adminSocketDeps(): AdminSocketDeps {
       extensionService?.disconnect(userId, true);
       computerService?.disconnect(userId);
       return { count, saved };
+    },
+    endMove: (userId) => {
+      try {
+        return { ended: cancelOfficeMoveOf(userId, ADMIN_ACTOR), saved: true };
+      } catch (err) {
+        console.error(`[admin-socket] revoke: the move did not end:`, err);
+        return { ended: false, saved: false };
+      }
     },
   };
 }
@@ -2154,6 +2164,7 @@ async function applyAccessSettings(
         userId: me.id,
         kind: "self",
         createdBy: me.name,
+        createdById: me.id,
         ttlMs: SELF_INVITE_TTL_MS,
         callerSessionIdHash,
       });

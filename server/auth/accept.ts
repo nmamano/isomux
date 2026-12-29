@@ -35,7 +35,7 @@ import {
 } from "./invites.ts";
 import { endBeforeReturn } from "./refusal.ts";
 import {
-  ADMIN_CLI_CREATED_BY,
+  madeByAdminSocket,
   ensureLoaded,
   hashOf,
   invites,
@@ -251,7 +251,7 @@ function sessionSourceOf(invite: StoredInvite): SessionSource {
     case "confirm":
       return "email";
     case "owner":
-      return invite.createdBy === ADMIN_CLI_CREATED_BY ? "admin" : "invite";
+      return madeByAdminSocket(invite) ? "admin" : "invite";
   }
 }
 

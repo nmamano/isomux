@@ -21,14 +21,15 @@ import {
   emailCodeOf,
 } from "../mail/email-code.ts";
 import type { SupportedLanguageCode } from "../../shared/languages.ts";
+import { lowercaseKey } from "../../shared/identity.ts";
 import { getUserById, getUserByName, hasOwner } from "../users.ts";
 import { isSessionHashLive } from "./sessions.ts";
 import {
-  ADMIN_CLI_CREATED_BY,
   ensureLoaded,
   hashOf,
   INVITE_TTL_MS,
   invites,
+  madeByAdminSocket,
   mutate,
   onInviteConsumedHook,
   persistInvites,
@@ -77,29 +78,60 @@ export interface MintErr {
   code:
     | "USER_NOT_FOUND"
     | "CALLER_SIGNED_OUT"
+    // The maker is no office owner now, and the link is for somebody else.
+    | "NOT_AN_OWNER"
     | "COMPANY_ACCOUNT_ONLY"
     | "RECORDS_UNREADABLE";
 }
 
 type LinkMaker = Pick<StoredInvite, "createdBy" | "createdById">;
 // A link of the admin socket always works (company-sign-in/rules.ts). Any other
-// one needs its maker too: a paused owner could come in as somebody else.
+// one needs its maker too (makerOpen).
 export const letsLink = (
   row: Pick<StoredInvite, "userId" | "kind"> & LinkMaker,
 ) =>
-  companyLetsLink(
-    row.userId ?? null,
-    row.kind,
-    row.createdBy === ADMIN_CLI_CREATED_BY,
-  ) && makerOpen(row);
-// Rows from before createdById have only the name of the time. A maker who left
-// the office is not asked: their links work until they expire.
-function makerOpen({ createdBy, createdById }: LinkMaker): boolean {
-  if (createdBy === null || createdBy === ADMIN_CLI_CREATED_BY) return true;
-  const maker = createdById
-    ? getUserById(createdById)
-    : getUserByName(createdBy);
-  return !maker || companyStanding(maker.id) === "open";
+  companyLetsLink(row.userId ?? null, row.kind, madeByAdminSocket(row)) &&
+  makerOpen(row);
+// The member who made the link; "gone" when they left the office. Null: the
+// office or the admin socket made it, or nobody has the name of a row from
+// before createdById, as after a rename.
+function makerOf(row: LinkMaker): UserRecord | "gone" | null {
+  if (row.createdById) return getUserById(row.createdById) ?? "gone";
+  if (row.createdBy === null || madeByAdminSocket(row)) return null;
+  return getUserByName(row.createdBy) ?? null;
+}
+// Whether the maker of a link for somebody else is no office owner now. They
+// know its token, so with it they could come in as that person.
+function makerIsNoOwner(
+  row: LinkMaker & Pick<StoredInvite, "userId">,
+): boolean {
+  const maker = makerOf(row);
+  if (maker === null) return false;
+  return (
+    maker === "gone" || (maker.id !== row.userId && maker.role !== "owner")
+  );
+}
+// Whether company sign-in lets the maker in now.
+function makerLetIn(row: LinkMaker): boolean {
+  const maker = makerOf(row);
+  if (maker === null) return true;
+  return maker !== "gone" && companyStanding(maker.id) === "open";
+}
+const makerOpen = (row: LinkMaker & Pick<StoredInvite, "userId">) =>
+  makerLetIn(row) && !makerIsNoOwner(row);
+
+// Whether this person made the link, for themselves or for somebody else. A row
+// from before createdById has only the name.
+export function madeBy(
+  row: LinkMaker,
+  user: { id: string; name?: string },
+): boolean {
+  if (row.createdById) return row.createdById === user.id;
+  if (row.createdBy === null || madeByAdminSocket(row)) return false;
+  return (
+    user.name !== undefined &&
+    lowercaseKey(row.createdBy) === lowercaseKey(user.name)
+  );
 }
 
 // True when an invite row signs in as `user`. Every such row carries a
@@ -138,12 +170,20 @@ export async function mintInvite(
     if (
       opts.callerSessionIdHash !== null
         ? !isSessionHashLive(opts.callerSessionIdHash)
-        : !makerOpen(maker)
+        : !makerLetIn(maker)
     )
       return {
         ok: false,
         error: "unauthenticated",
         code: "CALLER_SIGNED_OUT",
+      };
+    // The caller can lose the role while the request runs.
+    if (makerIsNoOwner({ userId: opts.userId, ...maker }))
+      return {
+        ok: false,
+        error:
+          "Only an office owner can make a sign-in link for somebody else.",
+        code: "NOT_AN_OWNER",
       };
     const user = getUserById(opts.userId);
     if (!user)
@@ -201,9 +241,9 @@ export async function mintInvite(
   });
 }
 
-// Remove every outstanding link of a member. users.delete calls it, so a
-// link minted before the delete cannot sign in once the record is gone, and
-// users.restore, so none comes back with the record.
+// Remove every outstanding link of a member and every one that they made.
+// users.delete calls it, so a link minted before the delete cannot sign in once
+// the record is gone, and users.restore, so none comes back with the record.
 export async function revokeInvitesForUser(user: {
   id: string;
   name: string;
@@ -213,22 +253,22 @@ export async function revokeInvitesForUser(user: {
 
 // The body of revokeInvitesForUser. Caller holds the mutex. A persist
 // failure restores the rows and throws. `connected`: the member has a company
-// account now. Their confirm link stays, as it only confirms, and so does a
-// link of the admin socket.
+// account now. What they made stays, and so does their confirm link, as it only
+// confirms, and a link of the admin socket.
 function removeInvitesOf(
-  user: { id: string },
+  user: { id: string; name?: string },
   opts?: { connected: true },
 ): number {
   ensureLoaded();
   const removed: [string, StoredInvite][] = [];
   for (const [k, v] of invites!) {
-    if (v.consumed || !inviteBelongsTo(v, user)) continue;
-    if (
-      opts?.connected &&
-      (v.kind === "confirm" || v.createdBy === ADMIN_CLI_CREATED_BY)
-    )
-      continue;
-    removed.push([k, v]);
+    if (v.consumed) continue;
+    const goes = opts?.connected
+      ? inviteBelongsTo(v, user) &&
+        v.kind !== "confirm" &&
+        !madeByAdminSocket(v)
+      : inviteBelongsTo(v, user) || madeBy(v, user);
+    if (goes) removed.push([k, v]);
   }
   if (removed.length === 0) return 0;
   for (const [k] of removed) invites!.delete(k);
@@ -480,7 +520,8 @@ export async function revokeInviteByPrefix(
 // the row is not of kind owner (task 3be8a01f: only an owner's link is
 // renewable, so a new kind never becomes renewable by accident), is consumed,
 // a bootstrap or legacy new-member row, or its member is gone, or it was
-// issued for less than INVITE_TTL_MS. A short window is deliberate (the
+// issued for less than INVITE_TTL_MS, or its maker is no office owner now
+// (they know its token). A short window is deliberate (the
 // admin socket's 15min owner login) and must not grow to 3 days; an extend
 // only lengthens the window, so an extended link stays extendable. Live or
 // expired does not matter.
@@ -489,6 +530,7 @@ function extendRefusal(v: StoredInvite): "replaced" | "not_extendable" | null {
   if (v.consumed || v.bootstrap || v.newUser) return "not_extendable";
   if (v.expiresAt - v.createdAt < INVITE_TTL_MS) return "not_extendable";
   if (!getUserById(v.userId)) return "not_extendable";
+  if (makerIsNoOwner(v)) return "not_extendable";
   // Extending would bring back a link that no longer works.
   if (!addressStillHeld(v)) return "not_extendable";
   for (const other of invites!.values())
@@ -549,7 +591,9 @@ export type ExtendResult =
   | { ok: true; invite: StoredInvite }
   | {
       ok: false;
-      error: "not_found" | "ambiguous" | "replaced" | "not_extendable";
+      // "forbidden": the caller is no office owner now.
+      error:
+        "forbidden" | "not_found" | "ambiguous" | "replaced" | "not_extendable";
     };
 
 // Give an owner-made sign-in link another INVITE_TTL_MS from now, live or
@@ -562,6 +606,9 @@ export async function extendInvite(
 ): Promise<ExtendResult> {
   return mutate((): ExtendResult => {
     ensureLoaded();
+    // Else the link becomes theirs, and dies.
+    if (by && getUserById(by.id)?.role !== "owner")
+      return { ok: false, error: "forbidden" };
     const matches: StoredInvite[] = [];
     for (const v of invites!.values()) {
       if (v.tokenPrefix === prefix) matches.push(v);
@@ -574,9 +621,10 @@ export async function extendInvite(
     if (refusal) return { ok: false, error: refusal };
     const prev = { ...row };
     row.expiresAt = Math.max(prev.expiresAt, Date.now() + INVITE_TTL_MS);
-    // The link becomes theirs: a link works only while its maker is not paused
-    // (makerOpen). One of the admin socket works in every pause, and stays so.
-    if (by && row.createdBy !== null && row.createdBy !== ADMIN_CLI_CREATED_BY)
+    // The link becomes theirs: a link works only while its maker is an owner
+    // who is not paused (makerOpen). One of the admin socket always works, and
+    // stays so.
+    if (by && row.createdBy !== null && !madeByAdminSocket(row))
       Object.assign(row, { createdBy: by.name, createdById: by.id });
     try {
       persistInvites();

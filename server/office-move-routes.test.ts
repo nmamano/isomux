@@ -122,6 +122,7 @@ function bed(
     /** Slice 5c-1: checkMoveMembers, for the preflight and the lock. */
     moveMembers?: () => Promise<MoveMembersCheck>;
     stopMemberUnits?: (member: MoveMember, units: AgentUnit[]) => void;
+    paused?: (memberId: string) => boolean;
   } = {},
 ): Bed {
   dir = mkdtempSync(join(tmpdir(), "office-move-routes-"));
@@ -194,6 +195,7 @@ function bed(
     memberOsUsers: () => members.value,
     ...(opts.moveMembers ? { moveMembers: opts.moveMembers } : {}),
     ...(opts.stopMemberUnits ? { stopMemberUnits: opts.stopMemberUnits } : {}),
+    ...(opts.paused ? { paused: opts.paused } : {}),
     outsideFolders: () => outside.value,
     listUnits: () => UNITS,
     lockProcess: () => {
@@ -258,6 +260,7 @@ function bed(
       return mintMoveCode(root, {
         origin: "https://old.example.com",
         by: "Morgan",
+        byId: "u-morgan",
         now: new Date(clock.now),
       }).code;
     },
@@ -1260,6 +1263,29 @@ describe("slice 5c-1: the lock and members with their own OS user", () => {
     expect(memberStops).toEqual([
       { member: "u-mia", units: ["bot.service"], recorded: true },
     ]);
+  });
+
+  // The one wait of the lock after the session was read.
+  it("does not lock when the member who made the code may not give the office away any more, after the wait for the members", async () => {
+    let asked = false;
+    const b = bed({
+      moveMembers: async () => {
+        asked = reading;
+        return readyCheck;
+      },
+      paused: (memberId) => asked && memberId === "u-morgan",
+    });
+    let reading = false;
+    const session = await pair(b);
+    const id = await readyPreflight(b, session);
+    reading = true;
+    const res = await lock(b, session, id);
+    expect(asked).toBe(true);
+    expect(`${res.status} ${code(res)}`).toBe("409 not_paired");
+    expect(b.locks).toEqual([]);
+    expect(readMoveState(b.root, new Date(b.clock.now)).current?.state).toBe(
+      "paired",
+    );
   });
 
   it("a members' units record that cannot be written answers 500 and changes nothing: still paired, not locked, no stop", async () => {

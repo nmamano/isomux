@@ -135,10 +135,12 @@ export interface UsersDeps {
   >;
   // Record edit (name/role/prompt/avatar). The route guard already passed. On
   // ok emits user_updated + users_list + presence.
+  // stillAllowed: as for create, called when a change of the role waited.
   update(input: {
     username: string;
     changes: UserRecordChanges;
     identity: Identity;
+    stillAllowed: () => boolean;
   }): Promise<UserOutcome>;
   // Access grant (allowedRooms). officeOwner already passed. Prune-clamps the
   // target's existing notif/default against the new accessible set in one write;
@@ -155,11 +157,13 @@ export interface UsersDeps {
   // emits users_list. Missing target is an idempotent no-op.
   // actor: the caller's display name, for the chat line of each agent the
   // member managed (they pass to the oldest office owner).
+  // identity: the caller, for the audit row of an office move that ends.
   // stillAllowed: as for create, called in the auth mutex link of the
   // record removal.
   delete(input: {
     username: string;
     actor: string;
+    identity: Identity;
     stillAllowed: () => boolean;
   }): Promise<DeleteOutcome>;
   // The removed members, newest removal first (task 321e7b8e).
@@ -314,6 +318,7 @@ export function usersHandlers(deps: UsersDeps): Record<string, RouteHandler> {
           memberPromptVersion: input.version,
         },
         identity: ctx.identity,
+        stillAllowed: authorizeAtWrite(ctx).stillAllowed,
       });
       if (!r.ok)
         return r.status === 409 && r.version !== undefined
@@ -374,6 +379,7 @@ export function usersHandlers(deps: UsersDeps): Record<string, RouteHandler> {
           "invalid_request",
           "allowedRooms must be an array of room ids",
         );
+      const atWrite = authorizeAtWrite(ctx);
       const r = await deps.update({
         username: ctx.params.username,
         changes: {
@@ -387,7 +393,10 @@ export function usersHandlers(deps: UsersDeps): Record<string, RouteHandler> {
             : {}),
         },
         identity: ctx.identity,
+        stillAllowed: atWrite.stillAllowed,
       });
+      const refused = atWrite.refusal();
+      if (refused) return refused;
       if (!r.ok)
         return fail(
           r.status,
@@ -432,6 +441,7 @@ export function usersHandlers(deps: UsersDeps): Record<string, RouteHandler> {
       const r = await deps.delete({
         username: ctx.params.username,
         actor: deps.attributionFor(ctx.identity).createdBy,
+        identity: ctx.identity,
         stillAllowed: atWrite.stillAllowed,
       });
       const refused = atWrite.refusal();

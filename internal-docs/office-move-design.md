@@ -28,6 +28,7 @@ The owner does steps 1, 2, 4 and 6 in Settings > Move office (slice 2c-2, below)
 
 - `code`: minted, redeemable for 1 h. A new mint replaces it.
 - `paired`: redeemed. The session lives 24 h. The owner (or an owner's agent) can cancel with `DELETE /api/office/move`.
+- `code` and `paired` end with the owner who began them: when they are deleted, become a member, are refused by company sign-in or are signed out by `/admin/revoke` (`cancelOfficeMoveOf`). They also open nothing while that person is no office owner or is paused.
 - `move`: locked for the move. Nothing expires. Only the cancel by code on the move page ends it.
 - `moved`: the new office confirmed its copy (slice 2a, below). Terminal.
 
@@ -154,7 +155,7 @@ The same pull twice: a live pass while the old office still runs, then the final
 - The running office serves `manifest`, its status and data, and `batch` in `paired` (`OfficeMoveRouteDeps.pull`, the same scope and scratch folder as the MOVE-locked server).
 - In `paired` a batch takes no SQLite snapshot: a file whose first bytes are the SQLite magic gets an error record. The old office decides by the bytes it opens, not by the request.
 - `servedAt` is set at the first batch of either pass, and the lock keeps it. `office.movePulled` is audited once. `GET /api/office/move` shows `servedAt`; the MOVE page's warning that the new office may hold a copy follows it.
-- An ended pairing (expiry, the owner's cancel, a lockdown) aborts every walk and batch stream of the pairing (`endPull`) and deletes the scratch folder, which lists every path. The backup leaves the scratch folder out.
+- An ended pairing (expiry, the owner's cancel, the end of the owner who began it, a lockdown) aborts every walk and batch stream of the pairing (`endPull`) and deletes the scratch folder, which lists every path. The backup leaves the scratch folder out.
 
 ### The new office
 

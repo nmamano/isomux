@@ -28,12 +28,16 @@ import type {
   WebhookRecord,
 } from "../shared/types.ts";
 import type { MemberPack } from "../shared/pack-fit.ts";
+import type { AuditActor } from "../shared/audit.ts";
 import { revokeApiTokensOfUser } from "./api-tokens.ts";
 import type { AppOwnerMove } from "./app-owner-move.ts";
 import type { AppVisibilityFacts } from "./app-visibility.ts";
 import { appRegistry } from "./app-registry.ts";
+import { auditActor } from "./audit-actor.ts";
 import { noteAuditTarget, notePromptContent } from "./audit-context.ts";
 import {
+  authStep,
+  endLinksMadeBy,
   evictSessionsForUserId,
   ownerRemovalWouldStrandOffice,
   removeOwnerUnlessStranding,
@@ -54,6 +58,7 @@ import { versionOf } from "./memory-store.ts";
 import { agentHome } from "./agent-folder.ts";
 import { officeFolderTaken } from "./office-folder-rule.ts";
 import type { createAccessPolicy } from "./office-access-policy.ts";
+import { cancelOfficeMoveOf } from "./office-move-wiring.ts";
 import {
   agentManager,
   appSupervisor,
@@ -109,6 +114,7 @@ import {
   lastSignedInOwnerReason,
   wouldDeleteLeaveNoOwner,
 } from "./open-owners.ts";
+import { COMPANY_SIGN_IN_ACTOR } from "./company-sign-in/card-keys.ts";
 import { noteStandings } from "./company-sign-in/check.ts";
 import {
   isRoleByGroup,
@@ -425,11 +431,31 @@ export function createUsersRoutes(
     afterMemberPackSaved,
     memberOsUserRun,
   } = deps;
+  // Ends the links that this member made for others and the office move that they
+  // began. False when one of them is not saved. In the auth mutex.
+  function endOwnerWork(user: UserRecord, actor: AuditActor): boolean {
+    const links = endLinksMadeBy(user);
+    if (!links)
+      console.error(`[users] the end of links by ${user.id} was not saved`);
+    try {
+      cancelOfficeMoveOf(user.id, actor);
+    } catch (err) {
+      console.error(`[users] the move of ${user.id} did not end:`, err);
+      return false;
+    }
+    return links;
+  }
   // The two halves of a change of a member's record, for users.update and for a
   // role by the owners group of company sign-in. The write, with what the change
   // is compared with: no await, so a demote runs it in the auth mutex. The
-  // caller checked the change.
-  function writeMemberChange(pre: UserRecord, changes: MemberChanges) {
+  // caller checked the change. A change of the role runs in the auth mutex too:
+  // it ends the links that the member made for others and the office move that
+  // they began.
+  function writeMemberChange(
+    pre: UserRecord,
+    changes: MemberChanges,
+    actor: AuditActor,
+  ) {
     const roleChanged = changes.role !== undefined && changes.role !== pre.role;
     const audienceMayChange =
       roleChanged ||
@@ -441,6 +467,15 @@ export function createUsersRoutes(
     const webhookAudienceBefore = audienceMayChange
       ? snapshotWebhookAudience(() => true)
       : null;
+    // An earlier end may have failed: what it left would work again with the
+    // role.
+    if (roleChanged && changes.role === "owner" && !endOwnerWork(pre, actor))
+      return {
+        ok: false as const,
+        code: "not_saved" as const,
+        error:
+          "The office could not end the sign-in links and the office move that this member made as an owner, so they stay a member. Try again.",
+      };
     const accessible = accessibleRoomIdsFor(
       { ...pre, role: changes.role ?? pre.role },
       changes.allowedRooms,
@@ -468,7 +503,10 @@ export function createUsersRoutes(
       avatarColor: changes.avatarColor,
       avatarVariant: changes.avatarVariant,
     });
-    if (!result.ok) return result;
+    if (!result.ok) return { ok: false as const, error: result.error };
+    // The role is written, so a failure is only logged: the links and the move
+    // open nothing while their maker is a member.
+    if (roleChanged && result.user.role === "member") endOwnerWork(pre, actor);
     return {
       ok: true as const,
       user: result.user,
@@ -584,7 +622,7 @@ export function createUsersRoutes(
   setRoleWriter((userId, role) => {
     const pre = getUserById(userId);
     if (!pre) throw new Error("the member is gone");
-    const written = writeMemberChange(pre, { role });
+    const written = writeMemberChange(pre, { role }, COMPANY_SIGN_IN_ACTOR);
     if (!written.ok) throw new Error(written.error);
     return () => afterMemberChange(written, { role }, written.user.name);
   });
@@ -930,7 +968,7 @@ export function createUsersRoutes(
       emitUsersList();
       return { ok: true, user: r.user };
     },
-    update: async ({ username, changes, identity }) => {
+    update: async ({ username, changes, identity, stillAllowed }) => {
       const target = getUser(username);
       if (!target) {
         return {
@@ -1006,9 +1044,9 @@ export function createUsersRoutes(
         };
       }
       // The checks, the snapshots and the write, on the record as it is
-      // when they run. A demote of an owner runs them in one auth mutex link
-      // with the session lockout check, after an await, so they read the
-      // record again there.
+      // when they run. A change of the role runs them in one auth mutex link (a
+      // demote with the session lockout check), after an await, so they read
+      // the record again there.
       const write = () => {
         const pre = getUserById(target.id);
         if (!pre) {
@@ -1032,7 +1070,14 @@ export function createUsersRoutes(
             version: versionOf(pre.memberPrompt ?? ""),
           };
         }
-        // Again: a demote waited for the mutex.
+        // Again: a change of the role waited for the mutex.
+        if (changes.role !== undefined && !(stillAllowed() && callerIsOwner()))
+          return {
+            ok: false as const,
+            status: 403 as const,
+            code: "forbidden",
+            error: "Only an office owner can change roles.",
+          };
         const refused = byGroup();
         if (refused) return refused;
         if (changes.role === "member" && wouldDeleteLeaveNoOwner(pre.id)) {
@@ -1089,8 +1134,19 @@ export function createUsersRoutes(
             error: `These agents cannot run at this pack's highest agent level with their engine and model: ${stuck.map((agent) => agent.name).join(", ")}. Change their engine or model, give them another manager, or kill them first.`,
           };
         }
-        const result = writeMemberChange(pre, changes);
+        const result = writeMemberChange(
+          pre,
+          changes,
+          auditActor(identity, attributionFor(identity).createdBy),
+        );
         if (!result.ok) {
+          if (result.code)
+            return {
+              ok: false as const,
+              status: 500 as const,
+              code: result.code,
+              error: result.error,
+            };
           const taken = /already exists/i.test(result.error);
           return {
             ok: false as const,
@@ -1104,7 +1160,9 @@ export function createUsersRoutes(
       const written =
         changes.role === "member" && target.role === "owner"
           ? await removeOwnerUnlessStranding(target.id, write)
-          : write();
+          : changes.role === "owner"
+            ? await authStep(write)
+            : write();
       if (written === "would_strand_office") {
         return {
           ok: false,
@@ -1208,7 +1266,7 @@ export function createUsersRoutes(
       return { ok: true, user: result.user };
     },
     delete: closedForRemoval(async (input, closed) => {
-      const { username, actor, stillAllowed } = input;
+      const { username, actor, identity, stillAllowed } = input;
       const target = closed?.target;
       const heir = closed?.heir;
       const appAudienceBefore = target
@@ -1350,8 +1408,9 @@ export function createUsersRoutes(
       // The paired browsers and computers and their pending codes go in the
       // same synchronous block as the record: a pair request cannot land
       // between them, and after it the pair handlers find no record. A
-      // device kept would connect again after a restore. A failed devices
-      // write throws here and leaves the member, like a failed delete.
+      // device kept would connect again after a restore. The office move that
+      // they began ends there too. A failed devices or move write throws here
+      // and leaves the member, like a failed delete.
       let refusal: ReturnType<typeof lastOwnerRecord> | null = null;
       if (closed && target) {
         const removed = await removeOwnerUnlessStranding(target.id, () => {
@@ -1362,6 +1421,7 @@ export function createUsersRoutes(
           if (!stillAllowed()) return lastOwnerRecord(target.id);
           if (wouldDeleteLeaveNoOwner(target.id))
             return lastOwnerRecord(target.id);
+          cancelOfficeMoveOf(target.id, auditActor(identity, actor));
           extensionService?.store.revoke(target.id);
           computerService?.store.revoke(target.id);
           // The company account's record stays: it says whom an owner

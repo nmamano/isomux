@@ -241,7 +241,7 @@ The card about a client secret that expires soon names the day. The second one, 
 
 A sign-in with the company account ends the pause at once, and the schedules go on from their next time.
 
-A paused owner does not count as an owner where the office picks or protects one: the heir of a removed member's agents (`heirOwnerFor`), the last-owner rule (`wouldDeleteLeaveNoOwner`), the rule about the last signed-in owner (`wouldRemovingOwnerStrandOffice`), and the cards above. When no owner is open, the oldest one is the heir all the same: a member can delete themselves then, and their agents need an owner. An owner who re-enables an expired sign-in link becomes its maker, since a link works only while its maker is not paused.
+A paused owner does not count as an owner where the office picks or protects one: the heir of a removed member's agents (`heirOwnerFor`), the last-owner rule (`wouldDeleteLeaveNoOwner`), the rule about the last signed-in owner (`wouldRemovingOwnerStrandOffice`), and the cards above. When no owner is open, the oldest one is the heir all the same: a member can delete themselves then, and their agents need an owner. An owner who re-enables an expired sign-in link becomes its maker, since a link for somebody else works only while its maker is an owner who is not paused.
 
 The audit log has one line for each pause, with its cause, and one for its end. A hold that a start finds has no first line: an office that was off for two days would write one for everybody.
 

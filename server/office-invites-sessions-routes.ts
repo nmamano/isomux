@@ -60,6 +60,8 @@ function mintErr(r: MintErr): {
   switch (r.code) {
     case "USER_NOT_FOUND":
       return { ok: false, status: 404, error: r.error };
+    case "NOT_AN_OWNER":
+      return { ok: false, status: 403, code: "forbidden", error: r.error };
     case "COMPANY_ACCOUNT_ONLY":
       return {
         ok: false,
@@ -207,15 +209,22 @@ export function createInvitesRoutes(
     // the new expiry, and an open renewal page for it closes (reconcile in
     // emitInvitesList).
     extend: async (tokenPrefix, identity) => {
-      const r = await extendInvite(
-        tokenPrefix,
-        getUserById(identity.userId ?? ""),
-      );
+      const by = getUserById(identity.userId ?? "");
+      const r = by
+        ? await extendInvite(tokenPrefix, by)
+        : { ok: false as const, error: "forbidden" as const };
       if (r.ok) {
         emitInvitesList();
         return { ok: true, invite: ownerInviteWire(r.invite) };
       }
       switch (r.error) {
+        case "forbidden":
+          return {
+            ok: false,
+            status: 403,
+            code: "forbidden",
+            message: "Only an office owner can extend a sign-in link.",
+          };
         case "not_found":
           return {
             ok: false,
@@ -243,7 +252,7 @@ export function createInvitesRoutes(
             status: 409,
             code: "not_extendable",
             message:
-              "Only an unused 3-day sign-in link of an existing member can be extended.",
+              "Only an unused 3-day sign-in link that an office owner made for an existing member can be extended.",
           };
       }
     },

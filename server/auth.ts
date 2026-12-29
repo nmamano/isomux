@@ -73,6 +73,8 @@ export {
 export {
   type RevokeSignInsResult,
   revokeSignIns,
+  authStep,
+  endLinksMadeBy,
   type EndRefused,
 } from "./auth/refusal.ts";
 export {

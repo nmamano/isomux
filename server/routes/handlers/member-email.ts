@@ -134,7 +134,7 @@ export function memberEmailHandlers(
     callerSessionIdHash: string | null,
   ): Promise<
     | { ok: true; mailed: boolean }
-    | { ok: false; error: string; signedOut?: true }
+    | { ok: false; error: string; refusal?: ReturnType<typeof fail> }
   > {
     if (getMemberEmail(member.id)?.email !== email)
       return { ok: true, mailed: false };
@@ -146,10 +146,14 @@ export function memberEmailHandlers(
       addressHash: addressHash(email),
       callerSessionIdHash,
     });
-    if (!minted.ok)
-      return minted.code === "CALLER_SIGNED_OUT"
-        ? { ok: false, error: minted.error, signedOut: true }
-        : { ok: false, error: minted.error };
+    if (!minted.ok) {
+      const { code, error } = minted;
+      if (code === "CALLER_SIGNED_OUT")
+        return { ok: false, error, refusal: signedOut() };
+      if (code === "NOT_AN_OWNER")
+        return { ok: false, error, refusal: fail(403, "forbidden", error) };
+      return { ok: false, error };
+    }
     deps.invitesChanged();
     const sent = await sendMail("confirm", email, {
       memberName: member.name,
@@ -240,10 +244,7 @@ export function memberEmailHandlers(
         makerOf(ctx),
         callerSession(ctx),
       );
-      if (!sent.ok)
-        return sent.signedOut
-          ? signedOut()
-          : fail(502, "mail_failed", sent.error);
+      if (!sent.ok) return sent.refusal ?? fail(502, "mail_failed", sent.error);
       // A later save moved the address: answer with what is saved now.
       if (!sent.mailed)
         return ok({
@@ -363,9 +364,7 @@ export function memberEmailHandlers(
           callerSession(ctx),
         );
         if (!sent.ok)
-          return sent.signedOut
-            ? signedOut()
-            : fail(502, "mail_failed", sent.error);
+          return sent.refusal ?? fail(502, "mail_failed", sent.error);
         if (!sent.mailed)
           return fail(409, "email_changed", "Your email changed. Try again.");
         return ok({ sentTo: mine.email, confirm: true } satisfies MailTestRes);

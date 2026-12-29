@@ -106,8 +106,9 @@ export interface OfficeMoveRouteDeps {
   /** Stops the process after the answer, with the move stop step. The
    *  harness injects a recorder. */
   requestStop(units: AgentUnit[]): void;
-  /** Company sign-in paused the member of this id: their code and the new
-   *  office that paired with it wait. */
+  /** Company sign-in paused the member of this id, or they are no office
+   *  owner now: their code and the new office that paired with it open
+   *  nothing. */
   paused?(memberId: string): boolean;
   /** Off-box rate limit (allowReadyRequest's posture, its own budget). */
   allow(source: { onBox: boolean; client: string }): boolean;
@@ -355,13 +356,11 @@ export function createOfficeMoveFrontDoor(
           units: check.members.find((i) => i.userId === m.userId)?.units ?? [],
         }));
       }
-      // The check waited for the runners: the pairing may have ended.
-      const again = currentState();
-      if (
-        !again ||
-        again.state !== "paired" ||
-        again.sessionHash !== state.sessionHash
-      )
+      // The check waited for the runners: the pairing may have ended, or its
+      // maker may have been paused.
+      currentState();
+      const again = sessionOf(req);
+      if (again?.state !== "paired" || again.sessionHash !== state.sessionHash)
         return fail(409, "not_paired", "The move pairing ended.");
     } else {
       const members = deps.memberOsUsers();
@@ -501,7 +500,7 @@ export function createOfficeMoveFrontDoor(
   };
 
   // The state that the request's move session opens. While the member who made
-  // the code is paused, a pairing opens nothing; a locked office goes on.
+  // the code is paused or no office owner, a pairing opens nothing; a locked office goes on.
   const sessionOf = (req: Request) => {
     const state = checkMoveSession(
       deps.stateRoot,

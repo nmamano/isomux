@@ -76,7 +76,7 @@ const STANDING_JOBS: Readonly<Record<string, StandingJob>> = {
     if (now !== "open") computerService?.pause(userId);
   },
   move: (userId, now) => {
-    if (now === "refused") cancelOfficeMoveOf(userId);
+    if (now === "refused") cancelOfficeMoveOf(userId, COMPANY_SIGN_IN_ACTOR);
   },
   WhatsApp: (userId, now) => followPause(whatsappSupervisor, userId, now),
   Discord: (userId, now) => followPause(discordSupervisor, userId, now),

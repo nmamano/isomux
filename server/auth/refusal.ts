@@ -7,15 +7,17 @@ import {
 } from "../company-sign-in/accounts.ts";
 import { dropCodeBindings } from "../mail/email-code.ts";
 import { getUserById } from "../users.ts";
-import { removeInvitesOf } from "./invites.ts";
+import { madeBy, removeInvitesOf } from "./invites.ts";
 import { evictSessionsOf } from "./sessions.ts";
 import {
-  ADMIN_CLI_CREATED_BY,
+  ensureLoaded,
   invites,
+  madeByAdminSocket,
   mutate,
   onInviteConsumedHook,
   persistInvites,
   saveEnds,
+  type StoredInvite,
   unsavedEnds,
 } from "./state.ts";
 
@@ -29,9 +31,9 @@ export interface RevokeSignInsResult<T> {
   inside: T;
 }
 
-// Admin revoke: the member's sessions, unused links, sign-in email and,
-// through `alsoInside` (the paired devices and their pending codes), in ONE
-// mutex section, so no accept, mint or pairing lands between the steps. The
+// Admin revoke: the member's sessions, unused links and those that they made for
+// others, sign-in email and, through `alsoInside` (the paired devices with their
+// pending codes, and the office move that they began), in ONE mutex section, so no accept, mint or pairing lands between the steps. The
 // email goes too: a stolen owner session can set its own address and sign in
 // by email after the revoke. It must stay synchronous: the pairing and email
 // stores are not under this mutex, and an await here would let a pair request
@@ -84,15 +86,16 @@ export async function revokeSignIns<T>(
 export type EndRefused = (userId: string) => boolean;
 export function endRefused(userId: string): boolean {
   evictSessionsOf(userId);
-  const name = getUserById(userId)?.name;
+  const user = { id: userId, name: getUserById(userId)?.name };
+  return endLinks(
+    (v) => !madeByAdminSocket(v) && (v.userId === userId || madeBy(v, user)),
+  );
+}
+
+// Ends these unused links: memory first, false when a write failed.
+function endLinks(which: (row: StoredInvite) => boolean): boolean {
   const keys: string[] = [];
-  for (const [k, v] of invites!) {
-    if (v.consumed || v.createdBy === ADMIN_CLI_CREATED_BY) continue;
-    const made = v.createdById
-      ? v.createdById === userId
-      : name !== undefined && v.createdBy === name;
-    if (made || v.userId === userId) keys.push(k);
-  }
+  for (const [k, v] of invites!) if (!v.consumed && which(v)) keys.push(k);
   if (keys.length > 0) {
     for (const k of keys) invites!.delete(k);
     dropCodeBindings(keys);
@@ -100,7 +103,7 @@ export function endRefused(userId: string): boolean {
     try {
       persistInvites();
     } catch (err) {
-      console.error("[auth] a refused member's links were not saved:", err);
+      console.error("[auth] ended links were not saved:", err);
     }
     try {
       onInviteConsumedHook();
@@ -109,6 +112,21 @@ export function endRefused(userId: string): boolean {
     }
   }
   return saveEnds();
+}
+
+// Ends the unused links that this person made for others; those that sign in as
+// themselves stay. Memory first; false when the write failed. Caller holds the
+// mutex.
+export function endLinksMadeBy(user: { id: string; name: string }): boolean {
+  ensureLoaded();
+  return endLinks((v) => v.userId !== user.id && madeBy(v, user));
+}
+
+// One step under the auth mutex, for a role that is written with
+// endLinksMadeBy: no link is made, used or extended in it. `step` must not
+// wait.
+export async function authStep<T>(step: () => T): Promise<T> {
+  return mutate(step);
 }
 
 // Before a sign-in ends a member's refusal: what the refusal ended must be gone

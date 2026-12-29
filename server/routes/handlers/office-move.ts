@@ -3,7 +3,7 @@
 // server/office-move.ts holds the logic; the routes the new box calls are in
 // server/office-move-routes.ts, before the auth wall.
 
-import { fail, ok, type RouteHandler } from "../executor";
+import { authorizeAtWrite, fail, ok, type RouteHandler } from "../executor";
 import type { Identity } from "../../identity/index.ts";
 import { auditActor } from "../../audit-actor.ts";
 import type { MoveIn, MoveInAnswer } from "../../office-move-in.ts";
@@ -45,13 +45,16 @@ export function officeMoveHandlers(
   return {
     "office.mintMoveCode": (ctx) => {
       try {
-        const minted = mintMoveCode(deps.stateRoot, {
+        const input = {
           origin: deps.origin(ctx.req),
           by: deps.byName(ctx.identity),
           ...(ctx.identity.userId ? { byId: ctx.identity.userId } : {}),
           now: deps.now(),
-        });
-        return ok(minted);
+        };
+        // The caller can lose the role while the request runs.
+        const atWrite = authorizeAtWrite(ctx);
+        if (!atWrite.stillAllowed()) return atWrite.refusal()!;
+        return ok(mintMoveCode(deps.stateRoot, input));
       } catch (err) {
         if (err instanceof MoveStateError)
           return fail(409, err.code, err.message);
