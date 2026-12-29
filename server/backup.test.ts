@@ -402,6 +402,7 @@ describe("a folder copy", () => {
       ".local/share/opencode/mcp-auth.json",
       "opencode/profiles/shared/data/opencode/auth.json",
       "opencode/profiles/shared/data/opencode/mcp-auth.json",
+      "opencode/profiles/shared/data/opencode/opencode-v2.db.tmp",
       "browser-profiles/u-alice/storage-state.json",
       "browser-profiles/u-alice/storage-state.json.corrupt-1789000000000",
       "tls/cert.key",
@@ -453,12 +454,8 @@ describe("a folder copy", () => {
       "codex-home/memories/memory.md",
       "provider-homes/u-alice/claude/.claude.json",
       "provider-homes/u-alice/codex/state.db",
-      // The OpenCode databases hold credentials, and agents may not read
-      // them, but they also hold every OpenCode session (task 75904a56).
-      "opencode/profiles/shared/data/opencode/opencode.db",
-      "opencode/profiles/shared/data/opencode/opencode.db-wal",
-      "opencode/profiles/shared/data/opencode/opencode-v2.db",
-      "opencode/profiles/shared/data/opencode/opencode-v2.db-wal",
+      // The databases beside it: backup-opencode.test.ts.
+      "opencode/profiles/shared/data/opencode/opencode-v2.db.ready",
       "tls/cert.crt",
       "nil-codex-noauth.env",
       "webhooks/webhooks.json",
@@ -499,12 +496,8 @@ describe("a folder copy", () => {
       ]);
     // Private state stays private after a restore.
     expect(
-      fs.statSync(
-        path.join(
-          restored,
-          "opencode/profiles/shared/data/opencode/opencode.db",
-        ),
-      ).mode & 0o777,
+      fs.statSync(path.join(restored, "provider-homes/u-alice/codex/state.db"))
+        .mode & 0o777,
     ).toBe(0o600);
   });
 
@@ -678,7 +671,6 @@ describe("a folder copy", () => {
         "apps/data/hello/cache/keep.txt",
         "apps/data/hello/codex-home/cache/keep.txt",
         // History and set-up beside the left-out folders.
-        "opencode/profiles/p1/data/opencode/opencode.db",
         "opencode/profiles/p1/config/opencode/package.json",
         "opencode/profiles/p1/home/.npmrc",
         "codex-home/sessions/2026/11/14/rollout.jsonl",

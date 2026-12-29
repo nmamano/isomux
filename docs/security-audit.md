@@ -458,7 +458,7 @@ All office state is in the state directory: `~/.isomux` of the server's OS user,
 
 ### 8.2 Backups
 
-Backups leave out the secrets, the managed environment files, the webhook secrets, the bot tokens, the WhatsApp sessions, the TLS key, the mail password and the backend sign-in files. They include the OpenCode databases (with their provider sign-ins), the token hashes and the logs, which can hold sensitive text. The first start of a restored backup ends every sign-in, API token and paired device, as a lockdown does. A restore still brings back the members, roles and agent levels that were ended after the backup.
+Backups leave out the secrets, the managed environment files, the webhook secrets, the bot tokens, the WhatsApp sessions, the TLS key, the mail password and the provider sign-ins. They include the token hashes, the conversations and the logs, which can hold sensitive text. The first start of a restored backup ends every sign-in, API token and paired device, as a lockdown does. A restore still brings back the members, roles and agent levels that were ended after the backup.
 
 An office move copies the whole office, with its sign-ins and secrets, to another machine. Only an owner's browser session gets a move code: one use, within one hour, and whoever uses it gets the whole office, also before the lock while the office still runs. The old machine keeps its copy of every credential, locked.
 

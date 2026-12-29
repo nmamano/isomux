@@ -752,7 +752,7 @@ describe("NotebookEdit coverage", () => {
   });
 
   // Task 75904a56 (gate M6): 2.1.4 keeps every provider credential in its
-  // database. Backups keep the file (it holds every OpenCode session).
+  // database. The temp files of a start and of a backup are whole copies.
   it("denies reading an OpenCode database, its -wal and -shm, not a project's database", async () => {
     const data =
       "/home/someone/.isomux/opencode/profiles/0123456789abcdef/data/opencode";
@@ -761,6 +761,9 @@ describe("NotebookEdit coverage", () => {
       [`${data}/opencode.db-wal`, true],
       [`${data}/opencode-v2.db`, true],
       [`${data}/opencode-v2.db-shm`, true],
+      [`${data}/opencode-v2.db.tmp`, true],
+      [`${data}/opencode-v2.db.backup.tmp`, true],
+      [`${data}/opencode-v2.db.backup.tmp.tmp`, true],
       ["/home/someone/.local/share/opencode/opencode.db", true],
       ["/tmp/some-project/opencode.db", false],
       ["/tmp/some-project/app.db", false],

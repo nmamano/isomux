@@ -6,7 +6,7 @@
 // - a backend login name is left out at any depth (E2);
 // - a regenerable LOCATION matches segment by segment: a folder of the same
 //   name deep in her data stays;
-// - what the backup keeps on purpose (the OpenCode database) stays;
+// - what the backup takes on purpose (the OpenCode database) stays;
 // - the office's own list of regenerable paths is what it was before the
 //   refactor.
 import { afterAll, describe, expect, it } from "bun:test";
@@ -51,12 +51,16 @@ describe("the exclusions of her agent space", () => {
       "provider-api-key": "provider-keys/claude/office.key",
       "opencode-login": ".local/share/opencode/auth.json",
       "opencode-mcp-login": ".local/share/opencode/mcp-auth.json",
+      "opencode-database-temp":
+        "opencode/profiles/p1/data/opencode/opencode-v2.db.tmp",
       "opencode-isomux-config": "opencode/profiles/p1/opencode.json",
       "opencode-server-record": "opencode/profiles/p1/server.lock",
     };
-    const ids = BACKEND_CREDENTIAL_PATHS.filter((e) => e.backup !== "keep").map(
-      (e) => e.id,
-    );
+    const ids = BACKEND_CREDENTIAL_PATHS.filter(
+      (e) => e.backup === undefined,
+    ).map((e) => e.id);
+    // The temp file of an OpenCode start holds the sign-ins.
+    expect(ids).toContain("opencode-database-temp" as (typeof ids)[number]);
     // A new login entry needs a sample here.
     expect(ids.filter((id) => !(id in sample))).toEqual([]);
     const kept = ids
@@ -96,7 +100,10 @@ describe("the exclusions of her agent space", () => {
   it("keep her own files, the OpenCode database and her transcripts", () => {
     const kept = [
       "provider-homes/u1/claude/projects/-tmp/s.jsonl",
+      // Listed, and cleaned of the sign-ins before it is sent; the listing
+      // tells from the -wal whether the database changed.
       "opencode/profiles/p1/data/opencode/opencode-v2.db",
+      "opencode/profiles/p1/data/opencode/opencode-v2.db-wal",
       "opencode/profiles/p1/data/x/cache/keep",
       "apps/data/app1/auth.json",
       "codex-home/sessions/2026/11/16/rollout.jsonl",

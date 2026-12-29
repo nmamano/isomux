@@ -1116,6 +1116,10 @@ Coses que pots fer per ell:
     "Última còpia de seguretat {when}, correcta.",
   "settings.storage.lastBackupPartial":
     "Última còpia de seguretat {when}, parcial: no ha copiat els fitxers d'agents dels membres següents: {members}.",
+  "settings.storage.lastBackupPartialOpenCode":
+    "Última còpia de seguretat {when}, parcial: no ha copiat les converses d'OpenCode d'alguns agents.",
+  "settings.storage.lastBackupAlsoOpenCode":
+    "Tampoc no ha copiat les converses d'OpenCode d'alguns agents.",
   "settings.storage.lastBackupFailed":
     "Última còpia de seguretat {when} FALLIDA.",
   "settings.storage.lastBackupFailedWith":

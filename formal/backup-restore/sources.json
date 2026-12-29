@@ -9,7 +9,7 @@
     {
       "path": "server/backup.ts",
       "symbols": {
-        "runBackup": "1c4d73d9bbe869c43a8960eefae9aac7b5a86786cac48c04e97adf59fb65d047"
+        "runBackup": "1fdedbd6f73e57fea166b5ac48e2ff129c84c4a39ca7e02caaa5dd3b6c302399"
       }
     },
     {
@@ -33,7 +33,7 @@
     },
     {
       "path": "internal-docs/backup-restore.md",
-      "file": "36e764246c6ad8c1844993111768be065bfeaf3ece46ad5174003fcec322ecfb"
+      "file": "db769e61d2f0f844f93c0288359f2e73cd44ce905679cf2cb940ccd68f4b83dd"
     },
     {
       "path": "server/office-users-routes.ts",

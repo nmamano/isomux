@@ -98,6 +98,7 @@ describe("routes/system.backupStatus REST", () => {
           lastBackupError: "test failure",
           lastBackupFile: null,
           running: true,
+          openCodeSkipped: ["opencode/a.db", "opencode/b.db"],
         }),
       },
     });
@@ -108,7 +109,7 @@ describe("routes/system.backupStatus REST", () => {
       rawSessionId: member.rawSessionId,
     });
     // Renamed fields only: no internal name (lastBackupAt, backupDir,
-    // running) reaches the wire.
+    // running) reaches the wire. The paths of databases stay in the server.
     expect(result.body).toEqual({
       lastRunAt: 123,
       ok: false,
@@ -117,6 +118,7 @@ describe("routes/system.backupStatus REST", () => {
       intervalHours: 12,
       destDir: "/isolated/backup-status",
       destDirFromEnv: true,
+      openCodeSkipped: 2,
     });
     // AGENT scope lacks office:read.
     const agent = await spawnAgent(

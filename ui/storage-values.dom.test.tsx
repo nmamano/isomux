@@ -2,7 +2,8 @@
 // a save that moved the backup folder, the line that says where the earlier
 // backups stay shows that folder as a value (AGENTS.md "UI rules"). A last
 // backup that did not copy some members' agent spaces reads as partial, in
-// the warning colour, with each member's name as a value (task 43aef77b).
+// the warning colour, with each member's name as a value (task 43aef77b), and
+// so does one that did not copy some OpenCode databases (task f0bebb2b).
 //
 // Seam: StoragePane over setApiShim.
 
@@ -125,4 +126,29 @@ it("a last backup that did not copy some members' spaces reads as partial, in th
       names.every((name) => (el.textContent ?? "").includes(name)),
     ).length,
   ).toBe(1);
+});
+
+it("a last backup that did not copy some OpenCode databases reads as partial too, alone and beside the members", async () => {
+  const seen = async (over: object) => {
+    backup = { ...BACKUP, ...over };
+    const view = render(onLanguage("en", createElement(StoragePane, {})));
+    await settle();
+    const text = warned(view.container)
+      .map((el) => el.textContent ?? "")
+      .join(" ");
+    cleanup();
+    return text;
+  };
+  const alone = await seen({ openCodeSkipped: 1 });
+  const members = await seen({ membersSkipped: ["Alice"] });
+  const both = await seen({ openCodeSkipped: 1, membersSkipped: ["Alice"] });
+  expect(alone).toContain("OpenCode");
+  expect([members.includes("Alice"), members.includes("OpenCode")]).toEqual([
+    true,
+    false,
+  ]);
+  expect([both.includes("Alice"), both.includes("OpenCode")]).toEqual([
+    true,
+    true,
+  ]);
 });

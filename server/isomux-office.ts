@@ -165,6 +165,7 @@ import {
   type SkillCatalogEntry,
 } from "../shared/contract-shapes.ts";
 import {
+  backupStatusWire,
   requestBackupTick,
   setBackupPreTick,
   startBackupScheduler,
@@ -681,7 +682,6 @@ import { roomsHandlers } from "./routes/handlers/rooms.ts";
 import { conversationHandlers } from "./routes/handlers/conversation.ts";
 import type {
   AccessSettings,
-  BackupStatusWire,
   UserPublicWire,
   OfficeSettingsRes,
 } from "../shared/contract-shapes.ts";
@@ -3427,19 +3427,6 @@ function askNewManager(
   );
   if (note.length > 0)
     agentManager.addSystemNote(agentId, joinLogText(note, " "));
-}
-
-function backupStatusWire(s: BackupStatus): BackupStatusWire {
-  return {
-    lastRunAt: s.lastBackupAt,
-    ok: s.lastBackupOk ?? false,
-    error: s.lastBackupError,
-    retention: s.retention,
-    intervalHours: s.intervalHours,
-    destDir: s.backupDir,
-    destDirFromEnv: s.backupDirFromEnv,
-    ...(s.membersSkipped ? { membersSkipped: s.membersSkipped } : {}),
-  };
 }
 
 // The owner export's jobs (task cdd7883d), for the boot sweep and the stop.

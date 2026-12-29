@@ -481,8 +481,9 @@ and fail the start. A rollback to the previous Isomux release runs OpenCode 1 on
 `opencode.db` as it was at the copy: conversations from before the update
 continue, and OpenCode 2 history is not there. A later update continues the
 older `opencode-v2.db`, without the version 1 sessions of the rollback period.
-Agents may not read either database, and backups keep both
-(`backend-credential-paths.ts`, `backup: "keep"`). The stored-session check
+Agents may not read either database. Backups take both without their
+sign-ins (`backend-credential-paths.ts`, `backup: "clean"`;
+`opencode-backup-clean.ts`). The stored-session check
 reads `opencode-v2.db` once `opencode-v2.db.ready` exists, else the version 1
 tables.
 
@@ -730,7 +731,8 @@ resolved Linux binary reported `1.18.23`. The dated result is in
 `opencode-gate/evidence/s7-release-hardening-results.json`.
 
 Daily backup archives and updater snapshots contain the managed OpenCode
-profile, including provider login state. New partial archives, published
+profile, including provider login state (a backup no longer does since task
+f0bebb2b, `opencode-backup-clean.ts`). New partial archives, published
 archives, and updater snapshots are mode `0600`. The partial is reserved at
 that mode before `tar` opens it, so there is no more-readable window during a
 large write. The matching backup verification sidecar was already mode `0600`;

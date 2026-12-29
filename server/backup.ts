@@ -23,6 +23,12 @@
 // are one inode become two files in the copy. Nothing changes a file after it
 // is linked: every copy that shares it would change.
 //
+// An OpenCode database holds the provider sign-ins beside the conversations,
+// so the copy gets a new file without them (opencode-backup-clean.ts), made
+// from the .db and its -wal, and never the raw file or a side file. A
+// database that cannot be cleaned does not fail the run: the copy gets the
+// last cleaned version, or none, and the marker names it (openCodeSkipped).
+//
 // Retention runs only after publication and counts only verified copies of
 // this office: folder copies with a marker, and the tar.gz copies of older
 // releases with a matching .verified.json, which age out. A failed run
@@ -59,6 +65,7 @@ import {
 import {
   BACKUP_INTERVAL_HOURS_RANGE,
   BACKUP_RETENTION_RANGE,
+  type BackupStatusWire,
 } from "../shared/contract-shapes.ts";
 import { errMessage } from "../shared/errors.ts";
 import { OFFICE_DATABASE } from "./audit-store.ts";
@@ -66,6 +73,7 @@ import { pacer } from "./backup-pacer.ts";
 import {
   COPY_MANIFEST,
   COPY_MARKER,
+  LINK_UNSUPPORTED,
   readCopyMarker,
   type CopyMarker,
 } from "./backup-copies.ts";
@@ -81,10 +89,21 @@ import { MOVE_MEMBERS_DIR } from "./office-move.ts";
 import {
   copyMemberSpace,
   findPreviousMemberTree,
+  MEMBER_SPACE,
+  MEMBERS_DIR,
   type MemberBackupSource,
   type MemberCopyResult,
   type PreviousMemberTree,
 } from "./member-backup.ts";
+import {
+  cleanOpenCodeDatabase,
+  isOpenCodeDatabase,
+  isOpenCodeDatabaseSideFile,
+  openCodeCleanRule,
+  openCodeDatabaseSignature,
+  stampOpenCodeDatabase,
+  type CleanOpenCodeDatabase,
+} from "./opencode-backup-clean.ts";
 import { loadBackupSettingsRaw, saveBackupSettingsRaw } from "./persistence.ts";
 import { RESTORED_MARKER_FILE, restoredMarkerBody } from "./restored-copy.ts";
 import { snapshotOfficeDatabase } from "./sqlite-snapshot.ts";
@@ -473,6 +492,9 @@ export interface BackupStatus {
   // The members of the newest copy whose space it did not copy in its run
   // (carried from an earlier copy, or skipped), by name.
   membersSkipped?: string[];
+  // The OpenCode databases the newest copy did not copy in its run
+  // (backup-copies.ts).
+  openCodeSkipped?: string[];
   backupDir: string;
   // ISOMUX_BACKUP_DIR set the folder.
   backupDirFromEnv: boolean;
@@ -509,6 +531,8 @@ export interface BackupDeps {
   link?: (existing: string, newPath: string) => void;
   // Copies a new or changed file (fs.promises.copyFile).
   copyFile?: (src: string, dst: string) => Promise<void>;
+  // Writes an OpenCode database without its sign-ins.
+  cleanDatabase?: CleanOpenCodeDatabase;
   // Runs after the plan walk and before the first write.
   afterPlan?(): void | Promise<void>;
 }
@@ -538,6 +562,7 @@ const DEFAULT_DEPS: Required<BackupDeps> = {
   link: (existing, newPath) => linkSync(existing, newPath),
   // A reflink where the filesystem has them (btrfs, XFS), else a copy.
   copyFile: (src, dst) => fsp.copyFile(src, dst, fsConstants.COPYFILE_FICLONE),
+  cleanDatabase: (source, target) => cleanOpenCodeDatabase(source, target),
   afterPlan: () => {},
 };
 
@@ -602,6 +627,20 @@ export function getBackupStatus(): BackupStatus {
   );
 }
 
+export function backupStatusWire(s: BackupStatus): BackupStatusWire {
+  return {
+    lastRunAt: s.lastBackupAt,
+    ok: s.lastBackupOk ?? false,
+    error: s.lastBackupError,
+    retention: s.retention,
+    intervalHours: s.intervalHours,
+    destDir: s.backupDir,
+    destDirFromEnv: s.backupDirFromEnv,
+    ...(s.membersSkipped ? { membersSkipped: s.membersSkipped } : {}),
+    ...(s.openCodeSkipped ? { openCodeSkipped: s.openCodeSkipped.length } : {}),
+  };
+}
+
 function statusFromDisk(
   config: BackupConfig,
   now: number,
@@ -636,21 +675,25 @@ function statusFromDisk(
         : null,
     lastBackupFile: newest?.file ?? null,
     running: isRunning,
-    ...membersSkippedOf(newest),
+    ...skippedOf(newest),
   };
 }
 
-// The members the newest copy did not copy, by name, when there are any.
-function membersSkippedOf(newest: VerifiedBackup | null): {
-  membersSkipped?: string[];
-} {
+// What the newest copy did not copy in its run, when there is any: the
+// members, by name, and the OpenCode databases.
+function skippedOf(
+  newest: VerifiedBackup | null,
+): Pick<BackupStatus, "membersSkipped" | "openCodeSkipped"> {
   if (newest?.kind !== "folder") return {};
   const marker = readCopyMarker(dirname(newest.path), newest.file);
   const ids = marker?.membersSkipped ?? [];
-  if (ids.length === 0) return {};
+  const databases = marker?.openCodeSkipped ?? [];
   const sources = memberSources;
   return {
-    membersSkipped: ids.map((id) => (sources ? sources.name(id) : id)),
+    ...(ids.length > 0
+      ? { membersSkipped: ids.map((id) => (sources ? sources.name(id) : id)) }
+      : {}),
+    ...(databases.length > 0 ? { openCodeSkipped: databases } : {}),
   };
 }
 
@@ -1001,6 +1044,13 @@ interface ManifestFile {
   s: number;
   m?: string;
   c?: string;
+  // An OpenCode database only (opencode-backup-clean.ts), which has no c:
+  // clean is the rule it was cleaned with, and src the live files' signature
+  // when they did not change during the clean. from is the copy the file was
+  // kept from, when the run could not clean the database.
+  clean?: string;
+  src?: string;
+  from?: string;
 }
 
 // One manifest line. p: the path in the copy's state root; k: d (folder),
@@ -1038,7 +1088,14 @@ async function readManifest(
       if (!line) continue;
       const entry = JSON.parse(line) as ManifestLine;
       if (entry.k === "f" && typeof entry.s === "number")
-        files.set(entry.p, { s: entry.s, m: entry.m, c: entry.c });
+        files.set(entry.p, {
+          s: entry.s,
+          m: entry.m,
+          c: entry.c,
+          ...(entry.clean !== undefined
+            ? { clean: entry.clean, src: entry.src, from: entry.from }
+            : {}),
+        });
     }
     return files;
   } catch {
@@ -1070,6 +1127,8 @@ interface PlanEntry {
   atimeNs: bigint;
   mtimeNs: bigint;
   ctimeNs: bigint;
+  // Set for an OpenCode database.
+  database?: PlannedDatabase;
   target?: string;
   // A file the previous copy holds as it is now: the path to link to.
   linkFrom?: string;
@@ -1079,6 +1138,18 @@ interface Plan {
   entries: PlanEntry[];
   folders: number;
   copyBytes: number;
+  // The .db and -wal of the largest OpenCode database: a clean needs room
+  // for one more file of that size while it works.
+  largestDatabase: number;
+}
+
+interface PlannedDatabase {
+  // The signature of the live files, and their size.
+  src: string;
+  bytes: number;
+  // The cleaned file of the previous copy, and that copy's name.
+  kept?: { path: string; line: ManifestFile };
+  keptCopy: string;
 }
 
 interface PreviousCopy {
@@ -1116,6 +1187,7 @@ async function planCopy(
   ];
   let folders = 1;
   let copyBytes = 0;
+  let largestDatabase = 0;
   const pace = pacer();
   const stack = [""];
   while (stack.length > 0) {
@@ -1162,6 +1234,17 @@ async function planCopy(
         entries.push({ ...base, kind: "l", target });
       } else if (st.isFile()) {
         const before = previous?.files.get(rel);
+        if (isOpenCodeDatabaseSideFile(rel)) continue;
+        if (isOpenCodeDatabase(rel)) {
+          const planned = planDatabase(stateRoot, rel, previous);
+          // Gone since the lstat above.
+          if (!planned) continue;
+          entries.push({ ...base, kind: "f", database: planned });
+          if (planned.src !== planned.kept?.line.src)
+            copyBytes += planned.bytes;
+          largestDatabase = Math.max(largestDatabase, planned.bytes);
+          continue;
+        }
         if (
           previous &&
           before &&
@@ -1181,7 +1264,27 @@ async function planCopy(
       }
     }
   }
-  return { entries, folders, copyBytes };
+  return { entries, folders, copyBytes, largestDatabase };
+}
+
+// A database's plan, or null when it is gone. A previous copy's file counts
+// only when it was cleaned with this release's list of tables.
+function planDatabase(
+  stateRoot: string,
+  rel: string,
+  previous: PreviousCopy | null,
+): PlannedDatabase | null {
+  const live = stampOpenCodeDatabase(join(stateRoot, rel));
+  if (!live) return null;
+  const line = previous?.files.get(rel);
+  return {
+    src: openCodeDatabaseSignature(live.db, live.wal),
+    bytes: live.db.size + (live.wal?.size ?? 0),
+    ...(previous && line?.clean === openCodeCleanRule() && line.m
+      ? { kept: { path: join(previous.root, rel), line } }
+      : {}),
+    keptCopy: previous?.name ?? "",
+  };
 }
 
 const nsToSeconds = (ns: bigint) => Number(ns / 1000n) / 1e6;
@@ -1189,23 +1292,19 @@ const nsToSeconds = (ns: bigint) => Number(ns / 1000n) / 1e6;
 // The file in the previous copy is still what its manifest says: a file of
 // that size, with that mtime to the ms (utimes is not exact to the ns). A file
 // someone edited in place inside a copy is copied again, not spread.
-function previousFileIntact(path: string, entry: PlanEntry): boolean {
+function previousFileIntact(
+  path: string,
+  size: number,
+  mtimeNs: bigint,
+): boolean {
   const st = lstatSync(path, { throwIfNoEntry: false });
   return (
     st !== undefined &&
     st.isFile() &&
-    st.size === entry.size &&
-    Math.abs(st.mtimeMs - Number(entry.mtimeNs / 1000n) / 1000) < 1
+    st.size === size &&
+    Math.abs(st.mtimeMs - Number(mtimeNs / 1000n) / 1000) < 1
   );
 }
-
-const LINK_UNSUPPORTED = new Set([
-  "EPERM",
-  "ENOTSUP",
-  "EOPNOTSUPP",
-  "ENOSYS",
-  "EXDEV",
-]);
 
 interface WriteResult {
   manifest: ManifestLine[];
@@ -1213,6 +1312,8 @@ interface WriteResult {
   bytes: number;
   newBytes: number;
   linked: number;
+  // The OpenCode databases this run could not clean.
+  openCodeSkipped: string[];
 }
 
 async function writeCopy(
@@ -1224,25 +1325,126 @@ async function writeCopy(
 ): Promise<WriteResult> {
   const link = deps.link ?? DEFAULT_DEPS.link;
   const copyFile = deps.copyFile ?? DEFAULT_DEPS.copyFile;
+  const cleanDatabase = deps.cleanDatabase ?? DEFAULT_DEPS.cleanDatabase;
+  const cleanRule = openCodeCleanRule();
   const out: WriteResult = {
     manifest: [],
     files: 0,
     bytes: 0,
     newBytes: 0,
     linked: 0,
+    openCodeSkipped: [],
   };
   let linking = true;
   let sinceCheck = 0;
   const pace = pacer();
+  const gone = (rel: string) =>
+    console.warn(`[backup] ${rel} is gone since the plan; skipped`);
+  // A file this run wrote, with the free-space guard.
+  const wrote = (size: number) => {
+    out.files++;
+    out.bytes += size;
+    out.newBytes += size;
+    sinceCheck += size;
+    if (sinceCheck >= config.minHeadroomBytes) {
+      sinceCheck = 0;
+      const available = deps.availableBytes(config.backupDir);
+      if (available < config.minHeadroomBytes)
+        throw new Error(
+          `free space ran out during the copy: ${available} bytes available`,
+        );
+    }
+  };
+  // Hard-links a file of the previous copy; false when it must be copied.
+  const linked = (from: string, dst: string, size: number): boolean => {
+    if (!linking) return false;
+    try {
+      link(from, dst);
+    } catch (err) {
+      const code = errCode(err);
+      if (code && LINK_UNSUPPORTED.has(code)) {
+        linking = false;
+        console.warn(
+          `[backup] hard links refused (${code}); this run copies every file`,
+        );
+      } else if (code !== "EMLINK") throw err;
+      return false;
+    }
+    out.files++;
+    out.bytes += size;
+    out.linked++;
+    return true;
+  };
+  // An OpenCode database. Its raw file reaches the copy on no path: the copy
+  // gets a cleaned file of a previous copy, or a new one from cleanDatabase.
+  const writeDatabase = async (
+    entry: PlanEntry,
+    planned: PlannedDatabase,
+    dst: string,
+  ): Promise<void> => {
+    const src = join(stateRoot, entry.rel);
+    const signature = () => {
+      const now = stampOpenCodeDatabase(src);
+      return now && openCodeDatabaseSignature(now.db, now.wal);
+    };
+    const kept =
+      planned.kept &&
+      previousFileIntact(
+        planned.kept.path,
+        planned.kept.line.s,
+        BigInt(planned.kept.line.m!),
+      )
+        ? planned.kept
+        : null;
+    const line = { p: entry.rel, k: "f" as const };
+    if (kept && kept.line.src === planned.src) {
+      const now = signature();
+      if (now === null) return gone(entry.rel);
+      if (now === planned.src && linked(kept.path, dst, kept.line.s)) {
+        const { s, m, clean, src: same } = kept.line;
+        out.manifest.push({ ...line, s, m, clean, src: same });
+        return;
+      }
+    }
+    try {
+      await cleanDatabase(src, dst);
+    } catch (err) {
+      if (signature() === null) return gone(entry.rel);
+      out.openCodeSkipped.push(entry.rel);
+      const from = kept && (kept.line.from ?? planned.keptCopy);
+      console.warn(
+        `[backup] ${entry.rel} could not be copied without its sign-ins (${errMessage(err)}); ${from ? `the copy holds the version of ${from}` : "the copy has none"}`,
+      );
+      if (!kept) return;
+      const { s, m, clean, src: was } = kept.line;
+      if (!linked(kept.path, dst, s)) {
+        await copyFile(kept.path, dst);
+        const at = nsToSeconds(BigInt(m!));
+        utimesSync(dst, at, at);
+        chmodSync(dst, 0o600);
+        wrote(s);
+      }
+      out.manifest.push({ ...line, s, m, clean, src: was, from: from! });
+      return;
+    }
+    const size = lstatSync(dst).size;
+    chmodSync(dst, 0o600);
+    utimesSync(dst, nsToSeconds(entry.atimeNs), nsToSeconds(entry.mtimeNs));
+    out.manifest.push({
+      ...line,
+      s: size,
+      m: String(entry.mtimeNs),
+      clean: cleanRule,
+      ...(signature() === planned.src ? { src: planned.src } : {}),
+    });
+    wrote(size);
+  };
   const copy = async (entry: PlanEntry, dst: string): Promise<void> => {
     const src = join(stateRoot, entry.rel);
     try {
       await copyFile(src, dst);
     } catch (err) {
-      if (errCode(err) === "ENOENT" && !existsSync(src)) {
-        console.warn(`[backup] ${entry.rel} is gone since the plan; skipped`);
-        return;
-      }
+      if (errCode(err) === "ENOENT" && !existsSync(src)) return gone(entry.rel);
       // The copy can fail on either side: ENOSPC, EIO or EDQUOT are the
       // backup disk's.
       throw new Error(`cannot copy ${entry.rel}: ${errMessage(err)}`, {
@@ -1267,18 +1469,7 @@ async function writeCopy(
         ? { m: String(entry.mtimeNs), c: String(entry.ctimeNs) }
         : {}),
     });
-    out.files++;
-    out.bytes += size;
-    out.newBytes += size;
-    sinceCheck += size;
-    if (sinceCheck >= config.minHeadroomBytes) {
-      sinceCheck = 0;
-      const available = deps.availableBytes(config.backupDir);
-      if (available < config.minHeadroomBytes)
-        throw new Error(
-          `free space ran out during the copy: ${available} bytes available`,
-        );
-    }
+    wrote(size);
   };
   for (const entry of plan.entries) {
     await pace();
@@ -1297,6 +1488,10 @@ async function writeCopy(
       out.newBytes += size;
       continue;
     }
+    if (entry.database) {
+      await writeDatabase(entry, entry.database, dst);
+      continue;
+    }
     if (entry.linkFrom && linking) {
       // The source as the plan saw it: gone means skipped, changed means a
       // copy of what it holds now.
@@ -1305,7 +1500,7 @@ async function writeCopy(
         throwIfNoEntry: false,
       });
       if (!now) {
-        console.warn(`[backup] ${entry.rel} is gone since the plan; skipped`);
+        gone(entry.rel);
         continue;
       }
       if (
@@ -1318,30 +1513,17 @@ async function writeCopy(
     if (
       entry.linkFrom &&
       linking &&
-      previousFileIntact(entry.linkFrom, entry)
+      previousFileIntact(entry.linkFrom, entry.size, entry.mtimeNs) &&
+      linked(entry.linkFrom, dst, entry.size)
     ) {
-      try {
-        link(entry.linkFrom, dst);
-        out.manifest.push({
-          p: entry.rel,
-          k: "f",
-          s: entry.size,
-          m: String(entry.mtimeNs),
-          c: String(entry.ctimeNs),
-        });
-        out.files++;
-        out.bytes += entry.size;
-        out.linked++;
-        continue;
-      } catch (err) {
-        const code = errCode(err);
-        if (code && LINK_UNSUPPORTED.has(code)) {
-          linking = false;
-          console.warn(
-            `[backup] hard links refused (${code}); this run copies every file`,
-          );
-        } else if (code !== "EMLINK") throw err;
-      }
+      out.manifest.push({
+        p: entry.rel,
+        k: "f",
+        s: entry.size,
+        m: String(entry.mtimeNs),
+        c: String(entry.ctimeNs),
+      });
+      continue;
     }
     await copy(entry, dst);
   }
@@ -1488,6 +1670,7 @@ async function runBackup(
   const copyBytes = plan.copyBytes + (databaseSize ?? 0);
   const required = Math.ceil(
     copyBytes +
+      plan.largestDatabase +
       plan.folders * FOLDER_BYTES +
       plan.entries.length * MANIFEST_BYTES_PER_ENTRY +
       Math.max(reserve, copyBytes / 4),
@@ -1549,6 +1732,10 @@ async function runBackup(
     written.files += members.files;
     written.bytes += members.bytes;
     written.newBytes += members.newBytes;
+    const openCodeSkipped = [
+      ...written.openCodeSkipped,
+      ...members.openCodeSkipped,
+    ];
 
     await writeManifest(join(partial, COPY_MANIFEST), written.manifest);
     const marker: CopyMarker = {
@@ -1567,6 +1754,7 @@ async function runBackup(
       ...(members.skipped.length > 0
         ? { membersSkipped: members.skipped }
         : {}),
+      ...(openCodeSkipped.length > 0 ? { openCodeSkipped } : {}),
     };
     writeFileSync(join(partial, COPY_MARKER), `${JSON.stringify(marker)}\n`, {
       mode: 0o600,
@@ -1597,6 +1785,7 @@ async function copyMembers(
   bytes: number;
   newBytes: number;
   skipped: string[];
+  openCodeSkipped: string[];
   linked: boolean;
 }> {
   const out = {
@@ -1604,6 +1793,7 @@ async function copyMembers(
     bytes: 0,
     newBytes: 0,
     skipped: [] as string[],
+    openCodeSkipped: [] as string[],
     linked: false,
   };
   let sources: MemberBackupSource[];
@@ -1660,6 +1850,10 @@ async function copyMembers(
     out.bytes += result.bytes;
     out.newBytes += result.newBytes;
     if (result.state !== "copied") out.skipped.push(source.userId);
+    for (const rel of result.openCodeSkipped ?? [])
+      out.openCodeSkipped.push(
+        `${MEMBERS_DIR}/${source.userId}/${MEMBER_SPACE}/${rel}`,
+      );
     // Her files link to the newest copy only when her tree came from it.
     if (previous?.copyName === newest && result.files > 0) out.linked = true;
   }
@@ -1743,12 +1937,26 @@ async function tick(deps: BackupDeps = DEFAULT_DEPS) {
     lastAttemptAt = Date.now();
     const file = await runBackup(config, deps);
     lastAttemptError = null;
-    // A copy without a member's agent space of this run is partial.
-    const skipped =
-      readCopyMarker(config.backupDir, file)?.membersSkipped ?? [];
-    if (skipped.length > 0)
+    // A copy without a member's agent space or an OpenCode database of this
+    // run is partial.
+    const marker = readCopyMarker(config.backupDir, file);
+    const skipped = marker?.membersSkipped ?? [];
+    const databases = marker?.openCodeSkipped ?? [];
+    const partial = [
+      ...(skipped.length > 0
+        ? [
+            `the agent space of ${skipped.length} member(s) was not copied in this run (${skipped.join(", ")})`,
+          ]
+        : []),
+      ...(databases.length > 0
+        ? [
+            `${databases.length} OpenCode database(s) were not copied in this run (${databases.join(", ")})`,
+          ]
+        : []),
+    ];
+    if (partial.length > 0)
       console.warn(
-        `[backup] wrote and verified ${file}, partial: the agent space of ${skipped.length} member(s) was not copied in this run (${skipped.join(", ")})`,
+        `[backup] wrote and verified ${file}, partial: ${partial.join("; ")}`,
       );
     else console.log(`[backup] wrote and verified ${file}`);
     tellSpaceNotice((notice) => notice.cleared());

@@ -128,6 +128,7 @@ export const MOVE_CARRIED_UNITS = [
   "opencode-login",
   "opencode-mcp-login",
   "opencode-database",
+  "opencode-database-temp",
   "opencode-isomux-config",
   "opencode-server-record",
 ] as const;

@@ -217,6 +217,9 @@ export interface BackupStatusWire {
   // The isolated members whose agent space the newest backup did not copy
   // in its run (it holds an earlier copy of it, or none), by name.
   membersSkipped?: string[];
+  // How many OpenCode databases the newest backup did not copy in its run
+  // (it holds an earlier version, or none).
+  openCodeSkipped?: number;
 }
 
 // PUT /api/backup/settings. An omitted field keeps its value; dir null resets

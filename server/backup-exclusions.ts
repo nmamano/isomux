@@ -48,7 +48,7 @@ function rootedDirectory(root: string, path: string): string[] {
 }
 
 function backendExclusions(entry: BackendCredentialPath): BackupExclusion[] {
-  if (entry.backup === "keep") return [];
+  if (entry.backup === "clean") return [];
   return [{ id: entry.id, archivePatterns: entry.archivePatterns }];
 }
 

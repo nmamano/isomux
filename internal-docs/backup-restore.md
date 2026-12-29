@@ -190,6 +190,17 @@ The secrets exclusion covers all of `secrets/`, the placeholder key and the
 office CA key included. Secrets put back without those keys get new ones at
 the next start: every placeholder changes, and agents get the new ones when
 their processes start again.
+An OpenCode database holds the provider sign-ins beside the conversations, so
+a copy never has the live file (`server/opencode-backup-clean.ts`). It has a
+new one, made from the `.db` and its `-wal`, without the rows of the sign-in
+tables (`OPENCODE_SIGN_IN_TABLES`), and no `-wal` or `-shm`. The live file is
+only read. When a database cannot be cleaned, the copy gets the last cleaned
+version, or no file, and the run goes on. `openCodeSkipped` in `backup.json`
+names each such database, the log says which of the two it is and why, and
+Settings → Housekeeping → Storage shows the last backup as partial. In the
+copy's `manifest.jsonl.gz`, `from` on the database's line names the copy that
+an earlier version is from. No line for it means that the copy has no file.
+
 A copy is not free of secrets. Conversation logs
 and provider transcripts remain because they are history, even though user text
 can incidentally contain sensitive values.
@@ -220,12 +231,17 @@ caches) and the app launchers, tokens and secrets. `member.json` names the
 files it could not take: sockets, fifos and devices, files over 2 GiB, and
 files that were gone, replaced, shrunk or no longer a file when they were read.
 A file that grew or was written during the read is copied up to its listed
-size, and copied again in the next run.
+size, and copied again in the next run. Their runner cleans each OpenCode
+database, as them, and needs free space on their disk for two more files of
+its size. `not-cleaned` in `member.json` names the databases it could not
+clean; `openCodeSkipped` in `backup.json` has them too.
 
 - `copied`: this run copied the space.
 - `carried`: this run could not (the runner was not connected, the space did
   not fit, the stream failed). `space/` is the tree of an earlier copy,
-  hard-linked: `carriedFrom` names it and `copiedAt` gives its date.
+  hard-linked: `carriedFrom` names it and `copiedAt` gives its date. An
+  OpenCode database that was not cleaned (a copy of an older release) is not
+  carried.
 - `skipped`: no earlier tree to carry; `member.json` only.
 
 `backup.json` lists the members not copied in the run (`membersSkipped`);
@@ -249,7 +265,7 @@ Two things are silently absent:
   | Claude, default `~/.claude` (transcripts in `projects/`) | No - outside the state root |
   | Codex, default `<state-root>/codex-home` (rollouts in `sessions/`) | **Yes**, except login and shell snapshots |
   | Personal Claude/Codex homes below `<state-root>/provider-homes` | **Yes**, except login and shell snapshots |
-  | OpenCode, managed profiles below `<state-root>/opencode/profiles` | **Yes**, except provider and MCP login files, the server record and the profile's `opencode.json` (it holds the headers of the MCP servers Isomux registers). The databases stay: they hold the sessions and, under OpenCode 2, the provider sign-ins |
+  | OpenCode, managed profiles below `<state-root>/opencode/profiles` | **Yes**, except provider and MCP login files, the server record and the profile's `opencode.json` (it holds the headers of the MCP servers Isomux registers). The databases are there, with the sessions and without the provider sign-ins |
   | Agent browser profiles below `<state-root>/browser-profiles` | No - login state is omitted |
   | Any home redirected out of the state root by a per-user env file (`CLAUDE_CONFIG_DIR=...`, `CODEX_HOME=~/.isomux-users/<name>/.codex`) | No |
   | A `CLAUDE_CONFIG_DIR` pointed *inside* the state root | Yes |
@@ -596,8 +612,8 @@ every sign-in of the copy, so every member signs in again.
   app's state at the first boot of the release that added it). A copy taken
   before that boot has no mark, so its apps come back stopped.
 - **Restore the omitted user credentials.** Managed
-  environment variables, provider logins and agent browser logins cannot be
-  re-minted by Isomux.
+  environment variables, provider logins (OpenCode's too) and agent browser
+  logins cannot be re-minted by Isomux.
 - **Every sign-in ends at the first boot.** As a lockdown does, the boot
   moves the sessions, sign-in links, API tokens and paired browsers and
   computers into `restored-<time>/` in the state root, with the marker.

@@ -55,6 +55,10 @@ import { mintProcessMarker, PROCESS_MARKER_ENV } from "../process-guard.ts";
 import { expectRejection } from "../test-support/expect-rejection.ts";
 import { oomScoreOf, ownOomScore } from "../test-support/process-markers.ts";
 import { requireSafeId } from "../safe-id.ts";
+import {
+  closedSignInsDb,
+  PLANTED,
+} from "../test-support/opencode-sign-ins-db.ts";
 
 let dir: string;
 let socketPath: string;
@@ -1341,6 +1345,9 @@ describe("member-main", () => {
       ["entry", "nope"],
       ["entry", "../runner"],
       ["entry", "constructor"],
+      // The backup's own child (opencode-backup-clean.ts): the server cannot
+      // ask for it as an entry.
+      ["entry", "opencode-clean"],
       ["entry", "diff", "extra"],
       ["pty", "extra"],
       ["opencode-helper", "extra"],
@@ -1393,6 +1400,37 @@ describe("member-main", () => {
         timeout: 15_000,
       }).status,
     ).toBe(SANDBOX_REFUSED_EXIT);
+    // The clean of an OpenCode database starts the bundle again as its child
+    // (task f0bebb2b): a path to a source file does not exist there.
+    const space = join(dir, "clean-space");
+    const rel = "opencode/profiles/p1/data/opencode/opencode-v2.db";
+    const st = statSync(closedSignInsDb(join(space, rel)), { bigint: true });
+    const sent = spawnSync(
+      process.execPath,
+      [viaCurrent, "entry", "backup-files"],
+      {
+        input: JSON.stringify({
+          agentRoot: space,
+          files: [
+            {
+              i: 0,
+              p: rel,
+              ino: String(st.ino),
+              size: Number(st.size),
+              mtimeNs: String(st.mtimeNs),
+              ctimeNs: String(st.ctimeNs),
+              maxBytes: 64 * 1024 * 1024,
+            },
+          ],
+        }),
+        timeout: 30_000,
+        maxBuffer: 64 * 1024 * 1024,
+      },
+    );
+    expect([sent.status, sent.stderr.toString()]).toEqual([0, ""]);
+    expect(sent.stdout.includes('"cleaned":{')).toBe(true);
+    expect(sent.stdout.includes("SQLite format 3")).toBe(true);
+    expect(sent.stdout.includes(PLANTED)).toBe(false);
     const child = Bun.spawn(
       [
         process.execPath,
@@ -1414,7 +1452,7 @@ describe("member-main", () => {
       child.kill("SIGKILL");
       await child.exited;
     }
-  });
+  }, 60_000);
 });
 
 // Task 82adfb7c: the office's sweep (server/oom-stamp.ts) does not reach the

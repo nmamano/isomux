@@ -23,6 +23,15 @@ export const COPY_PATTERN = /^isomux-(\d{4}-\d{2}-\d{2})(?:-(\d+))?$/;
 export const COPY_MARKER = "backup.json";
 export const COPY_MANIFEST = "manifest.jsonl.gz";
 
+/** The errors of a filesystem that has no hard links. */
+export const LINK_UNSUPPORTED = new Set([
+  "EPERM",
+  "ENOTSUP",
+  "EOPNOTSUPP",
+  "ENOSYS",
+  "EXDEV",
+]);
+
 export interface CopyMarker {
   kind: "folder";
   // Tells this copy from a later one that has the same name.
@@ -42,6 +51,9 @@ export interface CopyMarker {
   // The isolated members whose space this run did not copy (carried from an
   // earlier copy, or skipped: members/<userId>/member.json says which).
   membersSkipped?: string[];
+  // The OpenCode databases this run could not clean of their sign-ins, as
+  // paths in this copy. The copy holds an earlier cleaned version, or none.
+  openCodeSkipped?: string[];
 }
 
 function isCopyMarker(value: unknown): value is CopyMarker {
@@ -63,7 +75,10 @@ function isCopyMarker(value: unknown): value is CopyMarker {
         typeof m.linkedFrom.id === "string")) &&
     (m.membersSkipped === undefined ||
       (Array.isArray(m.membersSkipped) &&
-        m.membersSkipped.every((id) => typeof id === "string")))
+        m.membersSkipped.every((id) => typeof id === "string"))) &&
+    (m.openCodeSkipped === undefined ||
+      (Array.isArray(m.openCodeSkipped) &&
+        m.openCodeSkipped.every((path) => typeof path === "string")))
   );
 }
 

@@ -16,6 +16,12 @@
 // sizes listed first. A file they do not send is counted and named in
 // member.json.
 //
+// An OpenCode database holds their provider sign-ins, so their runner cleans
+// it as them and sends the cleaned file (opencode-backup-clean.ts); the
+// office never opens one. It takes a database only as cleaned with its own
+// list of tables. A database they could not clean is left out alone, or kept
+// as it was cleaned for an earlier copy.
+//
 // Nothing of hers fails the office's copy: a member who is not ready, who
 // does not fit in the free space, whose stream breaks or stalls, or whose
 // tree does not verify is "carried": their tree of the newest copy that has
@@ -27,7 +33,6 @@ import {
   chmodSync,
   closeSync,
   constants,
-  copyFileSync,
   existsSync,
   linkSync,
   lstatSync,
@@ -46,6 +51,7 @@ import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 import { errMessage } from "../shared/errors.ts";
 import type { AgentHost } from "./agent-host.ts";
+import { LINK_UNSUPPORTED } from "./backup-copies.ts";
 import { pacer } from "./backup-pacer.ts";
 import { MOVE_FILE_MAX } from "./member-move.ts";
 import type {
@@ -54,6 +60,13 @@ import type {
   SpaceFilesInput,
 } from "./member-backup-send.ts";
 import { memberSpaceExcluded } from "./member-space-exclusions.ts";
+import {
+  isOpenCodeDatabase,
+  isOpenCodeDatabaseSideFile,
+  openCodeCleanMaxBytes,
+  openCodeCleanRule,
+  openCodeDatabaseSignature,
+} from "./opencode-backup-clean.ts";
 
 export const MEMBERS_DIR = "members";
 export const MEMBER_MARKER = "member.json";
@@ -119,6 +132,13 @@ export interface MemberManifestLine {
   c?: string;
   o?: number;
   t?: string;
+  // An OpenCode database, as in the office's manifest: the rule it was
+  // cleaned with, and what the live files were when they did not change
+  // during the clean (opencode-backup-clean.ts). from: the copy the file was
+  // kept from, when this run could not clean the database.
+  clean?: string;
+  src?: string;
+  from?: string;
 }
 
 // The newest copy of their tree before this run.
@@ -148,6 +168,8 @@ export interface MemberCopyResult {
   files: number;
   bytes: number;
   newBytes: number;
+  // The OpenCode databases not copied in this run, relative to their space.
+  openCodeSkipped?: string[];
 }
 
 const gzipAsync = promisify(gzip);
@@ -399,6 +421,9 @@ class LeftOutList {
 
 interface Listing {
   entries: SpaceEntry[];
+  // The side files of their OpenCode databases, by path: never copied, only
+  // read for a database's signature and size.
+  sideFiles: Map<string, SpaceEntry>;
   leftOut: LeftOutList;
 }
 
@@ -414,6 +439,7 @@ async function readListing(body: AsyncIterable<Uint8Array>): Promise<Listing> {
 async function readListingFrom(reader: Reader): Promise<Listing> {
   const pace = pacer();
   const entries: SpaceEntry[] = [];
+  const sideFiles = new Map<string, SpaceEntry>();
   const leftOut = new LeftOutList();
   const folders = new Set<string>([""]);
   const seen = new Set<string>();
@@ -447,6 +473,10 @@ async function readListingFrom(reader: Reader): Promise<Listing> {
       leftOut.add(entry.what!, entry.p);
       continue;
     }
+    if (entry.k === "f" && isOpenCodeDatabaseSideFile(entry.p)) {
+      sideFiles.set(entry.p, entry);
+      continue;
+    }
     if (entry.k === "f" && entry.size > MOVE_FILE_MAX) {
       leftOut.add("too-big", entry.p);
       continue;
@@ -456,7 +486,7 @@ async function readListingFrom(reader: Reader): Promise<Listing> {
   }
   if (!(await reader.atEnd()))
     throw new Error("their listing goes on after its end");
-  return { entries, leftOut };
+  return { entries, sideFiles, leftOut };
 }
 
 // The file entries in requests of at most FILES_BATCH_BYTES each, counted
@@ -515,6 +545,27 @@ function intact(path: string, line: MemberManifestLine): boolean {
   );
 }
 
+// Hard-links a file of a previous copy, or copies it where the filesystem
+// has no hard links or the file has too many. True when it is a link.
+async function linkOrCopy(
+  link: (from: string, to: string) => void,
+  from: string,
+  to: string,
+): Promise<boolean> {
+  try {
+    link(from, to);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? "";
+    if (code !== "EMLINK" && !LINK_UNSUPPORTED.has(code)) throw err;
+  }
+  await fsp.copyFile(from, to);
+  const { atime, mtime } = lstatSync(from);
+  utimesSync(to, atime, mtime);
+  chmodSync(to, 0o600);
+  return false;
+}
+
 async function copyFresh(
   source: MemberBackupSource,
   host: AgentHost & Required<Pick<AgentHost, "runEntryOut">>,
@@ -541,6 +592,13 @@ async function copyFresh(
   const prevSpace = ctx.previous ? join(ctx.previous.dir, MEMBER_SPACE) : "";
 
   const pace = pacer();
+  const cleanRule = openCodeCleanRule();
+  // Each listed OpenCode database: the signature and -wal size of the live
+  // files, and the previous copy's cleaned file when it still is one.
+  const databases = new Map<
+    string,
+    { src: string; walBytes: number; kept: MemberManifestLine | null }
+  >();
   const toCopy: (SpaceEntry & { i: number })[] = [];
   let copyBytes = 0;
   let folders = 1;
@@ -549,6 +607,21 @@ async function copyFresh(
     if (entry.k === "d") folders++;
     if (entry.k !== "f") continue;
     const was = before.get(entry.p);
+    if (isOpenCodeDatabase(entry.p)) {
+      const wal = listing.sideFiles.get(`${entry.p}-wal`) ?? null;
+      const src = openCodeDatabaseSignature(entry, wal);
+      const kept =
+        was?.clean === cleanRule && intact(join(prevSpace, entry.p), was)
+          ? was
+          : null;
+      const walBytes = wal?.size ?? 0;
+      databases.set(entry.p, { src, walBytes, kept });
+      if (kept?.src !== src) {
+        toCopy.push({ ...entry, i: toCopy.length });
+        copyBytes += entry.size + walBytes;
+      }
+      continue;
+    }
     const same =
       was !== undefined &&
       was.s === entry.size &&
@@ -570,6 +643,23 @@ async function copyFresh(
   let files = 0;
   let bytes = 0;
   let links = 0;
+  let newBytes = 0;
+  // A file of the previous copy, with its manifest line.
+  const keep = async (line: MemberManifestLine) => {
+    const linked = await linkOrCopy(
+      link,
+      join(prevSpace, line.p),
+      join(space, line.p),
+    );
+    const size = line.s ?? 0;
+    files++;
+    bytes += size;
+    if (!linked) {
+      newBytes += size;
+      ctx.checkSpace(size);
+    }
+    manifest.push(line);
+  };
   for (const entry of listing.entries) {
     await pace();
     if (entry.k === "d") {
@@ -579,21 +669,23 @@ async function copyFresh(
       links++;
       manifest.push({ p: entry.p, k: "l", t: entry.target, o: entry.mode });
     } else if (!copying.has(entry.p)) {
-      link(join(prevSpace, entry.p), join(space, entry.p));
-      manifest.push({
-        p: entry.p,
-        k: "f",
-        s: entry.size,
-        m: entry.mtimeNs,
-        c: entry.ctimeNs,
-        o: entry.mode,
-      });
-      files++;
-      bytes += entry.size;
+      const kept = databases.get(entry.p)?.kept;
+      if (kept) {
+        const { s, m, clean, src } = kept;
+        await keep({ p: entry.p, k: "f", s, m, clean, src, o: entry.mode });
+      } else
+        await keep({
+          p: entry.p,
+          k: "f",
+          s: entry.size,
+          m: entry.mtimeNs,
+          c: entry.ctimeNs,
+          o: entry.mode,
+        });
     }
   }
 
-  let newBytes = 0;
+  const openCodeSkipped: string[] = [];
   let sinceCheck = 0;
   const asks = await requestBatches(
     toCopy.map((entry) => ({
@@ -603,6 +695,14 @@ async function copyFresh(
       size: entry.size,
       mtimeNs: entry.mtimeNs,
       ctimeNs: entry.ctimeNs,
+      ...(databases.has(entry.p)
+        ? {
+            maxBytes: openCodeCleanMaxBytes(
+              entry.size,
+              databases.get(entry.p)!.walBytes,
+            ),
+          }
+        : {}),
     })),
   );
   for (const ask of asks) {
@@ -629,21 +729,52 @@ async function copyFresh(
         )
           throw new Error("a record names no file that was asked for");
         const entry = toCopy[header.i];
+        const database = databases.get(entry.p);
+        if (header.wait !== undefined) {
+          if (!database || header.size !== 0)
+            throw new Error(`a wait record of ${entry.p} is not one`);
+          continue;
+        }
         arrived.add(header.i);
         if (header.left !== undefined) {
           if (
-            !["gone", "swapped", "shrunk", "not-a-file"].includes(header.left)
+            !["gone", "swapped", "shrunk", "not-a-file"].includes(
+              header.left,
+            ) &&
+            !(database && header.left === "not-cleaned")
           )
             throw new Error("a record with a bad reason");
           if (header.size !== 0)
             throw new Error("a left-out record with bytes");
           listing.leftOut.add(header.left, entry.p);
+          if (header.left !== "not-cleaned") continue;
+          openCodeSkipped.push(entry.p);
+          const kept = database!.kept;
+          if (kept)
+            await keep({
+              ...kept,
+              from:
+                kept.from ??
+                ctx.previous!.marker.carriedFrom ??
+                ctx.previous!.copyName,
+            });
           continue;
         }
-        if (header.size !== entry.size)
+        if (database) {
+          if (header.cleaned?.rule !== cleanRule)
+            throw new Error(
+              `a record of ${entry.p} does not say that its sign-ins are out`,
+            );
+          if (
+            !safeCount(header.size) ||
+            header.size > openCodeCleanMaxBytes(entry.size, database.walBytes)
+          )
+            throw new Error(`a record of ${entry.p} is too large`);
+        } else if (header.size !== entry.size)
           throw new Error(
             `a record of ${entry.p} has another size than listed`,
           );
+        const size = header.size;
         const path = join(space, entry.p);
         const fd = openSync(
           path,
@@ -654,7 +785,7 @@ async function copyFresh(
           0o600,
         );
         try {
-          let rest = entry.size;
+          let rest = size;
           while (rest > 0) {
             await pace();
             const chunk = await reader.some(Math.min(rest, 1024 * 1024));
@@ -677,13 +808,23 @@ async function copyFresh(
         manifest.push({
           p: entry.p,
           k: "f",
-          s: entry.size,
-          ...(header.changed ? {} : { m: entry.mtimeNs, c: entry.ctimeNs }),
+          s: size,
+          ...(database
+            ? {
+                m: entry.mtimeNs,
+                clean: cleanRule,
+                ...(header.cleaned?.src === database.src
+                  ? { src: database.src }
+                  : {}),
+              }
+            : header.changed
+              ? {}
+              : { m: entry.mtimeNs, c: entry.ctimeNs }),
           o: entry.mode,
         });
         files++;
-        bytes += entry.size;
-        newBytes += entry.size;
+        bytes += size;
+        newBytes += size;
       }
       if (!(await reader.atEnd()))
         throw new Error("their files go on after their end");
@@ -711,10 +852,41 @@ async function copyFresh(
     (ctx.log ?? console.log)(
       `[backup] ${source.userId}: files left out of their agent space copy: ${JSON.stringify(leftOut.counts)}`,
     );
-  return { userId: source.userId, state: "copied", files, bytes, newBytes };
+  if (openCodeSkipped.length > 0) {
+    const kept = manifest.filter((line) => line.from !== undefined);
+    console.warn(
+      `[backup] ${source.userId}: OpenCode databases that could not be copied without their sign-ins: ${JSON.stringify(openCodeSkipped)}; the copy holds an earlier version of: ${JSON.stringify(Object.fromEntries(kept.map((line) => [line.p, line.from])))}`,
+    );
+  }
+  return {
+    userId: source.userId,
+    state: "copied",
+    files,
+    bytes,
+    newBytes,
+    ...(openCodeSkipped.length > 0 ? { openCodeSkipped } : {}),
+  };
 }
 
-// Their tree of the newest copy that has one, hard-linked into this copy.
+// What the earlier copy left out, plus the databases a carry dropped.
+function withDropped(
+  was: LeftOut | undefined,
+  dropped: string[],
+): LeftOut | undefined {
+  if (dropped.length === 0) return was;
+  return {
+    counts: {
+      ...was?.counts,
+      "not-cleaned": (was?.counts["not-cleaned"] ?? 0) + dropped.length,
+    },
+    names: [...(was?.names ?? []), ...dropped].slice(0, LEFT_OUT_NAMES),
+  };
+}
+
+// Their tree of the newest copy that has one, hard-linked into this copy,
+// without what a copy of today leaves out: a copy of an older release holds
+// OpenCode databases with their sign-ins, and a carry must not hand them on
+// from copy to copy.
 async function carry(
   source: MemberBackupSource,
   dir: string,
@@ -743,30 +915,51 @@ async function carry(
   const link = ctx.link ?? linkSync;
   const space = join(dir, MEMBER_SPACE);
   try {
-    const manifest = await readMemberManifest(previous.dir);
     const from = join(previous.dir, MEMBER_SPACE);
     mkdirSync(space, { mode: 0o700 });
     let files = 0;
     let bytes = 0;
+    let newBytes = 0;
+    const cleanRule = openCodeCleanRule();
+    const manifest: MemberManifestLine[] = [];
+    const dropped: string[] = [];
     const pace = pacer();
-    for (const line of manifest) {
+    for (const line of await readMemberManifest(previous.dir)) {
       await pace();
       if (!normalisedRel(line.p))
         throw new Error("their manifest has a bad path");
+      if (memberSpaceExcluded(line.p)) continue;
+      if (line.k === "f" && isOpenCodeDatabaseSideFile(line.p)) continue;
+      if (
+        line.k === "f" &&
+        isOpenCodeDatabase(line.p) &&
+        line.clean !== cleanRule
+      ) {
+        dropped.push(line.p);
+        continue;
+      }
+      manifest.push(line);
       if (line.k === "d") mkdirSync(join(space, line.p), { mode: 0o700 });
       else if (line.k === "f") {
-        link(join(from, line.p), join(space, line.p));
+        const size = line.s ?? 0;
+        if (
+          !(await linkOrCopy(link, join(from, line.p), join(space, line.p)))
+        ) {
+          newBytes += size;
+          ctx.checkSpace(size);
+        }
         files++;
-        bytes += line.s ?? 0;
+        bytes += size;
       }
     }
     await verifyMemberTree(space, manifest);
-    copyFileSync(
-      join(previous.dir, MEMBER_MANIFEST),
-      join(dir, MEMBER_MANIFEST),
-    );
-    chmodSync(join(dir, MEMBER_MANIFEST), 0o600);
+    await writeMemberManifest(dir, manifest);
     const was = previous.marker;
+    const leftOut = withDropped(was.leftOut, dropped);
+    if (dropped.length > 0)
+      console.warn(
+        `[backup] ${source.userId}: OpenCode databases left out of the carried copy, because ${previous.copyName} has them with their sign-ins: ${JSON.stringify(dropped)}`,
+      );
     writeMarker(dir, {
       userId: source.userId,
       osUser: source.osUser,
@@ -780,7 +973,7 @@ async function carry(
           ? previous.copyName
           : (was.carriedFrom ?? previous.copyName),
       reason,
-      ...(was.leftOut ? { leftOut: was.leftOut } : {}),
+      ...(leftOut ? { leftOut } : {}),
       ...(was.links ? { links: was.links } : {}),
     });
     return {
@@ -789,7 +982,8 @@ async function carry(
       reason,
       files,
       bytes,
-      newBytes: 0,
+      newBytes,
+      ...(dropped.length > 0 ? { openCodeSkipped: dropped } : {}),
     };
   } catch (err) {
     rmSync(space, { recursive: true, force: true });

@@ -1121,6 +1121,10 @@ Cosas que puedes hacer por él:
     "Última copia de seguridad {when}, correcta.",
   "settings.storage.lastBackupPartial":
     "Última copia de seguridad {when}, parcial: no copió los archivos de agentes de {members}.",
+  "settings.storage.lastBackupPartialOpenCode":
+    "Última copia de seguridad {when}, parcial: no copió las conversaciones de OpenCode de algunos agentes.",
+  "settings.storage.lastBackupAlsoOpenCode":
+    "Tampoco copió las conversaciones de OpenCode de algunos agentes.",
   "settings.storage.lastBackupFailed":
     "Última copia de seguridad {when} FALLIDA.",
   "settings.storage.lastBackupFailedWith":

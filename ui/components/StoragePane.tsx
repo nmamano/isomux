@@ -921,6 +921,15 @@ function BackupBlock({
               when: age(backup.lastRunAt),
               members: nameValues(backup.membersSkipped, language),
             })}
+            {backup.openCodeSkipped
+              ? ` ${t("settings.storage.lastBackupAlsoOpenCode")}`
+              : null}
+          </span>
+        ) : backup.ok && backup.openCodeSkipped ? (
+          <span style={{ color: "var(--orange-text)" }}>
+            {t("settings.storage.lastBackupPartialOpenCode", {
+              when: age(backup.lastRunAt),
+            })}
           </span>
         ) : backup.ok ? (
           t("settings.storage.lastBackupOk", {

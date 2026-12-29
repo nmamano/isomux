@@ -51,7 +51,7 @@ const GLOB = new RegExp(
 );
 
 const CREDENTIAL_NAMES = BACKEND_CREDENTIAL_PATHS.filter(
-  (entry) => entry.backup !== "keep",
+  (entry) => entry.backup !== "clean",
 ).map((entry) => entry.pattern);
 
 const LOCATIONS = [...REGENERABLE_LOCATIONS, ...MEMBER_SPACE_OWN_LOCATIONS].map(

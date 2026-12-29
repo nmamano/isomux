@@ -3,8 +3,8 @@ import { isAbsolute, resolve } from "path";
 // Backend login files are both protected from agent reads and omitted from
 // office backups. Keep the two consumers on this shared list: adding a backend
 // credential location must update both policies in the same change. An entry
-// with backup "keep" is only protected from agent reads: the backup keeps the
-// file, because it holds more than a login.
+// with backup "clean" is protected from agent reads, but not omitted: it holds
+// more than a login, so the backup writes it without its logins.
 //
 // The two consumers agree on the paths Isomux creates, not on every path. A
 // read regex accepts any prefix and matches one component with [^/]+. A tar
@@ -22,18 +22,23 @@ export type BackendCredentialPath = {
     | "opencode-login"
     | "opencode-mcp-login"
     | "opencode-database"
+    | "opencode-database-temp"
     | "opencode-isomux-config"
     | "opencode-server-record"
     | "browser-profile";
   pattern: RegExp;
 } & (
   | { backup?: undefined; archivePatterns: (stateRootName: string) => string[] }
-  | { backup: "keep" }
+  | { backup: "clean" }
 );
 
 function anywhere(stateRootName: string, suffix: string): string[] {
   return [`${stateRootName}/${suffix}`, `${stateRootName}/*/${suffix}`];
 }
+
+// An OpenCode database, or a side file that SQLite keeps beside it.
+export const OPENCODE_DATABASE_FILE =
+  /(^|\/)(?:\.local\/share\/opencode|opencode\/profiles\/[^/]+\/data\/opencode)\/opencode[^/]*\.db(?:-wal|-shm|-journal)?$/;
 
 export const BACKEND_CREDENTIAL_PATHS: readonly BackendCredentialPath[] = [
   {
@@ -101,12 +106,24 @@ export const BACKEND_CREDENTIAL_PATHS: readonly BackendCredentialPath[] = [
   // OpenCode 2 keeps every provider credential in its database
   // (opencode-v2.db; opencode.db is the version 1 file a profile keeps for a
   // rollback). The database also holds every OpenCode session, so a backup
-  // keeps it.
+  // takes it without the credentials (opencode-backup-clean.ts).
   {
     id: "opencode-database",
+    pattern: OPENCODE_DATABASE_FILE,
+    backup: "clean",
+  },
+  // A whole copy of a database, credentials included: opencode-v2.db.tmp of a
+  // profile's first OpenCode 2 start (start-server.ts), and the work files of
+  // a member's backup (member-backup-send.ts). A killed run can leave one.
+  {
+    id: "opencode-database-temp",
     pattern:
-      /(^|\/)(?:\.local\/share\/opencode|opencode\/profiles\/[^/]+\/data\/opencode)\/opencode[^/]*\.db(?:-wal|-shm)?$/,
-    backup: "keep",
+      /(^|\/)(?:\.local\/share\/opencode|opencode\/profiles\/[^/]+\/data\/opencode)\/opencode[^/]*\.db[^/]*\.tmp(?:-wal|-shm|-journal)?$/,
+    archivePatterns: (root) =>
+      [".tmp", ".tmp-*"].flatMap((end) => [
+        ...anywhere(root, `.local/share/opencode/opencode*.db*${end}`),
+        `${root}/opencode/profiles/*/data/opencode/opencode*.db*${end}`,
+      ]),
   },
   // The config Isomux writes for each OpenCode profile. Under OpenCode 1 it
   // carried the headers of the remote MCP servers Isomux registers

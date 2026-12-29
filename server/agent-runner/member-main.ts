@@ -8,6 +8,10 @@
 //   runner.js pty              the terminal sidecar (server/pty-sidecar.ts)
 //   runner.js opencode-helper  the OpenCode server helper
 //                              (server/backends/opencode/start-server.ts)
+//   runner.js opencode-clean <strip|rebuild> <source> <target>
+//                              one step of the backup's clean of an OpenCode
+//                              database (server/opencode-backup-clean.ts),
+//                              started by the entry backup-files
 //   runner.js app-sandbox [--probe] <spec>
 //                              the sandbox of a public app
 //                              (server/app-sandbox/run.ts)
@@ -81,11 +85,15 @@ if (verb === "runner") {
   // run.ts reads its own arguments from argv.
   process.argv.splice(2, 1);
   await import("../app-sandbox/run.ts");
+} else if (verb === "opencode-clean" && rest.length === 3) {
+  // The child reads its own arguments from argv.
+  process.argv.splice(2, 1);
+  await import("../opencode-backup-clean-child.ts");
 } else if (verb === "opencode-helper" && rest.length === 0) {
   await import("../backends/opencode/start-server.ts");
 } else {
   console.error(
-    "usage: runner.js runner --socket <path> --server-uid <uid> | entry <name> | pty | opencode-helper | app-sandbox [--probe] <spec>",
+    "usage: runner.js runner --socket <path> --server-uid <uid> | entry <name> | pty | opencode-helper | opencode-clean <step> <source> <target> | app-sandbox [--probe] <spec>",
   );
   process.exit(2);
 }
