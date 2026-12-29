@@ -43,15 +43,21 @@ async function startB(): Promise<Office & { token: string }> {
     rmSync(home, { recursive: true, force: true });
   };
   const reader = child.stdout.getReader();
+  const decoder = new TextDecoder();
   let out = "";
-  while (!out.includes("\n")) {
+  let line: string | undefined;
+  while (!line) {
     const { value, done } = await reader.read();
     if (done) throw new Error(`second office exited early: ${out}`);
-    out += new TextDecoder().decode(value);
+    out += decoder.decode(value, { stream: true });
+    // The office logs to stdout too: skip those lines. The part after the
+    // last line break is not a full line yet.
+    line = out
+      .split("\n")
+      .slice(0, -1)
+      .find((l) => l.startsWith("{"));
   }
   reader.releaseLock();
-  const line = out.split("\n").find((l) => l.startsWith("{"));
-  if (!line) throw new Error(`second office printed no JSON: ${out}`);
   const info = JSON.parse(line) as {
     port: number;
     origin: string;
