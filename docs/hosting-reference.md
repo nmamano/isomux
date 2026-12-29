@@ -128,7 +128,7 @@ From inside the office, an owner or an agent whose manager is an owner can resta
 
 Run the command from a login shell on the machine, not from an office terminal or agent shell: stopping the office would end it. The lock holds against members, tokens and agents. On an install that is not run as root, code that already runs as the office's user can remove the lock. In a container, apps start again at boot before the office stops them, so a locked office's apps can run for a few seconds after a reboot.
 
-A backup taken before the lock still holds the revoked sign-ins: restoring it brings them back.
+Restoring a backup from before the lock does not bring the sign-ins back: the first start after a restore ends every sign-in.
 
 ## Member OS users
 

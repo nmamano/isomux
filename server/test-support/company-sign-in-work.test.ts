@@ -9,16 +9,21 @@
 // LLM.
 
 import { afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
-import { createHmac } from "crypto";
 import { mintAgentToken } from "../identity/tokens.ts";
 import { companyStanding } from "../company-sign-in/accounts.ts";
 import { companyCheckTurn } from "../company-sign-in/check.ts";
 import { startOfficeCompanyChecks } from "../company-sign-in/office-checks.ts";
 import type { Standing } from "../company-sign-in/rules.ts";
 import * as managers from "../office-managers.ts";
-import { writeBot, writeRoutes } from "../telegram/store.ts";
-import { webhookRegistry } from "../webhooks/registry.ts";
-import type { AgentInfo, WebhookWire } from "../../shared/types.ts";
+import type { AgentInfo } from "../../shared/types.ts";
+import {
+  holdTimers,
+  nextSlot,
+  schedule,
+  scheduleTimer,
+  telegramGroup,
+  webhook,
+} from "./access-makers.ts";
 import { grantMemberAppRoom } from "./app-host-test-kit.ts";
 import {
   Browser,
@@ -46,7 +51,7 @@ afterEach(async () => {
 // Anna's office, with an agent of hers.
 async function annasOffice() {
   const sent = { discord: 0, push: 0 };
-  holdTimers();
+  undo.push(holdTimers());
   const o = await connectedOffice(["Anna"], newProvider(), {
     server: {
       fakeBackend: new FakeBackend({
@@ -115,28 +120,10 @@ const KINDS: Kind[] = [
     name: "a schedule",
     late: 0,
     async make(o) {
-      const job = managers.cronjobManager.addCronjob({
-        name: "Report",
-        schedule: { type: "interval", minutes: 5 },
-        prompt: "report",
-        cwd: o.srv.workDir,
-        agentType: "claude",
-        modelFamily: "opus",
-        effort: "medium",
-        permissionMode: "bypassPermissions",
-        username: "Anna",
-        userId: o.anna,
-      });
+      const job = schedule(o, o.anna);
       const tick = scheduleTimer();
       return {
-        once: async () => {
-          const now = managers.cronjobManager
-            .listCronjobs()
-            .find((one) => one.id === job.id)!;
-          // The slot can be past: the hold comes a day later.
-          later(Math.max(0, now.nextFireAt! - Date.now()) / 60_000 + 0.1);
-          tick();
-        },
+        once: async () => nextSlot(job.id, tick),
         done: () =>
           managers.cronjobManager
             .getRunsForCronjob(job.id)
@@ -173,36 +160,13 @@ const KINDS: Kind[] = [
     name: "a webhook",
     late: 0,
     async make(o) {
-      const r = await api(o.srv, "/api/webhooks", {
-        method: "POST",
-        session: o.sessions.Anna,
-        body: {
-          name: "builds",
-          scheme: "github-hmac-sha256",
-          rules: [{ event: "push", args: {} }],
-          target: { kind: "agent", agentId: o.agent.id },
-        },
-      });
-      expect(r.status).toBe(201);
-      const hook = r.body as unknown as WebhookWire;
-      const secret = webhookRegistry.readSecret(hook.id)!;
-      let n = 0;
+      const hook = await webhook(o, o.agent.id);
       let taken = 0;
       return {
         once: async () => {
-          const body = JSON.stringify({ n: ++n });
-          const res = await fetch(`${o.srv.baseUrl}/hooks/${hook.id}`, {
-            method: "POST",
-            headers: {
-              Connection: "close",
-              "Content-Type": "application/json",
-              "X-GitHub-Event": "push",
-              "X-Hub-Signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`,
-            },
-            body,
-          });
-          expect([202, 404]).toContain(res.status);
-          if (res.status === 202) taken += 1;
+          const status = await hook.call();
+          expect([202, 404]).toContain(status);
+          if (status === 202) taken += 1;
         },
         done: () => taken,
       };
@@ -259,26 +223,6 @@ const KINDS: Kind[] = [
     name: "a Telegram bridge",
     late: 1,
     async make(o) {
-      const chat = -1001234567890;
-      writeBot(o.srv.stateRoot, o.anna, {
-        id: "555000111",
-        username: "office_bot",
-        name: "Office",
-        token: "555000111:AAHtelegram-test-token-value-long-enough",
-        addedAt: 1,
-      });
-      writeRoutes(o.srv.stateRoot, o.anna, [
-        {
-          id: "t_1",
-          chat: String(chat),
-          name: "Family",
-          agentId: o.agent.id,
-          createdAt: 1,
-          replyMode: "ask",
-        },
-      ]);
-      const telegram = fakeTelegramApi();
-      undo.push(telegram.restore);
       let delivered = 0;
       const enqueue = o.srv.agentManager.enqueueMessage;
       const spy = spyOn(
@@ -289,59 +233,16 @@ const KINDS: Kind[] = [
         return enqueue(agentId, message);
       });
       undo.push(() => spy.mockRestore());
-      managers.telegramSupervisor.boot();
+      const group = telegramGroup(o, o.anna, o.agent.id);
+      undo.push(group.restore);
       let n = 0;
       return {
-        once: async () => {
-          n += 1;
-          telegram.queue([
-            {
-              update_id: n,
-              message: {
-                message_id: n,
-                date: 1,
-                chat: { id: chat, type: "supergroup", title: "Family" },
-                from: { id: 1, is_bot: false, first_name: "Dmitri" },
-                text: `line ${n}`,
-              },
-            },
-          ]);
-        },
+        once: async () => group.say(`line ${++n}`),
         done: () => delivered,
       };
     },
   },
 ];
-
-// The office's own timer of the schedules, which the harness does not start.
-// The manager keeps the timer functions of its boot, so holdTimers() comes
-// before the office. While `held` is set, a new timer goes there and never runs
-// by itself.
-let held: (() => void)[] | null = null;
-function holdTimers(): void {
-  for (const name of ["setTimeout", "setInterval"] as const) {
-    const real = globalThis[name] as (...args: unknown[]) => unknown;
-    const spy = spyOn(globalThis, name).mockImplementation(((
-      fn: () => void,
-      ...rest: unknown[]
-    ) => {
-      if (!held) return real(fn, ...rest);
-      if (name === "setInterval") held.push(fn);
-      return 0;
-    }) as never);
-    undo.push(() => spy.mockRestore());
-  }
-}
-function scheduleTimer(): () => void {
-  held = [];
-  try {
-    managers.cronjobManager.startCronjobScheduler();
-    expect(held).toHaveLength(1);
-    return held[0];
-  } finally {
-    held = null;
-  }
-}
 
 // A pause, and its end.
 const PAUSES: Record<

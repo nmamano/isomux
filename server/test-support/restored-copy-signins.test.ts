@@ -9,31 +9,33 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { mintApiToken, revokeApiToken } from "../api-tokens.ts";
 import { startAppSession, validateAppSession } from "../app-auth.ts";
 import { appRegistrationGeneration, appRegistry } from "../app-registry.ts";
 import { logoutBySessionHash } from "../auth.ts";
-import { runBackupOnceForTest } from "../backup.ts";
 import { STATE_ROOT } from "../config.ts";
-import { OFFICE_DATABASE } from "../audit-store.ts";
 import {
   endSignInsOfRestoredCopy,
   RESTORED_MARKER_FILE,
 } from "../restored-copy.ts";
 import { getUserByName } from "../users.ts";
 import { anAgentToken, registerApp } from "./app-host-test-kit.ts";
+import {
+  backupCopy,
+  restoreFromCopy,
+  type BackupCopy,
+} from "./restored-copy-fixture.ts";
 import { startTestServer, type TestServer } from "./harness.ts";
 
 let server: TestServer | null = null;
-let backupDir = "";
+let copy: BackupCopy | null = null;
 
 afterEach(async () => {
   await server?.stop();
   server = null;
-  if (backupDir) fs.rmSync(backupDir, { recursive: true, force: true });
-  backupDir = "";
+  copy?.remove();
+  copy = null;
 });
 
 const sha256 = (raw: string) => createHash("sha256").update(raw).digest("hex");
@@ -49,28 +51,6 @@ async function status(
   });
   await res.body?.cancel();
   return res.status;
-}
-
-// The runbook's restore, with the office stopped: the state root's entries
-// replaced by the copy's. The office database stays: this process holds it
-// open, and no sign-in lives in it.
-function restoreFromCopy(copy: string): void {
-  const keep = new Set(["", "-wal", "-shm"].map((e) => OFFICE_DATABASE + e));
-  for (const name of fs.readdirSync(STATE_ROOT))
-    if (!keep.has(name))
-      fs.rmSync(path.join(STATE_ROOT, name), { recursive: true, force: true });
-  const unpacked = fs.mkdtempSync(path.join(os.tmpdir(), "restored-unpack-"));
-  try {
-    const cp = Bun.spawnSync(["cp", "-a", copy, unpacked], { stderr: "pipe" });
-    expect(cp.stderr.toString()).toBe("");
-    expect(cp.exitCode).toBe(0);
-    const root = path.join(unpacked, path.basename(copy));
-    for (const name of fs.readdirSync(root))
-      if (!keep.has(name))
-        fs.renameSync(path.join(root, name), path.join(STATE_ROOT, name));
-  } finally {
-    fs.rmSync(unpacked, { recursive: true, force: true });
-  }
 }
 
 test("after a cp -a restore and its first boot, no sign-in from the copy works: session cookies, an API token and an app session", async () => {
@@ -117,17 +97,7 @@ test("after a cp -a restore and its first boot, no sign-in from the copy works: 
     app: true,
   });
 
-  backupDir = fs.mkdtempSync(path.join(os.tmpdir(), "restored-backups-"));
-  const name = await runBackupOnceForTest(
-    {
-      backupDir,
-      stateRootParent: path.dirname(STATE_ROOT),
-      stateRootName: path.basename(STATE_ROOT),
-      retention: 7,
-      minHeadroomBytes: 10,
-    },
-    { now: () => Date.now(), availableBytes: () => 1e12, diskBytes: () => 0 },
-  );
+  copy = await backupCopy();
 
   // Ended after the copy: the member signs out, the token is revoked.
   expect(await logoutBySessionHash(sha256(member.rawSessionId))).toBe("ok");
@@ -140,7 +110,7 @@ test("after a cp -a restore and its first boot, no sign-in from the copy works: 
   });
 
   await srv.stop();
-  restoreFromCopy(path.join(backupDir, name, path.basename(STATE_ROOT)));
+  restoreFromCopy(copy.root);
   expect(fs.existsSync(path.join(STATE_ROOT, RESTORED_MARKER_FILE))).toBe(true);
   // The first boot of the restored root.
   expect(endSignInsOfRestoredCopy(STATE_ROOT, new Date())).not.toBeNull();

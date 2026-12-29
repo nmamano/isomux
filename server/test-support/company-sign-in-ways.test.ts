@@ -12,33 +12,24 @@
 // type check. Zero LLM.
 
 import { afterEach, beforeAll, describe, expect, it } from "bun:test";
-import { appRegistry } from "../app-registry.ts";
 import { officeAuditStore } from "../audit-store.ts";
 import { companyCheckTurn } from "../company-sign-in/check.ts";
 import { companyStanding } from "../company-sign-in/accounts.ts";
 import { startOfficeCompanyChecks } from "../company-sign-in/office-checks.ts";
 import type { WayIn } from "../company-sign-in/rules.ts";
-import { EXTENSION_SOCKET_PATH } from "../browser-extension-service.ts";
-import { parsePairingKey } from "../../companion/office.ts";
-import { BROWSER_EXTENSION_PROTOCOL } from "../../shared/browser-extension-protocol.ts";
 import {
-  COMPUTER_PROTOCOL,
-  COMPUTER_SOCKET_PATH,
-} from "../../shared/computer-protocol.ts";
-import {
-  NAVIGATION_HEADERS,
-  TEST_APP_RESPONSE_HEADERS,
-  anAgentToken,
-  codeFromMint,
-  cookieValue,
-  grantMemberAppRoom,
-  mint,
-  raw,
-  registerApp,
-  spawnAgent,
-  withAppCookie,
-  wsConnect,
-} from "./app-host-test-kit.ts";
+  COMPUTER,
+  EXTENSION,
+  apiToken,
+  appSession,
+  asAnna,
+  ok,
+  pairing,
+  pairingCode,
+  stopTheApp,
+  type Credential,
+} from "./access-makers.ts";
+import { spawnAgent } from "./app-host-test-kit.ts";
 import {
   Browser,
   api,
@@ -48,21 +39,12 @@ import {
   newProvider,
   resetCompanyFixture,
   turnAfter,
-  until,
   warmUp,
 } from "./company-sign-in-fixture.ts";
-import { ORIGIN } from "./email-sign-in-fixture.ts";
 import { move, moveCode, pairedMove } from "./office-move-calls.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
-import type { TestServer } from "./harness.ts";
 
 type Office = Awaited<ReturnType<typeof connectedOffice>>;
-interface Credential {
-  // Uses it once more: "open", or how the office refused.
-  use(): Promise<unknown>;
-  // Opens a connection that stays, and returns how it ended.
-  connect?(): Promise<() => Promise<unknown>>;
-}
 interface Way {
   name: string;
   owner?: true;
@@ -78,190 +60,11 @@ interface Way {
   ends?: unknown;
 }
 
-let app: ReturnType<typeof Bun.serve> | null = null;
 beforeAll(warmUp, 30_000);
 afterEach(async () => {
-  await app?.stop(true);
-  app = null;
+  await stopTheApp();
   await resetCompanyFixture();
 });
-
-async function ok(r: Promise<{ status: number; body: unknown }>) {
-  const { status, body } = await r;
-  expect(status).toBeGreaterThanOrEqual(200);
-  expect(status).toBeLessThan(300);
-  return body as Record<string, unknown>;
-}
-const asAnna = (o: Office, method: string, path: string, body?: unknown) =>
-  api(o.srv, path, { method, session: o.sessions.Anna, body });
-
-// ---- Devices: a browser with the extension, a computer with the companion ----
-
-const HOST = new URL(ORIGIN).host;
-async function deviceSocket(srv: TestServer, path: string, hello: unknown) {
-  const ws = new WebSocket(`ws://127.0.0.1:${srv.port}${path}`, {
-    headers: {
-      Host: HOST,
-      ...(path === EXTENSION_SOCKET_PATH
-        ? { Origin: `chrome-extension://${"a".repeat(32)}` }
-        : {}),
-    },
-  } as unknown as string[]);
-  const frames: Record<string, unknown>[] = [];
-  let code: number | null = null;
-  ws.onmessage = (e) =>
-    void frames.push(JSON.parse(String(e.data)) as Record<string, unknown>);
-  ws.onclose = (e) => void (code = e.code);
-  ws.onopen = () => ws.send(JSON.stringify(hello));
-  const has = (kind: string) => frames.some((f) => f.kind === kind);
-  // The code, and whether a frame told the device to forget its pairing.
-  const ended = async () => {
-    await until(() => code !== null);
-    return has("refused") ? `refused ${code}` : code;
-  };
-  await until(() => has("ready") || has("paired") || code !== null);
-  const paired = frames.find((f) => f.kind === "paired");
-  return {
-    open: has("ready") || has("paired"),
-    credential: paired?.credential as string | undefined,
-    ended,
-    close: () => ws.close(),
-  };
-}
-interface Device {
-  path: string;
-  version: number;
-  code(o: Office): Promise<string>;
-}
-const EXTENSION: Device = {
-  path: EXTENSION_SOCKET_PATH,
-  version: BROWSER_EXTENSION_PROTOCOL,
-  code: async (o) =>
-    (await ok(asAnna(o, "POST", "/api/me/browser/pair", {}))).code as string,
-};
-const COMPUTER: Device = {
-  path: COMPUTER_SOCKET_PATH,
-  version: COMPUTER_PROTOCOL,
-  code: async (o) => {
-    const { key } = await ok(asAnna(o, "POST", "/api/me/computer/pair", {}));
-    return parsePairingKey(String(key))!.code;
-  },
-};
-const hello = (
-  o: Office,
-  { path, version }: Device,
-  by: { code: string } | { credential: string },
-) => deviceSocket(o.srv, path, { kind: "hello", version, ...by });
-
-async function pairing(o: Office, device: Device): Promise<Credential> {
-  const first = await hello(o, device, { code: await device.code(o) });
-  const credential = first.credential!;
-  expect(typeof credential).toBe("string");
-  first.close();
-  return {
-    use: async () => {
-      const s = await hello(o, device, { credential });
-      if (!s.open) return s.ended();
-      s.close();
-      return "open";
-    },
-    connect: async () => {
-      const s = await hello(o, device, { credential });
-      expect(s.open).toBe(true);
-      return s.ended;
-    },
-  };
-}
-async function pairingCode(o: Office, device: Device): Promise<Credential> {
-  const code = await device.code(o);
-  return {
-    use: async () => {
-      const s = await hello(o, device, { code });
-      if (!s.open) return s.ended();
-      s.close();
-      return "open";
-    },
-  };
-}
-
-// ---- The rest ----
-
-async function apiToken(o: Office): Promise<Credential> {
-  const { token } = await ok(
-    asAnna(o, "POST", "/api/me/api-tokens", { name: "CI", expiresInDays: 30 }),
-  );
-  const get = async (bearer: string) => {
-    const res = await fetch(`${o.srv.baseUrl}/api/me/api-token-inbox/drain`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${bearer}`, Connection: "close" },
-    });
-    return { status: res.status, text: await res.text() };
-  };
-  return {
-    use: async () => {
-      const { status, text } = await get(String(token));
-      if (status === 200) return "open";
-      // The answer says that this token is good, so nobody makes a new one.
-      const unknown = await get("isomux_pat_unknown");
-      expect(unknown.status).toBe(401);
-      return [status, text === unknown.text ? "unknown token" : "says why"];
-    },
-    connect: async () => {
-      const s = await o.srv.connectWs("", {
-        cookieHeader: "",
-        headers: { Authorization: `Bearer ${String(token)}`, Origin: "" },
-      });
-      let code: number | null = null;
-      s.raw.addEventListener("close", (e) => (code = e.code));
-      return async () => {
-        await until(() => code !== null);
-        return code;
-      };
-    },
-  };
-}
-
-async function appSession(o: Office): Promise<Credential> {
-  if (!appRegistry.get("hello")) {
-    await registerApp(o.srv, await anAgentToken(o.srv), "hello");
-    grantMemberAppRoom(o.srv, "Anna");
-  }
-  const { hostLabel, port } = appRegistry.get("hello")!;
-  app ??= Bun.serve({
-    port,
-    hostname: "127.0.0.1",
-    fetch(req, server) {
-      if (server.upgrade(req, { data: undefined })) return;
-      return new Response("the app", { headers: TEST_APP_RESPONSE_HEADERS });
-    },
-    websocket: { message() {} },
-  });
-  const host = `${hostLabel}.${HOST}`;
-  const minted = await mint(o.srv, `?app=${hostLabel}&r=%2F`, {
-    rawSessionId: o.sessions.Anna,
-  });
-  const cookie = cookieValue(
-    await raw(o.srv.port, {
-      host,
-      path: `/__isomux/auth?code=${encodeURIComponent(codeFromMint(minted))}`,
-      headers: NAVIGATION_HEADERS,
-    }),
-  );
-  return {
-    use: async () => {
-      const res = await raw(o.srv.port, {
-        host,
-        headers: { ...NAVIGATION_HEADERS, ...withAppCookie(cookie) },
-      });
-      return res.body === "the app" ? "open" : res.status;
-    },
-    connect: async () => {
-      const c = await wsConnect(o.srv.port, { host, cookie });
-      if (!c.ok) throw new Error(`no app socket: ${c.response.status}`);
-      return async () => (await c.client.next()).kind !== "text";
-    },
-  };
-}
 
 // The session of the same way in, or the file that has its cases.
 const WAYS: Record<WayIn, Way[] | string> = {

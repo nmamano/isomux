@@ -33,7 +33,8 @@ async function moveCall(
   });
   return {
     status: res.status,
-    body: (await res.json()) as Record<string, unknown>,
+    // A locked office answers with a page.
+    body: (await res.json().catch(() => ({}))) as Record<string, unknown>,
   };
 }
 const NOWHERE = { release: null, commit: null, homePath: "/nowhere" };

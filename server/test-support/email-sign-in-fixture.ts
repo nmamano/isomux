@@ -241,6 +241,26 @@ export const hasEmailForm = (html: string) =>
   /<form[^>]*action="\/auth\/email-link"/.test(html) &&
   /<input[^>]*name="email"/.test(html);
 
+// The office's mail account.
+export async function putMail(
+  srv: TestServer,
+  owner: SeededIdentity,
+): Promise<void> {
+  const m = await api(srv, "/api/mail-settings", {
+    method: "PUT",
+    session: owner.rawSessionId,
+    body: {
+      host: "127.0.0.1",
+      port: 2525,
+      tls: "none",
+      user: "office@example.com",
+      password: "pw-SECRET-7f3a91",
+      from: "office@example.com",
+    },
+  });
+  if (m.status !== 200) throw new Error(`mail PUT: ${m.status}`);
+}
+
 // Owner Morgan with a confirmed address, mail set up, a configured Public
 // URL, and (unless off) the switch on. trustedProxy lands in
 // office-config.json before the restart that reads it. `server` goes to
@@ -280,19 +300,7 @@ export async function office(
   }
   capture();
   if (opts.mail !== false) {
-    const m = await api(srv, "/api/mail-settings", {
-      method: "PUT",
-      session: owner.rawSessionId,
-      body: {
-        host: "127.0.0.1",
-        port: 2525,
-        tls: "none",
-        user: "office@example.com",
-        password: "pw-SECRET-7f3a91",
-        from: "office@example.com",
-      },
-    });
-    if (m.status !== 200) throw new Error(`mail PUT: ${m.status}`);
+    await putMail(srv, owner);
   }
   if (opts.mail !== false && opts.publicUrl !== false) {
     await setEmail(srv, owner, "Morgan", "morgan@example.com");
