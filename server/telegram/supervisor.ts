@@ -134,7 +134,8 @@ export interface TelegramSupervisor {
   boot(): void;
   status(userId: string): TelegramBot | null;
   // Validates the token with getMe, stores it, and starts the loop. Throws
-  // MemberClosedError for a member who is being removed.
+  // MemberClosedError for a member who is being removed, and rejects when a
+  // disconnect came meanwhile.
   connect(userId: string, token: string): Promise<TelegramBot>;
   disconnect(userId: string): void;
   // The member's pause begins: the loop ends and nothing is delivered or sent.
@@ -189,6 +190,8 @@ export function createTelegramSupervisor(
   const paused = new Set<string>();
   const isPaused = (userId: string) =>
     paused.has(userId) || deps.paused(userId);
+  // Bumped by disconnect: a connect that waits for getMe stops.
+  const disconnects = new Map<string, number>();
   const apiFor = deps.api ?? ((token: string) => createTelegramApi(token));
 
   function botView(member: MemberRuntime): TelegramBot {
@@ -370,9 +373,12 @@ export function createTelegramSupervisor(
 
     async connect(userId, token) {
       const api = apiFor(token);
+      const before = disconnects.get(userId);
       const me = await api.getMe();
       // The member's removal can have dropped their bot meanwhile.
       assertMemberOpen(userId);
+      if (disconnects.get(userId) !== before)
+        throw new Error("the bot was disconnected");
       if (isPaused(userId))
         throw new Error("company sign-in paused the member");
       const bot: StoredTelegramBot = {
@@ -398,6 +404,7 @@ export function createTelegramSupervisor(
     },
 
     disconnect(userId) {
+      disconnects.set(userId, (disconnects.get(userId) ?? 0) + 1);
       retire(userId);
       records.delete(userId);
       removeBot(deps.stateRoot, userId);

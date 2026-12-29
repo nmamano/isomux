@@ -5046,6 +5046,8 @@ export const zh: Catalog = {
   "systemEntries.scheduleRun.oldHost":
     "此运行无法继续，因为它的定时任务现在使用另一个系统用户或文件夹。",
   "systemEntries.scheduleRun.jobDeleted": "运行已停止：定时任务已删除。",
+  "systemEntries.scheduleRun.memberRemoved":
+    "运行已停止：{member} 已从办公室移除。",
   "systemEntries.scheduleRun.sendFailed": "发送失败：{error}",
   "systemEntries.scheduleRun.commandStartFailed": "无法启动命令：{error}",
   "systemEntries.scheduleRun.agentUnreachable":

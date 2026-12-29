@@ -27,7 +27,7 @@
     {
       "path": "server/auth/refusal.ts",
       "symbols": {
-        "revokeSignIns": "47f40385c00096c8927a7bfd14c836287873ad12d1fbeb85fdf4f12a85d1ce88"
+        "revokeSignIns": "968da19456d499d05dc38fbd84dafa2cf310f34b0ee1f4c8f67d51ba0121534c"
       }
     },
     {
@@ -49,7 +49,7 @@
       "path": "server/office-users-routes.ts",
       "symbols": {
         "closedForRemoval": "a98934af14ac6aa76194d742fb0fbc3a74d720f3dd7435baa164853183028ef2",
-        "createUsersRoutes": "223f20299ad58402c76ee8be7e01ea5b53cfdd289ab57d847df720a1766f7276"
+        "createUsersRoutes": "8f330e4f0efd1803bd3dd9707a6909bb768702c0c863b94f8123a46fb9b5f4dc"
       }
     },
     {

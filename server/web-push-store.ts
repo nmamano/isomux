@@ -210,6 +210,14 @@ export class WebPushUnavailableError extends Error {
   }
 }
 
+// `stillAllowed` of an upsert said no.
+export class PushDeviceRefusedError extends Error {
+  constructor() {
+    super("the device is not allowed any more");
+    this.name = "PushDeviceRefusedError";
+  }
+}
+
 export interface WebPushStore {
   // The key pair, made and saved on first use.
   vapid(): Promise<VapidKeys>;
@@ -217,7 +225,12 @@ export interface WebPushStore {
   get(id: string): PushDeviceRecord | null;
   // Save the device for this member. The same endpoint saved by another
   // member moves to this one: a device belongs to who turned it on last.
-  upsert(userId: string, input: PushDeviceInput): Promise<PushDeviceRecord>;
+  // `stillAllowed` is asked in the step of the write; a no rejects.
+  upsert(
+    userId: string,
+    input: PushDeviceInput,
+    stillAllowed?: () => boolean,
+  ): Promise<PushDeviceRecord>;
   // False when the member has no device with this id.
   remove(userId: string, id: string): boolean;
   removeMember(userId: string): void;
@@ -289,10 +302,11 @@ export function createWebPushStore(
       return file.devices.find((d) => d.id === id) ?? null;
     },
 
-    async upsert(userId, input) {
+    async upsert(userId, input, stillAllowed) {
       ensureAvailable();
       const id = await pushDeviceId(input.endpoint);
       assertMemberOpen(userId);
+      if (stillAllowed && !stillAllowed()) throw new PushDeviceRefusedError();
       const record: PushDeviceRecord = {
         id,
         userId,

@@ -32,12 +32,13 @@ export interface RevokeSignInsResult<T> {
 }
 
 // Admin revoke: the member's sessions, unused links and those that they made for
-// others, sign-in email and, through `alsoInside` (the paired devices with their
-// pending codes, and the office move that they began), in ONE mutex section, so no accept, mint or pairing lands between the steps. The
-// email goes too: a stolen owner session can set its own address and sign in
-// by email after the revoke. It must stay synchronous: the pairing and email
-// stores are not under this mutex, and an await here would let a pair request
-// or an address change in between. A failed links or email write still runs
+// others, sign-in email and, through `alsoInside`, what the office has for them
+// (server/office-sign-out.ts), in ONE mutex section, so no accept, mint or
+// pairing lands between the steps. The email goes too: a stolen owner session
+// can set its own address and sign in by email after the revoke. It must stay
+// synchronous: the stores of the office and the email store are not under this
+// mutex, and an await here would let a pair request or an address change in
+// between. A failed links or email write still runs
 // the later steps.
 export async function revokeSignIns<T>(
   user: { id: string; name: string },
@@ -61,6 +62,8 @@ export async function revokeSignIns<T>(
       email.saved = false;
       console.error(`[auth] revokeSignIns: the sign-in email write failed`);
     }
+    // Before the disconnect: that can end a hold, and what waited then goes out.
+    const inside = alsoInside();
     const companyAccount = { removed: false, saved: true };
     try {
       companyAccount.removed = disconnectCompanyAccount(user.id);
@@ -74,7 +77,7 @@ export async function revokeSignIns<T>(
       linksSaved,
       email,
       companyAccount,
-      inside: alsoInside(),
+      inside,
     };
   });
 }

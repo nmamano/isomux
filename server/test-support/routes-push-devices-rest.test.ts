@@ -10,12 +10,15 @@
 // Seam: startTestServer() with stub pagerFetch and webPushFetch. Zero LLM,
 // no push service.
 
-import { describe, it, expect, afterEach } from "bun:test";
+import { describe, it, expect, afterEach, spyOn } from "bun:test";
 import { readFileSync, statSync } from "fs";
 import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
+import { evictSessionsForUserId } from "../auth.ts";
+import { webPushStore } from "../office-managers.ts";
+import * as webPushCrypto from "../web-push-crypto.ts";
 import { base64UrlDecode, base64UrlEncode } from "../../shared/web-push.ts";
 import type {
   ApiTokenCreateRes,
@@ -266,5 +269,37 @@ describe("push devices REST: delivery", () => {
     await waitFor(() => pushed.length > 0);
     expect(pushed).toEqual([ENDPOINT]);
     expect(discord).toHaveLength(0);
+  });
+});
+
+describe("push devices REST: a session that ends while its device is added", () => {
+  it("is refused as signed out, and the device is not saved", async () => {
+    const { srv, mia } = await office();
+    const miaId = getUserByName("Mia")!.id;
+    const reached = Promise.withResolvers<void>();
+    const go = Promise.withResolvers<void>();
+    const real = webPushCrypto.isP256PublicKey;
+    const check = spyOn(webPushCrypto, "isP256PublicKey").mockImplementation(
+      async (key) => {
+        reached.resolve();
+        await go.promise;
+        return real(key);
+      },
+    );
+    try {
+      const adding = api(srv, "/api/users/Mia/push-devices", {
+        method: "POST",
+        rawSessionId: mia.rawSessionId,
+        body: SUBSCRIBE,
+      });
+      await reached.promise;
+      await evictSessionsForUserId(miaId);
+      go.resolve();
+      expect((await adding).status).toBe(401);
+    } finally {
+      go.resolve();
+      check.mockRestore();
+    }
+    expect(webPushStore.list(miaId)).toEqual([]);
   });
 });

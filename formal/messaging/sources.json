@@ -91,7 +91,7 @@
     {
       "path": "server/telegram/supervisor.ts",
       "symbols": {
-        "createTelegramSupervisor": "c57b25f02f54bd4f784fb4f6c2feed7ce1fac60af0cbc86fbaa813e7bb656993"
+        "createTelegramSupervisor": "f249ac6bbafb492cfab63518414cd688b4ca21ab780fb3befda6fef6cec846f5"
       }
     },
     {
@@ -130,7 +130,7 @@
     {
       "path": "server/office-users-routes.ts",
       "symbols": {
-        "createUsersRoutes": "223f20299ad58402c76ee8be7e01ea5b53cfdd289ab57d847df720a1766f7276",
+        "createUsersRoutes": "8f330e4f0efd1803bd3dd9707a6909bb768702c0c863b94f8123a46fb9b5f4dc",
         "createUsersRoutes.giveBackFromHeir": "a63260c8f5534f9db7e0e175e22094407cb4ab33770afd973881769b7a70cafa"
       }
     },
@@ -143,7 +143,7 @@
     {
       "path": "server/whatsapp/supervisor.ts",
       "symbols": {
-        "createWhatsAppSupervisor.unlink": "82f93c31b9ec3b4e36607b027b178e90f402c2c925906b9d2ca0ece809373eab"
+        "createWhatsAppSupervisor.unlink": "c09979c3a4529785fd82d77da76bd00cb71541017d234415072e51735b3c8856"
       }
     },
     {
@@ -155,7 +155,7 @@
     {
       "path": "server/discord/supervisor.ts",
       "symbols": {
-        "createDiscordSupervisor.removeRecord": "6019e3aaba7c44639b48f584069f2156c432de62c20ba91064d21b4123f8c034",
+        "createDiscordSupervisor.removeRecord": "57290faeb08cb5d47563a7c84a4404144df1efb37935680cde3a708eafd7d37b",
         "createDiscordSupervisor.onEvent": "602b75524b26a1cb5f748382d60d02e863c958b3f0a6b6268c697893f66379d9",
         "createDiscordSupervisor.makeView": "6e8916d18c2454159f6daa3173e383031a810000b21d3dd818f3f1c841544d5a"
       }

@@ -2,7 +2,7 @@
 
 Status: approved by Nil on 2026-10-03 (Option 1 with Option 1b). Implemented in task 636901c1.
 
-Task 78733adf slice 5a added three operator verbs for the same callers: `/admin/sign-in-link` (any user; owner 15 min, member 3 days), `/admin/message` (as from the agent's current manager, with that member's pack limits, never answering a pending prompt) and `/admin/revoke` (every session, fail closed, the unused links, also those they made for others, the office move they began, and the paired browsers and computers with their pending codes, in one auth mutex section since task 7dfadcb8, and the sign-in email since task d8c886bc; agents and API tokens stay). The member OS user verbs answer root only.
+Task 78733adf slice 5a added three operator verbs for the same callers: `/admin/sign-in-link` (any user; owner 15 min, member 3 days), `/admin/message` (as from the agent's current manager, with that member's pack limits, never answering a pending prompt) and `/admin/revoke` (every session, fail closed, the unused links, also those they made for others, the office move they began, and the paired browsers and computers with their pending codes, in one auth mutex section since task 7dfadcb8, the sign-in email since task d8c886bc, and the notification devices, the page webhook and the chat bridges, which `server/office-sign-out.ts` ends; agents, API tokens, webhooks, schedules and scheduled messages stay, and the answer counts the tokens and the webhooks that are on). The member OS user verbs answer root only.
 
 ## Problem
 

@@ -74,6 +74,23 @@ export interface AdminSocketDeps {
   // that paired with it. Runs beside revokeDevices, so it is synchronous too.
   // `saved: false`: the move is still open.
   endMove(userId: string): { ended: boolean; saved: boolean };
+  // Remove the devices where the member turned on notifications, and the
+  // Discord webhook that gets their pages. Beside revokeDevices, synchronous.
+  // `devices` and `pageWebhook` say what there was. `saved: false`: a write
+  // failed, and what is left still gets them.
+  endNotifications(userId: string): {
+    devices: number;
+    pageWebhook: boolean;
+    saved: boolean;
+  };
+  // Disconnect the member's Telegram bot, Discord bots and WhatsApp, with
+  // their chats. Beside revokeDevices, synchronous: the processes and the
+  // WhatsApp logout end after it. `count`: what there was. `saved: false`: one
+  // of them still works, or comes back at a restart.
+  endChatBridges(userId: string): { count: number; saved: boolean };
+  // The member's webhooks that are on: they stay. Null when the webhooks
+  // cannot be read. Never throws.
+  webhooksOn(userId: string): number | null;
 }
 
 export interface AdminSocketOptions {
@@ -460,11 +477,13 @@ export async function handleAdminMessage(
 // POST /admin/revoke {name}: ends every browser session of the user (every
 // device, the last owner's too: root can mint a new link at once), removes
 // their unused sign-in links and those that they made for others, their
-// sign-in email, paired browsers and computers and pending pairing codes, ends
-// the office move that they began, and disconnects their company account, in
-// one auth mutex section (revokeSignIns). Agents and API tokens stay; the
-// answer counts the live tokens and says whether an email was removed, a move
-// ended and a company account was disconnected.
+// sign-in email, paired browsers and computers and pending pairing codes, the
+// devices and the Discord webhook that get their pages, and their chat
+// bridges, ends the office move that they began, and disconnects their company
+// account, in one auth mutex section (revokeSignIns). Agents, API tokens,
+// webhooks, schedules and scheduled messages stay: other services depend on
+// them. The answer counts what ended, the live tokens and the webhooks that are
+// on (null when they cannot be read).
 export async function handleRevoke(
   body: unknown,
   deps: AdminSocketDeps | undefined,
@@ -484,9 +503,26 @@ export async function handleRevoke(
     await revokeSignIns(user, () => ({
       devices: deps?.revokeDevices(user.id) ?? { count: 0, saved: true },
       move: deps?.endMove(user.id) ?? { ended: false, saved: true },
+      notifications: deps?.endNotifications(user.id) ?? {
+        devices: 0,
+        pageWebhook: false,
+        saved: true,
+      },
+      bridges: deps?.endChatBridges(user.id) ?? { count: 0, saved: true },
     }));
-  const devices = inside.devices.count;
-  const move = inside.move.ended;
+  const answer = {
+    sessions: sessions.count,
+    links,
+    devices: inside.devices.count,
+    notificationDevices: inside.notifications.devices,
+    pageWebhook: inside.notifications.pageWebhook,
+    chatBridges: inside.bridges.count,
+    move: inside.move.ended,
+    email: email.removed,
+    companyAccount: companyAccount.removed,
+    apiTokens,
+    webhooks: deps ? deps.webhooksOn(user.id) : null,
+  };
   recordAudit({
     actor: ADMIN_ACTOR,
     operation: "admin.revoke",
@@ -500,17 +536,13 @@ export async function handleRevoke(
     !email.saved ||
     !companyAccount.saved ||
     !inside.devices.saved ||
-    !inside.move.saved
+    !inside.move.saved ||
+    !inside.notifications.saved ||
+    !inside.bridges.saved
   )
     return jsonResponse(500, {
       ok: false,
-      sessions: sessions.count,
-      links,
-      devices,
-      move,
-      email: email.removed,
-      companyAccount: companyAccount.removed,
-      apiTokens,
+      ...answer,
       error: [
         sessions.saved
           ? "Signed out."
@@ -534,19 +566,20 @@ export async function handleRevoke(
           : [
               "The office move they began could not be ended, so it still works.",
             ]),
+        ...(inside.notifications.saved
+          ? []
+          : [
+              "The notification devices or the page webhook could not be removed, so they still get this person's pages.",
+            ]),
+        ...(inside.bridges.saved
+          ? []
+          : [
+              "A chat bridge (Telegram, Discord or WhatsApp) could not be removed, so it still works or comes back at a restart.",
+            ]),
         "Run the command again.",
       ].join(" "),
     });
-  return jsonResponse(200, {
-    ok: true,
-    sessions: sessions.count,
-    links,
-    devices,
-    move,
-    email: email.removed,
-    companyAccount: companyAccount.removed,
-    apiTokens,
-  });
+  return jsonResponse(200, { ok: true, ...answer });
 }
 
 export const ADMIN_ACTOR = {

@@ -5514,6 +5514,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "This run cannot continue, because its schedule has another OS user or folder now.",
   "systemEntries.scheduleRun.jobDeleted":
     "Run stopped: the schedule was deleted.",
+  "systemEntries.scheduleRun.memberRemoved":
+    "Run stopped: {member} was removed from the office.",
   "systemEntries.scheduleRun.sendFailed": "Failed to send: {error}",
   "systemEntries.scheduleRun.commandStartFailed":
     "Cannot start the command: {error}",

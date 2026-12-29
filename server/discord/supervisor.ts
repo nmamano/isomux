@@ -159,6 +159,12 @@ export interface DiscordSupervisor {
   // starts them again. The last call wins, whatever a stop takes.
   pause(userId: string): void;
   resume(userId: string): void;
+  // The operator signs the member out: all of their bots end now, in this
+  // step, and a connect that waits does not land. The children stop after it.
+  // `count`: what was stored, also when no record of it runs. `saved: false`:
+  // the files stay, so it comes back at a restart. The member can connect
+  // again at once. Never throws.
+  endMember(userId: string): { count: number; saved: boolean };
   // The member was deleted: every bot stops and the directory goes.
   removeMember(userId: string): Promise<void>;
   shutdown(): Promise<void>;
@@ -190,7 +196,7 @@ interface ChildRecord {
   // without one.
   closeCode: number | undefined;
   exited: boolean;
-  // A pause stops it: its exit is no failure.
+  // A pause or endMember stops it: its exit is no failure.
   ending: boolean;
   exitWaiters: (() => void)[];
   rssTimer: unknown;
@@ -283,6 +289,11 @@ export function createDiscordSupervisor(
   const paused = new Set<string>();
   const isPaused = (userId: string) =>
     paused.has(userId) || deps.paused(userId);
+  // Bumped by endMember: a connect that waits for the token check stops.
+  const ends = new Map<string, number>();
+  // The children that endMember stops, until each one ended: their records are
+  // out of the map.
+  const stopping = new Set<Promise<void>>();
 
   const redact = (text: string) => scrubText(text, patterns);
 
@@ -616,12 +627,33 @@ export function createDiscordSupervisor(
     return r;
   }
 
-  async function removeRecord(r: BotRecord): Promise<void> {
-    r.phase = { kind: "removed" };
-    await stopChild(r);
-    bots.delete(recordKey(r.userId, r.stored.id));
+  // Takes the bot out of the map. False when endMember did it already: the map
+  // can hold a new record of the same bot by now.
+  function dropRecord(r: BotRecord): boolean {
+    const key = recordKey(r.userId, r.stored.id);
+    if (bots.get(key) !== r) return false;
+    bots.delete(key);
     refreshPatterns();
     hook("a bot removal", (h) => h.onBotRemoved(r.userId, r.stored.id));
+    return true;
+  }
+
+  async function removeRecord(r: BotRecord): Promise<boolean> {
+    r.phase = { kind: "removed" };
+    await stopChild(r);
+    return dropRecord(r);
+  }
+
+  function endRecord(r: BotRecord): void {
+    r.phase = { kind: "removed" };
+    if (r.child) r.child.ending = true;
+    dropRecord(r);
+    const stop = stopChild(r)
+      .catch(() =>
+        console.error("[discord] the child of an ended bot did not stop"),
+      )
+      .finally(() => stopping.delete(stop));
+    stopping.add(stop);
   }
 
   // The same bot again: a new token, and a new child once the old one ended.
@@ -744,6 +776,13 @@ export function createDiscordSupervisor(
     code: "disconnected",
     error: "company sign-in paused the member",
   };
+  // One that a disconnect or endMember overtook.
+  const DISCONNECTED: DiscordConnectResult = {
+    ok: false,
+    status: 409,
+    code: "disconnected",
+    error: "the bot was disconnected",
+  };
 
   return {
     async boot() {
@@ -766,9 +805,11 @@ export function createDiscordSupervisor(
           error: "token is required",
         };
       token = token.trim();
+      const before = ends.get(userId);
       const me = await deps.rest.me(token);
       // The removal can have dropped the member's bots meanwhile.
       assertMemberOpen(userId);
+      if (ends.get(userId) !== before) return DISCONNECTED;
       if (!me.ok)
         return {
           ok: false,
@@ -802,13 +843,7 @@ export function createDiscordSupervisor(
         if (existing.phase.kind !== "removed")
           await replaceToken(existing, token, me.name);
         assertMemberOpen(userId);
-        if (existing.phase.kind === "removed")
-          return {
-            ok: false,
-            status: 409,
-            code: "disconnected",
-            error: "the bot was disconnected",
-          };
+        if (existing.phase.kind === "removed") return DISCONNECTED;
         if (isPaused(userId)) return PAUSED;
         return { ok: true, bot: botOf(existing) };
       }
@@ -834,7 +869,8 @@ export function createDiscordSupervisor(
     async disconnect(userId, botId) {
       const r = bots.get(recordKey(userId, botId));
       if (!r) return false;
-      await removeRecord(r);
+      // endMember came meanwhile: the files are gone, or a newer bot's.
+      if (!(await removeRecord(r))) return true;
       writeBots(
         deps.stateRoot,
         userId,
@@ -868,6 +904,22 @@ export function createDiscordSupervisor(
       }
     },
 
+    endMember(userId) {
+      ends.set(userId, (ends.get(userId) ?? 0) + 1);
+      const count = readBots(deps.stateRoot, userId).length;
+      for (const r of membersBots(userId))
+        guard("the end of a bot", () => endRecord(r));
+      let saved = true;
+      try {
+        removeDiscordMember(deps.stateRoot, userId);
+      } catch {
+        saved = false;
+        console.error("[discord] a member's Discord directory was not removed");
+      }
+      emit(userId);
+      return { count, saved };
+    },
+
     async removeMember(userId) {
       await Promise.all(membersBots(userId).map((r) => removeRecord(r)));
       try {
@@ -880,7 +932,10 @@ export function createDiscordSupervisor(
     async shutdown() {
       hook("the shutdown", (h) => h.onShutdown());
       shuttingDown = true;
-      await Promise.all([...bots.values()].map((r) => stopChild(r)));
+      await Promise.all([
+        ...stopping,
+        ...[...bots.values()].map((r) => stopChild(r)),
+      ]);
     },
 
     guilds(userId, botId) {

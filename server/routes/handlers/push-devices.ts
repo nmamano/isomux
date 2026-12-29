@@ -8,6 +8,7 @@
 // LEAF over the executor, the web push store and the delivery service.
 
 import {
+  authorizeAtWrite,
   ok,
   fail,
   noContent,
@@ -70,8 +71,19 @@ export function pushDevicesHandlers(
       if (!(await isP256PublicKey(parsed.input.p256dh))) {
         return fail(422, "invalid_request", "keys.p256dh is not on P-256");
       }
-      const record = await deps.store.upsert(userId, parsed.input);
-      return ok(toPushDevice(record));
+      const atWrite = authorizeAtWrite(ctx);
+      try {
+        const record = await deps.store.upsert(
+          userId,
+          parsed.input,
+          atWrite.stillAllowed,
+        );
+        return ok(toPushDevice(record));
+      } catch (err) {
+        const refused = atWrite.refusal();
+        if (refused) return refused;
+        throw err;
+      }
     },
 
     "pushDevices.remove": (ctx) => {

@@ -81,6 +81,27 @@ describe("web push store: devices", () => {
   });
 });
 
+describe("web push store: a caller who loses the right while the save waits", () => {
+  it("saves nothing, and a device of before stays as it was", async () => {
+    const store = createWebPushStore(createWebPushFilePersistence(tmp()));
+    let allowed = true;
+    const before = await store.upsert("u-a", device(1), () => allowed);
+    // The save waits for the hash of the endpoint.
+    const same = store.upsert("u-b", device(1), () => allowed);
+    const other = store.upsert("u-a", device(2), () => allowed);
+    allowed = false;
+    for (const saving of [same, other])
+      expect(
+        await saving.then(
+          () => "saved",
+          () => "refused",
+        ),
+      ).toBe("refused");
+    expect(store.list("u-a")).toEqual([before]);
+    expect(store.list("u-b")).toEqual([]);
+  });
+});
+
 describe("web push store: load posture", () => {
   it("moves a bad file aside and starts empty", async () => {
     const path = tmp();

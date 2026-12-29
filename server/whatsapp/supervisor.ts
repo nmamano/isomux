@@ -45,6 +45,7 @@ import {
   listMemberFiles,
   readChatTimes,
   readLink,
+  removeLinkFiles,
   removeMemberDir,
   removeSession,
   writeChatTimes,
@@ -166,6 +167,12 @@ export interface WhatsAppSupervisor {
   // starts the bridge again. The last call wins, whatever a stop takes.
   pause(userId: string): void;
   resume(userId: string): void;
+  // The operator signs the member out: all of their WhatsApp ends now, in this
+  // step, and a link in progress does not land. The logout runs after it.
+  // `count`: the stored link, also when no record of it runs. `saved: false`:
+  // the link's file stays, so it comes back at a restart. The member can connect
+  // again at once. Never throws.
+  endMember(userId: string): { count: number; saved: boolean };
   // The member was deleted: the same as unlink.
   removeMember(userId: string): Promise<void>;
   shutdown(): Promise<void>;
@@ -222,10 +229,14 @@ interface MemberRecord {
   // Failure times within WHATSAPP_FAILURE_WINDOW_MS.
   failures: number[];
   lastCodeAt: number | null;
-  // An unlink or a shutdown is ending the child: its exit is not a failure.
+  // The child was asked to end (stopChild): its exit is not a failure.
   stopping: boolean;
-  // Bumped by unlink and shutdown, so a link waiting on the download stops.
+  // Bumped by unlink, endMember and shutdown, so a link waiting on the
+  // download stops.
   gen: number;
+  // Bumped by link and endMember alone: an unlink that waits for the child
+  // leaves what came after it.
+  epoch: number;
 }
 
 // The chat with the oldest time (the first on a tie).
@@ -279,6 +290,7 @@ export function createWhatsAppSupervisor(
         lastCodeAt: null,
         stopping: false,
         gen: 0,
+        epoch: 0,
       };
       members.set(userId, m);
     }
@@ -667,13 +679,18 @@ export function createWhatsAppSupervisor(
   }
 
   // Asks the child to end (logout or stop) and kills it when it has not
-  // ended after WHATSAPP_LOGOUT_WAIT_MS.
+  // ended after WHATSAPP_LOGOUT_WAIT_MS. One that was asked already gets no
+  // second command, which would cut a logout off: this only waits.
   async function stopChild(
     m: MemberRecord,
     op: "logout" | "stop",
   ): Promise<void> {
     const rec = m.child;
     if (!rec || rec.exited) return;
+    if (m.stopping) {
+      await new Promise<void>((resolve) => rec.exitWaiters.push(resolve));
+      return;
+    }
     m.stopping = true;
     try {
       await new Promise<void>((resolve) => {
@@ -722,13 +739,42 @@ export function createWhatsAppSupervisor(
   async function unlink(userId: string): Promise<void> {
     const m = memberOf(userId);
     m.gen++;
+    const { epoch } = m;
     cancelRestart(m);
     await stopChild(m, "logout");
+    if (m.epoch !== epoch) return;
     removeMemberDir(deps.stateRoot, userId);
     m.link = null;
     m.failures = [];
     unlinked(m);
     setStatus(m, { state: "unlinked" });
+  }
+
+  // The member's link and rows go now, so that no restart brings them back;
+  // the session goes when the bridge that still uses it has ended. A restart
+  // before that leaves a directory without link.json, which the boot sweeps.
+  function endFiles(m: MemberRecord): boolean {
+    const running = m.child !== null && !m.child.exited;
+    let saved = true;
+    try {
+      if (running) removeLinkFiles(deps.stateRoot, m.userId);
+      else removeMemberDir(deps.stateRoot, m.userId);
+    } catch {
+      saved = false;
+      console.error("[whatsapp] a WhatsApp session directory was not removed");
+    }
+    if (running) {
+      const { gen } = m;
+      void stopChild(m, "logout")
+        .catch(() =>
+          console.error("[whatsapp] the bridge of an ended link did not stop"),
+        )
+        .then(() => {
+          // A new link has the directory by now.
+          if (m.gen === gen) removeDir(m.userId);
+        });
+    }
+    return saved;
   }
 
   return {
@@ -842,6 +888,7 @@ export function createWhatsAppSupervisor(
       m.failures = [];
       m.link = null;
       const gen = ++m.gen;
+      m.epoch++;
       setStatus(m, { state: "linking", method: req.method });
       await stopChild(m, "stop");
       if (m.gen !== gen) return { ok: true, status: m.status };
@@ -891,6 +938,24 @@ export function createWhatsAppSupervisor(
       if (!paused.delete(userId)) return;
       const m = members.get(userId);
       if (m) startAgain(m);
+    },
+
+    endMember(userId) {
+      const count = readLink(deps.stateRoot, userId) ? 1 : 0;
+      const m = memberOf(userId);
+      m.gen++;
+      m.epoch++;
+      cancelRestart(m);
+      m.link = null;
+      m.failures = [];
+      unlinked(m);
+      const saved = endFiles(m);
+      try {
+        setStatus(m, { state: "unlinked" });
+      } catch {
+        console.error("[whatsapp] a WhatsApp status push failed");
+      }
+      return { count, saved };
     },
 
     async removeMember(userId) {

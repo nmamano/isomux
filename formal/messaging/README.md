@@ -258,6 +258,7 @@ Other tests already pin these:
 - What the agent does with the text (prompt injection).
 - The pause of company sign-in (`formal/company-sign-in`), except in `TelegramPoll.tla`: it only refuses more. On WhatsApp a burst whose flush falls in the pause is dropped. On Discord the cursors stay, and the catch-up after the pause reads its messages.
 - A connect of a bot, or a WhatsApp link, that waits while its member is removed: `formal/lifecycle/Removal.tla`.
+- The operator's sign-out of a member (`endMember` of the WhatsApp and Discord supervisors, `disconnect` on Telegram): it takes all their routes at once, as a removal does.
 - How the WhatsApp bridge, Discord and the Telegram Bot API work inside, and the Telegram bot's token (security audit 4.10).
 - The rate limits (20 sends in 10 minutes, 5 drafts per route), beyond the slot bounds.
 - The member's change of a draft's priority: it keeps the draft open, unsent, with the same text and version.

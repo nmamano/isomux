@@ -6,6 +6,7 @@
 
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -47,6 +48,9 @@ import type { BridgeCommand, BridgeEvent } from "./protocol.ts";
 import { DISCONNECT } from "./protocol.ts";
 import type { InstallResult } from "./installer.ts";
 import type { WhatsAppStatus } from "../../shared/whatsapp.ts";
+
+// Root writes in a folder whose mode forbids it.
+const noRoot = it.skipIf(process.getuid?.() === 0);
 
 const U = "u-alice";
 const V = "u-bob";
@@ -874,6 +878,239 @@ describe("whatsapp supervisor: unlink, member removal and shutdown", () => {
     ]);
     expect(h.spawns).toHaveLength(1);
   });
+});
+
+describe("whatsapp supervisor: endMember", () => {
+  const HOUR = 60 * MINUTE;
+  const UNLINKED: WhatsAppStatus = { state: "unlinked" };
+  const CHAT = "447700900123@s.whatsapp.net";
+  const NEW_PHONE = "447700900456";
+  const running = (h: Harness) => h.childOf(U).filter((c) => !c.exited);
+  const commands = (child: FakeChild) => child.sent.map((c) => c.op);
+  const file = (h: Harness, name: string) =>
+    join(memberDir(h.stateRoot, U), name);
+  // A linked bridge that is open, with a session file and a rows file, and
+  // that does not answer a logout or a stop.
+  async function linkedDeaf(h: Harness): Promise<FakeChild> {
+    const child = await bootLinked(h);
+    child.deaf = true;
+    child.emit({ ev: "open" });
+    writeFileSync(file(h, "session-file"), "keys");
+    writeFileSync(file(h, "routes.json"), "{}");
+    return child;
+  }
+  async function ended(h: Harness) {
+    await h.clock.advance(HOUR);
+    expect(running(h)).toEqual([]);
+    expect(h.sup.status(U)).toEqual(UNLINKED);
+    expect(existsSync(memberDir(h.stateRoot, U))).toBe(false);
+    expect(h.sup.endMember(U)).toEqual({ count: 0, saved: true });
+    expect(h.pages).toEqual([]);
+  }
+  // The member's next bridge starts with nothing of the last link, and its
+  // own link stays.
+  async function newLinkStays(h: Harness, child: FakeChild) {
+    expect(existsSync(file(h, "session-file"))).toBe(false);
+    expect(existsSync(file(h, "routes.json"))).toBe(false);
+    writeFileSync(file(h, "new-session-file"), "keys");
+    child.emit({ ev: "linked", phone: NEW_PHONE });
+    await h.clock.advance(HOUR);
+    expect(h.sup.status(U)).toMatchObject({
+      state: "linked",
+      phone: NEW_PHONE,
+    });
+    expect(readLink(h.stateRoot, U)?.phone).toBe(NEW_PHONE);
+    expect(existsSync(file(h, "new-session-file"))).toBe(true);
+    expect(running(h)).toEqual([child]);
+  }
+
+  it("ends the link in the step of the call, also with a bridge that does not answer the logout, and leaves another member's", async () => {
+    const h = harness();
+    writeLink(h.stateRoot, V, { phone: "15550100", linkedAt: 6 });
+    const child = await linkedDeaf(h);
+    child.emit({ ev: "chat", chat: CHAT, name: "Nelly", group: false });
+    expect(h.sup.chatsSeen(U)).toHaveLength(1);
+
+    expect(h.sup.endMember(U)).toEqual({ count: 1, saved: true });
+    // No wait between the call and these.
+    expect(h.sup.status(U)).toEqual(UNLINKED);
+    expect(readLink(h.stateRoot, U)).toBeNull();
+    expect(existsSync(file(h, "routes.json"))).toBe(false);
+    expect(h.sup.chatsSeen(U)).toEqual([]);
+    expect(h.hookCalls).toContainEqual({ hook: "onUnlinked", userId: U });
+    expect(h.emits.filter((e) => e.userId === U).at(-1)?.status).toEqual(
+      UNLINKED,
+    );
+    expect(commands(child)).toEqual(["routes", "logout"]);
+    expect(
+      await h.sup.send(U, { requestId: "s-1", chat: CHAT, text: "hi" }),
+    ).toEqual({ ok: false, reason: "not_linked" });
+    // What the bridge still sends changes nothing.
+    child.emit({ ev: "linked", phone: PHONE });
+    child.emit({ ev: "open" });
+    expect(h.sup.status(U)).toEqual(UNLINKED);
+    expect(readLink(h.stateRoot, U)).toBeNull();
+
+    await h.clock.advance(WHATSAPP_LOGOUT_WAIT_MS);
+    expect(child.kills).toBe(1);
+    await ended(h);
+    expect(h.childOf(U)).toHaveLength(1);
+    expect(h.sup.status(V).state).toBe("linked");
+    expect(h.childOf(V).map((c) => c.exited)).toEqual([false]);
+  });
+
+  it("an office that stops before the logout ends starts no bridge, and its start removes the session", async () => {
+    const h = harness();
+    await linkedDeaf(h);
+    h.sup.endMember(U);
+    expect(existsSync(file(h, "session-file"))).toBe(true);
+    // The process went with no shutdown; the next one reads what is left.
+    const next = harness(h.stateRoot);
+    await next.sup.boot();
+    await next.clock.advance(HOUR);
+    expect(next.spawns).toHaveLength(0);
+    expect(existsSync(memberDir(h.stateRoot, U))).toBe(false);
+  });
+
+  it("a bridge that waits for its restart, and a link that is dead, end too", async () => {
+    for (const end of [
+      (child: FakeChild) => child.exit(1),
+      (child: FakeChild) => child.close(DISCONNECT.connectionReplaced),
+    ]) {
+      const h = harness();
+      const child = await bootLinked(h);
+      end(child);
+      await settle();
+      h.pages.splice(0);
+      expect(h.sup.endMember(U)).toEqual({ count: 1, saved: true });
+      // No bridge runs: all of it goes at once.
+      expect(existsSync(memberDir(h.stateRoot, U))).toBe(false);
+      await ended(h);
+      expect(h.spawns).toHaveLength(1);
+      await h.sup.shutdown();
+      rmSync(h.stateRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("the member links again while the old bridge still ends: the logout goes on, and the new link stays", async () => {
+    const h = harness();
+    const old = await linkedDeaf(h);
+    h.sup.endMember(U);
+    const linking = h.sup.link(U, { method: "qr" });
+    await settle();
+    // A stop would cut the logout off.
+    expect(commands(old)).toEqual(["routes", "logout"]);
+    expect(h.childOf(U)).toHaveLength(1);
+    await h.clock.advance(WHATSAPP_LOGOUT_WAIT_MS);
+    expect(await linking).toMatchObject({ ok: true });
+    expect(old.exited).toBe(true);
+    expect(h.childOf(U)).toHaveLength(2);
+    await newLinkStays(h, h.childOf(U)[1]);
+  });
+
+  it("an unlink that waits for the old bridge leaves the link that the member made after the end", async () => {
+    const h = harness();
+    await linkedDeaf(h);
+    const older = h.sup.unlink(U);
+    await settle();
+    h.sup.endMember(U);
+    const linking = h.sup.link(U, { method: "qr" });
+    await h.clock.advance(WHATSAPP_LOGOUT_WAIT_MS);
+    await Promise.all([older, linking]);
+    expect(h.sup.status(U)).toEqual({ state: "linking", method: "qr" });
+    expect(h.childOf(U)).toHaveLength(2);
+    await newLinkStays(h, h.childOf(U)[1]);
+  });
+
+  // Only what the member does after it, or endMember, takes over from an unlink.
+  it("an unlink that waits for its bridge goes through when the office stops or a pause begins", async () => {
+    for (const event of ["stop", "pause"] as const) {
+      const h = harness();
+      await bootLinked(h);
+      // A link that is dead, then a new one in progress: the rows are there.
+      h.childOf(U)[0].close(DISCONNECT.connectionReplaced);
+      await settle();
+      writeFileSync(file(h, "routes.json"), "{}");
+      await h.sup.link(U, { method: "qr" });
+      h.childOf(U)[1].deaf = true;
+      const unlinking = h.sup.unlink(U);
+      let down: Promise<void> = Promise.resolve();
+      if (event === "stop") down = h.sup.shutdown();
+      else {
+        h.paused.add(U);
+        h.sup.pause(U);
+      }
+      await h.clock.advance(WHATSAPP_LOGOUT_WAIT_MS);
+      await Promise.all([unlinking, down]);
+      expect([event, existsSync(memberDir(h.stateRoot, U))]).toEqual([
+        event,
+        false,
+      ]);
+      expect([event, h.sup.status(U).state]).toEqual([event, "unlinked"]);
+      await h.sup.shutdown();
+      rmSync(h.stateRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("a pause that begins while the old bridge still ends does not cut the logout off", async () => {
+    const h = harness();
+    const child = await linkedDeaf(h);
+    h.sup.endMember(U);
+    h.paused.add(U);
+    h.sup.pause(U);
+    await settle();
+    expect(commands(child)).toEqual(["routes", "logout"]);
+    await ended(h);
+  });
+
+  it("a link in progress ends and does not land: with the package still loading, and with a bridge that shows its QR", async () => {
+    const h = harness();
+    h.holdInstall = true;
+    const late = h.sup.link(U, { method: "qr" });
+    await settle();
+    expect(h.installs).toBe(1);
+    // The count is what was linked, and this was not yet.
+    expect(h.sup.endMember(U)).toEqual({ count: 0, saved: true });
+    h.endInstall();
+    await late;
+    await ended(h);
+    expect(h.spawns).toHaveLength(0);
+
+    h.holdInstall = false;
+    await h.sup.link(U, { method: "qr" });
+    const child = h.childOf(U)[0];
+    child.deaf = true;
+    child.emit({ ev: "qr", code: "QR-1" });
+    expect(h.sup.endMember(U)).toEqual({ count: 0, saved: true });
+    // Scanned now.
+    child.emit({ ev: "linked", phone: PHONE });
+    expect(readLink(h.stateRoot, U)).toBeNull();
+    await ended(h);
+    expect(h.spawns).toHaveLength(1);
+  });
+
+  noRoot(
+    "files that cannot be removed: the bridge ends, the answer says so, and a second call removes them",
+    async () => {
+      const h = harness();
+      const child = await bootLinked(h);
+      const dir = memberDir(h.stateRoot, U);
+      const errors = spyOn(console, "error").mockImplementation(() => {});
+      chmodSync(dir, 0o500);
+      try {
+        expect(h.sup.endMember(U)).toEqual({ count: 1, saved: false });
+        await h.clock.advance(HOUR);
+      } finally {
+        chmodSync(dir, 0o700);
+        errors.mockRestore();
+      }
+      expect([child.exited, h.spawns.length]).toEqual([true, 1]);
+      expect(h.sup.status(U)).toEqual(UNLINKED);
+      expect(readLink(h.stateRoot, U)?.phone).toBe(PHONE);
+      expect(h.sup.endMember(U)).toEqual({ count: 1, saved: true });
+      await ended(h);
+    },
+  );
 });
 
 // The supervisor runs in the office server, from timers and child exits: a

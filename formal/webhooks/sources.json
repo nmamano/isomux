@@ -38,9 +38,9 @@
       "path": "server/office-users-routes.ts",
       "symbols": {
         "heirOwnerFor": "bc0a024c4601bea7ca6f391b83c97d383ef62e4e2043f4822201842054e81eed",
-        "turnOffMemberRecords": "794ba579bb64ce0538e10cad70f40d6b5f7b10eb90b73d6b36027e630dee7bc5",
+        "turnOffMemberRecords": "cb86b5b50088e4f471b606026575ffa08bf1a99501e42092772bdee527a72b9a",
         "turnOffWebhook": "0c1d811a73d2a5d78f30cd8b09ce19b48031d8ea42df2d997ac7ca62d49e2994",
-        "passMemberRecordsToHeir": "2d2d7ff12ef491d52e9674970dc1da049815d07fd1040dbea215c7e462ee168b"
+        "passMemberRecordsToHeir": "99cf22b36d6893123294fd4998f203edd5d13bbf41cd114933359035a4d897aa"
       }
     },
     {

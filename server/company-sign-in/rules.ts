@@ -28,7 +28,10 @@
 //   disconnect: account record (a refused pause stays), refresh token.
 //   mark:       account record, refresh token. An owner takes the mark away:
 //               account record, then, when a refusal is back, as after one.
-//   revoke:     sessions, links, email, account record, refresh token, devices.
+//   revoke:     sessions, links, email, what office-sign-out.ts ends (paired
+//               devices, an office move, notifications, chat bridges), account
+//               record, refresh token. The office's part is first: a disconnect
+//               can end a hold, and what waited then goes out.
 //   delete:     refresh token, member record, in one step with no await, after
 //               the wait for the chat bridges: a sign-in during that wait
 //               writes a token, and a restore would then open the member. The

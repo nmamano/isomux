@@ -29,6 +29,7 @@ import type {
 } from "../shared/types.ts";
 import type { MemberPack } from "../shared/pack-fit.ts";
 import type { AuditActor } from "../shared/audit.ts";
+import { msg } from "../shared/i18n/log-message.ts";
 import { revokeApiTokensOfUser } from "./api-tokens.ts";
 import type { AppOwnerMove } from "./app-owner-move.ts";
 import type { AppVisibilityFacts } from "./app-visibility.ts";
@@ -331,12 +332,27 @@ function heirOwnerFor(deletedUserId: string): UserRecord | undefined {
 // made to the heir, and the delete then awaits the next agent's drain. A hook
 // still on in that window would take the secret the member kept, and a
 // schedule would fire their prompt, both with the heir's environment and
-// secrets. The heir reads each one and turns it back on.
-function turnOffMemberRecords(memberId: string, hookIds: string[]): void {
-  for (const id of hookIds) turnOffWebhook(id);
-  for (const job of cronjobManager.listCronjobs())
-    if (job.userId === memberId) turnOffCronjob(job.id);
+// secrets. The heir reads each one and turns it back on. The schedules' runs
+// end too, also of one that was off (Run now).
+function turnOffMemberRecords(
+  member: UserRecord,
+  passed: RemovedMember["passed"],
+): void {
+  for (const id of passed.webhookIds) turnOffWebhook(id);
+  for (const id of passed.cronjobIds) {
+    try {
+      turnOffScheduleOf(member, id);
+    } catch (err) {
+      console.error(`[users] schedule ${id} did not turn off:`, err);
+    }
+  }
 }
+
+const turnOffScheduleOf = (member: UserRecord, id: string) =>
+  cronjobManager.turnOffCronjob(
+    id,
+    msg("systemEntries.scheduleRun.memberRemoved", { member: member.name }),
+  );
 
 function turnOffWebhook(id: string): void {
   try {
@@ -348,50 +364,40 @@ function turnOffWebhook(id: string): void {
   }
 }
 
-function turnOffCronjob(id: string): void {
-  try {
-    if (cronjobManager.listCronjobs().find((job) => job.id === id)?.enabled)
-      cronjobManager.updateCronjob(id, { enabled: false });
-  } catch (err) {
-    console.error(`[users] schedule ${id} did not turn off:`, err);
-  }
-}
-
 // After the agent transfers, a deleted member's schedules and webhooks that
 // did not move with an agent pass to the heir too (task 438900d2), turned
-// off. The member could read the secret of every hook they owned, so each of
-// `hookIds` (all the hooks they owned when the delete began, also those that
-// already moved with an agent) passes with a secret they never saw. None is
-// made after that: the member is closed. Off before the new secret and the new
-// owner: a throw part way must leave the record off.
+// off. `passed` has all the ones they owned when the delete began, also those
+// that already moved with an agent. The member could read the secret of every
+// hook, so each one passes with a secret they never saw; and an owner can have
+// started a run of a schedule while the agents passed, so its runs end again.
+// None is made after that: the member is closed. Off before the new secret and
+// the new owner: a throw part way must leave the record off.
 function passMemberRecordsToHeir(
-  memberId: string,
-  hookIds: string[],
+  member: UserRecord,
+  passed: RemovedMember["passed"],
   heir: UserRecord,
 ): void {
-  for (const id of hookIds) {
+  for (const id of passed.webhookIds) {
     try {
       const hook = webhookRegistry.get(id);
       if (!hook) continue;
       if (hook.enabled) webhookRegistry.update(id, { ...hook, enabled: false });
       settleWebhookRefusals(id);
       webhookRegistry.rotateSecret(id);
-      if (hook.userId === memberId)
+      if (hook.userId === member.id)
         webhookRegistry.setOwner(id, heir.id, heir.name);
     } catch (err) {
       console.error(`[users] webhook ${id} did not pass to the heir:`, err);
     }
   }
-  for (const job of cronjobManager.listCronjobs()) {
-    if (job.userId !== memberId) continue;
+  for (const id of passed.cronjobIds) {
     try {
-      if (job.enabled) cronjobManager.updateCronjob(job.id, { enabled: false });
-      cronjobManager.setCronjobOwner(job.id, heir.id, heir.name);
+      turnOffScheduleOf(member, id);
+      const job = cronjobManager.listCronjobs().find((job) => job.id === id);
+      if (job?.userId === member.id)
+        cronjobManager.setCronjobOwner(id, heir.id, heir.name);
     } catch (err) {
-      console.error(
-        `[users] schedule ${job.id} did not pass to the heir:`,
-        err,
-      );
+      console.error(`[users] schedule ${id} did not pass to the heir:`, err);
     }
   }
 }
@@ -1319,19 +1325,18 @@ export function createUsersRoutes(
         };
       if (target && heir) {
         // Taken before the agent transfers move the hooks the agents made.
-        const hookIds = webhookRegistry
+        passed.webhookIds = webhookRegistry
           .list()
           .filter((hook) => hook.userId === target.id)
           .map((hook) => hook.id);
-        passed.webhookIds = hookIds;
         passed.cronjobIds = cronjobManager
           .listCronjobs()
           .filter((job) => job.userId === target.id)
           .map((job) => job.id);
         const hookAudienceBefore = snapshotWebhookAudience((hook) =>
-          hookIds.includes(hook.id),
+          passed.webhookIds.includes(hook.id),
         );
-        turnOffMemberRecords(target.id, hookIds);
+        turnOffMemberRecords(target, passed);
         for (const agent of agentManager.getAllAgents())
           if (agent.userId === target.id) {
             const moved = await transferAgentManager(agent.id, heir.id, actor);
@@ -1349,7 +1354,7 @@ export function createUsersRoutes(
           userId: heir.id,
           manager: heir.name,
         });
-        passMemberRecordsToHeir(target.id, hookIds, heir);
+        passMemberRecordsToHeir(target, passed, heir);
         passed.apps = passMemberAppsToHeir(target.id, heir);
         announceWebhookAudienceChanges(hookAudienceBefore);
       }

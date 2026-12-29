@@ -7,6 +7,7 @@
 // The waits are held with a spy on the function the wait is for, so each case
 // names the exact step its request lands on.
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { FakeBackend } from "./fake-backend.ts";
 import { startTestServer, type TestServer } from "./harness.ts";
 import * as agentFolder from "../agent-folder.ts";
 import * as auth from "../auth.ts";
@@ -21,7 +22,7 @@ import {
   updateUserById,
 } from "../users.ts";
 import { appRegistry } from "../app-registry.ts";
-import { getAgentTokenRaw } from "../identity/tokens.ts";
+import { getAgentTokenRaw, getRunTokenRaw } from "../identity/tokens.ts";
 import { memberUsageCap } from "../member-usage-cap.ts";
 import {
   MEMBER_BEING_REMOVED,
@@ -83,8 +84,10 @@ const idOf = (name: string): string => {
 };
 
 // Morgan is the owner who removes, and the heir. Mia is the member who goes.
-async function office() {
-  const srv = (server = await startTestServer());
+async function office(fakeBackend?: FakeBackend) {
+  const srv = (server = await startTestServer(
+    fakeBackend ? { fakeBackend } : {},
+  ));
   const morgan = await srv.seedOwner("Morgan");
   const mia = await srv.seedMember("Mia");
   const miaId = idOf("Mia");
@@ -794,6 +797,105 @@ describe("a member's message into a run that waits in the manager", () => {
           kind === "edit" && when === "closed" ? [["error", text]] : [],
         );
       });
+});
+
+// A run carries a token with the member's reach until it ends.
+describe("the member's schedule runs at the removal", () => {
+  // Runs that never end on their own.
+  const slowOffice = () =>
+    office(new FakeBackend({ session: { onSend: () => {} } }));
+
+  async function start(o: Office, jobId: string) {
+    const res = await api(
+      o.srv,
+      "POST",
+      `/api/cronjobs/${jobId}/runs`,
+      o.asMorgan,
+      {},
+    );
+    expect(res.status).toBeLessThan(300);
+    const run = o.srv.cronjobManager
+      .getRunsForCronjob(jobId)
+      .find((r) => r.status === "running")!;
+    const bearer = getRunTokenRaw(jobId, run.id)!;
+    expect((await api(o.srv, "GET", "/agents", { bearer })).status).toBe(200);
+    return { jobId, runId: run.id, bearer };
+  }
+  const after = async (o: Office, run: Awaited<ReturnType<typeof start>>) => ({
+    run: o.srv.cronjobManager
+      .getRunsForCronjob(run.jobId)
+      .find((r) => r.id === run.runId)?.status,
+    token: (await api(o.srv, "GET", "/agents", { bearer: run.bearer })).status,
+    schedule: jobOf(o.srv, run.jobId)?.enabled,
+    owner: jobOf(o.srv, run.jobId)?.userId,
+  });
+
+  it("end with it, also a run of a schedule that is off; another member's goes on", async () => {
+    const o = await slowOffice();
+    const on = addJob(o.srv, "On", "Mia");
+    const off = addJob(o.srv, "Off", "Mia");
+    o.srv.cronjobManager.updateCronjob(off.id, { enabled: false });
+    const others = addJob(o.srv, "Others", "Morgan");
+    const runs = [await start(o, on.id), await start(o, off.id)];
+    const other = await start(o, others.id);
+
+    expect((await remove(o.srv, o.asMorgan)).status).toBe(204);
+    for (const run of runs)
+      expect(await after(o, run)).toEqual({
+        run: "failed",
+        token: 401,
+        schedule: false,
+        owner: o.morganId,
+      });
+    expect(await after(o, other)).toEqual({
+      run: "running",
+      token: 200,
+      schedule: true,
+      owner: o.morganId,
+    });
+  });
+
+  // An owner may press Run now until the record goes. The agent's schedule
+  // passes to the heir with the agent, before the member's own do.
+  it("end also when an owner started them while the member's agents passed on", async () => {
+    const o = await slowOffice();
+    const agent = await spawn(o.srv, "Maker", "Mia");
+    await o.srv.agentManager.setPrivileged(agent.id, true);
+    const made = await api(
+      o.srv,
+      "POST",
+      "/api/cronjobs",
+      { bearer: getAgentTokenRaw(agent.id)! },
+      jobBody(o.srv, "by agent"),
+    );
+    expect(made.status).toBe(201);
+    const byAgent = (made.body as { id: string }).id;
+    const own = addJob(o.srv, "Own", "Mia");
+
+    const real = o.srv.agentManager.setManager;
+    const runs: Awaited<ReturnType<typeof start>>[] = [];
+    o.srv.agentManager.setManager = async (...args) => {
+      for (const id of [byAgent, own.id]) {
+        expect(jobOf(o.srv, id)).toMatchObject({
+          userId: o.miaId,
+          enabled: false,
+        });
+        runs.push(await start(o, id));
+      }
+      return real.apply(o.srv.agentManager, args);
+    };
+    restores.push(() => (o.srv.agentManager.setManager = real));
+
+    expect((await remove(o.srv, o.asMorgan)).status).toBe(204);
+    expect(runs).toHaveLength(2);
+    for (const run of runs)
+      expect(await after(o, run)).toEqual({
+        run: "failed",
+        token: 401,
+        schedule: false,
+        owner: o.morganId,
+      });
+  });
 });
 
 describe("two removals at once", () => {

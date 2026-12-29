@@ -140,6 +140,14 @@ export function listMemberFiles(stateRoot: string, userId: string): string[] {
   return existsSync(dir) ? readdirSync(dir) : [];
 }
 
+// Deletes the member's link and contact rows, and keeps the session for the
+// bridge that still runs on it (its logout).
+export function removeLinkFiles(stateRoot: string, userId: string): void {
+  const dir = memberDir(stateRoot, userId);
+  for (const name of [LINK_FILE, "routes.json"])
+    rmSync(join(dir, name), { force: true });
+}
+
 export function removeMemberDir(stateRoot: string, userId: string): void {
   rmSync(memberDir(stateRoot, userId), { recursive: true, force: true });
 }

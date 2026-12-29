@@ -25,7 +25,7 @@
     {
       "path": "server/auth/refusal.ts",
       "symbols": {
-        "revokeSignIns": "47f40385c00096c8927a7bfd14c836287873ad12d1fbeb85fdf4f12a85d1ce88"
+        "revokeSignIns": "968da19456d499d05dc38fbd84dafa2cf310f34b0ee1f4c8f67d51ba0121534c"
       }
     },
     {
@@ -48,7 +48,7 @@
     {
       "path": "server/admin-socket.ts",
       "symbols": {
-        "handleRevoke": "80f4fd61d9e7510b77bdd9f23da1392a28b4d6c5fead7b92a2ae26dd7b783ce3"
+        "handleRevoke": "428e22285ff9c90da18e34189e42ad081c2d2cc3cc05708289526a704b5d4323"
       }
     },
     {

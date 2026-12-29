@@ -5667,6 +5667,8 @@ Cosas que puedes hacer por él:
     "Esta ejecución no puede continuar, porque ahora su programación tiene otro usuario del sistema u otra carpeta.",
   "systemEntries.scheduleRun.jobDeleted":
     "Ejecución detenida: se eliminó la programación.",
+  "systemEntries.scheduleRun.memberRemoved":
+    "Ejecución detenida: se eliminó a {member} de la oficina.",
   "systemEntries.scheduleRun.sendFailed": "No se pudo enviar: {error}",
   "systemEntries.scheduleRun.commandStartFailed":
     "No se puede iniciar el comando: {error}",

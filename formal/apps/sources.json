@@ -65,7 +65,7 @@
       "path": "server/office-users-routes.ts",
       "symbols": {
         "heirOwnerFor": "bc0a024c4601bea7ca6f391b83c97d383ef62e4e2043f4822201842054e81eed",
-        "passMemberRecordsToHeir": "2d2d7ff12ef491d52e9674970dc1da049815d07fd1040dbea215c7e462ee168b",
+        "passMemberRecordsToHeir": "99cf22b36d6893123294fd4998f203edd5d13bbf41cd114933359035a4d897aa",
         "createUsersRoutes.passMemberAppsToHeir": "51bdbbd7b9a3932c49061f20b4f953cc2629bc946288a001b594f6c2f77aec99"
       }
     },

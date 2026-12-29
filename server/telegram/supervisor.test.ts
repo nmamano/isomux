@@ -512,6 +512,39 @@ describe("telegram supervisor: a connect while the member is removed", () => {
     });
 });
 
+describe("telegram supervisor: a disconnect while a connect waits", () => {
+  for (const had of ["no bot", "another bot"] as const)
+    test(`the connect does not land, with ${had} before it; one from after it does`, async () => {
+      const reply = Promise.withResolvers<void>();
+      let waits = false;
+      const fake = fakeBot({
+        getMe: async () => {
+          if (waits) await reply.promise;
+          return { id: waits ? 555 : 777, is_bot: true, first_name: "Office" };
+        },
+      });
+      const h = harness(fake);
+      if (had === "another bot") await h.supervisor.connect("u1", TOKEN_A);
+      waits = true;
+      const connecting = h.supervisor.connect("u1", TOKEN_B).then(
+        () => "connected",
+        () => "refused",
+      );
+      await Bun.sleep(5);
+      h.supervisor.disconnect("u1");
+      reply.resolve();
+      expect(await connecting).toBe("refused");
+      await Bun.sleep(20);
+      expect(filesUnder(telegramRoot(h.stateRoot))).toEqual([]);
+      expect(h.supervisor.status("u1")).toBeNull();
+      expect(fake.polledBy).not.toContain(TOKEN_B);
+
+      const bot = await h.supervisor.connect("u1", TOKEN_B);
+      expect(bot.id).toBe("555");
+      expect(readBot(h.stateRoot, "u1")?.token).toBe(TOKEN_B);
+    });
+});
+
 describe("telegram supervisor: what arrives", () => {
   // The delivery is a data block (as Discord's and WhatsApp's): a member of a
   // routed group writes into the JSON line, never a line of the agent's

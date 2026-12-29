@@ -6,7 +6,7 @@
 // removal, the boot, shutdown, redaction, and that no callback throws.
 
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 import {
@@ -43,6 +43,9 @@ import {
   type DiscordBot,
   type DiscordGuildSeen,
 } from "../../shared/discord.ts";
+
+// Root writes in a folder whose mode forbids it.
+const noRoot = it.skipIf(process.getuid?.() === 0);
 
 const U = "u-alice";
 const V = "u-bob";
@@ -1006,6 +1009,217 @@ describe("discord supervisor: a connect that waits", () => {
     }
     expect(running(h).map((s) => s.child.token)).toEqual([TOKEN]);
     expect(stored(h)).toEqual([[BOT, TOKEN]]);
+  });
+});
+
+describe("discord supervisor: endMember", () => {
+  const NEW_TOKEN = "fake.Token+0002/y";
+  const SECOND_TOKEN = "fake.Token+0003/z";
+  const BOB_TOKEN = "fake.Token+0004/b";
+  const SECOND_BOT = "1100000000000000002";
+  const BOB_BOT = "1100000000000000003";
+  const running = (h: Harness) =>
+    h.spawns.filter((s) => !s.child.exited).map((s) => s.child.token);
+  const stored = (h: Harness) =>
+    readBots(h.stateRoot, U).map((bot) => [bot.id, bot.token]);
+  const ended = (h: Harness, n = 0) => {
+    expect(h.sup.list(U)).toEqual([]);
+    expect(existsSync(discordMemberDir(h.stateRoot, U))).toBe(false);
+    expect(h.sup.endMember(U)).toEqual({ count: n, saved: true });
+  };
+  // A connected bot whose child ends its stop only when told.
+  async function connectedSlow(h: Harness, token = TOKEN): Promise<FakeChild> {
+    const child = await connected(h, token);
+    child.slow = true;
+    child.emit({
+      ev: "ready",
+      user: { id: BOT, name: "Office Bot" },
+      guildIds: [GUILD],
+    });
+    child.emit(listOf(GUILD));
+    h.me.set(NEW_TOKEN, meOf(BOT));
+    return child;
+  }
+
+  it("ends every bot of the member in the step of the call, also with children that do not stop, and leaves another member's", async () => {
+    const h = harness();
+    h.me.set(SECOND_TOKEN, meOf(SECOND_BOT));
+    h.me.set(BOB_TOKEN, meOf(BOB_BOT));
+    const first = await connectedSlow(h);
+    const second = await connected(h, SECOND_TOKEN);
+    second.slow = true;
+    expect((await h.sup.connect(V, BOB_TOKEN)).ok).toBe(true);
+    writeCursors(h.stateRoot, U, BOT, { [GENERAL]: "1400000000000000001" });
+    expect(h.sup.view(U, BOT)).not.toBeNull();
+
+    expect(h.sup.endMember(U)).toEqual({ count: 2, saved: true });
+    // No wait between the call and these.
+    expect(h.sup.list(U)).toEqual([]);
+    expect(h.sup.view(U, BOT)).toBeNull();
+    expect(existsSync(discordMemberDir(h.stateRoot, U))).toBe(false);
+    expect(h.hookCalls.filter((c) => c.startsWith("removed:")).sort()).toEqual(
+      [`removed:${U}:${BOT}`, `removed:${U}:${SECOND_BOT}`].sort(),
+    );
+    expect(h.emits.filter((e) => e.userId === U).at(-1)?.bots).toEqual([]);
+
+    // What a child still sends goes nowhere.
+    const heard = h.hookCalls.length;
+    first.emit({
+      ev: "message",
+      id: "1400000000000000002",
+      guildId: GUILD,
+      channelId: GENERAL,
+      type: 0,
+      author: { id: "1600000000000000001", name: "Nelly", bot: false },
+      webhook: false,
+      content: "late",
+      attachments: [],
+      mentionsBot: true,
+      replyToBot: false,
+      ts: h.clock.now(),
+    });
+    expect(h.hookCalls).toHaveLength(heard);
+
+    await h.clock.advance(DISCORD_FAILURE_WINDOW_MS);
+    expect([first.kills, second.kills]).toEqual([1, 1]);
+    expect(running(h)).toEqual([BOB_TOKEN]);
+    expect(h.sup.list(V)).toHaveLength(1);
+    expect(h.pages).toEqual([]);
+    ended(h);
+  });
+
+  it("a bot that waits for its restart does not start again", async () => {
+    const h = harness();
+    const child = await connected(h);
+    child.exit(1);
+    expect(h.sup.endMember(U)).toEqual({ count: 1, saved: true });
+    await h.clock.advance(DISCORD_FAILURE_WINDOW_MS);
+    expect(h.spawns).toHaveLength(1);
+    ended(h);
+  });
+
+  it("the member connects the same bot again at once: it stays when the old child ends", async () => {
+    const h = harness();
+    const old = await connectedSlow(h);
+    h.sup.endMember(U);
+    expect(await h.sup.connect(U, NEW_TOKEN)).toMatchObject({ ok: true });
+    const mine = last(h.childrenOf(NEW_TOKEN));
+    old.exit(0);
+    await h.clock.advance(DISCORD_FAILURE_WINDOW_MS);
+    expect(running(h)).toEqual([NEW_TOKEN]);
+    expect(mine.exited).toBe(false);
+    expect(h.sup.list(U).map((b) => b.id)).toEqual([BOT]);
+    expect(stored(h)).toEqual([[BOT, NEW_TOKEN]]);
+  });
+
+  it("a disconnect that waits for the old child leaves the bot that the member connected after the end", async () => {
+    const h = harness();
+    const old = await connectedSlow(h);
+    const older = h.sup.disconnect(U, BOT);
+    await settle();
+    expect(old.sent.at(-1)).toEqual({ op: "stop" });
+    h.sup.endMember(U);
+    expect(await h.sup.connect(U, NEW_TOKEN)).toMatchObject({ ok: true });
+    writeCursors(h.stateRoot, U, BOT, { [GENERAL]: "1400000000000000001" });
+    const removals = () => h.hookCalls.filter((c) => c.startsWith("removed:"));
+    const told = removals().length;
+    expect(told).toBeGreaterThan(0);
+
+    old.exit(0);
+    await older;
+    await settle();
+    expect(h.sup.list(U).map((b) => b.id)).toEqual([BOT]);
+    expect(stored(h)).toEqual([[BOT, NEW_TOKEN]]);
+    expect(readCursors(h.stateRoot, U, BOT)).toEqual({
+      [GENERAL]: "1400000000000000001",
+    });
+    // The routes of the new bot stay: the hook deletes them.
+    expect(removals()).toHaveLength(told);
+    expect(running(h)).toEqual([NEW_TOKEN]);
+  });
+
+  it("a connect that waits for the token check does not land", async () => {
+    const h = harness();
+    const check = Promise.withResolvers<void>();
+    h.meWaits = check.promise;
+    const connecting = h.sup.connect(U, TOKEN);
+    await settle();
+    expect(h.sup.endMember(U)).toEqual({ count: 0, saved: true });
+    check.resolve();
+    expect((await connecting).ok).toBe(false);
+    await h.clock.advance(MINUTE);
+    expect(h.spawns).toHaveLength(0);
+    ended(h);
+    // One from after it does.
+    expect((await h.sup.connect(U, TOKEN)).ok).toBe(true);
+    expect(stored(h)).toEqual([[BOT, TOKEN]]);
+  });
+
+  it("a connect of the same bot that waits for the old child does not land", async () => {
+    const h = harness();
+    const child = await connectedSlow(h);
+    const connecting = h.sup.connect(U, NEW_TOKEN);
+    await settle();
+    expect(child.sent.at(-1)).toEqual({ op: "stop" });
+    expect(h.sup.endMember(U)).toEqual({ count: 1, saved: true });
+    child.exit(0);
+    expect((await connecting).ok).toBe(false);
+    await h.clock.advance(DISCORD_FAILURE_WINDOW_MS);
+    expect(running(h)).toEqual([]);
+    ended(h);
+  });
+
+  noRoot(
+    "files that cannot be removed: the bots stop, the answer says so, and a second call removes them",
+    async () => {
+      const h = harness();
+      const child = await connected(h);
+      const dir = discordMemberDir(h.stateRoot, U);
+      const errors = spyOn(console, "error").mockImplementation(() => {});
+      chmodSync(dir, 0o500);
+      try {
+        expect(h.sup.endMember(U)).toEqual({ count: 1, saved: false });
+      } finally {
+        chmodSync(dir, 0o700);
+        errors.mockRestore();
+      }
+      expect(h.sup.list(U)).toEqual([]);
+      await h.clock.advance(DISCORD_FAILURE_WINDOW_MS);
+      expect([child.exited, h.spawns.length]).toEqual([true, 1]);
+      // The file has the bot, so the count and the end do not need a record.
+      expect(stored(h)).toEqual([[BOT, TOKEN]]);
+      expect(h.sup.endMember(U)).toEqual({ count: 1, saved: true });
+      ended(h);
+    },
+  );
+
+  it("does not throw and still ends the bots when the hooks and the status push throw", async () => {
+    const h = harness();
+    const child = await connected(h);
+    h.lifecycleThrows = true;
+    h.emitThrows = true;
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(h.sup.endMember(U)).toEqual({ count: 1, saved: true });
+      await settle();
+    } finally {
+      errors.mockRestore();
+    }
+    expect(child.exited).toBe(true);
+    expect(existsSync(discordMemberDir(h.stateRoot, U))).toBe(false);
+  });
+
+  it("a shutdown waits for a child that still ends", async () => {
+    const h = harness();
+    const child = await connectedSlow(h);
+    h.sup.endMember(U);
+    let down = false;
+    const done = h.sup.shutdown().then(() => (down = true));
+    await settle();
+    expect(down).toBe(false);
+    child.exit(0);
+    await done;
+    expect(down).toBe(true);
   });
 });
 

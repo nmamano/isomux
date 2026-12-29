@@ -13,6 +13,8 @@ import { mintAgentToken } from "../identity/tokens.ts";
 import { companyStanding } from "../company-sign-in/accounts.ts";
 import { companyCheckTurn } from "../company-sign-in/check.ts";
 import { startOfficeCompanyChecks } from "../company-sign-in/office-checks.ts";
+import { handleRevoke } from "../admin-socket.ts";
+import { signOutEnds } from "../office-sign-out.ts";
 import type { Standing } from "../company-sign-in/rules.ts";
 import * as managers from "../office-managers.ts";
 import type { AgentInfo } from "../../shared/types.ts";
@@ -302,6 +304,35 @@ describe.each(pauses)("%s", (standing, pause) => {
       await until(() => work.done() === after + 1);
     },
   );
+});
+
+// The revoke disconnects the account, which ends the hold: the page webhook is
+// gone by then.
+it("an admin revoke in a hold sends no page that waited", async () => {
+  const o = await annasOffice();
+  const page = await KINDS.find((k) => k.name === "a page to Discord")!.make(o);
+  await page.once();
+  await until(() => page.done() === 1);
+  await PAUSES.hold.begin(o);
+  await page.once();
+  // Past the space between two sends.
+  later(0.1);
+  const res = await handleRevoke(
+    { name: "Anna" },
+    {
+      ...signOutEnds,
+      invitesChanged: () => {},
+      sendMessage: () => Promise.reject(new Error("no message here")),
+    },
+  );
+  expect(await res.json()).toMatchObject({
+    ok: true,
+    pageWebhook: true,
+    companyAccount: true,
+  });
+  expect(companyStanding(o.anna)).toBe("open");
+  await settled();
+  expect(page.done()).toBe(1);
 });
 
 it("the Discord and WhatsApp bridges hear of a pause and of its end, and ask at a connect", async () => {

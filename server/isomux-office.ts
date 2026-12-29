@@ -292,7 +292,6 @@ import { lowercaseKey } from "../shared/identity.ts";
 import { BROWSER_SHARE_DEVICE } from "../shared/browser-share.ts";
 import { MAX_LOG_REQUEST_ID_LENGTH } from "../shared/log-stream.ts";
 import {
-  ADMIN_ACTOR,
   ADMIN_SOCKET_DEVICE,
   startAdminSocket,
   type AdminSocketDeps,
@@ -375,6 +374,7 @@ import { appRegistry, appRegistrationGeneration } from "./app-registry.ts";
 import { serverResources } from "./app-resources.ts";
 import { warmAppCertificate } from "./app-cert-warm.ts";
 import { appShortUrl } from "./app-short-url.ts";
+import { signOutEnds } from "./office-sign-out.ts";
 import { webhookRegistry } from "./webhooks/registry.ts";
 import {
   webhooksHandlers,
@@ -755,7 +755,6 @@ import {
 import {
   type MoveSeams,
   endOfficeMovePull,
-  cancelOfficeMoveOf,
   clearOfficeMovePairing,
   resetOfficeMove,
   currentOfficeMove,
@@ -1221,33 +1220,7 @@ function adminSocketDeps(): AdminSocketDeps {
           };
     },
     invitesChanged: () => emitInvitesList(),
-    // Synchronous: it runs inside the revoke's auth mutex section. Each store
-    // drops its pending code first, then its devices; the connections close
-    // after, also when a write failed (those devices reconnect).
-    revokeDevices: (userId) => {
-      let count = 0;
-      let saved = true;
-      for (const store of [extensionService?.store, computerService?.store]) {
-        if (!store) continue;
-        try {
-          count += store.revoke(userId);
-        } catch (err) {
-          saved = false;
-          console.error(`[admin-socket] revoke: a devices write failed:`, err);
-        }
-      }
-      extensionService?.disconnect(userId, true);
-      computerService?.disconnect(userId);
-      return { count, saved };
-    },
-    endMove: (userId) => {
-      try {
-        return { ended: cancelOfficeMoveOf(userId, ADMIN_ACTOR), saved: true };
-      } catch (err) {
-        console.error(`[admin-socket] revoke: the move did not end:`, err);
-        return { ended: false, saved: false };
-      }
-    },
+    ...signOutEnds,
   };
 }
 

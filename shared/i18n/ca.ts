@@ -5674,6 +5674,8 @@ Coses que pots fer per ell:
     "Aquesta execució no pot continuar, perquè ara la seva programació té un altre usuari del sistema o una altra carpeta.",
   "systemEntries.scheduleRun.jobDeleted":
     "Execució aturada: s'ha eliminat la programació.",
+  "systemEntries.scheduleRun.memberRemoved":
+    "Execució aturada: s'ha eliminat {member} de l'oficina.",
   "systemEntries.scheduleRun.sendFailed": "No s'ha pogut enviar: {error}",
   "systemEntries.scheduleRun.commandStartFailed":
     "No es pot iniciar l'ordre: {error}",
