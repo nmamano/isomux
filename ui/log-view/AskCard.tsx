@@ -2282,39 +2282,49 @@ function ReplyAskCard({
           {t("asks.answerWaits")}
         </div>
       )}
+      {/* One line; Try again goes under the text when it does not fit. */}
       {failure && (
         <div
-          role="alert"
           style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: "6px 10px",
             marginTop: 6,
-            color: "var(--red-text)",
-            fontSize: isMobile ? 12 : 11,
           }}
         >
-          {error?.kind === "server" && error.code === "messaging_sent_not_told"
-            ? failure
-            : rich("asks.answerFailed", { error: sendFailureNode(failure) })}
+          <div
+            role="alert"
+            style={{
+              color: "var(--red-text)",
+              fontSize: isMobile ? 12 : 11,
+            }}
+          >
+            {error?.kind === "server" &&
+            error.code === "messaging_sent_not_told"
+              ? failure
+              : rich("asks.answerFailed", { error: sendFailureNode(failure) })}
+          </div>
+          {error?.kind === "network" && (
+            <button
+              type="button"
+              data-ask-try-again=""
+              onClick={() => tryAgain(error.retry)}
+              style={{
+                padding: buttonPad,
+                borderRadius: 8,
+                border: "none",
+                background: "var(--accent-text)",
+                color: "var(--bg-base)",
+                fontSize: buttonFont,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              {t("asks.retry")}
+            </button>
+          )}
         </div>
-      )}
-      {error?.kind === "network" && (
-        <button
-          type="button"
-          data-ask-try-again=""
-          onClick={() => tryAgain(error.retry)}
-          style={{
-            marginTop: 6,
-            padding: buttonPad,
-            borderRadius: 8,
-            border: "none",
-            background: "var(--accent-text)",
-            color: "var(--bg-base)",
-            fontSize: buttonFont,
-            fontWeight: 600,
-            cursor: "pointer",
-          }}
-        >
-          {t("asks.retry")}
-        </button>
       )}
     </div>
   );
