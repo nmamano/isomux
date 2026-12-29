@@ -21,6 +21,8 @@ function reason(command: string): string {
 const HARM = "git reset --hard";
 // As a line of its own, this script runs a command named $/b/.
 const SED = "sed 's/a;$/b/' f.ts > g.ts";
+// As a command that starts at its argument, this is a program that writes to /.
+const GREP = "grep 'x / y' a.txt";
 // Data that reads as a definition of a function whose name is not literal.
 const ODD = "echo '$w()'; ";
 
@@ -66,6 +68,37 @@ describe("a definition in data makes no command a function", () => {
       expect(decide(line)).toBe("allow");
     },
   );
+
+  // A shell that runs a script file is a child of this shell, whatever the
+  // name of the file.
+  const SCRIPTS = [
+    "bash go.sh",
+    "sh -e ./go.sh a b",
+    "timeout 5 bash -- go.sh",
+    "bash 'my dir/go.sh'",
+    "bash ~/go.sh",
+    'bash "$D/go.sh"',
+    "D=/tmp/a; bash $D/go.sh",
+    'bash "$(pwd)/go.sh"',
+    'bash "$F"',
+  ];
+  it.each(SCRIPTS)("before %s", (script) => {
+    expect(decide(`cat <<'EOF'\n$w()\nEOF\n${GREP}\n${script}`)).toBe("allow");
+  });
+
+  // No shell reads a definition after ${ and a plain name.
+  it.each(
+    ["${f()}", "${a.b.c()}"].flatMap((body) =>
+      [
+        "bash go.sh",
+        "eval 'echo a'",
+        "trap 'echo x' EXIT",
+        "source ./x.sh",
+      ].map((last) => `cat <<'EOF'\n${body}\nEOF\n${GREP}\n${last}`),
+    ),
+  )("a template of JavaScript: %s", (line) => {
+    expect(decide(line)).toBe("allow");
+  });
 });
 
 describe("a definition in data hides no refusal", () => {
@@ -170,6 +203,18 @@ describe("a definition in data counts where the line can run text", () => {
       `echo $(( \${ b(){ eval "$1"; }; echo 1; } )); ${CALL}`,
     ],
     ["${| cmd; }", `echo \${| b(){ eval "$1"; }; }; ${CALL}`],
+    // The name of the function is a value.
+    ["eval of ${N}()", `read N; eval "\${N}()"'{ eval "$1"; }'; ${CALL}`],
+    // The parts of a coproc's body share one shell.
+    ["a glob in a coproc", `coproc { ev?l ${TEXT}; ${CALL}; }`],
+    // The line's own function has the name of a program that runs a child.
+    ["a function env", `env(){ "$@"; }; env ev?l ${TEXT}; ${CALL}`],
+    ["a script's word", `echo ${TEXT} > go.sh; bash go.sh "${CALL}"`],
+    ["a value that is -c", `F=-c; bash "$F" 'b(){ eval "$1"; }; b "${HARM}"'`],
+    [
+      "a value that is stdin",
+      `F=/dev/stdin; bash $F <<< 'b(){ eval "$1"; }; b "${HARM}"'`,
+    ],
   ];
   it.each(SIGNS)("%s | %s", (_why, line) => {
     expect(reason(line)).toBe(reason(HARM));

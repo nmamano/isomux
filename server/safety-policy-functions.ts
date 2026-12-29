@@ -8,7 +8,11 @@
  */
 
 import { definedNames } from "./safety-policy-call-text.ts";
-import { commandLines } from "./safety-policy-payloads.ts";
+import {
+  commandLines,
+  shellDataStart,
+  shellInvocations,
+} from "./safety-policy-payloads.ts";
 import { referenceAt, stripHeredocBodies } from "./safety-policy-scan.ts";
 import { lineFunctions, parseCommands } from "./safety-policy-shell.ts";
 import {
@@ -71,6 +75,21 @@ function codeFunctions(syntax: ShellSyntax[]): Set<string> | "any" {
   return names;
 }
 
+/** Whether the words after a shell's name give it a script file (task
+ *  3a4e2b4c). That shell is a child, so nothing it runs defines a function
+ *  of this shell. */
+function runsScriptFile(name: string, args: ShellWord[]): boolean {
+  const start = shellDataStart(name, args);
+  if (start === null) return false;
+  const [call] = shellInvocations(args);
+  return (
+    !call.command &&
+    !call.stdin &&
+    call.first !== -1 &&
+    call.first === start - 1
+  );
+}
+
 /** Whether a word names a command that runs text. A `.` is mostly a folder
  *  (git add .), so it counts only as a command's name. */
 function namesRunner(node: WordsNode): boolean {
@@ -78,17 +97,22 @@ function namesRunner(node: WordsNode): boolean {
     if (word.redirect) return false;
     if (word.text === ".")
       return ZSH_MODIFIERS.includes(node.words[k - 1]?.text);
-    const name = word.text.slice(word.text.lastIndexOf("/") + 1);
-    return TEXT_RUNNERS.has(programName(name));
+    const name = programName(word.text.slice(word.text.lastIndexOf("/") + 1));
+    return (
+      TEXT_RUNNERS.has(name) && !runsScriptFile(name, node.words.slice(k + 1))
+    );
   });
 }
 
 /** Whether a command of the line is source by its name `.`, or has a name
- *  that bash expands, by a value, a glob or braces: it can be eval. */
+ *  that bash expands, by a value, a glob or braces: it can be eval. Not one
+ *  a wrapper or a shell runs as a child. A coproc is a child too, but its
+ *  body can define a function and call it there. */
 function mayBeRunner(node: WordsNode): boolean {
   const words = node.words.filter((word) => word.redirect !== "output");
   return commandCandidates(words).some((candidate) => {
     if (candidate.name === ".") return true;
+    if (candidate.child && !candidate.coproc) return false;
     const word = words[words.length - candidate.args.length - 1];
     return Boolean(word?.dynamic) && !["[", "[["].includes(word.text);
   });

@@ -38,9 +38,11 @@ const DEFINITIONS = [
   // A function a child bash imports from its environment.
   /BASH_FUNC_([^\s=%(]+)(?:%%|\(\))=/g,
 ];
-// A definition whose name holds an expansion: $N() or function $N.
+// A definition whose name holds an expansion: $N() or function $N. Not
+// ${f() or ${x.y(), JavaScript text that is a bad substitution in bash,
+// dash and busybox sh (task 3a4e2b4c).
 const UNKNOWN_DEFINITION =
-  /(?:\$\{?[\w@*#?!-][^\s;&|()<>'"$]*[ \t]*\([ \t]*\)|(?:^|[\s;&|(){}!])function[ \t]+[^\s;&|()<>]*[$`])/;
+  /(?:\$(?!\{[A-Za-z_][\w.]*[ \t]*\()\{?[\w@*#?!-][^\s;&|()<>'"$]*[ \t]*\([ \t]*\)|(?:^|[\s;&|(){}!])function[ \t]+[^\s;&|()<>]*[$`])/;
 
 /**
  * The names a command may define as functions (task d6c358b2): NAME() and
