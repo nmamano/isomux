@@ -132,6 +132,7 @@ witnesses=(
   MCQueue:W_Requeue MCQueue:W_Reconcile MCLive:W_UnsavedRecovered
   MCQueue:W_NamelessRecovered MCCrash:W_CancelRefused
   MCQueue:W_GoneRecovered MCQueue:W_GoneRefused MCQueue:W_DiedInTurn
+  MCQueue:W_LateDied
   MCQueue:W_Normalized MCQueue:W_CleanEnd
   MCQueue:W_BusyArm MCQueue:W_ForcedArm
   MCQueue:W_OwnInputInTurn MCQueue:W_OwnInputAtRecord
@@ -175,6 +176,8 @@ mutants=(
   'sendNowDropsRecord:"sendNowDropsRecord":MCQueue:NoLoss'
   'interruptClears:"interruptClears":MCQueue:NoLoss'
   'lateNoRecord:"lateNoRecord":MCOpenCode:NoLoss'
+  'lateGoneNoRecord:"lateGoneNoRecord":MCQueue:NoLoss'
+  'lateDeadNoRecord:"lateDeadNoRecord":MCQueue:NoLoss'
   'noUnsavedRecovery:"noUnsavedRecovery":MCLiveTriggers:EveryQueuedGetsTurn'
   'noNamelessRecovery:"noNamelessRecovery":MCLiveTriggers:EveryQueuedGetsTurn'
   'noRequeueRecovery:"noRequeueRecovery":MCLiveNoTell:EveryQueuedGetsTurn'

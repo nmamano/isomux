@@ -26,6 +26,7 @@ import type { Attachment, QueuedMessage } from "../shared/types.ts";
 import {
   BackendSignedOutError,
   SessionSwappedError,
+  StoredSessionNotFoundError,
   type ManagedAgent,
 } from "./internal-types.ts";
 import {
@@ -356,6 +357,8 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
   managed.freeModelRetryTurn = opts.modelRetry === true;
 
   let thrown: unknown = undefined;
+  // The unsaved record holds this send's messages.
+  let recorded = false;
 
   try {
     const sentTo = managed.sessionManager.session;
@@ -366,9 +369,12 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
       finalText,
       attachments && attachments.length > 0 ? attachments : undefined,
     );
-    if (receipt?.taken === false) {
-      // A close or a stop came before the engine got the input. With no
-      // cancel the engine ended the turn itself, and the turn's end says why.
+    const taken = receipt?.taken !== false;
+    if (!taken) {
+      // A close, a stop or the end of the process came before the engine got
+      // the input. With no cancel the turn ended by itself, and its end says
+      // why. The send stays open: its caller settles it as untaken
+      // (closeSend) after it handled that end.
       const { streamEndToken } = managed.sessionManager;
       const cancelled = cancelError(
         undefined,
@@ -381,88 +387,102 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
         throw cancelled;
       }
     }
-    if (opts.send) settleSend(managed, opts.send, true);
-    // Send accepted: consume the fullness notice NOW (never before send, so a
-    // failed send doesn't burn a once-per-generation notice). The sample-commit
-    // path never touches this set, so runAgentTurn is its sole mutator - see
-    // internal-types.ts firedAgentThresholds.
-    //
-    // Generation guard: `session.send()` can straddle a replaceSession swap
-    // (/clear, resume-to-different-id, edit-fork). If the OLD session's send
-    // resolves AFTER a reset, the live set is the NEW generation's fresh one -
-    // marking it here would burn its notice. Only mark when the generation is
-    // unchanged. We guard on `contextGen`, NOT session identity or the cancel
-    // token: a model/effort restart swaps the session (and bumps the cancel
-    // token) but CONTINUES the same conversation, keeping the same fired-set -
-    // there the notice really did go out on the old session's now-resumed
-    // transcript, so marking is correct and a session/token guard would wrongly
-    // let it re-fire next turn. `contextGen` bumps iff the conversation reset,
-    // which is exactly iff the fired-set was replaced.
-    if (contextNotice && managed.contextGen === contextNotice.gen) {
-      markContextThresholdFired(managed, contextNotice.threshold);
-    }
-    // Same never-before-send rule for the memory notice: a failed send must not
-    // burn it. Generation guard for the same reason as above, and it has to be
-    // the generation rather than a comparison against the slot's current text:
-    // strings compare BY VALUE, so a /clear during the send that re-armed an
-    // identically-worded notice would look like the one we just sent and burn a
-    // notice that never went out.
-    if (memoryNotice && managed.contextGen === memoryNotice.gen) {
-      managed.memoryNotice = null;
-      managed.memoryNoticeFired = true;
-    }
-    // One-shot, and never before send: a failed send keeps the note so the
-    // retry still tells the agent what happened to its interrupted command.
-    // Same generation guard as above - if a /clear landed during the send, the
-    // slot we would clear may already hold the NEW conversation's wake note.
-    if (wakeNotice && managed.contextGen === wakeNotice.gen) {
-      managed.wakeNotice = null;
-    }
-    // The chat entry goes with the delivery, ahead of the delivered messages.
-    // The slot is cleared only for the arm we sent: a merge during the send
-    // made a new arm, which still has to go out.
-    if (settingsNotice && managed.contextGen === settingsNotice.gen) {
-      if (managed.settingsNotice === settingsNotice.arm)
-        managed.settingsNotice = null;
-      deps.logSettingsNotice(managed, settingsNotice.arm);
-    }
-    if (autoHandoffNotice && managed.contextGen === autoHandoffNotice.gen) {
-      managed.autoHandoffNotice = null;
-      // A failed setting handoff's pointer went out: this conversation now
-      // has a turn of its own, so a later change reads it.
-      managed.settingHandoffSource = null;
-    }
-    if (lastReplyNotice && managed.contextGen === lastReplyNotice.gen)
-      managed.lastReplyNotice = null;
-    // Compared by identity as well: an agent's abort during the send re-arms
-    // the slot for a stop this turn never explained.
-    if (
-      stopNotice &&
-      managed.contextGen === stopNotice.gen &&
-      managed.stopNotice === stopNotice.arm
-    ) {
-      managed.stopNotice = null;
-    }
-    // By value: only alignAccountNow writes the slot, and it does not run
-    // while this turn is pending. A /clear during the send leaves it true.
-    if (signInNotice && managed.signInNotice === signInNotice) {
-      managed.signInNotice = null;
+    if (taken && opts.send) settleSend(managed, opts.send, true);
+    // A notice that no engine got goes out with the next send.
+    if (taken) {
+      // Send accepted: consume the fullness notice NOW (never before send, so a
+      // failed send doesn't burn a once-per-generation notice). The sample-commit
+      // path never touches this set, so runAgentTurn is its sole mutator - see
+      // internal-types.ts firedAgentThresholds.
+      //
+      // Generation guard: `session.send()` can straddle a replaceSession swap
+      // (/clear, resume-to-different-id, edit-fork). If the OLD session's send
+      // resolves AFTER a reset, the live set is the NEW generation's fresh one -
+      // marking it here would burn its notice. Only mark when the generation is
+      // unchanged. We guard on `contextGen`, NOT session identity or the cancel
+      // token: a model/effort restart swaps the session (and bumps the cancel
+      // token) but CONTINUES the same conversation, keeping the same fired-set -
+      // there the notice really did go out on the old session's now-resumed
+      // transcript, so marking is correct and a session/token guard would wrongly
+      // let it re-fire next turn. `contextGen` bumps iff the conversation reset,
+      // which is exactly iff the fired-set was replaced.
+      if (contextNotice && managed.contextGen === contextNotice.gen) {
+        markContextThresholdFired(managed, contextNotice.threshold);
+      }
+      // Same never-before-send rule for the memory notice: a failed send must not
+      // burn it. Generation guard for the same reason as above, and it has to be
+      // the generation rather than a comparison against the slot's current text:
+      // strings compare BY VALUE, so a /clear during the send that re-armed an
+      // identically-worded notice would look like the one we just sent and burn a
+      // notice that never went out.
+      if (memoryNotice && managed.contextGen === memoryNotice.gen) {
+        managed.memoryNotice = null;
+        managed.memoryNoticeFired = true;
+      }
+      // One-shot, and never before send: a failed send keeps the note so the
+      // retry still tells the agent what happened to its interrupted command.
+      // Same generation guard as above - if a /clear landed during the send, the
+      // slot we would clear may already hold the NEW conversation's wake note.
+      if (wakeNotice && managed.contextGen === wakeNotice.gen) {
+        managed.wakeNotice = null;
+      }
+      // The chat entry goes with the delivery, ahead of the delivered messages.
+      // The slot is cleared only for the arm we sent: a merge during the send
+      // made a new arm, which still has to go out.
+      if (settingsNotice && managed.contextGen === settingsNotice.gen) {
+        if (managed.settingsNotice === settingsNotice.arm)
+          managed.settingsNotice = null;
+        deps.logSettingsNotice(managed, settingsNotice.arm);
+      }
+      if (autoHandoffNotice && managed.contextGen === autoHandoffNotice.gen) {
+        managed.autoHandoffNotice = null;
+        // A failed setting handoff's pointer went out: this conversation now
+        // has a turn of its own, so a later change reads it.
+        managed.settingHandoffSource = null;
+      }
+      if (lastReplyNotice && managed.contextGen === lastReplyNotice.gen)
+        managed.lastReplyNotice = null;
+      // Compared by identity as well: an agent's abort during the send re-arms
+      // the slot for a stop this turn never explained.
+      if (
+        stopNotice &&
+        managed.contextGen === stopNotice.gen &&
+        managed.stopNotice === stopNotice.arm
+      ) {
+        managed.stopNotice = null;
+      }
+      // By value: only alignAccountNow writes the slot, and it does not run
+      // while this turn is pending. A /clear during the send leaves it true.
+      if (signInNotice && managed.signInNotice === signInNotice) {
+        managed.signInNotice = null;
+      }
     }
     // Before onSendAccepted: its queue drain writes the record in the same
     // store write that takes the items out of the queue. Only for the
     // session the send went to: a swap during the send installed another
-    // one, and these items do not belong to its conversation. Not after a
-    // Stop during the send: the record would send the stopped message again.
+    // one, and these items do not belong to its conversation. A process that
+    // ended by itself during the send leaves the conversation as it was, so
+    // its items are recorded too (Claude: the CLI reports a missing
+    // conversation and exits while the send waits for the MCP servers). Not
+    // after a Stop during the send: the record would send the stopped message
+    // again.
+    const { session, turnCancelToken, streamEndToken } = managed.sessionManager;
+    const endedByItself =
+      session === null &&
+      streamEndToken > cancelTokenAtEntry &&
+      streamEndToken === turnCancelToken;
     if (
-      managed.sessionManager.session === sentTo &&
+      (session === sentTo || endedByItself) &&
       !managed.sessionManager.cancelSince(cancelTokenAtEntry)?.stopped
-    )
+    ) {
+      recorded = (opts.resend?.length ?? 0) > 0;
       deps.recordUnsavedDelivery(
         managed,
         opts.resend,
         !onSendAccepted,
         receipt?.inputId ?? null,
       );
+    }
     if (onSendAccepted) {
       try {
         onSendAccepted();
@@ -478,6 +498,16 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
     await turn;
   } catch (err) {
     thrown = err;
+    // The conversation is gone and no record holds the message (a skill run
+    // makes none): the caller puts it back, as after a refused send. Not
+    // after a Stop, which ended the message.
+    if (
+      err instanceof StoredSessionNotFoundError &&
+      !err.beforeSend &&
+      !recorded &&
+      !managed.sessionManager.cancelSince(cancelTokenAtEntry)?.stopped
+    )
+      thrown = new StoredSessionNotFoundError(err.message, err.sessionId, true);
     // If session.send (or anything before `await turn`) threw, the deferred
     // remains parked in managed.sessionManager.pendingTurn. Reject and clear it only when we
     // still own it so

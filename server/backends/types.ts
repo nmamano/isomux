@@ -570,9 +570,10 @@ export type SubscriptionUsageResult =
 
 // What BackendSession.send returns. `inputId`: the id of the input in the
 // engine's conversation (Claude: the user line's uuid; Codex: the turn id;
-// OpenCode: the prompt's message id). `taken: false`: the session closed or
-// was stopped before the engine got the input, and it never gets it from this
-// send.
+// OpenCode: the prompt's message id). `taken: false`: the session closed, was
+// stopped or ended by itself before the engine got the input, and it never
+// gets it from this send. An `inputId` beside it can still go to settleInputs,
+// which does not find it.
 export interface SendReceipt {
   inputId?: string;
   taken?: false;
@@ -613,7 +614,7 @@ export interface BackendSession {
   // and the agent opens the file on demand. Backends only differ in the wire
   // wrapper (Claude: ContentBlockParam[]; Codex: UserInput text items).
   // Resolves when the engine took the input, or with `taken: false` when a
-  // close or a stop came first; the receipt names the input in
+  // close, a stop or the end of the process came first; the receipt names the input in
   // the engine's conversation (settleInputs). A resend is a new send, so it
   // gets a new id: Claude drops a second input with an id it already has.
   send(

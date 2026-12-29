@@ -16,6 +16,8 @@
 // stream before that send throws (its failed bootstrap), so the office has
 // released it by then (task b4532776).
 //
+// A stream that ends before the send answers is late-send-answer.di.test.ts.
+//
 // What each test pins, and the mutant it was seen red on, is named above it.
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -338,6 +340,43 @@ describe("a member's agent whose stored conversation the engine cannot find", ()
         setOfficeAgentHost(before);
       }
     });
+
+  // A skill makes no unsaved record, so the drop has nothing to put back. An
+  // office agent: the office reads an isolated member's skills through their
+  // runner, which this file does not have.
+  // MUTANT: a failed turn's error keeps beforeSend false for a send with no
+  // record (the command is lost).
+  it("sends a skill whose turn failed to the new conversation once", async () => {
+    const name = "gone-turn-skill";
+    const body = "Skill body of the failed turn.";
+    const dir = join(STATE_ROOT, "skills", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), body);
+    try {
+      const stored = crypto.randomUUID();
+      const { fake, gone } = backend(stored, stored, "turn");
+      const { mgr, id } = await restored(fake, bob, stored);
+      const fresh = () => fake.sessions.filter((s) => !s.isResume);
+      void mgr.sendMessage(id, `/${name}`, "tester").catch(() => {});
+      await waitUntil(
+        () => sendsOf(fresh(), body) > 0,
+        "the new conversation got the skill",
+      );
+      await waitUntil(
+        () => mgr.getAgent(id)?.state === "waiting_for_response",
+        "the new conversation's turn ended",
+      );
+      await settle();
+
+      expect(sendsOf(gone(), body)).toBe(1);
+      expect(fresh().length).toBe(1);
+      expect(sendsOf(fresh(), body)).toBe(1);
+      expect(userMessages(mgr, id, `/${name}`)).toBe(1);
+      expect(restartNotes(mgr, id)).toBe(1);
+    } finally {
+      removeStateDir(dir);
+    }
+  });
 
   // MUTANT: sessionGoneAtResume without the id check (a report about any id
   // drops the member's stored conversation).

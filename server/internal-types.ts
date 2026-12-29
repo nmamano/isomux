@@ -769,9 +769,11 @@ export class BackendNotConfiguredError extends Error {
 // When that id is the agent's current session, the office drops it and
 // starts a new conversation (agent-manager recoverGoneSession); elsewhere
 // it reads as its parent class.
-// `beforeSend`: a send threw it before the engine took the message (Codex's
-// thread/resume), so no unsaved-delivery record holds the message. Otherwise
-// the turn failed after the engine took it (agent-manager turn_completed).
+// `beforeSend`: no unsaved-delivery record holds the message, so the caller
+// puts it back. A send threw it before the engine took the message (Codex's
+// thread/resume), or the send made no record (runAgentTurn: a skill run).
+// Otherwise the turn failed and the record holds the message (agent-manager
+// turn_completed).
 export class StoredSessionNotFoundError extends BackendNotConfiguredError {
   readonly sessionId: string;
   readonly beforeSend: boolean;

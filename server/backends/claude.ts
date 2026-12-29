@@ -1434,7 +1434,9 @@ export class ClaudeSession implements BackendSession {
             parent_tool_use_id: null,
           };
     const pushed = await this.conversation.send({ ...message, uuid });
-    return pushed === false ? { taken: false } : { inputId: uuid };
+    if (pushed === false) return { taken: false };
+    // The CLI exited while the send waited (for the MCP servers).
+    return this.ended ? { taken: false, inputId: uuid } : { inputId: uuid };
   }
 
   approve(approvalId: string, decision: ApprovalDecision): Promise<void> {

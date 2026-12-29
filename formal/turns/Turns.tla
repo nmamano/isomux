@@ -211,10 +211,14 @@ Ours == proc # NoSid /\ (unsavedSid = proc \/ (unsavedSid = Nameless /\ ~Told))
 Disk(x) == IF crashes < MaxCrash THEN x ELSE NoSid
 \* A step that stores no session id. Its write of the queue or the record
 \* also stores the record's name. OfficeDrain opens the record it writes
-\* (recordUnsavedDelivery); a record that is gone is not open.
+\* (recordUnsavedDelivery), and so does SendLate; a record that is gone is
+\* not open.
 QuietStore ==
     /\ recOpen' = (unsaved' # {} /\ (recOpen \/ (fl = "accepted" /\ fl' = "await"
-                                               /\ unsaved' # unsaved)))
+                                               /\ unsaved' # unsaved)
+                                           \/ (fl = "send" /\ fl' # "send"
+                                               /\ batch # {}
+                                               /\ batch \subseteq unsaved')))
     /\ UNCHANGED <<diskId, lags, ended>>
     /\ nameLag' = (nameLag /\ UNCHANGED <<queue, unsaved, unsavedSid>>)
     /\ undone' = IF UNCHANGED <<queue, unsaved, unsavedSid>> THEN undone ELSE {}
@@ -708,9 +712,9 @@ GoneFail ==
     /\ UNCHANGED <<conv, file, used>>
     /\ UNCHANGED ghost
 
-\* Codex: the resumed process has no conversation for its session, so its
-\* stream ends while session.send is in flight (consume, the mid-turn
-\* branch). The send's own refusal follows (SendRefused).
+\* The resumed process has no conversation for its session, so its stream
+\* ends while session.send is in flight (consume). On Codex the send's own
+\* refusal follows (SendRefused); on Claude the send resolves (SendLate).
 GoneEnds ==
     /\ fl = "send" /\ proc # NoSid /\ gone /\ pending
     /\ proc' = NoSid
@@ -753,10 +757,51 @@ SendRefused ==
                    tsaved, retried>>
     /\ UNCHANGED ghost
 
+\* session.send resolves after the process ended on its own (Claude: the CLI
+\* gives its answer and exits while the send waits for the MCP servers). The
+\* office drains the batch and records it under the agent's conversation in
+\* one store write, though no process is left (runAgentTurn), and then handles
+\* the turn's rejection: a gone session as in SendRefused, with the batch out
+\* of the record again; a dead process as in SendLost. No engine got the
+\* notice, so it stays. Before 41084243 the batch had no record. A cancel
+\* wins (SendLost).
+SendLate ==
+    /\ fl = "send" /\ proc = NoSid /\ ~Cancelled
+    /\ LET s == resumeId
+           sid == IF s = NoSid THEN Nameless ELSE s
+           lost == \/ gone /\ Bug("lateGoneNoRecord")
+                   \/ ~gone /\ Bug("lateDeadNoRecord")
+           none == batch = {} \/ lost
+           rec == IF none THEN unsaved
+                  ELSE IF s # NoSid /\ unsavedSid = s THEN unsaved \cup batch
+                  ELSE batch
+           rsid == IF none THEN unsavedSid ELSE sid
+           left == queue \ batch
+           back == rsid = s /\ rec # {} /\ ~Bug("noRequeueUnsaved")
+           q2 == IF back THEN left \cup rec ELSE left
+       IN IF gone /\ ~Bug("noDropEmpty")
+          THEN /\ state' = "idle" /\ recoverDue' = FALSE /\ turnRec' = FALSE
+               /\ resumeId' = NoSid
+               /\ queue' = q2
+               /\ IF back THEN unsaved' = {} /\ unsavedSid' = NoSid
+                  ELSE unsaved' = rec /\ unsavedSid' = rsid
+               /\ Finish("idle", q2, FALSE, TRUE)
+          ELSE /\ state' = "error" /\ recoverDue' = TRUE
+               /\ queue' = left /\ unsaved' = rec /\ unsavedSid' = rsid
+               /\ Finish("error", left, FALSE, FALSE)
+               /\ UNCHANGED <<resumeId, turnRec>>
+    /\ wakeQ' = FALSE /\ gone' = FALSE
+    /\ pending' = (Bug("wrapWake") /\ waiter)
+    /\ UNCHANGED <<turnRecWake, swap, waiter, batch, flCancel, envStale,
+                   released, notice, failUsed>>
+    /\ UNCHANGED <<conv, file, used, proc, turn, tool, toolDone, stalled,
+                   tbatch, tsaved, retried>>
+    /\ UNCHANGED ghost
+
 \* The process ends with no event (consume, the clean end). An open deferred
 \* is rejected with no state change: its caller's catch goes to error, and
 \* the failed-turn recovery follows. During the send, that catch waits for
-\* the send (SendLost). With no deferred open, a busy agent goes to idle,
+\* the send (SendLost, SendLate). With no deferred open, a busy agent goes to idle,
 \* which requests a flush, and a flush before its send is cancelled
 \* (da065287 layer 1). The next wake marks the gap. A process with no
 \* conversation for its session answers that first (GoneFail, GoneEnds).
@@ -1274,7 +1319,8 @@ StopRecover ==
 
 -----------------------------------------------------------------------------
 OfficeStep ==
-    \/ FlushWait \/ FlushSend \/ SendLost \/ SendRefused \/ OfficeDrain \/ FlushAwait \/ Attach
+    \/ FlushWait \/ FlushSend \/ SendLost \/ SendRefused \/ SendLate \/ OfficeDrain \/ FlushAwait
+    \/ Attach
     \/ Release("idle") \/ Release("env") \/ ReplaceEnd \/ Recover
     \/ WatchForced \/ WatchBusy \/ WatchIdle
 
@@ -1422,6 +1468,9 @@ W_GoneRecovered == [][~(gone /\ turn = "owned" /\ ~gone' /\ resumeId' = NoSid
 W_GoneRefused == [][~(gone /\ proc = NoSid /\ fl = "send" /\ ~gone'
                       /\ resumeId' = NoSid /\ memberActs' = memberActs
                       /\ crashes' = crashes)]_vars
+\* A send resolves after its process died, and its batch is in the record.
+W_LateDied == [][~(fl = "send" /\ proc = NoSid /\ ~gone /\ batch # {}
+                   /\ fl' # "send" /\ batch \subseteq unsaved')]_vars
 W_DropEmpty == [][~(resumeId # NoSid /\ file[resumeId] = "empty"
                     /\ resumeId' # resumeId /\ proc' # NoSid)]_vars
 W_Normalized == [][~(swap # "none" /\ swap' = "none" /\ state = "busy" /\ state' = "idle")]_vars

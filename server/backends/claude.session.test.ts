@@ -370,6 +370,30 @@ describe("ClaudeSession send", () => {
     conv.send = async () => false;
     expect(await session.send("late")).toEqual({ taken: false });
   });
+
+  // Task 41084243: the CLI exits while the send waits for the MCP servers, and
+  // the message then goes into the input of a dead process. The office asks
+  // the conversation about the id. MUTANTS: the end not read (the send reads
+  // as taken); the answer without the id.
+  it("says a message was not taken when the CLI ended while the send waited, and still names it", async () => {
+    const fake = new FakeSdkClient();
+    const { session, conv } = makeSession(fake);
+    const wait = Promise.withResolvers<void>();
+    const push = conv.send.bind(conv);
+    conv.send = async (msg) => {
+      await wait.promise;
+      return push(msg);
+    };
+    const sent = session.send("hello");
+    conv.finish();
+    const events = session.stream()[Symbol.asyncIterator]();
+    expect((await events.next()).done).toBe(true);
+    wait.resolve();
+    const receipt = await sent;
+    const { uuid } = conv.sends[0] as SDKUserMessage;
+    expect(typeof uuid).toBe("string");
+    expect(receipt).toEqual({ taken: false, inputId: uuid });
+  });
 });
 
 // ---------------------------------------------------------------------------

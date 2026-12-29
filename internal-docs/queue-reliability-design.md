@@ -331,6 +331,8 @@ saved", and the message goes again (the same probe).
 Known limits: a process killed after the send was accepted but before Claude
 created the file leaves no file, which reads as durable, so its resume still
 fails. Skill runs and message edits pass no resend, so they are not recorded.
+A skill run whose conversation is gone goes back in the queue all the same
+(runAgentTurn marks the error `beforeSend` when no record holds the message).
 
 ## Task 394d8430 - a failed turn's queue waits for a new message
 
@@ -556,7 +558,14 @@ back:
 
 `BackendSession.send` answers `taken: false` when a close or a stop came before the
 engine got the input (Claude: while its MCP servers connect; OpenCode: before the
-prompt request). A Claude process that closes while it starts has taken the input
-and never saved it: only a Stop clears that send from the unsaved record, so after
-a Send now the reconcile puts it back. A send that the engine takes only after the
-Stop makes no record.
+prompt request), or when the process ended by itself (Claude: the CLI reports a
+missing conversation and exits while its MCP servers connect, task 41084243). In
+the last case, with no cancel, runAgentTurn writes the record though no process is
+left: a gone conversation's drop sends the message to the fresh one, and after a
+plain death the failed-turn recovery asks the engine. The one-shot notices wait for
+the next send. A cancel after the end decides about the message as before.
+
+A Claude process that closes while it starts has taken the input and never saved
+it: only a Stop clears that send from the unsaved record, so after a Send now the
+reconcile puts it back. A send that the engine takes only after the Stop makes no
+record.

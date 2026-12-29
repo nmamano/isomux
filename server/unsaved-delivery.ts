@@ -8,7 +8,8 @@
 // drop put the messages back at the head of the queue, so the fresh session
 // gets them.
 //
-// Lifetime: written when a send is accepted (runAgentTurn); cleared at every
+// Lifetime: written when a send is accepted, or when its process ended by
+// itself before it got the input (runAgentTurn); cleared at every
 // turn end the process reports (turn_completed), except an interrupted one and
 // one that answers the engine's own input (engineInput); a Stop, which ends
 // the turn on purpose, takes its own turn's send out; replaced when a send
