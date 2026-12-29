@@ -15,11 +15,13 @@ import {
   mcpServerRows,
   mcpServersForUserId,
 } from "./mcp-servers.ts";
-import { createMcpOAuth } from "./mcp-oauth.ts";
+import { createMcpOAuth, type McpOAuthDeps } from "./mcp-oauth.ts";
 import { beginMemberRemoval } from "./member-removal.ts";
 import { oauthSecretNames } from "../shared/mcp-servers.ts";
 import { SECRET_MIN_VALUE_LENGTH } from "../shared/secret-hosts.ts";
 import {
+  listOAuthAccessTokens,
+  oauthSignInNeeded,
   onOAuthTokensChanged,
   resetOAuthTokens,
   setOAuthAccessToken,
@@ -102,6 +104,20 @@ async function signIn(context: ReturnType<typeof setup>) {
   );
   if (!finished.ok) throw new Error(`finish: ${finished.reason}`);
   return started.authorizationUrl;
+}
+
+// What the integrations page says of the member's own server.
+function problemOf({ sources }: Pick<ReturnType<typeof setup>, "sources">) {
+  const [row] = mcpServerRows(sources, "u1", false).filter(
+    (r) => r.scope === "personal",
+  );
+  return row.problem;
+}
+
+// The log tells of the server once, and holds no token.
+function expectOneLineFor(name: string) {
+  expect(logs.filter((line) => line.includes(name))).toHaveLength(1);
+  expect(logs.join("\n")).not.toContain(LEAK);
 }
 
 // What each engine receives for member u1.
@@ -436,13 +452,205 @@ describe("the refresh", () => {
     await signIn(context);
     context.rig.refuseRefresh = true;
     clock += 3600_000;
+    logs.length = 0;
     await context.oauth.refreshDue();
+    // Before the engines' own line, that the server is left out.
+    expectOneLineFor("mail");
     expect(engineShapes(context.sources)).not.toContain("Bearer");
-    const [row] = mcpServerRows(context.sources, "u1", false).filter(
-      (r) => r.scope === "personal",
-    );
-    expect(row.problem).toBe("sign_in_again");
+    expect(problemOf(context)).toBe("sign_in_again");
     expect(logs.join("\n")).not.toContain(LEAK);
+  });
+
+  it("shows sign in again when the stored refresh token is gone, and logs it once", async () => {
+    const context = setup();
+    register(context.oauth);
+    await signIn(context);
+    context.sources.secrets.remove(
+      member,
+      oauthSecretNames("mail").refreshToken,
+    );
+    clock += 3600_000;
+    logs.length = 0;
+    await context.oauth.refreshDue();
+    await context.oauth.refreshDue();
+    expect(problemOf(context)).toBe("sign_in_again");
+    expectOneLineFor("mail");
+  });
+});
+
+// Task 3017390e: the authorization server rotates the refresh token when it
+// gets the request, so an answer that is given up takes the sign-in with it.
+describe("a refresh with a slow answer", () => {
+  // As with the real fetch, an abort ends the wait.
+  function untilAbort<T>(wait: Promise<T>, init: RequestInit): Promise<T> {
+    const aborted = Promise.withResolvers<never>();
+    init.signal?.addEventListener("abort", () =>
+      aborted.reject(new Error("aborted")),
+    );
+    return Promise.race([wait, aborted.promise]);
+  }
+  const noAnswer: McpOAuthDeps["fetch"] = (_url, init) =>
+    untilAbort(new Promise<Response>(() => {}), init);
+
+  // A signed-in server, then an office restart: no access token in memory.
+  // The authorization server gets the first token request at once, and its
+  // answer waits for reply().
+  async function restarted(deps: Partial<McpOAuthDeps> = {}) {
+    const { rig, sources, oauth: before } = setup();
+    register(before);
+    await signIn({ rig, sources, oauth: before });
+    resetOAuthTokens();
+    rig.tokenBodies.length = 0;
+    logs.length = 0;
+    const asked = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<void>();
+    let holds = true;
+    const oauth = createMcpOAuth({
+      servers: sources.servers,
+      secrets: sources.secrets,
+      fetch: async (url, init) => {
+        const answer = await rig.fetch(url, init);
+        if (!holds || url !== `${ISSUER}/token`) return answer;
+        holds = false;
+        asked.resolve();
+        await untilAbort(reply.promise, init);
+        return answer;
+      },
+      redirectUri: () => REDIRECT,
+      now: () => clock,
+      ...deps,
+    });
+    return { rig, sources, oauth, asked: asked.promise, reply: reply.resolve };
+  }
+  type Context = Awaited<ReturnType<typeof restarted>>;
+
+  const storedRefreshToken = ({ sources }: Context) =>
+    sources.secrets.readSecretValues(
+      member,
+      oauthSecretNames("mail").refreshToken,
+    )?.value;
+
+  // Far under the test's own limit, so that a hang fails an assertion.
+  const within = <T>(run: Promise<T>) =>
+    Promise.race([run, Bun.sleep(1500).then(() => "still running" as const)]);
+
+  it("saves an answer that comes after the sign-in's limit, and sends nothing beside it", async () => {
+    const context = await restarted({ timeoutMs: 5 });
+    const first = context.oauth.refreshDue();
+    await context.asked;
+    await Bun.sleep(30);
+    const second = context.oauth.refreshDue();
+    context.reply();
+    await Promise.all([first, second]);
+    expect(problemOf(context)).toBeNull();
+    expect(storedRefreshToken(context)).toBe(context.rig.refreshValue());
+    expect(engineShapes(context.sources)).toContain(
+      `Bearer ${context.rig.access()}`,
+    );
+    expect(context.rig.tokenBodies).toHaveLength(1);
+  });
+
+  it("gives up a refresh with no answer at its own limit, and the next pass sends it again", async () => {
+    let sent = 0;
+    const context = await restarted({
+      refreshTimeoutMs: 20,
+      fetch: (url, init) => {
+        sent += 1;
+        return noAnswer(url, init);
+      },
+    });
+    expect(await within(context.oauth.refreshDue())).toBeUndefined();
+    expectOneLineFor("mail");
+    expect(oauthSignInNeeded(member, "mail")).toBe(false);
+    expect(await within(context.oauth.refreshDue())).toBeUndefined();
+    expect(sent).toBe(2);
+  });
+
+  it("keeps the short limit for the sign-in, where a member waits", async () => {
+    const context = await restarted({ timeoutMs: 20, fetch: noAnswer });
+    expect(
+      await within(context.oauth.startSignIn(member, "mail", "u1")),
+    ).toEqual({ ok: false, reason: "timeout" });
+  });
+
+  const moveTo = ({ oauth }: Context, url: string) => {
+    const result = oauth.update(member, "mail", { url });
+    expect(result.ok && result.change.ok).toBe(true);
+  };
+  const changes: Record<string, (context: Context) => unknown> = {
+    "a newer sign-in": signIn,
+    "a removal": ({ oauth }) => expect(oauth.remove(member, "mail")).toBe(true),
+    "a removal and a new registration": ({ oauth }) => {
+      expect(oauth.remove(member, "mail")).toBe(true);
+      register(oauth);
+    },
+    "a move to another URL": (context) => moveTo(context, MIRROR_URL),
+    "a move to another URL and back": (context) => {
+      moveTo(context, MIRROR_URL);
+      moveTo(context, MCP_URL);
+    },
+  };
+  for (const [change, apply] of Object.entries(changes))
+    for (const outcome of ["answer", "refusal"] as const)
+      it(`drops a late ${outcome} after ${change}`, async () => {
+        const context = await restarted();
+        const state = () => ({
+          servers: context.sources.servers.list(member),
+          owned: context.sources.servers.oauthOwnedSecrets(member),
+          secrets: context.sources.secrets.list(member).map((s) => s.name),
+          refreshToken: storedRefreshToken(context) ?? null,
+          accessTokens: listOAuthAccessTokens(),
+          signInNeeded: oauthSignInNeeded(member, "mail"),
+        });
+        context.rig.refuseRefresh = outcome === "refusal";
+        const pass = context.oauth.refreshDue();
+        await context.asked;
+        await apply(context);
+        const changed = state();
+        // Only the newer sign-in leaves a token.
+        expect(changed.accessTokens).toHaveLength(
+          change === "a newer sign-in" ? 1 : 0,
+        );
+        context.reply();
+        await pass;
+        expect(state()).toEqual(changed);
+        expect(logs).toEqual([]);
+      });
+
+  it("does not ask for a new sign-in on a refusal while the secrets file cannot be read", async () => {
+    const context = await restarted();
+    context.rig.refuseRefresh = true;
+    const pass = context.oauth.refreshDue();
+    await context.asked;
+    const path = join(root, "secrets", "users", "u1.json");
+    const saved = readFileSync(path, "utf8");
+    writeFileSync(path, "{ not json");
+    context.reply();
+    await pass;
+    expect(oauthSignInNeeded(member, "mail")).toBe(false);
+    expectOneLineFor("mail");
+    writeFileSync(path, saved);
+    context.rig.refuseRefresh = false;
+    await context.oauth.refreshDue();
+    expect(engineShapes(context.sources)).toContain(
+      `Bearer ${context.rig.access()}`,
+    );
+  });
+
+  it("waits at the office's stop for the refresh that runs, then sends no other", async () => {
+    const context = await restarted();
+    void context.oauth.refreshDue();
+    await context.asked;
+    let stopped = false;
+    const stop = context.oauth.stopRefreshes().then(() => (stopped = true));
+    await Bun.sleep(5);
+    expect(stopped).toBe(false);
+    context.reply();
+    await stop;
+    expect(storedRefreshToken(context)).toBe(context.rig.refreshValue());
+    clock += 3600_000;
+    await context.oauth.refreshDue();
+    expect(context.rig.tokenBodies).toHaveLength(1);
   });
 });
 

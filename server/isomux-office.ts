@@ -473,6 +473,10 @@ import {
 import { mcpServersHandlers } from "./routes/handlers/mcp-servers.ts";
 import { createMcpOAuth, type McpOAuth } from "./mcp-oauth.ts";
 import {
+  endMcpOAuthRefresh,
+  startMcpOAuthRefresh,
+} from "./office-mcp-oauth.ts";
+import {
   listOAuthAccessTokens,
   onOAuthTokensChanged,
 } from "./mcp-oauth-tokens.ts";
@@ -1928,16 +1932,14 @@ const folderMcpDeps: FolderMcpDeps = {
   },
   run: (req, userId) => runFolderFiles(req, undefined, hostFor(userId)),
 };
-// The OAuth MCP flow of this boot (integrations A2b) and its refresh timer.
+// The OAuth MCP flow of this boot (integrations A2b).
 let mcpOAuth: McpOAuth | null = null;
-let mcpOAuthTimer: ReturnType<typeof setInterval> | null = null;
 let sudoRequests: SudoRequests | null = null;
 // The secret requests of this boot: a manager change asks again (task
 // cf032293).
 let secretRequests: SecretRequests | null = null;
 // The Enterprise Contract seats of this boot (server/enterprise-seats.ts).
 let enterpriseSeats: EnterpriseSeats | null = null;
-const MCP_OAUTH_TICK_MS = 60_000;
 
 // Editor file watchers, keyed by connectionId -> (`${agentId}\0${absPath}` ->
 // watcher). Rekeyed from a per-WS WeakMap when the editor moved to REST:
@@ -7030,20 +7032,7 @@ function runBackgroundBoot(
     startOfficeCompanyChecks();
   }
 
-  // OAuth MCP servers: a refresh pass now (the access tokens are in memory
-  // only), then one a minute for tokens near their expiry.
-  if (!startOpts.skipSchedulers && mcpOAuth) {
-    const oauth = mcpOAuth;
-    // A backstop: the refresher catches its own failures.
-    const refresh = () => {
-      noteLoopActivity("timer", "mcp-oauth-refresh");
-      void oauth.refreshDue().catch(() => {
-        console.error("[mcp] an OAuth refresh pass failed");
-      });
-    };
-    refresh();
-    mcpOAuthTimer = setInterval(refresh, MCP_OAUTH_TICK_MS);
-  }
+  if (!startOpts.skipSchedulers && mcpOAuth) startMcpOAuthRefresh(mcpOAuth);
 
   // The daily backup of the state root, as the backup settings say. See
   // server/backup.ts. Each copy also holds each isolated member's agent
@@ -7286,8 +7275,7 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   adminSocket = null;
   uiBuildTracker?.stop();
   officeExportJobs?.stop();
-  if (mcpOAuthTimer) clearInterval(mcpOAuthTimer);
-  mcpOAuthTimer = null;
+  endMcpOAuthRefresh();
   claudeSignInEnds?.stop();
   officeLoginSync()?.close();
   await server.stop(true);

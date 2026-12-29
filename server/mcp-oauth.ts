@@ -49,6 +49,7 @@ export interface McpOAuthDeps {
   secretsRemoved?: () => void;
   now?: () => number;
   timeoutMs?: number;
+  refreshTimeoutMs?: number;
 }
 
 export type McpOAuthReason =
@@ -74,6 +75,10 @@ export type McpOAuthReason =
   | "token_refused";
 
 export const MCP_OAUTH_TIMEOUT_MS = 10_000;
+// The limit of a refresh, far above the one of a sign-in: an authorization
+// server that rotates refresh tokens has spent the old one when it answers,
+// so a request given up early loses the sign-in.
+export const MCP_OAUTH_REFRESH_TIMEOUT_MS = 2 * 60_000;
 export const MCP_OAUTH_PENDING_MS = 10 * 60_000;
 // A token with less than this left is refreshed.
 export const MCP_OAUTH_REFRESH_MARGIN_MS = 5 * 60_000;
@@ -191,6 +196,8 @@ interface Answer {
 export function createMcpOAuth(deps: McpOAuthDeps) {
   const now = deps.now ?? (() => Date.now());
   const timeoutMs = deps.timeoutMs ?? MCP_OAUTH_TIMEOUT_MS;
+  const refreshTimeoutMs =
+    deps.refreshTimeoutMs ?? MCP_OAUTH_REFRESH_TIMEOUT_MS;
 
   // The one way out: https only, no redirect, a size cap, a fixed code for
   // every network error.
@@ -469,9 +476,10 @@ export function createMcpOAuth(deps: McpOAuthDeps) {
 
   async function withTimeout<T>(
     run: (signal: AbortSignal) => Promise<T>,
+    limitMs = timeoutMs,
   ): Promise<{ ok: true; value: T } | { ok: false; reason: McpOAuthReason }> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), limitMs);
     try {
       return { ok: true, value: await run(controller.signal) };
     } catch (err) {
@@ -876,10 +884,13 @@ export function createMcpOAuth(deps: McpOAuthDeps) {
   }
 
   const inFlight = new Map<string, Promise<void>>();
+  let refreshesStopped = false;
 
   // One refresh per registration at a time. A refusal (400 or 401) means
   // "sign in again"; a network error or another status keeps the token
-  // until the next try.
+  // until the next try. The answer can come minutes after the request, so it
+  // counts only while the registration still holds the refresh token that
+  // was sent.
   function refresh(scope: SecretScope, server: McpServerWire): Promise<void> {
     const key = oauthTokenKey(scope, server.name, server.url);
     const running = inFlight.get(key);
@@ -901,44 +912,67 @@ export function createMcpOAuth(deps: McpOAuthDeps) {
       }
       if (!refreshToken) {
         markOAuthSignInNeeded(scope, server.name);
+        console.warn(
+          `[mcp] ${server.name}: its refresh token is missing; sign in to it again`,
+        );
         return;
       }
-      const result = await withTimeout(async (signal) => {
-        const oauth = { ...stored.oauth };
-        const token = await tokenRequest(
-          scope,
-          oauth,
-          {
-            grant_type: "refresh_token",
-            refresh_token: refreshToken,
-            resource: server.url,
-          },
-          signal,
+      const result = await withTimeout(
+        (signal) =>
+          tokenRequest(
+            scope,
+            stored.oauth,
+            {
+              grant_type: "refresh_token",
+              refresh_token: refreshToken,
+              resource: server.url,
+            },
+            signal,
+          ),
+        refreshTimeoutMs,
+      );
+      const tryAgain = (reason: McpOAuthReason) =>
+        console.warn(
+          `[mcp] ${server.name}: the access token refresh failed (${reason}); it is tried again`,
         );
+      if (!result.ok && result.reason !== "token_refused") {
+        tryAgain(result.reason);
+        return;
+      }
+      // No await from here on: nothing changes between the check and the
+      // writes.
+      try {
+        const current = deps.servers.oauthOf(scope, server.name);
+        if (
+          !current ||
+          current.url !== server.url ||
+          readSecret(scope, current.oauth.refreshToken) !== refreshToken
+        )
+          return;
+        if (!result.ok) {
+          markOAuthSignInNeeded(scope, server.name);
+          console.warn(
+            `[mcp] ${server.name}: the authorization server refused the refresh token; sign in to it again`,
+          );
+          return;
+        }
+        const token = result.value;
+        // The refresh token first: the authorization server can have spent
+        // the old one.
         if (token.refreshToken && token.refreshToken !== refreshToken)
           writeOwnedSecret(
             scope,
             server,
-            oauth,
-            oauth.refreshToken!,
+            current.oauth,
+            current.oauth.refreshToken!,
             token.refreshToken,
           );
-        // The registration moved while the request ran: the token is not
-        // for its URL.
-        const now = deps.servers.oauthOf(scope, server.name);
-        if (!now || now.url !== server.url) throw new Failure("changed");
         setOAuthAccessToken(scope, server.name, server.url, {
           accessToken: token.accessToken,
           expiresAt: token.expiresAt,
         });
-      });
-      if (!result.ok) {
-        if (result.reason === "token_refused")
-          markOAuthSignInNeeded(scope, server.name);
-        else
-          console.warn(
-            `[mcp] ${server.name}: the access token refresh failed (${result.reason}); it is tried again`,
-          );
+      } catch (err) {
+        tryAgain(err instanceof Failure ? err.reason : "unexpected");
       }
     })().finally(() => inFlight.delete(key));
     inFlight.set(key, run);
@@ -947,6 +981,7 @@ export function createMcpOAuth(deps: McpOAuthDeps) {
 
   // Every signed-in registration whose token is missing or near its expiry.
   async function refreshDue(): Promise<void> {
+    if (refreshesStopped) return;
     const due: Promise<void>[] = [];
     for (const scope of deps.servers.scopes()) {
       let servers: McpServerWire[];
@@ -970,6 +1005,13 @@ export function createMcpOAuth(deps: McpOAuthDeps) {
     await Promise.all(due);
   }
 
+  // Sends no more refreshes, and waits for the ones that run, so that each
+  // new refresh token is saved before the office ends.
+  async function stopRefreshes(): Promise<void> {
+    refreshesStopped = true;
+    await Promise.all(inFlight.values());
+  }
+
   return {
     create,
     update,
@@ -978,6 +1020,7 @@ export function createMcpOAuth(deps: McpOAuthDeps) {
     finishSignIn,
     refresh,
     refreshDue,
+    stopRefreshes,
   };
 }
 
