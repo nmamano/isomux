@@ -933,7 +933,7 @@ Cosas que puedes hacer por él:
 
   "settings.update.newRelease": "Nueva versión disponible",
   "settings.update.securityLine":
-    "Esta actualización corrige un problema de seguridad grave. Instálala pronto.",
+    "Esta actualización corrige un problema de seguridad. Instálala pronto.",
   "settings.update.upToDateTitle": "Actualizado",
   "settings.update.upToDate": "Esta oficina está actualizada.",
   "settings.update.refresh": "Comprobar",

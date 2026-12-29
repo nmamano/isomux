@@ -925,7 +925,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
 
   "settings.update.newRelease": "New Release Available",
   "settings.update.securityLine":
-    "This update fixes a serious security problem. Install it soon.",
+    "This update fixes a security problem. Install it soon.",
   "settings.update.upToDateTitle": "Up to date",
   "settings.update.upToDate": "This office is up to date.",
   "settings.update.refresh": "Refresh",

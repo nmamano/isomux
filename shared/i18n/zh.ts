@@ -842,8 +842,7 @@ export const zh: Catalog = {
   "settings.devices.generating": "正在生成…",
   "settings.devices.generateFailed": "生成设备链接失败",
   "settings.update.newRelease": "有新版本可用",
-  "settings.update.securityLine":
-    "此更新修复了一个严重的安全问题。请尽快安装。",
+  "settings.update.securityLine": "此更新修复了一个安全问题。请尽快安装。",
   "settings.update.upToDateTitle": "已是最新版本",
   "settings.update.upToDate": "此办公室已是最新版本。",
   "settings.update.refresh": "刷新",

@@ -31,8 +31,8 @@ Three things are missing, and only the second is really about mechanism:
 Nil Mamano owns vulnerability response. Reports go privately to
 `llc@isomux.com` as documented in `SECURITY.md`.
 
-Mark a release only for something serious: a hole that someone outside the
-office can use, or a hacked dependency. A gap that only members of an office
+Mark a release only for a hole that someone outside the office can use, or a
+hacked dependency. A gap that only members of an office
 can use gets no mark: it ships in an ordinary release, and the notes say it
 calmly.
 

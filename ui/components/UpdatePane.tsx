@@ -110,7 +110,7 @@ function buildReleasePlainText(s: ReleaseStatus): string {
     ? [
         "Security Update Available",
         "",
-        "This update fixes a serious security problem. Install it soon.",
+        "This update fixes a security problem. Install it soon.",
         "",
         runningLine(s),
         ...(marked
