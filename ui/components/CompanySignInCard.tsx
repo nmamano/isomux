@@ -25,6 +25,16 @@ import type {
 import { GOOGLE_ISSUER } from "../../shared/company-sign-in.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import {
+  companyProviderKind,
+  entraTenantOf,
+  type CompanyProviderKind,
+} from "../company-provider.ts";
+import {
+  companySignInLayoutOf,
+  getCompanySignInLayout,
+  setCompanySignInLayout,
+} from "../device-settings.ts";
+import {
   cardStyle,
   codeStyle,
   hint,
@@ -37,6 +47,7 @@ import {
   CompanyChangesQuestion,
 } from "./CompanyChangesQuestion.tsx";
 import { CompanyDamaged } from "./CompanyDamaged.tsx";
+import { CompanyOnlySection } from "./CompanyOnlySection.tsx";
 import { CompanyPausedList } from "./CompanyPausedList.tsx";
 import { CompanyWaitingList } from "./CompanyWaitingList.tsx";
 import {
@@ -64,6 +75,8 @@ import {
 } from "./UnsavedChangesPrompt.tsx";
 import { noTranslate } from "../no-translate.ts";
 
+const GUIDE = "https://isomux.com/docs/company-sign-in";
+
 const BLOCKER_KEYS = {
   public_url_needed: "settings.emailSignIn.needsPublicUrl",
   provider_needed: "settings.companySignIn.needsProvider",
@@ -71,9 +84,8 @@ const BLOCKER_KEYS = {
   groups_needed: "settings.companySignIn.needsGroups",
 } as const satisfies Record<CompanySignInBlockerWire, string>;
 
-type Kind = "okta" | "entra" | "google" | "other";
 interface Form {
-  kind: Kind;
+  kind: CompanyProviderKind;
   // The issuer address; for Entra the tenant ID.
   address: string;
   clientId: string;
@@ -93,26 +105,18 @@ const EMPTY: Form = {
   secretEndsOn: null,
 };
 const DEFAULT_GROUPS_CLAIM = "groups";
-const ENTRA_ISSUER =
-  /^https:\/\/login\.microsoftonline\.com\/([^/]+)\/v2\.0\/?$/i;
-const OKTA_ISSUER = /^https:\/\/[^/]+\.(okta|oktapreview|okta-emea)\.com\/?$/i;
 
 function formOf(provider: CompanyProviderWire | null): Form {
   if (!provider) return EMPTY;
   const { issuer, clientId } = provider;
-  const rest = {
+  const kind = companyProviderKind(issuer);
+  return {
+    kind,
+    address: kind === "google" ? "" : (entraTenantOf(issuer) ?? issuer),
     clientId,
     domain: provider.domain ?? "",
     groupsClaim: null,
     secretEndsOn: null,
-  };
-  if (issuer === GOOGLE_ISSUER) return { ...rest, kind: "google", address: "" };
-  const tenant = ENTRA_ISSUER.exec(issuer)?.[1];
-  if (tenant) return { ...rest, kind: "entra", address: tenant };
-  return {
-    ...rest,
-    kind: OKTA_ISSUER.test(issuer) ? "okta" : "other",
-    address: issuer,
   };
 }
 
@@ -150,13 +154,24 @@ export function CompanySignInCard({
   fromTest?: boolean;
   closeRef?: React.MutableRefObject<((after?: () => void) => void) | null>;
 }) {
-  const { t } = useI18n();
+  const { t, rich } = useI18n();
+  // The parts that the card showed last time, drawn until the settings arrive.
+  const { sessionContext } = useAppState();
+  const [held] = useState(() =>
+    getCompanySignInLayout(sessionContext?.companySignIn === true),
+  );
+  const [people, setPeople] = useState(held.people);
+  const [paused, setPaused] = useState(held.paused);
   const [state, setState] = useState<CompanySignInWire | null>(null);
+  useEffect(() => {
+    if (state)
+      setCompanySignInLayout(companySignInLayoutOf(state, { people, paused }));
+  }, [state, people, paused]);
   const [failed, setFailed] = useState<string | null>(null);
   const [damage, setDamage] = useState<CompanyDamageWire | null>(null);
-  const [form, setForm] = useState<Form>(EMPTY);
+  const [form, setForm] = useState<Form>({ ...EMPTY, kind: held.kind });
   const [secret, setSecret] = useState("");
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(held.more);
   const [busy, setBusy] = useState(false);
   const [askOff, setAskOff] = useState(false);
   // What the switch does to the members, until the owner clicks.
@@ -216,7 +231,9 @@ export function CompanySignInCard({
         }
         adopt(next);
         // So the owner who enters a new secret sees that it has a day too.
-        if ((next.draft ?? next.provider)?.secretEndsOn) setMoreOpen(true);
+        // One that the owner opened or closed meanwhile stays as it is.
+        const day = !!(next.draft ?? next.provider)?.secretEndsOn;
+        setMoreOpen((open) => (open === held.more ? day : open));
       })
       .catch((e) => {
         if (!mounted.current) return;
@@ -350,18 +367,20 @@ export function CompanySignInCard({
   // Off with something missing: it cannot turn on. Turning off always works.
   const blocked = !state || (!state.enabled && !!blocker);
   // Values that wait while the switch is on: the live ones go on.
-  const waiting = !!state?.enabled && !!state.draft;
-  const line = waiting
-    ? t(
-        blocker === "groups_needed"
-          ? "settings.companySignIn.newNeedsGroups"
-          : "settings.companySignIn.newWaits",
-      )
-    : state?.enabled && !state.live
-      ? t("settings.companySignIn.notLive")
-      : state && !state.enabled && blocker
-        ? t(BLOCKER_KEYS[blocker])
-        : "\u00a0";
+  const waiting = state ? state.enabled && !!state.draft : held.waiting;
+  const line = !state
+    ? "\u00a0"
+    : waiting
+      ? t(
+          blocker === "groups_needed"
+            ? "settings.companySignIn.newNeedsGroups"
+            : "settings.companySignIn.newWaits",
+        )
+      : state?.enabled && !state.live
+        ? t("settings.companySignIn.notLive")
+        : state && !state.enabled && blocker
+          ? t(BLOCKER_KEYS[blocker])
+          : "\u00a0";
 
   const text = (
     label: string,
@@ -394,7 +413,20 @@ export function CompanySignInCard({
       <h5 style={{ ...subsectionHeader, margin: "0 0 6px" }}>
         {t("settings.companySignIn.title")}
       </h5>
-      <p style={hint}>{t("settings.companySignIn.hint")}</p>
+      <p style={hint}>
+        {rich("settings.companySignIn.hint", {
+          link: (chunk) => (
+            <a
+              href={GUIDE}
+              target="_blank"
+              rel="noreferrer"
+              style={{ color: "var(--accent-text)" }}
+            >
+              {chunk}
+            </a>
+          ),
+        })}
+      </p>
       {failed ? (
         <p style={{ ...hint, color: "var(--red-text)" }}>{failed}</p>
       ) : damage ? (
@@ -427,7 +459,7 @@ export function CompanySignInCard({
               onChange={(e) =>
                 setForm({
                   ...form,
-                  kind: e.target.value as Kind,
+                  kind: e.target.value as CompanyProviderKind,
                   address: "",
                   groupsClaim: null,
                   secretEndsOn: null,
@@ -437,7 +469,6 @@ export function CompanySignInCard({
             >
               <option value="okta">Okta</option>
               <option value="entra">Microsoft Entra</option>
-              <option value="google">Google Workspace</option>
               <option value="other">{t("settings.mail.providerOther")}</option>
             </select>
           </label>
@@ -445,7 +476,7 @@ export function CompanySignInCard({
             <div style={subLabel}>
               {t("settings.companySignIn.redirectAddress")}
             </div>
-            {state && !state.redirectUri ? (
+            {(state ? !state.redirectUri : !held.address) ? (
               <p style={{ ...hint, margin: 0 }}>
                 {t("settings.companySignIn.redirectNeedsUrl")}
               </p>
@@ -457,7 +488,11 @@ export function CompanySignInCard({
                     style={codeStyle}
                     data-company-redirect=""
                   >
-                    {state?.redirectUri ?? "\u00a0"}
+                    {state?.redirectUri ?? (
+                      <span style={{ visibility: "hidden" }}>
+                        {"x".repeat(held.address)}
+                      </span>
+                    )}
                   </code>
                   <CopyButton getText={() => state?.redirectUri ?? ""} />
                 </div>
@@ -584,6 +619,7 @@ export function CompanySignInCard({
           <CompanyAccessSection
             key={accessKey}
             access={state?.access ?? null}
+            held={held}
             issuer={next?.issuer ?? null}
             draftWaits={waiting}
             enterpriseHint={state?.enterpriseHint ?? false}
@@ -624,6 +660,7 @@ export function CompanySignInCard({
           {askOff && state?.enabled && (
             <CompanyOffQuestion
               onHold={state.onHold}
+              onlyCompany={state.onlyCompany}
               busy={busy}
               onConfirm={() => void setEnabled(false)}
               onCancel={() => setAskOff(false)}
@@ -675,11 +712,26 @@ export function CompanySignInCard({
               </button>
             </div>
           )}
-          {/* They load after the settings, so they move no control. */}
-          {state && (
-            <CompanyWaitingList isMobile={false} titled after={state} />
+          {(state ? state.enabled : held.enabled) && (
+            <CompanyOnlySection state={state} held={held} onSaved={takeOver} />
           )}
-          {state && <CompanyPausedList isMobile={false} titled after={state} />}
+          {/* They load after the settings, so they move no control. */}
+          <CompanyWaitingList
+            isMobile={false}
+            titled
+            wait={!state}
+            after={state}
+            held={held.people}
+            onCount={setPeople}
+          />
+          <CompanyPausedList
+            isMobile={false}
+            titled
+            wait={!state}
+            after={state}
+            held={held.paused}
+            onCount={setPaused}
+          />
         </fieldset>
       )}
     </div>

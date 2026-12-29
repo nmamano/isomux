@@ -49,6 +49,9 @@ export function CompanyWaitingList({
   loading = false,
   titled = false,
   after,
+  wait = false,
+  held = 0,
+  onCount,
 }: {
   isMobile: boolean;
   // The place expects a list, so it shows that one is on its way.
@@ -57,6 +60,12 @@ export function CompanyWaitingList({
   titled?: boolean;
   // Loads the list again when it changes.
   after?: unknown;
+  // What it waits for is not here yet: it asks nothing.
+  wait?: boolean;
+  // How many lines the place has until the list is here.
+  held?: number;
+  // How many it has now.
+  onCount?: (count: number) => void;
 }) {
   const { t } = useI18n();
   const { users } = useAppState();
@@ -72,6 +81,7 @@ export function CompanyWaitingList({
   const [again, setAgain] = useState(0);
 
   useEffect(() => {
+    if (wait) return;
     const mine = ++asked.current;
     apiFetch<CompanyWaitingRes>("GET", LIST)
       .then((res) => {
@@ -83,7 +93,11 @@ export function CompanyWaitingList({
       .catch(() => {
         if (mine === asked.current) setList((now) => now ?? NOBODY);
       });
-  }, [users, after, again]);
+  }, [users, after, again, wait]);
+  const count = list?.people.length;
+  useEffect(() => {
+    if (count !== undefined) onCount?.(count);
+  }, [count, onCount]);
 
   async function send(
     { id, why, member }: CompanyWaitingPersonWire,
@@ -119,8 +133,8 @@ export function CompanyWaitingList({
     }
   }
 
-  if (list === null) return loading ? <LoadingDots /> : null;
-  if (list.people.length === 0) return null;
+  if (list === null && held === 0) return loading ? <LoadingDots /> : null;
+  if (list?.people.length === 0) return null;
   const title = t("settings.companySignIn.waiting.title");
   const button = {
     ...filledSecondaryBtn,
@@ -162,15 +176,9 @@ export function CompanyWaitingList({
     const name = names[id];
     const typed = name?.trim() ?? "";
     return (
-      <li
-        key={id}
-        data-company-waiting-person={id}
-        style={{ borderTop: "1px solid var(--border)", padding: "8px 0" }}
-      >
+      <li key={id} data-company-waiting-person={id} style={lineStyle}>
         <Who person={person} />
-        <div
-          style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}
-        >
+        <div style={buttonsStyle}>
           {member !== null &&
             person.connect &&
             asksFirst(person, "connect", member)}
@@ -264,7 +272,7 @@ export function CompanyWaitingList({
     <>
       {titled && <div style={{ ...subLabel, marginTop: 14 }}>{title}</div>}
       <ul
-        data-company-waiting=""
+        {...(list ? { "data-company-waiting": "" } : { "aria-busy": true })}
         aria-label={title}
         style={{
           listStyle: "none",
@@ -276,9 +284,26 @@ export function CompanyWaitingList({
           borderBottom: "1px solid var(--border)",
         }}
       >
-        {list.people.map(line)}
+        {list
+          ? list.people.map(line)
+          : Array.from({ length: held }, (_, i) => (
+              <li key={i} aria-hidden style={lineStyle}>
+                <div style={{ visibility: "hidden" }}>
+                  <Who person={USUAL} />
+                  <div style={buttonsStyle}>
+                    {(["connect", "create", "dismiss"] as const).map((what) => (
+                      <button key={what} type="button" disabled style={button}>
+                        {t(`settings.companySignIn.waiting.${what}`, {
+                          member: BLANK,
+                        })}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </li>
+            ))}
       </ul>
-      {list.more && (
+      {list?.more && (
         <p data-company-waiting-more="" style={{ ...hint, margin: "8px 0 0" }}>
           {t("settings.companySignIn.waiting.more")}
         </p>
@@ -286,6 +311,33 @@ export function CompanyWaitingList({
     </>
   );
 }
+
+const lineStyle = {
+  borderTop: "1px solid var(--border)",
+  padding: "8px 0",
+} as const;
+const buttonsStyle = {
+  display: "flex",
+  flexWrap: "wrap",
+  gap: 8,
+  marginTop: 8,
+} as const;
+
+// Most people who wait are like a member: the others become members by
+// themselves. A longer name or more groups can add a line.
+const BLANK = "\u00a0".repeat(10);
+const USUAL: CompanyWaitingPersonWire = {
+  id: "",
+  name: BLANK,
+  email: BLANK + BLANK,
+  groups: [BLANK],
+  at: 0,
+  why: "same-name",
+  member: BLANK,
+  connect: true,
+  restore: false,
+  newName: "",
+};
 
 function Who({ person }: { person: CompanyWaitingPersonWire }) {
   const { t, rich, language } = useI18n();

@@ -32,6 +32,7 @@ import {
   afterDisconnect,
   afterExempt,
   afterGood,
+  afterMarkTaken,
   afterOwnerConnects,
   afterRefusal,
   afterSignIn,
@@ -650,18 +651,38 @@ export function noteAllTold(ids: ReadonlySet<string>): void {
 }
 
 // The mark "Signs in without a company account". It ends a pause and
-// disconnects the account.
-export function exemptCompanyMember(userId: string): void {
-  const before = loadWritable().members[userId];
+// disconnects the account. A refusal under it keeps its cause and time.
+function withMark(before: CompanyAccount | undefined): CompanyAccount {
   const now = Date.now();
-  keepRecord(userId, {
+  return {
     ...afterExempt(before, now),
     email: null,
     connectedAt: before?.connectedAt ?? now,
-  });
+    ...(before?.pause ? { pause: before.pause } : {}),
+  };
+}
+export function exemptCompanyMember(userId: string): void {
+  keepRecord(userId, withMark(loadWritable().members[userId]));
   flushCompanyRecords();
   keepToken(userId, null);
   flushCompanyRecords();
+  standingsMayChange();
+}
+// The same by an owner: a failed write of the record throws, and then nothing
+// changed. For a refused member the caller ended what the refusal ended first
+// (auth endBeforeReturn). A refresh token that cannot be deleted is no failure.
+export function markCompanyMember(userId: string): void {
+  setRecord(userId, withMark(loadWritable().members[userId]));
+  keepToken(userId, null);
+  flushCompanyRecords();
+  standingsMayChange();
+}
+// An owner takes the mark away. Throws as above. The caller ends the sessions
+// and links in the same step when the member is refused after it.
+export function takeCompanyMark(userId: string): void {
+  const before = loadWritable().members[userId];
+  if (!before?.exempt) return;
+  setRecord(userId, { ...before, ...afterMarkTaken(before) });
   standingsMayChange();
 }
 // The use of a link of the admin socket gives the mark: it is the way back for

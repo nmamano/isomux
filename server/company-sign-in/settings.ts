@@ -69,6 +69,8 @@ export interface CompanySignInSettings {
   // of a provider.
   autoMembers: boolean;
   newMembers: NewMemberDefaults;
+  // The second switch. False whenever `enabled` is.
+  onlyCompany: boolean;
   // links.json was there when the switch went on. Missing after that, it is
   // damaged, not empty.
   hasRecords: boolean;
@@ -97,6 +99,7 @@ const NOTHING: CompanySignInSettings = {
   groups: {},
   autoMembers: true,
   newMembers: { rooms: [], pack: MEMBER_PACK_PRESETS.workWithAgents },
+  onlyCompany: false,
   hasRecords: false,
 };
 
@@ -225,6 +228,9 @@ function parseSettings(file: Json): NonNullable<typeof cache> {
   const live = storedProvider(file.live);
   const draft = storedProvider(file.draft);
   if (typeof file.enabled !== "boolean") throw new Error("no switch");
+  // Absent: from before the second switch.
+  const { onlyCompany = false } = file;
+  if (typeof onlyCompany !== "boolean") throw new Error("no second switch");
   const { groups, autoMembers, newMembers } = storedAccess(file);
   // The switch goes on only with a choice.
   if (file.enabled && live && !groups[groupsKeyOf(live)])
@@ -245,6 +251,7 @@ function parseSettings(file: Json): NonNullable<typeof cache> {
       groups,
       autoMembers,
       newMembers,
+      onlyCompany: file.enabled && onlyCompany,
       hasRecords: file.hasRecords === true,
     },
     ids: { live: live?.secretId ?? null, draft: draft?.secretId ?? null },
@@ -513,7 +520,9 @@ export function setCompanySignInEnabled(
   if (now === "unreadable")
     throw new Error("company sign-in settings are unreadable");
   if (!enabled) {
-    save({ ...now, enabled: false });
+    // Else a member who is added before it goes on again would find links and
+    // codes closed, and nobody would have asked.
+    save({ ...now, enabled: false, onlyCompany: false });
     return { ok: true };
   }
   const [code] = companySignInBlockers(now);
@@ -528,6 +537,15 @@ export function setCompanySignInEnabled(
     hasRecords: true,
   });
   return { ok: true };
+}
+
+// The second switch. The caller asked marks.ts membersWithoutAccount in this
+// same step. Throws when it cannot be written, and then nothing changed.
+export function setOnlyCompany(on: boolean): void {
+  const now = loadCompanySignIn();
+  if (now === "unreadable" || !now.enabled)
+    throw new Error("company sign-in is not on");
+  save({ ...now, onlyCompany: on });
 }
 
 // The provider that sign-ins use now, or null: off, hidden, unreadable, no
@@ -590,7 +608,7 @@ export function rulesFor(
   const chosen = provider && now.groups[groupsKeyOf(provider)];
   return {
     on: now.enabled && companySignInReady(),
-    onlyCompany: false,
+    onlyCompany: now.onlyCompany,
     issuer: provider?.issuer ?? "",
     clientKey: provider ? clientKeyOf(provider) : "",
     groupsKey: provider ? groupsKeyOf(provider) : "",

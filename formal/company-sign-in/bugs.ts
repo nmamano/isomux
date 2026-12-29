@@ -13,6 +13,13 @@ export interface Bug {
 
 const cut = (text: string): Edit[] => [[text, ""]];
 
+const FORGETS: Edit[] = [
+  [
+    `refused: record?.refused ?? false,\n    lastGoodAt: now,`,
+    `refused: false,\n    lastGoodAt: now,`,
+  ],
+];
+
 export const BUGS: Record<string, Bug> = {
   // ---- callback ----
   stateIgnored: {
@@ -302,8 +309,10 @@ export const cardRestores`,
   restoreForgetsAccount: {
     config: "removals",
     breaks: "recordsAreRight",
-    model: cut(`  if (records[id].account !== account)
+    model: cut(`  if (records[id].account !== account) {
     setRecord(id, afterOwnerConnects({ record: records[id], account, issuer }));
+    uncover(id);
+  }
 `),
   },
   disconnectEndsPause: {
@@ -423,6 +432,37 @@ export const cardRestores`,
     config: "onlyCompany",
     breaks: "linksWithoutAccount",
     rules: cut(` || record?.exempt === true`),
+  },
+  // An owner who takes back a mark that they gave by mistake.
+  markForgetsRefusal: {
+    config: "onlyCompany",
+    breaks: "refusedIsOut",
+    rules: FORGETS,
+  },
+  markForgetsRefusalOfMember: {
+    config: "marks",
+    breaks: "refusedStaysOut",
+    rules: FORGETS,
+  },
+  markDoesNotCover: {
+    config: "onlyCompany",
+    breaks: "openWhenGood",
+    rules: cut(`  if (record?.exempt) return "open";\n`),
+  },
+  secondSwitchWaitsForNobody: {
+    config: "onlyCompany",
+    breaks: "secondSwitchWaits",
+    rules: [
+      [
+        `standing === "open" && !(record?.account || record?.exempt)`,
+        `(false as boolean)`,
+      ],
+    ],
+  },
+  secondSwitchAsksGuests: {
+    config: "onlyCompany",
+    breaks: "secondSwitchWaits",
+    rules: [[`(record?.account || record?.exempt)`, `record?.account`]],
   },
   signInIgnoresGroups: {
     config: "check",

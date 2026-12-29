@@ -8,6 +8,7 @@ import {
   afterDisconnect,
   afterExempt,
   afterGood,
+  afterMarkTaken,
   afterRefusal,
   afterSignIn,
   entryOf,
@@ -15,6 +16,7 @@ import {
   keepsNewToken,
   mayCheck,
   mayUse,
+  onlyCompanyShutsOut,
   settleCallback,
   settleCheck,
   standingOf,
@@ -35,10 +37,10 @@ const SWITCHES: number = 0; // the switch, each way
 const NEW_CLIENTS: number = 0;
 const EVERYONE: boolean = false; // no group rule at first
 const GROUP_RULES: number = 0; // changes of the group rule
-const OWNER_ACTS: number = 0; // disconnect, revoke, mark
+const OWNER_ACTS: number = 0; // disconnect, revoke, the mark, each way
 const ADMIN_LINKS: number = 0;
 const REQUESTS: number = 0; // requests that wait between "allowed" and the write
-const ONLY_COMPANY: boolean = false; // the second switch
+const SECOND_SWITCHES: number = 0; // "Only company accounts", each way
 const DAMAGE: boolean = false; // links.json cannot be read, or an old backup
 
 type Part = "token" | "record" | "session" | "ways";
@@ -80,7 +82,7 @@ let unreadable = false;
 let ticks = 0;
 let rules: CompanyRules = {
   on: true,
-  onlyCompany: ONLY_COMPANY,
+  onlyCompany: false,
   issuer: "idp",
   clientKey: "c0",
   groupsKey: "g0",
@@ -113,6 +115,7 @@ let count = {
   signIns: 0,
   checks: 0,
   switches: 0,
+  second: 0,
   clients: 0,
   groupRules: 0,
   acts: 0,
@@ -124,6 +127,7 @@ let count = {
 // Ghost: what is true of Anna. It is as good as saved when the record is.
 type Facts = {
   refused: boolean; // the last word of the provider, a sign-in or an owner
+  covered: boolean; // a refusal under the mark
   connected: boolean;
   mark: boolean;
   okAt: number; // the last good answer
@@ -131,6 +135,7 @@ type Facts = {
 };
 let fact: Facts = {
   refused: false,
+  covered: false,
   connected: true,
   mark: false,
   okAt: 0,
@@ -173,6 +178,11 @@ const opens = (way: WayIn, fromAdminSocket = false) =>
     rules,
     fromAdminSocket,
   });
+const shutsOut = () =>
+  onlyCompanyShutsOut({
+    standing: standing(),
+    record: mem.record ?? undefined,
+  });
 const idle = () => writes.length === 0;
 // A claim has its own name for the group.
 const groupsNow = () => (person.inGroup ? [`${rules.groupsKey} users`] : []);
@@ -212,6 +222,8 @@ const forgetRefusal = () => {
   tokenRefused = false;
   mustStayOut = false;
 };
+const isRefused = (record: AccountRecord | null) =>
+  !!record?.refused && !record.exempt;
 const learn = (news: Partial<Facts>) => {
   fact = { ...fact, ...news };
 };
@@ -251,6 +263,7 @@ export const write = (saved: boolean) => {
     if (part === "record")
       fact = {
         refused: false,
+        covered: false,
         connected: true,
         mark: false,
         okAt: now(),
@@ -275,7 +288,7 @@ export const writeAgain = () => {
   if (!idle()) return;
   const token: Part[] = mem.token?.token === disk.token?.token ? [] : ["token"];
   const refusal: Part[] =
-    mem.record?.refused && !disk.record?.refused
+    isRefused(mem.record) && !isRefused(disk.record)
       ? ["record", "session", "ways"]
       : [];
   if (token.length + refusal.length > 0) writes = [...token, ...refusal];
@@ -283,7 +296,7 @@ export const writeAgain = () => {
 export const restart = () => {
   if (count.restarts === RESTARTS) return;
   bump("restarts");
-  const { refused } = disk.record ?? {};
+  const refused = isRefused(disk.record);
   // Ends them again: the stop can have come before they were saved.
   mem = refused ? { ...disk, sessions: [], link: false } : disk;
   if (fact.refused && !savedFact.refused) bump("lostRefusals");
@@ -469,7 +482,15 @@ export const linkUsed = () => {
 export const switchTo = (on: boolean) => {
   if (rules.on === on || !idle() || count.switches === SWITCHES) return;
   bump("switches");
-  rules = { ...rules, on };
+  // The second switch goes off with the first.
+  rules = { ...rules, on, onlyCompany: on && rules.onlyCompany };
+};
+export const onlyCompanyTo = (on: boolean) => {
+  if (!rules.on || rules.onlyCompany === on || unreadable || !idle()) return;
+  if (count.second === SECOND_SWITCHES) return;
+  if (on && shutsOut()) return;
+  bump("second");
+  rules = { ...rules, onlyCompany: on };
 };
 export const newClient = () => {
   if (!idle() || count.clients === NEW_CLIENTS) return;
@@ -516,7 +537,13 @@ export const revoke = () => {
 };
 const marked = () => {
   forgetRefusal();
-  learn({ refused: false, connected: false, mark: true, mustSignIn: false });
+  learn({
+    refused: false,
+    covered: fact.refused || fact.covered,
+    connected: false,
+    mark: true,
+    mustSignIn: false,
+  });
 };
 export const exempt = () => {
   if (mem.record?.exempt || !act()) return;
@@ -525,6 +552,23 @@ export const exempt = () => {
     "record",
     "token",
   ]);
+};
+// An owner marked the wrong person, or the guest gets a company account.
+export const markTaken = () => {
+  if (!mem.record?.exempt || !act()) return;
+  if (fact.covered) {
+    ending = mem.sessions;
+    adminIn = false;
+  }
+  learn({ refused: fact.covered, covered: false, mark: false });
+  const record = afterMarkTaken(mem.record);
+  if (isRefused(record))
+    change({ record, sessions: [], link: false }, [
+      "record",
+      "session",
+      "ways",
+    ]);
+  else change({ record }, ["record"]);
 };
 // The admin socket makes a link, and Anna uses it.
 export const adminLinkMade = () => {
@@ -564,6 +608,7 @@ export const backupRestored = () => {
   // The backup knows no refusal and no mark, and has no refresh token.
   fact = {
     refused: false,
+    covered: false,
     connected: true,
     mark: false,
     okAt: 0,
@@ -581,7 +626,13 @@ export const startsEmpty = () => {
   unreadable = false;
   // It forgets who was refused; the page says so.
   forgetRefusal();
-  learn({ refused: false, connected: false, mark: false, mustSignIn: false });
+  learn({
+    refused: false,
+    covered: false,
+    connected: false,
+    mark: false,
+    mustSignIn: false,
+  });
   change({ record: null, token: null }, ["record", "token"]);
 };
 
@@ -641,9 +692,14 @@ export const openWhenGood = (): boolean =>
 export const linksWithoutAccount = (): boolean =>
   closed() ||
   count.failed > 0 ||
-  (rules.on && (fact.connected || (ONLY_COMPANY && !fact.mark))
+  (rules.on && (fact.connected || (rules.onlyCompany && !fact.mark))
     ? allShut(LINKS)
     : LINKS.every((way) => opens(way)));
+// "Only company accounts" waits for exactly the members whom it would leave
+// without a way to sign in.
+export const secondSwitchWaits = (): boolean =>
+  count.failed > 0 ||
+  shutsOut() === (!closed() && !fact.connected && !fact.mark);
 // Records that cannot be read let nobody in but the admin socket.
 export const damageCloses = (): boolean =>
   !unreadable || allShut([...LINKS, ...OTHERS]);

@@ -2,15 +2,16 @@
 // account that the member signs in with (task ab6183d8). A member connects
 // their own: the provider signs them in, they come back here, and only a
 // click connects the account that the page names. An owner can disconnect
-// anyone's. Nothing shows while the office does not use company sign-in, and
-// UserSettingsView does not draw it at all while the feature is hidden.
+// anyone's, and lets a member sign in without one. Nothing shows while the
+// office does not use company sign-in, and UserSettingsView does not draw it
+// at all while the feature is hidden.
 // Server side: the companyAccount.* routes.
 
 import { useEffect, useRef, useState } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { useAppState } from "../store.tsx";
-import { useConfirmStep } from "../hooks/useConfirmStep.ts";
+import { type ConfirmStep, useConfirmStep } from "../hooks/useConfirmStep.ts";
 import type {
   CompanyAccountConfirmReq,
   CompanyAccountRes,
@@ -19,6 +20,7 @@ import type {
 import { formatDateTime } from "../../shared/i18n/time.ts";
 import { cardStyle } from "./access-shared.tsx";
 import { signInAgainHref } from "./CompanyNotice.tsx";
+import { StopNote, stopNoteOf } from "./CompanyOnlySection.tsx";
 import { Data } from "./Data.tsx";
 import { LoadingDots } from "./LoadingDots.tsx";
 import {
@@ -32,19 +34,20 @@ import {
 // One line and a button: what it holds in most states, so it does not grow or
 // shrink when the account arrives.
 const BODY = { minHeight: 64 };
+const BUTTONS = { display: "flex", flexWrap: "wrap", columnGap: 8 } as const;
 
 export function CompanyAccountSection({
   username,
   isMe,
   viewerIsOwner,
-  onOnlyWayIn,
+  onAccount,
 }: {
   username: string;
   isMe: boolean;
   viewerIsOwner: boolean;
-  // Whether the account is the member's only way in: it is connected, and
-  // company sign-in is on.
-  onOnlyWayIn: (only: boolean) => void;
+  // Each time it is read: the parts around this one follow `linksOff`. Null:
+  // it could not be read.
+  onAccount: (account: CompanyAccountRes | null) => void;
 }) {
   const { t, rich, language } = useI18n();
   const path = `/api/users/${encodeURIComponent(username)}/company-account`;
@@ -63,15 +66,16 @@ export function CompanyAccountSection({
     return apiFetch<CompanyAccountRes>("GET", path).then((next) => {
       if (live.current !== path) return;
       setAccount(next);
-      onOnlyWayIn(next.connected && next.available);
+      onAccount(next);
     });
   }
 
   useEffect(() => {
     live.current = path;
     load().catch(() => {
-      if (live.current === path)
-        setError(t("settings.companyAccount.loadFailed"));
+      if (live.current !== path) return;
+      onAccount(null);
+      setError(t("settings.companyAccount.loadFailed"));
     });
     return () => {
       live.current = null;
@@ -115,7 +119,19 @@ export function CompanyAccountSection({
       await load();
     });
 
-  if (account ? !account.available && !account.connected : !inUse) return null;
+  const setMark = (method: "PUT" | "DELETE") =>
+    run(async () => {
+      await apiFetch<void>(method, `${path}/mark`);
+      await load();
+    });
+
+  const kept =
+    account &&
+    (account.available ||
+      account.connected ||
+      account.marked ||
+      account.refused);
+  if (account ? !kept : !inUse) return null;
   // An account of an earlier provider goes only when the new one is there.
   const earlier = account?.connected === true && account.earlier;
   const offered =
@@ -132,6 +148,53 @@ export function CompanyAccountSection({
     </button>
   );
   const line = { ...dialogHint, margin: "8px 0 0" };
+  // A member whom a link still signs in needs no such permission.
+  const allowNote = account?.refused
+    ? "refused"
+    : account?.connected
+      ? "connected"
+      : null;
+  const allowButton = viewerIsOwner && account?.linksOff && (
+    <OwnerButton
+      name="allow"
+      step={step}
+      asks={allowNote !== null}
+      disabled={busy}
+      onAct={() => void setMark("PUT")}
+    />
+  );
+  const stopNote =
+    account?.marked &&
+    stopNoteOf({
+      refused: account.marked.refused,
+      onlyCompany: account.onlyCompany,
+    });
+  const ownerNote =
+    step.armed === "allow" && allowNote ? (
+      <p style={line} data-company-account-mark-note={allowNote}>
+        {allowNote === "refused"
+          ? rich("settings.companyAccount.allowRefused", {
+              name: <Data>{username}</Data>,
+            })
+          : rich(
+              isMe
+                ? "settings.companyAccount.allowConnectedYou"
+                : "settings.companyAccount.allowConnected",
+              {
+                name: <Data>{username}</Data>,
+                account: (
+                  <Data>
+                    {account?.email ?? t("settings.companyAccount.noAddress")}
+                  </Data>
+                ),
+              },
+            )}
+      </p>
+    ) : step.armed === "stop" && stopNote ? (
+      <p style={line} data-company-account-mark-note={stopNote}>
+        <StopNote note={stopNote} username={username} isMe={isMe} />
+      </p>
+    ) : null;
 
   return (
     <div data-company-account="" style={{ marginTop: 18, marginBottom: 18 }}>
@@ -172,26 +235,16 @@ export function CompanyAccountSection({
             )}
             {earlier && connectButton}
             {viewerIsOwner ? (
-              <button
-                {...step.bind("disconnect")}
-                type="button"
-                data-company-account-disconnect=""
-                disabled={busy}
-                onClick={() =>
-                  step.confirm("disconnect", () => void disconnect())
-                }
-                style={{
-                  ...filledSecondaryBtn,
-                  marginTop: 8,
-                  ...(step.armed === "disconnect" ? armedConfirmLook : {}),
-                }}
-              >
-                {t(
-                  step.armed === "disconnect"
-                    ? "common.confirmQuestion"
-                    : "settings.companyAccount.disconnect",
-                )}
-              </button>
+              <div style={BUTTONS}>
+                <OwnerButton
+                  name="disconnect"
+                  step={step}
+                  asks
+                  disabled={busy}
+                  onAct={() => void disconnect()}
+                />
+                {allowButton}
+              </div>
             ) : (
               !earlier && (
                 <p style={line}>{t("settings.companyAccount.askOwner")}</p>
@@ -250,6 +303,28 @@ export function CompanyAccountSection({
               </button>
             </div>
           </div>
+        ) : account?.marked ? (
+          <>
+            <p style={line} data-company-account-state="marked">
+              {t(
+                isMe
+                  ? "settings.companyAccount.markedYou"
+                  : "settings.companyAccount.marked",
+              )}
+            </p>
+            <div style={BUTTONS}>
+              {account.available && connectButton}
+              {viewerIsOwner && (
+                <OwnerButton
+                  name="stop"
+                  step={step}
+                  asks={stopNote !== null}
+                  disabled={busy}
+                  onAct={() => void setMark("DELETE")}
+                />
+              )}
+            </div>
+          </>
         ) : account || !error ? (
           <div style={{ opacity: account ? 1 : 0.5 }} aria-busy={!account}>
             <p
@@ -264,9 +339,13 @@ export function CompanyAccountSection({
                 <LoadingDots />
               )}
             </p>
-            {connectButton}
+            <div style={BUTTONS}>
+              {connectButton}
+              {allowButton}
+            </div>
           </div>
         ) : null}
+        {ownerNote}
         {error && (
           <p role="status" style={{ ...line, color: "var(--red-text)" }}>
             {error}
@@ -274,5 +353,40 @@ export function CompanyAccountSection({
         )}
       </div>
     </div>
+  );
+}
+
+function OwnerButton({
+  name,
+  step,
+  asks,
+  disabled,
+  onAct,
+}: {
+  name: "disconnect" | "allow" | "stop";
+  step: ConfirmStep;
+  // The first click only asks.
+  asks: boolean;
+  disabled: boolean;
+  onAct: () => void;
+}) {
+  const { t } = useI18n();
+  const armed = step.armed === name;
+  return (
+    <button
+      {...step.bind(name)}
+      {...{ [`data-company-account-${name}`]: "" }}
+      {...(armed ? { "data-confirm": "" } : {})}
+      type="button"
+      disabled={disabled}
+      onClick={() => (asks ? step.confirm(name, onAct) : onAct())}
+      style={{
+        ...filledSecondaryBtn,
+        marginTop: 8,
+        ...(armed ? armedConfirmLook : {}),
+      }}
+    >
+      {t(armed ? "common.confirmQuestion" : `settings.companyAccount.${name}`)}
+    </button>
   );
 }

@@ -1262,7 +1262,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.members.newEmailInvalid": "Enter one email address.",
   "settings.companySignIn.title": "Company sign-in",
   "settings.companySignIn.hint":
-    "Members sign in with their account at your company's provider. The office finds a member by their confirmed sign-in email, or they connect the account in Settings → You → Sign-in. Owners must connect theirs.",
+    "Members sign in with their account at your company's provider. The office finds a member by their confirmed sign-in email, or they connect the account in Settings → You → Sign-in. Owners must connect theirs. <link>How to set it up</link>",
   "settings.companySignIn.redirectAddress": "Redirect address",
   "settings.companySignIn.redirectHint": "Register it at your provider.",
   "settings.companySignIn.redirectNeedsUrl":
@@ -1458,6 +1458,20 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.companySignIn.access.changes.you.unknown":
     "You are one of them. Test the sign-in before you make this change.",
   "settings.companySignIn.access.changes.confirm": "Continue",
+  "settings.companySignIn.offOnly": '"Only company accounts" turns off too.',
+  "settings.companySignIn.only.enable": "Only company accounts",
+  "settings.companySignIn.only.hint":
+    "Sign-in links and email codes stop working, except for members who sign in without a company account.",
+  "settings.companySignIn.only.without": "No company account yet",
+  "settings.companySignIn.only.withoutOff":
+    "To turn this on, each of them must connect a company account, or you allow them to sign in without one.",
+  "settings.companySignIn.only.withoutOn":
+    "They can sign in only with a company account, unless you allow them without one.",
+  "settings.companySignIn.only.ownerOut":
+    "An owner must be signed in to connect one. If they are signed out, allow them without one.",
+  "settings.companySignIn.only.marked": "Sign in without a company account",
+  "settings.companySignIn.only.advice":
+    "Allow one owner without a company account, so that someone can sign in when your provider does not answer.",
   "settings.companySignIn.paused.title": "Paused members",
   "settings.companySignIn.paused.provider":
     "The provider does not let them in.",
@@ -1516,9 +1530,34 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.companyAccount.losesOwner":
     "If you connect it, you become a member within 15 minutes: you are not in the owners group.",
   "settings.companyAccount.confirm": "Connect",
+  "settings.companyAccount.marked": "Signs in without a company account",
+  "settings.companyAccount.markedYou": "You sign in without a company account.",
+  "settings.companyAccount.allow": "Allow without company account",
+  "settings.companyAccount.allowRefused":
+    "{name} is paused: the provider or the groups do not let them in. If you allow them, they can come in again at once.",
+  "settings.companyAccount.allowConnected":
+    "{account} is disconnected, and your provider no longer decides if {name} can come in. They sign in with links and email codes.",
+  "settings.companyAccount.allowConnectedYou":
+    "{account} is disconnected, and your provider no longer decides if you can come in. You sign in with links and email codes.",
+  "settings.companyAccount.stop": "Stop allowing",
+  "settings.companyAccount.stopRefused":
+    "{name} was paused before. They are paused again and signed out at once.",
+  "settings.companyAccount.stopRefusedYou":
+    "You were paused before. You are paused again and signed out at once.",
+  "settings.companyAccount.stopOnly":
+    "{name} can then sign in only with a company account. Their devices stay signed in until you revoke them in Housekeeping → Sessions.",
+  "settings.companyAccount.stopOnlyYou":
+    "You can then sign in only with a company account. Connect it before you sign out.",
+  "settings.companyAccount.way.paused": "{name} is paused and cannot sign in.",
+  "settings.companyAccount.way.owner":
+    "{name} cannot sign in yet: an owner must be signed in to connect a company account. Allow them without one first.",
+  "settings.companyAccount.way.email":
+    "{name} signs in with the company account that has the address {email}.",
+  "settings.companyAccount.way.noEmail":
+    "{name} signs in with their company account. Add their sign-in email first, so that the office finds them.",
   "settings.companyAccount.loadFailed": "Could not load the company account.",
   "settings.devices.companyHint":
-    "You sign in with your company account. Open {address} on your new device.",
+    "You sign in with your company account. Open {address} on your new device. If you did not connect the account yet, do that first in You → Sign-in.",
   "settings.invites.companyAccountOnly":
     "{name} signs in only with their company account.",
   "settings.memberEmail.title": "Sign-in email",

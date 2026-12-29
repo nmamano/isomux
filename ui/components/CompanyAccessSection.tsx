@@ -24,6 +24,7 @@ import type {
   CompanySignInWire,
 } from "../../shared/contract-shapes.ts";
 import type { MemberPack } from "../../shared/pack-fit.ts";
+import type { CompanySignInLayout } from "../device-settings.ts";
 import { ordinaryRooms } from "../../shared/types.ts";
 import { apiFetch, ApiError } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
@@ -69,6 +70,18 @@ const LOADING: CompanyAccessWire = {
   autoMembers: true,
   newMembers: { rooms: [], pack: presetValues("workWithAgents").pack },
 };
+
+const groupStyle = {
+  ...cardStyle,
+  marginTop: 0,
+  padding: "3px 4px 3px 8px",
+  display: "flex",
+  alignItems: "center",
+  gap: 6,
+  maxWidth: "100%",
+  fontSize: 12,
+};
+const groupButton = { ...filledSecondaryBtn, padding: "0 6px" };
 
 interface Form {
   // Null: the owner did not choose yet, so nothing is picked for them.
@@ -116,6 +129,7 @@ function bodyOf(
 
 export function CompanyAccessSection({
   access: loaded,
+  held,
   issuer,
   draftWaits,
   enterpriseHint,
@@ -125,6 +139,8 @@ export function CompanyAccessSection({
 }: {
   // Null: not here yet.
   access: CompanyAccessWire | null;
+  // Which parts to draw until then.
+  held: CompanySignInLayout;
   // Of the provider that the groups belong to. Null: there is none, and nothing
   // here can be used.
   issuer: string | null;
@@ -174,13 +190,21 @@ export function CompanyAccessSection({
     if (addGroup) edit(withGroup(addGroup.group));
   }
 
-  const google = issuer === GOOGLE_ISSUER;
-  const entra = ENTRA.test(issuer ?? "");
+  const google = loaded ? issuer === GOOGLE_ISSUER : held.kind === "google";
+  const entra = loaded ? ENTRA.test(issuer ?? "") : held.kind === "entra";
+  const shownWho = loaded ? form.who : held.who;
   const body = bodyOf(form, access.version, rooms);
   const saved = bodyOf(formOf(access), access.version, rooms);
   const dirty =
     form.who !== formOf(access).who ||
     JSON.stringify(body) !== JSON.stringify(saved);
+  const owners = loaded
+    ? body.ownersGroup === null
+      ? "none"
+      : body.allowedGroups && !body.allowedGroups.includes(body.ownersGroup)
+        ? "too"
+        : "in"
+    : held.owners;
   const complete = form.who !== null && body.allowedGroups?.length !== 0;
   useEffect(() => {
     onDirty?.(dirty);
@@ -294,7 +318,7 @@ export function CompanyAccessSection({
       </h6>
       {who("everyone", t("settings.companySignIn.access.everyone"))}
       {entra &&
-        form.who === "everyone" &&
+        shownWho === "everyone" &&
         note("assignment", t("settings.companySignIn.access.assignment"))}
       {google ? (
         <p style={{ ...hint, margin: "4px 0 0" }}>
@@ -303,24 +327,20 @@ export function CompanyAccessSection({
       ) : (
         who("groups", t("settings.companySignIn.access.groups"))
       )}
-      {!google && form.who === "groups" && (
+      {!google && shownWho === "groups" && (
         <div style={{ margin: "6px 0 0 20px" }}>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {!loaded &&
+              Array.from({ length: held.groups }, (_, i) => (
+                <span key={i} aria-hidden style={groupStyle}>
+                  {"\u00a0".repeat(16)}
+                  <button type="button" disabled style={groupButton}>
+                    ×
+                  </button>
+                </span>
+              ))}
             {form.groups.map((group) => (
-              <span
-                key={group}
-                data-company-group={group}
-                style={{
-                  ...cardStyle,
-                  marginTop: 0,
-                  padding: "3px 4px 3px 8px",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 6,
-                  maxWidth: "100%",
-                  fontSize: 12,
-                }}
-              >
+              <span key={group} data-company-group={group} style={groupStyle}>
                 <span {...noTranslate()} style={{ overflowWrap: "anywhere" }}>
                   {group}
                 </span>
@@ -332,7 +352,7 @@ export function CompanyAccessSection({
                   onClick={() =>
                     edit({ groups: form.groups.filter((g) => g !== group) })
                   }
-                  style={{ ...filledSecondaryBtn, padding: "0 6px" }}
+                  style={groupButton}
                 >
                   ×
                 </button>
@@ -384,13 +404,12 @@ export function CompanyAccessSection({
               style={{ ...dialogInput, marginTop: 5 }}
             />
           </label>
-          {body.ownersGroup !== null &&
+          {owners !== "none" &&
             note(
               "owners",
               [
                 t("settings.companySignIn.access.ownersNote"),
-                body.allowedGroups &&
-                  !body.allowedGroups.includes(body.ownersGroup) &&
+                owners === "too" &&
                   t("settings.companySignIn.access.ownersToo"),
               ]
                 .filter(Boolean)

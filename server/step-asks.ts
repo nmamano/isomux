@@ -174,6 +174,8 @@ export interface StepRunDeps {
   lastOwner(userId: string): boolean;
   // Whether the owners group of company sign-in decides this member's role.
   roleByGroup(userId: string): boolean;
+  // Whether a sign-in link can sign this member in (company sign-in).
+  linksWork(userId: string): boolean;
   // The refusal agents.setAccess gives past its guards (the folder rule, the
   // engine), or null.
   accessRefusal(

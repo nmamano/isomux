@@ -300,6 +300,23 @@ export const MEMBER_ROUTES: readonly RouteDef[] = [
     auth: cap("invite:manage", "officeOwner"),
     emits: [],
   }),
+  // The mark "Signs in without a company account", given and taken away.
+  defineRoute<void, NoContent>({
+    opId: "companyAccount.mark",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "PUT",
+    path: "/api/users/:username/company-account/mark",
+    auth: cap("invite:manage", "officeOwner"),
+    emits: [],
+  }),
+  defineRoute<void, NoContent>({
+    opId: "companyAccount.unmark",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "DELETE",
+    path: "/api/users/:username/company-account/mark",
+    auth: cap("invite:manage", "officeOwner"),
+    emits: [],
+  }),
   defineRoute<void, NoContent>({
     opId: "memberEmail.remove",
     audit: { owner: "executor", targets: resourceTargets },

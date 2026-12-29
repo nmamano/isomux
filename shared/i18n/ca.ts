@@ -1284,7 +1284,7 @@ Coses que pots fer per ell:
   "settings.members.newEmailInvalid": "Escriu una sola adreça de correu.",
   "settings.companySignIn.title": "Inici de sessió d'empresa",
   "settings.companySignIn.hint":
-    "Els membres inicien la sessió amb el seu compte al proveïdor de la teva empresa. L'oficina troba un membre pel seu correu d'inici de sessió confirmat, o ell mateix connecta el compte a Configuració → Tu → Inici de sessió. Els propietaris han de connectar el seu.",
+    "Els membres inicien la sessió amb el seu compte al proveïdor de la teva empresa. L'oficina troba un membre pel seu correu d'inici de sessió confirmat, o ell mateix connecta el compte a Configuració → Tu → Inici de sessió. Els propietaris han de connectar el seu. <link>Com configurar-ho</link>",
   "settings.companySignIn.redirectAddress": "Adreça de redirecció",
   "settings.companySignIn.redirectHint": "Registra-la al teu proveïdor.",
   "settings.companySignIn.redirectNeedsUrl":
@@ -1485,6 +1485,22 @@ Coses que pots fer per ell:
   "settings.companySignIn.access.changes.you.unknown":
     "Tu n'ets un. Prova l'inici de sessió abans de fer aquest canvi.",
   "settings.companySignIn.access.changes.confirm": "Continua",
+  "settings.companySignIn.offOnly":
+    "«Només comptes d'empresa» també es desactiva.",
+  "settings.companySignIn.only.enable": "Només comptes d'empresa",
+  "settings.companySignIn.only.hint":
+    "Els enllaços d'inici de sessió i els codis per correu deixen de funcionar, excepte per als membres que inicien la sessió sense compte d'empresa.",
+  "settings.companySignIn.only.without": "Encara sense compte d'empresa",
+  "settings.companySignIn.only.withoutOff":
+    "Per activar-ho, cadascun ha de connectar un compte d'empresa, o bé els permets iniciar la sessió sense.",
+  "settings.companySignIn.only.withoutOn":
+    "Només poden iniciar la sessió amb un compte d'empresa, tret que els permetis fer-ho sense.",
+  "settings.companySignIn.only.ownerOut":
+    "Un propietari ha de tenir la sessió iniciada per connectar-ne un. Si no la té, permet-li entrar sense.",
+  "settings.companySignIn.only.marked":
+    "Inicien la sessió sense compte d'empresa",
+  "settings.companySignIn.only.advice":
+    "Permet que un propietari entri sense compte d'empresa, perquè algú pugui iniciar la sessió quan el teu proveïdor no respongui.",
   "settings.companySignIn.paused.title": "Membres en pausa",
   "settings.companySignIn.paused.provider": "El proveïdor no el deixa entrar.",
   "settings.companySignIn.paused.groups": "No és a cap dels grups permesos.",
@@ -1544,10 +1560,37 @@ Coses que pots fer per ell:
   "settings.companyAccount.losesOwner":
     "Si el connectes, passes a ser membre en 15 minuts com a màxim: no ets al grup de propietaris.",
   "settings.companyAccount.confirm": "Connecta",
+  "settings.companyAccount.marked": "Inicia la sessió sense compte d'empresa",
+  "settings.companyAccount.markedYou":
+    "Inicies la sessió sense compte d'empresa.",
+  "settings.companyAccount.allow": "Permet sense compte d'empresa",
+  "settings.companyAccount.allowRefused":
+    "{name} està en pausa: el proveïdor o els grups no el deixen entrar. Si li ho permets, podrà tornar a entrar immediatament.",
+  "settings.companyAccount.allowConnected":
+    "{account} es desconnecta, i el teu proveïdor ja no decideix si {name} pot entrar. Inicia la sessió amb enllaços i codis per correu.",
+  "settings.companyAccount.allowConnectedYou":
+    "{account} es desconnecta, i el teu proveïdor ja no decideix si pots entrar. Inicies la sessió amb enllaços i codis per correu.",
+  "settings.companyAccount.stop": "Deixa de permetre-ho",
+  "settings.companyAccount.stopRefused":
+    "{name} estava en pausa abans. Torna a quedar en pausa i se li tanca la sessió immediatament.",
+  "settings.companyAccount.stopRefusedYou":
+    "Estaves en pausa abans. Tornes a quedar en pausa i se't tanca la sessió immediatament.",
+  "settings.companyAccount.stopOnly":
+    "{name} només podrà iniciar la sessió amb un compte d'empresa. Els seus dispositius mantenen la sessió fins que els revoquis a Manteniment → Sessions.",
+  "settings.companyAccount.stopOnlyYou":
+    "Només podràs iniciar la sessió amb un compte d'empresa. Connecta'l abans de tancar la sessió.",
+  "settings.companyAccount.way.paused":
+    "{name} està en pausa i no pot iniciar la sessió.",
+  "settings.companyAccount.way.owner":
+    "{name} encara no pot iniciar la sessió: un propietari ha de tenir la sessió iniciada per connectar un compte d'empresa. Primer permet-li entrar sense.",
+  "settings.companyAccount.way.email":
+    "{name} inicia la sessió amb el compte d'empresa que té l'adreça {email}.",
+  "settings.companyAccount.way.noEmail":
+    "{name} inicia la sessió amb el seu compte d'empresa. Primer afegeix el seu correu d'inici de sessió, perquè l'oficina el trobi.",
   "settings.companyAccount.loadFailed":
     "No s'ha pogut carregar el compte d'empresa.",
   "settings.devices.companyHint":
-    "Inicies la sessió amb el teu compte d'empresa. Obre {address} al dispositiu nou.",
+    "Inicies la sessió amb el teu compte d'empresa. Obre {address} al dispositiu nou. Si encara no has connectat el compte, fes-ho primer a Tu → Inici de sessió.",
   "settings.invites.companyAccountOnly":
     "{name} només inicia la sessió amb el seu compte d'empresa.",
   "settings.memberEmail.title": "Correu d'inici de sessió",

@@ -26,6 +26,8 @@
 //               role. A role that was not saved is decided again at the next
 //               check.
 //   disconnect: account record (a refused pause stays), refresh token.
+//   mark:       account record, refresh token. An owner takes the mark away:
+//               account record, then, when a refusal is back, as after one.
 //   revoke:     sessions, links, email, account record, refresh token, devices.
 //   delete:     refresh token, member record, in one step with no await, after
 //               the wait for the chat bridges: a sign-in during that wait
@@ -55,10 +57,12 @@ export interface AccountRecord {
   // The accounts that this member had before. They count only when the member is
   // removed: their people do not come back by themselves.
   formerAccounts: readonly string[];
+  // By the provider or the groups. The mark covers it: it is back when an owner
+  // takes the mark away.
   refused: boolean;
   lastGoodAt: number;
-  // Signs in without a company account: never checked, keeps links and codes.
-  // The mark and an account exclude each other.
+  // The mark "Signs in without a company account": never checked, keeps links
+  // and codes. The mark and an account exclude each other.
   exempt: boolean;
 }
 
@@ -102,6 +106,7 @@ export function standingOf(input: {
 }): Standing {
   const { record, rules } = input;
   if (input.unreadable) return "hold";
+  if (record?.exempt) return "open";
   if (record?.refused) return "refused";
   if (!rules.on || !record?.account) return "open";
   if (input.stored?.account !== record.account) return "hold";
@@ -157,6 +162,16 @@ export function mayUse(input: {
     return true;
   if (record?.account) return false;
   return !rules.onlyCompany || record?.exempt === true;
+}
+
+// Whether "Only company accounts" takes the last way to sign in from this
+// member. It goes on only when that is so for nobody.
+export function onlyCompanyShutsOut(input: {
+  standing: Standing;
+  record: AccountRecord | undefined;
+}): boolean {
+  const { standing, record } = input;
+  return standing === "open" && !(record?.account || record?.exempt);
 }
 
 // ---- The callback ----
@@ -501,8 +516,7 @@ export type CheckAnswer =
   // `groupsKey`: of the claim that was read, or null when the groups were not
   // read, because no rule needed them then.
   | { kind: "groups"; groups: Groups; groupsKey: string | null }
-  // invalid_grant, interaction_required, or access_denied: Okta's answer for a
-  // person who is not assigned to the app any more.
+  // The provider refuses the token: checkRefresh in provider.ts.
   | { kind: "refused" }
   // No answer, an answer that names another account, an error of the client or
   // the server, anything else.
@@ -673,7 +687,8 @@ export function afterAccountLeaves(
   };
 }
 
-// The mark, by an owner or by the USE of an admin socket link. It ends a pause.
+// The mark, by an owner or by the USE of an admin socket link. It ends a pause,
+// and covers a refusal.
 export function afterExempt(
   record: AccountRecord | undefined,
   now: number,
@@ -682,8 +697,14 @@ export function afterExempt(
     account: null,
     issuer: null,
     formerAccounts: formerOf(record, null),
-    refused: false,
+    refused: record?.refused ?? false,
     lastGoodAt: now,
     exempt: true,
   };
+}
+
+// An owner takes the mark away. A refusal that it covered is back: an owner who
+// marked the wrong member and corrects it opens nothing.
+export function afterMarkTaken(record: AccountRecord): AccountRecord {
+  return { ...record, exempt: false };
 }

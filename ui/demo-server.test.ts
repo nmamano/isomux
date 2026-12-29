@@ -1,9 +1,12 @@
-import { describe, expect, it, jest } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
   AccountUsageRowWire,
   BackupStatusWire,
+  CompanyAccountRes,
+  CompanySignInWire,
+  CompanyWaitingRes,
   StorageUsageWire,
   UsageBucketWire,
   UsageReportWire,
@@ -12,6 +15,7 @@ import type {
 } from "../shared/contract-shapes.ts";
 import type {
   AgentInfo,
+  AskMemberWire,
   CronjobListWire,
   CronjobRun,
   LogEntry,
@@ -30,6 +34,7 @@ import {
 import { IN_ROOT_ORDER, OUT_OF_ROOT_ORDER } from "../shared/storage-labels.ts";
 import { injectedMemorySize } from "../shared/memory-size.ts";
 import { MEMORY_CAPS } from "../shared/memory-caps.ts";
+import { _testSetCompanySignInReady } from "../shared/company-sign-in.ts";
 import {
   DEMO_ROOM_NAMES,
   DEMO_USERNAME,
@@ -380,6 +385,7 @@ describe("demo asks", () => {
     prompt: string;
     options?: string[];
     recommended?: string;
+    office?: unknown;
   };
 
   async function demoWithAsks() {
@@ -391,8 +397,10 @@ describe("demo asks", () => {
     return { mod, asks };
   }
 
-  it("gives every ask options and a pick", async () => {
-    const { asks } = await demoWithAsks();
+  // The office's own card has its buttons on the lines of the people.
+  it("gives every ask of an agent options and a pick", async () => {
+    const all = await demoWithAsks();
+    const asks = all.asks.filter((ask) => !ask.office);
     // The condition this test needs: the demo seeds asks.
     expect(asks.length).toBeGreaterThan(0);
     const unpicked = asks
@@ -1419,5 +1427,170 @@ describe("demo floors", () => {
     }
     // Off again: today's demo.
     expect(initialFloors().length).toBe(0);
+  });
+});
+
+// Company sign-in (task ab6183d8) in the demo: the pages show an office that
+// uses it, once the feature shows at all.
+describe("demo company sign-in", () => {
+  const heard: ServerMessage[] = [];
+  const hear = (data: string) => void heard.push(JSON.parse(data));
+  beforeEach(() => {
+    _testSetCompanySignInReady(true);
+    heard.length = 0;
+    addRawListener(hear);
+  });
+  afterEach(() => {
+    removeRawListener(hear);
+    _testSetCompanySignInReady(null);
+  });
+  // What the member's session said last.
+  const session = () =>
+    heard
+      .flatMap((m) => (m.type === "session_context" ? [m.context] : []))
+      .at(-1)!;
+
+  async function open() {
+    const demo = await freshDemo();
+    const { users } = demoSnapshot(demo);
+    const read = <T>(path: string) => demo.demoApi("GET", path) as Promise<T>;
+    const accountPath = (user: string) =>
+      `/api/users/${encodeURIComponent(user)}/company-account`;
+    return {
+      ...demo,
+      users,
+      accountPath,
+      account: (user: string) => read<CompanyAccountRes>(accountPath(user)),
+      settings: () => read<CompanySignInWire>("/api/company-sign-in"),
+      waiting: async () =>
+        (await read<CompanyWaitingRes>("/api/company-sign-in/waiting")).people,
+      cards: async () =>
+        (await read<AskMemberWire[]>("/api/asks")).filter(
+          (ask) => ask.companyWaitingCard,
+        ),
+    };
+  }
+
+  // The card in Settings and the page of each member say the same.
+  async function expectOneStory(
+    demo: Awaited<ReturnType<typeof open>>,
+  ): Promise<void> {
+    const { enabled, onlyCompany, withoutAccount, marked } =
+      await demo.settings();
+    const names = (list: { username: string }[]) =>
+      list.map((m) => m.username).sort();
+    const pages = await Promise.all(
+      demo.users.map(async ({ name }) => ({
+        name,
+        page: await demo.account(name),
+      })),
+    );
+    const where = (is: (page: CompanyAccountRes) => boolean) =>
+      pages.flatMap(({ name, page }) => (is(page) ? [name] : [])).sort();
+    expect(names(marked)).toEqual(where((page) => page.marked !== null));
+    expect(names(withoutAccount)).toEqual(
+      where((page) => page.marked === null && !page.connected),
+    );
+    expect(where((page) => page.connected && page.marked !== null)).toEqual([]);
+    // A link opens nothing for a member with an account, and with "Only company
+    // accounts" for nobody without the mark.
+    expect(where((page) => page.linksOff)).toEqual(
+      where(
+        (page) =>
+          enabled && page.marked === null && (page.connected || onlyCompany),
+      ),
+    );
+    expect(session().companySignIn === true).toBe(enabled);
+  }
+
+  it("is on, with one member who has no account yet and waits for an owner", async () => {
+    const demo = await open();
+    const { live, withoutAccount, marked } = await demo.settings();
+    expect(live).toBe(true);
+    expect(marked.length).toBeGreaterThan(0);
+    expect((await demo.account(DEMO_USERNAME)).connected).toBe(true);
+    const people = await demo.waiting();
+    expect(people).toHaveLength(1);
+    expect(withoutAccount.map((m) => m.username)).toEqual([people[0].member!]);
+    expect(await demo.cards()).toHaveLength(1);
+    await expectOneStory(demo);
+  });
+
+  it("connects the person who waits, and then Only company accounts goes on", async () => {
+    const demo = await open();
+    const [card] = await demo.cards();
+    const [{ id, why, member }] = await demo.waiting();
+    expect(
+      await demo.demoApi("POST", `/api/company-sign-in/waiting/${id}`, {
+        do: "connect",
+        why,
+        member,
+      }),
+    ).toMatchObject({ people: [] });
+    expect(await demo.waiting()).toEqual([]);
+    expect(await demo.cards()).toEqual([]);
+    // The open Inbox drops it too.
+    expect(JSON.stringify(heard)).toContain(card.id);
+    expect((await demo.account(member!)).connected).toBe(true);
+    expect((await demo.settings()).withoutAccount).toEqual([]);
+    await demo.demoApi("PUT", "/api/company-sign-in/only-company", {
+      on: true,
+    });
+    expect((await demo.settings()).onlyCompany).toBe(true);
+    await expectOneStory(demo);
+  });
+
+  it("takes a mark, its end, a disconnect and the switch as an office does", async () => {
+    const demo = await open();
+    const [{ username }] = (await demo.settings()).marked;
+    await demo.demoApi("DELETE", `${demo.accountPath(username)}/mark`);
+    expect((await demo.account(username)).marked).toBeNull();
+    await expectOneStory(demo);
+    await demo.demoApi("PUT", `${demo.accountPath(username)}/mark`);
+    expect((await demo.account(username)).marked).not.toBeNull();
+    await demo.demoApi("DELETE", demo.accountPath(DEMO_USERNAME));
+    expect((await demo.account(DEMO_USERNAME)).connected).toBe(false);
+    await expectOneStory(demo);
+    // A mark takes the account away.
+    const connected = demo.users.map(({ name }) => name);
+    for (const name of connected)
+      if ((await demo.account(name)).connected) {
+        await demo.demoApi("PUT", `${demo.accountPath(name)}/mark`);
+        expect((await demo.account(name)).marked).not.toBeNull();
+        break;
+      }
+    await demo.demoApi("PUT", "/api/company-sign-in/only-company", {
+      on: true,
+    });
+    await expectOneStory(demo);
+
+    await demo.demoApi("PUT", "/api/company-sign-in/enabled", {
+      enabled: false,
+    });
+    expect((await demo.settings()).enabled).toBe(false);
+    await expectOneStory(demo);
+    expect(await demo.waiting()).toEqual([]);
+    expect(await demo.cards()).toEqual([]);
+  });
+
+  it("answers what opens the page of a provider with a sentence, and changes nothing", async () => {
+    const demo = await open();
+    const before = await demo.settings();
+    for (const [method, path] of [
+      ["PUT", "/api/company-sign-in"],
+      ["POST", "/api/company-sign-in/test"],
+      ["POST", `${demo.accountPath(DEMO_USERNAME)}/connect`],
+    ] as const) {
+      const said = await demo.demoApi(method, path, {}).then(
+        () => "",
+        (e: unknown) => e,
+      );
+      expect([path, (said as { name?: string }).name]).toEqual([
+        path,
+        "ApiError",
+      ]);
+      expect((said as Error).message).toContain(" ");
+    }
+    expect(await demo.settings()).toEqual(before);
   });
 });

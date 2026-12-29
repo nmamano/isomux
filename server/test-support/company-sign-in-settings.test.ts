@@ -75,11 +75,14 @@ describe("company sign-in: hidden", () => {
       ["PUT", "/api/company-sign-in", requestOf(p)],
       ["PUT", "/api/company-sign-in/enabled", { enabled: true }],
       ["PUT", "/api/company-sign-in/access", {}],
+      ["PUT", "/api/company-sign-in/only-company", { on: false }],
       ["POST", "/api/company-sign-in/test"],
       ["GET", "/api/users/Morgan/company-account"],
       ["POST", "/api/users/Morgan/company-account/connect"],
       ["POST", "/api/users/Morgan/company-account/confirm", { offer: "x" }],
       ["DELETE", "/api/users/Morgan/company-account"],
+      ["PUT", "/api/users/Morgan/company-account/mark"],
+      ["DELETE", "/api/users/Morgan/company-account/mark"],
     ];
 
     _testSetCompanySignInReady(false);
@@ -426,6 +429,13 @@ describe("company sign-in: the test", () => {
     const { srv, owner } = await shownOffice();
     const wrong: [string, Faults][] = [
       ["bad_client", { codeError: { error: "invalid_client", status: 401 } }],
+      // Keycloak's answer to a wrong secret. With 400 the client is known and may
+      // not use this grant.
+      [
+        "bad_client",
+        { codeError: { error: "unauthorized_client", status: 401 } },
+      ],
+      ["provider_error", { codeError: { error: "unauthorized_client" } }],
       ["not_assigned", { authorizeError: { error: "access_denied" } }],
       ["provider_error", { authorizeError: { error: "server_error" } }],
       ["provider_error", { codeError: { error: "server_error", status: 500 } }],

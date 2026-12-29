@@ -29,6 +29,8 @@ export interface TokenError {
   error: string;
   description?: string;
   status?: number;
+  // Entra's own numbers, beside the words.
+  codes?: number[];
   // This text in place of the JSON of an error.
   text?: string;
 }
@@ -293,7 +295,11 @@ export class OidcTestProvider {
     const refuse = (e: TokenError) =>
       e.text === undefined
         ? Response.json(
-            { error: e.error, error_description: e.description },
+            {
+              error: e.error,
+              error_description: e.description,
+              error_codes: e.codes,
+            },
             { status: e.status ?? 400 },
           )
         : new Response(e.text, { status: e.status ?? 400 });

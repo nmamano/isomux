@@ -41,6 +41,8 @@ HasAccount(record) == record # None /\ record.account # None
 StandingOf(record, stored, rules, unreadable, now) ==
   CASE unreadable /\ ~Bug("readsDamageAsEmpty") -> "hold"
     [] OTHER ->
+  CASE Exempt(record) /\ ~Bug("markDoesNotCover") -> "open"
+    [] OTHER ->
   CASE /\ Refused(record)
        /\ ~Bug("refusedIgnored")
        /\ Bug("offEndsRefusal") => rules.on -> "refused"
@@ -68,6 +70,12 @@ MayUse(way, standing, record, rules, fromAdminSocket) ==
   \/ ~rules.onlyCompany
   \/ Bug("secondSwitchIgnored")
   \/ Exempt(record) /\ ~Bug("guestsShutOut")
+
+OnlyCompanyShutsOut(standing, record) ==
+  /\ standing = "open"
+  /\ ~HasAccount(record)
+  /\ ~Exempt(record) \/ Bug("secondSwitchAsksGuests")
+  /\ ~Bug("secondSwitchWaitsForNobody")
 
 (***************************************************************************)
 (* The callback                                                            *)
@@ -387,5 +395,10 @@ AfterAccountLeaves(record, account) ==
 AfterExempt(record, now) ==
   [account |-> None, issuer |-> None,
    formerAccounts |-> IF Bug("markForgets") THEN {} ELSE FormerOf(record, None),
-   refused |-> FALSE, lastGoodAt |-> now, exempt |-> TRUE]
+   refused |-> /\ Refused(record)
+               /\ ~Bug("markForgetsRefusal")
+               /\ ~Bug("markForgetsRefusalOfMember"),
+   lastGoodAt |-> now, exempt |-> TRUE]
+
+AfterMarkTaken(record) == [record EXCEPT !.exempt = FALSE]
 =============================================================================

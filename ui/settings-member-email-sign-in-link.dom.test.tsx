@@ -1,5 +1,6 @@
-import { afterAll, beforeEach, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
+import type { CompanyAccountRes } from "../shared/contract-shapes.ts";
 import type { InviteWire } from "../shared/types.ts";
 
 // Task 64653ac7: on the Sign-in part of a member who never signed in, an
@@ -14,9 +15,11 @@ setUpDomTestFile();
 const { act, fireEvent, render } = await import("@testing-library/react");
 const { createElement } = await import("react");
 const { UserSettingsView } = await import("./components/UserSettingsView.tsx");
-const { onLanguage, selfUserRecord } =
+const { onLanguage, selfUserRecord, stateWithSelfUser } =
   await import("./test-support/language-fixture.tsx");
 const { setApiShim, ApiError } = await import("./api.ts");
+const { _testSetCompanySignInReady } =
+  await import("../shared/company-sign-in.ts");
 
 const ADDRESS = "pia7@unlisted.example";
 // What the send route says it mailed. It differs from the saved address, so a
@@ -41,6 +44,7 @@ let mint: () => Promise<unknown> = async () => ({
   url: "https://example.com/i/pia",
   invite: {},
 });
+let account: () => Promise<unknown> = async () => ({});
 
 beforeEach(() => {
   calls.length = 0;
@@ -53,11 +57,14 @@ beforeEach(() => {
     if (path.startsWith("/api/memory"))
       return { text: "", version: "0", size: 0, cap: 4000 };
     if (method === "GET" && path === "/api/users/Pia/email") return emailLoad();
+    if (method === "GET" && path === "/api/users/Pia/company-account")
+      return account();
     if (method === "POST" && path === MAIL_PATH) return mail();
     if (method === "POST" && path === "/api/invites") return mint();
     return {};
   });
 });
+afterEach(() => _testSetCompanySignInReady(null));
 afterAll(() => setApiShim(null));
 
 function held() {
@@ -70,12 +77,12 @@ function held() {
   return { promise, resolve, reject };
 }
 
-function pia() {
+function pia(role: "member" | "owner" = "member") {
   return {
     ...selfUserRecord(null),
     id: "u2",
     name: "Pia",
-    role: "member" as const,
+    role,
     pendingSignIn: true as const,
   };
 }
@@ -93,7 +100,11 @@ function ownerLink(): InviteWire {
 }
 
 // Settings drilled into Pia's Sign-in part.
-function settings(invitesList: InviteWire[] = []) {
+function settings(
+  invitesList: InviteWire[] = [],
+  role: "member" | "owner" = "member",
+  companySignIn?: true,
+) {
   return onLanguage(
     "en",
     createElement(UserSettingsView, {
@@ -104,8 +115,14 @@ function settings(invitesList: InviteWire[] = []) {
     {
       users: new Map([
         ["tester", selfUserRecord("en")],
-        ["pia", pia()],
+        ["pia", pia(role)],
       ]),
+      ...(companySignIn && {
+        sessionContext: {
+          ...stateWithSelfUser("en").sessionContext!,
+          companySignIn,
+        },
+      }),
       invitesList,
       invitesLoaded: true,
     },
@@ -282,3 +299,124 @@ it.each([
     view.unmount();
   },
 );
+
+// ---- Company sign-in (task ab6183d8, part 4) ----
+// A link or a code opens nothing for a member whose company account is the only
+// way in: the page says how they sign in instead.
+const place = (view: View) =>
+  view.container
+    .querySelector("[data-member-sign-in-company]")
+    ?.getAttribute("data-member-sign-in-company") ?? null;
+const ACCOUNT: CompanyAccountRes = {
+  available: true,
+  connected: false,
+  email: null,
+  connectedAt: null,
+  earlier: false,
+  offered: null,
+  marked: null,
+  refused: false,
+  linksOff: true,
+  onlyCompany: true,
+  roleByGroup: false,
+};
+async function inCompany(
+  over: Partial<CompanyAccountRes>,
+  role: "member" | "owner" = "member",
+) {
+  _testSetCompanySignInReady(true);
+  account = async () => ({ ...ACCOUNT, ...over });
+  const view = render(settings([], role, true));
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  return view;
+}
+
+it.each([
+  ["refused", { refused: true, connected: true }, "owner", ADDRESS],
+  // Neither an address nor a card connects an owner.
+  ["owner", {}, "owner", ADDRESS],
+  ["account", { connected: true }, "owner", ADDRESS],
+  ["account", { connected: true }, "member", null],
+  ["email", {}, "member", ADDRESS],
+  ["no-email", {}, "member", null],
+] as [string, Partial<CompanyAccountRes>, "member" | "owner", string | null][])(
+  "while no link opens for them, the page says how they sign in: %s %j %s %s",
+  async (kind, over, role, email) => {
+    savedEmail = email;
+    const view = await inCompany(over, role);
+    expect(place(view)).toBe(kind === "refused" ? "paused" : kind);
+    expect([mintBtn(view), emailBtn(view)]).toEqual([null, null]);
+    const text = view.container.querySelector(
+      "[data-member-sign-in-company]",
+    )!.textContent;
+    expect(text).toContain("Pia");
+    expect(text?.includes(ADDRESS)).toBe(kind === "email");
+    view.unmount();
+  },
+);
+
+it("with links, the two buttons come in the place that waited for them", async () => {
+  const pending = held();
+  _testSetCompanySignInReady(true);
+  account = () => pending.promise;
+  const view = render(settings([], "member", true));
+  await act(async () => {});
+  // MUTANT: the buttons first. A click makes a link that opens nothing.
+  expect([place(view), mintBtn(view)]).toEqual(["loading", null]);
+  await act(async () => {
+    pending.resolve({ ...ACCOUNT, linksOff: false, onlyCompany: false });
+  });
+  expect(place(view)).toBeNull();
+  expect([mintBtn(view)?.disabled, emailBtn(view)?.disabled]).toEqual([
+    false,
+    false,
+  ]);
+  view.unmount();
+});
+
+// No button comes for them: a place that waits would close again, and move all
+// below it.
+it.each([
+  [false, null],
+  // The link opens nothing now: the page still says how they come in.
+  [true, "email"],
+] as [boolean, string | null][])(
+  "a member whose link is still out has no place that waits: links off %j",
+  async (linksOff, after) => {
+    const pending = held();
+    _testSetCompanySignInReady(true);
+    account = () => pending.promise;
+    const view = render(settings([ownerLink()], "member", true));
+    await act(async () => {});
+    const seen = () => [place(view), mintBtn(view), emailBtn(view)];
+    expect(seen()).toEqual([null, null, null]);
+    await act(async () => {
+      pending.resolve({ ...ACCOUNT, linksOff, onlyCompany: linksOff });
+    });
+    expect(seen()).toEqual([after, null, null]);
+    view.unmount();
+  },
+);
+
+it("the place waits no more when the account cannot be read", async () => {
+  const pending = held();
+  _testSetCompanySignInReady(true);
+  account = () => pending.promise;
+  const view = render(settings([], "member", true));
+  await act(async () => {});
+  expect(place(view)).toBe("loading");
+  await act(async () => {
+    pending.reject(new ApiError(503, "records_unreadable", "fixture: damaged"));
+  });
+  expect(place(view)).not.toBe("loading");
+  view.unmount();
+});
+
+it("an office without company sign-in has its buttons at once", async () => {
+  _testSetCompanySignInReady(true);
+  account = () => new Promise(() => {});
+  const view = render(settings());
+  await act(async () => {});
+  expect([place(view), mintBtn(view)?.disabled]).toEqual([null, false]);
+  view.unmount();
+});

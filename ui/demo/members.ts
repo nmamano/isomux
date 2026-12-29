@@ -25,6 +25,7 @@ import {
 import { shimEmit } from "../ws.ts";
 import { ApiError } from "../api.ts";
 import type { DEMO_ROOM_NAMES } from "./rooms.ts";
+import { demoCompanyContext, seedDemoCompany } from "./company-sign-in.ts";
 import { DEMO_GHOSTS, emitGhostPresence } from "./scenery.ts";
 import {
   DEMO_USERNAME,
@@ -189,6 +190,7 @@ export function seedUsers() {
         : {}),
     });
   }
+  seedDemoCompany();
   const maya = users.get("maya");
   // `?as=member` views the demo as a member. The seeder also runs under bun
   // test, where there is no window, so the switch is guarded.
@@ -207,6 +209,7 @@ export function seedUsers() {
       // matching this, so Maya never sees themselves while Marco's
       // cycling ghost (different connectionId) renders normally.
       connectionId: "demo-maya-laptop",
+      ...demoCompanyContext(requestedUser.role),
     });
   }
   const LAPTOP_UA =

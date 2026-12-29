@@ -1,10 +1,12 @@
 // Company sign-in handlers (task ab6183d8): opIds companySignIn.{get,
-// paused,set,setAccess,setEnabled,startEmpty,test} and companyAccount.{get,connect,confirm,remove}.
+// paused,set,setAccess,setEnabled,setOnlyCompany,startEmpty,test} and
+// companyAccount.{get,connect,confirm,remove,mark,unmark}.
 // Human-only (invite:manage), checked by the route table. Every one answers
 // 404 while the feature is hidden (shared/company-sign-in.ts), and 503
 // while the files it needs cannot be read.
 
 import {
+  authorizeAtWrite,
   fail,
   noContent,
   ok,
@@ -24,16 +26,24 @@ import type {
   CompanySignInTestWire,
   CompanySignInWire,
 } from "../../../shared/contract-shapes.ts";
-import { callerLive, companyStep, connectCompanyAccount } from "../../auth.ts";
+import {
+  callerLive,
+  companyStep,
+  connectCompanyAccount,
+  type EndRefused,
+} from "../../auth.ts";
 import {
   accountKeyOf,
   companyAccountsUnreadable,
+  companyAllows,
   companyDamage,
   companyStanding,
   disconnectCompanyAccount,
   getCompanyAccount,
   makeCompanyRecords,
+  markCompanyMember,
   saveCompanyAccount,
+  takeCompanyMark,
   whoHolds,
 } from "../../company-sign-in/accounts.ts";
 import {
@@ -53,6 +63,10 @@ import {
   losesOwnerRole,
 } from "../../company-sign-in/group-roles.ts";
 import { noteGroups } from "../../company-sign-in/known-groups.ts";
+import {
+  markedMembers,
+  membersWithoutAccount,
+} from "../../company-sign-in/marks.ts";
 import type { CompanyIdentity } from "../../company-sign-in/provider.ts";
 import { getUserById } from "../../users.ts";
 import {
@@ -94,6 +108,7 @@ import {
   saveCompanyAccess,
   saveCompanyDraft,
   setCompanySignInEnabled,
+  setOnlyCompany,
   toCompanyProviderWire,
   type AccessRefusal,
   type SaveDraftResult,
@@ -127,6 +142,26 @@ const notOffered = () =>
     "This account no longer waits here. Connect it again.",
   );
 
+const notSaved = () =>
+  fail(500, "not_saved", "The office could not save this.");
+// One step under the auth mutex, which asks again who clicked: it can have
+// waited. Null: done. A write that throws changed nothing.
+async function savedStep(
+  ctx: Ctx,
+  step: (endRefused: EndRefused) => HandlerResult | null,
+): Promise<HandlerResult | null> {
+  const atWrite = authorizeAtWrite(ctx);
+  try {
+    return await companyStep((endRefused) =>
+      atWrite.stillAllowed() ? step(endRefused) : atWrite.refusal(),
+    );
+  } catch {
+    // No error text: it can name a file.
+    console.error("[company-sign-in] a change could not be saved");
+    return notSaved();
+  }
+}
+
 const DRAFT_MESSAGES: Record<
   Extract<SaveDraftResult, { ok: false }>["code"],
   string
@@ -136,7 +171,7 @@ const DRAFT_MESSAGES: Record<
     "Enter the address with your tenant ID. With this one, any Microsoft account could sign in.",
   invalid_client_id: "Enter the client ID.",
   secret_needed: "Enter the client secret.",
-  domain_needed: "Enter your company's Google Workspace domain.",
+  domain_needed: "Google Workspace does not work with Isomux yet.",
   invalid_secret_end: "Enter the full date, with a year from 2000 to 2100.",
   invalid_request: "A value is too long.",
 };
@@ -285,6 +320,9 @@ export function companySignInHandlers(
       blockers: companySignInBlockers(now),
       test: testWire(ctx, tested && providerHash(tested)),
       access: companyAccessWire(deps.rooms()),
+      onlyCompany: now.onlyCompany,
+      withoutAccount: membersWithoutAccount(),
+      marked: markedMembers(),
       keptOwner: getUserById(keptOwner() ?? "")?.name ?? null,
       enterpriseHint: enterpriseHint(),
       onHold: onHoldWithSwitchOn(ctx.identity.userId ?? null),
@@ -400,6 +438,21 @@ export function companySignInHandlers(
     return null;
   }
 
+  // `change` runs in the auth mutex, and is false when it could not be saved.
+  async function changeMark(
+    ctx: Ctx,
+    change: (userId: string, endRefused: EndRefused) => boolean,
+  ): Promise<HandlerResult> {
+    const { id, refusal } = member(ctx, "anyone");
+    if (refusal) return refusal;
+    const refused = await savedStep(ctx, (endRefused) => {
+      if (companyAccountsUnreadable()) return recordsUnreadable();
+      if (!getUserById(id)) return fail(404, "not_found");
+      return change(id, endRefused) ? null : notSaved();
+    });
+    return refused ?? noContent();
+  }
+
   return {
     "companySignIn.get": shown(wire),
 
@@ -498,24 +551,49 @@ export function companySignInHandlers(
       return wire(ctx);
     }),
 
+    "companySignIn.setOnlyCompany": shown(async (ctx) => {
+      const on = (ctx.body as { on?: unknown } | null)?.on;
+      if (typeof on !== "boolean") return fail(422, "invalid_request");
+      const refused = await savedStep(ctx, () => {
+        const now = loadCompanySignIn();
+        if (now === "unreadable" || companyAccountsUnreadable())
+          return recordsUnreadable();
+        if (!now.enabled)
+          return fail(409, "not_on", "Turn on company sign-in first.");
+        const members = on
+          ? membersWithoutAccount().map(({ username }) => username)
+          : [];
+        if (members.length > 0)
+          return fail(
+            409,
+            "members_without_account",
+            "Some members have no company account. Each must connect one, or you let them sign in without it.",
+            { members },
+          );
+        if (on !== now.onlyCompany) setOnlyCompany(on);
+        return null;
+      });
+      if (refused) return refused;
+      deps.switched();
+      return wire(ctx);
+    }),
+
     "companySignIn.startEmpty": shown(async (ctx) => {
       const { records, settings } = (ctx.body ?? {}) as Record<string, unknown>;
       const lost = { records: records === true, settings: settings === true };
       const { userId } = ctx.identity;
       if (!userId || (!lost.records && !lost.settings))
         return fail(422, "invalid_request");
-      try {
-        if (!(await companyStep(() => startWithEmptyRecords(lost, userId))))
-          return fail(
-            409,
-            "changed",
-            "The damage is not the same any more. Look again.",
-          );
-      } catch {
-        // No error text: it can name a file.
-        console.error("[company-sign-in] empty records could not be saved");
-        return fail(500, "not_saved", "The office could not save this.");
-      }
+      const refused = await savedStep(ctx, () =>
+        startWithEmptyRecords(lost, userId)
+          ? null
+          : fail(
+              409,
+              "changed",
+              "The damage is not the same any more. Look again.",
+            ),
+      );
+      if (refused) return refused;
       checkNow();
       deps.switched();
       return wire(ctx);
@@ -532,6 +610,7 @@ export function companySignInHandlers(
       const account = getCompanyAccount(id);
       const connected = !!account?.account;
       const offer = id === ctx.identity.userId ? offerOf(sessionOf(ctx)) : null;
+      const rules = companyRules();
       return ok({
         available: companySignInLive(),
         connected,
@@ -547,6 +626,10 @@ export function companySignInHandlers(
                 losesOwner: losesOwner(id, offer),
               }
             : null,
+        marked: account?.exempt ? { refused: account.refused } : null,
+        refused: companyStanding(id) === "refused",
+        linksOff: !companyAllows(id, "sign-in-link"),
+        onlyCompany: rules !== "unreadable" && rules.onlyCompany,
         roleByGroup: isRoleByGroup(id),
       } satisfies CompanyAccountRes);
     }),
@@ -570,5 +653,24 @@ export function companySignInHandlers(
       disconnectCompanyAccount(id);
       return noContent();
     }),
+
+    "companyAccount.mark": shown((ctx) =>
+      changeMark(ctx, (id, endRefused) => {
+        if (getCompanyAccount(id)?.exempt) return true;
+        // As before a sign-in: what the refusal ended would open with them.
+        if (companyStanding(id) === "refused" && !endRefused(id)) return false;
+        markCompanyMember(id);
+        return true;
+      }),
+    ),
+
+    "companyAccount.unmark": shown((ctx) =>
+      changeMark(ctx, (id, endRefused) => {
+        takeCompanyMark(id);
+        // The next turn of the check saves what this could not.
+        if (companyStanding(id) === "refused") endRefused(id);
+        return true;
+      }),
+    ),
   };
 }

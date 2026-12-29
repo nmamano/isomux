@@ -45,6 +45,7 @@ Works with your Claude, Codex and OpenCode subscriptions.
 
 - **Privileged agents can run the office for you**, like driving other agents and managing rooms
 - [**Fully multiplayer**](https://x.com/Nil053/status/2056256446862704838): invite people into the office, [set which rooms they have access to](https://isomux.com/docs/access-and-invites), and see which agents they are currently talking to
+- [**Company sign-in**](https://isomux.com/docs/company-sign-in): people sign in with their Okta or Microsoft account, and lose access when they leave
 - **Speaks your language**: each person reads the office in their own language, like Spanish or Chinese
 - **Auditable**: a log of every change to office state
 - [**Layered context**](https://x.com/Nil053/status/2050130563915534346): office-wide and per-room instructions and memory, so you don't repeat yourself

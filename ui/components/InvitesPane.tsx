@@ -159,6 +159,17 @@ type MailState =
   | { kind: "sent"; to: string }
   | { kind: "failed"; reason: string };
 
+// Whether an unused owner's link for the member is out.
+export function useOwnerLinkOut(username: string): boolean {
+  const { invitesList } = useAppState();
+  // The time the page opened: a link that expires while it stays open
+  // shows the button on the next visit.
+  const [now] = useState(() => Date.now());
+  return invitesList.some(
+    (i) => i.kind === "owner" && i.username === username && i.expiresAt > now,
+  );
+}
+
 export function PendingMemberSignInLink({
   user,
   mailTo,
@@ -170,16 +181,11 @@ export function PendingMemberSignInLink({
   // an address.
   mailTo: string | null;
 }) {
-  const { invitesList, invitesLoaded, isMobile } = useAppState();
+  const { invitesLoaded, isMobile } = useAppState();
   const { t, rich } = useI18n();
   const { mint, mintedUrl, error, setError, pending } = useMintSignInLink();
   const [mail, setMail] = useState<MailState>({ kind: "idle" });
-  // The time the page opened: a link that expires while it stays open
-  // shows the button on the next visit.
-  const [now] = useState(() => Date.now());
-  const linkOut = invitesList.some(
-    (i) => i.kind === "owner" && i.username === user.name && i.expiresAt > now,
-  );
+  const linkOut = useOwnerLinkOut(user.name);
   if (mail.kind === "sent")
     return (
       <p

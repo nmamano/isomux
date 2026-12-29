@@ -61,24 +61,25 @@ models=(
   connectChanges:Callback:12754
   newcomer:Callback:5042
   second:Callback:10463
-  address:People:14835
-  issuer:People:18852
-  removals:People:22331
-  removedNames:People:4377
-  seats:People:4417
-  roles:People:4919
-  addedAgain:People:6500
+  address:People:15411
+  issuer:People:19517
+  marks:People:23913
+  removals:People:22999
+  removedNames:People:4495
+  seats:People:4536
+  roles:People:5039
+  addedAgain:People:6504
   writes:Check:62073
   check:Check:27920
   switch:Check:36290
   groupRules:Check:14680
-  owners:Check:15296
-  ownerWrites:Check:19884
+  owners:Check:16928
+  ownerWrites:Check:21698
   requests:Check:13882
-  onlyCompany:Check:2248
-  damage:Check:32444
-  groups:Groups:45056
-  lastOwner:Groups:11488
+  onlyCompany:Check:7488
+  damage:Check:32686
+  groups:Groups:51360
+  lastOwner:Groups:12256
 )
 
 # <planted bug>:<configuration>:<the rule that must break>
@@ -137,6 +138,11 @@ bugs=(
   linksBesideAccount:check:linksWithoutAccount
   secondSwitchIgnored:onlyCompany:linksWithoutAccount
   guestsShutOut:onlyCompany:linksWithoutAccount
+  markForgetsRefusal:onlyCompany:refusedIsOut
+  markForgetsRefusalOfMember:marks:refusedStaysOut
+  markDoesNotCover:onlyCompany:openWhenGood
+  secondSwitchWaitsForNobody:onlyCompany:secondSwitchWaits
+  secondSwitchAsksGuests:onlyCompany:secondSwitchWaits
   signInIgnoresGroups:check:signInNeedsGroup
   signInRefusesNobody:check:refusedIsOut
   lateRefusal:check:openWhenGood
@@ -182,6 +188,8 @@ reached=(
   "NeverPausedByNewList:groupRules:a list chosen during a check pauses Anna at the next one"
   "NeverLosesRefusal:writes:a restart before a refusal is saved lets Anna in"
   "NeverHeldAfterLostRefusal:writes:a refusal without its record is a hold after a restart"
+  "NeverCoveredKeepsLinks:onlyCompany:a guest who was refused before keeps their links"
+  "NeverSecondSwitchWaits:onlyCompany:the second switch waits for a member"
   "NeverInWhileDamaged:damage:the admin socket gets in while the records are damaged"
   "NeverTakesOwnerRole:groups:a group takes the owner role away"
   "NeverKeepsLastOwner:lastOwner:the last owner stays an owner"

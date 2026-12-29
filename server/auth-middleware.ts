@@ -62,6 +62,7 @@ import { companyAllows } from "./company-sign-in/accounts.ts";
 import {
   browserOnHold,
   companyRecordsDamaged,
+  emailFieldShown,
 } from "./company-sign-in/wall.ts";
 import { companySignInLive } from "./company-sign-in/settings.ts";
 import {
@@ -1695,7 +1696,7 @@ function renderLoginPage(
   // tab title already shows that name.
   const hasOfficeOwner = hasOwner();
   const heading = officeName ? escapeHtml(officeName) : "Isomux";
-  const emailLive = emailSignInLive();
+  const emailLive = emailFieldShown();
   // "I have a code" while this browser asked for a mail in the last 15
   // minutes (the pending cookie is there; no store lookup).
   const codeLink =
@@ -2194,7 +2195,7 @@ function renderSpentLinkPage(
 ): Response {
   const { t } = i18n;
   const damaged = companyRecordsDamaged();
-  const emailLive = emailSignInLive() && !damaged;
+  const emailLive = emailFieldShown() && !damaged;
   const iPhone = /(?:iPhone|iPad|iPod)/.test(opts.userAgent ?? "");
   const heading = t("preAuth.inviteError.heading");
   const reason = `<p>${escapeHtml(t(kind === "expired" ? "preAuth.inviteError.expired" : "preAuth.inviteError.consumed"))}</p>`;

@@ -38,6 +38,10 @@ To turn it on, set up mail in `Settings` → `Office` → `Mail` (on Hosted, the
 
 When someone types an email that no member has, each owner gets a card in their Inbox. Anyone can type any address, so the card proves nothing about who asked. `Create member` opens `New member` with that email. After you create the member, click `Email sign-in steps to <email>` on their `Sign-in` page to tell them where to sign in. If the person is already a member, pick them in `Add to member` instead: Settings opens on them with that email in their sign-in email field, and `Save` adds it.
 
+## Sign in with a company account
+
+Members can sign in with their account at Okta, Microsoft Entra or another OpenID Connect provider, and your groups can decide who gets in. See [company sign-in](company-sign-in.md).
+
 ## Limit a member
 
 An owner sets each member's level in `Settings` → `Members` → `Access`, or changes a value under it for a `Custom` permission pack. `Read only` reads every area except logs, files and the environment, with agents at Chat. `Work with agents` adds talking to agents, managing them and writing tasks, with agents up to Office. A member with a pack has no terminal, and messages only agents whose access fits inside the pack. They create no rooms and set no folders: their agents work in their room's folder, so give such a member a room whose folder holds only what their agents may use.
@@ -131,6 +135,6 @@ The same socket answers three more commands, for an operator with root on the bo
 
 - `POST /admin/sign-in-link {"name":"<name>"}`: a one-time sign-in link for any member or owner. An owner's link is valid for 15 minutes, a member's for 3 days. It replaces that person's earlier unused link.
 - `POST /admin/message {"agent":"<agent id or name>","text":"<text>"}`: sends a message to an agent as from its manager. It never answers a question that waits for the manager.
-- `POST /admin/revoke {"name":"<name>"}`: signs that person out on every device and removes their unused sign-in links, those they made for others, their sign-in email, paired browsers and computers, and pending pairing codes. An office move they began ends. An owner sets their email again. Their agents and API tokens keep working: the answer counts the tokens, and the person or an owner revokes them in Settings. An owner's session can sign in as anyone in the office: when one is stolen, revoke everyone.
+- `POST /admin/revoke {"name":"<name>"}`: signs that person out on every device and removes their unused sign-in links, those they made for others, their sign-in email, company account, paired browsers and computers, and pending pairing codes. An office move they began ends. An owner sets their email again, and they connect their company account again. Their agents and API tokens keep working: the answer counts the tokens, and the person or an owner revokes them in Settings. An owner's session can sign in as anyone in the office: when one is stolen, revoke everyone.
 
 How access works inside the server (cookies, state files, origin checks) is in the [security audit](security-audit.md).

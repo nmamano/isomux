@@ -44,7 +44,10 @@ import {
   toMailSettingsWire,
 } from "../../mail/mail-settings.ts";
 import { mailLastError, sendMail } from "../../mail/mail-send.ts";
+import { matchable } from "../../mail/email-sign-in.ts";
 import { unknownEmailCardAddress } from "../../mail/unknown-email.ts";
+import { companyAccountsUnreadable } from "../../company-sign-in/accounts.ts";
+import { recordsUnreadable } from "./company-sign-in.ts";
 import {
   emailSignInBlockers,
   emailSignInLive,
@@ -276,6 +279,14 @@ export function memberEmailHandlers(
       if (!mine) return fail(409, "no_email", "Set the member's email first.");
       if (!emailSignInLive())
         return fail(409, "email_sign_in_off", "Turn on email sign-in first.");
+      if (companyAccountsUnreadable()) return recordsUnreadable();
+      // The code that the mail tells them to ask for would never come.
+      if (!matchable(member))
+        return fail(
+          409,
+          "company_account_only",
+          `${member.name} signs in only with their company account.`,
+        );
       const sent = await sendMail("invite", mine.email, {
         address: mine.email,
         memberName: member.name,

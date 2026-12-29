@@ -169,6 +169,17 @@ export interface CompanySignInWire {
   blockers: CompanySignInBlockerWire[];
   test: CompanySignInTestWire | null;
   access: CompanyAccessWire;
+  // "Only company accounts": no sign-in link and no email code for a member
+  // without the mark. Off whenever `enabled` is false.
+  onlyCompany: boolean;
+  // The open members with no company account and no mark. The switch goes on only
+  // when there are none; after that they sign in at the provider, or get the mark.
+  withoutAccount: CompanyMemberWire[];
+  // The members with the mark "Signs in without a company account".
+  marked: (CompanyMemberWire & {
+    // The mark covers a refusal, which is back when an owner takes it away.
+    refused: boolean;
+  })[];
   // The name of the owner who is out of the owners group and stays one, because
   // no other owner can come in.
   keptOwner: string | null;
@@ -176,6 +187,17 @@ export interface CompanySignInWire {
   enterpriseHint: boolean;
   onHold: CompanyOnHoldWire;
   failing: CompanyFailingWire | null;
+}
+
+export interface CompanyMemberWire {
+  username: string;
+  owner: boolean;
+}
+
+// PUT /api/company-sign-in/only-company. 409 "not_on": company sign-in is off.
+// 409 "members_without_account": the detail `members` names them.
+export interface CompanyOnlyCompanyReq {
+  on: boolean;
 }
 
 // The members who are on hold while the switch is on; while it is off, who
@@ -315,6 +337,16 @@ export interface CompanyAccountRes {
     // minutes of the click.
     losesOwner: boolean;
   } | null;
+  // The mark "Signs in without a company account"; null: none. `refused`: it
+  // covers a refusal, which is back when an owner takes the mark away.
+  marked: { refused: boolean } | null;
+  // A refusal of the provider or the groups pauses the member now. False with
+  // the mark, which covers it.
+  refused: boolean;
+  // No sign-in link and no email code signs the member in now.
+  linksOff: boolean;
+  // "Only company accounts" is on: without the mark, linksOff would be true.
+  onlyCompany: boolean;
   // The owners group decides the role: PATCH /api/users/:username answers a
   // change of it with 409 "role_by_group".
   roleByGroup: boolean;

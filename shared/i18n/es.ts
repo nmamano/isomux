@@ -1287,7 +1287,7 @@ Cosas que puedes hacer por él:
   "settings.members.newEmailInvalid": "Escribe una sola dirección de correo.",
   "settings.companySignIn.title": "Inicio de sesión de empresa",
   "settings.companySignIn.hint":
-    "Los miembros inician sesión con su cuenta en el proveedor de tu empresa. La oficina encuentra a un miembro por su correo de inicio de sesión confirmado, o él mismo conecta la cuenta en Ajustes → Tú → Inicio de sesión. Los propietarios deben conectar la suya.",
+    "Los miembros inician sesión con su cuenta en el proveedor de tu empresa. La oficina encuentra a un miembro por su correo de inicio de sesión confirmado, o él mismo conecta la cuenta en Ajustes → Tú → Inicio de sesión. Los propietarios deben conectar la suya. <link>Cómo configurarlo</link>",
   "settings.companySignIn.redirectAddress": "Dirección de redirección",
   "settings.companySignIn.redirectHint": "Regístrala en tu proveedor.",
   "settings.companySignIn.redirectNeedsUrl":
@@ -1489,6 +1489,21 @@ Cosas que puedes hacer por él:
   "settings.companySignIn.access.changes.you.unknown":
     "Tú eres uno de ellos. Prueba el inicio de sesión antes de hacer este cambio.",
   "settings.companySignIn.access.changes.confirm": "Continuar",
+  "settings.companySignIn.offOnly":
+    "«Solo cuentas de empresa» también se desactiva.",
+  "settings.companySignIn.only.enable": "Solo cuentas de empresa",
+  "settings.companySignIn.only.hint":
+    "Los enlaces de inicio de sesión y los códigos por correo dejan de funcionar, excepto para los miembros que inician sesión sin cuenta de empresa.",
+  "settings.companySignIn.only.without": "Aún sin cuenta de empresa",
+  "settings.companySignIn.only.withoutOff":
+    "Para activarlo, cada uno debe conectar una cuenta de empresa, o bien les permites iniciar sesión sin ella.",
+  "settings.companySignIn.only.withoutOn":
+    "Solo pueden iniciar sesión con una cuenta de empresa, salvo que les permitas hacerlo sin ella.",
+  "settings.companySignIn.only.ownerOut":
+    "Un propietario debe tener la sesión iniciada para conectar una. Si no la tiene, permítele entrar sin ella.",
+  "settings.companySignIn.only.marked": "Inician sesión sin cuenta de empresa",
+  "settings.companySignIn.only.advice":
+    "Permite que un propietario entre sin cuenta de empresa, para que alguien pueda iniciar sesión cuando tu proveedor no responda.",
   "settings.companySignIn.paused.title": "Miembros en pausa",
   "settings.companySignIn.paused.provider":
     "El proveedor no le permite entrar.",
@@ -1549,10 +1564,36 @@ Cosas que puedes hacer por él:
   "settings.companyAccount.losesOwner":
     "Si la conectas, pasas a ser miembro en 15 minutos como máximo: no estás en el grupo de propietarios.",
   "settings.companyAccount.confirm": "Conectar",
+  "settings.companyAccount.marked": "Inicia sesión sin cuenta de empresa",
+  "settings.companyAccount.markedYou": "Inicias sesión sin cuenta de empresa.",
+  "settings.companyAccount.allow": "Permitir sin cuenta de empresa",
+  "settings.companyAccount.allowRefused":
+    "{name} está en pausa: el proveedor o los grupos no le permiten entrar. Si se lo permites, podrá volver a entrar de inmediato.",
+  "settings.companyAccount.allowConnected":
+    "{account} se desconecta, y tu proveedor ya no decide si {name} puede entrar. Inicia sesión con enlaces y códigos por correo.",
+  "settings.companyAccount.allowConnectedYou":
+    "{account} se desconecta, y tu proveedor ya no decide si puedes entrar. Inicias sesión con enlaces y códigos por correo.",
+  "settings.companyAccount.stop": "Dejar de permitirlo",
+  "settings.companyAccount.stopRefused":
+    "{name} estaba en pausa antes. Vuelve a quedar en pausa y se cierra su sesión de inmediato.",
+  "settings.companyAccount.stopRefusedYou":
+    "Estabas en pausa antes. Vuelves a quedar en pausa y se cierra tu sesión de inmediato.",
+  "settings.companyAccount.stopOnly":
+    "{name} solo podrá iniciar sesión con una cuenta de empresa. Sus dispositivos mantienen la sesión hasta que los revoques en Mantenimiento → Sesiones.",
+  "settings.companyAccount.stopOnlyYou":
+    "Solo podrás iniciar sesión con una cuenta de empresa. Conéctala antes de cerrar la sesión.",
+  "settings.companyAccount.way.paused":
+    "{name} está en pausa y no puede iniciar sesión.",
+  "settings.companyAccount.way.owner":
+    "{name} aún no puede iniciar sesión: un propietario debe tener la sesión iniciada para conectar una cuenta de empresa. Primero permítele entrar sin ella.",
+  "settings.companyAccount.way.email":
+    "{name} inicia sesión con la cuenta de empresa que tiene la dirección {email}.",
+  "settings.companyAccount.way.noEmail":
+    "{name} inicia sesión con su cuenta de empresa. Primero añade su correo de inicio de sesión, para que la oficina le encuentre.",
   "settings.companyAccount.loadFailed":
     "No se pudo cargar la cuenta de empresa.",
   "settings.devices.companyHint":
-    "Inicias sesión con tu cuenta de empresa. Abre {address} en tu nuevo dispositivo.",
+    "Inicias sesión con tu cuenta de empresa. Abre {address} en tu nuevo dispositivo. Si aún no has conectado la cuenta, hazlo primero en Tú → Inicio de sesión.",
   "settings.invites.companyAccountOnly":
     "{name} solo inicia sesión con su cuenta de empresa.",
   "settings.memberEmail.title": "Correo de inicio de sesión",

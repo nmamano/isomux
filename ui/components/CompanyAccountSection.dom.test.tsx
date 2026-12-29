@@ -5,7 +5,9 @@
 //   - a hidden feature draws nothing and asks for nothing;
 //   - in an office that uses it, the section keeps its place while it loads;
 //   - a click connects the account that the page named, and Cancel none;
-//   - only an owner can disconnect, and only with a second click.
+//   - only an owner can disconnect, and only with a second click;
+//   - only an owner lets a member sign in without an account, or stops it, and
+//     the page says first whom that lets in and whom it shuts out.
 //
 // What the routes do is in server/test-support/company-sign-in*.test.ts.
 
@@ -75,6 +77,10 @@ async function memberPage(
     connectedAt: null,
     earlier: false,
     offered: null,
+    marked: null,
+    refused: false,
+    linksOff: false,
+    onlyCompany: false,
     roleByGroup: false,
     ...state,
   };
@@ -87,6 +93,26 @@ async function memberPage(
         email: account.offered!.email,
         offered: null,
       };
+      return null;
+    }
+    if (path.endsWith("/company-account/mark")) {
+      const { marked, refused, onlyCompany } = account;
+      account =
+        method === "PUT"
+          ? {
+              ...account,
+              connected: false,
+              email: null,
+              marked: { refused },
+              refused: false,
+              linksOff: false,
+            }
+          : {
+              ...account,
+              marked: null,
+              refused: marked?.refused === true,
+              linksOff: marked?.refused === true || onlyCompany,
+            };
       return null;
     }
     if (!path.endsWith("/company-account")) return undefined;
@@ -104,7 +130,8 @@ async function memberPage(
         username: own ? "Tester" : "Stephen",
         isMe: own,
         viewerIsOwner: who !== "own",
-        onOnlyWayIn: (only: boolean) => void (onlyWayIn = only),
+        onAccount: (read: CompanyAccountRes | null) =>
+          void (onlyWayIn = read?.linksOff ?? null),
       }),
       {
         sessionContext: {
@@ -196,7 +223,7 @@ describe("while the account loads", () => {
           username: isMe ? "Tester" : "Stephen",
           isMe,
           viewerIsOwner: !isMe,
-          onOnlyWayIn: () => {},
+          onAccount: () => {},
         }),
         {
           sessionContext: {
@@ -429,14 +456,176 @@ describe("a member's company account", () => {
     view.unmount();
   });
 
-  it("shows only where it matters: company sign-in is on, or an account is there", async () => {
+  it("shows only where it matters: company sign-in is on, or it left something", async () => {
     let view = await memberPage({ available: false });
     expect(there(view, "account")).toBe(false);
     view.unmount();
+    for (const left of [
+      { marked: { refused: false } },
+      { refused: true, linksOff: true },
+    ]) {
+      view = await memberPage({ available: false, ...left }, "owner-other");
+      expect([left, there(view, "account")]).toEqual([left, true]);
+      view.unmount();
+    }
     // Only while it is on, the account is the one way in.
     for (const available of [false, true]) {
-      view = await memberPage({ available, connected: true });
+      view = await memberPage({
+        available,
+        connected: true,
+        linksOff: available,
+      });
       expect([state(view), onlyWayIn]).toEqual(["connected", available]);
+      view.unmount();
+    }
+  });
+
+  // Whether the button is there; the note of the first click, or null when it
+  // acts at once.
+  const NO = { button: false, note: null };
+  const LINKS_OFF = { available: true, linksOff: true };
+  const CONNECTED = { connected: true, email: OFFER.email };
+  it.each([
+    ["connected", { ...LINKS_OFF, ...CONNECTED }, "connected"],
+    ["refused", { ...LINKS_OFF, ...CONNECTED, refused: true }, "refused"],
+    // MUTANT: one click, because there is no account to lose. It lets a person
+    // in whom the provider refused.
+    ["refused, then disconnected", { ...LINKS_OFF, refused: true }, "refused"],
+    [
+      "refused, with company sign-in off",
+      { available: false, linksOff: true, refused: true },
+      "refused",
+    ],
+    ["without one, and shut out", { ...LINKS_OFF, onlyCompany: true }, null],
+    ["without one, with links", {}, NO],
+    [
+      "connected, with company sign-in off",
+      { ...CONNECTED, available: false },
+      NO,
+    ],
+  ] as [string, Partial<CompanyAccountRes>, string | null | typeof NO][])(
+    "an owner lets a member in without one: %s",
+    async (_what, was, want) => {
+      let view = await memberPage(was, "own");
+      expect(there(view, "account-allow")).toBe(false);
+      view.unmount();
+      resetDrillIn();
+      view = await memberPage(was, "owner-other");
+      const allow = () => button(view, "account-allow");
+      expect(there(view, "account-disconnect")).toBe(was.connected === true);
+      expect(there(view, "account-allow")).toBe(want !== NO);
+      if (want !== NO) {
+        expect(there(view, "account-mark-note")).toBe(false);
+        await click(allow());
+        if (want !== null) {
+          expect(sent()).toEqual([]);
+          expect(allow()?.dataset.confirm).toBeDefined();
+          const note = find(view, "account-mark-note");
+          expect(note?.dataset.companyAccountMarkNote).toBe(want as string);
+          expect(note?.textContent).toContain("Stephen");
+          // What goes: the account by its name.
+          if (want === "connected")
+            expect(note?.textContent).toContain(OFFER.email);
+          await click(allow());
+        }
+        expect(sent()).toEqual([
+          ["PUT", "/api/users/Stephen/company-account/mark", null],
+        ]);
+        expect([state(view), onlyWayIn]).toEqual(["marked", false]);
+        expect(there(view, "account-allow")).toBe(false);
+      }
+      view.unmount();
+    },
+  );
+
+  it.each([
+    ["it covers a refusal", { refused: true }, {}, "refused"],
+    ["and links are off", { refused: true }, { onlyCompany: true }, "refused"],
+    [
+      "only company accounts",
+      { refused: false },
+      { onlyCompany: true },
+      "only",
+    ],
+    ["links stay", { refused: false }, {}, null],
+    [
+      "it covers a refusal, with company sign-in off",
+      { refused: true },
+      { available: false },
+      "refused",
+    ],
+  ] as [
+    string,
+    { refused: boolean },
+    Partial<CompanyAccountRes>,
+    string | null,
+  ][])("and stops it: %s", async (_what, marked, over, want) => {
+    const said: (string | null | undefined)[] = [];
+    for (const [who, name] of [
+      ["owner-other", "Stephen"],
+      ["owner-own", "Tester"],
+    ] as const) {
+      resetDrillIn();
+      const view = await memberPage({ marked, ...over }, who);
+      expect([who, state(view)]).toEqual([who, "marked"]);
+      expect(there(view, "account-disconnect")).toBe(false);
+      await click(button(view, "account-stop"));
+      if (want !== null) {
+        expect(sent()).toEqual([]);
+        const note = find(view, "account-mark-note");
+        expect(note?.dataset.companyAccountMarkNote).toBe(want);
+        said.push(note?.textContent);
+        await click(button(view, "account-stop"));
+      }
+      expect(sent()).toEqual([
+        ["DELETE", `/api/users/${name}/company-account/mark`, null],
+      ]);
+      expect(there(view, "account-stop")).toBe(false);
+      view.unmount();
+    }
+    if (want === null) return;
+    expect(said[0]).toContain("Stephen");
+    expect(said[1]).not.toContain("Tester");
+  });
+
+  it("a member without one connects one, and stops nothing themselves", async () => {
+    for (const available of [true, false]) {
+      const view = await memberPage({ available, marked: { refused: false } });
+      expect(state(view)).toBe("marked");
+      expect([
+        there(view, "account-stop"),
+        there(view, "account-connect"),
+      ]).toEqual([false, available]);
+      view.unmount();
+    }
+    // Nor does an owner connect one for them.
+    const view = await memberPage(
+      { marked: { refused: false } },
+      "owner-other",
+    );
+    expect(there(view, "account-connect")).toBe(false);
+    view.unmount();
+  });
+
+  it("says why the office did not save it, and changes nothing", async () => {
+    for (const [was, name, want] of [
+      [{ ...LINKS_OFF, onlyCompany: true }, "account-allow", "none"],
+      [{ marked: { refused: false } }, "account-stop", "marked"],
+    ] as const) {
+      const view = await memberPage(was, "owner-other");
+      setRoute((_method, path) => {
+        if (path.endsWith("/mark"))
+          throw new ApiError(500, "not_saved", "fixture: not saved");
+        return path.endsWith("/company-account") ? account : undefined;
+      });
+      await click(button(view, name));
+      expect(find(view, "account")?.textContent).toContain(
+        "fixture: not saved",
+      );
+      expect([state(view), button(view, name)?.disabled]).toEqual([
+        want,
+        false,
+      ]);
       view.unmount();
     }
   });

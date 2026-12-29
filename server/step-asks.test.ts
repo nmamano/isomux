@@ -599,6 +599,7 @@ describe("a credential step's create and the clock", () => {
           : null,
       memberInvites: () => [{ prefix: "abcd1234", createdAt: linkAt }],
       authorizeAs: () => null,
+      linksWork: () => true,
     } as unknown as NonNullable<Parameters<typeof createStepAsks>[0]["runs"]>;
     const steps = createStepAsks({
       asks,

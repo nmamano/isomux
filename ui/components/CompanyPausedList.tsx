@@ -39,6 +39,9 @@ export function CompanyPausedList({
   loading = false,
   titled = false,
   after,
+  wait = false,
+  held = 0,
+  onCount,
 }: {
   isMobile: boolean;
   // The place expects a list, so it shows that one is on its way.
@@ -47,6 +50,12 @@ export function CompanyPausedList({
   titled?: boolean;
   // Loads the list again when it changes.
   after?: unknown;
+  // What it waits for is not here yet: it asks nothing.
+  wait?: boolean;
+  // How many lines the place has until the list is here.
+  held?: number;
+  // How many it has now.
+  onCount?: (count: number) => void;
 }) {
   const { t } = useI18n();
   const { users } = useAppState();
@@ -58,6 +67,7 @@ export function CompanyPausedList({
   const step = useConfirmStep();
 
   useEffect(() => {
+    if (wait) return;
     let current = true;
     apiFetch<CompanyPausedRes>("GET", "/api/company-sign-in/paused")
       .then((res) => {
@@ -71,7 +81,11 @@ export function CompanyPausedList({
     return () => {
       current = false;
     };
-  }, [users, after]);
+  }, [users, after, wait]);
+  const count = members?.length;
+  useEffect(() => {
+    if (count !== undefined) onCount?.(count);
+  }, [count, onCount]);
 
   async function remove(username: string) {
     setRemoving(username);
@@ -92,12 +106,12 @@ export function CompanyPausedList({
     }
   }
 
-  if (members === null) return loading ? <LoadingDots /> : null;
-  if (members.length === 0) return null;
+  if (members === null && held === 0) return loading ? <LoadingDots /> : null;
+  if (members?.length === 0) return null;
   const title = t("settings.companySignIn.paused.title");
   const list = (
     <ul
-      data-company-paused=""
+      {...(members ? { "data-company-paused": "" } : { "aria-busy": true })}
       aria-label={title}
       style={{
         listStyle: "none",
@@ -107,21 +121,25 @@ export function CompanyPausedList({
         overflowY: "auto",
       }}
     >
-      {members.map((member) => {
+      {!members &&
+        Array.from({ length: held }, (_, i) => (
+          <li key={i} aria-hidden style={{ ...lineStyle, display: "block" }}>
+            <div style={{ ...inLine, visibility: "hidden" }}>
+              <Line member={USUAL} />
+              <button type="button" disabled style={filledSecondaryBtn}>
+                {t("asks.action.button.memberRemove")}
+              </button>
+            </div>
+          </li>
+        ))}
+      {members?.map((member) => {
         const { username } = member;
         const armed = step.armed === username;
         return (
           <li
             key={username}
             data-company-paused-member={username}
-            style={{
-              borderTop: "1px solid var(--border)",
-              padding: "8px 0",
-              display: "flex",
-              flexWrap: "wrap",
-              alignItems: "flex-start",
-              gap: 8,
-            }}
+            style={lineStyle}
           >
             <Line member={member} />
             {member.refused && (
@@ -180,6 +198,30 @@ export function CompanyPausedList({
     </>
   );
 }
+
+const inLine = {
+  display: "flex",
+  flexWrap: "wrap",
+  alignItems: "flex-start",
+  gap: 8,
+} as const;
+const lineStyle = {
+  ...inLine,
+  borderTop: "1px solid var(--border)",
+  padding: "8px 0",
+} as const;
+
+// Most of them are refused. What waits for the end of the pause, and the words of
+// the provider, add lines.
+const USUAL: CompanyPausedMemberWire = {
+  username: "\u00a0",
+  owner: false,
+  refused: true,
+  since: 0,
+  cause: "groups",
+  detail: null,
+  waits: { schedules: 0, webhooks: 0, scheduledMessages: 0 },
+};
 
 function Line({ member }: { member: CompanyPausedMemberWire }) {
   const { t, tn, language } = useI18n();

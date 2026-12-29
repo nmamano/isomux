@@ -127,6 +127,29 @@ describe("the checks that fail", () => {
     expect(now.detail).toStartWith("xxx");
   });
 
+  // Entra ends each text with these. Its page shows them on lines of their own,
+  // its answers of 2026-12 on the same line.
+  it.each([
+    ["on the same line", " "],
+    ["on lines of their own", "\r\n"],
+  ])("leaves out the ids of the one call, %s", async (_name, gap) => {
+    const { p } = await connectedOffice(["Anna"]);
+    const said = "AADSTS50057: The user account is disabled.";
+    const ids = [
+      "Trace ID: 0000aaaa-11bb",
+      "Correlation ID: aaaa0000-bb11",
+      "Timestamp: 2026-12-28 02:02:12Z",
+    ];
+    p.faults = {
+      refreshError: {
+        error: "server_error",
+        description: [said, ...ids].join(gap),
+      },
+    };
+    await turnAfter(16);
+    expect(failingChecks().map((f) => f.detail)).toEqual([said]);
+  });
+
   it("forgets a member who signs in, is refused, disconnected, marked or removed, and all when the switch goes off", async () => {
     const names = ["Anna", "Bea", "Cleo", "Dana", "Eve", "Finn"];
     const { srv, owner, p, people } = await connectedOffice(names);

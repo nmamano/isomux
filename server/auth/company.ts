@@ -1,4 +1,5 @@
 // Company sign-in's steps under the auth mutex.
+import { companyStanding } from "../company-sign-in/accounts.ts";
 import { completeFirstSignIn, getUserById } from "../users.ts";
 import { type AcceptOk, newSession } from "./accept.ts";
 import { removeInvitesOf } from "./invites.ts";
@@ -28,7 +29,7 @@ function dropLinksOfConnected(user: { id: string }): void {
   }
 }
 
-// Connects a company account to a signed-in member. `save` runs in the auth
+// Connects a company account to a member. `save` runs in the auth
 // mutex: it saves the account and returns null, or says why not.
 export async function connectCompanyAccount<R>(
   userId: string,
@@ -36,7 +37,11 @@ export async function connectCompanyAccount<R>(
 ): Promise<R | null> {
   return mutate(() => {
     const refused = save();
-    if (refused === null) dropLinksOfConnected({ id: userId });
+    if (refused === null) {
+      dropLinksOfConnected({ id: userId });
+      // An owner's click on a member with the mark can bring a refusal back.
+      if (companyStanding(userId) === "refused") endRefused(userId);
+    }
     return refused;
   });
 }

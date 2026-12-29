@@ -12,7 +12,7 @@ import type {
   CompanySignInWire,
 } from "../../shared/contract-shapes.ts";
 import { _testSetCompanySignInReady } from "../../shared/company-sign-in.ts";
-import type { ApiError } from "../api.ts";
+import { ApiError } from "../api.ts";
 import { CompanySignInCard } from "../components/CompanySignInCard.tsx";
 import {
   mount,
@@ -40,6 +40,9 @@ export const NOTHING: CompanySignInWire = {
   onHold: { members: 0, signInAgain: 0, you: null },
   failing: null,
   keptOwner: null,
+  onlyCompany: false,
+  withoutAccount: [],
+  marked: [],
   enterpriseHint: false,
   redirectUri: "https://office.example.test/auth/company/callback",
   provider: null,
@@ -93,6 +96,26 @@ export const sent = () =>
 
 // The office's answers: a PUT saves a draft as the server does.
 export let office: CompanySignInWire;
+/** What another owner or the members did meanwhile. */
+export function setOffice(next: Partial<CompanySignInWire>): void {
+  office = { ...office, ...next };
+}
+function markMember(username: string, on: boolean): void {
+  const { withoutAccount, marked } = office;
+  const was = [...withoutAccount, ...marked].find(
+    (m) => m.username === username,
+  );
+  const line = { username, owner: was?.owner === true };
+  // Refused, they are in neither list.
+  const back = !marked.some((m) => m.username === username && m.refused);
+  const others = <T extends { username: string }>(list: T[]) =>
+    list.filter((m) => m.username !== username);
+  office = {
+    ...office,
+    withoutAccount: [...others(withoutAccount), ...(!on && back ? [line] : [])],
+    marked: [...others(marked), ...(on ? [{ ...line, refused: false }] : [])],
+  };
+}
 export async function card(
   state: Partial<CompanySignInWire> = {},
   inSettings = false,
@@ -111,11 +134,23 @@ export async function card(
       office = {
         ...office,
         enabled,
+        onlyCompany: enabled && office.onlyCompany,
         provider: office.draft ?? office.provider,
         draft: null,
         blockers: [],
       };
       return office;
+    }
+    if (path === "/api/company-sign-in/only-company") {
+      const { on } = body as { on: boolean };
+      if (on && office.withoutAccount.length > 0)
+        throw new ApiError(409, "members_without_account", "fixture: waits");
+      office = { ...office, onlyCompany: on };
+      return office;
+    }
+    if (path.endsWith("/company-account/mark")) {
+      markMember(decodeURIComponent(path.split("/")[3]), method === "PUT");
+      return null;
     }
     if (path.endsWith("/company-account/confirm")) return null;
     if (path === "/api/company-sign-in/paused")

@@ -12,12 +12,18 @@ import type {
   ProviderAccountWire,
 } from "../shared/types.ts";
 import type {
+  CompanySignInWire,
   EnterpriseViewRes,
   SkillEngine,
   SkillSource,
 } from "../shared/contract-shapes.ts";
 import type { AccountUsageRowShape } from "../shared/account-usage.ts";
 import type { ChatCopyFormat } from "./log-view/plain-copy.ts";
+import {
+  COMPANY_PROVIDER_KINDS,
+  companyProviderKind,
+  type CompanyProviderKind,
+} from "./company-provider.ts";
 import { isLoopbackUrl } from "./webhook-helpers.ts";
 import { isHostedOrigin } from "../shared/public-origin.ts";
 import {
@@ -707,8 +713,9 @@ const KEY_USAGE_LAYOUT = "isomux-usage-layout";
 
 // A sanity bound only: the counts are exact, so a lower cap would bring the
 // growth back.
+const ROW_COUNT_MAX = 1000;
 const isRowCount = (n: unknown): n is number =>
-  typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 1000;
+  typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= ROW_COUNT_MAX;
 
 // `fallback` is what the reader sees of the office, for a first visit.
 export function getUsageLayout(fallback: UsageLayout): UsageLayout {
@@ -724,6 +731,145 @@ export function getUsageLayout(fallback: UsageLayout): UsageLayout {
 
 export function setUsageLayout(layout: UsageLayout): void {
   setHeldLayout(KEY_USAGE_LAYOUT, layout);
+}
+
+// Settings → Office → Sign-in → Company sign-in: which parts the card showed,
+// and how many lines its lists had. Counts only, no names.
+export type CompanySignInLayout = {
+  enabled: boolean;
+  kind: CompanyProviderKind;
+  // How long the redirect address is. 0: there is none without a Public URL, and
+  // one line says so.
+  address: number;
+  // "More" opens by itself for the day on which the client secret ends.
+  more: boolean;
+  // Saved values that are not live yet, with their two buttons.
+  waiting: boolean;
+  who: "everyone" | "groups" | null;
+  groups: number;
+  // The note under the owners group; "too": it is not one of the allowed groups,
+  // which the note then says.
+  owners: "none" | "in" | "too";
+  onlyCompany: boolean;
+  // No owner could sign in on a day without the provider.
+  advice: boolean;
+  without: number;
+  marked: number;
+  // The two lists that load after the settings.
+  people: number;
+  paused: number;
+};
+
+const KEY_COMPANY_SIGN_IN_LAYOUT = "isomux-company-sign-in-layout";
+
+// Whether an owner can sign in without the provider. One in the first list has
+// no way in while "Only company accounts" is on.
+export const companyOwnerComesIn = ({
+  onlyCompany,
+  withoutAccount,
+  marked,
+}: Pick<
+  CompanySignInWire,
+  "onlyCompany" | "withoutAccount" | "marked"
+>): boolean =>
+  marked.some(({ owner }) => owner) ||
+  (!onlyCompany && withoutAccount.some(({ owner }) => owner));
+
+export function companySignInLayoutOf(
+  state: CompanySignInWire,
+  { people, paused }: Pick<CompanySignInLayout, "people" | "paused">,
+): CompanySignInLayout {
+  const { enabled, access, draft, provider } = state;
+  const shown = draft ?? provider;
+  const { allowedGroups, ownersGroup } = access;
+  const count = (n: number) => Math.min(n, ROW_COUNT_MAX);
+  return {
+    enabled,
+    kind: shown ? companyProviderKind(shown.issuer) : "okta",
+    address: count(state.redirectUri?.length ?? 0),
+    more: !!shown?.secretEndsOn,
+    waiting: enabled && draft !== null,
+    who: !access.chosen ? null : allowedGroups ? "groups" : "everyone",
+    groups: count(allowedGroups?.length ?? 0),
+    owners:
+      ownersGroup === null
+        ? "none"
+        : allowedGroups && !allowedGroups.includes(ownersGroup)
+          ? "too"
+          : "in",
+    onlyCompany: state.onlyCompany,
+    advice: enabled && !companyOwnerComesIn(state),
+    without: enabled ? count(state.withoutAccount.length) : 0,
+    marked: enabled ? count(state.marked.length) : 0,
+    people: count(people),
+    paused: count(paused),
+  };
+}
+
+// `enabled`: what the session says, for a first visit.
+export function getCompanySignInLayout(enabled: boolean): CompanySignInLayout {
+  return getHeldLayout(KEY_COMPANY_SIGN_IN_LAYOUT, readCompanySignInLayout, {
+    enabled,
+    kind: "okta",
+    // As the external access card guesses.
+    address: isLoopbackUrl(window.location.origin)
+      ? 0
+      : `${window.location.origin}/auth/company/callback`.length,
+    more: false,
+    waiting: false,
+    who: enabled ? "groups" : null,
+    groups: enabled ? 1 : 0,
+    owners: "none",
+    onlyCompany: false,
+    advice: enabled,
+    without: 0,
+    marked: 0,
+    people: 0,
+    paused: 0,
+  });
+}
+
+function readCompanySignInLayout(
+  raw: Record<string, unknown>,
+): CompanySignInLayout | null {
+  const { enabled, kind, address, more, waiting, who, groups } = raw;
+  const { owners, onlyCompany, advice, without, marked, people, paused } = raw;
+  const known = COMPANY_PROVIDER_KINDS.find((one) => one === kind);
+  return typeof enabled === "boolean" &&
+    known &&
+    isRowCount(address) &&
+    typeof more === "boolean" &&
+    typeof waiting === "boolean" &&
+    (who === "everyone" || who === "groups" || who === null) &&
+    isRowCount(groups) &&
+    (owners === "none" || owners === "in" || owners === "too") &&
+    typeof onlyCompany === "boolean" &&
+    typeof advice === "boolean" &&
+    isRowCount(without) &&
+    isRowCount(marked) &&
+    isRowCount(people) &&
+    isRowCount(paused)
+    ? {
+        enabled,
+        kind: known,
+        address,
+        more,
+        waiting,
+        who,
+        groups,
+        owners,
+        onlyCompany,
+        advice,
+        without,
+        marked,
+        people,
+        paused,
+      }
+    : null;
+}
+
+export function setCompanySignInLayout(layout: CompanySignInLayout): void {
+  setHeldLayout(KEY_COMPANY_SIGN_IN_LAYOUT, layout);
 }
 
 // Settings → Move office: whether the move-in card showed the not-fresh

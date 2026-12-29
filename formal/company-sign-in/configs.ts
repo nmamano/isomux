@@ -105,6 +105,7 @@ export const CONFIGS: Record<string, Config> = {
     model: "people",
     constants: {},
     off: [
+      "markTaken",
       "cardRestores",
       "newIssuer",
       "autoEnds",
@@ -121,6 +122,7 @@ export const CONFIGS: Record<string, Config> = {
     model: "people",
     constants: { NEW_ISSUER: true, SAME_NAME: true },
     off: [
+      "markTaken",
       "cardRestores",
       "autoEnds",
       "setRole",
@@ -132,10 +134,25 @@ export const CONFIGS: Record<string, Config> = {
     ],
     atLeast: 18500,
   },
+  // An owner gives the mark, and takes it away: from a refused member, or before
+  // a delete.
+  marks: {
+    model: "people",
+    constants: { MARK_TAKEN: true, REMOVALS: true },
+    off: ["newIssuer", "autoEnds", "setRole", "addTyped", "addByHand"],
+    atLeast: 23300,
+  },
   removals: {
     model: "people",
     constants: { REMOVALS: true },
-    off: ["newIssuer", "autoEnds", "setRole", "addTyped", "addByHand"],
+    off: [
+      "markTaken",
+      "newIssuer",
+      "autoEnds",
+      "setRole",
+      "addTyped",
+      "addByHand",
+    ],
     atLeast: 21600,
   },
   // The name does not tell who a removed person is: Anna signs in with another
@@ -148,7 +165,14 @@ export const CONFIGS: Record<string, Config> = {
       OTHER_NAME: true,
       MAX_STEPS: 4,
     },
-    off: ["newIssuer", "autoEnds", "setRole", "addTyped", "addByHand"],
+    off: [
+      "markTaken",
+      "newIssuer",
+      "autoEnds",
+      "setRole",
+      "addTyped",
+      "addByHand",
+    ],
     atLeast: 3700,
   },
   // An owner turns automatic members off while a first sign-in waits.
@@ -156,6 +180,7 @@ export const CONFIGS: Record<string, Config> = {
     model: "people",
     constants: { AUTO_ENDS: true, MAX_STEPS: 4 },
     off: [
+      "markTaken",
       "cardRestores",
       "newIssuer",
       "setRole",
@@ -171,6 +196,7 @@ export const CONFIGS: Record<string, Config> = {
     model: "people",
     constants: { ROLES: true, TYPED: true, MAX_STEPS: 4 },
     off: [
+      "markTaken",
       "cardRestores",
       "newIssuer",
       "autoEnds",
@@ -192,6 +218,7 @@ export const CONFIGS: Record<string, Config> = {
       MAX_STEPS: 4,
     },
     off: [
+      "markTaken",
       "cardRestores",
       "newIssuer",
       "autoEnds",
@@ -209,6 +236,8 @@ export const CONFIGS: Record<string, Config> = {
     model: "check",
     constants: { CHECKS: 1 },
     off: [
+      "onlyCompanyTo",
+      "markTaken",
       "groupRule",
       "requestAllowed",
       "requestWrites",
@@ -231,6 +260,8 @@ export const CONFIGS: Record<string, Config> = {
     model: "check",
     constants: { FAILED_WRITES: 0, RESTARTS: 0 },
     off: [
+      "onlyCompanyTo",
+      "markTaken",
       "groupRule",
       "writeAgain",
       "restart",
@@ -260,6 +291,8 @@ export const CONFIGS: Record<string, Config> = {
       RESTARTS: 0,
     },
     off: [
+      "onlyCompanyTo",
+      "markTaken",
       "groupRule",
       "writeAgain",
       "restart",
@@ -288,6 +321,8 @@ export const CONFIGS: Record<string, Config> = {
       RESTARTS: 0,
     },
     off: [
+      "onlyCompanyTo",
+      "markTaken",
       "writeAgain",
       "restart",
       "requestAllowed",
@@ -318,6 +353,7 @@ export const CONFIGS: Record<string, Config> = {
       RESTARTS: 0,
     },
     off: [
+      "onlyCompanyTo",
       "groupRule",
       "writeAgain",
       "restart",
@@ -331,7 +367,7 @@ export const CONFIGS: Record<string, Config> = {
       "backupRestored",
       "startsEmpty",
     ],
-    atLeast: 10700,
+    atLeast: 11800,
   },
   ownerWrites: {
     model: "check",
@@ -343,6 +379,7 @@ export const CONFIGS: Record<string, Config> = {
       SIGN_INS: 0,
     },
     off: [
+      "onlyCompanyTo",
       "groupRule",
       "tick",
       "signInComesBack",
@@ -356,7 +393,7 @@ export const CONFIGS: Record<string, Config> = {
       "backupRestored",
       "startsEmpty",
     ],
-    atLeast: 13900,
+    atLeast: 15100,
   },
   requests: {
     model: "check",
@@ -370,6 +407,8 @@ export const CONFIGS: Record<string, Config> = {
       RESTARTS: 0,
     },
     off: [
+      "onlyCompanyTo",
+      "markTaken",
       "groupRule",
       "writeAgain",
       "restart",
@@ -388,7 +427,7 @@ export const CONFIGS: Record<string, Config> = {
   onlyCompany: {
     model: "check",
     constants: {
-      ONLY_COMPANY: true,
+      SECOND_SWITCHES: 2,
       SWITCHES: 1,
       OWNER_ACTS: 2,
       MAX_TICKS: 0,
@@ -414,7 +453,7 @@ export const CONFIGS: Record<string, Config> = {
       "backupRestored",
       "startsEmpty",
     ],
-    atLeast: 1570,
+    atLeast: 5200,
   },
   damage: {
     model: "check",
@@ -426,6 +465,8 @@ export const CONFIGS: Record<string, Config> = {
       FAILED_WRITES: 0,
     },
     off: [
+      "onlyCompanyTo",
+      "markTaken",
       "groupRule",
       "writeAgain",
       "tick",

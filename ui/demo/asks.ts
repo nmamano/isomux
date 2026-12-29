@@ -1,6 +1,7 @@
 // The demo's open asks, the viewer's and another member's.
 import type { AskAgentWire } from "../../shared/contract-shapes.ts";
 import type { AskMemberWire } from "../../shared/types.ts";
+import { companySignInReady } from "../../shared/company-sign-in.ts";
 import {
   ASK_DISMISSED_TEXT,
   ASK_POSTPONED_TEXT,
@@ -13,6 +14,7 @@ import { ApiError } from "../api.ts";
 import {
   demoAgentLive,
   type DemoCall,
+  embedMode,
   makeLogEntry,
   NO_ROUTE,
   sessionContext,
@@ -61,6 +63,34 @@ function demoAutomate(body: unknown): { automate?: string } {
 // viewer.
 let demoAsks: AskMemberWire[] | null = null;
 
+// The owners' card about the people who wait at company sign-in
+// (demo/company-sign-in.ts), as the office itself opens it.
+const COMPANY_CARD_ID = "dea0ac21";
+function demoCompanyCard(member: string, now: number): AskMemberWire[] {
+  if (!companySignInReady() || embedMode || sessionContext?.role !== "owner")
+    return [];
+  return [
+    {
+      id: COMPANY_CARD_ID,
+      agentId: "",
+      memberUserId: member,
+      prompt:
+        "People wait for an owner to let them in\n\nThey tried to sign in with a company account that no member has. The list is also in Settings > Office > Sign-in.",
+      createdAt: now - 25 * 60_000,
+      updatedAt: now - 25 * 60_000,
+      priority: "P2",
+      members: [sessionContext.username],
+      office: { feature: "company-sign-in", name: "Company sign-in" },
+      companyWaitingCard: true,
+    },
+  ];
+}
+// Nobody waits any more.
+export function closeDemoCompanyCard(): void {
+  if (demoAskEntries().some(({ id }) => id === COMPANY_CARD_ID))
+    demoRemoveAsk(COMPANY_CARD_ID, false);
+}
+
 function demoAskEntries(): AskMemberWire[] {
   if (demoAsks) return demoAsks;
   const now = Date.now();
@@ -100,7 +130,7 @@ function demoAskEntries(): AskMemberWire[] {
       recommended: "Book it",
     },
   ];
-  demoAsks = seeded.filter(demoAgentLive);
+  demoAsks = [...seeded.filter(demoAgentLive), ...demoCompanyCard(member, now)];
   return demoAsks;
 }
 

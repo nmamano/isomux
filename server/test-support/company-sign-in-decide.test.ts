@@ -17,6 +17,7 @@
 import { readFileSync } from "fs";
 import { join } from "path";
 import { afterEach, beforeAll, describe, expect, it } from "bun:test";
+import { hashOf } from "../auth.ts";
 import { companyStanding } from "../company-sign-in/accounts.ts";
 import {
   addressHash,
@@ -30,6 +31,7 @@ import { createMember, getUserByName, setUserRoleById } from "../users.ts";
 import { MEMBER_PACK_PRESETS } from "../../shared/pack-fit.ts";
 import {
   account,
+  anotherSession,
   api,
   chooseAccess,
   fx,
@@ -146,6 +148,42 @@ describe("Connect", () => {
     old.claims!.groups = ["staff"];
     expect((await comes(o, old)).user).toBeNull();
   });
+
+  it.each([false, true])(
+    "ends the mark, and brings back the refusal that it covered: %s",
+    async (refused) => {
+      const o = await asking();
+      await connected(o, "Anna", person("Anna", { sub: "anna.old" }));
+      if (refused) {
+        o.p.endRefreshTokensOf("anna.old");
+        await turnAfter(16);
+        expect(standing("Anna")).toBe("refused");
+      }
+      const mark = await api(o.srv, "/api/users/Anna/company-account/mark", {
+        method: "PUT",
+        session: o.session,
+      });
+      expect(mark.status).toBe(204);
+      const session = await anotherSession("Anna");
+      expect(signedIn(session)).toBe("Anna");
+      const next = person("Anna", { sub: "anna.new" });
+      expect(await click(o, await tries(o, next), "connect")).toEqual([
+        200,
+        undefined,
+      ]);
+      expect(standing("Anna")).toBe(refused ? "refused" : "hold");
+      expect((await account(o.srv, o.session, "Anna")).marked).toBeNull();
+      expect(signedIn(session)).toBeNull();
+      // With no turn of the check: the click itself ended what she had.
+      const stored = readFileSync(
+        join(o.srv.stateRoot, "sessions.json"),
+        "utf8",
+      ).includes(hashOf(session));
+      expect(stored).toBe(!refused);
+      expect((await comes(o, next)).user).toBe("Anna");
+      expect(signedIn(session)).toBe(refused ? null : "Anna");
+    },
+  );
 
   it("takes an account of a person who was removed long ago to the member they are now", async () => {
     const o = await asking();

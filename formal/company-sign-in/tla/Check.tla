@@ -21,10 +21,10 @@ CONSTANTS
   NEW_CLIENTS,
   EVERYONE,       \* no group rule at first
   GROUP_RULES,    \* changes of the group rule
-  OWNER_ACTS,     \* disconnect, revoke, mark
+  OWNER_ACTS,     \* disconnect, revoke, the mark, each way
   ADMIN_LINKS,
   REQUESTS,       \* requests that wait between "allowed" and the write
-  ONLY_COMPANY,   \* the second switch
+  SECOND_SWITCHES, \* "Only company accounts", each way
   DAMAGE          \* links.json cannot be read, or an old backup
 
 VARIABLES
@@ -47,8 +47,9 @@ VARIABLES
   request,        \* allowed, and did not write yet
   adminLink,
   count,
-  \* The rest is ghost. fact: what is true of Anna: [refused, connected, mark,
-  \* okAt, mustSignIn]. It is as good as saved when the record is.
+  \* The rest is ghost. fact: what is true of Anna: [refused, covered,
+  \* connected, mark, okAt, mustSignIn], covered a refusal under the mark. It
+  \* is as good as saved when the record is.
   fact, savedFact,
   goneAt,         \* since when the provider would say no
   signIns,        \* sign-ins whose refresh token is saved
@@ -89,7 +90,7 @@ Init ==
   /\ signingIn = None
   /\ unreadable = FALSE
   /\ ticks = 0
-  /\ rules = [on |-> TRUE, onlyCompany |-> ONLY_COMPANY, issuer |-> "idp",
+  /\ rules = [on |-> TRUE, onlyCompany |-> FALSE, issuer |-> "idp",
               clientKey |-> 0, groupsKey |-> "g0",
               allowedGroups |-> IF EVERYONE THEN None ELSE {"g0 users"},
               ownersGroup |-> None, autoMembers |-> FALSE]
@@ -101,10 +102,10 @@ Init ==
   /\ request = None
   /\ adminLink = FALSE
   /\ count = [restarts |-> 0, failed |-> 0, signIns |-> 0, checks |-> 0,
-              switches |-> 0, clients |-> 0, groupRules |-> 0, acts |-> 0,
-              links |-> 0, requests |-> 0, lostRefusals |-> 0]
-  /\ fact = [refused |-> FALSE, connected |-> TRUE, mark |-> FALSE, okAt |-> 0,
-             mustSignIn |-> FALSE]
+              switches |-> 0, second |-> 0, clients |-> 0, groupRules |-> 0,
+              acts |-> 0, links |-> 0, requests |-> 0, lostRefusals |-> 0]
+  /\ fact = [refused |-> FALSE, covered |-> FALSE, connected |-> TRUE,
+             mark |-> FALSE, okAt |-> 0, mustSignIn |-> FALSE]
   /\ savedFact = fact
   /\ goneAt = None
   /\ signIns = 0
@@ -124,6 +125,7 @@ Standing == StandingOf(mem.record, mem.token, rules, unreadable, now)
 \* What a way in answers now, for the steps and for the rules.
 Opens(way, fromAdminSocket) ==
   MayUse(way, Standing, mem.record, rules, fromAdminSocket)
+ShutsOut == OnlyCompanyShutsOut(Standing, mem.record)
 Idle == writes = <<>>
 \* A claim has its own name for the group.
 GroupsNow == IF person.inGroup THEN {rules.groupsKey \o " users"} ELSE {}
@@ -151,6 +153,7 @@ Refuse(dropToken) ==
 
 \* A sign-in, the mark or a fresh start.
 ForgetRefusal == tokenRefused' = FALSE /\ mustStayOut' = FALSE
+IsRefused(record) == Refused(record) /\ ~Exempt(record)
 
 (***************************************************************************)
 (* The disk                                                                *)
@@ -193,8 +196,9 @@ write(saved) ==
                 CASE signs /\ part = "token" ->
                        [fact EXCEPT !.mustSignIn = FALSE]
                   [] signs /\ part = "record" ->
-                       [refused |-> FALSE, connected |-> TRUE, mark |-> FALSE,
-                        okAt |-> now, mustSignIn |-> FALSE]
+                       [refused |-> FALSE, covered |-> FALSE,
+                        connected |-> TRUE, mark |-> FALSE, okAt |-> now,
+                        mustSignIn |-> FALSE]
                   [] ~signs /\ gone -> [fact EXCEPT !.mustSignIn = TRUE]
                   [] OTHER -> fact
               ends == part = "session" \/ (part = "record" /\ newFact.refused)
@@ -224,7 +228,7 @@ writeAgain ==
   IN
   /\ Idle
   /\ writes' = (IF TokenIn(mem) = TokenIn(disk) THEN <<>> ELSE <<"token">>)
-                 \o (IF Refused(mem.record) /\ ~Refused(disk.record)
+                 \o (IF IsRefused(mem.record) /\ ~IsRefused(disk.record)
                      THEN <<"record", "session", "ways">> ELSE <<>>)
   /\ writes' # <<>>
   /\ UNCHANGED <<mem, disk, signingIn, unreadable, rules, adminLink, count,
@@ -234,7 +238,7 @@ writeAgain ==
 NoCalls == check' = None /\ exchange' = None /\ request' = None
 
 restart ==
-  LET wasRefused == Refused(disk.record) IN
+  LET wasRefused == IsRefused(disk.record) IN
   /\ count.restarts < RESTARTS
   /\ count' = [count EXCEPT !.restarts = @ + 1,
                  !.lostRefusals = IF fact.refused /\ ~savedFact.refused
@@ -481,7 +485,21 @@ switchTo(on) ==
   /\ Idle
   /\ count.switches < SWITCHES
   /\ count' = [count EXCEPT !.switches = @ + 1]
-  /\ rules' = [rules EXCEPT !.on = on]
+  \* The second switch goes off with the first.
+  /\ rules' = [rules EXCEPT !.on = on, !.onlyCompany = on /\ @]
+  /\ UNCHANGED <<mem, disk, writes, signingIn, unreadable, adminLink, fact,
+                 savedFact, signIns, sessionsMade, ending, ended, adminIn, world,
+                 marks, calls, refusal>>
+
+onlyCompanyTo(on) ==
+  /\ rules.on
+  /\ rules.onlyCompany # on
+  /\ ~unreadable
+  /\ Idle
+  /\ count.second < SECOND_SWITCHES
+  /\ on => ~ShutsOut
+  /\ count' = [count EXCEPT !.second = @ + 1]
+  /\ rules' = [rules EXCEPT !.onlyCompany = on]
   /\ UNCHANGED <<mem, disk, writes, signingIn, unreadable, adminLink, fact,
                  savedFact, signIns, sessionsMade, ending, ended, adminIn, world,
                  marks, calls, refusal>>
@@ -535,8 +553,8 @@ revoke ==
             <<"session", "ways", "record", "token">>)
   /\ UNCHANGED refusal
 
-Marked(f) == [f EXCEPT !.refused = FALSE, !.connected = FALSE, !.mark = TRUE,
-                !.mustSignIn = FALSE]
+Marked(f) == [f EXCEPT !.refused = FALSE, !.covered = f.refused \/ @,
+                !.connected = FALSE, !.mark = TRUE, !.mustSignIn = FALSE]
 
 exempt ==
   /\ ~Exempt(mem.record)
@@ -546,6 +564,21 @@ exempt ==
   /\ Change([mem EXCEPT !.record = AfterExempt(@, now), !.token = None],
             <<"record", "token">>)
   /\ UNCHANGED <<ending, adminIn>>
+
+\* An owner marked the wrong person, or the guest gets a company account.
+markTaken ==
+  /\ Exempt(mem.record)
+  /\ Act
+  /\ ending' = IF fact.covered THEN mem.sessions ELSE ending
+  /\ adminIn' = (adminIn /\ ~fact.covered)
+  /\ fact' = [fact EXCEPT !.refused = fact.covered, !.covered = FALSE,
+                          !.mark = FALSE]
+  /\ LET record == AfterMarkTaken(mem.record) IN
+     IF IsRefused(record)
+     THEN Change([mem EXCEPT !.record = record, !.sessions = {}, !.link = FALSE],
+                 <<"record", "session", "ways">>)
+     ELSE Change([mem EXCEPT !.record = record], <<"record">>)
+  /\ UNCHANGED refusal
 
 \* The admin socket makes a link, and Anna uses it.
 adminLinkMade ==
@@ -597,8 +630,8 @@ backupRestored ==
   /\ mem' = disk'
   /\ unreadable' = FALSE
   \* The backup knows no refusal and no mark, and has no refresh token.
-  /\ fact' = [refused |-> FALSE, connected |-> TRUE, mark |-> FALSE, okAt |-> 0,
-              mustSignIn |-> TRUE]
+  /\ fact' = [refused |-> FALSE, covered |-> FALSE, connected |-> TRUE,
+              mark |-> FALSE, okAt |-> 0, mustSignIn |-> TRUE]
   /\ savedFact' = fact'
   /\ ForgetRefusal
   /\ adminIn' = FALSE
@@ -613,8 +646,8 @@ startsEmpty ==
   /\ unreadable' = FALSE
   \* It forgets who was refused; the page says so.
   /\ ForgetRefusal
-  /\ fact' = [fact EXCEPT !.refused = FALSE, !.connected = FALSE, !.mark = FALSE,
-                !.mustSignIn = FALSE]
+  /\ fact' = [fact EXCEPT !.refused = FALSE, !.covered = FALSE,
+                !.connected = FALSE, !.mark = FALSE, !.mustSignIn = FALSE]
   /\ Change([mem EXCEPT !.record = None, !.token = None], <<"record", "token">>)
   /\ UNCHANGED <<disk, signingIn, rules, adminLink, count, savedFact, signIns,
                  sessionsMade, ending, ended, adminIn, world, marks, calls>>
@@ -635,11 +668,13 @@ Next ==
   \/ requestWrites
   \/ linkUsed
   \/ \E on \in BOOLEAN : switchTo(on)
+  \/ \E on \in BOOLEAN : onlyCompanyTo(on)
   \/ newClient
   \/ \E what \in {"group", "claim"} : groupRule(what)
   \/ disconnect
   \/ revoke
   \/ exempt
+  \/ markTaken
   \/ adminLinkMade
   \/ adminLinkUsed
   \/ recordsDamaged
@@ -681,8 +716,13 @@ openWhenGood == Closed \/ count.failed > 0 \/ AllOpen(OTHER_WAYS)
 linksWithoutAccount ==
   \/ Closed
   \/ count.failed > 0
-  \/ IF rules.on /\ (fact.connected \/ (ONLY_COMPANY /\ ~fact.mark))
+  \/ IF rules.on /\ (fact.connected \/ (rules.onlyCompany /\ ~fact.mark))
      THEN AllShut(LINKS_AND_CODES) ELSE AllOpen(LINKS_AND_CODES)
+\* "Only company accounts" waits for exactly the members whom it would leave
+\* without a way to sign in.
+secondSwitchWaits ==
+  \/ count.failed > 0
+  \/ ShutsOut <=> (~Closed /\ ~fact.connected /\ ~fact.mark)
 \* Records that cannot be read let nobody in but the admin socket.
 damageCloses == unreadable => AllShut(AllWays)
 \* The admin socket always gets a person in, and they stay in.
@@ -716,5 +756,8 @@ NeverLosesRefusal ==
   ~(count.lostRefusals > 0 /\ ~person.active /\ Opens("session", FALSE))
 NeverHeldAfterLostRefusal ==
   ~(mustStayOut /\ ~fact.refused /\ ~mem.record.refused /\ Standing = "hold")
+NeverCoveredKeepsLinks ==
+  ~(fact.covered /\ rules.onlyCompany /\ Opens("sign-in-link", FALSE))
+NeverSecondSwitchWaits == ~(ShutsOut /\ ~rules.onlyCompany)
 NeverInWhileDamaged == ~(unreadable /\ adminIn)
 =============================================================================

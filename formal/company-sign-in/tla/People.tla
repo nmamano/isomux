@@ -21,6 +21,7 @@ CONSTANTS
   NEW_ISSUER,  \* the company changes its provider
   ROLES,       \* an owner changes roles by hand
   REMOVALS,    \* delete, restore, the end of the 30 days
+  MARK_TAKEN,  \* an owner takes the mark away
   TYPED,       \* an owner adds a member with a typed address
   BY_HAND,     \* an owner adds a person of the company
   PURGED       \* Anna was removed, more than 30 days ago
@@ -43,13 +44,14 @@ VARIABLES
   last,
   holds,       \* Ghost: the account of each member, by what was done
   out,         \* Ghost: refused by the provider, no sign-in or mark since
+  covered,     \* Ghost: the same, but an owner gave them the mark since
   mustSignIn,  \* Ghost: must sign in at the provider before anything opens
   banned,      \* Ghost: accounts of whom an owner removed, let in by none
   had          \* Ghost: every <<member, account>> that ever was
 
 vars == <<steps, made, members, mailbox, issuer, records, tokens, sessions,
-          removed, purged, seats, card, auto, last, holds, out, mustSignIn,
-          banned, had>>
+          removed, purged, seats, card, auto, last, holds, out, covered,
+          mustSignIn, banned, had>>
 
 Persons == {"olga", "anna", "nora", "mallory"}
 Addresses == {"olga@", "anna@"}
@@ -79,11 +81,12 @@ Settle(seat) ==
   SettleCallback("sign-in",
                  IF Bug("seatOfEarlierProvider") THEN issuer ELSE seat.issuer,
                  issuer, EntryOf({}, OfficeRules), SeatWho(seat), None)
-Standing(id) ==
-  StandingOf(records[id],
-    IF tokens[id] = None THEN None
-    ELSE [token |-> "t", account |-> tokens[id], clientKey |-> issuer],
+StandingBy(record, token) ==
+  StandingOf(record,
+    IF token = None THEN None
+    ELSE [token |-> "t", account |-> token, clientKey |-> issuer],
     OfficeRules, FALSE, 1)
+Standing(id) == StandingBy(records[id], tokens[id])
 IsMember(id) == InOffice(members, id)
 Room == Len(members) < SEATS /\ made < MAX_MADE
 Without(seq, id) == SelectSeq(seq, LAMBDA m : m.id # id)
@@ -113,6 +116,7 @@ Init ==
   /\ last = None
   /\ holds = tokens
   /\ out = {}
+  /\ covered = {}
   /\ mustSignIn = {}
   /\ banned = purged
   /\ had = IF CONNECTED \/ PURGED THEN {<<"m1", <<"one", "anna">>>>} ELSE {}
@@ -139,7 +143,13 @@ SaveSignIn(id, from) ==
        ELSE [records EXCEPT ![id] = AfterSignIn(@, account, from.issuer, 1)]
   /\ Hold(id, account)
   /\ out' = out \ {id}
+  /\ covered' = covered \ {id}
   /\ mustSignIn' = mustSignIn \ {id}
+
+\* The mark goes, and what it covered counts again.
+Uncover(id) ==
+  /\ out' = IF id \in covered THEN out \cup {id} ELSE out
+  /\ covered' = covered \ {id}
 
 \* theirs: they had this very account at some time.
 Last(what, seat, id) ==
@@ -185,7 +195,8 @@ signIn(person, verified) ==
         /\ last' = None
         /\ seats' = IF make THEN Append(seats, seat) ELSE seats
         /\ card' = IF make THEN card ELSE seat
-        /\ UNCHANGED <<records, tokens, sessions, holds, out, mustSignIn, had>>
+        /\ UNCHANGED <<records, tokens, sessions, holds, out, covered,
+                       mustSignIn, had>>
   /\ UNCHANGED <<made, members, mailbox, issuer, removed, purged, auto, banned>>
 
 \* The seat call answers. The office decides again in the step that makes them.
@@ -207,7 +218,7 @@ seatAnswer(index, answer) ==
      /\ CASE ~goes \/ result.do \notin {"sign-in", "newcomer"} ->
                /\ last' = None
                /\ UNCHANGED <<made, members, records, tokens, sessions, card,
-                              holds, out, mustSignIn, had>>
+                              holds, out, covered, mustSignIn, had>>
           [] goes /\ result.do = "sign-in" ->
                /\ SignInAs(result.member, seat, "email")
                /\ UNCHANGED <<made, members, card>>
@@ -215,12 +226,12 @@ seatAnswer(index, answer) ==
                /\ last' = None
                /\ card' = seat
                /\ UNCHANGED <<made, members, records, tokens, sessions, holds,
-                              out, mustSignIn, had>>
+                              out, covered, mustSignIn, had>>
           [] goes /\ result.do = "newcomer" /\ make /\ answer = "stops" ->
                /\ last' = None
                /\ Make(seat.person, None)
                /\ UNCHANGED <<records, tokens, sessions, card, holds, out,
-                              mustSignIn, had>>
+                              covered, mustSignIn, had>>
           [] OTHER ->
                /\ SignInAs(NextId, seat, "make")
                /\ Make(seat.person, seat.address)
@@ -252,7 +263,8 @@ useLink(id) ==
   /\ Plain
   /\ sessions' = sessions \cup {session}
   /\ UNCHANGED <<made, members, mailbox, issuer, records, tokens, removed,
-                 purged, seats, card, auto, holds, out, mustSignIn, banned, had>>
+                 purged, seats, card, auto, holds, out, covered, mustSignIn,
+                 banned, had>>
 
 (***************************************************************************)
 (* At the provider                                                         *)
@@ -263,7 +275,8 @@ itMovesAddress ==
   /\ Plain
   /\ mailbox' = [mailbox EXCEPT !["anna@"] = "nora"]
   /\ UNCHANGED <<made, members, issuer, records, tokens, sessions, removed,
-                 purged, seats, card, auto, holds, out, mustSignIn, banned, had>>
+                 purged, seats, card, auto, holds, out, covered, mustSignIn,
+                 banned, had>>
 
 newIssuer ==
   /\ NEW_ISSUER
@@ -271,7 +284,8 @@ newIssuer ==
   /\ Plain
   /\ issuer' = "two"
   /\ UNCHANGED <<made, members, mailbox, records, tokens, sessions, removed,
-                 purged, seats, card, auto, holds, out, mustSignIn, banned, had>>
+                 purged, seats, card, auto, holds, out, covered, mustSignIn,
+                 banned, had>>
 
 \* The check's answer for a person who left.
 checkRefuses(id) ==
@@ -285,7 +299,7 @@ checkRefuses(id) ==
   /\ sessions' = {s \in sessions : s.member # id}
   /\ out' = out \cup {id}
   /\ UNCHANGED <<made, members, mailbox, issuer, tokens, removed, purged,
-                 seats, card, auto, holds, mustSignIn, banned, had>>
+                 seats, card, auto, holds, covered, mustSignIn, banned, had>>
 
 (***************************************************************************)
 (* An owner                                                                *)
@@ -302,7 +316,7 @@ disconnect(id) ==
   /\ Hold(id, None)
   /\ mustSignIn' = mustSignIn \ {id}
   /\ UNCHANGED <<made, members, mailbox, issuer, sessions, removed, purged,
-                 seats, card, auto, out, banned>>
+                 seats, card, auto, out, covered, banned>>
 
 revoke(id) ==
   /\ IsMember(id)
@@ -316,7 +330,7 @@ revoke(id) ==
   /\ Hold(id, None)
   /\ mustSignIn' = mustSignIn \ {id}
   /\ UNCHANGED <<made, mailbox, issuer, removed, purged, seats, card, auto,
-                 out, banned>>
+                 out, covered, banned>>
 
 exempt(id) ==
   /\ IsMember(id)
@@ -325,10 +339,24 @@ exempt(id) ==
   /\ records' = [records EXCEPT ![id] = AfterExempt(@, 1)]
   /\ tokens' = [tokens EXCEPT ![id] = None]
   /\ Hold(id, None)
+  /\ covered' = IF id \in out THEN covered \cup {id} ELSE covered
   /\ out' = out \ {id}
   /\ mustSignIn' = mustSignIn \ {id}
   /\ UNCHANGED <<made, members, mailbox, issuer, sessions, removed, purged,
                  seats, card, auto, banned>>
+
+markTaken(id) ==
+  /\ MARK_TAKEN
+  /\ IsMember(id)
+  /\ Exempt(records[id])
+  /\ Plain
+  /\ Uncover(id)
+  /\ LET record == AfterMarkTaken(records[id]) IN
+     /\ records' = [records EXCEPT ![id] = record]
+     /\ sessions' = IF StandingBy(record, tokens[id]) = "refused"
+                    THEN {s \in sessions : s.member # id} ELSE sessions
+  /\ UNCHANGED <<made, members, mailbox, issuer, tokens, removed, purged,
+                 seats, card, auto, holds, mustSignIn, banned, had>>
 
 \* The card: connect the account to the member it names, bring a removed member
 \* back, or make a new member. Each click asks again who the person is.
@@ -343,14 +371,14 @@ cardConnects ==
      /\ Step
      /\ last' = Last("card", card, id)
      /\ records' = [records EXCEPT ![id] = AfterOwnerConnects(@, account, issuer)]
+     /\ Uncover(id)
      /\ tokens' = [tokens EXCEPT ![id] = None]
      /\ Hold(id, account)
      /\ mustSignIn' = mustSignIn \cup {id}
      /\ banned' = banned \ {account}
      /\ purged' = IF Bug("cardKeepsPurged") THEN purged ELSE purged \ {account}
   /\ card' = None
-  /\ UNCHANGED <<made, members, mailbox, issuer, sessions, removed, seats, auto,
-                 out>>
+  /\ UNCHANGED <<made, members, mailbox, issuer, sessions, removed, seats, auto>>
 
 \* What a restore does beside the account. After Hold, or UNCHANGED of its
 \* variables: it reads the new values.
@@ -370,15 +398,15 @@ cardRestores ==
      IN
      /\ Step
      /\ last' = Last("restore", card, id)
-     /\ records' =
-          IF Bug("restoreForgetsAccount") THEN records
-          ELSE IF records[id].account = account THEN records
-          ELSE [records EXCEPT ![id] = AfterOwnerConnects(@, account, issuer)]
+     /\ IF records[id].account = account \/ Bug("restoreForgetsAccount")
+        THEN UNCHANGED <<records, out, covered>>
+        ELSE /\ records' =
+                  [records EXCEPT ![id] = AfterOwnerConnects(@, account, issuer)]
+             /\ Uncover(id)
      /\ Hold(id, account)
      /\ BringBack(id)
   /\ card' = None
-  /\ UNCHANGED <<made, mailbox, issuer, tokens, sessions, purged, seats, auto,
-                 out>>
+  /\ UNCHANGED <<made, mailbox, issuer, tokens, sessions, purged, seats, auto>>
 
 cardCreates ==
   /\ Waits
@@ -407,7 +435,8 @@ cardCreates ==
      /\ mustSignIn' = mustSignIn \cup {id}
      /\ banned' = banned \ {account}
   /\ card' = None
-  /\ UNCHANGED <<mailbox, issuer, tokens, sessions, removed, seats, auto, out>>
+  /\ UNCHANGED <<mailbox, issuer, tokens, sessions, removed, seats, auto, out,
+                 covered>>
 
 autoEnds ==
   /\ AUTO_ENDS
@@ -415,8 +444,8 @@ autoEnds ==
   /\ Plain
   /\ auto' = FALSE
   /\ UNCHANGED <<made, members, mailbox, issuer, records, tokens, sessions,
-                 removed, purged, seats, card, holds, out, mustSignIn, banned,
-                 had>>
+                 removed, purged, seats, card, holds, out, covered, mustSignIn,
+                 banned, had>>
 
 setRole(id, role) ==
   /\ ROLES
@@ -429,7 +458,8 @@ setRole(id, role) ==
                    IF members[i].id = id
                    THEN [members[i] EXCEPT !.role = role] ELSE members[i]]
   /\ UNCHANGED <<made, mailbox, issuer, records, tokens, sessions, removed,
-                 purged, seats, card, auto, holds, out, mustSignIn, banned, had>>
+                 purged, seats, card, auto, holds, out, covered, mustSignIn,
+                 banned, had>>
 
 addTyped(address) ==
   /\ TYPED
@@ -438,7 +468,8 @@ addTyped(address) ==
   /\ Plain
   /\ Make("mallory", address)
   /\ UNCHANGED <<mailbox, issuer, records, tokens, sessions, removed, purged,
-                 seats, card, auto, holds, out, mustSignIn, banned, had>>
+                 seats, card, auto, holds, out, covered, mustSignIn, banned,
+                 had>>
 
 \* They used the link. Also a person whom an owner removed: once the name is
 \* free, that is how an owner brings them back.
@@ -451,7 +482,7 @@ addByHand(person, role) ==
   /\ MakeAs(person, role, None)
   /\ sessions' = sessions \cup {[member |-> NextId, person |-> person]}
   /\ UNCHANGED <<mailbox, issuer, records, tokens, removed, purged, seats, card,
-                 auto, holds, out, mustSignIn, banned, had>>
+                 auto, holds, out, covered, mustSignIn, banned, had>>
 
 \* The files of a delete: the refresh token, then the member's record. When it
 \* stops between them (~ends), a second delete starts again with the token. The
@@ -476,14 +507,14 @@ remove(id, ends) ==
           /\ banned' = banned \cup
                {pair[2] : pair \in {p \in had : p[1] = id /\ p[2] \notin inOffice}}
   /\ UNCHANGED <<made, mailbox, issuer, records, purged, seats, card, auto,
-                 holds, out, had>>
+                 holds, out, covered, had>>
 
 restore(id) ==
   /\ InOffice(removed, id)
   /\ Len(members) < SEATS
   /\ Plain
   /\ UNCHANGED <<made, mailbox, issuer, records, tokens, sessions, purged,
-                 seats, card, auto, holds, out, had>>
+                 seats, card, auto, holds, out, covered, had>>
   /\ BringBack(id)
 
 purge(id) ==
@@ -495,6 +526,7 @@ purge(id) ==
   /\ records' = [records EXCEPT ![id] = None]
   /\ Hold(id, None)
   /\ out' = out \ {id}
+  /\ covered' = covered \ {id}
   /\ removed' = Without(removed, id)
   /\ UNCHANGED <<made, members, mailbox, issuer, tokens, sessions, seats, card,
                  auto, mustSignIn, banned>>
@@ -512,6 +544,7 @@ Next ==
   \/ \E id \in Ids : disconnect(id)
   \/ \E id \in Ids : revoke(id)
   \/ \E id \in Ids : exempt(id)
+  \/ \E id \in Ids : markTaken(id)
   \/ cardConnects
   \/ cardRestores
   \/ cardCreates

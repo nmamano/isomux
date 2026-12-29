@@ -5,6 +5,7 @@ import {
   accountUsageOrder,
   accountUsageRowShape,
 } from "../shared/account-usage.ts";
+import { companySignInReady } from "../shared/company-sign-in.ts";
 import type { ClientCommand } from "../shared/types.ts";
 import { LOBBY_ROOM_ID } from "../shared/types.ts";
 import { shimEmit } from "./ws.ts";
@@ -13,10 +14,12 @@ import { demoSecretsRoute } from "./demo-secrets.ts";
 import { demoMcpServersRoute } from "./demo-mcp-servers.ts";
 import type { ApiMethod } from "./api.ts";
 import {
+  companySignInLayoutOf,
   drawnProviderRow,
   enterpriseLayoutOf,
   getProviderLayout,
   setAccountUsageLayout,
+  setCompanySignInLayout,
   setDiscordLayout,
   setTelegramLayout,
   setEnterpriseLayout,
@@ -28,6 +31,11 @@ import {
 import { agentRoutes } from "./demo/agents.ts";
 import { appRoutes } from "./demo/apps.ts";
 import { askRoutes } from "./demo/asks.ts";
+import {
+  companySignInRoutes,
+  demoCompanySettings,
+  demoCompanyWaiting,
+} from "./demo/company-sign-in.ts";
 import {
   demoDiscordBots,
   demoDiscordRoutes,
@@ -81,6 +89,16 @@ export { setDemoFloors } from "./demo/office.ts";
 
 export function seedDemoHeldLayouts(): void {
   setEnterpriseLayout(enterpriseLayoutOf(demoEnterpriseView));
+  if (companySignInReady()) {
+    // Its answers name the members.
+    ensureSeeded();
+    setCompanySignInLayout(
+      companySignInLayoutOf(demoCompanySettings(), {
+        people: demoCompanyWaiting().people.length,
+        paused: 0,
+      }),
+    );
+  }
   setExternalAccessLayout({
     hosted: demoOfficeAccess.hosted,
     enabled: demoOfficeAccess.externalAccess,
@@ -152,6 +170,7 @@ const ROUTE_GROUPS: ((call: DemoCall) => unknown)[] = [
   storageRoutes,
   roomRoutes,
   officeRoutes,
+  companySignInRoutes,
   memberRoutes,
 ];
 

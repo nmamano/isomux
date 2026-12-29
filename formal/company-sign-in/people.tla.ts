@@ -8,6 +8,7 @@ import {
   afterAccountLeaves,
   afterDisconnect,
   afterExempt,
+  afterMarkTaken,
   afterOwnerConnects,
   afterRefusal,
   afterSignIn,
@@ -38,6 +39,7 @@ const OTHER_NAME: boolean = false; // Anna has another one at the provider
 const NEW_ISSUER: boolean = false; // the company changes its provider
 const ROLES: boolean = false; // an owner changes roles by hand
 const REMOVALS: boolean = false; // delete, restore, the end of the 30 days
+const MARK_TAKEN: boolean = false; // an owner takes the mark away
 const TYPED: boolean = false; // an owner adds a member with a typed address
 const BY_HAND: boolean = false; // an owner adds a person of the company
 const PURGED: boolean = false; // Anna was removed, more than 30 days ago
@@ -107,6 +109,8 @@ let last: {
 let holds: Record<string, string> = CONNECTED ? { m1: "one anna" } : {};
 // Ghost: refused by the provider, and no sign-in or mark since then.
 let out: string[] = [];
+// Ghost: the same, but an owner gave them the mark since.
+let covered: string[] = [];
 // Ghost: must sign in at the provider before anything opens.
 let mustSignIn: string[] = [];
 // Ghost: accounts whose person an owner removed, and no owner let in again.
@@ -191,7 +195,13 @@ const saveSignIn = (id: string, from: Pick<Seat, "person" | "issuer">) => {
   );
   hold(id, account);
   out = without(out, id);
+  covered = without(covered, id);
   mustSignIn = without(mustSignIn, id);
+};
+// The mark goes, and what it covered counts again.
+const uncover = (id: string) => {
+  if (covered.includes(id)) out = [...without(out, id), id].sort();
+  covered = without(covered, id);
 };
 const signInAs = (id: string, seat: Seat, what: "email" | "make") => {
   const { person } = seat;
@@ -332,8 +342,16 @@ export const exempt = (id: Id) => {
   setRecord(id, afterExempt(records[id], 1));
   dropToken(id);
   hold(id, null);
+  if (out.includes(id)) covered = [...without(covered, id), id].sort();
   out = without(out, id);
   mustSignIn = without(mustSignIn, id);
+};
+export const markTaken = (id: Id) => {
+  if (!MARK_TAKEN || !memberOf(id) || !records[id]?.exempt) return;
+  if (!step(true)) return;
+  uncover(id);
+  setRecord(id, afterMarkTaken(records[id]));
+  if (standing(id) === "refused") endSessions(id);
 };
 // The card: connect the account to the member it names, bring a removed member
 // back, or make a new member. Each click asks again who the person is.
@@ -357,6 +375,7 @@ export const cardConnects = () => {
     theirs: hadIt(id, account),
   };
   setRecord(id, afterOwnerConnects({ record: records[id], account, issuer }));
+  uncover(id);
   dropToken(id);
   hold(id, account);
   mustSignIn = [...without(mustSignIn, id), id].sort();
@@ -380,8 +399,10 @@ export const cardRestores = () => {
     out: out.includes(id),
     theirs: hadIt(id, account),
   };
-  if (records[id].account !== account)
+  if (records[id].account !== account) {
     setRecord(id, afterOwnerConnects({ record: records[id], account, issuer }));
+    uncover(id);
+  }
   hold(id, account);
   bringBack(id);
   card = null;
@@ -473,6 +494,7 @@ export const purge = (id: Id) => {
     if (!purged.includes(account)) purged = [...purged, account];
   hold(id, null);
   out = without(out, id);
+  covered = without(covered, id);
   removed = removed.filter((m) => m.id !== id);
 };
 

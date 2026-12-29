@@ -51,6 +51,7 @@ import type { SecretStore } from "./secret-store.ts";
 import { loadBackupSettings } from "./backup.ts";
 import { loadLogRetentionSettings } from "./storage-retention.ts";
 import { wouldDeleteLeaveNoOwner } from "./open-owners.ts";
+import { companyAllows } from "./company-sign-in/accounts.ts";
 import { isRoleByGroup } from "./company-sign-in/group-roles.ts";
 import { getUser, getUserById } from "./users.ts";
 import { officeVoiceForMember } from "./office-voice.ts";
@@ -233,6 +234,7 @@ export function officeStepRuns(deps: {
     agentReachesRoom,
     lastOwner: wouldDeleteLeaveNoOwner,
     roleByGroup: isRoleByGroup,
+    linksWork: (userId) => companyAllows(userId, "sign-in-link"),
     accessRefusal: (agentId, grant) => {
       const agent = agentManager.getAgent(agentId);
       const refusal = agent

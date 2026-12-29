@@ -75,6 +75,7 @@ interface World {
   strands: boolean;
   lastOwner: boolean;
   roleByGroup: boolean;
+  linksWork: boolean;
   authorize: { status: number; code: string; message: string } | null;
 }
 const WORLD: World = {
@@ -84,6 +85,7 @@ const WORLD: World = {
   strands: false,
   lastOwner: false,
   roleByGroup: false,
+  linksWork: true,
   authorize: null,
 };
 
@@ -130,6 +132,7 @@ function rig(over: Partial<World> = {}) {
     sessionRevokeStrandsOffice: () => world.strands,
     lastOwner: () => world.lastOwner,
     roleByGroup: () => world.roleByGroup,
+    linksWork: () => world.linksWork,
   } as unknown as StepRunDeps;
   const steps = createStepAsks({
     asks: createAskStore({
@@ -354,6 +357,30 @@ describe("step.name at the create: the grid", () => {
       off();
       expect([r.ok, decisions, reads.isOfficeOwner]).toEqual([true, 0, 0]);
     }
+  });
+
+  // Who may not make the link does not hear how the member signs in.
+  test("a sign-in-link step for a member whom no link signs in is refused, after the route's guard", async () => {
+    const forbidden = { status: 403, code: "forbidden", message: "no" };
+    const answer = async (over: Partial<World>) => {
+      const r = await rig(over).steps.check({
+        step: { kind: "sign-in-link", username: "bob" },
+        agentId: "a1",
+        roomId: "r1",
+        managerUserId: ALICE,
+        memberUserId: OWNER,
+        memberNamed: true,
+      });
+      return r.ok ? "ok" : [r.status, r.code];
+    };
+    expect(await answer({ linksWork: false })).toEqual([
+      409,
+      "company_account_only",
+    ]);
+    expect(await answer({ linksWork: false, authorize: forbidden })).toEqual([
+      403,
+      "member_not_allowed",
+    ]);
   });
 });
 

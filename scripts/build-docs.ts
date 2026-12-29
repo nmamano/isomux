@@ -100,6 +100,7 @@ const NAV_ORDER = [
   "hosting",
   "how-it-works",
   "access-and-invites",
+  "company-sign-in",
   "llm-providers",
   "browser-use",
   "computer-use",

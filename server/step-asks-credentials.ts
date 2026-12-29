@@ -511,9 +511,19 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
           ? notAllowed("only an office owner can extend a sign-in link")
           : null;
       case "sign-in-link":
-        return runs.authorizeAs(memberUserId, runRoute(step, memberUserId))
-          ? notAllowed("only an office owner can make another member's link")
-          : null;
+        if (runs.authorizeAs(memberUserId, runRoute(step, memberUserId)))
+          return notAllowed(
+            "only an office owner can make another member's link",
+          );
+        return runs.linksWork(step.userId)
+          ? null
+          : {
+              ok: false,
+              status: 409,
+              code: "company_account_only",
+              message:
+                "this member signs in only with their company account; they use the company button on the sign-in page",
+            };
       // An owner for anyone, a member for themself: the routes' own
       // preconditions, which authorization alone does not run.
       case "member-sessions":

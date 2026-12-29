@@ -6,6 +6,8 @@ A sign-in link for a member: `step` is `{"kind": "sign-in-link", "username": "<m
 
 A sign-in link made from the card shows only on the member's card. You never get it.
 
+When company sign-in is on, a member with a company account, or every member under **Only company accounts**, signs in only with that account, unless an owner allowed them in without one. A `sign-in-link` ask for such a member is refused with 409 `company_account_only`, and no email code reaches them: tell the member to use the company button on the sign-in page.
+
 A member's sign-in email: `{"kind": "member-email", "username": "<member>", "email": "<address>"}`, or `"email": null` to remove it. Only an office owner can apply it. You never read a member's email back (the members API leaves it out), and this step is the only way you get one set. It refuses 409 `no_change` when the member already has that address, or no email for a remove. The step is done once the address is stored. For a member who signed in before, Isomux then mails a confirmation link to it; they sign in by email only after they confirm. For a member who never signed in, the sign-in page matches the address at once.
 
 To see a member's sign-in links and their expiry, `GET /api/users/:username/sign-in-links` returns `{links:[{tokenPrefix,createdAt,expiresAt,expired?,extendable?}]}`, newest first: each unused link that is live, or expired and still extendable. It has the same access as the session list. You never get the link itself.

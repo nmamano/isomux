@@ -66,11 +66,6 @@ describe("the provider's values", () => {
         },
       ],
       [
-        "google",
-        { domain: "acme.example" },
-        { issuer: "https://accounts.google.com", domain: "acme.example" },
-      ],
-      [
         "other",
         { address: "https://id.acme.example/realms/a" },
         { issuer: "https://id.acme.example/realms/a", domain: null },

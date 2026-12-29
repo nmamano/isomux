@@ -88,9 +88,12 @@ describe("the field", () => {
   });
 
   it("is not there for Google, whose secrets have no end", async () => {
-    const view = await card();
-    expect(day(view) !== null).toBe(true);
-    await pick(view, "google");
+    const google = {
+      ...withDay(null),
+      issuer: "https://accounts.google.com",
+      domain: "acme.example",
+    };
+    const view = await card({ provider: google });
     expect(day(view) !== null).toBe(false);
     view.unmount();
   });

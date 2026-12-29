@@ -58,7 +58,8 @@ setApiShim(async (method, path, body) => {
     return { text: "", version: "0", size: 0, cap: 4000 };
   if (path === "/api/removed-members") return { members: [] };
   if (path === "/api/me/rooms") return { rooms: [ROOM] };
-  // The store keeps this answer (the real reducer is mounted here).
+  // The store keeps these answers (the real reducer is mounted here).
+  if (path === "/api/invites") return { invites: [] };
   if (path === "/api/sessions") return { sessions: [], currentSessionId: null };
   if (path.endsWith("/instructions")) return { instructions: "", version: "1" };
   if (path.endsWith("/settings")) return { prompt: "", version: "1" };

@@ -17,10 +17,16 @@ import { blockShape } from "./test-support/held-shape.ts";
 setUpDomTestFile();
 
 const { act, cleanup, render } = await import("@testing-library/react");
+const { createElement } = await import("react");
 const { settingsAt } = await import("./test-support/settings-item.tsx");
 const { onLanguage } = await import("./test-support/language-fixture.tsx");
 const { setApiShim } = await import("./api.ts");
-const { demoApi } = await import("./demo-server.ts");
+const { demoApi, seedDemoHeldLayouts } = await import("./demo-server.ts");
+const { _testSetCompanySignInReady } =
+  await import("../shared/company-sign-in.ts");
+const { getCompanySignInLayout } = await import("./device-settings.ts");
+const { CompanySignInCard } =
+  await import("./components/CompanySignInCard.tsx");
 
 // Every demo answer waits until `release` runs; later ones go at once.
 function holdDemo() {
@@ -89,4 +95,28 @@ describe("the demo's Settings panes while their answers load", () => {
       expect(blockShape(pane())).toBe(held);
     });
   }
+});
+
+describe("the demo's Company sign-in card", () => {
+  afterEach(() => _testSetCompanySignInReady(null));
+
+  it("draws the layout of the demo's answers from the first paint", async () => {
+    _testSetCompanySignInReady(true);
+    seedDemoHeldLayouts();
+    const seeded = getCompanySignInLayout(false);
+    const gate = holdDemo();
+    const view = render(onLanguage(null, createElement(CompanySignInCard)));
+    await settle();
+    expect([gate.asked(), gate.answered()]).toEqual([1, 0]);
+    const controls = () =>
+      view.container.querySelectorAll("button, input").length;
+    const held = controls();
+    await act(async () => gate.release());
+    await settle();
+    expect(gate.answered()).toBe(gate.asked());
+    // The last of the answers is on the page.
+    expect(view.container.querySelector("[data-company-waiting]")).toBeTruthy();
+    expect(controls()).toBe(held);
+    expect(getCompanySignInLayout(false)).toEqual(seeded);
+  });
 });

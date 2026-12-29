@@ -70,7 +70,8 @@ const failure = (
 ): ProviderFailure => ({
   ok: false,
   reason,
-  detail: detail?.slice(0, MAX_DETAIL) ?? null,
+  // Entra ends each text with the ids of that one call.
+  detail: detail?.replace(/\s+Trace ID: .*/s, "").slice(0, MAX_DETAIL) ?? null,
 });
 
 // ---- The provider's document ----
@@ -179,11 +180,17 @@ function whyOf(err: unknown): ProviderFailure {
       err.error === "access_denied" ? "not_assigned" : "provider_error",
       err.error_description ?? err.error,
     );
-  if (err instanceof oidc.ResponseBodyError)
+  if (err instanceof oidc.ResponseBodyError) {
+    // Keycloak answers a wrong secret with 401 unauthorized_client. With 400 the
+    // same code speaks of the grant, not of the secret.
+    const badClient =
+      err.error === "invalid_client" ||
+      (err.error === "unauthorized_client" && err.status === 401);
     return failure(
-      err.error === "invalid_client" ? "bad_client" : "provider_error",
+      badClient ? "bad_client" : "provider_error",
       err.error_description ?? err.error,
     );
+  }
   // A 401 with a challenge header: Okta's answer to a wrong secret.
   if (err instanceof oidc.WWWAuthenticateChallengeError)
     return failure("bad_client");
@@ -284,6 +291,13 @@ export type CheckResultOfProvider =
 
 // access_denied is Okta's answer for a person who has the app no more.
 const REFUSALS = ["invalid_grant", "interaction_required", "access_denied"];
+// Entra's number for an app that IT switched off for everyone. It comes as
+// unauthorized_client, which at other providers is a wrong setup.
+const ENTRA_APP_OFF = 7000112;
+const refuses = ({ error, cause }: oidc.ResponseBodyError): boolean =>
+  REFUSALS.includes(error) ||
+  (Array.isArray(cause.error_codes) &&
+    cause.error_codes.includes(ENTRA_APP_OFF));
 
 export interface CheckOptions {
   // Whether a rule reads the groups. Only then the userinfo is asked for the
@@ -316,7 +330,7 @@ export async function checkRefresh(
     answer = await oidc.refreshTokenGrant(config, refreshToken);
   } catch (err) {
     failed = whyOf(err);
-    if (err instanceof oidc.ResponseBodyError && REFUSALS.includes(err.error))
+    if (err instanceof oidc.ResponseBodyError && refuses(err))
       return { kind: "refused", detail: failed.detail };
   }
   const { id_token: idToken, refresh_token: next } = tokenAnswer() ?? {};

@@ -78,6 +78,14 @@ export const REACHED: Record<string, [config: string, when: string]> = {
     "writes",
     `mustStayOut && !fact.refused && !mem.record!.refused && standing() === "hold"`,
   ],
+  "a guest who was refused before keeps their links": [
+    "onlyCompany",
+    `fact.covered && rules.onlyCompany && opens("sign-in-link")`,
+  ],
+  "the second switch waits for a member": [
+    "onlyCompany",
+    `shutsOut() && !rules.onlyCompany`,
+  ],
   "the admin socket gets in while the records are damaged": [
     "damage",
     `unreadable && adminIn`,

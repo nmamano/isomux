@@ -1,0 +1,82 @@
+name: Keycloak sign-in
+
+# Company sign-in against a real Keycloak (server/company-sign-in/
+# keycloak.live.test.ts), code that we did not write. A push that can break it
+# runs on a fixed version. Once a week it runs on the newest release.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server/company-sign-in/**"
+      - "server/test-support/company-sign-in-fixture.ts"
+      - "server/test-support/keycloak-*"
+      - "scripts/keycloak-rig.sh"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/keycloak.yml"
+  schedule:
+    # Mondays, 07:41 UTC.
+    - cron: "41 7 * * 1"
+  workflow_dispatch:
+    inputs:
+      newest:
+        description: "Run on the newest release of Keycloak"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  keycloak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # Empty: the fixed version of the script.
+      - name: Start Keycloak
+        timeout-minutes: 10
+        env:
+          KEYCLOAK_IMAGE: ${{ (github.event_name == 'schedule' || inputs.newest) && 'quay.io/keycloak/keycloak:latest' || '' }}
+        run: bash scripts/keycloak-rig.sh start "$RUNNER_TEMP/keycloak"
+
+      # The file skips every case without ISOMUX_TEST_KEYCLOAK, and bun then
+      # exits 0: a run with no passed case is no verdict, so it fails too.
+      - name: Run the cases
+        timeout-minutes: 10
+        env:
+          ISOMUX_TEST_KEYCLOAK: "1"
+        run: |
+          set -o pipefail
+          export NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/keycloak/ca.pem"
+          bun test server/company-sign-in/keycloak.live.test.ts 2>&1 | tee "$RUNNER_TEMP/keycloak-test.log"
+          grep -qE '^ *[1-9][0-9]* pass$' "$RUNNER_TEMP/keycloak-test.log"
+
+      - name: Collect the logs
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          cp "$RUNNER_TEMP/keycloak-test.log" "$RUNNER_TEMP/logs/" || true
+          docker logs isomux-keycloak > "$RUNNER_TEMP/logs/keycloak.log" 2>&1 || true
+
+      - name: Keep the logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: keycloak
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: ignore
+          retention-days: 14

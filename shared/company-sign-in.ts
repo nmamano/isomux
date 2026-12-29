@@ -6,11 +6,10 @@ export const GOOGLE_ISSUER = "https://accounts.google.com";
 // page says it, and the owners have a card. The day starts in UTC.
 export const SECRET_ENDS_SOON_MS = 30 * 24 * 60 * 60 * 1000;
 
-// The feature stays hidden until its parts 1 and 2 are both in: a release
-// between them would let people in and never out. While this is false, the
-// routes answer 404, the wall shows no link, and no page draws or asks
-// anything. The demo needs its own answers when it goes true.
-export const COMPANY_SIGN_IN_READY: boolean = false;
+// While this is false, the routes answer 404, the wall shows no link, and no
+// page draws or asks anything. The constant and its test override go away with
+// part 5 (internal-docs/company-sign-in-design.md).
+export const COMPANY_SIGN_IN_READY: boolean = true;
 
 let override: boolean | null = null;
 

@@ -12,7 +12,7 @@ A member's role: `step` is `{"kind": "member-role", "username": "<member>", "rol
 
 A member's avatar: `step` is `{"kind": "member-avatar", "username": "<member>", "avatarColor": "#rrggbb", "avatarVariant": "<ghost shape>"}`, with one field or both. An office owner can apply it for any member, a member only for themself.
 
-For both, the create refuses with 422 `unknown_member` for no such member, 403 `member_not_allowed` and 409 `step_done` as above. A room step also refuses 422 `unknown_room` for a room you cannot reach, 422 `lobby_open_to_all` for the lobby and 422 `owner_has_all_rooms` for an owner. A role step refuses 409 `last_owner` for the last office owner.
+For both, the create refuses with 422 `unknown_member` for no such member, 403 `member_not_allowed` and 409 `step_done` as above. A room step also refuses 422 `unknown_room` for a room you cannot reach, 422 `lobby_open_to_all` for the lobby and 422 `owner_has_all_rooms` for an owner. A role step refuses 409 `last_owner` for the last office owner or `role_by_group` (`members` page).
 
 A member's permission pack: `step` is `{"kind": "member-pack", "username": "<member>", "pack": <pack>}`, with `pack` as `PUT /api/users/:username/access` takes it, or `null` for no pack. Only an office owner can apply it. The create refuses 422 `owner_has_no_pack` for an owner.
 

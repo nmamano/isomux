@@ -62,11 +62,10 @@ export function MemberEmailField({
   return (
     <div data-member-email="" style={{ marginTop: 18 }}>
       <h5 style={settingsSectionTitle}>{t("settings.memberEmail.title")}</h5>
-      {!noLinks && (
-        <p style={{ ...dialogHint, margin: "0 0 8px" }}>
-          {t("settings.memberEmail.hint")}
-        </p>
-      )}
+      {/* Empty without links: that is known only after the page opened. */}
+      <p style={{ ...dialogHint, margin: "0 0 8px" }}>
+        {noLinks ? "\u00a0" : t("settings.memberEmail.hint")}
+      </p>
       {editor.loadFailed ? (
         <p style={{ ...dialogHint, margin: 0 }}>
           {t("settings.memberEmail.loadFailed")}

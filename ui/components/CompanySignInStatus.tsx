@@ -66,11 +66,14 @@ export function ProviderDetail({ detail }: { detail: string | null }) {
 
 export function CompanyOffQuestion({
   onHold,
+  onlyCompany,
   busy,
   onConfirm,
   onCancel,
 }: {
   onHold: CompanyOnHoldWire;
+  // "Only company accounts" is on, and goes off too.
+  onlyCompany: boolean;
   busy: boolean;
   onConfirm: () => void;
   onCancel: () => void;
@@ -82,6 +85,11 @@ export function CompanyOffQuestion({
       {onHold.members > 0 && (
         <p style={lineStyle}>
           {tn("settings.companySignIn.offHold", onHold.members)}
+        </p>
+      )}
+      {onlyCompany && (
+        <p style={lineStyle} data-company-off-only="">
+          {t("settings.companySignIn.offOnly")}
         </p>
       )}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>

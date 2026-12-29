@@ -31,6 +31,7 @@ setUpDomTestFile();
 const { render } = await import("@testing-library/react");
 const { createElement } = await import("react");
 const { ApiError, setApiShim } = await import("../api.ts");
+const { getCompanySignInLayout } = await import("../device-settings.ts");
 const { CompanyAccessSection } = await import("./CompanyAccessSection.tsx");
 const { CompanySignInCard } = await import("./CompanySignInCard.tsx");
 const { _testSetCompanySignInReady } =
@@ -91,6 +92,7 @@ const element = (props: Partial<Props>) =>
     "en",
     createElement(CompanyAccessSection, {
       access: ACCESS,
+      held: getCompanySignInLayout(true),
       issuer: OKTA,
       draftWaits: false,
       addGroup: null,
@@ -328,6 +330,9 @@ describe("the card around it", () => {
     onHold: { members: 0, signInAgain: 0, you: null },
     failing: null,
     keptOwner: null,
+    onlyCompany: false,
+    withoutAccount: [],
+    marked: [],
     enterpriseHint: false,
     redirectUri: "https://office.example.test/auth/company/callback",
     provider: PROVIDER,

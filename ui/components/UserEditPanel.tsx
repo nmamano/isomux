@@ -18,6 +18,7 @@ import {
 } from "../../shared/types.ts";
 import { memberPinKey } from "../../shared/sidebar-pins.ts";
 import type {
+  CompanyAccountRes,
   InstructionsReq,
   InstructionsRes,
   PinnedReq,
@@ -33,8 +34,9 @@ import { ThemeBlock } from "./ThemeBlock.tsx";
 import { AvatarPicker } from "./AvatarPicker.tsx";
 import { MemberApiTokens } from "./MemberApiTokens.tsx";
 import { useUnsavedChangesPrompt } from "./UnsavedChangesPrompt.tsx";
-import { PendingMemberSignInLink } from "./InvitesPane.tsx";
+import { PendingMemberSignInLink, useOwnerLinkOut } from "./InvitesPane.tsx";
 import { CompanyAccountSection } from "./CompanyAccountSection.tsx";
+import { CompanyWayIn } from "./CompanyWayIn.tsx";
 import { companySignInReady } from "../../shared/company-sign-in.ts";
 import { MemberEmailField } from "./MemberEmailField.tsx";
 import { useRoleByGroup } from "../hooks/useRoleByGroup.ts";
@@ -422,8 +424,14 @@ export function UserEditPanel({
   // The member's sign-in email, saved by the form's Save against the name
   // before a rename: an owner edits anyone's, a member reads their own.
   const email = useMemberEmail(user.name, !creating && (isOwner || isMe));
-  // They sign in only with their company account (CompanyAccountSection).
-  const [companyOnly, setCompanyOnly] = useState(false);
+  // As CompanyAccountSection read it: undefined before the answer, and null
+  // when there was none.
+  const [company, setCompany] = useState<CompanyAccountRes | null>();
+  // While a link is out, the place of the link buttons is empty: nothing to
+  // hold there until the answer.
+  const linkOut = useOwnerLinkOut(user.name);
+  const holdsWayIn =
+    companySignInReady() && sessionContext?.companySignIn === true && !linkOut;
   // Your language, a preference that saves through its own route. The browser's
   // language shows while the record has none, and Save can store it, but it is
   // no edit of yours.
@@ -1067,18 +1075,23 @@ export function UserEditPanel({
         <h4 className="agent-settings-group-title">
           {t("settings.part.signIn")}
         </h4>
-        {isOwner && !creating && !isMe && (
-          <PendingMemberSignInLink
-            user={user}
-            mailTo={email.dirty ? null : (email.saved?.email ?? null)}
-          />
-        )}
+        {isOwner &&
+          !creating &&
+          !isMe &&
+          (user.pendingSignIn && (company ? company.linksOff : holdsWayIn) ? (
+            <CompanyWayIn user={user} company={company} email={email} />
+          ) : (
+            <PendingMemberSignInLink
+              user={user}
+              mailTo={email.dirty ? null : (email.saved?.email ?? null)}
+            />
+          ))}
         {companySignInReady() && (isOwner || isMe) && !creating && (
           <CompanyAccountSection
             username={user.name}
             isMe={isMe}
             viewerIsOwner={isOwner}
-            onOnlyWayIn={setCompanyOnly}
+            onAccount={setCompany}
           />
         )}
         {(isOwner || isMe) && !creating && (
@@ -1087,7 +1100,7 @@ export function UserEditPanel({
             pendingSignIn={!isMe && !!user.pendingSignIn}
             disabled={saving}
             readOnly={!isOwner}
-            noLinks={companyOnly}
+            noLinks={company?.linksOff === true}
           />
         )}
         {isMe && <MyDevicesPane />}

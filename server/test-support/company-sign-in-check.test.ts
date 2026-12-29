@@ -108,6 +108,8 @@ describe("the check: the answers", () => {
       { error: "interaction_required" },
       { error: "access_denied" },
       { error: "access_denied", status: 403 },
+      // Entra: IT switched the app off for everyone.
+      { error: "unauthorized_client", codes: [7000112] },
     ] satisfies TokenError[]) {
       p.faults = { refreshError };
       await turnAfter(16);
@@ -150,7 +152,16 @@ describe("the check: the answers", () => {
       { down: "all" },
       { down: "token" },
       { refreshError: { error: "invalid_client", status: 401 } },
+      {
+        refreshError: {
+          error: "invalid_client",
+          status: 401,
+          codes: [7000215],
+        },
+      },
+      { refreshError: { error: "unauthorized_client", status: 401 } },
       { refreshError: { error: "unauthorized_client" } },
+      { refreshError: { error: "unauthorized_client", codes: [700016] } },
       { refreshError: { error: "invalid_request" } },
       { refreshError: { error: "temporarily_unavailable", status: 503 } },
       { refreshError: { error: "slow_down", status: 429 } },

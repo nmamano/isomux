@@ -30,7 +30,7 @@ const CAP_PAGE_KEY = "mail:email-cap";
 
 // The wall matches this member's address now. A member with a company account
 // signs in only with it.
-function matchable(user: UserRecord): boolean {
+export function matchable(user: UserRecord): boolean {
   const e = getMemberEmail(user.id);
   return (
     !!e &&

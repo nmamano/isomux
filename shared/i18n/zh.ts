@@ -1146,7 +1146,7 @@ export const zh: Catalog = {
   "settings.members.newEmailInvalid": "请输入一个邮箱地址。",
   "settings.companySignIn.title": "公司登录",
   "settings.companySignIn.hint":
-    "成员使用公司服务商的账号登录。办公室通过已确认的登录邮箱找到成员，或由成员在“设置 → 你 → 登录”中关联账号。所有者必须自行关联账号。",
+    "成员使用公司服务商的账号登录。办公室通过已确认的登录邮箱找到成员，或由成员在“设置 → 你 → 登录”中关联账号。所有者必须自行关联账号。<link>设置方法</link>",
   "settings.companySignIn.redirectAddress": "重定向地址",
   "settings.companySignIn.redirectHint": "请在你的服务商处登记此地址。",
   "settings.companySignIn.redirectNeedsUrl":
@@ -1326,6 +1326,20 @@ export const zh: Catalog = {
   "settings.companySignIn.access.changes.you.unknown":
     "你是其中之一。请先测试登录，再进行此更改。",
   "settings.companySignIn.access.changes.confirm": "继续",
+  "settings.companySignIn.offOnly": "“仅限公司账号”也会关闭。",
+  "settings.companySignIn.only.enable": "仅限公司账号",
+  "settings.companySignIn.only.hint":
+    "登录链接和邮件验证码将失效，但获准不用公司账号登录的成员除外。",
+  "settings.companySignIn.only.without": "尚无公司账号",
+  "settings.companySignIn.only.withoutOff":
+    "要开启，其中每个人都必须关联公司账号，或由你允许其不用公司账号登录。",
+  "settings.companySignIn.only.withoutOn":
+    "他们只能使用公司账号登录，除非你允许其不用公司账号登录。",
+  "settings.companySignIn.only.ownerOut":
+    "所有者必须处于登录状态才能关联公司账号。如果其已退出登录，请允许其不用公司账号登录。",
+  "settings.companySignIn.only.marked": "不用公司账号登录",
+  "settings.companySignIn.only.advice":
+    "请允许一名所有者不用公司账号登录，以便服务商无响应时仍有人可以登录。",
   "settings.companySignIn.paused.title": "已暂停的成员",
   "settings.companySignIn.paused.provider": "服务商不允许其进入。",
   "settings.companySignIn.paused.groups": "其不在任何允许的组中。",
@@ -1378,9 +1392,34 @@ export const zh: Catalog = {
   "settings.companyAccount.losesOwner":
     "关联后，你会在 15 分钟内变为成员：你不在所有者组中。",
   "settings.companyAccount.confirm": "关联",
+  "settings.companyAccount.marked": "不用公司账号登录",
+  "settings.companyAccount.markedYou": "你不用公司账号登录。",
+  "settings.companyAccount.allow": "允许不用公司账号",
+  "settings.companyAccount.allowRefused":
+    "{name} 已暂停：服务商或组不允许其进入。如果你允许，其可以立即重新进入。",
+  "settings.companyAccount.allowConnected":
+    "{account} 将取消关联，服务商不再决定 {name} 能否进入。其使用链接和邮件验证码登录。",
+  "settings.companyAccount.allowConnectedYou":
+    "{account} 将取消关联，服务商不再决定你能否进入。你使用链接和邮件验证码登录。",
+  "settings.companyAccount.stop": "不再允许",
+  "settings.companyAccount.stopRefused":
+    "{name} 之前已被暂停。其将再次暂停，并立即退出登录。",
+  "settings.companyAccount.stopRefusedYou":
+    "你之前已被暂停。你将再次暂停，并立即退出登录。",
+  "settings.companyAccount.stopOnly":
+    "此后 {name} 只能使用公司账号登录。其设备保持登录，直到你在“维护 → 会话”中撤销。",
+  "settings.companyAccount.stopOnlyYou":
+    "此后你只能使用公司账号登录。请在退出登录之前关联公司账号。",
+  "settings.companyAccount.way.paused": "{name} 已暂停，无法登录。",
+  "settings.companyAccount.way.owner":
+    "{name} 还无法登录：所有者必须处于登录状态才能关联公司账号。请先允许其不用公司账号登录。",
+  "settings.companyAccount.way.email":
+    "{name} 使用邮箱地址为 {email} 的公司账号登录。",
+  "settings.companyAccount.way.noEmail":
+    "{name} 使用其公司账号登录。请先添加其登录邮箱，以便办公室找到其账号。",
   "settings.companyAccount.loadFailed": "无法加载公司账号。",
   "settings.devices.companyHint":
-    "你使用公司账号登录。请在新设备上打开 {address}。",
+    "你使用公司账号登录。请在新设备上打开 {address}。如果尚未关联账号，请先在“你 → 登录”中关联。",
   "settings.invites.companyAccountOnly": "{name} 只能使用公司账号登录。",
   "settings.memberEmail.title": "登录邮箱",
   "settings.memberEmail.placeholder": "name@example.com",

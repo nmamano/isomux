@@ -1,0 +1,137 @@
+{
+  "realm": "acme",
+  "enabled": true,
+  "sslRequired": "external",
+  "accessTokenLifespan": 7200,
+  "ssoSessionIdleTimeout": 28800,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
+  "groups": [
+    {
+      "name": "staff"
+    },
+    {
+      "name": "owners"
+    }
+  ],
+  "users": [
+    {
+      "username": "morgan",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "morgan@acme.example",
+      "firstName": "Morgan",
+      "lastName": "Test",
+      "groups": ["/staff"],
+      "realmRoles": ["default-roles-acme"],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "morgan-password",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "anna",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "anna@acme.example",
+      "firstName": "Anna",
+      "lastName": "Test",
+      "groups": ["/staff"],
+      "realmRoles": ["default-roles-acme"],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "anna-password",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "bea",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "bea@acme.example",
+      "firstName": "Bea",
+      "lastName": "Test",
+      "groups": ["/staff"],
+      "realmRoles": ["default-roles-acme"],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "bea-password",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "cleo",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "cleo@acme.example",
+      "firstName": "Cleo",
+      "lastName": "Test",
+      "groups": [],
+      "realmRoles": ["default-roles-acme"],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "cleo-password",
+          "temporary": false
+        }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "office-names",
+      "secret": "office-client-secret",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["https://office.example.test/auth/company/callback"],
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "office-paths",
+      "secret": "office-client-secret",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["https://office.example.test/auth/company/callback"],
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ]
+}

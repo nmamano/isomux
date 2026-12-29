@@ -265,6 +265,42 @@ it("an owner of the admin socket hears of it, and can remove or demote another o
 
 // ---- Start with empty records ----
 
+it.each([RECORDS, SETTINGS])(
+  "with %s, no mark and no second switch changes",
+  async (name) => {
+    const o = await connectedOffice(["Anna"]);
+    const put = (
+      srv: TestServer,
+      session: string,
+      path: string,
+      body?: object,
+    ) => api(srv, path, { method: "PUT", session, body });
+    const mark = (who: string) => `/api/users/${who}/company-account/mark`;
+    const only = "/api/company-sign-in/only-company";
+    const { rawSessionId } = o.owner;
+    expect((await put(o.srv, rawSessionId, mark("Morgan"))).status).toBe(204);
+    expect((await put(o.srv, rawSessionId, only, { on: true })).status).toBe(
+      200,
+    );
+    const { srv, admin, putBack } = await damage(o, { [name]: "cut" });
+    const before = storedFiles(srv);
+    for (const r of [
+      await put(srv, admin, only, { on: true }),
+      await put(srv, admin, only, { on: false }),
+      await put(srv, admin, mark("Anna")),
+      await api(srv, mark("Morgan"), { method: "DELETE", session: admin }),
+    ])
+      expect([r.status, code(r)]).toEqual([503, "records_unreadable"]);
+    expect(storedFiles(srv)).toEqual(before);
+    putBack();
+    await companyCheckTurn();
+    expect((await get(srv, admin)).body).toMatchObject({
+      onlyCompany: true,
+      marked: [{ username: "Morgan", owner: true, refused: false }],
+    });
+  },
+);
+
 describe("Start with empty records", () => {
   it.each<[string, Damage, { records: boolean; settings: boolean }]>([
     ["the records", { [RECORDS]: "cut" }, { records: true, settings: false }],
