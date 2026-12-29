@@ -431,7 +431,7 @@ describe("the blog's answers", () => {
 });
 
 describe("the covers on the list", () => {
-  const PREVIEW = readFileSync(join(REPO, "site/link-preview.jpg"));
+  const PREVIEW = readFileSync(join(REPO, "site/link-preview-2.jpg"));
   /** A picture of this size. The tests tell pictures apart by their shape. */
   const picture = (width: number, height: number) =>
     new Bun.Image(PREVIEW).resize(width, height).png().bytes();

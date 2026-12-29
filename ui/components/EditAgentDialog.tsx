@@ -1741,7 +1741,7 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
             justifyContent: "center",
           }}
         >
-          <Character state="idle" outfit={outfit} />
+          <Character state="idle" outfit={outfit} seat="floor" />
         </div>
         <button
           onClick={() => setOutfit(randomOutfit())}

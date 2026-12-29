@@ -6,8 +6,21 @@ import { SceneBackgroundMark } from "../components/BackgroundMark.tsx";
 import type { AgentState, AgentOutfit } from "../../shared/types.ts";
 
 import { animalOf, costumeOf } from "../../shared/outfit-options.ts";
-import { COSTUME_COLORS, CostumeBody, CostumeHead } from "./Costume.tsx";
-import { AnimalHead, ANIMAL_PAW, animalFace } from "./AnimalHead.tsx";
+import {
+  COSTUME_COLORS,
+  COSTUME_GLOVES,
+  COSTUME_LEGS,
+  CostumeBody,
+  CostumeHead,
+  TORSO_SEATED,
+  TORSO_STANDING,
+} from "./Costume.tsx";
+import {
+  AnimalHead,
+  ANIMAL_PAW,
+  DARK_EYE_FUR,
+  animalFace,
+} from "./AnimalHead.tsx";
 
 export const CHARACTER_GEOMETRY = { width: 52, height: 68, feetY: 62 } as const;
 
@@ -53,6 +66,10 @@ export function faceLitColor(skin: string): string {
     )
     .join("")}`;
 }
+
+/** Where an agent sleeps when no desk stands in front of it: a home seat, or
+ *  the bare floor of a picture with no room around it. */
+export type SleepSeat = "sofa" | "armchair" | "chair" | "floor";
 
 function visualState(
   state: AgentState,
@@ -463,54 +480,659 @@ function Accessory({
   );
 }
 
+// The motion of the figure, as one stylesheet (ui/styles.ts holds it). The
+// drawing holds no motion of its own: without these rules, and with reduced
+// motion, every pose is a still picture that says its state.
+//
+// Only transform and opacity move. Each figure sets --fig-d (its own start)
+// and --fig-k (its own pace) on its svg, so no two figures move in step.
+//
+// The budget: a browser spends time in every frame on each moving part inside
+// an svg, also while that part rests between two moves, so a pose has at most
+// two of them (three for a waiting agent at a desk, whose chair must stay
+// still). What moves the whole figure (the breath, the rise of a wave, the
+// shudder of an error) is on the svg element, which the browser can move
+// without a repaint.
+//
+// The lengths are in the figure's own units (its view box), which is what px
+// means inside an svg.
+export const FIGURE_CSS = `
+  .fig { transform-box: fill-box; transform-origin: 50% 100%; }
+  /* The whole figure, by state. The last animation is a short settle into the
+     new pose; its keyframes have one name per state, so a change of state
+     starts it again. The breath is under 2% of the height, so a few steps look
+     the same as a smooth move. */
+  .fig-in-idle { animation: fig-breathe calc(4.8s * var(--fig-k, 1)) steps(5, end) var(--fig-d, 0s) infinite, fig-in-idle 0.32s ease-out; }
+  .fig-in-working { animation: fig-in-working 0.32s ease-out; }
+  .fig-in-waiting { animation: fig-perk calc(4.4s * var(--fig-k, 1)) ease-in-out var(--fig-d, 0s) infinite, fig-in-waiting 0.32s ease-out; }
+  .fig-in-waiting.fig-at-desk { animation: fig-in-waiting 0.32s ease-out; }
+  .fig-in-error { animation: fig-shudder calc(3.6s * var(--fig-k, 1)) linear var(--fig-d, 0s) infinite, fig-in-error 0.32s ease-out; }
+  @keyframes fig-in-idle { from { transform: translateY(1.5px) scale(0.95); } }
+  @keyframes fig-in-working { from { transform: translateY(1.5px) scale(0.95); } }
+  @keyframes fig-in-waiting { from { transform: translateY(1.5px) scale(0.95); } }
+  @keyframes fig-in-error { from { transform: translateY(1.5px) scale(0.95); } }
+  @keyframes fig-breathe { 0%,100% { transform: scaleY(1); } 50% { transform: scaleY(1.018); } }
+  @keyframes fig-perk { 0%,40%,100% { transform: translateY(0); } 12% { transform: translateY(-4%); } 26% { transform: translateY(-1%); } }
+  @keyframes fig-shudder { 0%,17%,100% { transform: translateX(0); } 2%,8% { transform: translateX(-3%); } 5%,11% { transform: translateX(3%); } 14% { transform: translateX(-1.4%); } }
+
+  /* The parts. */
+  .fig .fig-z { opacity: 0.9; animation: fig-z calc(4.8s * var(--fig-k, 1)) ease-in-out var(--fig-d, 0s) infinite; }
+  .fig .fig-blink { animation: fig-blink calc(5.6s * var(--fig-k, 1)) linear var(--fig-d, 0s) infinite; }
+  .fig .fig-type { animation: fig-type calc(0.5s * var(--fig-k, 1)) steps(1, end) var(--fig-d, 0s) infinite; }
+  .fig .fig-tap { animation: fig-tap calc(0.5s * var(--fig-k, 1)) steps(1, end) var(--fig-d, 0s) infinite; }
+  .fig .fig-rise { animation: fig-rise calc(4.4s * var(--fig-k, 1)) ease-in-out var(--fig-d, 0s) infinite; }
+  .fig .fig-wave { animation: fig-wave calc(4.4s * var(--fig-k, 1)) ease-in-out var(--fig-d, 0s) infinite; }
+  .fig .fig-alert { animation: fig-alert calc(3.6s * var(--fig-k, 1)) ease-in-out var(--fig-d, 0s) infinite; }
+  .fig-steam { animation: fig-steam calc(3.4s * var(--fig-k, 1)) linear var(--fig-d, 0s) infinite; }
+  .fig .fig-sweat { animation: fig-sweat 2.2s linear var(--fig-d, 0s) infinite; }
+  @keyframes fig-z { 0%,100% { opacity: 0.45; transform: translate(-0.6px, 1.2px); } 50% { opacity: 1; transform: translate(0.8px, -1.6px); } }
+  @keyframes fig-blink { 0%,94%,100% { transform: scaleY(1); } 97% { transform: scaleY(0.1); } }
+  @keyframes fig-type { 0% { transform: rotate(-4.5deg); } 50% { transform: rotate(4.5deg); } }
+  @keyframes fig-tap { 0% { transform: rotate(-9deg); } 50% { transform: rotate(9deg); } }
+  @keyframes fig-rise { 0%,40%,100% { transform: translateY(0); } 12% { transform: translateY(-2.6px); } 26% { transform: translateY(-0.7px); } }
+  @keyframes fig-wave { 0%,40%,100% { transform: rotate(0deg); } 7%,23% { transform: rotate(-15deg); } 15%,31% { transform: rotate(13deg); } }
+  @keyframes fig-alert { 0%,22%,100% { transform: scale(1); } 9% { transform: scale(1.16); } }
+  @keyframes fig-steam { 0% { transform: translateY(2px); opacity: 0; } 30% { transform: translate(0.7px, -0.4px); opacity: 1; } 60% { transform: translate(-0.7px, -2.4px); opacity: 0.7; } 100% { transform: translate(0.4px, -5px); opacity: 0; } }
+  @keyframes fig-sweat { 0% { opacity: 0; transform: translateY(-1px); } 14%,62% { opacity: 1; } 86%,100% { opacity: 0; transform: translateY(7px); } }
+
+  /* The zZ is pale for a dark wall; on a light one it is dark. */
+  [data-theme-mode="light"] .fig .fig-z-ink { stroke: #5a6fa6; }
+  [data-theme-mode="light"] .fig .fig-z-edge { stroke: #fff; stroke-opacity: 0.85; }
+  @media (prefers-reduced-motion: reduce) {
+    .fig, .fig *, .fig-steam { animation: none !important; }
+  }
+`;
+
+const INK = "#2e2a33";
+const BLUSH = "#ff5f73";
+
+type Pt = readonly [number, number];
+
+/** A group that the stylesheet turns or scales about (x, y). The motion class
+ *  sits on a group whose own origin is that point, so it needs no
+ *  transform-origin, and with no stylesheet the drawing stands as drawn. */
+function Pivot({
+  x,
+  y,
+  className,
+  children,
+}: {
+  x: number;
+  y: number;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  if (!className) return <>{children}</>;
+  return (
+    <g transform={`translate(${x} ${y})`}>
+      <g className={className}>
+        <g transform={`translate(${-x} ${-y})`}>{children}</g>
+      </g>
+    </g>
+  );
+}
+
+/** One arm, joined at the shoulder: the upper arm in the sleeve's colour, the
+ *  forearm bare (or sleeved, for a uniform), and the hand. The forearm and the
+ *  hand turn together about the elbow. A soft dark edge under each part keeps
+ *  an arm readable over a torso of the same colour. */
+function Arm({
+  s,
+  e,
+  h,
+  sleeve,
+  skin,
+  hand,
+  long,
+  motion,
+  open = false,
+  attrs,
+}: {
+  s: Pt;
+  e: Pt;
+  h: Pt;
+  sleeve: string;
+  skin: string;
+  /** The hand's colour: the skin, a paw or a glove. Null: no hand, for a
+   *  hand that moves on its own. */
+  hand: string | null;
+  long: boolean;
+  motion?: string;
+  /** An open hand, a little larger, for a wave. */
+  open?: boolean;
+  attrs?: Record<string, string>;
+}) {
+  const upper = `M${s[0]} ${s[1]} L${e[0]} ${e[1]}`;
+  const lower = `M${e[0]} ${e[1]} L${h[0]} ${h[1]}`;
+  const r = 2.4;
+  // An open hand is a mitten along the forearm, its thumb on the side of the
+  // body.
+  const len = Math.hypot(h[0] - e[0], h[1] - e[1]) || 1;
+  const ux = (h[0] - e[0]) / len;
+  const uy = (h[1] - e[1]) / len;
+  const turn = (Math.atan2(uy, ux) * 180) / Math.PI;
+  const side = h[0] > 26 ? 1 : -1;
+  return (
+    <g strokeLinecap="round" fill="none" {...attrs}>
+      <path d={upper} stroke="#000" strokeOpacity=".16" strokeWidth="5.8" />
+      <path d={upper} stroke={sleeve} strokeWidth="4.8" />
+      <Pivot x={e[0]} y={e[1]} className={motion}>
+        <path d={lower} stroke="#000" strokeOpacity=".16" strokeWidth="4.8" />
+        <path
+          d={lower}
+          stroke={long ? sleeve : skin}
+          strokeWidth={long ? 4.4 : 3.8}
+        />
+        {hand === null ? null : open ? (
+          <>
+            <circle
+              cx={h[0] - ux * 0.9 + uy * side * 2.9}
+              cy={h[1] - uy * 0.9 - ux * side * 2.9}
+              r={1.35}
+              fill={hand}
+              stroke="#000"
+              strokeOpacity=".12"
+              strokeWidth=".5"
+            />
+            <rect
+              x={h[0] - 2.9}
+              y={h[1] - 3}
+              width={7.2}
+              height={6}
+              rx={3}
+              transform={`rotate(${turn.toFixed(1)} ${h[0]} ${h[1]})`}
+              fill={hand}
+              stroke="#000"
+              strokeOpacity=".12"
+              strokeWidth=".5"
+            />
+          </>
+        ) : (
+          <rect
+            x={h[0] - r}
+            y={h[1] - r}
+            width={r * 2}
+            height={r * 2}
+            rx={r}
+            fill={hand}
+            stroke="#000"
+            strokeOpacity=".12"
+            strokeWidth=".5"
+          />
+        )}
+      </Pivot>
+    </g>
+  );
+}
+
+/** Standing legs with shoes; the soles stand on CHARACTER_GEOMETRY.feetY. */
+function Legs({ legs, shoes }: { legs: string; shoes: string }) {
+  const y = CHARACTER_GEOMETRY.feetY;
+  return (
+    <g>
+      {/* Where the shoes touch the ground. */}
+      <ellipse
+        cx={26}
+        cy={y + 0.6}
+        rx={11.5}
+        ry={2.6}
+        fill="#000"
+        opacity=".1"
+      />
+      <ellipse
+        cx={26}
+        cy={y + 0.6}
+        rx={8.6}
+        ry={1.8}
+        fill="#000"
+        opacity=".14"
+      />
+      <rect x={18.4} y={50} width={15.2} height={5} rx={1.6} fill={legs} />
+      <rect
+        x={18.4}
+        y={51}
+        width={6.3}
+        height={y - 52.4}
+        rx={1.4}
+        fill={legs}
+      />
+      <rect
+        x={27.3}
+        y={51}
+        width={6.3}
+        height={y - 52.4}
+        rx={1.4}
+        fill={legs}
+      />
+      <path d="M26 53.4 V60" stroke="#000" strokeOpacity=".22" />
+      <path
+        d={`M17.2 ${y + 0.4} Q16.8 ${y - 3.4} 21.4 ${y - 3.4} Q25.3 ${y - 3.4} 25.1 ${y + 0.4} Z M26.9 ${y + 0.4} Q26.7 ${y - 3.4} 30.6 ${y - 3.4} Q35.2 ${y - 3.4} 34.8 ${y + 0.4} Z`}
+        fill={shoes}
+      />
+      <path
+        d={`M18.6 ${y - 2.2} Q20 ${y - 2.9} 21.6 ${y - 2.7} M28.4 ${y - 2.7} Q30 ${y - 2.9} 31.4 ${y - 2.2}`}
+        fill="none"
+        stroke="white"
+        strokeOpacity=".2"
+        strokeWidth=".7"
+        strokeLinecap="round"
+      />
+    </g>
+  );
+}
+
+/** The lower legs of a sitting figure: the feet come out from under the
+ *  body. A desk hides them; a home seat and the back room do not. */
+function SeatedLegs({ legs, shoes }: { legs: string; shoes: string }) {
+  return (
+    <g>
+      <ellipse cx={26} cy={64.6} rx={11} ry={2.3} fill="#000" opacity=".12" />
+      <rect x={18.2} y={54} width={6.4} height={8.4} rx={1.4} fill={legs} />
+      <rect x={27.4} y={54} width={6.4} height={8.4} rx={1.4} fill={legs} />
+      <path
+        d="M17 64.6 Q16.6 60.8 21.2 60.8 Q25.2 60.8 25 64.6 Z M27 64.6 Q26.8 60.8 30.8 60.8 Q35.4 60.8 35 64.6 Z"
+        fill={shoes}
+      />
+    </g>
+  );
+}
+
+/** The soft shade and the lit shoulder every torso has, uniform or not. */
+function TorsoShading({ seated }: { seated: boolean }) {
+  return seated ? (
+    <>
+      <path
+        d="M32.6 44.6 Q37.8 47.4 37 58.6 Q33.6 59.6 30.4 60 Q33.4 52 31.4 44.2 Z"
+        fill="#000"
+        opacity=".12"
+      />
+      <path
+        d="M17.6 48.6 Q18.6 46.2 20.8 45.4"
+        fill="none"
+        stroke="white"
+        strokeOpacity=".3"
+        strokeLinecap="round"
+      />
+    </>
+  ) : (
+    <>
+      <path
+        d="M30.4 36.4 Q35.6 36.4 35.6 42 L34.9 51.6 Q34.8 53 33.4 53 H29.4 Q32.2 45 30.4 36.4 Z"
+        fill="#000"
+        opacity=".12"
+      />
+      <path
+        d="M18.2 40.4 Q18.8 38.2 21 37.8"
+        fill="none"
+        stroke="white"
+        strokeOpacity=".3"
+        strokeLinecap="round"
+      />
+    </>
+  );
+}
+
+/** The office chair of an agent at a desk, behind the figure. */
+function Chair({ top }: { top: number }) {
+  return (
+    <g data-chair="">
+      <rect
+        x={11.6}
+        y={top}
+        width={28.8}
+        height={64 - top}
+        rx={6}
+        fill="#262c3f"
+      />
+      <rect
+        x={13.2}
+        y={top + 1.4}
+        width={25.6}
+        height={61 - top}
+        rx={4.8}
+        fill="#394160"
+      />
+      <path
+        d={`M16 ${top + 3.6} Q26 ${top + 1.6} 36 ${top + 3.6}`}
+        fill="none"
+        stroke="white"
+        strokeOpacity=".14"
+        strokeLinecap="round"
+      />
+    </g>
+  );
+}
+
+type Mood =
+  /** Eyes open, a small smile: the portrait and a chat between turns. */
+  | "awake"
+  /** Wide eyes and an open smile: waiting for the member. */
+  | "happy"
+  /** Eyes on the screen, mouth set: mid-turn. */
+  | "focus"
+  /** The same under a long stretch of work: worried brows, a tight mouth. */
+  | "strain"
+  /** Eyes down at a phone or a laptop. */
+  | "down"
+  | "asleep"
+  /** The same with the head back and the mouth open. */
+  | "snore"
+  | "error";
+
+/** The brows, drawn under the hair and the hat, which may cover them. */
+function Brows({ mood }: { mood: Mood }) {
+  let d: string;
+  switch (mood) {
+    case "happy":
+      d = "M-5.7 -2.9 Q-4 -4 -2.4 -3.1 M2.4 -3.1 Q4 -4 5.7 -2.9";
+      break;
+    case "focus":
+    case "down":
+      d = "M-5.8 -2.7 L-2.5 -2.2 M2.5 -2.2 L5.8 -2.7";
+      break;
+    case "strain":
+    case "error":
+      d = "M-5.8 -1.9 L-2.5 -3.1 M2.5 -3.1 L5.8 -1.9";
+      break;
+    case "awake":
+      d = "M-5.6 -2.6 Q-4 -3.4 -2.5 -2.7 M2.5 -2.7 Q4 -3.4 5.6 -2.6";
+      break;
+    default:
+      return null;
+  }
+  return (
+    <path
+      d={d}
+      fill="none"
+      stroke={INK}
+      strokeOpacity=".6"
+      strokeWidth=".8"
+      strokeLinecap="round"
+    />
+  );
+}
+
+/** The eyes and the mouth of a pose, around the head centre. They sit at
+ *  (+-4, +1), where every animal head keeps its fur light. */
+function Face({
+  mood,
+  eyesAttr,
+  motion,
+  muzzle,
+  lids,
+}: {
+  mood: Mood;
+  /** An animal head: the mouth sits lower and smaller, under the nose. */
+  muzzle: boolean;
+  /** The colour of the closed eyes. */
+  lids: string;
+  /** Mark the eyes for a chat's stylesheet, which blinks them. */
+  eyesAttr?: boolean;
+  motion: boolean;
+}) {
+  const eyeX = [-4, 4];
+  let eyes: React.ReactNode;
+  if (mood === "asleep" || mood === "snore") {
+    eyes = (
+      <path
+        d="M-5.7 .8 Q-4 2.5 -2.3 .8 M2.3 .8 Q4 2.5 5.7 .8"
+        fill="none"
+        stroke={lids}
+        strokeWidth="1"
+        strokeLinecap="round"
+      />
+    );
+  } else if (mood === "error") {
+    eyes = (
+      <path
+        d="M-5.6 -.8 L-2.4 2.6 M-2.4 -.8 L-5.6 2.6 M2.4 -.8 L5.6 2.6 M5.6 -.8 L2.4 2.6"
+        fill="none"
+        stroke="#d1344a"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    );
+  } else {
+    const [dx, dy, rx, ry] =
+      mood === "happy"
+        ? [0, 0, 1.65, 2.05]
+        : mood === "focus" || mood === "strain"
+          ? [-0.6, 0.5, 1.5, 1.8]
+          : mood === "down"
+            ? [0, 1.6, 1.5, 1.65]
+            : [0, 0, 1.55, 1.95];
+    const open = (
+      <>
+        {eyeX.map((x) => (
+          <ellipse key={x} cx={x + dx} cy={1 + dy} rx={rx} ry={ry} fill={INK} />
+        ))}
+        {eyeX.map((x) => (
+          <circle
+            key={x}
+            cx={x + dx + 0.55}
+            cy={1 + dy - 0.7}
+            r={mood === "happy" ? 0.7 : 0.6}
+            fill="white"
+          />
+        ))}
+      </>
+    );
+    // The lids close about the eye line.
+    const blinking = (
+      <Pivot x={dx} y={1 + dy} className="fig-blink">
+        {open}
+      </Pivot>
+    );
+    eyes = motion ? blinking : open;
+  }
+  let mouth: React.ReactNode;
+  switch (mood) {
+    case "happy":
+      mouth = (
+        <>
+          <path
+            d="M-3.1 4.5 Q0 9 3.1 4.5 Z"
+            fill="#6b2a36"
+            stroke={INK}
+            strokeWidth=".6"
+            strokeLinejoin="round"
+          />
+          <path d="M-1.5 6.5 Q0 7.6 1.5 6.5 Q0 5.9 -1.5 6.5 Z" fill="#f08a96" />
+        </>
+      );
+      break;
+    case "asleep":
+      mouth = <ellipse cy="6" rx=".95" ry="1.15" fill={INK} opacity=".85" />;
+      break;
+    case "snore":
+      mouth = <ellipse cy="6.2" rx="1.7" ry="2" fill="#6b2a36" />;
+      break;
+    case "error":
+      mouth = (
+        <path
+          d="M-3.6 6.4 Q-1.8 4.4 0 6.2 Q1.8 8 3.6 6"
+          fill="none"
+          stroke="#d1344a"
+          strokeWidth="1"
+          strokeLinecap="round"
+        />
+      );
+      break;
+    case "strain":
+      mouth = (
+        <path
+          d="M-2.2 6.2 Q-1.1 5.2 0 6.2 Q1.1 7.2 2.2 6.2"
+          fill="none"
+          stroke={INK}
+          strokeWidth=".9"
+          strokeLinecap="round"
+        />
+      );
+      break;
+    case "focus":
+    case "down":
+      mouth = (
+        <path
+          d="M-1.7 6 Q0 6.7 1.7 6"
+          fill="none"
+          stroke={INK}
+          strokeWidth=".9"
+          strokeLinecap="round"
+        />
+      );
+      break;
+    default:
+      mouth = (
+        <path
+          d="M-2.8 5 Q0 7.6 2.8 5"
+          fill="none"
+          stroke={INK}
+          strokeWidth=".95"
+          strokeLinecap="round"
+        />
+      );
+  }
+  return (
+    <>
+      {eyesAttr ? <g data-eyes="">{eyes}</g> : eyes}
+      {muzzle ? <g transform="translate(0 2.1) scale(.8)">{mouth}</g> : mouth}
+    </>
+  );
+}
+
 /** Sweat at the temples of an agent that has worked for a long stretch. Two
- *  drops that slide down and fade, out of step with each other. Drawn as
- *  paths, not a glyph: iOS Safari draws a sweat emoji in its own colours. */
+ *  drops that slide down and fade; the stylesheet moves them as one group, and
+ *  without it they rest at the temples. Drawn as paths, not a glyph: iOS Safari draws a sweat emoji in its
+ *  own colours. */
 function SweatDrops({ headCx, headCy }: { headCx: number; headCy: number }) {
   const drops = [
-    { x: headCx + 12, y: headCy - 4, begin: "0s" },
-    { x: headCx - 12, y: headCy - 1, begin: "0.8s" },
+    { x: headCx + 12, y: headCy - 4 },
+    { x: headCx - 12, y: headCy - 1 },
   ];
   return (
-    <g data-sweat>
+    <g data-sweat className="fig-sweat">
       {drops.map((d) => (
         <g key={d.x} transform={`translate(${d.x} ${d.y}) scale(1.25)`}>
-          <g opacity="0">
-            <path
-              d="M0 -3.2 Q2.4 0.4 0 2 Q-2.4 0.4 0 -3.2 Z"
-              fill="#9fd8ff"
-              stroke="#5aa9dc"
-              strokeWidth=".5"
-            />
-            <path
-              d="M-.6 -.6 Q-.9 .5 -.2 1"
-              fill="none"
-              stroke="white"
-              strokeOpacity=".8"
-              strokeWidth=".5"
-              strokeLinecap="round"
-            />
-            <animateTransform
-              attributeName="transform"
-              type="translate"
-              values="0 0;0 7"
-              dur="1.6s"
-              begin={d.begin}
-              repeatCount="indefinite"
-            />
-            <animate
-              attributeName="opacity"
-              values="0;1;1;0"
-              keyTimes="0;0.15;0.7;1"
-              dur="1.6s"
-              begin={d.begin}
-              repeatCount="indefinite"
-            />
-          </g>
+          <path
+            d="M0 -3.2 Q2.4 0.4 0 2 Q-2.4 0.4 0 -3.2 Z"
+            fill="#9fd8ff"
+            stroke="#5aa9dc"
+            strokeWidth=".5"
+          />
+          <path
+            d="M-.6 -.6 Q-.9 .5 -.2 1"
+            fill="none"
+            stroke="white"
+            strokeOpacity=".8"
+            strokeWidth=".5"
+            strokeLinecap="round"
+          />
         </g>
       ))}
     </g>
   );
+}
+
+/** The zZ of a sleeping agent. Paths, so every platform draws the same
+ *  letter. The three letters move as one group: each moving part of a figure
+ *  costs the browser time in every frame, also while it rests. */
+function Zzz({ dx = 0, dy = 0 }: { dx?: number; dy?: number }) {
+  const zs = [
+    { x: 37, y: 24.6, s: 6, n: 1 },
+    { x: 44.4, y: 15.4, s: 4.8, n: 2 },
+    { x: 50.2, y: 8, s: 3.8, n: 3 },
+  ];
+  return (
+    <g
+      data-zzz=""
+      className="fig-z"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {zs.map(({ x, y, s, n }) => {
+        const path = `M${x + dx} ${y + dy} h${s} l${-s} ${s} h${s}`;
+        return (
+          <g key={n}>
+            <path
+              className="fig-z-edge"
+              d={path}
+              stroke="#18203a"
+              strokeOpacity=".45"
+              strokeWidth={s * 0.3 + 1.1}
+            />
+            <path
+              className="fig-z-ink"
+              d={path}
+              stroke="#cfe0ff"
+              strokeWidth={s * 0.3}
+            />
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
+/** The arms of an agent that types at its desk, in the desk's own units:
+ *  DeskSprite draws them on its keyboard, under the monitor. The hands tap in
+ *  turn: the pair rocks about its middle. */
+export function DeskArms({ outfit }: { outfit: AgentOutfit }) {
+  const animal = animalOf(outfit.animal);
+  const skin = animal ? ANIMAL_PAW[animal] : (outfit.skin ?? "#FFD5B8");
+  const costume = costumeOf(outfit.costume);
+  const hand = COSTUME_GLOVES[costume] ?? skin;
+  const arm = (s: Pt, e: Pt, h: Pt) => (
+    <Arm
+      s={s}
+      e={e}
+      h={h}
+      sleeve={COSTUME_COLORS[costume] ?? outfit.color}
+      skin={skin}
+      hand={null}
+      long={costume !== "none"}
+    />
+  );
+  const L: Pt = [103.6, 38.4];
+  const R: Pt = [115.4, 43.6];
+  return (
+    <g className="fig" data-desk-arms="">
+      {arm([96.3, 21.6], [93.6, 31], L)}
+      {arm([111.7, 21.6], [119.4, 31.6], R)}
+      <Pivot x={(L[0] + R[0]) / 2} y={(L[1] + R[1]) / 2} className="fig-tap">
+        {[L, R].map(([x, y]) => (
+          <ellipse
+            key={x}
+            cx={x}
+            cy={y}
+            rx={2.7}
+            ry={2.3}
+            fill={hand}
+            stroke="#000"
+            strokeOpacity=".16"
+            strokeWidth=".5"
+          />
+        ))}
+      </Pivot>
+    </g>
+  );
+}
+
+/** A figure's own start and its own pace, out of step with every other. */
+export function figureMotion(seed: string): React.CSSProperties {
+  return {
+    "--fig-d": `${(-spread(seed, 7) * 9).toFixed(2)}s`,
+    "--fig-k": (0.88 + spread(seed, 13) * 0.24).toFixed(3),
+  } as React.CSSProperties;
+}
+
+/** A number in [0, 1) from a string, spread so that neighbours in a count
+ *  (React's ids) land far apart. */
+function spread(text: string, salt: number): number {
+  let h = salt;
+  for (let i = 0; i < text.length; i++)
+    h = (h * 31 + text.charCodeAt(i)) % 104729;
+  return (h * 0.6180339887) % 1;
 }
 
 export function Character({
@@ -521,9 +1143,10 @@ export function Character({
   sweating = false,
   headCrop,
   backgroundCount = 0,
-  seated = false,
   phone = false,
   chat = false,
+  chair = false,
+  seat,
 }: {
   state: AgentState;
   outfit: AgentOutfit;
@@ -538,8 +1161,8 @@ export function Character({
   /** Background work the session runs: in the idle pose a ring replaces the
    *  zZ, in the waiting pose it sits beside the raised hand. */
   backgroundCount?: number;
-  /** On a home seat nothing hides the legs, so the idle pose draws them too. */
-  seated?: boolean;
+  /** Where an idle agent sleeps, when no desk stands in front of it. */
+  seat?: SleepSeat;
   /** Mid-turn, the agent works on a phone instead of typing at a screen: a
    *  home seat has no monitor. */
   phone?: boolean;
@@ -547,6 +1170,8 @@ export function Character({
    *  on a laptop. The chat's stylesheet (CHAT_PANEL_CSS) moves the parts and
    *  shows one of the two right arms. */
   chat?: boolean;
+  /** At a desk: the back of the agent's office chair, behind the figure. */
+  chair?: boolean;
 }) {
   // An animal head replaces the skin, the hair and the beard, and its paw
   // colour paints the arms and hands. A hat would cover its ears, so only a
@@ -555,32 +1180,13 @@ export function Character({
   const skin = animal ? ANIMAL_PAW[animal] : (outfit.skin ?? "#FFD5B8");
   const costume = costumeOf(outfit.costume);
   const bc = COSTUME_COLORS[costume] ?? outfit.color;
+  const [legColor, shoeColor] = COSTUME_LEGS[costume];
+  const long = costume !== "none";
+  const hand = COSTUME_GLOVES[costume] ?? skin;
   const hair = outfit.hair;
   const hairStyle = outfit.hairStyle ?? "short";
   const beard = outfit.beard ?? "none";
   const vs = visualState(state);
-  // Each pose has its own head centre.
-  const headAndHair = (hCx: number, hCy: number, ry: number) =>
-    animal ? (
-      <AnimalHead animal={animal} headCx={hCx} headCy={hCy} />
-    ) : (
-      <>
-        <ellipse cx={hCx} cy={hCy} rx={10} ry={ry} fill={skin} />
-        <Hair style={hairStyle} color={hair} headCx={hCx} headCy={hCy} />
-      </>
-    );
-  const headwear = (hCx: number, hCy: number) =>
-    costume === "none" || costume === "doctor" ? (
-      animal ? null : (
-        <Hat type={outfit.hat} color={outfit.color} headCx={hCx} headCy={hCy} />
-      )
-    ) : (
-      <CostumeHead costume={costume} headCx={hCx} headCy={hCy} />
-    );
-  const beardOrNone = (hCx: number, hCy: number) =>
-    animal ? null : (
-      <Beard type={beard} color={hair} headCx={hCx} headCy={hCy} />
-    );
   // One pair of ids per mounted character. Every copy of the face light is
   // painted from the same two definitions, so a single shared id would draw
   // the same picture - until the character that happens to own it leaves the
@@ -588,8 +1194,285 @@ export function Character({
   const uid = useId();
   const faceLightId = `face-light-${uid}`;
   const faceClipId = `face-clip-${uid}`;
+  // The office stylesheet (FIGURE_CSS) moves the parts. A portrait stands
+  // still, and a chat has its own stylesheet for its two poses.
+  const motion = !portrait && !headCrop && !(chat && vs !== "error");
+  const m = (className: string) => (motion ? className : undefined);
+  const onNeck = outfit.accessory === "tie" || outfit.accessory === "bow_tie";
 
-  const wrap = (children: React.ReactNode, anim?: React.CSSProperties) =>
+  /** The head of a pose: every part of it in one group around its centre, so
+   *  it tilts and moves as one. `lit` adds the screen light of the working
+   *  pose. */
+  const head = (
+    hCx: number,
+    hCy: number,
+    mood: Mood,
+    {
+      tilt = 0,
+      lit = false,
+      eyesAttr = false,
+    }: {
+      tilt?: number;
+      lit?: boolean;
+      eyesAttr?: boolean;
+    } = {},
+  ) => (
+    <g
+      transform={
+        tilt
+          ? `translate(${hCx} ${hCy}) rotate(${tilt})`
+          : `translate(${hCx} ${hCy})`
+      }
+    >
+      {animal ? (
+        <AnimalHead
+          animal={animal}
+          headCx={0}
+          headCy={0}
+          asleep={mood === "asleep" || mood === "snore"}
+        />
+      ) : (
+        <>
+          <circle cx={-9.7} cy={1.4} r={2.1} fill={skin} />
+          <circle cx={9.7} cy={1.4} r={2.1} fill={skin} />
+          <path
+            d="M-10.3 .6 Q-9 1.4 -10 2.6 M10.3 .6 Q9 1.4 10 2.6"
+            fill="none"
+            stroke="#000"
+            strokeOpacity=".2"
+            strokeWidth=".7"
+            strokeLinecap="round"
+          />
+          <ellipse rx={10} ry={10} fill={skin} />
+          <path
+            d="M9.4 3.4 Q8 9.4 0 10 Q6 8.6 9.4 3.4 Z M-9.4 3.4 Q-8 9.4 0 10 Q-6 8.6 -9.4 3.4 Z"
+            fill="#000"
+            opacity=".1"
+          />
+        </>
+      )}
+      {lit && (
+        <ellipse
+          data-face-light
+          rx={10}
+          ry={10}
+          fill={`url(#${faceLightId})`}
+          clipPath={`url(#${faceClipId})`}
+          style={animal ? { mixBlendMode: "plus-lighter" } : undefined}
+        />
+      )}
+      {!animal && (
+        <>
+          <Brows mood={mood} />
+          <ellipse
+            cx={-6.4}
+            cy={4.5}
+            rx={2}
+            ry={1.25}
+            fill={BLUSH}
+            opacity={mood === "strain" ? 0.42 : 0.24}
+          />
+          <ellipse
+            cx={6.4}
+            cy={4.5}
+            rx={2}
+            ry={1.25}
+            fill={BLUSH}
+            opacity={mood === "strain" ? 0.42 : 0.24}
+          />
+          <Hair style={hairStyle} color={hair} headCx={0} headCy={0} />
+        </>
+      )}
+      {costume === "none" || costume === "doctor" ? (
+        animal ? null : (
+          <Hat type={outfit.hat} color={outfit.color} headCx={0} headCy={0} />
+        )
+      ) : (
+        <CostumeHead costume={costume} headCx={0} headCy={0} />
+      )}
+      {!onNeck && <Accessory type={outfit.accessory} headCx={0} headCy={0} />}
+      <Face
+        mood={mood}
+        eyesAttr={eyesAttr}
+        motion={motion}
+        muzzle={animal !== null}
+        lids={animal && DARK_EYE_FUR.has(animal) ? "#cdcac4" : INK}
+      />
+      {!animal && <Beard type={beard} color={hair} headCx={0} headCy={0} />}
+    </g>
+  );
+  /** A tie or a bow tie hangs from the neck: it stays with the body when the
+   *  head moves. Placed from the head centre of the pose, as the picker's
+   *  other accessories are. */
+  const neckwear = (hCx: number, hCy: number) =>
+    onNeck ? (
+      <Accessory type={outfit.accessory} headCx={hCx} headCy={hCy} />
+    ) : null;
+  /** The standing torso with its neck: shirt, shade, and the uniform. */
+  const torso = (
+    <>
+      <rect x={23.4} y={32} width={5.2} height={6.4} rx={2} fill={skin} />
+      <path d={TORSO_STANDING} fill={bc} />
+      {costume === "none" && (
+        <path
+          d="M22.2 36.4 Q26 40.2 29.8 36.4 Z"
+          fill={skin}
+          stroke="#000"
+          strokeOpacity=".2"
+          strokeWidth=".9"
+          strokeLinejoin="round"
+        />
+      )}
+      <rect
+        x={23.4}
+        y={34.4}
+        width={5.2}
+        height={2.4}
+        fill="#000"
+        opacity=".14"
+      />
+      <TorsoShading seated={false} />
+      <CostumeBody costume={costume} seated={false} />
+    </>
+  );
+  /** The same from behind and above, bent over a table: no neck. */
+  const shirt = (
+    <>
+      <path d={TORSO_STANDING} fill={bc} />
+      <TorsoShading seated={false} />
+      <CostumeBody costume={costume} seated={false} />
+    </>
+  );
+  const arm = (
+    s: Pt,
+    e: Pt,
+    h: Pt,
+    more: {
+      motion?: string;
+      open?: boolean;
+      attrs?: Record<string, string>;
+    } = {},
+  ) => (
+    <Arm
+      s={s}
+      e={e}
+      h={h}
+      sleeve={bc}
+      skin={skin}
+      hand={hand}
+      long={long}
+      motion={more.motion && m(more.motion)}
+      open={more.open}
+      attrs={more.attrs}
+    />
+  );
+  const L: Pt = [18.3, 39.6];
+  const R: Pt = [33.7, 39.6];
+
+  /** A folded leg: thigh, shin and shoe. */
+  const leg = (hip: Pt, knee: Pt, foot: Pt, toe: number) => {
+    const d = `M${hip[0]} ${hip[1]} L${knee[0]} ${knee[1]} L${foot[0]} ${foot[1]}`;
+    return (
+      <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+        <path d={d} stroke="#000" strokeOpacity=".18" strokeWidth={7.6} />
+        <path d={d} stroke={legColor} strokeWidth={6.4} />
+        <g transform={`translate(${foot[0]} ${foot[1]}) rotate(${toe})`}>
+          <path
+            d="M-3.4 2.6 V-1 Q-3.4 -3.6 -.4 -3.6 Q5.6 -3.4 5.6 .4 V2.6 Z"
+            fill={shoeColor}
+          />
+        </g>
+      </g>
+    );
+  };
+
+  /** An agent asleep with no desk in front of it, and where its head is. The
+   *  numbers stand on the seats that ui/office/skins/home/HomeSpot.tsx draws
+   *  and on the place it gives an idle agent there (characterAt). */
+  const sleeping = (on: SleepSeat): { body: React.ReactNode; at: Pt } => {
+    if (on === "armchair") {
+      // Sunk into the seat: the head over the backrest's top, which is up and
+      // to the right, the legs out over the front edge.
+      return {
+        at: [35.7, 26.2],
+        body: (
+          <>
+            {leg([26, 50], [9, 59], [5, 74], 160)}
+            {leg([20, 50], [2, 55], [-3, 70], 160)}
+            <g transform="translate(23 50) rotate(28) translate(-26 -52)">
+              {torso}
+              {neckwear(26, 25)}
+              {arm(L, [14.6, 46.4], [22.8, 48.6])}
+              {arm(R, [37.4, 46.4], [29.4, 49.4])}
+              {head(26, 25, "snore", { tilt: 14 })}
+            </g>
+          </>
+        ),
+      };
+    }
+    if (on === "chair") {
+      // On the chair at the table, the head on the folded arms. The figure is
+      // over the table here, so what the table hides is cut at its edge.
+      const at: Pt = [59, 47];
+      return {
+        at,
+        body: (
+          <>
+            <defs>
+              <clipPath id={`table-${uid}`}>
+                <path d="M-30 -30 H110 V24 L-30 94 Z" />
+              </clipPath>
+            </defs>
+            <g clipPath={`url(#table-${uid})`}>
+              {leg([29, 56], [48, 65], [48, 84], 20)}
+              <g transform="translate(33 57) rotate(48) translate(-26 -52)">
+                {shirt}
+              </g>
+            </g>
+            {arm([43, 45], [57, 54], [72, 50])}
+            {head(at[0], at[1], "asleep", { tilt: 62 })}
+            {arm([39, 51], [50, 61], [64, 58])}
+          </>
+        ),
+      };
+    }
+    // On its side: the standing figure laid down; its right side, x over 26, is
+    // then the side it lies on. The picture is narrow, so on the floor it lies
+    // smaller and with its knees bent.
+    const floor = on === "floor";
+    const at: Pt = floor ? [37, 51] : [40, 37];
+    return {
+      at,
+      body: (
+        <>
+          {floor && (
+            <ellipse cx={24} cy={62} rx={21} ry={3} fill="#000" opacity=".16" />
+          )}
+          <g
+            transform={
+              floor
+                ? "translate(37 51) rotate(84) scale(.82) translate(-26 -25)"
+                : "translate(40 37) rotate(63) translate(-26 -25)"
+            }
+          >
+            {floor
+              ? leg([30, 51], [38, 58], [32, 68], 90)
+              : leg([30, 51], [37, 62], [32, 76], 90)}
+            {torso}
+            {floor
+              ? leg([22.6, 51], [31, 60], [22, 68], 90)
+              : leg([22.6, 51], [29, 64], [22, 78], 90)}
+            {neckwear(26, 25)}
+            {arm(R, [41, 35], [37.4, 28.6])}
+            {head(26, 25, "asleep", { tilt: -10 })}
+            {arm(L, [19.6, 48], [29.4, 50.6])}
+          </g>
+        </>
+      ),
+    };
+  };
+
+  const wrap = (children: React.ReactNode) =>
     headCrop ? (
       <svg
         xmlns="http://www.w3.org/2000/svg"
@@ -608,7 +1491,13 @@ export function Character({
         height={height}
         viewBox={`0 0 ${CHARACTER_GEOMETRY.width} ${CHARACTER_GEOMETRY.height}`}
         overflow="visible"
-        style={{ filter: "drop-shadow(0 3px 4px rgba(0,0,0,0.35))", ...anim }}
+        // The state in the class: the stylesheet moves the whole figure by
+        // it (the breath, the hop of a wave, the shudder of an error) and
+        // starts a short settle each time the pose changes.
+        className={m(
+          `fig fig-in-${vs === "waiting_for_response" ? "waiting" : vs}${chair ? " fig-at-desk" : ""}`,
+        )}
+        style={motion ? figureMotion(uid) : undefined}
       >
         {children}
       </svg>
@@ -620,90 +1509,41 @@ export function Character({
     const hCx = 26,
       hCy = 25;
     const working = vs === "working";
-    const eyeY = hCy + (working ? 2.5 : 1);
-    const eyes = [hCx - 4, hCx + 4];
     return wrap(
       <>
-        <rect x={18} y={50} width={6} height={12} fill="#444" rx={2} />
-        <rect x={28} y={50} width={6} height={12} fill="#444" rx={2} />
-        {!working && (
-          <>
-            <rect x={12.5} y={38} width={4} height={13} fill={skin} rx={2} />
-            <rect
-              data-rest-arm=""
-              x={35.5}
-              y={38}
-              width={4}
-              height={13}
-              fill={skin}
-              rx={2}
-            />
-          </>
-        )}
-        <rect x={16} y={36} width={20} height={16} fill={bc} rx={3} />
-        <CostumeBody costume={costume} seated={false} />
-        {headAndHair(hCx, hCy, 10)}
-        {headwear(hCx, hCy)}
-        <Accessory type={outfit.accessory} headCx={hCx} headCy={hCy} />
-        <g data-eyes="">
-          {eyes.map((x) => (
-            <circle key={x} cx={x} cy={eyeY} r={1.7} fill="#333" />
-          ))}
-          {eyes.map((x) => (
-            <circle
-              key={x}
-              cx={x + 0.5}
-              cy={eyeY - 0.5}
-              r={0.55}
-              fill="white"
-            />
-          ))}
-        </g>
-        <path
-          d={`M${hCx - 3} ${hCy + 5.5} Q${hCx} ${hCy + 7.5} ${hCx + 3} ${hCy + 5.5}`}
-          stroke="#333"
-          fill="none"
-          strokeWidth={0.8}
-          strokeLinecap="round"
-        />
-        {beardOrNone(hCx, hCy)}
+        <Legs legs={legColor} shoes={shoeColor} />
+        {torso}
+        {neckwear(hCx, hCy)}
+        {head(hCx, hCy, working ? "down" : "awake", { eyesAttr: true })}
         {working ? (
           <g data-laptop="">
-            <rect
-              data-hand=""
-              x={11.5}
-              y={43}
-              width={8}
-              height={4}
-              fill={skin}
-              rx={2}
-            />
-            <rect
-              data-hand=""
-              x={32.5}
-              y={43}
-              width={8}
-              height={4}
-              fill={skin}
-              rx={2}
-            />
+            {arm(L, [15.6, 45], [19.4, 47.6], { attrs: { "data-hand": "" } })}
+            {arm(R, [36.4, 45], [32.6, 47.6], { attrs: { "data-hand": "" } })}
             <rect
               x={17}
-              y={40}
+              y={41}
               width={18}
-              height={11.5}
-              rx={1.5}
+              height={11.4}
+              rx={1.6}
               fill="#35404d"
               stroke="#84909c"
               strokeWidth={0.6}
             />
-            <circle cx={26} cy={45.7} r={1.5} fill="#9fd8ff" />
+            <circle cx={26} cy={46.6} r={1.5} fill="#9fd8ff" />
           </g>
         ) : (
-          <g data-wave-arm="">
-            <rect x={34} y={20} width={4} height={19} fill={skin} rx={2} />
-            <circle cx={36} cy={19} r={4} fill={skin} />
-          </g>
+          <>
+            {arm(L, [15.5, 44.6], [15.2, 50])}
+            {arm(R, [36.5, 44.6], [36.8, 50], {
+              attrs: { "data-rest-arm": "" },
+            })}
+            {/* Raised straight up from the shoulder: the chat's stylesheet
+                turns it outward about (36, 39) and waves it. */}
+            {arm([34.6, 39.6], [36, 31.5], [36, 22.4], {
+              open: true,
+              attrs: { "data-wave-arm": "" },
+            })}
+          </>
         )}
         {working && sweating && <SweatDrops headCx={hCx} headCy={hCy} />}
         {/* On the left: the raised hand is on the right. */}
@@ -717,38 +1557,39 @@ export function Character({
   if (vs === "idle" || portrait) {
     const hCx = 26,
       hCy = 37;
+    const asleep = !portrait;
+    if (asleep && seat) {
+      const { body, at } = sleeping(seat);
+      // The zZ, or the ring of the background work, over the head.
+      return wrap(
+        <>
+          {body}
+          {backgroundCount > 0 ? (
+            <SceneBackgroundMark
+              count={backgroundCount}
+              cx={at[0] + (seat === "floor" ? 4 : 12)}
+              cy={at[1] - 17}
+            />
+          ) : (
+            <Zzz dx={at[0] - (seat === "floor" ? 38 : 28)} dy={at[1] - 37} />
+          )}
+        </>,
+      );
+    }
     const figure = (
       <>
-        {seated && !portrait && (
-          <>
-            <rect x={18} y={55} width={6} height={10} fill="#444" rx={2} />
-            <rect x={28} y={55} width={6} height={10} fill="#444" rx={2} />
-          </>
-        )}
-        <ellipse cx={hCx} cy={50} rx={11} ry={10} fill={bc} />
+        {chair && !portrait && <Chair top={25} />}
+        {!portrait && <SeatedLegs legs={legColor} shoes={shoeColor} />}
+        <path d={TORSO_SEATED} fill={bc} />
+        <TorsoShading seated />
         <CostumeBody costume={costume} seated />
-        {headAndHair(hCx, hCy, 9)}
-        {headwear(hCx, hCy)}
-        <Accessory type={outfit.accessory} headCx={hCx} headCy={hCy} />
-        <line
-          x1={hCx - 6}
-          y1={hCy + 1}
-          x2={hCx - 2}
-          y2={hCy + 1}
-          stroke="#333"
-          strokeWidth={1}
-          strokeLinecap="round"
-        />
-        <line
-          x1={hCx + 2}
-          y1={hCy + 1}
-          x2={hCx + 6}
-          y2={hCy + 1}
-          stroke="#333"
-          strokeWidth={1}
-          strokeLinecap="round"
-        />
-        {beardOrNone(hCx, hCy)}
+        {neckwear(hCx, hCy)}
+        {/* Hands folded in the lap. */}
+        {arm([17.4, 48.4], [16.6, 54.4], [23.4, 56.4])}
+        {arm([34.6, 48.4], [35.4, 54.4], [28.6, 56.4])}
+        {head(hCx, hCy, asleep ? "asleep" : "awake", {
+          tilt: asleep ? 7 : 0,
+        })}
       </>
     );
     if (portrait) return wrap(figure);
@@ -764,74 +1605,7 @@ export function Character({
     return wrap(
       <>
         {figure}
-        <g>
-          <text
-            x="36"
-            y="28"
-            fontSize="14"
-            fill="rgba(200,220,255,0.7)"
-            fontFamily="monospace"
-            fontWeight="bold"
-          >
-            <animate
-              attributeName="y"
-              values="28;22;28"
-              dur="2s"
-              repeatCount="indefinite"
-            />
-            <animate
-              attributeName="opacity"
-              values="0.5;0.9;0.5"
-              dur="2s"
-              repeatCount="indefinite"
-            />
-            z
-          </text>
-          <text
-            x="44"
-            y="18"
-            fontSize="12"
-            fill="rgba(200,220,255,0.6)"
-            fontFamily="monospace"
-            fontWeight="bold"
-          >
-            <animate
-              attributeName="y"
-              values="18;12;18"
-              dur="2.5s"
-              repeatCount="indefinite"
-            />
-            <animate
-              attributeName="opacity"
-              values="0.4;0.8;0.4"
-              dur="2.5s"
-              repeatCount="indefinite"
-            />
-            z
-          </text>
-          <text
-            x="50"
-            y="10"
-            fontSize="10"
-            fill="rgba(200,220,255,0.5)"
-            fontFamily="monospace"
-            fontWeight="bold"
-          >
-            <animate
-              attributeName="y"
-              values="10;4;10"
-              dur="3s"
-              repeatCount="indefinite"
-            />
-            <animate
-              attributeName="opacity"
-              values="0.3;0.7;0.3"
-              dur="3s"
-              repeatCount="indefinite"
-            />
-            z
-          </text>
-        </g>
+        <Zzz />
       </>,
     );
   }
@@ -841,132 +1615,73 @@ export function Character({
       hCy = 25;
     return wrap(
       <>
-        <rect x={16} y={36} width={20} height={16} fill={bc} rx={3} />
-        <CostumeBody costume={costume} seated={false} />
-        <rect
-          x={5}
-          y={28}
-          width={7}
-          height={4}
-          fill={skin}
-          rx={2}
-          transform="rotate(-25 8 30)"
-        />
-        <rect
-          x={40}
-          y={28}
-          width={7}
-          height={4}
-          fill={skin}
-          rx={2}
-          transform="rotate(25 43 30)"
-        />
-        {headAndHair(hCx, hCy, 10)}
-        {headwear(hCx, hCy)}
-        <g stroke="#c33" strokeWidth={1.5} strokeLinecap="round">
-          <line x1={hCx - 6} y1={hCy - 3} x2={hCx - 3} y2={hCy + 1} />
-          <line x1={hCx - 3} y1={hCy - 3} x2={hCx - 6} y2={hCy + 1} />
-          <line x1={hCx + 3} y1={hCy - 3} x2={hCx + 6} y2={hCy + 1} />
-          <line x1={hCx + 6} y1={hCy - 3} x2={hCx + 3} y2={hCy + 1} />
-        </g>
-        <path
-          d={`M${hCx - 4} ${hCy + 6} Q${hCx - 2} ${hCy + 4} ${hCx} ${hCy + 6} Q${hCx + 2} ${hCy + 8} ${hCx + 4} ${hCy + 6}`}
-          stroke="#c33"
-          fill="none"
-          strokeWidth={0.8}
-        />
-        {beardOrNone(hCx, hCy)}
-        <g>
-          <circle cx={42} cy={10} r={8} fill="#E85D75">
-            <animate
-              attributeName="r"
-              values="8;9;8"
-              dur="1s"
-              repeatCount="indefinite"
-            />
-          </circle>
-          <text x={39} y={14} fontSize={11} fill="white" fontWeight="bold">
-            !
-          </text>
-        </g>
-        <rect
-          x={18}
-          y={CHARACTER_GEOMETRY.feetY - 10}
-          width={6}
-          height={10}
-          fill="#444"
-          rx={2}
-        />
-        <rect
-          x={28}
-          y={CHARACTER_GEOMETRY.feetY - 10}
-          width={6}
-          height={10}
-          fill="#444"
-          rx={2}
-        />
+        {chair && <Chair top={30} />}
+        <Legs legs={legColor} shoes={shoeColor} />
+        {torso}
+        {neckwear(hCx, hCy)}
+        {head(hCx, hCy, "error", { tilt: -4 })}
+        {/* Both hands on the head. */}
+        {arm(L, [12, 35.6], [15.4, 27.4], { open: true })}
+        {arm(R, [40, 35.6], [36.6, 27.4], { open: true })}
+        <Pivot x={42} y={10} className={m("fig-alert")}>
+          <circle cx={42} cy={10} r={8} fill="#E85D75" />
+          <circle
+            cx={42}
+            cy={10}
+            r={7.2}
+            fill="none"
+            stroke="white"
+            strokeOpacity=".28"
+            strokeWidth=".9"
+          />
+          <path
+            d="M42 5.4 V11"
+            stroke="white"
+            strokeWidth="2.3"
+            strokeLinecap="round"
+          />
+          <circle cx={42} cy={14.4} r={1.3} fill="white" />
+        </Pivot>
       </>,
-      { animation: "errShake 0.4s ease-in-out infinite" },
     );
   }
 
   if (vs === "waiting_for_response") {
     const hCx = 26,
       hCy = 25;
+    const body = (
+      <>
+        <Legs legs={legColor} shoes={shoeColor} />
+        {torso}
+        {neckwear(hCx, hCy)}
+        {head(hCx, hCy, "happy", { tilt: 3 })}
+        {arm(L, [15.4, 44.6], [15.6, 50])}
+        {/* The raised right arm: the forearm waves about the elbow. */}
+        {arm([34.2, 38.8], [39.8, 33.6], [42.6, 23], {
+          open: true,
+          motion: "fig-wave",
+        })}
+      </>
+    );
     return wrap(
       <>
-        <rect x={16} y={36} width={20} height={16} fill={bc} rx={3} />
-        <CostumeBody costume={costume} seated={false} />
-        {headAndHair(hCx, hCy, 10)}
-        {headwear(hCx, hCy)}
-        <Accessory type={outfit.accessory} headCx={hCx} headCy={hCy} />
-        <circle cx={hCx - 4} cy={hCy + 1} r={1.8} fill="#333" />
-        <circle cx={hCx + 4} cy={hCy + 1} r={1.8} fill="#333" />
-        <circle cx={hCx - 3.5} cy={hCy + 0.5} r={0.6} fill="white" />
-        <circle cx={hCx + 4.5} cy={hCy + 0.5} r={0.6} fill="white" />
-        <path
-          d={`M${hCx - 3} ${hCy + 5} Q${hCx} ${hCy + 7} ${hCx + 3} ${hCy + 5}`}
-          stroke="#333"
-          fill="none"
-          strokeWidth={0.8}
-        />
-        {beardOrNone(hCx, hCy)}
-        <rect x={7} y={40} width={7} height={4} fill={skin} rx={2} />
-        {/* Raised right arm - arm and hand pivot together at the shoulder */}
-        <g>
-          <rect x={34} y={20} width={4} height={19} fill={skin} rx={2} />
-          <circle cx={36} cy={19} r={4} fill={skin} />
-          <animateTransform
-            attributeName="transform"
-            type="rotate"
-            values="-15 36 39;15 36 39;-15 36 39"
-            dur="0.9s"
-            repeatCount="indefinite"
-          />
-        </g>
-        <rect
-          x={18}
-          y={CHARACTER_GEOMETRY.feetY - 10}
-          width={6}
-          height={10}
-          fill="#444"
-          rx={2}
-        />
-        <rect
-          x={28}
-          y={CHARACTER_GEOMETRY.feetY - 10}
-          width={6}
-          height={10}
-          fill="#444"
-          rx={2}
-        />
+        {/* With each wave the figure rises a little. At a desk the chair
+            stays where it is, so the rise is on the body; elsewhere it is on
+            the whole svg. */}
+        {chair ? (
+          <>
+            <Chair top={30} />
+            <g className={m("fig-rise")}>{body}</g>
+          </>
+        ) : (
+          body
+        )}
         {/* Background work still runs: the ring, above and to the right of
             the raised hand, clear of the arm through the whole wave. */}
         {backgroundCount > 0 && (
           <SceneBackgroundMark count={backgroundCount} cx={52} cy={10} />
         )}
       </>,
-      { animation: "waitBounce 2s ease-in-out infinite" },
     );
   }
 
@@ -978,29 +1693,17 @@ export function Character({
       hCy = 26;
     return wrap(
       <>
-        <rect x={16} y={36} width={20} height={16} fill={bc} rx={3} />
-        <CostumeBody costume={costume} seated={false} />
-        {animal ? (
-          <AnimalHead animal={animal} headCx={hCx} headCy={hCy} />
-        ) : (
-          <>
-            <ellipse cx={hCx} cy={hCy} rx={10} ry={10} fill={skin} />
-            <Hair style={hairStyle} color={hair} headCx={hCx} headCy={hCy} />
-          </>
-        )}
-        {headwear(hCx, hCy)}
-        <Accessory type={outfit.accessory} headCx={hCx} headCy={hCy} />
-        {/* Eyes down at the screen */}
-        <circle cx={hCx - 4} cy={hCy + 3} r={1.4} fill="#333" />
-        <circle cx={hCx + 4} cy={hCy + 3} r={1.4} fill="#333" />
-        {beardOrNone(hCx, hCy)}
+        <Legs legs={legColor} shoes={shoeColor} />
+        {torso}
+        {neckwear(hCx, hCy - 1)}
+        {head(hCx, hCy, sweating ? "strain" : "down")}
         {/* Forearms in to the middle, and the phone between the hands */}
-        <rect x={13} y={42} width={9} height={4} fill={skin} rx={2} />
-        <rect x={30} y={42} width={9} height={4} fill={skin} rx={2} />
+        {arm(L, [15.4, 45.4], [21.4, 46.2])}
+        {arm(R, [36.6, 45.4], [30.6, 46.2])}
         <rect
           data-phone=""
           x={21.5}
-          y={37}
+          y={38.6}
           width={9}
           height={11}
           rx={1.5}
@@ -1008,48 +1711,20 @@ export function Character({
           stroke="#111"
           strokeWidth={0.5}
         />
-        <rect x={22.7} y={38.3} width={6.6} height={8} rx={0.8} fill="#9fd3ff">
-          <animate
-            attributeName="opacity"
-            values="0.75;1;0.85;0.75"
-            dur="2.4s"
-            repeatCount="indefinite"
-          />
-        </rect>
-        {/* Thumbs tapping */}
-        <circle cx={22.5} cy={44} r={2} fill={skin}>
-          <animate
-            attributeName="cy"
-            values="44;42.5;44"
-            dur="0.35s"
-            repeatCount="indefinite"
-          />
-        </circle>
-        <circle cx={29.5} cy={44} r={2} fill={skin}>
-          <animate
-            attributeName="cy"
-            values="43;44.5;43"
-            dur="0.35s"
-            repeatCount="indefinite"
-          />
-        </circle>
+        <rect
+          x={22.7}
+          y={39.9}
+          width={6.6}
+          height={8}
+          rx={0.8}
+          fill="#9fd3ff"
+        />
+        {/* Thumbs tapping in turn: the pair rocks about its middle. */}
+        <Pivot x={26} y={45.6} className={m("fig-tap")}>
+          <circle cx={22.6} cy={45.6} r={1.9} fill={hand} />
+          <circle cx={29.4} cy={45.6} r={1.9} fill={hand} />
+        </Pivot>
         {sweating && <SweatDrops headCx={hCx} headCy={hCy} />}
-        <rect
-          x={18}
-          y={CHARACTER_GEOMETRY.feetY - 10}
-          width={6}
-          height={10}
-          fill="#444"
-          rx={2}
-        />
-        <rect
-          x={28}
-          y={CHARACTER_GEOMETRY.feetY - 10}
-          width={6}
-          height={10}
-          fill="#444"
-          rx={2}
-        />
       </>,
     );
   }
@@ -1079,7 +1754,10 @@ export function Character({
           pixel of the face gains FACE_LIGHT times the opacity, the same as a
           human face, and it is clipped to the face the head draws. A browser
           without plus-lighter (Chrome < 100, Firefox < 99) paints the light
-          as a dark wash instead. */}
+          as a dark wash instead.
+
+          The clip and the light are in the head's own group, so both follow
+          the head when it moves. */}
       <defs>
         <linearGradient
           id={faceLightId}
@@ -1095,72 +1773,27 @@ export function Character({
         </linearGradient>
         <clipPath id={faceClipId}>
           {animal ? (
-            animalFace(animal, { transform: `translate(${hCx} ${hCy})` })
+            animalFace(animal, { transform: "translate(0 0)" })
           ) : (
-            <ellipse cx={hCx} cy={hCy} rx={10} ry={10} />
+            <ellipse rx={10} ry={10} />
           )}
         </clipPath>
       </defs>
-      <rect x={16} y={36} width={20} height={16} fill={bc} rx={3} />
-      <CostumeBody costume={costume} seated={false} />
-      <g>
-        <rect x={7} y={42} width={8} height={4} fill={skin} rx={2}>
-          <animate
-            attributeName="y"
-            values="42;41;42"
-            dur="0.3s"
-            repeatCount="indefinite"
-          />
-        </rect>
-        <rect x={37} y={42} width={8} height={4} fill={skin} rx={2}>
-          <animate
-            attributeName="y"
-            values="42;43;42"
-            dur="0.3s"
-            repeatCount="indefinite"
-          />
-        </rect>
-      </g>
-      {animal ? (
-        <AnimalHead animal={animal} headCx={hCx} headCy={hCy} />
-      ) : (
-        <ellipse cx={hCx} cy={hCy} rx={10} ry={10} fill={skin} />
+      {chair && <Chair top={30} />}
+      <Legs legs={legColor} shoes={shoeColor} />
+      {torso}
+      {neckwear(hCx, hCy)}
+      {head(hCx, hCy, sweating ? "strain" : "focus", { tilt: -3, lit: true })}
+      {/* Both forearms in over the keyboard. The pair rocks about the middle
+          of the shoulders, so the hands tap in turn with one motion. At a
+          desk the arms lie on its keyboard: DeskArms. */}
+      {!chair && (
+        <Pivot x={26} y={39.6} className={m("fig-type")}>
+          {arm(L, [15.2, 45.2], [20.6, 48.6])}
+          {arm(R, [36.8, 45.2], [31.4, 48.6])}
+        </Pivot>
       )}
-      <ellipse
-        data-face-light
-        cx={hCx}
-        cy={hCy}
-        rx={10}
-        ry={10}
-        fill={`url(#${faceLightId})`}
-        clipPath={`url(#${faceClipId})`}
-        style={animal ? { mixBlendMode: "plus-lighter" } : undefined}
-      />
-      {animal ? null : (
-        <Hair style={hairStyle} color={hair} headCx={hCx} headCy={hCy} />
-      )}
-      {headwear(hCx, hCy)}
-      <Accessory type={outfit.accessory} headCx={hCx} headCy={hCy} />
-      <circle cx={hCx - 4} cy={hCy + 1} r={1.5} fill="#333" />
-      <circle cx={hCx + 4} cy={hCy + 1} r={1.5} fill="#333" />
-      {beardOrNone(hCx, hCy)}
       {sweating && <SweatDrops headCx={hCx} headCy={hCy} />}
-      <rect
-        x={18}
-        y={CHARACTER_GEOMETRY.feetY - 10}
-        width={6}
-        height={10}
-        fill="#444"
-        rx={2}
-      />
-      <rect
-        x={28}
-        y={CHARACTER_GEOMETRY.feetY - 10}
-        width={6}
-        height={10}
-        fill="#444"
-        rx={2}
-      />
     </>,
   );
 }

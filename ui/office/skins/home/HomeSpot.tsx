@@ -59,7 +59,18 @@ interface SpotProps {
   agentType?: AgentBackendType;
   /** The filled neighbours in the column; none when omitted. */
   joins?: HomeJoins;
+  /** The agent sleeps on the table: its plate and its drink are pushed away. */
+  clear?: boolean;
+  /** The agent lies on the sofa, with the cushion under its head. */
+  lying?: boolean;
 }
+
+/** The seat an idle agent sleeps on in each look. */
+export const SLEEP_SEAT = {
+  den: "armchair",
+  kitchen: "chair",
+  living: "sofa",
+} as const;
 
 // The office desks' mug colours (DeskSprite MUG_VARIANTS), by place.
 const MUGS: Array<[string, string]> = [
@@ -119,6 +130,7 @@ function Vessel({
 interface BackProps {
   deskIndex: number;
   joins?: HomeJoins;
+  lying?: boolean;
 }
 
 const vesselOf = (t?: AgentBackendType) => (t ? VESSEL[t] : "mug");
@@ -392,7 +404,7 @@ function KitchenBack({ deskIndex }: { deskIndex: number }) {
   );
 }
 
-function KitchenFront({ deskIndex, agentType, joins }: SpotProps) {
+function KitchenFront({ deskIndex, agentType, joins, clear }: SpotProps) {
   const row = rowOf(deskIndex);
   const {
     run: [v0, v1],
@@ -402,6 +414,7 @@ function KitchenFront({ deskIndex, agentType, joins }: SpotProps) {
   const leg = shades("#6e4b2e");
   const o = iso(F, -14, v0);
   const H = KITCHEN_H;
+  const plate = iso(F, clear ? 20 : 2, 0, H);
   return (
     <g>
       {legsAt.flatMap((v) =>
@@ -414,8 +427,8 @@ function KitchenFront({ deskIndex, agentType, joins }: SpotProps) {
       <Box o={o} a={48} b={v1 - v0} h={4} z={H - 4} c={top} stroke="none" />
       {/* A plate at each place */}
       <ellipse
-        cx={iso(F, 2, 0, H)[0]}
-        cy={iso(F, 2, 0, H)[1]}
+        cx={plate[0]}
+        cy={plate[1]}
         rx={11}
         ry={5.5}
         fill="#f4f1ea"
@@ -423,8 +436,8 @@ function KitchenFront({ deskIndex, agentType, joins }: SpotProps) {
         strokeWidth={0.6}
       />
       <ellipse
-        cx={iso(F, 2, 0, H)[0]}
-        cy={iso(F, 2, 0, H)[1]}
+        cx={plate[0]}
+        cy={plate[1]}
         rx={6.5}
         ry={3.2}
         fill="none"
@@ -432,10 +445,10 @@ function KitchenFront({ deskIndex, agentType, joins }: SpotProps) {
         strokeWidth={0.6}
       />
       {/* Something on most plates: avocado toast, or a salad */}
-      {deskIndex % 3 === 0 && <AvocadoToast p={iso(F, 2, 0, H)} />}
-      {deskIndex % 3 === 1 && <Salad p={iso(F, 2, 0, H)} />}
+      {deskIndex % 3 === 0 && <AvocadoToast p={plate} />}
+      {deskIndex % 3 === 1 && <Salad p={plate} />}
       <Vessel
-        p={iso(F, -6, 15)}
+        p={iso(F, -6, clear ? 29 : 15)}
         z={H}
         kind={vesselOf(agentType)}
         deskIndex={deskIndex}
@@ -486,22 +499,31 @@ function tableRunLiving(row: number): [number, number] {
 /** Steps of the cushion's sweep, fine enough that its rim stays smooth. */
 const SWEEP = Array.from({ length: 12 }, (_, i) => 1 - i / 12);
 
-/** A throw cushion at the sofa's arm end, clear of the agent: behind it
- *  on the back seat, in front of it on the front seat. */
-function Cushion({ deskIndex, v }: { deskIndex: number; v: number }) {
-  // A soft pillow leaning on the backrest: a square in the face that looks
-  // toward the room, with its edges puffed out and its corners pinched.
-  const c = iso(LIVING_S, -14, v + 8, 22);
-  const p = (w: number, h: number): Pt => iso(c, 0, w, h);
+/** A throw cushion. While the agent sits it is at the sofa's arm end (`v`),
+ *  clear of the agent: behind it on the back seat, in front of it on the front
+ *  seat. Without `v` it is under the head of the agent that lies there
+ *  (`sleeping` in Character.tsx). */
+function Cushion({ deskIndex, v }: { deskIndex: number; v?: number }) {
+  // A soft pillow: a square with its edges puffed out and its corners
+  // pinched. It leans on the backrest, in the face that looks toward the
+  // room, or it lies flat on the seat.
+  const flat = v === undefined;
+  const c = flat
+    ? iso(LIVING_S, 0.5, -13.5, 21)
+    : iso(LIVING_S, -14, v + 8, 22);
+  const p = (w: number, h: number): Pt =>
+    flat ? iso(c, -h * 1.45, w) : iso(c, 0, w, h);
   const [a, b, d, e] = [p(-9, 9), p(9, 9), p(9, -9), p(-9, -9)];
+  // From the front face to the back one.
+  const deep: Pt = flat ? [0, 6] : [-4, -2];
   const mid = (q: Pt, r: Pt, out: Pt): Pt => [
     (q[0] + r[0]) / 2 + out[0],
     (q[1] + r[1]) / 2 + out[1],
   ];
-  const up: Pt = [0, -3];
-  const down: Pt = [0, 3];
-  const left: Pt = [3, -1.5];
-  const right: Pt = [-3, 1.5];
+  const up: Pt = flat ? [-1, -0.5] : [0, -3];
+  const down: Pt = flat ? [1, 0.5] : [0, 3];
+  const left: Pt = flat ? [1, -0.5] : [3, -1.5];
+  const right: Pt = flat ? [-1, 0.5] : [-3, 1.5];
   const m1 = mid(a, b, up);
   const m2 = mid(b, d, right);
   const m3 = mid(d, e, down);
@@ -516,14 +538,20 @@ function Cushion({ deskIndex, v }: { deskIndex: number; v: number }) {
       {SWEEP.map((t) => (
         <path
           key={t}
-          d={outline(-4 * t, -2 * t)}
+          d={outline(deep[0] * t, deep[1] * t)}
           fill={`color-mix(in srgb, ${fabric} 72%, black)`}
+          // Round corners, where they stand out from under a head.
+          stroke={flat ? `color-mix(in srgb, ${fabric} 72%, black)` : undefined}
+          strokeWidth={3}
         />
       ))}
+      {flat && (
+        <path d={outline(0, 0)} fill="none" stroke={fabric} strokeWidth={2.2} />
+      )}
       <path
         d={outline(0, 0)}
         fill={fabric}
-        stroke={`color-mix(in srgb, ${fabric} 70%, black)`}
+        stroke={flat ? undefined : `color-mix(in srgb, ${fabric} 70%, black)`}
         strokeWidth={0.8}
       />
       {/* A soft highlight where the pillow bulges */}
@@ -539,7 +567,7 @@ function Cushion({ deskIndex, v }: { deskIndex: number; v: number }) {
   );
 }
 
-function LivingBack({ deskIndex, joins }: BackProps) {
+function LivingBack({ deskIndex, joins, lying }: BackProps) {
   const row = rowOf(deskIndex);
   const [v0, v1] = sofaRun(row);
   const arms = sofaArms(row, joins ?? NO_JOINS);
@@ -552,12 +580,16 @@ function LivingBack({ deskIndex, joins }: BackProps) {
         <Box o={iso(LIVING_S, -28, v0 - 8)} a={45} b={8} h={22} c={back} />
       )}
       <Box o={iso(LIVING_S, -17, v0)} a={34} b={v1 - v0} h={14} c={seat} />
-      {row % 2 === 0 && <Cushion deskIndex={deskIndex} v={34} />}
+      {lying ? (
+        <Cushion deskIndex={deskIndex} />
+      ) : (
+        row % 2 === 0 && <Cushion deskIndex={deskIndex} v={34} />
+      )}
     </g>
   );
 }
 
-function LivingFront({ deskIndex, agentType, joins }: SpotProps) {
+function LivingFront({ deskIndex, agentType, joins, lying }: SpotProps) {
   const row = rowOf(deskIndex);
   const [, v1] = sofaRun(row);
   const arms = sofaArms(row, joins ?? NO_JOINS);
@@ -566,7 +598,7 @@ function LivingFront({ deskIndex, agentType, joins }: SpotProps) {
   const T = 16;
   return (
     <g>
-      {row % 2 === 1 && <Cushion deskIndex={deskIndex} v={28} />}
+      {row % 2 === 1 && !lying && <Cushion deskIndex={deskIndex} v={28} />}
       {arms.front && (
         <Box o={iso(LIVING_S, -28, v1)} a={45} b={8} h={22} c={shades(SOFA)} />
       )}
@@ -591,15 +623,14 @@ const FRONT = { living: LivingFront, kitchen: KitchenFront, den: DenFront };
 
 export function HomeSpotBack({
   look,
-  deskIndex,
-  joins,
+  ...props
 }: {
   look: HomeLook;
 } & BackProps) {
   const Back = BACK[look];
   return (
     <svg width="180" height="140" viewBox="0 0 180 140" overflow="visible">
-      <Back deskIndex={deskIndex} joins={joins} />
+      <Back {...props} />
     </svg>
   );
 }

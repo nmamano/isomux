@@ -19,28 +19,42 @@
 (function () {
   const closeSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
 
-  // The Receptionist: the shapes of ui/office/Character.tsx in the outfit of
-  // shared/receptionist-profile.ts. Drawn awake, since the office's idle pose
-  // sleeps, and with every pose's arms in the drawing: site/chatbot.css shows
-  // the ones that go with data-state and moves them. The page holds two
-  // copies, so the drawing has no ids. Its own size and hidden arms are for a
-  // page whose chatbot.css is missing: it stays small, in the idle pose.
-  const figureSvg = `<svg class="chat-figure" data-state="idle" width="34" height="44" viewBox="0 0 52 68" aria-hidden="true">
-      <g class="chat-figure-legs" fill="#444"><rect x="18" y="50" width="6" height="12" rx="2"/><rect x="28" y="50" width="6" height="12" rx="2"/></g>
-      <g class="chat-figure-rest" fill="#e8b48a"><rect x="12.5" y="38" width="4" height="13" rx="2"/><rect class="chat-figure-right" x="35.5" y="38" width="4" height="13" rx="2"/></g>
-      <rect x="16" y="36" width="20" height="16" rx="3" fill="#c97b4a"/>
-      <ellipse cx="26" cy="25" rx="10" ry="10" fill="#e8b48a"/>
-      <g transform="translate(26 25)" fill="none" stroke-linecap="round" stroke-width=".8">
+  // The Receptionist: the shapes of ui/office/Character.tsx (its `chat` poses)
+  // in the outfit of shared/receptionist-profile.ts. Drawn awake, since the
+  // office's idle pose sleeps, and with every pose's arms in the drawing:
+  // site/chatbot.css shows the ones that go with data-state and moves them.
+  // The page holds two copies, so the drawing has no ids. Its own size and
+  // hidden arms are for a page whose chatbot.css is missing: it stays small,
+  // in the idle pose.
+  const figureArm = (sleeve, forearm, hand, attrs = "") =>
+    `<g ${attrs}><path d="${sleeve}" stroke="#000" stroke-opacity=".16" stroke-width="5.8"/><path d="${sleeve}" stroke="#c97b4a" stroke-width="4.8"/><path d="${forearm}" stroke="#000" stroke-opacity=".16" stroke-width="4.8"/><path d="${forearm}" stroke="#e8b48a" stroke-width="3.8"/><g fill="#e8b48a" stroke="#000" stroke-opacity=".12" stroke-width=".5">${hand}</g></g>`;
+  const figureHand = (x, y) =>
+    `<rect x="${x}" y="${y}" width="4.8" height="4.8" rx="2.4"/>`;
+  const figureSvg = `<svg class="chat-figure" data-state="idle" width="34" height="44" viewBox="0 0 52 68" fill="none" stroke-linecap="round" aria-hidden="true">
+      <g class="chat-figure-legs"><g fill="#000"><ellipse cx="26" cy="62.6" rx="11.5" ry="2.6" opacity=".1"/><ellipse cx="26" cy="62.6" rx="8.6" ry="1.8" opacity=".14"/></g><path d="M20 50 H32 Q33.6 50 33.6 52 V60 H18.4 V52 Q18.4 50 20 50 Z" fill="#3b4154"/><path d="M26 53.4 V60" stroke="#000" stroke-opacity=".22"/><path d="M17.2 62.4 Q16.8 58.6 21.4 58.6 Q25.3 58.6 25.1 62.4 Z M26.9 62.4 Q26.7 58.6 30.6 58.6 Q35.2 58.6 34.8 62.4 Z" fill="#20232c"/><path d="M18.6 59.8 Q20 59.1 21.6 59.3 M28.4 59.3 Q30 59.1 31.4 59.8" stroke="#fff" stroke-opacity=".2" stroke-width=".7"/></g>
+      <rect x="23.4" y="32" width="5.2" height="6.4" rx="2" fill="#e8b48a"/>
+      <path d="M16.4 42 Q16.4 36.4 21.6 36.4 H30.4 Q35.6 36.4 35.6 42 L34.9 51.6 Q34.8 53 33.4 53 H18.6 Q17.2 53 17.1 51.6 Z" fill="#c97b4a"/>
+      <path d="M22.2 36.4 Q26 40.2 29.8 36.4 Z" fill="#e8b48a" stroke="#000" stroke-opacity=".2" stroke-width=".9" stroke-linejoin="round"/>
+      <rect x="23.4" y="34.4" width="5.2" height="2.4" fill="#000" opacity=".14"/>
+      <path d="M30.4 36.4 Q35.6 36.4 35.6 42 L34.9 51.6 Q34.8 53 33.4 53 H29.4 Q32.2 45 30.4 36.4 Z" fill="#000" opacity=".12"/>
+      <path d="M18.2 40.4 Q18.8 38.2 21 37.8" stroke="#fff" stroke-opacity=".3"/>
+      <g transform="translate(26 25)" stroke-width=".8">
+        <g fill="#e8b48a"><circle cx="-9.7" cy="1.4" r="2.1"/><circle cx="9.7" cy="1.4" r="2.1"/><circle r="10"/></g>
+        <path d="M-10.3 .6 Q-9 1.4 -10 2.6 M10.3 .6 Q9 1.4 10 2.6" stroke="#000" stroke-opacity=".2" stroke-width=".7"/>
+        <path d="M9.4 3.4 Q8 9.4 0 10 Q6 8.6 9.4 3.4 Z M-9.4 3.4 Q-8 9.4 0 10 Q-6 8.6 -9.4 3.4 Z" fill="#000" opacity=".1"/>
+        <path d="M-5.6 -2.6 Q-4 -3.4 -2.5 -2.7 M2.5 -2.7 Q4 -3.4 5.6 -2.6" stroke="#2e2a33" stroke-opacity=".6"/>
+        <g fill="#ff5f73" opacity=".24"><ellipse cx="-6.4" cy="4.5" rx="2" ry="1.25"/><ellipse cx="6.4" cy="4.5" rx="2" ry="1.25"/></g>
         <ellipse cy="-12" rx="5" ry="4.5" fill="#3b2a20"/>
         <path d="M-3 -14 Q1 -17 3 -12" stroke="#fff" stroke-opacity=".16"/>
         <path d="M-10 0 Q-12 -10 -3 -11 Q7 -14 10 -5 L10 0 L8 -3 Q4 -3 2 -7 Q-2 -2 -8 -3 Z" fill="#3b2a20"/>
         <path d="M-7 -7 Q-3 -11 2 -9" stroke="#fff" stroke-opacity=".13"/>
-        <g stroke="#40505d" stroke-width="1"><rect x="-8.5" y="-2" width="7" height="6" rx="2.3"/><rect x="1.5" y="-2" width="7" height="6" rx="2.3"/><path d="M-1.5 0 Q0 -1 1.5 0 M-10 -1 L-8.5 0 M8.5 0 L10 -1"/></g>
-        <g class="chat-figure-eyes" fill="#333"><circle cx="-4.5" cy="1" r="1.6"/><circle cx="4.5" cy="1" r="1.6"/><g fill="#fff"><circle cx="-4" cy=".5" r=".55"/><circle cx="5" cy=".5" r=".55"/></g></g>
-        <path d="M-3 6 Q0 8 3 6" stroke="#333"/>
+        <g stroke="#40505d" stroke-width="1"><rect x="-8.5" y="-2" width="7" height="6" rx="2.3"/><rect x="1.5" y="-2" width="7" height="6" rx="2.3"/><path d="M-1.5 0 Q0 -1 1.5 0 M-10 -1 L-8.5 0 M8.5 0 L10 -1"/><path d="M-7 -1 H-5 M3 -1 H5" stroke="#fff" stroke-opacity=".5" stroke-width=".7"/></g>
+        <g class="chat-figure-eyes"><g fill="#2e2a33"><ellipse cx="-4" cy="1" rx="1.55" ry="1.95"/><ellipse cx="4" cy="1" rx="1.55" ry="1.95"/></g><g fill="#fff"><circle cx="-3.45" cy=".3" r=".6"/><circle cx="4.55" cy=".3" r=".6"/></g></g>
+        <path d="M-2.8 5 Q0 7.6 2.8 5" stroke="#2e2a33" stroke-width=".95"/>
       </g>
-      <g class="chat-figure-wave" display="none" fill="#e8b48a"><rect x="34" y="20" width="4" height="19" rx="2"/><circle cx="36" cy="19" r="4"/></g>
-      <g class="chat-figure-typing" display="none"><g fill="#e8b48a"><rect class="chat-figure-hand" x="11.5" y="43" width="8" height="4" rx="2"/><rect class="chat-figure-hand" x="32.5" y="43" width="8" height="4" rx="2"/></g><rect x="17" y="40" width="18" height="11.5" rx="1.5" fill="#35404d" stroke="#84909c" stroke-width=".6"/><circle cx="26" cy="45.7" r="1.5" fill="#9fd8ff"/></g>
+      <g class="chat-figure-rest">${figureArm("M18.3 39.6 L15.5 44.6", "M15.5 44.6 L15.2 50", figureHand(12.8, 47.6))}${figureArm("M33.7 39.6 L36.5 44.6", "M36.5 44.6 L36.8 50", figureHand(34.4, 47.6), 'class="chat-figure-right"')}</g>
+      ${figureArm("M34.6 39.6 L36 31.5", "M36 31.5 V22.4", '<circle cx="33.1" cy="23.3" r="1.35"/><rect x="33" y="18.8" width="6" height="7.2" rx="3"/>', 'class="chat-figure-wave" display="none"')}
+      <g class="chat-figure-typing" display="none"><g>${figureArm("M18.3 39.6 L15.6 45", "M15.6 45 L19.4 47.6", figureHand(17, 45.2), 'class="chat-figure-hand"')}${figureArm("M33.7 39.6 L36.4 45", "M36.4 45 L32.6 47.6", figureHand(30.2, 45.2), 'class="chat-figure-hand"')}</g><rect x="17" y="41" width="18" height="11.4" rx="1.6" fill="#35404d" stroke="#84909c" stroke-width=".6"/><circle cx="26" cy="46.6" r="1.5" fill="#9fd8ff"/></g>
     </svg>`;
 
   // Read embedded page context once at load. Docs pages set

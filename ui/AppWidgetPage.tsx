@@ -158,14 +158,16 @@ export const CHAT_PANEL_CSS = `
 .app-widget-panel .app-widget-mic[aria-pressed="true"] { border-color:var(--red); background:rgba(255,50,50,0.15); color:var(--red-text); animation:mic-pulse 1.5s ease-in-out infinite; }
 .app-widget-panel .app-widget-mic[aria-busy="true"] { cursor:progress; }
 .app-widget-voice-error { margin:0 0 8px; font-size:12px; color:var(--red-text); }
-/* The figure's parts (the chat poses in ui/office/Character.tsx). Its motion
-   is here, so reduced motion stops it. */
+/* The figure's parts (the chat poses in ui/office/Character.tsx). Their motion
+   is here, so reduced motion stops it; the sweat's keyframes are the office's
+   (FIGURE_CSS in that file). */
 .app-widget-avatar { display:block; flex-shrink:0; }
 .app-widget-avatar svg { display:block; }
 .app-widget-avatar [data-eyes] { transform-box:fill-box; transform-origin:center; animation:chat-figure-blink 5s infinite; }
 .app-widget-avatar [data-hand] { animation:chat-figure-type 0.3s ease-in-out infinite alternate; }
 .app-widget-avatar [data-hand] + [data-hand] { animation-direction:alternate-reverse; }
 .app-widget-avatar [data-wave-arm] { display:none; transform-origin:36px 39px; transform:rotate(25deg); }
+.app-widget-avatar [data-sweat] { animation:fig-sweat 2.2s linear infinite; }
 @keyframes chat-figure-blink { 0%,94%,100%{transform:scaleY(1)} 97%{transform:scaleY(0.1)} }
 @keyframes chat-figure-type { from{transform:translateY(-1px)} to{transform:translateY(1px)} }
 /* Both waves start and end at the arm's own angle, so it never jumps. */
@@ -173,7 +175,6 @@ export const CHAT_PANEL_CSS = `
 @keyframes chat-figure-wave-pause { 0%,40%,100%{transform:rotate(25deg)} 5%,20%{transform:rotate(38deg)} 12.5%,27.5%{transform:rotate(12deg)} 34%{transform:rotate(33deg)} }
 @media (prefers-reduced-motion: reduce) {
   .app-widget-avatar svg * { animation:none !important; }
-  .app-widget-avatar [data-sweat] { display:none; }
 }
 `;
 

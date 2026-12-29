@@ -1,5 +1,7 @@
+import { useId } from "react";
 import type {
   AgentBackendType,
+  AgentOutfit,
   AgentState,
   ClaudeFamilyModels,
 } from "../../shared/types.ts";
@@ -7,6 +9,7 @@ import { deskModelLabel, hashIndex, type DeskProp } from "../model-styles.ts";
 import { shortenCwd } from "../cwd-display.ts";
 import { useRecordingRedactor } from "../recording-mode.ts";
 import { shorten } from "../shorten.ts";
+import { DeskArms, figureMotion } from "./Character.tsx";
 import { Pot } from "./plants.tsx";
 import { DeskTopPiece, type SeasonalItem } from "./Seasonal.tsx";
 import { noTranslate } from "../no-translate.ts";
@@ -226,6 +229,62 @@ function wrapCwd(text: string): string[] {
   return lines;
 }
 
+/** Steam off a hot drink: two wisps that rise and fade. */
+function Steam({ x, y }: { x: number; y: number }) {
+  return (
+    <g
+      data-steam
+      fill="none"
+      stroke="#fff"
+      strokeWidth="1"
+      strokeLinecap="round"
+    >
+      {[
+        { dx: -1.6, delay: 0, o: 0.32 },
+        { dx: 1.8, delay: -1.7, o: 0.24 },
+      ].map(({ dx, delay, o }) => (
+        <g key={dx} opacity={o}>
+          <path
+            className="fig-steam"
+            d={`M${x + dx} ${y} q-1.8 -2.6 0 -5 t0 -5`}
+            style={{
+              animationDelay: `calc(var(--fig-d, 0s) + ${delay}s)`,
+            }}
+          />
+        </g>
+      ))}
+    </g>
+  );
+}
+
+/** The keyboard of the agent behind the desk, along the desk's far edge. */
+function DeskKeyboard() {
+  return (
+    <g strokeLinejoin="round">
+      <path
+        d="M92 36.4 L99 33 L126 46.1 L119 49.5 Z"
+        fill="#000"
+        opacity=".2"
+      />
+      <path d="M93 34.9 V36.5 L119 49.1 V47.5 Z" fill="#1e1e1e" />
+      <path d="M119 47.5 V49.1 L126 45.7 V44.1 Z" fill="#252525" />
+      <path
+        d="M93 34.9 L100 31.5 L126 44.1 L119 47.5 Z"
+        fill="#2f3138"
+        stroke="#454854"
+        strokeWidth="0.4"
+      />
+      <path
+        d="M100.2 33 L122.8 44 M97.9 34.1 L120.5 45.1 M95.6 35.2 L118.2 46.2"
+        stroke="#6b7080"
+        strokeWidth="1.3"
+        strokeDasharray="1.9 0.7"
+        fill="none"
+      />
+    </g>
+  );
+}
+
 export function DeskSprite({
   state,
   deskIndex = 0,
@@ -236,6 +295,7 @@ export function DeskSprite({
   modelFamily,
   claudeFamilyModels,
   seasonal = [],
+  outfit,
 }: {
   state: AgentState;
   deskIndex?: number;
@@ -247,9 +307,12 @@ export function DeskSprite({
   claudeFamilyModels?: ClaudeFamilyModels;
   // Seasonal desk-top pieces. They take the place of the drink.
   seasonal?: SeasonalItem[];
+  // The agent at the desk: mid-turn its arms lie on the keyboard.
+  outfit?: AgentOutfit;
 }) {
   // Re-render on a recording switch: the label is cut on the shown text.
   useRecordingRedactor();
+  const uid = useId();
   const vs = visualState(state);
   const glow = {
     working: "#50B86C",
@@ -287,7 +350,13 @@ export function DeskSprite({
   const modelLabel = fitModelLabel(modelFamily, claudeFamilyModels);
 
   return (
-    <svg width="180" height="140" viewBox="0 0 180 140" overflow="visible">
+    <svg
+      width="180"
+      height="140"
+      viewBox="0 0 180 140"
+      overflow="visible"
+      style={figureMotion(uid)}
+    >
       <defs>
         <clipPath id={screenClipId}>
           <path d="M66 18 L108 37 L108 60 L66 41 Z" />
@@ -416,66 +485,14 @@ export function DeskSprite({
           );
         })()}
 
-      {/* Keyboard + Monitor group - shifted NW on desk */}
-      <g transform="translate(-12, -6)">
-        {/* Keyboard - rendered first (behind monitor) */}
-        {/* Top face */}
-        <path
-          d="M60 66 L87 79 L114 66 L87 53 Z"
-          fill="#2a2a2a"
-          stroke="#333"
-          strokeWidth="0.4"
-        />
-        {/* Front-left face (depth) */}
-        <path d="M60 66 L87 79 L87 82 L60 69 Z" fill="#1e1e1e" />
-        {/* Front-right face (depth) */}
-        <path d="M87 79 L114 66 L114 69 L87 82 Z" fill="#252525" />
-        {/* Key rows */}
-        <path
-          d="M68 64 L87 73 L106 64"
-          stroke="#3a3a3a"
-          strokeWidth="0.4"
-          fill="none"
-        />
-        <path
-          d="M70 66 L87 74 L104 66"
-          stroke="#3a3a3a"
-          strokeWidth="0.4"
-          fill="none"
-        />
-        <path
-          d="M72 68 L87 75.5 L102 68"
-          stroke="#3a3a3a"
-          strokeWidth="0.3"
-          fill="none"
-        />
-        {/* Individual key hints on top row */}
-        <path
-          d="M73 61 L78 58.5"
-          stroke="#3a3a3a"
-          strokeWidth="0.3"
-          fill="none"
-        />
-        <path
-          d="M80 57.5 L85 55"
-          stroke="#3a3a3a"
-          strokeWidth="0.3"
-          fill="none"
-        />
-        <path
-          d="M89 56 L94 58.5"
-          stroke="#3a3a3a"
-          strokeWidth="0.3"
-          fill="none"
-        />
-        <path
-          d="M97 60 L102 62.5"
-          stroke="#3a3a3a"
-          strokeWidth="0.3"
-          fill="none"
-        />
+      {/* The keyboard, in front of the agent, with its arms on it. The
+          monitor stands before both. */}
+      <DeskKeyboard />
+      {working && outfit && <DeskArms outfit={outfit} />}
 
-        {/* Monitor stand - rendered second (behind screen) */}
+      {/* The monitor, shifted NW on the desk */}
+      <g transform="translate(-12, -6)">
+        {/* Monitor stand - rendered first (behind screen) */}
         {/* Stand neck */}
         <path d="M85 52 L91 55 L91 64 L85 61 Z" fill="#2a2a3a" />
         <path d="M91 55 L95 53 L95 62 L91 64 Z" fill="#1a1a28" />
@@ -618,22 +635,7 @@ export function DeskSprite({
           />
           {/* Steam, only while the agent is mid-turn: a drink stops steaming
               the moment nobody is working over it. */}
-          {working && (
-            <path
-              data-steam
-              d="M138 53 Q136 47 140 43"
-              fill="none"
-              stroke="rgba(255,255,255,0.15)"
-              strokeWidth="0.8"
-            >
-              <animate
-                attributeName="d"
-                values="M138 53 Q136 47 140 43;M138 53 Q140 45 137 40;M138 53 Q136 47 140 43"
-                dur="2.5s"
-                repeatCount="indefinite"
-              />
-            </path>
-          )}
+          {working && <Steam x={140} y={53} />}
         </g>
       )}
 
@@ -684,22 +686,7 @@ export function DeskSprite({
           />
           {/* Steam, only while the agent is mid-turn: a drink stops steaming
               the moment nobody is working over it. */}
-          {working && (
-            <path
-              data-steam
-              d="M138.6 55.2 Q136.6 49.4 140.4 45.6"
-              fill="none"
-              stroke="rgba(255,255,255,0.15)"
-              strokeWidth="0.8"
-            >
-              <animate
-                attributeName="d"
-                values="M138.6 55.2 Q136.6 49.4 140.4 45.6;M138.6 55.2 Q140.6 47.6 137.8 42.8;M138.6 55.2 Q136.6 49.4 140.4 45.6"
-                dur="2.5s"
-                repeatCount="indefinite"
-              />
-            </path>
-          )}
+          {working && <Steam x={139.6} y={55} />}
         </g>
       )}
 

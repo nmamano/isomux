@@ -1110,7 +1110,7 @@ export function LogView({
                   }}
                   title={i18n.t("logView.editAgent")}
                 >
-                  <LiveCharacter agent={agent} />
+                  <LiveCharacter agent={agent} seat="floor" />
                 </div>
               </div>
             )}

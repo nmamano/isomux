@@ -14,8 +14,32 @@ export const COSTUME_COLORS: Record<Costume, string | null> = {
   astronaut: "#e9eef3",
 };
 
-// The seated torso is an ellipse centered at (26, 50); the standing one is
-// a 20x16 rectangle at (16, 36). Details stay inside each shape.
+// The uniform's trousers and shoes. A figure with no costume wears the first.
+export const COSTUME_LEGS: Record<Costume, [legs: string, shoes: string]> = {
+  none: ["#3b4154", "#20232c"],
+  doctor: ["#62a3a6", "#e3e7e8"],
+  police: ["#1d2d4f", "#12151d"],
+  firefighter: ["#a77c2a", "#2a2622"],
+  chef: ["#30353f", "#1c1e25"],
+  construction: ["#40608f", "#6a4a2c"],
+  astronaut: ["#d3dbe2", "#8c9eac"],
+};
+
+// A uniform has long sleeves; the astronaut also wears gloves.
+export const COSTUME_GLOVES: Partial<Record<Costume, string>> = {
+  astronaut: "#aebcc7",
+};
+
+// The two torso outlines, in the character's own 52 x 68 box. Character.tsx
+// fills them with the shirt colour, and the uniform's details are clipped to
+// them, so a detail never leaves the body.
+export const TORSO_STANDING =
+  "M16.4 42 Q16.4 36.4 21.6 36.4 H30.4 Q35.6 36.4 35.6 42 L34.9 51.6 Q34.8 53 33.4 53 H18.6 Q17.2 53 17.1 51.6 Z";
+export const TORSO_SEATED =
+  "M15 58.6 Q14.2 47.4 19.4 44.6 Q26 42.4 32.6 44.6 Q37.8 47.4 37 58.6 Q26 61.4 15 58.6 Z";
+
+// The details are drawn around (26, 48) on the seated torso and around
+// (26, 39) on the standing one.
 export function CostumeBody({
   costume,
   seated,
@@ -30,11 +54,10 @@ export function CostumeBody({
     <g transform={`translate(26 ${y})`} data-costume-body={costume}>
       <defs>
         <clipPath id={clipId}>
-          {seated ? (
-            <ellipse cx="0" cy="2" rx="11" ry="10" />
-          ) : (
-            <rect x="-10" y="-3" width="20" height="16" rx="3" />
-          )}
+          <path
+            d={seated ? TORSO_SEATED : TORSO_STANDING}
+            transform={`translate(-26 ${-y})`}
+          />
         </clipPath>
       </defs>
       <g
@@ -42,14 +65,6 @@ export function CostumeBody({
         strokeLinecap="round"
         strokeLinejoin="round"
       >
-        <path d="M6 -5 Q5 7 1 13 H12 V-5 Z" fill="#172b42" opacity=".1" />
-        <path
-          d="M-9 -1 Q-7 -3 -5 -3"
-          fill="none"
-          stroke="white"
-          strokeOpacity=".35"
-          strokeWidth="1"
-        />
         {costume === "doctor" && (
           <>
             <path d="M-3 -3 L0 3 L3 -3" fill="#83bfc0" />

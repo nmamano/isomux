@@ -32,19 +32,21 @@ export function DeskPlaceholder({ desk }: { desk: OfficeShapeDesk }) {
           top: pxTop,
           width: 180,
           zIndex: z,
+          // Here, not on the two shapes: where they overlap, the tone stays flat.
+          opacity: OPACITY,
         }}
       >
         {/* Where DeskUnit draws an idle agent. */}
         <div style={{ position: "absolute", left: 84, top: -16, zIndex: 1 }}>
           <svg overflow="visible" width={1} height={1}>
-            <Silhouette color={TONE} opacity={OPACITY}>
-              <Character state="idle" outfit={PLACEHOLDER_OUTFIT} />
+            <Silhouette color={TONE} opacity={1}>
+              <Character state="idle" outfit={PLACEHOLDER_OUTFIT} chair />
             </Silhouette>
           </svg>
         </div>
         <div style={{ position: "relative", zIndex: 2 }}>
           <svg width="180" height="140" overflow="visible">
-            <Silhouette color={TONE} opacity={OPACITY}>
+            <Silhouette color={TONE} opacity={1}>
               <DeskSprite state="idle" deskIndex={desk.desk} />
             </Silhouette>
           </svg>

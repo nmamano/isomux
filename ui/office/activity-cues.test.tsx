@@ -9,10 +9,12 @@
 
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AgentState } from "../../shared/types.ts";
+import type { AgentInfo, AgentState } from "../../shared/types.ts";
 import { SKIN_COLORS } from "../../shared/outfit-options.ts";
 import { Character, faceLitColor } from "./Character.tsx";
 import { DeskSprite } from "./DeskSprite.tsx";
+import { DeskUnit } from "./DeskUnit.tsx";
+import { onLanguage } from "../test-support/language-fixture.tsx";
 
 const OUTFIT = {
   color: "#4A90D9",
@@ -76,6 +78,47 @@ describe("drink", () => {
         ]);
     });
   }
+});
+
+// At a desk the figure leaves its arms out mid-turn, and the desk draws them on
+// its keyboard. Each half alone draws an agent with no arms, or with four.
+describe("arms on the keyboard", () => {
+  const agent = (state: AgentState) =>
+    ({
+      id: "a1",
+      name: "a1",
+      desk: 2,
+      cwd: "~",
+      state,
+      agentType: "claude",
+      modelFamily: "opus",
+      topic: null,
+      outfit: OUTFIT,
+    }) as unknown as AgentInfo;
+  // The upper arms: the only strokes in the shirt's colour.
+  const sleeves = (markup: string) =>
+    markup.split(`stroke="${OUTFIT.color}"`).length - 1;
+
+  it("draws two arms in every state, on the desk only while mid-turn", () => {
+    for (const midTurn of [true, false])
+      for (const state of states(midTurn)) {
+        const markup = renderToStaticMarkup(
+          onLanguage(
+            "en",
+            <DeskUnit
+              agent={agent(state)}
+              onClick={() => {}}
+              onContextMenu={() => {}}
+            />,
+          ),
+        );
+        expect({
+          state,
+          arms: sleeves(markup),
+          onDesk: markup.includes("data-desk-arms"),
+        }).toEqual({ state, arms: 2, onDesk: midTurn });
+      }
+  });
 });
 
 describe("face", () => {

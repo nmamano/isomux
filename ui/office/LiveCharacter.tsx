@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AgentInfo } from "../../shared/types.ts";
-import { Character } from "./Character.tsx";
+import { Character, type SleepSeat } from "./Character.tsx";
 import { SWEAT_AFTER_MS } from "./DeskUnit.tsx";
 import { isWorkingState, useAppState } from "../store.tsx";
 
@@ -30,11 +30,14 @@ export function LiveCharacter({
   agent,
   height,
   chat,
+  seat,
 }: {
   agent: AgentInfo;
   height?: number;
   /** The poses of a chat's button and header (Character). */
   chat?: boolean;
+  /** What it sleeps on, with no desk in front of it (Character). */
+  seat?: SleepSeat;
 }) {
   const sweating = useSweating(agent);
   return (
@@ -45,6 +48,7 @@ export function LiveCharacter({
       height={height}
       sweating={sweating}
       chat={chat}
+      seat={seat}
       backgroundCount={agent.backgroundTasks?.length ?? 0}
     />
   );

@@ -236,6 +236,7 @@ export function OutfitPicker({
           )}
         </>
       )}
+      {/* The whole figure: a tie hangs below the head's crop. */}
       {tiles(
         t("dialogs.agent.accessory"),
         ACCESSORIES.map((accessory) => ({
@@ -245,7 +246,6 @@ export function OutfitPicker({
           preview: { ...detail, accessory },
           select: () => onChange({ ...outfit, accessory }),
         })),
-        true,
       )}
     </div>
   );

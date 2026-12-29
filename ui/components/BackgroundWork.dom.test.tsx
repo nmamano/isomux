@@ -51,11 +51,7 @@ const draw = (state: AgentState, backgroundCount: number, portrait = false) => {
   root.innerHTML = markup(state, backgroundCount, portrait);
   return root;
 };
-// The zZ: the idle pose's z glyphs.
-const zz = (root: Element) =>
-  [...root.querySelectorAll("text")].filter((t) =>
-    /^[zZ]$/.test(t.textContent?.trim() ?? ""),
-  ).length;
+const zz = (root: Element) => root.querySelectorAll("[data-zzz]").length;
 const mark = (root: Element) => root.querySelector("[data-background-mark]");
 
 describe("the idle pose", () => {

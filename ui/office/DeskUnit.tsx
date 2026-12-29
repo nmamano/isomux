@@ -7,6 +7,7 @@ import {
   HomeSpotBack,
   HomeSpotFront,
   NO_JOINS,
+  SLEEP_SEAT,
   type HomeJoins,
 } from "./skins/home/HomeSpot.tsx";
 import type { HomeLook } from "./skins/home/look.ts";
@@ -105,6 +106,9 @@ export function DeskUnit({
     isWorking &&
     workingSince !== undefined &&
     now - workingSince >= SWEAT_AFTER_MS;
+  const resting = agent.state === "idle" || agent.state === "stopped";
+  const bed = resting && look ? SLEEP_SEAT[look] : undefined;
+  const onTable = bed === "chair";
   const pos = DESK_SLOTS[agent.desk];
   // An agent whose desk names no slot has nowhere to be drawn. OfficeState
   // rejects such a desk at spawn, so this only fires for a
@@ -266,7 +270,12 @@ export function DeskUnit({
                 pointerEvents: "none",
               }}
             >
-              <HomeSpotBack look={look} deskIndex={agent.desk} joins={joins} />
+              <HomeSpotBack
+                look={look}
+                deskIndex={agent.desk}
+                joins={joins}
+                lying={bed === "sofa"}
+              />
             </div>
           )}
 
@@ -289,7 +298,8 @@ export function DeskUnit({
                         ? -16
                         : -20,
                   }),
-              zIndex: 1,
+              // Asleep on the table, the figure is over it.
+              zIndex: onTable ? 3 : 1,
               pointerEvents: "none",
             }}
           >
@@ -298,8 +308,9 @@ export function DeskUnit({
               outfit={agent.outfit}
               sweating={sweating}
               backgroundCount={agent.backgroundTasks?.length ?? 0}
-              seated={look !== null}
+              seat={look ? SLEEP_SEAT[look] : undefined}
               phone={look !== null}
+              chair={look === null}
             />
           </div>
 
@@ -313,10 +324,13 @@ export function DeskUnit({
                 deskIndex={agent.desk}
                 agentType={agent.agentType}
                 joins={joins}
+                clear={onTable}
+                lying={bed === "sofa"}
               />
             ) : (
               <DeskSprite
                 state={agent.state}
+                outfit={agent.outfit}
                 deskIndex={agent.desk}
                 cwd={agent.cwd}
                 deskProp={modelStyle.deskProp}

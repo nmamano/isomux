@@ -16,6 +16,13 @@ const OUTFIT = {
   hat: "beanie" as const,
 };
 
+// The office stylesheet moves a figure whose svg has this class (FIGURE_CSS).
+// The other two are motion that no stylesheet can stop.
+const moves = (markup: string) => {
+  const svg = /<svg[^>]*>/.exec(markup)?.[0] ?? "";
+  return /class="fig /.test(svg) || /<animate|animation:/.test(markup);
+};
+
 describe("Character costumes", () => {
   const states: AgentState[] = [
     "idle",
@@ -73,11 +80,20 @@ describe("Character costumes", () => {
       );
       expect(portrait).toContain(`data-costume-body="${costume}"`);
       // The plaque's size, from the character's own aspect ratio, and no
-      // status: no animation and no glyph (the idle pose's zzz).
+      // status: no motion and no zZ. The same agent asleep has both.
       expect(portrait).toContain('height="40"');
       expect(portrait).toContain('width="31"');
-      expect(portrait).not.toContain("<animate");
-      expect(portrait).not.toContain("<text");
+      const asleep = renderToStaticMarkup(
+        <Character state="idle" outfit={{ ...OUTFIT, costume }} />,
+      );
+      for (const [markup, status] of [
+        [asleep, true],
+        [portrait, false],
+      ] as const)
+        expect([moves(markup), markup.includes("data-zzz")]).toEqual([
+          status,
+          status,
+        ]);
       if (costume === "doctor")
         expect(portrait).not.toContain("data-costume-head");
       else expect(portrait).toContain(`data-costume-head="${costume}"`);
@@ -209,9 +225,10 @@ describe("Character animal heads", () => {
   });
 });
 
-// The character in a chat's launcher and header. A stylesheet moves it and
-// picks its right arm, so the drawing itself holds no motion: SMIL and an
-// inline animation run on under prefers-reduced-motion.
+// The character in a chat's launcher and header. The chat's stylesheet moves
+// it and picks its right arm, so the drawing holds no motion of its own (SMIL
+// and an inline animation run on under prefers-reduced-motion) and does not
+// ask for the office's.
 describe("Character in a chat", () => {
   const draw = (
     state: AgentState,
@@ -224,12 +241,19 @@ describe("Character in a chat", () => {
     wave: markup.includes("data-wave-arm"),
     rest: markup.includes("data-rest-arm"),
     laptop: markup.includes("data-laptop"),
-    motion: /<animate|animation:/.test(markup),
-    // The zZ of the sleeping pose, and the other poses' glyphs.
-    glyph: markup.includes("<text"),
+    motion: moves(markup),
+    asleep: markup.includes("data-zzz"),
   });
 
   it("stands awake between turns, with an arm to wave", () => {
+    // The office's pose for the same state sleeps and moves.
+    expect(has(draw("idle", { chat: false }))).toEqual({
+      wave: false,
+      rest: false,
+      laptop: false,
+      motion: true,
+      asleep: true,
+    });
     for (const state of ["idle", "waiting_for_response", "stopped"] as const)
       expect({ state, ...has(draw(state)) }).toEqual({
         state,
@@ -237,7 +261,7 @@ describe("Character in a chat", () => {
         rest: true,
         laptop: false,
         motion: false,
-        glyph: false,
+        asleep: false,
       });
   });
 
@@ -249,7 +273,7 @@ describe("Character in a chat", () => {
         rest: false,
         laptop: true,
         motion: false,
-        glyph: false,
+        asleep: false,
       });
       expect(draw(state)).not.toContain("data-sweat");
       expect(draw(state, { sweating: true })).toContain("data-sweat");

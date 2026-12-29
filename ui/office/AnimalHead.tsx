@@ -29,6 +29,11 @@ export const ANIMAL_PAW: Record<Animal, string> = {
   penguin: "#2b2f38",
 };
 
+/** Dark fur around the eyes. The open eyes stand on white there; closed, the
+ *  white goes and the lids are a light line, or the head looks awake from
+ *  across the room. */
+export const DARK_EYE_FUR: ReadonlySet<Animal> = new Set(["panda", "raccoon"]);
+
 const PINK = "#f19aa9";
 const NOSE = "#2f2a2a";
 
@@ -78,7 +83,7 @@ export function animalFace(
   );
 }
 
-function shapes(animal: Animal): React.ReactNode {
+function shapes(animal: Animal, asleep: boolean): React.ReactNode {
   switch (animal) {
     case "cat": {
       const f = "#E9A35B";
@@ -232,8 +237,12 @@ function shapes(animal: Animal): React.ReactNode {
             fill="#2a2a2e"
             transform="rotate(-30 4.2 1.2)"
           />
-          <circle cx="-4" cy="1" r="2.2" fill="white" />
-          <circle cx="4" cy="1" r="2.2" fill="white" />
+          {!asleep && (
+            <>
+              <circle cx="-4" cy="1" r="2.2" fill="white" />
+              <circle cx="4" cy="1" r="2.2" fill="white" />
+            </>
+          )}
           <ellipse cy="4.4" rx="1.7" ry="1.1" fill="#2a2a2e" />
         </>
       );
@@ -285,8 +294,12 @@ function shapes(animal: Animal): React.ReactNode {
             d="M-10.3 -1 Q-6 -3 0 -0.5 Q6 -3 10.3 -1 L9.5 3 Q6 4.5 0 2.6 Q-6 4.5 -9.5 3 Z"
             fill="#33333b"
           />
-          <circle cx="-4" cy="1" r="2.1" fill="white" />
-          <circle cx="4" cy="1" r="2.1" fill="white" />
+          {!asleep && (
+            <>
+              <circle cx="-4" cy="1" r="2.1" fill="white" />
+              <circle cx="4" cy="1" r="2.1" fill="white" />
+            </>
+          )}
           <path
             d="M-5 9 Q-4.5 3.5 0 3.5 Q4.5 3.5 5 9 Q0 11 -5 9 Z"
             fill="#efefef"
@@ -362,10 +375,13 @@ export function AnimalHead({
   animal,
   headCx,
   headCy,
+  asleep = false,
 }: {
   animal: Animal;
   headCx: number;
   headCy: number;
+  /** The pose closes the eyes. */
+  asleep?: boolean;
 }) {
   return (
     <g
@@ -374,7 +390,7 @@ export function AnimalHead({
       strokeLinejoin="round"
       data-animal-head={animal}
     >
-      {shapes(animal)}
+      {shapes(animal, asleep)}
     </g>
   );
 }

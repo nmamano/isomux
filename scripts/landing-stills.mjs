@@ -1,5 +1,5 @@
 // The site's pictures of the demo office: the landing page's (site/hero/),
-// light and dark, and the link preview's (site/link-preview.jpg).
+// light and dark, and the link preview's (site/link-preview-2.jpg).
 // Run it when the demo's rooms or the hero change, after `bun run build:demo`,
 // against a server with that demo at /demo:
 //   bun scripts/landing-stills.mjs http://127.0.0.1:3000 [building-phone ...]
@@ -8,8 +8,8 @@
 // takes a picture's place with no visible change. A blurred copy of each hero
 // picture goes into the landing page of each language, for the first paint.
 // Chat apps keep a link preview by its address. When the office's look changed,
-// give link-preview.jpg a new file name, here and in every file that names it
-// (git grep link-preview.jpg). Else keep the committed picture.
+// give link-preview-2.jpg a new file name, here and in every file that names it
+// (git grep link-preview-2.jpg). Else keep the committed picture.
 import { chromium } from "playwright-core";
 import { execFileSync } from "node:child_process";
 import {
@@ -175,14 +175,14 @@ async function takeLinkPreview({ path, clip, scale, maxBytes, frontDesk }) {
     }
   });
   const png = join(tmp, "link-preview.png");
-  const jpg = join(tmp, "link-preview.jpg");
+  const jpg = join(tmp, "link-preview-2.jpg");
   await page.screenshot({ path: png, clip, animations: "disabled" });
   await page.close();
   execFileSync("python3", ["-c", PY_JPEG, png, jpg]);
   const { size } = statSync(jpg);
   if (size > maxBytes)
     throw new Error(`link-preview: ${size} bytes, more than ${maxBytes}`);
-  copyFileSync(jpg, `${site}link-preview.jpg`);
+  copyFileSync(jpg, `${site}link-preview-2.jpg`);
 }
 // Two at a time: each page draws every room.
 const heroShots = SHOTS.filter(wanted);
