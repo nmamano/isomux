@@ -20,13 +20,15 @@ member's mic   -- WebRTC, sound -->  Google's live model (ears only)
 - `ui/voice-call/call-devices.ts`: the call's sound (`AudioContext`) and microphone, and how to get them back.
 - `ui/voice-call/call-report.ts`: sends the events of the call to the server log.
 - `ui/voice-call/speaker.ts`: reads a text out, and can hold it, go on and stop. When Google refuses or stays silent, the browser's own voice takes over for the rest of the call, and the bar says so.
+- `ui/voice-call/wait-tone.ts`: the soft tone while the member waits.
 - `ui/voice-call/active-call.ts`: the call of the page, outside React, so it goes on in every view.
 
 ## Rules
 
 - **The member hears only the agent's text, word for word, and the office's own lines.** The live model answers each turn too, and its sound is never played. As a reader it left out up to 83% of a text, also when told to read word for word, and it answered a text that asked a question. By itself it talked into short pauses and made things up.
 - **Nothing sounds until the member has been quiet for `MEMBER_DONE_MS`**, because people pause for 1 to 2 s inside a paragraph. Their words go to the agent earlier, after about 1 s, so an answer comes no later.
-- **A soft tone says that they were heard**, once for each wait, when no answer is ready yet.
+- **A soft tone says that they were heard**, when no answer is ready yet. **It comes back every `TONE_EVERY_MS` while the agent works on their words** (task 8297f70b), also after a first line was read. It does not come for work that the member did not ask for, or while the bar says something else than "working" (a prompt, a dead microphone). It ends at once when the member speaks, a reading starts or the call ends.
+- **The tone never counts as the member.** The meter's sound is ignored from its start until `TONE_ECHO_MS` after its end, but not a sound that went on before it: a gap in a noise would make it the member again. When Google takes a tone for a turn, it does not come back until the member's next words.
 - **Speaking over an answer holds it at once.** Real words end it. An echo, or a turn with no words, lets it go on.
 - **A session is deaf when there is sound and no sign from Google**, not when there are no words: the words of a long sentence come at its end. `output.transcript.start` is the sign. After `NO_WORDS_MS` of sound without it, a new session takes over as soon as it is open. When that one gives no sign either, the bar says so, and the page tries again every `REPLACE_RETRY_MS` while there is new sound. A new session that Google wants replaced before it heard the member waits as long.
 - **Sound over an answer with no sign from Google holds the answer** after `HOLD_AFTER_MS`. When the sound ends with the voice, it was the voice in the microphone, and the answer goes on. Else the session is replaced, and the answer goes on when the member is quiet, or after `HOLD_MAX_MS` in a loud room.
@@ -60,6 +62,7 @@ member's mic   -- WebRTC, sound -->  Google's live model (ears only)
 - In 30 s of speech with no pause, the start came after 0.2 s and the first words after 31 s. Speech in the noise of a shower gave its start after 0.5 s; the noise alone gave none in 40 s. Voices in the background can keep one turn open for 20 s.
 - The meter takes a new noise for sound for about 9 s, until its level has learned it. So there is one level for the whole call.
 - When the sound stops in the middle of a word, Google ends the turn after 1 s.
+- The tone, mixed into the microphone's signal in Chrome with nothing that cancels it, never started a turn, from a third of its level to ten times it, with and without the browser's sound processing. Speech over it was written down right. The meter takes it for sound, for up to 0.65 s each time. Not tested with a real loudspeaker.
 
 ## The microphone and the sound on an iPhone
 

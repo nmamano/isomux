@@ -39,6 +39,7 @@ import { callReporter } from "./call-report.ts";
 import { connectGoogleLive } from "./google-live.ts";
 import { callNoise } from "./mic-meter.ts";
 import { createSpeaker } from "./speaker.ts";
+import { createWaitTone } from "./wait-tone.ts";
 
 export interface ActiveCall {
   agentId: string;
@@ -226,6 +227,11 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
     locale: () => page?.locale() ?? navigator.language,
   });
   speaker.prime();
+  const waitTone = createWaitTone({
+    get audio() {
+      return devices.audio;
+    },
+  });
 
   const noise = callNoise();
   const callId = newCallId();
@@ -271,7 +277,8 @@ export function startCall(agent: AgentInfo, log: readonly LogEntry[]): void {
       );
     },
     read: (text, events) => speaker.read(text, events),
-    tone: () => speaker.tone(),
+    tone: () => waitTone.play(),
+    hush: () => waitTone.stop(),
     draft: (text) => page?.appendDraft(agentId, text),
     speakable: spokenText,
     line: (kind) => page?.line(kind) ?? "",

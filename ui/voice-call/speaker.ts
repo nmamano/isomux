@@ -40,10 +40,6 @@ const SENTENCE_MS_A_WEIGHT = 200;
 const SENTENCE_EXTRA_MS = 5_000;
 // How many samples make one new one (resampler). Even.
 const TAPS = 16;
-// The sign that the member was heard: short, low and well under the voice.
-const TONE_HZ = 520;
-const TONE_LEVEL = 0.05;
-const TONE_SECONDS = 0.16;
 
 export interface SpeakerDeps {
   // The one of the microphone's meter. The press started it. Each reading takes
@@ -64,7 +60,6 @@ export interface Speaker {
   prime(): void;
   // One at a time.
   read(text: string, events: ReadingEvents): Reading;
-  tone(): void;
   tick(): void;
   close(): void;
 }
@@ -128,21 +123,6 @@ export function createSpeaker(deps: SpeakerDeps): Speaker {
         },
         stop: () => engine.stop(),
       };
-    },
-    tone() {
-      const { audio } = deps;
-      const at = audio.currentTime;
-      const osc = audio.createOscillator();
-      const gain = audio.createGain();
-      osc.connect(gain);
-      gain.connect(audio.destination);
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(TONE_HZ, at);
-      gain.gain.setValueAtTime(0.0001, at);
-      gain.gain.exponentialRampToValueAtTime(TONE_LEVEL, at + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.0001, at + TONE_SECONDS);
-      osc.start(at);
-      osc.stop(at + TONE_SECONDS);
     },
     tick: () => current?.tick(deps.now()),
     close: () => current?.stop(),

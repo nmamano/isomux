@@ -19,6 +19,7 @@ import type { MicProblem } from "../mic-permission.ts";
 import type { VoiceFailureKind } from "../voice-errors.ts";
 import { repeatsVoice, wordsOf } from "./echo.ts";
 import type { MicState } from "./mic-meter.ts";
+import { TONE_MS } from "./wait-tone.ts";
 
 // How often the page calls tick().
 export const TICK_MS = 100;
@@ -30,6 +31,13 @@ export const WORDS_SETTLE_MS = 600;
 // Nothing sounds, not even the tone, until the member has been quiet this long:
 // people pause for 1 to 2 s inside a paragraph.
 export const MEMBER_DONE_MS = 2_200;
+// While the member waits for the agent, the tone comes back this often, from the
+// start of one to the start of the next. After a reading it waits this long.
+export const TONE_EVERY_MS = 3_000;
+export const TONE_AFTER_VOICE_MS = 2_000;
+// The microphone can hear the tone from the loudspeaker until this long after
+// its end.
+export const TONE_ECHO_MS = 500;
 // The quiet between two readings.
 export const VOICE_QUIET_MS = 700;
 // Sound this long with no written words is noise, not the member.
@@ -203,8 +211,10 @@ export interface CallDeps {
   // words of the agent that they heard ("": almost nothing on this call).
   send(text: string, clientMessageId: string, heard?: string): Promise<void>;
   read(text: string, events: ReadingEvents): Reading;
-  // The short sign that the member was heard.
+  // One soft note: the member was heard, or the agent still works.
   tone(): void;
+  // Ends the note that sounds now.
+  hush(): void;
   // Puts words that could not be sent into the agent's draft.
   draft(text: string): void;
   // An answer as it is read out: no code, no markdown, recording mode's
@@ -310,6 +320,8 @@ interface MemberTurn {
   late: number | null;
   // Words that already went on their way because it was late.
   taken: string;
+  // It began while the microphone could hear the tone.
+  inTone: boolean;
 }
 
 // Whether the session hears the member. replacing: it does not, and a new one
@@ -509,9 +521,14 @@ export class VoiceCall {
   private voiceAt = -Infinity;
   private saidAt = -Infinity;
   private lastPlace: Place | null = null;
-  // The tone is to come, and it came with nothing read out since.
+  // The tone. toneDue: one is to come, for the member's last words. toneInMic:
+  // until when the microphone can hear the last one, and whether a sound went on
+  // before it. toneMisheard: the session took it for the member, so it does not
+  // come back until their next words.
   private toneDue = false;
-  private toned = false;
+  private toneAt = -Infinity;
+  private toneInMic = { until: -Infinity, overSound: false };
+  private toneMisheard = false;
   // How far the member heard the agent's own words on this call, and whether
   // they spoke over an answer and the agent does not know it yet.
   private heardTo: Place | null = null;
@@ -574,7 +591,7 @@ export class VoiceCall {
       }
       this.checkHearing(now);
       this.speak(now);
-      this.sayHeard(now);
+      this.playTone(now);
       this.replaceSession(now);
       if (this.working || this.sending || this.outgoing.length > 0)
         this.livelyAt = now;
@@ -698,7 +715,7 @@ export class VoiceCall {
 
   typed(clientMessageId: string): void {
     this.mine.add(clientMessageId);
-    this.ending = false;
+    this.ending = this.toneMisheard = false;
     this.livelyAt = this.deps.now();
     this.unanswered.set(clientMessageId, this.livelyAt);
   }
@@ -764,6 +781,7 @@ export class VoiceCall {
     if (end.kind === "connection" && this.ending && this.allRead())
       end = { kind: "hungUp" };
     if (kept) this.cutTelling();
+    this.hushTone();
     this.telling?.reading?.stop();
     this.telling = null;
     this.deps.note({ name: "end", reason: end.kind });
@@ -864,6 +882,7 @@ export class VoiceCall {
 
   private leave(next: Presence): void {
     this.presence = next;
+    this.hushTone();
     this.dropOpening();
     this.muteSession();
     this.setAside();
@@ -1169,6 +1188,8 @@ export class VoiceCall {
   private sound(): void {
     if (this.view.muted) return;
     const now = this.deps.now();
+    // The tone from the loudspeaker.
+    if (now < this.toneInMic.until && !this.toneInMic.overSound) return;
     if (now - this.soundAt >= MEMBER_QUIET_MS) this.soundSince = now;
     if (now - this.soundAt >= SOUND_FORGET_MS) this.unheardMs = 0;
     if (now - this.soundAt > RUN_GAP_MS) this.run = null;
@@ -1222,6 +1243,7 @@ export class VoiceCall {
     const words = turn.said;
     if (!words) {
       if (!turn.taken) this.deps.note({ name: "words", reason: "empty" });
+      this.gaveNoWords(turn);
       this.goOnAfterTurn();
       return;
     }
@@ -1237,8 +1259,8 @@ export class VoiceCall {
     this.cutTelling();
     this.heardAt = this.wordsAt = this.livelyAt = now;
     this.words.push(words);
-    this.ending = false;
-    if (!this.toned) this.toneDue = true;
+    this.ending = this.toneMisheard = false;
+    this.toneDue = true;
   }
 
   // The session goes, and the member's turn has no end yet. True when words of
@@ -1250,7 +1272,7 @@ export class VoiceCall {
     this.deps.note({ name: "words", reason: "late" });
     this.wordsAt = this.deps.now();
     this.words.push(turn.said);
-    this.ending = false;
+    this.ending = this.toneMisheard = false;
     return true;
   }
 
@@ -1268,6 +1290,7 @@ export class VoiceCall {
       said: "",
       late: null,
       taken: "",
+      inTone: now < this.toneInMic.until,
     };
     this.memberTurn = turn;
     this.deps.note({ name: "turn" });
@@ -1286,6 +1309,12 @@ export class VoiceCall {
   private leaveTurn(turn: MemberTurn, now: number): void {
     turn.late = now;
     if (turn.said) this.takeWords(turn, "late");
+    else this.gaveNoWords(turn);
+  }
+
+  // It was the tone, not the member.
+  private gaveNoWords(turn: MemberTurn): void {
+    if (turn.inTone && !turn.taken) this.toneMisheard = true;
   }
 
   // The session hears the member.
@@ -1294,6 +1323,7 @@ export class VoiceCall {
     this.active!.askFrom = -Infinity;
     this.loudRoom = false;
     this.forgetSound();
+    this.hushTone();
   }
 
   private isEcho(words: string, { began, place: at }: MemberTurn): boolean {
@@ -1700,7 +1730,8 @@ export class VoiceCall {
     };
     this.telling = telling;
     this.deps.note({ name: "read" });
-    this.toneDue = this.toned = false;
+    this.toneDue = false;
+    this.hushTone();
     this.saidAt = this.livelyAt = this.deps.now();
     telling.reading = this.deps.read(text, {
       onBrowserVoice: () => {
@@ -1734,18 +1765,46 @@ export class VoiceCall {
     this.deps.onChange();
   }
 
-  // Once for each wait, when the member is done and nothing is ready to read.
-  private sayHeard(now: number): void {
+  // When the member is done and nothing is ready to read: once for their words,
+  // and then again and again while the agent works on them.
+  private playTone(now: number): void {
     if (
-      !this.toneDue ||
       this.telling ||
       this.words.length > 0 ||
-      !this.memberDone(now)
+      !this.memberDone(now) ||
+      !(this.toneDue || this.toneComesBack(now))
     )
       return;
     this.toneDue = false;
-    this.toned = true;
+    this.toneAt = now;
+    this.toneInMic = {
+      until: now + TONE_MS + TONE_ECHO_MS,
+      overSound: now - this.soundAt < MEMBER_QUIET_MS,
+    };
     this.deps.tone();
+  }
+
+  // Not for work that the member did not ask for, and only while the bar says
+  // that the agent works.
+  private toneComesBack(now: number): boolean {
+    const { phase, activity } = this.view;
+    return (
+      phase === "live" &&
+      activity === "working" &&
+      this.unanswered.size > 0 &&
+      !this.toneMisheard &&
+      now - Math.max(this.toneAt, ...this.unanswered.values()) >=
+        TONE_EVERY_MS &&
+      now - Math.max(this.voiceAt, this.saidAt) >= TONE_AFTER_VOICE_MS
+    );
+  }
+
+  private hushTone(): void {
+    const now = this.deps.now();
+    if (now - this.toneAt >= TONE_MS) return;
+    const { toneInMic } = this;
+    toneInMic.until = Math.min(toneInMic.until, now + TONE_ECHO_MS);
+    this.deps.hush();
   }
 
   // The member's newest words are with the agent, in a turn that has not turned
@@ -1827,9 +1886,6 @@ export class VoiceCall {
     this.turn.others = this.noteNext;
     this.noteNext = false;
     this.answered(turn.ids);
-    // Nothing is read out after it, so the next words get their own tone.
-    if (turn.mine && (turn.noUpdate || cut) && !turn.interrupted)
-      this.toned = false;
     const failed = turn.error && !cut;
     const untold = !readable || turn.interrupted || (cut && !turn.ends);
     turn.silent = untold || failed;

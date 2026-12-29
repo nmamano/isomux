@@ -24,6 +24,7 @@ import {
   type VoiceSession,
   type VoiceSessionEvents,
 } from "../voice-call/call.ts";
+import { TONE_MS } from "../voice-call/wait-tone.ts";
 
 export const CODE = "`only code`";
 export const lineOf = (kind: OfficeLine) => `<line ${kind}>`;
@@ -136,6 +137,8 @@ export function desk(
   const readings: FakeReading[] = [];
   // When the tone came.
   const tones: number[] = [];
+  // When the newest one is over.
+  let toneEnds = -Infinity;
   const sent: { text: string; id: string; at: number; heard?: string }[] = [];
   const drafts: string[] = [];
   // What goes to the server log.
@@ -198,7 +201,13 @@ export function desk(
       readings.push(reading);
       return reading;
     },
-    tone: () => void tones.push(now),
+    tone: () => {
+      tones.push(now);
+      toneEnds = now + TONE_MS;
+    },
+    hush: () => {
+      toneEnds = Math.min(toneEnds, now);
+    },
     draft: (words) => void drafts.push(words),
     // As spokenText (ui/spoken-text.ts): code goes, the words stay, and a blank
     // line at the start is read as a stop.
@@ -218,6 +227,10 @@ export function desk(
   // The bar shows only what onChange told it.
   const checkShown = () => {
     if (shown) expect(shown).toEqual(call.view);
+    // Never over a text that is read out.
+    const last = readings.at(-1);
+    if (last && !last.stopped && !last.over)
+      expect(toneEnds).toBeLessThanOrEqual(now);
   };
 
   const d = {
@@ -227,6 +240,10 @@ export function desk(
     micStops: () => micStops,
     readings,
     tones,
+    toneSounds: () => now < toneEnds,
+    // The tone as a loud room gives it back to the microphone: until `after`
+    // from its end.
+    toneInMic: (after: number) => now < toneEnds + after,
     sent,
     drafts,
     noted,

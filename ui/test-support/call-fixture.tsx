@@ -249,13 +249,17 @@ class FakeAudioContext {
       },
     };
   }
-  // The turn-end chime (ui/notification-sound.ts) and the call's own tone.
+  // The turn-end chime (ui/notification-sound.ts) and the call's own tone. What
+  // starts together is one sound.
+  private startedAt = -1;
   createOscillator() {
-    world.chimes++;
     return Object.assign(new EventTarget(), node(), {
       frequency: param(),
       type: "sine",
-      start() {},
+      start: (when = this.currentTime) => {
+        if (when !== this.startedAt) world.chimes++;
+        this.startedAt = when;
+      },
       stop() {},
     });
   }

@@ -181,14 +181,14 @@ describe("while the member talks", () => {
     }
   }
 
-  it("nothing sounds in the pauses of a paragraph, and one tone comes after it", async () => {
+  it("nothing sounds in the pauses of a paragraph, and the tone comes after it", async () => {
     const d = desk();
     await d.start();
     await paragraph(d);
     const ended = d.now();
     expect([d.tones, d.said()]).toEqual([[], []]);
     d.agent(true);
-    await d.run(15_000);
+    await d.run(MEMBER_DONE_MS + 300);
     expect(d.tones).toHaveLength(1);
     const after = d.tones[0] - ended;
     expect(after).toBeGreaterThan(2_000);
@@ -218,24 +218,18 @@ describe("while the member talks", () => {
   });
 });
 
-// The sign that the member was heard. No word is made up for it.
+// The sign that the member was heard. No word is made up for it. How it comes
+// back while the agent works: call-wait-tone.test.ts.
 describe("the tone", () => {
-  it("comes once in a wait, also when the member says more, and again after something was read", async () => {
+  // The agent does not work yet, so nothing brings it back.
+  it("comes once for the member's words, and again when they say more", async () => {
     const d = desk();
     await d.start();
-    const id = await d.ask("What is left");
-    await d.run(3_000);
+    await d.ask("What is left");
+    await d.run(5_000);
     expect(d.tones).toHaveLength(1);
     await d.ask("In the small fridge");
     await d.run(5_000);
-    expect(d.tones).toHaveLength(1);
-    await d.turn(user({ clientMessageId: id }), text("Milk."));
-    await d.run(JOIN_WAIT_MS);
-    await d.tells();
-    await d.run(3_000);
-    expect(d.tones).toHaveLength(1);
-    await d.ask("And eggs");
-    await d.run(3_000);
     expect(d.tones).toHaveLength(2);
   });
 

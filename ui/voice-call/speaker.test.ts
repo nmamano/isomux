@@ -140,15 +140,6 @@ class FakeBuffer {
   }
 }
 
-const param = () => ({
-  value: 1,
-  setValueAtTime() {},
-  linearRampToValueAtTime() {},
-  exponentialRampToValueAtTime() {},
-  setTargetAtTime() {},
-  cancelScheduledValues() {},
-});
-
 // It has no suspend(): the microphone's meter runs on the same context.
 class FakeAudio {
   state = "running";
@@ -158,8 +149,6 @@ class FakeAudio {
   readonly sampleRate = RATE;
   destination = {};
   sources: FakeSource[] = [];
-  // Of the tone: when each one starts and stops.
-  tones: { from: number; to: number }[] = [];
   async resume() {
     if (this.resumes) this.state = "running";
   }
@@ -169,23 +158,6 @@ class FakeAudio {
   }
   createBufferSource() {
     return new FakeSource(this);
-  }
-  createGain() {
-    return { connect: <T>(next: T) => next, disconnect() {}, gain: param() };
-  }
-  createOscillator() {
-    const tone = { from: NaN, to: NaN };
-    return Object.assign(new EventTarget(), {
-      connect: <T>(next: T) => next,
-      disconnect() {},
-      type: "sine",
-      frequency: param(),
-      start: (when = 0) => {
-        tone.from = Math.max(when, this.currentTime);
-        this.tones.push(tone);
-      },
-      stop: (when = 0) => void (tone.to = Math.max(when, this.currentTime)),
-    });
   }
   pass(seconds: number) {
     if (this.state !== "running") return;
@@ -765,17 +737,6 @@ describe("the browser's own voice", () => {
 });
 
 // --- the rest -----------------------------------------------------------------
-
-it("the tone is one short sound", async () => {
-  const d = desk();
-  d.speaker.tone();
-  expect(d.audio.tones).toHaveLength(1);
-  const [{ from, to }] = d.audio.tones;
-  expect(to - from).toBeGreaterThan(0.05);
-  expect(to - from).toBeLessThan(0.5);
-  await d.run(1_000);
-  expect(d.requests).toEqual([]);
-});
 
 it("the end of the call ends the reading, in either voice", async () => {
   const own = desk();
