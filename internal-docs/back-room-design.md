@@ -175,12 +175,11 @@ Approved by the Lead, 2026-10-15.
   a 3x3 room shows all nine seats; past the board's slots, its last slot
   counts the rest.
 - n tables of n seats; an empty seat is a chair. Each agent is its own
-  `Character`, seated behind a laptop, with a
+  `Character`, seated behind a laptop on which it types while it works, with a
   small nameplate above the head (status light and name, the front's style), a
   purple "•••" bubble when unread, an amber "?" bubble when asking, and the
-  error pose with a red light. Figures are static (no animation): measured
-  2026-10-15, 100 static figures draw at the front view's frame time, 100
-  animated ones 3 to 4 times slower.
+  error pose with a red light. A working agent's laptop and arms are a small
+  drawing of their own, so a tap does not paint the room again.
 - Zoom and pan as on the front (mouse wheel, trackpad pinch or Ctrl+wheel, drag, touch pinch, +, - and 0, and the zoom
   buttons), with the front's useViewport, rest view and frame, and the
   front's one saved view, so going down or up keeps the zoom and pan. One

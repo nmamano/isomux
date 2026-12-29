@@ -4,7 +4,7 @@
 // in BackRoomScreen.walls.dom.test.tsx, the board's lines in
 // BackRoomScreen.board.dom.test.tsx.
 import { afterEach, describe, expect, it } from "bun:test";
-import type { AgentInfo } from "../../../shared/types.ts";
+import type { AgentInfo, AgentState } from "../../../shared/types.ts";
 import { setUpDomTestFile } from "../../test-support/dom.ts";
 
 setUpDomTestFile();
@@ -162,6 +162,56 @@ describe("BackRoomScreen", () => {
     expect(scene.style.transform).toContain("scale(0.5)");
     view.unmount();
     expect(ref.current).toBeNull();
+  });
+
+  // A working agent's laptop and arms are drawn apart from the table and from
+  // the figure, so a mistake draws two laptops, four arms or none.
+  it("gives every agent one laptop and two arms, on the laptop only mid-turn", () => {
+    const midTurn: Record<AgentState, boolean> = {
+      thinking: true,
+      tool_executing: true,
+      idle: false,
+      waiting_for_response: false,
+      error: false,
+      stopped: false,
+    };
+    const states = Object.keys(midTurn) as AgentState[];
+    // A shirt colour per agent: the upper arms are the only strokes in it.
+    const shirt = (i: number) => `#12345${i}`;
+    const { view } = show(
+      backAgents(states.length).map((a, i) => ({
+        ...a,
+        state: states[i],
+        outfit: { ...a.outfit, color: shirt(i) },
+      })),
+    );
+    const all = (selector: string, el: ParentNode = view.container) => [
+      ...el.querySelectorAll(selector),
+    ];
+    const sleeves = (i: number) => all(`[stroke="${shirt(i)}"]`);
+    expect(
+      states.map((state, i) => ({
+        state,
+        arms: sleeves(i).length,
+        onLaptop: sleeves(i).filter((s) =>
+          s.closest("[data-back-working-laptop]"),
+        ).length,
+      })),
+    ).toEqual(
+      states.map((state) => ({
+        state,
+        arms: 2,
+        onLaptop: midTurn[state] ? 2 : 0,
+      })),
+    );
+    // One path can hold the lids of a whole table: count the outlines in it.
+    const lids = all('path[fill="#c8ccd2"]').flatMap((p) =>
+      p.getAttribute("d")!.match(/M/g),
+    );
+    expect(lids).toHaveLength(states.length);
+    // Nothing of the other two working poses: the phone, and the desk's chair
+    // and monitor light.
+    expect(all("[data-phone], [data-chair], [data-face-light]")).toEqual([]);
   });
 
   it("is 3x3 at first and grows to 4x4 when the ninth seat fills", () => {

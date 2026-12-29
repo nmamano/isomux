@@ -141,7 +141,7 @@ describe("arms on the keyboard", () => {
   });
 });
 
-// Everywhere else (chat header, lobby, back room, home seats) the figure
+// Everywhere else (chat header, lobby, home seats) the figure
 // stands with nothing in front of it. It is the default, so a new caller
 // cannot draw an agent that types in the air.
 describe("no desk in front", () => {

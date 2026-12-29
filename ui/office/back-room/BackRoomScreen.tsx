@@ -4,11 +4,9 @@
 // nameplate (status light and name), a purple bubble when unread and an amber
 // one when it waits on a prompt; a click or tap opens its log. The board on
 // the left wall lists each agent's name and topic, and a click on a line
-// opens that agent too (task a442aa4f). The figures do
-// not animate: a hundred animated characters made the frame time 3 to 4 times
-// the front view's (measured 2026-10-15), and static ones cost nothing over
-// it. The room zooms and pans with the front's viewport code (task f0af4677).
-// On a desktop, a figure dragged onto the ladder moves to the front, the
+// opens that agent too (task a442aa4f). A working
+// agent types on its laptop (WorkingLaptop). The room zooms and pans with the
+// front's viewport code (task f0af4677). On a desktop, a figure dragged onto the ladder moves to the front, the
 // mirror of the trap door (task c18ef3e8), and onto a room tab moves to that
 // room (task 335384f8).
 
@@ -17,7 +15,12 @@ import type { AgentInfo } from "../../../shared/types.ts";
 import { backRoomSide, backSeatOf } from "../../../shared/desks.ts";
 import { useI18n } from "../../i18n.tsx";
 import { noTranslate } from "../../no-translate.ts";
-import { Character } from "../Character.tsx";
+import {
+  Character,
+  TableArms,
+  figureMotion,
+  visualState,
+} from "../Character.tsx";
 import { StatusLight, statusColor } from "../StatusLight.tsx";
 import { CornerPlant, PlantDefs } from "../plants.tsx";
 import { styleForModel } from "../../model-styles.ts";
@@ -42,6 +45,7 @@ import {
   WALL_H,
   WALL_T,
   backRoomLayout,
+  type BackRoomLayout,
   type Point,
 } from "./geometry.ts";
 
@@ -62,6 +66,11 @@ const SLAB_LEFT = ["#94704b", "#8b6946"];
 const SLAB_RIGHT = ["#7e5f3f", "#77593b"];
 const TABLE = { top: "#b38c63", front: "#94714d", side: "#7d5e40" };
 const LAPTOP = { base: "#9da3aa", lid: "#c8ccd2" };
+// How far along the table a laptop stands from its seat, in tiles: the figures
+// face us and the table runs askew, so this puts the lid under the face.
+const LAPTOP_C = 0.19;
+// A figure's feet stand this far above its seat's point.
+const FIGURE_LIFT = 6;
 const CHAIR = { seat: "#3f6470", back: "#355561", leg: "#4a4a4a" };
 const SHADE = { outer: "#2f5446", rim: "#4d7a67" };
 // A brick's length along a wall top.
@@ -139,6 +148,99 @@ function fitText(text: string, fontSize: number, maxW: number): string {
 const poly = (pts: Point[]) =>
   "M" + pts.map((p) => `${p.x} ${p.y}`).join(" L") + " Z";
 const up = (p: Point, h: number) => ({ x: p.x, y: p.y - h });
+
+/** The laptop at a seat, right in front of its agent. The base reaches toward
+ *  the agent; the lid stands on its front edge, its back to us. */
+function laptopPaths(layout: BackRoomLayout, table: number, stool: number) {
+  const { k } = layout;
+  const tb = layout.table(table);
+  const c = tb.c0 + k * (0.5 + stool + LAPTOP_C);
+  const p = (dc: number, dr: number) =>
+    up(layout.at(c + k * dc, tb.r + k * dr), k * TABLE_H);
+  const [b0, b1, b2, b3] = [
+    p(-0.15, 0),
+    p(0.15, 0),
+    p(0.15, 0.14),
+    p(-0.15, 0.14),
+  ];
+  return {
+    base: poly([b0, b1, b2, b3]),
+    lid: poly([b3, b2, up(b2, 10 * k), up(b3, 10 * k)]),
+  };
+}
+
+/** One or more laptops, with what lies between the bases and the lids. */
+function Laptops({
+  base,
+  lid,
+  children,
+}: {
+  base: string;
+  lid: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <>
+      <path d={base} fill={LAPTOP.base} />
+      {children}
+      <path
+        d={lid}
+        fill={LAPTOP.lid}
+        stroke="rgba(0,0,0,0.3)"
+        strokeWidth={0.5}
+      />
+    </>
+  );
+}
+
+/** A working agent's laptop, with the agent's hands on its keyboard. A drawing
+ *  of its own, as small as the figure: the hands move, and a moving part in
+ *  the table's drawing would paint the whole room again at each tap. */
+function WorkingLaptop({
+  agent,
+  layout,
+  table,
+  stool,
+  z,
+}: {
+  agent: AgentInfo;
+  layout: BackRoomLayout;
+  table: number;
+  stool: number;
+  z: number;
+}) {
+  const at = layout.seat({ table, stool });
+  // The figure's own units, on the figure's place.
+  const s = FIGURE_SCALE * layout.k;
+  const left = at.x - 26 * s;
+  const top = at.y - FIGURE_LIFT * layout.k - 68 * s;
+  const { base, lid } = laptopPaths(layout, table, stool);
+  return (
+    <svg
+      data-back-working-laptop=""
+      width={52 * s}
+      height={68 * s}
+      style={{
+        ...figureMotion(agent.id),
+        position: "absolute",
+        left,
+        top,
+        overflow: "visible",
+        zIndex: z,
+        pointerEvents: "none",
+      }}
+      aria-hidden="true"
+    >
+      <g transform={`translate(${-left} ${-top})`}>
+        <Laptops base={base} lid={lid}>
+          <g transform={`translate(${left} ${top}) scale(${s})`}>
+            <TableArms outfit={agent.outfit} />
+          </g>
+        </Laptops>
+      </g>
+    </svg>
+  );
+}
 
 function Bubble({ color, glyph }: { color: string; glyph: string }) {
   return (
@@ -269,7 +371,7 @@ function Figure({
           position: "absolute",
           // The hit box is the figure plus the floor cell around its feet.
           left: at.x - 27 * scale,
-          top: at.y - h - 6 * scale,
+          top: at.y - h - FIGURE_LIFT * scale,
           width: 54 * scale,
           height: h + 22 * scale,
           zIndex: z,
@@ -280,7 +382,12 @@ function Figure({
         }}
       >
         <div style={{ width: w, height: h, pointerEvents: "none" }}>
-          <Character state={agent.state} outfit={agent.outfit} height={h} />
+          <Character
+            state={agent.state}
+            outfit={agent.outfit}
+            height={h}
+            atTable
+          />
         </div>
       </div>
       {/* The nameplate: the front's, smaller. Neighbours on a table sit a
@@ -883,41 +990,21 @@ export function BackRoomScreen({
           d={poly([up(t1, tableH), up(t2, tableH), t2, t1])}
           fill={TABLE.side}
         />
-        {/* A laptop at each taken seat, its lid toward us: one path for
-            the bases and one for the lids, to keep the element count low
-            in a full room. */}
+        {/* A laptop at each taken seat, right in front of its agent, its lid
+            toward us: one path for the bases and one for the lids, to keep
+            the element count low in a full room. A working agent's laptop is
+            its own drawing, over this one: WorkingLaptop. */}
         {(() => {
           let bases = "";
           let lids = "";
           for (let i = 0; i < side; i++) {
-            if (!seated.has(`${j},${i}`)) continue;
-            const c = tb.c0 + k * (0.5 + i);
-            const p = (dc: number, dr: number) =>
-              up(layout.at(c + k * dc, tb.r + k * dr), tableH);
-            // The base reaches toward the agent; the lid stands on its
-            // front edge, its back to us.
-            const [b0, b1, b2, b3] = [
-              p(-0.15, 0.08),
-              p(0.15, 0.08),
-              p(0.15, 0.3),
-              p(-0.15, 0.3),
-            ];
-            bases += poly([b0, b1, b2, b3]) + " ";
-            lids += poly([b3, b2, up(b2, 9 * k), up(b3, 9 * k)]) + " ";
+            const agent = seated.get(`${j},${i}`);
+            if (!agent || visualState(agent.state) === "working") continue;
+            const laptop = laptopPaths(layout, j, i);
+            bases += laptop.base + " ";
+            lids += laptop.lid + " ";
           }
-          return (
-            bases && (
-              <>
-                <path d={bases} fill={LAPTOP.base} />
-                <path
-                  d={lids}
-                  fill={LAPTOP.lid}
-                  stroke="rgba(0,0,0,0.3)"
-                  strokeWidth={0.5}
-                />
-              </>
-            )
-          );
+          return bases && <Laptops base={bases} lid={lids} />;
         })()}
       </svg>,
     );
@@ -949,6 +1036,17 @@ export function BackRoomScreen({
             )}
           />,
         );
+        if (visualState(agent.state) === "working")
+          rows.push(
+            <WorkingLaptop
+              key={`laptop-${agent.id}`}
+              agent={agent}
+              layout={layout}
+              table={j}
+              stool={i}
+              z={j * 10 + 7}
+            />,
+          );
       } else {
         rows.push(
           <svg

@@ -71,7 +71,7 @@ export function faceLitColor(skin: string): string {
  *  the bare floor of a picture with no room around it. */
 export type SleepSeat = "sofa" | "armchair" | "chair" | "floor";
 
-function visualState(
+export function visualState(
   state: AgentState,
 ): "working" | "waiting_for_response" | "error" | "idle" {
   switch (state) {
@@ -1075,15 +1075,25 @@ function Zzz({ dx = 0, dy = 0 }: { dx?: number; dy?: number }) {
   );
 }
 
-/** The arms of an agent that types at its desk, in the desk's own units:
- *  DeskSprite draws them on its keyboard, under the monitor. The hands tap in
- *  turn: the pair rocks about its middle. */
-export function DeskArms({ outfit }: { outfit: AgentOutfit }) {
+/** The arms of an agent that types, for the desk or the table it types at to
+ *  draw over itself. The hands tap in turn: the pair rocks about its middle.
+ *  Each arm is its shoulder, elbow and hand. */
+function TypingArms({
+  outfit,
+  left,
+  right,
+  attrs,
+}: {
+  outfit: AgentOutfit;
+  left: [Pt, Pt, Pt];
+  right: [Pt, Pt, Pt];
+  attrs: Record<string, string>;
+}) {
   const animal = animalOf(outfit.animal);
   const skin = animal ? ANIMAL_PAW[animal] : (outfit.skin ?? "#FFD5B8");
   const costume = costumeOf(outfit.costume);
   const hand = COSTUME_GLOVES[costume] ?? skin;
-  const arm = (s: Pt, e: Pt, h: Pt) => (
+  const arm = ([s, e, h]: [Pt, Pt, Pt]) => (
     <Arm
       s={s}
       e={e}
@@ -1094,12 +1104,12 @@ export function DeskArms({ outfit }: { outfit: AgentOutfit }) {
       long={costume !== "none"}
     />
   );
-  const L: Pt = [103.6, 38.4];
-  const R: Pt = [115.4, 43.6];
+  const L = left[2];
+  const R = right[2];
   return (
-    <g className="fig" data-desk-arms="">
-      {arm([96.3, 21.6], [93.6, 31], L)}
-      {arm([111.7, 21.6], [119.4, 31.6], R)}
+    <g className="fig" {...attrs}>
+      {arm(left)}
+      {arm(right)}
       <Pivot x={(L[0] + R[0]) / 2} y={(L[1] + R[1]) / 2} className="fig-tap">
         {[L, R].map(([x, y]) => (
           <ellipse
@@ -1116,6 +1126,48 @@ export function DeskArms({ outfit }: { outfit: AgentOutfit }) {
         ))}
       </Pivot>
     </g>
+  );
+}
+
+/** The typing arms at a desk, in the desk's own units: DeskSprite draws them
+ *  on its keyboard, under the monitor. */
+export function DeskArms({ outfit }: { outfit: AgentOutfit }) {
+  return (
+    <TypingArms
+      outfit={outfit}
+      left={[
+        [96.3, 21.6],
+        [93.6, 31],
+        [103.6, 38.4],
+      ]}
+      right={[
+        [111.7, 21.6],
+        [119.4, 31.6],
+        [115.4, 43.6],
+      ]}
+      attrs={{ "data-desk-arms": "" }}
+    />
+  );
+}
+
+/** The typing arms at a back room table, in the figure's own units: the table
+ *  (BackRoomScreen) draws them over itself, behind the laptop's lid. */
+export function TableArms({ outfit }: { outfit: AgentOutfit }) {
+  return (
+    <TypingArms
+      outfit={outfit}
+      left={[
+        [18.3, 39.6],
+        [14, 46.6],
+        [21, 52],
+      ]}
+      right={[
+        [33.7, 39.6],
+        [38.4, 48.6],
+        [31.4, 56.8],
+      ]}
+      attrs={{ "data-table-arms": "" }}
+    />
   );
 }
 
@@ -1146,6 +1198,7 @@ export function Character({
   backgroundCount = 0,
   chat = false,
   atDesk = false,
+  atTable = false,
   seat,
 }: {
   state: AgentState;
@@ -1169,9 +1222,12 @@ export function Character({
   chat?: boolean;
   /** A desk with a monitor and a keyboard stands in front of it (DeskUnit):
    *  the office chair is behind the figure, and mid-turn the desk draws the
-   *  arms on its keyboard (DeskArms). Without it, the figure works on a phone:
-   *  it never types in the air. */
+   *  arms on its keyboard (DeskArms). Without a desk or a table in front, the
+   *  figure works on a phone: it never types in the air. */
   atDesk?: boolean;
+  /** A back room table with the agent's laptop stands in front of it:
+   *  mid-turn the table draws the arms on that laptop (TableArms). */
+  atTable?: boolean;
 }) {
   // An animal head replaces the skin, the hair and the beard, and its paw
   // colour paints the arms and hands. A hat would cover its ears, so only a
@@ -1688,10 +1744,10 @@ export function Character({
     );
   }
 
-  // Mid-turn with no desk in front: head down over a phone held in both hands
+  // Mid-turn with no desk or table in front: head down over a phone held in both hands
   // in front of the chest, thumbs tapping. No arm goes up, so it does not read
   // as the waiting pose's raised hand.
-  if (!atDesk) {
+  if (!atDesk && !atTable) {
     const hCx = 26,
       hCy = 26;
     return wrap(
@@ -1728,6 +1784,21 @@ export function Character({
           <circle cx={29.4} cy={45.6} r={1.9} fill={hand} />
         </Pivot>
         {sweating && <SweatDrops headCx={hCx} headCy={hCy} />}
+      </>,
+    );
+  }
+
+  // Mid-turn at a table: head down over the laptop. The table draws the arms:
+  // TableArms.
+  if (atTable) {
+    const hCx = 26,
+      hCy = 26;
+    return wrap(
+      <>
+        <Legs legs={legColor} shoes={shoeColor} />
+        {torso}
+        {neckwear(hCx, hCy - 1)}
+        {head(hCx, hCy, "down")}
       </>,
     );
   }
