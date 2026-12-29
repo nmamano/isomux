@@ -73,7 +73,7 @@ On Linux, an owner can run a member's agents, terminals, apps and scheduled runs
 - Several members can run as one OS user, an owner too: pick a user that other members run as.
 - Once no member runs as a user that the command made, it opens again only for a member who ran as it, since its home keeps their files. For another member, make a new user.
 - An existing user is a person's own account. Isomux adds only its own parts to it, and turning it off never deletes or locks it. It needs a group of its own, named after it and with no other user in it: the command refuses an account whose group is shared, such as `users`. If that account can become root (sudo), the page says that the member's agents can read the office's files. A member who runs as an existing user cannot come with an office move: turn it off first.
-- If the page says that it is not ready after a restart, run the turn-on command again. On a member whose own OS user works, it stops their agents for a moment and moves their apps again.
+- If the page says that their agents cannot start, run the command that it shows. On a member whose own OS user works, it stops their agents for a moment and moves their apps again.
 - After an [office move](hosting-reference.md#moving-an-office-to-another-machine), run the turn-on command on the new machine: it puts their files in place.
 - Their apps stay private, unless the member is an office owner. An owner's app can be public once its folder is in the home of their OS user.
 - Turning it on or off, or running the command again, makes their public apps private.

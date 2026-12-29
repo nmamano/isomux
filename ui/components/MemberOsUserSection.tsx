@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { ApiError, apiFetch } from "../api.ts";
 import {
   OS_USER_NAME_PATTERN,
@@ -35,15 +29,20 @@ import { failureCheckId, type CheckId } from "../../shared/trusted-checks.ts";
 //
 // Task 77b253f0: while a command runs or the files move, one status row
 // shows alone: no state line, commands or picker. Otherwise the state line,
-// with a failure row under it after a failed or stopped command; a long
-// failure shows its first reason and folds the rest. A Run that succeeded
-// with warnings (task 1c868335) has its row in the same place: programs that
+// which a Copy replaces with the waiting row. Not ready (task 677f6aa9): the
+// state line also says to run the enable command, which stands directly under
+// it, and both stay after a Copy; every other row comes after them.
+// A failure row shows after a failed or stopped command; a long failure
+// shows its first reason and folds the rest. A Run that succeeded with
+// warnings (task 1c868335) has its row in the same place: programs that
 // still run and conversations that stayed show in the open, and the
 // command's own lines fold.
 //
 // The page reads the state again every 3 s while it can still change: while
-// the command runs, and after a Copy until the state changes. It stops on
-// unmount, on a final state, and after the command's own bound of 3 hours.
+// the command runs, after a Copy until the state changes, and while the
+// member's runner is gone, which can come back with no command. It stops on
+// unmount, on a final state, and after the command's own bound of 3 hours,
+// which a Copy or a Run starts anew.
 export const OS_USER_POLL_MS = 3000;
 export const OS_USER_POLL_CAP_MS = 3 * 60 * 60_000;
 
@@ -59,7 +58,9 @@ export function MemberOsUserSection({
   const [view, setView] = useState<MemberOsUserWire | null>(null);
   // Set at a Copy: the state then, until the page sees another.
   const [waitingFrom, setWaitingFrom] = useState<string | null>(null);
-  const pollStart = useRef<number | null>(null);
+  // Goes up at a Copy and a Run: the reads start anew, also after the cap.
+  const [readsFrom, setReadsFrom] = useState(0);
+  const restartReads = () => setReadsFrom((n) => n + 1);
   // The last Run's refusal, shown under the commands.
   const [runError, setRunError] = useState<string | null>(null);
   // The owner's pick while off: "office", "existing:<name>", "new" or
@@ -94,6 +95,7 @@ export function MemberOsUserSection({
       setRunError(runErrorLine(err, t));
       return false;
     }
+    restartReads();
     try {
       setView(await apiFetch<MemberOsUserWire>("GET", route));
     } catch {
@@ -116,7 +118,9 @@ export function MemberOsUserSection({
   const running =
     view?.attempt?.status === "running" || view?.state === "moving";
   const waiting = waitingFrom !== null && waitingFrom === fingerprint;
-  const polling = !!view?.support?.ok && (running || waiting);
+  const runnerGone =
+    view?.state === "not_ready" && !view.movedIn && !view.unfinished;
+  const polling = !!view?.support?.ok && (running || waiting || runnerGone);
 
   useEffect(() => {
     if (waitingFrom !== null && fingerprint !== waitingFrom)
@@ -124,14 +128,11 @@ export function MemberOsUserSection({
   }, [fingerprint, waitingFrom]);
 
   useEffect(() => {
-    if (!polling) {
-      pollStart.current = null;
-      return;
-    }
-    pollStart.current ??= Date.now();
+    if (!polling) return;
+    const start = Date.now();
     let live = true;
     const timer = setInterval(() => {
-      if (Date.now() - (pollStart.current ?? 0) > OS_USER_POLL_CAP_MS) {
+      if (Date.now() - start > OS_USER_POLL_CAP_MS) {
         clearInterval(timer);
         setWaitingFrom(null);
         return;
@@ -144,7 +145,7 @@ export function MemberOsUserSection({
       live = false;
       clearInterval(timer);
     };
-  }, [polling, route]);
+  }, [polling, route, readsFrom]);
 
   // No support: a server older than this page (a UI build is live before
   // the restart that brings its server).
@@ -193,10 +194,10 @@ export function MemberOsUserSection({
     );
   }
 
-  // Off: turn it on. Not ready: an enable that the office's restart cut
-  // finishes when it runs again, so both. Came with an office move: the
-  // enable places her files; the disable deletes them. Otherwise: turn it
-  // off.
+  // Off: turn it on. Not ready: the enable starts the runner, finishes an
+  // enable that the office's restart cut, or places the files of a member who
+  // came with an office move; its text is the state line. Then the way out,
+  // which for a moved-in member deletes her files. Otherwise: turn it off.
   const picking =
     view.state === "off" &&
     view.commands !== null &&
@@ -218,13 +219,7 @@ export function MemberOsUserSection({
   const sharedName =
     view.state === "off" ? pickedCandidate?.name : view.osUser?.name;
   const disableHint = disableHintFor(view, i18n);
-  const commands: {
-    hint: ReactNode;
-    line: string;
-    action: "enable" | "disable";
-    noRun?: boolean;
-    target?: OsUserTarget;
-  }[] =
+  const commands: OsUserCommand[] =
     view.commands === null || running
       ? []
       : picking
@@ -249,7 +244,7 @@ export function MemberOsUserSection({
           : view.state === "not_ready" && view.movedIn
             ? [
                 {
-                  hint: t("settings.osUser.movedInEnableHint"),
+                  hint: null,
                   line: view.commands.enable,
                   action: "enable",
                 },
@@ -265,9 +260,7 @@ export function MemberOsUserSection({
             : view.state === "not_ready"
               ? [
                   {
-                    hint: view.unfinished
-                      ? t("settings.osUser.finishHint")
-                      : t("settings.osUser.rerunHint"),
+                    hint: null,
                     line: view.commands.enable,
                     action: "enable",
                   },
@@ -289,7 +282,13 @@ export function MemberOsUserSection({
   // replaces the hint that says it cannot.
   const rootWarning = view.rootCapable === true && view.state !== "off";
 
-  // One row for a transition; else the state line, and a failure row.
+  const notReady = view.state === "not_ready" && !running;
+  // Not ready: the enable command goes up to the state line.
+  const enableCommand = notReady
+    ? commands.find(({ action }) => action === "enable")
+    : undefined;
+
+  // One row for a transition; else a failure row.
   const transition = running
     ? {
         kind: "running" as const,
@@ -313,6 +312,70 @@ export function MemberOsUserSection({
       ? (view.attempt.warnings ?? [])
       : [];
 
+  // A command to copy, with Run where the office can run it.
+  const commandBlock = ({
+    hint,
+    line: command,
+    action,
+    noRun,
+    target,
+  }: OsUserCommand) => (
+    <div key={action}>
+      {hint && (
+        <p
+          data-testid={
+            action === "disable" ? "member-os-user-disable-hint" : undefined
+          }
+          data-adopted={
+            action === "disable" && view.adopted && !view.movedIn
+              ? "true"
+              : undefined
+          }
+          style={{ ...hintStyle, marginTop: 8 }}
+        >
+          {hint}
+        </p>
+      )}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "flex-start",
+          gap: 6,
+          marginTop: 4,
+        }}
+      >
+        <code
+          data-testid="member-os-user-command"
+          style={{
+            flex: 1,
+            minWidth: 0,
+            overflowWrap: "anywhere",
+            fontSize: 12,
+            padding: "6px 8px",
+            borderRadius: 6,
+            border: "1px solid var(--border)",
+            background: "var(--bg-base)",
+          }}
+        >
+          {command}
+        </code>
+        <CopyButton
+          getText={() => {
+            setWaitingFrom(fingerprint);
+            restartReads();
+            return command;
+          }}
+        />
+      </div>
+      {view.run && !noRun && (
+        <RunControl
+          withPassword={view.run === "password"}
+          onRun={(password) => runCommand(action, password, target ?? null)}
+        />
+      )}
+    </div>
+  );
+
   return (
     <div data-testid="member-os-user">
       <h4 className="agent-settings-group-title">
@@ -323,9 +386,7 @@ export function MemberOsUserSection({
           {t("settings.osUser.hint")}
         </p>
       )}
-      {transition ? (
-        <StatusRow kind={transition.kind} text={transition.text} />
-      ) : (
+      {(!transition || notReady) && (
         <p
           data-testid="member-os-user-state"
           data-state={view.state}
@@ -339,6 +400,10 @@ export function MemberOsUserSection({
         >
           {stateLine(view, i18n)}
         </p>
+      )}
+      {enableCommand && commandBlock(enableCommand)}
+      {transition && (
+        <StatusRow kind={transition.kind} text={transition.text} />
       )}
       {failed && <FailureRow attempt={failed} />}
       {warnings.length > 0 && <WarningRow warnings={warnings} />}
@@ -450,59 +515,7 @@ export function MemberOsUserSection({
           )}
         </div>
       )}
-      {commands.map(({ hint, line: command, action, noRun, target }) => (
-        <div key={action}>
-          <p
-            data-testid={
-              action === "disable" ? "member-os-user-disable-hint" : undefined
-            }
-            data-adopted={
-              action === "disable" && view.adopted && !view.movedIn
-                ? "true"
-                : undefined
-            }
-            style={{ ...hintStyle, marginTop: 8 }}
-          >
-            {hint}
-          </p>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: 6,
-              marginTop: 4,
-            }}
-          >
-            <code
-              data-testid="member-os-user-command"
-              style={{
-                flex: 1,
-                minWidth: 0,
-                overflowWrap: "anywhere",
-                fontSize: 12,
-                padding: "6px 8px",
-                borderRadius: 6,
-                border: "1px solid var(--border)",
-                background: "var(--bg-base)",
-              }}
-            >
-              {command}
-            </code>
-            <CopyButton
-              getText={() => {
-                setWaitingFrom(fingerprint);
-                return command;
-              }}
-            />
-          </div>
-          {view.run && !noRun && (
-            <RunControl
-              withPassword={view.run === "password"}
-              onRun={(password) => runCommand(action, password, target ?? null)}
-            />
-          )}
-        </div>
-      ))}
+      {commands.filter((c) => c !== enableCommand).map(commandBlock)}
       {runError && (
         <p
           data-testid="member-os-user-run-error"
@@ -606,6 +619,15 @@ interface OsUserTarget {
   existing: boolean;
 }
 
+interface OsUserCommand {
+  // The words over the command; null: the state line has them.
+  hint: ReactNode;
+  line: string;
+  action: "enable" | "disable";
+  noRun?: boolean;
+  target?: OsUserTarget;
+}
+
 const EXISTING = "existing:";
 
 // The pick's target, or null: the office's user, or a name that the root
@@ -662,7 +684,7 @@ function stateLine(view: MemberOsUserWire, { t, rich }: I18n): ReactNode {
       if (view.movedIn) return t("settings.osUser.movedIn");
       return view.unfinished
         ? rich("settings.osUser.unfinished", { name })
-        : rich("settings.osUser.notReady", { name });
+        : t("settings.osUser.notReady");
     case "broken":
       return t("settings.osUser.broken", { reason: view.reason ?? "" });
   }

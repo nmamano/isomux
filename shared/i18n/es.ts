@@ -593,7 +593,7 @@ Cosas que puedes hacer por él:
   "settings.osUser.moving":
     "Moviendo los chats y los inicios de sesión de sus agentes…",
   "settings.osUser.notReady":
-    "Activado: sus agentes se ejecutan como {name}, que ahora no responde. Esperan hasta que responda.",
+    "Activado, pero sus agentes no pueden iniciarse ahora. Para solucionarlo, ejecuta esto en la máquina de la oficina:",
   "settings.osUser.broken":
     "El registro de su usuario del sistema está dañado: {reason}",
   "settings.osUser.waiting": "Esperando el comando…",
@@ -607,8 +607,6 @@ Cosas que puedes hacer por él:
     "Para volver a ejecutar sus agentes como {office}, devolver los chats y los inicios de sesión de sus agentes y dejar {name} como estaba, ejecuta esto en la máquina de la oficina:",
   "settings.osUser.disableHintAdoptedOfficeUnnamed":
     "Para volver a ejecutar sus agentes como el usuario del sistema de la oficina, devolver los chats y los inicios de sesión de sus agentes y dejar {name} como estaba, ejecuta esto en la máquina de la oficina:",
-  "settings.osUser.rerunHint":
-    "Si sigue sin estar listo, ejecuta de nuevo el comando para activarlo:",
   "settings.osUser.turningOn": "Activando…",
   "settings.osUser.turningOff": "Desactivando…",
   "settings.osUser.stopped":
@@ -647,13 +645,9 @@ Cosas que puedes hacer por él:
   "settings.osUser.check.unchecked":
     "El comando falló: la oficina no pudo comprobar algunos de sus archivos.",
   "settings.osUser.unfinished":
-    "No está listo: el traslado de sus archivos a {name} no terminó.",
-  "settings.osUser.finishHint":
-    "Para terminar de activarlo, ejecuta esto en la máquina de la oficina:",
+    "Sus agentes no pueden iniciarse: el traslado de sus archivos a {name} no terminó. Para terminarlo, ejecuta esto en la máquina de la oficina:",
   "settings.osUser.movedIn":
-    "No está listo: llegó con el traslado de la oficina. Sus agentes esperan hasta que el comando de activación se ejecute en esta máquina.",
-  "settings.osUser.movedInEnableHint":
-    "Para terminar el traslado, ejecuta esto en la máquina de la oficina:",
+    "Sus agentes todavía no pueden iniciarse: este miembro llegó con un traslado de la oficina. Para terminar el traslado, ejecuta esto en la máquina de la oficina:",
   "settings.osUser.movedInDisableHint":
     "Para desactivarlo y borrar los archivos que llegaron con el traslado, ejecuta esto en la máquina de la oficina:",
   "settings.osUser.containerName":

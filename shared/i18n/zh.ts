@@ -556,7 +556,7 @@ export const zh: Catalog = {
   "settings.osUser.on": "开启：其代理以 {name} 运行。",
   "settings.osUser.moving": "正在移动其智能体的对话和登录信息…",
   "settings.osUser.notReady":
-    "开启：其代理以 {name} 运行，但它现在没有响应。代理会等到它响应。",
+    "开启，但其代理现在无法启动。要解决此问题，请在办公室的机器上运行：",
   "settings.osUser.broken": "其系统用户记录已损坏：{reason}",
   "settings.osUser.waiting": "正在等待命令…",
   "settings.osUser.enableHint": "要开启，请在办公室的机器上运行：",
@@ -568,7 +568,6 @@ export const zh: Catalog = {
     "要让其代理重新以 {office} 运行、把其代理的对话和登录信息移回并让 {name} 保持原样，请在办公室的机器上运行：",
   "settings.osUser.disableHintAdoptedOfficeUnnamed":
     "要让其代理重新以办公室的系统用户运行、把其代理的对话和登录信息移回并让 {name} 保持原样，请在办公室的机器上运行：",
-  "settings.osUser.rerunHint": "如果仍未就绪，请再次运行开启命令：",
   "settings.osUser.turningOn": "正在开启…",
   "settings.osUser.turningOff": "正在关闭…",
   "settings.osUser.stopped": "命令在完成前停止了。请再运行一次。",
@@ -598,11 +597,10 @@ export const zh: Catalog = {
     "命令失败：其系统用户属于管理员组，例如 sudo 或 docker。",
   "settings.osUser.check.primaryGroup": "命令失败：其系统用户没有自己的组。",
   "settings.osUser.check.unchecked": "命令失败：办公室无法检查其部分文件。",
-  "settings.osUser.unfinished": "未就绪：其文件迁移到 {name} 的过程没有完成。",
-  "settings.osUser.finishHint": "要完成开启，请在办公室的机器上运行：",
+  "settings.osUser.unfinished":
+    "其代理无法启动：其文件迁移到 {name} 的过程没有完成。要完成迁移，请在办公室的机器上运行：",
   "settings.osUser.movedIn":
-    "未就绪：他们是随办公室迁移来的。其代理会等到开启命令在这台机器上运行。",
-  "settings.osUser.movedInEnableHint": "要完成迁移，请在办公室的机器上运行：",
+    "其代理还无法启动：该成员是随办公室迁移来的。要完成迁移，请在办公室的机器上运行：",
   "settings.osUser.movedInDisableHint":
     "要关闭并删除随迁移而来的文件，请在办公室的机器上运行：",
   "settings.osUser.containerName": "请把 CONTAINER 换成办公室容器的名称。",

@@ -593,7 +593,7 @@ Coses que pots fer per ell:
   "settings.osUser.moving":
     "Movent els xats i els inicis de sessió dels seus agents…",
   "settings.osUser.notReady":
-    "Activat: els seus agents s'executen com {name}, que ara no respon. Esperen fins que respongui.",
+    "Activat, però els seus agents no es poden iniciar ara. Per solucionar-ho, executa això a la màquina de l'oficina:",
   "settings.osUser.broken":
     "El registre del seu usuari del sistema està malmès: {reason}",
   "settings.osUser.waiting": "Esperant l'ordre…",
@@ -607,8 +607,6 @@ Coses que pots fer per ell:
     "Per tornar a executar els seus agents com {office}, retornar els xats i els inicis de sessió dels seus agents i deixar {name} com estava, executa això a la màquina de l'oficina:",
   "settings.osUser.disableHintAdoptedOfficeUnnamed":
     "Per tornar a executar els seus agents com l'usuari del sistema de l'oficina, retornar els xats i els inicis de sessió dels seus agents i deixar {name} com estava, executa això a la màquina de l'oficina:",
-  "settings.osUser.rerunHint":
-    "Si continua sense estar a punt, torna a executar l'ordre per activar-lo:",
   "settings.osUser.turningOn": "Activant…",
   "settings.osUser.turningOff": "Desactivant…",
   "settings.osUser.stopped":
@@ -647,13 +645,9 @@ Coses que pots fer per ell:
   "settings.osUser.check.unchecked":
     "L'ordre ha fallat: l'oficina no ha pogut comprovar alguns dels seus fitxers.",
   "settings.osUser.unfinished":
-    "No està a punt: el trasllat dels seus fitxers a {name} no va acabar.",
-  "settings.osUser.finishHint":
-    "Per acabar d'activar-lo, executa això a la màquina de l'oficina:",
+    "Els seus agents no es poden iniciar: el trasllat dels seus fitxers a {name} no va acabar. Per acabar-lo, executa això a la màquina de l'oficina:",
   "settings.osUser.movedIn":
-    "No està llest: va arribar amb el trasllat de l'oficina. Els seus agents esperen fins que l'ordre d'activació s'executi en aquesta màquina.",
-  "settings.osUser.movedInEnableHint":
-    "Per acabar el trasllat, executa això a la màquina de l'oficina:",
+    "Els seus agents encara no es poden iniciar: aquest membre va arribar amb un trasllat de l'oficina. Per acabar el trasllat, executa això a la màquina de l'oficina:",
   "settings.osUser.movedInDisableHint":
     "Per desactivar-lo i esborrar els fitxers que van arribar amb el trasllat, executa això a la màquina de l'oficina:",
   "settings.osUser.containerName":

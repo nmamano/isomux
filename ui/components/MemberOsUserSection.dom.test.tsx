@@ -6,18 +6,21 @@
 // - there, a disabled field shows the OS user the member's agents run as:
 //   their own, else the office's while off; none when broken or unknown
 //   (task 83ebaa3c); the off line names the office's OS user when known;
-// - not ready after a move that a stop cut says so, with its own hint over
-//   the enable command; a command with the container placeholder adds the
-//   hint to name the container;
+// - not ready (a runner that is gone, a move that a stop cut, an office
+//   move) is one text per case that leads to the enable command: nothing
+//   stands between the two, and the rows and notes come after the command,
+//   before the disable command (task 677f6aa9);
+// - a command with the container placeholder adds the hint to name the
+//   container;
 // - the section shows the state, and the command for the state: enable
 //   while off, disable otherwise; Copy copies that command;
 // - one status row (member-os-user-status, task 77b253f0) while the state
 //   can change: running (an attempt runs, or the files move) before waiting
 //   (after a Copy) before failed (the last attempt failed or stopped). A
 //   transition shows the row alone: no state line, no command, Copy, Run,
-//   command hint or picker (a wait keeps the commands to copy again). A
-//   failure shows under the state line: a short reason, the full message
-//   folded in a closed <details>;
+//   command hint or picker (a wait keeps the commands to copy again, and
+//   while not ready also the text over the enable command). A failure shows
+//   a short reason, the full message folded in a closed <details>;
 // - a Run that succeeded with warnings (task 1c868335) shows a warning row
 //   under the state line, and is a final state. The warning that programs of
 //   the OS user still run is the row's title, a sentence that names the user
@@ -33,8 +36,10 @@
 //   sits in each disable command's block, marked for an adopted user only
 //   (task dac873da);
 // - the page reads again every OS_USER_POLL_MS only while the state can
-//   change (an attempt running, or after a Copy until the state changes), and
-//   stops on a final state, on unmount and at OS_USER_POLL_CAP_MS;
+//   change (an attempt running, after a Copy until the state changes, or a
+//   runner that is gone and can come back by itself), and stops on a final
+//   state, on unmount and at OS_USER_POLL_CAP_MS; a Copy or a Run after the cap
+//   reads again;
 // - Run (4c-iii): with a password field where sudo asks for one, a button
 //   only where it does not, nothing without run; each command's own verb,
 //   the field cleared and the state read again after a start; no Run while
@@ -55,6 +60,7 @@ const { onLanguage } = await import("../test-support/language-fixture.tsx");
 const { setApiShim, ApiError } = await import("../api.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
 import type { MemberOsUserWire } from "../../shared/contract-shapes.ts";
+import type { SupportedLanguageCode } from "../../shared/languages.ts";
 import {
   CHECK_IDS,
   describeFailure,
@@ -138,10 +144,10 @@ const settle = async () => {
   for (let i = 0; i < 5; i++) await act(async () => {});
 };
 
-async function mount() {
+async function mount(language: SupportedLanguageCode | null = null) {
   const rendered = render(
     onLanguage(
-      null,
+      language,
       createElement(MemberOsUserSection, {
         username: "Mia",
         hintStyle: {},
@@ -321,52 +327,266 @@ it("shows the enable command while off, and the disable command with the failed 
   expect(none.q("member-os-user-command")).toBeNull();
 });
 
-// Not ready can be an enable that the office's restart cut: a rerun of the
-// enable finishes it, so the page offers it first, then the way out.
-it("shows the enable command again, then the disable command, while not ready", async () => {
-  answers = [
-    view({
-      state: "not_ready",
-      osUser: { name: "isomux-mia", uid: 2001 },
-    }),
-  ];
-  const notReady = await mount();
-  expect(notReady.q("member-os-user-state")?.dataset.state).toBe("not_ready");
-  const lines = [
-    ...notReady.rendered.container.querySelectorAll<HTMLElement>(
-      '[data-testid="member-os-user-command"]',
+// Task 677f6aa9: the three cases of not ready. Each is an enable that has to
+// run again, so its text leads to the enable command; the way out comes last.
+const NOT_READY_USER = { name: "isomux-mia", uid: 2001 };
+const NOT_READY: { name: string; over: Partial<MemberOsUserWire> }[] = [
+  { name: "runner gone", over: {} },
+  { name: "unfinished", over: { unfinished: true } },
+  { name: "moved in", over: { movedIn: true } },
+];
+const notReadyView = (over: Partial<MemberOsUserWire> = {}) =>
+  view({ state: "not_ready", osUser: NOT_READY_USER, ...over });
+// The parts of the block, in the order of the page.
+const partsOf = (m: Awaited<ReturnType<typeof mount>>) =>
+  [
+    ...m.rendered.container.querySelectorAll<HTMLElement>(
+      ["state", "command", "status", "root-capable", "shared", "disable-hint"]
+        .map((id) => `[data-testid="member-os-user-${id}"]`)
+        .join(","),
     ),
-  ].map((el) => el.textContent);
-  expect(lines).toEqual([COMMANDS.enable, COMMANDS.disable]);
+  ].map((el) =>
+    el.dataset.testid === "member-os-user-command"
+      ? (el.textContent ?? "")
+      : el.dataset.testid!.replace("member-os-user-", ""),
+  );
+// The words the page shows after the state's text and before the first
+// command: a second text there is a second style in one instruction.
+const wordsBeforeCommand = (m: Awaited<ReturnType<typeof mount>>) => {
+  const state = m.q("member-os-user-state");
+  const command = m.q("member-os-user-command");
+  if (!state || !command) return "(no state or no command)";
+  const walker = document.createTreeWalker(m.rendered.container, 4);
+  let words = "";
+  let after = false;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (command.contains(node)) return words;
+    if (state.contains(node)) after = true;
+    else if (after) words += node.textContent ?? "";
+  }
+  return "(the command is not after the state)";
+};
+// A text that introduces what follows it ends in a colon, in each language.
+const LEADS = /[:\uFF1A]$/;
+
+it("not ready: one text per case leads to the enable command, in each language, and the rows and notes come after it, before the disable command", async () => {
+  const extras: {
+    with: string;
+    over: Partial<MemberOsUserWire>;
+    rows: string[];
+  }[] = [
+    { with: "nothing", over: {}, rows: [] },
+    {
+      with: "a failure and both notes",
+      over: {
+        adopted: true,
+        rootCapable: true,
+        sharedWith: [{ name: "Bob", owner: false }],
+        attempt: {
+          action: "enable",
+          status: "failed",
+          at: 1,
+          message: "cannot start the runner",
+        },
+      },
+      rows: ["root-capable", "shared", "status"],
+    },
+    {
+      with: "a warning",
+      over: {
+        attempt: {
+          action: "enable",
+          status: "warned",
+          at: 1,
+          warnings: ["a warning"],
+        },
+      },
+      rows: ["status"],
+    },
+  ];
+  const texts = new Set<string>();
+  for (const { name, over } of NOT_READY)
+    for (const extra of extras) {
+      answers = [notReadyView({ ...over, ...extra.over })];
+      const m = await mount();
+      const label = `${name}, with ${extra.with}`;
+      const parts = partsOf(m);
+      expect({
+        label,
+        first: parts.slice(0, 2),
+        rows: parts.slice(2, -2).sort(),
+        last: parts.slice(-2),
+        between: wordsBeforeCommand(m),
+      }).toEqual({
+        label,
+        first: ["state", COMMANDS.enable],
+        rows: extra.rows,
+        last: ["disable-hint", COMMANDS.disable],
+        between: "",
+      });
+      texts.add(m.q("member-os-user-state")?.textContent ?? "");
+      m.rendered.unmount();
+    }
+  // One text per case, whatever shows with it.
+  expect(texts.size).toBe(NOT_READY.length);
+  for (const language of ["en", "es", "ca", "zh"] as const)
+    for (const { name, over } of NOT_READY) {
+      answers = [notReadyView(over)];
+      const m = await mount(language);
+      const text = m.q("member-os-user-state")?.textContent ?? "";
+      expect({ language, name, text, leads: LEADS.test(text) }).toEqual({
+        language,
+        name,
+        text,
+        leads: true,
+      });
+      m.rendered.unmount();
+    }
 });
 
-it("says when a move did not finish, with its own hint over the enable command", async () => {
-  const osUser = { name: "isomux-mia", uid: 2001 };
-  const texts = async (over: Partial<MemberOsUserWire>) => {
-    answers = [view({ state: "not_ready", osUser, ...over })];
-    const m = await mount();
-    const commands = [
-      ...m.rendered.container.querySelectorAll<HTMLElement>(
-        '[data-testid="member-os-user-command"]',
-      ),
+it("not ready: a Copy keeps the text and both commands, with the wait after the enable command, until the command runs", async () => {
+  jest.useFakeTimers();
+  for (const { name, over } of NOT_READY) {
+    copied = [];
+    answers = [
+      notReadyView(over),
+      notReadyView({
+        ...over,
+        attempt: { action: "enable", status: "running", at: 5 },
+      }),
     ];
-    const out = {
-      state: m.q("member-os-user-state")?.textContent ?? "",
-      // The hint line just above the first command block.
-      hint:
-        commands[0]?.closest("div[style]")?.previousElementSibling
-          ?.textContent ?? "",
-      lines: commands.map((el) => el.textContent),
-    };
+    const m = await mount();
+    const text = m.q("member-os-user-state")?.textContent ?? "";
+    expect({ name, empty: text === "" }).toEqual({ name, empty: false });
+    await click(
+      m
+        .q("member-os-user-command")!
+        .parentElement!.querySelector<HTMLButtonElement>("button")!,
+    );
+    expect({
+      name,
+      copied,
+      text: m.q("member-os-user-state")?.textContent ?? null,
+      kinds: statusKinds(m),
+      parts: partsOf(m),
+    }).toEqual({
+      name,
+      copied: [COMMANDS.enable],
+      text,
+      kinds: ["waiting"],
+      parts: [
+        "state",
+        COMMANDS.enable,
+        "status",
+        "disable-hint",
+        COMMANDS.disable,
+      ],
+    });
+    // The command runs: its row alone, as from any other state.
+    await advance(OS_USER_POLL_MS);
+    expect({
+      name,
+      kinds: statusKinds(m),
+      leaks: transitionLeaks(m),
+    }).toEqual({ name, kinds: ["running"], leaks: NO_LEAKS });
     m.rendered.unmount();
-    return out;
-  };
-  const cut = await texts({ unfinished: true });
-  const plain = await texts({});
-  expect(cut.lines).toEqual([COMMANDS.enable, COMMANDS.disable]);
-  expect(cut.state).not.toBe(plain.state);
-  expect(cut.hint).not.toBe("");
-  expect(cut.hint).not.toBe(plain.hint);
+  }
+});
+
+// A runner that is gone can come back by itself (the office just started),
+// and then the text must not go on asking for a command that stops the
+// member's agents. The other two cases end only by a command.
+it("not ready: reads again without a Copy only while the runner is gone, and stops once it is back", async () => {
+  jest.useFakeTimers();
+  const on = view({ state: "on", osUser: NOT_READY_USER });
+  answers = [notReadyView(), notReadyView(), on];
+  const m = await mount();
+  await advance(OS_USER_POLL_MS);
+  expect({
+    reads,
+    state: m.q("member-os-user-state")?.dataset.state,
+    kinds: statusKinds(m),
+  }).toEqual({ reads: 2, state: "not_ready", kinds: [] });
+  await advance(OS_USER_POLL_MS);
+  expect({
+    reads,
+    state: m.q("member-os-user-state")?.dataset.state,
+    lines: commandLines(m),
+  }).toEqual({ reads: 3, state: "on", lines: [COMMANDS.disable] });
+  await advance(OS_USER_POLL_MS * 5);
+  expect(reads).toBe(3);
+  m.rendered.unmount();
+
+  for (const { name, over } of NOT_READY.slice(1)) {
+    answers = [notReadyView(over), on];
+    reads = 0;
+    const still = await mount();
+    await advance(OS_USER_POLL_MS * 5);
+    expect({
+      name,
+      reads,
+      state: still.q("member-os-user-state")?.dataset.state,
+    }).toEqual({ name, reads: 1, state: "not_ready" });
+    still.rendered.unmount();
+  }
+});
+
+it("not ready: stops reading at OS_USER_POLL_CAP_MS, and a Copy after that waits and reads until the state changes", async () => {
+  jest.useFakeTimers();
+  answers = [notReadyView()];
+  const m = await mount();
+  await advance(OS_USER_POLL_CAP_MS + OS_USER_POLL_MS);
+  const atCap = reads;
+  expect(atCap).toBeGreaterThan(1);
+  await advance(OS_USER_POLL_MS * 10);
+  expect(reads).toBe(atCap);
+
+  await click(
+    m
+      .q("member-os-user-command")!
+      .parentElement!.querySelector<HTMLButtonElement>("button")!,
+  );
+  expect(statusKinds(m)).toEqual(["waiting"]);
+  await advance(OS_USER_POLL_MS);
+  expect({ more: reads - atCap, kinds: statusKinds(m) }).toEqual({
+    more: 1,
+    kinds: ["waiting"],
+  });
+  answers = [view({ state: "on", osUser: NOT_READY_USER })];
+  await advance(OS_USER_POLL_MS);
+  expect({
+    more: reads - atCap,
+    state: m.q("member-os-user-state")?.dataset.state,
+    kinds: statusKinds(m),
+  }).toEqual({ more: 2, state: "on", kinds: [] });
+});
+
+it("not ready: a Run after OS_USER_POLL_CAP_MS is read until it ends", async () => {
+  jest.useFakeTimers();
+  answers = [notReadyView({ run: "no_password" })];
+  const m = await mount();
+  await advance(OS_USER_POLL_CAP_MS + OS_USER_POLL_MS);
+  const atCap = reads;
+  await advance(OS_USER_POLL_MS * 10);
+  // The enabling condition: the page reads no more.
+  expect(reads).toBe(atCap);
+  answers = [
+    notReadyView({
+      run: "no_password",
+      attempt: { action: "enable", status: "running", at: 5 },
+    }),
+    view({ state: "on", osUser: NOT_READY_USER }),
+  ];
+  await click(runButtons(m)[0]);
+  expect({ posts, kinds: statusKinds(m) }).toEqual({
+    posts: [{ action: "enable" }],
+    kinds: ["running"],
+  });
+  await advance(OS_USER_POLL_MS);
+  expect({
+    state: m.q("member-os-user-state")?.dataset.state,
+    kinds: statusKinds(m),
+  }).toEqual({ state: "on", kinds: [] });
 });
 
 it("asks for the container's name only when the command holds the placeholder", async () => {
@@ -578,7 +798,7 @@ it("says how many tries are left after a wrong password, and that the member is 
 // page says why she is not ready, with its own hints; the disable command is
 // the one the server sends (it deletes her moved home); Run sits beside the enable
 // command only, since a plain disable of her is refused.
-it("a member who came with an office move: her own state and hints, the enable and the server's disable command, and Run beside enable only", async () => {
+it("a member who came with an office move: her own state and disable hint, the enable and the server's disable command, and Run beside enable only", async () => {
   const osUser = { name: "isomux-mia", uid: 2001 };
   const DISABLE_MOVED = `${COMMANDS.disable} --delete-moved-home`;
   const texts = async (over: Partial<MemberOsUserWire>) => {
@@ -593,11 +813,7 @@ it("a member who came with an office move: her own state and hints, the enable a
     ];
     const out = {
       stateEl: m.q("member-os-user-state"),
-      state: m.q("member-os-user-state")?.textContent ?? "",
-      hints: commands.map(
-        (el) =>
-          el.closest("div[style]")?.previousElementSibling?.textContent ?? "",
-      ),
+      hint: m.q("member-os-user-disable-hint")?.textContent ?? "",
       lines: commands.map((el) => el.textContent),
       // The command each Run sits beside: the command block that holds its
       // form.
@@ -635,15 +851,9 @@ it("a member who came with an office move: her own state and hints, the enable a
   const plain = await texts({});
   expect(plain.runs).toEqual([COMMANDS.enable, COMMANDS.disable]);
   expect(plain.stateEl?.dataset.movedIn).toBeUndefined();
-  // Her own lines, not the plain ones and not the cut-move ones.
-  plain.m.rendered.unmount();
-  const cut = await texts({ unfinished: true });
-  expect(moved.state).not.toBe(plain.state);
-  expect(moved.state).not.toBe(cut.state);
-  expect(moved.hints[0]).not.toBe(plain.hints[0]);
-  expect(moved.hints[0]).not.toBe(cut.hints[0]);
-  expect(moved.hints[1]).not.toBe(plain.hints[1]);
-  for (const h of moved.hints) expect(h).not.toBe("");
+  // Her disable deletes files, so its hint is her own.
+  expect(moved.hint).not.toBe("");
+  expect(moved.hint).not.toBe(plain.hint);
 });
 
 // Task e15a82e7: the owner picks the member's OS user. While off, a server
@@ -970,12 +1180,6 @@ it("each line that names an OS user shows each name as a value", async () => {
     {
       name: "on",
       over: { state: "on", osUser: mia },
-      line: "member-os-user-state",
-      values: ["isomux-mia"],
-    },
-    {
-      name: "not ready",
-      over: { state: "not_ready", osUser: mia },
       line: "member-os-user-state",
       values: ["isomux-mia"],
     },

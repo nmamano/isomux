@@ -602,7 +602,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.osUser.on": "On: their agents run as {name}.",
   "settings.osUser.moving": "Moving their agent chats and sign-ins…",
   "settings.osUser.notReady":
-    "On: their agents run as {name}, which does not answer now. They wait until it does.",
+    "On, but their agents cannot start now. To fix it, run this on the office's machine:",
   "settings.osUser.broken": "Their OS user record is damaged: {reason}",
   "settings.osUser.waiting": "Waiting for the command…",
   "settings.osUser.enableHint":
@@ -615,8 +615,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "To run their agents as {office} again, move their agent chats and sign-ins back and leave {name} as it was, run this on the office's machine:",
   "settings.osUser.disableHintAdoptedOfficeUnnamed":
     "To run their agents as the office's OS user again, move their agent chats and sign-ins back and leave {name} as it was, run this on the office's machine:",
-  "settings.osUser.rerunHint":
-    "If it stays not ready, run the turn-on command again:",
   "settings.osUser.turningOn": "Turning on…",
   "settings.osUser.turningOff": "Turning off…",
   "settings.osUser.stopped":
@@ -653,13 +651,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.osUser.check.unchecked":
     "The command failed: the office could not check some of its files.",
   "settings.osUser.unfinished":
-    "Not ready: the move of their files to {name} did not finish.",
-  "settings.osUser.finishHint":
-    "To finish turning it on, run this on the office's machine:",
+    "Their agents cannot start: the move of their files to {name} did not finish. To finish it, run this on the office's machine:",
   "settings.osUser.movedIn":
-    "Not ready: they came with the office move. Their agents wait until the turn-on command runs on this machine.",
-  "settings.osUser.movedInEnableHint":
-    "To finish the move, run this on the office's machine:",
+    "Their agents cannot start yet: this member came with an office move. To finish the move, run this on the office's machine:",
   "settings.osUser.movedInDisableHint":
     "To turn it off and delete the files that came with the move, run this on the office's machine:",
   "settings.osUser.containerName":
