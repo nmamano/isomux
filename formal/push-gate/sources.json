@@ -1,6 +1,6 @@
 {
   "repo": "isomux-loop",
-  "recordedAt": "ab95c4ce643cb3a5833837edac1060b06f22ba81",
+  "recordedAt": "82f15f90051a70cfc3f4de8bc05f2b26252627c0",
   "sources": [
     {
       "path": "src/signoff.ts",
@@ -40,7 +40,7 @@
       "path": "src/loop.ts",
       "symbols": {
         "pushToWake": "78282d61e7a8177ec22446655f763d946bdc932f3eb1da6316157b512400f88e",
-        "tick": "efd2a80602f61795f4eb96556575b2648598fe40df4cf254dd5521ed550749b8"
+        "tick": "2aea5bf3ef88cfe7bc0d060c2604fc85cb29c2ac3e29071324c4da0d497725fc"
       }
     },
     {
