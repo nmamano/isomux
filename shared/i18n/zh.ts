@@ -549,6 +549,7 @@ export const zh: Catalog = {
   "settings.members.newMember": "新成员",
   "settings.itemBack": "{name}的设置",
   "settings.osUser.title": "系统用户",
+  "settings.osUser.loadFailed": "无法加载系统用户。",
   "settings.osUser.hint":
     "其代理可以以办公室机器上的专属系统用户运行，因此无法读取办公室的文件。",
   "settings.osUser.off": "关闭：其代理以办公室的系统用户运行。",

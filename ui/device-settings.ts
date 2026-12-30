@@ -1353,3 +1353,86 @@ export function getGithubLayout(): GithubLayout {
 export function setGithubLayout(layout: GithubLayout): void {
   setHeldLayout(KEY_GITHUB_LAYOUT, layout);
 }
+
+// Settings > a member > OS user (task 6268674f): what the section showed
+// last. `unsupported`, `run`, `command` and `commandHint` are facts of the
+// office; "on" is one of the member.
+export type OsUserLayout = {
+  shape: "off" | "on" | "unsupported";
+  run: "password" | "no_password" | null;
+  // The length of each word of the office's disable command, never its text.
+  command?: number[];
+  // The row that asks for the container's name.
+  commandHint?: true;
+  // "on", with the root-capable warning in place of the hint.
+  root?: true;
+};
+
+const KEY_OS_USER_LAYOUT = "isomux-os-user-layout";
+
+// As stored: the office's facts once, and the members last seen "on".
+type StoredOsUserLayout = {
+  supported: boolean;
+  office: Pick<OsUserLayout, "run" | "command" | "commandHint">;
+  on: Record<string, "plain" | "root">;
+};
+
+function storedOsUserLayout(): StoredOsUserLayout {
+  return getHeldLayout<StoredOsUserLayout>(
+    KEY_OS_USER_LAYOUT,
+    ({ supported, office, on }) => ({
+      supported: supported !== false,
+      office: osUserOfficeFacts(office),
+      on: Object.fromEntries(
+        Object.entries(on && typeof on === "object" ? on : {}).filter(
+          ([, look]) => look === "plain" || look === "root",
+        ),
+      ),
+    }),
+    { supported: true, office: { run: null }, on: {} },
+  );
+}
+
+function osUserOfficeFacts(raw: unknown): StoredOsUserLayout["office"] {
+  const { run, command, commandHint } = (
+    raw && typeof raw === "object" ? raw : {}
+  ) as Record<string, unknown>;
+  return {
+    run: run === "password" || run === "no_password" ? run : null,
+    ...(Array.isArray(command) &&
+    command.length > 0 &&
+    command.length <= 50 &&
+    command.every((n) => isInt(n, 1, 300))
+      ? { command }
+      : {}),
+    ...(commandHint === true ? { commandHint } : {}),
+  };
+}
+
+export function getOsUserLayout(username: string): OsUserLayout {
+  const { supported, office, on } = storedOsUserLayout();
+  if (!supported) return { shape: "unsupported", ...office };
+  if (!Object.hasOwn(on, username)) return { shape: "off", ...office };
+  return on[username] === "root"
+    ? { shape: "on", ...office, root: true }
+    : { shape: "on", ...office };
+}
+
+export function setOsUserLayout(username: string, layout: OsUserLayout): void {
+  const { on } = storedOsUserLayout();
+  const { [username]: _last, ...others } = on;
+  setHeldLayout(KEY_OS_USER_LAYOUT, {
+    supported: layout.shape !== "unsupported",
+    office: {
+      run: layout.run,
+      command: layout.command,
+      commandHint: layout.commandHint,
+    },
+    on:
+      layout.shape === "on"
+        ? { ...others, [username]: layout.root ? "root" : "plain" }
+        : layout.shape === "off"
+          ? others
+          : on,
+  } satisfies StoredOsUserLayout);
+}

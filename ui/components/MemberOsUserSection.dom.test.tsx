@@ -1,8 +1,9 @@
 // Settings > Members > a member > OS user (task b94dfd25 4c-i). The
 // properties:
 // - where the root command cannot run, only the reason shows (one line per
-//   reason, no command); nothing renders when the read fails or the answer
-//   has no support field (an older server);
+//   reason, no command); nothing renders when the answer has no support field
+//   (an older server). The loading view and a failed read are in
+//   MemberOsUserSection.held.dom.test.tsx;
 // - there, a disabled field shows the OS user the member's agents run as:
 //   their own, else the office's while off; none when broken or unknown
 //   (task 83ebaa3c); the off line names the office's OS user when known;
@@ -181,7 +182,7 @@ async function advance(ms: number) {
   await settle();
 }
 
-it("shows only the reason where the command cannot run, and nothing when the read fails or has no support", async () => {
+it("shows only the reason where the command cannot run, and nothing when the answer has no support", async () => {
   const lines = new Set<string>();
   const reasons = [
     "not_linux",
@@ -207,15 +208,12 @@ it("shows only the reason where the command cannot run, and nothing when the rea
   expect(lines.size).toBe(reasons.length);
   expect(lines.has("")).toBe(false);
 
-  answers = ["fail"];
-  const failed = await mount();
-  expect(failed.q("member-os-user")).toBeNull();
-  failed.rendered.unmount();
   // An older server answers without support.
   const { support: _support, ...old } = view();
   answers = [old as MemberOsUserWire];
   const older = await mount();
-  expect(older.q("member-os-user")).toBeNull();
+  expect(reads).toBe(reasons.length + 1);
+  expect(older.rendered.container.childElementCount).toBe(0);
 });
 
 it("shows the OS user the member's agents run as in a disabled field where it cannot change", async () => {

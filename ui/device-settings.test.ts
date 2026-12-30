@@ -62,6 +62,8 @@ const {
   getApiTokensHeldCount,
   setApiTokensHeldCount,
   API_TOKENS_HELD_MAX,
+  getOsUserLayout,
+  setOsUserLayout,
   getAppsLayout,
   setAppsLayout,
   APPS_HELD_ROWS_MAX,
@@ -652,6 +654,126 @@ describe("API tokens held count", () => {
     store.set("isomux-api-tokens-layout", "junk");
     setApiTokensHeldCount("Ann", 2);
     expect(getApiTokensHeldCount("Ann")).toBe(2);
+  });
+});
+
+// What a member's OS user section holds while it loads (task 6268674f):
+// support and run are the office's, "on" and its root warning the member's.
+describe("OS user held layout", () => {
+  const KEY = "isomux-os-user-layout";
+  const FIRST_VISIT = { shape: "off", run: null } as const;
+  beforeEach(() => store.delete(KEY));
+
+  it("keeps on and the root warning per member, and the run for all of them", () => {
+    expect(getOsUserLayout("Ann")).toEqual(FIRST_VISIT);
+    setOsUserLayout("Ann", { shape: "on", run: "password" });
+    setOsUserLayout("Beth", { shape: "on", run: "password", root: true });
+    expect(getOsUserLayout("Ann")).toEqual({ shape: "on", run: "password" });
+    expect(getOsUserLayout("Beth")).toEqual({
+      shape: "on",
+      run: "password",
+      root: true,
+    });
+    // A member this device never opened, also one named as an object's own
+    // methods are.
+    for (const name of ["Carl", "constructor", "toString"])
+      expect({ name, ...getOsUserLayout(name) }).toEqual({
+        name,
+        shape: "off",
+        run: "password",
+      });
+    // The office's sudo no longer asks: a later answer about one member.
+    setOsUserLayout("Carl", { shape: "off", run: "no_password" });
+    expect(getOsUserLayout("Ann").run).toBe("no_password");
+    // The warning goes, then the OS user, each for that member alone.
+    setOsUserLayout("Beth", { shape: "on", run: "no_password" });
+    expect(getOsUserLayout("Beth").root).toBeUndefined();
+    setOsUserLayout("Ann", { shape: "off", run: "no_password" });
+    expect(getOsUserLayout("Ann").shape).toBe("off");
+    expect(getOsUserLayout("Beth").shape).toBe("on");
+  });
+
+  it("holds an office without support for every member, and still knows who was on once it has support", () => {
+    setOsUserLayout("Ann", { shape: "on", run: "password" });
+    setOsUserLayout("Beth", { shape: "unsupported", run: null });
+    for (const name of ["Ann", "Beth", "Carl"])
+      expect({ name, shape: getOsUserLayout(name).shape }).toEqual({
+        name,
+        shape: "unsupported",
+      });
+    setOsUserLayout("Beth", { shape: "off", run: "password" });
+    expect(getOsUserLayout("Ann")).toEqual({ shape: "on", run: "password" });
+    expect(getOsUserLayout("Carl").shape).toBe("off");
+  });
+
+  it.each(["junk", "[]", "null", "7", '"on"'])(
+    "reads the stored value %s as a first visit, and saves over it",
+    (raw) => {
+      store.set(KEY, raw);
+      expect(getOsUserLayout("Ann")).toEqual(FIRST_VISIT);
+      setOsUserLayout("Ann", { shape: "on", run: "password" });
+      expect(getOsUserLayout("Ann")).toEqual({ shape: "on", run: "password" });
+    },
+  );
+
+  // Every value of a real stored layout replaced in turn, whatever its form.
+  it("a damaged field never gives a layout that cannot be drawn, and a save after it holds", () => {
+    const whole = {
+      shape: "on",
+      run: "password",
+      command: [4, 34],
+      commandHint: true,
+      root: true,
+    } as const;
+    setOsUserLayout("Ann", { ...whole, command: [...whole.command] });
+    expect(getOsUserLayout("Ann")).toEqual({ ...whole, command: [4, 34] });
+    const good = JSON.parse(store.get(KEY) ?? "null");
+    const damaged: string[] = [];
+    const visit = (node: unknown) => {
+      if (!node || typeof node !== "object") return;
+      const box = node as Record<string, unknown>;
+      for (const key of Object.keys(box)) {
+        const kept = box[key];
+        for (const bad of [null, -1, 1e9, "zzz", {}, [], ["zzz", 7], true]) {
+          box[key] = bad;
+          damaged.push(JSON.stringify(good));
+        }
+        box[key] = kept;
+        visit(kept);
+      }
+    };
+    visit(good);
+    expect(damaged.length).toBeGreaterThan(0);
+    for (const raw of damaged) {
+      store.set(KEY, raw);
+      const { shape, run, root, command, commandHint } = getOsUserLayout("Ann");
+      expect({
+        raw,
+        shape: ["off", "on", "unsupported"].includes(shape),
+        run: [null, "password", "no_password"].includes(run),
+        root: root === undefined || (root === true && shape === "on"),
+        // Drawn as that many characters each.
+        command:
+          command === undefined ||
+          (Array.isArray(command) &&
+            command.length > 0 &&
+            command.every((n) => Number.isInteger(n) && n > 0 && n < 1e4)),
+        commandHint: commandHint === undefined || commandHint === true,
+      }).toEqual({
+        raw,
+        shape: true,
+        run: true,
+        root: true,
+        command: true,
+        commandHint: true,
+      });
+      setOsUserLayout("Ann", { shape: "on", run: "no_password" });
+      expect({ raw, ...getOsUserLayout("Ann") }).toEqual({
+        raw,
+        shape: "on",
+        run: "no_password",
+      });
+    }
   });
 });
 

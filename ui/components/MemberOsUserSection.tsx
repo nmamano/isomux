@@ -1,4 +1,11 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { ApiError, apiFetch } from "../api.ts";
 import {
   OS_USER_NAME_PATTERN,
@@ -7,9 +14,16 @@ import {
   type MemberUserUnsupported,
 } from "../../shared/contract-shapes.ts";
 import { CopyButton } from "./CopyButton.tsx";
+import { LoadingDots } from "./LoadingDots.tsx";
 import { MaskedInput } from "./MaskedInput.tsx";
+import { Reserved } from "./Reserved.tsx";
 import { Data, nameValues } from "./Data.tsx";
 import { dialogInput, dialogSaveBtn } from "./dialog-styles.ts";
+import {
+  getOsUserLayout,
+  setOsUserLayout,
+  type OsUserLayout,
+} from "../device-settings.ts";
 import { useI18n } from "../i18n.tsx";
 import { useRecordingRedactor } from "../recording-mode.ts";
 import { shorten } from "../shorten.ts";
@@ -21,7 +35,11 @@ import { failureCheckId, type CheckId } from "../../shared/trusted-checks.ts";
 // internal-docs/member-os-user-design.md 2.1): an office owner turns their
 // own OS user on or off with one root command, shown here to copy. Where the
 // command cannot run, the OS user shows in a disabled field with the reason;
-// nothing renders when the read fails or the answer has no support field.
+// nothing renders when the answer has no support field.
+//
+// While the first read is out, the section holds the shape it drew last for
+// the member on this device (HeldSection, task 6268674f). A new row or control
+// of a settled state (settledLayout) goes there too.
 //
 // While off, a server that sends newUserName (task e15a82e7) gets a picker:
 // the office's user (no command), an existing user from its list or typed by
@@ -55,7 +73,12 @@ export function MemberOsUserSection({
 }) {
   const i18n = useI18n();
   const { t } = i18n;
-  const [view, setView] = useState<MemberOsUserWire | null>(null);
+  // The first read: out, failed, or its answer, which later reads replace.
+  const [read, setRead] = useState<MemberOsUserWire | "loading" | "failed">(
+    "loading",
+  );
+  const view = typeof read === "string" ? null : read;
+  const held = useMemo(() => getOsUserLayout(username), [username]);
   // Set at a Copy: the state then, until the page sees another.
   const [waitingFrom, setWaitingFrom] = useState<string | null>(null);
   // Goes up at a Copy and a Run: the reads start anew, also after the cap.
@@ -70,6 +93,15 @@ export function MemberOsUserSection({
   const [newName, setNewName] = useState<string | null>(null);
   const [otherName, setOtherName] = useState("");
   const route = `/api/users/${encodeURIComponent(username)}/os-user`;
+
+  const show = useCallback(
+    (next: MemberOsUserWire) => {
+      setRead(next);
+      const layout = settledLayout(next);
+      if (layout) setOsUserLayout(username, layout);
+    },
+    [username],
+  );
 
   // Run (4c-iii): the server runs the command as root with the password;
   // the end shows through the GET's attempt.
@@ -97,7 +129,7 @@ export function MemberOsUserSection({
     }
     restartReads();
     try {
-      setView(await apiFetch<MemberOsUserWire>("GET", route));
+      show(await apiFetch<MemberOsUserWire>("GET", route));
     } catch {
       // The poll reads it again.
     }
@@ -107,12 +139,12 @@ export function MemberOsUserSection({
   useEffect(() => {
     let live = true;
     apiFetch<MemberOsUserWire>("GET", route)
-      .then((next) => live && setView(next))
-      .catch(() => live && setView(null));
+      .then((next) => live && show(next))
+      .catch(() => live && setRead("failed"));
     return () => {
       live = false;
     };
-  }, [route]);
+  }, [route, show]);
 
   const fingerprint = view ? stateKey(view) : null;
   const running =
@@ -138,15 +170,30 @@ export function MemberOsUserSection({
         return;
       }
       apiFetch<MemberOsUserWire>("GET", route)
-        .then((next) => live && setView(next))
+        .then((next) => live && show(next))
         .catch(() => {});
     }, OS_USER_POLL_MS);
     return () => {
       live = false;
       clearInterval(timer);
     };
-  }, [polling, route, readsFrom]);
+  }, [polling, route, readsFrom, show]);
 
+  if (read === "loading")
+    return <HeldSection layout={held} hintStyle={hintStyle} />;
+  if (read === "failed")
+    return (
+      <div data-testid="member-os-user">
+        <SectionTitle />
+        <p
+          data-testid="member-os-user-load-failed"
+          role="alert"
+          style={{ fontSize: 12, margin: "6px 0", color: "var(--red-text)" }}
+        >
+          {t("settings.osUser.loadFailed")}
+        </p>
+      </div>
+    );
   // No support: a server older than this page (a UI build is live before
   // the restart that brings its server).
   if (!view?.support) return null;
@@ -158,9 +205,7 @@ export function MemberOsUserSection({
       (view.state === "off" ? view.officeOsUser : undefined);
     return (
       <div data-testid="member-os-user">
-        <h4 className="agent-settings-group-title">
-          {t("settings.osUser.title")}
-        </h4>
+        <SectionTitle />
         {name && (
           <input
             data-testid="member-os-user-name"
@@ -169,24 +214,13 @@ export function MemberOsUserSection({
             disabled
             value={name}
             aria-label={t("settings.osUser.title")}
-            style={{
-              ...dialogInput,
-              display: "block",
-              maxWidth: 340,
-              marginTop: 8,
-              opacity: 0.6,
-              cursor: "not-allowed",
-            }}
+            style={nameFieldStyle}
           />
         )}
         <p
           data-testid="member-os-user-unsupported"
           data-reason={view.support.reason}
-          style={{
-            fontSize: 12,
-            margin: "6px 0",
-            color: "var(--text-muted)",
-          }}
+          style={reasonLineStyle}
         >
           {t(UNSUPPORTED_KEY[view.support.reason])}
         </p>
@@ -331,32 +365,13 @@ export function MemberOsUserSection({
               ? "true"
               : undefined
           }
-          style={{ ...hintStyle, marginTop: 8 }}
+          style={{ ...hintStyle, ...commandHintStyle }}
         >
           {hint}
         </p>
       )}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "flex-start",
-          gap: 6,
-          marginTop: 4,
-        }}
-      >
-        <code
-          data-testid="member-os-user-command"
-          style={{
-            flex: 1,
-            minWidth: 0,
-            overflowWrap: "anywhere",
-            fontSize: 12,
-            padding: "6px 8px",
-            borderRadius: 6,
-            border: "1px solid var(--border)",
-            background: "var(--bg-base)",
-          }}
-        >
+      <div style={commandRowStyle}>
+        <code data-testid="member-os-user-command" style={commandStyle}>
           {command}
         </code>
         <CopyButton
@@ -378,9 +393,7 @@ export function MemberOsUserSection({
 
   return (
     <div data-testid="member-os-user">
-      <h4 className="agent-settings-group-title">
-        {t("settings.osUser.title")}
-      </h4>
+      <SectionTitle />
       {!rootWarning && (
         <p data-testid="member-os-user-hint" style={hintStyle}>
           {t("settings.osUser.hint")}
@@ -392,11 +405,7 @@ export function MemberOsUserSection({
           data-state={view.state}
           data-moved-in={view.movedIn ? "true" : undefined}
           data-adopted={view.adopted ? "true" : undefined}
-          style={{
-            fontSize: 13,
-            margin: "6px 0",
-            color: "var(--text-primary)",
-          }}
+          style={stateLineStyle}
         >
           {stateLine(view, i18n)}
         </p>
@@ -411,7 +420,7 @@ export function MemberOsUserSection({
         <p
           data-testid="member-os-user-root-capable"
           role="note"
-          style={{ fontSize: 12, margin: "4px 0", color: "var(--red-text)" }}
+          style={rootWarningStyle}
         >
           {i18n.rich("settings.osUser.rootCapable", {
             name: <Data>{view.osUser?.name ?? ""}</Data>,
@@ -435,19 +444,14 @@ export function MemberOsUserSection({
       )}
       {view.publicApps && <OsUserPublicApps apps={view.publicApps} />}
       {picking && !running && (
-        <div style={{ marginTop: 8 }}>
+        <div style={pickRowStyle}>
           <label style={hintStyle}>
             {t("settings.osUser.pick")}
             <select
               data-testid="member-os-user-pick"
               value={pick}
               onChange={(event) => setPick(event.target.value)}
-              style={{
-                ...dialogInput,
-                display: "block",
-                maxWidth: 340,
-                marginTop: 4,
-              }}
+              style={pickStyle}
             >
               <option value="office">
                 {view.officeOsUser
@@ -534,27 +538,221 @@ export function MemberOsUserSection({
   );
 }
 
+// The rows that HeldSection holds have one style with it.
+const stateLineStyle: CSSProperties = {
+  fontSize: 13,
+  margin: "6px 0",
+  color: "var(--text-primary)",
+};
+const reasonLineStyle: CSSProperties = {
+  fontSize: 12,
+  margin: "6px 0",
+  color: "var(--text-muted)",
+};
+const nameFieldStyle: CSSProperties = {
+  ...dialogInput,
+  display: "block",
+  maxWidth: 340,
+  marginTop: 8,
+  opacity: 0.6,
+  cursor: "not-allowed",
+};
+const rootWarningStyle: CSSProperties = {
+  fontSize: 12,
+  margin: "4px 0",
+  color: "var(--red-text)",
+};
+const pickRowStyle: CSSProperties = { marginTop: 8 };
+const pickStyle: CSSProperties = {
+  ...dialogInput,
+  display: "block",
+  maxWidth: 340,
+  marginTop: 4,
+};
+const commandHintStyle: CSSProperties = { marginTop: 8 };
+const commandRowStyle: CSSProperties = {
+  display: "flex",
+  alignItems: "flex-start",
+  gap: 6,
+  marginTop: 4,
+};
+const commandStyle: CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+  overflowWrap: "anywhere",
+  fontSize: 12,
+  padding: "6px 8px",
+  borderRadius: 6,
+  border: "1px solid var(--border)",
+  background: "var(--bg-base)",
+};
+
+function SectionTitle() {
+  const { t } = useI18n();
+  return (
+    <h4 className="agent-settings-group-title">{t("settings.osUser.title")}</h4>
+  );
+}
+
+// The shape an answer leaves for the next visit; null for one that passes (a
+// command that runs, a move, a runner that is gone, a damaged record).
+function settledLayout(view: MemberOsUserWire): OsUserLayout | null {
+  if (!view.support) return null;
+  const office = {
+    run: view.run,
+    command: view.commands?.disable.split(" ").map((word) => word.length),
+    commandHint: view.commandHint && (true as const),
+  };
+  if (!view.support.ok) return { shape: "unsupported", ...office };
+  if (view.attempt?.status === "running") return null;
+  if (view.state === "off") return { shape: "off", ...office };
+  if (view.state !== "on") return null;
+  return view.rootCapable
+    ? { shape: "on", ...office, root: true }
+    : { shape: "on", ...office };
+}
+
+// As long as the words of the installer's disable command, and as a name in a
+// line.
+const HELD_COMMAND = [4, 34, 7, 8];
+const HELD_NAME = "0".repeat(8);
+
+// The section before its first answer: what does not depend on it, and the
+// controls and lines of the last shape, with no value and out of use.
+function HeldSection({
+  layout: { shape, run, root, command = HELD_COMMAND, commandHint },
+  hintStyle,
+}: {
+  layout: OsUserLayout;
+  hintStyle: CSSProperties;
+}) {
+  const { t, rich } = useI18n();
+  return (
+    <div data-testid="member-os-user" data-held={shape} aria-busy>
+      <SectionTitle />
+      {shape === "unsupported" ? (
+        <>
+          <input
+            type="text"
+            readOnly
+            disabled
+            value=""
+            aria-label={t("settings.osUser.title")}
+            style={nameFieldStyle}
+          />
+          <Reserved dim>
+            <p style={reasonLineStyle}>
+              <HeldText>
+                {t("settings.osUser.unsupported.noSystemInstall")}
+              </HeldText>
+            </p>
+          </Reserved>
+        </>
+      ) : (
+        <>
+          {!root && (
+            <p data-testid="member-os-user-hint" style={hintStyle}>
+              {t("settings.osUser.hint")}
+            </p>
+          )}
+          <p style={stateLineStyle}>
+            <Data>
+              <LoadingDots />
+            </Data>
+          </p>
+        </>
+      )}
+      {shape === "off" && (
+        <div style={pickRowStyle}>
+          <label style={hintStyle}>
+            {t("settings.osUser.pick")}
+            <select
+              disabled
+              style={{ ...pickStyle, opacity: 0.6, cursor: "not-allowed" }}
+            >
+              <option />
+            </select>
+          </label>
+        </div>
+      )}
+      {shape === "on" && (
+        <Reserved dim>
+          {root && (
+            <p style={rootWarningStyle}>
+              <HeldText>
+                {rich("settings.osUser.rootCapable", { name: HELD_NAME })}
+              </HeldText>
+            </p>
+          )}
+          <p style={{ ...hintStyle, ...commandHintStyle }}>
+            <HeldText>
+              {rich("settings.osUser.disableHint", {
+                name: HELD_NAME,
+                office: HELD_NAME,
+              })}
+            </HeldText>
+          </p>
+          <div style={commandRowStyle}>
+            <code style={commandStyle}>
+              <HeldText>
+                {command.map((length) => "0".repeat(length)).join(" ")}
+              </HeldText>
+            </code>
+            <CopyButton getText={() => ""} />
+          </div>
+          {run && <RunControl held withPassword={run === "password"} />}
+          {commandHint && (
+            <p style={hintStyle}>
+              <HeldText>{t("settings.osUser.containerName")}</HeldText>
+            </p>
+          )}
+        </Reserved>
+      )}
+    </div>
+  );
+}
+
+// A bar in place of a text that is not known yet, on each line that a text of
+// this length takes at this width.
+function HeldText({ children }: { children: ReactNode }) {
+  return (
+    <span
+      style={{
+        color: "transparent",
+        background: "color-mix(in srgb, var(--text-muted) 40%, transparent)",
+        borderRadius: 3,
+        userSelect: "none",
+      }}
+    >
+      {children}
+    </span>
+  );
+}
+
 // Run beside a command: a password field where sudo asks for one, masked as
 // the sudo card's (MaskedInput), so no browser offers to save it. The
 // password is sent once and never kept: the field is cleared after a start.
+// `held`: the look alone, in HeldSection.
 function RunControl({
   withPassword,
-  onRun,
+  ...rest
 }: {
   withPassword: boolean;
-  onRun: (password: string | null) => Promise<boolean>;
-}) {
+} & (
+  | { held: true }
+  | { held?: false; onRun: (password: string | null) => Promise<boolean> }
+)) {
   const { t } = useI18n();
   const [password, setPassword] = useState("");
   const [sending, setSending] = useState(false);
-  const disabled = sending || (withPassword && password === "");
+  const disabled = rest.held || sending || (withPassword && password === "");
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        if (disabled) return;
+        if (rest.held || disabled) return;
         setSending(true);
-        void onRun(withPassword ? password : null).then((started) => {
+        void rest.onRun(withPassword ? password : null).then((started) => {
           setSending(false);
           if (started) setPassword("");
         });
@@ -563,7 +761,8 @@ function RunControl({
     >
       {withPassword && (
         <MaskedInput
-          data-testid="member-os-user-password"
+          data-testid={rest.held ? undefined : "member-os-user-password"}
+          disabled={rest.held}
           aria-label={t("cards.sudoRequest.password")}
           placeholder={t("cards.sudoRequest.password")}
           value={password}
@@ -572,7 +771,7 @@ function RunControl({
         />
       )}
       <button
-        data-testid="member-os-user-run"
+        data-testid={rest.held ? undefined : "member-os-user-run"}
         type="submit"
         disabled={disabled}
         style={dialogSaveBtn}

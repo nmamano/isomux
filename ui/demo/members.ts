@@ -272,20 +272,6 @@ export function memberRoutes(call: DemoCall): unknown {
     // The demo keeps no removed members.
     case "GET /api/removed-members":
       return { members: [] };
-    // Marco's own OS user (task 4088f164), off: the
-    // member page reads it. The demo's office could run the command with a password.
-    case "GET /api/users/Marco/os-user":
-      return {
-        state: "off",
-        commands: {
-          enable: "sudo /usr/local/sbin/isomux-member-user enable 5e7e0a11",
-          disable: "sudo /usr/local/sbin/isomux-member-user disable 5e7e0a11",
-        },
-        run: "password",
-        support: { ok: true },
-        officeOsUser: "isomux",
-        newUserName: "marco",
-      } satisfies MemberOsUserWire;
     case "POST /api/invites":
     case "POST /api/invites/self":
     case "POST /api/invites/recovery":
@@ -412,6 +398,28 @@ export function memberRoutes(call: DemoCall): unknown {
       return undefined;
     }
     return { ...demoMailSettings };
+  }
+  // A member's own OS user (task 4088f164), off: the member page reads it. The
+  // demo's office could run the command with a password.
+  const osUserMatch = pathname.match(/^\/api\/users\/([^/]+)\/os-user$/);
+  if (osUserMatch && method === "GET") {
+    const name = decodeURIComponent(osUserMatch[1]).toLowerCase();
+    const index = [...users.keys()].indexOf(name);
+    if (index === -1)
+      throw new ApiError(404, "not_found", `User ${name} not found`);
+    const command = "sudo /usr/local/sbin/isomux-member-user";
+    const memberId = (0x5e7e0a10 + index).toString(16);
+    return {
+      state: "off",
+      commands: {
+        enable: `${command} enable ${memberId}`,
+        disable: `${command} disable ${memberId}`,
+      },
+      run: "password",
+      support: { ok: true },
+      officeOsUser: "isomux",
+      newUserName: name,
+    } satisfies MemberOsUserWire;
   }
   // users.setAccess (PUT /api/users/:username/access) - set allowedRooms +
   // prune notif/default to the new access (mirror the server clamp). An owner

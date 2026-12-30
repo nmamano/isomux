@@ -583,6 +583,7 @@ Cosas que puedes hacer por él:
   "settings.members.newMember": "Nuevo miembro",
   "settings.itemBack": "Ajustes de {name}",
   "settings.osUser.title": "Usuario del sistema",
+  "settings.osUser.loadFailed": "No se pudo cargar el usuario del sistema.",
   "settings.osUser.hint":
     "Sus agentes pueden ejecutarse como su propio usuario del sistema en la máquina de la oficina, así que no pueden leer los archivos de la oficina.",
   "settings.osUser.off":
