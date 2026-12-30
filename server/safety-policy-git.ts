@@ -643,12 +643,24 @@ export function gitPayloads(
   return payloads;
 }
 
+/** The variables that name the pager journalctl and systemctl run, and the
+ *  commands that pager (less) runs. */
+export const SYSTEMD_PAGER_COMMANDS = [
+  "SYSTEMD_PAGER",
+  "PAGER",
+  "LESSOPEN",
+  "LESSCLOSE",
+];
+
 /** The command lines the line's variables give git and other programs
- *  (GIT_COMMAND_VARIABLES, VALUE_RUNNER_VARIABLES): each known value, as
- *  the lines it runs. */
-export function commandVariablePayloads(variables: Variables): string[] {
+ *  (GIT_COMMAND_VARIABLES, VALUE_RUNNER_VARIABLES), or the named ones: each
+ *  known value, as the lines it runs. */
+export function commandVariablePayloads(
+  variables: Variables,
+  names: readonly string[] = COMMAND_VARIABLES,
+): string[] {
   const texts: string[] = [];
-  for (const name of COMMAND_VARIABLES)
+  for (const name of names)
     for (const value of variables.get(name)?.values ?? [])
       for (const text of variableLines(name, value.text))
         if (text && !texts.includes(text)) texts.push(text);

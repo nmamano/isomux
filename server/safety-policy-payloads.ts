@@ -63,6 +63,7 @@ import {
   gitPayloads,
   envVariables,
   commandVariablePayloads,
+  SYSTEMD_PAGER_COMMANDS,
   gitVariableRefusal,
 } from "./safety-policy-git.ts";
 
@@ -226,6 +227,7 @@ export function shellDataStart(name: string, args: ShellWord[]): number | null {
  * - an awk program's literal command lines (system, print |, | getline);
  * - a perl -n loop operand that opens a command (`cmd|`, `|cmd`);
  * - a git config value, alias or argument that runs a command (gitPayloads);
+ * - the pager a variable gives journalctl and systemctl;
  * - the lines a runner runs from its words: tmux, ssh, at, crontab,
  *   parallel and their kin, screen -X and entr (runnerPayloads).
  */
@@ -300,6 +302,14 @@ function payloadsOf(cmd: EffectiveCommand, variables?: Variables): Payload[] {
   if (cmd.name === "perl") return perlOpens(args).commands;
   if (cmd.name === "rsync") return rsyncPayloads(args);
   if (cmd.name === "git") return gitPayloads(args, variables);
+  // The pager runs where the call runs. linePayloads reads the same values
+  // with no known folder, where a relative file is no known target.
+  if (cmd.name === "journalctl" || cmd.name === "systemctl")
+    return variables
+      ? commandVariablePayloads(variables, SYSTEMD_PAGER_COMMANDS).map(
+          (text) => ({ text, at: [] }),
+        )
+      : [];
   if (!cmd.wrapper) {
     const lines = runnerPayloads(cmd, variables);
     if (lines.length) return lines;

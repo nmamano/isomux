@@ -24,6 +24,7 @@ The policy's one entry point is `server/safety-policy.ts` (`evaluateProposedActi
 - `safety-policy-archivers.ts`: the grammars of tar (GNU and bsdtar), unzip, the gzip family and the other compressors, split, csplit, uniq, iconv and xxd.
 - `safety-policy-packers.ts`: the grammars of zip and its tools, 7-Zip, cpio, pax, ar, ranlib, gpg, ssh-keygen, uudecode, age, mktemp, dpkg-deb, sdiff, ditto, bsdunzip, unshar, and the programs that write their operands (sponge, shred, chgrp, unlink, link, mkfifo, mknod, fallocate, mkfile).
 - `safety-policy-runners.ts`: the lines a runner runs from its words (tmux, ssh, at, crontab, parallel, screen -X and their kin), and the runner text the check cannot read (a makefile on the line).
+- `safety-policy-option-readers.ts`: the programs that only read with some of their options (findmnt, lsblk, journalctl, systemctl), and those options.
 - `safety-policy-unlisted.ts`: how the check reads a program with no grammar (interpreters, the options of git, gh, ffmpeg, ffprobe and ffplay that take a value, where a git command's options end, the paths inside a word's text).
 - `safety-policy-git-options.ts`: the options of the git commands an agent runs with a variable, by whether they take a value.
 - `safety-policy-mounts.ts`: the host folders a container program (docker, podman, k3d and their kin) mounts or writes through its mount and output options, and the options and socket mounts that give a container power over the host.

@@ -17,6 +17,7 @@ import { lineFunctions, parseCommands } from "./safety-policy-shell.ts";
 import { commandCandidates } from "./safety-policy-wrappers.ts";
 import { COMMAND_KEYWORDS } from "./shell-wrappers.ts";
 import { READ_ONLY_PROGRAMS } from "./safety-policy-read-only.ts";
+import { optionReaderCall } from "./safety-policy-option-readers.ts";
 import {
   deny,
   ISOMUX_DIR,
@@ -77,12 +78,13 @@ export function readerRuns(name: string, args: ShellWord[]): ShellWord[] {
 }
 
 /** Whether a call only reads through its words: the program is on the read
- *  list, named by its name or from a system folder, and uses no option
- *  that runs a program. */
+ *  list and uses no option that runs a program, or its options only read
+ *  (optionReaderCall). It is named by its name or from a system folder. */
 export function readOnlyCall(command: EffectiveCommand): boolean {
-  if (!READ_ONLY_PROGRAMS.has(command.name)) return false;
   if (command.folder !== undefined && !systemFolder(command.folder))
     return false;
+  if (!READ_ONLY_PROGRAMS.has(command.name))
+    return optionReaderCall(command.name, command.args);
   return readerRuns(command.name, command.args).length === 0;
 }
 
@@ -91,14 +93,29 @@ export function systemFolder(folder: string): boolean {
   return SYSTEM_BIN_FOLDERS.includes(clean);
 }
 
-/** Variables that add options to a program the read list holds, so a line
- *  that names one makes it run a program (rg --pre in a config file). */
+// systemd gives SYSTEMD_LESS to less as its options, and a lesskey file or
+// text can set them too: less -o writes a file.
+const SYSTEMD_PAGER_VARIABLES = [
+  "SYSTEMD_LESS",
+  "LESSKEYIN",
+  "LESSKEY",
+  "LESSKEY_CONTENT",
+];
+
+/** Variables that give a program that only reads an option or a file, so a
+ *  line that names one can make it run a program (rg --pre in a config file)
+ *  or write or print a file. */
 export const READER_OPTION_VARIABLES: Record<string, readonly string[]> = {
   rg: ["RIPGREP_CONFIG_PATH"],
   // gzip's z*grep scripts run the program GREP names through eval.
   zgrep: ["GREP"],
   zegrep: ["GREP"],
   zfgrep: ["GREP"],
+  journalctl: SYSTEMD_PAGER_VARIABLES,
+  systemctl: SYSTEMD_PAGER_VARIABLES,
+  // libblkid writes its cache to BLKID_FILE. The other two name the table
+  // findmnt prints, as -F does.
+  findmnt: ["BLKID_FILE", "LIBMOUNT_FSTAB", "LIBMOUNT_MTAB"],
 };
 
 const GIT_MESSAGE = ["-m", "--message"];
