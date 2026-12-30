@@ -525,6 +525,8 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     managed: ManagedAgent,
     items: ReadonlySet<QueuedMessage>,
   ): void {
+    // A delivered batch breaks the watchdog's recovery streak (loop breaker).
+    managed.flushRecoveryStreak = 0;
     managed.messageQueue = managed.messageQueue.filter((m) => !items.has(m));
     emitQueueUpdate(agentId, managed);
     // Best-effort durable removal. A crash between the

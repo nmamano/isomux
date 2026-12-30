@@ -566,6 +566,13 @@ export interface ManagedAgent {
   // adapter that ignores close/send teardown) escalates via logs instead of
   // replacing sessions every sweep.
   lastForcedRecoveryAt: number;
+  // Consecutive flush-stuck forced recoveries with no delivered batch in
+  // between (reset when items drain or the queue empties). Once it reaches
+  // FLUSH_RECOVERY_LOOP_LIMIT the watchdog stops replacing sessions and logs
+  // the loop once: a backend whose sends/streams stay dead would otherwise
+  // replace the session every cooldown forever (2026-12-30 20:33Z: 53 retires
+  // across 4 agents in 85 min until the office restarted).
+  flushRecoveryStreak: number;
   // Date.now() of each agent-initiated steer that actually interrupted a turn
   // of THIS receiver, newest last, pruned to the rate-limit
   // window on each check. Per receiver across all senders: what the limit

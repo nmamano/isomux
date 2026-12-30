@@ -1013,6 +1013,70 @@ describe("queue reliability: watchdog (da065287 L3)", () => {
     expect(await server.agentManager.sweepStuckFlushes(0)).toBe(0);
     expect(sessionsFor(server, recv.id).length).toBe(sessionsBefore + 1);
   });
+
+  it("loop-breaker: consecutive forced recoveries without a delivered batch suspend auto-recovery and log the loop once", async () => {
+    server = await startTestServer({
+      fakeBackend: parkingBackend({ manualSend: true }),
+    });
+    const room = server.agentManager.getRooms()[0];
+    const recv = await spawnAgent(server, "Receiver", room.id, "codex");
+    const sender = await spawnAgent(server, "Sender", room.id);
+    const err = spyOn(console, "error").mockImplementation(() => {});
+
+    await postAgentMessage(server, recv.id, sender.id, "loop-batch");
+    const s1 = server.fakeBackend.sessionForAgent(recv.id)!;
+    await waitUntil(() => s1.sent.length === 1, 3000, "send parked");
+    s1.completeTurn();
+    await waitUntil(
+      () => stateOf(server!, recv.id) === "waiting_for_response",
+      3000,
+      "idle behind the parked send",
+    );
+
+    const loopLines = () =>
+      err.mock.calls.filter(([line]) => String(line).includes("delivery loop"))
+        .length;
+
+    // The flush stays held while the watchdog keeps replacing the session;
+    // without the breaker every cooldown would recover again (the dead-backend
+    // shape of the 2026-12-30 20:33Z loop: Birch, Rowan, Captcha Watch, Vega -
+    // 53 forced recoveries in 85 min).
+    const base = Date.now();
+    try {
+      for (let i = 1; i <= 3; i++) {
+        if (i > 1) setSystemTime(new Date(base + i * 10 * 60_000));
+        expect(await server.agentManager.sweepStuckFlushes(0)).toBe(1);
+        await waitUntil(
+          () => sessionsFor(server!, recv.id).length === i + 1,
+          3000,
+          `live run ${i} on the replacement`,
+        );
+        await waitUntil(
+          () => stateOf(server!, recv.id) === "waiting_for_response",
+          3000,
+          `idle after recovery ${i}`,
+        );
+      }
+      // Named once when the streak reached the limit.
+      expect(loopLines()).toBe(1);
+      const sessionsAfterThree = sessionsFor(server, recv.id).length;
+      expect(sessionsAfterThree).toBe(4);
+
+      // Past the cooldown: the breaker refuses to recycle again and does not
+      // repeat the loop line every sweep.
+      for (let i = 4; i <= 5; i++) {
+        setSystemTime(new Date(base + i * 10 * 60_000));
+        expect(await server.agentManager.sweepStuckFlushes(0)).toBe(0);
+      }
+      expect(sessionsFor(server, recv.id).length).toBe(sessionsAfterThree);
+      expect(loopLines()).toBe(1);
+      // Suspended, not lost: the message is still queued.
+      expect(queueOf(server, recv.id).length).toBe(1);
+    } finally {
+      setSystemTime();
+      err.mockRestore();
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------

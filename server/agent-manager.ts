@@ -6145,6 +6145,12 @@ export function createAgentManager(deps: ManagerDeps) {
   // consume that recovery budget.
   const BUSY_TURN_WATCHDOG_STUCK_MS = 10 * 60_000;
   const FORCED_RECOVERY_COOLDOWN_MS = 5 * 60_000;
+  // Consecutive flush-stuck forced recoveries without a delivered batch that
+  // trip the loop breaker. Three retires already prove the replacement session
+  // stalls the same way; after that, recycling sessions every cooldown only
+  // burns turns and grows the queue (2026-12-30 20:33Z: 53 retires / 85 min
+  // across Birch, Rowan, Captcha Watch, Vega; only a server restart cleared it).
+  const FLUSH_RECOVERY_LOOP_LIMIT = 3;
 
   // The watchdog's forced recovery: a new session on the same conversation.
   function recoverStalled(
@@ -6167,7 +6173,12 @@ export function createAgentManager(deps: ManagerDeps) {
     let acted = 0;
     for (const [agentId, managed] of [...agents.entries()]) {
       if (agents.get(agentId) !== managed) continue; // killed mid-sweep
-      if (managed.messageQueue.length === 0) continue;
+      if (managed.messageQueue.length === 0) {
+        // Nothing left to recover: a later stall starts a fresh count (the
+        // delivered-batch reset lives in drainQueueItems).
+        managed.flushRecoveryStreak = 0;
+        continue;
+      }
       const inFlightTurn = inFlightTurnForLogs(agentId);
       // A turn the engine runs on its own has no pendingTurn, and a hang of
       // it would hold the queue as long: the same arm covers it, quiet since
@@ -6245,10 +6256,22 @@ export function createAgentManager(deps: ManagerDeps) {
       if (now - running.startedAt < stuckMs) continue;
       if (now - managed.lastForcedRecoveryAt < FORCED_RECOVERY_COOLDOWN_MS)
         continue;
+      // Loop breaker: a forced recovery that only leads to another stuck
+      // flush (the replacement session's send/stream is dead too) used to
+      // repeat every cooldown forever. Stop recycling and name the loop once;
+      // a delivered batch (drainQueueItems) or a queue that empties resets the
+      // count, and a process restart starts fresh.
+      if (managed.flushRecoveryStreak >= FLUSH_RECOVERY_LOOP_LIMIT) continue;
       managed.lastForcedRecoveryAt = now;
+      managed.flushRecoveryStreak++;
       console.error(
         `[queue-watchdog] ${managed.info.name} (${agentId}): flush stuck for ${now - running.startedAt}ms with ${managed.messageQueue.length} message(s) queued; forcing recovery via session replacement`,
       );
+      if (managed.flushRecoveryStreak === FLUSH_RECOVERY_LOOP_LIMIT) {
+        console.error(
+          `[queue-watchdog] ${managed.info.name} (${agentId}): delivery loop — ${FLUSH_RECOVERY_LOOP_LIMIT} consecutive forced recoveries without a delivered batch; suspending auto-recovery until a delivery succeeds or the office restarts`,
+        );
+      }
       addLogEntry(agentId, "system", msg("systemEntries.deliveryStalled"));
       try {
         // Same resume-or-fresh dance as abort's slow path.
@@ -7214,6 +7237,7 @@ export function createAgentManager(deps: ManagerDeps) {
       freeModelResend: null,
       freeModelRetryTurn: false,
       lastForcedRecoveryAt: 0,
+      flushRecoveryStreak: 0,
       recentSteers: [],
       queueDedupe: new Map(),
       lastActiveAt: Date.now(),
