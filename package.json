@@ -62,7 +62,7 @@
     "katex": "0.19.1",
     "marked": "18.4.4",
     "mermaid": "13.0.0",
-    "nodemailer": "10.6.7",
+    "nodemailer": "11.1.0",
     "openid-client": "6.9.1",
     "path-to-regexp-6": "npm:path-to-regexp@6.3.0",
     "pg": "8.23.1",

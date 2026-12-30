@@ -323,10 +323,15 @@ describe("mail: a failed send", () => {
 // A minimal SMTP server: no TLS, offers AUTH PLAIN, records what it got.
 function smtpStub(): Promise<{
   port: number;
-  got: { auth: string | null; rcpt: string[]; data: string };
+  got: { auth: string | null; from: string[]; rcpt: string[]; data: string };
   close: () => void;
 }> {
-  const got = { auth: null as string | null, rcpt: [] as string[], data: "" };
+  const got = {
+    auth: null as string | null,
+    from: [] as string[],
+    rcpt: [] as string[],
+    data: "",
+  };
   const sockets = new Set<Socket>();
   const srv: Server = createServer((sock) => {
     sockets.add(sock);
@@ -356,8 +361,10 @@ function smtpStub(): Promise<{
         else if (cmd.startsWith("AUTH PLAIN")) {
           got.auth = line.slice("AUTH PLAIN ".length);
           sock.write("235 ok\r\n");
-        } else if (cmd.startsWith("MAIL FROM")) sock.write("250 ok\r\n");
-        else if (cmd.startsWith("RCPT TO")) {
+        } else if (cmd.startsWith("MAIL FROM")) {
+          got.from.push(line);
+          sock.write("250 ok\r\n");
+        } else if (cmd.startsWith("RCPT TO")) {
           got.rcpt.push(line);
           sock.write("250 ok\r\n");
         } else if (cmd === "DATA") {
@@ -396,16 +403,19 @@ describe("mail: a real send through nodemailer", () => {
       setMailTransportForTest(null);
       const r = await sendMail("test", "owner@example.com", {
         memberName: "Morgan",
-        officeName: "Acme",
+        // A name with every character that would split a From header.
+        officeName: 'Smith, "Jones" @ Co',
       });
       expect(r).toEqual({ ok: true });
+      expect(stub.got.from).toEqual(["MAIL FROM:<office@example.com>"]);
       expect(stub.got.rcpt).toEqual(["RCPT TO:<owner@example.com>"]);
       const login = Buffer.from(stub.got.auth ?? "", "base64").toString("utf8");
       expect(login).toBe(`\0office@example.com\0${PASSWORD}`);
       const headers = stub.got.data.split("\r\n\r\n")[0].toLowerCase();
       expect(headers).toContain("to: owner@example.com");
-      expect(headers).toContain("from:");
-      expect(headers).toContain("office@example.com");
+      expect(headers.split("\r\n")).toContain(
+        'from: "smith, \\"jones\\" @ co" <office@example.com>',
+      );
       expect(headers).toMatch(/content-type: text\/plain/);
       expect(headers).not.toContain("text/html");
       expect(mailLastError()).toBeNull();
@@ -413,4 +423,48 @@ describe("mail: a real send through nodemailer", () => {
       stub.close();
     }
   });
+
+  // normalizeEmail accepts a local part that is not a dot-atom (RFC 5321), so
+  // such an address is stored in offices. SMTP takes it only in quotes.
+  it.each([".first", "two..dots", "last."])(
+    "sends from and to an address with the local part %p, in quotes",
+    async (local) => {
+      server = await startTestServer();
+      const stub = await smtpStub();
+      try {
+        saveOk(
+          req({
+            host: "127.0.0.1",
+            port: stub.port,
+            tls: "none",
+            from: `${local}@office.example`,
+          }),
+        );
+        setMailTransportForTest(null);
+        const vars = { memberName: "Morgan", officeName: "Acme" };
+        const fromIt = await sendMail("test", "owner@example.com", vars);
+        saveOk(req({ host: "127.0.0.1", port: stub.port, tls: "none" }));
+        const toIt = await sendMail("test", `${local}@member.example`, vars);
+        expect({
+          fromIt,
+          toIt,
+          from: stub.got.from,
+          rcpt: stub.got.rcpt,
+        }).toEqual({
+          fromIt: { ok: true },
+          toIt: { ok: true },
+          from: [
+            `MAIL FROM:<"${local}"@office.example>`,
+            "MAIL FROM:<office@example.com>",
+          ],
+          rcpt: [
+            "RCPT TO:<owner@example.com>",
+            `RCPT TO:<"${local}"@member.example>`,
+          ],
+        });
+      } finally {
+        stub.close();
+      }
+    },
+  );
 });

@@ -115,14 +115,22 @@ type Transport = (
   settings: SmtpMailSettings,
 ) => Promise<void>;
 
+// nodemailer refuses a local part that starts with a dot unless it is quoted.
+// Our address rule accepts one, so quote it here.
+function quoteLeadingDot(address: string): string {
+  if (!address.startsWith(".")) return address;
+  const at = address.indexOf("@");
+  return `"${address.slice(0, at)}"${address.slice(at)}`;
+}
+
 const nodemailerTransport: Transport = async (mail, settings) => {
   const transport = nodemailer.createTransport(
     buildTransportOptions(settings) as SMTPTransport.Options,
   );
   try {
     await transport.sendMail({
-      from: { name: mail.vars.officeName, address: mail.from },
-      to: mail.to,
+      from: { name: mail.vars.officeName, address: quoteLeadingDot(mail.from) },
+      to: quoteLeadingDot(mail.to),
       subject: mail.subject,
       text: mail.text,
     });
