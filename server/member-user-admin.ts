@@ -1202,14 +1202,14 @@ async function runPlace(
   let placed = false;
   try {
     forgetMemberCodeVerdicts(osUser.uid);
-    const until = Date.now() + deps.connectWaitMs;
+    const until = performance.now() + deps.connectWaitMs;
     let connected = false;
     for (;;) {
       if (await deps.connect(userId)) {
         connected = true;
         break;
       }
-      if (Date.now() >= until) break;
+      if (performance.now() >= until) break;
       await new Promise((r) => setTimeout(r, deps.connectPollMs));
     }
     if (!connected)
@@ -1379,7 +1379,7 @@ async function goOn(
     return fail(`cannot record the OS user: ${(error as Error).message}`);
   }
   forgetMemberCodeVerdicts(osUser.uid);
-  const end = Date.now() + deps.connectWaitMs;
+  const end = performance.now() + deps.connectWaitMs;
   let connected = false;
   try {
     for (;;) {
@@ -1387,7 +1387,7 @@ async function goOn(
         connected = true;
         break;
       }
-      if (Date.now() >= end) break;
+      if (performance.now() >= end) break;
       await new Promise((r) => setTimeout(r, deps.connectPollMs));
     }
   } catch (error) {

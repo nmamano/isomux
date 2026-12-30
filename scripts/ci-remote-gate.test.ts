@@ -541,13 +541,13 @@ describe("ci-remote --gate, a lost connection", () => {
     const f = local(0, 0, { for: 2, every: 1 });
     const head = gateCommit(f);
     writeFileSync(join(f.dir, "remote-queue"), `255|0|${DROP}|-\n`);
-    const start = Date.now();
+    const start = performance.now();
     const r = f.run(["--gate", "server/a.test.ts"], {
       target: TARGET,
       merge: true,
     });
     expectFrame(r, head, 3);
-    expect(Date.now() - start).toBeGreaterThanOrEqual(1000);
+    expect(performance.now() - start).toBeGreaterThanOrEqual(1000);
     expect(f.remoteRuns()).toHaveLength(1);
     expect(attempts(f)).toBe(1);
     // After the drop: the ref cleanup and at least two polls, all refused.

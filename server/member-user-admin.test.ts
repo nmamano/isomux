@@ -427,9 +427,9 @@ describe("go-on", () => {
   it("undoes the record when the runner never connects, with the refusal as its reason", async () => {
     const alice = member("Alice");
     deps({ answers: [false] });
-    const started = Date.now();
+    const started = performance.now();
     const answer = await goOn(alice);
-    expect(Date.now() - started).toBeGreaterThanOrEqual(300);
+    expect(performance.now() - started).toBeGreaterThanOrEqual(300);
     expect(answer.body).toMatchObject({ ok: false, ready: false });
     expect(typeof answer.body.reason).toBe("string");
     expect(connects.length).toBeGreaterThan(2);

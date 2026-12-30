@@ -65,7 +65,7 @@ export async function startAskRun(
     opts.spawn ??
     ((argv: string[], options: SpawnChildOptions) =>
       hostForEnv(options.env).spawnChild(argv, options));
-  const t0 = Date.now();
+  const t0 = performance.now();
   const child = spawn([opts.shell, "-c", opts.command], {
     cwd: opts.cwd,
     env: opts.env,
@@ -122,7 +122,7 @@ export async function startAskRun(
       exitCode: child.exitCode,
       signal: child.signalCode ?? null,
       timedOut: supervision.timedOut(),
-      durationMs: Date.now() - t0,
+      durationMs: Math.round(performance.now() - t0),
       output: tail.value(),
     };
   });

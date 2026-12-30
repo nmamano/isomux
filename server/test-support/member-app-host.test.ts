@@ -381,9 +381,9 @@ describe("the sync transport", () => {
 
   it("gives up on a listener that never answers within its bound", () => {
     const call = runnerSyncCall(silentSocket(), me());
-    const begin = Date.now();
+    const begin = performance.now();
     const r = call({ op: "fs", call: "readText", path: "/x" }, undefined, 300);
-    const took = Date.now() - begin;
+    const took = performance.now() - begin;
     expect([r, took >= 270, took < 2_300]).toEqual([null, true, true]);
   });
 

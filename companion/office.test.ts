@@ -511,9 +511,9 @@ test("unpair: false when the office did not answer: not yet let in, closed first
     { reconnectMs: 20 },
   );
   await waiting.frame(0, "hello");
-  let started = Date.now();
+  let started = performance.now();
   expect(await connection.unpair(3000)).toBe(false);
-  expect(Date.now() - started).toBeLessThan(2000);
+  expect(performance.now() - started).toBeLessThan(2000);
   expect(waiting.sockets[0].frames.some((f) => f.kind === "unpair")).toBe(
     false,
   );
@@ -525,22 +525,22 @@ test("unpair: false when the office did not answer: not yet let in, closed first
   let c = await accepted(closing);
   let answer = c.unpair(3000);
   await closing.frame(0, "unpair");
-  started = Date.now();
+  started = performance.now();
   closing.sockets[0].ws.close(1001);
   expect(await answer).toBe(false);
-  expect(Date.now() - started).toBeLessThan(2000);
+  expect(performance.now() - started).toBeLessThan(2000);
   c.close();
   void server?.stop(true);
 
   // The office (an older one) ignores the frame.
   const silent = fakeOffice();
   c = await accepted(silent);
-  started = Date.now();
+  started = performance.now();
   answer = c.unpair(150);
   await silent.frame(0, "unpair");
   expect(await within(answer)).toBe(false);
-  expect(Date.now() - started).toBeGreaterThanOrEqual(140);
-  expect(Date.now() - started).toBeLessThan(2000);
+  expect(performance.now() - started).toBeGreaterThanOrEqual(140);
+  expect(performance.now() - started).toBeLessThan(2000);
 });
 
 // F4 (formal/companion): the member picked Unpair; a call the office sent

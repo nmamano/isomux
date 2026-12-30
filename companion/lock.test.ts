@@ -126,9 +126,9 @@ test("a hand-over whose companion does not exit in time: this one does not start
   const old = other();
   writeFileSync(join(dir, LOCK_FILE), String(old.pid));
   writeHandover(dir, old.pid);
-  const started = Date.now();
+  const started = performance.now();
   expect(await takeLock(dir, { waitMs: 300 })).toBe(false);
-  expect(Date.now() - started).toBeGreaterThanOrEqual(250);
+  expect(performance.now() - started).toBeGreaterThanOrEqual(250);
   expect(readFileSync(join(dir, LOCK_FILE), "utf8")).toBe(String(old.pid));
 });
 
@@ -194,10 +194,10 @@ test("a holder between its lock and its pid write: a second start does not run",
   const first = await startHolder(absent, ["--pid", "0"]);
   expect(first.took).toBe(true);
   expect(existsSync(join(absent, LOCK_FILE))).toBe(false);
-  const started = Date.now();
+  const started = performance.now();
   expect(await takeLock(absent, { busyMs: 300 })).toBe(false);
   // It waited for the busy limit: the holder may have been about to exit.
-  expect(Date.now() - started).toBeGreaterThanOrEqual(250);
+  expect(performance.now() - started).toBeGreaterThanOrEqual(250);
   expect(alive(first.pid)).toBe(true);
 
   // companion.pid still names a companion that is gone.
@@ -214,10 +214,10 @@ test("a holder that lets go during the busy wait: this start runs once it is fre
   const dir = fresh();
   const first = await startHolder(dir, ["--pid", "0", "--exit-after", "400"]);
   expect(first.took).toBe(true);
-  const started = Date.now();
+  const started = performance.now();
   expect(await takeLock(dir, { busyMs: 5000 })).toBe(true);
   // Not before the holder let go.
-  expect(Date.now() - started).toBeGreaterThanOrEqual(250);
+  expect(performance.now() - started).toBeGreaterThanOrEqual(250);
   expect(await first.child.exited).toBe(0);
   expect(readFileSync(join(dir, LOCK_FILE), "utf8")).toBe(String(process.pid));
 });
@@ -260,9 +260,9 @@ test("an update with two waiting starts: the new companion runs after the old on
   // The other start (Windows: the old watchdog's restart) waits on the same
   // hand-over.
   const other = startHolder(dir, ["--wait-ms", "5000", "--busy-ms", "3000"]);
-  const started = Date.now();
+  const started = performance.now();
   const here = await takeLock(dir, { waitMs: 5000, busyMs: 3000 });
-  expect(Date.now() - started).toBeGreaterThanOrEqual(300);
+  expect(performance.now() - started).toBeGreaterThanOrEqual(300);
   expect(await old.child.exited).toBe(0);
   const there = (await other).took;
   expect([here, there].filter(Boolean)).toHaveLength(1);

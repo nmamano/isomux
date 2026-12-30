@@ -440,15 +440,15 @@ describe("limits", () => {
   it("closes a tunnel that stays idle", async () => {
     const harness = await start(undefined, { idleMs: 100 });
     const client = await tunnel(harness);
-    const opened = Date.now();
+    const opened = performance.now();
     await within(client.closed, 2000, "the idle close");
-    expect(Date.now() - opened).toBeGreaterThanOrEqual(80);
+    expect(performance.now() - opened).toBeGreaterThanOrEqual(80);
   });
 
   it("closes a busy tunnel at the end of its lifetime", async () => {
     const harness = await start(undefined, { idleMs: 1000, lifetimeMs: 200 });
     const client = await tunnel(harness);
-    const opened = Date.now();
+    const opened = performance.now();
     const timer = setInterval(() => client.socket.write("."), 20);
     try {
       await within(client.closed, 2000, "the lifetime close");
@@ -456,7 +456,7 @@ describe("limits", () => {
       clearInterval(timer);
     }
     expect(client.data().length).toBeGreaterThan(0);
-    expect(Date.now() - opened).toBeGreaterThanOrEqual(150);
+    expect(performance.now() - opened).toBeGreaterThanOrEqual(150);
   });
 });
 

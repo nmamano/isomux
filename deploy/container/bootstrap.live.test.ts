@@ -56,14 +56,14 @@ test.skipIf(process.env.ISOMUX_TEST_LIVE !== "1")(
       await page.goto(`http://127.0.0.1:${front.port}/`);
       await page.locator('input[name="name"]').fill("Owner");
       await page.locator('input[name="key"]').fill(key);
-      const submitted = Date.now();
+      const submitted = performance.now();
       await page.locator("form button").click();
       await page.waitForFunction(
         () => document.title === "Fixture office",
         null,
         { timeout: gapMs + 10_000 },
       );
-      expect(Date.now() - submitted).toBeGreaterThan(gapMs);
+      expect(performance.now() - submitted).toBeGreaterThan(gapMs);
       // Setup form, the starting page, the office: never the proxy's 502.
       expect(documents).toEqual([200, 200, 200]);
     } finally {

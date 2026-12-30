@@ -85,12 +85,12 @@ describe("chat upstream timeout", () => {
   it("answers with an error when Anthropic sends no response in time", async () => {
     globalThis.fetch = ((_url: string, init?: RequestInit) =>
       untilAborted(init?.signal)) as unknown as typeof fetch;
-    const started = Date.now();
+    const started = performance.now();
     const res = await withinDeadline(ask());
     expect(res).not.toBe("hung");
     const response = res as Response;
     // It waited for the timeout, not less.
-    expect(Date.now() - started).toBeGreaterThanOrEqual(TIMEOUT_MS - 20);
+    expect(performance.now() - started).toBeGreaterThanOrEqual(TIMEOUT_MS - 20);
     expect([502, 504]).toContain(response.status);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(typeof (await response.json()).error.code).toBe("string");

@@ -135,7 +135,7 @@ export async function startSudo(opts: SudoStartOptions): Promise<SudoStart> {
   // of -p's.
   const needsPassword =
     (await probeSudo({ sudoPath: opts.sudoPath })) !== "no_password_needed";
-  const t0 = Date.now();
+  const t0 = performance.now();
   // stdin "pipe" is a socketpair in Bun: see the top of this file.
   const proc = Bun.spawn(
     [
@@ -224,7 +224,7 @@ export async function startSudo(opts: SudoStartOptions): Promise<SudoStart> {
     exitCode: proc.exitCode,
     signal: proc.signalCode === null ? null : String(proc.signalCode),
     timedOut: supervision.timedOut(),
-    durationMs: Date.now() - t0,
+    durationMs: Math.round(performance.now() - t0),
     output: tail.value(),
   }));
   return { kind: "started", done };

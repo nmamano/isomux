@@ -491,7 +491,7 @@ describe("/mcp tools", () => {
 
     // Nothing new after the cursor: the tool waits out its wait, then
     // returns no entries.
-    const quietAt = Date.now();
+    const quietAt = performance.now();
     const quiet = toolJson<{ entries: LogEntry[]; latestSequence: number }>(
       await call(client, "read_replies", {
         after: replies.latestSequence,
@@ -500,7 +500,7 @@ describe("/mcp tools", () => {
     );
     expect(quiet.entries).toEqual([]);
     expect(quiet.latestSequence).toBe(replies.latestSequence);
-    expect(Date.now() - quietAt).toBeGreaterThanOrEqual(150);
+    expect(performance.now() - quietAt).toBeGreaterThanOrEqual(150);
 
     srv.fakeBackend.sessionForAgent(agent.id)?.releaseSends();
   });

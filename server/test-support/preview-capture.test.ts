@@ -260,7 +260,7 @@ describe("preview-capture: engine, pre-flight, and capture failures", () => {
   });
 
   it("SIGTERM-ignoring child -> capture_timeout bounded by deadline + kill grace", async () => {
-    const started = Date.now();
+    const started = performance.now();
     const r = await capturePreview(
       { url: "http://127.0.0.1:3000/" },
       // Long enough for sh to install its trap before the SIGTERM.
@@ -274,8 +274,10 @@ describe("preview-capture: engine, pre-flight, and capture failures", () => {
     // SIGTERM at 250ms is ignored; SIGKILL lands after the grace. The
     // documented bound is deadline + grace (+ scheduling slack). At least
     // the grace proves the trap held and the SIGKILL path ran.
-    const elapsed = Date.now() - started;
-    expect(elapsed).toBeGreaterThanOrEqual(750);
+    // 749: the capture counts its deadline in whole milliseconds, so the
+    // first wait can be up to 1 ms short.
+    const elapsed = performance.now() - started;
+    expect(elapsed).toBeGreaterThanOrEqual(749);
     expect(elapsed).toBeLessThan(2_750);
     expect(tmpLeftovers()).toEqual([]);
   });
