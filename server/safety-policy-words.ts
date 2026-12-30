@@ -324,7 +324,9 @@ export type Payload = {
   unseen?: true;
 };
 
-export type PayloadFolder = "shell" | "home" | "unknown" | ShellWord;
+/** unread: the shell's folder, unless a script the check cannot read moves
+ *  first (DataMove). */
+export type PayloadFolder = "shell" | "home" | "unknown" | "unread" | ShellWord;
 
 /** `trap LINE SIGNAL…` runs LINE; `trap - SIGNAL` and `trap SIGNAL` reset. */
 export function trapPayload(args: ShellWord[]): Payload[] {

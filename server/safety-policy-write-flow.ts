@@ -49,6 +49,7 @@ import {
   findBudget,
   linePayloads,
   POSIX_SHELLS,
+  type DataMove,
   shellDataMoves,
   shellFirstOperandFixed,
   shellInvocations,
@@ -201,8 +202,17 @@ type NamedMove = { movedBy: string };
 // line): unknown to the write rules, which refuse a relative write there,
 // and known to the read rules (task ea403755).
 type ReadFolder = { reads: string };
+// The folder a shell starts in, for a data word of its script, where only
+// that script may move first and the check cannot read it (DataMove, task
+// 03af12ae).
+type UnreadMove = { unreadFrom: string };
 type ShellDirectory =
-  string | null | typeof UNKNOWN_DIRECTORY | NamedMove | ReadFolder;
+  | string
+  | null
+  | typeof UNKNOWN_DIRECTORY
+  | NamedMove
+  | ReadFolder
+  | UnreadMove;
 type DirectorySet = Set<ShellDirectory>;
 type DirectoryFlow = { success: DirectorySet; failure: DirectorySet };
 
@@ -222,6 +232,13 @@ function directorySet(directories: ShellDirectory[]): DirectorySet {
 function unionDirectories(...sets: DirectorySet[]): DirectorySet {
   return directorySet(sets.flatMap((set) => [...set]));
 }
+
+const unreadFromOf = (directory: ShellDirectory): string | null =>
+  directory !== null &&
+  typeof directory === "object" &&
+  "unreadFrom" in directory
+    ? directory.unreadFrom
+    : null;
 
 const readFolderOf = (directory: ShellDirectory): string | null =>
   typeof directory === "string"
@@ -811,6 +828,20 @@ function shellWriteFlow(
         )
           continue;
       }
+      // A script the check cannot read may run this argument, after a move
+      // or not, or run none of them: the target is judged in the folder the
+      // shell starts in (task 03af12ae). A glob in an argument line first,
+      // as after a script file; a plain word there is skipped below.
+      const from = resolved === null ? unreadFromOf(directory) : null;
+      const start = from === null ? null : new Set([from]);
+      if (
+        start !== null &&
+        target.possible &&
+        glob &&
+        payload?.unseen &&
+        checkResolved(text, target, start, glob, knownOnly, writer)
+      )
+        return true;
       // null is a missing envelope cwd; any other directory that does not
       // resolve is one the line made unknown, and fails closed. A directory
       // change on the line wins over a command named by an expansion.
@@ -826,6 +857,17 @@ function shellWriteFlow(
           writer,
         );
         return true;
+      }
+      // Any other target there is refused only where the start folder makes
+      // it protected, or where the line names a protected folder: the
+      // script may move to that one.
+      if (
+        start !== null &&
+        !(shell.namesProtected ??= namesProtectedFolder(shell.line))
+      ) {
+        if (checkResolved(text, target, start, glob, knownOnly, writer))
+          return true;
+        continue;
       }
       // An arrow in a script's argument is text, unless the script runs it.
       // In a folder the line made unknown, its target is refused where the
@@ -1013,6 +1055,7 @@ function shellWriteFlow(
   // The directory after a command named by expansion (as written), one per
   // word so sets dedupe. An unknown directory already in place stays.
   const namedMoves = new Map<string, NamedMove>();
+  const unreadMoves = new Map<string, UnreadMove>();
   const namedMove = (word: string, from: DirectorySet): ShellDirectory => {
     for (const one of from)
       if (
@@ -1043,10 +1086,25 @@ function shellWriteFlow(
       tilde.results.map(
         (result) =>
           resolvePath(result.text, directory, shell.home) ??
+          unreadMove(resolvePath(result.text, unreadFromOf(directory))) ??
           readFolder(resolvePath(result.text, readFolderOf(directory))),
       ),
     );
   };
+  const unreadMove = (path: string | null): UnreadMove | null => {
+    if (path === null) return null;
+    let move = unreadMoves.get(path);
+    if (!move) unreadMoves.set(path, (move = { unreadFrom: path }));
+    return move;
+  };
+  const unreadFolders = (directories: DirectorySet): DirectorySet =>
+    new Set(
+      [...directories].map(
+        (directory) =>
+          unreadMove(policyCwd(directory) ?? unreadFromOf(directory)) ??
+          UNKNOWN_DIRECTORY,
+      ),
+    );
   const readFolder = (path: string | null): ShellDirectory => {
     if (path === null) return UNKNOWN_DIRECTORY;
     let folder = shell.readFolders.get(path);
@@ -1399,8 +1457,8 @@ function shellWriteFlow(
   // Where a command runs after its wrappers' directory changes (env -C,
   // sudo -D, su -l, systemd-run). Its redirects still open in the shell's
   // directory.
-  const movingShells = new WeakMap<ShellCall, boolean>();
-  const shellMoves = (call: ShellCall): boolean => {
+  const movingShells = new WeakMap<ShellCall, DataMove>();
+  const shellMoves = (call: ShellCall): DataMove => {
     let moves = movingShells.get(call);
     if (moves === undefined) {
       moves = shellDataMoves(call.name, call.args, variables);
@@ -1414,9 +1472,12 @@ function shellWriteFlow(
   ): DirectorySet => {
     // A command a shell's line may start at a data word ("$@") runs
     // where that line may have moved (task 52b95e34).
-    let current: DirectorySet = candidate.dataOf?.some(shellMoves)
+    const moves = candidate.dataOf?.map(shellMoves) ?? [];
+    let current: DirectorySet = moves.includes("unknown")
       ? new Set([UNKNOWN_DIRECTORY])
-      : directories;
+      : moves.includes("unread")
+        ? unreadFolders(directories)
+        : directories;
     for (const step of candidate.cwd ?? [])
       current =
         step === "unknown"
@@ -1613,9 +1674,11 @@ function shellWriteFlow(
               ? directories
               : folder === "unknown"
                 ? new Set([UNKNOWN_DIRECTORY])
-                : folder === "home"
-                  ? new Set(resolveDirectory("~", directories))
-                  : wordFolders(folder, directories);
+                : folder === "unread"
+                  ? unreadFolders(directories)
+                  : folder === "home"
+                    ? new Set(resolveDirectory("~", directories))
+                    : wordFolders(folder, directories);
           // $PWD in the line is the folder it runs in, where bash runs the
           // words as written and at once. Else it may be the folder of the
           // shell that made the words or, for a trap, of a later command.

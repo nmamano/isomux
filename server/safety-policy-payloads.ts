@@ -1093,7 +1093,7 @@ function shellCommandPayloads(
   variables?: Variables,
 ): Payload[] {
   const code = shellCodePayloads(name, args, variables);
-  return [...code, ...shellDataPayloads(name, args, code)];
+  return [...code, ...shellDataPayloads(name, args, code, variables)];
 }
 
 /** A shell's `-c` lines, or its stdin script, or the script it reads. */
@@ -1149,35 +1149,71 @@ function argumentLinesFrom(
  * word is $0; after -s or a script operand, every word is a parameter, as
  * for fish, csh and tcsh after -c, which give no $0. Each reading of the
  * words counts. A script the check does not read can run them too. They
- * run in the shell's folder, or in any folder where the shell may move
- * first (dataMoves).
+ * run in the shell's folder, or where the shell may move first
+ * (dataMoves).
  */
 function shellDataPayloads(
   name: string,
   args: ShellWord[],
   code: Payload[],
+  variables?: Variables,
 ): Payload[] {
-  const unseen = !code.length && !args.some(holdsScript);
+  const unseen = code.length
+    ? code.every((payload) => unreadScript(args, payload, variables))
+    : !args.some(holdsScript);
   const lines = shellDataLines(name, args, unseen);
-  if (!lines.length || !dataMoves(args, code, lines)) return lines;
-  return lines.map((line) => ({ ...line, folders: ["unknown"] }));
+  const move = lines.length ? dataMoves(args, code, lines, variables) : null;
+  return move ? lines.map((line) => ({ ...line, folders: [move] })) : lines;
+}
+
+/** Where a shell's data words may run, when not in the folder it starts in
+ *  (dataMoves). unread: only a script the check cannot read may move there. */
+export type DataMove = "unknown" | "unread" | null;
+
+/**
+ * True when a shell's -c line is one $NAME that this shell expands and that
+ * the line gives no value the check does not know: then nothing on the line
+ * shows a part of the script (task 03af12ae). A value known in full is read
+ * in place of the name (checkExpandedWords).
+ */
+function unreadScript(
+  args: ShellWord[],
+  payload: Payload,
+  variables?: Variables,
+): boolean {
+  const word = args[payload.at[0]];
+  if (
+    !variables ||
+    word.redirect ||
+    !word.refs?.length ||
+    !/^\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})$/.test(word.text)
+  )
+    return false;
+  const value = expandVariables(word, valuesSetOnLine(variables));
+  return !value.unknown && !value.unresolvable;
 }
 
 /**
- * True when a shell's line or script may run its data words in another
- * folder than the one it starts in (task 52b95e34): what it runs, or a
- * data word's own line, may move (lineMovers), or a word is a folder
- * command. A script the check does not read is not seen.
+ * Whether a shell's line or script may run its data words in another folder
+ * than the one it starts in (task 52b95e34): what it runs, or a data word's
+ * own line, may move (lineMovers), or a word is a folder command. A script
+ * file the check does not read is not seen; a -c line it does not read
+ * (unreadScript) gives unread, when nothing else moves.
  */
 function dataMoves(
   args: ShellWord[],
   code: Payload[],
   data: Payload[],
-): boolean {
+  variables?: Variables,
+): DataMove {
   if (args.some((word) => !word.redirect && FOLDER_MOVERS.includes(word.text)))
-    return true;
-  const movers = lineMovers([...code, ...data].map((payload) => payload.text));
-  return movers.direct || movers.named > 0;
+    return "unknown";
+  const read = code.filter(
+    (payload) => !unreadScript(args, payload, variables),
+  );
+  const movers = lineMovers([...read, ...data].map((payload) => payload.text));
+  if (movers.direct || movers.named > 0) return "unknown";
+  return read.length < code.length ? "unread" : null;
 }
 
 /** dataMoves for a shell's words: a command that starts at a data word
@@ -1186,11 +1222,12 @@ export function shellDataMoves(
   name: string,
   args: ShellWord[],
   variables?: Variables,
-): boolean {
+): DataMove {
   return dataMoves(
     args,
     shellCodePayloads(name, args, variables),
     shellDataLines(name, args),
+    variables,
   );
 }
 
@@ -1205,7 +1242,7 @@ function shellDataLines(
     for (const call of shellInvocations(args)) {
       if (call.first === -1) continue;
       if (call.command)
-        lines.push(...argumentLinesFrom(args, call.first + 1, 1));
+        lines.push(...argumentLinesFrom(args, call.first + 1, 1, unseen));
       else
         lines.push(
           ...argumentLinesFrom(

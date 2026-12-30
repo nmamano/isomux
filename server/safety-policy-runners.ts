@@ -108,7 +108,8 @@ const plainArgs = (args: ShellWord[]) => args.filter((word) => !word.redirect);
 export function folderPrefix(folder: PayloadFolder): string {
   if (folder === "shell") return "";
   if (folder === "home") return "cd ~; ";
-  if (folder === "unknown") return `cd ${UNKNOWN_WORD}; `;
+  if (folder === "unknown" || folder === "unread")
+    return `cd ${UNKNOWN_WORD}; `;
   return `cd ${nameWord(folder.text)}; `;
 }
 
