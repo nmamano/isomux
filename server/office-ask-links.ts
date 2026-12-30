@@ -28,7 +28,8 @@ export function officeAskLink({
       return "/automations/runs";
     case "whatsapp":
     case "discord":
-      return "/integrations/messaging";
+    case "telegram":
+      return "/integrations/messages";
     case BACKUPS_OFFICE.feature:
       return "/settings/storage";
     case CLAUDE_SIGN_IN_OFFICE.feature:

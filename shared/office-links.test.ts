@@ -59,6 +59,15 @@ describe("office links", () => {
     expect(pathForPage("asks")).toBe("/inbox/asks");
   });
 
+  // Task eea114cc: stored asks and older agents still send the old path.
+  it("keep /integrations/messaging as a link to the Messages tab", () => {
+    expect(officeLinkFor("/integrations/messaging")).toEqual({
+      page: "integrations",
+      tab: "messages",
+    });
+    expect(INTEGRATIONS_TABS as readonly string[]).not.toContain("messaging");
+  });
+
   it("refuse anything else, exactly", () => {
     for (const path of [
       "",
@@ -205,13 +214,15 @@ describe("the ask-links reference", () => {
     // taught.
     const canonical = (path: string) => {
       const link = officeLinkFor(path)!;
-      return link.tab || link.automationsTab || link.settingsSection
+      if (link.tab) return `/integrations/${link.tab}`;
+      return link.automationsTab || link.settingsSection
         ? path
         : pathForPage(link.page);
     };
     const taught = OFFICE_LINK_PATHS.filter((path) => canonical(path) === path);
     expect(OFFICE_LINK_PATHS.filter((p) => !taught.includes(p))).toEqual([
       "/inbox/pages",
+      "/integrations/messaging",
     ]);
     expect(
       listed

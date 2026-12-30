@@ -1,9 +1,8 @@
-// The Discord card of the Integrations Messaging tab (task 7fd44c30, slice
-// 3): the member connects their own bots by token, adds them to servers, and
-// routes a channel, a category or a whole server to one of their agents. Only
-// the viewer's own. The bots come from GET /api/discord, then live from the
-// discord_status event; while a read is out, the card holds the layout this
-// device last saw (task eeec205a).
+// Discord on the Messages page (task 7fd44c30, slice 3): the member connects
+// their own bots by token, adds them to servers, and routes a channel, a
+// category or a whole server to one of their agents. Only the viewer's own.
+// Each bot is a connection of its own, with its routes under it. While a read
+// is out, the card holds the layout this device last saw (task eeec205a).
 //
 // A token lives only in the connect form's own state until its POST, and is
 // cleared after it whatever the answer: never in the store, the held layout
@@ -15,72 +14,59 @@ import { useEffect, useRef, useState } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { useCan } from "../hooks/useCan.ts";
-import { useConfirmStep } from "../hooks/useConfirmStep.ts";
 import { useAppState, useDispatch } from "../store.tsx";
 import { Reserved } from "../components/Reserved.tsx";
 import { getDiscordLayout, setDiscordLayout } from "../device-settings.ts";
 import { agentAccessOf, belowStandard } from "../../shared/agent-access.ts";
 import {
+  DISCORD_APP,
   DISCORD_BOTS_MAX,
   discordInviteUrl,
   type DiscordBot,
   type DiscordBotReason,
-  type DiscordBotStatus,
   type DiscordChannelSeen,
   type DiscordGuildSeen,
-  type DiscordReplyMode,
   type DiscordRoute,
   type DiscordRouteCreateReq,
   type DiscordRouteScope,
   type DiscordRouteTrigger,
   type DiscordRouteUpdateReq,
 } from "../../shared/discord.ts";
-import {
-  WHATSAPP_PREFIX_MAX,
-  type WhatsAppRouteDead,
-} from "../../shared/whatsapp.ts";
+import { WHATSAPP_PREFIX_MAX } from "../../shared/whatsapp.ts";
+import { messagingRight, type MessagingRight } from "../../shared/messaging.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
-import { groupAgentsByRoom } from "../agent-groups.ts";
 import { AgentOptions } from "../components/AgentOptions.tsx";
 import {
-  AddRow,
   Btn,
   Choice,
   Empty,
   Field,
   FormButtons,
-  ItemRow,
-  Logo,
-  Pill,
-  Placeholder,
   errorText,
   flatCard,
   hintText,
   input,
 } from "./kit.tsx";
 import {
-  armedConfirmLook,
-  secondaryBorder,
-  secondaryFill,
-} from "../components/dialog-styles.ts";
+  AppName,
+  ChatRow,
+  ConfirmButton,
+  REPLY_MODE,
+  RightField,
+  SourceChats,
+  SourceFoot,
+  SourceHead,
+  useRouteAgents,
+  type SectionProps,
+} from "./message-parts.tsx";
+import { botSource, sourceState, type Answer } from "./messages-data.ts";
+import { secondaryBorder, secondaryFill } from "../components/dialog-styles.ts";
 
-const REASON: Record<DiscordBotReason, PlainMessageKey> = {
+export const DISCORD_REASON: Record<DiscordBotReason, PlainMessageKey> = {
   token_invalid: "integrations.discord.reason.tokenInvalid",
   intent_off: "integrations.discord.reason.intentOff",
   crash_loop: "integrations.discord.reason.crashLoop",
 };
-
-const STATE: Record<DiscordBotStatus["state"], PlainMessageKey> = {
-  connected: "integrations.discord.state.connected",
-  connecting: "integrations.discord.state.connecting",
-  dead: "integrations.discord.state.dead",
-};
-
-const STATE_TONE = {
-  connected: "green",
-  connecting: "neutral",
-  dead: "red",
-} as const;
 
 // A refused connect, by its code; any other failure is the generic line
 // (bots_max names the cap, so it is worded apart). The Discord bot request
@@ -131,22 +117,9 @@ export function DiscordAppSteps({ applicationId }: { applicationId: string }) {
   });
 }
 
-const DEAD: Record<WhatsAppRouteDead, PlainMessageKey> = {
-  agent_gone: "integrations.whatsapp.rows.dead.agentGone",
-  agent_not_yours: "integrations.whatsapp.rows.dead.agentNotYours",
-  agent_chat_only: "integrations.whatsapp.rows.dead.agentChatOnly",
-  agent_out_of_rooms: "integrations.whatsapp.rows.dead.agentOutOfRooms",
-};
-
 const TRIGGER: Record<DiscordRouteTrigger, PlainMessageKey> = {
   mention: "integrations.discord.routes.trigger.mention",
   all: "integrations.discord.routes.trigger.all",
-};
-
-const REPLIES: Record<DiscordReplyMode, PlainMessageKey> = {
-  bot: "integrations.discord.routes.replies.bot",
-  read: "integrations.discord.routes.replies.read",
-  ask: "integrations.discord.routes.replies.ask",
 };
 
 const SCOPE: Record<DiscordRouteScope, PlainMessageKey> = {
@@ -195,16 +168,12 @@ export function InviteLink({ botId }: { botId: string }) {
   );
 }
 
-// The token form. `onCancel` absent: the form of a member with no bot, which
+// The token form. `onClose` absent: the form of a member with no bot, which
 // stays.
-function ConnectForm({
-  onConnected,
-  onCancel,
-}: {
-  onConnected: (bot: DiscordBot) => void;
-  onCancel?: () => void;
-}) {
+export function DiscordConnectForm({ onClose }: { onClose?: () => void }) {
   const { t } = useI18n();
+  const { discordBots } = useAppState();
+  const dispatch = useDispatch();
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<PlainMessageKey | "bots_max" | null>(null);
@@ -215,11 +184,17 @@ function ConnectForm({
     setBusy(true);
     setError(null);
     try {
-      onConnected(
-        await apiFetch<DiscordBot>("POST", "/api/discord/bots", {
-          token: sent,
-        }),
-      );
+      const bot = await apiFetch<DiscordBot>("POST", "/api/discord/bots", {
+        token: sent,
+      });
+      const bots = discordBots ?? [];
+      dispatch({
+        type: "discord_status",
+        bots: bots.some((b) => b.id === bot.id)
+          ? bots.map((b) => (b.id === bot.id ? bot : b))
+          : [...bots, bot],
+      });
+      onClose?.();
     } catch (err) {
       const code = err instanceof ApiError ? err.code : "";
       setError(
@@ -261,12 +236,12 @@ function ConnectForm({
           justifyContent: "flex-end",
         }}
       >
-        {onCancel && (
+        {onClose && (
           <Btn
             disabled={busy}
             onClick={() => {
               setToken("");
-              onCancel();
+              onClose();
             }}
             data-discord-connect-cancel=""
           >
@@ -293,29 +268,36 @@ function ConnectForm({
   );
 }
 
-export function DiscordSection() {
+const alertLine = (text: string) => (
+  <p role="alert" style={{ ...errorText, margin: "10px 0 0" }}>
+    {text}
+  </p>
+);
+
+export function DiscordSection({
+  routes,
+  failed,
+  paused,
+  open,
+  setOpen,
+  known,
+}: SectionProps & {
+  routes: Answer<DiscordRoute[]>;
+  // The state could not be read.
+  failed: boolean;
+}) {
   const { t } = useI18n();
   const { discordBots: bots } = useAppState();
   const dispatch = useDispatch();
-  const environmentWrite = useCan("environment", "write");
-  const [routes, setRoutes] = useState<DiscordRoute[] | null>(null);
-  // The routes read failed: no held rows wait for it.
-  const [routesFailed, setRoutesFailed] = useState(false);
+  const write = useCan("environment", "write");
   const [guilds, setGuilds] = useState<GuildsByBot>({});
   const [error, setError] = useState<PlainMessageKey | null>(null);
   const [busy, setBusy] = useState(false);
-  // The token form behind the Add or a Connect again.
-  const [connectOpen, setConnectOpen] = useState(false);
   const [held] = useState(getDiscordLayout);
-  // Disconnect removes the bot and all its routes, with no Undo: it asks
-  // first.
-  const disconnectStep = useConfirmStep();
   // The bots that the card has read the servers of, and per bot the number of
   // its newest read: only that one's answer counts.
   const reads = useRef(new Map<string, number>());
-
-  const show = (next: DiscordBot[]) =>
-    dispatch({ type: "discord_status", bots: next });
+  const rows = routes.value;
 
   const readGuilds = (botId: string) => {
     const read = (reads.current.get(botId) ?? 0) + 1;
@@ -330,26 +312,6 @@ export function DiscordSection() {
     ).then(take, () => take(null));
   };
 
-  const loadRoutes = () =>
-    apiFetch<DiscordRoute[]>("GET", "/api/discord/routes")
-      .then((list) => {
-        setRoutes(list);
-        setRoutesFailed(false);
-      })
-      .catch(() => {
-        setRoutesFailed(true);
-        setError("integrations.whatsapp.error.failed");
-      });
-
-  useEffect(() => {
-    apiFetch<DiscordBot[]>("GET", "/api/discord")
-      .then(show)
-      .catch(() => setError("integrations.whatsapp.error.failed"));
-    void loadRoutes();
-    // Once, on mount; the event keeps the bots current.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   // A new bot, and each event of a connected one: the server sends one when
   // the bot's servers come or go.
   useEffect(() => {
@@ -360,31 +322,24 @@ export function DiscordSection() {
 
   // Each answer: the next load holds this many bots and routes.
   useEffect(() => {
-    if (bots && routes)
+    if (bots && rows)
       setDiscordLayout({
         bots: bots.length,
-        rows: bots.length ? routes.length : 0,
+        rows: bots.length ? rows.length : 0,
       });
-  }, [bots, routes]);
-
-  function connected(bot: DiscordBot) {
-    const list = bots ?? [];
-    show(
-      list.some((b) => b.id === bot.id)
-        ? list.map((b) => (b.id === bot.id ? bot : b))
-        : [...list, bot],
-    );
-    setConnectOpen(false);
-  }
+  }, [bots, rows]);
 
   async function disconnect(botId: string) {
     setBusy(true);
     setError(null);
     try {
       await apiFetch("DELETE", `/api/discord/bots/${botId}`);
-      show((bots ?? []).filter((b) => b.id !== botId));
+      dispatch({
+        type: "discord_status",
+        bots: (bots ?? []).filter((b) => b.id !== botId),
+      });
       // The server removed the bot's routes with it.
-      setRoutes((rs) => rs?.filter((r) => r.botId !== botId) ?? rs);
+      await routes.read();
     } catch {
       setError("integrations.whatsapp.error.failed");
     } finally {
@@ -392,164 +347,111 @@ export function DiscordSection() {
     }
   }
 
-  const botRow = (b: DiscordBot | null, i: number) => (
-    <ItemRow
-      key={b?.id ?? `held-${i}`}
-      data-discord-bot={b?.id ?? `held-${i}`}
-      title={b ? b.name : <Placeholder />}
-      status={
-        b ? (
-          <Pill
-            tone={STATE_TONE[b.status.state]}
-            data-discord-bot-state={b.status.state}
-          >
-            {t(STATE[b.status.state])}
-          </Pill>
-        ) : (
-          <Pill tone="neutral">
-            <Placeholder width="4em" />
-          </Pill>
-        )
-      }
-      actions={
-        environmentWrite && (
-          <>
-            {b && b.status.state !== "dead" && <InviteLink botId={b.id} />}
-            {b?.status.state === "dead" && (
-              <Btn
-                small
-                disabled={busy}
-                onClick={() => setConnectOpen(true)}
-                data-discord-reconnect={b.id}
-              >
-                {t("integrations.discord.reconnect")}
-              </Btn>
-            )}
-            <Btn
-              kind="danger"
-              small
-              disabled={busy || !b}
-              onClick={() =>
-                b && disconnectStep.confirm(b.id, () => void disconnect(b.id))
-              }
-              {...(b
-                ? {
-                    "data-discord-disconnect": b.id,
-                    confirmProps: disconnectStep.bind(b.id),
-                  }
-                : {})}
-            >
-              {t(
-                b && disconnectStep.armed === b.id
-                  ? "common.confirmQuestion"
-                  : "integrations.discord.disconnect",
-              )}
-            </Btn>
-          </>
-        )
-      }
-    >
-      {b?.status.state === "dead" && (
-        <p
-          data-discord-bot-reason={b.status.reason}
-          style={{
-            ...hintText,
-            color: "var(--orange-text)",
-            margin: "6px 0 0",
-          }}
-        >
-          {t(REASON[b.status.reason])}
-        </p>
-      )}
-    </ItemRow>
-  );
-
-  const connectBlock = (list: DiscordBot[]) =>
-    environmentWrite &&
-    (list.length === 0 ? (
-      <ConnectForm onConnected={connected} />
-    ) : connectOpen ? (
-      <ConnectForm
-        onConnected={connected}
-        onCancel={() => setConnectOpen(false)}
-      />
-    ) : (
-      list.length < DISCORD_BOTS_MAX && (
-        <AddRow
-          label={t("integrations.discord.connectAnother")}
-          onClick={() => setConnectOpen(true)}
+  // `bot` null: a held card, with the rows of every bot under the first.
+  const botCard = (bot: DiscordBot | null, i: number) => {
+    const id = bot ? `${DISCORD_APP}:${bot.id}` : null;
+    const now = bot && botSource(bot);
+    const info = id === null ? undefined : known(id);
+    return (
+      <div
+        key={bot?.id ?? `held-${i}`}
+        {...(bot ? { "data-discord-bot": bot.id } : {})}
+      >
+        <SourceHead
+          app="Discord"
+          source={
+            bot && now && id !== null
+              ? {
+                  id,
+                  who: bot.name,
+                  state: sourceState(now, paused),
+                  since: now.since,
+                  lastAt: info?.lastAt,
+                }
+              : null
+          }
+          open={open}
+          setOpen={setOpen}
+          manage={
+            write ? (
+              <>
+                {bot && bot.status.state !== "dead" && (
+                  <InviteLink botId={bot.id} />
+                )}
+                {(bots?.length ?? 0) < DISCORD_BOTS_MAX && (
+                  <Btn
+                    small
+                    onClick={() =>
+                      setOpen({ kind: "connect", id: DISCORD_APP })
+                    }
+                    data-discord-connect-another=""
+                  >
+                    {t("integrations.discord.connectAnother")}
+                  </Btn>
+                )}
+                {bot && (
+                  <ConfirmButton
+                    id={bot.id}
+                    filled
+                    label={t("integrations.discord.disconnect")}
+                    disabled={busy}
+                    onConfirm={() => void disconnect(bot.id)}
+                    data-discord-disconnect={bot.id}
+                  />
+                )}
+              </>
+            ) : undefined
+          }
         />
-      )
-    ));
+        <DiscordChats
+          bot={bot}
+          routes={routes}
+          guilds={guilds}
+          heldRows={i === 0 ? held.rows : 0}
+          others={info?.others}
+          write={write}
+          readGuilds={readGuilds}
+          open={open}
+          setOpen={setOpen}
+        />
+      </div>
+    );
+  };
+  const heldBots = !bots && !failed ? held.bots : 0;
 
   return (
     <section
       data-integrations-card="discord"
       style={flatCard}
-      aria-busy={!bots && !error}
+      aria-busy={!bots && !failed}
     >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 10,
-          margin: "0 0 12px",
-        }}
-      >
-        <Logo label="Discord" />
-        <span style={{ fontSize: 13, fontWeight: 600 }}>Discord</span>
-      </div>
-
-      {bots && (
+      {bots && bots.length > 0 ? (
         <>
-          {bots.map((b, i) => botRow(b, i))}
-          {connectBlock(bots)}
-          {bots.length > 0 && (
-            <DiscordRoutes
-              bots={bots}
-              routes={routes}
-              failed={routesFailed}
-              guilds={guilds}
-              heldRows={held.rows}
-              onOpen={() => bots.forEach((b) => void readGuilds(b.id))}
-              reload={loadRoutes}
-            />
+          {bots.map(botCard)}
+          {write && open?.kind === "connect" && open.id === DISCORD_APP && (
+            <DiscordConnectForm onClose={() => setOpen(null)} />
           )}
         </>
-      )}
-      {!bots && !error && (
+      ) : heldBots > 0 ? (
         // The layout this device last saw, until the bots answer.
         <Reserved dim>
-          {held.bots > 0 ? (
-            <>
-              {Array.from({ length: held.bots }, (_, i) => botRow(null, i))}
-              {environmentWrite && held.bots < DISCORD_BOTS_MAX && (
-                <AddRow
-                  label={t("integrations.discord.connectAnother")}
-                  disabled
-                />
-              )}
-              <DiscordRoutes
-                bots={[]}
-                routes={null}
-                failed={false}
-                guilds={{}}
-                heldRows={held.rows}
-                onOpen={() => {}}
-                reload={async () => {}}
-              />
-            </>
-          ) : (
-            connectBlock([])
-          )}
+          {Array.from({ length: heldBots }, (_, i) => botCard(null, i))}
         </Reserved>
+      ) : (
+        <>
+          <AppName app="Discord" />
+          {bots
+            ? write && <DiscordConnectForm />
+            : failed
+              ? alertLine(t("integrations.whatsapp.error.failed"))
+              : write && (
+                  <Reserved dim>
+                    <DiscordConnectForm />
+                  </Reserved>
+                )}
+        </>
       )}
-
-      {error && (
-        <p role="alert" style={{ ...errorText, margin: "10px 0 0" }}>
-          {t(error)}
-        </p>
-      )}
+      {error && alertLine(t(error))}
     </section>
   );
 }
@@ -569,245 +471,187 @@ function usePlaceName() {
   };
 }
 
-const heldRoute = (i: number): DiscordRoute => ({
-  id: `held-${i}`,
-  botId: "",
-  guildId: "",
-  scope: "channel",
-  targetId: "",
-  name: "",
-  agentId: "",
-  trigger: "mention",
-  replyMode: "bot",
-  createdAt: 0,
-});
-
-// The routes of the member's bots. `routes` null: held rows until they
-// answer, or nothing when their read `failed`.
-function DiscordRoutes({
-  bots,
+// The routes of one bot. `bot` null: the card is held.
+function DiscordChats({
+  bot,
   routes,
-  failed,
   guilds,
   heldRows,
-  onOpen,
-  reload,
+  others,
+  write,
+  readGuilds,
+  open,
+  setOpen,
 }: {
-  bots: DiscordBot[];
-  routes: DiscordRoute[] | null;
-  failed: boolean;
+  bot: DiscordBot | null;
+  routes: Answer<DiscordRoute[]>;
   guilds: GuildsByBot;
   heldRows: number;
-  onOpen: () => void;
-  reload: () => Promise<unknown>;
-}) {
+  others?: number;
+  write: boolean;
+  readGuilds: (botId: string) => Promise<void>;
+} & Pick<SectionProps, "open" | "setOpen">) {
   const { t } = useI18n();
   const { agents } = useAppState();
-  const environmentWrite = useCan("environment", "write");
   const placeName = usePlaceName();
-  // The form: closed, a new route, or the route it edits.
-  const [form, setForm] = useState<"closed" | "add" | DiscordRoute>("closed");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<PlainMessageKey | null>(null);
-  // A deleted route has no Undo: Delete asks first.
-  const deleteStep = useConfirmStep();
-
-  const agentName = (id: string) =>
-    agents.find((a) => a.id === id)?.name ?? null;
-  const guildOf = (r: DiscordRoute) =>
-    guilds[r.botId]?.find((g) => g.id === r.guildId);
-
-  async function remove(id: string) {
-    setBusy(true);
-    setError(null);
-    try {
-      await apiFetch("DELETE", `/api/discord/routes/${id}`);
-      await reload();
-    } catch {
-      setError("integrations.whatsapp.error.failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const open = (next: "add" | DiscordRoute) => {
-    setError(null);
-    setForm(next);
-    onOpen();
-  };
-
-  const list = (shown: DiscordRoute[], held = false) => (
-    <>
-      {shown.length === 0 && (
-        <Empty>{t("integrations.discord.routes.empty")}</Empty>
-      )}
-      {shown.map((r) => {
-        const guild = guildOf(r);
-        const place = placeName(r, guild);
-        const agent = agentName(r.agentId);
-        return (
-          <ItemRow
-            key={r.id}
-            data-discord-route={r.id}
-            title={held ? <Placeholder /> : r.name}
-            detail={
-              held ? (
-                <Placeholder width="10em" />
-              ) : (
-                [
-                  ...(place ? [place] : []),
-                  ...(guild ? [guild.name] : []),
-                  ...(agent ? [`→ ${agent}`] : []),
-                  t(TRIGGER[r.trigger]),
-                ].join(" · ")
-              )
-            }
-            status={
-              !held &&
-              (r.dead || r.replyMode !== "ask") && (
-                <>
-                  {r.replyMode !== "ask" && (
-                    <Pill tone="orange" data-discord-route-mode={r.replyMode}>
-                      {r.replyMode === "read"
-                        ? t(REPLIES.read)
-                        : t("integrations.whatsapp.rows.direct")}
-                    </Pill>
-                  )}
-                  {r.dead && (
-                    <Pill tone="red" data-discord-route-dead={r.dead}>
-                      {t(DEAD[r.dead])}
-                    </Pill>
-                  )}
-                </>
-              )
-            }
-            actions={
-              environmentWrite && (
-                <>
-                  <Btn
-                    small
-                    disabled={busy || held}
-                    onClick={() => open(r)}
-                    {...(held ? {} : { "data-discord-route-edit": r.id })}
-                  >
-                    {t("common.edit")}
-                  </Btn>
-                  <Btn
-                    small
-                    disabled={busy || held}
-                    onClick={() =>
-                      deleteStep.confirm(r.id, () => void remove(r.id))
-                    }
-                    {...(held
-                      ? {}
-                      : {
-                          "data-discord-route-delete": r.id,
-                          confirmProps: deleteStep.bind(r.id),
-                        })}
-                    style={
-                      deleteStep.armed === r.id ? armedConfirmLook : undefined
-                    }
-                  >
-                    {t(
-                      deleteStep.armed === r.id
-                        ? "common.confirmQuestion"
-                        : "common.delete",
-                    )}
-                  </Btn>
-                </>
-              )
-            }
-          />
-        );
-      })}
-    </>
-  );
-  const addRow = environmentWrite && (
-    <AddRow
-      label={t("integrations.discord.routes.add")}
-      onClick={() => open("add")}
+  const sourceId = bot ? `${DISCORD_APP}:${bot.id}` : null;
+  const list =
+    bot && routes.value ? routes.value.filter((r) => r.botId === bot.id) : null;
+  const autoHint = t("integrations.messages.autoHint");
+  const adding = open?.kind === "add" && open.id === sourceId;
+  const foot = (
+    <SourceFoot
+      sourceId={list ? sourceId : null}
+      others={list ? others : undefined}
+      write={write}
+      setOpen={setOpen}
     />
   );
-  const heldList = Array.from({ length: heldRows }, (_, i) => heldRoute(i));
-
   return (
-    <div data-discord-routes="" style={{ marginTop: 16 }}>
-      <div style={{ fontSize: 12.5, fontWeight: 650 }}>
-        {t("integrations.discord.routes.title")}
-      </div>
-      <p style={{ ...hintText, margin: "4px 0 8px" }}>
-        {t("integrations.discord.routes.hint")}
-      </p>
-      {routes === null
-        ? !failed && (
+    <SourceChats>
+      <div data-discord-routes="">
+        {!bot || !list ? (
+          routes.failed ? (
+            alertLine(t("integrations.whatsapp.error.failed"))
+          ) : (
             <Reserved dim>
-              {list(heldList, true)}
-              {addRow}
+              {heldRows === 0 && (
+                <Empty>{t("integrations.whatsapp.rows.empty")}</Empty>
+              )}
+              {Array.from({ length: heldRows }, (_, i) => (
+                <ChatRow
+                  key={i}
+                  chat={null}
+                  write={write}
+                  autoHint={autoHint}
+                  shellWarning={null}
+                />
+              ))}
+              {foot}
             </Reserved>
           )
-        : list(routes)}
-      {form !== "closed" && routes !== null ? (
-        <RouteForm
-          key={form === "add" ? "add" : form.id}
-          editing={form === "add" ? null : form}
-          bots={bots}
-          routes={routes}
-          guilds={guilds}
-          onDone={async () => {
-            await reload();
-            setForm("closed");
-          }}
-          onCancel={() => setForm("closed")}
-        />
-      ) : (
-        routes !== null && addRow
-      )}
-      {error && (
-        <p role="alert" style={{ ...errorText, margin: "10px 0 0" }}>
-          {t(error)}
-        </p>
-      )}
-    </div>
+        ) : (
+          <>
+            {list.length === 0 && (
+              <Empty>{t("integrations.whatsapp.rows.empty")}</Empty>
+            )}
+            {list.map((r) => {
+              const agent = agents.find((a) => a.id === r.agentId);
+              const seen = guilds[r.botId];
+              const guild = seen?.find((g) => g.id === r.guildId);
+              const place = placeName(r, guild);
+              return (
+                <ChatRow
+                  key={r.id}
+                  data-discord-route={r.id}
+                  chat={{
+                    id: r.id,
+                    name: r.name,
+                    agent: agent?.name ?? null,
+                    more: [
+                      // The place, when the member named the route otherwise.
+                      ...(place && place !== r.name && place !== `#${r.name}`
+                        ? [place]
+                        : []),
+                      ...(guild && (seen?.length ?? 0) > 1 ? [guild.name] : []),
+                      ...(r.trigger === "mention" ? [t(TRIGGER.mention)] : []),
+                    ],
+                    right: messagingRight(r),
+                    dead: r.dead,
+                  }}
+                  write={write}
+                  autoHint={autoHint}
+                  shellWarning={
+                    agent && !belowStandard(agentAccessOf(agent))
+                      ? t("integrations.discord.routes.shellWarning")
+                      : null
+                  }
+                  onRight={async (right) => {
+                    const update: DiscordRouteUpdateReq = {
+                      replyMode: REPLY_MODE[right],
+                    };
+                    await apiFetch(
+                      "PATCH",
+                      `/api/discord/routes/${r.id}`,
+                      update,
+                    );
+                    await routes.read();
+                  }}
+                  editing={open?.kind === "edit" && open.id === r.id}
+                  onEdit={() =>
+                    setOpen(
+                      open?.kind === "edit" && open.id === r.id
+                        ? null
+                        : { kind: "edit", id: r.id },
+                    )
+                  }
+                  editHook={{ "data-discord-route-edit": r.id }}
+                >
+                  <RouteForm
+                    editing={r}
+                    botId={bot.id}
+                    routes={list}
+                    guilds={guilds}
+                    readGuilds={readGuilds}
+                    reload={routes.read}
+                    onClose={() => setOpen(null)}
+                  />
+                </ChatRow>
+              );
+            })}
+            {adding && write ? (
+              <RouteForm
+                editing={null}
+                botId={bot.id}
+                routes={list}
+                guilds={guilds}
+                readGuilds={readGuilds}
+                reload={routes.read}
+                onClose={() => setOpen(null)}
+              />
+            ) : (
+              foot
+            )}
+          </>
+        )}
+      </div>
+    </SourceChats>
   );
 }
 
 const NONE = "";
 
-// The Add form, or the Edit form of `editing`, whose bot, server and place
+// The Add form of a bot, or the Edit form of `editing`, whose server and place
 // are fixed.
 function RouteForm({
   editing,
-  bots,
+  botId,
   routes,
   guilds,
-  onDone,
-  onCancel,
+  readGuilds,
+  reload,
+  onClose,
 }: {
   editing: DiscordRoute | null;
-  bots: DiscordBot[];
+  botId: string;
+  // The routes of this bot.
   routes: DiscordRoute[];
   guilds: GuildsByBot;
-  onDone: () => Promise<void>;
-  onCancel: () => void;
+  readGuilds: (botId: string) => Promise<void>;
+  reload: () => Promise<void>;
+  onClose: () => void;
 }) {
   const { t } = useI18n();
-  const { agents, rooms, sessionContext } = useAppState();
+  const { rooms } = useAppState();
   const placeName = usePlaceName();
-  const selfId = sessionContext?.userId ?? null;
-  // Agents that can reply, above Chat stop: the member's own, or any agent
-  // for an office owner (task 386ec4d6).
-  const isOwner = sessionContext?.role === "owner";
-  const mine = agents.filter(
-    (a) =>
-      selfId !== null &&
-      (isOwner || a.userId === selfId) &&
-      agentAccessOf(a) !== "chat",
-  );
-  const firstAgent =
-    groupAgentsByRoom(mine, rooms).flatMap((g) => g.agents)[0]?.id ?? NONE;
+  const { mine, start } = useRouteAgents();
+  useEffect(() => {
+    void readGuilds(botId);
+    // Once, when the form opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  const [botId, setBotId] = useState(editing?.botId ?? bots[0]?.id ?? NONE);
-  const [guildId, setGuildId] = useState(editing?.guildId ?? NONE);
+  const [pickedGuild, setGuildId] = useState(editing?.guildId ?? NONE);
   const [scope, setScope] = useState<DiscordRouteScope>(
     editing?.scope ?? "channel",
   );
@@ -815,13 +659,11 @@ function RouteForm({
   const [name, setName] = useState(editing?.name ?? "");
   // The name the last pick filled in: a later pick may replace it.
   const [autoName, setAutoName] = useState("");
-  const [agentId, setAgentId] = useState(editing?.agentId ?? firstAgent);
+  const [agentId, setAgentId] = useState(() => start(editing?.agentId));
   const [trigger, setTrigger] = useState<DiscordRouteTrigger>(
     editing?.trigger ?? "mention",
   );
-  const [replyMode, setReplyMode] = useState<DiscordReplyMode>(
-    editing?.replyMode ?? "ask",
-  );
+  const [right, setRight] = useState<MessagingRight>("read");
   const [prefix, setPrefix] = useState(editing?.prefix ?? "");
   const [includeBots, setIncludeBots] = useState(editing?.includeBots === true);
   const [react, setReact] = useState(editing?.react === true);
@@ -829,13 +671,14 @@ function RouteForm({
   const [error, setError] = useState<PlainMessageKey | null>(null);
 
   const seen = guilds[botId];
+  // The only server is the pick.
+  const guildId =
+    pickedGuild === NONE && seen?.length === 1 ? seen[0].id : pickedGuild;
   const guild = seen?.find((g) => g.id === guildId);
   const agent = mine.find((a) => a.id === agentId) ?? null;
-  // The places of this bot that have a route already.
+  // The places that have a route already.
   const routed = new Set(
-    routes
-      .filter((r) => r.botId === botId && r.scope === scope)
-      .map((r) => r.targetId),
+    routes.filter((r) => r.scope === scope).map((r) => r.targetId),
   );
   const places: DiscordChannelSeen[] = (guild?.channels ?? []).filter(
     (c) =>
@@ -852,16 +695,9 @@ function RouteForm({
     if (name.trim() === "" || name === autoName) setName(next);
     setAutoName(next);
   };
-  const pickBot = (next: string) => {
-    setBotId(next);
-    setGuildId(NONE);
-    setTargetId(NONE);
-  };
   // A server takes one route per bot.
   const serverRouted = (guild: string) =>
-    routes.some(
-      (r) => r.botId === botId && r.scope === "server" && r.guildId === guild,
-    );
+    routes.some((r) => r.scope === "server" && r.guildId === guild);
   const pickGuild = (next: string) => {
     setGuildId(next);
     setTargetId(NONE);
@@ -885,39 +721,13 @@ function RouteForm({
     (guild !== undefined && (scope === "server" || targetId !== NONE));
   const ready = placed && name.trim() !== "" && agent !== null;
 
-  async function save() {
+  async function run(work: () => Promise<unknown>) {
     setBusy(true);
     setError(null);
     try {
-      if (editing) {
-        const update: DiscordRouteUpdateReq = {
-          name,
-          agentId,
-          trigger,
-          replyMode,
-          prefix,
-          includeBots,
-          react,
-        };
-        await apiFetch("PATCH", `/api/discord/routes/${editing.id}`, update);
-      } else {
-        // A new route sends a setting only when it is not the default.
-        const req: DiscordRouteCreateReq = {
-          botId,
-          guildId,
-          scope,
-          targetId: scope === "server" ? guildId : targetId,
-          name,
-          agentId,
-          ...(trigger !== "mention" ? { trigger } : {}),
-          ...(replyMode !== "ask" ? { replyMode } : {}),
-          ...(prefix.trim() ? { prefix } : {}),
-          ...(includeBots ? { includeBots: true } : {}),
-          ...(react ? { react: true } : {}),
-        };
-        await apiFetch("POST", "/api/discord/routes", req);
-      }
-      await onDone();
+      await work();
+      await reload();
+      onClose();
     } catch (err) {
       const code = err instanceof ApiError ? err.status : 0;
       setError(
@@ -930,7 +740,37 @@ function RouteForm({
     }
   }
 
-  // Where the new route listens: the bot, the server and the place.
+  const save = () =>
+    run(async () => {
+      if (editing) {
+        const update: DiscordRouteUpdateReq = {
+          name,
+          agentId,
+          trigger,
+          prefix,
+          includeBots,
+          react,
+        };
+        await apiFetch("PATCH", `/api/discord/routes/${editing.id}`, update);
+      } else {
+        const req: DiscordRouteCreateReq = {
+          botId,
+          guildId,
+          scope,
+          targetId: scope === "server" ? guildId : targetId,
+          name,
+          agentId,
+          ...(trigger !== "mention" ? { trigger } : {}),
+          replyMode: REPLY_MODE[right],
+          ...(prefix.trim() ? { prefix } : {}),
+          ...(includeBots ? { includeBots: true } : {}),
+          ...(react ? { react: true } : {}),
+        };
+        await apiFetch("POST", "/api/discord/routes", req);
+      }
+    });
+
+  // Where the new route listens: the server and the place.
   const where = editing ? (
     <Field label={t("integrations.discord.routes.scope")}>
       <span style={{ fontSize: 12.5 }}>
@@ -947,22 +787,6 @@ function RouteForm({
     </Field>
   ) : (
     <>
-      {bots.length > 1 && (
-        <Field label={t("integrations.discord.routes.bot")}>
-          <select
-            name="discordRouteBot"
-            value={botId}
-            onChange={(e) => pickBot(e.target.value)}
-            style={{ ...input, width: "100%" }}
-          >
-            {bots.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-      )}
       {seen === null ? (
         <p
           data-discord-not-connected=""
@@ -1138,19 +962,13 @@ function RouteForm({
           />
         </div>
       </Field>
-      <Field label={t("integrations.discord.routes.replies")}>
-        <div data-discord-route-replies="">
-          <Choice
-            label={t("integrations.discord.routes.replies")}
-            value={replyMode}
-            onChange={setReplyMode}
-            options={(["bot", "read", "ask"] as const).map((v) => ({
-              value: v,
-              label: t(REPLIES[v]),
-            }))}
-          />
-        </div>
-      </Field>
+      {!editing && (
+        <RightField
+          value={right}
+          onChange={setRight}
+          autoHint={t("integrations.messages.autoHint")}
+        />
+      )}
       <Field
         label={t("integrations.whatsapp.rows.prefix")}
         hint={t("integrations.whatsapp.rows.prefixHint")}
@@ -1184,11 +1002,26 @@ function RouteForm({
       <FormButtons
         ready={ready}
         busy={busy}
-        onCancel={onCancel}
+        onCancel={onClose}
         onSave={save}
         saveLabel={t(
-          editing ? "common.save" : "integrations.discord.routes.save",
+          editing ? "common.save" : "integrations.whatsapp.rows.save",
         )}
+        start={
+          editing && (
+            <ConfirmButton
+              id={editing.id}
+              label={t("common.delete")}
+              disabled={busy}
+              onConfirm={() =>
+                void run(() =>
+                  apiFetch("DELETE", `/api/discord/routes/${editing.id}`),
+                )
+              }
+              data-discord-route-delete={editing.id}
+            />
+          )
+        }
       />
       {error && (
         <p role="alert" style={{ ...errorText, margin: "10px 0 0" }}>

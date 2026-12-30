@@ -87,7 +87,11 @@ export interface DiscordRoutes {
   rowMember(agentId: string, routeId: string): string | null;
   // The live routes that reach agent `agentId`, of the members rowMember
   // looks at: the ones a reply from the agent can use (task 682fd65a).
-  routesOf(agentId: string): { id: string; name: string }[];
+  // readOnly: also the Read only routes, which take no reply.
+  routesOf(
+    agentId: string,
+    opts?: { readOnly?: boolean },
+  ): { id: string; name: string }[];
   // The member's routes as stored, with no check of their agents: a read
   // that never writes, for the step-ask predicate.
   rows(userId: string): DiscordRoute[];
@@ -139,10 +143,10 @@ const isReplyMode = (v: unknown): v is DiscordReplyMode =>
   v === "bot" || v === "read" || v === "ask";
 
 // A new route listens to mentions and replies only: a category or a whole
-// server on "all" would wake the agent on every message there. Its replies
-// wait for the member's Send, as on WhatsApp.
+// server on "all" would wake the agent on every message there. It is Read
+// only, as on WhatsApp.
 const DEFAULT_TRIGGER: DiscordRouteTrigger = "mention";
-const DEFAULT_REPLY_MODE: DiscordReplyMode = "ask";
+const DEFAULT_REPLY_MODE: DiscordReplyMode = "read";
 
 type SettingKey = "trigger" | "replyMode" | "prefix" | "includeBots" | "react";
 
@@ -355,7 +359,7 @@ export function createDiscordRoutes(deps: DiscordRoutesDeps): DiscordRoutes {
     get: (userId, routeId) =>
       read(userId).find((r) => r.id === routeId) ?? null,
 
-    routesOf(agentId) {
+    routesOf(agentId, opts) {
       const manager = deps.agent(agentId)?.userId ?? null;
       const owners = deps
         .membersWithBots()
@@ -366,7 +370,7 @@ export function createDiscordRoutes(deps: DiscordRoutesDeps): DiscordRoutes {
           .filter(
             (r) =>
               r.agentId === agentId &&
-              r.replyMode !== "read" &&
+              (opts?.readOnly || r.replyMode !== "read") &&
               routes.check(userId, r) === null,
           )
           .map((r) => ({ id: r.id, name: r.name })),

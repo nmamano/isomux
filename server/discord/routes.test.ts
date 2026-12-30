@@ -103,6 +103,7 @@ const general: DiscordRouteCreateReq = {
   targetId: GENERAL,
   name: "general",
   agentId: "agent-a",
+  replyMode: "ask",
 };
 
 const place = (
@@ -116,9 +117,10 @@ const place = (
 });
 
 describe("discord routes: adding", () => {
-  it("a channel, a forum, a category and a whole server; replies wait for the member's Send by default; switches stored only when on", () => {
+  it("a channel, a forum, a category and a whole server; Read only by default; switches stored only when on", () => {
     const { routes } = harness();
-    const a = routes.create(U, general);
+    const { replyMode: _, ...plain } = general;
+    const a = routes.create(U, plain);
     expect(a).toMatchObject({
       ok: true,
       route: {
@@ -129,7 +131,7 @@ describe("discord routes: adding", () => {
         targetId: GENERAL,
         name: "general",
         agentId: "agent-a",
-        replyMode: "ask",
+        replyMode: "read",
         createdAt: 1_800_000_000_000,
       },
     });
@@ -518,6 +520,13 @@ describe("discord routes: an agent's own", () => {
       { id: std.route.id, name: "help" },
     ]);
     expect(h.routes.routesOf("agent-none")).toEqual([]);
+    expect(h.routes.routesOf("agent-a", { readOnly: true }).sort(byId)).toEqual(
+      [
+        { id: a.route.id, name: "general" },
+        { id: ro.route.id, name: "random" },
+        { id: bob.route.id, name: "Bob's general" },
+      ].sort(byId),
+    );
     h.owners.delete(V);
     expect(h.routes.routesOf("agent-a")).toEqual([
       { id: a.route.id, name: "general" },

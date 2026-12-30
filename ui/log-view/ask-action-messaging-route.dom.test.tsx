@@ -231,9 +231,9 @@ it("a Discord route card names the route and has one row per key of set, the rou
       agentId: "a2",
     }),
   );
-  await waitFor(() => expect(m.rows().replyMode?.current).toBe("read"));
+  await waitFor(() => expect(m.rows().rights?.current).toBe("read"));
   expect(m.rows()).toEqual({
-    replyMode: { current: "read", requested: "ask" },
+    rights: { current: "read", requested: "draft" },
     prefix: { current: "", requested: "[bot]" },
     includeBots: { current: "false", requested: "true" },
     react: { current: "false", requested: "false" },
@@ -259,7 +259,7 @@ it("a WhatsApp row card reads the member's rows, not their Discord routes", asyn
   await waitFor(() => expect(m.rows().trigger?.current).toBe("mention"));
   expect(m.rows()).toEqual({
     trigger: { current: "mention", requested: "all" },
-    sendDirect: { current: "true", requested: "false" },
+    rights: { current: "auto", requested: "draft" },
     ownMessages: { current: "false", requested: "true" },
   });
   expect(m.text().includes("Family group")).toBe(true);
@@ -276,7 +276,7 @@ it("a route the member's list no longer has shows as gone, with no Apply", async
   );
   expect(m.apply()).toBe(null);
   // The route that is gone has no value now.
-  expect(m.rows().replyMode?.current).toBeUndefined();
+  expect(m.rows().rights).toEqual({ requested: "draft" });
 });
 
 it("another member's ask reads no routes and has no Apply", async () => {

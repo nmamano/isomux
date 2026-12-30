@@ -396,6 +396,10 @@ export interface ManagedAgent {
   // nothing in it outlives its turn. Write through managed.turnFlags, never
   // a local copy: a write to a replaced record is lost.
   turnFlags: TurnFlags;
+  // The last turn needed a sign-in that its engine does not have: until a
+  // sign-in that reaches the agent, or its next turn (signInChanged in
+  // server/agent-manager.ts).
+  signInNeeded: boolean;
   // Resume after a usage limit (server/limit-resume.ts): the pending
   // resume's fire time (persisted as agents.json limitResumeAt).
   limitResumeAt: number | null;

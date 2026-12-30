@@ -25,7 +25,7 @@ const TABS = [
   "variables",
   "voice",
   "pager",
-  "messaging",
+  "messages",
 ] as const;
 
 // The markers a control carries only while it can be used: they say "live",

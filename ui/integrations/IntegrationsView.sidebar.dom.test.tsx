@@ -37,7 +37,7 @@ const noSession = { ...OWNER, sessionContext: null } as unknown as typeof OWNER;
 const phone = { ...OWNER, isMobile: true };
 
 describe("the sidebar", () => {
-  it("lists the tabs in order, the viewer's own (Pager, API tokens, WhatsApp) last, and selects by row", async () => {
+  it("lists the tabs in order, the viewer's own (Pager, API tokens, Messages) last, and selects by row", async () => {
     const view = await open();
     // GitHub issues is an owner's tab; where it sits is not this test's.
     expect(rows(view).filter((id) => id !== "github")).toEqual([
@@ -50,7 +50,7 @@ describe("the sidebar", () => {
       "computer",
       "pager",
       "api-tokens",
-      "messaging",
+      "messages",
     ]);
     expect(selectedTab(view)).toBe("providers");
     await tab(view, "mcp");

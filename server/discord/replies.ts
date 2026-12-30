@@ -240,7 +240,7 @@ function postError(
       code: "messaging_not_linked",
       error:
         what === "reply"
-          ? "The Discord bot is not connected. Check Integrations › Messaging, then send again."
+          ? "The Discord bot is not connected. Check Integrations › Messages, then send again."
           : "The Discord bot is not connected right now. Try again in a few minutes, and tell the member if it still fails.",
     };
   if (reason === "unauthorized")
@@ -249,8 +249,8 @@ function postError(
       code: "messaging_not_linked",
       error:
         what === "reply"
-          ? "Discord refused the bot's token. Check Integrations › Messaging, then send again."
-          : "Discord refused the bot's token. Tell the member to check Integrations › Messaging.",
+          ? "Discord refused the bot's token. Check Integrations › Messages, then send again."
+          : "Discord refused the bot's token. Tell the member to check Integrations › Messages.",
     };
   // Discord refused the post (no permission, the channel or message is
   // gone, an archived or locked thread): the same post fails again.

@@ -86,6 +86,10 @@ import {
 } from "./github-sync.ts";
 import { officeAuditStore } from "./audit-store.ts";
 import { createMessageLog, type MessageLog } from "./messaging/message-log.ts";
+import {
+  createMessagesChanged,
+  type MessagesChanged,
+} from "./messaging/changed-events.ts";
 import { createMessagingDelivery } from "./messaging/delivery.ts";
 import { trackUiBuild, type UiBuildTracker } from "./ui-build.ts";
 import { createTurnEndWatch } from "./turn-end-watch.ts";
@@ -320,14 +324,20 @@ export let whatsappReplies: WhatsAppReplies;
 // 7fd44c30), the members' routes, and the path from a routed channel to its
 // agent.
 export let discordSupervisor: DiscordSupervisor;
-// What the WhatsApp and Discord supervisors page their member with: a paged
-// ask from the office itself (task 74e8fc07). Also a failing schedule's
+// What the WhatsApp, Discord and Telegram supervisors page their member with:
+// a paged ask from the office itself (task 74e8fc07). Also a failing schedule's
 // member (task 420faed7), with an ask that rings nobody (task 323bc273).
 // Also a webhook's owner when its sender needs the secret (task 5a0898d5).
 // Also each owner when a backup is refused for free space (task ba85a430).
 // Also a token's member when an agent refused its message (task f02fee1f).
 export let officePagers: Record<
-  "whatsapp" | "discord" | "schedules" | "webhooks" | "backups" | "apiTokens",
+  | "whatsapp"
+  | "discord"
+  | "telegram"
+  | "schedules"
+  | "webhooks"
+  | "backups"
+  | "apiTokens",
   {
     raise(userId: string, key: string, title: string, body: string): boolean;
     close(userId: string, key: string): void;
@@ -344,6 +354,8 @@ export let messagingReplies: MessagingRoutesApi;
 // What happened to each message of the members' contacts (task eea114cc), in
 // office.sqlite.
 export let messageLog: MessageLog;
+// Tells a member's open Messages page to read again.
+export let messagesChanged: MessagesChanged;
 // GitHub issues into the board (task 7fc83592), in office.sqlite.
 export let githubLinks: GithubLinkStore;
 export let githubSync: GithubSync;
@@ -571,8 +583,8 @@ export function createManagers(
     startOpts.createClaudeAccountClient,
   );
   // agentManager is created just below.
-  providerAccountManager.onAccountChanged = (provider, dir) =>
-    agentManager?.providerAccountChanged(provider, dir);
+  providerAccountManager.onAccountChanged = (provider, dir, signedIn) =>
+    agentManager?.providerAccountChanged(provider, dir, signedIn);
   providerAccountManager.onApiKeyChanged = (change) =>
     agentManager?.envChanged(change);
   // The office sign-in in isolated members' own space, for agents and
@@ -585,10 +597,20 @@ export function createManagers(
       ],
     }),
   );
+  messagesChanged = createMessagesChanged({
+    emit: (userId) => liveEmit("messages_changed", {}, { userId }),
+    clock: {
+      now: () => Date.now(),
+      setTimeout: (fn, ms) => setTimeout(fn, ms),
+      clearTimeout: (handle) =>
+        clearTimeout(handle as ReturnType<typeof setTimeout>),
+    },
+  });
   messageLog = createMessageLog({
     db: () => officeAuditStore().db,
     run: randomBytes(8).toString("hex"),
     queueWait: (agentId) => agentManager.queueWait(agentId),
+    changed: (userId) => messagesChanged.changed(userId),
   });
   // The messaging routes of this start, added once each module exists: a fit
   // change before that has no route to mark.
@@ -1033,6 +1055,7 @@ export function createManagers(
   officePagers = {
     whatsapp: officePager(asks, { feature: "whatsapp", name: "WhatsApp" }),
     discord: officePager(asks, { feature: "discord", name: "Discord" }),
+    telegram: officePager(asks, { feature: "telegram", name: "Telegram" }),
     schedules: officePager(
       asks,
       { feature: "schedules", name: "Schedules" },
@@ -1215,6 +1238,7 @@ export function createManagers(
       // A row made or changed may do a whatsapp-route or messaging-route
       // step.
       stepsChanged();
+      messagesChanged.changed(userId);
     },
   });
   const routes = whatsappRoutes;
@@ -1365,7 +1389,10 @@ export function createManagers(
       ),
     // A route made or changed may do a discord-route or messaging-route
     // step.
-    onChange: () => stepsChanged(),
+    onChange: (userId) => {
+      stepsChanged();
+      messagesChanged.changed(userId);
+    },
   });
   fitRoutes.push({
     name: "discord",
@@ -1467,9 +1494,10 @@ export function createManagers(
     memberReachesAgentRoom: (userId, agentId) =>
       deps.memberReachesAgentRoom(userId, agentId),
     membersWithBots: () => listBotMembers(STATE_ROOT),
-    onChange: () => {
+    onChange: (userId) => {
       // Nothing to restart: the inbound path reads the rows per update.
       stepsChanged();
+      messagesChanged.changed(userId);
     },
   });
   fitRoutes.push({
@@ -1503,6 +1531,7 @@ export function createManagers(
       telegramRoutes.moveChat(userId, from, to);
     },
     memberName: (userId) => getUserById(userId)?.name ?? "the member",
+    pager: officePagers.telegram,
     emitStatus: (userId, bot) =>
       liveEmit("telegram_status", { bot }, { userId }),
     onError: (userId, error) => {

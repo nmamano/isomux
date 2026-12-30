@@ -7,10 +7,12 @@
 import {
   MESSAGE_LOG_LIMIT_DEFAULT,
   MESSAGE_LOG_LIMIT_MAX,
+  type MessageSourcesResult,
 } from "../../../shared/message-log.ts";
 import type { Identity } from "../../identity/index.ts";
 import {
   isLogCursor,
+  type LinkRow,
   type LogScope,
   type MessageLog,
   type MessageLogQuery,
@@ -24,6 +26,9 @@ export interface MessageLogDeps {
   routesOf(agentId: string): { routeId: string; userId: string }[];
   // messageLogReadAllowed: the whole log of the agent's manager.
   allOf(identity: Identity, userId: string): DecisionAnswer;
+  // The links of one read of the member's own rows (server/messaging/links.ts).
+  linksOf(userId: string): (row: LinkRow) => string | undefined;
+  sources(userId: string): MessageSourcesResult;
 }
 
 type LogQuery = Omit<MessageLogQuery, "scopes">;
@@ -67,8 +72,22 @@ export function messageLogHandlers(
       const { userId } = ctx.identity;
       const query = logQueryOf(ctx.query);
       if (!query) return badLogQuery();
-      const scopes: LogScope[] = userId ? [{ kind: "member", userId }] : [];
-      return ok(deps.list({ ...query, scopes }));
+      if (!userId) return ok(deps.list({ ...query, scopes: [] }));
+      return ok(
+        deps.list({
+          ...query,
+          scopes: [{ kind: "member", userId }],
+          linkOf: deps.linksOf(userId),
+        }),
+      );
+    },
+
+    // The caller's sources, their agents and what got lost.
+    "messages.sources": (ctx) => {
+      const { userId } = ctx.identity;
+      return userId
+        ? ok(deps.sources(userId))
+        : fail(403, "forbidden", "this caller has no messages of its own");
     },
 
     // The agent's rows on its own live routes, and all of its manager's when

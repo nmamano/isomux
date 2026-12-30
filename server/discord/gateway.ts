@@ -11,6 +11,7 @@
 
 import {
   GATEWAY_CLOSE,
+  GATEWAY_LOST_MS,
   channelKind,
   normaliseApiMessage,
   parseGatewayCommand,
@@ -47,6 +48,9 @@ export interface GatewayIO {
   // Waits that are not heartbeats (before a fresh IDENTIFY, between
   // reconnects). Bun.sleep when absent.
   sleep?(ms: number): Promise<void>;
+  // How long a try may take before the lost event. GATEWAY_LOST_MS when
+  // absent.
+  lostMs?: number;
 }
 
 interface Payload {
@@ -122,6 +126,22 @@ export async function runGateway(io: GatewayIO): Promise<number> {
   let botUserId = "";
   const roleIds = new Map<string, string[]>();
   let reconnects = 0;
+  // The lost event went out, and no ready or resumed came since.
+  let lost = false;
+  // Runs from a connection's first try until the answer.
+  let lostTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function tellLost(): void {
+    if (lost || done) return;
+    lost = true;
+    emit({ ev: "lost" });
+  }
+
+  function endLoss(): void {
+    lost = false;
+    if (lostTimer) clearTimeout(lostTimer);
+    lostTimer = null;
+  }
 
   function stopBeats(): void {
     if (heartbeat) clearInterval(heartbeat);
@@ -134,6 +154,7 @@ export async function runGateway(io: GatewayIO): Promise<number> {
     if (done) return;
     done = true;
     stopBeats();
+    endLoss();
     const open = ws;
     ws = null;
     try {
@@ -179,6 +200,7 @@ export async function runGateway(io: GatewayIO): Promise<number> {
           log("gateway: ignored a resume URL that is not on Discord");
         botUserId = user.id;
         reconnects = 0;
+        endLoss();
         emit({
           ev: "ready",
           user: { id: user.id, name: user.username },
@@ -190,6 +212,7 @@ export async function runGateway(io: GatewayIO): Promise<number> {
       }
       case "RESUMED":
         reconnects = 0;
+        endLoss();
         emit({ ev: "resumed" });
         return;
       case "GUILD_CREATE": {
@@ -304,6 +327,7 @@ export async function runGateway(io: GatewayIO): Promise<number> {
 
   function connect(resume: boolean): void {
     if (done) return;
+    lostTimer ??= setTimeout(tellLost, io.lostMs ?? GATEWAY_LOST_MS);
     const target = resume && resumeUrl ? withQuery(resumeUrl) : url;
     let socket: WebSocket;
     try {
@@ -430,6 +454,8 @@ export async function runGateway(io: GatewayIO): Promise<number> {
       end(1);
       return;
     }
+    // The first try is common, and mostly works at once.
+    if (reconnects > 1) tellLost();
     // Discord asks for a wait of 1 to 5 s after an invalid session.
     const wait = invalid
       ? 1000 + Math.floor(Math.random() * 4000)

@@ -157,7 +157,7 @@ witnesses=(
   MRDraftsWa:W_Sent MRDraftsWa:W_Postpone MRDraftsWa:W_Rewrite
   MRDraftsWa:W_Unknown MRDraftsWa:W_Step MRDraftsWa:W_Maybe MRDraftsDc:W_Maybe MRDraftsWa:W_Went MRDraftsDc:W_Went
   MRDraftsWa:W_DeliverRefused
-  MRDraftsWa:W_RefusedRemoved MRDraftsWa:W_RefusedMoved
+  MRDraftsWa:W_RefusedRead MRDraftsWa:W_RefusedRemoved MRDraftsWa:W_RefusedMoved
   MRDraftsDc:W_Sent MRDraftsDc:W_RefusedRead MRDraftsDc:W_RefusedUncovered
   MRDelegateDc:W_Sent
   MRRaceWa:W_RingAgain MRRaceWa:W_Restart

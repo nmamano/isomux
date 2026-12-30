@@ -1,54 +1,58 @@
-// The WhatsApp card of the Integrations Messaging tab (task d03a61d8): the member links their
-// own WhatsApp as a linked device, by QR or by a pairing code, and unlinks
-// it. Only the viewer's own: no owner links a member's phone. The status
-// comes from GET /api/whatsapp, then live from the whatsapp_status event.
+// WhatsApp on the Messages page (task d03a61d8): the member links their own
+// WhatsApp as a linked device, by QR or by a pairing code, and routes its chats
+// to their agents. Only the viewer's own: no owner links a member's phone.
 // While a read is out, the card holds the layout this device last saw, so it
 // does not grow when the answer arrives (task eeec205a).
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { useCan } from "../hooks/useCan.ts";
-import { useConfirmStep } from "../hooks/useConfirmStep.ts";
 import { useAppState, useDispatch } from "../store.tsx";
 import { Reserved } from "../components/Reserved.tsx";
 import { QrImage } from "../components/QrImage.tsx";
 import { getWhatsAppLayout, setWhatsAppLayout } from "../device-settings.ts";
 import { agentAccessOf, belowStandard } from "../../shared/agent-access.ts";
 import {
+  WHATSAPP_APP,
   WHATSAPP_PREFIX_MAX,
   type WhatsAppChatSeen,
   type WhatsAppLinkReq,
   type WhatsAppReason,
   type WhatsAppRoute,
   type WhatsAppRouteCreateReq,
-  type WhatsAppRouteDead,
   type WhatsAppRouteTrigger,
   type WhatsAppRouteUpdateReq,
   type WhatsAppStatus,
 } from "../../shared/whatsapp.ts";
+import { messagingRight, type MessagingRight } from "../../shared/messaging.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
-import { groupAgentsByRoom } from "../agent-groups.ts";
 import { AgentOptions } from "../components/AgentOptions.tsx";
 import {
-  AddRow,
   Btn,
   Choice,
   Empty,
   Field,
   FormButtons,
-  ItemRow,
-  Logo,
-  Pill,
-  Placeholder,
   errorText,
   flatCard,
   hintText,
   input,
 } from "./kit.tsx";
-import { armedConfirmLook } from "../components/dialog-styles.ts";
+import {
+  AppName,
+  ChatRow,
+  ConfirmButton,
+  RightField,
+  SourceChats,
+  SourceFoot,
+  SourceHead,
+  useRouteAgents,
+  type SectionProps,
+} from "./message-parts.tsx";
+import { sourceState, whatsappSource, type Answer } from "./messages-data.ts";
 
-const REASON: Record<WhatsAppReason, PlainMessageKey> = {
+export const WHATSAPP_REASON: Record<WhatsAppReason, PlainMessageKey> = {
   link_expired: "integrations.whatsapp.reason.linkExpired",
   install_failed: "integrations.whatsapp.reason.installFailed",
   unlinked_by_phone: "integrations.whatsapp.reason.unlinkedByPhone",
@@ -61,58 +65,19 @@ const ERROR: Record<number, PlainMessageKey> = {
   429: "integrations.whatsapp.error.tooSoon",
 };
 
-// The rows a held card draws: a bar for each chat it does not know yet.
-const heldRoutes = (n: number): WhatsAppRoute[] =>
-  Array.from({ length: n }, (_, i) => ({
-    id: `held-${i}`,
-    chat: "",
-    group: false,
-    name: "",
-    agentId: "",
-    createdAt: 0,
-  }));
-
-export function WhatsAppSection() {
-  const { t, rich } = useI18n();
-  const { whatsappStatus: status } = useAppState();
+// The changes of the link, and what they show while they run.
+function useWhatsAppLink() {
   const dispatch = useDispatch();
-  // A pack that gives environment at read shows the link, not its changes.
-  const environmentWrite = useCan("environment", "write");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<PlainMessageKey | null>(null);
-  const [codeForm, setCodeForm] = useState(false);
-  const [phone, setPhone] = useState("");
-  const [held] = useState(getWhatsAppLayout);
-  // Unlink ends the link; a new one needs a phone scan or code: it asks
-  // first.
-  const unlinkStep = useConfirmStep();
+  const show = (status: WhatsAppStatus) =>
+    dispatch({ type: "whatsapp_status", status });
 
-  const show = (next: WhatsAppStatus) =>
-    dispatch({ type: "whatsapp_status", status: next });
-
-  // Every status comes through the store; the rows keep their own count.
-  useEffect(() => {
-    if (status)
-      setWhatsAppLayout({
-        linked: status.state === "linked",
-        rows: getWhatsAppLayout().rows,
-      });
-  }, [status]);
-
-  useEffect(() => {
-    apiFetch<WhatsAppStatus>("GET", "/api/whatsapp")
-      .then(show)
-      .catch(() => setError("integrations.whatsapp.error.failed"));
-    // Once, on mount; the event keeps it current.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  async function act(run: () => Promise<WhatsAppStatus | null>) {
+  async function act(run: () => Promise<WhatsAppStatus>) {
     setBusy(true);
     setError(null);
     try {
-      const next = await run();
-      if (next) show(next);
+      show(await run());
     } catch (err) {
       const code = err instanceof ApiError ? err.status : 0;
       setError(ERROR[code] ?? "integrations.whatsapp.error.failed");
@@ -125,139 +90,224 @@ export function WhatsAppSection() {
       setBusy(false);
     }
   }
+  return {
+    busy,
+    error,
+    link: (req: WhatsAppLinkReq) =>
+      act(() => apiFetch<WhatsAppStatus>("POST", "/api/whatsapp/link", req)),
+    unlink: () =>
+      act(async () => {
+        await apiFetch("DELETE", "/api/whatsapp");
+        return { state: "unlinked" };
+      }),
+  };
+}
 
-  const link = (req: WhatsAppLinkReq) =>
-    act(() => apiFetch<WhatsAppStatus>("POST", "/api/whatsapp/link", req));
-  const unlink = () =>
-    act(async () => {
-      await apiFetch("DELETE", "/api/whatsapp");
-      setCodeForm(false);
-      return { state: "unlinked" };
-    });
+const alertLine = (text: string) => (
+  <p role="alert" style={{ ...errorText, margin: "10px 0 0" }}>
+    {text}
+  </p>
+);
 
-  // The unlinked or dead card's buttons and warning, and the linked line. A
-  // held card draws the same blocks.
-  const linkBlock = (state: "unlinked" | "dead") =>
-    environmentWrite && (
-      <>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-          <Btn
-            kind="primary"
-            disabled={busy}
-            onClick={() => void link({ method: "qr" })}
-            data-whatsapp-link=""
-          >
-            {state === "dead"
-              ? t("integrations.whatsapp.linkAgain")
-              : t("integrations.whatsapp.link")}
-          </Btn>
-          {state === "dead" && (
-            <Btn
-              disabled={busy}
-              onClick={() => unlinkStep.confirm("dead", () => void unlink())}
-              confirmProps={unlinkStep.bind("dead")}
-              style={unlinkStep.armed === "dead" ? armedConfirmLook : undefined}
-              data-whatsapp-unlink=""
-            >
-              {t(
-                unlinkStep.armed === "dead"
-                  ? "common.confirmQuestion"
-                  : "integrations.whatsapp.unlink",
-              )}
-            </Btn>
-          )}
-          {!codeForm && (
-            <Btn
-              kind="link"
-              onClick={() => setCodeForm(true)}
-              data-whatsapp-code-form=""
-            >
-              {t("integrations.whatsapp.useCode")}
-            </Btn>
-          )}
-        </div>
-        {codeForm && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void link({ method: "code", phone });
-            }}
-            style={{
-              display: "flex",
-              gap: 8,
-              marginTop: 10,
-              flexWrap: "wrap",
-            }}
-          >
-            <input
-              type="tel"
-              name="whatsappPhone"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder={t("integrations.whatsapp.phonePlaceholder")}
-              aria-label={t("integrations.whatsapp.phoneLabel")}
-              style={{ ...input, width: 220 }}
-            />
-            <Btn
-              disabled={busy || !phone.trim()}
-              onClick={() => void link({ method: "code", phone })}
-              data-whatsapp-get-code=""
-            >
-              {t("integrations.whatsapp.getCode")}
-            </Btn>
-          </form>
-        )}
-        <p style={{ ...hintText, margin: "12px 0 0" }}>
-          {t("integrations.whatsapp.warning")}
-        </p>
-      </>
-    );
-  // `linked` null: a held card, with bars for the number and the connection.
-  const linkedLine = (linked: { phone: string; connected: boolean } | null) => (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 10,
-        flexWrap: "wrap",
-      }}
-    >
-      <span style={{ fontSize: 13 }}>
-        {rich("integrations.whatsapp.linkedAs", {
-          phone: linked ? `+${linked.phone}` : <Placeholder width="7em" />,
-        })}
-      </span>
-      {linked ? (
-        <Pill
-          tone={linked.connected ? "green" : "neutral"}
-          data-whatsapp-connected={String(linked.connected)}
-        >
-          {linked.connected
-            ? t("integrations.whatsapp.connected")
-            : t("integrations.whatsapp.connecting")}
-        </Pill>
-      ) : (
-        <Pill tone="neutral">
-          <Placeholder width="4em" />
-        </Pill>
-      )}
-      {environmentWrite && (
+// The buttons that link the member's phone. `again`: after a link that
+// stopped.
+export function WhatsAppLinkForm({ again }: { again?: boolean }) {
+  const { t } = useI18n();
+  const { busy, error, link } = useWhatsAppLink();
+  const [codeForm, setCodeForm] = useState(false);
+  const [phone, setPhone] = useState("");
+  return (
+    <>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         <Btn
-          kind="danger"
-          small
+          kind="primary"
           disabled={busy}
-          onClick={() => unlinkStep.confirm("linked", () => void unlink())}
-          confirmProps={unlinkStep.bind("linked")}
-          data-whatsapp-unlink=""
+          onClick={() => void link({ method: "qr" })}
+          data-whatsapp-link=""
         >
-          {t(
-            unlinkStep.armed === "linked"
-              ? "common.confirmQuestion"
-              : "integrations.whatsapp.unlink",
-          )}
+          {again
+            ? t("integrations.whatsapp.linkAgain")
+            : t("integrations.whatsapp.link")}
+        </Btn>
+        {!codeForm && (
+          <Btn
+            kind="link"
+            onClick={() => setCodeForm(true)}
+            data-whatsapp-code-form=""
+          >
+            {t("integrations.whatsapp.useCode")}
+          </Btn>
+        )}
+      </div>
+      {codeForm && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void link({ method: "code", phone });
+          }}
+          style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}
+        >
+          <input
+            type="tel"
+            name="whatsappPhone"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            placeholder={t("integrations.whatsapp.phonePlaceholder")}
+            aria-label={t("integrations.whatsapp.phoneLabel")}
+            style={{ ...input, width: 220 }}
+          />
+          <Btn
+            disabled={busy || !phone.trim()}
+            onClick={() => void link({ method: "code", phone })}
+            data-whatsapp-get-code=""
+          >
+            {t("integrations.whatsapp.getCode")}
+          </Btn>
+        </form>
+      )}
+      <p style={{ ...hintText, margin: "12px 0 0" }}>
+        {t("integrations.whatsapp.warning")}
+      </p>
+      {error && alertLine(t(error))}
+    </>
+  );
+}
+
+// The code that the member's phone reads or types.
+function Linking({
+  status,
+  write,
+}: {
+  status: Extract<WhatsAppStatus, { state: "linking" }>;
+  write: boolean;
+}) {
+  const { t } = useI18n();
+  const { busy, error, unlink } = useWhatsAppLink();
+  // Link again is in the Needs attention card, which can be far above.
+  const here = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    here.current?.scrollIntoView?.({ block: "nearest" });
+  }, []);
+  return (
+    <div ref={here}>
+      {status.method === "qr" && status.qrSvg && (
+        <QrImage
+          data-whatsapp-qr=""
+          alt={t("integrations.whatsapp.qrAlt")}
+          svg={status.qrSvg}
+        />
+      )}
+      {status.method === "code" && status.pairingCode && (
+        <p
+          data-whatsapp-pairing-code=""
+          style={{
+            fontFamily: "var(--font-mono, monospace)",
+            fontSize: 24,
+            letterSpacing: 4,
+            margin: "4px 0",
+          }}
+        >
+          {status.pairingCode}
+        </p>
+      )}
+      <p style={{ ...hintText, margin: "10px 0" }}>
+        {!status.qrSvg && !status.pairingCode
+          ? t("integrations.whatsapp.starting")
+          : status.method === "qr"
+            ? t("integrations.whatsapp.scanSteps")
+            : t("integrations.whatsapp.codeSteps")}
+      </p>
+      {write && (
+        <Btn
+          disabled={busy}
+          onClick={() => void unlink()}
+          data-whatsapp-cancel=""
+        >
+          {t("common.cancel")}
         </Btn>
       )}
+      {error && alertLine(t(error))}
     </div>
+  );
+}
+
+export function WhatsAppSection({
+  routes,
+  failed,
+  paused,
+  open,
+  setOpen,
+  known,
+}: SectionProps & {
+  routes: Answer<WhatsAppRoute[]>;
+  // The state could not be read.
+  failed: boolean;
+}) {
+  const { t } = useI18n();
+  const { whatsappStatus: status } = useAppState();
+  // A pack that gives environment at read shows the link, not its changes.
+  const write = useCan("environment", "write");
+  const { busy, error, unlink } = useWhatsAppLink();
+  const [held] = useState(getWhatsAppLayout);
+  const rows = routes.value;
+
+  // Each answer: the next load holds this layout.
+  useEffect(() => {
+    if (!status) return;
+    const linked = status.state === "linked" || status.state === "dead";
+    setWhatsAppLayout({
+      linked,
+      rows: rows ? rows.length : getWhatsAppLayout().rows,
+    });
+  }, [status, rows]);
+
+  const source =
+    status?.state === "linked" || status?.state === "dead" ? status : null;
+  const connected = source !== null || (!status && !failed && held.linked);
+  const now = source && whatsappSource(source);
+  const info = known(WHATSAPP_APP);
+
+  const linkedCard = (
+    <>
+      <SourceHead
+        app="WhatsApp"
+        source={
+          source &&
+          now && {
+            id: WHATSAPP_APP,
+            who: source.phone ? `+${source.phone}` : "WhatsApp",
+            state: sourceState(now, paused),
+            since: now.since,
+            lastAt: info?.lastAt,
+          }
+        }
+        open={open}
+        setOpen={setOpen}
+        manage={
+          write ? (
+            <ConfirmButton
+              id="whatsapp"
+              filled
+              label={t("integrations.whatsapp.unlink")}
+              disabled={busy}
+              onConfirm={() => void unlink()}
+              data-whatsapp-unlink=""
+            />
+          ) : undefined
+        }
+      />
+      {error && alertLine(t(error))}
+      <WhatsAppChats
+        routes={routes}
+        heldRows={held.rows}
+        ready={source !== null}
+        others={info?.others}
+        selfPhone={source?.phone}
+        write={write}
+        open={open}
+        setOpen={setOpen}
+      />
+    </>
   );
 
   return (
@@ -265,115 +315,60 @@ export function WhatsAppSection() {
       data-integrations-card="whatsapp"
       data-whatsapp-state={status?.state ?? "loading"}
       style={flatCard}
-      aria-busy={!status}
+      aria-busy={!status && !failed}
     >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 10,
-          margin: "0 0 12px",
-        }}
-      >
-        <Logo label="WhatsApp" />
-        <span style={{ fontSize: 13, fontWeight: 600 }}>WhatsApp</span>
-      </div>
-      {status && "reason" in status && status.reason && (
-        <p
-          data-whatsapp-reason={status.reason}
-          style={{
-            ...hintText,
-            color: "var(--orange-text)",
-            margin: "0 0 12px",
-          }}
-        >
-          {t(REASON[status.reason])}
-        </p>
-      )}
-
-      {(status?.state === "unlinked" || status?.state === "dead") &&
-        linkBlock(status.state)}
-
-      {status?.state === "linking" && (
+      {connected ? (
+        source ? (
+          linkedCard
+        ) : (
+          <Reserved dim>{linkedCard}</Reserved>
+        )
+      ) : (
         <>
-          {status.method === "qr" && status.qrSvg && (
-            <QrImage
-              data-whatsapp-qr=""
-              alt={t("integrations.whatsapp.qrAlt")}
-              svg={status.qrSvg}
-            />
-          )}
-          {status.method === "code" && status.pairingCode && (
+          <AppName app="WhatsApp" />
+          {status && "reason" in status && status.reason && (
             <p
-              data-whatsapp-pairing-code=""
+              data-whatsapp-reason={status.reason}
               style={{
-                fontFamily: "var(--font-mono, monospace)",
-                fontSize: 24,
-                letterSpacing: 4,
-                margin: "4px 0",
+                ...hintText,
+                color: "var(--orange-text)",
+                margin: "0 0 12px",
               }}
             >
-              {status.pairingCode}
+              {t(WHATSAPP_REASON[status.reason])}
             </p>
           )}
-          <p style={{ ...hintText, margin: "10px 0" }}>
-            {!status.qrSvg && !status.pairingCode
-              ? t("integrations.whatsapp.starting")
-              : status.method === "qr"
-                ? t("integrations.whatsapp.scanSteps")
-                : t("integrations.whatsapp.codeSteps")}
-          </p>
-          {environmentWrite && (
-            <Btn
-              disabled={busy}
-              onClick={() => void unlink()}
-              data-whatsapp-cancel=""
-            >
-              {t("common.cancel")}
-            </Btn>
+          {status?.state === "linking" && (
+            <Linking status={status} write={write} />
           )}
+          {status?.state === "unlinked" && write && <WhatsAppLinkForm />}
+          {!status &&
+            (failed
+              ? alertLine(t("integrations.whatsapp.error.failed"))
+              : write && (
+                  <Reserved dim>
+                    <WhatsAppLinkForm />
+                  </Reserved>
+                ))}
         </>
-      )}
-
-      {status?.state === "linked" && (
-        <>
-          {linkedLine(status)}
-          <WhatsAppRows selfPhone={status.phone} />
-        </>
-      )}
-      {!status && !error && (
-        // The layout this device last saw, until the status answers.
-        <Reserved dim>
-          {held.linked ? (
-            <>
-              {linkedLine(null)}
-              <WhatsAppRows holdRows={held.rows} />
-            </>
-          ) : (
-            linkBlock("unlinked")
-          )}
-        </Reserved>
-      )}
-
-      {error && (
-        <p role="alert" style={{ ...errorText, margin: "10px 0 0" }}>
-          {t(error)}
-        </p>
       )}
     </section>
   );
 }
 
-const DEAD: Record<WhatsAppRouteDead, PlainMessageKey> = {
-  agent_gone: "integrations.whatsapp.rows.dead.agentGone",
-  agent_not_yours: "integrations.whatsapp.rows.dead.agentNotYours",
-  agent_chat_only: "integrations.whatsapp.rows.dead.agentChatOnly",
-  agent_out_of_rooms: "integrations.whatsapp.rows.dead.agentOutOfRooms",
-};
-
 const TRIGGER: Record<WhatsAppRouteTrigger, PlainMessageKey> = {
   mention: "integrations.whatsapp.rows.trigger.mention",
   all: "integrations.whatsapp.rows.trigger.all",
+};
+
+// Turning a right on turns the other one off; drafts names both.
+const RIGHT_BODY: Record<
+  MessagingRight,
+  Pick<WhatsAppRouteUpdateReq, "readOnly" | "sendDirect">
+> = {
+  read: { readOnly: true },
+  draft: { readOnly: false, sendDirect: false },
+  auto: { readOnly: false, sendDirect: true },
 };
 
 // "+447700900123" for a contact by number; null for a LID or a group.
@@ -382,9 +377,139 @@ function chatNumber(chat: string): string | null {
   return m ? `+${m[1]}` : null;
 }
 
+// The chats that reach an agent. `ready` false: the card is held.
+function WhatsAppChats({
+  routes,
+  heldRows,
+  ready,
+  others,
+  selfPhone,
+  write,
+  open,
+  setOpen,
+}: {
+  routes: Answer<WhatsAppRoute[]>;
+  heldRows: number;
+  ready: boolean;
+  others?: number;
+  selfPhone?: string;
+  write: boolean;
+} & Pick<SectionProps, "open" | "setOpen">) {
+  const { t } = useI18n();
+  const { agents } = useAppState();
+  const list = ready ? routes.value : null;
+  const autoHint = t("integrations.whatsapp.rows.directHint");
+  const adding = open?.kind === "add" && open.id === WHATSAPP_APP;
+  const foot = (
+    <SourceFoot
+      sourceId={list ? WHATSAPP_APP : null}
+      others={list ? others : undefined}
+      write={write}
+      setOpen={setOpen}
+    />
+  );
+  return (
+    <SourceChats>
+      <div data-whatsapp-rows="">
+        {list === null ? (
+          routes.failed ? (
+            alertLine(t("integrations.whatsapp.error.failed"))
+          ) : (
+            <Reserved dim>
+              {heldRows === 0 && (
+                <Empty>{t("integrations.whatsapp.rows.empty")}</Empty>
+              )}
+              {Array.from({ length: heldRows }, (_, i) => (
+                <ChatRow
+                  key={i}
+                  chat={null}
+                  write={write}
+                  autoHint={autoHint}
+                  shellWarning={null}
+                />
+              ))}
+              {foot}
+            </Reserved>
+          )
+        ) : (
+          <>
+            {list.length === 0 && (
+              <Empty>{t("integrations.whatsapp.rows.empty")}</Empty>
+            )}
+            {list.map((r) => {
+              const agent = agents.find((a) => a.id === r.agentId);
+              return (
+                <ChatRow
+                  key={r.id}
+                  data-whatsapp-row={r.id}
+                  chat={{
+                    id: r.id,
+                    name: r.name,
+                    agent: agent?.name ?? null,
+                    more:
+                      r.group && r.trigger !== "all"
+                        ? [t(TRIGGER.mention)]
+                        : [],
+                    right: messagingRight(r),
+                    dead: r.dead,
+                  }}
+                  write={write}
+                  autoHint={autoHint}
+                  shellWarning={
+                    agent && !belowStandard(agentAccessOf(agent))
+                      ? t("integrations.whatsapp.rows.shellWarning")
+                      : null
+                  }
+                  onRight={async (right) => {
+                    await apiFetch(
+                      "PATCH",
+                      `/api/whatsapp/routes/${r.id}`,
+                      RIGHT_BODY[right],
+                    );
+                    await routes.read();
+                  }}
+                  editing={open?.kind === "edit" && open.id === r.id}
+                  onEdit={() =>
+                    setOpen(
+                      open?.kind === "edit" && open.id === r.id
+                        ? null
+                        : { kind: "edit", id: r.id },
+                    )
+                  }
+                  editHook={{ "data-whatsapp-row-edit": r.id }}
+                >
+                  <ChatForm
+                    editing={r}
+                    routes={list}
+                    selfPhone={selfPhone}
+                    reload={routes.read}
+                    onClose={() => setOpen(null)}
+                  />
+                </ChatRow>
+              );
+            })}
+            {adding && write ? (
+              <ChatForm
+                editing={null}
+                routes={list}
+                selfPhone={selfPhone}
+                reload={routes.read}
+                onClose={() => setOpen(null)}
+              />
+            ) : (
+              foot
+            )}
+          </>
+        )}
+      </div>
+    </SourceChats>
+  );
+}
+
 // The picker's prompt (nothing picked yet) and its "by number" choice. A
 // chat id always holds "@", so neither is a chat.
 const NO_CHAT = "";
+const BY_NUMBER = "#number";
 const checkLabel = {
   display: "flex",
   alignItems: "center",
@@ -393,59 +518,51 @@ const checkLabel = {
   color: "var(--text-primary)",
   marginTop: 12,
 } as const;
-const BY_NUMBER = "#number";
 
-// The contact rows of a linked member: which WhatsApp chats reach which of
-// their agents. `holdRows`: a held card's copy, with that many placeholder
-// rows and no reads. `selfPhone`: the linked number, whose own chat the Add
-// picker lists first.
-function WhatsAppRows({
-  holdRows,
+// The Add form, or the Edit form of `editing`, whose chat is fixed. `selfPhone`:
+// the linked number, whose own chat the picker lists first.
+function ChatForm({
+  editing,
+  routes,
   selfPhone,
+  reload,
+  onClose,
 }: {
-  holdRows?: number;
+  editing: WhatsAppRoute | null;
+  routes: WhatsAppRoute[];
   selfPhone?: string;
+  reload: () => Promise<void>;
+  onClose: () => void;
 }) {
   const { t } = useI18n();
-  const { agents, rooms, sessionContext } = useAppState();
-  const environmentWrite = useCan("environment", "write");
-  const selfId = sessionContext?.userId ?? null;
-  const [routes, setRoutes] = useState<WhatsAppRoute[] | null>(null);
+  const { rooms } = useAppState();
+  const { mine, start } = useRouteAgents();
   const [chats, setChats] = useState<WhatsAppChatSeen[]>([]);
-  const [adding, setAdding] = useState(false);
-  // The row the form edits, or null when it adds one.
-  const [editing, setEditing] = useState<WhatsAppRoute | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<PlainMessageKey | null>(null);
   const [chat, setChat] = useState(NO_CHAT);
   const [phone, setPhone] = useState("");
-  const [name, setName] = useState("");
-  const [agentId, setAgentId] = useState("");
-  const [trigger, setTrigger] = useState<WhatsAppRouteTrigger>("mention");
-  const [waitForSend, setWaitForSend] = useState(true);
-  const [prefix, setPrefix] = useState("");
-  const [ownMessages, setOwnMessages] = useState(false);
-  const [heldRows] = useState(() => getWhatsAppLayout().rows);
-  // A deleted row has no Undo: Delete asks first.
-  const deleteStep = useConfirmStep();
-
-  // Agents that can reply, above Chat stop: the member's own, or any agent
-  // for an office owner (task 0b53ff37).
-  const isOwner = sessionContext?.role === "owner";
-  const mine = agents.filter(
-    (a) =>
-      selfId !== null &&
-      (isOwner || a.userId === selfId) &&
-      agentAccessOf(a) !== "chat",
+  const [name, setName] = useState(editing?.name ?? "");
+  const [agentId, setAgentId] = useState(() => start(editing?.agentId));
+  const [trigger, setTrigger] = useState<WhatsAppRouteTrigger>(
+    editing?.trigger ?? "mention",
   );
-  // The agent picker groups them by room (AgentOptions); the form opens on
-  // its first choice.
-  const agentChoices = groupAgentsByRoom(mine, rooms).flatMap((g) => g.agents);
-  const agentName = (id: string) =>
-    agents.find((a) => a.id === id)?.name ?? null;
+  const [right, setRight] = useState<MessagingRight>("read");
+  const [prefix, setPrefix] = useState(editing?.prefix ?? "");
+  const [ownMessages, setOwnMessages] = useState(editing?.ownMessages === true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<PlainMessageKey | null>(null);
+
+  useEffect(() => {
+    if (editing) return;
+    apiFetch<WhatsAppChatSeen[]>("GET", "/api/whatsapp/chats")
+      .then(setChats)
+      .catch(() => {});
+    // Once, when the form opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const picked = chats.find((c) => c.chat === chat) ?? null;
   const group = editing ? editing.group : (picked?.group ?? false);
-  const routed = new Set(routes?.map((r) => r.chat));
+  const routed = new Set(routes.map((r) => r.chat));
   const free = chats.filter((c) => !routed.has(c.chat));
   const selfChat =
     selfPhone && !routed.has(`${selfPhone}@s.whatsapp.net`)
@@ -454,54 +571,6 @@ function WhatsAppRows({
   const people = free.filter((c) => !c.group);
   const groups = free.filter((c) => c.group);
   const agent = mine.find((a) => a.id === agentId) ?? null;
-
-  const load = () =>
-    apiFetch<WhatsAppRoute[]>("GET", "/api/whatsapp/routes")
-      .then(setRoutes)
-      .catch(() => setError("integrations.whatsapp.error.failed"));
-  useEffect(() => {
-    if (holdRows === undefined) void load();
-    // Once, on mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  // Each answer: the next load holds this many rows.
-  useEffect(() => {
-    if (routes)
-      setWhatsAppLayout({
-        linked: getWhatsAppLayout().linked,
-        rows: routes.length,
-      });
-  }, [routes]);
-
-  function openForm() {
-    setAdding(true);
-    setEditing(null);
-    setError(null);
-    setChat(NO_CHAT);
-    setPhone("");
-    setName("");
-    setAgentId(agentChoices[0]?.id ?? "");
-    setTrigger("mention");
-    setWaitForSend(true);
-    setPrefix("");
-    setOwnMessages(false);
-    apiFetch<WhatsAppChatSeen[]>("GET", "/api/whatsapp/chats")
-      .then(setChats)
-      .catch(() => setChats([]));
-  }
-
-  // The same form on a row as it is; its chat cannot change.
-  function openEdit(route: WhatsAppRoute) {
-    setAdding(true);
-    setEditing(route);
-    setError(null);
-    setName(route.name);
-    setAgentId(route.agentId);
-    setTrigger(route.trigger ?? "mention");
-    setWaitForSend(route.sendDirect !== true);
-    setPrefix(route.prefix ?? "");
-    setOwnMessages(route.ownMessages === true);
-  }
 
   function pick(next: string) {
     setChat(next);
@@ -528,8 +597,8 @@ function WhatsAppRows({
     setError(null);
     try {
       await work();
-      await load();
-      return true;
+      await reload();
+      onClose();
     } catch (err) {
       const code = err instanceof ApiError ? err.status : 0;
       setError(
@@ -539,7 +608,6 @@ function WhatsAppRows({
             ? "integrations.whatsapp.error.phone"
             : "integrations.whatsapp.error.failed",
       );
-      return false;
     } finally {
       setBusy(false);
     }
@@ -551,22 +619,16 @@ function WhatsAppRows({
         name,
         agentId,
         ...(group ? { trigger } : {}),
-        sendDirect: !waitForSend,
         prefix,
         ownMessages,
       };
-      const done = await run(() =>
+      await run(() =>
         apiFetch("PATCH", `/api/whatsapp/routes/${editing.id}`, update),
       );
-      if (done) {
-        setAdding(false);
-        setEditing(null);
-      }
       return;
     }
-    // A new row sends a setting only when it is not the default.
     const settings = {
-      ...(waitForSend ? {} : { sendDirect: true }),
+      ...RIGHT_BODY[right],
       ...(prefix.trim() ? { prefix } : {}),
       ...(ownMessages ? { ownMessages: true } : {}),
     };
@@ -574,11 +636,10 @@ function WhatsAppRows({
       chat === BY_NUMBER
         ? { phone, name, agentId, ...settings }
         : { chat, name, agentId, ...(group ? { trigger } : {}), ...settings };
-    const done = await run(
+    await run(
       () => apiFetch("POST", "/api/whatsapp/routes", req),
       chat === BY_NUMBER,
     );
-    if (done) setAdding(false);
   }
 
   const ready =
@@ -587,312 +648,190 @@ function WhatsAppRows({
     agent !== null &&
     (editing !== null || chat !== BY_NUMBER || phone.trim() !== "");
 
-  // `held`: bars for each row's chat.
-  const list = (shown: WhatsAppRoute[], held = false) => (
-    <>
-      {shown.length === 0 && (
-        <Empty>{t("integrations.whatsapp.rows.empty")}</Empty>
-      )}
-      {shown.map((r) => (
-        <ItemRow
-          key={r.id}
-          data-whatsapp-row={r.id}
-          title={held ? <Placeholder /> : r.name}
-          detail={
-            held ? (
-              <Placeholder width="10em" />
-            ) : (
-              [
-                r.group
-                  ? t("integrations.whatsapp.rows.group")
-                  : (chatNumber(r.chat) ?? r.chat.split("@")[0]),
-                ...(agentName(r.agentId) ? [`→ ${agentName(r.agentId)}`] : []),
-                ...(r.group && r.trigger ? [t(TRIGGER[r.trigger])] : []),
-              ].join(" · ")
-            )
-          }
-          status={
-            !held &&
-            (r.dead || r.sendDirect) && (
-              <>
-                {r.sendDirect && (
-                  <Pill tone="orange" data-whatsapp-row-direct="">
-                    {t("integrations.whatsapp.rows.direct")}
-                  </Pill>
-                )}
-                {r.dead && (
-                  <Pill tone="red" data-whatsapp-row-dead={r.dead}>
-                    {t(DEAD[r.dead])}
-                  </Pill>
-                )}
-              </>
-            )
-          }
-          actions={
-            environmentWrite && (
-              <>
-                <Btn
-                  small
-                  disabled={busy}
-                  onClick={() => openEdit(r)}
-                  data-whatsapp-row-edit={r.id}
-                >
-                  {t("common.edit")}
-                </Btn>
-                <Btn
-                  small
-                  disabled={busy}
-                  onClick={() =>
-                    deleteStep.confirm(
-                      r.id,
-                      () =>
-                        void run(() =>
-                          apiFetch("DELETE", `/api/whatsapp/routes/${r.id}`),
-                        ),
-                    )
-                  }
-                  confirmProps={deleteStep.bind(r.id)}
-                  style={
-                    deleteStep.armed === r.id ? armedConfirmLook : undefined
-                  }
-                  data-whatsapp-row-delete={r.id}
-                >
-                  {t(
-                    deleteStep.armed === r.id
-                      ? "common.confirmQuestion"
-                      : "common.delete",
-                  )}
-                </Btn>
-              </>
-            )
-          }
-        />
-      ))}
-    </>
-  );
-  const addRow = environmentWrite && (
-    <AddRow label={t("integrations.whatsapp.rows.add")} onClick={openForm} />
-  );
-
   return (
-    <div data-whatsapp-rows="" style={{ marginTop: 16 }}>
-      <div style={{ fontSize: 12.5, fontWeight: 650 }}>
-        {t("integrations.whatsapp.rows.title")}
-      </div>
-      <p style={{ ...hintText, margin: "4px 0 8px" }}>
-        {t("integrations.whatsapp.rows.hint")}
-      </p>
-      {holdRows !== undefined ? (
-        <>
-          {list(heldRoutes(holdRows), true)}
-          {addRow}
-        </>
-      ) : routes === null ? (
-        // The last row count, until the rows answer.
-        !error && (
-          <Reserved dim>
-            {list(heldRoutes(heldRows), true)}
-            {addRow}
-          </Reserved>
-        )
+    <form
+      data-whatsapp-add-form=""
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready && !busy) void save();
+      }}
+      style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 4 }}
+    >
+      {editing ? (
+        <Field label={t("integrations.whatsapp.rows.chat")}>
+          <span style={{ fontSize: 12.5 }}>
+            {editing.group
+              ? t("integrations.whatsapp.rows.group")
+              : (chatNumber(editing.chat) ?? editing.chat.split("@")[0])}
+          </span>
+        </Field>
       ) : (
-        list(routes)
-      )}
-
-      {adding ? (
-        <form
-          data-whatsapp-add-form=""
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (ready && !busy) void save();
-          }}
-          style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 4 }}
+        <Field
+          label={t("integrations.whatsapp.rows.chat")}
+          hint={t("integrations.whatsapp.rows.chatHint")}
         >
-          {editing ? (
-            <Field label={t("integrations.whatsapp.rows.chat")}>
-              <span style={{ fontSize: 12.5 }}>
-                {editing.group
-                  ? t("integrations.whatsapp.rows.group")
-                  : (chatNumber(editing.chat) ?? editing.chat.split("@")[0])}
-              </span>
-            </Field>
-          ) : (
-            <Field
-              label={t("integrations.whatsapp.rows.chat")}
-              hint={t("integrations.whatsapp.rows.chatHint")}
-            >
-              <select
-                name="whatsappChat"
-                value={chat}
-                onChange={(e) => pick(e.target.value)}
-                style={{ ...input, width: "100%" }}
-              >
-                <option value={NO_CHAT} disabled hidden>
-                  {t("integrations.whatsapp.rows.chatPrompt")}
-                </option>
-                {selfChat && (
-                  <option value={selfChat} data-whatsapp-myself="">
-                    {t("integrations.whatsapp.rows.myself", {
-                      phone: `+${selfPhone}`,
-                    })}
-                  </option>
-                )}
-                <option value={BY_NUMBER} data-whatsapp-by-number="">
-                  {t("integrations.whatsapp.rows.byNumber")}
-                </option>
-                {(
-                  [
-                    ["integrations.whatsapp.rows.people", people],
-                    ["integrations.whatsapp.rows.groups", groups],
-                  ] as const
-                ).map(
-                  ([label, list]) =>
-                    list.length > 0 && (
-                      <optgroup key={label} label={t(label)}>
-                        {list.map((c) => (
-                          <option key={c.chat} value={c.chat}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ),
-                )}
-              </select>
-            </Field>
-          )}
-          {!editing && chat === BY_NUMBER && (
-            <Field label={t("integrations.whatsapp.rows.number")}>
-              <input
-                type="tel"
-                name="whatsappRowPhone"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder={t("integrations.whatsapp.phonePlaceholder")}
-                style={{ ...input, width: "100%" }}
-              />
-            </Field>
-          )}
-          <Field
-            label={t("integrations.whatsapp.rows.name")}
-            hint={t("integrations.whatsapp.rows.nameHint")}
+          <select
+            name="whatsappChat"
+            value={chat}
+            onChange={(e) => pick(e.target.value)}
+            style={{ ...input, width: "100%" }}
           >
-            <input
-              name="whatsappRowName"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={60}
-              style={{ ...input, width: "100%" }}
-            />
-          </Field>
-          <Field label={t("integrations.whatsapp.rows.agent")}>
-            {mine.length === 0 ? (
-              <span style={hintText}>
-                {t("integrations.whatsapp.rows.noAgents")}
-              </span>
-            ) : (
-              <select
-                name="whatsappRowAgent"
-                value={agentId}
-                onChange={(e) => setAgentId(e.target.value)}
-                style={{ ...input, width: "100%" }}
-              >
-                <AgentOptions agents={mine} rooms={rooms} />
-              </select>
+            <option value={NO_CHAT} disabled hidden>
+              {t("integrations.whatsapp.rows.chatPrompt")}
+            </option>
+            {selfChat && (
+              <option value={selfChat} data-whatsapp-myself="">
+                {t("integrations.whatsapp.rows.myself", {
+                  phone: `+${selfPhone}`,
+                })}
+              </option>
             )}
-          </Field>
-          {group && (
-            <Field label={t("integrations.whatsapp.rows.trigger")}>
-              <Choice
-                label={t("integrations.whatsapp.rows.trigger")}
-                value={trigger}
-                onChange={setTrigger}
-                options={(["mention", "all"] as const).map((v) => ({
-                  value: v,
-                  label: t(TRIGGER[v]),
-                }))}
-              />
-            </Field>
-          )}
-          {agent && !belowStandard(agentAccessOf(agent)) && (
-            <p
-              data-whatsapp-shell-warning=""
-              style={{
-                ...hintText,
-                color: "var(--orange-text)",
-                margin: "10px 0 0",
-              }}
-            >
-              {t("integrations.whatsapp.rows.shellWarning")}
-            </p>
-          )}
-          <label style={checkLabel}>
-            <input
-              type="checkbox"
-              name="whatsappRowOwnMessages"
-              checked={ownMessages}
-              onChange={() => setOwnMessages(!ownMessages)}
-            />
-            {t("integrations.whatsapp.rows.ownMessages")}
-          </label>
-          {!ownMessages && (
-            <p
-              data-whatsapp-own-hint=""
-              style={{ ...hintText, margin: "6px 0 0" }}
-            >
-              {t("integrations.whatsapp.rows.ownMessagesHint")}
-            </p>
-          )}
-          <label style={checkLabel}>
-            <input
-              type="checkbox"
-              name="whatsappRowWaitForSend"
-              checked={waitForSend}
-              onChange={() => setWaitForSend(!waitForSend)}
-            />
-            {t("integrations.whatsapp.rows.waitForSend")}
-          </label>
-          {!waitForSend && (
-            <p
-              data-whatsapp-direct-hint=""
-              style={{ ...hintText, margin: "6px 0 0" }}
-            >
-              {t("integrations.whatsapp.rows.directHint")}
-            </p>
-          )}
-          <Field
-            label={t("integrations.whatsapp.rows.prefix")}
-            hint={t("integrations.whatsapp.rows.prefixHint")}
-          >
-            <input
-              name="whatsappRowPrefix"
-              value={prefix}
-              onChange={(e) => setPrefix(e.target.value)}
-              maxLength={WHATSAPP_PREFIX_MAX}
-              style={{ ...input, width: "100%" }}
-            />
-          </Field>
-          <FormButtons
-            ready={ready}
-            busy={busy}
-            onCancel={() => {
-              setAdding(false);
-              setEditing(null);
-            }}
-            onSave={save}
-            saveLabel={t(
-              editing ? "common.save" : "integrations.whatsapp.rows.save",
+            <option value={BY_NUMBER} data-whatsapp-by-number="">
+              {t("integrations.whatsapp.rows.byNumber")}
+            </option>
+            {(
+              [
+                ["integrations.whatsapp.rows.people", people],
+                ["integrations.whatsapp.rows.groups", groups],
+              ] as const
+            ).map(
+              ([label, list]) =>
+                list.length > 0 && (
+                  <optgroup key={label} label={t(label)}>
+                    {list.map((c) => (
+                      <option key={c.chat} value={c.chat}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ),
             )}
-          />
-        </form>
-      ) : (
-        routes !== null && addRow
+          </select>
+        </Field>
       )}
-
-      {error && (
-        <p role="alert" style={{ ...errorText, margin: "10px 0 0" }}>
-          {t(error)}
+      {!editing && chat === BY_NUMBER && (
+        <Field label={t("integrations.whatsapp.rows.number")}>
+          <input
+            type="tel"
+            name="whatsappRowPhone"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            placeholder={t("integrations.whatsapp.phonePlaceholder")}
+            style={{ ...input, width: "100%" }}
+          />
+        </Field>
+      )}
+      <Field
+        label={t("integrations.whatsapp.rows.name")}
+        hint={t("integrations.whatsapp.rows.nameHint")}
+      >
+        <input
+          name="whatsappRowName"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={60}
+          style={{ ...input, width: "100%" }}
+        />
+      </Field>
+      <Field label={t("integrations.whatsapp.rows.agent")}>
+        {mine.length === 0 ? (
+          <span style={hintText}>
+            {t("integrations.whatsapp.rows.noAgents")}
+          </span>
+        ) : (
+          <select
+            name="whatsappRowAgent"
+            value={agentId}
+            onChange={(e) => setAgentId(e.target.value)}
+            style={{ ...input, width: "100%" }}
+          >
+            <AgentOptions agents={mine} rooms={rooms} />
+          </select>
+        )}
+      </Field>
+      {group && (
+        <Field label={t("integrations.whatsapp.rows.trigger")}>
+          <Choice
+            label={t("integrations.whatsapp.rows.trigger")}
+            value={trigger}
+            onChange={setTrigger}
+            options={(["mention", "all"] as const).map((v) => ({
+              value: v,
+              label: t(TRIGGER[v]),
+            }))}
+          />
+        </Field>
+      )}
+      {agent && !belowStandard(agentAccessOf(agent)) && (
+        <p
+          data-whatsapp-shell-warning=""
+          style={{
+            ...hintText,
+            color: "var(--orange-text)",
+            margin: "10px 0 0",
+          }}
+        >
+          {t("integrations.whatsapp.rows.shellWarning")}
         </p>
       )}
-    </div>
+      <label style={checkLabel}>
+        <input
+          type="checkbox"
+          name="whatsappRowOwnMessages"
+          checked={ownMessages}
+          onChange={() => setOwnMessages(!ownMessages)}
+        />
+        {t("integrations.whatsapp.rows.ownMessages")}
+      </label>
+      {!ownMessages && (
+        <p data-whatsapp-own-hint="" style={{ ...hintText, margin: "6px 0 0" }}>
+          {t("integrations.whatsapp.rows.ownMessagesHint")}
+        </p>
+      )}
+      {!editing && (
+        <RightField
+          value={right}
+          onChange={setRight}
+          autoHint={t("integrations.whatsapp.rows.directHint")}
+        />
+      )}
+      <Field
+        label={t("integrations.whatsapp.rows.prefix")}
+        hint={t("integrations.whatsapp.rows.prefixHint")}
+      >
+        <input
+          name="whatsappRowPrefix"
+          value={prefix}
+          onChange={(e) => setPrefix(e.target.value)}
+          maxLength={WHATSAPP_PREFIX_MAX}
+          style={{ ...input, width: "100%" }}
+        />
+      </Field>
+      <FormButtons
+        ready={ready}
+        busy={busy}
+        onCancel={onClose}
+        onSave={save}
+        saveLabel={t(
+          editing ? "common.save" : "integrations.whatsapp.rows.save",
+        )}
+        start={
+          editing && (
+            <ConfirmButton
+              id={editing.id}
+              label={t("common.delete")}
+              disabled={busy}
+              onConfirm={() =>
+                void run(() =>
+                  apiFetch("DELETE", `/api/whatsapp/routes/${editing.id}`),
+                )
+              }
+              data-whatsapp-row-delete={editing.id}
+            />
+          )
+        }
+      />
+      {error && alertLine(t(error))}
+    </form>
   );
 }

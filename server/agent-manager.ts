@@ -495,6 +495,7 @@ import {
   type TurnEnd,
 } from "./messaging/delivery-tracker.ts";
 import type { MessageLog, QueueWait } from "./messaging/message-log.ts";
+import type { AgentStuck } from "../shared/message-log.ts";
 import { officeFolderTaken } from "./office-folder-rule.ts";
 import {
   FOLDER_RULES_UNCHECKED,
@@ -1233,6 +1234,7 @@ export function createAgentManager(deps: ManagerDeps) {
     evaluateAutoHandoff: (managed, turnStatus) =>
       evaluateAutoHandoff(managed, turnStatus),
     emitEphemeralLog,
+    signInChanged: (agentId, managed) => signInChanged(agentId, managed),
   });
   // Auth-error checks and sign-in notices (server/agent-auth.ts). Built as
   // early as its deps exist, for the same reason.
@@ -2778,6 +2780,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // A turn's flags belong to it: one that ended with no turn_completed
     // (a stream that died after a usage limit stop) leaves nothing behind.
     managed.turnFlags = freshTurnFlags();
+    managed.signInNeeded = false;
     deliveries.turnStarted(agentId);
     managed.turnFlags.callFrom = opts.callFrom;
     const current = managed.info.turnMemberIds;
@@ -4331,6 +4334,10 @@ export function createAgentManager(deps: ManagerDeps) {
       ev.kind === "turn_completed" &&
       eventManaged !== undefined &&
       engineBusy(eventManaged);
+    // The engine did some work in a turn of its own that ends now (read before
+    // trackEngineTurn closes it).
+    const engineWorked =
+      eventManaged !== undefined && eventManaged.engineTurn !== null;
     if (eventManaged) trackEngineTurn(agentId, eventManaged, ev);
     const newState = deriveStateFromEvent(ev);
     // Activity can arrive after its turn_completed boundary (Codex command
@@ -4944,7 +4951,8 @@ export function createAgentManager(deps: ManagerDeps) {
             agentId,
             {
               kind: endKind,
-              output: turnHadOutput(managed),
+              // turnFlags are of the last owned turn, which this is not.
+              output: ev.engineInput ? engineWorked : turnHadOutput(managed),
               ...(ev.engineInput ? { engineInput: true } : {}),
             },
             typeof ev.error === "string" ? ev.error : "",
@@ -6029,10 +6037,14 @@ export function createAgentManager(deps: ManagerDeps) {
         managed.ptyEnvStale = true;
         terminalStatus(agentId);
       }
-      if (!managed.sessionManager.markEnvStale()) continue;
       // Idle now: release now. Busy: the end of the turn releases it. With
       // background work running: the next turn start (releaseForEnvNow).
-      if (isQueueIdleState(managed.info.state)) releaseForEnv(agentId);
+      if (
+        managed.sessionManager.markEnvStale() &&
+        isQueueIdleState(managed.info.state)
+      )
+        releaseForEnv(agentId);
+      signInChanged(agentId, managed);
     }
   }
 
@@ -7366,6 +7378,7 @@ export function createAgentManager(deps: ManagerDeps) {
       settingHandoffSource: null,
       lastReplyNotice: null,
       turnFlags: freshTurnFlags(),
+      signInNeeded: false,
       limitResumeAt: null,
       officeFallback: false,
       pendingFreshRecoveryNotice: false,
@@ -10024,6 +10037,9 @@ export function createAgentManager(deps: ManagerDeps) {
     } finally {
       managed.sessionManager.aborting = false;
       managed.sessionManager.abortPromise = null;
+      // A replacement ends the turn with no turn_completed: messages that
+      // waited on a usage limit may have nothing left that goes on.
+      if (agents.get(agentId) === managed) deliveries.check(agentId);
       abortDone(outcome);
     }
   }
@@ -10901,6 +10917,16 @@ export function createAgentManager(deps: ManagerDeps) {
     if (!hasBackendHold(managed)) return;
     dropBackendHold(managed);
     requestFlush(agentId, "backend hold release");
+  }
+
+  // The agent's account got a sign-in, or its keys changed. What waited for the
+  // sign-in goes out, unless the engine knows that it is still signed out: not
+  // each changed key is a sign-in.
+  function signInChanged(agentId: string, managed: ManagedAgent): void {
+    if (!managed.signInNeeded && !hasBackendHold(managed)) return;
+    if (signedOutProvider(managed)) return;
+    managed.signInNeeded = false;
+    releaseBackendHold(agentId, managed);
   }
 
   // Marks the queue as carried, so the flush tells the agent it was written
@@ -12295,16 +12321,31 @@ export function createAgentManager(deps: ManagerDeps) {
     );
   }
 
-  function queueWait(agentId: string): QueueWait {
+  // Why the agent cannot run now, or null: a queue hold of a conversation
+  // change or a member move is short and is none. A sign-in ends signed_out
+  // with no new message.
+  function cannotRun(agentId: string): AgentStuck | null {
     const managed = agents.get(agentId);
-    if (!managed) return { reason: "busy" };
-    if (hasBackendHold(managed)) return { reason: "signed_out" };
+    if (!managed) return null;
+    if (hasBackendHold(managed) || managed.signInNeeded)
+      return { reason: "signed_out" };
     if (managed.limitResumeAt !== null)
       return { reason: "usage_limit", until: managed.limitResumeAt };
-    if (queueHeld(managed) || managed.info.state === "stopped")
-      return { reason: "on_hold" };
+    if (managed.info.state === "stopped") return { reason: "stopped" };
     if (managed.info.state === "error") return { reason: "agent_error" };
-    return { reason: "busy" };
+    return null;
+  }
+
+  function queueWait(agentId: string): QueueWait {
+    const managed = agents.get(agentId);
+    const stuck = cannotRun(agentId);
+    if (!stuck)
+      return {
+        reason: managed && queueHeld(managed) ? "on_hold" : "busy",
+      };
+    return stuck.reason === "stopped"
+      ? { reason: "on_hold" }
+      : { ...stuck, reason: stuck.reason };
   }
 
   function settleMessageLog(): void {
@@ -12489,6 +12530,7 @@ export function createAgentManager(deps: ManagerDeps) {
     },
     // Why the agent's queue waits now, for the message log's rows.
     queueWait,
+    cannotRun,
     // Boot, once the queues are loaded and before any message moves: the
     // message log's rows of earlier runs (MessageLog.settleAtBoot).
     settleMessageLog,

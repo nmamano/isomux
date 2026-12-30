@@ -27,7 +27,7 @@ WHO_MAY == {
 REPLIERS == {"memberStdAgent", "memberOfficeAgent", "memberPrivAgent"}
 \* What a reply does in each mode: <<app, mode, outcome>>.
 REPLY_BY_MODE == {
-  <<"wa", "ask", "draft">>, <<"wa", "direct", "send">>,
+  <<"wa", "ask", "draft">>, <<"wa", "direct", "send">>, <<"wa", "read", "refuse">>,
   <<"dc", "ask", "draft">>, <<"dc", "bot", "send">>, <<"dc", "read", "refuse">>,
   <<"tg", "ask", "draft">>, <<"tg", "bot", "send">>, <<"tg", "read", "refuse">>
 }
@@ -40,6 +40,7 @@ SEND_AFTER == {
   <<"wa", "agentRevived", "refuse">>, <<"wa", "agentRevivedChecked", "refuse">>,
   <<"wa", "transferred", "refuse">>, <<"wa", "chatStop", "refuse">>,
   <<"wa", "sendStepOff", "send">>, <<"wa", "prefixSet", "send">>,
+  <<"wa", "readOnly", "refuse">>,
   <<"dc", "none", "send">>, <<"dc", "removed", "refuse">>,
   <<"dc", "readded", "refuse">>, <<"dc", "moved", "refuse">>,
   <<"dc", "movedBack", "send">>, <<"dc", "agentKilled", "refuse">>,
@@ -582,9 +583,9 @@ SendOk(rt, dAgent, dChan, isAlive, prob) ==
   /\ rt.agent = dAgent
   /\ prob = None
   /\ isAlive
-  /\ IF App \in {"dc", "tg"}
-       THEN Replies(rt) /\ dChan \in rt.covers /\ ~rt.dead
-       ELSE ~rt.dead
+  /\ Replies(rt)
+  /\ ~rt.dead
+  /\ App \in {"dc", "tg"} => dChan \in rt.covers
 
 Recheck(d, r) ==
   SendOk(route[r], draft[d].agent, draft[d].chan, alive[draft[d].agent],

@@ -21,7 +21,10 @@ import type {
   MessagingReplyReq,
   MessagingRoutesResult,
 } from "../../../shared/messaging.ts";
-import type { MessageLogPage } from "../../../shared/message-log.ts";
+import type {
+  MessageLogPage,
+  MessageSourcesResult,
+} from "../../../shared/message-log.ts";
 import type {
   DiscordBot,
   DiscordBotListed,
@@ -175,6 +178,16 @@ export const MESSAGING_APP_ROUTES: readonly RouteDef[] = [
     method: "GET",
     path: "/api/messages/log",
     query: ["problems", "source", "before", "limit"],
+    auth: member(cap("user:self", "authenticated")),
+    tokenArea: { area: "environment", level: "read" },
+    emits: [],
+  }),
+  // The caller's sources: the newest message and the chats with no agent of
+  // each, the agents that cannot run, and what got lost in the last day.
+  defineRoute<void, MessageSourcesResult>({
+    opId: "messages.sources",
+    method: "GET",
+    path: "/api/messages/sources",
     auth: member(cap("user:self", "authenticated")),
     tokenArea: { area: "environment", level: "read" },
     emits: [],

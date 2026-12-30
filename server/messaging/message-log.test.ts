@@ -508,6 +508,222 @@ describe("message log: the read", () => {
   });
 });
 
+describe("message log: what the page asks of it", () => {
+  const OTHER = { ...CHAT, source: "whatsapp", agentId: "agent-b" };
+  const DAY = 86_400_000;
+
+  it("the summary has the newest message of each source, what waits by agent, and what got lost since a time; no other member's rows", () => {
+    const { log } = testMessageLog();
+    const at = (t: number) => ({ at: t });
+    log.refused(CHAT, [note("1", at(1_000))], "queue_full");
+    log.refused(CHAT, [note("2", at(DAY))], "turn_failed");
+    log.settle(
+      [
+        log.handOver(CHAT, [
+          note("3", {
+            ...at(DAY + 5),
+            role: "unreadable",
+            reason: "too_large",
+          }),
+          note("4", at(DAY + 4)),
+        ]),
+      ],
+      { to: "delivered" },
+    );
+    log.waiting(CHAT, [note("5", at(DAY + 2))]);
+    log.handOver(CHAT, [note("6", at(DAY + 3))]);
+    log.handOver(OTHER, [note("7", at(DAY + 1))]);
+    // A gap has the time it was found, and is no message.
+    log.missed({ ...CHAT, source: "discord:9" }, "c-9", "page_limit");
+    // Another member's, on the same source and agent.
+    const ned = { ...CHAT, userId: "u-ned" };
+    log.refused(ned, [note("8", at(9 * DAY))], "queue_full");
+    log.waiting(ned, [note("9", at(9 * DAY))]);
+
+    const sources = ["telegram:555", "whatsapp", "discord:9", "telegram:none"];
+    expect(log.summary(CHAT.userId, sources, DAY)).toEqual({
+      lastAt: { "telegram:555": DAY + 5, whatsapp: DAY + 1 },
+      waiting: { "agent-a": 2, "agent-b": 1 },
+      lost: { refused: 1, unreadable: 1 },
+    });
+    expect(log.summary(CHAT.userId, sources, 0).lost).toEqual({
+      refused: 2,
+      unreadable: 1,
+    });
+    expect(log.summary("u-nobody", sources, 0)).toEqual({
+      lastAt: {},
+      waiting: {},
+      lost: { refused: 0, unreadable: 0 },
+    });
+  });
+
+  it("a message that somebody took out of the queue is a problem of the log, and is not lost; one whose agent was killed is", () => {
+    const { log } = testMessageLog();
+    for (const reason of ["removed", "killed"] as const)
+      log.settle([log.handOver(CHAT, [note(reason, { at: DAY })])], {
+        to: "refused",
+        reason,
+      });
+    expect(log.summary(CHAT.userId, [], 0).lost).toEqual({
+      refused: 1,
+      unreadable: 0,
+    });
+    const problems = log.list({
+      scopes: [{ kind: "member", userId: CHAT.userId }],
+      problems: true,
+      limit: 50,
+    });
+    expect(problems.items.map((r) => r.reason).sort()).toEqual([
+      "killed",
+      "removed",
+    ]);
+  });
+
+  // The log has no limit, and an open page asks after each change.
+  it("the summary reads no more rows as the log grows", () => {
+    const { db, log } = testMessageLog();
+    log.settle([log.handOver(CHAT, [note("1")])], { to: "delivered" });
+    // 29,999 more rows like it, in one statement.
+    db.run(`
+      WITH RECURSIVE ids(id) AS
+        (SELECT 2 UNION ALL SELECT id + 1 FROM ids WHERE id < 30000)
+      INSERT INTO message_log (member, source, route_id, chat, place, key,
+        message_id, at, agent_id, agent_name, role, result)
+      SELECT member, source, route_id, chat, place, CAST(id AS TEXT),
+        CAST(id AS TEXT), id * 1000, agent_id, agent_name, role, result
+      FROM ids, message_log WHERE key = '1' AND source = '${CHAT.source}'`);
+    expect(db.query("SELECT count(*) AS n FROM message_log").get()).toEqual({
+      n: 30_000,
+    });
+    const time = (work: () => unknown) => {
+      let best = Infinity;
+      for (let i = 0; i < 5; i++) {
+        const start = performance.now();
+        work();
+        best = Math.min(best, performance.now() - start);
+      }
+      return best;
+    };
+    const scan = time(() =>
+      db.query("SELECT max(length(chat)) FROM message_log").get(),
+    );
+    const summary = time(() =>
+      log.summary(CHAT.userId, ["telegram:555", "whatsapp"], 31_000_000),
+    );
+    expect(summary).toBeLessThan(scan / 2);
+  });
+
+  it("each write that changes rows names their members, once a write; a write that changes none names nobody", () => {
+    const { log, changed } = testMessageLog();
+    const ned = { ...CHAT, userId: "u-ned" };
+    const named = (work: () => unknown) => {
+      changed.length = 0;
+      work();
+      return [...changed].sort();
+    };
+    const me = [CHAT.userId];
+    expect(named(() => log.waiting(CHAT, [note("1"), note("2")]))).toEqual(me);
+    let mine = "";
+    let his = "";
+    expect(
+      named(() => (mine = log.handOver(CHAT, [note("1"), note("2")]))),
+    ).toEqual(me);
+    his = log.handOver(ned, [note("3")]);
+    expect(named(() => log.settle([mine, his], { to: "delivered" }))).toEqual(
+      [CHAT.userId, "u-ned"].sort(),
+    );
+    expect(named(() => log.skipped(CHAT, [note("4")]))).toEqual(me);
+    expect(named(() => log.refused(CHAT, [note("5")], "stopped"))).toEqual(me);
+    expect(named(() => log.missed(CHAT, "c", "read_failed"))).toEqual(me);
+    expect(named(() => log.missedClosed(CHAT, "c", null))).toEqual(me);
+    expect(named(() => log.forget(CHAT, [note("5")]))).toEqual(me);
+    const answer = { ...CHAT, state: "draft", askId: "ask-1" } as const;
+    expect(named(() => log.answered(answer))).toEqual(me);
+    const gone = { askId: "ask-1", kind: "removed", mayHaveGoneOut: false };
+    expect(named(() => log.askChanged(gone as never))).toEqual(me);
+
+    expect(
+      named(() => {
+        log.settle(["no such delivery"], { to: "delivered" });
+        log.settle([], { to: "waiting" });
+        log.skipped(CHAT, [note("1")]);
+        log.forget(CHAT, [note("99")]);
+        log.askChanged({ ...gone, askId: "ask-9" } as never);
+        log.answered({ ...answer, routeId: "t_none", askId: "ask-9" });
+      }),
+    ).toEqual([]);
+  });
+
+  it("a listener that throws ends no write, and a write that fails names nobody", () => {
+    const { db, log, changed, onChanged } = testMessageLog();
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      onChanged.now = () => {
+        throw new Error("the socket is gone");
+      };
+      log.waiting(CHAT, [note("1")]);
+      expect(said(log, CHAT.userId)).toEqual(["1: waiting gathering"]);
+      onChanged.now = () => {};
+      changed.length = 0;
+      db.run("ALTER TABLE message_log RENAME TO moved");
+      log.waiting(CHAT, [note("2")]);
+      expect(changed).toEqual([]);
+      db.run("ALTER TABLE moved RENAME TO message_log");
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it("the member's own read gives the draft's ask and the link that the caller makes; any other read gives neither", () => {
+    const { log } = testMessageLog();
+    log.settle([log.handOver(CHAT, [note("1"), note("2"), note("3")])], {
+      to: "delivered",
+    });
+    const answer = { ...CHAT, askId: "ask-1", state: "draft" } as const;
+    log.answered({ ...answer, replyTo: "1" });
+    log.answered({ ...answer, askId: "ask-2", replyTo: "2" });
+    log.answered({ ...answer, askId: "ask-2", replyTo: "2", state: "sent" });
+    log.missed(CHAT, "c-9", "age_limit");
+    const read = {
+      scopes: [{ kind: "member", userId: CHAT.userId }],
+      limit: 10,
+    } as const;
+    const asked: unknown[] = [];
+    const items = log.list({
+      ...read,
+      linkOf: (row) => {
+        asked.push(row);
+        return row.messageId === "3" ? "https://example.com/3" : undefined;
+      },
+    }).items;
+    const shown = (list: typeof items) =>
+      list
+        .map((r) => [r.messageId ?? "gap", r.answer, r.askId, r.url])
+        .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+    expect(shown(items)).toEqual([
+      ["1", "draft", "ask-1", undefined],
+      // The ask of an answer that went out is closed.
+      ["2", "sent", undefined, undefined],
+      ["3", undefined, undefined, "https://example.com/3"],
+      ["gap", undefined, undefined, undefined],
+    ]);
+    expect(asked).toHaveLength(4);
+    expect(asked).toContainEqual({
+      source: CHAT.source,
+      routeId: CHAT.routeId,
+      place: "chat-1",
+      messageId: "3",
+    });
+    expect(asked).toContainEqual({
+      source: CHAT.source,
+      routeId: CHAT.routeId,
+      place: "c-9",
+      messageId: null,
+    });
+    expect(JSON.stringify(log.list(read))).not.toMatch(/askId|url/);
+  });
+});
+
 describe("message log: a database that fails", () => {
   it("no write throws or prints what it was about, a delivery still gets its ref, and a read says that it failed", () => {
     const lines: string[] = [];

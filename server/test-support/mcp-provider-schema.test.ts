@@ -203,6 +203,7 @@ const STEP_KINDS = [
   "storage-compress",
   "storage-prune",
   "storage-retention",
+  "telegram-route",
   "whatsapp-route",
 ];
 
@@ -248,7 +249,13 @@ describe("/mcp tool schemas for a narrow provider grammar", () => {
       ]),
     );
     // A field of one kind only is listed too.
-    for (const field of ["username", "role", "avatarColor", "placeName"])
+    for (const field of [
+      "username",
+      "role",
+      "avatarColor",
+      "placeName",
+      "readOnly",
+    ])
       expect({ field, listed: field in fields }).toEqual({
         field,
         listed: true,

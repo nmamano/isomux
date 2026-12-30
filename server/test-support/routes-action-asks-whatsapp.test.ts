@@ -20,7 +20,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { startTestServer, type TestServer } from "./harness.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
-import { whatsappSupervisor } from "../office-managers.ts";
+import { askStore, whatsappSupervisor } from "../office-managers.ts";
 import { writeLink } from "../whatsapp/store.ts";
 import { readRoutes, writeRoutes } from "../whatsapp/routes-store.ts";
 import type { AgentInfo, AskEntry } from "../../shared/types.ts";
@@ -255,6 +255,7 @@ const settingsOf = (r: WhatsAppRoute | undefined) =>
   r && {
     agentId: r.agentId,
     trigger: r.trigger,
+    readOnly: r.readOnly,
     sendDirect: r.sendDirect,
     prefix: r.prefix,
     ownMessages: r.ownMessages,
@@ -283,6 +284,8 @@ describe("a whatsapp-route ask at create", () => {
         chatName: "akido",
         agentId: pm.id,
         trigger: "all",
+        // The agent named no right, and the server says so (task eea114cc).
+        keepRight: true,
       },
       undefined,
     ]);
@@ -305,6 +308,10 @@ describe("a whatsapp-route ask at create", () => {
       routeStep(target.id, "Akido", { chat: GROUP }),
       routeStep(target.id, "Akido", { trigger: "everything" }),
       routeStep(target.id, "Akido", { sendDirect: "yes" }),
+      routeStep(target.id, "Akido", { readOnly: "yes" }),
+      routeStep(target.id, "Akido", { readOnly: true, sendDirect: true }),
+      // The server's own mark.
+      routeStep(target.id, "Akido", { keepRight: true }),
       routeStep(target.id, "Akido", { ownMessages: 1 }),
       routeStep(target.id, "Akido", { prefix: "x".repeat(41) }),
     ])
@@ -377,24 +384,27 @@ describe("a whatsapp-route ask at create", () => {
     link(o, o.morganId, SEEN, [
       row("r1", GROUP, "Akido", helper.id, { sendDirect: true }),
     ]);
-    // Drafts asked; the row sends at once.
-    await opened(o, asker.id, routeStep(helper.id, "Akido"));
+    // Drafts asked, by either flag, and Read only; the row sends at once.
+    for (const right of [
+      { sendDirect: false },
+      { readOnly: false },
+      { readOnly: true },
+    ])
+      await opened(o, asker.id, routeStep(helper.id, "Akido", right));
     // A trigger asked; the row waits for a mention.
     await opened(
       o,
       asker.id,
       routeStep(helper.id, "Akido", { trigger: "all", sendDirect: true }),
     );
-    // The same settings as the row: done.
-    expect(
-      outcome(
-        await ask(
-          o,
-          asker.id,
-          routeStep(helper.id, "Akido", { sendDirect: true }),
+    // The same settings as the row, and a step that names no right: done.
+    for (const right of [{ sendDirect: true }, {}])
+      expect({
+        right,
+        ...outcome(
+          await ask(o, asker.id, routeStep(helper.id, "Akido", right)),
         ),
-      ),
-    ).toEqual({ status: 409, code: "step_done" });
+      }).toEqual({ right, status: 409, code: "step_done" });
   });
 });
 
@@ -420,6 +430,7 @@ describe("a whatsapp-route ask at run", () => {
     expect(settingsOf(rows[0])).toEqual({
       agentId: pm.id,
       trigger: "mention",
+      readOnly: true,
       sendDirect: undefined,
       prefix: undefined,
       ownMessages: undefined,
@@ -461,6 +472,7 @@ describe("a whatsapp-route ask at run", () => {
     expect(settingsOf(rowsOf(o, o.morganId)[0])).toEqual({
       agentId: helper.id,
       trigger: "all",
+      readOnly: undefined,
       sendDirect: true,
       prefix: "[bot]",
       ownMessages: true,
@@ -494,7 +506,7 @@ describe("a whatsapp-route ask at run", () => {
     );
   });
 
-  it("moves a row that goes to another agent: the same row, the member's name kept, the step's settings and no others", async () => {
+  it("moves a row that goes to another agent: the same row, the member's name and the row's right kept, the step's settings and no others", async () => {
     const o = await office();
     const asker = await spawn(o, "Asker");
     const helper = await spawn(o, "Helper");
@@ -520,7 +532,8 @@ describe("a whatsapp-route ask at run", () => {
     expect(settingsOf(rows[0])).toEqual({
       agentId: pm.id,
       trigger: "mention",
-      sendDirect: undefined,
+      readOnly: undefined,
+      sendDirect: true,
       prefix: undefined,
       ownMessages: undefined,
     });
@@ -611,6 +624,94 @@ describe("a whatsapp-route ask at run", () => {
   });
 });
 
+// Task eea114cc: what an ask does to the row's right.
+describe("a whatsapp-route ask and the row's right", () => {
+  const READ = { readOnly: true } as const;
+  const DIRECT = { sendDirect: true } as const;
+  const DRAFTS = {};
+  const right = (r: WhatsAppRoute | undefined) =>
+    r && {
+      ...(r.readOnly ? READ : {}),
+      ...(r.sendDirect ? DIRECT : {}),
+    };
+
+  it("the right it names is set; with none, a row keeps its own and a new row is Read only; an ask from before Read only, with no mark, means drafts", async () => {
+    const cases: [
+      string,
+      Record<string, unknown>,
+      Partial<WhatsAppRoute> | null,
+      object,
+    ][] = [
+      ["none, a new row", {}, null, READ],
+      ["none, on a Read only row", {}, READ, READ],
+      ["none, on a drafts row", {}, DRAFTS, DRAFTS],
+      ["none, on a direct row", {}, DIRECT, DIRECT],
+      ["Read only, on a direct row", { readOnly: true }, DIRECT, READ],
+      ["direct, on a Read only row", { sendDirect: true }, READ, DIRECT],
+      ["drafts, on a Read only row", { readOnly: false }, READ, DRAFTS],
+      ["no direct, on a Read only row", { sendDirect: false }, READ, DRAFTS],
+      ["no direct, on a direct row", { sendDirect: false }, DIRECT, DRAFTS],
+      ["no direct, a new row", { sendDirect: false }, null, DRAFTS],
+      ["before Read only, a new row", { old: true }, null, DRAFTS],
+      ["before Read only, on a direct row", { old: true }, DIRECT, DRAFTS],
+    ];
+    const o = await office();
+    const asker = await spawn(o, "Asker");
+    const helper = await spawn(o, "Helper");
+    const before = await spawn(o, "Before");
+    link(o, o.morganId, SEEN);
+    for (const [name, { old, ...named }, from, want] of cases) {
+      writeRoutes(o.srv.stateRoot, o.morganId, {
+        phone: PHONE,
+        routes: from ? [row("r1", GROUP, "Akido", before.id, from)] : [],
+      });
+      const entry = await opened(
+        o,
+        asker.id,
+        routeStep(helper.id, "akido", named),
+      );
+      if (old) {
+        // As the release before stored it. The store shares the step.
+        const step = askStore!.get(entry.id)!.step as { keepRight?: true };
+        expect(step.keepRight).toBe(true);
+        delete step.keepRight;
+        expect(askStore!.get(entry.id)!.step).not.toHaveProperty("keepRight");
+      }
+      const ran = await apply(o, o.morgan, entry.id, { chat: GROUP });
+      expect([name, ran.status < 300]).toEqual([name, true]);
+      const [after] = rowsOf(o, o.morganId);
+      expect([name, after?.agentId, right(after)]).toEqual([
+        name,
+        helper.id,
+        want,
+      ]);
+      await waitUntil(
+        async () => (await askStatus(o, asker.id, entry.id)) === "done",
+        `the ask closes as done: ${name}`,
+      );
+    }
+  });
+
+  it("a step that names no right stays open while the row goes elsewhere, whatever the row's right is, and closes when the member moves it", async () => {
+    const o = await office();
+    const asker = await spawn(o, "Asker");
+    const helper = await spawn(o, "Helper");
+    const before = await spawn(o, "Before");
+    link(o, o.morganId, SEEN, [row("r1", GROUP, "Akido", before.id, DIRECT)]);
+    const entry = await opened(o, asker.id, routeStep(helper.id, "akido"));
+    const patch = (body: unknown) =>
+      asSession(o, o.morgan, "PATCH", "/api/whatsapp/routes/r1", body);
+    expect((await patch({ readOnly: true })).status).toBeLessThan(300);
+    await Bun.sleep(50);
+    expect(await askStatus(o, asker.id, entry.id)).toBe("open");
+    expect((await patch({ agentId: helper.id })).status).toBeLessThan(300);
+    await waitUntil(
+      async () => (await askStatus(o, asker.id, entry.id)) === "done",
+      "the ask closes as done",
+    );
+  });
+});
+
 // Task a23a66d3: the agent can give the chat's number too. A chat then
 // matches by its name or by its number, and the number's chat can be routed
 // before the bridge saw it (no message since the link, or a restart).
@@ -633,6 +734,7 @@ describe("a whatsapp-route ask with the chat's number", () => {
       chatName: "Laura",
       agentId: helper.id,
       phone: LAURA_PHONE,
+      keepRight: true,
     });
     for (const phone of ["1234567", "not a number", "", 447700900456, LAURA])
       expect({
@@ -789,6 +891,18 @@ describe("a whatsapp-route ask from /mcp", () => {
     expect(result.isError ?? false).toBe(false);
     const entry = JSON.parse(result.content?.[0]?.text ?? "{}") as AskEntry;
     expect(entry.step as unknown).toEqual(step);
+    // Read only excludes sendDirect, so it goes in a step of its own.
+    const readOnly = (await client.callTool({
+      name: "open_ask",
+      arguments: {
+        prompt: "Please route this chat.",
+        step: routeStep(helper.id, "Akido", { readOnly: true }),
+      },
+    })) as { content?: Array<{ text?: string }> };
+    expect(
+      (JSON.parse(readOnly.content?.[0]?.text ?? "{}") as AskEntry)
+        .step as unknown,
+    ).toEqual(routeStep(helper.id, "Akido", { readOnly: true }));
   });
 });
 
@@ -839,6 +953,7 @@ describe("the agent's edit of a whatsapp-route step", () => {
       chatName: "Laura",
       agentId: pm.id,
       phone: LAURA_PHONE,
+      keepRight: true,
     };
     expect([(res.body as AskEntry).id, (res.body as AskEntry).step]).toEqual([
       entry.id,
@@ -862,7 +977,7 @@ describe("the agent's edit of a whatsapp-route step", () => {
       }
     ).events.filter((e) => e.askId === entry.id && e.kind === "edited");
     expect(edits.map((e) => e.before)).toEqual([
-      { step: routeStep(pm.id, "Laura") },
+      { step: routeStep(pm.id, "Laura", { keepRight: true }) },
     ]);
 
     // The old step does not match the unseen chat; the new one does.
@@ -901,7 +1016,7 @@ describe("the agent's edit of a whatsapp-route step", () => {
         ...outcome(await patch(o, asker.id, entry.id, { step })),
       }).toEqual({ step, ...want });
     expect((await stepOf(o, asker.id, entry.id)).step as unknown).toEqual(
-      routeStep(helper.id, "Laura"),
+      routeStep(helper.id, "Laura", { keepRight: true }),
     );
   });
 

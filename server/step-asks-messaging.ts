@@ -72,32 +72,47 @@ function rowMatches(
   );
 }
 
-// The row settings a whatsapp-route step sets, every one explicit: an omitted
-// one is the default (drafts, own messages off, no prefix, mention). A
-// trigger only for a group.
+// The right that a step names, as the row's two flags. With neither flag that
+// is drafts; null when it names none (keepRight).
+function stepRowRight(
+  step: WhatsAppRouteStep,
+): { readOnly: boolean; sendDirect: boolean } | null {
+  return step.keepRight
+    ? null
+    : {
+        readOnly: step.readOnly === true,
+        sendDirect: step.sendDirect === true,
+      };
+}
+
+// The row settings a whatsapp-route step sets beside the right, every one
+// explicit: an omitted one is the default (own messages off, no prefix,
+// mention). A trigger only for a group.
 function stepRowSettings(
   step: WhatsAppRouteStep,
   group: boolean,
 ): {
-  sendDirect: boolean;
   ownMessages: boolean;
   prefix: string;
   trigger?: "mention" | "all";
 } {
   return {
-    sendDirect: step.sendDirect === true,
     ownMessages: step.ownMessages === true,
     prefix: step.prefix ?? "",
     ...(group ? { trigger: step.trigger ?? "mention" } : {}),
   };
 }
 
-// Whether a row is what the step asks for: its agent and all its settings.
+// Whether a row is what the step asks for: its agent and all its settings, and
+// the right when the step names one.
 function rowIsStep(row: WhatsAppRoute, step: WhatsAppRouteStep): boolean {
   const want = stepRowSettings(step, row.group);
+  const right = stepRowRight(step);
   return (
     row.agentId === step.agentId &&
-    (row.sendDirect === true) === want.sendDirect &&
+    (!right ||
+      ((row.readOnly === true) === right.readOnly &&
+        (row.sendDirect === true) === right.sendDirect)) &&
     (row.ownMessages === true) === want.ownMessages &&
     (row.prefix ?? "") === want.prefix &&
     (!row.group || (row.trigger ?? "mention") === want.trigger)
@@ -120,32 +135,50 @@ function newRowName(
 
 type DiscordRouteStep = Extract<AskStep, { kind: "discord-route" }>;
 
-// The route settings a discord-route step sets, every one explicit: an
-// omitted one is the default (mention, replies wait for Send, no prefix, bot
-// posts and react off).
+// The reply mode that a discord-route or telegram-route step names: with no
+// mode and no keepRight, an ask from before Read only, that is drafts. Null
+// when it names none.
+function stepReplyMode(
+  step: DiscordRouteStep | TelegramRouteStep,
+): DiscordReplyMode | TelegramReplyMode | null {
+  return step.replyMode ?? (step.keepRight ? null : "ask");
+}
+
+// The right in the body of a Discord or Telegram route's change: one that
+// names none keeps the route's, and a new route is Read only.
+const replyModeBody = (
+  step: DiscordRouteStep | TelegramRouteStep,
+  hasRoute: boolean,
+) => {
+  const replyMode = stepReplyMode(step) ?? (hasRoute ? undefined : "read");
+  return replyMode === undefined ? {} : { replyMode };
+};
+
+// The route settings a discord-route step sets beside the reply mode, every
+// one explicit: an omitted one is the default (mention, no prefix, bot posts
+// and react off).
 function stepRouteSettings(step: DiscordRouteStep): {
   trigger: DiscordRouteTrigger;
-  replyMode: DiscordReplyMode;
   prefix: string;
   includeBots: boolean;
   react: boolean;
 } {
   return {
     trigger: step.trigger ?? "mention",
-    replyMode: step.replyMode ?? "ask",
     prefix: step.prefix ?? "",
     includeBots: step.includeBots === true,
     react: step.react === true,
   };
 }
 
-// Whether a route is what the step asks for: its agent and all its settings.
+// Whether a route is what the step asks for: its agent and all its settings,
+// and the reply mode when the step names one.
 function routeIsStep(route: DiscordRoute, step: DiscordRouteStep): boolean {
   const want = stepRouteSettings(step);
   return (
     route.agentId === step.agentId &&
     route.trigger === want.trigger &&
-    route.replyMode === want.replyMode &&
+    route.replyMode === (stepReplyMode(step) ?? route.replyMode) &&
     (route.prefix ?? "") === want.prefix &&
     (route.includeBots === true) === want.includeBots &&
     (route.react === true) === want.react
@@ -153,15 +186,6 @@ function routeIsStep(route: DiscordRoute, step: DiscordRouteStep): boolean {
 }
 
 type TelegramRouteStep = Extract<AskStep, { kind: "telegram-route" }>;
-
-// The route settings a telegram-route step sets, every one explicit: an
-// omitted one is the default (replies wait for Send, no prefix).
-function telegramStepSettings(step: TelegramRouteStep): {
-  replyMode: TelegramReplyMode;
-  prefix: string;
-} {
-  return { replyMode: step.replyMode ?? "ask", prefix: step.prefix ?? "" };
-}
 
 // Whether a Telegram route's chat matches the step: by the route's name, or
 // by the title the bot saw for its chat.
@@ -178,17 +202,16 @@ function telegramRouteMatches(
   );
 }
 
-// Whether a Telegram route is what the step asks for: its agent and all its
-// settings.
+// Whether a Telegram route is what the step asks for: its agent, its prefix
+// (none when omitted), and the reply mode when the step names one.
 function telegramRouteIsStep(
   route: TelegramRoute,
   step: TelegramRouteStep,
 ): boolean {
-  const want = telegramStepSettings(step);
   return (
     route.agentId === step.agentId &&
-    route.replyMode === want.replyMode &&
-    (route.prefix ?? "") === want.prefix
+    route.replyMode === (stepReplyMode(step) ?? route.replyMode) &&
+    (route.prefix ?? "") === (step.prefix ?? "")
   );
 }
 
@@ -245,6 +268,7 @@ const ROUTE_SET_KEYS: Record<
     "agentId",
     "trigger",
     "sendDirect",
+    "readOnly",
     "prefix",
     "ownMessages",
   ],
@@ -313,6 +337,7 @@ function routeValues(found: FoundRoute): Record<string, unknown> {
           ? (found.route.trigger ?? "mention")
           : undefined,
         sendDirect: found.route.sendDirect === true,
+        readOnly: found.route.readOnly === true,
         ownMessages: found.route.ownMessages === true,
       };
 }
@@ -411,7 +436,11 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
           ? {
               method: "PATCH",
               path: `/api/whatsapp/routes/${encodeURIComponent(row.id)}`,
-              body: { agentId: step.agentId, ...settings },
+              body: {
+                agentId: step.agentId,
+                ...stepRowRight(step),
+                ...settings,
+              },
             }
           : {
               method: "POST",
@@ -420,6 +449,7 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
                 chat,
                 name: newRowName(chat, seenChat?.name, step.chatName),
                 agentId: step.agentId,
+                ...(stepRowRight(step) ?? { readOnly: true }),
                 ...settings,
               },
             },
@@ -450,7 +480,10 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
         message: "this chat does not match the name the ask gives",
       };
     const route = tg.routes(memberUserId).find((r) => r.chat === chat);
-    const settings = telegramStepSettings(step);
+    const settings = {
+      ...replyModeBody(step, route !== undefined),
+      prefix: step.prefix ?? "",
+    };
     return {
       ok: true,
       routes: [
@@ -513,7 +546,10 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
         message: "this place does not match the name the ask gives",
       };
     const route = dc.routes(memberUserId).find((r) => samePlace(place, r));
-    const settings = stepRouteSettings(step);
+    const settings = {
+      ...replyModeBody(step, route !== undefined),
+      ...stepRouteSettings(step),
+    };
     return {
       ok: true,
       routes: [
@@ -595,6 +631,16 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
           ? telegramRouteSettings(set)
           : replySettings(set);
     if (!settings.ok) return invalid(`step.set: ${settings.error}`);
+    // It would change nothing: only readOnly turns Read only off.
+    if (
+      found.app === "whatsapp" &&
+      found.route.readOnly &&
+      set.sendDirect === false &&
+      set.readOnly === undefined
+    )
+      return invalid(
+        "this route is Read only: for drafts, set readOnly to false",
+      );
     if (typeof set.prefix === "string")
       out.prefix =
         (found.app === "discord"
@@ -817,14 +863,14 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
             agentId: body.agentId,
             ...(scope === undefined ? {} : { scope }),
             ...(trigger === undefined ? {} : { trigger }),
-            ...(replyMode === undefined ? {} : { replyMode }),
+            ...(replyMode === undefined ? { keepRight: true } : { replyMode }),
             ...(prefix === undefined ? {} : { prefix }),
             ...flags,
           },
         };
       }
       // The settings as the row stores them: false and a blank prefix are
-      // the default, so they are left out.
+      // left out. A right turned off is drafts, the row with neither flag.
       case "whatsapp-route": {
         const chatName =
           typeof body.chatName === "string"
@@ -859,12 +905,15 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
             ...(phone === undefined ? {} : { phone }),
             agentId: body.agentId,
             ...(trigger === undefined ? {} : { trigger }),
+            ...(body.sendDirect === undefined && body.readOnly === undefined
+              ? { keepRight: true }
+              : {}),
             ...settings.set,
           },
         };
       }
-      // The settings as the route stores them: the default ask and a blank
-      // prefix are left out.
+      // The settings: ask, which a release before Read only takes for no
+      // mode, and a blank prefix are left out.
       case "telegram-route": {
         const chatName =
           typeof body.chatName === "string"
@@ -897,9 +946,11 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
             kind,
             chatName,
             agentId: body.agentId,
-            ...(replyMode === undefined || replyMode === "ask"
-              ? {}
-              : { replyMode }),
+            ...(replyMode === undefined
+              ? { keepRight: true }
+              : replyMode === "ask"
+                ? {}
+                : { replyMode }),
             ...(prefix === undefined ? {} : { prefix }),
           },
         };
@@ -976,7 +1027,7 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
             status: 409,
             code: "discord_not_connected",
             message:
-              "this member has not connected a Discord bot: they connect one in Integrations, Messaging",
+              "this member has not connected a Discord bot: they connect one in Integrations, Messages",
           };
         const problem = runs.discord.agentProblem(memberUserId, step.agentId);
         switch (problem) {
@@ -1029,7 +1080,7 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
             status: 409,
             code: "whatsapp_not_linked",
             message:
-              "this member has not linked WhatsApp: they link it in Integrations, Messaging",
+              "this member has not linked WhatsApp: they link it in Integrations, Messages",
           };
         const problem = runs.whatsapp.agentProblem(memberUserId, step.agentId);
         switch (problem) {
@@ -1082,7 +1133,7 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
             status: 409,
             code: "telegram_not_connected",
             message:
-              "this member has not connected a Telegram bot: they connect one in Integrations, Messaging",
+              "this member has not connected a Telegram bot: they connect one in Integrations, Messages",
           };
         const problem = runs.telegram.agentProblem(memberUserId, step.agentId);
         switch (problem) {

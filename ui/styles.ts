@@ -613,6 +613,8 @@ ${emitThemesCss()}
      narrow card. The width alone picks, and the head keeps one height, so no
      state of an account moves the rows under it. */
   .provider-rows { container: provider-rows / inline-size; }
+  .message-log-row { background: none; cursor: pointer; }
+  .message-log-row:hover { background: var(--bg-hover); }
   .provider-row-head { display: flex; flex-direction: column; gap: 10px; }
   .provider-row-account { display: flex; gap: 8px; min-width: 0; }
   /* On a small phone (360 px), three buttons fit with no label cut. */

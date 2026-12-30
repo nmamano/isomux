@@ -106,7 +106,7 @@ afterEach(() => {
 afterAll(() => setApiShim(null));
 
 describe("the demo's Integrations tabs while their answers load", () => {
-  for (const tab of ["providers", "messaging", "pager"] as const) {
+  for (const tab of ["providers", "messages", "pager"] as const) {
     it(`${tab}: each card holds the layout of the demo's answers, and its held content paints`, async () => {
       window.localStorage.clear();
       seedDemoHeldLayouts();

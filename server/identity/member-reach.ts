@@ -357,6 +357,7 @@ export const REACH_TABLE: Readonly<Record<string, ReachRule>> = {
       "sessions.revoke",
       "sessions.logout",
       "messages.log",
+      "messages.sources",
       "whatsapp.status",
       "whatsapp.link",
       "whatsapp.unlink",

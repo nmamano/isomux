@@ -9,7 +9,10 @@
 
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { grantAt, type AgentAccess } from "../../shared/agent-access.ts";
-import type { MessageLogPage } from "../../shared/message-log.ts";
+import type {
+  MessageLogPage,
+  MessageSourcesResult,
+} from "../../shared/message-log.ts";
 import type { TelegramRoute } from "../../shared/telegram.ts";
 import type { AgentInfo } from "../../shared/types.ts";
 import { mintApiToken } from "../api-tokens.ts";
@@ -29,6 +32,8 @@ import {
 } from "../telegram/api.ts";
 import { writeBot, writeRoutes } from "../telegram/store.ts";
 import { getUserByName } from "../users.ts";
+import { writeDiscordRoutes } from "../discord/store.ts";
+import { writeRoutes as writeWhatsAppRoutes } from "../whatsapp/routes-store.ts";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { CHAT, note } from "./message-log-fixture.ts";
 import { plantFactsInvalid, restorePlantedPolicies } from "./policy-plant.ts";
@@ -52,6 +57,7 @@ const GROUP = "-1001234567890";
 const BOT = "555000111";
 const MEMBER_LOG = "/api/messages/log";
 const AGENT_LOG = "/api/messaging/log";
+const SOURCES = "/api/messages/sources";
 
 interface Who {
   session?: string;
@@ -230,7 +236,11 @@ describe("message log: a Telegram message through the office", () => {
       agentName: "Helper",
       at: 1_800_000_001_000,
     });
-    expect(await page(o.srv, AGENT_LOG, { bearer: o.bearer })).toEqual(mine);
+    // The links are the member's alone.
+    expect(await page(o.srv, AGENT_LOG, { bearer: o.bearer })).toEqual({
+      ...mine,
+      items: mine.items.map(({ url: _, ...item }) => item),
+    });
     for (const who of [o.morgan, o.ned])
       expect(await page(o.srv, MEMBER_LOG, who)).toEqual({
         items: [],
@@ -386,6 +396,193 @@ describe("message log: the answer to a message", () => {
   });
 });
 
+describe("message log: what the member's page reads and nobody else", () => {
+  it("a row opens its draft's ask and its message in Telegram, from the live route; the agent's own read has neither", async () => {
+    const o = await chat();
+    await o.say(update(1), update(2));
+    await o.settled(["1: delivered", "2: delivered"]);
+    const drafted = await call(
+      o.srv,
+      "POST",
+      "/api/messaging/routes/t_1/messages",
+      { bearer: o.bearer },
+      { text: "see you at 5", replyTo: "1" },
+    );
+    const { askId } = drafted.body as { askId: string };
+    const shown = async () =>
+      (await page(o.srv, MEMBER_LOG, o.mia)).items
+        .reverse()
+        .map((r) => [r.messageId, r.askId, r.url]);
+    const at = (id: number) => `https://t.me/c/1234567890/${id}`;
+    expect(await shown()).toEqual([
+      ["1", askId, at(1)],
+      ["2", undefined, at(2)],
+    ]);
+    expect(
+      JSON.stringify(await page(o.srv, AGENT_LOG, { bearer: o.bearer })),
+    ).not.toMatch(/askId|url|t\.me/);
+    // The address is not in the database: a WhatsApp one holds a number.
+    connect(o.srv, o.ids.mia, []);
+    expect(await shown()).toEqual([
+      ["1", askId, undefined],
+      ["2", undefined, undefined],
+    ]);
+  });
+
+  it("a WhatsApp row opens its contact's chat and a Discord row its message, from the live route; a route marked dead gives none", async () => {
+    const o = await office();
+    const helper = await o.spawn("Helper", "mia");
+    const log = createMessageLog({
+      db: () => officeAuditStore().db,
+      run: "test",
+      queueWait: () => ({ reason: "busy" }),
+    });
+    const agent = { agentId: helper.id, agentName: "Helper" };
+    const of = (source: string, routeId: string) => ({
+      ...CHAT,
+      ...agent,
+      userId: o.ids.mia,
+      source,
+      routeId,
+    });
+    log.refused(of("whatsapp", "r_1"), [note("wa")], "queue_full");
+    log.refused(
+      of("discord:10", "d_1"),
+      [note("300", { place: "200" })],
+      "queue_full",
+    );
+    const connectBoth = (dead: { dead?: "agent_gone" }) => {
+      const shared = {
+        name: "Chat",
+        agentId: helper.id,
+        createdAt: 1,
+        ...dead,
+      };
+      writeWhatsAppRoutes(o.srv.stateRoot, o.ids.mia, {
+        phone: "447700900111",
+        routes: [
+          {
+            ...shared,
+            id: "r_1",
+            chat: "447700900123@s.whatsapp.net",
+            group: false,
+          },
+        ],
+      });
+      writeDiscordRoutes(o.srv.stateRoot, o.ids.mia, [
+        {
+          ...shared,
+          id: "d_1",
+          botId: "10",
+          guildId: "100",
+          scope: "server",
+          targetId: "100",
+          trigger: "all",
+          replyMode: "read",
+        },
+      ]);
+    };
+    const urls = async () =>
+      Object.fromEntries(
+        (await page(o.srv, MEMBER_LOG, o.mia)).items.map((r) => [
+          r.messageId,
+          r.url,
+        ]),
+      );
+    connectBoth({});
+    expect(await urls()).toEqual({
+      wa: "https://wa.me/447700900123",
+      "300": "https://discord.com/channels/100/200/300",
+    });
+    connectBoth({ dead: "agent_gone" });
+    expect(await urls()).toEqual({ wa: undefined, "300": undefined });
+  });
+
+  it("the sources are the member's own: the bot with its newest message and the chats with no route, an agent that cannot run, and what got lost", async () => {
+    const o = await chat();
+    const read = async (who: Who) => {
+      const res = await call(o.srv, "GET", SOURCES, who);
+      expect(res.status).toBe(200);
+      return res.body as MessageSourcesResult;
+    };
+    // The two messages of the log are an hour old; the bot saw the stranger's
+    // chat now.
+    const now = Date.now();
+    const hourAgo = Math.floor(now / 1000) - 3600;
+    await o.say(
+      update(1, { date: hourAgo }),
+      update(2, { date: hourAgo, text: undefined, sticker: {} }),
+      update(3, {
+        date: hourAgo,
+        chat: { id: 42, type: "private", first_name: "Stranger" },
+      }),
+    );
+    await o.settled(["1: delivered", "2: unreadable unsupported"]);
+    expect(await read(o.mia)).toEqual({
+      paused: false,
+      sources: [
+        { id: `telegram:${BOT}`, lastAt: expect.any(Number), others: 1 },
+      ],
+      agents: [],
+      lost: { refused: 0, unreadable: 1 },
+    });
+    const [source] = (await read(o.mia)).sources;
+    expect(source.lastAt).toBeGreaterThanOrEqual(now);
+    const spy = spyOn(o.srv.agentManager, "cannotRun").mockImplementation(
+      () => ({ reason: "signed_out" }),
+    );
+    spies.push(spy);
+    expect((await read(o.mia)).agents).toEqual([
+      { agentId: o.helper.id, reason: "signed_out", waiting: 0 },
+    ]);
+    for (const who of [o.morgan, o.ned])
+      expect(await read(who)).toEqual({
+        paused: false,
+        sources: [],
+        agents: [],
+        lost: { refused: 0, unreadable: 0 },
+      });
+  });
+
+  it("no agent, not even a privileged one, and no API token reads the sources", async () => {
+    const o = await office();
+    const helper = await o.spawn("Helper", "mia");
+    const { token } = await mintApiToken({
+      userId: o.ids.mia,
+      name: "Mia API",
+      expiresInDays: null,
+    });
+    const got: number[] = [];
+    for (const who of [
+      { bearer: mintAgentToken(helper.id, o.ids.mia, true) },
+      { bearer: token },
+      {},
+    ])
+      got.push((await call(o.srv, "GET", SOURCES, who)).status);
+    expect(got).toEqual([403, 403, 401]);
+  });
+
+  it("a message tells the member's open pages to read again, and no other member's", async () => {
+    const o = await chat();
+    const sockets = {
+      mia: await o.srv.connectWs(o.mia.session),
+      ned: await o.srv.connectWs(o.ned.session),
+      morgan: await o.srv.connectWs(o.morgan.session),
+    };
+    for (const ws of Object.values(sockets)) await ws.waitFor("full_state");
+    const told = (who: keyof typeof sockets) =>
+      sockets[who].messages.filter(
+        (m) => (m as { type?: string }).type === "messages_changed",
+      );
+    await o.say(update(1));
+    await o.settled(["1: delivered"]);
+    await until("the event", () => told("mia").length > 0);
+    // It carries nothing of the message.
+    expect(told("mia")[0]).toEqual({ type: "messages_changed" });
+    expect([told("ned"), told("morgan")]).toEqual([[], []]);
+  });
+});
+
 describe("message log: who reads which rows", () => {
   // Rows of three members' chats. Mia's agents: helper (now on t_mia) and
   // former (on it before). Morgan, an office owner, has a chat with helper too
@@ -474,6 +671,24 @@ describe("message log: who reads which rows", () => {
     expect(await read()).toEqual(["owner-now"]);
     connect(o.srv, o.ids.morgan, [route(o.former.id, { id: "t_owner" })]);
     expect(await read()).toEqual([]);
+  });
+
+  // It cannot answer there, and messaging.read gives it the chat.
+  it("an agent below Standard reads its rows of a Read only route, though its list of routes leaves that out", async () => {
+    const o = await setup();
+    connect(o.srv, o.ids.mia, [
+      route(o.helper.id, { id: "t_mia", replyMode: "read" }),
+    ]);
+    const bearer = mintAgentToken(o.helper.id, o.ids.mia, grantAt("folder"));
+    expect(ids(await page(o.srv, AGENT_LOG, { bearer }))).toEqual([
+      "mia-now",
+      "owner-now",
+    ]);
+    const listed = await call(o.srv, "GET", "/api/messaging/routes", {
+      bearer,
+    });
+    expect(JSON.stringify(listed.body)).toContain("t_owner");
+    expect(JSON.stringify(listed.body)).not.toContain("t_mia");
   });
 
   it("an API token on either route, an agent on the member's and a member on the agent's are refused", async () => {

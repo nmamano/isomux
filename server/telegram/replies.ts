@@ -176,8 +176,8 @@ function sendError(
       code: "messaging_not_linked",
       error:
         what === "reply"
-          ? "Telegram refused the bot's token. Check Integrations › Messaging, then send again."
-          : "Telegram refused the bot's token. Tell the member to check Integrations › Messaging.",
+          ? "Telegram refused the bot's token. Check Integrations › Messages, then send again."
+          : "Telegram refused the bot's token. Tell the member to check Integrations › Messages.",
     };
   // Telegram refused what was sent: the same send fails again.
   if (kind === "bad_request") {
@@ -223,7 +223,7 @@ const notLinked = (what: "reply" | "message") => ({
   code: "messaging_not_linked",
   error:
     what === "reply"
-      ? "The Telegram bot is not connected. Check Integrations › Messaging, then send again."
+      ? "The Telegram bot is not connected. Check Integrations › Messages, then send again."
       : "The Telegram bot is not connected right now. Try again in a few minutes, and tell the member if it still fails.",
 });
 

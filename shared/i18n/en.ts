@@ -1897,7 +1897,113 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.tabs.variables": "Variables",
   "integrations.tabs.browser": "Browser Use",
   "integrations.tabs.computer": "Computer Use",
-  "integrations.tabs.messaging": "Messaging",
+  "integrations.tabs.messages": "Messages",
+  "integrations.messages.tab.chats": "Chats",
+  "integrations.messages.tab.log": "Log",
+  "integrations.messages.state.lost": "Not connected",
+  "integrations.messages.state.paused": "Paused",
+  "integrations.messages.paused":
+    "Your company sign-in is paused, so your apps are not connected. Sign in with your company again.",
+  "integrations.messages.noContact": "No contact since {time}",
+  "integrations.messages.lastMessage": "Last message {time}",
+  "integrations.messages.right": "Rights",
+  "integrations.messages.right.read": "Read only",
+  "integrations.messages.right.draft": "Drafts for approval",
+  "integrations.messages.right.auto": "Sends by itself",
+  "integrations.messages.right.keep":
+    "Stays as it is. A new chat starts at Read only.",
+  "integrations.messages.rightIn": "What the agent may do in {chat}",
+  "integrations.messages.startsAs": "Starts as",
+  "integrations.messages.autoHint":
+    "Replies go out as soon as the agent writes them.",
+  "integrations.messages.autoYes": "Let it send",
+  "integrations.messages.others.one": "{count} other chat goes to no agent.",
+  "integrations.messages.others.other": "{count} other chats go to no agent.",
+  "integrations.messages.attention": "Needs attention",
+  "integrations.messages.attention.down": "{app} is not connected",
+  "integrations.messages.attention.retry": "Isomux tries again by itself.",
+  "integrations.messages.attention.since": "No contact since {time}.",
+  "integrations.messages.attention.route": "{chat} reaches no agent",
+  "integrations.messages.attention.unseen":
+    "{reason}. Isomux does not see its messages.",
+  "integrations.messages.attention.agent.stopped": "{agent} is stopped",
+  "integrations.messages.attention.agent.signedOut": "{agent} is signed out",
+  "integrations.messages.attention.agent.usageLimit":
+    "{agent} reached a usage limit",
+  "integrations.messages.attention.agent.error":
+    "{agent} stopped with an error",
+  "integrations.messages.attention.waiting.one":
+    "{count} message waits for it.",
+  "integrations.messages.attention.waiting.other":
+    "{count} messages wait for it.",
+  "integrations.messages.attention.willWait":
+    "New messages wait until it can run.",
+  "integrations.messages.attention.until": "It continues at {time}.",
+  "integrations.messages.attention.lost.one":
+    "{count} message did not get through",
+  "integrations.messages.attention.lost.other":
+    "{count} messages did not get through",
+  "integrations.messages.attention.dropped":
+    "In the last 24 hours: {refused} dropped",
+  "integrations.messages.attention.unreadable":
+    "In the last 24 hours: {unreadable} not readable",
+  "integrations.messages.attention.droppedAndUnreadable":
+    "In the last 24 hours: {refused} dropped, {unreadable} not readable",
+  "integrations.messages.attention.show": "Show",
+  "integrations.messages.go.inbox": "Open Inbox",
+  "integrations.messages.go.app": "Open {app}",
+  "integrations.messages.go.agent": "Open agent",
+  "integrations.messages.log.show": "Show",
+  "integrations.messages.log.problems": "Problems",
+  "integrations.messages.log.all": "All",
+  "integrations.messages.log.source": "App",
+  "integrations.messages.log.allSources": "All apps",
+  "integrations.messages.log.more": "Show more",
+  "integrations.messages.log.empty": "No messages yet.",
+  "integrations.messages.log.noProblems": "No problems.",
+  "integrations.messages.log.foot":
+    "Isomux cannot list a message that the app never gave it.",
+  "integrations.messages.log.today": "Today",
+  "integrations.messages.log.yesterday": "Yesterday",
+  "integrations.messages.result.waiting": "Waiting",
+  "integrations.messages.result.delivered": "Delivered",
+  "integrations.messages.result.refused": "Dropped",
+  "integrations.messages.result.skipped": "Skipped",
+  "integrations.messages.result.context": "Context only",
+  "integrations.messages.result.missed": "Missed messages",
+  "integrations.messages.result.unreadable": "Not readable",
+  "integrations.messages.answer.draft": "Draft in your Inbox",
+  "integrations.messages.answer.sent": "Answered by itself",
+  "integrations.messages.answer.approved": "Answered, you approved it",
+  "integrations.messages.answer.unknown": "The answer may have gone out",
+  "integrations.messages.reasonUntil": "{reason} until {time}",
+  "integrations.messages.reason.noMention": "No mention",
+  "integrations.messages.reason.bot": "From another bot",
+  "integrations.messages.reason.tooOld": "Over 24 hours old",
+  "integrations.messages.reason.downloadFailed": "The file did not download",
+  "integrations.messages.reason.tooLarge": "The file is too large",
+  "integrations.messages.reason.viewOnce": "View-once message",
+  "integrations.messages.reason.unsupported": "Isomux cannot read this kind",
+  "integrations.messages.reason.readFailed": "Discord did not answer",
+  "integrations.messages.reason.ageLimit": "Over 24 hours old",
+  "integrations.messages.reason.pageLimit": "Too many to read",
+  "integrations.messages.reason.queueFull": "Too many messages were waiting",
+  "integrations.messages.reason.usageCap": "Usage cap reached",
+  "integrations.messages.reason.stopped": "The agent was stopped",
+  "integrations.messages.reason.agentGone": "The agent was gone",
+  "integrations.messages.reason.removed": "Removed from the queue",
+  "integrations.messages.reason.killed": "The agent was killed",
+  "integrations.messages.reason.routeGone": "The chat no longer had an agent",
+  "integrations.messages.reason.paused": "Your company sign-in was paused",
+  "integrations.messages.reason.turnFailed": "The agent's turn failed",
+  "integrations.messages.reason.restart": "Isomux restarted",
+  "integrations.messages.reason.error": "Something went wrong",
+  "integrations.messages.reason.gathering": "Isomux waits for more",
+  "integrations.messages.reason.busy": "The agent is busy",
+  "integrations.messages.reason.signedOut": "The agent is signed out",
+  "integrations.messages.reason.usageLimit": "Usage limit",
+  "integrations.messages.reason.onHold": "The queue is on hold",
+  "integrations.messages.reason.agentError": "The agent stopped with an error",
   "integrations.whatsapp.link": "Link with a QR code",
   "integrations.whatsapp.linkAgain": "Link again",
   "integrations.whatsapp.useCode": "Use a pairing code instead",
@@ -1912,9 +2018,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.whatsapp.codeSteps":
     "In WhatsApp on your phone, open Linked devices › Link a device › Link with phone number instead, and type this code.",
   "integrations.whatsapp.qrAlt": "QR code to link WhatsApp",
-  "integrations.whatsapp.linkedAs": "Linked as {phone}",
-  "integrations.whatsapp.connected": "Connected",
-  "integrations.whatsapp.connecting": "Connecting",
   "integrations.whatsapp.unlink": "Unlink",
   "integrations.whatsapp.reason.linkExpired": "Linking did not finish.",
   "integrations.whatsapp.reason.installFailed":
@@ -1929,9 +2032,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.whatsapp.error.tooSoon":
     "Wait a minute before you ask for another code.",
   "integrations.whatsapp.error.failed": "Something went wrong. Try again.",
-  "integrations.whatsapp.rows.title": "Chats",
-  "integrations.whatsapp.rows.hint":
-    "Messages from these chats go to the agent you pick.",
   "integrations.whatsapp.rows.empty": "No chats yet.",
   "integrations.whatsapp.rows.add": "Add a chat",
   "integrations.whatsapp.rows.save": "Add",
@@ -1954,7 +2054,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.whatsapp.rows.group": "Group",
   "integrations.whatsapp.rows.shellWarning":
     "This agent has a shell. Anyone in this chat can ask it to run commands.",
-  "integrations.whatsapp.rows.waitForSend": "Replies wait for my Send",
   "integrations.whatsapp.rows.directHint":
     "Replies go out from your WhatsApp as soon as the agent writes them.",
   "integrations.whatsapp.rows.ownMessages": "My messages go to the agent",
@@ -1964,7 +2063,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.whatsapp.rows.prefix": "Prefix",
   "integrations.whatsapp.rows.prefixHint":
     'Text before each reply, such as "[Agent]:".',
-  "integrations.whatsapp.rows.direct": "Sends at once",
   "integrations.whatsapp.rows.dead.agentGone": "Agent deleted",
   "integrations.whatsapp.rows.dead.agentNotYours": "No longer your agent",
   "integrations.whatsapp.rows.dead.agentChatOnly": "Agent has Chat access",
@@ -1995,13 +2093,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Discord could not check this token. Try again.",
   "integrations.discord.error.botTaken": "Another member connected this bot.",
   "integrations.discord.error.botsMax": "You can connect at most {max} bots.",
-  "integrations.discord.routes.title": "Routes",
-  "integrations.discord.routes.hint":
-    "Messages in these places go to the agent you pick.",
-  "integrations.discord.routes.empty": "No routes yet.",
-  "integrations.discord.routes.add": "Add a route",
-  "integrations.discord.routes.save": "Add",
-  "integrations.discord.routes.bot": "Bot",
   "integrations.discord.routes.guild": "Server",
   "integrations.discord.routes.guildPrompt": "Choose a server",
   "integrations.discord.routes.scope": "Place",
@@ -2019,10 +2110,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.discord.routes.trigger": "Messages",
   "integrations.discord.routes.trigger.mention": "Only mentions of the bot",
   "integrations.discord.routes.trigger.all": "All",
-  "integrations.discord.routes.replies": "Replies",
-  "integrations.discord.routes.replies.bot": "Read and reply as the bot",
-  "integrations.discord.routes.replies.read": "Read only",
-  "integrations.discord.routes.replies.ask": "Replies wait for my Send",
   "integrations.discord.routes.includeBots":
     "Messages from bots and webhooks go to the agent",
   "integrations.discord.routes.react":
@@ -2040,8 +2127,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.telegram.error.tokenRefused": "Telegram refused this token.",
   "integrations.telegram.error.checkFailed":
     "Telegram could not check this token. Try again.",
-  "integrations.telegram.routes.hint":
-    "Messages in these chats go to the agent you pick.",
   "integrations.telegram.routes.chat": "Chat",
   "integrations.telegram.routes.chatPrompt": "Choose a chat",
   "integrations.telegram.routes.noChats":
@@ -5445,9 +5530,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Cannot start session: {error}\nType /clear to start fresh, or /resume to pick another session.",
   "systemEntries.queueFailed": "Could not queue message: {error}",
   "systemEntries.queueKept.notConfigured.one":
-    "Kept {count} queued message. It goes out with the next message.",
+    "Kept {count} queued message. It goes out after a sign-in or with the next message.",
   "systemEntries.queueKept.notConfigured.other":
-    "Kept {count} queued messages. They go out with the next message.",
+    "Kept {count} queued messages. They go out after a sign-in or with the next message.",
   "systemEntries.queueCarried.one":
     "Moved {count} queued message to this conversation.",
   "systemEntries.queueCarried.other":

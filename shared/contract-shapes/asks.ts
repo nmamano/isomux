@@ -56,6 +56,7 @@ export interface AskStepReq {
   trigger?: string;
   replyMode?: string;
   sendDirect?: boolean;
+  readOnly?: boolean;
   ownMessages?: boolean;
   includeBots?: boolean;
   react?: boolean;

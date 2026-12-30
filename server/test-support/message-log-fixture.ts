@@ -57,6 +57,10 @@ export interface TestMessageLog {
   log: MessageLog;
   // What the agents' queues wait for now.
   wait: { now: QueueWait };
+  // The members that the log said changed, in order. onChanged: what the
+  // office does with it.
+  changed: string[];
+  onChanged: { now: () => void };
   // The same database after a restart of the office.
   nextRun(): TestMessageLog;
 }
@@ -65,12 +69,18 @@ let runs = 0;
 
 function over(db: Database): TestMessageLog {
   const wait: { now: QueueWait } = { now: { reason: "busy" } };
+  const changed: string[] = [];
+  const onChanged = { now: () => {} };
   const log = createMessageLog({
     db: () => db,
     run: `run-${++runs}`,
     queueWait: () => wait.now,
+    changed: (userId) => {
+      changed.push(userId);
+      onChanged.now();
+    },
   });
-  return { db, log, wait, nextRun: () => over(db) };
+  return { db, log, wait, changed, onChanged, nextRun: () => over(db) };
 }
 
 export function testMessageLog(): TestMessageLog {

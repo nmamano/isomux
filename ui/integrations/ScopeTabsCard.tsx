@@ -309,7 +309,8 @@ export const oneLine: CSSProperties = {
   textOverflow: "ellipsis",
 };
 
-const tabListStyle: CSSProperties = {
+// Also the tabs of the Messages page.
+export const tabListStyle: CSSProperties = {
   display: "flex",
   gap: 4,
   padding: 3,
@@ -319,7 +320,7 @@ const tabListStyle: CSSProperties = {
   margin: "0 0 12px",
 };
 
-const tabStyle = (
+export const tabStyle = (
   selected: boolean,
   orange: boolean,
   isMobile: boolean,

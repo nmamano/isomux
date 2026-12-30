@@ -54,6 +54,7 @@ function parseCreateReq(body: unknown): WhatsAppRouteCreateReq | null {
     agentId,
     trigger,
     sendDirect,
+    readOnly,
     prefix,
     ownMessages,
   } = body;
@@ -61,6 +62,7 @@ function parseCreateReq(body: unknown): WhatsAppRouteCreateReq | null {
   // Passed on as they came: the routes check their types.
   const settings = {
     ...(sendDirect !== undefined ? { sendDirect: sendDirect as boolean } : {}),
+    ...(readOnly !== undefined ? { readOnly: readOnly as boolean } : {}),
     ...(prefix !== undefined ? { prefix: prefix as string } : {}),
     ...(ownMessages !== undefined
       ? { ownMessages: ownMessages as boolean }
@@ -147,6 +149,7 @@ export function whatsappHandlers(
         req.trigger = body.trigger as WhatsAppRouteTrigger;
       if (body.sendDirect !== undefined)
         req.sendDirect = body.sendDirect as boolean;
+      if (body.readOnly !== undefined) req.readOnly = body.readOnly as boolean;
       if (body.prefix !== undefined) req.prefix = body.prefix as string;
       if (body.ownMessages !== undefined)
         req.ownMessages = body.ownMessages as boolean;

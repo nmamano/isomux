@@ -3,10 +3,10 @@
     {
       "path": "server/agent-manager.ts",
       "symbols": {
-        "createAgentManager.abort": "e18f7f70cb0329699075c1da60e0e8c33deb2d9f1a2c6b9f9587cff89a61b97a",
+        "createAgentManager.abort": "d98e3631544c4dcfd1174cc7c1015efd483aa218ffe34fb99b71165d61cf87e3",
         "createAgentManager.applyAccess": "34cc3e203a32b614a747d2ef9a9b17893f8ce1218edb786d0b4bf3fcac52df8f",
         "createAgentManager.applyPrivileged": "2a69ac0ac3a0ccab04ea570f75b9ff6c6ac8099be3fb3bde16cc8767af321c81",
-        "createAgentManager.beginTurn": "eb07b2bf440735832dbfdd7fa3923433d568d249b73b32a1a6897ba759644103",
+        "createAgentManager.beginTurn": "3422d69ae1f33881ec7d0e9c1239719ffd6aaafef1546bc109b152a2bb3869f8",
         "createAgentManager.canDemote": "7e1c052beb418e8e8a01748826a70e63cd12582488014665a096498b5b60407a",
         "createAgentManager.canReleaseForEnv": "3974c00b9c84a740314786070ce0b3db4c6b384c00ee29618174a94b65deeac7",
         "createAgentManager.cancelQueued": "366161e1457699f9e92b9bf127e0407966de4f5e9abb2a4106544469ed444b65",
@@ -100,7 +100,7 @@
     {
       "path": "server/agent-restore.ts",
       "symbols": {
-        "createAgentRestore.restoreOrReviveAgent": "383dfb3405ea6cd81030bc396085882e600fc8282266174b61a1f0bb6201b2ee"
+        "createAgentRestore.restoreOrReviveAgent": "b7ecf970260fefd85003c7c328c60bc6eec85a2fa2037dc8fd71ebfab27ca58f"
       }
     },
     {

@@ -113,8 +113,12 @@ export type ActionStepRequest =
   // One WhatsApp chat of the member routed to an agent (task 0b53ff37). The
   // agent names the chat by a part of its name; the member picks the chat on
   // the card, and Apply sends it as {chat} (WhatsAppRouteStepRun). The
-  // settings are the whole row: an omitted one is the default (drafts,
-  // mention, no prefix, own messages off).
+  // settings are the whole row: an omitted one is the default (mention, no
+  // prefix, own messages off).
+  // keepRight, in the three route steps: the agent named no right, so a chat
+  // that has a route keeps its right, and a new route is Read only. The server
+  // sets it; no agent can send it. A step with neither a right nor keepRight
+  // is from before Read only and means drafts.
   | {
       kind: "whatsapp-route";
       chatName: string;
@@ -125,6 +129,8 @@ export type ActionStepRequest =
       agentId: string;
       trigger?: WhatsAppRouteTrigger;
       sendDirect?: boolean;
+      readOnly?: boolean;
+      keepRight?: true;
       prefix?: string;
       ownMessages?: boolean;
     }
@@ -132,8 +138,8 @@ export type ActionStepRequest =
   // 386ec4d6). The agent names the place by a part of its name (a channel, a
   // category or a server), and `scope` narrows the match; the member picks
   // the place on the card, and Apply sends it (DiscordRouteStepRun). The
-  // settings are the whole route: an omitted one is the default (mention,
-  // replies wait for Send, no prefix, bot posts and react off).
+  // settings are the whole route: an omitted one is the default (mention, no
+  // prefix, bot posts and react off), and for the right see keepRight above.
   | {
       kind: "discord-route";
       placeName: string;
@@ -141,6 +147,7 @@ export type ActionStepRequest =
       scope?: DiscordRouteScope;
       trigger?: DiscordRouteTrigger;
       replyMode?: DiscordReplyMode;
+      keepRight?: true;
       prefix?: string;
       includeBots?: boolean;
       react?: boolean;
@@ -148,12 +155,13 @@ export type ActionStepRequest =
   // One Telegram chat the member's bot has seen routed to an agent (task
   // efd4f9dd). The agent names the chat by a part of its title; the member
   // picks the chat on the card, and Apply sends it (TelegramRouteStepRun).
-  // An omitted setting is the default (replies wait for Send, no prefix).
+  // An omitted prefix is none, and for the right see keepRight above.
   | {
       kind: "telegram-route";
       chatName: string;
       agentId: string;
       replyMode?: TelegramReplyMode;
+      keepRight?: true;
       prefix?: string;
     }
   // Some settings of one existing route of the member, in any messaging

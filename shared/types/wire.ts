@@ -294,6 +294,7 @@ export type ServerMessage =
   | { type: "whatsapp_status"; status: WhatsAppStatus }
   | { type: "discord_status"; bots: DiscordBot[] }
   | { type: "telegram_status"; bot: TelegramBot | null }
+  | { type: "messages_changed" }
   | { type: "session_context"; context: SessionContext }
   // totalOnlineUsers counts distinct userIds across ALL live presence
   // entries (including off-scene viewMode="away" sessions whose

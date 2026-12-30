@@ -25,10 +25,12 @@ export const TELEGRAM_APP = "telegram";
 //                   bot comes back by itself.
 export type TelegramBotReason = "token_refused" | "conflict" | "crash_loop";
 
+// since: when the contact ended, epoch ms. Absent before the first contact in
+// this run of the server.
 export type TelegramBotStatus =
-  | { state: "connecting" }
+  | { state: "connecting"; since?: number }
   | { state: "connected" }
-  | { state: "dead"; reason: TelegramBotReason };
+  | { state: "dead"; reason: TelegramBotReason; since?: number };
 
 // A connected bot as the member sees it. The token never leaves the server.
 export interface TelegramBot {
@@ -46,10 +48,10 @@ export interface TelegramConnectReq {
 
 // What an agent's reply on a route does, as on Discord (shared/discord.ts):
 //   bot  - goes out at once as the bot
-//   read - the agent cannot answer in Telegram
-//   ask  - an Inbox draft the member sends or drops (the default)
+//   read - the agent cannot answer in Telegram (the default)
+//   ask  - an Inbox draft the member sends or drops
 export type TelegramReplyMode = "bot" | "read" | "ask";
-export const TELEGRAM_DEFAULT_REPLY_MODE: TelegramReplyMode = "ask";
+export const TELEGRAM_DEFAULT_REPLY_MODE: TelegramReplyMode = "read";
 
 // The most chats the bot has seen that the store keeps per member: a
 // stranger who finds the bot can open many chats.
@@ -89,6 +91,7 @@ export interface TelegramRouteCreateReq {
   name: string;
   agentId: string;
   prefix?: string;
+  // Absent: "read".
   replyMode?: TelegramReplyMode;
 }
 

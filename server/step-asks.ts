@@ -437,6 +437,7 @@ const STEP_KEYS: Record<AskStep["kind"], readonly string[]> = {
     "agentId",
     "trigger",
     "sendDirect",
+    "readOnly",
     "prefix",
     "ownMessages",
   ],

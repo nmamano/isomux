@@ -66,7 +66,11 @@ export interface TelegramRoutes {
   // that never writes.
   rows(userId: string): TelegramRoute[];
   // The live routes that reach this agent, in every member with a bot.
-  routesOf(agentId: string): { id: string; name: string }[];
+  // readOnly: also the Read only routes, which take no reply.
+  routesOf(
+    agentId: string,
+    opts?: { readOnly?: boolean },
+  ): { id: string; name: string }[];
   // Why this agent cannot be a route's agent for this member now, or null.
   // A PolicyFailure: the rules made no choice; each caller answers it on
   // purpose and nothing is marked dead.
@@ -267,13 +271,14 @@ export function createTelegramRoutes(deps: TelegramRoutesDeps): TelegramRoutes {
       return null;
     },
 
-    routesOf(agentId) {
+    routesOf(agentId, opts) {
       const out: { id: string; name: string }[] = [];
       for (const userId of deps.membersWithBots()) {
         for (const row of rows(userId))
           if (
             row.agentId === agentId &&
             !row.dead &&
+            (opts?.readOnly || row.replyMode !== "read") &&
             routes.check(userId, row) === null
           )
             out.push({ id: row.id, name: row.name });

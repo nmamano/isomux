@@ -458,7 +458,9 @@ export function getIntegrationsTab<T extends string>(
 ): T | null {
   try {
     const raw = localStorage.getItem(KEY_INTEGRATIONS_TAB);
-    return tabs.find((tab) => tab === raw) ?? null;
+    // The Messages tab's id until task eea114cc.
+    const stored = raw === "messaging" ? "messages" : raw;
+    return tabs.find((tab) => tab === stored) ?? null;
   } catch {
     return null;
   }
@@ -1216,7 +1218,7 @@ export function setPagerLayout(layout: PagerLayout): void {
   setHeldLayout(KEY_PAGER_LAYOUT, layout);
 }
 
-// Integrations → Messaging: whether WhatsApp was linked, and how many contact
+// Integrations → Messages: whether WhatsApp was linked, and how many contact
 // rows it had (at most WHATSAPP_HELD_ROWS_MAX).
 const KEY_WHATSAPP_LAYOUT = "isomux-whatsapp-layout";
 export const WHATSAPP_HELD_ROWS_MAX = 20;
@@ -1245,7 +1247,7 @@ export function setWhatsAppLayout(layout: WhatsAppLayout): void {
   });
 }
 
-// Integrations → Messaging: how many Discord bots and routes the card
+// Integrations → Messages: how many Discord bots and routes the card
 // showed (each at most DISCORD_HELD_MAX).
 export const DISCORD_HELD_MAX = 20;
 
@@ -1275,7 +1277,7 @@ export function setDiscordLayout(layout: DiscordLayout): void {
   });
 }
 
-// Integrations → Messaging: whether the Telegram card showed a bot, and how
+// Integrations → Messages: whether the Telegram card showed a bot, and how
 // many routes (at most DISCORD_HELD_MAX).
 export type TelegramLayout = { bot: boolean; rows: number };
 
@@ -1295,6 +1297,30 @@ export function setTelegramLayout(layout: TelegramLayout): void {
   setHeldLayout(KEY_TELEGRAM_LAYOUT, {
     bot: layout.bot,
     rows: Math.min(layout.rows, DISCORD_HELD_MAX),
+  });
+}
+
+// Integrations → Messages: how many rows Needs attention showed (at most
+// DISCORD_HELD_MAX), and whether the Log's tab had a number.
+const KEY_MESSAGES_LAYOUT = "isomux-messages-layout";
+
+export type MessagesLayout = { attention: number; lost: boolean };
+
+export function getMessagesLayout(): MessagesLayout {
+  return getHeldLayout(
+    KEY_MESSAGES_LAYOUT,
+    ({ attention, lost }) =>
+      heldCount(attention) && typeof lost === "boolean"
+        ? { attention, lost }
+        : null,
+    { attention: 0, lost: false },
+  );
+}
+
+export function setMessagesLayout(layout: MessagesLayout): void {
+  setHeldLayout(KEY_MESSAGES_LAYOUT, {
+    attention: Math.min(layout.attention, DISCORD_HELD_MAX),
+    lost: layout.lost,
   });
 }
 

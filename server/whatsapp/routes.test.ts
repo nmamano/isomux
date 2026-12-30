@@ -76,7 +76,13 @@ function harness(stateRoot?: string) {
   return h;
 }
 
-const mom = { chat: MOM, name: "Mom", agentId: "agent-a" };
+// sendDirect false names the right: drafts, a row with neither flag.
+const mom = {
+  chat: MOM,
+  name: "Mom",
+  agentId: "agent-a",
+  sendDirect: false,
+};
 
 describe("whatsapp rows: adding", () => {
   it("a contact by chat or by number, a group with the mention trigger by default; each change tells the bridge", () => {
@@ -489,6 +495,130 @@ describe("whatsapp rows: send at once and the prefix", () => {
   });
 });
 
+// Read only, drafts or sends at once (task eea114cc). A row from before Read
+// only has neither flag, and reads as the drafts that it was.
+describe("whatsapp rows: the right", () => {
+  const READ = { readOnly: true };
+  const DRAFTS = {};
+  const DIRECT = { sendDirect: true };
+  const flags = (r: object | null | undefined) =>
+    Object.fromEntries(
+      Object.entries(r ?? { gone: true }).filter(([key]) =>
+        ["readOnly", "sendDirect", "gone"].includes(key),
+      ),
+    );
+
+  it("a new row that names no right is Read only; either flag names one, and both on are refused", () => {
+    const { sendDirect: _, ...plain } = mom;
+    for (const [asked, want] of [
+      [{}, READ],
+      [{ ownMessages: true, prefix: "[A]" }, READ],
+      [{ readOnly: true }, READ],
+      [{ readOnly: true, sendDirect: false }, READ],
+      [{ readOnly: false }, DRAFTS],
+      [{ sendDirect: false }, DRAFTS],
+      [{ readOnly: false, sendDirect: false }, DRAFTS],
+      [{ sendDirect: true }, DIRECT],
+      [{ sendDirect: true, readOnly: false }, DIRECT],
+    ] as const) {
+      const h = harness();
+      const made = h.routes.create(U, { ...plain, ...asked });
+      expect([asked, made.ok && flags(made.route)]).toEqual([asked, want]);
+      // As the next run of the server reads it.
+      expect([asked, flags(harness(h.root).routes.get(U, "r1"))]).toEqual([
+        asked,
+        want,
+      ]);
+    }
+    for (const bad of [
+      { readOnly: true, sendDirect: true },
+      { readOnly: "yes" },
+    ]) {
+      const h = harness();
+      const made = h.routes.create(U, { ...plain, ...bad } as never);
+      expect([bad, made.ok === false && made.status]).toEqual([bad, 400]);
+      expect(h.routes.list(U)).toEqual([]);
+    }
+  });
+
+  it("an update sets the right that it turns on; false clears its own flag alone, so a page from before Read only that saves a name turns no Read only row into drafts", () => {
+    for (const [from, set, want] of [
+      [READ, { sendDirect: true }, DIRECT],
+      [READ, { sendDirect: false, name: "Mum" }, READ],
+      [READ, { readOnly: false }, DRAFTS],
+      [READ, { readOnly: false, sendDirect: false }, DRAFTS],
+      [READ, { readOnly: false, sendDirect: true }, DIRECT],
+      [READ, { name: "Mum" }, READ],
+      [DIRECT, { readOnly: true }, READ],
+      [DIRECT, { readOnly: true, sendDirect: false }, READ],
+      [DIRECT, { readOnly: false }, DIRECT],
+      [DIRECT, { sendDirect: false }, DRAFTS],
+      [DRAFTS, { readOnly: true }, READ],
+      [DRAFTS, { readOnly: false }, DRAFTS],
+      [DRAFTS, { agentId: "agent-std" }, DRAFTS],
+    ] as const) {
+      const h = harness();
+      h.routes.create(U, { ...mom, ...from });
+      expect([from, flags(h.routes.get(U, "r1"))]).toEqual([from, from]);
+      const updated = h.routes.update(U, "r1", set);
+      expect([from, set, updated.ok && flags(updated.route)]).toEqual([
+        from,
+        set,
+        want,
+      ]);
+      expect([from, set, flags(harness(h.root).routes.get(U, "r1"))]).toEqual([
+        from,
+        set,
+        want,
+      ]);
+    }
+    for (const bad of [{ readOnly: true, sendDirect: true }, { readOnly: 1 }]) {
+      const h = harness();
+      h.routes.create(U, { ...mom, sendDirect: true });
+      const refused = h.routes.update(U, "r1", bad as never);
+      expect([bad, refused.ok === false && refused.status]).toEqual([bad, 400]);
+      expect(flags(h.routes.get(U, "r1"))).toEqual(DIRECT);
+    }
+  });
+
+  // An older release that turns send-at-once on leaves the Read only flag.
+  it("a stored row with both flags reads as Read only", () => {
+    const h = harness();
+    h.routes.create(U, mom);
+    writeFileSync(
+      join(memberDir(h.root, U), "routes.json"),
+      JSON.stringify({
+        phone: PHONE,
+        routes: [
+          { ...h.routes.get(U, "r1"), readOnly: true, sendDirect: true },
+        ],
+      }),
+    );
+    expect(flags(harness(h.root).routes.get(U, "r1"))).toEqual(READ);
+  });
+
+  it("a Read only row is live and in the bridge's list, and among the agent's own only when they are asked for", () => {
+    const h = harness();
+    h.routes.create(U, { ...mom, readOnly: true });
+    h.routes.create(U, {
+      chat: FAMILY,
+      name: "Family",
+      agentId: "agent-a",
+      sendDirect: false,
+    });
+    expect(h.routes.allowlist(U).sort()).toEqual([FAMILY, MOM].sort());
+    expect(h.routes.forChat(U, MOM)?.id).toBe("r1");
+    expect(h.routes.routesOf("agent-a")).toEqual([
+      { id: "r2", name: "Family" },
+    ]);
+    expect(
+      h.routes.routesOf("agent-a", { readOnly: true }).map((r) => r.id),
+    ).toEqual(["r1", "r2"]);
+    h.agents.set("agent-a", { userId: U, access: "chat", name: "Helper" });
+    expect(h.routes.routesOf("agent-a", { readOnly: true })).toEqual([]);
+  });
+});
+
 // Whether the member's own messages in a chat reach the agent (task
 // 610f7756): stored only when on, as send-at-once.
 describe("whatsapp rows: own messages", () => {
@@ -512,6 +642,7 @@ describe("whatsapp rows: own messages", () => {
         phone: "+44 7700 900124",
         name: "Dad",
         agentId: "agent-a",
+        sendDirect: false,
         ownMessages: false,
       }),
     ).toEqual({
@@ -586,6 +717,7 @@ describe("whatsapp rows: an agent's own", () => {
       chat: FAMILY,
       name: "Family",
       agentId: "agent-std",
+      sendDirect: false,
     });
     if (!a.ok || !b.ok) throw new Error("rows not made");
     // Bob is an owner and routes a chat of his to Alice's agent.
@@ -594,6 +726,7 @@ describe("whatsapp rows: an agent's own", () => {
       chat: FRIEND,
       name: "Bob's friend",
       agentId: "agent-a",
+      sendDirect: false,
     });
     if (!c.ok) throw new Error("owner row not made");
     expect(

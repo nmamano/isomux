@@ -182,6 +182,9 @@ export interface WhatsAppSupervisor {
   // WHATSAPP_CHATS_SEEN_MAX: newest message first, then the chats with no
   // message in the order seen.
   chatsSeen(userId: string): WhatsAppChatSeen[];
+  // The time (ms) of the newest message of any chat since the link. Undefined
+  // when none.
+  lastMessageAt(userId: string): number | undefined;
   // Sends text to a chat through the member's open bridge (slice 2b), and
   // its files after it (task 7ba3ea5d). A send that failed after some parts
   // went out is "unknown".
@@ -200,7 +203,7 @@ export interface WhatsAppSupervisor {
 const CHILD_ENV_KEYS = ["PATH", "HOME", "TZ", "LANG"] as const;
 
 const INTEGRATIONS_HINT =
-  "To link WhatsApp again, open Integrations › Messaging.";
+  "To link WhatsApp again, open Integrations › Messages.";
 
 interface ChildRecord {
   child: BridgeChild;
@@ -229,6 +232,10 @@ interface MemberRecord {
   // Failure times within WHATSAPP_FAILURE_WINDOW_MS.
   failures: number[];
   lastCodeAt: number | null;
+  // When the contact ended (WhatsAppStatus.since): from the first loss until
+  // the bridge is open again. Null before the first contact, and for a new
+  // link.
+  lostAt: number | null;
   // The child was asked to end (stopChild): its exit is not a failure.
   stopping: boolean;
   // Bumped by unlink, endMember and shutdown, so a link waiting on the
@@ -288,6 +295,7 @@ export function createWhatsAppSupervisor(
         restartTimer: null,
         failures: [],
         lastCodeAt: null,
+        lostAt: null,
         stopping: false,
         gen: 0,
         epoch: 0,
@@ -297,7 +305,20 @@ export function createWhatsAppSupervisor(
     return m;
   }
 
+  // Adds `since` to a status that has it: the one place that keeps the time.
   function setStatus(m: MemberRecord, status: WhatsAppStatus): void {
+    const connected = (s: WhatsAppStatus) =>
+      s.state === "linked" && s.connected;
+    if (connected(m.status)) m.lostAt = clock.now();
+    if (
+      connected(status) ||
+      (status.state !== "linked" && status.state !== "dead")
+    )
+      m.lostAt = null;
+    if (status.state === "linked" || status.state === "dead") {
+      const { since: _, ...bare } = status;
+      status = m.lostAt === null ? bare : { ...bare, since: m.lostAt };
+    }
     m.status = status;
     deps.emitStatus(m.userId, status);
   }
@@ -617,6 +638,8 @@ export function createWhatsAppSupervisor(
     const code = rec.closeCode;
     const status = m.status;
     if (code === DISCONNECT.restartRequired) {
+      if (status.state === "linked" && status.connected)
+        setStatus(m, { ...status, connected: false });
       spawnAfter(m, 0);
       return;
     }
@@ -981,6 +1004,12 @@ export function createWhatsAppSupervisor(
         (a, b) => timeOf(b) - timeOf(a),
       );
     },
+
+    lastMessageAt(userId) {
+      const times = [...(lastAt.get(userId)?.values() ?? [])];
+      return times.length > 0 ? Math.max(...times) : undefined;
+    },
+
     send(userId, req) {
       const m = members.get(userId);
       const rec = m?.child;

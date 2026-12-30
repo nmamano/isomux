@@ -47,6 +47,10 @@ export type GatewayEvent =
   | { ev: "ready"; user: { id: string; name: string }; guildIds: string[] }
   // A resumed session: Discord replays what was missed, no catch-up.
   | { ev: "resumed" }
+  // The connection is lost, and the child tries again: its second try in a
+  // row starts, or a try has no ready or resumed after GATEWAY_LOST_MS. Once
+  // per loss; a ready or a resumed ends it.
+  | { ev: "lost" }
   // botRoleIds: the bot's own managed roles there (a mention of one counts
   // as a mention of the bot). threads: every active thread the bot can see.
   // Discord sends one per server after a ready, after a server outage, and
@@ -76,6 +80,9 @@ export type GatewayEvent =
   // A status line for the server log, with the token already removed.
   | { ev: "log"; text: string }
   | DiscordMessage;
+
+// How long a try to connect takes before the bot shows as not connected.
+export const GATEWAY_LOST_MS = 15_000;
 
 // The gateway close codes the supervisor acts on: fatal, no restart.
 export const GATEWAY_CLOSE = {
@@ -203,6 +210,8 @@ export function parseGatewayEvent(line: string): GatewayEvent | null {
     }
     case "resumed":
       return { ev: "resumed" };
+    case "lost":
+      return { ev: "lost" };
     case "guild": {
       const guild = parseGuild(e.guild);
       if (!guild || !Array.isArray(e.botRoleIds)) return null;

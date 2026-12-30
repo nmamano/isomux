@@ -404,6 +404,7 @@ function waRig(): Rig {
       chat: MAIN_CHAT,
       name: "Mom",
       agentId: A1,
+      sendDirect: false,
     });
     if (!made.ok) throw new Error(`row not made: ${made.error}`);
     id = made.route.id;
@@ -432,9 +433,8 @@ function waRig(): Rig {
       return e;
     },
     setMode: (mode) => {
-      if (mode !== "ask" && mode !== "direct")
-        throw new Error(`wa has no mode ${mode}`);
-      update({ sendDirect: mode === "direct" });
+      if (mode === "bot") throw new Error(`wa has no mode ${mode}`);
+      update(WA_RIGHTS[mode]);
     },
     setPrefix: (prefix) => update({ prefix }),
     move: (agentId) => update({ agentId }),
@@ -776,9 +776,17 @@ const TG_MODES: Record<TelegramReplyMode, Mode> = {
   bot: "bot",
   read: "read",
 };
-// WhatsApp: the Send step on (no sendDirect) or off (sendDirect true).
+// WhatsApp has two flags: neither one is the Send step.
+const WA_RIGHTS: Record<
+  Exclude<Mode, "bot">,
+  { readOnly?: boolean; sendDirect?: boolean }
+> = {
+  ask: { readOnly: false, sendDirect: false },
+  direct: { sendDirect: true },
+  read: { readOnly: true },
+};
 const MODES: Record<App, Mode[]> = {
-  wa: ["ask", "direct"],
+  wa: ["ask", "direct", "read"],
   dc: Object.values(DC_MODES),
   tg: Object.values(TG_MODES),
 };
@@ -909,7 +917,7 @@ const CHANGES: Record<string, { apps: readonly App[]; run(rig: Rig): void }> = {
     apps: APPS,
     run: (rig) => rig.setMode(rig.target === MAIN_CHAT ? "direct" : "bot"),
   },
-  readOnly: { apps: ["dc", "tg"], run: (rig) => rig.setMode("read") },
+  readOnly: { apps: APPS, run: (rig) => rig.setMode("read") },
   prefixSet: { apps: APPS, run: (rig) => rig.setPrefix("[bot]") },
   // A channel route to another agent now covers the draft's channel.
   channelShadowed: { apps: ["dc"], run: (rig) => rig.shadow!() },

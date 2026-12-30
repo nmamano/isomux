@@ -25,8 +25,10 @@ import {
   setEnterpriseLayout,
   setExternalAccessLayout,
   setMemberUsageLayout,
+  setMessagesLayout,
   setPagerLayout,
   setProviderLayout,
+  setWhatsAppLayout,
 } from "./device-settings.ts";
 import { agentRoutes } from "./demo/agents.ts";
 import { appRoutes } from "./demo/apps.ts";
@@ -36,12 +38,8 @@ import {
   demoCompanySettings,
   demoCompanyWaiting,
 } from "./demo/company-sign-in.ts";
-import {
-  demoDiscordBots,
-  demoDiscordRoutes,
-  demoTelegramRoutes,
-  integrationRoutes,
-} from "./demo/integrations.ts";
+import { integrationRoutes } from "./demo/integrations.ts";
+import { demoMessagesLayout, messageRoutes } from "./demo/messages.ts";
 import { demoPagerSettingsOf, meRoutes } from "./demo/me.ts";
 import { memberRoutes } from "./demo/members.ts";
 import {
@@ -103,11 +101,11 @@ export function seedDemoHeldLayouts(): void {
     hosted: demoOfficeAccess.hosted,
     enabled: demoOfficeAccess.externalAccess,
   });
-  setDiscordLayout({
-    bots: demoDiscordBots.length,
-    rows: demoDiscordBots.length ? demoDiscordRoutes.length : 0,
-  });
-  setTelegramLayout({ bot: true, rows: demoTelegramRoutes.length });
+  const messages = demoMessagesLayout();
+  setWhatsAppLayout({ linked: true, rows: messages.whatsapp });
+  setDiscordLayout(messages.discord);
+  setTelegramLayout(messages.telegram);
+  setMessagesLayout(messages.attention);
   setPagerLayout({
     webhook: !!demoPagerSettingsOf(DEMO_USERNAME).webhookUrlMasked,
   });
@@ -162,6 +160,7 @@ const ROUTE_GROUPS: ((call: DemoCall) => unknown)[] = [
   skillRoutes,
   providerRoutes,
   integrationRoutes,
+  messageRoutes,
   variableRoutes,
   meRoutes,
   scheduleRoutes,

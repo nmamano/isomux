@@ -21,7 +21,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { startTestServer, type TestServer } from "./harness.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
-import { discordSupervisor } from "../office-managers.ts";
+import { askStore, discordSupervisor } from "../office-managers.ts";
 import {
   readDiscordRoutes,
   writeBots,
@@ -376,6 +376,8 @@ describe("a discord-route ask at create", () => {
       routeStep(target.id, "akido", { scope: "thread" }),
       routeStep(target.id, "akido", { trigger: "everything" }),
       routeStep(target.id, "akido", { replyMode: "auto" }),
+      // The server's own mark.
+      routeStep(target.id, "akido", { keepRight: true }),
       routeStep(target.id, "akido", { includeBots: "yes" }),
       routeStep(target.id, "akido", { react: 1 }),
       routeStep(target.id, "akido", { prefix: "x".repeat(41) }),
@@ -462,8 +464,12 @@ describe("a discord-route ask at create", () => {
         }),
       ],
     );
-    // Replies wait for Send asked; d_1 posts at once and reacts.
-    await opened(o, asker.id, routeStep(helper.id, "legal"));
+    // Replies wait for Send asked; d_1 posts at once.
+    await opened(
+      o,
+      asker.id,
+      routeStep(helper.id, "legal", { replyMode: "ask", react: true }),
+    );
     // A trigger asked; d_1 waits for a mention.
     await opened(
       o,
@@ -482,16 +488,18 @@ describe("a discord-route ask at create", () => {
       asker.id,
       routeStep(helper.id, "akido talk", { scope: "channel" }),
     );
-    // The same settings as d_1: done.
-    expect(
-      outcome(
-        await ask(
-          o,
-          asker.id,
-          routeStep(helper.id, "legal", { replyMode: "bot", react: true }),
+    // The same settings as d_1, and a step that names no reply mode: done.
+    for (const right of [{ replyMode: "bot" }, {}])
+      expect({
+        right,
+        ...outcome(
+          await ask(
+            o,
+            asker.id,
+            routeStep(helper.id, "legal", { ...right, react: true }),
+          ),
         ),
-      ),
-    ).toEqual({ status: 409, code: "step_done" });
+      }).toEqual({ right, status: 409, code: "step_done" });
     // One setting apart from d_4, each in turn: not done.
     const full = {
       trigger: "all",
@@ -550,7 +558,7 @@ describe("a discord-route ask at run", () => {
     expect(settingsOf(routes[0])).toEqual({
       agentId: pm.id,
       trigger: "mention",
-      replyMode: "ask",
+      replyMode: "read",
       prefix: undefined,
       includeBots: undefined,
       react: undefined,
@@ -630,7 +638,7 @@ describe("a discord-route ask at run", () => {
     ]);
   });
 
-  it("moves a route that goes to another agent: the same route, the member's name kept, the step's settings and no others; a dead route there moves and is live again", async () => {
+  it("moves a route that goes to another agent: the same route, the member's name and the route's reply mode kept, the step's settings and no others; a dead route there moves and is live again", async () => {
     const o = await office();
     const asker = await spawn(o, "Asker");
     const helper = await spawn(o, "Helper");
@@ -665,7 +673,7 @@ describe("a discord-route ask at run", () => {
     expect(settingsOf(after[0])).toEqual({
       agentId: pm.id,
       trigger: "mention",
-      replyMode: "ask",
+      replyMode: "bot",
       prefix: undefined,
       includeBots: undefined,
       react: undefined,
@@ -800,7 +808,11 @@ describe("a discord-route ask at run", () => {
       [{ id: BOT, guilds: [AKIDO] }],
       [route("d_1", LEGAL, helper.id, { replyMode: "bot" })],
     );
-    const entry = await opened(o, asker.id, routeStep(helper.id, "legal"));
+    const entry = await opened(
+      o,
+      asker.id,
+      routeStep(helper.id, "legal", { replyMode: "ask" }),
+    );
     const changed = await asSession(
       o,
       o.morgan,
@@ -810,6 +822,55 @@ describe("a discord-route ask at run", () => {
     );
     expect(changed.status).toBeLessThan(300);
     await closesDone(o, asker.id, entry.id);
+  });
+});
+
+// Task eea114cc: what an ask does to the route's reply mode.
+describe("a discord-route ask and the reply mode", () => {
+  it("the mode it names is set; with none, a route keeps its own and a new one is Read only; an ask from before Read only, with no mark, means the member's Send", async () => {
+    const o = await office();
+    const asker = await spawn(o, "Asker");
+    const helper = await spawn(o, "Helper");
+    const before = await spawn(o, "Before");
+    for (const [name, { old, ...named }, from, want] of [
+      ["none, a new route", {}, null, "read"],
+      ["none, on a Read only route", {}, "read", "read"],
+      ["none, on a route that asks", {}, "ask", "ask"],
+      ["ask, on a bot route", { replyMode: "ask" }, "bot", "ask"],
+      ["ask, a new route", { replyMode: "ask" }, null, "ask"],
+      ["before Read only, a new route", { old: true }, null, "ask"],
+      ["before Read only, on a bot route", { old: true }, "bot", "ask"],
+    ] as [
+      string,
+      Record<string, unknown>,
+      DiscordRoute["replyMode"] | null,
+      string,
+    ][]) {
+      connect(
+        o,
+        o.morganId,
+        [{ id: BOT, guilds: [AKIDO] }],
+        from ? [route("d_1", LEGAL, before.id, { replyMode: from })] : [],
+      );
+      const entry = await opened(
+        o,
+        asker.id,
+        routeStep(helper.id, "legal", named),
+      );
+      if (old) {
+        // As the release before stored it. The store shares the step.
+        const step = askStore!.get(entry.id)!.step as { keepRight?: true };
+        expect(step.keepRight).toBe(true);
+        delete step.keepRight;
+      }
+      const ran = await apply(o, o.morgan, entry.id, pickOf(LEGAL));
+      expect([name, ran.status < 300]).toEqual([name, true]);
+      expect([
+        name,
+        routesOf(o, o.morganId).map((r) => [r.agentId, r.replyMode]),
+      ]).toEqual([name, [[helper.id, want]]]);
+      await closesDone(o, asker.id, entry.id);
+    }
   });
 });
 

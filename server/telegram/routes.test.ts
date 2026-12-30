@@ -187,6 +187,36 @@ describe("createTelegramRoutes", () => {
 // as on WhatsApp and Discord, and a route that stops fitting is marked dead
 // with its kind. The mark stays until an update passes the check, and a
 // failure of the policy core marks nothing (WhatsApp's routes.ts check).
+describe("createTelegramRoutes: the reply mode", () => {
+  it("a new route that names none is Read only; the agent's own list has it only when it is asked for", () => {
+    const h = harness();
+    const add = (chat: string, over: object) => {
+      const made = h.routes.create("u1", {
+        chat,
+        name: `chat ${chat}`,
+        agentId: "agent-1",
+        ...over,
+      });
+      if (!made.ok) throw new Error(made.error);
+      return made.route;
+    };
+    expect(add("1", {}).replyMode).toBe("read");
+    for (const [chat, replyMode] of [
+      ["2", "ask"],
+      ["3", "bot"],
+      ["4", "read"],
+    ] as const)
+      expect(add(chat, { replyMode }).replyMode).toBe(replyMode);
+    expect(h.routes.routesOf("agent-1").map((r) => r.name)).toEqual([
+      "chat 2",
+      "chat 3",
+    ]);
+    expect(
+      h.routes.routesOf("agent-1", { readOnly: true }).map((r) => r.name),
+    ).toEqual(["chat 1", "chat 2", "chat 3", "chat 4"]);
+  });
+});
+
 describe("createTelegramRoutes: the dead mark", () => {
   afterEach(() => {
     restorePlantedPolicies();
@@ -203,6 +233,7 @@ describe("createTelegramRoutes: the dead mark", () => {
       chat: "-100200",
       name: "Team",
       agentId: "agent-2",
+      replyMode: "ask",
     });
     if (!made.ok) throw new Error(`create failed: ${made.error}`);
     return { ...h, id: made.route.id };

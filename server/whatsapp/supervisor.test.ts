@@ -650,6 +650,78 @@ describe("whatsapp supervisor: disconnects of a linked member", () => {
     expect(last(h.emits)).toEqual({ userId: U, status: h.sup.status(U) });
   });
 
+  // Task eea114cc: the page says since when there is no contact.
+  it("the time contact ended: none before the first contact of this run, then the first loss, through every failure and the dead state, until the bridge is back", async () => {
+    const h = harness();
+    const first = await bootLinked(h);
+    const linked = { state: "linked", phone: PHONE, linkedAt: 5 } as const;
+    expect(h.sup.status(U)).toStrictEqual({ ...linked, connected: false });
+    first.emit({ ev: "open" });
+    await h.clock.advance(MINUTE);
+    expect(h.sup.status(U)).toStrictEqual({ ...linked, connected: true });
+    const lostAt = h.clock.now();
+    for (let failure = 1; failure <= WHATSAPP_MAX_FAILURES; failure++) {
+      last(h.childOf(U)).exit(1);
+      await settle();
+      expect([failure, h.sup.status(U)]).toEqual([
+        failure,
+        failure < WHATSAPP_MAX_FAILURES
+          ? { ...linked, connected: false, since: lostAt }
+          : {
+              state: "dead",
+              reason: "crash_loop",
+              phone: PHONE,
+              since: lostAt,
+            },
+      ]);
+      expect(last(h.emits).status).toEqual(h.sup.status(U));
+      await h.clock.advance(WHATSAPP_BACKOFF_MAX_MS);
+    }
+    last(h.childOf(U)).emit({ ev: "open" });
+    await settle();
+    expect(h.sup.status(U)).toStrictEqual({ ...linked, connected: true });
+    // A dead state that comes at once has the time of its own loss.
+    const taken = h.clock.now();
+    last(h.childOf(U)).close(DISCONNECT.connectionReplaced);
+    await settle();
+    expect(h.sup.status(U)).toEqual({
+      state: "dead",
+      reason: "replaced",
+      phone: PHONE,
+      since: taken,
+    });
+    // A new link starts with no time.
+    expect((await h.sup.link(U, { method: "qr" })).ok).toBe(true);
+    last(h.childOf(U)).emit({ ev: "linked", phone: PHONE });
+    await settle();
+    expect(h.sup.status(U)).toStrictEqual({
+      state: "linked",
+      phone: PHONE,
+      linkedAt: h.clock.now(),
+      connected: false,
+    });
+  });
+
+  it("a restart that WhatsApp asks for on a live link is no contact until the new bridge opens", async () => {
+    const h = harness();
+    (await bootLinked(h)).emit({ ev: "open" });
+    await h.clock.advance(MINUTE);
+    const at = h.clock.now();
+    last(h.childOf(U)).close(DISCONNECT.restartRequired);
+    await h.clock.advance(0);
+    expect(h.childOf(U)).toHaveLength(2);
+    expect(h.sup.status(U)).toEqual({
+      state: "linked",
+      phone: PHONE,
+      linkedAt: 5,
+      connected: false,
+      since: at,
+    });
+    last(h.childOf(U)).emit({ ev: "open" });
+    await settle();
+    expect(h.sup.status(U)).toMatchObject({ connected: true });
+  });
+
   it("failures further apart than the window never give up", async () => {
     const h = harness();
     await bootLinked(h);
@@ -1355,6 +1427,22 @@ describe("whatsapp supervisor: the Add picker order (task 28774091)", () => {
     child.emit(chat("late"));
     await settle();
     expect(order(h)).toEqual(["late", "a", "b"]);
+  });
+
+  it("the newest message is the newest time of any chat, also one with no name; none before the first and after an unlink", async () => {
+    const h = harness();
+    const child = await bootLinked(h);
+    child.emit(chat("a"));
+    await settle();
+    expect(h.sup.lastMessageAt(U)).toBeUndefined();
+    child.emit(at("a", 100));
+    child.emit(at("nameless", 300));
+    child.emit(at("a", 200));
+    await settle();
+    expect(h.sup.lastMessageAt(U)).toBe(300);
+    expect(h.sup.lastMessageAt("u-nobody")).toBeUndefined();
+    await h.sup.unlink(U);
+    expect(h.sup.lastMessageAt(U)).toBeUndefined();
   });
 
   it("the times are kept across a bridge restart and cleared on unlink", async () => {

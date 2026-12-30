@@ -40,7 +40,7 @@ export const TAB_LABEL: Record<IntegrationsTab, PlainMessageKey> = {
   github: "integrations.tabs.github",
   pager: "settings.sidebar.pager",
   "api-tokens": "settings.sidebar.apiTokens",
-  messaging: "integrations.tabs.messaging",
+  messages: "integrations.tabs.messages",
 };
 
 // Also the Automations page's tabs.

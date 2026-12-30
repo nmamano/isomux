@@ -9,6 +9,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { createAgentManager, type LimitResumeClock } from "../agent-manager.ts";
 import { STATE_ROOT } from "../config.ts";
 import { BackendNotConfiguredError } from "../internal-types.ts";
@@ -38,6 +39,10 @@ import {
   type TestMessageLog,
 } from "./message-log-fixture.ts";
 import { settle } from "./settle.ts";
+import {
+  clearTestManagedOfficeEnv,
+  setTestManagedOfficeEnv,
+} from "./managed-office-env.ts";
 import { removeStateDir } from "./temp-state.ts";
 
 const HOUR = 60 * 60 * 1000;
@@ -63,6 +68,7 @@ afterEach(() => {
   for (const m of managers.splice(0)) m.stop();
   for (const f of fakes.splice(0)) for (const s of f.sessions) s.close();
   removeMessageLogs();
+  clearTestManagedOfficeEnv();
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -134,6 +140,7 @@ type Office = ReturnType<typeof office>;
 async function spawn(
   o: Office,
   agentType: AgentInfo["agentType"] = "claude",
+  userId?: string,
 ): Promise<string> {
   const info = await o.mgr.spawn(
     "Receiver",
@@ -147,6 +154,8 @@ async function spawn(
     undefined,
     undefined,
     agentType,
+    undefined,
+    userId,
   );
   if (!info) throw new Error("spawn returned null");
   return info.id;
@@ -463,6 +472,35 @@ describe("message log: a usage limit", () => {
     expect(rows(o)).toEqual(["1: delivered"]);
   });
 
+  // The Stop of the turn that took the resume's place leaves nothing that goes
+  // on. The process can still report an input of its own, with no office turn.
+  it("a Stop in the resume's place refuses the message, and the end of the engine's own input delivers it only when it did some work", async () => {
+    const o = office({ engineTurns: true });
+    const id = await spawn(o);
+    limitStop(o, await inTurn(o, id, 1));
+    await ends(o, id);
+    // What this turn writes is not work of the engine's own input after it.
+    (await memberTurn(o, id, "go on")).push({
+      kind: "assistant_text",
+      text: "I start.",
+    });
+    await settle();
+    expect((await o.mgr.abort(id)).ok).toBe(true);
+    await ends(o, id);
+    const s = o.fake.sessionForAgent(id)!;
+    const own = { kind: "turn_completed", status: "completed" } as const;
+    expect(rows(o)).toEqual(["1: refused turn_failed"]);
+    s.push({ ...own, engineInput: true });
+    await settle();
+    expect(rows(o)).toEqual(["1: refused turn_failed"]);
+    s.push({ kind: "assistant_text", text: "The export is done." });
+    s.push({ ...own, engineInput: true });
+    await waitUntil(
+      () => rows(o)[0] === "1: delivered",
+      "the engine's own turn delivers it",
+    );
+  });
+
   it("nothing that goes on any more refuses the message: a new conversation, the switch off, a limit with no reset, a kill", async () => {
     const cases: [string, (o: Office, id: string) => unknown, string][] = [
       ["/clear", (o, id) => o.mgr.newConversation(id), "turn_failed"],
@@ -493,6 +531,132 @@ describe("message log: a usage limit", () => {
     s.completeTurn();
     await ends(o, id);
     expect(rows(o)).toEqual(["1: refused turn_failed"]);
+  });
+});
+
+// What the Messages page says of an agent whose messages wait.
+describe("an agent that cannot run", () => {
+  it("is one that a usage limit holds, with its end, or that failed; not one that is idle, busy or unknown", async () => {
+    const o = office();
+    const id = await spawn(o);
+    expect(o.mgr.cannotRun(id)).toBeNull();
+    expect(o.mgr.cannotRun("agent-none")).toBeNull();
+    const s = await inTurn(o, id, 1);
+    expect(o.mgr.cannotRun(id)).toBeNull();
+    limitStop(o, s);
+    await ends(o, id);
+    expect(o.mgr.queueWait(id).until).toBeNumber();
+    expect(o.mgr.cannotRun(id)).toEqual({
+      reason: "usage_limit",
+      until: o.mgr.queueWait(id).until!,
+    });
+
+    const failing = office();
+    const other = await spawn(failing);
+    (await inTurn(failing, other, 1)).completeTurn({
+      status: "failed",
+      error: "boom",
+    });
+    await ends(failing, other, "error");
+    expect(failing.mgr.cannotRun(other)).toEqual({ reason: "agent_error" });
+  });
+
+  // The engine knows that it is signed out, so the message is held unsent.
+  async function signedOutAgent() {
+    const flags = { out: true };
+    const dir = join(STATE_ROOT, "office-codex");
+    setTestManagedOfficeEnv({ CODEX_HOME: dir });
+    const o = office({ signedOut: () => flags.out });
+    const id = await spawn(o, "codex");
+    deliver(o, id, 1);
+    await waitUntil(
+      () => o.mgr.queueWait(id).reason === "signed_out",
+      "the queue waits for the sign-in",
+    );
+    await ends(o, id);
+    expect(o.mgr.cannotRun(id)).toEqual({ reason: "signed_out" });
+    expect(sentCount(o, "from the chat 1")).toBe(0);
+    return { o, id, flags, dir };
+  }
+
+  it("is one that is signed out, until the sign-in: that sends what waited, with no new message", async () => {
+    for (const [name, signIn] of [
+      [
+        "an account",
+        (o: Office, dir: string) => o.mgr.providerAccountChanged("codex", dir),
+      ],
+      ["a key", (o: Office) => o.mgr.envChanged("all")],
+    ] as const) {
+      const { o, id, flags, dir } = await signedOutAgent();
+      flags.out = false;
+      signIn(o, dir);
+      await taken(o, id, "from the chat 1");
+      expect([name, rows(o), o.mgr.cannotRun(id)]).toEqual([
+        name,
+        ["1: delivered"],
+        null,
+      ]);
+    }
+  });
+
+  it("stays signed out on a change that signs it in to nothing: a sign-out, another engine's sign-in, another folder's", async () => {
+    const { o, id, flags, dir } = await signedOutAgent();
+    const entries = () => o.mgr.getAgentLogs(id).length;
+    const before = entries();
+    o.mgr.providerAccountChanged("codex", dir);
+    o.mgr.envChanged("all");
+    await settle();
+    flags.out = false;
+    o.mgr.providerAccountChanged("claude", dir);
+    o.mgr.providerAccountChanged("codex", `${dir}-other`);
+    await settle();
+    expect(o.mgr.cannotRun(id)).toEqual({ reason: "signed_out" });
+    expect([rows(o)[0].split(" ")[1], entries()]).toEqual(["waiting", before]);
+    // The condition: the right sign-in does send it.
+    o.mgr.providerAccountChanged("codex", dir);
+    await taken(o, id, "from the chat 1");
+  });
+
+  it("is signed out after a turn that failed on the sign-in, also with nothing in its queue, until the sign-in or a turn that works", async () => {
+    const dir = join(STATE_ROOT, "office-claude");
+    setTestManagedOfficeEnv({ CLAUDE_CONFIG_DIR: dir });
+    const refused = async (o: Office, id: string, n: number) => {
+      const s = await inTurn(o, id, n);
+      s.push({ kind: "auth_needed" });
+      s.completeTurn({ status: "failed", error: "401 unauthorized" });
+      await ends(o, id);
+      expect(o.mgr.cannotRun(id)).toEqual({ reason: "signed_out" });
+    };
+    const o = office({ isAuthError: (t) => t.includes("401") });
+    const id = await spawn(o);
+    await refused(o, id, 1);
+    expect(o.mgr.readQueue(id)).toEqual([]);
+    // Sign out, then Sign in, is how a member repairs it. Claude never says
+    // that it is signed out, so the sign-out itself has to.
+    const entries = o.mgr.getAgentLogs(id).length;
+    o.mgr.providerAccountChanged("claude", dir, false);
+    await settle();
+    expect(o.mgr.cannotRun(id)).toEqual({ reason: "signed_out" });
+    expect(o.mgr.getAgentLogs(id)).toHaveLength(entries);
+    o.mgr.providerAccountChanged("claude", dir, true);
+    expect(o.mgr.cannotRun(id)).toBeNull();
+    await refused(o, id, 2);
+    const s = await inTurn(o, id, 3);
+    s.completeTurn({ text: "ok" });
+    await ends(o, id);
+    expect(o.mgr.cannotRun(id)).toBeNull();
+  });
+
+  it("is none while a move of its member's files holds the queue", async () => {
+    const o = office();
+    const id = await spawn(o, "claude", "u-moves");
+    await o.mgr.holdMember("u-moves");
+    deliver(o, id, 1);
+    // The condition: the queue is held now.
+    expect(o.mgr.queueWait(id)).toEqual({ reason: "on_hold" });
+    expect(o.mgr.cannotRun(id)).toBeNull();
+    o.mgr.releaseMember("u-moves");
+    await taken(o, id, "from the chat 1");
   });
 });
 

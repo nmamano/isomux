@@ -83,6 +83,12 @@ export interface MessageLogItem {
   // With reason usage_limit: when the agent goes on, epoch ms.
   until?: number;
   answer?: MessageAnswer;
+  // GET /api/messages/log only, never for an agent.
+  // With answer draft: the draft's ask.
+  askId?: string;
+  // The message in its app, or the contact's chat; absent when no link opens
+  // one of them.
+  url?: string;
 }
 
 // GET /api/messages/log (the member) and GET /api/messaging/log (an agent),
@@ -91,6 +97,36 @@ export interface MessageLogPage {
   items: MessageLogItem[];
   nextBefore: string | null;
 }
+
+// Why an agent cannot run now, so that its messages wait.
+export interface AgentStuck {
+  reason: "stopped" | "signed_out" | "usage_limit" | "agent_error";
+  // With reason usage_limit: when it goes on, epoch ms.
+  until?: number;
+}
+
+// GET /api/messages/sources: what the Messages page cannot know from the
+// status and the routes of each app.
+export interface MessageSourcesResult {
+  // Company sign-in paused the member: no app is connected.
+  paused: boolean;
+  // One for each app or bot that the member has.
+  sources: {
+    // As MessageLogItem.source.
+    id: string;
+    // The newest message seen, also of a chat with no agent. Epoch ms.
+    lastAt?: number;
+    // The chats that have no route; absent while the app has not listed them.
+    others?: number;
+  }[];
+  // The agents of the member's live routes that cannot run now.
+  agents: (AgentStuck & { agentId: string; waiting: number })[];
+  // The rows of the last MESSAGES_LOST_MS, without the messages that somebody
+  // took out of the queue ("removed").
+  lost: { refused: number; unreadable: number };
+}
+
+export const MESSAGES_LOST_MS = 24 * 60 * 60_000;
 
 export const MESSAGE_LOG_LIMIT_DEFAULT = 50;
 export const MESSAGE_LOG_LIMIT_MAX = 200;

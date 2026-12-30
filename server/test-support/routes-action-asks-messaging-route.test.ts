@@ -346,6 +346,9 @@ describe("a messaging-route ask at create", () => {
     whatsappRows(o, o.morganId, [
       waRow("r_1", GROUP, helper.id),
       waRow("r_2", CONTACT, helper.id),
+      waRow("r_3", "447700900777@s.whatsapp.net", helper.id, {
+        readOnly: true,
+      }),
     ]);
     const bad: [string, Record<string, unknown>][] = [
       ["no routeId", { kind: "messaging-route", set: { react: true } }],
@@ -366,6 +369,12 @@ describe("a messaging-route ask at create", () => {
       ["a bad WhatsApp trigger", step("r_1", { trigger: "everything" })],
       ["a switch not a boolean", step("d_1", { includeBots: "yes" })],
       ["a switch not a boolean", step("r_1", { ownMessages: 1 })],
+      ["both rights", step("r_1", { readOnly: true, sendDirect: true })],
+      ["a right not a boolean", step("r_1", { readOnly: "yes" })],
+      ["the server's own mark", step("r_1", { keepRight: true })],
+      // r_3 is Read only: this changes nothing, and the agent that asks for
+      // drafts must not read that it has them.
+      ["no direct on a Read only row", step("r_3", { sendDirect: false })],
       ["a prefix too long", step("d_1", { prefix: "x".repeat(41) })],
       ["a prefix on two lines", step("r_1", { prefix: "a\nb" })],
       ["an empty name", step("d_1", { name: "  " })],
@@ -496,6 +505,9 @@ describe("a messaging-route ask at create", () => {
         prefix: "[y]",
         ownMessages: true,
       }),
+      waRow("r_3", "447700900777@s.whatsapp.net", helper.id, {
+        readOnly: true,
+      }),
     ]);
     const done: [string, Record<string, unknown>][] = [
       ["d_1", { replyMode: "read" }],
@@ -516,6 +528,8 @@ describe("a messaging-route ask at create", () => {
       ["r_1", { trigger: "mention", sendDirect: false, ownMessages: false }],
       ["r_1", { prefix: "" }],
       ["r_2", { sendDirect: true, prefix: "[y]", ownMessages: true }],
+      ["r_2", { readOnly: false }],
+      ["r_3", { readOnly: true }],
     ];
     for (const [routeId, set] of done)
       expect({
@@ -536,6 +550,10 @@ describe("a messaging-route ask at create", () => {
       ["d_2", { trigger: "all", replyMode: "bot", react: false }],
       ["r_1", { trigger: "all" }],
       ["r_1", { sendDirect: true }],
+      ["r_1", { readOnly: true }],
+      ["r_2", { readOnly: true }],
+      ["r_3", { readOnly: false }],
+      ["r_3", { readOnly: false, sendDirect: false }],
       ["r_2", { sendDirect: true, prefix: "[y]", ownMessages: false }],
       // Every value equal, but the route is dead.
       ["d_3", { agentId: helper.id }],
@@ -668,6 +686,19 @@ describe("a messaging-route ask at run", () => {
       waRow("r_2", CONTACT, helper.id),
     );
     await closesDone(o, asker.id, off.id);
+
+    // Task eea114cc: Read only, and from there to drafts.
+    for (const [set, want] of [
+      [{ readOnly: true }, { readOnly: true }],
+      [{ readOnly: false, sendDirect: false }, {}],
+    ] as [Record<string, unknown>, Partial<WhatsAppRoute>][]) {
+      const entry = await opened(o, asker.id, step("r_2", set));
+      expect((await apply(o, o.morgan, entry.id)).status).toBeLessThan(300);
+      expect(waRowsOf(o, o.morganId)[1]).toEqual(
+        waRow("r_2", CONTACT, helper.id, want),
+      );
+      await closesDone(o, asker.id, entry.id);
+    }
   });
 
   it("refuses Apply on a route deleted since the create: nothing written, the ask stays open", async () => {

@@ -1,7 +1,8 @@
 // WhatsApp replies (task d03a61d8, slice 2b): an agent replies to a contact
-// row. By default the reply is a draft, an ask to the row's member, and only
-// the member's Send answer sends it. On a row where the member turned the Send
-// step off (sendDirect, task 70fae82c), the reply goes out at once.
+// row. The row's right decides: with neither flag the reply is a draft, an ask
+// to the row's member, and only the member's Send answer sends it; with
+// sendDirect (task 70fae82c) it goes out at once; with readOnly (task
+// eea114cc) it is 409 messaging_read_only.
 //
 // Files (task 7ba3ea5d): at most WHATSAPP_FILES_MAX paths and
 // WHATSAPP_FILES_MAX_BYTES together, taken as server/messaging/reply-files.ts
@@ -203,7 +204,7 @@ function sendError(
       code: "messaging_not_linked",
       error:
         what === "reply"
-          ? "WhatsApp is not connected. Check Integrations › Messaging, then send again."
+          ? "WhatsApp is not connected. Check Integrations › Messages, then send again."
           : "WhatsApp is not connected right now. Try again in a few minutes, and tell the member if it still fails.",
     };
   return {
@@ -382,6 +383,13 @@ export function createWhatsAppReplies(
         // A failure of the policy core is a 500 with its code, never "dead".
         if (isPolicyFailure(problem)) return uncheckedRoute(problem);
         if (problem) return { ok: false, ...routeDead };
+        if (route.readOnly)
+          return {
+            ok: false,
+            status: 409,
+            code: "messaging_read_only",
+            error: "this route is read only: you cannot answer in WhatsApp",
+          };
         const capped = overCap(userId, route);
         if (capped) return capped;
         return { ok: true, userId, route, text, paths: field.paths };
@@ -569,6 +577,7 @@ export function createWhatsAppReplies(
         route.agentId !== entry.agentId ||
         route.dead ||
         problem ||
+        route.readOnly ||
         !agent
       )
         return refusedSendAnswer(

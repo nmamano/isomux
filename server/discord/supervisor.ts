@@ -177,6 +177,9 @@ export interface DiscordSupervisor {
   // Discord named the server at the session's start, and its list has not
   // come yet: the lists above do not have it.
   guildAwaited(botId: string, guildId: string): boolean;
+  // The time (ms) of the newest message the bot saw in this run of the server,
+  // in any channel. Undefined when none.
+  lastMessageAt(userId: string, botId: string): number | undefined;
   // The live view of a bot for the inbound path.
   view(userId: string, botId: string): DiscordBotView | null;
   // The text with every stored token removed.
@@ -235,6 +238,12 @@ interface BotRecord {
   userId: string;
   stored: StoredBot;
   status: DiscordBotStatus;
+  // When the contact ended (DiscordBotStatus.since): from the first loss until
+  // the bot is connected again. Null before the first contact, and after a
+  // new token.
+  lostAt: number | null;
+  // The time of the newest message seen (lastMessageAt).
+  newestMessageAt?: number;
   child: ChildRecord | null;
   restartTimer: unknown;
   // Failure times within DISCORD_FAILURE_WINDOW_MS.
@@ -266,7 +275,7 @@ function seenGuilds(r: BotRecord): DiscordGuildSeen[] | null {
 
 const recordKey = (userId: string, botId: string) => `${userId}\n${botId}`;
 
-const INTEGRATIONS_HINT = "To connect it again, open Integrations › Messaging.";
+const INTEGRATIONS_HINT = "To connect it again, open Integrations › Messages.";
 
 // The page body's first sentence per reason, for the bot `name`.
 const DEAD_TEXT: Record<DiscordBotReason, (name: string) => string> = {
@@ -327,8 +336,14 @@ export function createDiscordSupervisor(
     );
   }
 
+  // Adds `since` to a status that has it: the one place that keeps the time.
   function setStatus(r: BotRecord, status: DiscordBotStatus): void {
-    r.status = status;
+    if (status.state === "connected") r.lostAt = null;
+    else if (r.status.state === "connected") r.lostAt = clock.now();
+    r.status =
+      status.state === "connected" || r.lostAt === null
+        ? status
+        : { ...status, since: r.lostAt };
     emit(r.userId);
   }
 
@@ -451,6 +466,11 @@ export function createDiscordSupervisor(
         if (r.status.state !== "connected")
           setStatus(r, { state: "connected" });
         return;
+      case "lost":
+        // The child tries again by itself. A dead bot stays dead.
+        if (r.status.state === "connected")
+          setStatus(r, { state: "connecting" });
+        return;
       case "guild": {
         if (!r.guilds) return;
         // After a server outage the session already has the server.
@@ -522,6 +542,7 @@ export function createDiscordSupervisor(
         console.log(`[discord] ${redact(event.text)}`);
         return;
       case "message":
+        r.newestMessageAt = Math.max(event.ts, r.newestMessageAt ?? event.ts);
         hook("a Discord message", (h) =>
           h.onMessage(r.userId, r.stored.id, event),
         );
@@ -614,6 +635,7 @@ export function createDiscordSupervisor(
       userId,
       stored,
       status: { state: "connecting" },
+      lostAt: null,
       child: null,
       restartTimer: null,
       failures: [],
@@ -716,7 +738,9 @@ export function createDiscordSupervisor(
       r.phase = { kind: "running" };
       r.failures = [];
       refreshPatterns();
-      setStatus(r, { state: "connecting" });
+      r.status = { state: "connecting" };
+      r.lostAt = null;
+      setStatus(r, r.status);
       start(r);
     } finally {
       // After a failed save it is resolved already, and this does nothing.
@@ -952,6 +976,9 @@ export function createDiscordSupervisor(
       [...bots.values()]
         .find((b) => b.stored.id === botId)
         ?.guilds?.get(guildId) === "awaited",
+
+    lastMessageAt: (userId, botId) =>
+      bots.get(recordKey(userId, botId))?.newestMessageAt,
 
     view(userId, botId) {
       const r = bots.get(recordKey(userId, botId));

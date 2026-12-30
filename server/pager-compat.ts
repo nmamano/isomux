@@ -168,7 +168,7 @@ function pageSource(entry: AskEntry, deps: PagerCompatDeps): PagerSource {
   if (entry.office)
     return {
       kind: "office",
-      feature: entry.office.feature as "whatsapp" | "discord",
+      feature: entry.office.feature as "whatsapp" | "discord" | "telegram",
       name: entry.office.name,
       roomId: null,
     };

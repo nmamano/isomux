@@ -1945,7 +1945,117 @@ Coses que pots fer per ell:
   "integrations.tabs.variables": "Variables",
   "integrations.tabs.browser": "Ús del navegador",
   "integrations.tabs.computer": "Ús de l'ordinador",
-  "integrations.tabs.messaging": "Missatgeria",
+  "integrations.tabs.messages": "Missatges",
+  "integrations.messages.tab.chats": "Xats",
+  "integrations.messages.tab.log": "Registre",
+  "integrations.messages.state.lost": "Sense connexió",
+  "integrations.messages.state.paused": "En pausa",
+  "integrations.messages.paused":
+    "L'inici de sessió de la teva empresa està en pausa, així que les teves aplicacions no estan connectades. Torna a iniciar sessió amb la teva empresa.",
+  "integrations.messages.noContact": "Sense contacte des de {time}",
+  "integrations.messages.lastMessage": "Últim missatge: {time}",
+  "integrations.messages.right": "Permisos",
+  "integrations.messages.right.read": "Només lectura",
+  "integrations.messages.right.draft": "Esborranys per aprovar",
+  "integrations.messages.right.auto": "Envia pel seu compte",
+  "integrations.messages.right.keep":
+    "Es queda com està. Un xat nou comença en Només lectura.",
+  "integrations.messages.rightIn": "Què pot fer l'agent a {chat}",
+  "integrations.messages.startsAs": "Comença en",
+  "integrations.messages.autoHint":
+    "Les respostes s'envien tan bon punt l'agent les escriu.",
+  "integrations.messages.autoYes": "Deixar que enviï",
+  "integrations.messages.others.one": "{count} xat més no va a cap agent.",
+  "integrations.messages.others.other": "{count} xats més no van a cap agent.",
+  "integrations.messages.attention": "Requereix atenció",
+  "integrations.messages.attention.down": "{app} no està connectat",
+  "integrations.messages.attention.retry":
+    "Isomux ho torna a provar pel seu compte.",
+  "integrations.messages.attention.since": "Sense contacte des de {time}.",
+  "integrations.messages.attention.route": "{chat} no arriba a cap agent",
+  "integrations.messages.attention.unseen":
+    "{reason}. Isomux no veu els seus missatges.",
+  "integrations.messages.attention.agent.stopped": "{agent} està aturat",
+  "integrations.messages.attention.agent.signedOut":
+    "{agent} no té la sessió iniciada",
+  "integrations.messages.attention.agent.usageLimit":
+    "{agent} ha arribat a un límit d'ús",
+  "integrations.messages.attention.agent.error":
+    "{agent} s'ha aturat amb un error",
+  "integrations.messages.attention.waiting.one": "{count} missatge l'espera.",
+  "integrations.messages.attention.waiting.other":
+    "{count} missatges l'esperen.",
+  "integrations.messages.attention.willWait":
+    "Els missatges nous esperen fins que pugui funcionar.",
+  "integrations.messages.attention.until": "Continua a les {time}.",
+  "integrations.messages.attention.lost.one": "{count} missatge no ha arribat",
+  "integrations.messages.attention.lost.other":
+    "{count} missatges no han arribat",
+  "integrations.messages.attention.dropped":
+    "En les últimes 24 hores: {refused} descartats",
+  "integrations.messages.attention.unreadable":
+    "En les últimes 24 hores: {unreadable} il·legibles",
+  "integrations.messages.attention.droppedAndUnreadable":
+    "En les últimes 24 hores: {refused} descartats, {unreadable} il·legibles",
+  "integrations.messages.attention.show": "Mostrar",
+  "integrations.messages.go.inbox": "Obrir la safata",
+  "integrations.messages.go.app": "Obrir {app}",
+  "integrations.messages.go.agent": "Obrir l'agent",
+  "integrations.messages.log.show": "Mostrar",
+  "integrations.messages.log.problems": "Problemes",
+  "integrations.messages.log.all": "Tots",
+  "integrations.messages.log.source": "Aplicació",
+  "integrations.messages.log.allSources": "Totes les aplicacions",
+  "integrations.messages.log.more": "Mostrar-ne més",
+  "integrations.messages.log.empty": "Encara no hi ha missatges.",
+  "integrations.messages.log.noProblems": "No hi ha problemes.",
+  "integrations.messages.log.foot":
+    "Isomux no pot mostrar un missatge que l'aplicació no li ha donat mai.",
+  "integrations.messages.log.today": "Avui",
+  "integrations.messages.log.yesterday": "Ahir",
+  "integrations.messages.result.waiting": "En espera",
+  "integrations.messages.result.delivered": "Lliurat",
+  "integrations.messages.result.refused": "Descartat",
+  "integrations.messages.result.skipped": "Omès",
+  "integrations.messages.result.context": "Només context",
+  "integrations.messages.result.missed": "Missatges perduts",
+  "integrations.messages.result.unreadable": "Il·legible",
+  "integrations.messages.answer.draft": "Esborrany a la teva safata",
+  "integrations.messages.answer.sent": "Respost pel seu compte",
+  "integrations.messages.answer.approved": "Respost, ho vas aprovar",
+  "integrations.messages.answer.unknown":
+    "Pot ser que la resposta s'hagi enviat",
+  "integrations.messages.reasonUntil": "{reason} fins a {time}",
+  "integrations.messages.reason.noMention": "Sense menció",
+  "integrations.messages.reason.bot": "D'un altre bot",
+  "integrations.messages.reason.tooOld": "De fa més de 24 hores",
+  "integrations.messages.reason.downloadFailed": "El fitxer no s'ha baixat",
+  "integrations.messages.reason.tooLarge": "El fitxer és massa gran",
+  "integrations.messages.reason.viewOnce": "Missatge de visualització única",
+  "integrations.messages.reason.unsupported":
+    "Isomux no pot llegir aquest tipus",
+  "integrations.messages.reason.readFailed": "Discord no ha respost",
+  "integrations.messages.reason.ageLimit": "De fa més de 24 hores",
+  "integrations.messages.reason.pageLimit": "Massa per llegir",
+  "integrations.messages.reason.queueFull":
+    "Hi havia massa missatges en espera",
+  "integrations.messages.reason.usageCap": "Topall d'ús assolit",
+  "integrations.messages.reason.stopped": "L'agent estava aturat",
+  "integrations.messages.reason.agentGone": "L'agent ja no existia",
+  "integrations.messages.reason.removed": "S'ha tret de la cua",
+  "integrations.messages.reason.killed": "L'agent s'ha eliminat",
+  "integrations.messages.reason.routeGone": "El xat ja no tenia agent",
+  "integrations.messages.reason.paused":
+    "L'inici de sessió de la teva empresa estava en pausa",
+  "integrations.messages.reason.turnFailed": "El torn de l'agent ha fallat",
+  "integrations.messages.reason.restart": "Isomux s'ha reiniciat",
+  "integrations.messages.reason.error": "Alguna cosa ha anat malament",
+  "integrations.messages.reason.gathering": "Isomux n'espera més",
+  "integrations.messages.reason.busy": "L'agent està ocupat",
+  "integrations.messages.reason.signedOut": "L'agent no té la sessió iniciada",
+  "integrations.messages.reason.usageLimit": "Límit d'ús",
+  "integrations.messages.reason.onHold": "La cua està en espera",
+  "integrations.messages.reason.agentError": "L'agent s'ha aturat amb un error",
   "integrations.whatsapp.link": "Vincula amb un codi QR",
   "integrations.whatsapp.linkAgain": "Torna a vincular",
   "integrations.whatsapp.useCode": "Fes servir un codi de vinculació",
@@ -1960,9 +2070,6 @@ Coses que pots fer per ell:
   "integrations.whatsapp.codeSteps":
     "Al WhatsApp del telèfon, obre Dispositius vinculats › Vincula un dispositiu › Vincula amb el número de telèfon i escriu aquest codi.",
   "integrations.whatsapp.qrAlt": "Codi QR per vincular WhatsApp",
-  "integrations.whatsapp.linkedAs": "Vinculat com a {phone}",
-  "integrations.whatsapp.connected": "Connectat",
-  "integrations.whatsapp.connecting": "Connectant",
   "integrations.whatsapp.unlink": "Desvincula",
   "integrations.whatsapp.reason.linkExpired":
     "La vinculació no s'ha completat.",
@@ -1980,9 +2087,6 @@ Coses que pots fer per ell:
     "Espera un minut abans de demanar un altre codi.",
   "integrations.whatsapp.error.failed":
     "Alguna cosa ha fallat. Torna-ho a provar.",
-  "integrations.whatsapp.rows.title": "Xats",
-  "integrations.whatsapp.rows.hint":
-    "Els missatges d’aquests xats van a l’agent que triïs.",
   "integrations.whatsapp.rows.empty": "Encara no hi ha xats.",
   "integrations.whatsapp.rows.add": "Afegeix un xat",
   "integrations.whatsapp.rows.save": "Afegeix",
@@ -2006,8 +2110,6 @@ Coses que pots fer per ell:
   "integrations.whatsapp.rows.group": "Grup",
   "integrations.whatsapp.rows.shellWarning":
     "Aquest agent té una shell. Qualsevol persona d’aquest xat li pot demanar que executi ordres.",
-  "integrations.whatsapp.rows.waitForSend":
-    "Les respostes esperen que toqui Send",
   "integrations.whatsapp.rows.directHint":
     "Les respostes surten del teu WhatsApp tan bon punt l’agent les escriu.",
   "integrations.whatsapp.rows.ownMessages": "Els meus missatges van a l’agent",
@@ -2017,7 +2119,6 @@ Coses que pots fer per ell:
   "integrations.whatsapp.rows.prefix": "Prefix",
   "integrations.whatsapp.rows.prefixHint":
     'Text abans de cada resposta, com ara "[Agent]:".',
-  "integrations.whatsapp.rows.direct": "Envia a l’instant",
   "integrations.whatsapp.rows.dead.agentGone": "Agent eliminat",
   "integrations.whatsapp.rows.dead.agentNotYours": "Ja no és el teu agent",
   "integrations.whatsapp.rows.dead.agentChatOnly": "L’agent té accés Xat",
@@ -2051,13 +2152,6 @@ Coses que pots fer per ell:
     "Un altre membre ha connectat aquest bot.",
   "integrations.discord.error.botsMax":
     "Pots connectar com a màxim {max} bots.",
-  "integrations.discord.routes.title": "Rutes",
-  "integrations.discord.routes.hint":
-    "Els missatges d'aquests llocs van a l'agent que triïs.",
-  "integrations.discord.routes.empty": "Encara no hi ha rutes.",
-  "integrations.discord.routes.add": "Afegeix una ruta",
-  "integrations.discord.routes.save": "Afegeix",
-  "integrations.discord.routes.bot": "Bot",
   "integrations.discord.routes.guild": "Servidor",
   "integrations.discord.routes.guildPrompt": "Tria un servidor",
   "integrations.discord.routes.scope": "Lloc",
@@ -2075,11 +2169,6 @@ Coses que pots fer per ell:
   "integrations.discord.routes.trigger": "Missatges",
   "integrations.discord.routes.trigger.mention": "Només mencions del bot",
   "integrations.discord.routes.trigger.all": "Tots",
-  "integrations.discord.routes.replies": "Respostes",
-  "integrations.discord.routes.replies.bot": "Llegeix i respon com el bot",
-  "integrations.discord.routes.replies.read": "Només lectura",
-  "integrations.discord.routes.replies.ask":
-    "Les respostes esperen el meu Envia",
   "integrations.discord.routes.includeBots":
     "Els missatges de bots i webhooks van a l'agent",
   "integrations.discord.routes.react":
@@ -2098,8 +2187,6 @@ Coses que pots fer per ell:
     "Telegram ha rebutjat aquest token.",
   "integrations.telegram.error.checkFailed":
     "Telegram no ha pogut comprovar aquest token. Torna-ho a provar.",
-  "integrations.telegram.routes.hint":
-    "Els missatges d'aquests xats van a l'agent que triïs.",
   "integrations.telegram.routes.chat": "Xat",
   "integrations.telegram.routes.chatPrompt": "Tria un xat",
   "integrations.telegram.routes.noChats":
@@ -5606,9 +5693,9 @@ Coses que pots fer per ell:
   "systemEntries.queueFailed":
     "No s'ha pogut posar el missatge a la cua: {error}",
   "systemEntries.queueKept.notConfigured.one":
-    "S'ha conservat {count} missatge en cua. S'envia amb el pròxim missatge.",
+    "S'ha conservat {count} missatge en cua. S'envia després d'iniciar sessió o amb el pròxim missatge.",
   "systemEntries.queueKept.notConfigured.other":
-    "S'han conservat {count} missatges en cua. S'envien amb el pròxim missatge.",
+    "S'han conservat {count} missatges en cua. S'envien després d'iniciar sessió o amb el pròxim missatge.",
   "systemEntries.queueCarried.one":
     "S'ha mogut {count} missatge en cua a aquesta conversa.",
   "systemEntries.queueCarried.other":

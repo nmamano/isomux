@@ -18,10 +18,12 @@ export const DISCORD_APP = "discord";
 //   crash_loop    - the gateway kept failing and the server gave up paging
 export type DiscordBotReason = "token_invalid" | "intent_off" | "crash_loop";
 
+// since: when the contact ended, epoch ms. Absent before the first contact in
+// this run of the server.
 export type DiscordBotStatus =
-  | { state: "connecting" }
+  | { state: "connecting"; since?: number }
   | { state: "connected" }
-  | { state: "dead"; reason: DiscordBotReason };
+  | { state: "dead"; reason: DiscordBotReason; since?: number };
 
 // A connected bot as the member sees it. The token never leaves the server.
 export interface DiscordBot {
@@ -142,6 +144,7 @@ export interface DiscordRouteCreateReq {
   name: string;
   agentId: string;
   trigger?: DiscordRouteTrigger;
+  // Absent: "read".
   replyMode?: DiscordReplyMode;
   prefix?: string;
   includeBots?: boolean;

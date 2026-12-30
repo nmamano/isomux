@@ -1946,7 +1946,117 @@ Cosas que puedes hacer por él:
   "integrations.tabs.variables": "Variables",
   "integrations.tabs.browser": "Uso del navegador",
   "integrations.tabs.computer": "Uso del ordenador",
-  "integrations.tabs.messaging": "Mensajería",
+  "integrations.tabs.messages": "Mensajes",
+  "integrations.messages.tab.chats": "Chats",
+  "integrations.messages.tab.log": "Registro",
+  "integrations.messages.state.lost": "Sin conexión",
+  "integrations.messages.state.paused": "En pausa",
+  "integrations.messages.paused":
+    "El inicio de sesión de tu empresa está en pausa, así que tus aplicaciones no están conectadas. Vuelve a iniciar sesión con tu empresa.",
+  "integrations.messages.noContact": "Sin contacto desde {time}",
+  "integrations.messages.lastMessage": "Último mensaje: {time}",
+  "integrations.messages.right": "Permisos",
+  "integrations.messages.right.read": "Solo lectura",
+  "integrations.messages.right.draft": "Borradores para aprobar",
+  "integrations.messages.right.auto": "Envía por su cuenta",
+  "integrations.messages.right.keep":
+    "Se queda como está. Un chat nuevo empieza en Solo lectura.",
+  "integrations.messages.rightIn": "Qué puede hacer el agente en {chat}",
+  "integrations.messages.startsAs": "Empieza en",
+  "integrations.messages.autoHint":
+    "Las respuestas se envían en cuanto el agente las escribe.",
+  "integrations.messages.autoYes": "Dejar que envíe",
+  "integrations.messages.others.one": "{count} chat más no va a ningún agente.",
+  "integrations.messages.others.other":
+    "{count} chats más no van a ningún agente.",
+  "integrations.messages.attention": "Requiere atención",
+  "integrations.messages.attention.down": "{app} no está conectado",
+  "integrations.messages.attention.retry":
+    "Isomux lo intenta de nuevo por su cuenta.",
+  "integrations.messages.attention.since": "Sin contacto desde {time}.",
+  "integrations.messages.attention.route": "{chat} no llega a ningún agente",
+  "integrations.messages.attention.unseen":
+    "{reason}. Isomux no ve sus mensajes.",
+  "integrations.messages.attention.agent.stopped": "{agent} está detenido",
+  "integrations.messages.attention.agent.signedOut":
+    "{agent} no tiene sesión iniciada",
+  "integrations.messages.attention.agent.usageLimit":
+    "{agent} alcanzó un límite de uso",
+  "integrations.messages.attention.agent.error":
+    "{agent} se detuvo con un error",
+  "integrations.messages.attention.waiting.one": "{count} mensaje lo espera.",
+  "integrations.messages.attention.waiting.other":
+    "{count} mensajes lo esperan.",
+  "integrations.messages.attention.willWait":
+    "Los mensajes nuevos esperan hasta que pueda funcionar.",
+  "integrations.messages.attention.until": "Continúa a las {time}.",
+  "integrations.messages.attention.lost.one": "{count} mensaje no llegó",
+  "integrations.messages.attention.lost.other": "{count} mensajes no llegaron",
+  "integrations.messages.attention.dropped":
+    "En las últimas 24 horas: {refused} descartados",
+  "integrations.messages.attention.unreadable":
+    "En las últimas 24 horas: {unreadable} ilegibles",
+  "integrations.messages.attention.droppedAndUnreadable":
+    "En las últimas 24 horas: {refused} descartados, {unreadable} ilegibles",
+  "integrations.messages.attention.show": "Mostrar",
+  "integrations.messages.go.inbox": "Abrir la bandeja",
+  "integrations.messages.go.app": "Abrir {app}",
+  "integrations.messages.go.agent": "Abrir el agente",
+  "integrations.messages.log.show": "Mostrar",
+  "integrations.messages.log.problems": "Problemas",
+  "integrations.messages.log.all": "Todos",
+  "integrations.messages.log.source": "Aplicación",
+  "integrations.messages.log.allSources": "Todas las aplicaciones",
+  "integrations.messages.log.more": "Mostrar más",
+  "integrations.messages.log.empty": "Aún no hay mensajes.",
+  "integrations.messages.log.noProblems": "No hay problemas.",
+  "integrations.messages.log.foot":
+    "Isomux no puede mostrar un mensaje que la aplicación nunca le dio.",
+  "integrations.messages.log.today": "Hoy",
+  "integrations.messages.log.yesterday": "Ayer",
+  "integrations.messages.result.waiting": "En espera",
+  "integrations.messages.result.delivered": "Entregado",
+  "integrations.messages.result.refused": "Descartado",
+  "integrations.messages.result.skipped": "Omitido",
+  "integrations.messages.result.context": "Solo contexto",
+  "integrations.messages.result.missed": "Mensajes perdidos",
+  "integrations.messages.result.unreadable": "Ilegible",
+  "integrations.messages.answer.draft": "Borrador en tu bandeja",
+  "integrations.messages.answer.sent": "Respondido por su cuenta",
+  "integrations.messages.answer.approved": "Respondido, lo aprobaste",
+  "integrations.messages.answer.unknown":
+    "Puede que la respuesta se haya enviado",
+  "integrations.messages.reasonUntil": "{reason} hasta {time}",
+  "integrations.messages.reason.noMention": "Sin mención",
+  "integrations.messages.reason.bot": "De otro bot",
+  "integrations.messages.reason.tooOld": "De hace más de 24 horas",
+  "integrations.messages.reason.downloadFailed": "El archivo no se descargó",
+  "integrations.messages.reason.tooLarge": "El archivo es demasiado grande",
+  "integrations.messages.reason.viewOnce": "Mensaje de una sola visualización",
+  "integrations.messages.reason.unsupported": "Isomux no puede leer este tipo",
+  "integrations.messages.reason.readFailed": "Discord no respondió",
+  "integrations.messages.reason.ageLimit": "De hace más de 24 horas",
+  "integrations.messages.reason.pageLimit": "Demasiados para leer",
+  "integrations.messages.reason.queueFull":
+    "Había demasiados mensajes en espera",
+  "integrations.messages.reason.usageCap": "Tope de uso alcanzado",
+  "integrations.messages.reason.stopped": "El agente estaba detenido",
+  "integrations.messages.reason.agentGone": "El agente ya no existía",
+  "integrations.messages.reason.removed": "Se quitó de la cola",
+  "integrations.messages.reason.killed": "El agente se eliminó",
+  "integrations.messages.reason.routeGone": "El chat ya no tenía agente",
+  "integrations.messages.reason.paused":
+    "El inicio de sesión de tu empresa estaba en pausa",
+  "integrations.messages.reason.turnFailed": "El turno del agente falló",
+  "integrations.messages.reason.restart": "Isomux se reinició",
+  "integrations.messages.reason.error": "Algo salió mal",
+  "integrations.messages.reason.gathering": "Isomux espera más",
+  "integrations.messages.reason.busy": "El agente está ocupado",
+  "integrations.messages.reason.signedOut":
+    "El agente no tiene sesión iniciada",
+  "integrations.messages.reason.usageLimit": "Límite de uso",
+  "integrations.messages.reason.onHold": "La cola está en espera",
+  "integrations.messages.reason.agentError": "El agente se detuvo con un error",
   "integrations.whatsapp.link": "Vincular con un código QR",
   "integrations.whatsapp.linkAgain": "Volver a vincular",
   "integrations.whatsapp.useCode": "Usar un código de vinculación",
@@ -1961,9 +2071,6 @@ Cosas que puedes hacer por él:
   "integrations.whatsapp.codeSteps":
     "En WhatsApp en tu teléfono, abre Dispositivos vinculados › Vincular un dispositivo › Vincular con el número de teléfono y escribe este código.",
   "integrations.whatsapp.qrAlt": "Código QR para vincular WhatsApp",
-  "integrations.whatsapp.linkedAs": "Vinculado como {phone}",
-  "integrations.whatsapp.connected": "Conectado",
-  "integrations.whatsapp.connecting": "Conectando",
   "integrations.whatsapp.unlink": "Desvincular",
   "integrations.whatsapp.reason.linkExpired": "La vinculación no terminó.",
   "integrations.whatsapp.reason.installFailed":
@@ -1979,9 +2086,6 @@ Cosas que puedes hacer por él:
   "integrations.whatsapp.error.tooSoon":
     "Espera un minuto antes de pedir otro código.",
   "integrations.whatsapp.error.failed": "Algo salió mal. Vuelve a intentarlo.",
-  "integrations.whatsapp.rows.title": "Chats",
-  "integrations.whatsapp.rows.hint":
-    "Los mensajes de estos chats van al agente que elijas.",
   "integrations.whatsapp.rows.empty": "Aún no hay chats.",
   "integrations.whatsapp.rows.add": "Añadir un chat",
   "integrations.whatsapp.rows.save": "Añadir",
@@ -2005,8 +2109,6 @@ Cosas que puedes hacer por él:
   "integrations.whatsapp.rows.group": "Grupo",
   "integrations.whatsapp.rows.shellWarning":
     "Este agente tiene una shell. Cualquiera en este chat puede pedirle que ejecute comandos.",
-  "integrations.whatsapp.rows.waitForSend":
-    "Las respuestas esperan a que toque Send",
   "integrations.whatsapp.rows.directHint":
     "Las respuestas salen de tu WhatsApp en cuanto el agente las escribe.",
   "integrations.whatsapp.rows.ownMessages": "Mis mensajes van al agente",
@@ -2016,7 +2118,6 @@ Cosas que puedes hacer por él:
   "integrations.whatsapp.rows.prefix": "Prefijo",
   "integrations.whatsapp.rows.prefixHint":
     'Texto antes de cada respuesta, como "[Agente]:".',
-  "integrations.whatsapp.rows.direct": "Envía al instante",
   "integrations.whatsapp.rows.dead.agentGone": "Agente eliminado",
   "integrations.whatsapp.rows.dead.agentNotYours": "Ya no es tu agente",
   "integrations.whatsapp.rows.dead.agentChatOnly":
@@ -2049,13 +2150,6 @@ Cosas que puedes hacer por él:
   "integrations.discord.error.botTaken": "Otro miembro conectó este bot.",
   "integrations.discord.error.botsMax":
     "Puedes conectar como máximo {max} bots.",
-  "integrations.discord.routes.title": "Rutas",
-  "integrations.discord.routes.hint":
-    "Los mensajes de estos lugares van al agente que elijas.",
-  "integrations.discord.routes.empty": "Aún no hay rutas.",
-  "integrations.discord.routes.add": "Añadir una ruta",
-  "integrations.discord.routes.save": "Añadir",
-  "integrations.discord.routes.bot": "Bot",
   "integrations.discord.routes.guild": "Servidor",
   "integrations.discord.routes.guildPrompt": "Elige un servidor",
   "integrations.discord.routes.scope": "Lugar",
@@ -2074,10 +2168,6 @@ Cosas que puedes hacer por él:
   "integrations.discord.routes.trigger": "Mensajes",
   "integrations.discord.routes.trigger.mention": "Solo menciones del bot",
   "integrations.discord.routes.trigger.all": "Todos",
-  "integrations.discord.routes.replies": "Respuestas",
-  "integrations.discord.routes.replies.bot": "Leer y responder como el bot",
-  "integrations.discord.routes.replies.read": "Solo lectura",
-  "integrations.discord.routes.replies.ask": "Las respuestas esperan mi Enviar",
   "integrations.discord.routes.includeBots":
     "Los mensajes de bots y webhooks van al agente",
   "integrations.discord.routes.react":
@@ -2095,8 +2185,6 @@ Cosas que puedes hacer por él:
   "integrations.telegram.error.tokenRefused": "Telegram rechazó este token.",
   "integrations.telegram.error.checkFailed":
     "Telegram no pudo comprobar este token. Inténtalo de nuevo.",
-  "integrations.telegram.routes.hint":
-    "Los mensajes de estos chats van al agente que elijas.",
   "integrations.telegram.routes.chat": "Chat",
   "integrations.telegram.routes.chatPrompt": "Elige un chat",
   "integrations.telegram.routes.noChats":
@@ -5600,9 +5688,9 @@ Cosas que puedes hacer por él:
     "No se pudo iniciar la sesión: {error}\nEscribe /clear para empezar de cero, o /resume para elegir otra sesión.",
   "systemEntries.queueFailed": "No se pudo encolar el mensaje: {error}",
   "systemEntries.queueKept.notConfigured.one":
-    "Se conservó {count} mensaje en cola. Se envía con el próximo mensaje.",
+    "Se conservó {count} mensaje en cola. Se envía tras iniciar sesión o con el próximo mensaje.",
   "systemEntries.queueKept.notConfigured.other":
-    "Se conservaron {count} mensajes en cola. Se envían con el próximo mensaje.",
+    "Se conservaron {count} mensajes en cola. Se envían tras iniciar sesión o con el próximo mensaje.",
   "systemEntries.queueCarried.one":
     "Se movió {count} mensaje en cola a esta conversación.",
   "systemEntries.queueCarried.other":

@@ -406,6 +406,7 @@ export function createWhatsAppInbound(
       routeName: route.name,
       memberName: deps.memberName(p.userId),
       direct: route.sendDirect === true,
+      readOnly: route.readOnly === true,
       lines: lines.map((l) => ({
         from: l.from,
         text: l.text,

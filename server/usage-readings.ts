@@ -161,6 +161,8 @@ export interface UsageReadingsDeps {
     kind: LogEntry["kind"],
     content: LogText,
   ) => void;
+  // A sign-in in the folder that the agent runs on.
+  signInChanged: (agentId: string, managed: ManagedAgent) => void;
 }
 
 export function createUsageReadings(deps: UsageReadingsDeps) {
@@ -678,20 +680,23 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
 
   // A sign-in or sign-out at `dir` (ProviderAccountManager.onAccountChanged):
   // the directory may now hold another account, so no reading taken before
-  // is its. A personal one also moves the member's next sessions.
+  // is its. A personal one also moves the member's next sessions. signedIn:
+  // the directory has a sign-in now.
   function providerAccountChanged(
     provider: ProviderAccountProvider,
     dir: string,
+    signedIn = true,
   ): void {
     for (const key of [...accountUsage.keys()])
       if (usageKeyOnDirectory(key, provider, dir)) accountUsage.delete(key);
-    for (const managed of agents.values()) {
+    for (const [agentId, managed] of agents) {
       forgetIdleAccount(managed);
       const key = syncUsageKey(managed);
       refreshSignIn(managed);
       if (key === null || !usageKeyOnDirectory(key, provider, dir)) continue;
       managed.subscriptionGen++;
       clearSubscriptionUsage(managed);
+      if (signedIn) deps.signInChanged(agentId, managed);
     }
   }
 

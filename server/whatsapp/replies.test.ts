@@ -139,8 +139,10 @@ function harness() {
       memberName: () => "Morgan",
       now: () => clock.t,
     });
-  const mom = routes.create(U, { chat: MOM, name: "Mom", agentId: "agent-a" });
-  const dad = routes.create(U, { chat: DAD, name: "Dad", agentId: "agent-a" });
+  // Drafts: sendDirect false names the right.
+  const drafts = { agentId: "agent-a", sendDirect: false };
+  const mom = routes.create(U, { chat: MOM, name: "Mom", ...drafts });
+  const dad = routes.create(U, { chat: DAD, name: "Dad", ...drafts });
   if (!mom.ok || !dad.ok) throw new Error("rows not made");
   return {
     root,
@@ -523,6 +525,10 @@ describe("whatsapp replies: the member's answer", () => {
           }),
       ],
       ["agent gone", (h) => void h.agents.delete("agent-a")],
+      [
+        "row Read only",
+        (h) => void h.routes.update(U, h.momId, { readOnly: true }),
+      ],
     ];
     for (const [label, change] of changes) {
       const h = harness();
@@ -1290,6 +1296,41 @@ describe("whatsapp replies: read", () => {
       409,
       "messaging_route_dead",
     ]);
+  });
+});
+
+// Task eea114cc: the agent reads the chat and cannot answer in it.
+describe("whatsapp replies: a Read only row", () => {
+  it("a reply is 409 messaging_read_only, with no draft and no send; a read still gives the chat; the member's change takes effect at the next reply", async () => {
+    const h = harness();
+    const got = async () => {
+      const r = await h.replies.reply("agent-a", h.momId, "hi");
+      return r.ok ? ("askId" in r ? "draft" : "sent") : `${r.status} ${r.code}`;
+    };
+    openChatLog(h.root, U, MOM).append({
+      id: "A1",
+      ts: 1,
+      from: "Mom",
+      fromMe: false,
+      text: "are you there?",
+    });
+    h.routes.update(U, h.momId, { readOnly: true });
+    expect(await got()).toBe("409 messaging_read_only");
+    expect([h.asks.listAll(), h.sends]).toEqual([[], []]);
+    const read = h.replies.read("agent-a", h.momId, "5");
+    expect(read.ok && read.messages.map((m) => m.text)).toEqual([
+      "are you there?",
+    ]);
+    // Another agent still learns nothing of the row.
+    const other = await h.replies.reply("agent-std", h.momId, "hi");
+    expect(other.ok === false && other.status).toBe(404);
+    h.routes.update(U, h.momId, { readOnly: false });
+    expect(await got()).toBe("draft");
+    h.routes.update(U, h.momId, { sendDirect: true });
+    expect(await got()).toBe("sent");
+    h.routes.update(U, h.momId, { readOnly: true });
+    expect(await got()).toBe("409 messaging_read_only");
+    expect(h.sends).toHaveLength(1);
   });
 });
 

@@ -15,6 +15,7 @@ import { getUserByName } from "../users.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
 import { readRoutes, writeRoutes } from "../whatsapp/routes-store.ts";
 import { openChatLog } from "../whatsapp/chat-log.ts";
+import { writeLink } from "../whatsapp/store.ts";
 
 let server: TestServer | null = null;
 afterEach(async () => {
@@ -428,6 +429,68 @@ describe("send at once (task 70fae82c)", () => {
       ((await sent.json()) as { error?: { code?: string } }).error?.code,
     ).toBe("messaging_not_linked");
     expect((await api(srv, "/api/asks", owner.rawSessionId)).body).toEqual([]);
+  });
+});
+
+// Task eea114cc: the rules of the three rights are in
+// server/whatsapp/routes.test.ts; here, that each field reaches them.
+describe("the right of a row", () => {
+  it("a new row that names no right is Read only; readOnly and sendDirect reach the row on an add and on a change, and both on are 400", async () => {
+    const srv = (server = await startTestServer());
+    const owner = await srv.seedOwner("Morgan");
+    const ownerId = getUserByName(owner.username)!.id;
+    const helper = await srv.agentManager.spawn(
+      "Helper",
+      srv.workDir,
+      "default",
+      undefined,
+      undefined,
+      srv.agentManager.getRooms()[0].id,
+      undefined,
+      undefined,
+      undefined,
+      owner.username,
+      "claude",
+      undefined,
+      ownerId,
+    );
+    if (!helper) throw new Error("spawn failed");
+    writeLink(srv.stateRoot, ownerId, { phone: "447700900111", linkedAt: 1 });
+    const send = async (method: string, path: string, body: object) =>
+      (
+        await api(srv, `/api/whatsapp/routes${path}`, owner.rawSessionId, {
+          method,
+          body,
+        })
+      ).status;
+    let n = 0;
+    const add = (right: object) =>
+      send("POST", "", {
+        phone: `44770090012${++n}`,
+        name: `Contact ${n}`,
+        agentId: helper.id,
+        ...right,
+      });
+    const rights = () =>
+      readRoutes(srv.stateRoot, ownerId).routes.map((r) => [
+        r.name,
+        r.readOnly === true,
+        r.sendDirect === true,
+      ]);
+    for (const right of [{}, { readOnly: false }, { sendDirect: true }])
+      expect([right, (await add(right)) < 300]).toEqual([right, true]);
+    expect(await add({ readOnly: true, sendDirect: true })).toBe(400);
+    expect(rights()).toEqual([
+      ["Contact 1", true, false],
+      ["Contact 2", false, false],
+      ["Contact 3", false, true],
+    ]);
+    const { id } = readRoutes(srv.stateRoot, ownerId).routes[2];
+    expect(
+      await send("PATCH", `/${id}`, { readOnly: true, sendDirect: true }),
+    ).toBe(400);
+    expect(await send("PATCH", `/${id}`, { readOnly: true })).toBe(200);
+    expect(rights()[2]).toEqual(["Contact 3", true, false]);
   });
 });
 

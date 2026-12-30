@@ -28,7 +28,7 @@
     {
       "path": "server/whatsapp/replies.ts",
       "symbols": {
-        "createWhatsAppReplies": "6bd055849deb39f7d64d26015e7d106fa6472e0f98809c88da867393ac747d97",
+        "createWhatsAppReplies": "d24a00199211f4c5954195fae0fa77d3e970c0735b341f1b4307386203944358",
         "isWhatsAppSendAnswer": "cd70fa717f2631e97d26cfd445d816db31939c0d63ac1b4f91ba509965cbb559"
       }
     },
@@ -42,19 +42,19 @@
     {
       "path": "server/whatsapp/routes.ts",
       "symbols": {
-        "createWhatsAppRoutes": "e944c46f4a687389e98f8ca3139faf48e00b275f366d0a1ae846252fcb27328e"
+        "createWhatsAppRoutes": "f116aec76f2f963b9785621660751bce6a1edb87425b6fa5578e00ba5dae6da3"
       }
     },
     {
       "path": "server/discord/routes.ts",
       "symbols": {
-        "createDiscordRoutes": "cc8152d58aab732cb6e2b53db0330742af165a0fd2b8d1b18a4d192f975ebbb5"
+        "createDiscordRoutes": "c2277486f5a270c2b66e6db9f8a517d238d20677bb760f077f1e839b5e436e52"
       }
     },
     {
       "path": "server/whatsapp/inbound.ts",
       "symbols": {
-        "createWhatsAppInbound": "57930cd888b001f0b22058c65bd579a6cbfa5dd6891b96d6385395b165535c75"
+        "createWhatsAppInbound": "b8f66bf4029061cabc9c5b6564059bcca43a2cca12b4584e76856c456b56a256"
       }
     },
     {
@@ -72,13 +72,13 @@
     {
       "path": "server/telegram/routes.ts",
       "symbols": {
-        "createTelegramRoutes": "43852694691f6f55ff560c4ee28cc229d039916030cee80dc8f0c72ea1d001f0"
+        "createTelegramRoutes": "13f15d2501186e638aa5720742f215fe16db443b46579c1a4382ca3092df4839"
       }
     },
     {
       "path": "server/telegram/transport.ts",
       "symbols": {
-        "createTelegramPollLoop": "600d206787db167626381ea4f8fe1b9b2b385e932dbefd474f18e324dd4e1990"
+        "createTelegramPollLoop": "95e255b0f4bc076f829f5824a69a5adc8a7cb098f401a3b64c701ab0e8cee8e9"
       }
     },
     {
@@ -91,7 +91,7 @@
     {
       "path": "server/telegram/supervisor.ts",
       "symbols": {
-        "createTelegramSupervisor": "3c229b231b2e333acc19a51ca795c36159c36edf701db6fc4655112b05cba75d"
+        "createTelegramSupervisor": "3e6d859d2dce9b2a8092a035eb9b49250764b2a4aca7707ef8bedbc19d3440ae"
       }
     },
     {
@@ -156,14 +156,14 @@
       "path": "server/discord/supervisor.ts",
       "symbols": {
         "createDiscordSupervisor.removeRecord": "57290faeb08cb5d47563a7c84a4404144df1efb37935680cde3a708eafd7d37b",
-        "createDiscordSupervisor.onEvent": "602b75524b26a1cb5f748382d60d02e863c958b3f0a6b6268c697893f66379d9",
+        "createDiscordSupervisor.onEvent": "c613a230c667976dc6d1933af53f2acc891532774d16873ab74d22ba63a35d3b",
         "createDiscordSupervisor.makeView": "6e8916d18c2454159f6daa3173e383031a810000b21d3dd818f3f1c841544d5a"
       }
     },
     {
       "path": "server/discord/gateway.ts",
       "symbols": {
-        "runGateway.dispatch": "e18079532da141b8228feb14b232f01b46fad7d37572fdc6c875ae7732354b58"
+        "runGateway.dispatch": "220134a4cd894d7eda1ca562e711aabddcff2ab2e2430250835b94978064eb4d"
       }
     },
     {

@@ -1,4 +1,4 @@
-// The Discord card of the Integrations Messaging tab (task 7fd44c30, slice
+// Discord on the Messages tab of Integrations (task 7fd44c30, slice
 // 3): the member connects their own bots by token, adds them to a server,
 // sees their live status, and routes a channel, a category or a whole server
 // to one of their agents. Rendered over a live reducer, so a discord_status
@@ -11,7 +11,7 @@ import { expectPortalLink } from "../test-support/discord-portal.ts";
 setUpDomTestFile();
 
 const { fireEvent, render, act } = await import("@testing-library/react");
-const { DiscordSection } = await import("./DiscordSection.tsx");
+const { MessagesPage } = await import("./MessagesPage.tsx");
 const { asMember, selfUserRecord, stateWithSelfUser } =
   await import("../test-support/language-fixture.tsx");
 const { getDiscordLayout, setDiscordLayout } =
@@ -120,6 +120,7 @@ let routesFail = false;
 
 beforeEach(() => {
   window.localStorage.removeItem("isomux-discord-layout");
+  window.localStorage.removeItem("isomux-messages-layout");
   bots = [];
   routes = [];
   guilds = {};
@@ -167,6 +168,18 @@ beforeEach(() => {
       routes = routes.filter((r) => !path.endsWith(`/${r.id}`));
       return undefined;
     }
+    // The other apps of the page: not connected.
+    if (method === "GET" && path === "/api/whatsapp")
+      return { state: "unlinked" };
+    if (method === "GET" && path === "/api/telegram") return null;
+    if (method === "GET" && path === "/api/messages/sources")
+      return {
+        paused: false,
+        sources: [],
+        agents: [],
+        lost: { refused: 0, unreadable: 0 },
+      };
+    if (method === "GET" && /^\/api\/(whatsapp|telegram)/.test(path)) return [];
     throw new Error(`unexpected ${method} ${path}`);
   });
 });
@@ -188,7 +201,7 @@ async function show(over: Partial<AppState> = {}) {
         }}
       >
         <LanguageProvider>
-          <DiscordSection />
+          <MessagesPage />
         </LanguageProvider>
       </DispatchCtx.Provider>
     </StateCtx.Provider>
@@ -216,7 +229,14 @@ async function show(over: Partial<AppState> = {}) {
     });
     await settle();
   };
-  return { view, push, q, all, click, state: () => state };
+  const stateOf = (id: string) =>
+    q(`[data-message-source="discord:${id}"]`)?.getAttribute(
+      "data-message-source-state",
+    ) ?? null;
+  // Opens what the Edit of a bot's head holds.
+  const manage = (id: string) =>
+    click(`[data-message-source-manage="discord:${id}"]`);
+  return { view, push, q, all, click, stateOf, manage, state: () => state };
 }
 
 type Shown = Awaited<ReturnType<typeof show>>;
@@ -252,14 +272,7 @@ function noToken(s: Shown, label: string) {
     inMarkup: s.view.container.innerHTML.includes(TOKEN),
   }).toEqual({ label, inMarkup: false });
 }
-// The Add buttons: the bot's outside the routes block, the route's inside.
-const addButtons = (s: Shown) => {
-  const adds = s.all("[data-integrations-add]");
-  return {
-    bot: adds.filter((a) => a.closest("[data-discord-routes]") === null),
-    route: adds.filter((a) => a.closest("[data-discord-routes]") !== null),
-  };
-};
+const addButtons = (s: Shown) => s.all("[data-integrations-add]");
 const live = (root: Element, selector: string) =>
   [...root.querySelectorAll(selector)].filter(
     (el) => el.closest("[data-reserved]") === null,
@@ -335,13 +348,12 @@ it("each refusal code has its own line, any other failure the generic one; the f
   expect(s.q("[data-discord-bot]")).toBeNull();
 });
 
-it("with a bot, connecting another sits behind its Add; Cancel leaves no token; at the cap there is no Add", async () => {
+it("with a bot, connecting another sits behind its Edit; Cancel leaves no token; at the cap there is no such button", async () => {
   bots = [bot(BOT)];
   const s = await show();
   expect(s.q("form[data-discord-connect-form]")).toBeNull();
-  const add = addButtons(s).bot;
-  expect(add).toHaveLength(1);
-  await s.click(add[0]);
+  await s.manage(BOT);
+  await s.click("[data-discord-connect-another]");
   await typeToken(s);
   await s.click("[data-discord-connect-cancel]");
   expect(s.q("form[data-discord-connect-form]")).toBeNull();
@@ -353,39 +365,38 @@ it("with a bot, connecting another sits behind its Add; Cancel leaves no token; 
   );
   const full = await show();
   expect(full.all("[data-discord-bot]")).toHaveLength(DISCORD_BOTS_MAX);
-  expect(addButtons(full).bot).toHaveLength(0);
+  await full.manage("1100000000000000001");
+  expect(full.q("[data-discord-disconnect]")).not.toBeNull();
+  expect(full.q("[data-discord-connect-another]")).toBeNull();
   expect(full.q("form[data-discord-connect-form]")).toBeNull();
 });
 
 // --- The bot rows ---
 
-it("each bot shows its state; a stopped one its reason and Connect again; every bot Disconnect and an invite link to add it to a server", async () => {
+it("each bot shows its state; a stopped one Connect again; behind the Edit, every bot has Disconnect, and one that runs an invite link to add it to a server", async () => {
   bots = [
     bot(BOT, { state: "connected" }),
     bot(BOT2, { state: "connecting" }),
     bot("1100000000000000003", { state: "dead", reason: "intent_off" }),
   ];
   const s = await show();
-  const stateOf = (id: string) =>
-    s
-      .q(`[data-discord-bot="${id}"] [data-discord-bot-state]`)
-      ?.getAttribute("data-discord-bot-state") ?? null;
-  expect([stateOf(BOT), stateOf(BOT2), stateOf("1100000000000000003")]).toEqual(
-    ["connected", "connecting", "dead"],
-  );
-  expect(
-    s
-      .all("[data-discord-bot-reason]")
-      .map((e) => e.getAttribute("data-discord-bot-reason")),
-  ).toEqual(["intent_off"]);
+  const DEAD = "1100000000000000003";
+  expect([BOT, BOT2, DEAD].map(s.stateOf)).toEqual([
+    "connected",
+    "connecting",
+    "dead",
+  ]);
   expect(
     s
       .all("[data-discord-reconnect]")
       .map((e) => e.getAttribute("data-discord-reconnect")),
-  ).toEqual(["1100000000000000003"]);
-  expect(s.all("[data-discord-disconnect]")).toHaveLength(3);
+  ).toEqual([DEAD]);
+  await s.manage(DEAD);
+  expect(s.q(`[data-discord-disconnect="${DEAD}"]`)).not.toBeNull();
 
   for (const id of [BOT, BOT2]) {
+    await s.manage(id);
+    expect(s.q(`[data-discord-disconnect="${id}"]`)).not.toBeNull();
     const link = s.q(`a[data-discord-invite="${id}"]`);
     expect({ id, link: link !== null }).toEqual({ id, link: true });
     const url = new URL(link!.getAttribute("href") ?? "");
@@ -407,9 +418,10 @@ it("the reason lines differ per reason", async () => {
     bot(`110000000000000000${i + 1}`, { state: "dead", reason }),
   );
   const s = await show();
-  const lines = reasons.map(
-    (r) => s.q(`[data-discord-bot-reason="${r}"]`)?.textContent ?? "",
-  );
+  const lines = s
+    .all("[data-messages-attention-row=source]")
+    .map((row) => row.textContent!.replace(/Bot \d/, ""));
+  expect(lines.length).toBe(3);
   expect(lines.every((l) => l.length > 0)).toBe(true);
   expect(new Set(lines).size).toBe(3);
 });
@@ -421,11 +433,7 @@ it("a pushed status changes the rows live", async () => {
     bot(BOT, { state: "dead", reason: "token_invalid" }),
     bot(BOT2),
   ]);
-  expect(
-    s
-      .q(`[data-discord-bot="${BOT}"] [data-discord-bot-state]`)
-      ?.getAttribute("data-discord-bot-state"),
-  ).toBe("dead");
+  expect(s.stateOf(BOT)).toBe("dead");
   expect(s.q(`[data-discord-bot="${BOT2}"]`)).not.toBeNull();
   await s.push([]);
   expect(s.q("[data-discord-bot]")).toBeNull();
@@ -442,11 +450,7 @@ it("Connect again opens the token form and sends the new token; the field is emp
   expect(writes()).toEqual([
     { method: "POST", path: "/api/discord/bots", body: { token: TOKEN } },
   ]);
-  expect(
-    s
-      .q(`[data-discord-bot="${BOT}"] [data-discord-bot-state]`)
-      ?.getAttribute("data-discord-bot-state"),
-  ).toBe("connecting");
+  expect(s.stateOf(BOT)).toBe("connecting");
   noToken(s, "after connect again");
 });
 
@@ -455,7 +459,8 @@ it("Disconnect sends one DELETE; the bot and its routes leave the card, another 
   guilds = { [BOT]: GUILDS, [BOT2]: GUILDS };
   routes = [route("d_1"), route("d_2", { botId: BOT2, targetId: SIDE })];
   const s = await show();
-  expect(s.all("[data-discord-route]")).toHaveLength(2);
+  expect(s.all("[data-discord-route]").length).toBe(2);
+  await s.manage(BOT);
   // Disconnect asks first (task c6589760): the first click arms it.
   await s.click(`[data-discord-disconnect="${BOT}"]`);
   expect(writes()).toEqual([]);
@@ -475,7 +480,7 @@ it("Disconnect sends one DELETE; the bot and its routes leave the card, another 
 
 // --- The routes ---
 
-it("lists each route with its place, server and agent from its bot's guilds; a dead marker and the mode pills; a place the bot does not know still shows the route", async () => {
+it("lists each route with its place, server and agent from its bot's guilds; a dead marker; a place the bot does not know still shows the route", async () => {
   bots = [bot(BOT)];
   guilds = { [BOT]: GUILDS };
   routes = [
@@ -506,31 +511,22 @@ it("lists each route with its place, server and agent from its bot's guilds; a d
   expect(row("d_3")?.textContent).toContain("Shell");
   expect(row("d_4")?.textContent).toContain("Gone place");
   expect(row("d_4")?.textContent).not.toContain("1300000000000000099");
-  const modeOf = (id: string) =>
-    s
-      .q(`[data-discord-route="${id}"] [data-discord-route-mode]`)
-      ?.getAttribute("data-discord-route-mode") ?? null;
-  // Only the modes that are not the default ("ask") carry a pill.
-  expect([modeOf("d_1"), modeOf("d_2"), modeOf("d_3")]).toEqual([
-    "bot",
-    "read",
-    null,
-  ]);
   expect(
     s
-      .all("[data-discord-route-dead]")
+      .all("[data-message-route-dead]")
       .map((e) => [
         e.closest("[data-discord-route]")?.getAttribute("data-discord-route"),
-        e.getAttribute("data-discord-route-dead"),
+        e.getAttribute("data-message-route-dead"),
       ]),
   ).toEqual([["d_3", "agent_not_yours"]]);
 });
 
-it("Delete removes one route with one DELETE", async () => {
+it("Delete is in the Edit form and removes one route with one DELETE", async () => {
   bots = [bot(BOT)];
   guilds = { [BOT]: GUILDS };
   routes = [route("d_1"), route("d_2", { targetId: SIDE })];
   const s = await show();
+  await s.click('[data-discord-route-edit="d_1"]');
   // Delete asks first (task c6589760): the first click arms it.
   await s.click('[data-discord-route-delete="d_1"]');
   expect(writes()).toEqual([]);
@@ -566,7 +562,7 @@ it("reads each bot's guilds on mount, at each push of a connected bot, and each 
   await s.push([bot(BOT, { state: "connected" })]);
   expect(guildReads(BOT)).toBe(3);
   expect(place()).toContain("Isomux");
-  await s.click(addButtons(s).route[0]);
+  await s.click(addButtons(s)[0]);
   expect(s.q("form[data-discord-route-form]")).not.toBeNull();
   expect(guildReads(BOT)).toBe(4);
 });
@@ -593,10 +589,8 @@ it("only the newest guilds read of a bot counts: an older answer that lands late
   expect(await land(second, null)).toContain("Isomux");
 });
 
-async function openAdd(s: Shown) {
-  const [add] = addButtons(s).route;
-  if (!add) throw new Error("no route Add");
-  await s.click(add);
+async function openAdd(s: Shown, botId = BOT) {
+  await s.click(`[data-message-add="discord:${botId}"]`);
   const form = s.q("form[data-discord-route-form]");
   if (!form) throw new Error("no route form");
   return form;
@@ -609,16 +603,12 @@ const saveEnabled = (form: Element) => {
 };
 const choose = async (s: Shown, group: string, value: string) =>
   s.click(`[data-discord-route-form] [${group}] [data-choice="${value}"]`);
-const checkedReplies = (form: Element) =>
-  form
-    .querySelector(
-      '[data-discord-route-replies] [data-choice][aria-checked="true"]',
-    )
-    ?.getAttribute("data-choice") ?? null;
+const chooseRight = (form: Element, right: string) =>
+  change(field(form, "messageRight"), right);
 const routePosts = () =>
   calls.filter((c) => c.method === "POST" && c.path === "/api/discord/routes");
 
-it("Add: one bot needs no bot field; the server's text and forum channels, not its categories or routed places; the name from the place; defaults send no setting", async () => {
+it("Add: the server's text and forum channels, not its categories or routed places; the name from the place; of the defaults only the right is sent", async () => {
   bots = [bot(BOT)];
   guilds = { [BOT]: GUILDS };
   // GENERAL already has a route of this bot.
@@ -626,8 +616,6 @@ it("Add: one bot needs no bot field; the server's text and forum channels, not i
   // A member: only their own agents (an owner's picker is below).
   const s = await show({ ...asMember().state });
   const form = await openAdd(s);
-  expect(checkedReplies(form)).toBe("ask");
-  expect(form.querySelector('[name="discordRouteBot"]')).toBeNull();
   const guild = field(form, "discordRouteGuild") as HTMLSelectElement;
   expect(options(guild).sort()).toEqual([GUILD, GUILD2].sort());
   await change(guild, GUILD);
@@ -649,6 +637,7 @@ it("Add: one bot needs no bot field; the server's text and forum channels, not i
       targetId: SIDE,
       name: (routePosts()[0].body as { name: string }).name,
       agentId: "a-office",
+      replyMode: "read",
     },
   ]);
   expect((routePosts()[0].body as { name: string }).name).toContain("side");
@@ -680,7 +669,7 @@ it("Add: a category lists the categories, a whole server has no place field; the
   await change(field(form, "discordRouteName"), "Talk");
   await change(field(form, "discordRouteAgent"), "a-std");
   await choose(s, "data-discord-route-trigger", "all");
-  await choose(s, "data-discord-route-replies", "bot");
+  await chooseRight(form, "auto");
   await change(field(form, "discordRoutePrefix"), "[Helper]");
   await s.click(form.querySelector('input[name="discordRouteIncludeBots"]')!);
   await s.click(form.querySelector('input[name="discordRouteReact"]')!);
@@ -707,7 +696,6 @@ it("Add: a category lists the categories, a whole server has no place field; the
   expect(form.querySelector('[name="discordRouteTarget"]')).toBeNull();
   await change(field(form, "discordRouteName"), "All");
   await change(field(form, "discordRouteAgent"), "a-office");
-  await choose(s, "data-discord-route-replies", "read");
   await s.click("[data-discord-route-form] [data-panel-save]");
   expect(routePosts()[1].body).toEqual({
     botId: BOT,
@@ -726,53 +714,46 @@ it("Add: a server with a whole-server route of this bot offers no whole server, 
   // BOT has a whole-server route on GUILD; BOT2 has none.
   routes = [route("d_1", { scope: "server", targetId: GUILD })];
   const s = await show();
-  const form = await openAdd(s);
-  const scopes = () =>
+  const scopes = (form: Element) =>
     [...form.querySelectorAll("[data-discord-route-scope] [data-choice]")].map(
       (b) => b.getAttribute("data-choice"),
     );
-  const picked = () =>
+  const picked = (form: Element) =>
     [
       ...form.querySelectorAll(
         '[data-discord-route-scope] [data-choice][aria-checked="true"]',
       ),
     ].map((b) => b.getAttribute("data-choice"));
-  const pickBot = (id: string) => change(field(form, "discordRouteBot"), id);
-  const pickGuild = (id: string) =>
+  const pickGuild = (form: Element, id: string) =>
     change(field(form, "discordRouteGuild"), id);
 
-  await pickBot(BOT);
-  await pickGuild(GUILD);
-  expect(scopes()).toEqual(["channel", "category"]);
   // Another bot's route does not take the server.
-  await pickBot(BOT2);
-  await pickGuild(GUILD);
-  expect(scopes()).toEqual(["channel", "category", "server"]);
+  const other = await openAdd(s, BOT2);
+  await pickGuild(other, GUILD);
+  expect(scopes(other)).toEqual(["channel", "category", "server"]);
 
-  await pickBot(BOT);
-  await pickGuild(GUILD2);
+  const form = await openAdd(s, BOT);
+  await pickGuild(form, GUILD);
+  expect(scopes(form)).toEqual(["channel", "category"]);
+  await pickGuild(form, GUILD2);
   await choose(s, "data-discord-route-scope", "server");
-  expect(picked()).toEqual(["server"]);
+  expect(picked(form)).toEqual(["server"]);
   await change(field(form, "discordRouteName"), "All");
-  await pickGuild(GUILD);
-  expect(picked()).toHaveLength(1);
-  expect(scopes()).toContain(picked()[0]);
+  await pickGuild(form, GUILD);
+  expect(picked(form)).toHaveLength(1);
+  expect(scopes(form)).toContain(picked(form)[0]);
   // No place on GUILD is picked yet.
   expect(saveEnabled(form)).toBe(false);
 });
 
-it("Add with two bots: a bot field, and the places come from the picked bot's guilds", async () => {
+it("Add with two bots: each has its own Add, with the places of its guilds; the only server is picked already", async () => {
   bots = [bot(BOT), bot(BOT2)];
   guilds = { [BOT]: GUILDS, [BOT2]: [GUILDS[1]] };
   const s = await show();
-  const form = await openAdd(s);
-  const pick = field(form, "discordRouteBot") as HTMLSelectElement;
-  expect(options(pick).sort()).toEqual([BOT, BOT2].sort());
-  await change(pick, BOT2);
-  expect(
-    options(field(form, "discordRouteGuild") as HTMLSelectElement),
-  ).toEqual([GUILD2]);
-  await change(field(form, "discordRouteGuild"), GUILD2);
+  const form = await openAdd(s, BOT2);
+  const guild = field(form, "discordRouteGuild") as HTMLSelectElement;
+  expect(options(guild)).toEqual([GUILD2]);
+  expect(guild.value).toBe(GUILD2);
   await change(field(form, "discordRouteTarget"), G2_CHAN);
   await s.click("[data-discord-route-form] [data-panel-save]");
   expect((routePosts()[0].body as { botId: string }).botId).toBe(BOT2);
@@ -818,7 +799,7 @@ it("a refused add keeps the form open with a line; a full list or a taken place 
   expect(taken).not.toBe(other);
 });
 
-it("Edit opens the form on the route as it is, with its place fixed; Save sends one PATCH with every setting, and false and an empty prefix clear them", async () => {
+it("Edit opens the form on the route as it is, with its place fixed and no right; Save sends one PATCH with every other setting, and false and an empty prefix clear them", async () => {
   bots = [bot(BOT)];
   guilds = { [BOT]: GUILDS };
   routes = [
@@ -835,9 +816,9 @@ it("Edit opens the form on the route as it is, with its place fixed; Save sends 
   await s.click('[data-discord-route-edit="d_1"]');
   const form = s.q("form[data-discord-route-form]")!;
   for (const name of [
-    "discordRouteBot",
     "discordRouteGuild",
     "discordRouteTarget",
+    "messageRight",
   ])
     expect({ name, el: form.querySelector(`[name="${name}"]`) }).toEqual({
       name,
@@ -855,12 +836,10 @@ it("Edit opens the form on the route as it is, with its place fixed; Save sends 
     box("discordRouteIncludeBots").checked,
     box("discordRouteReact").checked,
   ]).toEqual([true, true]);
-  expect(checkedReplies(form)).toBe("bot");
   await change(field(form, "discordRoutePrefix"), "");
   await s.click(box("discordRouteIncludeBots"));
   await s.click(box("discordRouteReact"));
   await choose(s, "data-discord-route-trigger", "mention");
-  await choose(s, "data-discord-route-replies", "ask");
   await change(field(form, "discordRouteAgent"), "a-std");
   await s.click("[data-discord-route-form] [data-panel-save]");
   expect(writes()).toEqual([
@@ -871,7 +850,6 @@ it("Edit opens the form on the route as it is, with its place fixed; Save sends 
         name: "General talk",
         agentId: "a-std",
         trigger: "mention",
-        replyMode: "ask",
         prefix: "",
         includeBots: false,
         react: false,
@@ -893,9 +871,11 @@ it("at environment read, the card shows the bots and routes and no action", asyn
     ...member.state,
     users: new Map([[record.name.toLowerCase(), record]]),
   });
-  expect(s.all("[data-discord-bot]")).toHaveLength(2);
-  expect(s.all("[data-discord-route]")).toHaveLength(1);
-  expect(s.all("button")).toHaveLength(0);
+  expect(s.all("[data-discord-bot]").length).toBe(2);
+  expect(s.all("[data-discord-route]").length).toBe(1);
+  const buttons = (shown: Shown) =>
+    shown.all("button:not([data-message-tab])").length;
+  expect(buttons(s)).toBe(0);
   expect(s.q("form")).toBeNull();
 
   bots = [];
@@ -905,7 +885,7 @@ it("at environment read, the card shows the bots and routes and no action", asyn
     users: new Map([[record.name.toLowerCase(), record]]),
   });
   expect(none.q("form[data-discord-connect-form]")).toBeNull();
-  expect(none.all("button")).toHaveLength(0);
+  expect(buttons(none)).toBe(0);
 });
 
 function gate(): [Promise<void>, () => Promise<void>] {
@@ -929,7 +909,7 @@ it("a load is remembered with its bot and route counts, and the next load holds 
     route("d_3", { targetId: LOOSE }),
   ];
   const first = await show();
-  expect(live(section(first), "[data-discord-route]")).toHaveLength(3);
+  expect(live(section(first), "[data-discord-route]").length).toBe(3);
   expect(getDiscordLayout()).toEqual({ bots: 2, rows: 3 });
   first.view.unmount();
 
@@ -938,8 +918,9 @@ it("a load is remembered with its bot and route counts, and the next load holds 
   botsGate = held;
   const s = await show();
   expect(section(s).getAttribute("aria-busy")).toBe("true");
-  expect(inHeld(section(s), "[data-discord-bot]")).toBe(2);
-  expect(inHeld(section(s), "[data-discord-route]")).toBe(3);
+  // A card for each bot, and each row has its select.
+  expect(inHeld(section(s), "[data-discord-routes]")).toBe(2);
+  expect(inHeld(section(s), "[data-discord-routes] select")).toBe(3);
   for (const block of section(s).querySelectorAll("[data-reserved]")) {
     expect(block.getAttribute("aria-hidden")).toBe("true");
     expect(block.hasAttribute("inert")).toBe(true);

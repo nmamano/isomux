@@ -162,7 +162,7 @@ const notLinked = (appName: string, reader: Reader): Failure =>
     502,
     "messaging_not_linked",
     reader === "member"
-      ? `The ${appName} bot is not connected. Check Integrations › Messaging, then try again.`
+      ? `The ${appName} bot is not connected. Check Integrations › Messages, then try again.`
       : `The ${appName} bot is not connected right now. Try again in a few minutes, and tell the member if it still fails.`,
   );
 
@@ -191,8 +191,8 @@ function endFailure(
       502,
       "messaging_not_linked",
       reader === "member"
-        ? `${appName} refused the bot's token. Check Integrations › Messaging, then try again.`
-        : `${appName} refused the bot's token. Tell the member to check Integrations › Messaging.`,
+        ? `${appName} refused the bot's token. Check Integrations › Messages, then try again.`
+        : `${appName} refused the bot's token. Tell the member to check Integrations › Messages.`,
     );
   if (end.end === "not_linked") return notLinked(appName, reader);
   if (end.end === "failed")

@@ -16,6 +16,26 @@ export function messagingAppName(app: string): string | undefined {
     : undefined;
 }
 
+// What an agent may do in a chat, the same three in every app: Read only,
+// Drafts for approval, Sends by itself.
+export type MessagingRight = "read" | "draft" | "auto";
+
+// The right of a route: WhatsApp's two flags, or the replyMode of Discord and
+// Telegram.
+export function messagingRight(
+  route:
+    | { readOnly?: boolean; sendDirect?: boolean }
+    | { replyMode: "bot" | "read" | "ask" },
+): MessagingRight {
+  if ("replyMode" in route)
+    return route.replyMode === "ask"
+      ? "draft"
+      : route.replyMode === "bot"
+        ? "auto"
+        : "read";
+  return route.readOnly ? "read" : route.sendDirect ? "auto" : "draft";
+}
+
 // An agent's reply to its route (POST /api/messaging/routes/:routeId/
 // messages). channelId and replyTo are Discord's: the channel or thread it
 // goes to, and the message it answers.

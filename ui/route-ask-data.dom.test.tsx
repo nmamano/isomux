@@ -354,9 +354,9 @@ it("an own messaging-route ask starts the boot read of its app only, and its car
       ?.querySelector<HTMLElement>(`[data-ask-action-key="${key}"]`)
       ?.getAttribute("data-ask-action-current") ?? null;
   expect([
-    current("mr000001", "replyMode"),
+    current("mr000001", "rights"),
     current("mr000002", "trigger"),
-  ]).toEqual(["ask", "mention"]);
+  ]).toEqual(["draft", "mention"]);
   expect([loading(root, "mr000001"), loading(root, "mr000002")]).toEqual([
     0, 0,
   ]);

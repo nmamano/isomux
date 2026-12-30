@@ -671,6 +671,31 @@ describe("whatsapp inbound: the reply mode", () => {
     h.clock.advance(WHATSAPP_BURST_QUIET_MS);
     expect(h.heads).toEqual([headOf(false), headOf(true)]);
   });
+
+  // Task eea114cc: as on a Read only Discord route, the one way out is the
+  // step that asks the member (the kind and the route's id are what the agent
+  // sends back).
+  it("a Read only row is delivered, and its head points at the messaging-route step in place of a reply", () => {
+    const { h, inbound, msg } = harness();
+    const linesWith = (words: string) =>
+      (h.heads.at(-1) ?? "").split("\n").filter((l) => l.includes(words));
+    inbound.onMessage(U, msg());
+    h.clock.advance(WHATSAPP_BURST_QUIET_MS);
+    expect([
+      linesWith("messaging_reply").length,
+      linesWith("messaging-route").length,
+    ]).toEqual([1, 0]);
+    h.routes[MOM] = { ...ROUTES[MOM], readOnly: true };
+    inbound.onMessage(U, msg({ text: "again" }));
+    h.clock.advance(WHATSAPP_BURST_QUIET_MS);
+    expect(h.deliveries.map((d) => d.lines.map((l) => l.text))[1]).toEqual([
+      "again",
+    ]);
+    expect(linesWith("messaging_reply")).toEqual([]);
+    const pointers = linesWith("messaging-route");
+    expect(pointers).toHaveLength(1);
+    expect(pointers[0]).toContain("r-mom");
+  });
 });
 
 // A row can let the member's own messages reach the agent (task 610f7756).

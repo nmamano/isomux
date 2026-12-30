@@ -399,6 +399,7 @@ export function createAgentAuth(deps: AgentAuthDeps) {
     agentId: string,
     managed: ManagedAgent | undefined,
   ): void {
+    if (managed) managed.signInNeeded = true;
     if (managed?.turnFlags.authNeeded) return;
     if (managed) managed.turnFlags.authNeeded = true;
     void (async () => {
@@ -726,7 +727,7 @@ export function createAgentAuth(deps: AgentAuthDeps) {
       });
     // The queue is kept (Nil, 2026-10-06: never delete), and held so the
     // idle transition below does not retry the flush in a loop. The next
-    // message releases it.
+    // message releases it, and so does a sign-in (signInChanged).
     const queuedCount = managed.messageQueue.length;
     if (queuedCount > 0) {
       holdBackend(managed);

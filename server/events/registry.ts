@@ -223,6 +223,9 @@ export interface EventPayloads {
   // status (task 7fd44c30).
   discord_status: { bots: DiscordBot[] };
   telegram_status: { bot: TelegramBot | null };
+  // Recipient-scoped (by userId): the member's message log or the state of
+  // their sources changed (server/messaging/changed-events.ts).
+  messages_changed: Record<never, never>;
   // A room chat (task 5b055cf3): a post or an in-place edit (upsert by id), a
   // deletion, and the recipient's own read pointer moving on another device.
   room_chat_message: {
@@ -470,6 +473,10 @@ export const EVENT_REGISTRY = {
     projectionKey: { kind: "userId" },
   },
   telegram_status: {
+    audience: "recipient-scoped",
+    projectionKey: { kind: "userId" },
+  },
+  messages_changed: {
     audience: "recipient-scoped",
     projectionKey: { kind: "userId" },
   },

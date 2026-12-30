@@ -720,6 +720,109 @@ describe("discord supervisor: a running child", () => {
   });
 });
 
+// Task eea114cc: green only while the bot is connected, and since when not.
+describe("discord supervisor: the time contact ended", () => {
+  const ready: GatewayEvent = {
+    ev: "ready",
+    user: { id: BOT, name: "Office Bot" },
+    guildIds: [GUILD],
+  };
+  const statusNow = (h: Harness) => h.sup.list(U)[0].status;
+
+  it("a lost connection shows as connecting with its time, though the child runs on; resumed heals it with no new session", async () => {
+    const h = harness();
+    const child = await connected(h);
+    // No contact yet in this run: no time to name.
+    expect(statusNow(h)).toStrictEqual({ state: "connecting" });
+    child.emit({ ev: "lost" });
+    await settle();
+    expect(statusNow(h)).toStrictEqual({ state: "connecting" });
+    child.emit(ready);
+    await settle();
+    expect(statusNow(h)).toStrictEqual({ state: "connected" });
+    await h.clock.advance(MINUTE);
+    const lostAt = h.clock.now();
+    child.emit({ ev: "lost" });
+    await settle();
+    expect(statusNow(h)).toStrictEqual({ state: "connecting", since: lostAt });
+    expect(last(h.emits).bots[0].status).toEqual(statusNow(h));
+    expect(child.exited).toBe(false);
+    await h.clock.advance(MINUTE);
+    child.emit({ ev: "resumed" });
+    await settle();
+    expect(statusNow(h)).toStrictEqual({ state: "connected" });
+    expect(h.hookCalls.filter((c) => c.startsWith("ready:"))).toHaveLength(1);
+    expect(h.childrenOf(TOKEN)).toHaveLength(1);
+  });
+
+  it("the first loss keeps its time through the failures after it, the dead state and its retries, until the bot is back", async () => {
+    const h = harness();
+    const child = await connected(h);
+    child.emit(ready);
+    await h.clock.advance(MINUTE);
+    const lostAt = h.clock.now();
+    child.emit({ ev: "lost" });
+    await h.clock.advance(1000);
+    for (let failure = 1; failure <= DISCORD_MAX_FAILURES; failure++) {
+      last(h.childrenOf(TOKEN)).exit(1);
+      await settle();
+      expect([failure, statusNow(h)]).toEqual([
+        failure,
+        failure < DISCORD_MAX_FAILURES
+          ? { state: "connecting", since: lostAt }
+          : { state: "dead", reason: "crash_loop", since: lostAt },
+      ]);
+      await h.clock.advance(DISCORD_BACKOFF_MAX_MS);
+    }
+    // A retry that gets no answer is no news of a dead bot.
+    last(h.childrenOf(TOKEN)).emit({ ev: "lost" });
+    await settle();
+    expect(statusNow(h).state).toBe("dead");
+    last(h.childrenOf(TOKEN)).emit(ready);
+    await settle();
+    expect(statusNow(h)).toStrictEqual({ state: "connected" });
+    const again = h.clock.now();
+    last(h.childrenOf(TOKEN)).exit(1);
+    await settle();
+    expect(statusNow(h)).toStrictEqual({ state: "connecting", since: again });
+    // A new token is a new connection: it had no contact to lose.
+    h.me.set("new-token", meOf(BOT));
+    expect((await h.sup.connect(U, "new-token")).ok).toBe(true);
+    expect(statusNow(h)).toStrictEqual({ state: "connecting" });
+  });
+});
+
+describe("discord supervisor: the newest message seen", () => {
+  it("is of any channel, by its own time, for its own bot", async () => {
+    const h = harness();
+    const child = await connected(h);
+    const say = (id: string, channelId: string, ts: number) =>
+      child.emit({
+        ev: "message",
+        id,
+        guildId: GUILD,
+        channelId,
+        author: { id: "1600000000000000001", name: "Nelly", bot: false },
+        webhook: false,
+        type: 0,
+        content: "hi",
+        mentionsBot: false,
+        replyToBot: false,
+        attachments: [],
+        ts,
+      });
+    expect(h.sup.lastMessageAt(U, BOT)).toBeUndefined();
+    say("1700000000000000001", GENERAL, 5000);
+    say("1700000000000000002", LOOSE, 9000);
+    // A catch-up can bring an older one later.
+    say("1700000000000000003", GENERAL, 7000);
+    await settle();
+    expect(h.sup.lastMessageAt(U, BOT)).toBe(9000);
+    expect(h.sup.lastMessageAt(V, BOT)).toBeUndefined();
+    expect(h.sup.lastMessageAt(U, "1100000000000000099")).toBeUndefined();
+  });
+});
+
 describe("discord supervisor: failures", () => {
   it("a crash loop backs off, doubling, then shows dead; it keeps trying at the longest backoff, and a ready heals it", async () => {
     const h = harness();
@@ -1401,14 +1504,13 @@ describe("discord supervisor: pages", () => {
     });
     h.sup.tokenRefused(U, BOT);
     await until(() => child.exited, "the child stopped");
-    expect(h.sup.list(U)[0].status).toEqual({
+    const dead = {
       state: "dead",
       reason: "token_invalid",
-    });
-    expect(last(h.emits).bots[0].status).toEqual({
-      state: "dead",
-      reason: "token_invalid",
-    });
+      since: h.clock.now(),
+    } as const;
+    expect(h.sup.list(U)[0].status).toEqual(dead);
+    expect(last(h.emits).bots[0].status).toEqual(dead);
     h.sup.tokenRefused(U, BOT);
     await h.clock.advance(DISCORD_FAILURE_WINDOW_MS);
     expect(h.childrenOf(TOKEN)).toHaveLength(1);

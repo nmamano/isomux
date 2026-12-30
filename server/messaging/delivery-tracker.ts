@@ -8,10 +8,10 @@
 //   failed: with no output they are refused / turn_failed; with some output
 //     they stay delivered.
 //   usage_limit: they wait again, until a turn of the same conversation
-//     completes. When the conversation ends, or no resume is pending and
-//     nothing runs or waits in the queue, they are turn_failed. They stay
-//     known, so a later completed turn of the same conversation still makes
-//     them delivered.
+//     completes (TurnEnd.engineInput). When the conversation ends, or no
+//     resume is pending and nothing runs or waits in the queue, they are
+//     turn_failed. They stay known, so a later completed turn of the same
+//     conversation still makes them delivered.
 // An engine's death can be the server's own stop, which shows only a moment
 // later (afterStopShows in server/restart-wake.ts). So turnDied keeps the
 // refs of such a turn apart, and deathShown refuses those that no resend took
@@ -44,7 +44,9 @@ export interface TurnEnd {
   // The turn wrote text or called a tool.
   output: boolean;
   // A turn that the engine started: it took no delivery of the queue. It
-  // settles only the refs that wait on a usage limit, when it completed.
+  // settles only the refs that wait on a usage limit, when it completed with
+  // some output: a resumed process can end an input of its own with nothing
+  // done, and that says nothing of the conversation.
   engineInput?: boolean;
 }
 
@@ -156,7 +158,7 @@ export function createDeliveryTracker(
 
     turnEnded(agentId, end) {
       if (deps.stopping()) return;
-      if (end.kind === "completed")
+      if (end.kind === "completed" && (!end.engineInput || end.output))
         settle(take(limited, agentId), { to: "delivered" });
       if (end.engineInput) return;
       ended.set(agentId, end);

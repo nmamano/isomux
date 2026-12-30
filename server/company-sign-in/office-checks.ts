@@ -12,6 +12,7 @@ import {
   cronjobManager,
   discordSupervisor,
   extensionService,
+  messagesChanged,
   officePager,
   pagerDelivery,
   scheduledMessageManager,
@@ -82,6 +83,8 @@ const STANDING_JOBS: Readonly<Record<string, StandingJob>> = {
   WhatsApp: (userId, now) => followPause(whatsappSupervisor, userId, now),
   Discord: (userId, now) => followPause(discordSupervisor, userId, now),
   Telegram: (userId, now) => followPause(telegramSupervisor, userId, now),
+  // After the three bridges: the Messages page says that they are paused.
+  messages: (userId) => messagesChanged.changed(userId),
   pages: (userId, now) => {
     if (now !== "open") return;
     pagerDelivery.rescheduleMember(userId);

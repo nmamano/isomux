@@ -199,6 +199,82 @@ describe("createTelegramPollLoop", () => {
     loop.stop();
   });
 
+  // Task eea114cc: a bot is green only while a poll answers. One failed poll
+  // is common, so the second in a row says it.
+  test("the second failed poll in a row says connecting, once, and the first answer connected; a batch that cannot be handed over is no failed poll", async () => {
+    let answer: () => Promise<TelegramUpdate[]> = async () => [];
+    let handOver = () => {};
+    const { loop, clock, statuses } = harness(
+      () => answer(),
+      () => handOver(),
+    );
+    const down = async () => {
+      throw new TelegramApiError("network", "socket");
+    };
+    const step = () => clock.advance(60_000);
+    // What was reported since the last call, with no repeat of the same state.
+    let seen = 0;
+    const said = () => {
+      const news = statuses.slice(seen);
+      seen = statuses.length;
+      return news.filter((s, i) => s !== news[i - 1]);
+    };
+    loop.start();
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    expect(said()).toEqual(["connected"]);
+
+    answer = down;
+    await step();
+    expect(said()).toEqual([]);
+    await step();
+    expect(said()).toEqual(["connecting"]);
+    await step();
+    await step();
+    expect(statuses.filter((s) => s === "connecting")).toHaveLength(1);
+    answer = async () => [];
+    await step();
+    expect(statuses.at(-1)).toBe("connected");
+    said();
+
+    // One failure, an answer, one failure: never two in a row.
+    answer = down;
+    await step();
+    answer = async () => [];
+    await step();
+    answer = down;
+    await step();
+    answer = async () => [];
+    await step();
+    expect(said()).not.toContain("connecting");
+
+    // The next loss says it again, and an answer ends it, though the office
+    // cannot take the batch.
+    answer = down;
+    await step();
+    await step();
+    expect(said()).toEqual(["connecting"]);
+    answer = async () => [update(3)];
+    handOver = () => {
+      throw new Error("ENOSPC");
+    };
+    await step();
+    expect(said()).toEqual(["connected"]);
+    handOver = () => {};
+    await step();
+
+    // Telegram answers, and the office cannot take the batch.
+    let tries = 0;
+    answer = async () => [update(3)];
+    handOver = () => {
+      tries += 1;
+      throw new Error("ENOSPC");
+    };
+    for (let i = 0; i < 4; i += 1) await step();
+    expect(tries).toBeGreaterThanOrEqual(3);
+    expect(said()).not.toContain("connecting");
+    loop.stop();
+  });
+
   test("stop aborts the open long poll and schedules nothing", async () => {
     let sawAbort = false;
     const { loop, clock, statuses } = harness(

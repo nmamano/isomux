@@ -181,6 +181,9 @@ function harness(
     saveThrows?: boolean;
     // The members whom company sign-in paused, now.
     paused?: Set<string>;
+    pager?: TelegramSupervisorDeps["pager"];
+    // Each status as it is reported, whole.
+    onStatus?: (status: unknown) => void;
   } = {},
 ) {
   const stateRoot = opts.stateRoot ?? root();
@@ -232,8 +235,11 @@ function harness(
         size: bytes.length,
       };
     },
-    emitStatus: (userId: string, b: { status: { state: string } } | null) =>
-      statuses.push(`${userId}:${b ? b.status.state : "none"}`),
+    emitStatus: (userId: string, b: { status: { state: string } } | null) => {
+      statuses.push(`${userId}:${b ? b.status.state : "none"}`);
+      if (b) opts.onStatus?.(structuredClone(b.status));
+    },
+    pager: opts.pager,
     onError: () => {},
     now: () => Date.now(),
   } as unknown as TelegramSupervisorDeps;
@@ -938,6 +944,147 @@ describe("telegram supervisor: what arrives", () => {
   });
 });
 
+// Task eea114cc: since when there is no contact, and the page at dead, as
+// WhatsApp and Discord have them.
+describe("telegram supervisor: a bot that loses contact", () => {
+  // Time moves with the timers: each one runs at its due time.
+  function jumpClock() {
+    let now = 1_800_000_000_000;
+    const timers: { at: number; run: () => void }[] = [];
+    const settled = async () => {
+      for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+    };
+    return {
+      now: () => now,
+      setTimeout: (run: () => void, ms: number): unknown => {
+        const timer = { at: now + ms, run };
+        timers.push(timer);
+        return timer;
+      },
+      clearTimeout: (handle: unknown) => {
+        const i = timers.indexOf(handle as (typeof timers)[number]);
+        if (i >= 0) timers.splice(i, 1);
+      },
+      settled,
+      // Runs the next timer, at its time.
+      async next(): Promise<void> {
+        await settled();
+        timers.sort((a, b) => a.at - b.at);
+        const timer = timers.shift();
+        if (!timer) return;
+        now = timer.at;
+        timer.run();
+        await settled();
+      },
+    };
+  }
+  type Answer = "answers" | "network" | "unauthorized" | "conflict";
+  function setup(pagerThrows = false) {
+    const clock = jumpClock();
+    const tg = { now: "answers" as Answer };
+    const pages: { userId: string; key: string; body: string }[] = [];
+    const statuses: unknown[] = [];
+    const h = harness(
+      fakeBot({
+        getUpdates: async () => {
+          if (tg.now === "answers") return [];
+          throw new TelegramApiError(tg.now, "no");
+        },
+      }),
+      {
+        clock,
+        pager: {
+          raise: (userId, key, _title, body) => {
+            if (pagerThrows) throw new Error("pager down");
+            pages.push({ userId, key, body });
+          },
+        },
+        onStatus: (status) => void statuses.push(status),
+      },
+    );
+    const status = () => h.supervisor.status("u1")?.status;
+    return { ...h, clock, tg, pages, reported: statuses, status };
+  }
+
+  test("the time of the loss stays through the retries and the dead state, and goes when a poll answers; none before the first contact", async () => {
+    const t = setup();
+    t.tg.now = "network";
+    await t.supervisor.connect("u1", TOKEN_A);
+    for (let i = 0; i < 3; i++) await t.clock.next();
+    expect(t.status()).toStrictEqual({ state: "connecting" });
+    t.tg.now = "answers";
+    await t.clock.next();
+    expect(t.status()).toStrictEqual({ state: "connected" });
+
+    t.tg.now = "network";
+    const before = t.clock.now();
+    while (t.status()?.state === "connected") await t.clock.next();
+    const after = t.clock.now();
+    const lost = t.status() as { state: string; since?: number };
+    expect(lost.state).toBe("connecting");
+    expect(lost.since).toBeGreaterThanOrEqual(before);
+    expect(lost.since).toBeLessThanOrEqual(after);
+    for (let i = 0; i < 20 && t.status()?.state !== "dead"; i++)
+      await t.clock.next();
+    expect(t.status()).toStrictEqual({
+      state: "dead",
+      reason: "crash_loop",
+      since: lost.since,
+    });
+    expect(t.reported.at(-1)).toEqual(t.status());
+    t.tg.now = "answers";
+    await t.clock.next();
+    expect(t.status()).toStrictEqual({ state: "connected" });
+  });
+
+  test("each dead state raises one page to the bot's member with a key of its own; a bot that only reconnects raises none", async () => {
+    const keys: string[] = [];
+    for (const [answer, reason] of [
+      ["unauthorized", "token_refused"],
+      ["conflict", "conflict"],
+      ["network", "crash_loop"],
+    ] as const) {
+      const t = setup();
+      await t.supervisor.connect("u1", TOKEN_A);
+      await t.clock.next();
+      expect(t.status()?.state).toBe("connected");
+      t.tg.now = "network";
+      for (let i = 0; i < 3; i++) await t.clock.next();
+      expect([reason, t.status()?.state, t.pages]).toEqual([
+        reason,
+        "connecting",
+        [],
+      ]);
+      t.tg.now = answer;
+      for (let i = 0; i < 20 && t.status()?.state !== "dead"; i++)
+        await t.clock.next();
+      expect(t.status()).toMatchObject({ state: "dead", reason });
+      // The crash loop goes on: no second page.
+      for (let i = 0; i < 5; i++) await t.clock.next();
+      expect([reason, t.pages.length]).toEqual([reason, 1]);
+      const [page] = t.pages;
+      expect(page.userId).toBe("u1");
+      expect(page.key).toBe(`telegram:u1:555:${reason}`);
+      expect(page.body).not.toContain(TOKEN_A.split(":")[1]);
+      keys.push(page.key);
+    }
+    expect(new Set(keys).size).toBe(3);
+  });
+
+  test("a pager that throws ends neither the report nor the retries", async () => {
+    const t = setup(true);
+    await t.supervisor.connect("u1", TOKEN_A);
+    await t.clock.next();
+    t.tg.now = "network";
+    for (let i = 0; i < 30 && t.status()?.state !== "dead"; i++)
+      await t.clock.next();
+    expect(t.reported.at(-1)).toMatchObject({ state: "dead" });
+    t.tg.now = "answers";
+    await t.clock.next();
+    expect(t.status()).toStrictEqual({ state: "connected" });
+  });
+});
+
 // Company sign-in paused the member (task ab6183d8).
 describe("telegram: a pause of the member", () => {
   // As the real Bot API: each update from the offset on comes again until the
@@ -1008,7 +1155,8 @@ describe("telegram: a pause of the member", () => {
     await waitUntil(() => h.delivered.length === 1, "the first message");
     begins(h);
     await waitUntil(() => tg.open() === 0, "the poll ends");
-    expect(h.supervisor.status("u1")?.status).toEqual({ state: "connecting" });
+    const paused = h.supervisor.status("u1")?.status;
+    expect(paused).toEqual({ state: "connecting", since: expect.any(Number) });
     tg.say("in the pause");
     await quiet();
     expect(texts(h)).toEqual(["before"]);
@@ -1016,6 +1164,8 @@ describe("telegram: a pause of the member", () => {
     await expect(h.supervisor.send("u1", ROUTE, "hello")).rejects.toThrow();
     expect(tg.calls.sent).toBe(0);
     ends(h);
+    // No poll has answered yet: the contact ended with the pause.
+    expect(h.supervisor.status("u1")?.status).toEqual(paused!);
     await waitUntil(() => h.delivered.length === 2, "the missed message");
     await waitUntil(() => tg.open() === 1, "the poll after it");
     await quiet();

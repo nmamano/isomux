@@ -206,10 +206,13 @@ export class ProviderAccountManager {
   // Moves at every change to the sign-in on a directory (target.key), so a
   // read that overlapped one reads that directory again before it answers.
   private loginRevisions = new Map<string, number>();
-  // Told when a sign-in or sign-out changes the account at `dir`. The office
-  // points it at the agent manager.
-  onAccountChanged: (provider: ProviderAccountProvider, dir: string) => void =
-    () => {};
+  // Told when a sign-in or sign-out changes the account at `dir`; signedIn:
+  // there is one now. The office points it at the agent manager.
+  onAccountChanged: (
+    provider: ProviderAccountProvider,
+    dir: string,
+    signedIn: boolean,
+  ) => void = () => {};
   // Told when a Claude API key of the Model providers page is saved or
   // removed (task 2abdc171): the office points it at envChanged.
   onApiKeyChanged: (change: SecretSetChange) => void = () => {};
@@ -1505,7 +1508,11 @@ export class ProviderAccountManager {
         );
       if (active.target.provider === "claude")
         clearClaudeConnectors(active.target.dir);
-      this.onAccountChanged(active.target.provider, active.target.dir);
+      this.onAccountChanged(
+        active.target.provider,
+        active.target.dir,
+        account.connected,
+      );
       this.emit(active.userId, await this.list(active.userId));
     } catch (err) {
       if (this.active.get(key) === active) {
@@ -1802,7 +1809,7 @@ export class ProviderAccountManager {
     if (scope === "office") memberUsageCap().invalidate(provider);
     else providerFallback().accountChanged(userId, provider);
     if (provider === "claude") clearClaudeConnectors(target.dir);
-    this.onAccountChanged(provider, target.dir);
+    this.onAccountChanged(provider, target.dir, false);
 
     const affectedUsers = scope === "office" ? this.users() : [{ id: userId }];
     this.dropCachedStatus(target.key, scope);
@@ -1856,7 +1863,7 @@ export class ProviderAccountManager {
       this.deactivatePersonal(userId, provider);
       providerFallback().accountChanged(userId, provider);
       if (provider === "claude") clearClaudeConnectors(home);
-      this.onAccountChanged(provider, home);
+      this.onAccountChanged(provider, home, false);
       this.dropCachedStatus(`${provider}:${home}`, "personal");
     });
   }

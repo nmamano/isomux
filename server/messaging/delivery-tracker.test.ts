@@ -100,6 +100,25 @@ describe("delivery tracker", () => {
     }
   });
 
+  // A resumed Claude process can report the end of an input of its own with
+  // nothing done, before the resume has run.
+  it("an engine's own input that did nothing leaves a delivery that waits on a usage limit as it is", () => {
+    const { h, rows, tracker, turn } = harness();
+    h.goesOn = true;
+    turn(["d1"], LIMIT);
+    tracker.turnStarted(A);
+    const empty = { kind: "completed", output: false } as const;
+    tracker.turnEnded(A, { ...empty, engineInput: true });
+    expect(rows).toEqual({ d1: "waiting" });
+    // The refs are still known: the resume decides them.
+    h.goesOn = false;
+    tracker.check(A);
+    expect(rows).toEqual({ d1: "turn_failed" });
+    // An office turn that completes with no words did go on.
+    tracker.turnEnded(A, empty);
+    expect(rows).toEqual({ d1: "delivered" });
+  });
+
   it("is turn_failed when nothing goes on, and delivered after all when the conversation still completes a turn", () => {
     const { h, rows, tracker, turn } = harness();
     h.goesOn = true;

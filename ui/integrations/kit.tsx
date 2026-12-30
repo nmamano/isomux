@@ -380,11 +380,14 @@ export function Choice<T extends string>({
   options,
   onChange,
   label,
+  hook,
 }: {
   value: T;
   options: { value: T; label: string }[];
   onChange: (v: T) => void;
   label: string;
+  // An attribute that holds each option's value on its button.
+  hook?: `data-${string}`;
 }) {
   return (
     <div
@@ -401,6 +404,7 @@ export function Choice<T extends string>({
             role="radio"
             aria-checked={on}
             data-choice={o.value}
+            {...(hook ? { [hook]: o.value } : {})}
             onClick={(e) => {
               e.preventDefault();
               onChange(o.value);
@@ -489,9 +493,12 @@ export function FormButtons({
   onSave,
   saveLabel,
   danger,
+  start,
 }: {
   ready: boolean;
   busy: boolean;
+  // Another button of the form, on the left.
+  start?: ReactNode;
   onCancel: () => void;
   onSave: () => void | Promise<void>;
   saveLabel: string;
@@ -508,6 +515,7 @@ export function FormButtons({
         flexWrap: "wrap",
       }}
     >
+      {start && <span style={{ marginRight: "auto" }}>{start}</span>}
       <Btn onClick={onCancel} disabled={busy}>
         {t("common.cancel")}
       </Btn>

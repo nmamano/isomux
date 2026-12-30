@@ -114,13 +114,22 @@ export interface TelegramSupervisorDeps {
   // there is no bot any more.
   emitStatus?(userId: string, bot: TelegramBot | null): void;
   onError?(userId: string, error: unknown): void;
+  // A page to the member when the bot goes dead: one per dead state, with a
+  // key per (member, bot, reason). A throw never ends the poll loop.
+  pager?: TelegramPager;
   now(): number;
+}
+
+export interface TelegramPager {
+  raise(userId: string, key: string, title: string, body: string): void;
 }
 
 interface MemberRuntime {
   bot: StoredTelegramBot;
   api: TelegramApi;
   loop: TelegramPollLoop;
+  // `since` is added by setStatus alone: the first loss, until a poll answers
+  // again. A new connect starts with none.
   status: TelegramBotStatus;
 }
 
@@ -184,6 +193,15 @@ export interface TelegramSupervisor {
   shutdown(): Promise<void>;
 }
 
+const INTEGRATIONS_HINT = "To connect it again, open Integrations › Messages.";
+
+// The page body's first sentence per reason, for the bot `name`.
+const DEAD_TEXT: Record<TelegramBotReason, (name: string) => string> = {
+  token_refused: (name) => `Telegram refused the token of the bot ${name}.`,
+  conflict: (name) => `Another program reads the messages of the bot ${name}.`,
+  crash_loop: (name) => `The connection of the bot ${name} kept failing.`,
+};
+
 export function createTelegramSupervisor(
   deps: TelegramSupervisorDeps,
 ): TelegramSupervisor {
@@ -211,6 +229,43 @@ export function createTelegramSupervisor(
 
   function emit(userId: string, member: MemberRuntime | null): void {
     deps.emitStatus?.(userId, member ? botView(member) : null);
+  }
+
+  // A state that is the same as now changes nothing. Each new dead state
+  // raises one page.
+  function setStatus(
+    userId: string,
+    member: MemberRuntime,
+    next: TelegramBotStatus,
+  ): void {
+    const was = member.status;
+    const reasonOf = (s: TelegramBotStatus) =>
+      s.state === "dead" ? s.reason : undefined;
+    if (was.state === next.state && reasonOf(was) === reasonOf(next)) return;
+    const since = was.state === "connected" ? deps.clock.now() : was.since;
+    member.status =
+      next.state === "connected" || since === undefined
+        ? next
+        : { ...next, since };
+    emit(userId, member);
+    if (next.state === "dead") page(userId, member, next.reason);
+  }
+
+  function page(
+    userId: string,
+    { bot }: MemberRuntime,
+    reason: TelegramBotReason,
+  ): void {
+    try {
+      deps.pager?.raise(
+        userId,
+        `telegram:${userId}:${bot.id}:${reason}`,
+        "Telegram bot stopped",
+        `${DEAD_TEXT[reason](JSON.stringify(bot.name))} ${INTEGRATIONS_HINT}`,
+      );
+    } catch {
+      console.error("[telegram] a Telegram page was not raised");
+    }
   }
 
   // The live route of a chat: not marked dead, and its check passes now.
@@ -257,7 +312,8 @@ export function createTelegramSupervisor(
     return null;
   }
 
-  function start(userId: string, bot: StoredTelegramBot): void {
+  // since: when the contact ended, for a bot that goes on after a pause.
+  function start(userId: string, bot: StoredTelegramBot, since?: number): void {
     const api = apiFor(bot.token);
     const seen =
       records.get(userId)?.seen ?? openSeenRing(deps.stateRoot, userId);
@@ -313,7 +369,10 @@ export function createTelegramSupervisor(
     const member: MemberRuntime = {
       bot,
       api,
-      status: { state: "connecting" },
+      status: {
+        state: "connecting",
+        ...(since === undefined ? {} : { since }),
+      },
       loop: createTelegramPollLoop({
         clock: deps.clock,
         poll: (offset, seconds, signal) =>
@@ -327,19 +386,18 @@ export function createTelegramSupervisor(
         writeOffset: (offset) => writeOffset(deps.stateRoot, userId, offset),
         // The loop reports connected after each poll: only a change goes
         // out.
-        onStatus: (state, reason) => {
-          const next: TelegramBotStatus =
-            state === "connected"
-              ? { state: "connected" }
-              : {
-                  state: "dead",
+        onStatus: (state, reason) =>
+          setStatus(
+            userId,
+            member,
+            state === "dead"
+              ? {
+                  state,
                   reason:
                     (reason as TelegramBotReason | undefined) ?? "crash_loop",
-                };
-          if (JSON.stringify(next) === JSON.stringify(member.status)) return;
-          member.status = next;
-          emit(userId, member);
-        },
+                }
+              : { state },
+          ),
         onError: (error) => deps.onError?.(userId, error),
       }),
     };
@@ -426,15 +484,22 @@ export function createTelegramSupervisor(
       const member = records.get(userId)?.current;
       if (!member) return;
       retire(userId);
-      if (member.status.state !== "connected") return;
-      member.status = { state: "connecting" };
-      emit(userId, member);
+      if (member.status.state === "connected")
+        setStatus(userId, member, { state: "connecting" });
     },
 
     resume(userId) {
       if (!paused.delete(userId) || shuttingDown) return;
       const bot = readBot(deps.stateRoot, userId);
-      if (bot) start(userId, bot);
+      if (!bot) return;
+      const before = records.get(userId)?.current;
+      start(
+        userId,
+        bot,
+        before && before.status.state !== "connected"
+          ? before.status.since
+          : undefined,
+      );
     },
 
     canSend(userId) {

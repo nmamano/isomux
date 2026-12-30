@@ -29,8 +29,16 @@ export type WhatsAppStatus =
       qrSvg?: string;
       pairingCode?: string;
     }
-  | { state: "linked"; phone: string; linkedAt: number; connected: boolean }
-  | { state: "dead"; reason: WhatsAppReason; phone?: string };
+  | {
+      state: "linked";
+      phone: string;
+      linkedAt: number;
+      connected: boolean;
+      // While not connected: when the contact ended, epoch ms. Absent before
+      // the first contact in this run of the server.
+      since?: number;
+    }
+  | { state: "dead"; reason: WhatsAppReason; phone?: string; since?: number };
 
 export type WhatsAppLinkReq =
   { method: "qr" } | { method: "code"; phone: string };
@@ -73,6 +81,9 @@ export interface WhatsAppRoute {
   // The agent's replies go out at once, with no Send step (task 70fae82c).
   // Stored only when true; absent means each reply waits for the member.
   sendDirect?: true;
+  // The agent reads the chat and cannot answer in it. Stored only when true,
+  // and never with sendDirect; absent on a row from before Read only.
+  readOnly?: true;
   // Text put before each reply (normaliseWhatsAppPrefix). Absent means no
   // prefix.
   prefix?: string;
@@ -89,6 +100,9 @@ export interface WhatsAppChatSeen {
   group: boolean;
 }
 
+// With neither readOnly nor sendDirect the row is Read only. Either one names
+// a right: readOnly true is Read only, sendDirect true sends at once, else
+// each reply waits. Both true is refused.
 export type WhatsAppRouteCreateReq =
   | {
       chat: string;
@@ -96,6 +110,7 @@ export type WhatsAppRouteCreateReq =
       agentId: string;
       trigger?: WhatsAppRouteTrigger;
       sendDirect?: boolean;
+      readOnly?: boolean;
       prefix?: string;
       ownMessages?: boolean;
     }
@@ -105,16 +120,20 @@ export type WhatsAppRouteCreateReq =
       name: string;
       agentId: string;
       sendDirect?: boolean;
+      readOnly?: boolean;
       prefix?: string;
       ownMessages?: boolean;
     };
 
-// sendDirect false, ownMessages false and prefix "" clear the field.
+// sendDirect false, readOnly false, ownMessages false and prefix "" clear
+// their own field alone. readOnly true clears sendDirect, and sendDirect true
+// clears readOnly; both true is refused.
 export interface WhatsAppRouteUpdateReq {
   name?: string;
   agentId?: string;
   trigger?: WhatsAppRouteTrigger;
   sendDirect?: boolean;
+  readOnly?: boolean;
   prefix?: string;
   ownMessages?: boolean;
 }

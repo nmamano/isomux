@@ -99,6 +99,15 @@ export type LogScope =
   // The rows of one agent on one route.
   | { kind: "route"; userId: string; routeId: string; agentId: string };
 
+// What a link to a row's message is made from.
+export interface LinkRow {
+  source: string;
+  routeId: string;
+  place: string;
+  // Null on a gap.
+  messageId: string | null;
+}
+
 export interface MessageLogQuery {
   // Each scope is read on its own index, then merged without doubles.
   scopes: readonly LogScope[];
@@ -107,6 +116,19 @@ export interface MessageLogQuery {
   // An opaque cursor: MessageLogPage.nextBefore.
   before?: string;
   limit: number;
+  // The member's own read alone: the items then have askId and url. Gives the
+  // address that opens the row's message, if there is one.
+  linkOf?(row: LinkRow): string | undefined;
+}
+
+// What GET /api/messages/sources reads of the log.
+export interface MessageLogSummary {
+  // The time of each source's newest message.
+  lastAt: Record<string, number>;
+  // How many messages wait for each agent.
+  waiting: Record<string, number>;
+  // The rows since the time asked for.
+  lost: { refused: number; unreadable: number };
 }
 
 export interface MessageLogBootFacts {
@@ -122,6 +144,8 @@ export interface MessageLogDeps {
   // it waiting, and the boot settles only the rows of other runs.
   run: string;
   queueWait(agentId: string): QueueWait;
+  // A write changed rows of this member. A throw never reaches the write.
+  changed?(userId: string): void;
 }
 
 export interface MessageLog {
@@ -155,6 +179,11 @@ export interface MessageLog {
   settleAtBoot(facts: MessageLogBootFacts): { agentId: string; ref: string }[];
   removeMember(userId: string): void;
   list(query: MessageLogQuery): MessageLogPage;
+  summary(
+    userId: string,
+    sources: readonly string[],
+    since: number,
+  ): MessageLogSummary;
 }
 
 // What an inbound module tells the log, bound to its member and source.
@@ -181,6 +210,7 @@ interface Row {
   source: string;
   route_id: string;
   chat: string;
+  place: string;
   message_id: string | null;
   at: number;
   agent_id: string;
@@ -189,6 +219,7 @@ interface Row {
   result: MessageResult;
   reason: string | null;
   answer: MessageAnswer | null;
+  ask_id: string | null;
   ref: string | null;
 }
 
@@ -227,8 +258,10 @@ export function refuseWaitingInCopy(db: Database): void {
 
 export function createMessageLog(deps: MessageLogDeps): MessageLog {
   // A write that fails prints its name and SQLite's code, and nothing else:
-  // an error's text can hold a value of the row.
+  // an error's text can hold a value of the row. A write that is kept names the
+  // members of the rows that it changed.
   function write(name: string, work: (db: Database) => void): void {
+    changedMembers.clear();
     try {
       const db = deps.db();
       db.transaction(() => work(db))();
@@ -237,11 +270,27 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
       console.error(
         `[messages] ${name} was not written to the message log${typeof code === "string" ? ` (${code})` : ""}`,
       );
+      return;
     }
+    for (const userId of [...changedMembers])
+      try {
+        deps.changed?.(userId);
+      } catch (err) {
+        console.error("[messages] a change was not told:", err);
+      }
   }
 
-  const run = (db: Database, sql: string, ...args: SQLQueryBindings[]) =>
-    db.query(sql).run(...args);
+  // The members whose rows the write that runs now changed.
+  const changedMembers = new Set<string>();
+
+  // Runs one statement of a write. Gives how many rows it changed.
+  function run(db: Database, sql: string, ...args: SQLQueryBindings[]): number {
+    const rows = db.query(`${sql} RETURNING member`).all(...args) as {
+      member: string;
+    }[];
+    for (const { member } of rows) changedMembers.add(member);
+    return rows.length;
+  }
 
   // Inserts the note's row with this state, or updates the row it has;
   // `onlyIf` keeps a row that it does not fit as it is.
@@ -319,7 +368,7 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
 
   function answer(db: Database, a: LogAnswer): void {
     if (a.state === "approved" && a.askId !== undefined) {
-      const { changes } = run(
+      const changes = run(
         db,
         "UPDATE message_log SET answer='approved' WHERE ask_id=?",
         a.askId,
@@ -402,7 +451,8 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
       .all(...args, limit) as Row[];
   }
 
-  function itemOf(row: Row): MessageLogItem {
+  // askId and url are on the member's own read alone (query.linkOf).
+  function itemOf(row: Row, query: MessageLogQuery): MessageLogItem {
     const wait: QueueWait | null =
       row.result !== "waiting"
         ? null
@@ -412,6 +462,12 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
     const reason =
       wait?.reason ?? (row.result === "refused" ? row.reason : row.note);
     const shown = row.result === "delivered" ? null : reason;
+    const url = query.linkOf?.({
+      source: row.source,
+      routeId: row.route_id,
+      place: row.place,
+      messageId: row.message_id,
+    });
     return {
       id: row.seq,
       source: row.source,
@@ -426,6 +482,10 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
       ...(shown !== null ? { reason: shown as MessageReason } : {}),
       ...(wait?.until !== undefined ? { until: wait.until } : {}),
       ...(row.answer !== null ? { answer: row.answer } : {}),
+      ...(query.linkOf && row.answer === "draft" && row.ask_id !== null
+        ? { askId: row.ask_id }
+        : {}),
+      ...(url !== undefined ? { url } : {}),
     };
   }
 
@@ -607,6 +667,46 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
       );
     },
 
+    // Each query reads its own index, so an open page can ask after each
+    // change. A gap has the time it was found, and is no message.
+    summary(userId, sources, since) {
+      const db = deps.db();
+      const lastAt: Record<string, number> = {};
+      for (const source of sources) {
+        const row = db
+          .query(
+            `SELECT at FROM message_log INDEXED BY message_log_source
+             WHERE member=? AND source=? AND message_id IS NOT NULL
+             ORDER BY at DESC, seq DESC LIMIT 1`,
+          )
+          .get(userId, source) as { at: number } | null;
+        if (row) lastAt[source] = row.at;
+      }
+      const waiting = db
+        .query(
+          `SELECT agent_id, count(*) AS n
+           FROM message_log INDEXED BY message_log_waiting
+           WHERE result='waiting' AND member=? GROUP BY agent_id`,
+        )
+        .all(userId) as { agent_id: string; n: number }[];
+      // A message that somebody took out of the queue is not lost: they saw it.
+      const lost = db
+        .query(
+          `SELECT result, count(*) AS n
+           FROM message_log INDEXED BY message_log_problems
+           WHERE member=? AND at>=? AND ${PROBLEMS}
+             AND reason IS NOT 'removed' GROUP BY result`,
+        )
+        .all(userId, since) as { result: MessageResult; n: number }[];
+      const count = (result: MessageResult) =>
+        lost.find((row) => row.result === result)?.n ?? 0;
+      return {
+        lastAt,
+        waiting: Object.fromEntries(waiting.map((w) => [w.agent_id, w.n])),
+        lost: { refused: count("refused"), unreadable: count("unreadable") },
+      };
+    },
+
     list(query) {
       const before =
         query.before === undefined ? null : parseCursor(query.before);
@@ -623,7 +723,7 @@ export function createMessageLog(deps: MessageLogDeps): MessageLog {
       const items = sorted.slice(0, query.limit);
       const last = items.at(-1);
       return {
-        items: items.map(itemOf),
+        items: items.map((row) => itemOf(row, query)),
         nextBefore:
           last && sorted.length > query.limit ? `${last.at}.${last.seq}` : null,
       };

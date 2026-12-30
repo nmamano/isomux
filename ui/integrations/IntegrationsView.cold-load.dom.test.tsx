@@ -75,7 +75,7 @@ describe("before the session arrives", () => {
   const LATE = [
     ["pager", '[data-testid="pager-settings"]'],
     ["api-tokens", '[data-testid="api-token-create"]'],
-    ["messaging", "[data-whatsapp-state]"],
+    ["messages", "[data-whatsapp-state]"],
     ["github", "[data-github-link]"],
   ] as const;
 

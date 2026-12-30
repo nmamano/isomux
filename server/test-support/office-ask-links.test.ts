@@ -77,8 +77,8 @@ it("each office ask that names a page links to it, on the wire and not in the fi
   ).toEqual({
     [webhookPageKey("wh_1")]: "/automations/webhooks",
     [failurePageKey("job-1")]: "/automations/runs",
-    [`whatsapp:${id}:dead`]: "/integrations/messaging",
-    [`discord:${id}:b1:token`]: "/integrations/messaging",
+    [`whatsapp:${id}:dead`]: "/integrations/messages",
+    [`discord:${id}:b1:token`]: "/integrations/messages",
     "backup:space": "/settings/storage",
     "mail:failures": "/settings/mail",
     "claude:1": "/integrations/providers",

@@ -40,9 +40,7 @@ import { SecretsSection } from "./SecretsSection.tsx";
 import { VariablesSection } from "./VariablesSection.tsx";
 import { VoiceTabsCard } from "./VoiceTabsCard.tsx";
 import { ScopeTabsCard, type Scope } from "./ScopeTabsCard.tsx";
-import { WhatsAppSection } from "./WhatsAppSection.tsx";
-import { DiscordSection } from "./DiscordSection.tsx";
-import { TelegramSection } from "./TelegramSection.tsx";
+import { MessagesPage } from "./MessagesPage.tsx";
 import { ChangedForYou, useIntegrationChanges } from "./ChangedForYou.tsx";
 import { GithubSection } from "./GithubSection.tsx";
 import {
@@ -93,7 +91,7 @@ export type { IntegrationsTab };
 const SELF_TABS: readonly IntegrationsTab[] = [
   "pager",
   "api-tokens",
-  "messaging",
+  "messages",
 ];
 // The tabs with a personal card and no office card: a member's own setting,
 // which an owner can also set for a member (task 7a3b4114).
@@ -112,7 +110,7 @@ const TAB_AREA: Record<IntegrationsTab, ApiTokenArea | null> = {
   github: null,
   pager: "pager",
   "api-tokens": null,
-  messaging: "environment",
+  messages: "environment",
 };
 
 const TAB_INTRO = {
@@ -124,10 +122,10 @@ const TAB_INTRO = {
   browser: "browser.intro",
   computer: "computer.intro",
   github: "integrations.tabIntro.github",
-  // Pager and API tokens: the panes carry their own intro. Messaging has none.
+  // Pager and API tokens: the panes carry their own intro. Messages has none.
   pager: null,
   "api-tokens": null,
-  messaging: null,
+  messages: null,
 } as const;
 
 type IntegrationsProps = {
@@ -382,7 +380,7 @@ function IntegrationsPage({
       case "computer":
       case "github":
       case "api-tokens":
-      case "messaging":
+      case "messages":
         return null;
     }
   }
@@ -520,21 +518,9 @@ function IntegrationsPage({
           />
         ) : tab === "api-tokens" ? (
           ownPanes && <ApiTokensPane />
-        ) : tab === "messaging" ? (
-          // The viewer's own phone and bots, on a Personal card: never
-          // another member's, so the card has no picker.
-          ownPanes && (
-            <PersonalCard
-              target={selfTarget}
-              role={role}
-              others={otherNames}
-              gone={null}
-            >
-              <WhatsAppSection />
-              <DiscordSection />
-              <TelegramSection />
-            </PersonalCard>
-          )
+        ) : tab === "messages" ? (
+          // The viewer's own phone and bots, never another member's.
+          ownPanes && <MessagesPage />
         ) : tab === "providers" ? (
           <>
             {/* Usage of every account, above the sign-ins (Nil, 2026-11-20):
@@ -624,8 +610,7 @@ function PersonalCard({
   target: Target;
   role: Role;
   others: string[];
-  // Absent: the items are the viewer's own only, and the card has no picker.
-  onPick?: (member: string | null) => void;
+  onPick: (member: string | null) => void;
   // The roster is still to come: the picker keeps its place.
   waiting?: boolean;
   // A member who left while picked.
@@ -635,7 +620,7 @@ function PersonalCard({
   const { t, rich } = useI18n();
   const other = target.kind === "member";
   const picker =
-    onPick && (others.length > 0 || waiting) ? (
+    others.length > 0 || waiting ? (
       <MemberPicker
         target={target}
         role={role}
@@ -703,7 +688,7 @@ function PersonalCard({
           </span>
           {picker}
         </h2>
-        {other && onPick && (
+        {other && (
           <Btn
             small
             onClick={() => onPick(null)}

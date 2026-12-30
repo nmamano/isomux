@@ -28,14 +28,12 @@ import {
 import {
   discordPlacesMatching,
   type DiscordPlace,
-  type DiscordReplyMode,
   type DiscordRoute as DiscordRouteWire,
   type DiscordRouteTrigger,
 } from "../../shared/discord.ts";
-import type {
-  TelegramReplyMode,
-  TelegramRoute as TelegramRouteWire,
-} from "../../shared/telegram.ts";
+import type { TelegramRoute as TelegramRouteWire } from "../../shared/telegram.ts";
+import { messagingRight, type MessagingRight } from "../../shared/messaging.ts";
+import { RIGHT_LABEL } from "../messaging-rights.ts";
 import {
   useDiscordRouteData,
   useTelegramRouteData,
@@ -143,8 +141,42 @@ function rowNow(r: WhatsAppRoute): Record<string, unknown> {
     ...(r.group ? { trigger: r.trigger ?? "mention" } : {}),
     prefix: r.prefix ?? "",
     sendDirect: r.sendDirect === true,
+    readOnly: r.readOnly === true,
     ownMessages: r.ownMessages === true,
   };
+}
+
+// The right that a step names, or null when it leaves the route's as it is.
+// With neither a right nor keepRight the ask is from before Read only, and
+// means drafts (shared/action-steps.ts).
+function stepRight(
+  step: Step<"whatsapp-route" | "discord-route" | "telegram-route">,
+): MessagingRight | null {
+  if (step.keepRight) return null;
+  return messagingRight(
+    step.kind === "whatsapp-route"
+      ? step
+      : { replyMode: step.replyMode ?? "ask" },
+  );
+}
+
+// The keys of a messaging-route step that name a right.
+const RIGHT_KEYS = ["replyMode", "readOnly", "sendDirect"];
+
+// The right that `set` gives a route with these values, as its PATCH does.
+function rightAfter(
+  set: Record<string, unknown>,
+  now: Record<string, unknown> | null,
+): MessagingRight {
+  const replyMode = set.replyMode ?? now?.replyMode;
+  if (typeof replyMode === "string")
+    return messagingRight({ replyMode: replyMode as "bot" | "read" | "ask" });
+  if (set.readOnly === true) return "read";
+  if (set.sendDirect === true) return "auto";
+  return messagingRight({
+    readOnly: set.readOnly === undefined && now?.readOnly === true,
+    sendDirect: set.sendDirect === undefined && now?.sendDirect === true,
+  });
 }
 
 // The route cards' state and views. `viewOf` draws the card of a route
@@ -236,6 +268,44 @@ export function useRouteAsk({
         ? tgCandidates[0].chat
         : null;
 
+  // What the agent may do there: now, and after the step. `requested` null: no
+  // chat is picked, and the step names no right.
+  const rightRow = (
+    app: "whatsapp" | "discord" | "telegram",
+    current: MessagingRight | undefined,
+    requested: MessagingRight | null,
+  ): Row => {
+    const value = (right: MessagingRight): Value => ({
+      value: right,
+      label: t(RIGHT_LABEL[right]),
+    });
+    return {
+      key: "rights",
+      label: t("integrations.messages.right"),
+      ...(current === undefined ? {} : { current: value(current) }),
+      requested:
+        requested === null
+          ? { value: "keep", label: t("integrations.messages.right.keep") }
+          : value(requested),
+      ...(requested === "auto"
+        ? {
+            hint: t(
+              app === "whatsapp"
+                ? "integrations.whatsapp.rows.directHint"
+                : "integrations.messages.autoHint",
+            ),
+          }
+        : {}),
+    };
+  };
+  // A step that names no right keeps that of the picked route, and a new one
+  // is Read only.
+  const requestedRight = (
+    s: Parameters<typeof stepRight>[0],
+    current: MessagingRight | undefined,
+    picked: boolean,
+  ) => stepRight(s) ?? current ?? (picked ? "read" : null);
+
   function whatsappRouteView(s: Step<"whatsapp-route">): ActionView {
     const target = agents.find((a) => a.id === s.agentId);
     const agentName = (id: string) =>
@@ -265,15 +335,11 @@ export function useRouteAsk({
           : {}),
         requested: { value: s.agentId, label: target?.name ?? s.agentId },
       },
-      {
-        key: "waitForSend",
-        label: t("integrations.whatsapp.rows.waitForSend"),
-        ...(row ? { current: onOff(row.sendDirect !== true) } : {}),
-        requested: onOff(s.sendDirect !== true),
-        ...(s.sendDirect
-          ? { hint: t("integrations.whatsapp.rows.directHint") }
-          : {}),
-      },
+      rightRow(
+        "whatsapp",
+        row && messagingRight(row),
+        requestedRight(s, row && messagingRight(row), picked !== undefined),
+      ),
       ...(group
         ? [
             {
@@ -461,17 +527,12 @@ export function useRouteAsk({
               ? "integrations.discord.routes.trigger"
               : "integrations.whatsapp.rows.trigger",
           );
-        case "replyMode":
-          return t("integrations.discord.routes.replies");
         case "prefix":
           return t("integrations.whatsapp.rows.prefix");
         case "includeBots":
           return t("integrations.discord.routes.includeBots");
         case "react":
           return t("integrations.discord.routes.react");
-        // As the Integrations page and the whatsapp-route card name it.
-        case "sendDirect":
-          return t("integrations.whatsapp.rows.waitForSend");
         case "ownMessages":
           return t("integrations.whatsapp.rows.ownMessages");
         default:
@@ -496,21 +557,8 @@ export function useRouteAsk({
                   : "integrations.whatsapp.rows.trigger.mention",
             ),
           };
-        case "replyMode":
-          return {
-            value,
-            label: t(
-              v === "bot"
-                ? "integrations.discord.routes.replies.bot"
-                : v === "read"
-                  ? "integrations.discord.routes.replies.read"
-                  : "integrations.discord.routes.replies.ask",
-            ),
-          };
         case "prefix":
           return { value, label: value || t("asks.action.off") };
-        case "sendDirect":
-          return { value, label: onOff(!v) };
         case "includeBots":
         case "react":
         case "ownMessages":
@@ -555,15 +603,25 @@ export function useRouteAsk({
         app: dc ? "Discord" : s.app === "telegram" ? "Telegram" : "WhatsApp",
         name: routeName ?? s.routeId,
       }),
-      rows: Object.entries(s.set).map(([key, value]) => ({
-        key,
-        label: label(key),
-        ...(now ? { current: valueOf(key, now[key]) } : {}),
-        requested: valueOf(key, value),
-        ...(key === "sendDirect" && value === true
-          ? { hint: t("integrations.whatsapp.rows.directHint") }
-          : {}),
-      })),
+      rows: [
+        ...Object.entries(s.set)
+          .filter(([key]) => !RIGHT_KEYS.includes(key))
+          .map(([key, value]) => ({
+            key,
+            label: label(key),
+            ...(now ? { current: valueOf(key, now[key]) } : {}),
+            requested: valueOf(key, value),
+          })),
+        ...(RIGHT_KEYS.some((key) => key in s.set)
+          ? [
+              rightRow(
+                s.app,
+                now ? rightAfter({}, now) : undefined,
+                rightAfter({ ...s.set }, now),
+              ),
+            ]
+          : []),
+      ],
       loading: isMember && list === null,
       lines,
       marks: { "data-ask-action-route": s.routeId },
@@ -606,16 +664,6 @@ export function useRouteAsk({
           : "integrations.discord.routes.trigger.mention",
       ),
     });
-    const repliesLabel = (v: DiscordReplyMode): Value => ({
-      value: v,
-      label: t(
-        v === "bot"
-          ? "integrations.discord.routes.replies.bot"
-          : v === "read"
-            ? "integrations.discord.routes.replies.read"
-            : "integrations.discord.routes.replies.ask",
-      ),
-    });
     const prefixLabel = (v: string | undefined): Value => ({
       value: v ?? "",
       label: v ?? t("asks.action.off"),
@@ -634,12 +682,11 @@ export function useRouteAsk({
           : {}),
         requested: { value: s.agentId, label: target?.name ?? s.agentId },
       },
-      {
-        key: "replies",
-        label: t("integrations.discord.routes.replies"),
-        ...(route ? { current: repliesLabel(route.replyMode) } : {}),
-        requested: repliesLabel(s.replyMode ?? "ask"),
-      },
+      rightRow(
+        "discord",
+        route && messagingRight(route),
+        requestedRight(s, route && messagingRight(route), dcChosen !== null),
+      ),
       {
         key: "trigger",
         label: t("integrations.discord.routes.trigger"),
@@ -800,16 +847,6 @@ export function useRouteAsk({
       : undefined;
     const chatTitle = (chat: string) =>
       tgChats?.find((c) => c.chat === chat)?.title ?? chat;
-    const repliesLabel = (v: TelegramReplyMode): Value => ({
-      value: v,
-      label: t(
-        v === "bot"
-          ? "integrations.discord.routes.replies.bot"
-          : v === "read"
-            ? "integrations.discord.routes.replies.read"
-            : "integrations.discord.routes.replies.ask",
-      ),
-    });
     const prefixLabel = (v: string | undefined): Value => ({
       value: v ?? "",
       label: v ?? t("asks.action.off"),
@@ -828,12 +865,11 @@ export function useRouteAsk({
           : {}),
         requested: { value: s.agentId, label: target?.name ?? s.agentId },
       },
-      {
-        key: "replies",
-        label: t("integrations.discord.routes.replies"),
-        ...(route ? { current: repliesLabel(route.replyMode) } : {}),
-        requested: repliesLabel(s.replyMode ?? "ask"),
-      },
+      rightRow(
+        "telegram",
+        route && messagingRight(route),
+        requestedRight(s, route && messagingRight(route), tgChosen !== null),
+      ),
       ...(s.prefix || route?.prefix
         ? [
             {

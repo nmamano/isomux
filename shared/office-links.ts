@@ -38,8 +38,8 @@ export const INTEGRATIONS_TABS = [
   // They moved here from Settings (task db800fd8).
   "pager",
   "api-tokens",
-  // The viewer's own messaging apps: WhatsApp (task d03a61d8).
-  "messaging",
+  // The viewer's own messaging apps, their chats and the message log.
+  "messages",
 ] as const;
 export type IntegrationsTab = (typeof INTEGRATIONS_TABS)[number];
 
@@ -97,6 +97,12 @@ const LINKS: ReadonlyArray<{ path: string; link: PageLink }> = [
     path: `${pathForPage("integrations")}/${tab}`,
     link: { page: "integrations" as const, tab },
   })),
+  // The Messages tab until task eea114cc: stored asks and older agents still
+  // send it.
+  {
+    path: "/integrations/messaging",
+    link: { page: "integrations", tab: "messages" },
+  },
   ...AUTOMATIONS_TABS.map((automationsTab) => ({
     path: `${pathForPage("cronjobs")}/${automationsTab}`,
     link: { page: "cronjobs" as const, automationsTab },

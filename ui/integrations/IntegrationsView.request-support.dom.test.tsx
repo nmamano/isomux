@@ -44,7 +44,7 @@ const CASES = [
     "integrations.requestSupport.pager",
   ],
   [
-    "messaging",
+    "messages",
     '[data-integrations-card="discord"]',
     "integrations.requestSupport.messaging",
   ],

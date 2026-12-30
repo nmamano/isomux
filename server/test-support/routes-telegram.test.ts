@@ -12,11 +12,13 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { TelegramBot, TelegramRoute } from "../../shared/telegram.ts";
 import type { AgentInfo, AskEntry } from "../../shared/types.ts";
 import { mintApiToken } from "../api-tokens.ts";
 import { getAgentTokenRaw, mintAgentToken } from "../identity/tokens.ts";
-import { telegramSupervisor } from "../office-managers.ts";
+import { askStore, telegramSupervisor } from "../office-managers.ts";
 import { takePolicyEvents } from "../policy/policy-events.ts";
 import { plantFactsInvalid, restorePlantedPolicies } from "./policy-plant.ts";
 import { fakeTelegramApi, type FakeTelegramApi } from "./telegram-fake-api.ts";
@@ -349,7 +351,7 @@ describe("telegram routes: connect, reply mode and chats seen", () => {
     ]);
   });
 
-  it("a new route asks before each reply unless it names a reply mode; a bad mode is 400; a change sets it", async () => {
+  it("a new route is Read only unless it names a reply mode; a bad mode is 400; a change sets it", async () => {
     const o = await office();
     const helper = await o.spawn("Helper", "mia");
     connected(o.srv, o.ids.mia);
@@ -368,10 +370,10 @@ describe("telegram routes: connect, reply mode and chats seen", () => {
       );
     const plain = await create(GROUP);
     expect(plain.status).toBe(200);
-    expect((plain.body as TelegramRoute).replyMode).toBe("ask");
-    const readOnly = await create(DM, { replyMode: "read" });
-    expect(readOnly.status).toBe(200);
-    expect((readOnly.body as TelegramRoute).replyMode).toBe("read");
+    expect((plain.body as TelegramRoute).replyMode).toBe("read");
+    const asks = await create(DM, { replyMode: "ask" });
+    expect(asks.status).toBe(200);
+    expect((asks.body as TelegramRoute).replyMode).toBe("ask");
     expect(outcome(await create("-1009999", { replyMode: "loud" }))).toEqual({
       status: 400,
       code: "invalid_request",
@@ -392,7 +394,7 @@ describe("telegram routes: connect, reply mode and chats seen", () => {
       readRoutes(o.srv.stateRoot, o.ids.mia).map((r) => [r.chat, r.replyMode]),
     ).toEqual([
       [GROUP, "bot"],
-      [DM, "read"],
+      [DM, "ask"],
     ]);
   });
 
@@ -816,6 +818,94 @@ describe("a telegram-route ask", () => {
       routes.map((r) => [r.chat, r.name, r.agentId, r.replyMode, r.prefix]),
     ).toEqual([[GROUP, "Family chat", o.helper.id, "bot", "[bot]"]]);
     await o.closesDone(askId);
+  });
+
+  // Task eea114cc.
+  it("the reply mode it names is set; with none, a route keeps its own and a new one is Read only; an ask from before Read only, with no mark, means the member's Send; the mark is the server's alone", async () => {
+    const o = await setup();
+    const before = await o.spawn("Before", "morgan");
+    o.seen();
+    for (const [name, { old, ...named }, from, want] of [
+      ["none, a new route", {}, null, "read"],
+      ["none, on a bot route", {}, "bot", "bot"],
+      ["none, on a Read only route", {}, "read", "read"],
+      ["ask, a new route", { replyMode: "ask" }, null, "ask"],
+      ["ask, on a Read only route", { replyMode: "ask" }, "read", "ask"],
+      ["before Read only, a new route", { old: true }, null, "ask"],
+      ["before Read only, on a bot route", { old: true }, "bot", "ask"],
+    ] as [
+      string,
+      Record<string, unknown>,
+      TelegramRoute["replyMode"] | null,
+      string,
+    ][]) {
+      connected(
+        o.srv,
+        o.ids.morgan,
+        from ? [route("t_1", GROUP, before.id, { replyMode: from })] : [],
+      );
+      const opened = await o.ask(step(o.helper.id, "family", named));
+      expect([name, opened.status]).toEqual([name, 201]);
+      const askId = (opened.body as AskEntry).id;
+      if (old) {
+        // As the release before stored it. The store shares the step.
+        const stored = askStore!.get(askId)!.step as { keepRight?: true };
+        expect(stored.keepRight).toBe(true);
+        delete stored.keepRight;
+      }
+      const ran = await o.apply(askId, { chat: GROUP });
+      expect([name, ran.status < 300]).toEqual([name, true]);
+      expect([
+        name,
+        readRoutes(o.srv.stateRoot, o.ids.morgan).map((r) => [
+          r.agentId,
+          r.replyMode,
+        ]),
+      ]).toEqual([name, [[o.helper.id, want]]]);
+      await o.closesDone(askId);
+    }
+    expect(
+      outcome(await o.ask(step(o.helper.id, "family", { keepRight: true }))),
+    ).toEqual({ status: 400, code: "invalid_request" });
+  });
+
+  // An agent below Standard has only /mcp, and zod strips a key that its
+  // schema lacks (task eea114cc).
+  it("opens from /mcp with every field of the step", async () => {
+    const o = await setup();
+    connected(o.srv, o.ids.morgan);
+    o.seen();
+    const lowered = await call(
+      o.srv,
+      "PUT",
+      `/api/agents/${o.asker.id}/access`,
+      { session: o.morgan },
+      { access: "office" },
+    );
+    expect(lowered.status).toBe(200);
+    const client = new Client({ name: "tg-route-ask-test", version: "0.0.0" });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`${o.srv.baseUrl}/mcp`), {
+        requestInit: {
+          headers: { Authorization: `Bearer ${getAgentTokenRaw(o.asker.id)}` },
+        },
+      }),
+    );
+    try {
+      const sent = step(o.helper.id, "family", {
+        replyMode: "bot",
+        prefix: "[bot]",
+      });
+      const result = (await client.callTool({
+        name: "open_ask",
+        arguments: { prompt: "Please route this chat.", step: sent },
+      })) as { isError?: boolean; content?: Array<{ text?: string }> };
+      expect(result.isError ?? false).toBe(false);
+      const entry = JSON.parse(result.content?.[0]?.text ?? "{}") as AskEntry;
+      expect(entry.step as unknown).toEqual(sent);
+    } finally {
+      await client.close();
+    }
   });
 
   it("closes when the member adds the route on the Integrations page", async () => {

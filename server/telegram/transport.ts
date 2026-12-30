@@ -45,8 +45,10 @@ export interface TelegramPollDeps {
   // The update id to ask from next: the last consumed one plus one.
   readOffset(): number;
   writeOffset(offset: number): void;
-  // A status change the office shows; connected on the first successful poll.
-  onStatus?(state: "connected" | "dead", reason?: string): void;
+  // A status change the office shows. connected: a poll answered. connecting:
+  // the second failed poll in a row; a batch that could not be handed over is
+  // no failed poll, since Telegram answered.
+  onStatus?(state: "connected" | "connecting" | "dead", reason?: string): void;
   // A line for the log, never for a member.
   onError?(error: unknown): void;
 }
@@ -88,6 +90,8 @@ export function createTelegramPollLoop(
   let controller: AbortController | null = null;
   let timer: unknown = null;
   let running: Promise<void> | null = null;
+  // Failed polls in a row. A hand-over that fails is none: Telegram answered.
+  let failedPolls = 0;
 
   // The state after an await: the loop may have ended since the cycle set it
   // to "polling".
@@ -136,7 +140,11 @@ export function createTelegramPollLoop(
         return;
       }
       const next = failures + 1;
+      failedPolls++;
       if (next === TELEGRAM_MAX_FAILURES) deps.onStatus?.("dead", "crash_loop");
+      // One failed poll is common. A crash loop keeps its status.
+      else if (failedPolls === 2 && next < TELEGRAM_MAX_FAILURES)
+        deps.onStatus?.("connecting");
       const wait =
         failure.kind === "rate_limited" && failure.retryAfter
           ? Math.min(TELEGRAM_BACKOFF_MAX_MS, failure.retryAfter * 1_000)
@@ -145,6 +153,10 @@ export function createTelegramPollLoop(
       return;
     }
     if (phase() !== "polling") return;
+    // Telegram answers again, also when the hand-over below fails.
+    if (failedPolls >= 2 && failures < TELEGRAM_MAX_FAILURES)
+      deps.onStatus?.("connected");
+    failedPolls = 0;
 
     try {
       await deps.deliver(updates);

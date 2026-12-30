@@ -126,7 +126,7 @@ afterEach(() => {
   for (const c of cleanups.splice(0)) c();
 });
 
-function start(heartbeatInterval?: number) {
+function start(heartbeatInterval?: number, lostMs?: number) {
   const gw = fakeGateway(heartbeatInterval);
   const cmds = commandQueue();
   const lines: string[] = [];
@@ -142,6 +142,7 @@ function start(heartbeatInterval?: number) {
       if (ev) events.push(ev);
     },
     sleep: async (ms: number) => void waits.push(ms),
+    ...(lostMs === undefined ? {} : { lostMs }),
   } as GatewayIO;
   const exit = runGateway(io);
   let done = false;
@@ -448,6 +449,77 @@ describe("discord gateway child", () => {
     await until(() => s.gw.conns.length === 2, "the second connection");
     await until(() => s.gw.conns[1].received.some((p) => p.op === 6), "RESUME");
     expect(s.isDone()).toBe(false);
+  });
+
+  // Task eea114cc: the child reconnects by itself, so it alone knows that the
+  // bot is not connected.
+  describe("a lost connection", () => {
+    const losses = (s: Started) =>
+      s.events.filter((e) => e.ev === "lost").length;
+    // Connection n is open, and the child asked it to resume.
+    async function resuming(s: Started, n: number) {
+      await until(
+        () => s.gw.conns[n]?.received.some((p) => p.op === 6) ?? false,
+        `RESUME on connection ${n}`,
+      );
+      return s.gw.conns[n];
+    }
+    async function resumed(s: Started, conn: Conn, times: number) {
+      s.gw.dispatch(conn, "RESUMED", {});
+      await until(
+        () => s.events.filter((e) => e.ev === "resumed").length === times,
+        "resumed",
+      );
+    }
+
+    it("is told once when the second try in a row starts, never for a first try that works, and again at the next loss", async () => {
+      const s = start();
+      const first = await identified(s);
+      // Lost and back at the first try.
+      first.ws.close(4000);
+      const second = await resuming(s, 1);
+      await resumed(s, second, 1);
+      expect(losses(s)).toBe(0);
+      // Two tries that fail, then one that works.
+      second.ws.close(4000);
+      (await resuming(s, 2)).ws.close(4000);
+      (await resuming(s, 3)).ws.close(4000);
+      const fifth = await resuming(s, 4);
+      expect(losses(s)).toBe(1);
+      await resumed(s, fifth, 2);
+      fifth.ws.close(4000);
+      (await resuming(s, 5)).ws.close(4000);
+      await resuming(s, 6);
+      expect(losses(s)).toBe(2);
+      // The condition: nothing ended the child meanwhile.
+      expect(s.isDone()).toBe(false);
+    });
+
+    it("is told of a first try that gets no answer, and not after the answer came", async () => {
+      const s = start(undefined, 60);
+      const first = await identified(s);
+      const before = losses(s);
+      first.ws.close(4000);
+      const second = await resuming(s, 1);
+      await until(() => losses(s) === before + 1, "lost");
+      expect(s.gw.conns).toHaveLength(2);
+      await resumed(s, second, 1);
+      await Bun.sleep(200);
+      expect(losses(s)).toBe(before + 1);
+    });
+
+    it("is not told late of a try that got its answer in time, at the start or after a loss", async () => {
+      const LOST_MS = 1000;
+      const [started, back] = [
+        start(undefined, LOST_MS),
+        start(undefined, LOST_MS),
+      ];
+      await identified(started);
+      (await identified(back)).ws.close(4000);
+      await resumed(back, await resuming(back, 1), 1);
+      await Bun.sleep(LOST_MS + 200);
+      expect([losses(started), losses(back)]).toEqual([0, 0]);
+    });
   });
 
   it("an invalid session that cannot resume starts a fresh one with IDENTIFY", async () => {

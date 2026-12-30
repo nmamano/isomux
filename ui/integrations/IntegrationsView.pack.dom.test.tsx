@@ -103,7 +103,7 @@ const ENVIRONMENT_TABS = [
   "mcp",
   "secrets",
   "variables",
-  "messaging",
+  "messages",
 ];
 
 let fake: InstanceType<typeof IntegrationsFake>;
@@ -429,8 +429,8 @@ describe("a pack that gives an area at read only", () => {
       { state: "dead", reason: "replaced" },
       [
         "[data-whatsapp-link]",
-        "[data-whatsapp-unlink]",
         "[data-whatsapp-code-form]",
+        "[data-message-source-manage=whatsapp]",
       ],
     ],
     [
@@ -440,13 +440,15 @@ describe("a pack that gives an area at read only", () => {
     [
       { state: "linked", phone: "447700900123", linkedAt: 1, connected: true },
       [
-        "[data-whatsapp-unlink]",
-        '[data-whatsapp-row-delete="r1"]',
+        "[data-message-source-manage=whatsapp]",
+        'select[data-message-rights="r1"]',
+        '[data-whatsapp-row-edit="r1"]',
+        '[data-message-fix="r1"]',
         "[data-integrations-add]",
       ],
     ],
   ] as const)(
-    "the Messaging tab at environment read, WhatsApp $state, has no write control",
+    "the Messages tab at environment read, WhatsApp $state, has no write control",
     async (status, writes) => {
       const route = {
         id: "r1",
@@ -455,6 +457,7 @@ describe("a pack that gives an area at read only", () => {
         name: "Ana",
         agentId: "a1",
         createdAt: 1,
+        dead: "agent_gone",
       };
       setApiShim(async (method, path, body) => {
         if (method === "GET" && path === "/api/whatsapp") return status;
@@ -466,14 +469,14 @@ describe("a pack that gives an area at read only", () => {
       // The section shows the store's status, which the socket keeps.
       await bothLevels(
         "environment",
-        "messaging",
+        "messages",
         (view, level) => {
           expect(present(view, reads)).toEqual(reads);
           expect(present(view, writes)).toEqual(
             level === "write" ? [...writes] : [],
           );
         },
-        { whatsappStatus: status },
+        { whatsappStatus: status, discordBots: [], telegramBot: null },
       );
     },
   );

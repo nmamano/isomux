@@ -9,7 +9,7 @@ const HINT = {
   providers: "integrations.requestSupport.providers",
   voice: "integrations.requestSupport.voice",
   pager: "integrations.requestSupport.pager",
-  messaging: "integrations.requestSupport.messaging",
+  messages: "integrations.requestSupport.messaging",
 } as const;
 
 type RequestSupportTab = keyof typeof HINT;

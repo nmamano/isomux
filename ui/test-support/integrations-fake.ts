@@ -216,6 +216,26 @@ export class IntegrationsFake {
     body: Record<string, unknown> = {},
   ): unknown {
     const { owner, username } = this.viewer;
+    // The Messages tab: no messaging app is connected.
+    if (method === "GET")
+      switch (path) {
+        case "/api/whatsapp":
+          return { state: "unlinked" };
+        case "/api/telegram":
+          return null;
+        case "/api/messages/sources":
+          return {
+            paused: false,
+            sources: [],
+            agents: [],
+            lost: { refused: 0, unreadable: 0 },
+          };
+        case "/api/discord":
+        case "/api/whatsapp/routes":
+        case "/api/discord/routes":
+        case "/api/telegram/routes":
+          return [];
+      }
     if (path === "/api/me/provider-accounts" && method === "GET")
       return { accounts: this.accounts };
     if (path === "/api/me/provider-accounts/refresh" && method === "POST")

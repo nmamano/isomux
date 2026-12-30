@@ -463,6 +463,9 @@ export interface AppState {
   // Undefined until the Telegram card reads it or the server pushes it;
   // null when the member has no bot.
   telegramBot: TelegramBot | null | undefined;
+  // How many messages_changed events came: a new number tells the Messages
+  // page to read again.
+  messagesChanged: number;
   // Engines the office host cannot run (full_state). The engine and model
   // pickers show them as unavailable with the reason.
   unavailableEngines: UnavailableEngines;
@@ -749,6 +752,7 @@ export type Action =
   | { type: "discord_status"; bots: DiscordBot[] }
   // The member's own Telegram bot (task efd4f9dd), live and from a read.
   | { type: "telegram_status"; bot: TelegramBot | null }
+  | { type: "messages_changed" }
   | { type: "session_context"; context: SessionContext }
   | {
       type: "presence_list";
@@ -907,6 +911,7 @@ export const initialState: AppState = {
   whatsappStatus: null,
   discordBots: null,
   telegramBot: undefined,
+  messagesChanged: 0,
   unavailableEngines: {},
   unavailableFeatures: {},
 };

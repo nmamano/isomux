@@ -185,8 +185,10 @@ function harness() {
     },
     now: () => 1_800_000_000_000,
   });
-  const mom = routes.create(U, { chat: MOM, name: "Mom", agentId: "agent-a" });
-  const dad = routes.create(U, { chat: DAD, name: "Dad", agentId: "agent-a" });
+  // Drafts: sendDirect false names the right.
+  const drafts = { agentId: "agent-a", sendDirect: false };
+  const mom = routes.create(U, { chat: MOM, name: "Mom", ...drafts });
+  const dad = routes.create(U, { chat: DAD, name: "Dad", ...drafts });
   if (!mom.ok || !dad.ok) throw new Error("rows not made");
   // Dad's row sends at once; Mom's makes drafts.
   const direct = routes.update(U, dad.route.id, { sendDirect: true });

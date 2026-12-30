@@ -64,7 +64,11 @@ export interface WhatsAppRoutes {
   rowMember(agentId: string, routeId: string): string | null;
   // The live rows that reach agent `agentId`, of the members rowMember
   // looks at: the ones a reply from the agent can use (task 682fd65a).
-  routesOf(agentId: string): { id: string; name: string }[];
+  // readOnly: also the Read only rows, which take no reply.
+  routesOf(
+    agentId: string,
+    opts?: { readOnly?: boolean },
+  ): { id: string; name: string }[];
   // The member's rows as stored, with no check of their agents: a read that
   // never writes, for the step-ask predicate.
   rows(userId: string): WhatsAppRoute[];
@@ -110,29 +114,36 @@ const refuse = (status: 400 | 404 | 409 | 500, error: string): Refusal => ({
   error,
 });
 
+type SettingKey = "sendDirect" | "readOnly" | "prefix" | "ownMessages";
+
 // The reply settings of a create or an update, checked: the keys to set and
-// the keys to delete (false and a blank prefix are the default, stored as no
-// key), or a refusal.
+// the keys to delete (false and a blank prefix are stored as no key), or a
+// refusal. A right that is turned on turns the other one off.
 export function replySettings(req: {
   sendDirect?: unknown;
+  readOnly?: unknown;
   prefix?: unknown;
   ownMessages?: unknown;
 }):
   | {
       ok: true;
       set: Partial<WhatsAppRoute>;
-      clear: ("sendDirect" | "prefix" | "ownMessages")[];
+      clear: SettingKey[];
     }
   | Refusal {
   const set: Partial<WhatsAppRoute> = {};
-  const clear: ("sendDirect" | "prefix" | "ownMessages")[] = [];
-  for (const key of ["sendDirect", "ownMessages"] as const) {
+  const clear: SettingKey[] = [];
+  if (req.sendDirect === true && req.readOnly === true)
+    return refuse(400, "sendDirect and readOnly cannot both be true");
+  for (const key of ["sendDirect", "readOnly", "ownMessages"] as const) {
     if (req[key] === undefined) continue;
     if (typeof req[key] !== "boolean")
       return refuse(400, `${key} must be true or false`);
     if (req[key]) set[key] = true;
     else clear.push(key);
   }
+  if (set.sendDirect) clear.push("readOnly");
+  if (set.readOnly) clear.push("sendDirect");
   if (req.prefix !== undefined) {
     const prefix =
       typeof req.prefix === "string"
@@ -239,6 +250,9 @@ export function createWhatsAppRoutes(deps: WhatsAppRoutesDeps): WhatsAppRoutes {
         agentId: req.agentId,
         ...(group ? { trigger: trigger ?? "mention" } : {}),
         createdAt: deps.now(),
+        ...(req.sendDirect === undefined && req.readOnly === undefined
+          ? { readOnly: true as const }
+          : {}),
         ...settings.set,
       };
       write(userId, { phone, routes: [...file.routes, route] });
@@ -300,7 +314,7 @@ export function createWhatsAppRoutes(deps: WhatsAppRoutesDeps): WhatsAppRoutes {
     get: (userId, routeId) =>
       read(userId).routes.find((r) => r.id === routeId) ?? null,
 
-    routesOf(agentId) {
+    routesOf(agentId, opts) {
       const manager = deps.agent(agentId)?.userId ?? null;
       const owners = deps
         .linkedMembers()
@@ -311,6 +325,7 @@ export function createWhatsAppRoutes(deps: WhatsAppRoutesDeps): WhatsAppRoutes {
             (r) =>
               r.agentId === agentId &&
               !r.dead &&
+              (opts?.readOnly || !r.readOnly) &&
               routes.check(userId, r) === null,
           )
           .map((r) => ({ id: r.id, name: r.name })),

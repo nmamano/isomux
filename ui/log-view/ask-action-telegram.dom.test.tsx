@@ -207,7 +207,7 @@ it("one matching chat is picked; its route's values are the values now, the card
   expect(m.radios().length).toBe(0);
   expect(m.rows()).toEqual({
     agent: { current: "a3", requested: "a2" },
-    replies: { current: "read", requested: "bot" },
+    rights: { current: "read", requested: "auto" },
     prefix: { current: "[legal]", requested: "" },
   });
   expect(m.has("data-ask-action-tg-moves")).toBe(true);
@@ -285,9 +285,9 @@ it("a messaging-route card on a Telegram route reads the member's Telegram route
     routeId: "t_9",
     set: { replyMode: "ask", prefix: "[tg]", agentId: "a2" },
   });
-  await waitFor(() => expect(m.rows().replyMode?.current).toBe("read"));
+  await waitFor(() => expect(m.rows().rights?.current).toBe("read"));
   expect(m.rows()).toEqual({
-    replyMode: { current: "read", requested: "ask" },
+    rights: { current: "read", requested: "draft" },
     prefix: { current: "", requested: "[tg]" },
     agentId: { current: "a3", requested: "a2" },
   });

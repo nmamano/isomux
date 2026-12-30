@@ -1,14 +1,15 @@
-// The WhatsApp card of the Integrations Messaging tab (task d03a61d8): the member links their own
-// WhatsApp by QR or by a pairing code, sees the live status the server
-// pushes, and unlinks. Rendered over a live reducer, so a whatsapp_status
-// message reaches the section as it does from the socket.
+// WhatsApp on the Messages tab of Integrations (task d03a61d8): the member
+// links their own WhatsApp by QR or by a pairing code, sees the live status
+// the server pushes, and unlinks. Rendered over a live reducer, so a
+// whatsapp_status message reaches the page as it does from the socket. What
+// the apps share is in MessagesPage.dom.test.tsx.
 import { afterAll, beforeEach, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
 setUpDomTestFile();
 
 const { fireEvent, render, act } = await import("@testing-library/react");
-const { WhatsAppSection } = await import("./WhatsAppSection.tsx");
+const { MessagesPage } = await import("./MessagesPage.tsx");
 const { asMember, selfUserRecord, stateWithSelfUser } =
   await import("../test-support/language-fixture.tsx");
 const { getWhatsAppLayout, setWhatsAppLayout, WHATSAPP_HELD_ROWS_MAX } =
@@ -57,6 +58,7 @@ beforeEach(() => {
   statusFails = false;
   routesFail = false;
   window.localStorage.removeItem("isomux-whatsapp-layout");
+  window.localStorage.removeItem("isomux-messages-layout");
   current = { state: "unlinked" };
   calls = [];
   linkAnswer = async () => current;
@@ -87,6 +89,16 @@ beforeEach(() => {
     }
     if (method === "POST" && path === "/api/whatsapp/link") return linkAnswer();
     if (method === "DELETE" && path === "/api/whatsapp") return undefined;
+    // The other apps of the page: not connected.
+    if (method === "GET" && path === "/api/telegram") return null;
+    if (method === "GET" && path === "/api/messages/sources")
+      return {
+        paused: false,
+        sources: [],
+        agents: [],
+        lost: { refused: 0, unreadable: 0 },
+      };
+    if (method === "GET" && /^\/api\/(discord|telegram)/.test(path)) return [];
     throw new Error(`unexpected ${method} ${path}`);
   });
 });
@@ -108,7 +120,7 @@ async function show(over: Partial<AppState> = {}) {
         }}
       >
         <LanguageProvider>
-          <WhatsAppSection />
+          <MessagesPage />
         </LanguageProvider>
       </DispatchCtx.Provider>
     </StateCtx.Provider>
@@ -134,7 +146,24 @@ async function show(over: Partial<AppState> = {}) {
   };
   const card = () =>
     q("[data-integrations-card=whatsapp]")?.getAttribute("data-whatsapp-state");
-  return { view, push, q, click, card };
+  const head = () =>
+    q("[data-message-source=whatsapp]")?.getAttribute(
+      "data-message-source-state",
+    );
+  // Unlink is behind the Edit of the head. It asks first (task c6589760): the
+  // first click arms it.
+  const unlink = async () => {
+    if (!q("[data-whatsapp-unlink]"))
+      await click("[data-message-source-manage=whatsapp]");
+    const before = calls.length;
+    await click("[data-whatsapp-unlink]");
+    expect(calls.length).toBe(before);
+    expect(
+      q("[data-whatsapp-unlink]")?.hasAttribute("data-confirm-armed"),
+    ).toBe(true);
+    await click("[data-whatsapp-unlink]");
+  };
+  return { view, push, q, click, card, head, unlink };
 }
 
 const writes = () => calls.filter((c) => c.method !== "GET");
@@ -168,17 +197,9 @@ it("links by QR: one POST, the pushed QR shows, then the linked number; Unlink s
   });
   expect(s.card()).toBe("linked");
   expect(s.view.container.textContent).toContain("447700900123");
-  expect(
-    s.q("[data-whatsapp-connected]")?.getAttribute("data-whatsapp-connected"),
-  ).toBe("true");
+  expect(s.head()).toBe("connected");
 
-  // Unlink asks first (task c6589760): the first click arms it.
-  await s.click("[data-whatsapp-unlink]");
-  expect(writes().slice(1)).toEqual([]);
-  expect(
-    s.q("[data-whatsapp-unlink]")?.hasAttribute("data-confirm-armed"),
-  ).toBe(true);
-  await s.click("[data-whatsapp-unlink]");
+  await s.unlink();
   expect(writes().slice(1)).toEqual([
     { method: "DELETE", path: "/api/whatsapp", body: undefined },
   ]);
@@ -230,21 +251,22 @@ it("a refused number and a code asked too soon each show their own line", async 
   expect(s.card()).toBe("unlinked");
 });
 
-it("a dead link shows its reason and offers to link again", async () => {
-  current = { state: "dead", reason: "crash_loop", phone: "447700900123" };
-  const s = await show();
-  expect(s.card()).toBe("dead");
-  expect(
-    s.q("[data-whatsapp-reason]")?.getAttribute("data-whatsapp-reason"),
-  ).toBe("crash_loop");
-  expect(s.q("[data-whatsapp-link]")).not.toBeNull();
-  // The dead card's Unlink asks first too (task c6589760).
-  await s.click("[data-whatsapp-unlink]");
-  expect(writes()).toEqual([]);
-  expect(
-    s.q("[data-whatsapp-unlink]")?.hasAttribute("data-confirm-armed"),
-  ).toBe(true);
-  await s.click("[data-whatsapp-unlink]");
+it("a dead link shows its reason and offers to link again; it keeps its rows and its Unlink", async () => {
+  const row = "[data-messages-attention-row=source]";
+  rows = routesOf(1);
+  const reasons: string[] = [];
+  for (const reason of ["crash_loop", "replaced"] as const) {
+    current = { state: "dead", reason, phone: "447700900123" };
+    const d = await show({ agents: AGENTS });
+    reasons.push(d.q(row)?.textContent ?? "");
+    d.view.unmount();
+  }
+  expect(reasons[0]).not.toBe(reasons[1]);
+  const s = await show({ agents: AGENTS });
+  expect([s.card(), s.head()]).toEqual(["dead", "dead"]);
+  expect(s.q(`${row} [data-whatsapp-link]`)).not.toBeNull();
+  expect(s.q("[data-whatsapp-row=r1]")).not.toBeNull();
+  await s.unlink();
   expect(writes()).toEqual([
     { method: "DELETE", path: "/api/whatsapp", body: undefined },
   ]);
@@ -432,7 +454,7 @@ it("an agent whose room the member does not see is still a choice", async () => 
   expect(select.value).toBe("lost");
 });
 
-it("lists the rows with their number or group, agent, trigger and a dead marker; Delete removes one", async () => {
+it("lists the rows with their agent, trigger and a dead marker, and no chat id; Delete is in the Edit form and removes one", async () => {
   current = LINKED;
   rows = [
     {
@@ -457,28 +479,27 @@ it("lists the rows with their number or group, agent, trigger and a dead marker;
   const s = await show({ agents: AGENTS });
   const row1 = s.q('[data-whatsapp-row="r1"]');
   expect(row1?.textContent).toContain("Mom");
-  expect(row1?.textContent).toContain("+447700900123");
   expect(row1?.textContent).toContain("Helper");
-  expect(s.q('[data-whatsapp-row="r1"] [data-whatsapp-row-dead]')).toBeNull();
+  expect(s.q('[data-whatsapp-row="r1"] [data-message-route-dead]')).toBeNull();
   expect(
     s
-      .q('[data-whatsapp-row="r2"] [data-whatsapp-row-dead]')
-      ?.getAttribute("data-whatsapp-row-dead"),
+      .q('[data-whatsapp-row="r2"] [data-message-route-dead]')
+      ?.getAttribute("data-message-route-dead"),
   ).toBe("agent_not_yours");
   expect(s.q('[data-whatsapp-row="r2"]')?.textContent).not.toContain("120363");
 
-  // Delete asks first (task c6589760); a click on another row's Delete
-  // arms that row instead.
+  // Delete asks first (task c6589760).
   const deletes = () =>
     calls.filter((c) => c.method === "DELETE").map((c) => c.path);
+  await s.click('[data-whatsapp-row-edit="r1"]');
+  expect(s.q("[data-whatsapp-add-form]")?.textContent).toContain(
+    "+447700900123",
+  );
   await s.click('[data-whatsapp-row-delete="r1"]');
-  await s.click('[data-whatsapp-row-delete="r2"]');
   expect(deletes()).toEqual([]);
   expect(
-    s.q('[data-whatsapp-row-delete="r2"]')?.hasAttribute("data-confirm-armed"),
+    s.q('[data-whatsapp-row-delete="r1"]')?.hasAttribute("data-confirm-armed"),
   ).toBe(true);
-  await s.click('[data-whatsapp-row-delete="r1"]');
-  expect(deletes()).toEqual([]);
   await s.click('[data-whatsapp-row-delete="r1"]');
   expect(deletes()).toEqual(["/api/whatsapp/routes/r1"]);
   expect(s.q('[data-whatsapp-row="r1"]')).toBeNull();
@@ -537,7 +558,13 @@ it("adds a group from the picker: routed chats left out, the name prefilled, onl
   };
   await s.click("[data-whatsapp-add-form] [data-panel-save]");
   expect(posts().map((c) => c.body)).toEqual([
-    { chat: FAMILY, name: "Family chat", agentId: "a-std", trigger: "all" },
+    {
+      chat: FAMILY,
+      name: "Family chat",
+      agentId: "a-std",
+      trigger: "all",
+      readOnly: true,
+    },
   ]);
   expect(s.q("[data-whatsapp-add-form]")).toBeNull();
   expect(s.q('[data-whatsapp-row="r2"]')).not.toBeNull();
@@ -574,8 +601,18 @@ it("adds a contact by number: one POST with the number; a refused number and a t
   const taken = await lineFor(409, "conflict");
   expect(badNumber).not.toBe(taken);
   expect(posts().map((c) => c.body)).toEqual([
-    { phone: "+44 7700 900124", name: "Dad", agentId: "a-office" },
-    { phone: "+44 7700 900124", name: "Dad", agentId: "a-office" },
+    {
+      phone: "+44 7700 900124",
+      name: "Dad",
+      agentId: "a-office",
+      readOnly: true,
+    },
+    {
+      phone: "+44 7700 900124",
+      name: "Dad",
+      agentId: "a-office",
+      readOnly: true,
+    },
   ]);
   // A refused add keeps the form open.
   expect(s.q("[data-whatsapp-add-form]")).not.toBeNull();
@@ -585,7 +622,6 @@ it("shows no rows card unless linked", async () => {
   const s = await show({ agents: AGENTS });
   expect(s.card()).toBe("unlinked");
   expect(s.q("[data-whatsapp-rows]")).toBeNull();
-  expect(calls.some((c) => c.path === "/api/whatsapp/routes")).toBe(false);
 });
 
 // While a read is out, the card holds the layout this device last saw, so it
@@ -628,10 +664,13 @@ function heldBlocks(root: Element): Element[] {
 }
 const inHeld = (root: Element, selector: string) =>
   root.querySelectorAll(`[data-reserved] ${selector}`).length;
+// The held rows: each one has bars for what it does not know.
+const heldRows = (root: Element) =>
+  [
+    ...root.querySelectorAll("[data-whatsapp-rows] > [data-reserved] > *"),
+  ].filter((el) => el.querySelector("[data-placeholder]") !== null);
 const section = (s: Awaited<ReturnType<typeof show>>) =>
   s.q("[data-integrations-card=whatsapp]")!;
-const routeReads = () =>
-  calls.filter((c) => c.method === "GET" && c.path === "/api/whatsapp/routes");
 
 it("on a first visit, the card holds the link buttons until the status answers, and the live ones take their place", async () => {
   const [held, release] = gate();
@@ -654,42 +693,39 @@ it("on a first visit, the card holds the link buttons until the status answers, 
   expect(getWhatsAppLayout()).toEqual({ linked: false, rows: 0 });
 });
 
-it("a linked load is remembered with its row count, and the next load holds the linked line and that many rows without reading them", async () => {
+it("a linked load is remembered with its row count, and the next load holds the linked line and that many rows", async () => {
   current = LINKED;
   rows = routesOf(3);
   const first = await show({ agents: AGENTS });
-  expect(live(section(first), "[data-whatsapp-row]")).toHaveLength(3);
+  expect(live(section(first), "[data-whatsapp-row]").length).toBe(3);
   expect(getWhatsAppLayout()).toEqual({ linked: true, rows: 3 });
   first.view.unmount();
 
   calls = [];
   const [held, release] = gate();
   statusGate = held;
+  const [rowsHeld, releaseRows] = gate();
+  routesGate = rowsHeld;
   const s = await show({ agents: AGENTS });
   expect(s.card()).toBe("loading");
   expect(heldBlocks(section(s)).length).toBeGreaterThan(0);
-  expect(inHeld(section(s), "[data-whatsapp-row]")).toBe(3);
-  expect(inHeld(section(s), "[data-whatsapp-unlink]")).toBe(1);
+  expect(heldRows(section(s)).length).toBe(3);
   expect(inHeld(section(s), "[data-integrations-add]")).toBe(1);
   // Held, not unlinked: no link button anywhere.
   expect(s.q("[data-whatsapp-link]")).toBeNull();
   expect(live(section(s), "button")).toHaveLength(0);
-  // A held copy reads nothing.
-  expect(routeReads()).toHaveLength(0);
 
-  // The status answers; the live rows then read, and hold the count meanwhile.
-  const [rowsHeld, releaseRows] = gate();
-  routesGate = rowsHeld;
-  await release();
+  // The status answers first; the live card holds the count until the rows
+  // answer.
+  await s.push(LINKED);
   expect(s.card()).toBe("linked");
-  expect(live(section(s), "[data-whatsapp-connected]")).toHaveLength(1);
-  expect(routeReads()).toHaveLength(1);
-  expect(inHeld(section(s), "[data-whatsapp-row]")).toBe(3);
-  expect(live(section(s), "[data-whatsapp-row]")).toHaveLength(0);
-
+  expect(s.head()).toBe("connected");
+  expect(heldRows(section(s)).length).toBe(3);
+  expect(live(section(s), "[data-whatsapp-row]").length).toBe(0);
+  await release();
   await releaseRows();
-  expect(heldBlocks(section(s))).toHaveLength(0);
-  expect(live(section(s), "[data-whatsapp-row]")).toHaveLength(3);
+  expect(heldBlocks(section(s)).length).toBe(0);
+  expect(live(section(s), "[data-whatsapp-row]").length).toBe(3);
 });
 
 it("with the status known, the rows hold the last row count until they answer, and the answer's count is remembered", async () => {
@@ -705,16 +741,16 @@ it("with the status known, the rows hold the last row count until they answer, a
   // A second open in the same page load: the store has the status.
   const s = await show({ agents: AGENTS, whatsappStatus: LINKED });
   expect(s.card()).toBe("linked");
-  expect(live(section(s), "[data-whatsapp-connected]")).toHaveLength(1);
+  expect(s.head()).toBe("connected");
   const block = s.q("[data-whatsapp-rows]")!;
   expect(heldBlocks(block).length).toBeGreaterThan(0);
-  expect(inHeld(block, "[data-whatsapp-row]")).toBe(2);
+  expect(heldRows(section(s)).length).toBe(2);
   expect(inHeld(block, "[data-integrations-add]")).toBe(1);
   expect(live(block, "button")).toHaveLength(0);
 
   await release();
-  expect(heldBlocks(section(s))).toHaveLength(0);
-  expect(live(block, "[data-whatsapp-row]")).toHaveLength(1);
+  expect(heldBlocks(section(s)).length).toBe(0);
+  expect(live(block, "[data-whatsapp-row]").length).toBe(1);
   expect(getWhatsAppLayout()).toEqual({ linked: true, rows: 1 });
 });
 
@@ -727,50 +763,38 @@ function paints(block: Element) {
   expect(Number(style.opacity)).toBeGreaterThan(0);
   expect(Number(style.opacity)).toBeLessThan(1);
 }
-// A row's own text, without its buttons.
+// A row's own text, without its controls.
 function rowText(row: Element): string {
   const copy = row.cloneNode(true) as Element;
-  for (const button of copy.querySelectorAll("button")) button.remove();
+  for (const el of copy.querySelectorAll("button, select")) el.remove();
   return copy.textContent!.trim();
 }
 const bars = (root: Element) => root.querySelectorAll("[data-placeholder]");
 
 it("a held linked card paints its line and rows with bars for the number, the connection and each chat", async () => {
-  current = LINKED;
-  rows = routesOf(2);
-  const first = await show({ agents: AGENTS });
-  const connected = live(section(first), "[data-whatsapp-connected]")[0]
-    .textContent!;
-  expect(connected).not.toBe("");
-  first.view.unmount();
-
+  setWhatsAppLayout({ linked: true, rows: 2 });
   statusGate = gate()[0];
   const s = await show({ agents: AGENTS });
   expect(s.card()).toBe("loading");
-  const blocks = heldBlocks(section(s));
-  expect(blocks).toHaveLength(1);
-  const block = blocks[0];
+  const block = heldBlocks(section(s))[0];
   paints(block);
-  const heldRows = [...block.querySelectorAll("[data-whatsapp-row]")];
-  expect(heldRows).toHaveLength(2);
+  expect(heldRows(block).length).toBe(2);
   // No number, chat name or connection state it does not know.
   expect(block.textContent).not.toMatch(/[0-9]/);
-  expect(block.textContent).not.toContain(connected);
-  expect(block.querySelector("[data-whatsapp-connected]")).toBeNull();
-  for (const row of heldRows) {
+  expect(block.querySelector("[data-message-source-state]")).toBeNull();
+  for (const row of heldRows(block)) {
     expect(rowText(row)).toBe("");
     expect(bars(row).length).toBeGreaterThan(0);
   }
-  // The linked line: a bar for the number and one for the connection.
+  // The head: bars of its own, for the number and the connection.
   const outsideRows = [...bars(block)].filter(
-    (bar) => bar.closest("[data-whatsapp-row]") === null,
+    (bar) => bar.closest("[data-whatsapp-rows]") === null,
   );
-  expect(outsideRows).toHaveLength(2);
+  expect(outsideRows.length).toBe(2);
   // The real controls are there, grayed out and out of reach.
-  expect(inHeld(section(s), "[data-whatsapp-unlink]")).toBe(1);
-  expect(inHeld(section(s), "[data-whatsapp-row-delete]")).toBe(2);
+  expect(inHeld(section(s), "select")).toBe(2);
   expect(inHeld(section(s), "[data-integrations-add]")).toBe(1);
-  expect(live(section(s), "button")).toHaveLength(0);
+  expect(live(section(s), "button").length).toBe(0);
 });
 
 it("held rows of a known link paint with a bar for each chat", async () => {
@@ -782,22 +806,21 @@ it("held rows of a known link paint with a bar for each chat", async () => {
   const blocks = heldBlocks(block);
   expect(blocks).toHaveLength(1);
   paints(blocks[0]);
-  const heldRows = [...blocks[0].querySelectorAll("[data-whatsapp-row]")];
-  expect(heldRows).toHaveLength(2);
+  expect(heldRows(section(s)).length).toBe(2);
   expect(blocks[0].textContent).not.toMatch(/[0-9]/);
-  for (const row of heldRows) {
+  for (const row of heldRows(section(s))) {
     expect(rowText(row)).toBe("");
     expect(bars(row).length).toBeGreaterThan(0);
   }
-  expect(inHeld(block, "[data-whatsapp-row-delete]")).toBe(2);
-  expect(live(block, "button")).toHaveLength(0);
+  expect(inHeld(block, "select")).toBe(2);
+  expect(live(block, "button").length).toBe(0);
 });
 
 it("a held layout keeps at most the row cap", async () => {
   current = LINKED;
   rows = routesOf(WHATSAPP_HELD_ROWS_MAX + 5);
   const first = await show({ agents: AGENTS });
-  expect(live(section(first), "[data-whatsapp-row]")).toHaveLength(
+  expect(live(section(first), "[data-whatsapp-row]").length).toBe(
     WHATSAPP_HELD_ROWS_MAX + 5,
   );
   expect(getWhatsAppLayout()).toEqual({
@@ -808,9 +831,7 @@ it("a held layout keeps at most the row cap", async () => {
 
   statusGate = gate()[0];
   const s = await show({ agents: AGENTS });
-  expect(inHeld(section(s), "[data-whatsapp-row]")).toBe(
-    WHATSAPP_HELD_ROWS_MAX,
-  );
+  expect(heldRows(section(s)).length).toBe(WHATSAPP_HELD_ROWS_MAX);
 });
 
 it("an unlink, a push and a link in progress rewrite the linked flag and keep the row count", async () => {
@@ -819,9 +840,7 @@ it("an unlink, a push and a link in progress rewrite the linked flag and keep th
   const s = await show({ agents: AGENTS });
   expect(getWhatsAppLayout()).toEqual({ linked: true, rows: 2 });
 
-  // Unlink asks first (task c6589760).
-  await s.click("[data-whatsapp-unlink]");
-  await s.click("[data-whatsapp-unlink]");
+  await s.unlink();
   expect(s.card()).toBe("unlinked");
   expect(getWhatsAppLayout()).toEqual({ linked: false, rows: 2 });
 
@@ -832,8 +851,9 @@ it("an unlink, a push and a link in progress rewrite the linked flag and keep th
   await settle();
   expect(getWhatsAppLayout()).toEqual({ linked: true, rows: 2 });
 
+  // A dead link keeps its card and rows.
   await s.push({ state: "dead", reason: "crash_loop", phone: "447700900111" });
-  expect(getWhatsAppLayout()).toEqual({ linked: false, rows: 2 });
+  expect(getWhatsAppLayout()).toEqual({ linked: true, rows: 2 });
 });
 
 it("a failed read holds nothing: the error line shows without held space", async () => {
@@ -870,12 +890,11 @@ it("at environment read, the held card holds what the live one shows: no buttons
   // Linked: the line and the rows, without Unlink, Delete or Add.
   setWhatsAppLayout({ linked: true, rows: 2 });
   const linked = await show(over);
-  expect(inHeld(section(linked), "[data-whatsapp-row]")).toBe(2);
+  expect(heldRows(section(linked)).length).toBe(2);
   expect(inHeld(section(linked), "button")).toBe(0);
 });
 
-// The Send step is optional per row, and a row can carry a prefix
-// (task 70fae82c).
+// A row can carry a prefix (task 70fae82c).
 const checkbox = (root: Element, name: string) => {
   const el = root.querySelector(`input[name="${name}"]`);
   if (!(el instanceof HTMLInputElement) || el.type !== "checkbox")
@@ -890,61 +909,34 @@ async function toggle(el: HTMLInputElement) {
 }
 const patches = () => calls.filter((c) => c.method === "PATCH");
 
-it("Add: replies wait for Send by default, with no hint and no new field sent; unticked, a hint shows and the row sends at once with its prefix", async () => {
+it("Add: a row that sends by itself says so in the form, and is added with its prefix", async () => {
   current = LINKED;
   const s = await show({ agents: AGENTS });
-  let form = await openAdd(s);
-  const wait = checkbox(form, "whatsappRowWaitForSend");
-  expect(wait.checked).toBe(true);
-  expect(s.q("[data-whatsapp-direct-hint]")).toBeNull();
+  const form = await openAdd(s);
+  const text = () => s.q("[data-whatsapp-add-form]")!.textContent;
   expect((field(form, "whatsappRowPrefix") as HTMLInputElement).value).toBe("");
-  await change(field(form, "whatsappChat"), byNumber(form).value);
-  await change(field(form, "whatsappRowPhone"), "+44 7700 900124");
-  await change(field(form, "whatsappRowName"), "Dad");
-  rowAnswer = async (body) => {
-    rows = [
-      ...rows,
-      {
-        id: `r${rows.length + 1}`,
-        chat: "447700900124@s.whatsapp.net",
-        group: false,
-        createdAt: 2,
-        ...(body as object),
-      } as WhatsAppRoute,
-    ];
-    return rows.at(-1);
-  };
-  await s.click("[data-whatsapp-add-form] [data-panel-save]");
-  // The default is today's row: the body carries neither field.
-  expect(posts().map((c) => c.body)).toEqual([
-    { phone: "+44 7700 900124", name: "Dad", agentId: "a-office" },
-  ]);
-  expect(s.q('[data-whatsapp-row="r1"] [data-whatsapp-row-direct]')).toBeNull();
-
-  form = await openAdd(s);
   await change(field(form, "whatsappChat"), byNumber(form).value);
   await change(field(form, "whatsappRowPhone"), "+44 7700 900125");
   await change(field(form, "whatsappRowName"), "Sis");
-  await toggle(checkbox(form, "whatsappRowWaitForSend"));
-  expect(checkbox(form, "whatsappRowWaitForSend").checked).toBe(false);
-  expect(s.q("[data-whatsapp-direct-hint]")).not.toBeNull();
   await change(field(form, "whatsappRowPrefix"), "[Agent]:");
+  await change(field(form, "messageRight"), "draft");
+  const before = text();
+  await change(field(form, "messageRight"), "auto");
+  expect(text()).not.toBe(before);
   await s.click("[data-whatsapp-add-form] [data-panel-save]");
-  expect(posts().at(-1)?.body).toEqual({
-    phone: "+44 7700 900125",
-    name: "Sis",
-    agentId: "a-office",
-    sendDirect: true,
-    prefix: "[Agent]:",
-  });
-  // The row says it sends at once; the other does not.
-  expect(
-    s.q('[data-whatsapp-row="r2"] [data-whatsapp-row-direct]'),
-  ).not.toBeNull();
-  expect(s.q('[data-whatsapp-row="r1"] [data-whatsapp-row-direct]')).toBeNull();
+  expect(posts().map((c) => c.body)).toEqual([
+    {
+      phone: "+44 7700 900125",
+      name: "Sis",
+      agentId: "a-office",
+      readOnly: false,
+      sendDirect: true,
+      prefix: "[Agent]:",
+    },
+  ]);
 });
 
-it("Edit opens the form on the row as it is, with no chat picker; Save sends one PATCH with the fields, and false and an empty prefix clear them", async () => {
+it("Edit opens the form on the row as it is, with no chat picker and no right; Save sends one PATCH with the fields, and an empty prefix clears it", async () => {
   current = LINKED;
   rows = [
     {
@@ -959,9 +951,6 @@ it("Edit opens the form on the row as it is, with no chat picker; Save sends one
     },
   ];
   const s = await show({ agents: AGENTS });
-  expect(
-    s.q('[data-whatsapp-row="r1"] [data-whatsapp-row-direct]'),
-  ).not.toBeNull();
   await s.click('[data-whatsapp-row-edit="r1"]');
   const form = s.q("[data-whatsapp-add-form]");
   if (!(form instanceof HTMLElement)) throw new Error("no edit form");
@@ -973,30 +962,25 @@ it("Edit opens the form on the row as it is, with no chat picker; Save sends one
   expect((field(form, "whatsappRowAgent") as HTMLSelectElement).value).toBe(
     "a-std",
   );
-  expect(checkbox(form, "whatsappRowWaitForSend").checked).toBe(false);
-  expect(s.q("[data-whatsapp-direct-hint]")).not.toBeNull();
+  expect(form.querySelector("[name=messageRight]")).toBeNull();
   expect((field(form, "whatsappRowPrefix") as HTMLInputElement).value).toBe(
     "Bot:",
   );
 
-  await toggle(checkbox(form, "whatsappRowWaitForSend"));
-  expect(s.q("[data-whatsapp-direct-hint]")).toBeNull();
   await change(field(form, "whatsappRowPrefix"), "");
   await change(field(form, "whatsappRowName"), "Mum");
   await s.click("[data-whatsapp-add-form] [data-panel-save]");
   expect(posts()).toEqual([]);
   expect(patches().map((c) => c.path)).toEqual(["/api/whatsapp/routes/r1"]);
-  const body = patches()[0].body as Record<string, unknown>;
-  expect(body).toMatchObject({
+  // No chat and no right: the select of the row is the one place for it.
+  expect(patches()[0].body).toEqual({
     name: "Mum",
     agentId: "a-std",
-    sendDirect: false,
     prefix: "",
+    ownMessages: false,
   });
-  expect("chat" in body).toBe(false);
   expect(s.q("[data-whatsapp-add-form]")).toBeNull();
   expect(s.q('[data-whatsapp-row="r1"]')?.textContent).toContain("Mum");
-  expect(s.q('[data-whatsapp-row="r1"] [data-whatsapp-row-direct]')).toBeNull();
 });
 
 it("a refused edit keeps the form open with its line", async () => {
@@ -1103,6 +1087,7 @@ it("picking the own number fills the name with the number and turns own messages
       chat: OWN,
       name: "+447700900111",
       agentId: "a-office",
+      readOnly: true,
       ownMessages: true,
     },
   ]);
@@ -1162,6 +1147,7 @@ it("own messages: off by default and not sent; ticked on another chat it is sent
       phone: "+44 7700 900124",
       name: "Dad",
       agentId: "a-office",
+      readOnly: true,
       ownMessages: true,
     },
   ]);

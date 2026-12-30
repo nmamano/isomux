@@ -48,15 +48,15 @@ A cfg whose name starts with `TP` checks `TelegramPoll.tla`, `MC` checks `Messag
 
 | Model                | Families                           | Limits                         | Distinct states | Time                |
 | -------------------- | ---------------------------------- | ------------------------------ | --------------- | ------------------- |
-| `MRInboundWa`        | in, reply, admin, agents           |                                | 20,008          | 1 s                 |
+| `MRInboundWa`        | in, reply, admin, agents           |                                | 30,432          | 1 s                 |
 | `MRInboundDc`        | in, reply, admin, agents           |                                | 91,914          | 5 s                 |
 | `MRCatchUpDc`        | in, gateway, agents                |                                | 85,980          | 4 s                 |
 | `MRCatchUpRoutesDc`  | in, gateway, admin, agents         |                                | 825,933         | 32 s                |
 | `MRCatchUpMembersDc` | in, gateway, members, agents       |                                | 705,968         | 21 s                |
-| `MRDraftsWa`         | reply, drafts, admin, agents       |                                | 8,417,381       | 3 min               |
+| `MRDraftsWa`         | reply, drafts, admin, agents       |                                | 11,338,571      | 8.7 min (4 workers) |
 | `MRDraftsDc`         | reply, drafts, admin, agents       |                                | 55,458,952      | 26 min              |
 | `MRDelegateDc`       | reply, drafts, admin, agents       | delegate                       | 77,471,442      | 57 min              |
-| `MRRaceWa`           | reply, drafts, admin, agents, disk | inFlight, restart              | 3,172,210       | 9.4 min (1 worker)  |
+| `MRRaceWa`           | reply, drafts, admin, agents, disk | inFlight, restart              | 4,479,474       | 3 min (4 workers)   |
 | `MRRaceDc`           | reply, drafts, admin, agents, disk | inFlight, restart, nonceWindow | 12,831,784      | 8.1 min (4 workers) |
 | `MRMembersWa`        | in, reply, drafts, members, agents |                                | 470,125         | 7 s                 |
 | `MRMembersDc`        | in, reply, drafts, members, agents |                                | 1,308,871       | 41 s                |

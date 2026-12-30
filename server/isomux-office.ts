@@ -370,6 +370,9 @@ import {
   type MessageLogDeps,
 } from "./routes/handlers/message-log.ts";
 import { messageLogReadAllowed } from "./policy/records.ts";
+import { messageLink, type LinkRoute } from "./messaging/links.ts";
+import { messageSources } from "./messaging/sources.ts";
+import { companyAllows } from "./company-sign-in/accounts.ts";
 import { voiceKeyForUserId, voiceKeyStatus } from "./voice-key.ts";
 import { changedVoice } from "../shared/voice.ts";
 import { officeVoiceForMember } from "./office-voice.ts";
@@ -750,6 +753,7 @@ import {
   telegramRoutes,
   messagingReplies,
   messageLog,
+  messagesChanged,
   githubLinks,
   githubSync,
   uiBuildTracker,
@@ -2020,12 +2024,53 @@ const messageLogReads: MessageLogDeps = {
   list: (query) => messageLog.list(query),
   routesOf: (agentId) =>
     [whatsappRoutes, discordRoutes, telegramRoutes].flatMap((routes) =>
-      routes.routesOf(agentId).flatMap(({ id: routeId }) => {
-        const userId = routes.rowMember(agentId, routeId);
-        return userId ? [{ routeId, userId }] : [];
-      }),
+      routes
+        .routesOf(agentId, { readOnly: true })
+        .flatMap(({ id: routeId }) => {
+          const userId = routes.rowMember(agentId, routeId);
+          return userId ? [{ routeId, userId }] : [];
+        }),
     ),
   allOf: messageLogReadAllowed,
+  // The live routes are read once for all rows of the read.
+  linksOf: (userId) => {
+    const routes = new Map<string, LinkRoute>();
+    for (const r of whatsappRoutes.rows(userId))
+      if (!r.dead) routes.set(r.id, { app: "whatsapp", chat: r.chat });
+    for (const r of discordRoutes.rows(userId))
+      if (!r.dead) routes.set(r.id, { app: "discord", guildId: r.guildId });
+    for (const r of telegramRoutes.rows(userId))
+      if (!r.dead) routes.set(r.id, { app: "telegram", chat: r.chat });
+    return (row) => messageLink(row, routes.get(row.routeId) ?? null);
+  },
+  sources: (userId) =>
+    messageSources(
+      {
+        now: () => Date.now(),
+        paused: (id) => !companyAllows(id, "chat-bridge"),
+        log: messageLog,
+        cannotRun: (agentId) => agentManager.cannotRun(agentId),
+        whatsapp: {
+          status: (id) => whatsappSupervisor.status(id),
+          routes: (id) => whatsappRoutes.rows(id),
+          chatsSeen: (id) => whatsappSupervisor.chatsSeen(id),
+          lastMessageAt: (id) => whatsappSupervisor.lastMessageAt(id),
+        },
+        discord: {
+          bots: (id) => discordSupervisor.list(id),
+          routes: (id) => discordRoutes.rows(id),
+          guilds: (id, botId) => discordSupervisor.guilds(id, botId),
+          lastMessageAt: (id, botId) =>
+            discordSupervisor.lastMessageAt(id, botId),
+        },
+        telegram: {
+          bot: (id) => telegramSupervisor.status(id),
+          routes: (id) => telegramRoutes.rows(id),
+          chatsSeen: (id) => telegramSupervisor.chatsSeen(id),
+        },
+      },
+      userId,
+    ),
 };
 
 // The removed members (server/office-removed-members.ts).
@@ -7272,6 +7317,8 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   await discordSupervisor?.shutdown();
   // Stops each Telegram long poll and waits for the open request to settle.
   await telegramSupervisor?.shutdown();
+  // After the bridges, whose last messages still go to the log.
+  messagesChanged?.stop();
   githubSync?.stop();
   adminSocket?.stop();
   adminSocket = null;
