@@ -54,6 +54,7 @@ import {
   rowKey,
 } from "./more-rows";
 import type { ToolResult } from "./mcp";
+import { launchBlocked, OPEN_BLOCKED, openedWindows } from "./open-app";
 import { cropPng, pngSize, type PixelRect } from "./png-crop";
 import {
   keysInstead,
@@ -2302,6 +2303,18 @@ export function createCore(given: CoreDeps): Core {
     }
   }
 
+  // The process and app of a window that agents may know of. Null when it
+  // cannot be resolved, is the companion's own, or its app is never usable.
+  async function windowApp(window: unknown) {
+    if (!isWindow(window)) return null;
+    const resolved = await deps.resolveWindow(window).catch(() => null);
+    return !resolved ||
+      deps.ownProcess(resolved.pid) ||
+      neverGrantable(resolved.identity, never)
+      ? null
+      : resolved;
+  }
+
   // Windows: the driver lists no untitled window. A popup counts for its own
   // app, which must be allowed too: apps can share a process.
   async function addWindowsPopups(
@@ -2310,9 +2323,8 @@ export function createCore(given: CoreDeps): Core {
   ): Promise<void> {
     for (const popup of openWindows()) {
       if (!pids.has(popup.pid) || !isPopup(popup)) continue;
-      const resolved = await deps.resolveWindow(popup.window).catch(() => null);
-      if (!resolved || deps.ownProcess(resolved.pid)) continue;
-      const app = allowed(resolved.identity);
+      const resolved = await windowApp(popup.window);
+      const app = resolved && allowed(resolved.identity);
       if (app?.windows?.every((w) => w.window !== popup.window))
         app.windows.push({ window: popup.window, title: "" });
     }
@@ -2329,15 +2341,9 @@ export function createCore(given: CoreDeps): Core {
       : [];
     for (const r of records) {
       if (!isWindow(r.window_id)) continue;
-      let resolved: Awaited<ReturnType<CoreDeps["resolveWindow"]>> = null;
-      try {
-        resolved = await deps.resolveWindow(r.window_id);
-      } catch {
-        resolved = null;
-      }
-      if (!resolved || deps.ownProcess(resolved.pid)) continue;
+      const resolved = await windowApp(r.window_id);
+      if (!resolved) continue;
       const identity = resolved.identity;
-      if (neverGrantable(identity, never)) continue;
       const key = appKey(identity);
       const allowed = decide(identity, grants, never) === "allowed";
       let app = byKey.get(key);
@@ -2362,10 +2368,9 @@ export function createCore(given: CoreDeps): Core {
     if (deps.platform === "darwin") await addPopups(allowedPids);
     if (desktop)
       await addWindowsPopups(allowedPids, (identity) =>
-        neverGrantable(identity, never) ||
-        decide(identity, grants, never) !== "allowed"
-          ? undefined
-          : byKey.get(appKey(identity)),
+        decide(identity, grants, never) === "allowed"
+          ? byKey.get(appKey(identity))
+          : undefined,
       );
     // Installed apps that are not running, when the driver lists them.
     try {
@@ -2435,21 +2440,15 @@ export function createCore(given: CoreDeps): Core {
             ? { name: identity!.exePath }
             : { path: identity!.exePath },
       );
+      const win32 = (deps.platform ?? "win32") === "win32";
+      if (win32 && launchBlocked(launched))
+        refuse("driver_refused", OPEN_BLOCKED);
       if (launched.isError) return driverAnswer(launched);
-      const windows = Array.isArray(launched.structured?.windows)
-        ? (launched.structured.windows as Record<string, unknown>[])
-            .filter((w) => isWindow(w.window_id))
-            .map((w) => ({
-              window: w.window_id as number,
-              title: typeof w.title === "string" ? w.title.slice(0, 200) : "",
-            }))
-        : [];
       return {
         kind: "result",
         id: call.id,
         ok: true,
-        windows,
-        detail: launched.text.slice(0, DRIVER_TEXT_MAX),
+        ...(await openedWindows(launched, identity!, windowApp, win32)),
       };
     }
 

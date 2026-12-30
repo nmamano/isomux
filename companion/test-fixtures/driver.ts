@@ -34,6 +34,14 @@ export interface FakeRead {
   noScreenshot?: boolean;
 }
 
+// What launch_app answers. The driver picks the windows by process, so they can
+// be of another app than the one started. On Windows it answers an error when
+// a dialog blocks the launch.
+export interface FakeLaunch {
+  windows?: { window_id: number; title: string }[];
+  error?: string;
+}
+
 // The 8-byte PNG signature plus a little body: enough to be "a PNG".
 export const PNG_BASE64 = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0,
@@ -94,8 +102,11 @@ export function fakeDriver(
     structured,
     images: [],
   });
+  // Set by a test before `open`, through setLaunch.
+  let launch: FakeLaunch = {};
   return {
     calls,
+    setLaunch: (next: FakeLaunch) => void (launch = next),
     inputCalls: () => calls.filter((c) => INPUT_TOOLS.has(c.name)),
     async call(
       name: string,
@@ -192,11 +203,28 @@ export function fakeDriver(
       }
       if (name === "list_apps")
         return ok(`${installed.length} apps`, { apps: installed });
-      if (name === "launch_app")
-        return ok("Launched (pid 4242) in background.", {
-          pid: 4242,
-          windows: [],
-        });
+      if (name === "launch_app") {
+        const { windows: shown = [], error } = launch;
+        if (error) return { isError: true, text: error, images: [] };
+        // The real text (0.85.0, Windows and Mac) repeats every title.
+        const lines = shown.map(
+          (w) => `- "${w.title}" [window_id: ${w.window_id}]`,
+        );
+        return ok(
+          [
+            "Launched (pid 4242) in background.",
+            ...(shown.length
+              ? [
+                  "",
+                  "Windows:",
+                  ...lines,
+                  "→ Call get_window_state(pid: 4242, window_id) to inspect.",
+                ]
+              : []),
+          ].join("\n"),
+          { pid: 4242, windows: shown },
+        );
+      }
       return ok("Sent, effect not verified.");
     },
   };

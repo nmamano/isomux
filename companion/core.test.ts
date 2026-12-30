@@ -73,7 +73,8 @@ const SHELL = 107;
 const PROMPT = 108;
 const PROMPT_PID = 5150;
 
-type Win = FakeWindow & { identity: AppIdentity };
+// reject: the resolver fails on this window.
+type Win = FakeWindow & { identity: AppIdentity; reject?: true };
 const charmapRows = [
   '[0] Edit "Characters to copy :" [id=104 actions=[set_value,text]]',
   '[1] Button "Select" [id=103 actions=[invoke]]',
@@ -92,6 +93,7 @@ function setup(
     answer?: (app: AppIdentity) => Promise<PromptAnswer>;
     // Pids of the companion's own processes (the grant prompt).
     own?: number[];
+    never?: CoreDeps["never"];
     platform?: NodeJS.Platform;
     promptWaitMs?: number;
     scrollSettle?: CoreDeps["scrollSettle"];
@@ -165,6 +167,7 @@ function setup(
     resolveWindow: (id) => {
       resolved.push(id);
       const w = windows.get(id);
+      if (w?.reject) return Promise.reject(new Error("no such window"));
       return Promise.resolve(w ? { pid: w.pid, identity: w.identity } : null);
     },
     resolveApp: (app) => Promise.resolve(apps.get(app) ?? null),
@@ -176,6 +179,7 @@ function setup(
     log: (line) => log.push(line),
     used: (agent, app) => used.push({ agent, app }),
     ownProcess: (pid) => (options.own ?? []).includes(pid),
+    ...(options.never ? { never: options.never } : {}),
     ...(options.platform ? { platform: options.platform } : {}),
     ...(options.promptWaitMs !== undefined
       ? { promptWaitMs: options.promptWaitMs }
@@ -799,6 +803,101 @@ test("open: never apps and denied apps do not launch; an allowed app launches by
   for (const key of Object.keys(launch.args))
     expect(["path", "aumid", "launch_minimized"]).toContain(key);
 });
+
+test.each(["win32", "darwin"] as const)(
+  "open on %s returns the windows of the opened app only, and no other window's title",
+  async (platform) => {
+    const t = setup({
+      // Photos is allowed too: its window is still not of the opened app.
+      always: [charmap, photos],
+      own: [PROMPT_PID],
+      never: { names: [], aumidPrefixes: ["never.app"], pathPrefixes: [] },
+      platform,
+    });
+    const base = t.windows.get(CHARMAP)!;
+    // The opened app's own exe in all three: only the companion's process,
+    // the never list and the failed lookup keep them out.
+    const [OWN, NEVER, REJECTS, GONE] = [201, 202, 203, 204];
+    t.windows.set(OWN, { ...base, pid: PROMPT_PID });
+    t.windows.set(NEVER, {
+      ...base,
+      identity: { ...charmap, aumid: "Never.App" },
+    });
+    t.windows.set(REJECTS, { ...base, reject: true });
+    const secret = (window_id: number) => ({ window_id, title: "private" });
+    // No window has the launched pid (4242): a launcher's app shows its
+    // window from another process.
+    t.driver.setLaunch({
+      windows: [
+        secret(CMD),
+        { window_id: FORM, title: "Form" },
+        secret(PHOTOS),
+        secret(OWN),
+        secret(NEVER),
+        secret(REJECTS),
+        secret(GONE),
+        { window_id: CHARMAP, title: "Character Map" },
+      ],
+    });
+    const result = await t.call("open", { app: charmap.exePath });
+    if (!result.ok) throw new Error(result.error);
+    expect(result.windows).toEqual([
+      { window: FORM, title: "Form" },
+      { window: CHARMAP, title: "Character Map" },
+    ]);
+    // The driver's text names every window, and tools agents do not have.
+    expect(result.detail).toBeUndefined();
+    expect(JSON.stringify(result)).not.toContain("private");
+  },
+);
+
+test("open with no window of the app says so, the same with and without another app's window", async () => {
+  const details = new Map<string, string>();
+  for (const platform of ["win32", "darwin"] as const) {
+    const t = setup({ always: [charmap], platform });
+    const none = await t.call("open", { app: charmap.exePath });
+    t.driver.setLaunch({ windows: [{ window_id: CMD, title: "private" }] });
+    const other = await t.call("open", { app: charmap.exePath });
+    if (!none.ok || !other.ok) throw new Error("open failed");
+    expect(other.windows).toEqual([]);
+    expect(other.detail).toBeTruthy();
+    expect(other.detail).not.toContain("private");
+    expect(other.detail).toBe(none.detail!);
+    details.set(platform, other.detail!);
+    // The window's number gives nothing either: its app is not allowed.
+    expect(failed(await t.call("state", { window: CMD })).code).toBe(
+      "app_denied",
+    );
+    expect(t.prompts.map((p) => p.app)).toEqual([cmd]);
+    expect(t.driver.calls.map((c) => c.name)).not.toContain("get_window_state");
+  }
+  // Only Windows has an administrator prompt the app may wait for.
+  expect(details.get("win32")).not.toBe(details.get("darwin"));
+});
+
+// The two texts of the 0.85.0 Windows driver when a dialog blocks the launch,
+// such as the administrator prompt. They blame the app's file type.
+const BLOCKED = [
+  'Launch of "C:\\Windows\\System32\\charmap.exe" timed out after 15s — the target likely has no registered handler and a blocking shell dialog appeared on the session desktop; aborted to keep the daemon responsive.',
+  "Failed to launch: the standard-user launch helper did not finish within 12s; a blocking shell dialog likely appeared on the session desktop",
+];
+test.each([
+  ["a dialog blocks the launch: our words", "win32", BLOCKED[0], false],
+  ["a dialog blocks the helper: our words", "win32", BLOCKED[1], false],
+  ["another error: the driver's", "win32", "Access is denied.", true],
+  ["another error on the Mac: the driver's", "darwin", "Not found.", true],
+] as const)(
+  "open, a failed launch, %s",
+  async (_label, platform, error, passed) => {
+    const t = setup({ always: [charmap], platform });
+    t.driver.setLaunch({ error });
+    const result = failed(await t.call("open", { app: charmap.exePath }));
+    expect(result.code).toBe("driver_refused");
+    expect(result.error).toBeTruthy();
+    if (passed) expect(result.error).toBe(error);
+    else expect(result.error).not.toMatch(/registered handler|shell dialog/);
+  },
+);
 
 test("state returns the tree and its snapshot; the screenshot only when asked", async () => {
   const t = setup({ always: [charmap] });
