@@ -6,8 +6,9 @@ import tseslint from "typescript-eslint";
 
 // Type-aware lint is off on test code: checking the types of the tests
 // costs about 1 GB of ESLint heap (task abf51744), and ESLint builds its
-// program from tsconfig.eslint.json, which holds only the files typed lint
-// checks (task 6a872fe1). These cases guard both sides of that cut. A
+// programs from tsconfig.eslint.ui.json for ui/ and tsconfig.eslint.json for
+// the rest, which hold only the files typed lint checks (tasks 6a872fe1 and
+// e183e6d1). These cases guard both sides of that cut. A
 // misplaced disableTypeChecked (a block without `files`, a glob too wide)
 // turns type-aware lint off on production code while lint stays green, and a
 // lint tsconfig that holds files typed lint skips costs heap silently: only a
@@ -32,6 +33,10 @@ const PROMISE_FENCE = [
 ];
 
 const LINT_TSCONFIG = "tsconfig.eslint.json";
+const LINT_UI_TSCONFIG = "tsconfig.eslint.ui.json";
+/** The tsconfig typed lint reads for a file: ui/ has a program of its own. */
+const lintTsconfig = (file: string) =>
+  file.startsWith("ui/") ? LINT_UI_TSCONFIG : LINT_TSCONFIG;
 
 const root = resolve(import.meta.dir, "..");
 // The root config only. ESLint looks up a config from each file's folder, so
@@ -104,7 +109,7 @@ it("keeps type-aware lint on production code and off on test code", async () => 
       file,
       project: result?.project,
       projectService: result?.projectService,
-    }).toEqual({ file, project: LINT_TSCONFIG, projectService: false });
+    }).toEqual({ file, project: lintTsconfig(file), projectService: false });
     expect(result?.on).toEqual(
       expect.arrayContaining([
         "@typescript-eslint/no-floating-promises",
@@ -186,6 +191,22 @@ it("does not lint the gitignored .cache folder at the root", async () => {
   }
 });
 
+// `bun run lint` lints the tree without ui/, then ui/ (scripts/lint.test.ts
+// pins the two calls): the pattern must leave out that folder and no other.
+it("leaves out only the root's ui folder with the ignore pattern of lint's first run", async () => {
+  const main = new ESLint({
+    cwd: root,
+    overrideConfigFile: resolve(root, "eslint.config.js"),
+    ignorePatterns: ["ui/"],
+  });
+  const files = ["ui/store.tsx", "ui/office/x.ts", "server/ui/x.ts", "uix.ts"];
+  const ignored = await Promise.all(files.map((f) => main.isPathIgnored(f)));
+  expect(files.filter((_, index) => ignored[index])).toEqual([
+    "ui/store.tsx",
+    "ui/office/x.ts",
+  ]);
+});
+
 /** The root files of a tsconfig, read by the TypeScript the parser uses. */
 function rootFiles(tsconfig: string): string[] {
   const parser = createRequire(import.meta.url).resolve(
@@ -205,7 +226,7 @@ function rootFiles(tsconfig: string): string[] {
   return parsed.fileNames.map((file) => relative(root, file));
 }
 
-it("builds the lint program from exactly the files typed lint checks", async () => {
+it("builds each lint program from exactly the files typed lint checks with it", async () => {
   const tracked = Bun.spawnSync(["git", "ls-files"], { cwd: root })
     .stdout.toString()
     .split("\n")
@@ -213,7 +234,7 @@ it("builds the lint program from exactly the files typed lint checks", async () 
 
   const typed: string[] = [];
   const untyped = new Set<string>();
-  const programs = new Set<unknown>();
+  const misplaced: { file: string; project: unknown }[] = [];
   for (const file of tracked) {
     const result = await typeAware(file);
     if (result === undefined) continue;
@@ -222,24 +243,38 @@ it("builds the lint program from exactly the files typed lint checks", async () 
       continue;
     }
     typed.push(file);
-    programs.add(result.project);
+    if (result.project !== lintTsconfig(file))
+      misplaced.push({ file, project: result.project });
   }
-  // Every file typed lint checks is typed against the one lint program.
-  expect([...programs]).toEqual([LINT_TSCONFIG]);
+  expect(misplaced).toEqual([]);
 
-  const roots = new Set(rootFiles(LINT_TSCONFIG));
-  // The checks below see both sides: typed production code and linted files
-  // left untyped (the tests).
-  expect(typed).toContain("server/agent-turn.ts");
-  expect(untyped.has("server/agent-turn.test.ts")).toBe(true);
+  // The checks below see both sides of each program: typed production code
+  // and linted files left untyped (the tests).
+  for (const file of ["server/agent-turn.ts", "ui/store.tsx"])
+    expect(typed).toContain(file);
+  for (const file of [
+    "server/agent-turn.test.ts",
+    "ui/store.theme.dom.test.tsx",
+  ])
+    expect(untyped.has(file), file).toBe(true);
 
-  // A typed file that is not a root gets typed lint only while a root imports
-  // it; when none does, lint fails on it with a parse error. Roots for every
-  // typed file keep that independent of the import graph.
-  const missing = typed.filter((file) => !roots.has(file));
-  // A root typed lint skips costs heap and fails nothing. A root ESLint does
-  // not lint at all (generated code) may stay: production code imports it,
-  // so it is in the program either way.
-  const extra = [...roots].filter((file) => untyped.has(file));
-  expect({ missing, extra }).toEqual({ missing: [], extra: [] });
+  for (const tsconfig of [LINT_TSCONFIG, LINT_UI_TSCONFIG]) {
+    const roots = new Set(rootFiles(tsconfig));
+    const own = new Set(typed.filter((f) => lintTsconfig(f) === tsconfig));
+    // A typed file that is not a root gets typed lint only while a root
+    // imports it; when none does, lint fails on it with a parse error. Roots
+    // for every typed file keep that independent of the import graph.
+    const missing = [...own].filter((file) => !roots.has(file));
+    // A root typed lint skips, or types with the other program, costs heap and
+    // fails nothing. A root ESLint does not lint at all (generated code) may
+    // stay: production code imports it, so it is in the program either way.
+    const extra = [...roots].filter(
+      (file) => untyped.has(file) || (typed.includes(file) && !own.has(file)),
+    );
+    expect({ tsconfig, missing, extra }).toEqual({
+      tsconfig,
+      missing: [],
+      extra: [],
+    });
+  }
 }, 60_000);

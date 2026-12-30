@@ -62,9 +62,10 @@ export default tseslint.config(
   {
     languageOptions: {
       parserOptions: {
-        // Typed rules read one program, built from tsconfig.eslint.json: the
-        // files linted with types and what they import. A file linted with
-        // types that no file of that program reaches fails with a parse error.
+        // Typed rules read one program, built from tsconfig.eslint.json (ui/
+        // has its own, below): the files linted with types and what they
+        // import. A file linted with types that no file of its program reaches
+        // fails with a parse error.
         // The project service would type each file against tsconfig.json,
         // tests included: 3.81 GiB of heap against 1.95 GiB (task 6a872fe1).
         project: "./tsconfig.eslint.json",
@@ -98,11 +99,20 @@ export default tseslint.config(
     },
   },
   {
+    // ui/ has a program of its own, without the server. `bun run lint` checks
+    // it in its own process, so that no process holds both programs
+    // (scripts/lint.ts, task e183e6d1).
+    files: ["ui/**/*.{ts,tsx}"],
+    languageOptions: {
+      parserOptions: { project: "./tsconfig.eslint.ui.json" },
+    },
+  },
+  {
     // Type-aware lint is off on test code. Typing the tests cost about 1 GB of
     // ESLint's 3 GB heap (task abf51744, 2026-11-02), and any one type-aware
-    // rule left on them brings most of it back. They are out of
-    // tsconfig.eslint.json too. tsc still checks the tests, and a wrong shape
-    // there fails the test itself.
+    // rule left on them brings most of it back. They are out of the lint
+    // tsconfigs too. tsc still checks the tests, and a wrong shape there fails
+    // the test itself.
     files: [
       "**/*.test.{ts,tsx}",
       "server/test-support/**",

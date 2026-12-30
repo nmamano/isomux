@@ -1,6 +1,6 @@
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { crashMarker, heapEnv, readHeapReport, runMarker } from "./heap-report";
 import { installedPackagesProblem } from "./installed-packages.mjs";
 
@@ -11,7 +11,10 @@ const GIB = 1024 ** 3;
 // agents on a busy box. Peak RSS on the whole tree, 2026-11-12 (task
 // 6a872fe1): no threads 3.4 GiB, two 6.7 GiB, three 9.5 GiB (each thread
 // builds its own TypeScript program); a desktop `bun run ci` with no lint
-// threads peaked at 8.1 GiB, its whole cgroup (task 2f5db5ea).
+// threads peaked at 8.1 GiB, its whole cgroup (task 2f5db5ea). Since then the
+// lint runs in two parts (LintPart), which lowered the peak on a desktop from
+// 3.8 to 3.4 GiB with no threads and from 6.7 to 6.1 GiB with two, in the same
+// time (task e183e6d1).
 //
 // Two threads have their own limit. In one `bun run ci` with two threads,
 // beside two gate runs (task fb1018bd), available memory fell by 10.8 GiB:
@@ -58,26 +61,61 @@ export function lintConcurrency(available: number | undefined): string {
  */
 export type LintTarget = "repo" | "web";
 
-const TARGET_ARGS: Record<LintTarget, string[]> = {
-  repo: ["."],
+/**
+ * What one ESLint process checks. The repository is two parts, one after the
+ * other: ui/ and the rest. Each part has its own TypeScript program
+ * (eslint.config.js), so no process holds the types of the whole tree: 1.92
+ * GiB of heap for the larger part against 2.78 GiB for one process (task
+ * e183e6d1).
+ */
+type LintPart = "main" | "ui" | "web";
+
+const PART_ARGS: Record<LintPart, string[]> = {
+  main: [".", "--ignore-pattern", "ui/"],
+  ui: ["ui"],
   web: ["--config", "control-plane/web/eslint.config.mjs", "control-plane/web"],
 };
+
+/**
+ * The ESLint processes of a lint, in run order, each with its path arguments.
+ * Named paths go to the part that holds them, and a part with no path does not
+ * run. The root as a path means the whole tree.
+ */
+function lintParts(
+  target: LintTarget,
+  paths: string[],
+): { part: LintPart; args: string[] }[] {
+  const whole = (part: LintPart) => ({ part, args: PART_ARGS[part] });
+  if (target === "web") return [whole("web")];
+  if (paths.length === 0 || paths.some((path) => resolve(path) === resolve()))
+    return [whole("main"), whole("ui")];
+  const ui = resolve("ui");
+  // A glob that starts above ui/ stays whole in main, ui files included.
+  const inUi = (path: string) =>
+    resolve(path) === ui || resolve(path).startsWith(ui + sep);
+  return [
+    { part: "main" as const, named: paths.filter((path) => !inUi(path)) },
+    { part: "ui" as const, named: paths.filter(inUi) },
+  ]
+    .filter(({ named }) => named.length > 0)
+    .map(({ part, named }) => ({
+      part,
+      // A path the config ignores is no finding.
+      args: ["--no-warn-ignored", ...named],
+    }));
+}
 
 export function eslintCommand(
   fix: boolean,
   concurrency = "off",
-  target: LintTarget = "repo",
+  args = PART_ARGS.main,
   quiet = false,
-  paths: string[] = [],
 ): string[] {
   return [
     "bun",
     "x",
     "eslint",
-    // A path the config ignores is no finding.
-    ...(paths.length > 0
-      ? ["--no-warn-ignored", ...paths]
-      : TARGET_ARGS[target]),
+    ...args,
     `--concurrency=${concurrency}`,
     ...(fix ? ["--fix"] : []),
     // Errors only: ESLint then does not run the rules set to warn, the React
@@ -149,21 +187,17 @@ function exitText(result: { code: number; signal: string | null }): string {
 
 function spawnEslint(
   fix: boolean,
-  selfReport?: string,
-  target: LintTarget = "repo",
-  quiet = false,
-  paths: string[] = [],
+  selfReport: string | undefined,
+  args: string[],
+  quiet: boolean,
 ): EslintRun {
   return async (concurrency) => {
-    const child = Bun.spawn(
-      eslintCommand(fix, concurrency, target, quiet, paths),
-      {
-        stdin: "inherit",
-        stdout: "inherit",
-        stderr: "inherit",
-        env: eslintEnv(process.env, selfReport),
-      },
-    );
+    const child = Bun.spawn(eslintCommand(fix, concurrency, args, quiet), {
+      stdin: "inherit",
+      stdout: "inherit",
+      stderr: "inherit",
+      env: eslintEnv(process.env, selfReport),
+    });
     const code = await child.exited;
     const signal = child.signalCode;
     return { code, signal: signal === null ? null : String(signal) };
@@ -196,9 +230,9 @@ function heapVerdict(code: number, text: string, self: boolean): number {
   return 1;
 }
 
+/** One part of a lint: its ESLint process, and once more after a crash. */
 export async function runLint(
-  fix: boolean,
-  run: EslintRun = spawnEslint(fix),
+  run: EslintRun,
   // No default: undefined is a value here, the memory this machine could not
   // tell, and runs with no threads.
   available: number | undefined,
@@ -318,14 +352,20 @@ if (import.meta.main) {
   const dir = given ? undefined : mkdtempSync(join(tmpdir(), "isomux-lint-"));
   const path = given ?? join(dir!, "heap.jsonl");
   try {
-    process.exitCode = await runLint(
-      fix,
-      spawnEslint(fix, given ? undefined : path, target, quiet, paths),
-      availableMemory(),
-      fileReport(path, !given),
-      target,
-      paths,
-    );
+    let failed = 0;
+    // Every part runs, also after one failed, so one run names every finding.
+    for (const { part, args } of lintParts(target, paths)) {
+      console.log(`lint: ${part}`);
+      const code = await runLint(
+        spawnEslint(fix, given ? undefined : path, args, quiet),
+        availableMemory(),
+        fileReport(path, !given),
+        target,
+        paths,
+      );
+      if (failed === 0) failed = code;
+    }
+    process.exitCode = failed;
   } finally {
     if (dir) rmSync(dir, { recursive: true, force: true });
   }

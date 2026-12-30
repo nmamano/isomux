@@ -118,6 +118,8 @@ export const WHOLE_TREE_TESTS: Record<string, string[]> = {
   "scripts/tracked-links.test.ts": ["**"],
   // Every workflow, and a composite action (action.yml) wherever it lives.
   "scripts/workflow-pins.test.ts": ["**/*.{yml,yaml}"],
+  // The files of each type check program, and what the UI programs import.
+  "scripts/typecheck-partitions.test.ts": ["**/*.{ts,tsx}"],
   "scripts/use-cases-docs.test.ts": [
     "site/**/*.html",
     "docs/**/*.md",

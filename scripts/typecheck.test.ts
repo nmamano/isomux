@@ -3,7 +3,8 @@
 // (TypeScript 7) once per partition of tsconfig.json's include entries, one
 // after another, so the peak memory is one partition's, not the whole tree's.
 // Each run case runs the tsc stage's own command in a small fixture package
-// whose typecheck script is the repository's.
+// whose typecheck script is the repository's. The table against the
+// repository's own files: scripts/typecheck-partitions.test.ts.
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   mkdirSync,
@@ -15,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { stages } from "./ci";
 import { PARTITIONS, type Program, partitions } from "./typecheck";
 
@@ -28,16 +29,31 @@ afterEach(() => {
     rmSync(root, { recursive: true, force: true });
 });
 
-/** Every area that has its own program, and lib, which has none. */
+/**
+ * Every entry of the partition table, and lib, which has no program of its
+ * own. An entry is a folder, a file or a glob (server/*.test.ts).
+ */
 const AREAS = [...PARTITIONS.flat(), "lib"];
+
+/** The include entries of the fixture: the top-level folder of each area. */
+const TOPS = [...new Set(AREAS.map((area) => area.split("/")[0]))];
+
+/** A file that `area` holds: `name`.ts in a folder, a glob's `*` as `name`. */
+function fileIn(area: string, name: string): string {
+  if (area.includes("*")) return area.replaceAll("*", name);
+  return /\.tsx?$/.test(area) ? area : `${area}/${name}.ts`;
+}
 
 /** A file in each area that imports lib/shared.ts: no program is empty. */
 const CLEAN: Record<string, string> = {
   ...Object.fromEntries(
-    AREAS.map((area) => [
-      `${area}/a.ts`,
-      `import { s } from "${relative(area, "lib") || "."}/shared";\nexport const n = s;\n`,
-    ]),
+    AREAS.map((area) => {
+      const file = fileIn(area, "a");
+      return [
+        file,
+        `import { s } from "${relative(dirname(file), "lib") || "."}/shared";\nexport const n = s;\n`,
+      ];
+    }),
   ),
   "lib/shared.ts": "export const s: number = 1;\n",
 };
@@ -45,13 +61,13 @@ const CLEAN: Record<string, string> = {
 /**
  * A package with the repository's typecheck script (or `script`), a
  * tsconfig.json with a comment (as the repository's has), the include entries
- * server, ui and lib (the last one in no partition), lib/skip excluded, and
- * no ambient types and the ES5 standard library (or `compilerOptions`).
+ * TOPS, lib/skip excluded, and no ambient types and the ES5 standard library
+ * (or `compilerOptions`).
  */
 function fixture(
   files: Record<string, string> = {},
   script?: string,
-  include: string[] | null = ["server", "ui", "lib"],
+  include: string[] | null = TOPS,
   compilerOptions: Record<string, unknown> = {
     target: "ESNext",
     module: "ESNext",
@@ -128,14 +144,18 @@ const nested = (table: string[][]) =>
 
 /**
  * The indexes of the programs that have `file` as a root: an include entry
- * holds it (the path or a folder above it) and no exclude entry does. A glob
- * include entry adds only declaration files, so it never holds a .ts file.
+ * holds it (the path, a folder above it or a glob) and no exclude entry does.
+ * The **\/*.d.ts entries add only declaration files.
  */
 function rootsOf(programs: Program[], file: string): number[] {
   const holds = (entry: string) =>
-    file === entry || file.startsWith(`${entry}/`);
+    entry.includes("*")
+      ? new RegExp(
+          `^${entry.split("*").map(RegExp.escape).join("[^/]*")}$`,
+        ).test(file)
+      : file === entry || file.startsWith(`${entry}/`);
   return programs.flatMap((program, index) =>
-    program.include.some((entry) => !entry.includes("*") && holds(entry)) &&
+    program.include.some((entry) => !entry.includes("**") && holds(entry)) &&
     !program.exclude.some(holds)
       ? [index]
       : [],
@@ -186,35 +206,45 @@ describe("partitions", () => {
     }
   });
 
+  it("gives a partition of files and globs exactly those files, in any partition order", () => {
+    const table = [
+      ["a/n/r-*.test.ts"],
+      ["a/n"],
+      ["a/*.test.ts", "s/one.ts", "s/p/two.ts"],
+      ["a"],
+      ["s/p"],
+    ];
+    for (const order of [table, table.toReversed()]) {
+      const programs = partitions(["a", "s", "lib"], order);
+      const owner = (file: string) => {
+        const roots = rootsOf(programs, file);
+        expect(roots, `${file} in ${JSON.stringify(programs)}`).toHaveLength(1);
+        return programs[roots[0]].include.filter((e) => !e.includes("**"));
+      };
+      const globs = table[2];
+      expect(owner("a/n/r-x.test.ts")).toEqual(["a/n/r-*.test.ts"]);
+      expect(owner("a/n/x.test.ts")).toEqual(["a/n"]);
+      expect(owner("a/x.test.ts")).toEqual(globs);
+      expect(owner("s/one.ts")).toEqual(globs);
+      expect(owner("s/p/two.ts")).toEqual(globs);
+      expect(owner("a/x.ts")).toEqual(["a"]);
+      // The glob's * stays in its folder.
+      expect(owner("a/m/x.test.ts")).toEqual(["a"]);
+      expect(owner("s/p/x.ts")).toEqual(["s/p"]);
+      expect(owner("s/x.ts")).toEqual(["s", "lib"]);
+      // The program gets the globals of each folder it takes files from.
+      expect(programs[rootsOf(programs, "s/one.ts")[0]].include).toEqual([
+        ...globs,
+        "a/**/*.d.ts",
+        "s/**/*.d.ts",
+      ]);
+    }
+  });
+
   it("skips a nested partition whose top-level entry is not in include", () => {
     const programs = partitions(["b", "c"], [["a/n"], ["b"]]);
     expect(programs.map((program) => program.include)).toEqual([["b"], ["c"]]);
     expect(programs.flatMap((program) => program.exclude)).toEqual([]);
-  });
-
-  it("splits the repository's tsconfig.json with a nested partition and makes each file a root once, a new entry too", () => {
-    const config = Bun.JSONC.parse(
-      readFileSync(join(ROOT, "tsconfig.json"), "utf8"),
-    ) as { include: string[] };
-    // The condition the check rests on: the real config has the partitions,
-    // and at least one of them is nested in another include entry.
-    expect(nested(PARTITIONS).length).toBeGreaterThan(0);
-    for (const entry of PARTITIONS.flat())
-      expect(config.include).toContain(entry.split("/")[0]);
-    for (const include of [config.include, [...config.include, "newarea"]]) {
-      const programs = partitions(include);
-      expect(programs.every((program) => program.include.length > 0)).toBe(
-        true,
-      );
-      const files = [...include, ...PARTITIONS.flat()].map((entry) =>
-        entry.endsWith(".ts") ? entry : `${entry}/x.ts`,
-      );
-      for (const file of files)
-        expect(rootsOf(programs, file), file).toHaveLength(1);
-    }
-    expect(
-      partitions([...config.include, "newarea"]).at(-1)!.include,
-    ).toContain("newarea");
   });
 });
 
@@ -261,8 +291,6 @@ describe("bun run typecheck", () => {
     // lists its files: the shared file is in every program, each area's own
     // file in exactly one.
     expect(nested(PARTITIONS).length).toBeGreaterThan(0);
-    for (const area of AREAS)
-      expect(["server", "ui", "lib"]).toContain(area.split("/")[0]);
     const dir = fixture();
     const res = await run(dir, ["--listFilesOnly"]);
     expect(res.code, res.out).toBe(0);
@@ -272,9 +300,9 @@ describe("bun run typecheck", () => {
     const programs = res.out
       .split("\n")
       .filter((line) => line.startsWith("typecheck: ")).length;
-    expect(programs).toBe(partitions(["server", "ui", "lib"]).length);
+    expect(programs).toBe(partitions(TOPS).length);
     expect(listed("lib/shared.ts")).toBe(programs);
-    for (const area of AREAS) expect(listed(`${area}/a.ts`), area).toBe(1);
+    for (const area of AREAS) expect(listed(fileIn(area, "a")), area).toBe(1);
   });
 
   // One run for every area: each program runs, also after one failed.
@@ -283,7 +311,7 @@ describe("bun run typecheck", () => {
     const dir = fixture(
       Object.fromEntries(
         AREAS.map((area) => [
-          `${area}/bad.ts`,
+          fileIn(area, "bad"),
           'export const n: number = "one";\n',
         ]),
       ),
@@ -292,7 +320,7 @@ describe("bun run typecheck", () => {
     expect(res.code).not.toBe(0);
     expect(res.out).toContain("TS2322");
     for (const area of AREAS)
-      expect(res.out, area).toContain(join(area, "bad.ts"));
+      expect(res.out, area).toContain(fileIn(area, "bad"));
   });
 
   it("gives a nested partition the globals its top-level area declares in a .d.ts", async () => {
@@ -306,14 +334,14 @@ describe("bun run typecheck", () => {
       files[`${top}/fixture-globals.d.ts`] =
         "declare var fixtureGlobal: number;\n";
       files[`${top}/uses.ts`] = "export const g: number = fixtureGlobal;\n";
-      files[`${area}/uses.ts`] = "export const g: number = fixtureGlobal;\n";
+      files[fileIn(area, "uses")] = "export const g: number = fixtureGlobal;\n";
     }
     const dir = fixture(files);
     const res = await run(dir);
     expect(res.code, res.out).toBe(0);
     // The same use with no .d.ts fails: the case checks the global.
     const bare = fixture(
-      { "lib/uses.ts": files[`${inner[0]}/uses.ts`] },
+      { "lib/uses.ts": files[fileIn(inner[0], "uses")] },
       undefined,
       ["lib"],
     );

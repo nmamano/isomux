@@ -1,0 +1,7 @@
+// The program ESLint's typed rules read for ui/ (see tsconfig.eslint.json).
+{
+  "extends": "./tsconfig.json",
+  "include": ["ui"],
+  // Tests are linted untyped.
+  "exclude": ["ui/test-support", "ui/**/*.test.ts", "ui/**/*.test.tsx"]
+}

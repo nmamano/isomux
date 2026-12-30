@@ -95,9 +95,9 @@ const INSTALL_SMOKE_DEADLINE_S = INSTALL_SMOKE_CEILING_MS / 1_000 - 30;
 
 export const stages: Stage[] = [
   { name: "format:check", command: ["bun", "run", "format:check"] },
-  // scripts/lint.ts sets ESLint's heap cap, and fails a lint whose last ESLint
-  // run has a heap that did not report. --quiet: errors only, and the rules
-  // set to warn do not run, which saves time.
+  // scripts/lint.ts sets ESLint's heap cap, and fails a lint when the last
+  // ESLint run of a part has a heap that did not report. --quiet: errors
+  // only, and the rules set to warn do not run, which saves time.
   { name: "lint", command: ["bun", "run", "lint", "--quiet"], heap: true },
   // The shell scripts, those that install.sh writes on a server among them.
   { name: "shellcheck", command: ["bun", "run", "shellcheck"] },

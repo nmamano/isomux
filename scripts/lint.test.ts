@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { stages } from "./ci";
 import { crashMarker, heapEnv, heapLines, readHeapReport } from "./heap-report";
 import {
@@ -63,26 +63,12 @@ async function lintWith(
     if (!ending) throw new Error(`unexpected ESLint run ${threads.length}`);
     return ending;
   };
-  const code = await runLint(false, run, available, undefined, target, paths);
+  const code = await runLint(run, available, undefined, target, paths);
   return { code, threads, lines };
 }
 
-it("checks the entire tree in one process and supports fixes", () => {
-  expect(eslintCommand(false)).toEqual([
-    "bun",
-    "x",
-    "eslint",
-    ".",
-    "--concurrency=off",
-  ]);
-  expect(eslintCommand(true, "3")).toEqual([
-    "bun",
-    "x",
-    "eslint",
-    ".",
-    "--concurrency=3",
-    "--fix",
-  ]);
+it("gives ESLint the number of threads", () => {
+  expect(eslintCommand(false, "3")).toContain("--concurrency=3");
 });
 
 it("preserves other Node options and supplies the lint heap limit", () => {
@@ -305,7 +291,7 @@ describe("the heap check", () => {
       for (const line of step.heaps) text += `${line}\n`;
       return { code: step.code, signal: step.signal };
     };
-    const code = await runLint(false, run, available ?? undefined, report);
+    const code = await runLint(run, available ?? undefined, report);
     return { code, threads, lines, marked, text };
   }
 
@@ -640,7 +626,7 @@ async function lintShell(command: string, codes: number[]) {
     stdout: "pipe",
     stderr: "pipe",
   });
-  const [, stderr, code] = await Promise.all([
+  const [stdout, stderr, code] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
     child.exited,
@@ -648,8 +634,78 @@ async function lintShell(command: string, codes: number[]) {
   const calls = readFileSync(join(dir, "calls"), "utf8")
     .split("\n")
     .filter(Boolean);
-  return { code, calls, stderr };
+  return { code, calls, stdout, stderr };
 }
+
+/**
+ * One recorded ESLint call: its paths from the repository's root ("" is the
+ * root), the patterns it ignores, its threads, and its other flags.
+ */
+function eslintCall(call: string) {
+  const [x, eslint, ...args] = call.split(" ");
+  expect([x, eslint]).toEqual(["x", "eslint"]);
+  const root = join(import.meta.dirname, "..");
+  const parsed = {
+    paths: [] as string[],
+    ignored: [] as string[],
+    threads: "",
+    flags: [] as string[],
+  };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--ignore-pattern") parsed.ignored.push(args[++i]);
+    else if (arg.startsWith("--concurrency="))
+      parsed.threads = arg.slice("--concurrency=".length);
+    else if (arg.startsWith("-")) parsed.flags.push(arg);
+    else parsed.paths.push(relative(root, resolve(root, arg)));
+  }
+  parsed.paths.sort();
+  parsed.flags.sort();
+  return parsed;
+}
+
+const MAIN = { paths: [""], ignored: ["ui/"] };
+const UI = { paths: ["ui"], ignored: [] };
+
+/** The paths and ignore patterns of each ESLint call of a run, in order. */
+const targets = (calls: string[]) =>
+  calls.map(eslintCall).map(({ paths, ignored }) => ({ paths, ignored }));
+
+// One program for the whole tree grew with every merge, so ESLint runs twice,
+// each time with a program of its own (task e183e6d1).
+describe("a lint of the whole tree", () => {
+  it.each([
+    ["", []],
+    ["--quiet", ["--quiet"]],
+    ["--fix", ["--fix"]],
+  ])("lints all but ui/, then ui/, with option %p", async (option, flags) => {
+    const run = await lintShell(`bun run lint ${option}`, [0, 0]);
+    expect(targets(run.calls), run.stderr).toEqual([MAIN, UI]);
+    expect(run.calls.map((call) => eslintCall(call).flags)).toEqual([
+      flags,
+      flags,
+    ]);
+    expect(run.code).toBe(0);
+  });
+
+  // Codes: how each ESLint process ends, in order. A crash or an exit 2 runs
+  // that part again, and no other.
+  it.each([
+    ["a finding in the first", [1, 0], [MAIN, UI], 1],
+    ["a finding in the second", [0, 1], [MAIN, UI], 1],
+    ["a finding, then an error twice", [1, 2, 2], [MAIN, UI, UI], 1],
+    ["an error twice, then a finding", [2, 2, 1], [MAIN, MAIN, UI], 2],
+    ["one crash of the first", [134, 0, 0], [MAIN, MAIN, UI], 0],
+    ["one crash of the second", [0, 134, 0], [MAIN, UI, UI], 0],
+  ])(
+    "runs both parts and exits with the first failure: %s",
+    async (_, codes, parts, code) => {
+      const run = await lintShell("bun run lint", codes);
+      expect(targets(run.calls), run.stderr).toEqual(parts);
+      expect(run.code).toBe(code);
+    },
+  );
+});
 
 describe("lint:web", () => {
   const repoRoot = join(import.meta.dirname, "..");
@@ -696,6 +752,8 @@ describe("lint:web", () => {
 
 describe("a lint of given paths", () => {
   const files = ["./server/a.ts", "./ui/b.tsx"];
+  const root = join(import.meta.dirname, "..");
+  const only = (...paths: string[]) => ({ paths, ignored: [] });
 
   it.each([
     ["", []],
@@ -704,21 +762,58 @@ describe("a lint of given paths", () => {
   ])("lints only them, unthreaded, with option %p", async (option, more) => {
     const run = await lintShell(
       `bun run lint ${option} ${files.join(" ")}`,
-      [0],
+      [0, 0],
     );
-    expect(run.calls, run.stderr).toHaveLength(1);
-    expect(run.calls[0]!.split(" ").sort()).toEqual(
-      [
-        "x",
-        "eslint",
-        ...files,
-        // A changed file that the config ignores is no warning.
-        "--no-warn-ignored",
-        "--concurrency=off",
-        ...more,
-      ].sort(),
-    );
+    // A changed file that the config ignores is no warning.
+    const flags = ["--no-warn-ignored", ...more].sort();
+    expect(run.calls.map(eslintCall), run.stderr).toEqual([
+      { ...only("server/a.ts"), threads: "off", flags },
+      { ...only("ui/b.tsx"), threads: "off", flags },
+    ]);
     expect(run.code).toBe(0);
+  });
+
+  // A part with no path does not run: a lint of ui files loads only the
+  // program of ui/.
+  it.each([
+    ["ui files", "ui/b.tsx ./ui/c/d.ts", [only("ui/b.tsx", "ui/c/d.ts")]],
+    ["the ui folder", "./ui/", [only("ui")]],
+    ["an absolute path", join(root, "ui/b.tsx"), [only("ui/b.tsx")]],
+    ["no ui file", "server/a.ts ./uix/b.ts", [only("server/a.ts", "uix/b.ts")]],
+    ["a mix", "ui/b.ts server/a.ts", [only("server/a.ts"), only("ui/b.ts")]],
+    // No part may drop the ui files of a pattern that starts above ui/.
+    ["a glob above ui/", "'**/*.tsx'", [only("**/*.tsx")]],
+  ])("runs the parts that have a path: %s", async (_, paths, parts) => {
+    const run = await lintShell(
+      `bun run lint ${paths}`,
+      parts.map(() => 0),
+    );
+    expect(targets(run.calls), run.stderr).toEqual(parts);
+    expect(run.code).toBe(0);
+  });
+
+  // scripts/ci-remote.sh --gate sends the root as ./. when a diff has too many
+  // files to name. A gate slot has room for no threads.
+  it("splits the root as a path like a lint of the whole tree, but unthreaded", async () => {
+    const run = await lintShell("bun run lint ./.", [0, 0]);
+    expect(targets(run.calls), run.stderr).toEqual([MAIN, UI]);
+    expect(run.calls.map((call) => eslintCall(call).threads)).toEqual([
+      "off",
+      "off",
+    ]);
+    // On a machine with little memory every lint is unthreaded; the reason
+    // the lint prints shows it did not come from the memory.
+    const reasons = (out: string) =>
+      out.split("\n").filter((line) => line.startsWith("eslint threads:"));
+    const named = await lintShell(`bun run lint ${files.join(" ")}`, [0, 0]);
+    expect(reasons(run.stdout)).toHaveLength(2);
+    expect(reasons(run.stdout)).toEqual(reasons(named.stdout));
+    expect(run.code).toBe(0);
+  });
+
+  it("lints ui/ once when the root and a ui file are given", async () => {
+    const run = await lintShell("bun run lint . ui/b.tsx", [0, 0]);
+    expect(targets(run.calls), run.stderr).toEqual([MAIN, UI]);
   });
 
   it("uses no threads, whatever the memory", async () => {
@@ -756,17 +851,17 @@ describe("the CI lint stage", () => {
   const quiet = (call: string) => call.split(" ").includes("--quiet");
 
   it("runs ESLint with --quiet, on the crash retry too", async () => {
-    const run = await lintShell(lint.command.join(" "), [134, 0]);
-    // The condition the check rests on: both ESLint runs reached the fake.
-    expect(run.calls).toHaveLength(2);
-    expect(run.calls.map(quiet)).toEqual([true, true]);
+    const run = await lintShell(lint.command.join(" "), [134, 0, 134, 0]);
+    // The condition the check rests on: every ESLint run reached the fake.
+    expect(run.calls).toHaveLength(4);
+    expect(run.calls.every(quiet)).toBe(true);
     expect(run.code).toBe(0);
   });
 
   it("leaves --quiet off a lint by hand", async () => {
-    const run = await lintShell("bun run lint", [0]);
-    expect(run.calls).toHaveLength(1);
-    expect(run.calls.map(quiet)).toEqual([false]);
+    const run = await lintShell("bun run lint", [0, 0]);
+    expect(run.calls).toHaveLength(2);
+    expect(run.calls.some(quiet)).toBe(false);
     expect(run.code).toBe(0);
   });
 });

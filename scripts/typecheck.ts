@@ -4,14 +4,15 @@
 // peak RSS on 2026-11-03, task 53a41bd9); each partition's program holds only
 // its area and what that area imports, so the peak is the largest partition.
 //
-// A partition entry can be a folder inside an include entry (server/test-support
-// inside server). Every other program that holds that include entry excludes
-// the folder, so each file is a root of exactly one program. A file that a
-// program imports from another program's area is still in that program and
-// still checked there. A program with such nested entries also includes the
-// .d.ts files of their include entry (ui/**/*.d.ts), because no import pulls
-// in a .d.ts that declares globals. tsc's exclude wins over include, so the
-// parent program does not see a .d.ts placed under a nested folder.
+// A partition entry can be a path inside an include entry: a folder
+// (server/test-support), a file, or a tsc glob (server/*.test.ts). Every other
+// program that holds that include entry excludes the path, so each file is a
+// root of exactly one program. A file that a program imports from another
+// program's area is still in that program and still checked there. A program
+// with such nested entries also includes the .d.ts files of their include entry
+// (ui/**/*.d.ts), because no import pulls in a .d.ts that declares globals.
+// tsc's exclude wins over include, so the parent program does not see a .d.ts
+// placed under a nested folder.
 //
 // A partition checks its files with no other area's files in its program, so:
 // - two areas that declare conflicting globals each pass alone, where the
@@ -24,14 +25,33 @@ import { join, resolve } from "node:path";
 
 /**
  * Areas that each get their own program; every other include entry shares one.
- * Peak RSS of each program on 2026-11-08 (task 754fbd7b): 1.0-1.2 GB.
+ * A file that imports the server's route table brings most of the server into
+ * its program. So the areas that need the server are apart from those that do
+ * not, and the UI tests that import the table are with the server's tests.
+ * The largest program went from 2.36 to 1.47 GiB peak RSS on a desktop with
+ * this table and CHECKERS (task e183e6d1).
  */
 export const PARTITIONS: string[][] = [
+  ["server/test-support/routes-*.test.ts"],
   ["server/test-support"],
+  [
+    "server/*.test.ts",
+    "ui/audit-operations.test.ts",
+    "ui/home-screen-file.dom.test.ts",
+    "ui/log-view/isomux-curl-routes.test.ts",
+  ],
   ["server"],
   ["ui/components", "ui/log-view"],
   ["ui"],
+  ["deploy", "formal", "scripts"],
 ];
+
+/**
+ * tsc's checker threads for one program. Each checker holds its own copy of
+ * the types it needs: tsc's default of 4 took 1.77 GiB where 2 took 1.47 GiB,
+ * and saved 4 s on the whole check (task e183e6d1).
+ */
+const CHECKERS = 2;
 
 const TSC = join(
   import.meta.dir,
@@ -128,7 +148,16 @@ export async function runTypecheck(
       console.log(`typecheck: ${name}`);
       // Every program runs, also after one failed, so one run names every error.
       const code = await Bun.spawn(
-        [process.execPath, TSC, "--noEmit", "-p", path, ...args],
+        [
+          process.execPath,
+          TSC,
+          "--noEmit",
+          "--checkers",
+          String(CHECKERS),
+          "-p",
+          path,
+          ...args,
+        ],
         { cwd: root, stdin: "ignore", stdout: "inherit", stderr: "inherit" },
       ).exited;
       if (code !== 0 && result === 0) result = code;
