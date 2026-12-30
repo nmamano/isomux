@@ -53,6 +53,12 @@ const PAST_CAP: [string, string][] = [
     "eval of a value that evals itself",
     `${Array.from({ length: 12 }, (_, i) => `v='eval "$v" #${i}'`).join("; ")}; eval "$v"`,
   ],
+  // The payload budget's text: harmless, and few reads, so only the length of
+  // the text read again can refuse it (task 31c13b00).
+  [
+    "a long harmless value that several evals read",
+    `v='${"echo a; ".repeat(512)}'; ${Array(8).fill('eval "$v"').join("; ")}`,
+  ],
 ];
 
 // A write target that is not a literal path: the reason that the cap

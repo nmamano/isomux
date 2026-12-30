@@ -710,24 +710,27 @@ describe("common use stays allowed", () => {
 });
 
 describe("payloads that run payloads", () => {
+  // The limit is on CPU time: on a busy machine, wall time also counts the wait
+  // for a CPU. The kill only stops a runaway evaluation.
   const evaluateInChild = (command: string) => {
     const policyUrl = new URL("./safety-policy.ts", import.meta.url).href;
     const source = `
       import { homedir } from "os";
       import { evaluateProposedAction } from ${JSON.stringify(policyUrl)};
-      const started = performance.now();
+      const before = process.cpuUsage();
       const result = evaluateProposedAction(
         { kind: "shell", command: process.argv[1] },
         { cwd: homedir() },
       );
+      const { user, system } = process.cpuUsage(before);
       process.stdout.write(JSON.stringify({
         decision: result.decision,
-        elapsedMs: performance.now() - started,
+        cpuMs: (user + system) / 1000,
       }));
     `;
     const child = Bun.spawnSync([process.execPath, "-e", source, command], {
       env: process.env,
-      timeout: 1_500,
+      timeout: 5_000,
       killSignal: "SIGKILL",
       stdout: "pipe",
       stderr: "pipe",
@@ -737,7 +740,7 @@ describe("payloads that run payloads", () => {
       throw new Error(`child failed: ${child.stderr.toString()}`);
     return JSON.parse(child.stdout.toString()) as {
       decision: string;
-      elapsedMs: number;
+      cpuMs: number;
     };
   };
   const repeatedPayloads = (
@@ -789,9 +792,9 @@ describe("payloads that run payloads", () => {
       () => {
         const result = evaluateInChild(command);
         expect(result.decision).toBe("deny");
-        expect(result.elapsedMs).toBeLessThan(750);
+        expect(result.cpuMs).toBeLessThan(750);
       },
-      { timeout: 5_000 },
+      { timeout: 10_000 },
     );
   }
 
@@ -806,13 +809,13 @@ describe("payloads that run payloads", () => {
       );
       const result = evaluateInChild(command);
       expect(result.decision).toBe("deny");
-      expect(result.elapsedMs).toBeLessThan(750);
+      expect(result.cpuMs).toBeLessThan(750);
     },
-    { timeout: 5_000 },
+    { timeout: 10_000 },
   );
 
   it(
-    "bounds text read from nested bash payloads",
+    "refuses large nested bash payloads promptly",
     () => {
       const padding = "echo a; ".repeat(512);
       const command = repeatedPayloads(
@@ -822,9 +825,9 @@ describe("payloads that run payloads", () => {
       );
       const result = evaluateInChild(command);
       expect(result.decision).toBe("deny");
-      expect(result.elapsedMs).toBeLessThan(750);
+      expect(result.cpuMs).toBeLessThan(750);
     },
-    { timeout: 5_000 },
+    { timeout: 10_000 },
   );
 
   it("keeps the normal decision for payloads below the work budget", () => {
