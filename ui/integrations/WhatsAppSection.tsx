@@ -54,6 +54,7 @@ import { sourceState, whatsappSource, type Answer } from "./messages-data.ts";
 
 export const WHATSAPP_REASON: Record<WhatsAppReason, PlainMessageKey> = {
   link_expired: "integrations.whatsapp.reason.linkExpired",
+  code_refused: "integrations.whatsapp.reason.codeRefused",
   install_failed: "integrations.whatsapp.reason.installFailed",
   unlinked_by_phone: "integrations.whatsapp.reason.unlinkedByPhone",
   replaced: "integrations.whatsapp.reason.replaced",

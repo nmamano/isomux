@@ -66,6 +66,7 @@ describe("whatsapp bridge protocol", () => {
     const events: BridgeEvent[] = [
       { ev: "qr", code: "2@abc,def,ghi==" },
       { ev: "pairing-code", code: "ABCD1234" },
+      { ev: "code-refused" },
       { ev: "linked", phone: "447700900123" },
       { ev: "open" },
       { ev: "closed", statusCode: 401 },

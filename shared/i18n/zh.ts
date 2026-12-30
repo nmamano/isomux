@@ -1850,6 +1850,8 @@ export const zh: Catalog = {
   "integrations.whatsapp.qrAlt": "用于关联 WhatsApp 的二维码",
   "integrations.whatsapp.unlink": "取消关联",
   "integrations.whatsapp.reason.linkExpired": "关联未完成。",
+  "integrations.whatsapp.reason.codeRefused":
+    "WhatsApp 没有给出配对码。请改用二维码关联。",
   "integrations.whatsapp.reason.installFailed":
     "Isomux 无法下载 WhatsApp 软件包。请确认服务器能访问互联网，然后重试。",
   "integrations.whatsapp.reason.unlinkedByPhone": "你的手机已取消关联 Isomux。",

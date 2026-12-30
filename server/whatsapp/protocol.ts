@@ -35,6 +35,9 @@ export interface BridgeSendFile {
 export type BridgeEvent =
   | { ev: "qr"; code: string }
   | { ev: "pairing-code"; code: string }
+  // WhatsApp refused the request for a pairing code, or did not answer it. The
+  // bridge ends after it.
+  | { ev: "code-refused" }
   // The phone accepted the link and the credentials are saved.
   | { ev: "linked"; phone: string }
   | { ev: "open" }
@@ -214,8 +217,9 @@ export function parseBridgeEvent(line: string): BridgeEvent | null {
       return typeof e.phone === "string"
         ? { ev: "linked", phone: e.phone }
         : null;
+    case "code-refused":
     case "open":
-      return { ev: "open" };
+      return { ev: e.ev };
     case "closed":
       return e.statusCode === null || typeof e.statusCode === "number"
         ? { ev: "closed", statusCode: e.statusCode }

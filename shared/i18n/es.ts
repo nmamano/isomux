@@ -2072,6 +2072,8 @@ Cosas que puedes hacer por él:
   "integrations.whatsapp.qrAlt": "Código QR para vincular WhatsApp",
   "integrations.whatsapp.unlink": "Desvincular",
   "integrations.whatsapp.reason.linkExpired": "La vinculación no terminó.",
+  "integrations.whatsapp.reason.codeRefused":
+    "WhatsApp no dio un código de vinculación. Vincula con un código QR.",
   "integrations.whatsapp.reason.installFailed":
     "Isomux no pudo descargar el paquete de WhatsApp. Comprueba que el servidor llega a internet y vuelve a intentarlo.",
   "integrations.whatsapp.reason.unlinkedByPhone":

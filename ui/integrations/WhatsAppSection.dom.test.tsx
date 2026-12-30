@@ -229,6 +229,22 @@ it("asks for a code with the typed number, once per click, and shows the pushed 
   );
 });
 
+// Task 43fca2c4: WhatsApp refused the code request.
+it("a refused code shows its reason, and the QR code is one click away", async () => {
+  const s = await show();
+  await s.click("[data-whatsapp-code-form]");
+  await s.push({ state: "linking", method: "code" });
+  await s.push({ state: "unlinked", reason: "code_refused" });
+  const line = s.q("[data-whatsapp-reason=code_refused]");
+  expect(line?.textContent?.trim()).toBeTruthy();
+  linkAnswer = async () => ({ state: "linking", method: "qr" });
+  await s.click("[data-whatsapp-link]");
+  expect(writes()).toEqual([
+    { method: "POST", path: "/api/whatsapp/link", body: { method: "qr" } },
+  ]);
+  expect(s.q("[data-whatsapp-reason]")).toBeNull();
+});
+
 it("a refused number and a code asked too soon each show their own line", async () => {
   const s = await show();
   await s.click("[data-whatsapp-code-form]");

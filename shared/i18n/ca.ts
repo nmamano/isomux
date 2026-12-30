@@ -2072,6 +2072,8 @@ Coses que pots fer per ell:
   "integrations.whatsapp.unlink": "Desvincula",
   "integrations.whatsapp.reason.linkExpired":
     "La vinculació no s'ha completat.",
+  "integrations.whatsapp.reason.codeRefused":
+    "WhatsApp no ha donat cap codi de vinculació. Vincula amb un codi QR.",
   "integrations.whatsapp.reason.installFailed":
     "Isomux no ha pogut baixar el paquet de WhatsApp. Comprova que el servidor arriba a internet i torna-ho a provar.",
   "integrations.whatsapp.reason.unlinkedByPhone":

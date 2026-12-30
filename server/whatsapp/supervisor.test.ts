@@ -492,6 +492,59 @@ describe("whatsapp supervisor: linking", () => {
     expect(h.pages).toEqual([]);
   });
 
+  // Task 43fca2c4. The connection can close around the refusal; a 515 there
+  // must not start a bridge that has no link to make.
+  it.each<[string, BridgeEvent[]]>([
+    ["alone", [{ ev: "code-refused" }]],
+    [
+      "after a close",
+      [
+        { ev: "closed", statusCode: DISCONNECT.restartRequired },
+        { ev: "code-refused" },
+      ],
+    ],
+    [
+      "before a close",
+      [
+        { ev: "code-refused" },
+        { ev: "closed", statusCode: DISCONNECT.restartRequired },
+      ],
+    ],
+  ])(
+    "a refused code request, %s, ends the link with its own reason and the bridge with it; a QR link can start at once",
+    async (_, events) => {
+      const h = harness();
+      await h.sup.link(U, { method: "code", phone: PHONE });
+      const auth = join(memberDir(h.stateRoot, U), "auth");
+      mkdirSync(auth, { recursive: true });
+      writeFileSync(join(auth, "creds.json"), "{}");
+      const child = h.spawns[0].child;
+      for (const event of events) child.emit(event);
+      // The bridge does not end by itself.
+      await settle();
+      expect(child.exited).toBe(true);
+      expect(h.sup.status(U)).toEqual({
+        state: "unlinked",
+        reason: "code_refused",
+      });
+      expect(last(h.emits)).toEqual({ userId: U, status: h.sup.status(U) });
+      expect(existsSync(memberDir(h.stateRoot, U))).toBe(false);
+      await h.clock.advance(10 * MINUTE);
+      expect(h.spawns).toHaveLength(1);
+      expect(h.pages).toEqual([]);
+
+      expect((await h.sup.link(U, { method: "qr" })).ok).toBe(true);
+      expect(h.sup.status(U)).toEqual({ state: "linking", method: "qr" });
+      expect(existsSync(auth)).toBe(false);
+      last(h.spawns).child.close(DISCONNECT.timedOut);
+      await settle();
+      expect(h.sup.status(U)).toEqual({
+        state: "unlinked",
+        reason: "link_expired",
+      });
+    },
+  );
+
   it("unlink during a link cancels it: the child ends, the directory goes", async () => {
     const h = harness();
     await h.sup.link(U, { method: "qr" });
@@ -536,6 +589,47 @@ describe("whatsapp supervisor: boot", () => {
     expect(h.sup.status(V)).toEqual({ state: "unlinked" });
     await settle();
     expect(h.spawns).toHaveLength(1);
+  });
+
+  // Task 43fca2c4: an update pins a new package, and the boot after it has no
+  // network.
+  it("a failed download of a new package: the links go on with the package from before, and a new link waits for the new one", async () => {
+    const h = harness();
+    const previousDir = join(h.stateRoot, "the-package-from-before");
+    h.installResult = { ok: false, previousDir };
+    const child = await bootLinked(h);
+    expect(h.spawns[0].spec.argv.at(-1)).toBe(previousDir);
+    child.emit({ ev: "open" });
+    expect(h.sup.status(U)).toMatchObject({ state: "linked", connected: true });
+
+    await h.sup.link(V, { method: "qr" });
+    expect(h.sup.status(V)).toEqual({
+      state: "unlinked",
+      reason: "install_failed",
+    });
+    expect(h.childOf(V)).toHaveLength(0);
+    expect(child.exited).toBe(false);
+    expect(h.sup.status(U)).toMatchObject({ state: "linked", connected: true });
+
+    const runtimeDir = join(h.stateRoot, "the-new-package");
+    h.installResult = { ok: true, runtimeDir };
+    await h.sup.link(V, { method: "qr" });
+    expect(last(h.spawns).spec.cwd).toBe(memberDir(h.stateRoot, V));
+    expect(last(h.spawns).spec.argv.at(-1)).toBe(runtimeDir);
+    expect(h.pages).toEqual([]);
+  });
+
+  it("a failed download with no package from before: the link is dead with the reason, and nothing starts", async () => {
+    const h = harness();
+    h.installResult = { ok: false };
+    writeLink(h.stateRoot, U, { phone: PHONE, linkedAt: 5 });
+    await h.sup.boot();
+    expect(h.sup.status(U)).toEqual({
+      state: "dead",
+      reason: "install_failed",
+      phone: PHONE,
+    });
+    expect(h.spawns).toHaveLength(0);
   });
 
   it("an office with no linked member downloads nothing and starts nothing", async () => {

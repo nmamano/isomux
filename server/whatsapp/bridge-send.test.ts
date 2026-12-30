@@ -43,7 +43,10 @@ let dir;
 const creds = { advSecretKey: "OLD", me: { id: "447700900111:4@s.whatsapp.net" }, account: {} };
 export async function useMultiFileAuthState(d) {
   dir = d.replace(/\\/auth$/, "");
-  return { state: { creds, keys: {} }, saveCreds: async () => {} };
+  // As Baileys 7.0.0-rc14: no listIds. The bridge also runs a link on it, while
+  // a new package is not downloaded.
+  const keys = { get: async () => ({}), set: async () => {} };
+  return { state: { creds, keys }, saveCreds: async () => {} };
 }
 export async function fetchLatestWaWebVersion() { return { version: [2, 3000, 1], isLatest: true }; }
 export const Browsers = { ubuntu: (n) => ["Ubuntu", n, "1"] };

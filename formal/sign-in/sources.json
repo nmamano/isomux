@@ -189,7 +189,7 @@
     {
       "path": "server/whatsapp/supervisor.ts",
       "symbols": {
-        "createWhatsAppSupervisor": "8092c663766ad3afe7ba9b373334337f638dd07d189bdcd991be508279a58adb"
+        "createWhatsAppSupervisor": "45276a992cd49d5203aab0ed6de045942326b3e77cd614d5841a53546625ae2d"
       }
     },
     {

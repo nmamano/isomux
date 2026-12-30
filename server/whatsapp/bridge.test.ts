@@ -1,6 +1,7 @@
 // The bridge process against a fake Baileys package: the link steps that
 // broke against WhatsApp in 2026-11 (Baileys issues #2679 and #2737, and the
-// pairing code that announced a link before the phone accepted it).
+// pairing code that announced a link before the phone accepted it), and a
+// request for a pairing code that WhatsApp refuses (task 43fca2c4).
 
 import { afterAll, describe, expect, test } from "bun:test";
 import {
@@ -23,19 +24,60 @@ const root = mkdtempSync(join(tmpdir(), "wa-bridge-test-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 // The scenario comes from the member dir's scenario.json; what the fake sees
-// goes to seen.json there.
+// goes to seen.json there. It acts as Baileys 7.3.1.
 const FAKE = `
 import { EventEmitter } from "events";
 import { readFileSync, writeFileSync } from "fs";
 import { join } from "path";
-let dir;
-const seen = { saved: [], version: "none", done: false };
+let dir = process.argv[2];
+const seen = { saved: [], version: "none", done: false, reads: [], store: null };
 const note = () => writeFileSync(join(dir, "seen.json"), JSON.stringify(seen));
 const sc = () => JSON.parse(readFileSync(join(dir, "scenario.json"), "utf8"));
+// A library's own prints: a session object over many lines, and text with no
+// line end, which would swallow the event after it.
+const print = () => {
+  console.info("Closing session:", { registrationId: 1, currentRatchet: { rootKey: Buffer.alloc(40), chains: { a: { b: { c: 1 } } } } });
+  console.log("a log"); console.debug("a debug"); console.dir({ a: 1 }); console.table([{ a: 1 }]);
+  process.stdout.write("half a line");
+};
+if (sc().print) print();
+// The bridge's long timers end soon.
+if (sc().shortTimers) {
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...a) => ms >= 10_000 ? real(fn, 30, ...a) : real(fn, ms, ...a);
+}
 const creds = { advSecretKey: "OLD" };
+// The key files by "<type>-<id>": "TORN" does not parse, "EIO" cannot be read.
+// The package does not export this error's class: 7.0.0-rc14, on which the
+// bridge also runs while a new package is not downloaded, has none.
+class AuthFileCorruptError extends Error {
+  constructor(p) { super("Auth file is corrupt or unreadable: " + p); this.name = "AuthFileCorruptError"; }
+}
+const files = { ...(sc().files ?? {}) };
+const keys = {
+  async get(type, ids) {
+    const data = {};
+    await Promise.all(ids.map(async (id) => {
+      const v = files[type + "-" + id];
+      if (v === "TORN") throw new AuthFileCorruptError(type + "-" + id + ".json");
+      if (v === "EIO") throw new Error("EIO: i/o error, read");
+      if (v !== undefined) data[id] = v;
+    }));
+    return data;
+  },
+  async set(data) {
+    for (const type in data) for (const id in data[type]) {
+      if (data[type][id]) files[type + "-" + id] = data[type][id];
+      else delete files[type + "-" + id];
+    }
+  },
+  async *listIds(type) {
+    for (const f of Object.keys(files)) if (f.startsWith(type + "-")) yield f.slice(type.length + 1);
+  },
+};
 export async function useMultiFileAuthState(d) {
   dir = d.replace(/\\/auth$/, "");
-  return { state: { creds, keys: {} }, saveCreds: async () => { seen.saved.push(creds.advSecretKey); note(); } };
+  return { state: { creds, keys }, saveCreds: async () => { seen.saved.push(creds.advSecretKey); note(); } };
 }
 export async function fetchLatestWaWebVersion() {
   const s = sc();
@@ -47,11 +89,11 @@ export const jidNormalizedUser = (j) => j;
 // As Baileys: the user part only, without the device or the server.
 const userOf = (j) => (typeof j === "string" ? j.split("@")[0].split(":")[0].split("_")[0] : undefined);
 export const areJidsSameUser = (a, b) => userOf(a) === userOf(b);
-// As Baileys 7.0.0-rc14: these wrappers and no others, five deep.
+// As Baileys 7.3.1: these wrappers and no others, five deep.
 export const normalizeMessageContent = (m) => {
   if (!m) return undefined;
   for (let i = 0; i < 5; i++) {
-    const inner = m?.ephemeralMessage || m?.viewOnceMessage || m?.documentWithCaptionMessage || m?.viewOnceMessageV2 || m?.viewOnceMessageV2Extension || m?.editedMessage || m?.associatedChildMessage || m?.groupStatusMessage || m?.groupStatusMessageV2;
+    const inner = m?.ephemeralMessage || m?.viewOnceMessage || m?.documentWithCaptionMessage || m?.viewOnceMessageV2 || m?.viewOnceMessageV2Extension || m?.editedMessage || m?.associatedChildMessage || m?.pollCreationOptionImageMessage || m?.groupStatusMessage || m?.groupStatusMessageV2 || m?.audioStickerMessage;
     if (!inner) break;
     m = inner.message;
   }
@@ -59,7 +101,7 @@ export const normalizeMessageContent = (m) => {
 };
 // As Baileys: content, and not a protocol message, a reaction or a poll vote.
 export const isRealMessage = (m) => { const c = normalizeMessageContent(m.message); return !!c && !c.protocolMessage && !c.reactionMessage && !c.pollUpdateMessage; };
-const qr = (ref) => "https://wa.me/settings/linked_devices#" + ref + ",NOISE,IDENT,OLD,1";
+const qr = (ref) => "https://wa.me/settings/linked_devices#" + ref + ",NOISE,IDENT," + creds.advSecretKey + ",1";
 // As WAProto.
 const HistorySyncType = { INITIAL_BOOTSTRAP: 0, INITIAL_STATUS_V3: 1, FULL: 2, RECENT: 3, PUSH_NAME: 4, NON_BLOCKING_DATA: 5, ON_DEMAND: 6 };
 export const proto = { HistorySync: { HistorySyncType } };
@@ -84,26 +126,54 @@ export default function makeSocket(config) {
   const ws = new EventEmitter();
   const ev = new EventEmitter();
   const s = sc();
+  let ref;
+  const showQr = (r) => { ref = r; ev.emit("connection.update", { qr: qr(r) }); };
+  // Baileys' own handler is the first one: a new secret, and the QR on screen
+  // again with it.
+  ws.on("CB:notification,type:companion_reg_refresh", () => {
+    if (creds.me) return;
+    creds.advSecretKey = "RENEWED";
+    ev.emit("creds.update", { advSecretKey: creds.advSecretKey });
+    showQr(ref);
+  });
+  // A code request that waits for its answer.
+  let answer = null;
+  const closed = (message, statusCode) => ev.emit("connection.update", { connection: "close", lastDisconnect: { error: { message, output: { statusCode } } } });
   const steps = {
-    qr1: () => ev.emit("connection.update", { qr: qr("REF1") }),
-    qr2: () => ev.emit("connection.update", { qr: qr("REF2") }),
+    qr1: () => showQr("REF1"),
+    qr2: () => showQr("REF2"),
     refresh: () => ws.emit("CB:notification,type:companion_reg_refresh", { tag: "notification", attrs: {}, content: [{ tag: "companion_reg_refresh", attrs: {} }] }),
-    oddRefresh: () => ws.emit("CB:notification,type:companion_reg_refresh", { tag: "notification", attrs: {}, content: [{ tag: "other", attrs: {} }] }),
+    print,
+    // The connection goes while a code request waits: the request fails too,
+    // before the close is told or after it.
+    dropThenFail: () => { closed("Connection Terminated", 428); answer.reject(new Error("Connection Closed")); },
+    failThenDrop: () => { answer.reject(new Error("Connection Closed")); closed("Connection Terminated", 428); },
+    // Reads and writes of the key files, as the socket does them.
+    keys: async () => {
+      const k = config.auth.keys;
+      for (const [type, ids] of s.reads ?? [])
+        seen.reads.push(await k.get(type, ids).then((d) => Object.fromEntries(Object.entries(d).filter(([, v]) => v != null)), (e) => "threw " + e.message));
+      for (const data of s.writes ?? []) await k.set(data);
+      seen.sessions = [];
+      for await (const id of k.listIds("session")) seen.sessions.push(id);
+      seen.store = Object.keys(files).sort();
+      note();
+    },
     paired: () => { creds.me = { id: "447700900123:4@s.whatsapp.net" }; creds.account = {}; ev.emit("creds.update", creds); },
     messages: () => ev.emit("messages.upsert", { messages: decoded(s.messages), type: "notify" }),
     // The linked account, as a linked device sees itself: a device suffix on
     // both forms of its id.
     me: () => { creds.me = { id: "447700900123:4@s.whatsapp.net", lid: "999:4@lid" }; },
     contacts: () => ev.emit("contacts.upsert", s.contacts),
-    // As Baileys 7.0.0-rc14 emits the first sync (Utils/history.js).
+    // As Baileys emits the first sync (Utils/history.js).
     history: () => ev.emit("messaging-history.set", { ...s.history, chats: longs(s.history.chats), lidPnMappings: [], syncType: HistorySyncType.INITIAL_BOOTSTRAP, progress: 100, isLatest: true }),
-    close: () => ev.emit("connection.update", { connection: "close", lastDisconnect: { error: { message: "QR refs attempts ended", output: { statusCode: 408 } } } }),
+    close: () => closed("QR refs attempts ended", 408),
   };
   let i = 0;
   // done once the last step's work had a moment to settle.
   const next = () => {
     if (i < s.steps.length) { steps[s.steps[i++]](); setTimeout(next, 20); }
-    else setTimeout(() => { seen.done = true; note(); }, 50);
+    else if (!s.untilExit) setTimeout(() => { seen.done = true; note(); }, 50);
   };
   setTimeout(next, 20);
   return {
@@ -114,8 +184,17 @@ export default function makeSocket(config) {
     async requestPairingCode(phone) {
       creds.me = { id: phone + "@s.whatsapp.net", name: "~" };
       ev.emit("creds.update", creds);
-      if (s.codeFails) throw new Error("bad request 4000000000000");
-      return "ABCD1234";
+      if (!s.code) return "ABCD1234";
+      try {
+        if (s.code === "refused") throw new Error("bad-request 4000000000000");
+        return await new Promise((resolve, reject) => {
+          answer = { resolve, reject };
+        });
+      } catch (err) {
+        delete creds.me;
+        ev.emit("creds.update", creds);
+        throw err;
+      }
     },
     logout: async () => {},
     end: () => {},
@@ -127,7 +206,18 @@ type Scenario = {
   steps: string[];
   versionLatest?: boolean;
   versionThrows?: boolean;
-  codeFails?: boolean;
+  // How WhatsApp takes the code request: with a code (absent), a refusal or no
+  // answer.
+  code?: "refused" | "silent";
+  shortTimers?: boolean;
+  // The package prints at its load.
+  print?: boolean;
+  // The bridge has to end by itself: the steps are never marked done.
+  untilExit?: boolean;
+  // For the keys step.
+  files?: Record<string, unknown>;
+  reads?: [type: string, ids: string[]][];
+  writes?: Record<string, Record<string, unknown>>[];
   // For the messages step: the batch, the LID -> PN lookup, the routed chats.
   messages?: unknown[];
   contacts?: unknown[];
@@ -144,8 +234,15 @@ async function run(
   link: Record<string, unknown>,
 ): Promise<{
   events: Ev[];
+  // The stdout lines that are no JSON.
+  strays: string[];
+  // It ended before its stdin did.
+  endedByItself: boolean;
   seen: {
     saved: string[];
+    reads: unknown[];
+    store: string[] | null;
+    sessions?: string[];
     version: unknown;
     sync: { full: unknown; types: Record<string, boolean> };
   };
@@ -185,16 +282,24 @@ async function run(
   // A close ends the bridge before the fake marks the steps done.
   let exited = false;
   void proc.exited.then(() => (exited = true));
-  for (let t = 0; t < 200 && !done() && !exited; t++) await Bun.sleep(25);
+  const polls = scenario.untilExit ? 100 : 200;
+  for (let t = 0; t < polls && !done() && !exited; t++) await Bun.sleep(25);
+  const endedByItself = exited;
   proc.stdin.end();
   const out = await new Response(proc.stdout).text();
   await proc.exited;
-  const events = out
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => JSON.parse(l) as Ev);
+  const events: Ev[] = [];
+  const strays: string[] = [];
+  for (const line of out.split("\n").filter(Boolean))
+    try {
+      events.push(JSON.parse(line) as Ev);
+    } catch {
+      strays.push(line);
+    }
   return {
     events,
+    strays,
+    endedByItself,
     seen: JSON.parse(readFileSync(seenFile, "utf8")),
   };
 }
@@ -203,31 +308,20 @@ const secretOf = (e: Ev) => String(e.code).split("#")[1].split(",")[3];
 const refOf = (e: Ev) => String(e.code).split("#")[1].split(",")[0];
 
 describe("whatsapp bridge", () => {
-  test("a pairing refresh gets a new saved secret, and every QR from then on carries it", async () => {
+  // Baileys renews the secret and gives the QR again. A second handler of ours
+  // would make another secret, and the phone would refuse the QR.
+  test("a pairing refresh gives the QR once more with Baileys' new secret, and the secret is saved", async () => {
     const { events, seen } = await run(
       { steps: ["qr1", "refresh", "qr2"], versionLatest: true },
       { method: "qr" },
     );
     const qrs = events.filter((e) => e.ev === "qr");
-    expect(qrs.map(refOf)).toEqual(["REF1", "REF1", "REF2"]);
-    const fresh = secretOf(qrs[1]);
-    expect(secretOf(qrs[0])).toBe("OLD");
-    expect(fresh).not.toBe("OLD");
-    expect(Buffer.from(fresh, "base64").length).toBe(32);
-    expect(secretOf(qrs[2])).toBe(fresh);
-    expect(seen.saved).toContain(fresh);
-  });
-
-  test("a refresh without a known child changes nothing", async () => {
-    const { events, seen } = await run(
-      { steps: ["qr1", "oddRefresh", "qr2"], versionLatest: true },
-      { method: "qr" },
-    );
-    expect(events.filter((e) => e.ev === "qr").map(secretOf)).toEqual([
-      "OLD",
-      "OLD",
+    expect(qrs.map((e) => [refOf(e), secretOf(e)])).toEqual([
+      ["REF1", "OLD"],
+      ["REF1", "RENEWED"],
+      ["REF2", "RENEWED"],
     ]);
-    expect(seen.saved).toEqual([]);
+    expect(seen.saved.at(-1)).toBe("RENEWED");
   });
 
   test("the current WA Web version goes to the socket; a stale or failed read leaves Baileys' own", async () => {
@@ -242,40 +336,139 @@ describe("whatsapp bridge", () => {
     expect(failed.seen.version).toBe("none");
   });
 
-  test("a pairing code is shown and the link waits for pair-success; a pending code keeps its secret", async () => {
-    const { events, seen } = await run(
-      { steps: ["qr1", "refresh", "paired"], versionLatest: true },
+  test("a pairing code is shown and the link waits for pair-success", async () => {
+    const { events } = await run(
+      { steps: ["qr1", "qr2", "paired"], versionLatest: true },
       { method: "code", phone: "447700900123" },
     );
     const kinds = events.map((e) => e.ev).filter((k) => k !== "log");
     expect(kinds).toEqual(["pairing-code", "linked"]);
     expect(events.find((e) => e.ev === "pairing-code")?.code).toBe("ABCD1234");
-    expect(seen.saved.every((s) => s === "OLD")).toBe(true);
   });
 
-  test("a failed code request and a close each leave a log line with the reason, and no number", async () => {
-    const [code, closed] = await Promise.all([
-      run(
-        { steps: ["qr1"], versionLatest: true, codeFails: true },
+  // Task 43fca2c4: the page showed a code that WhatsApp had refused, and the
+  // phone rejected it.
+  test.each<[string, Scenario]>([
+    ["a refusal", { steps: ["qr1"], code: "refused" }],
+    ["no answer", { steps: ["qr1"], code: "silent", shortTimers: true }],
+    [
+      "a connection that closes before the answer",
+      { steps: ["qr1", "dropThenFail"], code: "silent" },
+    ],
+    [
+      "a request that fails before its connection closes",
+      { steps: ["qr1", "failThenDrop"], code: "silent" },
+    ],
+  ])(
+    "%s to the code request is told once, with no code, and the bridge ends",
+    async (_, scenario) => {
+      const { events, endedByItself } = await run(
+        { ...scenario, versionLatest: true, untilExit: true },
         { method: "code", phone: "447700900123" },
-      ),
-      run({ steps: ["close"], versionLatest: true }, { method: "qr" }),
+      );
+      expect({
+        refused: events.filter((e) => e.ev === "code-refused").length,
+        codes: events.filter((e) => e.ev === "pairing-code").length,
+        endedByItself,
+      }).toEqual({ refused: 1, codes: 0, endedByItself: true });
+      // The server ends the bridge at the event: the reason comes before it.
+      const at = events.findIndex((e) => e.ev === "code-refused");
+      const logs = events.slice(0, at).filter((e) => e.ev === "log");
+      expect(logs.length).toBeGreaterThan(1);
+      expect(JSON.stringify(logs)).not.toMatch(/\d{6,}/);
+      if (scenario.code === "refused")
+        expect(JSON.stringify(logs)).toContain("bad-request");
+    },
+  );
+
+  test("a code that was shown and never used is no refusal, when the wait is over or when the connection closes", async () => {
+    const { events } = await run(
+      {
+        steps: ["qr1", "qr2", "qr2", "close"],
+        versionLatest: true,
+        shortTimers: true,
+      },
+      { method: "code", phone: "447700900123" },
+    );
+    expect(events.filter((e) => e.ev !== "log")).toEqual([
+      { ev: "pairing-code", code: "ABCD1234" },
+      { ev: "closed", statusCode: 408 },
     ]);
-    expect(code.events.some((e) => e.ev === "pairing-code")).toBe(false);
-    const failLine = code.events
-      .filter((e) => e.ev === "log")
-      .map((e) => String(e.text))
-      .find((t) => t.includes("bad request"));
-    expect(failLine).toBeDefined();
-    expect(failLine).not.toMatch(/\d{6,}/);
-    const closeLine = closed.events
+  });
+
+  test("a close leaves a log line with the reason", async () => {
+    const { events } = await run(
+      { steps: ["close"], versionLatest: true },
+      { method: "qr" },
+    );
+    const closeLine = events
       .filter((e) => e.ev === "log")
       .map((e) => String(e.text))
       .find((t) => t.includes("408"));
     expect(closeLine).toContain("QR refs attempts ended");
-    expect(
-      closed.events.some((e) => e.ev === "closed" && e.statusCode === 408),
-    ).toBe(true);
+    expect(events.some((e) => e.ev === "closed" && e.statusCode === 408)).toBe(
+      true,
+    );
+  });
+
+  // libsignal 6 printed whole sessions, with their keys, on the stdout that
+  // carries the events.
+  test("what a library prints never reaches stdout, at its load or later, and no event is lost in it", async () => {
+    const { events, strays } = await run(
+      { steps: ["qr1", "print", "qr2"], versionLatest: true, print: true },
+      { method: "qr" },
+    );
+    expect(strays).toEqual([]);
+    expect(events.filter((e) => e.ev === "qr").map(refOf)).toEqual([
+      "REF1",
+      "REF2",
+    ]);
+  });
+
+  // Baileys 7.0.0-rc14 wrote the key files in place, so an old link can have
+  // one that a stop cut off. 7.3.1 throws at each read of it, and that
+  // contact's messages would fail for good.
+  test("a damaged key file reads as missing and the other ids of the read stay; another error still throws", async () => {
+    const good = { ratchet: 1 };
+    const { seen } = await run(
+      {
+        steps: ["keys"],
+        versionLatest: true,
+        files: {
+          "session-good": good,
+          "session-torn": "TORN",
+          "session-locked": "EIO",
+        },
+        reads: [
+          ["session", ["good", "torn", "gone"]],
+          ["session", ["good", "locked"]],
+        ],
+      },
+      { method: "qr" },
+    );
+    expect(seen.reads).toEqual([{ good }, expect.stringMatching(/^threw EIO/)]);
+  });
+
+  // Baileys 7.3.1 keeps a secret of every message, in any chat, as a file
+  // named by the chat, the sender and the message, with no end.
+  test("the secrets of messages are not kept on disk; the other keys are", async () => {
+    const { seen } = await run(
+      {
+        steps: ["keys"],
+        versionLatest: true,
+        writes: [
+          { "message-secret": { m1: { secret: "x" } } },
+          {
+            "message-secret": { m2: { secret: "x" } },
+            session: { s1: { ratchet: 1 }, s2: { ratchet: 2 } },
+          },
+        ],
+      },
+      { method: "qr" },
+    );
+    expect(seen.store).toEqual(["session-s1", "session-s2"]);
+    // Baileys lists the sessions of a link from before 7.x.
+    expect(seen.sessions).toEqual(["s1", "s2"]);
   });
 
   test("a real message in any chat, routed or not, gives its chat's time under each id the chat is known by, and nothing else", async () => {
@@ -842,6 +1035,11 @@ describe("whatsapp bridge: messages that are not plain text", () => {
       "sticker",
       "an animated sticker",
       wrap("lottieStickerMessage", { stickerMessage: {} }),
+    ),
+    kind(
+      "sticker",
+      "a sticker with sound",
+      wrap("audioStickerMessage", { stickerMessage: {} }),
     ),
     kind("sticker", "a sticker pack", { stickerPackMessage: {} }),
     kind("contact", "a contact", { contactMessage: { displayName: "Bo" } }),

@@ -9,6 +9,7 @@
 //   connectionReplaced - another client uses the same session: dead
 //                     (replaced), no restart, one page
 //   timedOut while linking - nobody scanned: unlinked (link_expired), no page
+//   any, after a `code-refused` event - unlinked (code_refused), no page
 //   anything else, or an exit - a failure: restart with a backoff; after
 //                     WHATSAPP_MAX_FAILURES within WHATSAPP_FAILURE_WINDOW_MS,
 //                     dead (crash_loop), one page. It keeps restarting the
@@ -210,6 +211,8 @@ interface ChildRecord {
   // The status code of the child's `closed` event; undefined when it exited
   // without one (a crash or a kill).
   closeCode: number | null | undefined;
+  // WhatsApp gave it no pairing code.
+  codeRefused: boolean;
   exited: boolean;
   exitWaiters: (() => void)[];
   rssTimer: unknown;
@@ -467,6 +470,7 @@ export function createWhatsAppSupervisor(
     const rec: ChildRecord = {
       child,
       closeCode: undefined,
+      codeRefused: false,
       exited: false,
       exitWaiters: [],
       rssTimer: null,
@@ -557,6 +561,11 @@ export function createWhatsAppSupervisor(
             pairingCode: event.code,
           });
         return;
+      case "code-refused":
+        if (status.state !== "linking" || status.method !== "code") return;
+        rec.codeRefused = true;
+        rec.child.kill();
+        return;
       case "linked": {
         // The bridge repeats it at each connect; only a link in progress
         // saves it.
@@ -637,7 +646,8 @@ export function createWhatsAppSupervisor(
   function onExit(m: MemberRecord, rec: ChildRecord): void {
     const code = rec.closeCode;
     const status = m.status;
-    if (code === DISCONNECT.restartRequired) {
+    // After a refused code, a new bridge would have no link command.
+    if (code === DISCONNECT.restartRequired && !rec.codeRefused) {
       if (status.state === "linked" && status.connected)
         setStatus(m, { ...status, connected: false });
       spawnAfter(m, 0);
@@ -646,7 +656,10 @@ export function createWhatsAppSupervisor(
     if (status.state === "linking") {
       // Nobody scanned the QR or typed the code in time, or the link failed.
       clearSessionOrLog(m.userId);
-      setStatus(m, { state: "unlinked", reason: "link_expired" });
+      setStatus(m, {
+        state: "unlinked",
+        reason: rec.codeRefused ? "code_refused" : "link_expired",
+      });
       return;
     }
     if (status.state !== "linked" && !retrying(m)) return;
@@ -836,8 +849,15 @@ export function createWhatsAppSupervisor(
       const installed = await deps.installer.ensure();
       // The shutdown ended the download: it did not fail.
       if (shuttingDown) return;
-      if (!installed.ok) {
-        // No page: the next boot or a new link tries the download again.
+      // The next boot or a new link tries the download again. Until then the
+      // links go on with the package of the release before.
+      const dir = installed.ok ? installed.runtimeDir : installed.previousDir;
+      if (!installed.ok)
+        console.warn(
+          `[whatsapp] the new WhatsApp package was not downloaded${dir ? ": the links run on the one before it" : ""}`,
+        );
+      if (dir === undefined) {
+        // No page.
         for (const m of linked) {
           const phone = phoneOf(m);
           if (phone !== undefined)
@@ -845,7 +865,7 @@ export function createWhatsAppSupervisor(
         }
         return;
       }
-      runtimeDir = installed.runtimeDir;
+      runtimeDir = dir;
       for (const m of linked)
         if (m.status.state === "linked" && !m.child) startOrFail(m);
     },

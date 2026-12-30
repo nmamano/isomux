@@ -9,13 +9,17 @@
 // This directory has its own license (LICENSE) and this is the only file that
 // loads Baileys. It imports nothing from the rest of Isomux.
 //
+// It runs on the pinned Baileys. A member who is linked already can also run
+// on the one of the release before, while the new package is not downloaded
+// (installer.ts): what this file uses at its start and for a linked member has
+// to be in both.
+//
 // What it writes to stdout is all the server sees: no message text and no
 // contact number goes into a log line. Of a chat that is not routed, only its
 // id, its name and the time of its messages leave this process. Of the
 // history WhatsApp sends after a link, only each chat's id and time and the
 // names the member saved leave it.
 
-import { randomBytes } from "crypto";
 import { statSync } from "fs";
 import { createInterface } from "readline";
 import { join } from "path";
@@ -37,6 +41,7 @@ type Command =
 type Event =
   | { ev: "qr"; code: string }
   | { ev: "pairing-code"; code: string }
+  | { ev: "code-refused" }
   | { ev: "linked"; phone: string }
   | { ev: "open" }
   | { ev: "closed"; statusCode: number | null }
@@ -99,11 +104,15 @@ interface Creds {
   // Set by pair-success only. A pairing code request sets me before the
   // phone has accepted anything.
   account?: unknown;
-  advSecretKey: string;
+}
+interface Keys {
+  get(type: string, ids: string[]): Promise<Record<string, unknown>>;
+  set(data: Record<string, Record<string, unknown>>): Promise<void>;
+  // And methods that only Baileys calls.
 }
 interface AuthState {
   creds: Creds;
-  keys: unknown;
+  keys: Keys;
 }
 interface Contact {
   id?: string;
@@ -178,15 +187,8 @@ interface ConnectionUpdate {
     error?: { message?: string; output?: { statusCode?: number } };
   };
 }
-interface BinaryNode {
-  tag: string;
-  attrs: Record<string, string>;
-  content?: unknown;
-}
 type WAVersion = [number, number, number];
 interface Socket {
-  // The raw stanzas, by "CB:<tag>,<attr>:<value>".
-  ws: { on(event: string, fn: (node: BinaryNode) => void): void };
   ev: {
     on(event: "creds.update", fn: () => void): void;
     on(event: "connection.update", fn: (u: ConnectionUpdate) => void): void;
@@ -248,8 +250,18 @@ if (!memberDir || !runtimeDir) {
 // Credentials are readable by the office user only.
 process.umask(0o077);
 
+// stdout carries the events alone. What a library prints goes to stderr, which
+// the server does not read: libsignal 6 prints whole sessions, with their keys.
+// Set before Baileys loads: its own logger takes process.stdout at the load.
+const writeOut = process.stdout.write.bind(process.stdout);
+process.stdout.write = process.stderr.write.bind(process.stderr);
+globalThis.console = Object.assign(new console.Console(process.stderr), {
+  // Bun's own addition, which writes to stdout.
+  write: () => 0,
+});
+
 function send(event: Event): void {
-  process.stdout.write(JSON.stringify(event) + "\n");
+  writeOut(JSON.stringify(event) + "\n");
 }
 
 function log(text: string): void {
@@ -270,7 +282,7 @@ function reason(err: unknown): string {
 
 function exit(code: number): void {
   // Let stdout drain before the process ends.
-  process.stdout.write("", () => process.exit(code));
+  writeOut("", () => process.exit(code));
 }
 
 // Baileys logs through pino; nothing it logs leaves this process.
@@ -293,6 +305,40 @@ const baileys = (await import(
 const { state, saveCreds } = await baileys.useMultiFileAuthState(
   join(memberDir, "auth"),
 );
+
+// The secret of each message, of any chat, which Baileys 7.3 keeps in a file
+// named by the chat, the sender and the message, for good. Nothing here needs
+// them.
+const NOT_STORED = "message-secret";
+
+// Changes the key files' reads and writes in place: Baileys also calls methods
+// that this file does not name.
+function limitKeys(keys: Keys): void {
+  const get = keys.get.bind(keys);
+  const set = keys.set.bind(keys);
+  // One id at a time. A damaged file counts as missing, and Baileys makes a new
+  // session with that contact. 7.3 throws at each read of it, and 7.0.0-rc14,
+  // which has no such error, left one when a stop cut its write off. A damaged
+  // creds.json still throws: missing, it would be a new, unlinked device.
+  keys.get = async (type, ids) => {
+    if (type === NOT_STORED) return {};
+    const found = await Promise.all(
+      ids.map((id) =>
+        get(type, [id]).catch((err: unknown) => {
+          if (err instanceof Error && err.name === "AuthFileCorruptError")
+            return {};
+          throw err;
+        }),
+      ),
+    );
+    return Object.assign({}, ...found) as Record<string, unknown>;
+  };
+  keys.set = async (data) => {
+    const kept = Object.entries(data).filter(([type]) => type !== NOT_STORED);
+    if (kept.length > 0) await set(Object.fromEntries(kept));
+  };
+}
+limitKeys(state.keys);
 
 const { HistorySyncType } = baileys.proto.HistorySync;
 
@@ -541,8 +587,8 @@ async function onHistory(
       announceChat(pn, phoneOf(pn), false);
 }
 
-// The wrappers: those of Baileys' normalizeMessageContent, then those it does
-// not open.
+// The wrappers: those of Baileys' normalizeMessageContent but a poll option's
+// picture (the poll gives the line), then those it does not open.
 const VIEW_ONCE_WRAPPERS = [
   "viewOnceMessage",
   "viewOnceMessageV2",
@@ -556,6 +602,7 @@ const WRAPPERS = [
   "associatedChildMessage",
   "groupStatusMessage",
   "groupStatusMessageV2",
+  "audioStickerMessage",
   "lottieStickerMessage",
   "pollCreationMessageV4",
   "groupMentionedMessage",
@@ -809,19 +856,7 @@ async function waVersion(): Promise<WAVersion | undefined> {
   return undefined;
 }
 
-// The QR text is "<link>#<ref>,<noise key>,<identity key>,<adv secret>,
-// <platform>". Baileys builds every QR of a flow with the adv secret of the
-// flow's start, so each one gets the current secret here.
-function withCurrentSecret(qr: string): string {
-  const hash = qr.indexOf("#");
-  const parts = qr.slice(hash + 1).split(",");
-  if (hash < 0 || parts.length < 4) return qr;
-  parts[3] = state.creds.advSecretKey;
-  return qr.slice(0, hash + 1) + parts.join(",");
-}
-
-// The two children WA Web accepts on a companion_reg_refresh notification.
-const REFRESH_CHILDREN = ["companion_reg_refresh", "pair-device-rotate-qr"];
+// How long a pairing code request waits for WhatsApp's answer.
 const CODE_TIMEOUT_MS = 30_000;
 
 async function start(): Promise<void> {
@@ -842,34 +877,9 @@ async function start(): Promise<void> {
   });
   sock = socket;
   let codeAsked = false;
-  // The last QR Baileys made, to send again with a new secret.
-  let lastQr: string | null = null;
-
-  // Since 2026-07 WhatsApp retires the adv secret of an unpaired device
-  // after the QR scan, with this notification. Baileys 7.0.0-rc14 acks it
-  // and keeps the old secret, so the phone refuses the link (Baileys issue
-  // #2737). As WA Web does (Baileys PR #2765): a new 32-byte secret, saved,
-  // and the QR on screen sent again with it. A device with an account, or a
-  // pending pairing code, keeps its secret: its pairing is checked against it.
-  socket.ws.on("CB:notification,type:companion_reg_refresh", (node) => {
-    try {
-      if (state.creds.me) return;
-      const children = Array.isArray(node.content)
-        ? (node.content as BinaryNode[])
-        : [];
-      if (!children.some((c) => REFRESH_CHILDREN.includes(c?.tag))) {
-        log("a pairing refresh from WhatsApp was not understood");
-        return;
-      }
-      state.creds.advSecretKey = randomBytes(32).toString("base64");
-      void saveCreds().catch(() => log("the credentials were not saved"));
-      log("WhatsApp renewed the pairing secret");
-      if (lastQr && link?.method === "qr")
-        send({ ev: "qr", code: withCurrentSecret(lastQr) });
-    } catch (err) {
-      log(`the pairing refresh failed: ${reason(err)}`);
-    }
-  });
+  // Ends a code request that waits for its answer. WhatsApp did not accept the
+  // code, so the phone would refuse it.
+  let refuseCode: ((why: string) => void) | null = null;
 
   socket.ev.on("creds.update", () => {
     // Pairing succeeded once the account is in the saved credentials.
@@ -898,28 +908,33 @@ async function start(): Promise<void> {
 
   socket.ev.on("connection.update", (u) => {
     if (u.qr && link?.op === "link") {
-      lastQr = u.qr;
-      if (link.method === "qr")
-        send({ ev: "qr", code: withCurrentSecret(u.qr) });
+      if (link.method === "qr") send({ ev: "qr", code: u.qr });
       else if (!codeAsked) {
         codeAsked = true;
-        let settled = false;
-        const timer = setTimeout(() => {
-          if (!settled) log("the pairing code request got no answer");
-        }, CODE_TIMEOUT_MS);
-        socket
-          .requestPairingCode(link.phone)
-          .then((code) => {
+        const timer = setTimeout(
+          () => refuseCode?.("no answer"),
+          CODE_TIMEOUT_MS,
+        );
+        refuseCode = (why) => {
+          refuseCode = null;
+          clearTimeout(timer);
+          // The server ends this process at the event: the reason goes first.
+          log(`WhatsApp did not give a pairing code: ${why}`);
+          send({ ev: "code-refused" });
+          ending = true;
+          socket.end(undefined);
+          exit(0);
+        };
+        socket.requestPairingCode(link.phone).then(
+          (code) => {
+            if (!refuseCode) return;
+            refuseCode = null;
+            clearTimeout(timer);
             send({ ev: "pairing-code", code });
             log("pairing code shown");
-          })
-          .catch((err) =>
-            log(`the pairing code request failed: ${reason(err)}`),
-          )
-          .finally(() => {
-            settled = true;
-            clearTimeout(timer);
-          });
+          },
+          (err) => refuseCode?.(reason(err)),
+        );
       }
     }
     if (u.connection === "open") {
@@ -940,6 +955,7 @@ async function start(): Promise<void> {
       log(
         `connection closed (${statusCode ?? "no code"}${why ? `: ${reason(why)}` : ""})`,
       );
+      refuseCode?.("the connection closed");
       if (!ending) send({ ev: "closed", statusCode });
       exit(0);
     }

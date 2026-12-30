@@ -2020,6 +2020,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.whatsapp.qrAlt": "QR code to link WhatsApp",
   "integrations.whatsapp.unlink": "Unlink",
   "integrations.whatsapp.reason.linkExpired": "Linking did not finish.",
+  "integrations.whatsapp.reason.codeRefused":
+    "WhatsApp did not give a pairing code. Link with a QR code instead.",
   "integrations.whatsapp.reason.installFailed":
     "Isomux could not download the WhatsApp package. Check that the server can reach the internet, then try again.",
   "integrations.whatsapp.reason.unlinkedByPhone": "Your phone unlinked Isomux.",

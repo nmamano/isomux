@@ -8,12 +8,15 @@ export const WHATSAPP_APP = "whatsapp";
 
 // Why the member's link is not up. A code, never copy: the UI words it.
 //   link_expired      - the QR or pairing code was never used
+//   code_refused      - WhatsApp refused the request for a pairing code, or did
+//                       not answer it
 //   install_failed    - the WhatsApp package could not be downloaded
 //   unlinked_by_phone - the phone removed the linked device
 //   replaced          - another client took over the same session
 //   crash_loop        - the bridge kept failing and the server gave up
 export type WhatsAppReason =
   | "link_expired"
+  | "code_refused"
   | "install_failed"
   | "unlinked_by_phone"
   | "replaced"
