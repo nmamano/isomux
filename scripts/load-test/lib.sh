@@ -1,4 +1,5 @@
 # Shared constants for the scripts that run on this machine. Sourced, not run.
+# shellcheck shell=bash disable=SC2034 # its callers read the constants
 TAG=isomux-load-test
 WORK=/tmp/isomux-load-test
 export AWS_REGION=us-east-1 AWS_PAGER=""

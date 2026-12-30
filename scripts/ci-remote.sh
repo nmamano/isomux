@@ -32,21 +32,22 @@
 #
 # --gate runs these steps for the committed HEAD of this checkout on the same
 # remote, one after the other: `bun run typecheck`, ESLint on the source files
-# the diff since main touches, `bun run build:ui`, `bun run build:demo`, `bun
-# test` on the tests that scripts/gate-tests.ts selects from the diff plus the
-# paths given, the control-plane tests among them on a Postgres of their own,
-# and `bun run ci:web` when the diff can break control-plane/web. A red step
-# stops no other step, except that a red build:ui stops `bun test`. Before it
-# sends anything, it runs scripts/reference-headroom.ts and
-# scripts/prompt-headroom.ts here: an agent reference page or a rendered
-# system prompt over 90% of its cap that the diff makes grow gives exit 1,
-# whatever the remote says. So does a hit of scripts/private-names.ts. It also
-# runs scripts/file-size-headroom.ts, which only prints a ⚠ line for each code
-# file the diff makes grow to 80% of ESLint's max-lines limit or more. Both
-# entry points run these checks here on the commit, never in the remote half
-# (the deny list is a gitignored file of this clone); a CI run measures the
-# headroom from the merge base with main, or with origin/main for a commit
-# already on main, and is red before the remote on a hit.
+# the diff since main touches, `bun run shellcheck` when it touches a shell
+# script, `bun run build:ui`, `bun run build:demo`, `bun test` on the tests
+# that scripts/gate-tests.ts selects from the diff plus the paths given, the
+# control-plane tests among them on a Postgres of their own, and `bun run
+# ci:web` when the diff can break control-plane/web. A red step stops no other
+# step, except that a red build:ui stops `bun test`. Before it sends anything,
+# it runs scripts/reference-headroom.ts and scripts/prompt-headroom.ts here:
+# an agent reference page or a rendered system prompt over 90% of its cap that
+# the diff makes grow gives exit 1, whatever the remote says. So does a hit of
+# scripts/private-names.ts. It also runs scripts/file-size-headroom.ts, which
+# only prints a ⚠ line for each code file the diff makes grow to 80% of
+# ESLint's max-lines limit or more. Both entry points run these checks here on
+# the commit, never in the remote half (the deny list is a gitignored file of
+# this clone); a CI run measures the headroom from the merge base with main,
+# or with origin/main for a commit already on main, and is red before the
+# remote on a hit.
 # When no test step was red, the remote half ends with scripts/test-cost.ts: the
 # test time that the diff's own test files add to CI's bun test stage, against
 # the times that the last green CI run left there. It changes no verdict.
@@ -273,6 +274,7 @@ push_commit() {
   # two pushes at once collide there: init only a missing (or half-made) repo,
   # under a lock of its own. Not root/lock, which a CI run holds for its whole
   # run, and not toolchain.lock, which an install holds for minutes.
+  # shellcheck disable=SC2029 # expanded here on purpose
   ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p $REMOTE_ROOT && flock -w 60 $REMOTE_ROOT/repo.lock sh -c 'git --git-dir=$REMOTE_ROOT/repo.git rev-parse --git-dir >/dev/null 2>&1 || git init -q --bare $REMOTE_ROOT/repo.git'" 2>&1 || return 255
   GIT_SSH_COMMAND="ssh ${SSH_OPTS[*]}" "${push[@]}" 2>&1 && return 0
   echo "→ the push to $TARGET failed; repairing its cache"
@@ -303,6 +305,7 @@ run_remote() {
   ssh "${SSH_OPTS[@]}" "$host" bash -s -- --remote "$sha" "$id" <"${BASH_SOURCE[0]}" 2>&1 | tee -a "$log"
   status=${PIPESTATUS[0]}
   # The remote half deletes its ref; this covers a run that never started.
+  # shellcheck disable=SC2029 # expanded here on purpose
   ssh "${SSH_OPTS[@]}" "$host" "git -C $REMOTE_ROOT/repo.git update-ref -d refs/ci/$id" >/dev/null 2>&1
   return "$status"
 }
@@ -423,6 +426,7 @@ gate_attempt() {
 
 # The remote half deletes its ref; this covers a run that never started.
 drop_gate_ref() {
+  # shellcheck disable=SC2029 # expanded here on purpose
   ssh "${SSH_OPTS[@]}" "$TARGET" "git -C $REMOTE_ROOT/repo.git update-ref -d refs/gate/$1" >/dev/null 2>&1
 }
 
@@ -504,7 +508,7 @@ gate_run() {
   # The tests the diff selects. The checkout's own selector: it belongs to
   # the commit under test.
   local selector=$top/scripts/gate-tests.ts out line base="" selected=()
-  GATE_WEB=""
+  GATE_WEB="" GATE_SHELL=""
   if [[ ! -f $selector ]]; then
     echo "✗ $selector is missing: the gate cannot select the tests"
     return 2
@@ -518,6 +522,7 @@ gate_run() {
     case $line in
       "base "*) base=${line#base } ;;
       web) GATE_WEB=1 ;;
+      shell) GATE_SHELL=1 ;;
       "cp "*)
         selected+=("${line#cp }")
         [[ -n ${named[${line#cp }]:-} ]] && continue
@@ -564,7 +569,7 @@ gate_run() {
     return 3
   fi
   gate_args() {
-    GATE_ARGS=(${GATE_WEB:+--web} --wait "$wait_s")
+    GATE_ARGS=(${GATE_WEB:+--web} ${GATE_SHELL:+--shell} --wait "$wait_s")
     [[ -z $base || $base == none ]] || GATE_ARGS+=(--base "$base")
     for arg in "${cps[@]}"; do GATE_ARGS+=(--cp "$(printf '%q' "$arg")"); done
     for arg in "${lints[@]}"; do GATE_ARGS+=(--lint "$(printf '%q' "$arg")"); done
@@ -581,7 +586,7 @@ gate_run() {
     fi
   fi
   id=$(new_id)
-  echo "→ tsc${lints[*]:+, eslint}, build:ui, build:demo${paths[*]:+, bun test}${cps[*]:+, control-plane tests}${GATE_WEB:+, ci:web} on $TARGET"
+  echo "→ tsc${lints[*]:+, eslint}${GATE_SHELL:+, shellcheck}, build:ui, build:demo${paths[*]:+, bun test}${cps[*]:+, control-plane tests}${GATE_WEB:+, ci:web} on $TARGET"
   gate_attempt "$sha" "$id"
   status=$?
   # 255 is ssh's own: the session ended with no exit status, mostly because
@@ -619,7 +624,7 @@ local_main() {
   # git exports GIT_DIR to hooks; from a linked worktree it is an absolute path
   # into the shared repo. CI must not inherit it: a test that runs `git init` in
   # a temp dir would otherwise write into the shared repo config and refs.
-  # shellcheck disable=SC2046
+  # shellcheck disable=SC2046 # one name per word
   unset $(git rev-parse --local-env-vars)
 
   if [[ ${1:-} == --gate ]]; then
@@ -788,6 +793,7 @@ remote_main() {
   local sandbox=(env -i --default-signal=PIPE
     PATH="$tools/node-$NODE_VERSION-linux-x64/bin:$tools/bun-$BUN_VERSION:$tools/cedar-$CEDAR_VERSION/bin:$tools/cvc5-$CVC5_VERSION/bin:/usr/local/bin:/usr/bin:/bin"
     HOME="$run/home" TMPDIR="$tmp" BUN_INSTALL_CACHE_DIR="$root/cache/bun"
+    ISOMUX_SHELLCHECK_DIR="$root/cache/shellcheck"
     SMOKE_DOCKER_LABEL="$SMOKE_LABEL" POLICY_PROOFS_REQUIRED=1
     NEXT_TELEMETRY_DISABLED=1 LANG=C.UTF-8 USER="$USER" LOGNAME="$USER" SHELL=/bin/bash)
   clear_run() {
@@ -965,15 +971,16 @@ take_gate_slot() {
   done
 }
 
-# --remote-gate <sha> <id> [--web] [--base <sha>] [--wait <seconds>]
+# --remote-gate <sha> <id> [--web] [--shell] [--base <sha>] [--wait <seconds>]
 #   [--cp <path>]... [--lint <path>]... -- [<test path>]...
 # Exits 0 green, 1 red, 3 no verdict, 4 no slot within the wait.
 remote_gate_main() {
-  local sha=$1 id=$2 web="" base="" cps=() lints=()
+  local sha=$1 id=$2 web="" shell="" base="" cps=() lints=()
   shift 2
   while (($# > 0)); do
     case $1 in
       --web) web=1 && shift ;;
+      --shell) shell=1 && shift ;;
       --base) base=$2 && shift 2 ;;
       --wait) GATE_WAIT=$2 && shift 2 ;;
       --cp) cps+=("./$2") && shift 2 ;;
@@ -1007,11 +1014,13 @@ remote_gate_main() {
   local sandbox=(env -i --default-signal=PIPE
     PATH="$tools/node-$NODE_VERSION-linux-x64/bin:$tools/bun-$BUN_VERSION:/usr/local/bin:/usr/bin:/bin"
     HOME="$run/home" TMPDIR="$tmp" BUN_INSTALL_CACHE_DIR="$root/cache/bun"
+    ISOMUX_SHELLCHECK_DIR="$root/cache/shellcheck"
     NEXT_TELEMETRY_DISABLED=1 LANG=C.UTF-8 USER="$USER" LOGNAME="$USER" SHELL=/bin/bash)
 
   # What an earlier holder of this slot left when it was killed.
   stale_tmp=$(cat "$run/tmpdir" 2>/dev/null)
   [[ $stale_tmp =~ ^/dev/shm/igr-[0-9a-f]+$ ]] || stale_tmp=""
+  # shellcheck disable=SC2086 # an empty path is no argument
   clear_dir "$scope" "$run" $stale_tmp || setup_failed "gate slot $slot still has processes"
   # The run directory comes first: it names its temp directory.
   mkdir -p "$run/home" && echo "$tmp" >"$run/tmpdir" || setup_failed "cannot create $run"
@@ -1028,6 +1037,7 @@ remote_gate_main() {
   git -C "$root/repo.git" update-ref -d "refs/gate/$id"
   install_deps "$run"
 
+  [[ -z $shell ]] || : >"$run/shellcheck"
   # The lists of the eslint and control-plane steps, one path per line.
   : >"$run/lint"
   : >"$run/cp"
@@ -1129,6 +1139,18 @@ remote_gate_main() {
         bun run lint "${files[@]}"
         rc=$?
         ((rc == 0)) || stopped "$rc" eslint || { echo "✗ eslint failed"; red=1; }
+      fi
+
+      if [[ -e $RUN/shellcheck ]]; then
+        step shellcheck
+        bun run shellcheck
+        rc=$?
+        # 2: a script could not be checked, for example with no download.
+        case $rc in
+          0) ;;
+          2) none=1 ;;
+          *) stopped "$rc" shellcheck || red=1 ;;
+        esac
       fi
 
       built=""

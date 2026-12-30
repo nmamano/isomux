@@ -7,6 +7,7 @@ installer=${1:?installer path required}
   echo 'installer entry point changed; update the hosted smoke wrapper' >&2
   exit 1
 }
+# shellcheck source=/dev/null # the installer is checked by itself
 source <(sed '$d' "$installer")
 configure_caddy() { echo HOSTED_SMOKE_TLS_BOUNDARY; exit 0; }
 main

@@ -17,6 +17,7 @@
 #
 #   isomux-member-user enable <member> [--user <osuser> | --existing-user <osuser>]
 #   isomux-member-user disable <member> [--delete-user] [--keep-files] [--delete-moved-home]
+# shellcheck disable=SC1007 # `A= B=` sets each one to nothing, in the whole file
 set -euo pipefail
 
 # Only the image has the container conf. Its update.conf (the host's

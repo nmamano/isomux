@@ -169,6 +169,7 @@ exact_paths() {
 literal_path() {
   local path=$1
   [[ $path == /* ]] || return 1
+  # shellcheck disable=SC1001 # every character of the class is escaped alike
   [[ $path != *[\*\?\[\]\{\}\^\"\\]* ]] || return 1
   [[ $path != *[[:cntrl:]]* ]]
 }
@@ -256,6 +257,8 @@ install_canary() {
   dir=$(dirname "$CANARY")
   # Shell builtins only: the canary runs inside the namespace with whatever
   # PATH the caller has, and its profile allows everything.
+  # shellcheck disable=SC2016 # expanded by the canary, not here
+  # shellcheck disable=SC2174 # the mode is for the last folder only
   mkdir -p -m 755 "$dir" &&
     write_atomic "$CANARY" '#!/bin/sh
 # Written by isomux-bwrap-apparmor. Prints its own AppArmor label; shell

@@ -37,7 +37,6 @@ for i in $(seq 1 "$N"); do
 done
 echo "$(date +%s) agents-spawned n=$N" >>"$OUT/events.log"
 
-build_pid=""
 if [ "$BUILD" = 1 ]; then
   (
     cd "$CHECKOUT" || exit 1
@@ -71,7 +70,6 @@ if [ "$BUILD" = 1 ]; then
       echo "$(date +%s) build-test-done rc=$rc" >>"$OUT/events.log"
     done
   ) &
-  build_pid=$!
 fi
 
 sleep "$DURATION"

@@ -153,7 +153,8 @@ export function findPipedEarlyExitGreps(source: string): number[] {
   return [...lines].sort((a, b) => a - b);
 }
 
-const SHEBANG = /^#!\s*\S*\/(?:env\s+(?:-\S+\s+)*)?(?:ba|da)?sh(?:\s|$)/;
+/** The first line of a sh or bash script. */
+export const SHEBANG = /^#!\s*\S*\/(?:env\s+(?:-\S+\s+)*)?(?:ba|da)?sh(?:\s|$)/;
 
 function firstLine(path: string): string {
   const buf = Buffer.alloc(128);

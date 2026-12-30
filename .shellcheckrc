@@ -1,0 +1,12 @@
+# What scripts/shellcheck.ts (bun run shellcheck) passes to ShellCheck. A rule
+# is off here only when it is wrong for our scripts as a whole; every other
+# exception is a comment beside its line, with the reason.
+
+# A sourced file is read too; its `source=` path is relative to the script.
+external-sources=true
+source-path=SCRIPTDIR
+
+# `a && b || die`: die is meant for a failure of either one.
+disable=SC2015
+# "Never invoked": functions that a trap, or a helper given their name, calls.
+disable=SC2329

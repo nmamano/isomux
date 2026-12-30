@@ -77,6 +77,9 @@ jobs:
       - name: Lint
         run: bun run lint
 
+      - name: Check shell scripts
+        run: bun run shellcheck
+
       - name: Check types
         run: bun run typecheck
 

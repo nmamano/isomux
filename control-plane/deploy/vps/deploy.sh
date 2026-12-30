@@ -93,7 +93,7 @@ state_volume=${project}_provisioner-state
 present() { [[ $1 == volume ]] && docker volume inspect "$2" >/dev/null 2>&1 || [[ $1 == path && -e $2 ]]; }
 have=()
 for part in "path $generated" "volume $db_volume" "volume $state_volume"; do
-  # shellcheck disable=SC2086
+  # shellcheck disable=SC2086 # a kind and a name
   present $part && have+=(1) || have+=(0)
 done
 case "${have[*]}" in

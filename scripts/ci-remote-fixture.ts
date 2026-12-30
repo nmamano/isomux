@@ -23,7 +23,11 @@ export const HOOK = join(import.meta.dir, "..", ".githooks", "pre-push");
 export const REMOTE_ROOT = ".cache/isomux-ci-remote";
 export const TARGET = "ci@ci-box";
 /** The test selector and the files it imports, copied into each fixture. */
-export const SELECTOR = ["gate-tests.ts", "test-shards.ts"];
+export const SELECTOR = [
+  "gate-tests.ts",
+  "shell-pipe-grep.ts",
+  "test-shards.ts",
+];
 /**
  * The agent reference headroom check and the one module it imports, copied
  * into each fixture at the same paths (task f3858003).

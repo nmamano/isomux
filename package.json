@@ -16,6 +16,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "bash scripts/box-slot.sh bun run scripts/lint.ts",
+    "shellcheck": "bash scripts/box-slot.sh bun scripts/shellcheck.ts",
     "typecheck": "bash scripts/box-slot.sh bun scripts/typecheck.ts",
     "lint:fix": "bash scripts/box-slot.sh bun run scripts/lint.ts --fix",
     "lint:web": "bash scripts/box-slot.sh bun scripts/lint.ts --web",

@@ -100,6 +100,7 @@ mutants=(
   okOnFailure:NoFalseOk overtakenOk:NoFalseOk
 )
 # Too large for the default run: name them to run them (on the desktop).
+# shellcheck disable=SC2034 # a list for the reader
 desktop=(MCPopups3 MCFull)
 
 # run <name> <cfg file>: TLC in its own folder; writes $work/<name>.log and

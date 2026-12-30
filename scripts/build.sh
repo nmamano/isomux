@@ -30,7 +30,7 @@ cp node_modules/@xterm/xterm/css/xterm.css "$stage"/xterm.css
 cp node_modules/diff2html/bundles/css/diff2html.min.css "$stage"/diff2html.css
 # Self-hosted UI fonts with their licenses (ui/fonts/fonts.css).
 mkdir -p "$stage"/assets
-cp -r ui/fonts "$stage"/assets/fonts
+cp -R ui/fonts "$stage"/assets/fonts
 mkdir -p "$stage"/katex/fonts
 cp node_modules/katex/dist/katex.min.css "$stage"/katex/katex.min.css
 cp node_modules/katex/dist/fonts/* "$stage"/katex/fonts/

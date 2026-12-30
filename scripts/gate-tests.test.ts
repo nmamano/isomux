@@ -163,6 +163,7 @@ describe("selectGateTests, imports", () => {
       tests,
       controlPlaneTests: [],
       web: false,
+      shell: false,
       lint: undefined,
     });
   });
@@ -1039,6 +1040,7 @@ describe("selectGateTests, control-plane", () => {
       tests: [],
       controlPlaneTests: ["control-plane/store.test.ts"],
       web: true,
+      shell: false,
       lint: ["shared/x.ts"],
     });
   });
@@ -1082,6 +1084,34 @@ describe("selectGateTests, lint", () => {
       "server/a.ts",
       "ui/view.tsx",
     ]);
+  });
+});
+
+describe("selectGateTests, shell", () => {
+  const tree: Tree = {
+    "scripts/run.sh": "exit 0\n",
+    ".githooks/pre-push": "#!/usr/bin/env bash\nexit 0\n",
+    "scripts/tool.py": "#!/usr/bin/env python3\n",
+    ".shellcheckrc": "disable=SC2015\n",
+    "scripts/shellcheck.ts": "export const check = 1;\n",
+    "scripts/shell-pipe-grep.ts": "export const scripts = 1;\n",
+    "scripts/lint.ts": "export const lint = 1;\n",
+    "docs/a.md": "```\n#!/bin/sh\n```\n",
+  };
+  it.each([
+    ["scripts/run.sh", true],
+    [".githooks/pre-push", true],
+    // Another script can source it.
+    ["scripts/deleted.sh", true],
+    // The check, its rules, and the module that lists the scripts.
+    [".shellcheckrc", true],
+    ["scripts/shellcheck.ts", true],
+    ["scripts/shell-pipe-grep.ts", true],
+    ["scripts/tool.py", false],
+    ["scripts/lint.ts", false],
+    ["docs/a.md", false],
+  ])("asks for ShellCheck for a change to %s: %p", (changed, shell) => {
+    expect(select(tree, [changed]).shell).toBe(shell);
   });
 });
 

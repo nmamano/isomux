@@ -21,7 +21,7 @@ while read -r name rest; do
     bun test ./scripts/load-test/tier-a-server.ts > "$D/server.log" 2>&1) &
   for _ in $(seq 1 300); do [ -f "$D/server.json" ] && break; sleep 1; done
   c0=$(head -1 /proc/stat)
-  # shellcheck disable=SC2086
+  # shellcheck disable=SC2086 # $rest holds NAME=value words
   env LT_DIR="$D" LT_RUN="$name" $rest taskset -c 4-7 bun run $SRC/scripts/load-test/gen.ts > "$D/gen-0.log" 2>&1
   c1=$(head -1 /proc/stat)
   touch "$D/stop"

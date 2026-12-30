@@ -23,7 +23,7 @@ bun run format
 bun scripts/gate-tests.ts
 ```
 
-`gate-tests.ts` lists the tests your change reaches. Give the lines that are plain paths to `bun test`, and ignore the `base` line and the `lint` lines (`bun run lint` checks the whole repo). A `cp <path>` line is a control-plane test: it needs the local Postgres in [control-plane/README.md](control-plane/README.md#tests). A `web` line means: also run `bun run ci:web`.
+`gate-tests.ts` lists the tests your change reaches. Give the lines that are plain paths to `bun test`, and ignore the `base` line and the `lint` lines (`bun run lint` checks the whole repo). A `shell` line means `bun run shellcheck`. A `cp <path>` line is a control-plane test: it needs the local Postgres in [control-plane/README.md](control-plane/README.md#tests). A `web` line means: also run `bun run ci:web`.
 
 ## The full CI gate
 

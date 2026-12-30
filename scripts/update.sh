@@ -159,6 +159,7 @@ add_deps_warning() {
 # quote/backslash/control-free string, so plain printf cannot produce broken
 # JSON.
 json_sanitize() {
+  # shellcheck disable=SC1003 # it ends in a backslash, not in a quote
   printf '%s' "$1" | tr '\n\t' '  ' | LC_ALL=C tr -d '\000-\037\177"\\'
 }
 
@@ -769,7 +770,7 @@ git_release_gate() {
 }
 
 ready_poll() {
-  local timeout=$1 deadline=$((SECONDS + $1))
+  local deadline=$((SECONDS + $1))
   until curl -fsS -o /dev/null --max-time 5 "$BASE_URL/readyz" 2>/dev/null; do
     ((SECONDS < deadline)) || return 1
     sleep 2

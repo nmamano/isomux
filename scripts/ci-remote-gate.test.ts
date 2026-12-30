@@ -25,6 +25,7 @@ type GateRun = {
   sha: string;
   id: string;
   web: boolean;
+  shell: boolean;
   /** The commit that the diff starts from; undefined with no main. */
   base: string | undefined;
   /** Seconds, or undefined when the local half leaves the default. */
@@ -53,6 +54,7 @@ function gateRun(line: string | undefined): GateRun {
     sha: words[4]!,
     id: words[5]!,
     web: false,
+    shell: false,
     base: undefined,
     wait: undefined,
     controlPlane: [],
@@ -63,6 +65,7 @@ function gateRun(line: string | undefined): GateRun {
   for (; i < words.length && words[i] !== "--"; i++) {
     const flag = words[i];
     if (flag === "--web") run.web = true;
+    else if (flag === "--shell") run.shell = true;
     else if (flag === "--base") run.base = words[++i]!;
     else if (flag === "--wait") run.wait = Number(words[++i]);
     else if (flag === "--cp") run.controlPlane.push(words[++i]!);
@@ -108,6 +111,7 @@ describe("ci-remote --gate, the local half", () => {
     expect(gateRun(f.remoteRuns()[0])).toMatchObject({
       sha: head,
       web: false,
+      shell: false,
       controlPlane: [],
       lint: [],
       tests: [],
@@ -411,7 +415,24 @@ describe("ci-remote --gate, the tests the diff selects", () => {
     expect(gateRun(f.remoteRuns()[0])).toMatchObject({
       sha: head,
       web: true,
+      shell: false,
       lint: ["server/mod.ts"],
+    });
+  });
+
+  it("asks the remote for ShellCheck when the diff changes a shell script", () => {
+    const f = local(0);
+    laneCommit(f);
+    writeFileSync(join(f.repo, "scripts", "new.sh"), "exit 0\n");
+    git(f.repo, "add", ".");
+    git(f.repo, "commit", "-qm", "a script");
+    const head = git(f.repo, "rev-parse", "HEAD");
+    const r = f.run(["--gate"], { target: TARGET, merge: true });
+    expectFrame(r, head, 0);
+    expect(gateRun(f.remoteRuns()[0])).toMatchObject({
+      sha: head,
+      web: false,
+      shell: true,
     });
   });
 

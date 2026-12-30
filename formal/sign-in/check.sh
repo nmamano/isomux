@@ -129,7 +129,7 @@ run_tamarin() {
         fi
         prove=; want=verified
       fi
-      # shellcheck disable=SC2086
+      # shellcheck disable=SC2086 # the options are words
       timeout "$timeout_s" "$tamarin" --derivcheck-timeout=0 $prove \
         "$theory" +RTS $rts -RTS > "$out" 2>&1
       code=$?

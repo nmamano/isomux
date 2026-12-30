@@ -31,6 +31,7 @@ import { findProofTools } from "./policy-proof-tools";
 export type StageName =
   | "format:check"
   | "lint"
+  | "shellcheck"
   | "tsc"
   | "build:ui"
   | "bun test"
@@ -98,6 +99,8 @@ export const stages: Stage[] = [
   // run has a heap that did not report. --quiet: errors only, and the rules
   // set to warn do not run, which saves time.
   { name: "lint", command: ["bun", "run", "lint", "--quiet"], heap: true },
+  // The shell scripts, those that install.sh writes on a server among them.
+  { name: "shellcheck", command: ["bun", "run", "shellcheck"] },
   {
     name: "tsc",
     // The native compiler (TS 7): no Node heap, so the summary reports the
@@ -169,10 +172,14 @@ const OPENCODE_LIVE_CEILING_MS = 2 * 132_020;
 // 2026-11-08 (/tmp/t-c33cb42f/ar.log). The limit only stops a registry that
 // does not answer from holding CI open.
 const AUDIT_CEILING_MS = 120_000;
+// scripts/shellcheck.ts took 11 s, plus 2 MB from GitHub on the first run in a
+// checkout (2026-12-29). Its own limits end a download that stalls in 100 s.
+const SHELLCHECK_CEILING_MS = 240_000;
 export function ceilingFor(name: StageName): number | undefined {
   if (name === "bun test") return BUN_TEST_CEILING_MS;
   if (name === "opencode live") return OPENCODE_LIVE_CEILING_MS;
   if (name === "install smoke") return INSTALL_SMOKE_CEILING_MS;
+  if (name === "shellcheck") return SHELLCHECK_CEILING_MS;
   if (name === "audit") return AUDIT_CEILING_MS;
   return undefined;
 }
@@ -635,6 +642,7 @@ export async function runPipeline(
   };
   const format = stage("format:check");
   const lint = stage("lint");
+  const shell = stage("shellcheck");
   const types = stage("tsc");
   // Only this stage builds the UI/extension archive; tests wait for its result.
   const build = stage("build:ui");
@@ -662,6 +670,7 @@ export async function runPipeline(
   return Promise.all([
     format,
     lint,
+    shell,
     types,
     build,
     tests,

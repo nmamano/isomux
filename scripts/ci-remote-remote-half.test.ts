@@ -167,6 +167,8 @@ async function remote(opts: {
   scopeStuck?: boolean;
   /** bun calls ("run typecheck", "run build:ui", ...) that exit 1. */
   fail?: readonly string[];
+  /** `bun run shellcheck` exits 2: it could not check, as with no download. */
+  shellcheckBroken?: boolean;
   /**
    * bun calls that die by SIGKILL, as `bun run` does when the OOM killer
    * stops its child: bun re-raises the child's signal on itself.
@@ -392,6 +394,8 @@ if [[ $* == "run ci" ]]; then
       : ":"
   }
 fi
+# Where the pinned ShellCheck is kept.
+[[ $* == "run shellcheck" || $* == "run ci" ]] && printf '%s' "\${ISOMUX_SHELLCHECK_DIR-<unset>}" > "${dir}/shellcheck-dir"
 [[ $* == "run ci" ]] && { ${opts.ciSleep ? `sleep ${opts.ciSleep}; ` : ""}echo "ci output"; exit ${opts.ci ?? 0}; }
 [[ $* == "run typecheck" && -e "${dir}/tsc-stderr" ]] && cat "${dir}/tsc-stderr" >&2
 # With block-tsc, tsc waits for unblock (at most 20 s).
@@ -431,6 +435,7 @@ if [[ $* == "run ci:web" ]]; then
   }
   compgen -G "$TMPDIR/*/postmaster.pid" > "${dir}/web-saw-pg"
 fi
+${opts.shellcheckBroken ? '[[ $* == "run shellcheck" ]] && exit 2' : ""}
 ${(opts.fail ?? []).map((c) => `[[ $* == "${c}" ]] && exit 1`).join("\n")}
 ${(opts.killed ?? []).map((c) => `[[ $* == "${c}" ]] && kill -KILL $$`).join("\n")}
 ${
@@ -698,6 +703,13 @@ function runId(): string {
 /** The test times of an earlier green CI run. */
 const OLD_TIMES = "file time server/old.test.ts [9.00s]\n";
 
+/** The pinned ShellCheck outlives the run: no run downloads it again. */
+function expectSharedShellcheck(r: Remote): void {
+  const dir = read(join(r.dir, "shellcheck-dir"));
+  expect(dir).toStartWith(`${r.root}/`);
+  expect(dir).not.toMatch(/\/(gate-)?runs\//);
+}
+
 describe("ci-remote, the remote half", () => {
   /**
    * The suite's temp files and the database are most of a run's writes: they
@@ -772,6 +784,7 @@ describe("ci-remote, the remote half", () => {
     expect(required).toBe("1");
     expect(cedar!.startsWith(join(r.root, "toolchain", "cedar-"))).toBe(true);
     expect(cvc5!.startsWith(join(r.root, "toolchain", "cvc5-"))).toBe(true);
+    expectSharedShellcheck(r);
   });
 
   // 3 from CI is red, not "no verdict"; 124 is red and names the time limit.
@@ -929,6 +942,7 @@ const CP_DOM = "test ./control-plane/web/page.dom.test.tsx";
 const BASE = "0123456789abcdef0123456789abcdef01234567";
 const ALL_FLAGS = [
   "--web",
+  "--shell",
   ...["--base", BASE],
   ...["--cp", "control-plane/web/page.dom.test.tsx"],
   ...["--cp", "control-plane/store.test.ts"],
@@ -936,7 +950,17 @@ const ALL_FLAGS = [
   ...["--lint", "ui/a b.tsx"],
 ];
 const LINT = "run lint ./server/a.ts ./ui/a b.tsx";
-const ALL_STEPS = [TSC, LINT, ...BUILDS, TEST, CP_TEST, CP_DOM, "run ci:web"];
+const SHELLCHECK = "run shellcheck";
+const ALL_STEPS = [
+  TSC,
+  LINT,
+  SHELLCHECK,
+  ...BUILDS,
+  TEST,
+  CP_TEST,
+  CP_DOM,
+  "run ci:web",
+];
 const TEST_STEPS = [TEST, CP_TEST, CP_DOM];
 const COST = `scripts/test-cost.ts ${BASE}`;
 
@@ -1002,6 +1026,7 @@ describe("ci-remote --remote-gate, the remote half", () => {
       TEST_STEPS.map((step) => `file time ${step} [1.00s]`),
     );
     expect(lines("cost-args").at(-1)).toBe(join(r.root, "file-times"));
+    expectSharedShellcheck(r);
   });
 
   it("installs, runs tsc, builds the UI and tests the given paths, then cleans up", async () => {
@@ -1071,6 +1096,26 @@ describe("ci-remote --remote-gate, the remote half", () => {
         ...INSTALLS,
         ...ALL_STEPS,
         ...(timed ? [COST] : []),
+      ]);
+    },
+  );
+
+  // A download that failed is not the commit's fault, and is no pass.
+  it.each([
+    { fail: [], exit: 3 },
+    { fail: [TSC], exit: 1 },
+  ])(
+    "exits $exit when ShellCheck could not check and $fail is red",
+    async ({ fail, exit }) => {
+      const r = await remote({ shellcheckBroken: true, fail });
+      const res = r.gate(runId(), ["server/a.test.ts"], ["--shell"]);
+      expect(res.status, res.out).toBe(exit);
+      expect(r.bunCalls()).toEqual([
+        ...INSTALLS,
+        TSC,
+        SHELLCHECK,
+        ...BUILDS,
+        TEST,
       ]);
     },
   );

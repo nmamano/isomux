@@ -55,6 +55,7 @@ EOF
 
 # KEY=VALUE lines, never sourced: a value is text, whatever it holds.
 DEPLOYMENT_KIND=git SERVICE_NAME=isomux SERVICE_KIND=system SERVICE_USER=
+# shellcheck disable=SC1007 # `A= B=` sets each one to nothing
 REPO_DIR= STATE_ROOT= BUN=bun BASE_URL=http://127.0.0.1:4000
 STATUS_DIR=/var/lib/isomux-update UPDATER_PATH=/usr/local/sbin/isomux-update
 CONTAINER_DIR=${ISOMUX_RESCUE_CONTAINER_DIR:-/opt/isomux-container}
@@ -169,11 +170,11 @@ kill_leftovers() {
   pids=$(leftovers "$office_pid")
   [[ -n $pids ]] || return 0
   echo "Ending $(wc -w <<<"$pids") office process(es) left running."
-  # shellcheck disable=SC2086
+  # shellcheck disable=SC2086 # one pid per word
   kill -TERM $pids 2>/dev/null || true
   sleep 2
   pids=$(leftovers "$office_pid")
-  # shellcheck disable=SC2086
+  # shellcheck disable=SC2086 # one pid per word
   [[ -z $pids ]] || kill -KILL $pids 2>/dev/null || true
 }
 
@@ -765,15 +766,15 @@ cmd_agent() {
   ' _ "$folder/office" || die "could not clean the export"
   agent_brief | agent_write "$folder/AGENTS.md" || die "could not write the brief"
   agent_brief | agent_write "$folder/CLAUDE.md" || die "could not write the brief"
-  local keep=$folder
+  local kept=$folder
   AGENT_FOLDER=""
   agent_cleanup
 
   echo "The agent sends what it reads to its model provider. If that provider may be part of the problem, use the other rescue commands instead."
   local code=0 start
-  printf -v start 'cd %q && exec %q %q' "$keep" "$path" "Read report.md and tell me what is wrong."
+  printf -v start 'cd %q && exec %q %q' "$kept" "$path" "Read report.md and tell me what is wrong."
   runuser --pty -l "$AGENT_USER" -c "$start" || code=$?
-  echo "$keep holds a copy of the office's content: delete it when you are done."
+  echo "$kept holds a copy of the office's content: delete it when you are done."
   return "$code"
 }
 

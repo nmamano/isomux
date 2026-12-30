@@ -212,6 +212,8 @@ it("selects real ceilings only for the test stages and applies them by default",
   expect(ceilingFor("install smoke")).toBeGreaterThan(0);
   // The audit asks the npm registry: no answer must not hold CI open.
   expect(ceilingFor("audit")).toBeGreaterThan(0);
+  // ShellCheck downloads its binary on a fresh machine.
+  expect(ceilingFor("shellcheck")).toBeGreaterThan(0);
   expect(ceilingFor("lint")).toBeUndefined();
   const root = mkdtempSync(join(tmpdir(), "isomux-ci-default-"));
   roots.push(root);
@@ -267,12 +269,10 @@ it("overlaps independent CI stages and keeps later checks after a failure", asyn
     true,
   );
 
-  // The install smoke and the audit start with the independent stages (no
-  // stage had completed when they started); their place among them is not
-  // pinned.
-  expect(
-    calls.filter((name) => name !== "install smoke" && name !== "audit"),
-  ).toEqual([
+  // These start with the independent stages (no stage had completed when they
+  // started); their place among them is not pinned.
+  const unpinned = ["install smoke", "audit", "shellcheck"];
+  expect(calls.filter((name) => !unpinned.includes(name))).toEqual([
     "format:check",
     "lint",
     "tsc",
@@ -282,8 +282,11 @@ it("overlaps independent CI stages and keeps later checks after a failure", asyn
     "bun test",
     "opencode live",
   ]);
-  expect(calls).toContain("install smoke");
-  expect(calls).toContain("audit");
+  expect(calls).toEqual(expect.arrayContaining(unpinned));
+  // A stage that starts and is not in the results cannot fail CI.
+  expect(results.map((result) => String(result.name)).sort()).toEqual(
+    [...calls, "policy proofs"].sort(),
+  );
   expect(concurrent).toBe(true);
   expect(results.find((result) => result.name === "lint")?.status).toBe(
     "failed",
@@ -307,8 +310,9 @@ it("skips bun test, not the OpenCode live tier, when the UI build fails", async 
     false,
   );
 
-  // The audit needs neither the UI build nor Docker.
-  expect(calls.filter((name) => name !== "audit")).toEqual([
+  // These need neither the UI build nor Docker.
+  const unpinned = ["audit", "shellcheck"];
+  expect(calls.filter((name) => !unpinned.includes(name))).toEqual([
     "format:check",
     "lint",
     "tsc",
@@ -316,7 +320,7 @@ it("skips bun test, not the OpenCode live tier, when the UI build fails", async 
     "ci:web",
     "opencode live",
   ]);
-  expect(calls).toContain("audit");
+  expect(calls).toEqual(expect.arrayContaining(unpinned));
   expect(results.find((result) => result.name === "bun test")).toEqual({
     name: "bun test",
     log: "bun test.skipped.log",

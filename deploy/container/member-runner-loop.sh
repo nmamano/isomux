@@ -10,6 +10,7 @@ set -u
 umask 077
 share=$1 socket=$2 office_uid=$3
 # The container's match of the unit's PrivateTmp: a temp folder of its own.
+# shellcheck disable=SC2174 # the home is there already
 mkdir -p -m 700 "$HOME/.tmp"
 export TMPDIR=$HOME/.tmp
 # Root starts the loop in /: it resolves no path under the data volume.

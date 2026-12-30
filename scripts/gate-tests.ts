@@ -7,11 +7,13 @@
 // prints `base <sha>` (or `base none` with no main), then one line per test
 // the remote runs, `cp <path>` per control-plane test (they need Postgres, so
 // they run in a step of their own), `lint <path>` per changed source file for
-// ESLint, and `web` when the diff can break control-plane/web.
+// ESLint, `web` when the diff can break control-plane/web, and `shell` when it
+// touches a shell script.
 import { Glob } from "bun";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { posix } from "node:path";
+import { SHEBANG } from "./shell-pipe-grep.ts";
 import { TEST_FILE } from "./test-shards.ts";
 
 /** What the selector reads: the tracked files at HEAD and the changed paths. */
@@ -35,6 +37,11 @@ export type GateTests = {
   controlPlaneTests: string[];
   /** The diff can break control-plane/web: run `bun run ci:web`. */
   web: boolean;
+  /**
+   * The diff touches a shell script, or what `bun run shellcheck` reads: run
+   * it.
+   */
+  shell: boolean;
   /**
    * Changed source files at HEAD for ESLint, less those under
    * control-plane/web, which ci:web lints whole.
@@ -260,6 +267,13 @@ export function treeWalkers(
 // The root tsconfig.json's `paths`.
 const ALIASES: [string, string][] = [["@shared/", "shared/"]];
 const SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+// What `bun run shellcheck` checks a script with, beside the scripts.
+const SHELLCHECK_FILES = new Set([
+  ".shellcheckrc",
+  "scripts/shellcheck.ts",
+  // It finds the scripts.
+  "scripts/shell-pipe-grep.ts",
+]);
 const SUFFIXES = [
   "",
   ".ts",
@@ -577,6 +591,13 @@ export function selectGateTests(input: GateTestsInput): GateTests {
     tests: tests.filter((f) => !f.startsWith("control-plane/")),
     controlPlaneTests: tests.filter((f) => f.startsWith("control-plane/")),
     web,
+    // A deleted *.sh counts: another script can source it.
+    shell: input.changed.some(
+      (f) =>
+        f.endsWith(".sh") ||
+        SHELLCHECK_FILES.has(f) ||
+        SHEBANG.test(input.read(f) ?? ""),
+    ),
     lint: input.changed
       .filter(
         (f) =>
@@ -634,6 +655,7 @@ function main(): void {
     ...result.lint.map((f) => `lint ${f}`),
   ];
   if (result.web) out.push("web");
+  if (result.shell) out.push("shell");
   console.log(out.join("\n"));
 }
 

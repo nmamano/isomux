@@ -64,6 +64,7 @@ acl="with t as (select c.oid, c.relname, c.relowner, c.relacl from pg_catalog.pg
 grants=$(dc exec -T db pg_dump -U postgres -d isomux -s | grep -E '^(GRANT|REVOKE) ') ||
   die "the prepared database has no grants to keep"
 expected=$(psql_db -c "$acl")
+# shellcheck disable=SC2016 # $acl$ is a quoting tag of PostgreSQL
 [[ $expected != *'$acl$'* ]] || die "a table or column name holds the quoting tag"
 columns=$(grep -c '^[^ ]*(' <<<"$expected" || true)
 say "kept: the bootstrap's $(wc -l <<<"$grants") grants on $(($(wc -l <<<"$expected") - columns)) tables and $columns columns"
@@ -76,6 +77,7 @@ say "kept: the bootstrap's $(wc -l <<<"$grants") grants on $(($(wc -l <<<"$expec
     "do \$\$ declare r record; begin for r in select tablename from pg_tables where schemaname = 'public' loop execute format('drop table public.%I cascade', r.tablename); end loop; end \$\$;"
   dc exec -T db pg_restore -f - --no-owner --no-acl --role=cp_owner <"$dump" 2>>"$log" || exit 1
   printf '%s\n' 'reset role;' "$grants"
+  # shellcheck disable=SC2016 # $do$ and $acl$ are quoting tags of PostgreSQL
   printf 'do $do$ begin if (%s) is distinct from $acl$%s$acl$ then raise exception %s; end if; end $do$;\n' \
     "$acl" "$expected" "'the restored tables do not have the bootstrap''s owner and privileges'"
   printf '%s\n' 'commit;'

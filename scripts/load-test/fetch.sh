@@ -4,12 +4,13 @@
 # usage: fetch.sh A|B
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
+# shellcheck source=/dev/null # aws-up.sh writes it
 . $WORK/aws.env
 ANALYZE=$(realpath "$(dirname "$0")/analyze.ts")
 T=${1:?usage: fetch.sh A|B}
 R=$WORK/res/$T
 mkdir -p "$R"
-# shellcheck disable=SC2086
+# shellcheck disable=SC2086 # the options are words
 case $T in
   A) ssh $SSH_OPTS ubuntu@"$OFF_PUB" "sudo tar -C /root/lt -cf - A" | tar -C $WORK/res -xf - ;;
   B)

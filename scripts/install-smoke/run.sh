@@ -344,7 +344,7 @@ serve_revision() {
     timeout 60 git fsck --no-dangling --no-progress >&2 || fsck_rc=$?
     case $fsck_rc in
       0) verdict=ok ;;
-      124) verdict=timeout ;;
+      124) verdict="timeout" ;;
       *) verdict=failed ;;
     esac
     load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null) || load=unknown

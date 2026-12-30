@@ -10,6 +10,7 @@
 # authorization and container replacement are never stubbed.
 # Setup cleans partial failure. Teardown works even if the client check failed.
 # Run only after PM has reviewed this script and Nil authorizes root execution.
+# shellcheck disable=SC2034 # the installer's functions read them, in the whole file
 set -Eeuo pipefail
 [[ $EUID == 0 && $# == 3 ]] || { echo 'Usage (root): verify-container-update-root.sh setup|teardown CHECKOUT COMMIT'; exit 2; }
 ROOT=$(cd "$2" && pwd)
@@ -108,6 +109,7 @@ mkdir /srv/isomux-data
 mount "$loop" /srv/isomux-data
 # Exclude only the main invocation to call installer steps explicitly.
 [[ $(tail -n 1 "$ROOT/deploy/install.sh") == 'main "$@"' ]] || { echo 'Installer entry point changed'; exit 1; }
+# shellcheck source=/dev/null # the installer is checked by itself
 source <(sed '$d' "$ROOT/deploy/install.sh")
 ISOMUX_REF=v2099.1.1
 ISOMUX_REPO=$FIXTURE/origin.git

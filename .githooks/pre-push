@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs the exact CI gate (`bun run ci`: format:check, lint, typecheck, UI
-# build, tests, web app) so a push that passes here passes on GitHub. One command on
+# Runs the exact CI gate (`bun run ci`: format:check, lint, shellcheck,
+# typecheck, UI build, tests, web app) so a push that passes here passes on GitHub. One command on
 # purpose - a hand-copied subset of the steps is how the two drifted apart.
 # Off Linux, with no isomux.ciRemote set, it skips the gate: the suite passes
 # only on Linux, and GitHub runs it on every pull request.

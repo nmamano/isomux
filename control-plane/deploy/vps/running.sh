@@ -1,3 +1,4 @@
+# shellcheck shell=bash # sourced, so it has no shebang
 # What runs, read from the engine, and the provisioner state volume's owner.
 # Sourced by deploy.sh and auto-deploy.sh.
 #

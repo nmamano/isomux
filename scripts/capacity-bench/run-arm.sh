@@ -52,6 +52,7 @@ sudo systemd-run --on-active=$((DURATION + 300)) --unit="bench-guard-$ARM" --col
 
 # --slice=system.slice puts the load where a hosted office actually lives, rather
 # than under the ssh session that launched it.
+# shellcheck disable=SC2024 # the log is the caller's own file
 sudo systemd-run --scope --unit="$SCOPE" --slice=system.slice --collect \
   -p MemoryAccounting=yes -p MemoryMax="$MEM_MAX" -p MemoryHigh="$MEM_HIGH" \
   -p MemorySwapMax="$MEM_SWAP_MAX" \

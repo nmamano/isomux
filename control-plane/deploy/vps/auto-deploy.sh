@@ -31,7 +31,6 @@ set -euo pipefail
 umask 077
 
 main() {
-  project=${ISOMUX_HOSTED_PROJECT:-isomux-hosted}
   env_dir=${ISOMUX_HOSTED_ENV_DIR:-/etc/isomux-hosted}
   root=${ISOMUX_HOSTED_ROOT:-/opt/isomux-hosted}
   web_port=${ISOMUX_HOSTED_WEB_PORT:-3100}
@@ -345,7 +344,7 @@ deploy_target() {
   case $code in
   0)
     if [[ $running == "$target" ]]; then
-      result=deployed phase=done
+      result=deployed phase="done"
       deployed=$target
       rm -f "$state/attempts/$target" "$state/waiting-since"
       waiting=false

@@ -9,11 +9,7 @@ usage() {
 
 [[ $# -ge 1 && $# -le 2 ]] || usage
 name=$1
-with_web=false
-if [[ $# -eq 2 ]]; then
-  [[ $2 == "--web" ]] || usage
-  with_web=true
-fi
+[[ $# -eq 1 || $2 == "--web" ]] || usage
 
 repo_root=$(git rev-parse --show-toplevel)
 git_dir=$(git rev-parse --absolute-git-dir)

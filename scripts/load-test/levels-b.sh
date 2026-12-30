@@ -15,7 +15,7 @@ while read -r name rest; do
   echo "$(date -u +%FT%TZ) start $name $rest" >> B/levels.log
   SH=$(echo "$rest" | grep -o 'SHARDS=[0-9]*' | cut -d= -f2)
   for s in $(seq 0 $((${SH:-1} - 1))); do
-    # shellcheck disable=SC2086
+    # shellcheck disable=SC2086 # $rest holds NAME=value words
     env LT_DIR=B LT_OUT="B/$name" LT_RUN="$name" LT_HOST="$HOST" LT_SCHEME=https LT_SHARD="$s" $rest \
       bun run "$GEN" > "B/$name/gen-$s.log" 2>&1 &
   done
