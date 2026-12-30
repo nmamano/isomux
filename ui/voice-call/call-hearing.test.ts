@@ -4,7 +4,7 @@
 // The rest of the call is call.test.ts.
 
 import { describe, expect, it } from "bun:test";
-import { CALL_EVENTS } from "../../shared/voice.ts";
+import { CALL_EVENTS, CALL_NUMBERS } from "../../shared/voice.ts";
 import {
   desk,
   microtasks,
@@ -642,15 +642,36 @@ describe("what the server log gets", () => {
   });
 
   // The server refuses a whole report for one event that is not in the set.
-  it("has only names and reasons of the closed set", async () => {
+  it("has only names, reasons and numbers of the closed set", async () => {
     const d = await reads(await started());
+    // A microphone can give anything.
+    for (const loud of [Infinity, 3, NaN])
+      d.voice.events.onLoud({ loud, noise: loud, sound: true });
     await d.speak("Stop it now", 300);
     await d.sound(3 * NO_WORDS_MS);
     d.call.hangUp();
     expect(d.noted.length).toBeGreaterThan(5);
+    expect(d.notes("heard")).toHaveLength(1);
     for (const event of d.noted) {
       const reasons: readonly string[] = CALL_EVENTS[event.name];
       const { name, ...rest } = event;
+      if (name in CALL_NUMBERS) {
+        const numbers: Record<string, { max: number; optional?: boolean }> =
+          CALL_NUMBERS[name as keyof typeof CALL_NUMBERS];
+        // As the server gets it.
+        const got = JSON.parse(JSON.stringify(rest)) as Record<string, unknown>;
+        expect(Object.keys(got).filter((key) => !(key in numbers))).toEqual([]);
+        for (const [key, { max, optional }] of Object.entries(numbers)) {
+          if (optional && !(key in got)) continue;
+          expect({ key, type: typeof got[key] }).toEqual({
+            key,
+            type: "number",
+          });
+          expect(got[key]).toBeGreaterThanOrEqual(0);
+          expect(got[key]).toBeLessThanOrEqual(max);
+        }
+        continue;
+      }
       expect({ name, keys: Object.keys(rest) }).toEqual({
         name,
         keys: reasons.length > 0 ? ["reason"] : [],

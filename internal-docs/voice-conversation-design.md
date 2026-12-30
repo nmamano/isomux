@@ -78,6 +78,13 @@ From WebKit's source, 2026-12-26. Not tested on a phone.
 
 `agents.callReport` writes a line such as `[voice] call 1a2b3c4d with agent-x: 0 start; 1.8 live; 9.5 turn; 12.1 words sent; 12.8 sent`. The numbers are seconds since the start of the call. The names and reasons are a closed set (`CALL_EVENTS` in `shared/voice.ts`), and the server refuses all else, so no words of the member or the agent get into the log. To read one: `turn` with no `words` is a turn whose end never came; `words echo` was taken for the voice itself; `replace deaf` had sound and no `turn`; `mic` and `page hidden` come from the phone; `back` is the start of a return, `woke` says what the page had to replace for it (`press`: it could not), and `stopped` waits for Continue. The line stops at `end`: a message that goes after it has no `sent`.
 
+`heard` comes once for each `turn`, at its first end, just before what it led to. It has only numbers, to tell the member from an echo of the answer and from a noise (task fa2ece93), for example `heard voice 0.8 sound 0.6 after 0.1 peak 0.082 noise 0.004`:
+
+- `voice`: seconds from the first sound of the answer to the turn. Absent when nothing sounded.
+- `sound`: seconds of sound over the noise, from up to 1 s before Google's sign. Too low while the page is hidden: it measures only once a second there.
+- `after`: the part of it while the answer was held; absent with no hold. An echo ends with the voice, but it gives a little here too, because the loudspeaker and the microphone are late.
+- `peak` and `noise`: the loudest moment and the noise (RMS, 0 to 1). `peak` can be under the limit for sound (`MEMBER_LEVEL`, or `OVER_NOISE` times the noise). The turns with `words sent` show how loud the member is on the same call.
+
 For a reading that starts late, breaks off or repeats itself:
 
 - `read` is the request, and `sound` the first sound that came out, up to 1 s late in a hidden page.

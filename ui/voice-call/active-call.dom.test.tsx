@@ -10,6 +10,7 @@ setUpDomTestFile();
 const {
   AGENT_ID,
   OTHER_ID,
+  LOUD,
   READ_MS,
   agentIs,
   answer,
@@ -351,6 +352,9 @@ it("the server log gets the call in pieces, with one id, and the end of it at on
   fireEvent(doc, new Event("visibilitychange"));
   hidden = false;
   fireEvent(doc, new Event("visibilitychange"));
+  world.loud = LOUD;
+  await pass(500);
+  world.loud = 0;
   await say("Buy milk");
   await click(barButton(container, "hang-up"));
   const names = world.reports.flatMap(({ events }) =>
@@ -362,16 +366,23 @@ it("the server log gets the call in pieces, with one id, and the end of it at on
     "page hidden",
     "page shown",
     "turn",
+    "heard",
     "words sent",
     "sent",
     "end hungUp",
   ]);
+  // Measured, not made up.
+  const heard = world.reports
+    .flatMap(({ events }) => events)
+    .find((e) => e.name === "heard")!;
+  expect(heard.peak).toBeCloseTo(LOUD, 2);
+  expect(heard.sound).toBeGreaterThanOrEqual(0.4);
   expect(JSON.stringify(world.reports)).not.toContain("milk");
   const ids = new Set(world.reports.map(({ callId }) => callId));
   expect(ids.size).toBe(1);
   expect([...ids][0]).toMatch(/^[0-9a-f]{8}$/);
   await pass(3 * REPORT_EVERY_MS);
-  expect(names).toHaveLength(8);
+  expect(names).toHaveLength(9);
 
   await call(container);
   await click(barButton(container, "hang-up"));

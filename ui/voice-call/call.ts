@@ -18,7 +18,8 @@ import {
 import type { MicProblem } from "../mic-permission.ts";
 import type { VoiceFailureKind } from "../voice-errors.ts";
 import { repeatsVoice, wordsOf } from "./echo.ts";
-import type { MicState } from "./mic-meter.ts";
+import type { MicSound, MicState } from "./mic-meter.ts";
+import { turnMeter } from "./turn-numbers.ts";
 import { TONE_MS } from "./wait-tone.ts";
 
 // How often the page calls tick().
@@ -158,7 +159,9 @@ export interface VoiceSessionEvents {
   // The microphone, on each change. A session that takes over with one that
   // works says nothing.
   onMic(state: MicState): void;
-  // Only for the report.
+  // Only for the report. Each measurement of the microphone while it works and
+  // the member did not mute it.
+  onLoud(sample: MicSound): void;
   onLevel(level: CallReason<"level">): void;
   onGoogleError(reason: CallReason<"googleError">): void;
 }
@@ -360,8 +363,8 @@ interface Telling {
   update: Update | null;
   reading: Reading | null;
   hold: { why: Hold; since: number } | null;
-  // Its first sound is in the report.
-  sounded: boolean;
+  // Its first sound, which is in the report. Null before it.
+  soundedAt: number | null;
   // A turn in it was its own echo: the next ones do not hold it, and no sound
   // does.
   echoed: boolean;
@@ -498,6 +501,8 @@ export class VoiceCall {
   private soundSince = -Infinity;
   private soundAt = -Infinity;
   private memberTurn: MemberTurn | null = null;
+  // Only for the report.
+  private readonly turnMeter = turnMeter();
   private heardAt = -Infinity;
   private wordsAt = -Infinity;
   private words: string[] = [];
@@ -1038,6 +1043,10 @@ export class VoiceCall {
         this.mic = { state, since: this.deps.now() };
         this.deps.note({ name: "mic", reason: state });
       }),
+      onLoud: heard((sample) => {
+        const now = this.deps.now();
+        if (!this.hearsTone(now)) this.turnMeter.sample(now, sample);
+      }),
       onLevel: heard((level) =>
         this.deps.note({ name: "level", reason: level }),
       ),
@@ -1196,8 +1205,7 @@ export class VoiceCall {
   private sound(): void {
     if (this.view.muted) return;
     const now = this.deps.now();
-    // The tone from the loudspeaker.
-    if (now < this.toneInMic.until && !this.toneInMic.overSound) return;
+    if (this.hearsTone(now)) return;
     if (now - this.soundAt >= MEMBER_QUIET_MS) this.soundSince = now;
     if (now - this.soundAt >= SOUND_FORGET_MS) this.unheardMs = 0;
     if (now - this.soundAt > RUN_GAP_MS) this.run = null;
@@ -1212,6 +1220,11 @@ export class VoiceCall {
     if (long < SOUND_RUN_MS) return;
     this.unheardMs += long - this.run.counted;
     this.run.counted = long;
+  }
+
+  // What the microphone hears now can be the tone from the loudspeaker.
+  private hearsTone(now: number): boolean {
+    return now < this.toneInMic.until && !this.toneInMic.overSound;
   }
 
   private forgetSound(): void {
@@ -1238,6 +1251,7 @@ export class VoiceCall {
     const now = this.deps.now();
     const turn = this.beginsTurn(now);
     this.memberTurn = null;
+    this.noteHeard();
     this.isHeard();
     this.soundSince = now;
     this.active!.exchanges += 1;
@@ -1276,6 +1290,7 @@ export class VoiceCall {
   private keepHearing(): boolean {
     const turn = this.memberTurn;
     this.memberTurn = null;
+    this.noteHeard();
     if (!turn?.said || this.isEcho(turn.said, turn)) return false;
     this.deps.note({ name: "words", reason: "late" });
     this.wordsAt = this.deps.now();
@@ -1302,6 +1317,12 @@ export class VoiceCall {
     };
     this.memberTurn = turn;
     this.deps.note({ name: "turn" });
+    const { telling } = this;
+    this.turnMeter.began(
+      now,
+      telling?.soundedAt == null ? null : now - telling.soundedAt,
+      Boolean(telling?.hold),
+    );
     if (this.telling && !this.telling.echoed) this.hold("turn");
     return turn;
   }
@@ -1316,8 +1337,15 @@ export class VoiceCall {
 
   private leaveTurn(turn: MemberTurn, now: number): void {
     turn.late = now;
+    this.noteHeard();
     if (turn.said) this.takeWords(turn, "late");
     else this.gaveNoWords(turn);
+  }
+
+  // At the first end of a turn. Its words can still come late.
+  private noteHeard(): void {
+    const numbers = this.turnMeter.take();
+    if (numbers) this.deps.note({ name: "heard", ...numbers });
   }
 
   // It was the tone, not the member.
@@ -1533,7 +1561,10 @@ export class VoiceCall {
         name: "hold",
         reason: why === "maybeEcho" ? "sound" : why,
       });
-    if (!hold) telling.reading?.pause();
+    if (!hold) {
+      this.turnMeter.held();
+      telling.reading?.pause();
+    }
     telling.hold = { why, since: hold?.since ?? this.deps.now() };
   }
 
@@ -1548,8 +1579,9 @@ export class VoiceCall {
 
   private noteFirstSound(): void {
     const { telling } = this;
-    if (!telling || telling.sounded || !telling.reading?.sounding()) return;
-    telling.sounded = true;
+    if (!telling || telling.soundedAt !== null || !telling.reading?.sounding())
+      return;
+    telling.soundedAt = this.deps.now();
     this.deps.note({ name: "sound" });
   }
 
@@ -1740,7 +1772,7 @@ export class VoiceCall {
       update,
       reading: null,
       hold: null,
-      sounded: false,
+      soundedAt: null,
       echoed: false,
       soundsOver: false,
     };

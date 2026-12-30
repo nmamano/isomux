@@ -366,6 +366,7 @@ describe("agents.call: the call at Google", () => {
 describe("agents.callReport", () => {
   const start = { at: 0, name: "start" };
   const good = { callId: "1a2b3c4d", events: [start] };
+  const turn = { name: "heard", sound: 0.6, peak: 0.1, noise: 0.004 };
   const event = (over: object) => ({
     ...good,
     events: [start, { at: 1, name: "turn", ...over }],
@@ -397,6 +398,30 @@ describe("agents.callReport", () => {
       expect({ part, line, found: at >= 0 }).toMatchObject({ found: true });
       from = at + part.length;
     }
+  });
+
+  it("writes each number of a turn with its name, and leaves out one that is not there", async () => {
+    lines = captureConsole();
+    const all = { voice: 0.8, sound: 0.6, after: 0, peak: 0.082, noise: 0.004 };
+    const least = { sound: 0, peak: 1, noise: 0 };
+    const res = await setup().report({
+      ...good,
+      events: [
+        { at: 13.4, name: "heard", ...all },
+        // The order of the page does not matter.
+        {
+          at: 20,
+          name: "heard",
+          ...Object.fromEntries(Object.entries(least).reverse()),
+        },
+      ],
+    });
+    expect(res).toMatchObject({ kind: "json" });
+    const [line] = linesOf(lines, "[voice]");
+    const [first, second] = line.replaceAll('"', "").split("; ");
+    const pairs = (numbers: object) => Object.entries(numbers).flat().join(" ");
+    expect(first).toEndWith(`13.4 heard ${pairs(all)}`);
+    expect(second).toBe(`20 heard ${pairs(least)}`);
   });
 
   it("takes as many events as the page sends at once", async () => {
@@ -466,6 +491,28 @@ describe("agents.callReport", () => {
       "a reason beside a length",
       event({ name: "loaded", seconds: 2, reason: "SECRET" }),
     ],
+    ["a turn without its numbers", event({ name: "heard" })],
+    ["a turn with a number missing", event({ ...turn, noise: undefined })],
+    ["a number that is text", event({ ...turn, after: "SECRET" })],
+    ["a number that is a list", event({ ...turn, peak: [0.1] })],
+    [
+      "a number that may be absent, but is null",
+      event({ ...turn, voice: null }),
+    ],
+    ["a number below zero", event({ ...turn, sound: -0.1 })],
+    ["a number that is none", event({ ...turn, noise: NaN })],
+    ["a loudness over the most", event({ ...turn, peak: 1.01 })],
+    [
+      "a time in a turn too long",
+      event({ ...turn, voice: MAX_CALL_REPORT_SECONDS + 1 }),
+    ],
+    ["another event's number", event({ ...turn, seconds: 2 })],
+    [
+      "a turn's number in another event",
+      event({ name: "loaded", seconds: 2, peak: 0.1 }),
+    ],
+    ["a reason beside the numbers", event({ ...turn, reason: "SECRET" })],
+    ["words beside the numbers", event({ ...turn, words: "SECRET" })],
     ["no time", event({ at: undefined })],
     ["a time that is text", event({ at: "SECRET" })],
     ["a time before the start", event({ at: -1 })],

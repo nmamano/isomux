@@ -155,7 +155,7 @@ export const REACH_TABLE: Readonly<Record<string, ReachRule>> = {
     "opens a voice session with a provider on the actor's own key; what is said reaches the agent through agents.sendMessage",
   ),
   "agents.callReport": open(
-    "writes names from a closed set to the server log; nothing reaches the agent",
+    "writes names from a closed set, and numbers within limits, to the server log; nothing reaches the agent",
   ),
   "agents.newConversation": MESSAGE,
   "agents.handoff": MESSAGE,

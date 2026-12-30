@@ -176,7 +176,7 @@ export async function connectGoogleLive(
     let askedAt = -Infinity;
     levels = setInterval(() => {
       const now = performance.now();
-      const { mic, sound, level } = poll(
+      const { mic, sound, level, heard } = poll(
         {
           loud: member.now(),
           track: {
@@ -191,6 +191,7 @@ export async function connectGoogleLive(
       );
       if (mic !== state) events.onMic((state = mic));
       if (level) events.onLevel(level);
+      if (heard) events.onLoud(heard);
       if (sound) events.onSound();
       if (audio.state !== "running" && now - askedAt >= RESUME_EVERY_MS) {
         askedAt = now;

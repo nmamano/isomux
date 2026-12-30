@@ -25,12 +25,22 @@ export interface MicSample {
   memberMuted: boolean;
 }
 
+export interface MicSound {
+  // The loudness (RMS) now, and the level of the noise.
+  loud: number;
+  noise: number;
+  // It is above the noise.
+  sound: boolean;
+}
+
 export interface MicPoll {
   mic: MicState;
   // Sound above the noise.
   sound: boolean;
   // Only when it changed.
   level: CallReason<"level"> | null;
+  // Null when the microphone does not work or the member muted it.
+  heard: MicSound | null;
 }
 
 export const LEVEL_WINDOW_MS = 30_000;
@@ -61,7 +71,7 @@ export function micMeter(
     // The silence of a microphone that is off is not the room's.
     if (mic !== "ok" || sample.memberMuted) {
       from = null;
-      return { mic, sound: false, level: null };
+      return { mic, sound: false, level: null, heard: null };
     }
     noise.level = Math.min(
       Math.max(loud, NOISE_START),
@@ -80,6 +90,6 @@ export function micMeter(
       peak = 0;
     }
     const sound = loud > Math.max(MEMBER_LEVEL, noise.level * OVER_NOISE);
-    return { mic, sound, level };
+    return { mic, sound, level, heard: { loud, noise: noise.level, sound } };
   };
 }

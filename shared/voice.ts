@@ -374,6 +374,8 @@ export const CALL_EVENTS = {
   // Google hears that the member begins; then what became of the words.
   turn: [],
   words: ["sent", "echo", "empty", "late"],
+  // What the microphone measured in a turn of the member, once, when it ends.
+  heard: [],
   noWords: [],
   read: [],
   // The first sound of a reading comes out.
@@ -397,11 +399,40 @@ export const CALL_EVENTS = {
 export type CallEventName = keyof typeof CALL_EVENTS;
 export type CallReason<N extends CallEventName> =
   (typeof CALL_EVENTS)[N][number];
-// These also carry a length in seconds, and no other event does.
-export const TIMED_CALL_EVENTS = ["loaded"] as const;
+export const MAX_CALL_REPORT_SECONDS = 24 * 60 * 60;
+const SECONDS = { max: MAX_CALL_REPORT_SECONDS };
+const LOUDNESS = { max: 1 };
+// The numbers that an event carries, from 0 to max, and no other event has any.
+export const CALL_NUMBERS = {
+  loaded: { seconds: SECONDS },
+  heard: {
+    // From the first sound of the reading to the turn. Absent when nothing was
+    // read.
+    voice: { ...SECONDS, optional: true },
+    // Sound over the noise in the turn, and the part of it while the reading
+    // was held. Absent with no hold.
+    sound: SECONDS,
+    after: { ...SECONDS, optional: true },
+    // RMS: the loudest moment, also when it is not over the noise, and the
+    // noise when the turn began.
+    peak: LOUDNESS,
+    noise: LOUDNESS,
+  },
+} as const;
+export interface TurnNumbers {
+  voice?: number;
+  sound: number;
+  after?: number;
+  peak: number;
+  noise: number;
+}
+interface CallEventNumbers {
+  loaded: { seconds: number };
+  heard: TurnNumbers;
+}
 export type CallEvent = {
-  [N in CallEventName]: N extends (typeof TIMED_CALL_EVENTS)[number]
-    ? { name: N; seconds: number }
+  [N in CallEventName]: N extends keyof CallEventNumbers
+    ? { name: N } & CallEventNumbers[N]
     : (typeof CALL_EVENTS)[N] extends readonly []
       ? { name: N }
       : { name: N; reason: CallReason<N> };
@@ -416,4 +447,3 @@ export interface CallReportReq {
   events: CallReportEvent[];
 }
 export const MAX_CALL_REPORT_EVENTS = 100;
-export const MAX_CALL_REPORT_SECONDS = 24 * 60 * 60;

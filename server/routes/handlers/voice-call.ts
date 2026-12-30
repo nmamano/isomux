@@ -8,7 +8,7 @@ import { fail, ok, type RouteHandler } from "../executor.ts";
 import { startGoogleCall } from "../../voice-google-live.ts";
 import {
   CALL_EVENTS,
-  TIMED_CALL_EVENTS,
+  CALL_NUMBERS,
   GOOGLE_VOICE_KEY_NAME,
   MAX_CALL_REPORT_EVENTS,
   MAX_CALL_REPORT_SECONDS,
@@ -28,10 +28,27 @@ function hasOnly(value: object, keys: readonly string[]): boolean {
   return Object.keys(value).every((key) => keys.includes(key));
 }
 
-function isSeconds(value: unknown): value is number {
-  return (
-    typeof value === "number" && value >= 0 && value <= MAX_CALL_REPORT_SECONDS
-  );
+function isNumber(value: unknown, max: number): value is number {
+  return typeof value === "number" && value >= 0 && value <= max;
+}
+
+// "voice 0.8 sound 0.6 peak 0.1 noise 0.004", or only the number when the event
+// has no other one.
+function numbersText(
+  event: Record<string, unknown>,
+  numbers: Record<string, { max: number; optional?: boolean }>,
+): string | null {
+  const names = Object.keys(numbers);
+  if (!hasOnly(event, ["at", "name", ...names])) return null;
+  const parts: string[] = [];
+  for (const name of names) {
+    const { max, optional } = numbers[name];
+    if (optional && !(name in event)) continue;
+    const value = event[name];
+    if (!isNumber(value, max)) return null;
+    parts.push(names.length === 1 ? `${value}` : `${name} ${value}`);
+  }
+  return parts.join(" ");
 }
 
 // "62.2 hold sound" or "63 loaded 17.5", or null when it is not one of
@@ -39,19 +56,27 @@ function isSeconds(value: unknown): value is number {
 // passes.
 function eventText(value: unknown): string | null {
   if (typeof value !== "object" || value === null) return null;
-  const { at, name, reason, seconds } = value as Record<string, unknown>;
-  const timed = (TIMED_CALL_EVENTS as readonly unknown[]).includes(name);
+  // Never a copy: a test watches which fields a route reads.
+  const event = value as Record<string, unknown>;
+  const { at, name } = event;
   if (
-    !hasOnly(value, ["at", "name", timed ? "seconds" : "reason"]) ||
-    !isSeconds(at) ||
+    !isNumber(at, MAX_CALL_REPORT_SECONDS) ||
     typeof name !== "string" ||
     !Object.hasOwn(CALL_EVENTS, name)
   )
     return null;
-  if (timed) return isSeconds(seconds) ? `${at} ${name} ${seconds}` : null;
+  if (Object.hasOwn(CALL_NUMBERS, name)) {
+    const text = numbersText(
+      event,
+      CALL_NUMBERS[name as keyof typeof CALL_NUMBERS],
+    );
+    return text === null ? null : `${at} ${name} ${text}`;
+  }
+  if (!hasOnly(event, ["at", "name", "reason"])) return null;
+  const { reason } = event;
   const reasons: readonly unknown[] =
     CALL_EVENTS[name as keyof typeof CALL_EVENTS];
-  if (reasons.length === 0) return "reason" in value ? null : `${at} ${name}`;
+  if (reasons.length === 0) return "reason" in event ? null : `${at} ${name}`;
   return reasons.includes(reason) ? `${at} ${name} ${String(reason)}` : null;
 }
 

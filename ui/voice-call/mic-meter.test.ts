@@ -79,6 +79,29 @@ describe("sound over the noise", () => {
   });
 });
 
+// For the server log: an echo can be too quiet to count as sound.
+it("tells how loud it is and the noise, also below the limit, and nothing while it is off", () => {
+  const m = meter();
+  m({ loud: 0.004 }, 5_000);
+  const quiet = m({ loud: 0.015 }).heard!;
+  expect(quiet).toMatchObject({ loud: 0.015, sound: false });
+  expect(quiet.noise).toBeGreaterThan(0.0035);
+  expect(quiet.noise).toBeLessThan(0.0045);
+  expect(m({ loud: SPEECH }).heard).toMatchObject({
+    loud: SPEECH,
+    sound: true,
+  });
+  for (const off of [
+    { memberMuted: true },
+    { track: { muted: true, readyState: "live" } },
+    { audio: "interrupted" },
+  ])
+    expect({ off, heard: m({ loud: SPEECH, ...off }).heard }).toEqual({
+      off,
+      heard: null,
+    });
+});
+
 it("tells a microphone that works from one that the phone took away", () => {
   const m = meter();
   for (const [over, mic] of [
