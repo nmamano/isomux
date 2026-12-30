@@ -163,6 +163,8 @@ const API_REACHABLE_OPIDS = [
   "officeMcpServers.delete",
   "officeMcpServers.test",
   "officeMcpServers.signIn",
+  "copySetup.get",
+  "copySetup.skip",
   "integrationChanges.list",
   "voice.status",
   "voice.transcribe",

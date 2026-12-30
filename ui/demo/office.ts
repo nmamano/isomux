@@ -149,6 +149,9 @@ export function officeRoutes(call: DemoCall): unknown {
       };
     // Settings > Move office (task 78733adf): the demo office has no move
     // and is not new, so the pane shows its two cards with nothing to run.
+    // The demo office is no copy.
+    case "GET /api/copy-setup":
+      return { rows: [], members: [], setAside: [], cut: [] };
     case "GET /api/office/move":
       return { state: "none" };
     case "GET /api/office/move-in":

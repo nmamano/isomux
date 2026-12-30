@@ -45,7 +45,8 @@ export type RefusedReason =
   | "paused"
   // The turn that took it ended in an error with no output.
   | "turn_failed"
-  // The server stopped before the message reached a queue.
+  // The server stopped before the message reached a queue, or this office is a
+  // copy and the message waited in the old one.
   | "restart"
   | "error";
 // Why a message waits. Worked out when the log is read, never stored.

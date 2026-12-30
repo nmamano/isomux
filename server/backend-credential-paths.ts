@@ -40,6 +40,11 @@ function anywhere(stateRootName: string, suffix: string): string[] {
 export const OPENCODE_DATABASE_FILE =
   /(^|\/)(?:\.local\/share\/opencode|opencode\/profiles\/[^/]+\/data\/opencode)\/opencode[^/]*\.db(?:-wal|-shm|-journal)?$/;
 
+// The side file alone.
+export const OPENCODE_DATABASE_SIDE_FILE = new RegExp(
+  `(?:${OPENCODE_DATABASE_FILE.source})(?<=-(?:wal|shm|journal))`,
+);
+
 export const BACKEND_CREDENTIAL_PATHS: readonly BackendCredentialPath[] = [
   {
     id: "browser-profile",

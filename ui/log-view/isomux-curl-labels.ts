@@ -166,6 +166,8 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ["GET", "/api/office/env/names", "apiCall.env.namesOffice"],
   ["PUT", "/api/office/env/*", "apiCall.env.setOffice"],
   ["DELETE", "/api/office/env/*", "apiCall.env.removeOffice"],
+  ["GET", "/api/copy-setup", "apiCall.copySetup.get"],
+  ["POST", "/api/copy-setup/skip", "apiCall.copySetup.skip"],
   ["GET", "/api/users/*/secrets", "apiCall.secrets.list"],
   ["POST", "/api/users/*/secrets", "apiCall.secrets.create"],
   ["PUT", "/api/users/*/secrets/*/value", "apiCall.secrets.rotate"],

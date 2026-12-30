@@ -5,7 +5,7 @@ navTitle: Security audit
 
 # Isomux security audit
 
-**Date:** 2026-10-03, last updated 2026-12-16.
+**Date:** 2026-10-03, last updated 2026-12-29.
 
 **Method:** Static review of the Isomux source, formal models (section 1.7), and a capture of the network traffic of the agent programs (section 1.4). No live attack tests were done. No outside party has audited Isomux.
 
@@ -467,6 +467,8 @@ All office state is in the state directory: `~/.isomux` of the server's OS user,
 Backups leave out the secrets, the managed environment files, the webhook secrets, the bot tokens, the WhatsApp sessions, the TLS key, the mail password, the client secret and refresh tokens of company sign-in, and the provider sign-ins. They include the token hashes, the conversations and the logs, which can hold sensitive text. The first start of a restored backup ends every sign-in, API token and paired device, as a lockdown does. A restore still brings back the members, roles and agent levels that were ended after the backup.
 
 An office move copies the whole office, with its sign-ins and secrets, to another machine. Only an owner's browser session gets a move code: one use, within one hour, and whoever uses it gets the whole office, also before the lock while the office still runs. The old machine keeps its copy of every credential, locked.
+
+A copy of the office uses the same kind of code, for a backup's content: no secret and no sign-in, but the members, conversations and logs. The old office stays open. In the new office, every sign-in and token of the old one is refused, and schedules, apps and webhooks start turned off.
 
 ### 8.3 Secret redaction in logs
 

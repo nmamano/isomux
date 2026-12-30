@@ -10,6 +10,7 @@ import type { MoveIn, MoveInAnswer } from "../../office-move-in.ts";
 import {
   cancelMove,
   mintMoveCode,
+  moveKindOf,
   MoveStateError,
   readMoveState,
 } from "../../office-move.ts";
@@ -45,7 +46,15 @@ export function officeMoveHandlers(
   return {
     "office.mintMoveCode": (ctx) => {
       try {
+        const copy = field(ctx.body, "copy");
+        if (copy !== undefined && typeof copy !== "boolean")
+          return fail(
+            400,
+            "invalid_request",
+            "The body must be {copy?: boolean}.",
+          );
         const input = {
+          ...(copy ? { kind: "copy" as const } : {}),
           origin: deps.origin(ctx.req),
           by: deps.byName(ctx.identity),
           ...(ctx.identity.userId ? { byId: ctx.identity.userId } : {}),
@@ -66,6 +75,7 @@ export function officeMoveHandlers(
       if (!current) return ok({ state: "none" });
       return ok({
         state: current.state,
+        kind: moveKindOf(current),
         expiresAt:
           current.state === "code"
             ? current.redeemBy

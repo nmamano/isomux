@@ -47,7 +47,7 @@
     {
       "path": "server/secret-store.ts",
       "symbols": {
-        "createSecretStore": "2304b64741ed3ac0b322d7fdffa2b0f69a7754cb38ac06f312aa37a29cb2094b",
+        "createSecretStore": "835cc23c9dcb45d3db53709f439942e7f54f05a62f14141823b1011124504da4",
         "checkAppGrants": "a160dbe12ace47d3a3210b1bdfd4e450c10f42ae62091c51c591c251f25eea14",
         "hasValue": "cc80a5bed1a1970b5aef1cf75953a202c6c02af1ed4d7efb375404651c3fe71a"
       }

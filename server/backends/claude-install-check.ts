@@ -18,7 +18,7 @@ import { officeAgentHost } from "../agent-host.ts";
 import { hostForEnv, isMemberEnv, refuseMemberEnv } from "../member-hosts.ts";
 import {
   MAX_CLAUDE_CREDENTIALS_BYTES,
-  parseClaudeCredentials,
+  holdsClaudeSignIn,
 } from "./claude/credentials-file.ts";
 import { claudeEngineEnv } from "./claude/engine-env.ts";
 import {
@@ -93,15 +93,10 @@ export function isClaudeCodeAuthenticated(env?: {
   // A read of a FIFO would block the server.
   if (!stats.isFile() || stats.size > MAX_CLAUDE_CREDENTIALS_BYTES) return true;
   try {
-    return holdsSignIn(readFileSync(file, "utf8"));
+    return holdsClaudeSignIn(readFileSync(file, "utf8"));
   } catch {
     return true;
   }
-}
-
-function holdsSignIn(credentials: string): boolean {
-  const { kind } = parseClaudeCredentials(credentials);
-  return kind === "live" || kind === "unknown";
 }
 
 // Whether the env alone signs Claude in: the sign-in of its config folder is
@@ -136,7 +131,7 @@ export async function isClaudeCodeAuthenticatedOnHost(env?: {
   } catch {
     return host.fs.exists(file);
   }
-  return holdsSignIn(text);
+  return holdsClaudeSignIn(text);
 }
 
 // Claude Code 2.1.257 (bundled SDK 0.3.257), checked 2026-09-10:

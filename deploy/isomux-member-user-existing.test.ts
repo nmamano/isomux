@@ -181,6 +181,38 @@ describe("an existing OS user", () => {
     expect(adopt().code).toBe(0);
   });
 
+  // Task 63490736: her record names a user of the old machine. That name can
+  // be a person's own here too, and any other user is as good.
+  it.each([
+    ["her recorded user", PERSON],
+    ["another one", "isomux-recorded"],
+  ])(
+    "takes the user for a member of a copied office: %s",
+    (_what, recorded) => {
+      answer("info", 200, {
+        ok: true,
+        userId: USER_ID,
+        role: "member",
+        userName: OS_USER,
+        osUser: { name: recorded, uid: 1501 },
+        state: "isolated",
+        movedIn: true,
+        oldHome: "",
+        copied: true,
+      });
+      const result = adopt();
+      expect([result.code, result.stderr]).toEqual([0, ""]);
+      expect(readFileSync(mark(), "utf8").split("\n")[0]).toBe(USER_ID);
+      expect(sent("go-on")).toMatchObject({
+        member: USER_ID,
+        osUser: PERSON,
+        uid: PERSON_UID,
+        adopted: true,
+      });
+      expect(called("useradd")).toBe(false);
+    },
+  );
+
   it("does not take --user and --existing-user together", () => {
     const result = run(
       "enable",

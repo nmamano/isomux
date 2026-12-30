@@ -654,9 +654,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.osUser.unfinished":
     "Their agents cannot start: the move of their files to {name} did not finish. To finish it, run this on the office's machine:",
   "settings.osUser.movedIn":
-    "Their agents cannot start yet: this member came with an office move. To finish the move, run this on the office's machine:",
+    "Their agents cannot start yet: their OS user is not set up on this machine. Run this on the office's machine:",
   "settings.osUser.movedInDisableHint":
-    "To turn it off and delete the files that came with the move, run this on the office's machine:",
+    "To turn it off and delete any files of theirs that came with an office move, run this on the office's machine:",
   "settings.osUser.containerName":
     "Put the name of the office's container in place of CONTAINER.",
   "settings.osUser.runLocked":
@@ -3060,7 +3060,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "This office cannot make this change from the card.",
   "asks.action.osUser.hasOne": "This member has an OS user. Turn it off first.",
   "asks.action.osUser.movedIn":
-    "This member came with an office move. Turning off their OS user deletes their moved files, so the card cannot do it.",
+    "This member's OS user is not set up on this machine yet. Turning it off deletes any files of theirs that came with an office move, so the card cannot do it.",
   "asks.action.osUser.offHint":
     "Their agents will run as the office's OS user again. Their agent chats and sign-ins move back.",
   "asks.action.osUser.offShared": "{name} stays as it is for {members}.",
@@ -3341,6 +3341,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.env.namesUser": "List a member's variable names",
   "apiCall.env.setUser": "Set a variable",
   "apiCall.env.removeUser": "Remove a variable",
+  "apiCall.copySetup.get": "List what an office copy still needs",
+  "apiCall.copySetup.skip": "Skip an item of an office copy",
   "apiCall.env.namesOffice": "List office variable names",
   "apiCall.env.setOffice": "Set an office variable",
   "apiCall.env.removeOffice": "Remove an office variable",
@@ -4459,11 +4461,11 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The new machine started copying this office at {time}, sign-ins and secrets included. A cancel here does not delete that copy: cancel on the new machine too.",
   "officeMove.out.locked": "This office is locked for the move.",
   "officeMove.out.cancel": "Cancel the move",
-  "officeMove.in.heading": "Move an office here",
+  "officeMove.in.heading": "Move or copy an office here",
   "officeMove.in.body":
-    "A copy of another office replaces this one. Get a move code on the old office, in Settings → Housekeeping → Move office, and paste it here.",
+    "Another office replaces this one. Get a move code or a copy code on the old office, in Settings → Housekeeping → Move office, and paste it here.",
   "officeMove.in.blocked":
-    "Only a new office can take a move in. This office has:",
+    "Only a new office can take in a move or a copy. This office has:",
   "officeMove.in.reason.users.one": "{count} more member",
   "officeMove.in.reason.users.other": "{count} more members",
   "officeMove.in.reason.agents.one": "{count} agent made here",
@@ -4472,7 +4474,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "officeMove.in.reason.apps.other": "{count} apps",
   "officeMove.in.reason.tasks.one": "{count} task",
   "officeMove.in.reason.tasks.other": "{count} tasks",
-  "officeMove.in.codeLabel": "Move code",
+  "officeMove.in.codeLabel": "Move code or copy code",
   "officeMove.in.start": "Start",
   "officeMove.in.from": "From {origin}",
   "officeMove.in.boxes": "Old office: {old}. This office: {here}.",
@@ -4661,10 +4663,103 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "officeMove.report.unitFailed": "{name} did not start: {reason}",
   "officeMove.report.unitsPending": "Services are put back at the next start.",
   "officeMove.report.aside":
-    "The office that was here before the move is set aside in {path} ({size}).",
+    "The office that was here before is set aside in {path} ({size}).",
   "officeMove.report.asideDeleteWarning":
     "Delete removes the files listed above for good.",
   "officeMove.report.asideDelete": "Delete the set-aside office",
+  "officeMove.copy.heading": "Copy this office to another machine",
+  "officeMove.copy.stays":
+    "This office stays open. The copy gets its agents with their chats, its members, apps, schedules and tasks.",
+  "officeMove.copy.steps":
+    "Get a copy code here, then paste it in Settings → Housekeeping → Move office on the new machine.",
+  "officeMove.copy.what":
+    "Secrets, sign-ins, bots and agents' project folders are not copied. Schedules, apps and webhooks start turned off.",
+  "officeMove.copy.mint": "Get a copy code",
+  "officeMove.copy.codeLabel": "Code for the copy",
+  "officeMove.copy.codeHint":
+    "It shows only once. Use it on the new machine before {time}. Anyone with it can copy this office's chats and files.",
+  "officeMove.copy.copyTitle": "Copy the code",
+  "officeMove.copy.waiting":
+    "A copy code waits for the new machine until {time}.",
+  "officeMove.copy.paired": "Paired with the new machine.",
+  "officeMove.copy.served":
+    "The new machine started copying this office at {time}. A cancel here does not delete what it copied: cancel on the new machine too.",
+  "officeMove.copy.cancel": "Cancel the copy",
+  "officeMove.copy.in.manifest":
+    "The old office is making a backup to copy from…",
+  "officeMove.copy.in.finishWarning":
+    "This replaces the office here with the copy and restarts it. The old office stays open.",
+  "officeMove.copy.in.finish": "Replace this office",
+  "officeMove.copy.in.failed": "The copy stopped.",
+  "officeMove.copy.report.heading": "This office is a copy",
+  "officeMove.copy.report.from": "Copied from {origin} on {time} by {name}.",
+  "officeMove.copy.report.missing.one": "{count} file was not copied:",
+  "officeMove.copy.report.missing.other": "{count} files were not copied:",
+  "officeMove.copy.report.off":
+    "The schedules, apps and webhooks of the old office are turned off here.",
+  "officeMove.copy.report.openCode":
+    "The old office could not back up these OpenCode databases, so their chats are missing or older here:",
+  "officeMove.copy.report.setAside":
+    "These files of the old office are damaged, so the copy starts without them:",
+  "copySetup.title": "Finish the copy",
+  "copySetup.intro":
+    "This office is a copy of another one. Set up again what was not copied, or skip what you don't need.",
+  "copySetup.memory":
+    "All chats are here, but Claude does not remember those that ran on the office's Claude sign-in.",
+  "copySetup.empty": "Nothing is left to set up.",
+  "copySetup.office": "Office",
+  "copySetup.done": "Done",
+  "copySetup.skip": "Skip",
+  "copySetup.turnOn": "Turn on",
+  "copySetup.open": "Open {page}",
+  "copySetup.routes": "In the old office: {routes}",
+  "copySetup.hint.mcp":
+    "Enter its whole address. Only the first part was copied, because the rest can hold a key.",
+  "copySetup.hint.mcpSecret": "Enter the secret {secret} first.",
+  "copySetup.hint.provider": "Sign in again.",
+  "copySetup.hint.mail":
+    "Enter the account again, so the office can send mail.",
+  "copySetup.hint.company": "Enter the client secret again, then turn it on.",
+  "copySetup.hint.bot":
+    "Connect a new bot. The old one still answers in the old office.",
+  "copySetup.hint.whatsapp":
+    "Link the phone again. Its messages then reach both offices.",
+  "copySetup.hint.pager": "Enter it again to get your pages in Discord.",
+  "copySetup.hint.apiToken": "Make new ones for: {names}",
+  "copySetup.hint.pair": "Pair again: {names}",
+  "copySetup.hint.stillRuns": "It still runs in the old office too.",
+  "copySetup.hint.webhook":
+    "It has a new address and a new secret here. Turn it on to see them.",
+  "copySetup.hint.folder":
+    "This folder is not on this machine. Copy it here, or give these agents another folder: {names}",
+  "copySetup.hint.osUser":
+    "Their agents cannot start until their OS user is set up here. Then they sign in to their model providers again.",
+  "copySetup.hookAddress":
+    "Paste this address and the secret below in the service that calls the webhook:",
+  "copySetup.hookSecret": "You can see it again in Automations → Webhooks.",
+  "copySetup.members": "Other members",
+  "copySetup.left.one": "{count} thing to set up",
+  "copySetup.left.other": "{count} things to set up",
+  "copySetup.cut":
+    "The old office had too many names for this list, so some are missing.",
+  "copySetup.kind.secret": "Secret",
+  "copySetup.kind.variable": "Variable",
+  "copySetup.kind.mcpServer": "MCP server",
+  "copySetup.kind.provider": "Model provider",
+  "copySetup.kind.mail": "Mail account",
+  "copySetup.kind.companySignIn": "Company sign-in",
+  "copySetup.kind.discordBot": "Discord bot",
+  "copySetup.kind.telegramBot": "Telegram bot",
+  "copySetup.kind.whatsapp": "WhatsApp",
+  "copySetup.kind.pagerWebhook": "Discord webhook for pages",
+  "copySetup.kind.webhook": "Webhook",
+  "copySetup.kind.apiToken": "API tokens",
+  "copySetup.kind.browser": "Browsers",
+  "copySetup.kind.computer": "Computers",
+  "copySetup.kind.schedule": "Schedule",
+  "copySetup.kind.app": "App",
+  "copySetup.kind.folder": "Folder",
+  "copySetup.kind.osUser": "OS user",
   "moveSwap.title": "move stopped",
   "moveSwap.heading": "The move into this office stopped halfway",
   "moveSwap.body":

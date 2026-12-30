@@ -54,6 +54,10 @@ import { writeUnitsRecord, type AgentUnit } from "./office-move-units.ts";
 import { OFFICE_CONFIG_BOX_KEYS } from "./persistence.ts";
 import { MEMBER_OS_USERS_FILE } from "./member-os-users.ts";
 import { MOVED_MEMBER_ID } from "./office-move-members-in.ts";
+import type { CopyPaused } from "../shared/office-copy.ts";
+import { pauseCopiedOffice } from "./office-copy-pause.ts";
+import { copyKeepsFresh } from "./office-copy-scope.ts";
+import type { CopySetup } from "./office-copy-setup.ts";
 import type { MoveInReport, MoveInReportInput } from "../shared/office-move.ts";
 
 /** The swap file, in the move-in folder (MOVE_IN_DIR). */
@@ -67,6 +71,8 @@ export const MOVE_IN_FROM_STAGE = ".from-stage";
 /** The most entries the walk of the fresh home reads before it refuses (a
  *  fresh home is small). */
 export const MOVE_IN_SWAP_WALK_MAX = 200_000;
+
+const PROVIDER_STATE_FILE = "provider-account-state.json";
 
 /** Slice 5c-2: every entry of the moved member-os-users.json under
  *  `stateRoot` gets `movedIn: {home}`, the home from `members` (an entry
@@ -174,6 +180,11 @@ export interface MoveInSwapInputs {
   /** Slice 5c-2: the members whose homes moved (the manifest's list), with
    *  their homes on the old machine. Absent: none. */
   members?: { userId: string; home: string }[];
+  /** Task 63490736: a copy, not a move. The swap then enters only the state
+   *  root (copyKeepsFresh says what of the fresh one stays), leaves the rest
+   *  of the home alone, writes no units record, and pauses the office
+   *  (office-copy-pause.ts). */
+  copy?: { setup: CopySetup };
 }
 
 export interface MoveInSwapFile {
@@ -274,6 +285,7 @@ function unitPaths(
  *  dry run can give the event loop a turn; the boot drives it to the end. */
 function* keepWalk(inputs: MoveInSwapInputs): Generator<void, string[]> {
   const { home } = inputs;
+  const copyRoot = inputs.copy ? stateRel(inputs) : null;
   const scope = createMoveScope({
     home,
     stateRoot: inputs.stateRoot,
@@ -284,7 +296,13 @@ function* keepWalk(inputs: MoveInSwapInputs): Generator<void, string[]> {
   const keep = new Set<string>();
   let entries = 0;
   let last = performance.now();
-  const stack: string[] = [""];
+  const keeps = (r: string, kind: MoveEntryKind) =>
+    copyRoot === null
+      ? !moveScope(scope, r, kind).in
+      : copyKeepsFresh(r.slice(copyRoot.length + 1)) ||
+        r === scope.codeDirRel ||
+        r === scope.backupDirRel;
+  const stack: string[] = [copyRoot ?? ""];
   while (stack.length > 0) {
     const rel = stack.pop()!;
     for (const d of listDir(rel ? join(home, rel) : home)) {
@@ -293,7 +311,7 @@ function* keepWalk(inputs: MoveInSwapInputs): Generator<void, string[]> {
       const kind = kindOf(d);
       // The side-file rule of the walk is not applied: a fresh -wal goes
       // aside with the fresh database, never next to the old one.
-      if (!moveScope(scope, r, kind).in) keep.add(r);
+      if (keeps(r, kind)) keep.add(r);
       else if (kind === "dir") stack.push(r);
       if (performance.now() - last > 10) {
         yield;
@@ -378,7 +396,7 @@ function planWithKeep(
       if (fromStage) ops.push({ op: "in", path: p });
     }
   };
-  visit("");
+  visit(inputs.copy ? (stateRel(inputs) ?? "") : "");
   return ops;
 }
 
@@ -752,6 +770,26 @@ function mergeConfig(inputs: MoveInSwapInputs, rel: string): void {
   writeAtomic(path, JSON.stringify(merged, null, 2));
 }
 
+/** Task 63490736: which members use a provider sign-in of their own. The
+ *  copy keeps the sign-ins made in the new office (copyKeepsFresh), so their
+ *  entries stay too. A file that does not read counts as empty, as in
+ *  provider-homes.ts. */
+function mergeProviderState(inputs: MoveInSwapInputs, rel: string): void {
+  const read = (root: string) => {
+    try {
+      return readJsonObject(join(root, rel, PROVIDER_STATE_FILE)) ?? {};
+    } catch {
+      return {};
+    }
+  };
+  const fresh = read(asideOf(inputs.home));
+  if (Object.keys(fresh).length === 0) return;
+  writeAtomic(
+    join(inputs.home, rel, PROVIDER_STATE_FILE),
+    JSON.stringify({ ...read(inputs.home), ...fresh }, null, 2),
+  );
+}
+
 function deleteBackups(dir: string | null): void {
   if (!dir) return;
   let names: string[];
@@ -811,6 +849,37 @@ function buildReport(
     units: null,
     audited: false,
   };
+}
+
+/** The pause of a copy (office-copy-pause.ts), whose own steps are steps of
+ *  the swap: a throw of the seam is a crash, any other a failed step. */
+function pauseCopy(
+  stateRoot: string,
+  setup: CopySetup,
+  now: Date,
+  at: (step: string) => void,
+): CopyPaused {
+  let seam: { threw: unknown } | null = null;
+  let step = "pause";
+  try {
+    return pauseCopiedOffice({
+      stateRoot,
+      setup,
+      now,
+      onStep: (name) => {
+        step = `pause ${name}`;
+        try {
+          at(step);
+        } catch (err) {
+          seam = { threw: err };
+          throw err;
+        }
+      },
+    });
+  } catch (err) {
+    if (seam) throw err;
+    throw new StepFailed(step, errMessage(err));
+  }
 }
 
 /** At boot, before moveBootMode and before any state module reads the disk.
@@ -895,16 +964,25 @@ export function runMoveInSwapAtBoot(input: {
     run("folders outside the home", () => finishOutside(inputs));
     run("users.json", () => mergeUsers(inputs, rel));
     run("office-config.json", () => mergeConfig(inputs, rel));
-    run("member-os-users.json", () =>
-      markMembersMovedIn(inputs.stateRoot, inputs.members ?? []),
-    );
-    run("backups", () => deleteBackups(inputs.backupDir));
-    run("move-units.json", () =>
-      writeUnitsRecord(inputs.stateRoot, inputs.units),
-    );
+    let paused: CopyPaused | null = null;
+    if (inputs.copy) {
+      run(PROVIDER_STATE_FILE, () => mergeProviderState(inputs, rel));
+      paused = pauseCopy(inputs.stateRoot, inputs.copy.setup, input.now(), at);
+    } else
+      run("member-os-users.json", () =>
+        markMembersMovedIn(inputs.stateRoot, inputs.members ?? []),
+      );
+    // Not for a copy: the old office lives on, and the two may share the
+    // backup folder.
+    if (!inputs.copy) run("backups", () => deleteBackups(inputs.backupDir));
+    if (!inputs.copy)
+      run("move-units.json", () =>
+        writeUnitsRecord(inputs.stateRoot, inputs.units),
+      );
     let report: MoveInReport | null = null;
     run("state", () => {
       report = buildReport(file, ops, rel, input.now());
+      if (report.copy) report.copy = { ...report.copy, paused };
       writeAtomic(
         join(inputs.stateRoot, MOVE_IN_STATE_FILE),
         `${JSON.stringify({

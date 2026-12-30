@@ -210,6 +210,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 - **Local backups:** Isomux keeps seven daily office backups by default. Owners set how often, how many and the folder in Settings → Housekeeping → Storage.
 - **Disk-usage breakdown and manual pruning** - `/isomux-storage` in any conversation splits the office footprint by category, with per-agent detail for the owner. Office owners also get Settings → Housekeeping → Storage to compress old transcripts without losing anything and to prune old data. [Data retention and deletion](data-retention.md) says what each delete keeps.
 - **Office move** - owners move an office as it is to another machine, with a one-use move code and no root or SSH. [Moving an office](hosting-reference.md#moving-an-office-to-another-machine).
+- **Office copy** - owners give a new machine a copy of the office while this one stays open. [Copying an office](hosting-reference.md#copying-an-office).
 - **Lockdown** - one command on the office's machine locks, checks, restarts, exports or rolls back the office, and writes an incident report for support. [Locking the office down](hosting-reference.md#locking-the-office-down).
 - **Enterprise seats** - offices of a company on an Enterprise Contract take their seats from one account on cloud.isomux.com. [Enterprise Contract](hosting-reference.md#enterprise-contract).
 - **Update notice** - the header shows when a new release is out. On installer-managed hosts and AWS containers, the owner applies it from there.

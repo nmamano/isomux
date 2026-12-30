@@ -49,7 +49,7 @@ import {
   writeSync,
 } from "node:fs";
 import { userInfo } from "node:os";
-import { dirname, isAbsolute, join, normalize } from "node:path";
+import { dirname, isAbsolute, join, normalize, relative } from "node:path";
 import type { AuditActor } from "../shared/audit.ts";
 import { errMessage } from "../shared/errors.ts";
 import type {
@@ -70,6 +70,11 @@ import {
   type MoveBoxInfo,
   type MoveOfficeUnit,
 } from "./office-move.ts";
+import { readCopyFacts, type CopyFacts } from "./office-copy-setup.ts";
+import {
+  checkMoveInFresh,
+  type MoveInFreshInput,
+} from "./office-move-fresh.ts";
 import {
   checkMoveInSwap,
   MOVE_IN_ASIDE,
@@ -108,68 +113,15 @@ import {
 } from "./office-move-stage.ts";
 
 export { MOVE_IN_STATE_FILE };
-
-// ---- freshness ----
-
-/** What the freshness check reads of this office. */
-export interface MoveInFreshInput {
-  /** users.json, removed members included. */
-  users: { role: string }[];
-  /** Agents, killed ones included. */
-  agents: { name: string; roomId: string | null }[];
-  /** The agents the office seeds (welcome agents, the lobby Receptionist). */
-  seededAgents: { name: string; roomId: string }[];
-  apps: number;
-  /** Tasks of any status. */
-  tasks: number;
-}
-
-export type MoveInFreshness =
-  | { fresh: true }
-  | {
-      fresh: false;
-      /** One per rule that fails, with a count; never names. */
-      reasons: { kind: "users" | "agents" | "apps" | "tasks"; count: number }[];
-    };
-
-/** A fresh office: one user, an owner; only seeded agents; no apps; no
- *  tasks. */
-export function checkMoveInFresh(input: MoveInFreshInput): MoveInFreshness {
-  const reasons: {
-    kind: "users" | "agents" | "apps" | "tasks";
-    count: number;
-  }[] = [];
-  const owners = input.users.filter((u) => u.role === "owner").length;
-  if (input.users.length !== 1 || owners !== 1)
-    reasons.push({
-      kind: "users",
-      count: Math.max(1, input.users.length - (owners > 0 ? 1 : 0)),
-    });
-  // Each seed matches at most one agent, by its name and its room.
-  const seeds = new Map<string, number>();
-  const seedKey = (name: string, roomId: string | null) =>
-    JSON.stringify([name, roomId]);
-  for (const a of input.seededAgents) {
-    const k = seedKey(a.name, a.roomId);
-    seeds.set(k, (seeds.get(k) ?? 0) + 1);
-  }
-  let made = 0;
-  for (const a of input.agents) {
-    const k = seedKey(a.name, a.roomId);
-    const left = seeds.get(k) ?? 0;
-    if (left > 0) seeds.set(k, left - 1);
-    else made++;
-  }
-  if (made > 0) reasons.push({ kind: "agents", count: made });
-  if (input.apps > 0) reasons.push({ kind: "apps", count: input.apps });
-  if (input.tasks > 0) reasons.push({ kind: "tasks", count: input.tasks });
-  return reasons.length === 0 ? { fresh: true } : { fresh: false, reasons };
-}
+export { checkMoveInFresh, type MoveInFreshInput };
 
 // ---- state ----
 
 /** What a pairing gives (kept in the state file from `preflight` on). */
 export interface MoveInPairing {
+  /** Task 63490736: a copy of the old office, which stays open. Absent: a
+   *  move. */
+  kind?: "copy";
   /** The old office's origin, from the code. */
   oldOrigin: string;
   /** The move session (bearer), base64url. */
@@ -194,6 +146,7 @@ export interface MoveInPairing {
 
 export type { MoveInLive, MoveInPreflight, MoveInProgress, MoveInStatus };
 
+// lockedAt: null in a copy, which never locks the old office.
 export type MoveInState =
   | ({
       phase: "preflight";
@@ -214,24 +167,24 @@ export type MoveInState =
   | ({ phase: "waiting"; lockedAt: number | null } & MoveInPairing)
   | ({
       phase: "manifest";
-      lockedAt: number;
+      lockedAt: number | null;
       manifestId: string;
     } & MoveInPairing)
   | ({
       phase: "pulling";
-      lockedAt: number;
+      lockedAt: number | null;
       manifestId: string;
       progress: MoveInProgress;
     } & MoveInPairing)
   | ({
       phase: "checking";
-      lockedAt: number;
+      lockedAt: number | null;
       manifestId: string;
       progress: MoveInProgress;
     } & MoveInPairing)
   | ({
       phase: "staged";
-      lockedAt: number;
+      lockedAt: number | null;
       manifestId: string;
       stagedAt: number;
       result: MoveStageCheck;
@@ -242,7 +195,7 @@ export type MoveInState =
     } & MoveInPairing)
   | ({
       phase: "incomplete";
-      lockedAt: number;
+      lockedAt: number | null;
       manifestId: string;
       result: MoveStageCheck;
       manifest: MoveInManifestFacts;
@@ -253,7 +206,7 @@ export type MoveInState =
   | ({
       phase: "finishing";
       from: "staged" | "incomplete";
-      lockedAt: number;
+      lockedAt: number | null;
       manifestId: string;
       stagedAt: number | null;
       result: MoveStageCheck;
@@ -264,7 +217,7 @@ export type MoveInState =
    *  boot swaps. */
   | ({
       phase: "swapping";
-      lockedAt: number;
+      lockedAt: number | null;
       manifestId: string;
       finishedAt: number;
     } & MoveInPairing)
@@ -299,6 +252,8 @@ export interface MoveInManifestFacts {
   /** Slice 5c-2: the members whose homes the pass staged, with their homes
    *  on the old machine. Absent: none. */
   members?: MemberToMove[];
+  /** Task 63490736: what the old office says of its copy. */
+  copy?: CopyFacts;
 }
 
 // ---- the job ----
@@ -902,6 +857,13 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
       backupDir: null,
     }),
   );
+  // Task 63490736: a copy holds the state root only, and its manifest's paths
+  // are relative to it. Its files land in the same stage, at their place in
+  // the home.
+  const copyTarget: PassTarget = {
+    ...homeTarget,
+    stageDir: join(homeTarget.stageDir, relative(deps.home, deps.stateRoot)),
+  };
   // Slice 5c-2: each member's stage, keyed by her id (N3), in
   // <home>/.isomux-move-in/members/<userId>/.
   const membersDir = join(moveInDir, "members");
@@ -1064,6 +1026,7 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
   };
 
   const pairingOf = (s: MoveInState): MoveInPairing => ({
+    ...(s.kind ? { kind: s.kind } : {}),
     oldOrigin: s.oldOrigin,
     session: s.session,
     sessionExpiresAt: s.sessionExpiresAt,
@@ -1080,7 +1043,7 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
   /** Whether the lock may have reached the old office: a cancel then leaves
    *  it locked until its owner enters the move code there. */
   const oldOfficeLocked = (s: MoveInState): boolean =>
-    lockedAtOf(s) !== null || LOCKED_PHASES.has(s.phase);
+    s.kind !== "copy" && (lockedAtOf(s) !== null || LOCKED_PHASES.has(s.phase));
 
   // ---- requests ----
 
@@ -1276,7 +1239,10 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
         ...pairingOf(state),
         lockedAt,
         error: { code: f.code, message: f.message },
-        retryable: f.retryable ?? mayBeLocked,
+        // A copy pulls again until the old office ends the pairing.
+        retryable:
+          f.retryable ??
+          (state.kind === "copy" ? f.status !== 401 : mayBeLocked),
         failedAt: deps.now().getTime(),
       });
     } catch (writeErr) {
@@ -1458,17 +1424,14 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
   };
 
   /** From the lock's answer to `staged` (or `incomplete`). */
-  const pullJob = (pair: MoveInPairing, lockedAt: number) =>
+  const pullJob = (pair: MoveInPairing, lockedAt: number | null) =>
     runJob((signal, gen) => pull(pair, lockedAt, signal, gen));
 
-  const pull = async (
+  /** The old office restarts into the MOVE-locked server. */
+  const waitForLockedOffice = async (
     pair: MoveInPairing,
-    lockedAt: number,
     signal: AbortSignal,
-    gen: number,
   ): Promise<void> => {
-    // The old office restarts into the MOVE-locked server.
-    setFor(gen, { phase: "waiting", ...pair, lockedAt });
     const back = Date.now() + deps.timing.restartWaitMs;
     for (;;) {
       let st: string | null = null;
@@ -1503,6 +1466,16 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
         );
       await sleep(deps.timing.pollMs, signal);
     }
+  };
+
+  const pull = async (
+    pair: MoveInPairing,
+    lockedAt: number | null,
+    signal: AbortSignal,
+    gen: number,
+  ): Promise<void> => {
+    setFor(gen, { phase: "waiting", ...pair, lockedAt });
+    if (pair.kind !== "copy") await waitForLockedOffice(pair, signal);
 
     // The manifest.
     const started = await requestJson(
@@ -1567,6 +1540,7 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
             })),
           }
         : {}),
+      ...(pair.kind === "copy" ? { copy: readCopyFacts(summary.copy) } : {}),
     };
     const unreadable = Array.isArray(summary.unreadable)
       ? summary.unreadable.filter((p): p is string => typeof p === "string")
@@ -1866,7 +1840,7 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
     const listed = outsideOfSummary(summary);
     prepareOutside(listed, opts.checked);
     const targets: PassTarget[] = [
-      homeTarget,
+      pair.kind === "copy" ? copyTarget : homeTarget,
       ...listed.map((f, i) => outsideTarget(f, i)),
       ...members.map((m, i) => memberTarget(m, i)),
     ];
@@ -2398,6 +2372,7 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
             { ours: office, theirs: ours },
           );
         const pair: MoveInPairing = {
+          ...(b.kind === "copy" ? { kind: b.kind } : {}),
           oldOrigin: origin,
           session: b.session,
           sessionExpiresAt: b.sessionExpiresAt,
@@ -2406,6 +2381,11 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
           by,
           office,
         };
+        // The old office of a copy stays open: nothing to check or lock.
+        if (pair.kind === "copy") {
+          pullJob(pair, null);
+          return okStatus(202);
+        }
         let preflightId: string;
         try {
           preflightId = await startPreflight(pair, null);
@@ -2454,6 +2434,7 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
         oldOrigin: s.oldOrigin,
         office: s.office,
         oldOfficeLocked: oldOfficeLocked(s),
+        ...(s.kind ? { kind: s.kind } : {}),
       };
       if ("preflightId" in s) out.preflightId = s.preflightId;
       if (s.phase === "confirm") {
@@ -2651,7 +2632,8 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
           codeDir: box.codeDir,
           backupDir: box.backupDir,
           newOfficeUnit: box.officeUnit,
-          oldOfficeUnit: s.office.officeUnit ?? null,
+          // A copy holds no unit files.
+          oldOfficeUnit: s.manifest.copy ? null : (s.office.officeUnit ?? null),
           ownerId: by.id,
           units: s.manifest.units,
           loopbackOnly: box.loopbackOnly !== false,
@@ -2665,6 +2647,14 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
             missing: s.phase === "incomplete" ? s.result.missing : [],
             outsideMoved: (pair.outside?.move ?? []).map((f) => f.path),
             outsideLeft: pair.outside?.left ?? [],
+            ...(s.manifest.copy
+              ? {
+                  copy: {
+                    openCodeSkipped: s.manifest.copy.openCodeSkipped,
+                    paused: null,
+                  },
+                }
+              : {}),
             ...(s.manifest.members && s.manifest.members.length > 0
               ? {
                   members: s.manifest.members.map((m) => ({
@@ -2686,6 +2676,9 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
                   home: m.home,
                 })),
               }
+            : {}),
+          ...(s.manifest.copy
+            ? { copy: { setup: s.manifest.copy.setup } }
             : {}),
         };
         const refusals = await checkMoveInSwap(inputs);
@@ -2726,7 +2719,9 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
         } catch {
           // No answer: the old office's state says whether it got it.
         }
-        if (!done) {
+        // The whole copy is here, and the old office stays open whatever it
+        // says: its pairing ends by itself.
+        if (!done && pair.kind !== "copy") {
           const st = await oldStateAfterDone(pair);
           if (st === "moved") done = true;
           else if (st === "move" || st === null) {
@@ -2806,6 +2801,10 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
       try {
         // Out of `failed` before the answer: the job asks the old office.
         writeState({ phase: "waiting", ...pair, lockedAt });
+        if (pair.kind === "copy") {
+          pullJob(pair, null);
+          return okStatus(202);
+        }
         runJob(async (signal, gen) => {
           const r = await requestJson(
             pair.oldOrigin,

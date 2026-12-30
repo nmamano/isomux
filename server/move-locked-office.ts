@@ -26,9 +26,11 @@ import {
 import {
   cancelMoveByCode,
   checkMoveSession,
+  markCopyDone,
   markMoveDone,
   markMoveServed,
   MOVE_STATE_FILE,
+  moveKindOf,
   moveOriginFrom,
   readMoveBody,
   readMoveState,
@@ -211,15 +213,15 @@ export interface ServePullOpts {
   pull: MovePullDeps;
   /** The state the move session names. */
   state: MoveStatePaired | MoveStateMove | MoveStateMoved;
-  /** The state the pull routes need ("done" always needs "move"). In
-   *  "paired" a batch takes no SQLite snapshot. */
+  /** The state the pull routes need ("done" needs "move", or a copy
+   *  pairing). In "paired" a batch takes no SQLite snapshot. */
   allowed: "paired" | "move";
   /** Ends the streams of this pairing (slice 4). */
   signal?: AbortSignal;
   /** The first batch served (servedAt set): audit it once. */
   onFirstServed?(state: MoveState): void;
-  /** `done` recorded the state "moved". */
-  onDone?(state: MoveStateMoved): void;
+  /** `done` recorded the state "moved", or ended a copy pairing. */
+  onDone?(state: MoveStateMoved | MoveStatePaired): void;
 }
 
 /** A pull route for a session already checked. */
@@ -228,10 +230,27 @@ export async function servePull(
   route: MovePullRoute,
   opts: ServePullOpts,
 ): Promise<Response> {
-  const { pull, state } = opts;
-  const allowed = route.kind === "done" ? "move" : opts.allowed;
+  const { state } = opts;
+  // Task 63490736: a copy has its own jobs and files, and never the home.
+  const copied =
+    state.state === "paired" && moveKindOf(state) === "copy" ? state : null;
+  const allowed = route.kind === "done" && !copied ? "move" : opts.allowed;
   if (state.state !== allowed)
     return fail(409, "not_locked", "The office is not locked for the move.");
+  let pull = opts.pull;
+  if (copied) {
+    const source = pull.copy;
+    if (!source) return fail(404, "not_found", "No such move route.");
+    // The manifest makes the backup copy; only a batch needs it before.
+    const files = route.kind === "batch" ? source.batch(copied) : pull.batch;
+    if (!files)
+      return fail(
+        409,
+        "copy_gone",
+        "The backup that this copy comes from is gone. Try again.",
+      );
+    pull = { manifests: source.manifests, batch: files };
+  }
   const key = Buffer.from(state.key, "base64url");
   switch (route.kind) {
     case "manifest": {
@@ -294,7 +313,7 @@ export async function servePull(
     case "batch":
       return batch(req, state, key, pull, opts);
     case "done":
-      return done(req, state as MoveStateMove, pull, opts);
+      return done(req, state, pull, opts);
   }
 }
 
@@ -452,7 +471,7 @@ async function batch(
 
 async function done(
   req: Request,
-  state: MoveStateMove,
+  state: MoveStatePaired | MoveStateMove | MoveStateMoved,
   pull: MovePullDeps,
   opts: ServePullOpts,
 ): Promise<Response> {
@@ -475,13 +494,16 @@ async function done(
       "manifest_not_served",
       "The new office has not pulled that manifest.",
     );
-  let moved: MoveStateMoved;
+  let moved: MoveStateMoved | MoveStatePaired;
   try {
-    moved = markMoveDone(opts.stateRoot, {
-      manifestId,
-      newOrigin,
-      now: opts.now(),
-    });
+    moved =
+      state.state === "paired"
+        ? markCopyDone(opts.stateRoot, opts.now())
+        : markMoveDone(opts.stateRoot, {
+            manifestId,
+            newOrigin,
+            now: opts.now(),
+          });
   } catch (err) {
     console.error("[move] could not record the end of the move:", err);
     return fail(500, "done_failed", "The office could not record the move.");
@@ -491,7 +513,9 @@ async function done(
   } catch (err) {
     console.error("[move] could not write the audit row:", err);
   }
-  console.log(`[move] the office moved to ${newOrigin}`);
+  console.log(
+    `[move] the office ${moved.state === "moved" ? "moved" : "was copied"} to ${newOrigin}`,
+  );
   return json({ moved: true }, 200);
 }
 

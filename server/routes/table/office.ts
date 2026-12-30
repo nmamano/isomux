@@ -367,7 +367,7 @@ export const OFFICE_ROUTES: readonly RouteDef[] = [
   // full copy of every member's data, so only an owner's browser session
   // mints it, like office.downloadExport. Reading and cancelling the move
   // before the lock are open to the owner's agents too.
-  defineRoute<void, MintMoveCodeRes>({
+  defineRoute<{ copy?: boolean }, MintMoveCodeRes>({
     opId: "office.mintMoveCode",
     audit: { owner: "executor", targets: selectedTargets({ fixed: "office" }) },
     method: "POST",

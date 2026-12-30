@@ -4,7 +4,10 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+  backupCopyRoot,
   backupDueForTest,
+  backupForCopy,
+  BackupSpaceRefusal,
   backupStatusForTest,
   DEFAULT_BACKUP_SETTINGS,
   defaultBackupDir,
@@ -23,6 +26,13 @@ import {
   type BackupDeps,
 } from "./backup.ts";
 import { STATE_ROOT } from "./config.ts";
+import {
+  cancelMove,
+  markCopySource,
+  mintMoveCode,
+  parseMoveCode,
+  redeemMoveCode,
+} from "./office-move.ts";
 import { measureStorage } from "./storage-usage.ts";
 
 // Task 1426371a, part 2: each backup is a folder in the backup folder. A file
@@ -2207,4 +2217,128 @@ describe("the step before each backup tick", () => {
     // Enabling: the folder really could not be made.
     expect(fs.existsSync(dir)).toBe(false);
   });
+});
+
+// Task 63490736: the backup that a copy of the office is made from.
+describe("the backup for a copy of the office", () => {
+  let savedEnv: string | undefined;
+  let dir: string;
+  beforeEach(() => {
+    savedEnv = process.env.ISOMUX_BACKUP_DIR;
+    dir = path.join(fixture().root, "backups");
+    process.env.ISOMUX_BACKUP_DIR = dir;
+    fs.mkdirSync(STATE_ROOT, { recursive: true });
+    fs.writeFileSync(path.join(STATE_ROOT, "copy-test.txt"), "state");
+  });
+  afterEach(() => {
+    fs.rmSync(path.join(STATE_ROOT, "copy-test.txt"), { force: true });
+    if (savedEnv === undefined) delete process.env.ISOMUX_BACKUP_DIR;
+    else process.env.ISOMUX_BACKUP_DIR = savedEnv;
+  });
+
+  const held = (made: { name: string; id: string }) =>
+    read(path.join(backupCopyRoot(made)!, "copy-test.txt"));
+
+  test("runs one each time, however new the last one is", async () => {
+    const d = deps({ now: clock(Date.now()) });
+    // A scheduled run just made one: none is due for hours.
+    await tickOnceForTest(d);
+    // Each text has its own length: a run takes a file with the size and times
+    // of the last copy as unchanged, and two writes can get the same time.
+    for (const work of ["newer work", "the newest work"]) {
+      fs.writeFileSync(path.join(STATE_ROOT, "copy-test.txt"), work);
+      expect(held(await backupForCopy(d))).toBe(work);
+    }
+    expect(copies(dir)).toHaveLength(3);
+  }, 20_000);
+
+  test("waits for a run in progress, and then makes its own", async () => {
+    const now = clock(Date.now());
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    let planned = false;
+    const running = tickOnceForTest(
+      deps({
+        now,
+        afterPlan: async () => {
+          planned = true;
+          await gate;
+        },
+      }),
+    );
+    for (let i = 0; i < 400 && !planned; i++) await Bun.sleep(5);
+    expect(planned).toBe(true);
+    // Work that the run in progress can have missed.
+    fs.writeFileSync(path.join(STATE_ROOT, "copy-test.txt"), "newer work");
+    let answered = false;
+    const asked = backupForCopy(deps({ now })).then((c) => {
+      answered = true;
+      return c;
+    });
+    await Bun.sleep(30);
+    expect(answered).toBe(false);
+    go();
+    await running;
+    expect(held(await asked)).toBe("newer work");
+    expect(copies(dir)).toHaveLength(2);
+  }, 20_000);
+
+  test("a run with no space rejects with the refusal, and the next one can run", async () => {
+    const full = deps({ now: () => Date.now(), availableBytes: () => 0 });
+    expect(await backupForCopy(full).catch((e: unknown) => e)).toBeInstanceOf(
+      BackupSpaceRefusal,
+    );
+    expect((await backupForCopy(deps({ now: () => Date.now() }))).name).toBe(
+      copies(dir)[0],
+    );
+  }, 20_000);
+
+  test("backupCopyRoot opens the copy by name and id, and nothing else", async () => {
+    const made = await backupForCopy(deps({ now: () => Date.now() }));
+    const root = backupCopyRoot(made);
+    expect(read(path.join(root!, "copy-test.txt"))).toBe("state");
+    expect(backupCopyRoot({ ...made, id: "another" })).toBeNull();
+    expect(backupCopyRoot({ ...made, name: `../backups/${made.name}` })).toBe(
+      null,
+    );
+    fs.rmSync(path.join(dir, made.name), { recursive: true });
+    expect(backupCopyRoot(made)).toBeNull();
+  }, 20_000);
+});
+
+test("a prune keeps the copy that a pairing serves, whatever the retention, and takes it when the pairing ends", async () => {
+  const f = fixture();
+  const cfg = { ...config(f), retention: 1 };
+  const d = deps({ now: clock(Date.now()) });
+  const served = await runBackupOnceForTest(cfg, d);
+  const box = {
+    release: "v2026.12.20",
+    commit: "a".repeat(40),
+    homePath: f.root,
+    stateRoot: f.state,
+  };
+  const { code } = mintMoveCode(f.state, {
+    origin: "https://old.example.com",
+    by: "Morgan",
+    kind: "copy",
+    now: new Date(),
+  });
+  const paired = redeemMoveCode(f.state, {
+    token: parseMoveCode(code)!.token,
+    newBox: box,
+    ours: box,
+    now: new Date(),
+  });
+  expect(paired.ok).toBe(true);
+  const { id } = JSON.parse(
+    read(path.join(f.backupDir, served, "backup.json")),
+  ) as { id: string };
+  markCopySource(f.state, { name: served, id }, new Date());
+  await runBackupOnceForTest(cfg, d);
+  const newest = await runBackupOnceForTest(cfg, d);
+  // The served one beside the one that the setting keeps.
+  expect(copies(f.backupDir)).toEqual([served, newest].sort());
+  cancelMove(f.state, new Date());
+  const last = await runBackupOnceForTest(cfg, d);
+  expect(copies(f.backupDir)).toEqual([last]);
 });

@@ -52,6 +52,8 @@ import {
   type MoveEntryKind,
   type MoveScope,
 } from "./office-move-scope.ts";
+import type { CopyFacts } from "./office-copy-setup.ts";
+import type { MoveStatePaired } from "./office-move.ts";
 import type {
   MoveExcludedUnit,
   MoveOutsideFolder,
@@ -530,6 +532,9 @@ export interface MoveBatchSource {
   /** Slice 5b: an outside folder's root must still be its own realpath at
    *  each batch (a link there gives every item an error record). */
   exactRoot?: boolean;
+  /** Task 63490736: nothing writes to these files (a backup copy), so a
+   *  SQLite file goes as any other file. */
+  plain?: boolean;
 }
 
 class ItemRefused extends Error {}
@@ -689,7 +694,7 @@ async function* oneItem(
   const kind = kindOf(st);
   if (!moveScope(src.scope, path, kind).in)
     throw new ItemRefused("The path is not part of the move.");
-  const base = sqliteBase(path);
+  const base = src.plain ? null : sqliteBase(path);
   if (base !== null && isSqliteFile(join(realHome, base)))
     throw new ItemRefused(
       "A SQLite side file moves inside its database's snapshot.",
@@ -720,7 +725,8 @@ async function* oneItem(
     // The file opened must be the one checked: a swap fails here.
     if (!fst.isFile() || fst.dev !== st.dev || fst.ino !== st.ino)
       throw new ItemRefused("The file changed between the check and the open.");
-    const sqlite = fst.size >= SQLITE_MIN_BYTES && startsWithSqliteMagic(fd);
+    const sqlite =
+      !src.plain && fst.size >= SQLITE_MIN_BYTES && startsWithSqliteMagic(fd);
     if (sqlite) {
       if (range)
         throw new ItemRefused("A SQLite file moves whole, as a snapshot.");
@@ -872,7 +878,12 @@ interface Listed {
 export async function walkMoveManifest(
   scope: MoveScope,
   outFile: string,
-  opts: { onProgress?(entries: number): void; signal?: AbortSignal } = {},
+  opts: {
+    onProgress?(entries: number): void;
+    signal?: AbortSignal;
+    /** As MoveBatchSource.plain: no entry has `q`. */
+    plain?: boolean;
+  } = {},
 ): Promise<MoveManifestSummary> {
   const realHome = realpathSync(scope.home);
   const out = openSync(outFile, "w", 0o600);
@@ -950,6 +961,7 @@ export async function walkMoveManifest(
       const sqlite = new Set<string>();
       for (const e of listed) {
         if (
+          !opts.plain &&
           e.kind === "file" &&
           e.st.size >= SQLITE_MIN_BYTES &&
           moveScope(scope, e.rel, "file").in &&
@@ -1036,6 +1048,8 @@ export type MoveManifestStatus =
       units: unknown[];
       secretCount: number;
       finishedAt: number;
+      /** Task 63490736: a copy of the office. */
+      copy?: CopyFacts;
     } & MoveManifestSummary)
   | { state: "failed"; id: string; error: string };
 
@@ -1047,6 +1061,13 @@ export interface MovePullDeps {
   /** Slice 5c-1: her runner's streams for a batch with `member: i`;
    *  without it such a batch answers 404. */
   memberSource?: MemberHomeSource;
+  /** Task 63490736: the pull of a copy pairing, over the backup copy that
+   *  its state names. */
+  copy?: {
+    manifests: MoveManifestJobs;
+    /** null: the backup copy is gone. */
+    batch(state: MoveStatePaired): MoveBatchSource | null;
+  };
 }
 
 export interface MoveManifestJobs {
@@ -1118,7 +1139,9 @@ async function walkOutsideFolder(
 }
 
 export function createMoveManifestJobs(deps: {
-  scope: MoveScope;
+  /** The files; or a job of its own that finds them (task 63490736: the
+   *  backup copy of a copy), while the job's status is "running". */
+  scope: MoveScope | (() => Promise<{ scope: MoveScope; copy: CopyFacts }>);
   /** The move scratch folder. */
   dir: string;
   units(): unknown[];
@@ -1199,8 +1222,13 @@ export function createMoveManifestJobs(deps: {
       };
       jobs.set(id, job);
       const walk = async () => {
-        const home = await walkMoveManifest(deps.scope, file, {
+        const found =
+          typeof deps.scope === "function"
+            ? await deps.scope()
+            : { scope: deps.scope, copy: undefined };
+        const home = await walkMoveManifest(found.scope, file, {
           signal: job.abort.signal,
+          plain: found.copy !== undefined,
           onProgress: (entries) => {
             if (job.status.state === "running")
               job.status = { state: "running", id, entries };
@@ -1225,10 +1253,10 @@ export function createMoveManifestJobs(deps: {
               { signal: job.abort.signal },
             ),
           );
-        return { home, folders, homes };
+        return { home, folders, homes, copy: found.copy };
       };
       void walk().then(
-        ({ home, folders, homes }) => {
+        ({ home, folders, homes, copy }) => {
           if (job.abort.signal.aborted) return;
           let units: unknown[] = [];
           let secretCount = 0;
@@ -1250,6 +1278,7 @@ export function createMoveManifestJobs(deps: {
             outside: folders,
             members: homes,
             finishedAt: deps.now().getTime(),
+            ...(copy ? { copy } : {}),
           };
         },
         (err: unknown) => {

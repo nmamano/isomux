@@ -154,6 +154,14 @@ What belongs to the old address or machine stays: members sign in again, and inv
 
 Folders outside the office user's home that agents, apps or schedules use move too, to the same path. On the new machine, each one must be missing or empty and belong to the office's user. The new office shows the root command that fixes one. To put such a folder on a new disk, mount the disk at the folder's parent, not at the folder: a disk's top folder holds lost+found. Temporary folders, links and folders of other users stay on the old machine.
 
+### Copying an office
+
+A copy gives a new machine the office's work while this office stays open: its members, agents with their chats, apps, schedules and tasks. In Settings → Housekeeping → Move office, get a copy code instead of a move code, and paste it on the new office. The new machine has the same needs as for a move. The old office makes a backup, and the new office copies that.
+
+- **Not copied:** secrets, sign-ins, bots, and what is outside the office's data folder, such as agents' project folders. On the new office, Settings → Finish the copy asks for each one; every member sees their own.
+- **Turned off:** schedules, apps, webhooks and company sign-in, so nothing runs in both offices by itself.
+- **Kept:** the secrets and sign-ins that you entered in the new office before the copy, except OpenCode's.
+
 ## Enterprise Contract
 
 A company of more than 10 people that uses Isomux commercially needs an enterprise account at [cloud.isomux.com/enterprise](https://cloud.isomux.com/enterprise). In each of its offices, an owner checks "This office is part of an Enterprise Contract" in Settings -> Office -> Enterprise and pastes the secret from the account page. Until a secret is accepted, agents take no messages and the office adds no members.

@@ -46,7 +46,7 @@ export type MoveScopeVerdict =
    *  after-move report, and kept from the new box by the swap. */
   | { in: false; why: "bound"; unit: string };
 
-interface UnitRule {
+export interface UnitRule {
   unit: string;
   test: RegExp;
 }
@@ -69,7 +69,7 @@ const HOME_CACHES = [
 ];
 
 /** The move's own files in the state root: left out, not counted. */
-const MOVE_OWN_FILES = [
+export const MOVE_OWN_FILES = [
   MOVE_IN_STATE_FILE,
   `${MOVE_IN_STATE_FILE}.tmp`,
   MOVE_STATE_FILE,
@@ -136,7 +136,7 @@ export const MOVE_CARRIED_UNITS = [
 /** Files bound to the old office's origin, in the state root. Each covers
  *  its temp file and its quarantined copies (`.tmp`, `.corrupt-*`,
  *  `.unavailable-*`). */
-const ORIGIN_BOUND: {
+export const ORIGIN_BOUND: {
   unit: (typeof MOVE_BOUND_UNITS)[number];
   name: string;
 }[] = [
@@ -165,6 +165,24 @@ const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const rooted = (source: string) => `^(?:${source})(?:/.*)?$`;
 
+/** A state file with its temp file and its quarantined copies. */
+export const stateFileRule = (path: string): RegExp =>
+  new RegExp(
+    rooted(`${escapeRegex(path)}(?:\\.tmp|\\.corrupt-.*|\\.unavailable-.*)?`),
+  );
+
+/** Globs of the backup's exclusion list as one rule; null for none. */
+export const globsRule = (globs: string[]): RegExp | null =>
+  globs.length > 0
+    ? new RegExp(rooted(globs.map(tarGlobSource).join("|")))
+    : null;
+
+/** One regex over every rule, to skip the per-unit loop. */
+const anyOf = (rules: UnitRule[]): RegExp | null =>
+  rules.length > 0
+    ? new RegExp(rules.map((r) => `(?:${r.test.source})`).join("|"))
+    : null;
+
 function buildRules(
   stateRootRel: string | null,
   out: string[],
@@ -174,14 +192,7 @@ function buildRules(
   const carried = new Set<string>(MOVE_CARRIED_UNITS);
   if (stateRootRel !== null)
     for (const { unit, name } of ORIGIN_BOUND)
-      bound.push({
-        unit,
-        test: new RegExp(
-          rooted(
-            `${escapeRegex(`${stateRootRel}/${name}`)}(?:\\.tmp|\\.corrupt-.*|\\.unavailable-.*)?`,
-          ),
-        ),
-      });
+      bound.push({ unit, test: stateFileRule(`${stateRootRel}/${name}`) });
   bound.push({ unit: "ssh-authorized-keys", test: SSH_LOGIN_KEYS });
   // A backup exclusion or backend login that is not in the carried list stays
   // on the old box under its own id: a new credential store moves only once
@@ -192,12 +203,8 @@ function buildRules(
     for (const entry of BACKUP_EXCLUSIONS) {
       // The move's own files are "out" (above).
       if (entry.id === "office-move" || carried.has(entry.id)) continue;
-      const sources = entry.archivePatterns(root).map(tarGlobSource);
-      if (sources.length > 0)
-        bound.push({
-          unit: entry.id,
-          test: new RegExp(rooted(sources.join("|"))),
-        });
+      const test = globsRule(entry.archivePatterns(root));
+      if (test) bound.push({ unit: entry.id, test });
     }
   }
   for (const entry of BACKEND_CREDENTIAL_PATHS)
@@ -206,10 +213,7 @@ function buildRules(
   return {
     out,
     alwaysFetch: alwaysFetchRule(stateRootRel),
-    anyBound:
-      bound.length > 0
-        ? new RegExp(bound.map((r) => `(?:${r.test.source})`).join("|"))
-        : null,
+    anyBound: anyOf(bound),
     bound,
   };
 }
@@ -314,4 +318,11 @@ export function createMoveFolderScope(
       alwaysFetch: /-(?:wal|shm|journal)$/,
     },
   };
+}
+
+/** A scope over any folder with its own rules (server/office-copy-scope.ts):
+ *  nothing is out but what `bound` names. */
+export function createRuledScope(folder: string, bound: UnitRule[]): MoveScope {
+  const scope = createMoveFolderScope(folder, []);
+  return { ...scope, rules: { ...scope.rules, anyBound: anyOf(bound), bound } };
 }

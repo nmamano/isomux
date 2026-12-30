@@ -313,6 +313,115 @@ it("shows the move code once, right after the mint, with the loopback warning wh
   expect(loop.q("move-loopback-warning")).not.toBeNull();
 });
 
+it("the copy card asks for a copy and shows its code; the move card shows none of it and waits", async () => {
+  const CODE = "isomux-move:COPY-c0de-78";
+  const expiresAt = Date.now() + 15 * 60_000;
+  writeAnswers["POST /api/office/move/code"] = {
+    code: CODE,
+    origin: "https://office.example.com",
+    expiresAt,
+    loopbackOrigin: false,
+  } satisfies MintMoveCodeRes;
+  writeAnswers["DELETE /api/office/move"] = { cancelled: true };
+  const m = await mount();
+  const off = (id: string) => (m.q(id) as HTMLButtonElement | null)?.disabled;
+  const card = (kind: "move" | "copy") => ({
+    mint: off(kind === "copy" ? "copy-move-mint" : "move-mint"),
+    cancel: off(kind === "copy" ? "copy-move-out-cancel" : "move-out-cancel"),
+    code: (m.q(`${kind}-out`)?.textContent ?? "").includes(CODE),
+  });
+  const idle = { mint: false, cancel: undefined, code: false };
+  expect([card("move"), card("copy")]).toEqual([idle, idle]);
+
+  outAnswers = [{ state: "code", kind: "copy", expiresAt }];
+  await click(m.q("copy-move-mint"));
+  expect(writesTo("/api/office/move/code").map((w) => w.body)).toEqual([
+    { copy: true },
+  ]);
+  expect([card("move"), card("copy")]).toEqual([
+    { mint: true, cancel: undefined, code: false },
+    { mint: false, cancel: false, code: true },
+  ]);
+
+  await click(m.q("copy-move-out-cancel"));
+  expect(writesTo("/api/office/move").length).toBe(0);
+  outAnswers = [{ state: "none" }];
+  await click(m.q("copy-move-out-cancel"));
+  expect(writesTo("/api/office/move").length).toBe(1);
+  expect([card("move"), card("copy")]).toEqual([idle, idle]);
+  m.view.unmount();
+
+  // The other way round; an office of an earlier release names no kind.
+  outAnswers = [{ state: "paired", pairedAt: 1 }];
+  const paired = await mount();
+  expect(paired.q("move-out-cancel")).not.toBeNull();
+  expect(paired.q("copy-move-out-cancel")).toBeNull();
+  expect(
+    (paired.q("copy-move-mint") as HTMLButtonElement | null)?.disabled,
+  ).toBe(true);
+});
+
+it("the report of a copy names what it starts without, and no sign-ins or services left behind", async () => {
+  const status = moved([]) as Extract<MoveInStatus, { phase: "moved" }>;
+  const left = {
+    excluded: [{ unit: "browser-sessions", entries: 1, bytes: 10 }],
+    secretCount: 2,
+    units: null,
+  };
+  const listed = (m: Awaited<ReturnType<typeof mount>>, id: string) =>
+    [...(m.q(id)?.querySelectorAll("li") ?? [])].map((li) => li.textContent);
+  const paused = (setAside: { file: string; aside: string }[]) => ({
+    schedules: [],
+    apps: [],
+    webhooks: [],
+    setAside,
+  });
+  inAnswers = [
+    {
+      ...status,
+      report: {
+        ...status.report,
+        ...left,
+        copy: {
+          openCodeSkipped: ["opencode/profiles/p1/opencode-v2.db"],
+          paused: paused([
+            { file: "apps/apps.json", aside: "apps/apps.json.corrupt-1" },
+          ]),
+        },
+      },
+    },
+  ];
+  const m = await mount();
+  expect(m.inView()).toBe("report");
+  expect(m.q("move-left-behind")).toBeNull();
+  expect(listed(m, "copy-opencode-skipped")).toEqual([
+    "opencode/profiles/p1/opencode-v2.db",
+  ]);
+  expect(listed(m, "copy-set-aside")).toEqual(["apps/apps.json.corrupt-1"]);
+  m.view.unmount();
+
+  // The same report of a move lists them; a copy with nothing wrong has
+  // neither list.
+  inAnswers = [{ ...status, report: { ...status.report, ...left } }];
+  const move = await mount();
+  expect(move.q("move-left-behind")).not.toBeNull();
+  expect(move.q("copy-opencode-skipped")).toBeNull();
+  move.view.unmount();
+  inAnswers = [
+    {
+      ...status,
+      report: {
+        ...status.report,
+        copy: { openCodeSkipped: [], paused: paused([]) },
+      },
+    },
+  ];
+  const clean = await mount();
+  expect(clean.inView()).toBe("report");
+  expect(clean.q("copy-opencode-skipped")).toBeNull();
+  expect(clean.q("copy-set-aside")).toBeNull();
+});
+
 it("the move-out card polls while paired; a plain error keeps polling, a locked answer reloads the page", async () => {
   jest.useFakeTimers();
   outAnswers = [

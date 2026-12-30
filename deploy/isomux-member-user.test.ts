@@ -619,6 +619,43 @@ describe("a member who came with an office move", () => {
   });
 });
 
+// Task 63490736: a member of a copied office. No home of hers waits, so her
+// enable is a first one: a user of any name. deploy/isomux-member-user-
+// existing.test.ts has the one that takes an existing user.
+describe("a member of a copied office", () => {
+  const copied = () =>
+    answer("info", 200, {
+      ok: true,
+      userId: USER_ID,
+      name: "Alice",
+      role: "member",
+      userName: "isomux-default",
+      osUser: { name: "isomux-recorded", uid: 1501 },
+      state: "isolated",
+      movedIn: true,
+      oldHome: "",
+      copied: true,
+    });
+
+  it.each([
+    ["the recorded name with no --user", [], "isomux-recorded"],
+    ["the name of --user", ["--user", "isomux-other"], "isomux-other"],
+  ])("makes her a new user: %s", (_what, args, name) => {
+    copied();
+    setShimOsUser(name);
+    const result = run("enable", "Alice", ...args);
+    expect([result.code, result.stderr]).toEqual([0, ""]);
+    expect(log()).toContain(
+      `useradd --create-home --user-group --shell /bin/bash ${name}`,
+    );
+    expect(sent("go-on")).toEqual({
+      member: USER_ID,
+      osUser: name,
+      uid: 2001,
+    });
+  });
+});
+
 describe("the runner unit", () => {
   const text = readFileSync(UNIT_FILE, "utf8");
   const value = (key: string) =>

@@ -42,7 +42,10 @@ export type AccessEvent =
   // By an owner, by an owner's agent, or on the host; the undo is the unlock.
   | "office-locked"
   // The first start of an office from a backup copy; there is no undo.
-  | "backup-restored";
+  | "backup-restored"
+  // The first start of a new office from a copy of this one (task 63490736),
+  // tried in the new office; there is no undo. The old office does not change.
+  | "office-copied";
 
 // What a try shows after the event, and again after its undo.
 export type Fate =
@@ -65,30 +68,59 @@ const ENTER_SECRET =
 const notApplicable = (why: string) => ({ is: "notApplicable", why }) as const;
 
 export const ACCESS_ENDS = {
-  session: { "office-locked": gone, "backup-restored": gone },
+  session: {
+    "office-locked": gone,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
   "app-session": {
     "office-locked": endsWith("session"),
     "backup-restored": endsWith("session"),
+    "office-copied": endsWith("session"),
   },
   "live-socket": {
     "office-locked": endsWith("session"),
     "backup-restored": endsWith("session"),
+    "office-copied": endsWith("session"),
   },
   terminal: {
     "office-locked": endsWith("live-socket"),
     "backup-restored": endsWith("live-socket"),
+    "office-copied": endsWith("live-socket"),
   },
   "editor-watch": {
     "office-locked": endsWith("live-socket"),
     "backup-restored": endsWith("live-socket"),
+    "office-copied": endsWith("live-socket"),
   },
-  "sign-in-link": { "office-locked": gone, "backup-restored": gone },
-  "device-link": { "office-locked": gone, "backup-restored": gone },
-  "confirm-link": { "office-locked": gone, "backup-restored": gone },
-  "email-code": { "office-locked": gone, "backup-restored": gone },
+  "sign-in-link": {
+    "office-locked": gone,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
+  "device-link": {
+    "office-locked": gone,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
+  "confirm-link": {
+    "office-locked": gone,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
+  "email-code": {
+    "office-locked": gone,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
   "sign-in-email": {
     "office-locked": held,
     "backup-restored": {
+      is: "stays",
+      why: "The members sign in again with it.",
+      needs: "An owner enters the office's mail account.",
+    },
+    "office-copied": {
       is: "stays",
       why: "The members sign in again with it.",
       needs: "An owner enters the office's mail account.",
@@ -101,43 +133,114 @@ export const ACCESS_ENDS = {
       why: "It names who a member is.",
       needs: ENTER_SECRET,
     },
+    "office-copied": {
+      is: "stays",
+      why: "It names who a member is. Company sign-in starts turned off.",
+      needs: ENTER_SECRET,
+    },
   },
   "setup-key": {
     "office-locked": notApplicable("An office with an owner has none."),
     "backup-restored": notApplicable("An office with an owner has none."),
+    "office-copied": notApplicable("An office with an owner has none."),
   },
-  "api-token": { "office-locked": gone, "backup-restored": gone },
-  "agent-token": { "office-locked": gone, "backup-restored": gone },
-  "run-token": { "office-locked": gone, "backup-restored": gone },
-  "app-token": { "office-locked": held, "backup-restored": gone },
+  "api-token": {
+    "office-locked": gone,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
+  "agent-token": {
+    "office-locked": gone,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
+  "run-token": {
+    "office-locked": gone,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
+  "app-token": {
+    "office-locked": held,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
   app: {
     "office-locked": held,
     "backup-restored": stays("It opens only with a new session."),
+    "office-copied": {
+      is: "held",
+      needs: "The app starts turned off. A member turns it on.",
+    },
   },
-  pairing: { "office-locked": gone, "backup-restored": gone },
-  "pairing-code": { "office-locked": gone, "backup-restored": gone },
-  "move-code": { "office-locked": gone, "backup-restored": gone },
+  pairing: {
+    "office-locked": gone,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
+  "pairing-code": {
+    "office-locked": gone,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
+  "move-code": {
+    "office-locked": gone,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
   schedule: {
     "office-locked": held,
     "backup-restored": stays("The office's work goes on."),
+    "office-copied": { is: "held", needs: "A member turns it on." },
   },
   "scheduled-message": {
     "office-locked": held,
     "backup-restored": stays("The office's work goes on."),
+    "office-copied": gone,
   },
-  webhook: { "office-locked": held, "backup-restored": gone },
-  "chat-bridge": { "office-locked": held, "backup-restored": gone },
-  push: { "office-locked": held, "backup-restored": gone },
-  secret: { "office-locked": held, "backup-restored": gone },
-  "mcp-sign-in": { "office-locked": held, "backup-restored": gone },
-  "engine-sign-in": { "office-locked": held, "backup-restored": gone },
+  webhook: {
+    "office-locked": held,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
+  "chat-bridge": {
+    "office-locked": held,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
+  push: {
+    "office-locked": held,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
+  secret: {
+    "office-locked": held,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
+  "mcp-sign-in": {
+    "office-locked": held,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
+  "engine-sign-in": {
+    "office-locked": held,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
   // In one database with the conversations, which a backup copies without it.
-  "opencode-sign-in": { "office-locked": held, "backup-restored": gone },
+  "opencode-sign-in": {
+    "office-locked": held,
+    "backup-restored": gone,
+    "office-copied": gone,
+  },
   "os-user": {
     "office-locked": notApplicable(
       "Root makes it on the machine; the member rig tests it.",
     ),
     "backup-restored": notApplicable(
+      "Root makes it on the machine; the member rig tests it.",
+    ),
+    "office-copied": notApplicable(
       "Root makes it on the machine; the member rig tests it.",
     ),
   },

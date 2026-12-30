@@ -648,9 +648,9 @@ Cosas que puedes hacer por él:
   "settings.osUser.unfinished":
     "Sus agentes no pueden iniciarse: el traslado de sus archivos a {name} no terminó. Para terminarlo, ejecuta esto en la máquina de la oficina:",
   "settings.osUser.movedIn":
-    "Sus agentes todavía no pueden iniciarse: este miembro llegó con un traslado de la oficina. Para terminar el traslado, ejecuta esto en la máquina de la oficina:",
+    "Sus agentes todavía no pueden iniciarse: su usuario del sistema no está configurado en esta máquina. Ejecuta esto en la máquina de la oficina:",
   "settings.osUser.movedInDisableHint":
-    "Para desactivarlo y borrar los archivos que llegaron con el traslado, ejecuta esto en la máquina de la oficina:",
+    "Para desactivarlo y borrar los archivos suyos que hayan llegado con un traslado de la oficina, ejecuta esto en la máquina de la oficina:",
   "settings.osUser.containerName":
     "Pon el nombre del contenedor de la oficina en lugar de CONTAINER.",
   "settings.osUser.runLocked":
@@ -3149,7 +3149,7 @@ Cosas que puedes hacer por él:
   "asks.action.osUser.hasOne":
     "Este miembro tiene un usuario del sistema. Desactívalo primero.",
   "asks.action.osUser.movedIn":
-    "Este miembro llegó con un traslado de oficina. Desactivar su usuario del sistema borra los archivos trasladados, así que la tarjeta no puede hacerlo.",
+    "El usuario del sistema de este miembro todavía no está configurado en esta máquina. Desactivarlo borra los archivos suyos que hayan llegado con un traslado de la oficina, así que la tarjeta no puede hacerlo.",
   "asks.action.osUser.offHint":
     "Sus agentes volverán a ejecutarse como el usuario del sistema de la oficina. Los chats y los inicios de sesión de sus agentes vuelven.",
   "asks.action.osUser.offShared": "{name} se queda como está para {members}.",
@@ -3461,6 +3461,8 @@ Cosas que puedes hacer por él:
   "apiCall.env.namesUser": "Listar los nombres de las variables de un miembro",
   "apiCall.env.setUser": "Guardar una variable",
   "apiCall.env.removeUser": "Eliminar una variable",
+  "apiCall.copySetup.get": "Ver lo que falta en la copia de la oficina",
+  "apiCall.copySetup.skip": "Omitir un elemento de la copia de la oficina",
   "apiCall.env.namesOffice":
     "Listar los nombres de las variables de la oficina",
   "apiCall.env.setOffice": "Guardar una variable de la oficina",
@@ -4609,11 +4611,11 @@ Cosas que puedes hacer por él:
     "La nueva máquina empezó a copiar esta oficina a las {time}, con los inicios de sesión y los secretos. Cancelar aquí no borra esa copia: cancela también en la nueva máquina.",
   "officeMove.out.locked": "Esta oficina está bloqueada para el traslado.",
   "officeMove.out.cancel": "Cancelar el traslado",
-  "officeMove.in.heading": "Trasladar una oficina aquí",
+  "officeMove.in.heading": "Trasladar o copiar una oficina aquí",
   "officeMove.in.body":
-    "Una copia de otra oficina sustituye a esta. Obtén un código de traslado en la oficina antigua, en Ajustes → Mantenimiento → Trasladar la oficina, y pégalo aquí.",
+    "Otra oficina sustituye a esta. Obtén un código de traslado o de copia en la oficina antigua, en Ajustes → Mantenimiento → Trasladar la oficina, y pégalo aquí.",
   "officeMove.in.blocked":
-    "Solo una oficina nueva puede recibir un traslado. Esta oficina tiene:",
+    "Solo una oficina nueva puede recibir un traslado o una copia. Esta oficina tiene:",
   "officeMove.in.reason.users.one": "{count} miembro más",
   "officeMove.in.reason.users.other": "{count} miembros más",
   "officeMove.in.reason.agents.one": "{count} agente creado aquí",
@@ -4622,7 +4624,7 @@ Cosas que puedes hacer por él:
   "officeMove.in.reason.apps.other": "{count} apps",
   "officeMove.in.reason.tasks.one": "{count} tarea",
   "officeMove.in.reason.tasks.other": "{count} tareas",
-  "officeMove.in.codeLabel": "Código de traslado",
+  "officeMove.in.codeLabel": "Código de traslado o de copia",
   "officeMove.in.start": "Empezar",
   "officeMove.in.from": "Desde {origin}",
   "officeMove.in.boxes": "Oficina antigua: {old}. Esta oficina: {here}.",
@@ -4817,10 +4819,107 @@ Cosas que puedes hacer por él:
   "officeMove.report.unitsPending":
     "Los servicios se restauran en el próximo inicio.",
   "officeMove.report.aside":
-    "La oficina que había aquí antes del traslado está apartada en {path} ({size}).",
+    "La oficina que había aquí antes está apartada en {path} ({size}).",
   "officeMove.report.asideDeleteWarning":
     "Eliminar borra para siempre los archivos de la lista de arriba.",
   "officeMove.report.asideDelete": "Eliminar la oficina apartada",
+  "officeMove.copy.heading": "Copiar esta oficina a otra máquina",
+  "officeMove.copy.stays":
+    "Esta oficina sigue abierta. La copia recibe sus agentes con sus chats, sus miembros, apps, programaciones y tareas.",
+  "officeMove.copy.steps":
+    "Obtén aquí un código de copia y pégalo en Ajustes → Mantenimiento → Trasladar la oficina en la nueva máquina.",
+  "officeMove.copy.what":
+    "No se copian los secretos, los inicios de sesión, los bots ni las carpetas de proyecto de los agentes. Las programaciones, las apps y los webhooks empiezan desactivados.",
+  "officeMove.copy.mint": "Obtener un código de copia",
+  "officeMove.copy.codeLabel": "Código para la copia",
+  "officeMove.copy.codeHint":
+    "Solo se muestra una vez. Úsalo en la nueva máquina antes de las {time}. Cualquiera que lo tenga puede copiar los chats y los archivos de esta oficina.",
+  "officeMove.copy.copyTitle": "Copiar el código",
+  "officeMove.copy.waiting":
+    "Un código de copia espera a la nueva máquina hasta las {time}.",
+  "officeMove.copy.paired": "Emparejada con la nueva máquina.",
+  "officeMove.copy.served":
+    "La nueva máquina empezó a copiar esta oficina a las {time}. Cancelar aquí no borra lo que ya copió: cancela también en la nueva máquina.",
+  "officeMove.copy.cancel": "Cancelar la copia",
+  "officeMove.copy.in.manifest":
+    "La oficina antigua está haciendo una copia de seguridad de la que copiar…",
+  "officeMove.copy.in.finishWarning":
+    "Esto sustituye la oficina de aquí por la copia y la reinicia. La oficina antigua sigue abierta.",
+  "officeMove.copy.in.finish": "Sustituir esta oficina",
+  "officeMove.copy.in.failed": "La copia se detuvo.",
+  "officeMove.copy.report.heading": "Esta oficina es una copia",
+  "officeMove.copy.report.from": "Copiada desde {origin} el {time} por {name}.",
+  "officeMove.copy.report.missing.one": "{count} archivo no se copió:",
+  "officeMove.copy.report.missing.other": "{count} archivos no se copiaron:",
+  "officeMove.copy.report.off":
+    "Las programaciones, las apps y los webhooks de la oficina antigua están desactivados aquí.",
+  "officeMove.copy.report.openCode":
+    "La oficina antigua no pudo hacer una copia de seguridad de estas bases de datos de OpenCode, así que aquí sus chats faltan o son más antiguos:",
+  "officeMove.copy.report.setAside":
+    "Estos archivos de la oficina antigua están dañados, así que la copia empieza sin ellos:",
+  "copySetup.title": "Terminar la copia",
+  "copySetup.intro":
+    "Esta oficina es una copia de otra. Vuelve a configurar lo que no se copió, u omite lo que no necesites.",
+  "copySetup.memory":
+    "Todos los chats están aquí, pero Claude no recuerda los que usaron el inicio de sesión de Claude de la oficina.",
+  "copySetup.empty": "No queda nada por configurar.",
+  "copySetup.office": "Oficina",
+  "copySetup.done": "Hecho",
+  "copySetup.skip": "Omitir",
+  "copySetup.turnOn": "Activar",
+  "copySetup.open": "Abrir {page}",
+  "copySetup.routes": "En la oficina antigua: {routes}",
+  "copySetup.hint.mcp":
+    "Introduce su dirección completa. Solo se copió la primera parte, porque el resto puede contener una clave.",
+  "copySetup.hint.mcpSecret": "Introduce primero el secreto {secret}.",
+  "copySetup.hint.provider": "Vuelve a iniciar sesión.",
+  "copySetup.hint.mail":
+    "Vuelve a introducir la cuenta para que la oficina pueda enviar correo.",
+  "copySetup.hint.company":
+    "Vuelve a introducir el secreto de cliente y actívalo.",
+  "copySetup.hint.bot":
+    "Conecta un bot nuevo. El antiguo sigue respondiendo en la oficina antigua.",
+  "copySetup.hint.whatsapp":
+    "Vuelve a vincular el teléfono. Sus mensajes llegarán entonces a las dos oficinas.",
+  "copySetup.hint.pager":
+    "Vuelve a introducirlo para recibir tus avisos en Discord.",
+  "copySetup.hint.apiToken": "Crea otros nuevos para: {names}",
+  "copySetup.hint.pair": "Vuelve a emparejar: {names}",
+  "copySetup.hint.stillRuns":
+    "También sigue funcionando en la oficina antigua.",
+  "copySetup.hint.webhook":
+    "Aquí tiene una dirección nueva y un secreto nuevo. Actívalo para verlos.",
+  "copySetup.hint.folder":
+    "Esta carpeta no está en esta máquina. Cópiala aquí, o da otra carpeta a estos agentes: {names}",
+  "copySetup.hint.osUser":
+    "Sus agentes no pueden iniciarse hasta que su usuario del sistema esté configurado aquí. Después vuelven a iniciar sesión en sus proveedores de modelos.",
+  "copySetup.hookAddress":
+    "Pega esta dirección y el secreto de abajo en el servicio que llama al webhook:",
+  "copySetup.hookSecret":
+    "Puedes volver a verlo en Automatizaciones → Webhooks.",
+  "copySetup.members": "Otros miembros",
+  "copySetup.left.one": "{count} cosa por configurar",
+  "copySetup.left.other": "{count} cosas por configurar",
+  "copySetup.cut":
+    "La oficina antigua tenía demasiados nombres para esta lista, así que faltan algunos.",
+  "copySetup.kind.secret": "Secreto",
+  "copySetup.kind.variable": "Variable",
+  "copySetup.kind.mcpServer": "Servidor MCP",
+  "copySetup.kind.provider": "Proveedor de modelos",
+  "copySetup.kind.mail": "Cuenta de correo",
+  "copySetup.kind.companySignIn": "Inicio de sesión de empresa",
+  "copySetup.kind.discordBot": "Bot de Discord",
+  "copySetup.kind.telegramBot": "Bot de Telegram",
+  "copySetup.kind.whatsapp": "WhatsApp",
+  "copySetup.kind.pagerWebhook": "Webhook de Discord para avisos",
+  "copySetup.kind.webhook": "Webhook",
+  "copySetup.kind.apiToken": "Tokens de API",
+  "copySetup.kind.browser": "Navegadores",
+  "copySetup.kind.computer": "Ordenadores",
+  "copySetup.kind.schedule": "Programación",
+  "copySetup.kind.app": "App",
+  "copySetup.kind.folder": "Carpeta",
+  "copySetup.kind.osUser": "Usuario del sistema",
   "moveSwap.title": "traslado detenido",
   "moveSwap.heading": "El traslado a esta oficina se detuvo a medias",
   "moveSwap.body":

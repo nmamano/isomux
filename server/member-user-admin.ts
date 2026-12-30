@@ -45,6 +45,7 @@ import {
   memberOsUserState,
   membersOnOsUser,
   OS_USER_NAME_PATTERN,
+  recordCopiedMember,
   recordMemberOsUser,
   type MemberOsUserOrigin,
 } from "./member-os-users.ts";
@@ -543,7 +544,11 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
       ...(state.kind === "broken" ? { reason: state.reason } : {}),
       onUser,
       ...(state.kind === "isolated" && state.movedIn
-        ? { movedIn: true, oldHome: state.movedIn.home }
+        ? {
+            movedIn: true,
+            oldHome: state.movedIn.home,
+            ...(state.movedIn.copied ? { copied: true } : {}),
+          }
         : {}),
     });
   }
@@ -591,7 +596,7 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
         return refusal(
           409,
           "moved_in",
-          `${user.name} came with an office move and has no runner here; run enable, or disable with --delete-moved-home to delete their moved home`,
+          `the OS user of ${user.name} is not set up on this machine yet; run enable, or disable with --delete-moved-home, which also deletes any home of theirs that came with an office move`,
         );
       goingOn.add(user.id);
       if (osUserName !== null) busyOsUsers.add(osUserName);
@@ -743,7 +748,11 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
   const state = memberOsUserState(user.id);
   if (state.kind === "broken")
     return refusal(409, "broken_record", state.reason);
-  if (state.kind === "isolated" && state.osUser.name !== osUser.name)
+  // Task 63490736: she came with a copy of an office. She gets a new user
+  // here, of any name, and has no place job.
+  const copied =
+    state.kind === "isolated" && state.movedIn?.copied ? state.osUser : null;
+  if (state.kind === "isolated" && !copied && state.osUser.name !== osUser.name)
     return refusal(
       409,
       "already_isolated",
@@ -783,7 +792,7 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
       "move_in_progress",
       `the files of ${user.name} are moving; wait for that go-on to answer`,
     );
-  if (state.kind === "isolated" && state.movedIn)
+  if (state.kind === "isolated" && state.movedIn && !copied)
     return startPlace(user.id, osUser, state.movedIn.home);
   goingOn.add(user.id);
   busyOsUsers.add(osUser.name);
@@ -800,6 +809,7 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
             ...(state.rootCapable ? { rootCapable: true as const } : {}),
           }
         : {},
+      copied,
     );
   } finally {
     endCall(user.id, osUser.name);
@@ -1064,8 +1074,9 @@ function notTaken(userId: string, reason: string): Response {
   });
 }
 
-// A refusal of a moved-in member's go-on before her new uid is recorded:
-// no `kept`, so the root command undoes the user it made (D1).
+// A refusal of a moved-in member's go-on before her new uid is recorded, or
+// of a copied member's go-on: no `kept`, so the root command undoes the user it
+// made (D1).
 function movedInRefusal(reason: string): Response {
   return json(200, { ok: false, ready: false, reason });
 }
@@ -1292,13 +1303,18 @@ async function goOn(
   // that fails writes back.
   origin: MemberOsUserOrigin,
   oldOrigin: MemberOsUserOrigin,
+  // Task 63490736: the user in the record of a member of a copied office. A
+  // go-on that fails writes that record back, and answers with no `kept`: the
+  // root command removes the user it made, and the member still waits.
+  copied: { name: string; uid: number } | null,
 ): Promise<Response> {
+  const refused = (reason: string) =>
+    copied ? movedInRefusal(reason) : notTaken(userId, reason);
   try {
     await holdAgents(userId);
   } catch (error) {
     releaseAgents(userId);
-    return notTaken(
-      userId,
+    return refused(
       `cannot stop the member's agents: ${(error as Error).message}`,
     );
   }
@@ -1307,17 +1323,14 @@ async function goOn(
     plan = deps.planMove(userId, deps.memberAgents(userId));
   } catch (error) {
     releaseAgents(userId);
-    return notTaken(
-      userId,
-      `cannot plan the file move: ${(error as Error).message}`,
-    );
+    return refused(`cannot plan the file move: ${(error as Error).message}`);
   }
   let left: LeftApp[];
   try {
     left = await deps.appsLeave(userId);
   } catch (error) {
     releaseAgents(userId);
-    return notTaken(userId, (error as Error).message);
+    return refused((error as Error).message);
   }
   markMemberMoving(userId);
   let staged: StagedMove | null = null;
@@ -1334,6 +1347,9 @@ async function goOn(
       if (made) {
         forgetMemberHost(userId);
         forgetMemberOsUser(userId);
+      } else if (copied) {
+        forgetMemberHost(userId);
+        recordCopiedMember(userId, copied);
       } else
         recordMemberOsUser(
           userId,
@@ -1349,7 +1365,7 @@ async function goOn(
     // Back on the host they left.
     deps.appsArrive(userId, left);
     releaseAgents(userId);
-    return notTaken(userId, reasonWithPrivateApps(reason, left));
+    return refused(reasonWithPrivateApps(reason, left));
   };
   // The record says the files move until they have: an office that stops
   // before then keeps the member not ready until enable runs again.
@@ -1365,13 +1381,20 @@ async function goOn(
   forgetMemberCodeVerdicts(osUser.uid);
   const end = Date.now() + deps.connectWaitMs;
   let connected = false;
-  for (;;) {
-    if (await deps.connect(userId)) {
-      connected = true;
-      break;
+  try {
+    for (;;) {
+      if (await deps.connect(userId)) {
+        connected = true;
+        break;
+      }
+      if (Date.now() >= end) break;
+      await new Promise((r) => setTimeout(r, deps.connectPollMs));
     }
-    if (Date.now() >= end) break;
-    await new Promise((r) => setTimeout(r, deps.connectPollMs));
+  } catch (error) {
+    // A copied member's record must not stay on the user that the root command
+    // removes now.
+    if (!copied) throw error;
+    return fail((error as Error).message);
   }
   if (!connected)
     return fail(memberHostRefusal(userId) ?? "the runner did not connect");

@@ -9,8 +9,8 @@
         "wait_until_gone": "fe0dff523e11b6713a0f61f83721cd65209c295a42af2edd71840b3920f59071",
         "close_reopened": "2bf71accebb90551723090ba2111339cb49f0c5355d0b75063346dfb813fdec3",
         "check_existing_user": "97a9d8798fb16a311de40d078c5810af98435b67c26fbe3c75aec2ec106d53e7",
-        "enable_existing": "f6ac664ff860c1b27cbdd590e25ab2f5cd6ae4302d5cac7b7fb3564573893ae9",
-        "enable": "0e884c158a65a2ad1dc42896ed3b042c2ab28100ef040a95924ee2130d3f6421",
+        "enable_existing": "2a94b7f1b758684e8433007928847cb3cbbae3e61a7906e281201acca6aae3ed",
+        "enable": "f4384e5724eb7031e087be5f736e03eb253a5c3f2752f53e518a27e86e679d5f",
         "resume": "cfa259fd126fd4562b865c3345039418232077d8dee176fa484dc2fc0cc9ed2d",
         "reopen": "b2059f4920101ff42cec4b930cdc9c8edea50a992b0d0eb2c29a50ff028d5c6f",
         "prepare": "6477e6b3e17491cc664e36be846e611950bc94a9c8c17990c756550b22bc3330",
@@ -86,7 +86,7 @@
       "path": "server/identity/member-reach.ts",
       "symbols": {
         "MEMBER_REACH": "950320f55b61ca9ac5844623e9823d5ec33364a0dac9a1182f0d4f78352364d7",
-        "REACH_TABLE": "05857c0034c1ccc8dcff1aabeb84a35b04c6f9337db42c62406aa88743e2495d",
+        "REACH_TABLE": "ece4292fd11923b0dcccf2e2f4589226e44393f419edbdb84a88526d62be9f86",
         "reachRuleRefusal": "5dce77f1f3c52fc406a736fff0b4fc89e5db7c86a45a771ef3f094077db1d663",
         "memberReachRefusal": "144cd3dff7914dd232ab6a937230dc5897f1d65a09f445eeb1673c46d968c0d3",
         "agentReachRefusal": "4af112cc793507807cbae89dc6a19065c227d31cf5d5fba7f95c49ea673199b8"
@@ -134,7 +134,7 @@
     {
       "path": "server/member-user-admin.ts",
       "symbols": {
-        "handleVerb": "6f6b5da3fcbef55c4ed637cfc03b5e1dfa7bf6ab454122f8163fb65303089e12",
+        "handleVerb": "57656384840631da454a81e39c166cc5a52882eaba6d62c0b52eda42dc4a5823",
         "disableMove": "de503815c01237673312481e246aa07be2108f442c8c508855d997d0d51e1412"
       }
     },

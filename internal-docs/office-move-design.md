@@ -269,12 +269,51 @@ Her agent-made user units are listed through her runner as the office's are (her
 - `tree-in`: the office walks the moved home with lstat (a link as its text) and streams u32-length frames: a header `{p, t, mode, mtime, size, l?}`, a file's bytes in non-empty data frames, a zero-length frame at the end. A file that gives fewer bytes than its header fails the place. A runner that stops reading fails it after 60 s; `tree-place` must answer within 5 min. Her runner writes into `.isomux-agent/.move-in/tree-<nonce>/` (exclusive, no link followed, parents made by the same call, no setuid or setgid, her own locations and `.move-in` refused) after a free-space check, and first removes `tree-*` folders a crashed call left. Folders are made u+rwx.
 - `tree-place`: each entry absent in her home is renamed in; a folder on both sides merges one level down; else the entry in the home goes to `tree-<nonce>-replaced/` and the moved one goes in (the home is new, so a replaced entry is the skeleton). A link in the home is never entered. Then each folder gets its mode and mtime, deepest first, and both staging folders go.
 
+## The copy (task 63490736)
+
+A copy gives a new office the old office's work while the old office stays open. It uses the move's code, pairing, pull, stage and swap. The files come from a backup copy (`server/backup.ts`), so no sign-in and no secret is in them.
+
+### The old office
+
+- `POST /api/office/move/code {copy: true}` mints a code of kind `copy`: `kind: "copy"` in `office-move.json` (absent: a move). The redeem answer carries the kind. `POST /api/move/preflight` and `/lock` answer 409 `copy_only`, and `markMoveLocked` refuses the state too, so a copy can never lock the office.
+- `POST /api/move/manifest` first gets the backup copy (`copyOf`, `server/move-pull-boot.ts`), inside the job, so its status stays `running`. `backupForCopy` waits for a run in progress, then runs a new backup, due or not: an earlier one would lack the newest work. The run counts in the retention.
+- `copySource` in the `paired` state names the backup copy, so every retry of the pairing reads the same files, also after a restart. The prune keeps it beside the copies that the setting keeps (`pinnedCopySource`) until the pairing ends. When it is gone, a batch answers 409 `copy_gone`, and the next manifest makes a new one.
+- The pull has its own scope (`server/office-copy-scope.ts`), relative to the state root in the backup copy, and never reads the home. It leaves out the backup's exclusions a second time (a copy of an older release can hold more), the sign-in files, the files bound to the old address, the office id and the setup key. OpenCode databases are in: the backup wrote them without their sign-ins. Nothing writes to these files, so a SQLite file goes as plain bytes, in ranges.
+- The ready answer adds `copy: {setup, openCodeSkipped}`. `setup` (`server/office-copy-setup.ts`) names what the copy leaves out, from the live stores: names and shapes, never a value, and only the origin of an MCP server's address. It is cut to 700 KB, and `cut` names the lists that lost entries.
+- `POST /api/move/done` deletes the state file. The office does not change.
+- The audit rows are the move's: `office.pairMove`, `office.movePulled`, `office.moveDone`.
+
+### The new office
+
+- The same refusals as a move: a new office, the same home path and state root, the same release or newer, `Restart=always`.
+- Phases: `waiting`, `manifest`, `pulling`, `checking`, `staged` or `incomplete`, `finishing`, `swapping`. No preflight, no confirm, no live pass. `lockedAt` is null and `oldOfficeLocked` false in each.
+- The stage holds the files at their place in the home (`stage/<state root>`), so the swap works as for a move.
+- Finish goes on when the old office does not answer `done`: the whole copy is here, and the pairing ends by itself.
+
+### The swap of a copy
+
+- The plan enters only the state root. The rest of the home stays, and so do the backups: the two offices may share a backup folder.
+- `copyKeepsFresh` keeps what a person entered in the new office before the copy (`keepFresh` in `COPY_UNITS`, `server/office-copy-units.ts`), its sign-ins, the files bound to its address, its office id and the move's own files. Everything else of its state root goes aside. An OpenCode database goes aside with its side files. The entries of `provider-account-state.json` for the new office's own members stay, so a provider sign-in made there is still in use.
+- `COPY_UNITS` has one answer per credential store: what the page asks for in its place, or why it asks for nothing.
+- The pause (`server/office-copy-pause.ts`) runs before any state module loads. It first writes `<state>/copy-setup.json` (0600) with the setup and what was on, then turns off every schedule, app and webhook and company sign-in, and deletes the queued and scheduled messages, the turns in flight and the resumes after a usage limit. The message log's waiting rows end as `refused`, reason `restart`: the old office has those messages. A file that does not parse is set aside and named in the report. Each missing secret comes back with no value; a secret with the same name in the new office stays.
+- A member with their own OS user gets `movedIn: {home: "", copied: true}`: their agents wait for the enable command, and never run as the office user. `info` says `copied`, so both enable commands take a user of any name, the recorded one by default. Its go-on is the first enable's, with no place job. A go-on that fails writes this record back.
+
+### The page "Finish the copy"
+
+- `server/office-copy-rows.ts` compares `copy-setup.json` with this office (`CopyLive`, wired in `server/office-copy-wiring.ts`), purely: a row is open while the thing is missing here. Most of this office's side is `collectCopySetup` again, over the new state root. The Claude and Codex sign-ins come from `ProviderAccountManager.signedIn`, through the member's host. A store that does not read closes no row.
+- A row that was done or skipped once goes in `closed` and never comes back. `skipped` is a part of it: a bot ends one row, and a skipped row used no bot. The first read adds `folders` (the agents' folders that are not here) and `osUsers`, so a folder deleted later brings no row.
+- `server/office-copy-page.ts` answers `GET /api/copy-setup` and `POST /api/copy-setup/skip {id}`. A member sees their own rows; an owner also the office's, and how many each other member has left. A schedule, app or webhook of nobody is the office's. A read closes what is done for everyone. Reads and skips run one at a time. With no file, or with no open row, it reads nothing else.
+- A Privileged agent reads and skips its manager's rows.
+- An OpenCode sign-in of a member with their own OS user is in a database that the office cannot read: that row ends only with Skip.
+- `ui/components/CopySetupPane.tsx` (data: `ui/copy-setup.ts`) is in the Settings menu while the viewer has something left. A secret, a variable and an MCP server's address are typed in the row; the rest links to its form. A done row stays in its place until the next visit, and a webhook's new address and secret with it.
+
 ## The Settings pane (slice 2c-2)
 
 Settings > Housekeeping > Move office, owners only, on Hosted too: `ui/components/OfficeMovePane.tsx`, with its logic in `ui/office-move.ts`. The wire types of the move routes are in `shared/office-move.ts`.
 
 - Two cards. The move-out card mints the code and shows it once (in memory only, never stored), with a warning when its origin is loopback, then the code's expiry or the pairing, and a cancel. The move-in card shows the status by phase: the start form (or the blocker), the old office's preflight with Lock and Check again, the copy's progress, the check with Finish (and "finish without these files" on an incomplete copy), a failure with Try again, the restart, and the report with the delete of the aside folder.
 - Members with their own OS user (5c-3): the confirm card lists each member with the old office's block (its reason only, never its detail) and this office's check (`membersHere`, from its fields only), and Lock waits until both clear every listed member and no check names another (`lockAllowed`, never looser than the server's lock); a pre-5c-1 old office, which sends names only, keeps Lock off. The card polls while a check here blocks, in confirm and after a `member_homes_blocked` failure, which lists the members in place of the message. The report lists each member with her enable command.
+- A third card mints the code of a copy (`OutCards`: both cards share one status, and the button of one is off while the other has a code or a pairing). The move-in card takes both codes. The report of a copy has no "left behind" list; it names the OpenCode databases that the backup could not clean and the files set aside, and opens the page above.
 - The move-in card comes first on a new office and whenever a move-in runs or is done.
 - `GET /api/office/move-in` in phase `none` carries `blocker`: the start's own refusal before the redeem (`startBlocker`: not fresh, the restart policy, the state root), so the owner sees it before minting a code. Every phase from `preflight` on carries `oldOfficeLocked` (the cancel's own expression), and `moved` carries `asidePath`.
 - The routes emit nothing, so each card polls while something runs (move-in 2 s, move-out 5 s). An answer with `X-Isomux-Locked` (`ApiError.locked`) reloads the page: the old office after its lock shows the MOVE page, and a failed swap shows its page with Try again. Through the restart after Finish, poll errors are silent; after 5 min with no answer the card says the office has not come back and offers a reload.

@@ -648,9 +648,9 @@ Coses que pots fer per ell:
   "settings.osUser.unfinished":
     "Els seus agents no es poden iniciar: el trasllat dels seus fitxers a {name} no va acabar. Per acabar-lo, executa això a la màquina de l'oficina:",
   "settings.osUser.movedIn":
-    "Els seus agents encara no es poden iniciar: aquest membre va arribar amb un trasllat de l'oficina. Per acabar el trasllat, executa això a la màquina de l'oficina:",
+    "Els seus agents encara no es poden iniciar: el seu usuari del sistema no està configurat en aquesta màquina. Executa això a la màquina de l'oficina:",
   "settings.osUser.movedInDisableHint":
-    "Per desactivar-lo i esborrar els fitxers que van arribar amb el trasllat, executa això a la màquina de l'oficina:",
+    "Per desactivar-lo i esborrar els fitxers seus que hagin arribat amb un trasllat de l'oficina, executa això a la màquina de l'oficina:",
   "settings.osUser.containerName":
     "Posa el nom del contenidor de l'oficina en lloc de CONTAINER.",
   "settings.osUser.runLocked":
@@ -3149,7 +3149,7 @@ Coses que pots fer per ell:
   "asks.action.osUser.hasOne":
     "Aquest membre té un usuari del sistema. Desactiva'l primer.",
   "asks.action.osUser.movedIn":
-    "Aquest membre va venir amb un trasllat d'oficina. Desactivar el seu usuari del sistema esborra els fitxers traslladats, així que la targeta no ho pot fer.",
+    "L'usuari del sistema d'aquest membre encara no està configurat en aquesta màquina. Desactivar-lo esborra els fitxers seus que hagin arribat amb un trasllat de l'oficina, així que la targeta no ho pot fer.",
   "asks.action.osUser.offHint":
     "Els seus agents tornaran a executar-se com l'usuari del sistema de l'oficina. Els xats i els inicis de sessió dels seus agents tornen.",
   "asks.action.osUser.offShared": "{name} es queda com està per a {members}.",
@@ -3459,6 +3459,8 @@ Coses que pots fer per ell:
   "apiCall.env.namesUser": "Llistar els noms de les variables d'un membre",
   "apiCall.env.setUser": "Desar una variable",
   "apiCall.env.removeUser": "Suprimir una variable",
+  "apiCall.copySetup.get": "Veure el que falta a la còpia de l'oficina",
+  "apiCall.copySetup.skip": "Ometre un element de la còpia de l'oficina",
   "apiCall.env.namesOffice": "Llistar els noms de les variables de l'oficina",
   "apiCall.env.setOffice": "Desar una variable de l'oficina",
   "apiCall.env.removeOffice": "Suprimir una variable de l'oficina",
@@ -4616,11 +4618,11 @@ Coses que pots fer per ell:
     "La màquina nova va començar a copiar aquesta oficina a les {time}, amb els inicis de sessió i els secrets. Cancel·lar aquí no esborra aquesta còpia: cancel·la també a la màquina nova.",
   "officeMove.out.locked": "Aquesta oficina està bloquejada per al trasllat.",
   "officeMove.out.cancel": "Cancel·lar el trasllat",
-  "officeMove.in.heading": "Traslladar una oficina aquí",
+  "officeMove.in.heading": "Traslladar o copiar una oficina aquí",
   "officeMove.in.body":
-    "Una còpia d'una altra oficina substitueix aquesta. Obtén un codi de trasllat a l'oficina antiga, a Configuració → Manteniment → Traslladar l'oficina, i enganxa'l aquí.",
+    "Una altra oficina substitueix aquesta. Obtén un codi de trasllat o de còpia a l'oficina antiga, a Configuració → Manteniment → Traslladar l'oficina, i enganxa'l aquí.",
   "officeMove.in.blocked":
-    "Només una oficina nova pot rebre un trasllat. Aquesta oficina té:",
+    "Només una oficina nova pot rebre un trasllat o una còpia. Aquesta oficina té:",
   "officeMove.in.reason.users.one": "{count} membre més",
   "officeMove.in.reason.users.other": "{count} membres més",
   "officeMove.in.reason.agents.one": "{count} agent creat aquí",
@@ -4629,7 +4631,7 @@ Coses que pots fer per ell:
   "officeMove.in.reason.apps.other": "{count} apps",
   "officeMove.in.reason.tasks.one": "{count} tasca",
   "officeMove.in.reason.tasks.other": "{count} tasques",
-  "officeMove.in.codeLabel": "Codi de trasllat",
+  "officeMove.in.codeLabel": "Codi de trasllat o de còpia",
   "officeMove.in.start": "Començar",
   "officeMove.in.from": "Des de {origin}",
   "officeMove.in.boxes": "Oficina antiga: {old}. Aquesta oficina: {here}.",
@@ -4823,10 +4825,106 @@ Coses que pots fer per ell:
   "officeMove.report.unitsPending":
     "Els serveis es restauren a la propera inicialització.",
   "officeMove.report.aside":
-    "L'oficina que hi havia aquí abans del trasllat està apartada a {path} ({size}).",
+    "L'oficina que hi havia aquí abans està apartada a {path} ({size}).",
   "officeMove.report.asideDeleteWarning":
     "Eliminar esborra per sempre els fitxers de la llista de dalt.",
   "officeMove.report.asideDelete": "Eliminar l'oficina apartada",
+  "officeMove.copy.heading": "Copiar aquesta oficina a una altra màquina",
+  "officeMove.copy.stays":
+    "Aquesta oficina continua oberta. La còpia rep els seus agents amb els seus xats, els seus membres, apps, programacions i tasques.",
+  "officeMove.copy.steps":
+    "Obtén aquí un codi de còpia i enganxa'l a Configuració → Manteniment → Traslladar l'oficina a la màquina nova.",
+  "officeMove.copy.what":
+    "No es copien els secrets, els inicis de sessió, els bots ni les carpetes de projecte dels agents. Les programacions, les apps i els webhooks comencen desactivats.",
+  "officeMove.copy.mint": "Obtenir un codi de còpia",
+  "officeMove.copy.codeLabel": "Codi per a la còpia",
+  "officeMove.copy.codeHint":
+    "Només es mostra una vegada. Fes-lo servir a la màquina nova abans de les {time}. Qualsevol que el tingui pot copiar els xats i els fitxers d'aquesta oficina.",
+  "officeMove.copy.copyTitle": "Copiar el codi",
+  "officeMove.copy.waiting":
+    "Un codi de còpia espera la màquina nova fins a les {time}.",
+  "officeMove.copy.paired": "Aparellada amb la màquina nova.",
+  "officeMove.copy.served":
+    "La màquina nova va començar a copiar aquesta oficina a les {time}. Cancel·lar aquí no esborra el que ja ha copiat: cancel·la també a la màquina nova.",
+  "officeMove.copy.cancel": "Cancel·lar la còpia",
+  "officeMove.copy.in.manifest":
+    "L'oficina antiga està fent una còpia de seguretat de la qual copiar…",
+  "officeMove.copy.in.finishWarning":
+    "Això substitueix l'oficina d'aquí per la còpia i la reinicia. L'oficina antiga continua oberta.",
+  "officeMove.copy.in.finish": "Substituir aquesta oficina",
+  "officeMove.copy.in.failed": "La còpia s'ha aturat.",
+  "officeMove.copy.report.heading": "Aquesta oficina és una còpia",
+  "officeMove.copy.report.from":
+    "Copiada des de {origin} el {time} per {name}.",
+  "officeMove.copy.report.missing.one": "{count} fitxer no s'ha copiat:",
+  "officeMove.copy.report.missing.other": "{count} fitxers no s'han copiat:",
+  "officeMove.copy.report.off":
+    "Les programacions, les apps i els webhooks de l'oficina antiga estan desactivats aquí.",
+  "officeMove.copy.report.openCode":
+    "L'oficina antiga no ha pogut fer una còpia de seguretat d'aquestes bases de dades d'OpenCode, de manera que aquí els seus xats falten o són més antics:",
+  "officeMove.copy.report.setAside":
+    "Aquests fitxers de l'oficina antiga estan malmesos, de manera que la còpia comença sense ells:",
+  "copySetup.title": "Acabar la còpia",
+  "copySetup.intro":
+    "Aquesta oficina és una còpia d'una altra. Torna a configurar el que no s'ha copiat, o omet el que no necessitis.",
+  "copySetup.memory":
+    "Tots els xats són aquí, però Claude no recorda els que van fer servir l'inici de sessió de Claude de l'oficina.",
+  "copySetup.empty": "No queda res per configurar.",
+  "copySetup.office": "Oficina",
+  "copySetup.done": "Fet",
+  "copySetup.skip": "Omet",
+  "copySetup.turnOn": "Activa",
+  "copySetup.open": "Obre {page}",
+  "copySetup.routes": "A l'oficina antiga: {routes}",
+  "copySetup.hint.mcp":
+    "Introdueix la seva adreça completa. Només se n'ha copiat la primera part, perquè la resta pot contenir una clau.",
+  "copySetup.hint.mcpSecret": "Introdueix primer el secret {secret}.",
+  "copySetup.hint.provider": "Torna a iniciar sessió.",
+  "copySetup.hint.mail":
+    "Torna a introduir el compte perquè l'oficina pugui enviar correu.",
+  "copySetup.hint.company": "Torna a introduir el secret de client i activa'l.",
+  "copySetup.hint.bot":
+    "Connecta un bot nou. L'antic encara respon a l'oficina antiga.",
+  "copySetup.hint.whatsapp":
+    "Torna a vincular el telèfon. Els seus missatges arribaran llavors a les dues oficines.",
+  "copySetup.hint.pager":
+    "Torna'l a introduir per rebre els teus avisos a Discord.",
+  "copySetup.hint.apiToken": "Crea'n de nous per a: {names}",
+  "copySetup.hint.pair": "Torna a aparellar: {names}",
+  "copySetup.hint.stillRuns": "També continua funcionant a l'oficina antiga.",
+  "copySetup.hint.webhook":
+    "Aquí té una adreça nova i un secret nou. Activa'l per veure'ls.",
+  "copySetup.hint.folder":
+    "Aquesta carpeta no és en aquesta màquina. Copia-la aquí, o dona una altra carpeta a aquests agents: {names}",
+  "copySetup.hint.osUser":
+    "Els seus agents no es poden iniciar fins que el seu usuari del sistema estigui configurat aquí. Després tornen a iniciar sessió als seus proveïdors de models.",
+  "copySetup.hookAddress":
+    "Enganxa aquesta adreça i el secret de sota al servei que crida el webhook:",
+  "copySetup.hookSecret":
+    "El pots tornar a veure a Automatitzacions → Webhooks.",
+  "copySetup.members": "Altres membres",
+  "copySetup.left.one": "{count} cosa per configurar",
+  "copySetup.left.other": "{count} coses per configurar",
+  "copySetup.cut":
+    "L'oficina antiga tenia massa noms per a aquesta llista, així que en falten alguns.",
+  "copySetup.kind.secret": "Secret",
+  "copySetup.kind.variable": "Variable",
+  "copySetup.kind.mcpServer": "Servidor MCP",
+  "copySetup.kind.provider": "Proveïdor de models",
+  "copySetup.kind.mail": "Compte de correu",
+  "copySetup.kind.companySignIn": "Inici de sessió d'empresa",
+  "copySetup.kind.discordBot": "Bot de Discord",
+  "copySetup.kind.telegramBot": "Bot de Telegram",
+  "copySetup.kind.whatsapp": "WhatsApp",
+  "copySetup.kind.pagerWebhook": "Webhook de Discord per a avisos",
+  "copySetup.kind.webhook": "Webhook",
+  "copySetup.kind.apiToken": "Tokens d'API",
+  "copySetup.kind.browser": "Navegadors",
+  "copySetup.kind.computer": "Ordinadors",
+  "copySetup.kind.schedule": "Programació",
+  "copySetup.kind.app": "App",
+  "copySetup.kind.folder": "Carpeta",
+  "copySetup.kind.osUser": "Usuari del sistema",
   "moveSwap.title": "trasllat aturat",
   "moveSwap.heading": "El trasllat a aquesta oficina s'ha aturat a mitges",
   "moveSwap.body":

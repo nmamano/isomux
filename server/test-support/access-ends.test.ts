@@ -8,8 +8,17 @@
 // refusal is never that of a try that no longer fits the office. Zero LLM.
 
 import { afterEach, beforeAll, expect, it } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import {
   ACCESS_ENDS,
   type AccessEvent,
@@ -27,6 +36,10 @@ import {
   writeStateMarker,
 } from "../lockdown.ts";
 import { MOVE_STATE_FILE } from "../office-move.ts";
+import { pauseCopiedOffice } from "../office-copy-pause.ts";
+import { createCopyScope } from "../office-copy-scope.ts";
+import { collectCopySetup } from "../office-copy-setup.ts";
+import { moveScope } from "../office-move-scope.ts";
 import { applyLockEffects } from "../locked-office.ts";
 import * as managers from "../office-managers.ts";
 import { lockStopStep } from "../office-lockdown-route.ts";
@@ -446,6 +459,13 @@ const MAKERS: Record<AccessKind, Maker[] | string> = {
             const { state } = o.srv.appSupervisor.states([name]).get(name)!;
             return state === "running" ? "open" : state;
           },
+          again: async () =>
+            void (await ok(
+              api(o.srv, `/api/apps/${name}/start`, {
+                method: "POST",
+                session: o.owner.rawSessionId,
+              }),
+            )),
         };
       },
     },
@@ -486,7 +506,13 @@ const MAKERS: Record<AccessKind, Maker[] | string> = {
       make: async (o) => {
         const text = aLine();
         const job = schedule(o, o.anna, text);
-        return work(lines(o, text), async () => nextSlot(job.id, o.tick));
+        return {
+          ...work(lines(o, text), async () => nextSlot(job.id, o.tick)),
+          again: async () =>
+            void (await ok(
+              asAnna(o, "PATCH", `/api/cronjobs/${job.id}`, { enabled: true }),
+            )),
+        };
       },
     },
   ],
@@ -724,7 +750,49 @@ const TRIGGERS: Trigger[] = [
       });
     },
   },
+  {
+    // The pull and the swap: office-copy.test.ts.
+    name: "the first start of a new office from a copy of this one",
+    event: "office-copied",
+    moveBy: pairedMove,
+    fire: async (o) => {
+      copy = await backupCopy();
+      const setup = collectCopySetup({
+        stateRoot: STATE_ROOT,
+        madeBy: idOf("Morgan"),
+      });
+      const taken = takenByACopy(copy.root);
+      await o.srv.stop();
+      await comesBack(o, {
+        appSupervisor: createFakeAppSupervisor(),
+        beforeBoot: () => {
+          restoreFromCopy(taken);
+          pauseCopiedOffice({ stateRoot: STATE_ROOT, setup, now: new Date() });
+        },
+      });
+    },
+  },
 ];
+
+// What the copy's scope takes of a backup, as a folder of its own.
+function takenByACopy(root: string): string {
+  const base = mkdtempSync(join(tmpdir(), "office-copied-"));
+  undo.push(() => rmSync(base, { recursive: true, force: true }));
+  const out = join(base, basename(root));
+  const scope = createCopyScope(root);
+  const visit = (at: string) => {
+    mkdirSync(join(out, at), { recursive: true });
+    for (const d of readdirSync(join(root, at), { withFileTypes: true })) {
+      const rel = at ? `${at}/${d.name}` : d.name;
+      const kind = d.isDirectory() ? "dir" : d.isFile() ? "file" : "other";
+      if (!moveScope(scope, rel, kind).in) continue;
+      if (kind === "dir") visit(rel);
+      else writeFileSync(join(out, rel), readFileSync(join(root, rel)));
+    }
+  };
+  visit("");
+  return out;
+}
 
 // ---- The table against the office ----
 
@@ -835,14 +903,20 @@ it.each(TRIGGERS.map((t) => [t.name, t] as const))(
 // and each engine. What the two lists do to a store must agree with the table.
 const topOf = (path: string) => path.split("/")[0];
 const MOVED_ASIDE = QUARANTINED_FILES.map(topOf);
+const LEFT_BY_A_BACKUP = BACKUP_EXCLUSIONS.flatMap((e) =>
+  e.archivePatterns("root"),
+)
+  .filter((pattern) => pattern.startsWith("root/"))
+  .map((pattern) => topOf(pattern.slice("root/".length)));
 const LISTS: Record<AccessEvent, ReadonlySet<string>> = {
   // A lock ends a move by itself (killMoveForLockdown).
   "office-locked": new Set([...MOVED_ASIDE, MOVE_STATE_FILE]),
-  "backup-restored": new Set([
+  "backup-restored": new Set([...MOVED_ASIDE, ...LEFT_BY_A_BACKUP]),
+  // The pause deletes the messages for later (office-copy-pause.ts).
+  "office-copied": new Set([
     ...MOVED_ASIDE,
-    ...BACKUP_EXCLUSIONS.flatMap((e) => e.archivePatterns("root"))
-      .filter((pattern) => pattern.startsWith("root/"))
-      .map((pattern) => topOf(pattern.slice("root/".length))),
+    ...LEFT_BY_A_BACKUP,
+    "scheduled-messages.json",
   ]),
 };
 

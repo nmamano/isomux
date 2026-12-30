@@ -90,6 +90,7 @@ export const AUDIT_OPERATIONS = [
   "computerCompanion.pair",
   "computerCompanion.unpair",
   "chatFiles.upload",
+  "copySetup.skip",
   "cron.create",
   "cron.delete",
   "cron.editRunMessage",

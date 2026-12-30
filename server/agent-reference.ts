@@ -346,6 +346,8 @@ export const AGENT_ROUTE_REFERENCE_TOPICS: Readonly<
   "cron.editRunMessage": "cronjob-management",
   "agentConnections.list": "connections",
   "agents.secretRequest": "connections",
+  "copySetup.get": "connections-settings",
+  "copySetup.skip": "connections-settings",
   "userEnv.set": "connections-settings",
   "userEnv.remove": "connections-settings",
   "userEnv.names": "connections-settings",

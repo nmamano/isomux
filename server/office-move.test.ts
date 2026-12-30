@@ -30,6 +30,8 @@ import {
   cancelMoveOf,
   checkMoveSession,
   killMoveForLockdown,
+  markCopyDone,
+  markCopySource,
   markMoveDone,
   markMoveLocked,
   markMoveServed,
@@ -40,10 +42,12 @@ import {
   MOVE_SESSION_TTL_MS,
   MOVE_STATE_FILE,
   moveBootMode,
+  moveKindOf,
   moveOriginFrom,
   moveReleaseRefusal,
   MoveStateError,
   parseMoveCode,
+  pinnedCopySource,
   readMoveCancelled,
   readMoveState,
   redeemMoveCode,
@@ -809,5 +813,74 @@ describe("the lock marker (N1)", () => {
     expect(moveBootMode(root, { rootMarkerDir: markers })).toBe("normal");
     expect(existsSync(stateFile(root))).toBe(false);
     expect(existsSync(marker(root))).toBe(false);
+  });
+});
+
+// Task 63490736: the pairing of a copy. The office stays open.
+describe("a copy pairing", () => {
+  const SOURCE = { name: "isomux-2026-11-15", id: "copy-1" };
+  function pairCopy(root: string) {
+    const { code } = mintMoveCode(root, {
+      origin: "https://old.example.com",
+      by: "Morgan",
+      kind: "copy",
+      now: T0,
+    });
+    const res = redeemMoveCode(root, {
+      token: tokenOf(code),
+      newBox: BOX,
+      ours: BOX,
+      now: T0,
+    });
+    if (!res.ok) throw new Error(JSON.stringify(res));
+    return res.session;
+  }
+
+  it("can become neither locked nor moved, and names its backup until it is done", () => {
+    const root = stateRoot();
+    const session = pairCopy(root);
+    const paired = () => readMoveState(root, T0).current;
+    expect(moveKindOf(paired()!)).toBe("copy");
+    expect(pinnedCopySource(root, T0)).toBeNull();
+    markCopySource(root, SOURCE, T0);
+    expect(pinnedCopySource(root, T0)).toEqual(SOURCE);
+    expect(() =>
+      markMoveLocked(root, { preflightId: "pf-1", now: T0 }),
+    ).toThrow(MoveStateError);
+    expect(() =>
+      markMoveDone(root, {
+        manifestId: "m",
+        newOrigin: "https://new.example.com",
+        now: T0,
+      }),
+    ).toThrow(MoveStateError);
+    expect(existsSync(join(root, MOVE_LOCK_MARKER))).toBe(false);
+    expect(paired()).toMatchObject({ state: "paired", copySource: SOURCE });
+    expect(moveBootMode(root, { rootMarkerDir: noRootMarkers() })).toBe(
+      "normal",
+    );
+
+    expect(markCopyDone(root, T0)).toMatchObject({ copySource: SOURCE });
+    expect(existsSync(stateFile(root))).toBe(false);
+    expect(checkMoveSession(root, `Bearer ${session}`, T0)).toBeNull();
+    expect(pinnedCopySource(root, T0)).toBeNull();
+  });
+
+  it("lets its backup go when the session expires", () => {
+    const root = stateRoot();
+    pairCopy(root);
+    markCopySource(root, SOURCE, T0);
+    expect(pinnedCopySource(root, at(MOVE_SESSION_TTL_MS))).toEqual(SOURCE);
+    expect(pinnedCopySource(root, at(MOVE_SESSION_TTL_MS + 1))).toBeNull();
+  });
+
+  it("a move pairing takes no backup and no copy's done, and stays paired", () => {
+    const root = stateRoot();
+    pair(root);
+    const before = rawState(root);
+    expect(moveKindOf(readMoveState(root, T0).current!)).toBe("move");
+    expect(() => markCopySource(root, SOURCE, T0)).toThrow(MoveStateError);
+    expect(() => markCopyDone(root, T0)).toThrow(MoveStateError);
+    expect(rawState(root)).toBe(before);
   });
 });

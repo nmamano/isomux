@@ -100,6 +100,7 @@ function deps(
     lookupUser: (name) => {
       if (
         name !== "isomux-alice" &&
+        name !== "isomux-alice2" &&
         name !== "isomux-root" &&
         name !== "isomux-office"
       )
@@ -1855,6 +1856,84 @@ describe("go-on of a member who came with an office move", () => {
       (await call("disable", { member: alice, keepFiles: true })).body,
     ).toEqual({ ok: true, kept: true });
     expect(memberOsUserState(alice).kind).toBe("none");
+  });
+
+  // Task 63490736: a member of a copied office. No home waits for her, so the
+  // go-on makes her user as the first enable does, whatever her home is here.
+  it("a member of a copied office: go-on makes a new user with no place job, and her agents are never on the office user", async () => {
+    const alice = member("Alice");
+    const copied = { movedIn: { home: "", copied: true } };
+    movedInRecord(alice, {
+      [alice]: { name: "isomux-alice", uid: OLD_UID, ...copied },
+    });
+    movedDeps(alice);
+    stage = null;
+    passwdHome = "/home/another-place";
+    const onOffice = () => hostFor(alice) === officeAgentHost();
+    // The root command must know that no home waits: it takes a user of any
+    // name then (deploy/isomux-member-user*.test.ts).
+    expect((await call("info", { member: alice })).body).toMatchObject({
+      osUser: { name: "isomux-alice" },
+      copied: true,
+    });
+    // Before: held, with no uid of the old box.
+    expect(memberOsUserState(alice)).toMatchObject({
+      kind: "isolated",
+      ...copied,
+    });
+    expect([onOffice(), memberOsUidTies()]).toEqual([false, []]);
+
+    const answer = await goOn(alice);
+    expect(answer.body).toMatchObject({ ok: true, ready: true });
+    expect(steps).not.toContain("place");
+    expect(steps).toContain("connect");
+    // At every step on the way too.
+    expect(
+      Object.entries(seen)
+        .filter(([, state]) => state.kind !== "isolated")
+        .map(([step]) => step),
+    ).toEqual([]);
+    const state = memberOsUserState(alice);
+    expect(state).toMatchObject({
+      kind: "isolated",
+      osUser: { name: "isomux-alice", uid: MEMBER_UID },
+    });
+    expect(["movedIn" in state, "unfinished" in state, onOffice()]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it("a member of a copied office whose runner does not start waits as before, and go-on again makes her user, of another name too", async () => {
+    const alice = member("Alice");
+    movedInRecord(alice, {
+      [alice]: {
+        name: "isomux-alice",
+        uid: OLD_UID,
+        movedIn: { home: "", copied: true },
+      },
+    });
+    const before = memberOsUserState(alice);
+    movedDeps(alice, {}, new Error("the runner did not start"));
+    stage = null;
+    const failed = await goOn(alice);
+    expect(failed.body).toMatchObject({ ok: false, ready: false });
+    // With no `kept`, the root command removes the user it made: her record
+    // must not name that user, nor be gone.
+    expect("kept" in failed.body).toBe(false);
+    expect(memberOsUserState(alice)).toEqual(before);
+    expect(hostFor(alice) === officeAgentHost()).toBe(false);
+    movedDeps(alice);
+    stage = null;
+    expect((await goOn(alice, "isomux-alice2")).body).toMatchObject({
+      ok: true,
+      ready: true,
+    });
+    expect(memberOsUserState(alice)).toMatchObject({
+      kind: "isolated",
+      osUser: { name: "isomux-alice2", uid: MEMBER_UID },
+    });
   });
 
   it("D5: her runner does not connect while no place runs", async () => {

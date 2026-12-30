@@ -18,7 +18,10 @@ import {
   createMoveManifestJobs,
   type MovePullDeps,
 } from "./office-move-pull.ts";
-import { readMoveState } from "./office-move.ts";
+import { backupCopyRoot, backupForCopy, openBackupCopy } from "./backup.ts";
+import { createCopyScope } from "./office-copy-scope.ts";
+import { collectCopySetup } from "./office-copy-setup.ts";
+import { markCopySource, moveKindOf, readMoveState } from "./office-move.ts";
 import { MOVE_AUDIT_ACTOR } from "./office-move-routes.ts";
 import type { MoveOutsideFolder } from "../shared/office-move.ts";
 import type { MemberHomeSource, MoveMember } from "./office-move-members.ts";
@@ -44,6 +47,10 @@ export function createMovePull(input: {
    *  Absent: the members the lock recorded in the move state. */
   members?(): MoveMember[];
   memberSource?: MemberHomeSource;
+  /** Task 63490736: the providers that the office itself is signed in to, for
+   *  a copy's list of what to set again. Absent (the MOVE-locked server): no
+   *  copy is served. */
+  officeSignIns?: () => string[];
   now(): Date;
 }): MovePullDeps {
   const scope = createMoveScope(input);
@@ -69,7 +76,76 @@ export function createMovePull(input: {
     }),
     batch: { scope, scratchDir: scratch, snapshot: moveSnapshot },
     ...(input.memberSource ? { memberSource: input.memberSource } : {}),
+    ...(input.officeSignIns
+      ? { copy: copyPull(input.stateRoot, scratch, input.officeSignIns, input) }
+      : {}),
   };
+}
+
+/** The pull of a copy pairing: every file comes from the backup copy that its
+ *  state names. */
+function copyPull(
+  stateRoot: string,
+  scratch: string,
+  officeSignIns: () => string[],
+  clock: { now(): Date },
+): NonNullable<MovePullDeps["copy"]> {
+  const none = () => [];
+  return {
+    manifests: createMoveManifestJobs({
+      scope: async () => {
+        const { state, copy } = await copyOf(stateRoot, clock);
+        return {
+          scope: createCopyScope(copy.root),
+          copy: {
+            setup: collectCopySetup({
+              stateRoot,
+              madeBy: state.byId ?? null,
+              officeSignIns,
+            }),
+            openCodeSkipped: copy.openCodeSkipped,
+          },
+        };
+      },
+      dir: scratch,
+      units: none,
+      secretCount: () => 0,
+      now: () => clock.now(),
+    }),
+    batch: (state) => {
+      const root = state.copySource && backupCopyRoot(state.copySource);
+      return root
+        ? {
+            scope: createCopyScope(root),
+            scratchDir: scratch,
+            snapshot: moveSnapshot,
+            plain: true,
+          }
+        : null;
+    },
+  };
+}
+
+/** The backup copy of a copy pairing: the one its state names, over every
+ *  retry and restart, else a new one, which the state then names. */
+async function copyOf(stateRoot: string, clock: { now(): Date }) {
+  const paired = () => {
+    const { current } = readMoveState(stateRoot, clock.now());
+    if (current?.state !== "paired" || moveKindOf(current) !== "copy")
+      throw new Error("The copy was cancelled.");
+    return current;
+  };
+  const state = paired();
+  const kept = state.copySource && openBackupCopy(state.copySource);
+  if (kept) return { state, copy: kept };
+  const source = await backupForCopy();
+  // The pairing may have ended while the backup ran.
+  if (paired().sessionHash !== state.sessionHash)
+    throw new Error("The copy was cancelled.");
+  markCopySource(stateRoot, source, clock.now());
+  const copy = openBackupCopy(source);
+  if (!copy) throw new Error("The backup of the office is gone.");
+  return { state, copy };
 }
 
 export function movePullForBoot(input: {

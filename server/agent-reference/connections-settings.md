@@ -23,6 +23,8 @@ MCP servers:
 - `PATCH /api/users/:username/mcp-servers/:name` with `{url?,secret?,note?}`, `DELETE /api/users/:username/mcp-servers/:name` and `POST /api/users/:username/mcp-servers/:name/test`.
 - For the office: `GET /api/office/mcp-servers`, `POST /api/office/mcp-servers`, `PATCH /api/office/mcp-servers/:name`, `DELETE /api/office/mcp-servers/:name` and `POST /api/office/mcp-servers/:name/test`.
 
+An office made from a copy: `GET /api/copy-setup` returns `{rows,members,setAside,cut}`, the names of what the copy left out for your manager (and the office, for an owner). `POST /api/copy-setup/skip` with `{id}` closes a row for good: only when your manager does not want it.
+
 Voice and pager:
 
 - `GET /api/users/:username/voice` returns `{voiceInput,voiceOutput,voiceName,keys}`: what the member's mic and read aloud use, and where their key for each provider comes from (`keys.openai` and `keys.google`, each `{source,name}` or null). `PATCH /api/users/:username/voice` with any of `{voiceInput,voiceOutput,voiceName}` changes them: `voiceInput` and `voiceOutput` are `browser`, `google` or `openai`, `voiceName` is a Google or an OpenAI voice, and null goes back to the office default. The answer also has `picked` (the member's own choices, or null) and `office` (the office default that applies to them). With a voice of the other engine, read aloud uses the office's voice when it is of the engine in use, else the engine's default, and so do calls, which are on Google.

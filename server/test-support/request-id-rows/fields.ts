@@ -339,6 +339,7 @@ export const FIELDS: Record<string, FieldClass> = {
   "agents.computer computer": item("computer"),
   botId: item("discordBot"),
   offer: item("companyOffer"),
+  "copySetup.skip id": item("copyRow"),
 
   // File paths.
   cwd: path("folder-rules-failure.test.ts"),

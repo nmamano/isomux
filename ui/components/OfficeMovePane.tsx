@@ -35,8 +35,10 @@ import type {
   MoveBoxInfo,
   MoveInCancelRes,
   MoveInFolderBlock,
+  MoveInReport,
   MoveInStartBlocker,
   MoveInStatus,
+  MoveKind,
   MoveMemberBlock,
   MoveOutsideLeftReason,
   OfficeMoveRes,
@@ -206,7 +208,12 @@ function ErrorLine({
 
 // ---- the pane ----
 
-export function OfficeMovePane(): React.ReactElement {
+export function OfficeMovePane({
+  onOpenCopySetup,
+}: {
+  /** Opens the page of what a copy still needs. */
+  onOpenCopySetup?: () => void;
+}): React.ReactElement {
   const { t } = useI18n();
   const { users, apps, tasks } = useAppState();
   // Until the move-in status answers, the card shows the start form or the
@@ -229,29 +236,34 @@ export function OfficeMovePane(): React.ReactElement {
       {/* Keyed, so a reorder moves the cards and keeps their state. */}
       {(inFirst ? ["in", "out"] : ["out", "in"]).map((card) =>
         card === "in" ? (
-          <MoveInCard key="in" held={held} onFirst={setInFirst} />
+          <MoveInCard
+            key="in"
+            held={held}
+            onFirst={setInFirst}
+            onOpenCopySetup={onOpenCopySetup}
+          />
         ) : (
-          <MoveOutCard key="out" />
+          <OutCards key="out" />
         ),
       )}
     </div>
   );
 }
 
-// ---- move out (the old office) ----
+// ---- move out, or copy (the old office) ----
 
 interface OutState {
   status: OfficeMoveRes | null;
   /** The code of the mint just made: shown once, kept in memory only. */
-  minted: MintMoveCodeRes | null;
-  action: "mint" | "cancel" | null;
-  error: CardError | null;
+  minted: { kind: MoveKind; res: MintMoveCodeRes } | null;
+  action: { kind: MoveKind; what: "mint" | "cancel" } | null;
+  error: { kind: MoveKind; error: CardError } | null;
   /** The last poll's error; the next status clears it. */
   pollError: CardError | null;
 }
 
-function MoveOutCard() {
-  const { t, rich, language } = useI18n();
+// The office has one code at a time, so its two cards share one state.
+function OutCards() {
   const [state, setState] = useState<OutState>({
     status: null,
     minted: null,
@@ -259,7 +271,6 @@ function MoveOutCard() {
     error: null,
     pollError: null,
   });
-  const confirm = useConfirmStep();
   const refresh = useStatusPoll<OfficeMoveRes>(
     "/api/office/move",
     moveOutPollDecision,
@@ -276,100 +287,166 @@ function MoveOutCard() {
     },
   );
 
-  async function mint() {
-    setState((s) => ({ ...s, action: "mint", error: null }));
+  async function write(
+    kind: MoveKind,
+    what: "mint" | "cancel",
+    run: () => Promise<OutState["minted"]>,
+  ) {
+    setState((s) => ({ ...s, action: { kind, what }, error: null }));
     try {
-      const minted = await apiFetch<MintMoveCodeRes>(
-        "POST",
-        "/api/office/move/code",
-      );
+      const minted = await run();
       setState((s) => ({ ...s, minted, action: null }));
     } catch (e) {
-      setState((s) => ({ ...s, action: null, error: toCardError(e) }));
+      const error = { kind, error: toCardError(e) };
+      setState((s) => ({ ...s, action: null, error }));
     }
     refresh();
   }
 
-  async function cancel() {
-    setState((s) => ({ ...s, action: "cancel", error: null }));
-    try {
-      await apiFetch("DELETE", "/api/office/move");
-      setState((s) => ({ ...s, minted: null, action: null }));
-    } catch (e) {
-      setState((s) => ({ ...s, action: null, error: toCardError(e) }));
-    }
-    refresh();
-  }
-
-  const { status, minted, action, error, pollError } = state;
-  const moveState = status?.state ?? null;
-  const time = (ts: number) => absoluteTime(language, ts);
+  const card = (kind: MoveKind) => (
+    <OutCard
+      kind={kind}
+      state={state}
+      onMint={() =>
+        void write(kind, "mint", async () => ({
+          kind,
+          res: await apiFetch<MintMoveCodeRes>(
+            "POST",
+            "/api/office/move/code",
+            kind === "copy" ? { copy: true } : undefined,
+          ),
+        }))
+      }
+      onCancel={() =>
+        void write(kind, "cancel", async () => {
+          await apiFetch("DELETE", "/api/office/move");
+          return null;
+        })
+      }
+    />
+  );
   return (
-    <section data-testid="move-out" style={{ ...cardStyle, marginTop: 16 }}>
-      <h4 style={heading}>{t("officeMove.out.heading")}</h4>
-      <p style={text}>{t("officeMove.out.steps")}</p>
+    <>
+      {card("move")}
+      {card("copy")}
+    </>
+  );
+}
+
+const OUT_COPY = {
+  move: {
+    heading: "officeMove.out.heading",
+    steps: "officeMove.out.steps",
+    what: "officeMove.out.signIns",
+    mint: "officeMove.out.mint",
+    codeLabel: "officeMove.out.codeLabel",
+    codeHint: "officeMove.out.codeHint",
+    copyTitle: "officeMove.out.copyTitle",
+    waiting: "officeMove.out.waiting",
+    paired: "officeMove.out.paired",
+    served: "officeMove.out.served",
+    cancel: "officeMove.out.cancel",
+  },
+  copy: {
+    heading: "officeMove.copy.heading",
+    steps: "officeMove.copy.steps",
+    what: "officeMove.copy.what",
+    mint: "officeMove.copy.mint",
+    codeLabel: "officeMove.copy.codeLabel",
+    codeHint: "officeMove.copy.codeHint",
+    copyTitle: "officeMove.copy.copyTitle",
+    waiting: "officeMove.copy.waiting",
+    paired: "officeMove.copy.paired",
+    served: "officeMove.copy.served",
+    cancel: "officeMove.copy.cancel",
+  },
+} as const;
+
+function OutCard({
+  kind,
+  state,
+  onMint,
+  onCancel,
+}: {
+  kind: MoveKind;
+  state: OutState;
+  onMint: () => void;
+  onCancel: () => void;
+}) {
+  const { t, rich, language } = useI18n();
+  const confirm = useConfirmStep();
+  const copy = OUT_COPY[kind];
+  const { status, action, pollError } = state;
+  const current = status?.state ?? null;
+  // The code or the pairing of the other card: this one waits.
+  const other =
+    current !== null && current !== "none" && (status?.kind ?? "move") !== kind;
+  const moveState = other ? "none" : current;
+  const minted =
+    !other && state.minted?.kind === kind ? state.minted.res : null;
+  const error = state.error?.kind === kind ? state.error.error : null;
+  const time = (ts: number) => absoluteTime(language, ts);
+  const testId = (name: string) => (kind === "copy" ? `copy-${name}` : name);
+  return (
+    <section
+      data-testid={kind === "copy" ? "copy-out" : "move-out"}
+      style={{ ...cardStyle, marginTop: 16 }}
+    >
+      <h4 style={heading}>{t(copy.heading)}</h4>
+      {kind === "copy" && <p style={text}>{t("officeMove.copy.stays")}</p>}
+      <p style={text}>{t(copy.steps)}</p>
       <p style={text}>{t("officeMove.out.needs")}</p>
-      <p style={text}>{t("officeMove.out.signIns")}</p>
+      <p style={text}>{t(copy.what)}</p>
       {minted?.loopbackOrigin && (
-        <p data-testid="move-loopback-warning" style={warning}>
+        <p data-testid={testId("move-loopback-warning")} style={warning}>
           {rich("officeMove.out.loopback", {
             origin: <Data>{minted.origin}</Data>,
           })}
         </p>
       )}
       {minted && (
-        <div data-testid="move-code">
+        <div data-testid={testId("move-code")}>
           <MintedSecretBox
             value={minted.code}
-            label={t("officeMove.out.codeLabel")}
-            hint={t("officeMove.out.codeHint", {
-              time: time(minted.expiresAt),
-            })}
+            label={t(copy.codeLabel)}
+            hint={t(copy.codeHint, { time: time(minted.expiresAt) })}
             blocked={t("officeMove.out.clipboardBlocked")}
-            copyTitle={t("officeMove.out.copyTitle")}
+            copyTitle={t(copy.copyTitle)}
           />
         </div>
       )}
       {moveState === "code" && typeof status?.expiresAt === "number" && (
-        <p style={text}>
-          {t("officeMove.out.waiting", { time: time(status.expiresAt) })}
-        </p>
+        <p style={text}>{t(copy.waiting, { time: time(status.expiresAt) })}</p>
       )}
-      {moveState === "paired" && (
-        <p style={text}>{t("officeMove.out.paired")}</p>
-      )}
+      {moveState === "paired" && <p style={text}>{t(copy.paired)}</p>}
       {/* Slice 4: the new machine copies while this office runs. */}
       {moveState === "paired" && typeof status?.servedAt === "number" && (
-        <p data-testid="move-out-served" style={text}>
-          {t("officeMove.out.served", { time: time(status.servedAt) })}
+        <p data-testid={testId("move-out-served")} style={text}>
+          {t(copy.served, { time: time(status.servedAt) })}
         </p>
       )}
       {moveState === "move" && <p style={text}>{t("officeMove.out.locked")}</p>}
-      <ErrorLine error={error ?? pollError} />
+      <ErrorLine error={error ?? (kind === "move" ? pollError : null)} />
       <div style={row}>
         {/* Before the first status, the start button shows disabled. */}
         {(moveState === null ||
           moveState === "none" ||
           moveState === "code") && (
           <button
-            data-testid="move-mint"
-            disabled={moveState === null || action !== null}
-            onClick={() => void mint()}
+            data-testid={testId("move-mint")}
+            disabled={moveState === null || other || action !== null}
+            onClick={onMint}
             style={moveState === "code" ? secondaryBtn : primaryBtn}
           >
-            {t(
-              moveState === "code"
-                ? "officeMove.out.mintAgain"
-                : "officeMove.out.mint",
-            )}
+            {t(moveState === "code" ? "officeMove.out.mintAgain" : copy.mint)}
           </button>
         )}
         {(moveState === "code" || moveState === "paired") && (
           <button
-            data-testid="move-out-cancel"
+            data-testid={testId("move-out-cancel")}
             {...confirm.bind("cancel")}
             disabled={action !== null}
-            onClick={() => confirm.confirm("cancel", () => void cancel())}
+            onClick={() => confirm.confirm("cancel", onCancel)}
             style={{
               ...secondaryBtn,
               ...(confirm.armed === "cancel" ? armedConfirmLook : {}),
@@ -378,7 +455,7 @@ function MoveOutCard() {
             {t(
               confirm.armed === "cancel"
                 ? "common.confirmQuestion"
-                : "officeMove.out.cancel",
+                : copy.cancel,
             )}
           </button>
         )}
@@ -427,9 +504,11 @@ const RESTART_PHASES = new Set<MoveInStatus["phase"]>([
 function MoveInCard({
   held,
   onFirst,
+  onOpenCopySetup,
 }: {
   held: MoveInLayout;
   onFirst: (first: boolean) => void;
+  onOpenCopySetup?: () => void;
 }) {
   const { t, tn, rich, language } = useI18n();
   const [state, setState] = useState<InState>({
@@ -555,6 +634,8 @@ function MoveInCard({
   }
 
   const busy = state.action !== null;
+  // The status names a copy from the pairing on.
+  const copied = status !== null && "kind" in status && status.kind === "copy";
   const lockedNote =
     (confirm.armed === "cancel" &&
       view !== null &&
@@ -576,7 +657,9 @@ function MoveInCard({
       {t(
         confirm.armed === "cancel"
           ? "common.confirmQuestion"
-          : "officeMove.in.cancel",
+          : copied
+            ? "officeMove.copy.cancel"
+            : "officeMove.in.cancel",
       )}
     </button>
   );
@@ -592,9 +675,13 @@ function MoveInCard({
       style={{ ...cardStyle, marginTop: 16 }}
     >
       <h4 style={heading}>
-        {view?.kind === "report"
-          ? t("officeMove.report.heading")
-          : t("officeMove.in.heading")}
+        {t(
+          view?.kind !== "report"
+            ? "officeMove.in.heading"
+            : view.report.copy
+              ? "officeMove.copy.report.heading"
+              : "officeMove.report.heading",
+        )}
       </h4>
       {/* The report names the old office in its first line. */}
       {view && view.kind !== "start" && view.kind !== "report" && (
@@ -618,7 +705,15 @@ function MoveInCard({
       )}
       {view?.kind === "working" && (
         <>
-          <p style={text}>{t(`officeMove.in.step.${view.step}`)}</p>
+          <p style={text}>
+            {t(
+              !copied
+                ? `officeMove.in.step.${view.step}`
+                : view.step === "manifest"
+                  ? "officeMove.copy.in.manifest"
+                  : "officeMove.in.step.pairing",
+            )}
+          </p>
           <div style={row}>{cancelButton}</div>
         </>
       )}
@@ -731,7 +826,13 @@ function MoveInCard({
             </>
           )}
           {view.error && <ErrorLine error={view.error} />}
-          <p style={text}>{t("officeMove.in.finishWarning")}</p>
+          <p style={text}>
+            {t(
+              copied
+                ? "officeMove.copy.in.finishWarning"
+                : "officeMove.in.finishWarning",
+            )}
+          </p>
           <div style={row}>
             <button
               data-testid="move-finish"
@@ -746,7 +847,9 @@ function MoveInCard({
               {t(
                 confirm.armed === "finish"
                   ? "common.confirmQuestion"
-                  : "officeMove.in.finish",
+                  : copied
+                    ? "officeMove.copy.in.finish"
+                    : "officeMove.in.finish",
               )}
             </button>
             {cancelButton}
@@ -755,7 +858,9 @@ function MoveInCard({
       )}
       {view?.kind === "failed" && (
         <>
-          <p style={warning}>{t("officeMove.in.failed")}</p>
+          <p style={warning}>
+            {t(copied ? "officeMove.copy.in.failed" : "officeMove.in.failed")}
+          </p>
           {/* With the folder checks, the blocked folders (why and the fix)
               replace the server's message, which is stale once they are
               fixed. */}
@@ -803,6 +908,7 @@ function MoveInCard({
         <ReportView
           view={view}
           armed={confirm.armed === "aside"}
+          onOpenCopySetup={onOpenCopySetup}
           size={size}
           time={time}
           deleteButton={
@@ -1500,12 +1606,14 @@ function PathList({ items }: { items: { path: string; reason: string }[] }) {
 function ReportView({
   view,
   armed,
+  onOpenCopySetup,
   size,
   time,
   deleteButton,
 }: {
   view: Extract<MoveInView, { kind: "report" }>;
   armed: boolean;
+  onOpenCopySetup?: () => void;
   size: (bytes: number) => string;
   time: (ts: number) => string;
   deleteButton: React.ReactNode;
@@ -1515,7 +1623,8 @@ function ReportView({
   const aside = listHead(r.aside.entries);
   // Slice 5b: absent in a report of an earlier release.
   const outsideMoved = listHead(r.outsideMoved ?? []);
-  const leftBehind = leftBehindLines(r);
+  // A copy leaves every sign-in and secret out: its own page asks for them.
+  const leftBehind = r.copy ? [] : leftBehindLines(r);
   const leftBehindText = (line: LeftBehindLine): string => {
     switch (line.kind) {
       case "unit":
@@ -1531,11 +1640,14 @@ function ReportView({
   return (
     <>
       <p style={text}>
-        {rich("officeMove.report.from", {
-          origin: <Data>{view.oldOrigin}</Data>,
-          time: time(r.swappedAt),
-          name: <Data>{r.by.name ?? r.by.id}</Data>,
-        })}
+        {rich(
+          r.copy ? "officeMove.copy.report.from" : "officeMove.report.from",
+          {
+            origin: <Data>{view.oldOrigin}</Data>,
+            time: time(r.swappedAt),
+            name: <Data>{r.by.name ?? r.by.id}</Data>,
+          },
+        )}
       </p>
       {r.ownerRenamedTo && (
         <p style={text}>
@@ -1547,11 +1659,17 @@ function ReportView({
       {r.missing.length > 0 && (
         <>
           <p style={text}>
-            {tn("officeMove.report.missing", r.missing.length)}
+            {tn(
+              r.copy
+                ? "officeMove.copy.report.missing"
+                : "officeMove.report.missing",
+              r.missing.length,
+            )}
           </p>
           <PathList items={r.missing} />
         </>
       )}
+      {r.copy && <CopyReport copy={r.copy} onOpenSetup={onOpenCopySetup} />}
       {leftBehind.length > 0 && (
         <>
           <p style={text}>{t("officeMove.report.excluded")}</p>
@@ -1618,7 +1736,7 @@ function ReportView({
           })}
         </p>
       )}
-      {r.units === null ? (
+      {r.copy ? null : r.units === null ? (
         <p style={text}>{t("officeMove.report.unitsPending")}</p>
       ) : (
         <>
@@ -1666,6 +1784,61 @@ function ReportView({
       <div style={row}>{deleteButton}</div>
       {armed && (
         <p style={warning}>{t("officeMove.report.asideDeleteWarning")}</p>
+      )}
+    </>
+  );
+}
+
+/** Task 63490736: what a copy starts without. */
+function CopyReport({
+  copy,
+  onOpenSetup,
+}: {
+  copy: NonNullable<MoveInReport["copy"]>;
+  onOpenSetup?: () => void;
+}) {
+  const { t } = useI18n();
+  const setAside = copy.paused?.setAside ?? [];
+  const paths = (testId: string, items: string[]) => (
+    <ul data-testid={testId} style={list}>
+      {listHead(items).shown.map((path) => (
+        <li key={path} style={mono}>
+          {path}
+        </li>
+      ))}
+      {listHead(items).more > 0 && (
+        <li>{t("officeMove.in.more", { count: listHead(items).more })}</li>
+      )}
+    </ul>
+  );
+  return (
+    <>
+      <p style={text}>{t("officeMove.copy.report.off")}</p>
+      {onOpenSetup && (
+        <div style={row}>
+          <button
+            data-testid="move-open-copy-setup"
+            onClick={onOpenSetup}
+            style={primaryBtn}
+          >
+            {t("copySetup.title")}
+          </button>
+        </div>
+      )}
+      {copy.openCodeSkipped.length > 0 && (
+        <>
+          <p style={text}>{t("officeMove.copy.report.openCode")}</p>
+          {paths("copy-opencode-skipped", copy.openCodeSkipped)}
+        </>
+      )}
+      {setAside.length > 0 && (
+        <>
+          <p style={text}>{t("officeMove.copy.report.setAside")}</p>
+          {paths(
+            "copy-set-aside",
+            setAside.map((s) => s.aside),
+          )}
+        </>
       )}
     </>
   );

@@ -626,6 +626,11 @@ every sign-in of the copy, so every member signs in again.
   admin revokes and locks since the copy; redo them. When that root is gone,
   check the members and roles from what you know. `formal/backup-restore`
   (task 1c450da4).
+- **A copy into a new office needs none of these steps.** An owner makes it
+  in Settings > Move office while the old office runs, and the new office
+  asks for what is missing. The backup that it reads stays until the copy is
+  done, beside the ones that the setting keeps. [office-move-design.md](office-move-design.md)
+  "The copy".
 - **Anything newer than the backup is gone**: messages, tasks, cron
   runs, invites minted since. `startedAt` in the copy's `backup.json` (for
   an older `.tar.gz`, its mtime) tells you the cutoff.

@@ -47,7 +47,9 @@ export type MemberOsUserState =
       kind: "isolated";
       osUser: MemberOsUser;
       unfinished?: true;
-      movedIn?: { home: string };
+      // copied (task 63490736): she came with a copy of an office, so no home
+      // waits (`home` is ""), and the enable command makes a new user.
+      movedIn?: { home: string; copied?: true };
     } & MemberOsUserOrigin)
   // A malformed entry, or a file that does not parse: the not-ready host.
   | { kind: "broken"; reason: string };
@@ -59,7 +61,7 @@ export function memberOsUsersPath(): string {
 export { OS_USER_NAME_PATTERN };
 const NAME = OS_USER_NAME_PATTERN;
 
-function validOsUser(value: unknown): value is MemberOsUser {
+export function validOsUser(value: unknown): value is MemberOsUser {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     return false;
   const { name, uid } = value as Record<string, unknown>;
@@ -155,11 +157,18 @@ function originOf(entry: unknown): MemberOsUserOrigin {
 }
 
 // Slice 5c-2: `movedIn: {home}` of an entry, when it is one.
-function movedInOf(entry: unknown): { movedIn?: { home: string } } {
+function movedInOf(entry: unknown): {
+  movedIn?: { home: string; copied?: true };
+} {
   const v = (entry as { movedIn?: unknown }).movedIn;
   if (typeof v !== "object" || v === null) return {};
-  const home = (v as { home?: unknown }).home;
-  return { movedIn: { home: typeof home === "string" ? home : "" } };
+  const { home, copied } = v as { home?: unknown; copied?: unknown };
+  return {
+    movedIn: {
+      home: typeof home === "string" ? home : "",
+      ...(copied === true ? { copied: true as const } : {}),
+    },
+  };
 }
 
 // The state of `userId`. Null or undefined: "none" (an agent with no manager).
@@ -275,6 +284,25 @@ export function recordMemberOsUser(
     ...(opts.adopted && opts.rootCapable ? { rootCapable: true } : {}),
   };
   writeEntries(entries);
+}
+
+// Task 63490736: the go-on of a member of a copied office failed. Their entry
+// waits for the enable command again, as the copy wrote it. No tie: the root
+// command removes the user it made.
+export function recordCopiedMember(userId: string, osUser: MemberOsUser): void {
+  const entries = writableEntries();
+  entries[userId] = copiedMemberEntry(osUser);
+  writeEntries(entries);
+}
+
+// The entry of a member of a copied office. Name and uid are the old
+// machine's, and tie nothing here.
+export function copiedMemberEntry(osUser: MemberOsUser) {
+  return {
+    name: osUser.name,
+    uid: osUser.uid,
+    movedIn: { home: "", copied: true },
+  };
 }
 
 // Removes the entry (disable, slice 1b).

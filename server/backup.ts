@@ -85,7 +85,7 @@ import {
 } from "./backup-exclusions.ts";
 import { STATE_ROOT } from "./config.ts";
 import { memberSpaceExcluded } from "./member-space-exclusions.ts";
-import { MOVE_MEMBERS_DIR } from "./office-move.ts";
+import { MOVE_MEMBERS_DIR, pinnedCopySource } from "./office-move.ts";
 import {
   copyMemberSpace,
   findPreviousMemberTree,
@@ -484,6 +484,8 @@ export function backupDueForTest(
 let lastAttemptAt: number | null = null;
 let lastAttemptError: string | null = null;
 let running = false;
+// Settles when the run or check in progress ends; null: none runs.
+let runEnds: Promise<void> | null = null;
 // Folders whose leftovers from a stopped process were removed. Each folder is
 // prepared once, before this process can own a partial in it.
 const preparedDirs = new Set<string>();
@@ -1595,7 +1597,12 @@ async function previousCopy(
 }
 
 async function pruneVerified(config: BackupConfig): Promise<void> {
-  const items = listVerifiedBackups(config);
+  // Task 63490736: the copy that a new office reads now stays beside those
+  // that the setting keeps, until the pairing ends.
+  const pinned = pinnedCopySource(officeOf(config), new Date());
+  const items = listVerifiedBackups(config).filter(
+    (item) => !pinned || item.file !== pinned.name || item.id !== pinned.id,
+  );
   while (items.length > config.retention) {
     const oldest = items.shift()!;
     if (oldest.kind === "tar") {
@@ -1908,10 +1915,74 @@ function tellSpaceNotice(call: (notice: BackupSpaceNotice) => void): void {
   }
 }
 
+// Takes the one run slot: no two runs or checks at the same time. The caller
+// checked `running` with no await since.
+function takeRunSlot(): () => void {
+  running = true;
+  let end!: () => void;
+  runEnds = new Promise((resolve) => (end = resolve));
+  return () => {
+    running = false;
+    runEnds = null;
+    end();
+    scheduleNextCheck();
+  };
+}
+
+async function prepareOnce(config: BackupConfig): Promise<void> {
+  if (preparedDirs.has(config.backupDir)) return;
+  lastAttemptAt = Date.now();
+  await prepareBackupDirectory(config.backupDir);
+  preparedDirs.add(config.backupDir);
+  lastAttemptError = null;
+}
+
+// One run, with its result in the status and the log. Returns the copy's
+// name.
+async function runAndRecord(
+  config: BackupConfig,
+  deps: BackupDeps,
+): Promise<string> {
+  lastAttemptAt = Date.now();
+  const file = await runBackup(config, deps);
+  lastAttemptError = null;
+  // A copy without a member's agent space or an OpenCode database of this
+  // run is partial.
+  const marker = readCopyMarker(config.backupDir, file);
+  const skipped = marker?.membersSkipped ?? [];
+  const databases = marker?.openCodeSkipped ?? [];
+  const partial = [
+    ...(skipped.length > 0
+      ? [
+          `the agent space of ${skipped.length} member(s) was not copied in this run (${skipped.join(", ")})`,
+        ]
+      : []),
+    ...(databases.length > 0
+      ? [
+          `${databases.length} OpenCode database(s) were not copied in this run (${databases.join(", ")})`,
+        ]
+      : []),
+  ];
+  if (partial.length > 0)
+    console.warn(
+      `[backup] wrote and verified ${file}, partial: ${partial.join("; ")}`,
+    );
+  else console.log(`[backup] wrote and verified ${file}`);
+  tellSpaceNotice((notice) => notice.cleared());
+  return file;
+}
+
+function recordFailure(err: unknown): void {
+  lastAttemptError = errMessage(err);
+  console.error("[backup] failed; existing verified backups were kept:", err);
+  if (err instanceof BackupSpaceRefusal)
+    tellSpaceNotice((notice) => notice.refused(err.available, err.required));
+}
+
 async function tick(deps: BackupDeps = DEFAULT_DEPS) {
   noteLoopActivity("timer", "backup-check");
   if (running) return;
-  running = true;
+  const release = takeRunSlot();
   try {
     // Before the folder is prepared, so a folder problem does not stop it,
     // and before the copy, so the copy holds its result.
@@ -1924,52 +1995,66 @@ async function tick(deps: BackupDeps = DEFAULT_DEPS) {
     }
     // One snapshot of the settings for the whole check and run.
     const config = currentBackupConfig();
-    if (!preparedDirs.has(config.backupDir)) {
-      lastAttemptAt = Date.now();
-      await prepareBackupDirectory(config.backupDir);
-      preparedDirs.add(config.backupDir);
-      lastAttemptError = null;
-    }
+    await prepareOnce(config);
     // Certify an unmarked tar.gz before deciding a backup is due, so an
     // archive left by an older release counts for the schedule.
     await certifyUnmarkedArchives(config, DEFAULT_DEPS);
     if (!backupDue(config, Date.now())) return;
-    lastAttemptAt = Date.now();
-    const file = await runBackup(config, deps);
-    lastAttemptError = null;
-    // A copy without a member's agent space or an OpenCode database of this
-    // run is partial.
-    const marker = readCopyMarker(config.backupDir, file);
-    const skipped = marker?.membersSkipped ?? [];
-    const databases = marker?.openCodeSkipped ?? [];
-    const partial = [
-      ...(skipped.length > 0
-        ? [
-            `the agent space of ${skipped.length} member(s) was not copied in this run (${skipped.join(", ")})`,
-          ]
-        : []),
-      ...(databases.length > 0
-        ? [
-            `${databases.length} OpenCode database(s) were not copied in this run (${databases.join(", ")})`,
-          ]
-        : []),
-    ];
-    if (partial.length > 0)
-      console.warn(
-        `[backup] wrote and verified ${file}, partial: ${partial.join("; ")}`,
-      );
-    else console.log(`[backup] wrote and verified ${file}`);
-    tellSpaceNotice((notice) => notice.cleared());
+    await runAndRecord(config, deps);
   } catch (err) {
-    lastAttemptError = errMessage(err);
-    console.error("[backup] failed; existing verified backups were kept:", err);
-    if (err instanceof BackupSpaceRefusal)
-      tellSpaceNotice((notice) => notice.refused(err.available, err.required));
+    recordFailure(err);
   } finally {
-    running = false;
-    scheduleNextCheck();
+    release();
   }
 }
+
+/** The backup copy a copy of this office is made from (task 63490736): a new
+ *  one, due or not, after a run in progress. An earlier one would lack the
+ *  newest work, and nobody would hear of it. It costs what changed since the
+ *  last backup, and counts in the retention. Throws BackupSpaceRefusal, or
+ *  what the run threw. */
+export async function backupForCopy(
+  deps: BackupDeps = DEFAULT_DEPS,
+): Promise<{ name: string; id: string }> {
+  while (running) await runEnds;
+  const config = currentBackupConfig();
+  const release = takeRunSlot();
+  try {
+    await prepareOnce(config);
+    const name = await runAndRecord(config, deps);
+    return { name, id: readCopyMarker(config.backupDir, name)!.id };
+  } catch (err) {
+    recordFailure(err);
+    throw err;
+  } finally {
+    release();
+  }
+}
+
+/** What a verified backup copy of this office holds, or null when the copy
+ *  is gone or its marker has another id: the state root inside it, and the
+ *  OpenCode databases of the office that its run could not clean, by their
+ *  path in the state root. */
+export function openBackupCopy(copy: {
+  name: string;
+  id: string;
+}): { root: string; openCodeSkipped: string[] } | null {
+  const config = currentBackupConfig();
+  const marker = readCopyMarker(config.backupDir, copy.name);
+  if (marker?.id !== copy.id || marker.office !== officeOf(config)) return null;
+  return {
+    root: join(config.backupDir, copy.name, config.stateRootName),
+    openCodeSkipped: (marker.openCodeSkipped ?? []).filter(
+      (path) => !path.startsWith(`${MEMBERS_DIR}/`),
+    ),
+  };
+}
+
+/** The state root inside a verified backup copy, or null (openBackupCopy). */
+export const backupCopyRoot = (copy: {
+  name: string;
+  id: string;
+}): string | null => openBackupCopy(copy)?.root ?? null;
 
 // A step each tick runs first, before it prepares the backup folder: the
 // automatic log cleanup (server/storage-retention.ts). Its failure is logged

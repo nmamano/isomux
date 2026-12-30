@@ -52,6 +52,7 @@ export const STATE_ENTRIES: Record<string, readonly AccessKind[] | null> = {
   "agents-summary.json": null,
   "agents.json": null,
   "asks.json": null,
+  "copy-setup.json": null,
   logs: null,
   "member-skills": null,
   "message-queues.json": null,

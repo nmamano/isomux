@@ -30,7 +30,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { readLockState, ROOT_MARKER_DIR } from "./lockdown.ts";
 import { CALVER_RELEASE_RE } from "./version.ts";
 import { lowercaseKey } from "../shared/identity.ts";
-import type { MoveBoxInfo } from "../shared/office-move.ts";
+import type { MoveBoxInfo, MoveKind } from "../shared/office-move.ts";
 
 /** The state file in the state root (0600). It holds the code key and the
  *  session hash: the backup and the rescue export leave it out. */
@@ -61,10 +61,23 @@ export const MOVE_SESSION_TTL_MS = 24 * 60 * 60_000;
 /** How long after it finished a preflight can back a lock. */
 export const MOVE_PREFLIGHT_FRESH_MS = 15 * 60_000;
 
-export type { MoveBoxInfo, MoveOfficeUnit } from "../shared/office-move.ts";
+export type {
+  MoveBoxInfo,
+  MoveKind,
+  MoveOfficeUnit,
+} from "../shared/office-move.ts";
 import type { MoveMember } from "./office-move-members.ts";
 
+/** The backup copy that a copy pairing serves: its folder name and the id in
+ *  its marker. In the state, so a restart keeps it from the prune. */
+export interface CopySource {
+  name: string;
+  id: string;
+}
+
 interface MoveStateBase {
+  /** Absent: "move" (also a state of an earlier release). */
+  kind?: "copy";
   /** sha256 (hex) of the code's token. */
   tokenHash: string;
   /** The code's AEAD key, base64url (slice 2 seals the batches with it). */
@@ -92,6 +105,8 @@ export interface MoveStatePaired extends MoveStateBase {
   pairedAt: number;
   sessionExpiresAt: number;
   newBox: MoveBoxInfo;
+  /** Kind "copy" only: the backup copy every retry of this pairing serves. */
+  copySource?: CopySource;
   /** Epoch ms of the first batch served: from then on the new office may
    *  hold a copy. Slice 4: set in "paired" by the live pass, and the lock
    *  keeps it. */
@@ -140,7 +155,14 @@ export interface MintedMoveCode {
  *  Throws MoveStateError("move_paired") in "paired" or "move". */
 export function mintMoveCode(
   stateRoot: string,
-  input: { origin: string; by: string; byId?: string; now: Date },
+  input: {
+    origin: string;
+    by: string;
+    byId?: string;
+    /** Default "move". */
+    kind?: MoveKind;
+    now: Date;
+  },
 ): MintedMoveCode {
   const { current } = readMoveState(stateRoot, input.now);
   if (current && current.state !== "code")
@@ -160,6 +182,7 @@ export function mintMoveCode(
     redeemBy: mintedAt + MOVE_CODE_TTL_MS,
     by: input.by,
     ...(input.byId ? { byId: input.byId } : {}),
+    ...(input.kind === "copy" ? { kind: "copy" as const } : {}),
   };
   writeMoveState(stateRoot, state);
   const body = Buffer.from(
@@ -298,6 +321,8 @@ export type RedeemMoveResult =
       session: string;
       sessionExpiresAt: number;
       office: MoveBoxInfo;
+      /** Task 63490736: the code gives a copy. Absent: a move. */
+      kind?: "copy";
     }
   /** One answer for an unknown, expired or used token: no oracle. */
   | { ok: false; status: 403; error: "move_code_invalid" }
@@ -376,6 +401,7 @@ export function redeemMoveCode(
     session,
     sessionExpiresAt: paired.sessionExpiresAt,
     office: input.ours,
+    ...(paired.kind ? { kind: paired.kind } : {}),
   };
 }
 
@@ -467,7 +493,8 @@ export function checkMoveSession(
   return hashEquals(sha256(m[1]), current.sessionHash) ? current : null;
 }
 
-/** "paired" -> "move". Throws MoveStateError("not_paired") otherwise. */
+/** "paired" -> "move". Throws MoveStateError("not_paired") otherwise, also
+ *  for a copy: that office stays open. */
 export function markMoveLocked(
   stateRoot: string,
   input: {
@@ -478,7 +505,7 @@ export function markMoveLocked(
   },
 ): MoveStateMove {
   const { current } = readMoveState(stateRoot, input.now);
-  if (!current || current.state !== "paired")
+  if (!current || current.state !== "paired" || moveKindOf(current) !== "move")
     throw new MoveStateError("not_paired", "No new office is paired.");
   const moved: MoveStateMove = {
     ...current,
@@ -495,6 +522,57 @@ export function markMoveLocked(
   writeFileSync(join(stateRoot, MOVE_LOCK_MARKER), "", { mode: 0o600 });
   writeMoveState(stateRoot, moved);
   return moved;
+}
+
+/** The kind of a state. */
+export function moveKindOf(state: MoveState): MoveKind {
+  return state.kind === "copy" ? "copy" : "move";
+}
+
+/** Records the backup copy a copy pairing serves. Throws
+ *  MoveStateError("not_paired") unless the state is "paired" of kind
+ *  "copy". */
+export function markCopySource(
+  stateRoot: string,
+  source: CopySource,
+  now: Date,
+): void {
+  writeMoveState(stateRoot, {
+    ...pairedCopy(stateRoot, now),
+    copySource: { name: source.name, id: source.id },
+  });
+}
+
+function pairedCopy(stateRoot: string, now: Date): MoveStatePaired {
+  const { current } = readMoveState(stateRoot, now);
+  if (current?.state !== "paired" || moveKindOf(current) !== "copy")
+    throw new MoveStateError("not_paired", "No copy of this office is paired.");
+  return current;
+}
+
+/** The backup copy that the prune must keep: the one of a live copy pairing,
+ *  read from the disk; null in every other state. */
+export function pinnedCopySource(
+  stateRoot: string,
+  now: Date,
+): CopySource | null {
+  // Reads without dropping: the front door drops and audits an expired
+  // pairing.
+  const current = readStateFile(stateRoot);
+  return current?.state === "paired" &&
+    moveKindOf(current) === "copy" &&
+    now.getTime() <= current.sessionExpiresAt
+    ? (current.copySource ?? null)
+    : null;
+}
+
+/** The new office has the whole copy: ends a "paired" state of kind "copy"
+ *  (deletes the state file) and returns it. Throws
+ *  MoveStateError("not_paired") otherwise. */
+export function markCopyDone(stateRoot: string, now: Date): MoveStatePaired {
+  const paired = pairedCopy(stateRoot, now);
+  rmSync(join(stateRoot, MOVE_STATE_FILE), { force: true });
+  return paired;
 }
 
 /** Records the first batch served ("paired", the live pass of slice 4, or

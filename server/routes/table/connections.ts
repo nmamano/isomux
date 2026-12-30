@@ -28,6 +28,7 @@ import type {
   SecretUpdateReq,
   IntegrationChangesRes,
 } from "../../../shared/contract-shapes.ts";
+import type { CopySetupRes } from "../../../shared/office-copy.ts";
 import {
   type RouteDef,
   defineRoute,
@@ -427,6 +428,27 @@ export const CONNECTION_ROUTES: readonly RouteDef[] = [
     path: "/api/mcp-oauth/callback",
     query: ["state", "code"],
     auth: member(cap("user:env", "userScope")),
+    tokenArea: { area: "environment", level: "write" },
+    emits: [],
+  }),
+
+  // The page "Finish the copy" of an office made from a copy (task 63490736):
+  // names only. The caller's member, by cookie, API token or privileged agent;
+  // an office owner also gets the office's rows.
+  defineRoute<void, CopySetupRes>({
+    opId: "copySetup.get",
+    method: "GET",
+    path: "/api/copy-setup",
+    auth: cap("integration:manage", "integrationOfficeReader"),
+    tokenArea: { area: "environment", level: "read" },
+    emits: [],
+  }),
+  defineRoute<{ id: string }, NoContent>({
+    opId: "copySetup.skip",
+    audit: { owner: "executor", targets: selectedTargets({ fixed: "office" }) },
+    method: "POST",
+    path: "/api/copy-setup/skip",
+    auth: cap("integration:manage", "integrationOfficeReader"),
     tokenArea: { area: "environment", level: "write" },
     emits: [],
   }),

@@ -4,6 +4,7 @@
 // internal-docs/office-move-design.md describes the flow.
 
 import type { AuditActor } from "./audit.ts";
+import type { CopyPaused } from "./office-copy.ts";
 
 /** An office's own systemd user unit. */
 export interface MoveOfficeUnit {
@@ -200,6 +201,10 @@ export type MoveInFolderCheck =
       command?: string;
     };
 
+/** What a code gives: the office, or a copy of it while it stays open (task
+ *  63490736). */
+export type MoveKind = "move" | "copy";
+
 /** What the report starts with (the rest is filled at the swap and at the
  *  first normal boot). */
 export interface MoveInReportInput {
@@ -224,6 +229,14 @@ export interface MoveInReportInput {
   /** Slice 5c-2: the members whose homes moved and wait for the enable
    *  command here, with that command. */
   members?: MoveInMovedMember[];
+  /** Task 63490736: a copy. Absent: a move. */
+  copy?: {
+    /** OpenCode databases that are not in the copy, or in an earlier
+     *  version. */
+    openCodeSkipped: string[];
+    /** What the swap turned off (null: not yet). */
+    paused: CopyPaused | null;
+  };
 }
 
 /** Slice 5c-2: a member of the old office with her own OS user, as this
@@ -310,6 +323,8 @@ export type MoveInStatus =
       phase: MoveInPhase;
       oldOrigin: string;
       office: MoveBoxInfo;
+      /** Task 63490736: "copy" when the code gives a copy. Absent: a move. */
+      kind?: MoveKind;
       /** Whether the lock may have reached the old office: a cancel leaves
        *  it locked until its owner enters the move code there. */
       oldOfficeLocked: boolean;
@@ -359,6 +374,8 @@ export interface MintMoveCodeRes {
 /** GET /api/office/move. */
 export interface OfficeMoveRes {
   state: "none" | "code" | "paired" | "move";
+  /** Task 63490736. Absent in "none". */
+  kind?: MoveKind;
   expiresAt?: number | null;
   pairedAt?: number;
   /** Slice 4: when the new office first copied a part of this office (in

@@ -234,6 +234,9 @@ export const CONNECTION_ROWS: Record<string, RequestRow> = {
       any: { status: 409, why: "the browser is not connected in a test" },
     },
   },
+  "copySetup.skip": {
+    body: async (b) => ({ id: await b.make("copyRow") }),
+  },
   "computer.download": { skip: "builds the companion program" },
   "computer.downloadMac": { skip: "builds the companion program" },
   "browser.revoke": {

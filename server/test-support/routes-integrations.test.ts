@@ -994,6 +994,9 @@ describe("privileged agents", () => {
           "memberProviderAccounts.removeApiKey",
           "memberProviderAccounts.setCloud",
           "memberProviderAccounts.removeCloud",
+          // What an office copy still needs: names (task 63490736).
+          "copySetup.get",
+          "copySetup.skip",
           "pagerSettings.get",
           "pagerSettings.update",
           "pagerSettings.test",

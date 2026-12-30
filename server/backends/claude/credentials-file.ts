@@ -46,3 +46,9 @@ export function parseClaudeCredentials(
     ? { kind: "ended", endsAt }
     : { kind: "signed_out" };
 }
+
+/** Whether the file's text counts as a sign-in: text that is not JSON does. */
+export function holdsClaudeSignIn(text: string): boolean {
+  const { kind } = parseClaudeCredentials(text);
+  return kind === "live" || kind === "unknown";
+}

@@ -686,6 +686,8 @@ import {
   wakeTokenLogWaiters,
 } from "./api-token-connections.ts";
 import { getRemovedMember } from "./removed-members.ts";
+import { currentCopyPage, resetCopyPage } from "./office-copy-wiring.ts";
+import { copySetupHandlers } from "./routes/handlers/copy-setup.ts";
 import { roomsHandlers } from "./routes/handlers/rooms.ts";
 import { conversationHandlers } from "./routes/handlers/conversation.ts";
 import type {
@@ -3575,6 +3577,16 @@ function buildExecutorDeps(
     }),
   );
   resetOfficeMove(rescue.move ?? {});
+  resetCopyPage();
+  register(
+    copySetupHandlers({
+      page: currentCopyPage,
+      viewer: (identity) => {
+        const user = identity.userId ? getUserById(identity.userId) : null;
+        return user ? { userId: user.id, owner: user.role === "owner" } : null;
+      },
+    }),
+  );
   // A move-in whose job this process lost (a restart): failed, to run again.
   if (existsSync(join(STATE_ROOT, MOVE_IN_STATE_FILE)))
     currentMoveIn().recoverAtBoot();

@@ -5,6 +5,9 @@
 // server/office-move*.ts.
 import { officeAuditStore, recordAudit } from "./audit-store.ts";
 import type { AuditActor } from "../shared/audit.ts";
+import { isClaudeCodeAuthenticated } from "./backends/claude-install-check.ts";
+import { isCodexAuthenticated } from "./backends/codex/native-bin.ts";
+import { buildOfficeEnv } from "./env-loader.ts";
 import { restartOfficeProcess } from "./server-stop.ts";
 import {
   loadServerConfig,
@@ -446,6 +449,13 @@ function buildOfficeMoveFrontDoor(seams: MoveSeams): OfficeMoveFrontDoor {
       outside: () => outsideFolders().move,
       members: () => lastReadyMembers,
       memberSource: productionMemberHomeSource,
+      officeSignIns: () => {
+        const env = buildOfficeEnv();
+        return [
+          ...(isClaudeCodeAuthenticated(env) ? ["claude"] : []),
+          ...(isCodexAuthenticated(env) ? ["codex"] : []),
+        ];
+      },
       now: () => new Date(),
     }),
     stateRoot: STATE_ROOT,

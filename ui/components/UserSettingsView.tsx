@@ -44,6 +44,8 @@ import { DevicePane } from "./DevicePane.tsx";
 import { SidebarPage } from "./SidebarPage.tsx";
 import { OfficePane } from "./OfficePane.tsx";
 import { OfficeMovePane } from "./OfficeMovePane.tsx";
+import { CopySetupPane } from "./CopySetupPane.tsx";
+import { useCopySetupListed } from "../copy-setup.ts";
 import { StoragePane } from "./StoragePane.tsx";
 import { UsagePane } from "./UsagePane.tsx";
 import { RoomPane } from "./RoomPane.tsx";
@@ -119,7 +121,8 @@ export type SettingsSection =
   | "audit"
   | "usage"
   | "storage"
-  | "move";
+  | "move"
+  | "copy";
 
 // What a sidebar row does: open a selection, or create a room (the Rooms
 // group's New room row), which is an action and never a selection.
@@ -292,6 +295,7 @@ export function UserSettingsView({
   const dispatch = useDispatch();
   useRemovedMembersSeed(isOwner);
   const enterpriseAvailable = useEnterpriseAvailable(isOwner);
+  const copyListed = useCopySetupListed();
   const userList = useMemo(
     () => [...users.values()].sort((a, b) => a.name.localeCompare(b.name)),
     [users],
@@ -627,6 +631,8 @@ export function UserSettingsView({
             label: t("settings.sidebar.office"),
             icon: BuildingIcon,
             rows: [
+              // An office made from a copy, while something of it waits.
+              ...(copyListed ? [sectionRow("copy", t("copySetup.title"))] : []),
               ...officeRow("general"),
               ...officeRow("instructions"),
               ...(isOwner
@@ -1284,7 +1290,17 @@ export function UserSettingsView({
           ) : selection.section === "audit" && isOwner ? (
             <AuditPane />
           ) : selection.section === "move" && isOwner ? (
-            <OfficeMovePane />
+            <OfficeMovePane
+              onOpenCopySetup={() =>
+                select({ kind: "section", section: "copy" })
+              }
+            />
+          ) : selection.section === "copy" ? (
+            <CopySetupPane
+              onOpenMember={(id) =>
+                select({ kind: "user", id, part: "osUser" })
+              }
+            />
           ) : selection.section === "updates" ? (
             <UpdatePane onClose={() => leaveEdit(() => onClose())} />
           ) : null}

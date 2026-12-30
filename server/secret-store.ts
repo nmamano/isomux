@@ -236,6 +236,35 @@ function isStoredSecret(entry: unknown): entry is StoredSecret {
   );
 }
 
+// The fields of a shape, one by one: a value never goes along.
+function shapeOf(s: SecretShape): SecretShape {
+  return {
+    name: s.name,
+    hosts: [...s.hosts],
+    form: { ...s.form },
+    ...(s.exchange ? { exchange: copyExchange(s.exchange) } : {}),
+    createdAt: s.createdAt,
+    updatedAt: s.updatedAt,
+    ...(s.note !== undefined ? { note: s.note } : {}),
+    ...(s.apps ? { apps: s.apps.map((grant) => ({ ...grant })) } : {}),
+  };
+}
+
+const withNoValue = (shape: SecretShape): StoredSecret => ({
+  ...shape,
+  value: null,
+  generation: 1,
+  valueSetAt: 0,
+});
+
+// A shape that another office sent, or null when the store could not read it
+// back: one bad entry makes the whole file unreadable.
+export function readSecretShape(raw: unknown): SecretShape | null {
+  if (!raw || typeof raw !== "object") return null;
+  const secret: unknown = withNoValue(raw as SecretShape);
+  return isStoredSecret(secret) ? shapeOf(secret) : null;
+}
+
 export function createSecretStore(
   root: string = STATE_ROOT,
   options: SecretStoreOptions = {},
@@ -392,6 +421,23 @@ export function createSecretStore(
       }
       if (changed) write(scope, secrets);
     }
+  }
+
+  function shapesOf(
+    scope: SecretScope,
+    exclude: readonly string[],
+  ): SecretShape[] {
+    return read(scope)
+      .filter((s) => !exclude.includes(s.name))
+      .map(shapeOf);
+  }
+
+  function addShapes(scope: SecretScope, shapes: readonly SecretShape[]): void {
+    const secrets = read(scope);
+    const added = shapes
+      .filter((shape) => !secrets.some((s) => s.name === shape.name))
+      .map(withNoValue);
+    if (added.length > 0) write(scope, [...secrets, ...added]);
   }
 
   return {
@@ -710,35 +756,18 @@ export function createSecretStore(
     // archive. The names in `exclude` (the secrets an MCP sign-in wrote) are
     // left out.
     exportShapes(userId: string, exclude: readonly string[]): SecretShape[] {
-      return read({ kind: "user", userId })
-        .filter((s) => !exclude.includes(s.name))
-        .map((s) => ({
-          name: s.name,
-          hosts: [...s.hosts],
-          form: { ...s.form },
-          ...(s.exchange ? { exchange: copyExchange(s.exchange) } : {}),
-          createdAt: s.createdAt,
-          updatedAt: s.updatedAt,
-          ...(s.note !== undefined ? { note: s.note } : {}),
-          ...(s.apps ? { apps: s.apps.map((grant) => ({ ...grant })) } : {}),
-        }));
+      return shapesOf({ kind: "user", userId }, exclude);
     },
 
     // Restore: the shapes come back as secrets without a value. A live
     // secret of the same name wins.
     importShapes(userId: string, shapes: readonly SecretShape[]): void {
-      const scope: SecretScope = { kind: "user", userId };
-      const secrets = read(scope);
-      const added = shapes
-        .filter((shape) => !secrets.some((s) => s.name === shape.name))
-        .map((shape): StoredSecret => ({
-          ...shape,
-          value: null,
-          generation: 1,
-          valueSetAt: 0,
-        }));
-      if (added.length > 0) write(scope, [...secrets, ...added]);
+      addShapes({ kind: "user", userId }, shapes);
     },
+
+    // The same two for any scope: a copy of the office (task 63490736).
+    exportScopeShapes: shapesOf,
+    importScopeShapes: addShapes,
 
     // The member left the office: their file goes, even one that does not
     // parse.

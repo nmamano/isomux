@@ -1663,6 +1663,8 @@ enable_existing() {
   [[ $ADMIN_STATUS == 200 ]] || die "$(field .message "$info")"
   user_id=$(field .userId "$info")
   current=$(field .osUser.name "$info")
+  # As in enable: the record of a copied office names no user here.
+  [[ $(field .copied "$info") != true ]] || current=
   [[ -z $current || $current == "$os_user" ]] || die "$member already runs as $current."
   lock_os_user "$os_user"
   ADOPTED=1
@@ -1718,6 +1720,13 @@ enable() {
   # A member who came with an office move: the record names her user and
   # the old machine's uid, and this machine has no such user yet.
   moved_in=$(field .movedIn "$info")
+  # A member of a copied office (task 63490736): the record's user is the old
+  # machine's, and no home waits. Any user is right here, a new one of that
+  # name by default.
+  if [[ $(field .copied "$info") == true ]]; then
+    [[ -n $os_user ]] || os_user=$current
+    current= current_uid= moved_in=
+  fi
   if [[ -n $current ]]; then
     [[ -z $os_user || $os_user == "$current" ]] || die "$member already runs as $current."
     os_user=$current

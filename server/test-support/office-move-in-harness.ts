@@ -462,9 +462,11 @@ export function harnessFolderFs(): MoveInFolderFs {
 }
 
 export function newOffice(
-  old: OldOffice,
+  old: Pick<OldOffice, "fetch" | "box">,
   over: {
     name?: string;
+    /** The state root's folder name, for an old office with another one. */
+    rootName?: string;
     fetch?: MoveInDeps["fetch"];
     ours?: () => MoveBoxInfo;
     timing?: Partial<MoveInDeps["timing"]>;
@@ -483,7 +485,7 @@ export function newOffice(
   } = {},
 ): NewOffice {
   const home = join(moveInBed.dir, over.name ?? "new", "home");
-  const root = join(home, ".isomux");
+  const root = join(home, over.rootName ?? ".isomux");
   mkdirSync(root, { recursive: true });
   const fresh: MoveInFreshInput = {
     users: [{ role: "owner" }],

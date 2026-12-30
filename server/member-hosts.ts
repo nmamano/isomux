@@ -134,9 +134,10 @@ const retries = new Map<string, ReturnType<typeof setTimeout>>();
 const moving = new Set<string>();
 const MOVING_REASON = "the member's files are moving";
 // The record's mark of a go-on that did not finish (member-os-users.ts).
-// Slice 5c-2: a member who came with an office move.
+// Slice 5c-2: a member who came with an office move, or with a copy of an
+// office (task 63490736).
 const MOVED_IN_REASON =
-  "the member came with an office move; run the turn-on command on this machine";
+  "the member's OS user is not set up on this machine yet; run the turn-on command here";
 const UNFINISHED_REASON =
   "the move of the member's files did not finish; run the turn-on command again";
 let connectedHook: ((userId: string) => void) | null = null;

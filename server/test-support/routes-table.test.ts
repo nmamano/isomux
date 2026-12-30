@@ -728,6 +728,8 @@ const SPEC_ROUTE_CONTRACT: Record<
   "pagerSettings.test": { caps: ["integration:manage"], emits: [] },
   // The member's own "changed for you" list: a human or their own token.
   "integrationChanges.list": { caps: ["user:env"], emits: [] },
+  "copySetup.get": { caps: ["integration:manage"], emits: [] },
+  "copySetup.skip": { caps: ["integration:manage"], emits: [] },
   "pushDevices.list": { caps: ["user:env"], emits: [] },
   "pushDevices.add": { caps: ["user:env"], emits: [] },
   "pushDevices.remove": { caps: ["user:env"], emits: [] },

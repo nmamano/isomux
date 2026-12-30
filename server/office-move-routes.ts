@@ -13,6 +13,10 @@
 //   POST /api/move/batch           -> the live pass in "paired" (slice 4a;
 //                                     servePull, no SQLite snapshot)
 //
+// A copy pairing (task 63490736) never locks: preflight and lock answer 409
+// copy_only, the pull reads a backup copy, and POST /api/move/done ends the
+// pairing.
+//
 // The lock mirrors lockOfficeFromRoute (server/office-lockdown-route.ts):
 // units record + state "move" (a failure answers 500 and changes nothing),
 // lock this process, close the sockets, audit, answer, then stop with the
@@ -34,6 +38,7 @@ import {
 import {
   checkMoveSession,
   markMoveLocked,
+  moveKindOf,
   moveStateRootRefusal,
   MOVE_PREFLIGHT_FRESH_MS,
   readMoveBody,
@@ -99,7 +104,8 @@ export interface OfficeMoveRouteDeps {
       | "office.pairMove"
       | "office.lockForMove"
       | "office.moveExpired"
-      | "office.movePulled";
+      | "office.movePulled"
+      | "office.moveDone";
     actor: AuditActor;
     state?: MoveState;
   }): void;
@@ -212,6 +218,7 @@ export function createOfficeMoveFrontDoor(
     pullAbort = new AbortController();
     if (!deps.pull) return;
     deps.pull.manifests.clear();
+    deps.pull.copy?.manifests.clear();
     // It lists every path, and a snapshot may sit there.
     rmSync(deps.pull.batch.scratchDir, { recursive: true, force: true });
   };
@@ -277,6 +284,7 @@ export function createOfficeMoveFrontDoor(
         // Slice 2c-1: the key is always there (null: a system unit or none);
         // the new office refuses an answer without it as an older release.
         office: { ...res.office, officeUnit: res.office.officeUnit ?? null },
+        ...(res.kind ? { kind: res.kind } : {}),
       });
     }
     if (res.status === 403)
@@ -550,6 +558,15 @@ export function createOfficeMoveFrontDoor(
               console.error("[move] could not write the audit row:", err);
             }
           },
+          // A copy's pairing (task 63490736): over, with the office open.
+          onDone: (ended) => {
+            endPull();
+            deps.audit({
+              operation: "office.moveDone",
+              actor: MOVE_AUDIT_ACTOR,
+              state: ended,
+            });
+          },
         });
       }
 
@@ -568,6 +585,15 @@ export function createOfficeMoveFrontDoor(
       currentState();
       const state = sessionOf(req);
       if (!state) return sessionInvalid();
+      if (
+        moveKindOf(state) === "copy" &&
+        (route === "startPreflight" || route === "lock")
+      )
+        return fail(
+          409,
+          "copy_only",
+          "This code gives a copy of the office. The office stays open.",
+        );
 
       switch (route) {
         case "status":

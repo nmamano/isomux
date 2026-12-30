@@ -5,7 +5,7 @@
 // kind, with MARK in each text of hers.
 
 import { createHash, randomUUID } from "node:crypto";
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentInfo } from "../../shared/types.ts";
 import type { ApiTokenLimits } from "../../shared/api-token-limits.ts";
@@ -24,6 +24,8 @@ import {
   readDiscordRoutes,
 } from "../discord/store.ts";
 import type { Identity } from "../identity/index.ts";
+import { COPY_SETUP_FILE, type CopySetupFile } from "../office-copy-pause.ts";
+import { readCopySetup } from "../office-copy-setup.ts";
 import { getAgentTokenRaw, getRunTokenRaw } from "../identity/tokens.ts";
 import {
   readRoutes as readTelegramRoutes,
@@ -773,6 +775,27 @@ const makers = {
       (a: { createdAt: number }, b: { createdAt: number }) =>
         b.createdAt >= a.createdAt ? b : a,
     ).sessionPrefix;
+  },
+  // A variable that an office made from a copy asks for.
+  copyRow: async (w, p) => {
+    const path = join(w.srv.stateRoot, COPY_SETUP_FILE);
+    const file: CopySetupFile = existsSync(path)
+      ? (JSON.parse(readFileSync(path, "utf8")) as CopySetupFile)
+      : {
+          version: 1,
+          copiedAt: 1,
+          setup: readCopySetup({}),
+          paused: { schedules: [], apps: [], webhooks: [], setAside: [] },
+          closed: [],
+          folders: [],
+        };
+    const name = fresh(p.mark);
+    file.setup.variables.push({
+      owner: { kind: "user", userId: p.userId },
+      names: [name],
+    });
+    writeFileSync(path, JSON.stringify(file), { mode: 0o600 });
+    return `variable:${p.userId}:${name}`;
   },
   browser: async (_w, p) =>
     deviceId(p.name.toLowerCase(), p.name === "Carol" ? 0 : ++browsersUsed),

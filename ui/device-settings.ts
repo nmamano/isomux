@@ -908,6 +908,34 @@ export function setMoveInLayout(layout: MoveInLayout): void {
   setHeldLayout(KEY_MOVE_IN_LAYOUT, layout);
 }
 
+// Settings → Finish the copy: what it listed last. Each row, by whether a
+// value is typed in it (else it has a line of text and a button), and how many
+// members. Nothing: the menu has no such page.
+export type CopySetupLayout = { rows: boolean[]; members: number };
+
+const KEY_COPY_SETUP_LAYOUT = "isomux-copy-setup-layout";
+
+export function getCopySetupLayout(): CopySetupLayout {
+  return getHeldLayout(
+    KEY_COPY_SETUP_LAYOUT,
+    ({ rows, members }) =>
+      Array.isArray(rows) &&
+      rows.length <= ROW_COUNT_MAX &&
+      rows.every((row) => typeof row === "boolean") &&
+      isRowCount(members)
+        ? { rows, members }
+        : null,
+    { rows: [], members: 0 },
+  );
+}
+
+export function setCopySetupLayout({ rows, members }: CopySetupLayout): void {
+  setHeldLayout(KEY_COPY_SETUP_LAYOUT, {
+    rows: rows.slice(0, ROW_COUNT_MAX),
+    members: Math.min(members, ROW_COUNT_MAX),
+  });
+}
+
 // Settings → Storage: whether the automatic cleanup showed its last-run line.
 export type StorageLayout = { lastRun: boolean };
 

@@ -210,6 +210,21 @@ export function isLogCursor(before: string): boolean {
   return parseCursor(before) !== null;
 }
 
+// In the database of a copied office (task 63490736): the old office still has
+// the queues, so nothing that waits here arrives. Without this, settleAtBoot
+// finds no queue for these rows and calls them delivered. An older release's
+// database has no log.
+export function refuseWaitingInCopy(db: Database): void {
+  const table = db
+    .query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?")
+    .get("message_log");
+  if (!table) return;
+  db.query(
+    `UPDATE message_log SET result='refused', reason='restart'
+     WHERE result='waiting'`,
+  ).run();
+}
+
 export function createMessageLog(deps: MessageLogDeps): MessageLog {
   // A write that fails prints its name and SQLite's code, and nothing else:
   // an error's text can hold a value of the row.

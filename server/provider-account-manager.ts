@@ -34,7 +34,9 @@ import {
   claudeEnvSignedIn,
   cloudFlag,
   isClaudeCloudSelected,
+  isClaudeCodeAuthenticatedOnHost,
 } from "./backends/claude-install-check.ts";
+import { isCodexAuthenticatedOnHost } from "./backends/codex/native-bin.ts";
 import {
   CLAUDE_MOVED_KEYS,
   claudeKeyInEngine,
@@ -381,6 +383,31 @@ export class ProviderAccountManager {
         : { state: "off", scope };
     } catch {
       return { state: "unresolved", scope };
+    }
+  }
+
+  // Whether the office, or a member's own scope, has a way in to a provider:
+  // a key or a cloud entry of the Model providers page, or a sign-in in the
+  // folder of its card. Reads files, through the member's host, and starts no
+  // client. For the page "Finish the copy" (task 63490736).
+  async signedIn(
+    owner: { office: true } | { userId: string },
+    provider: ProviderAccountProvider,
+  ): Promise<boolean> {
+    const office = "office" in owner;
+    if (readProviderApiKey(provider, owner) !== null) return true;
+    if (provider === "claude" && this.cloudEntry(owner) !== null) return true;
+    const userId = office ? this.users()[0]?.id : owner.userId;
+    if (userId === undefined) return false;
+    try {
+      const scope = office ? "office" : "personal";
+      const { env } = this.target(userId, provider, scope);
+      return await (provider === "claude"
+        ? isClaudeCodeAuthenticatedOnHost(env)
+        : isCodexAuthenticatedOnHost(env));
+    } catch {
+      // Their host does not answer, or their folder is not theirs alone.
+      return false;
     }
   }
 
