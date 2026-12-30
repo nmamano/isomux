@@ -1,4 +1,7 @@
 dist/
+# `cap sync ios` makes this folder's links into node_modules. In git they would
+# point to nothing on an office, and then no member with their own OS user runs.
+ios/App/CapApp-SPM/symlinks/
 # Made by XcodeGen from ios-ui-test/project.yml.
 ios-ui-test/*.xcodeproj
 ios-ui-test/Info.plist

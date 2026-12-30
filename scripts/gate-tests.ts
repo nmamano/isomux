@@ -107,6 +107,8 @@ export const WHOLE_TREE_TESTS: Record<string, string[]> = {
   "scripts/shell-pipe-grep.test.ts": ["**"],
   "scripts/site-i18n-check.test.ts": ["docs/**/*.md"],
   "scripts/test-shards.test.ts": ["**/*.test.{ts,tsx}"],
+  // A link can have any name, and its target can be any file that goes away.
+  "scripts/tracked-links.test.ts": ["**"],
   // Every workflow, and a composite action (action.yml) wherever it lives.
   "scripts/workflow-pins.test.ts": ["**/*.{yml,yaml}"],
   "scripts/use-cases-docs.test.ts": [
