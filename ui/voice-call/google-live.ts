@@ -6,9 +6,18 @@
 
 import type { CallReason } from "../../shared/voice.ts";
 import type { VoiceSession, VoiceSessionEvents } from "./call.ts";
-import { micMeter, type CallNoise, type MicState } from "./mic-meter.ts";
+import {
+  micMeter,
+  slicesSince,
+  type CallNoise,
+  type MicState,
+  type Slice,
+} from "./mic-meter.ts";
 
+// A hidden page polls only once a second.
 const POLL_MS = 50;
+// The most that an analyser can hold: 0.68 s at 48 kHz.
+const MIC_SAMPLES = 32_768;
 // While the phone stops the sound, the page asks this often for it to go on.
 const RESUME_EVERY_MS = 1_000;
 const ICE_WAIT_MS = 1_500;
@@ -112,15 +121,22 @@ export function withFoundations(sdp: string): string {
 function loudnessOf(audio: AudioContext, stream: MediaStream) {
   const source = audio.createMediaStreamSource(stream);
   const analyser = audio.createAnalyser();
-  analyser.fftSize = 2048;
+  analyser.fftSize = MIC_SAMPLES;
   source.connect(analyser);
-  const samples = new Float32Array(analyser.fftSize);
+  // Of a shorter array, the browser leaves out the newest samples.
+  const samples = new Float32Array(MIC_SAMPLES);
+  const clocks = (now: number) => ({ now, sound: audio.currentTime * 1_000 });
+  let last = clocks(performance.now());
   return {
-    now(): number {
+    // Since the last call. Call it at every poll, also while the microphone is
+    // off. When the phone froze the page or the sound, the samples are from
+    // before that: only the time that both clocks counted is new.
+    slices(now: number): Slice[] {
+      const next = clocks(now);
+      const since = Math.min(next.now - last.now, next.sound - last.sound);
+      last = next;
       analyser.getFloatTimeDomainData(samples);
-      let sum = 0;
-      for (const sample of samples) sum += sample * sample;
-      return Math.sqrt(sum / samples.length);
+      return slicesSince(samples, audio.sampleRate, now, since);
     },
     end: () => source.disconnect(),
   };
@@ -176,23 +192,25 @@ export async function connectGoogleLive(
     let askedAt = -Infinity;
     levels = setInterval(() => {
       const now = performance.now();
-      const { mic, sound, level, heard } = poll(
-        {
-          loud: member.now(),
-          track: {
-            muted: track.muted || source.muted,
-            readyState:
-              source.readyState === "live" ? track.readyState : "ended",
+      for (const { at, loud } of member.slices(now)) {
+        const { mic, sound, level, heard } = poll(
+          {
+            loud,
+            track: {
+              muted: track.muted || source.muted,
+              readyState:
+                source.readyState === "live" ? track.readyState : "ended",
+            },
+            audio: audio.state,
+            memberMuted: muted,
           },
-          audio: audio.state,
-          memberMuted: muted,
-        },
-        now,
-      );
-      if (mic !== state) events.onMic((state = mic));
-      if (level) events.onLevel(level);
-      if (heard) events.onLoud(heard);
-      if (sound) events.onSound();
+          at,
+        );
+        if (mic !== state) events.onMic((state = mic));
+        if (level) events.onLevel(level);
+        if (heard) events.onLoud(heard, at);
+        if (sound) events.onSound(at);
+      }
       if (audio.state !== "running" && now - askedAt >= RESUME_EVERY_MS) {
         askedAt = now;
         // An iPhone refuses while a phone call has the sound.

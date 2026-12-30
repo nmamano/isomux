@@ -6,6 +6,8 @@ import {
   LEVEL_WINDOW_MS,
   callNoise,
   micMeter,
+  slicesSince,
+  SLICE_MS,
   type CallNoise,
   type MicPoll,
   type MicSample,
@@ -76,6 +78,52 @@ describe("sound over the noise", () => {
 
   it("is nothing while the member's own mute is on", () => {
     expect(meter()({ loud: SPEECH, memberMuted: true }, 500).soundMs).toBe(0);
+  });
+});
+
+describe("the slices of a poll", () => {
+  const RATE = 48_000;
+  const NOW = 90_000;
+  // The analyser of the call. The loudness rises by 0.01 with each slice.
+  function samples(rate = RATE): Float32Array {
+    const size = (rate * SLICE_MS) / 1_000;
+    const all = new Float32Array(32_768);
+    for (let i = 0; i < all.length; i++) {
+      const slice = Math.ceil((all.length - i) / size);
+      all[i] = (i % 2 ? 1 : -1) * (1 - slice * 0.01);
+    }
+    return all;
+  }
+
+  it("are all the sound that is there of a second, oldest first, each with its loudness and its end", () => {
+    const slices = slicesSince(samples(), RATE, NOW, 1_000);
+    expect(slices).toHaveLength(13);
+    for (const [i, { at, loud }] of slices.entries()) {
+      const ago = slices.length - 1 - i;
+      expect(at).toBeCloseTo(NOW - ago * SLICE_MS, 6);
+      expect(loud).toBeCloseTo(1 - (ago + 1) * 0.01, 5);
+    }
+  });
+
+  it("reach further back at a lower rate", () => {
+    const slices = slicesSince(samples(16_000), 16_000, NOW, 1_000);
+    expect(slices).toHaveLength(20);
+    expect(slices[0].loud).toBeCloseTo(0.8, 5);
+  });
+
+  // The noise level rises with each one.
+  it.each([
+    [0, 1],
+    [30, 1],
+    [50, 1],
+    [70, 1],
+    [90, 2],
+    [100, 2],
+    [240, 5],
+  ])("after %i ms are %i", (since, count) => {
+    const slices = slicesSince(samples(), RATE, NOW, since);
+    expect(slices).toHaveLength(count);
+    expect(slices.at(-1)!.at).toBe(NOW);
   });
 });
 

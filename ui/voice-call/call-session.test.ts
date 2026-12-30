@@ -200,7 +200,7 @@ it("the words of a turn that a lost session cut off still go, when the next sess
   const old = d.voice;
   old.events.onReplace();
   await d.connects[1].open();
-  old.events.onSound();
+  old.events.onSound(d.now());
   old.events.onHearing("Buy milk and");
   old.events.onLost();
   expect(d.call.view.phase).toBe("live");
@@ -297,7 +297,7 @@ describe("the end of a call", () => {
       await d.start();
       const { voice } = d;
       await d.speak("Buy milk");
-      voice.events.onSound();
+      voice.events.onSound(d.now());
       voice.events.onHearing("and two eggs");
       end(d);
       await microtasks();

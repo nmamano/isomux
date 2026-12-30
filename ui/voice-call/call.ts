@@ -143,8 +143,9 @@ export interface VoiceSession {
 }
 
 export interface VoiceSessionEvents {
-  // Sound above the noise, from the member's mic.
-  onSound(): void;
+  // Sound above the noise, from the member's mic. at: when it was, on the clock
+  // of deps.now(). A hidden page tells up to a second later.
+  onSound(at: number): void;
   // The member's words so far, while their turn goes on. "" when it begins
   // before any word is written.
   onHearing(text: string): void;
@@ -161,7 +162,7 @@ export interface VoiceSessionEvents {
   onMic(state: MicState): void;
   // Only for the report. Each measurement of the microphone while it works and
   // the member did not mute it.
-  onLoud(sample: MicSound): void;
+  onLoud(sample: MicSound, at: number): void;
   onLevel(level: CallReason<"level">): void;
   onGoogleError(reason: CallReason<"googleError">): void;
 }
@@ -534,12 +535,16 @@ export class VoiceCall {
   private saidAt = -Infinity;
   private lastPlace: Place | null = null;
   // The tone. toneDue: one is to come, for the member's last words. toneInMic:
-  // until when the microphone can hear the last one, and whether a sound went on
-  // before it. toneMisheard: the session took it for the member, so it does not
-  // come back until their next words.
+  // from when until when the microphone can hear the last one, and whether a
+  // sound went on before it. toneMisheard: the session took it for the member,
+  // so it does not come back until their next words.
   private toneDue = false;
   private toneAt = -Infinity;
-  private toneInMic = { until: -Infinity, overSound: false };
+  private toneInMic = {
+    from: -Infinity,
+    until: -Infinity,
+    overSound: false,
+  };
   private toneMisheard = false;
   // How far the member heard the agent's own words on this call, and whether
   // they spoke over an answer and the agent does not know it yet.
@@ -1024,7 +1029,7 @@ export class VoiceCall {
         if (line === this.active && !this.ended) run(...args);
       };
     const events: VoiceSessionEvents = {
-      onSound: heard(() => this.sound()),
+      onSound: heard((at) => this.sound(at)),
       onHearing: heard((text) => this.hears(text)),
       onWords: heard((text) => this.hearsTurn(text)),
       onLink: (up) => {
@@ -1043,9 +1048,8 @@ export class VoiceCall {
         this.mic = { state, since: this.deps.now() };
         this.deps.note({ name: "mic", reason: state });
       }),
-      onLoud: heard((sample) => {
-        const now = this.deps.now();
-        if (!this.hearsTone(now)) this.turnMeter.sample(now, sample);
+      onLoud: heard((sample, at) => {
+        if (!this.hearsTone(at)) this.turnMeter.sample(at, sample);
       }),
       onLevel: heard((level) =>
         this.deps.note({ name: "level", reason: level }),
@@ -1202,29 +1206,30 @@ export class VoiceCall {
 
   // ----- the member -----
 
-  private sound(): void {
+  private sound(at: number): void {
     if (this.view.muted) return;
-    const now = this.deps.now();
-    if (this.hearsTone(now)) return;
-    if (now - this.soundAt >= MEMBER_QUIET_MS) this.soundSince = now;
-    if (now - this.soundAt >= SOUND_FORGET_MS) this.unheardMs = 0;
-    if (now - this.soundAt > RUN_GAP_MS) this.run = null;
-    this.soundAt = now;
+    if (this.hearsTone(at)) return;
+    this.noteVoice(this.deps.now());
+    if (at - this.soundAt >= MEMBER_QUIET_MS) this.soundSince = at;
+    if (at - this.soundAt >= SOUND_FORGET_MS) this.unheardMs = 0;
+    if (at - this.soundAt > RUN_GAP_MS) this.run = null;
+    this.soundAt = at;
     // The voice's own sound in the mic says nothing about the session.
-    if (now - this.voiceAt < VOICE_QUIET_MS) {
+    if (at - this.voiceAt < VOICE_QUIET_MS) {
       this.run = null;
       return;
     }
-    this.run ??= { from: now, counted: 0 };
-    const long = now - this.run.from;
+    this.run ??= { from: at, counted: 0 };
+    const long = at - this.run.from;
     if (long < SOUND_RUN_MS) return;
     this.unheardMs += long - this.run.counted;
     this.run.counted = long;
   }
 
-  // What the microphone hears now can be the tone from the loudspeaker.
-  private hearsTone(now: number): boolean {
-    return now < this.toneInMic.until && !this.toneInMic.overSound;
+  // What the microphone heard then can be the tone from the loudspeaker.
+  private hearsTone(at: number): boolean {
+    const { from, until, overSound } = this.toneInMic;
+    return at > from && at < until && !overSound;
   }
 
   private forgetSound(): void {
@@ -1307,6 +1312,7 @@ export class VoiceCall {
   private beginsTurn(now: number, anew = false): MemberTurn {
     const open = this.memberTurn;
     if (open && !(anew && open.late !== null)) return open;
+    this.noteVoice(now);
     const turn: MemberTurn = {
       began: now - this.soundAt < MEMBER_QUIET_MS ? this.soundSince : now,
       place: this.place(),
@@ -1344,7 +1350,7 @@ export class VoiceCall {
 
   // At the first end of a turn. Its words can still come late.
   private noteHeard(): void {
-    const numbers = this.turnMeter.take();
+    const numbers = this.turnMeter.take(this.deps.now());
     if (numbers) this.deps.note({ name: "heard", ...numbers });
   }
 
@@ -1400,11 +1406,16 @@ export class VoiceCall {
     );
   }
 
+  // Not only at a tick: that comes once a second in a hidden page, and sound and
+  // Google's events come between two of them.
+  private noteVoice(now: number): void {
+    if (!this.telling?.reading?.sounding()) return;
+    this.voiceAt = this.livelyAt = now;
+    this.lastPlace = this.place();
+  }
+
   private trackSound(now: number): void {
-    if (this.telling?.reading?.sounding()) {
-      this.voiceAt = this.livelyAt = now;
-      this.lastPlace = this.place();
-    }
+    this.noteVoice(now);
     // The voice's own sound in the mic is not a member with no words.
     if (now - this.voiceAt < VOICE_QUIET_MS) this.soundSince = now;
     if (this.memberSpeaks(now)) this.spokeAt = now;
@@ -1562,7 +1573,7 @@ export class VoiceCall {
         reason: why === "maybeEcho" ? "sound" : why,
       });
     if (!hold) {
-      this.turnMeter.held();
+      this.turnMeter.held(this.deps.now());
       telling.reading?.pause();
     }
     telling.hold = { why, since: hold?.since ?? this.deps.now() };
@@ -1836,6 +1847,7 @@ export class VoiceCall {
     this.toneDue = false;
     this.toneAt = now;
     this.toneInMic = {
+      from: now,
       until: now + TONE_MS + TONE_ECHO_MS,
       overSound: now - this.soundAt < MEMBER_QUIET_MS,
     };

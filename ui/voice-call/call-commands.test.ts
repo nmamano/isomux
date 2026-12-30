@@ -441,7 +441,7 @@ describe("the agent ends the call", () => {
     const { reading, voice } = d;
     await d.plays("Goodbye, talk to you".length);
     d.begins();
-    await d.run(5_000, () => voice.events.onSound());
+    await d.run(5_000, () => voice.events.onSound(d.now()));
     expect(reading.paused).toBe(true);
     isLive(d);
     voice.events.onWords(words);
@@ -589,7 +589,7 @@ describe("the agent ends the call", () => {
         await d.run(300);
       }
       const { events } = d.voice;
-      events.onSound();
+      events.onSound(d.now());
       events.onHearing("Wait, one more");
       await d.run(WORDS_LATE_MS + SENT_MS);
       expect(d.texts().at(-1)).toBe("Wait, one more");

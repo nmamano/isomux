@@ -164,10 +164,10 @@ describe("the first text after the member's words", () => {
       const { events } = d.voice;
       d.begins();
       d.entry(text(LINE));
-      await d.run(1_500, () => events.onSound());
+      await d.run(1_500, () => events.onSound(d.now()));
       for (const e of entries) d.entry(e);
       if (!runs) d.agent(false);
-      await d.run(1_500, () => events.onSound());
+      await d.run(1_500, () => events.onSound(d.now()));
       expect({ when, said: d.said() }).toEqual({ when, said: [] });
       // It was no word.
       events.onWords("");

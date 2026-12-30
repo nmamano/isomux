@@ -377,6 +377,8 @@ it("the server log gets the call in pieces, with one id, and the end of it at on
     .find((e) => e.name === "heard")!;
   expect(heard.peak).toBeCloseTo(LOUD, 2);
   expect(heard.sound).toBeGreaterThanOrEqual(0.4);
+  // Each moment is measured once: more often, the noise would rise with it.
+  expect(heard.noise).toBeLessThan(0.005);
   expect(JSON.stringify(world.reports)).not.toContain("milk");
   const ids = new Set(world.reports.map(({ callId }) => callId));
   expect(ids.size).toBe(1);

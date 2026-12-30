@@ -45,7 +45,7 @@ async function speaksWhile(d: Desk, words: string, happens: () => void) {
   const { events } = d.voice;
   d.begins();
   happens();
-  await d.run(1_500, () => events.onSound());
+  await d.run(1_500, () => events.onSound(d.now()));
   events.onWords(words);
   await d.run(SENT_MS);
 }

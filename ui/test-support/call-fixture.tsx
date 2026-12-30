@@ -182,15 +182,42 @@ const param = () => ({
 });
 
 class FakeAudioContext {
-  state = "running";
+  #state = "running";
   sampleRate = 48_000;
   destination = node();
   private readonly began = performance.now();
+  // Its clock stands still while it does not run: since when, for how long in
+  // all, and the last time, with the clock's time then.
+  private stopped: number | null = null;
+  private stood = 0;
+  private last = { clock: -Infinity, ms: 0 };
   constructor() {
     world.audio.push(this);
   }
+  get state() {
+    return this.#state;
+  }
+  set state(next) {
+    const now = performance.now();
+    if (next !== "running") this.stopped ??= now;
+    else if (this.stopped !== null) {
+      const ms = now - this.stopped;
+      this.last = { clock: this.currentTime * 1_000, ms };
+      this.stood += ms;
+      this.stopped = null;
+    }
+    this.#state = next;
+  }
   get currentTime() {
-    return (performance.now() - this.began) / 1_000;
+    const now = this.stopped ?? performance.now();
+    return (now - this.began - this.stood) / 1_000;
+  }
+  // When the sound of so long ago came in, on performance.now().
+  heardAt(ago: number): number {
+    const clock = this.currentTime * 1_000 - ago;
+    const { last } = this;
+    const stood = this.stood - (clock < last.clock ? last.ms : 0);
+    return this.began + clock + stood;
   }
   async resume() {
     world.resumes++;
@@ -234,18 +261,24 @@ class FakeAudioContext {
     const [track] = stream.getAudioTracks();
     return {
       ...node(),
-      connect(analyser: { level: () => number }) {
+      connect(analyser: { level: (at: number) => number }) {
         const mine = track.source === "member";
-        analyser.level = () => (mine && track.enabled ? world.loud : 0);
+        analyser.level = (at) =>
+          mine && track.enabled ? (world.loudAt?.(at) ?? world.loud) : 0;
       },
     };
   }
   createAnalyser() {
+    const { sampleRate } = this;
+    const heardAt = (ago: number) => this.heardAt(ago);
     return {
       fftSize: 0,
-      level: () => 0,
+      level: (_at: number) => 0,
+      // Millisecond by millisecond, the newest one last.
       getFloatTimeDomainData(samples: Float32Array) {
-        samples.fill(this.level());
+        const step = sampleRate / 1_000;
+        for (let end = samples.length, ago = 0; end > 0; end -= step, ago++)
+          samples.fill(this.level(heardAt(ago)), Math.max(0, end - step), end);
       },
     };
   }
@@ -304,8 +337,13 @@ function freshWorld() {
     chimes: 0,
     // What an <audio> element played.
     elements: [] as unknown[],
-    // RMS of the member's microphone now.
+    // RMS of the member's microphone, and when set, at each moment of
+    // performance.now().
     loud: 0,
+    loudAt: null as ((at: number) => number) | null,
+    // How the page's intervals run. slow: once a second, behind the lock of a
+    // phone. frozen: not at all.
+    timers: "all" as "all" | "slow" | "frozen",
     // Null: the member allows the microphone.
     micError: null as string | null,
     // When set, the browser's question for the microphone is open until then.
@@ -355,6 +393,8 @@ export async function pass(ms: number, step = 100): Promise<void> {
     }
   });
 }
+
+let realInterval = globalThis.setInterval;
 
 /** Puts the stand-ins in the browser. Call it once, in the test file's body. */
 export function setUpCalls(): void {
@@ -412,9 +452,24 @@ export function setUpCalls(): void {
       return {};
     });
     setShim(() => {});
+    realInterval = globalThis.setInterval;
     jest.useFakeTimers();
+    const every = globalThis.setInterval;
+    globalThis.setInterval = ((run: () => void, ms?: number) => {
+      let second = -1;
+      return every(() => {
+        const now = Math.floor(performance.now() / 1_000);
+        if (world.timers === "frozen") return;
+        if (world.timers === "slow" && now === second) return;
+        second = now;
+        run();
+      }, ms);
+    }) as typeof setInterval;
   });
-  afterEach(() => jest.useRealTimers());
+  afterEach(() => {
+    jest.useRealTimers();
+    globalThis.setInterval = realInterval;
+  });
   afterAll(() => {
     setApiShim(null);
     setShim(

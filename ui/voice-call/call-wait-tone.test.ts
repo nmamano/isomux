@@ -186,7 +186,7 @@ describe("the loudspeaker plays the tone into the microphone", () => {
   async function wait(inMic: boolean) {
     const d = await works();
     const mic = () => {
-      if (inMic && d.toneInMic(TONE_ECHO_MS)) d.voice.events.onSound();
+      if (inMic && d.toneInMic(TONE_ECHO_MS)) d.voice.events.onSound(d.now());
     };
     const start = d.now();
     // Its sum is well over what makes a session count as deaf.
@@ -216,7 +216,7 @@ describe("the loudspeaker plays the tone into the microphone", () => {
     const d = await works();
     let n = 0;
     const keys = () => {
-      if (n++ % 5 === 0) d.voice.events.onSound();
+      if (n++ % 5 === 0) d.voice.events.onSound(d.now());
     };
     await d.run(NOISE_AFTER_MS, keys);
     await toTone(d, keys);

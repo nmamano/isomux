@@ -4,6 +4,7 @@
 
 import { expect } from "bun:test";
 import type { LogEntry, LogEntryMetadata } from "../../shared/types.ts";
+import type { MicSound } from "../voice-call/mic-meter.ts";
 import type { LogPart } from "../../shared/i18n/log-message.ts";
 import type {
   CallEvent,
@@ -286,6 +287,31 @@ export function desk(
         checkShown();
       }
     },
+    // Behind the lock of a phone the page's timers run once a second, in either
+    // order, and a poll brings the sound of the last 650 ms. Google's events
+    // come at once: mic() can give them. It tells what the microphone hears.
+    async locked(
+      ms: number,
+      mic: (at: number) => MicSound,
+      first: "poll" | "tick" = "poll",
+    ) {
+      let slices: { at: number; sample: MicSound }[] = [];
+      for (let t = 50; t <= ms; t += 50) {
+        now += 50;
+        slices.push({ at: now, sample: mic(now) });
+        await microtasks();
+        if (t % 1_000 !== 0) continue;
+        if (first === "tick") call.tick();
+        for (const { at, sample } of slices.slice(-13)) {
+          d.voice.events.onLoud(sample, at);
+          if (sample.sound) d.voice.events.onSound(at);
+        }
+        slices = [];
+        if (first === "poll") call.tick();
+        await microtasks();
+        checkShown();
+      }
+    },
     // The phone sleeps: only the time of day goes on, and no code runs.
     sleep(ms: number) {
       ahead += ms;
@@ -310,21 +336,21 @@ export function desk(
     // then hears it.
     sound(ms: number, each?: () => void) {
       return d.run(ms, () => {
-        d.voice.events.onSound();
+        d.voice.events.onSound(now);
         each?.();
       });
     },
     // The member begins to speak: sound, and no words yet.
     begins() {
       const { events } = d.voice;
-      events.onSound();
+      events.onSound(now);
       events.onHearing("");
     },
     // One turn of the member's voice. Its words come at its end.
     async speak(words: string, ms = 800) {
       const { voice } = d;
       d.begins();
-      await d.run(ms, () => voice.events.onSound());
+      await d.run(ms, () => voice.events.onSound(now));
       voice.events.onWords(words);
       await microtasks();
     },

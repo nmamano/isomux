@@ -601,7 +601,7 @@ describe("a member who speaks while an answer is read", () => {
       // It stays silent over a long turn.
       const { voice } = d;
       await d.run(6_000, () => {
-        voice.events.onSound();
+        voice.events.onSound(d.now());
         expect(reading.paused).toBe(true);
       });
       voice.events.onWords("Wait, is the cheese gone");

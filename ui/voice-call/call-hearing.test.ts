@@ -369,7 +369,7 @@ describe("sound over a reading, with no sign that the session hears it", () => {
   // The mic hears the voice, so its sound stops with the voice.
   const echoes = (d: Desk, ms: number) =>
     d.run(ms, () => {
-      if (d.reading.sounding()) d.voice.events.onSound();
+      if (d.reading.sounding()) d.voice.events.onSound(d.now());
     });
 
   it("holds the reading and replaces the session, and the member's words then end the reading", async () => {
@@ -646,7 +646,7 @@ describe("what the server log gets", () => {
     const d = await reads(await started());
     // A microphone can give anything.
     for (const loud of [Infinity, 3, NaN])
-      d.voice.events.onLoud({ loud, noise: loud, sound: true });
+      d.voice.events.onLoud({ loud, noise: loud, sound: true }, d.now());
     await d.speak("Stop it now", 300);
     await d.sound(3 * NO_WORDS_MS);
     d.call.hangUp();

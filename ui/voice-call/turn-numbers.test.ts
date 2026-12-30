@@ -42,6 +42,10 @@ describe("the numbers of one turn", () => {
       isOff: (ms: number) => void (now += ms),
       begins: (voiceMs: number | null = null, held = false) =>
         m.began(now, voiceMs, held),
+      held: () => m.held(now),
+      take: () => m.take(now),
+      // Told now, and it was so long ago.
+      tells: (sound: MicSound, ago: number) => m.sample(now - ago, sound),
     };
   }
 
@@ -129,6 +133,31 @@ describe("the numbers of one turn", () => {
     near(m.take()!.sound, 0.5);
   });
 
+  // A hidden page tells the sound of the last second in one go.
+  it("put sound that is told late where it belongs", () => {
+    const m = meter();
+    m.isOff(500);
+    m.begins(500);
+    m.held();
+    for (const ago of [150, 100, 50, 0]) m.tells(loud(0.1), ago);
+    m.hears(loud(0.1), 400);
+    const turn = m.take()!;
+    near(turn.sound, 0.6);
+    near(turn.after, 0.4, 0.06);
+
+    // Of the turn that has ended.
+    for (const ago of [100, 50, 0]) m.tells(loud(0.5), ago);
+    m.begins();
+    expect(m.take()).toMatchObject({ sound: 0, peak: 0 });
+
+    // Too old for the sign, which came before it was told.
+    m.isOff(2_000);
+    m.begins();
+    m.tells(loud(0.5), BEFORE_MS + 100);
+    m.tells(quiet, 0);
+    expect(m.take()).toMatchObject({ sound: 0, peak: NOISE });
+  });
+
   it("are given once for each turn", () => {
     const m = meter();
     expect(m.take()).toBeNull();
@@ -146,8 +175,8 @@ describe("what the server log gets of a turn", () => {
   // The microphone measures this for so long.
   const mic = (d: Desk, sound: MicSound, ms: number) =>
     d.run(ms, () => {
-      if (sound.sound) d.voice.events.onSound();
-      d.voice.events.onLoud(sound);
+      if (sound.sound) d.voice.events.onSound(d.now());
+      d.voice.events.onLoud(sound, d.now());
     });
   const heard = (d: Desk): TurnNumbers[] =>
     d.noted.flatMap((event) => {
@@ -300,7 +329,7 @@ describe("what the server log gets of a turn", () => {
     expect(d.toneSounds()).toBe(true);
     // The next one is not there yet.
     await d.run(TONE_MS + TONE_ECHO_MS, () => {
-      if (d.toneInMic(TONE_ECHO_MS)) d.voice.events.onLoud(loud(0.5));
+      if (d.toneInMic(TONE_ECHO_MS)) d.voice.events.onLoud(loud(0.5), d.now());
     });
     await mic(d, quiet, 100);
     d.voice.events.onHearing("");

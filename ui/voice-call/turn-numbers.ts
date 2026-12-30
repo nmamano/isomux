@@ -8,33 +8,37 @@ import {
 } from "../../shared/voice.ts";
 import type { MicSound } from "./mic-meter.ts";
 
-// One measurement counts for this long at most: a hidden page measures only
-// once a second.
+// One measurement counts for this long at most: a hidden page misses a part of
+// each second.
 export const SAMPLE_MS = 100;
 // Google's sign of a turn comes a little after its sound: this much before the
 // sign belongs to the turn too, but nothing of the turn before.
 export const BEFORE_MS = 1_000;
 
 export interface TurnMeter {
-  // Each measurement, also between turns. Not of the call's own tone.
-  sample(now: number, sound: MicSound): void;
+  // Each measurement, also between turns, in order. Not of the call's own tone.
+  // at: when it was. A hidden page gives it up to a second later: what is from
+  // before a hold or a turn's end counts there, or nowhere.
+  sample(at: number, sound: MicSound): void;
   // voiceMs: how long ago the reading first sounded, or null when it did not.
   // held: it waits already.
   began(now: number, voiceMs: number | null, held: boolean): void;
   // The reading waits from now on. It goes on only when the turn has ended.
-  held(): void;
+  held(now: number): void;
   // The numbers of the turn at its first end, finite, in their limits and
   // rounded. Null after that, until the next turn.
-  take(): TurnNumbers | null;
+  take(now: number): TurnNumbers | null;
 }
 
 interface Turn {
+  began: number;
   voiceMs: number | null;
   noise: number;
   peak: number;
   soundMs: number;
-  // Null until the reading is held.
+  // Null until the reading is held. heldAt: from when on they count.
   heldMs: number | null;
+  heldAt: number;
 }
 
 // The server refuses a whole report for one number out of its limits.
@@ -48,26 +52,38 @@ function loudness(value: number): number {
 export function turnMeter(): TurnMeter {
   let turn: Turn | null = null;
   let measuredAt = -Infinity;
+  // The end of the last turn.
+  let endedAt = -Infinity;
   let noise = 0;
   // Since the last turn, for the sound before the next sign.
   let before: { at: number; loud: number; soundMs: number }[] = [];
 
   return {
-    sample(now, { loud, noise: level, sound }) {
-      const soundMs = sound ? Math.min(now - measuredAt, SAMPLE_MS) : 0;
-      measuredAt = now;
+    sample(at, { loud, noise: level, sound }) {
+      const soundMs = sound ? Math.min(at - measuredAt, SAMPLE_MS) : 0;
+      measuredAt = at;
       noise = level;
+      if (at <= endedAt) return;
       if (!turn) {
-        before = before.filter(({ at }) => now - at < BEFORE_MS);
-        before.push({ at: now, loud, soundMs });
+        before = before.filter((one) => at - one.at < BEFORE_MS);
+        before.push({ at, loud, soundMs });
         return;
       }
+      if (turn.began - at >= BEFORE_MS) return;
       if (loud > turn.peak) turn.peak = loud;
       turn.soundMs += soundMs;
-      if (turn.heldMs !== null) turn.heldMs += soundMs;
+      if (turn.heldMs !== null && at > turn.heldAt) turn.heldMs += soundMs;
     },
     began(now, voiceMs, held) {
-      turn = { voiceMs, noise, peak: 0, soundMs: 0, heldMs: held ? 0 : null };
+      turn = {
+        began: now,
+        voiceMs,
+        noise,
+        peak: 0,
+        soundMs: 0,
+        heldMs: held ? 0 : null,
+        heldAt: now,
+      };
       for (const { at, loud, soundMs } of before) {
         if (now - at >= BEFORE_MS) continue;
         if (loud > turn.peak) turn.peak = loud;
@@ -75,11 +91,14 @@ export function turnMeter(): TurnMeter {
       }
       before = [];
     },
-    held() {
-      if (turn) turn.heldMs ??= 0;
+    held(now) {
+      if (!turn || turn.heldMs !== null) return;
+      turn.heldMs = 0;
+      turn.heldAt = now;
     },
-    take() {
+    take(now) {
       if (!turn) return null;
+      endedAt = now;
       const { voiceMs, heldMs, soundMs, peak } = turn;
       const numbers: TurnNumbers = {
         ...(voiceMs === null ? {} : { voice: seconds(voiceMs) }),
