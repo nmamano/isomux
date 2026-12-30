@@ -107,6 +107,8 @@ export function createSpeaker(deps: SpeakerDeps): Speaker {
             onNothing: () => {
               engine = current = byBrowser();
             },
+            onLoaded: (seconds) => events.onLoaded(seconds),
+            onGap: () => events.onGap(),
             onEnd: (whole) => events.onEnd(whole),
           });
       current = engine;
@@ -134,7 +136,7 @@ export function createSpeaker(deps: SpeakerDeps): Speaker {
 function providerEngine(
   deps: SpeakerDeps,
   text: string,
-  events: EngineEvents,
+  events: EngineEvents & Pick<ReadingEvents, "onLoaded" | "onGap">,
 ): Engine {
   const { audio } = deps;
   const request = new AbortController();
@@ -147,6 +149,7 @@ function providerEngine(
   let loaded = false;
   let broken = false;
   let ended = false;
+  let gapTold = false;
   // When the start of the text sounds, in the time of `audio`. Null while it is
   // paused: then it waits at pausedAt.
   let zero: number | null = null;
@@ -179,7 +182,9 @@ function providerEngine(
     sources.clear();
   }
 
-  function add(samples: Float32Array<ArrayBuffer>) {
+  // last: the few samples that the resampler still held. They come when the
+  // request closes, which can be after all was heard, so they show no gap.
+  function add(samples: Float32Array<ArrayBuffer>, last = false) {
     if (ended || samples.length === 0) return;
     const buffer = audio.createBuffer(1, samples.length, audio.sampleRate);
     buffer.copyToChannel(samples, 0);
@@ -187,8 +192,13 @@ function providerEngine(
     pieces.push(piece);
     if (!paused) {
       // The first one, or one that comes after the sound ran out.
-      if (zero === null || audio.currentTime > zero + seconds)
+      if (zero === null || audio.currentTime > zero + seconds) {
+        if (zero !== null && !last && !gapTold) {
+          gapTold = true;
+          events.onGap();
+        }
         zero = audio.currentTime + LEAD_SECONDS - seconds;
+      }
       start(piece, seconds);
     }
     seconds += samples.length / audio.sampleRate;
@@ -226,12 +236,13 @@ function providerEngine(
         if (done) break;
         add(upsample(samples(value)));
       }
-      add(upsample(null));
+      add(upsample(null), true);
     } catch {
       broken = true;
     }
     loaded = true;
     if (seconds === 0) finish(() => events.onNothing());
+    else if (!broken) events.onLoaded(seconds);
   }
   // A phone call can have stopped the context.
   if (audio.state !== "running") void audio.resume().catch(() => {});

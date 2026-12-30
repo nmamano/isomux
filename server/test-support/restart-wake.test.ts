@@ -993,6 +993,53 @@ describe("a wake that is due while something holds the agent", () => {
   });
 });
 
+// A member's call starts a released session early (server/session-wake.ts, task
+// b8ae3a53; its other rules are in call-wake.di.test.ts).
+describe("a call after a restart", () => {
+  const INTERRUPTED = en.t("systemEntries.previousInterrupted");
+  const chatLines = (h: Harness) =>
+    h.logs.filter((e) => e.kind === "system").map((e) => e.content);
+
+  it("leaves a cut agent to its own wake while that is due: one session and one line", async () => {
+    const h = await boot({ cut: { since: Date.now() - 1000 } }, [
+      persisted("cut", "claude", "s-cut"),
+      persisted("idle", "claude", "s-idle"),
+    ]);
+    h.mgr.wakeForCall("cut");
+    h.mgr.wakeForCall("idle");
+    await waitUntil(
+      () => h.mgr.getAgent("idle")?.dormant !== true,
+      "the other agent started",
+    );
+    await settle();
+    expect(h.fake.sessionForAgent("cut")).toBeUndefined();
+
+    h.logs.length = 0;
+    await toFirstWakes(h);
+    await waitUntil(() => wakesTo(h, "cut") === 1, "wake sent");
+    await settle();
+    expect(chatLines(h)).toEqual([RESUMED]);
+  });
+
+  // The message path writes it too, but only when it starts the session.
+  it("marks an answer that a restart cut, once, before the line about the start", async () => {
+    const h1 = makeHarness();
+    const info = await spawn(h1);
+    await memberTurn(h1, info.id, "work");
+    await settleBeforeStop();
+    // No wake is due: the record is gone.
+    seedRecord({});
+    const h = await restart();
+    h.mgr.wakeForCall(info.id);
+    await waitUntil(() => h.mgr.getAgent(info.id)?.dormant !== true, "started");
+    await memberTurn(h, info.id, "hello");
+    const [first, second, ...rest] = chatLines(h);
+    expect(first).toBe(INTERRUPTED);
+    expect(second).toContain(AFTER_RESTART);
+    expect(rest).toEqual([]);
+  });
+});
+
 describe("a wake whose conversation ended", () => {
   it("a new conversation before the wake is due: no wake, and the record is gone", async () => {
     const h = await boot({ cut: { since: Date.now() - 1000 } }, [

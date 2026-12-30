@@ -14,6 +14,7 @@ member's mic   -- WebRTC, sound -->  Google's live model (ears only)
 ```
 
 - `server/voice-google-live.ts`, `server/routes/handlers/voice-call.ts`: `POST /api/agents/:id/call` creates the session (`store: false`), makes its one-time token and trades the WebRTC offer, with the member's key. Neither the key nor the token reaches the browser. The live model's instruction is here.
+- `server/session-wake.ts`: starts the agent's released session when a call opens.
 - `ui/voice-call/call.ts`: the state machine, with no DOM and no provider. Its constants are the times and limits.
 - `ui/voice-call/google-live.ts`: the live session, which writes down what the member says. OpenAI becomes a second one.
 - `ui/voice-call/mic-meter.ts`: what the page measures of the microphone: sound over the noise, and whether it works at all.
@@ -27,6 +28,7 @@ member's mic   -- WebRTC, sound -->  Google's live model (ears only)
 
 - **The member hears only the agent's text, word for word, and the office's own lines.** The live model answers each turn too, and its sound is never played. As a reader it left out up to 83% of a text, also when told to read word for word, and it answered a text that asked a question. By itself it talked into short pauses and made things up.
 - **Nothing sounds until the member has been quiet for `MEMBER_DONE_MS`**, because people pause for 1 to 2 s inside a paragraph. Their words go to the agent earlier, after about 1 s, so an answer comes no later.
+- **A call starts the agent's released session at once** (task b8ae3a53), so the first words do not wait for it. In small test conversations (2026-12-29) the first text came 0.4 s sooner on Claude, 1.5 s on Codex and 2.3 s on OpenCode, whose shared server had stopped (`BackendSession.startEarly`). No message goes to the agent, so a call with no words costs nothing at the model, and the idle sweep releases the session again. For the same reason the call does not warm the prompt cache. Only a conversation that can resume starts, after an idle release, a restart or an environment change; all else waits for the first message, which also starts the session when the early start failed. An engine that dies after the early start shows its error in the chat, as it would later, and the next message still gets its answer. What a wake tells the agent waits for that message.
 - **A soft tone says that they were heard**, when no answer is ready yet. **It comes back every `TONE_EVERY_MS` while the agent works on their words** (task 8297f70b), also after a first line was read. It does not come for work that the member did not ask for, or while the bar says something else than "working" (a prompt, a dead microphone). It ends at once when the member speaks, a reading starts or the call ends.
 - **The tone never counts as the member.** The meter's sound is ignored from its start until `TONE_ECHO_MS` after its end, but not a sound that went on before it: a gap in a noise would make it the member again. When Google takes a tone for a turn, it does not come back until the member's next words.
 - **Speaking over an answer holds it at once.** Real words end it. An echo, or a turn with no words, lets it go on.
@@ -75,6 +77,14 @@ From WebKit's source, 2026-12-26. Not tested on a phone.
 ## A call in the server log
 
 `agents.callReport` writes a line such as `[voice] call 1a2b3c4d with agent-x: 0 start; 1.8 live; 9.5 turn; 12.1 words sent; 12.8 sent`. The numbers are seconds since the start of the call. The names and reasons are a closed set (`CALL_EVENTS` in `shared/voice.ts`), and the server refuses all else, so no words of the member or the agent get into the log. To read one: `turn` with no `words` is a turn whose end never came; `words echo` was taken for the voice itself; `replace deaf` had sound and no `turn`; `mic` and `page hidden` come from the phone; `back` is the start of a return, `woke` says what the page had to replace for it (`press`: it could not), and `stopped` waits for Continue. The line stops at `end`: a message that goes after it has no `sent`.
+
+For a reading that starts late, breaks off or repeats itself:
+
+- `read` is the request, and `sound` the first sound that came out, up to 1 s late in a hidden page.
+- `loaded 17.5` came when all sound of the provider's voice was there, 17.5 s of it. The browser's own voice has none.
+- `gap` says that the sound ran out before the next piece came: the network or the provider was too slow. The member hears a pause, not the same words again. It comes once for each reading.
+- `readEnd` minus `sound`, minus the holds, is how long it sounded. When that is much more than the length after `loaded`, the phone lost time.
+- The length alone shows only a large repeat by the provider: the same text, read twice, differed by up to 0.95 s.
 
 ## Read aloud on a call, as measured (2026-12-25)
 

@@ -180,6 +180,11 @@ export interface Reading {
 export interface ReadingEvents {
   // The browser's own voice reads this one, in place of the provider's.
   onBrowserVoice(): void;
+  // All sound of the provider's voice is there. Not after a stop.
+  onLoaded(seconds: number): void;
+  // The sound ran out before the next piece came. Once at most, and not after a
+  // stop.
+  onGap(): void;
   // Once, and always within a limited time unless it is paused. whole: false
   // when it broke off, or made no sound at all.
   onEnd(whole: boolean): void;
@@ -355,6 +360,8 @@ interface Telling {
   update: Update | null;
   reading: Reading | null;
   hold: { why: Hold; since: number } | null;
+  // Its first sound is in the report.
+  sounded: boolean;
   // A turn in it was its own echo: the next ones do not hold it, and no sound
   // does.
   echoed: boolean;
@@ -577,6 +584,7 @@ export class VoiceCall {
     if (this.ended) return;
     const now = this.deps.now();
     this.trackSound(now);
+    this.noteFirstSound();
     this.settleMemberTurn(now);
     this.holdForSound(now);
     this.settleHold(now);
@@ -1538,6 +1546,13 @@ export class VoiceCall {
     telling.reading?.resume();
   }
 
+  private noteFirstSound(): void {
+    const { telling } = this;
+    if (!telling || telling.sounded || !telling.reading?.sounding()) return;
+    telling.sounded = true;
+    this.deps.note({ name: "sound" });
+  }
+
   // The member's turn held no words, or an echo.
   private goOnAfterTurn(): void {
     if (this.telling?.hold?.why === "turn") this.goOn("turn");
@@ -1725,6 +1740,7 @@ export class VoiceCall {
       update,
       reading: null,
       hold: null,
+      sounded: false,
       echoed: false,
       soundsOver: false,
     };
@@ -1736,6 +1752,16 @@ export class VoiceCall {
     telling.reading = this.deps.read(text, {
       onBrowserVoice: () => {
         if (this.telling === telling) this.setVoice("browser");
+      },
+      onLoaded: (seconds) => {
+        if (this.telling === telling)
+          this.deps.note({
+            name: "loaded",
+            seconds: Math.round(seconds * 10) / 10,
+          });
+      },
+      onGap: () => {
+        if (this.telling === telling) this.deps.note({ name: "gap" });
       },
       onEnd: (whole) => {
         if (this.telling === telling) this.told(telling, whole);

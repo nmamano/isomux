@@ -99,6 +99,9 @@ export interface FakeSessionConfig {
   // When set, the session implements BackendSession.reloadSkills() (like
   // Codex): each call counts in reloadSkillsCount and runs this hook first.
   onReloadSkills?: (session: FakeSession) => void;
+  // When true, the session implements BackendSession.startEarly() (like
+  // OpenCode): each call counts in startEarlyCount.
+  startsEarly?: boolean;
   // When true, send() returns a receipt with a fresh input id (unique across
   // every session of the process), like a backend that names the inputs it
   // takes. The ids land in receipts, in send order.
@@ -138,6 +141,9 @@ export class FakeSession implements BackendSession {
   // Present only when FakeSessionConfig.onReloadSkills is set.
   reloadSkills?: () => Promise<void>;
   reloadSkillsCount = 0;
+  // Present only when FakeSessionConfig.startsEarly is set.
+  startEarly?: () => void;
+  startEarlyCount = 0;
   // The receipt ids send() returned (inputIds sessions only), in order.
   readonly receipts: string[] = [];
   // Every settleInputs() call's ids, in order (settleInputs sessions only).
@@ -204,6 +210,11 @@ export class FakeSession implements BackendSession {
       this.reloadSkills = async () => {
         onReloadSkills(this);
         this.reloadSkillsCount++;
+      };
+    }
+    if (cfg.startsEarly) {
+      this.startEarly = () => {
+        this.startEarlyCount++;
       };
     }
     if (cfg.autoSystemInit ?? true) {

@@ -107,6 +107,12 @@ export class OpenCodeTransport {
     this.completedStepSink = options.completedStepSink;
   }
 
+  // The start of the session with no turn: a server that does not run starts.
+  async start(sink: EventSink): Promise<void> {
+    const { settle } = await this.session.initialize(sink);
+    settle();
+  }
+
   modelId(): string {
     return this.session.modelId();
   }

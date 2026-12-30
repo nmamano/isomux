@@ -462,17 +462,20 @@ export const AGENT_ROUTES: readonly RouteDef[] = [
   // One WebRTC session of a member's call with the agent (task d49f6630), on
   // the member's Google key. The guard checks the room; the handler takes a
   // member's own session only. What they say goes through agents.sendMessage.
+  // A released agent starts beside it (server/session-wake.ts): its events come
+  // after the answer or before it.
   defineRoute<AgentCallReq, AgentCallRes>({
     opId: "agents.call",
     audit: {
       owner: "none",
-      reason: "Opens a voice session without changing state.",
+      reason:
+        "Opens a voice session. The agent's own session can start with it, as its next message would start it.",
     },
     method: "POST",
     path: "/api/agents/:id/call",
     auth: cap("agent:converse", "and(notApp,agentParam(id))"),
     tokenArea: { area: "voice", level: "write" },
-    emits: [],
+    emits: ["log_entry", "agent_updated"],
     preconditions: ["officeNotEnterpriseLocked"],
   }),
   // What happened in that call, for the server log (task cfa90da8): names from

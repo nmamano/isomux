@@ -233,7 +233,10 @@ const SPEC_ROUTE_CONTRACT: Record<
   "agents.sendNow": { caps: ["agent:converse"], emits: ["log_entry"] },
   // A voice call with the agent (task d49f6630): its handler takes a member's
   // own session only.
-  "agents.call": { caps: ["agent:converse"], emits: [] },
+  "agents.call": {
+    caps: ["agent:converse"],
+    emits: ["log_entry", "agent_updated"],
+  },
   "agents.callReport": { caps: ["agent:converse"], emits: [] },
   // newConversation: a USER or a PRIVILEGED agent clears via converse rights; an
   // ORDINARY agent clears ONLY itself via self:affordance. conversationReset

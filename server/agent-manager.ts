@@ -111,6 +111,11 @@ import {
   type SessionManagerDeps,
 } from "./session-manager.ts";
 import {
+  createSessionWake,
+  joinWakeNotes,
+  needsInterruptionMarker,
+} from "./session-wake.ts";
+import {
   isValidDesk,
   roomSlotCount,
   hasBackRoom,
@@ -699,12 +704,6 @@ export interface AgentOutboundExtra {
   messageId?: string;
   scheduledMessageId?: string;
   scheduledFor?: number;
-}
-
-function needsInterruptionMarker(
-  tail: Pick<LogEntry, "kind"> | undefined,
-): boolean {
-  return tail?.kind === "user_message";
 }
 
 type PermissionOption = {
@@ -1359,6 +1358,20 @@ export function createAgentManager(deps: ManagerDeps) {
     fallbackOfficeAccount: deps.fallbackOfficeAccount,
     officeLoginSync: () => deps.officeLoginSync ?? sharedOfficeLoginSync(),
     noteSwitchRelease: (managed, reason) => noteSwitchRelease(managed, reason),
+  });
+  // The wake of a released session (server/session-wake.ts).
+  const sessionWake = createSessionWake({
+    agent: (agentId) => agents.get(agentId),
+    createSession,
+    wakeMessage: dormantWakeMessage,
+    lastEntry: (agentId) => logCache.get(agentId)?.at(-1),
+    addSystemEntry: (agentId, text) => addLogEntry(agentId, "system", text),
+    stateIsIdle: (managed) => isQueueIdleState(managed.info.state),
+    restartWakeWaits,
+    signedOut: (managed) => signedOutProvider(managed) !== null,
+    modelUnset,
+    alignAccount,
+    resumableId: pickAutoResumeSessionId,
   });
   // Skill menus, member skill folders and the OpenCode server environment
   // (server/agent-skills.ts). Built as early as its deps exist.
@@ -5646,7 +5659,8 @@ export function createAgentManager(deps: ManagerDeps) {
     parts.push(...takeReleaseCutLines(managed));
     if (parts.length === 0) return;
     const log = joinLogText(parts, " ");
-    managed.wakeNotice = renderLogText(english, log);
+    const note = renderLogText(english, log);
+    managed.wakeNotice = joinWakeNotes(managed.wakeNotice, note);
     addLogEntry(managed.info.id, "system", log);
   }
 
@@ -7676,73 +7690,28 @@ export function createAgentManager(deps: ManagerDeps) {
         // against the properly installed session.
         if (managed.sessionManager.swapping) return;
         try {
-          // Capture before installSession clears them: a clean wake (idle
-          // eviction or restart) gets an accurate calm message; only a genuine
-          // unexpected death gets the alarming one.
-          const wasDormant = managed.info.dormant ?? false;
-          const dormantReason = managed.sessionManager.releasedReason;
+          // A blank conversation (lazy spawn / released by /clear) starts in
+          // SILENCE: there is no prior thread to announce, and under the old
+          // eager paths the first message logged nothing.
+          const blank =
+            (managed.info.dormant ?? false) &&
+            managed.sessionManager.releasedReason === "fresh";
           // A dropped session gets its own note (dropUnresumableSession).
           const hadSession = managed.sessionManager.sessionId !== null;
           const sessionId = resumeIdOrDrop(agentId, managed);
-          const dropped = hadSession && !sessionId;
-          managed.sessionManager.installSession(
-            managed,
-            sessionId
-              ? createSession(managed, sessionId)
-              : createSession(managed),
-          );
-          // The restart wake's own line follows in this flush: the member
-          // reads that one line for the restart (task 51c187f4).
-          const restartWake =
-            wasDormant &&
-            dormantReason === "boot" &&
-            managed.messageQueue.some((m) => m.restartWake);
-          // If the prior session died owing a response, mark the gap. Parity
-          // with the SDK's lazy synthetic placeholder injected at this moment.
-          // Only a resumed session has a gap: with no session id the chat
-          // tail is a pre-session line, and its message is sent again.
-          // So is a message in this queue that the chat shows already: no
-          // response to it had started.
-          const tail = (logCache.get(agentId) ?? []).at(-1);
-          if (
-            sessionId &&
-            !restartWake &&
-            needsInterruptionMarker(tail) &&
-            !managed.messageQueue.some((m) => m.echoed)
-          ) {
-            addLogEntry(
-              agentId,
-              "system",
-              msg("systemEntries.previousInterrupted"),
-            );
-          }
-          // A blank-conversation wake (lazy spawn / released by /clear) is
-          // SILENT: there's no prior thread to announce resuming, and under the
-          // old eager paths the first message hit an already-live session and
-          // logged nothing - so a "Started a fresh session…" note here would be
-          // a NEW regression. Every other wake keeps its existing wording.
           if (sessionId) {
-            let wakeText: LogText | null = msg(
-              "systemEntries.wake.resumedBeforeFlush",
+            sessionWake.resumeStored(agentId, managed, sessionId);
+          } else {
+            managed.sessionManager.installSession(
+              managed,
+              createSession(managed),
             );
-            if (wasDormant) {
-              // Arms managed.wakeNotice as a side effect: the flush below is
-              // the very send that carries it to the agent.
-              const wake = dormantWakeMessage(
-                managed,
-                dormantReason,
-                sessionId,
+            if (!blank && !hadSession)
+              addLogEntry(
+                agentId,
+                "system",
+                msg("systemEntries.freshSessionBeforeFlush"),
               );
-              managed.wakeNotice = wake.note;
-              wakeText = restartWake ? (wake.restartLog ?? null) : wake.log;
-            }
-            if (wakeText) addLogEntry(agentId, "system", wakeText);
-          } else if (!(wasDormant && dormantReason === "fresh") && !dropped) {
-            addLogEntry(
-              agentId,
-              "system",
-              msg("systemEntries.freshSessionBeforeFlush"),
-            );
           }
         } catch (err) {
           addLogEntry(
@@ -8269,7 +8238,7 @@ export function createAgentManager(deps: ManagerDeps) {
           // Arms managed.wakeNotice as a side effect: our caller sends the
           // message this wake serves, and runAgentTurn carries the note with it.
           const wake = dormantWakeMessage(managed, dormantReason, sessionId);
-          managed.wakeNotice = wake.note;
+          managed.wakeNotice = joinWakeNotes(managed.wakeNotice, wake.note);
           wakeText = wake.log;
         }
         addLogEntry(agentId, "system", wakeText);
@@ -12388,6 +12357,7 @@ export function createAgentManager(deps: ManagerDeps) {
     },
     getOrdinaryRooms,
     demoteToLazy,
+    wakeForCall: sessionWake.wakeForCall,
     envChanged,
     releaseClaudeRoot,
     sweepIdleAgents,

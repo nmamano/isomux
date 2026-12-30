@@ -376,6 +376,12 @@ export const CALL_EVENTS = {
   words: ["sent", "echo", "empty", "late"],
   noWords: [],
   read: [],
+  // The first sound of a reading comes out.
+  sound: [],
+  // All sound of a reading is there, of the provider's voice.
+  loaded: [],
+  // The sound of a reading ran out before the next piece of it came.
+  gap: [],
   // aside: the page went away, and the rest is read later.
   readEnd: ["whole", "broken", "aside"],
   // Why a reading waits, and why it goes on.
@@ -391,10 +397,14 @@ export const CALL_EVENTS = {
 export type CallEventName = keyof typeof CALL_EVENTS;
 export type CallReason<N extends CallEventName> =
   (typeof CALL_EVENTS)[N][number];
+// These also carry a length in seconds, and no other event does.
+export const TIMED_CALL_EVENTS = ["loaded"] as const;
 export type CallEvent = {
-  [N in CallEventName]: (typeof CALL_EVENTS)[N] extends readonly []
-    ? { name: N }
-    : { name: N; reason: CallReason<N> };
+  [N in CallEventName]: N extends (typeof TIMED_CALL_EVENTS)[number]
+    ? { name: N; seconds: number }
+    : (typeof CALL_EVENTS)[N] extends readonly []
+      ? { name: N }
+      : { name: N; reason: CallReason<N> };
 }[CallEventName];
 // at: seconds since the start of the call.
 export type CallReportEvent = CallEvent & { at: number };

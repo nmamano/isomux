@@ -7,8 +7,9 @@
 (* recoverQueueAfterFailedTurn, recoverGoneSession, resumeIdOrDrop),       *)
 (* server/message-queue.ts (enqueueMessage, cancelQueued,                  *)
 (* requeueUnsavedDelivery), server/agent-turn.ts (runAgentTurn),           *)
-(* server/session-manager.ts (replaceWith, closeAndDrainSession, consume)  *)
-(* and server/unsaved-delivery.ts. Each action names what it copies.       *)
+(* server/session-manager.ts (replaceWith, closeAndDrainSession, consume), *)
+(* server/session-wake.ts and server/unsaved-delivery.ts. Each action      *)
+(* names what it copies.                                                   *)
 (*                                                                         *)
 (* The engine side is what a backend process may do: take the input, run  *)
 (* one tool call, save the conversation, end the turn, fail, stall, die.   *)
@@ -414,6 +415,44 @@ FlushWait ==
     /\ UNCHANGED <<swap, pending, waiter, envStale, failUsed, recoverDue>>
     /\ UNCHANGED <<conv, turn, tool, toolDone, stalled, tbatch, tsaved, retried>>
     /\ UNCHANGED ghostButCut
+
+\* A member's call starts a released session with no turn (session-wake.ts:
+\* resumableForCall, startForCall, resumeStored). Only a process that the
+\* office released, at rest, with nothing in the queue. The record waits for
+\* the reconcile of the next flush, and the notice for the next turn.
+EarlyStart ==
+    /\ Atomic /\ proc = NoSid /\ swap = "none" /\ state = "idle" /\ ~pending
+    /\ fl = "none" /\ queue = {} /\ ~wakeQ
+    /\ released \in {"idle", "env", "boot"}
+    /\ resumeId # NoSid /\ ~Drops(resumeId)
+    /\ proc' = resumeId /\ used' = used \cup {resumeId}
+    /\ gone' = (conv[resumeId] = {})
+    /\ released' = "none"
+    /\ notice' = IF Bug("earlyDropsNotice") THEN "none" ELSE notice
+    /\ UNCHANGED <<queue, wakeQ, unsaved, unsavedSid, resumeId, turnRec,
+                   turnRecWake, state, swap, pending, waiter, fl, batch, rerun,
+                   flCancel, envStale, failUsed, recoverDue>>
+    /\ UNCHANGED <<conv, file, turn, tool, toolDone, stalled, tbatch, tsaved,
+                   retried>>
+    /\ UNCHANGED ghost
+
+\* A process at rest dies with its flush not started: the clean end of the
+\* stream leaves the state, an error event moves it to error (consume). A
+\* resumed process with no conversation ends so too.
+IdleDies ==
+    /\ Atomic /\ proc # NoSid /\ turn = "none" /\ ~pending /\ fl = "none"
+    /\ state = "idle" /\ swap = "none" /\ (gone \/ fails < MaxFail)
+    /\ fails' = IF gone THEN fails ELSE fails + 1
+    /\ proc' = NoSid /\ gone' = FALSE
+    /\ state' \in {"idle", "error"}
+    /\ UNCHANGED <<queue, wakeQ, unsaved, unsavedSid, resumeId, turnRec,
+                   turnRecWake, swap, pending, waiter, fl, batch, rerun,
+                   flCancel, envStale, released, notice, failUsed, recoverDue>>
+    /\ UNCHANGED <<conv, file, used, turn, tool, toolDone, stalled, tbatch,
+                   tsaved, retried>>
+    /\ UNCHANGED <<crashes, cancels, forced, memberActs, bgTurns, status, saves,
+                   dupWin, gapLost, cutBy, badRelease, badTell, wrongBlame,
+                   nowCut, sentCancelled, reqErr>>
 
 \* The end of a flush (its finally): a rerun requests the next one.
 Finish(st, q, wq, r) ==
@@ -1332,6 +1371,7 @@ EngineStep ==
 
 OutsideStep ==
     \/ \E m \in Msgs : Arrive(m) \/ Cancel(m)
+    \/ EarlyStart \/ IdleDies
     \/ Settings \/ Stop \/ SendNow \/ EnvChange
 
 Next ==
@@ -1450,6 +1490,9 @@ EveryQueuedGetsTurn ==
 
 \* Invariants: a state that must be reachable.
 W_IdleRelease == released # "idle"
+\* A released session starts with no flush (EarlyStart).
+W_EarlyStart == [][~(released \in {"idle", "env", "boot"} /\ released' = "none"
+                       /\ fl = "none" /\ fl' = "none" /\ proc' # NoSid)]_vars
 W_StopKill == ~(stopSent /\ turnRec /\ ~turnRecWake /\ unsaved # {})
 W_EnvRelease == released # "env"
 W_PreSendCancel == ~(swap # "none" /\ fl = "prep" /\ Cancelled)

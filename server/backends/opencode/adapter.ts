@@ -352,6 +352,12 @@ class OpenCodeServerSession implements BackendSession {
     return this.transport.settleInputs(inputIds);
   }
 
+  // The first send starts the shared server when it does not run, which takes
+  // about 2 s.
+  startEarly(): void {
+    this.transport.start(this.push).catch(() => {});
+  }
+
   async send(
     text: string,
     attachments?: AttachmentSpec[],

@@ -63,6 +63,8 @@ function setup(
 ) {
   const steps: Step[] = [];
   const keyCalls: [string | null, VoiceProvider][] = [];
+  // Each start of an agent's session, with the requests made before it.
+  const woken: [string, number][] = [];
   const handlers = voiceCallHandlers({
     keyFor: (userId, provider) => {
       keyCalls.push([userId, provider]);
@@ -71,6 +73,7 @@ function setup(
         : opts.key;
     },
     agentName: (id) => (id === "agent-1" ? "Zanzibar" : null),
+    wakeForCall: (id) => void woken.push([id, steps.length]),
     fetch: async (address, init) => {
       const url = new URL(address);
       const name = url.pathname.endsWith(":webrtc")
@@ -115,7 +118,7 @@ function setup(
       }),
       ...extra,
     });
-  return { run, report, steps, keyCalls };
+  return { run, report, steps, keyCalls, woken };
 }
 
 const lines: string[] = [];
@@ -175,13 +178,13 @@ describe("agents.call: refusals before Google", () => {
   it("takes a member's own session only, whatever the body", async () => {
     for (const identity of others)
       for (const body of [{ offerSdp: OFFER }, {}]) {
-        const { run, steps, keyCalls } = setup();
+        const { run, steps, keyCalls, woken } = setup();
         const res = await run(body, { identity });
         expect({ scope: identity.scope, res }).toMatchObject({
           scope: identity.scope,
           res: { kind: "error", status: 403, code: "call_not_supported" },
         });
-        expect([steps.length, keyCalls.length]).toEqual([0, 0]);
+        expect([steps.length, keyCalls.length, woken]).toEqual([0, 0, []]);
       }
   });
 
@@ -193,13 +196,13 @@ describe("agents.call: refusals before Google", () => {
       { offerSdp: 5 },
       { offerSdp: "v".repeat(MAX_OFFER_SDP_CHARS + 1) },
     ]) {
-      const { run, steps } = setup();
+      const { run, steps, woken } = setup();
       expect(await run(null, { body, params: { id: "gone" } })).toMatchObject({
         kind: "error",
         status: 422,
         code: "invalid_request",
       });
-      expect(steps).toHaveLength(0);
+      expect([steps.length, woken]).toEqual([0, []]);
     }
     const { run } = setup();
     expect(
@@ -214,7 +217,7 @@ describe("agents.call: refusals before Google", () => {
       key: null,
     } as const;
     for (const key of [null, secret]) {
-      const { run, steps, keyCalls } = setup({ key });
+      const { run, steps, keyCalls, woken } = setup({ key });
       expect(
         await run(undefined, {
           params: { id: "gone" },
@@ -227,7 +230,7 @@ describe("agents.call: refusals before Google", () => {
         code: "voice_key_missing",
       });
       expect(keyCalls.at(-1)).toEqual(["u-member", "google"]);
-      expect(steps).toHaveLength(0);
+      expect([steps.length, woken]).toEqual([0, []]);
     }
   });
 });
@@ -235,9 +238,11 @@ describe("agents.call: refusals before Google", () => {
 describe("agents.call: the call at Google", () => {
   it("makes the session with the member's key, trades the offer, and gives back the answer alone", async () => {
     captureConsole();
-    const { run, steps } = setup();
+    const { run, steps, woken } = setup();
     const res = await run();
     expect(res).toMatchObject({ kind: "json" });
+    // The agent starts beside the call, not after it.
+    expect(woken).toEqual([["agent-1", 0]]);
     expect((res as { body: unknown }).body).toEqual({ answerSdp: ANSWER });
 
     expect(steps.map((s) => [s.name, s.init.method])).toEqual([
@@ -376,6 +381,7 @@ describe("agents.callReport", () => {
       events: [
         start,
         { at: 62.25, name: "hold", reason: "sound" },
+        { at: 63, name: "loaded", seconds: 17.5 },
         { at: MAX_CALL_REPORT_SECONDS, name: "end", reason: "hungUp" },
       ],
     });
@@ -385,6 +391,7 @@ describe("agents.callReport", () => {
     expect(line).not.toContain("\n");
     // In this order.
     const parts = ["1a2b3c4d", "agent-1", "start", "62.", "hold", "sound"];
+    parts.push("63", "loaded", "17.5");
     parts.push(String(MAX_CALL_REPORT_SECONDS), "end", "hungUp");
     let from = 0;
     for (const part of parts) {
@@ -444,6 +451,23 @@ describe("agents.callReport", () => {
     ["a missing reason", event({ name: "hold" })],
     ["a reason where there is none", event({ reason: "SECRET" })],
     ["one more field in an event", event({ text: "SECRET" })],
+    ["a length where there is none", event({ seconds: 2 })],
+    [
+      "a length beside a reason",
+      event({ name: "hold", reason: "sound", seconds: 2 }),
+    ],
+    ["a missing length", event({ name: "loaded" })],
+    ["a length that is text", event({ name: "loaded", seconds: "SECRET" })],
+    ["a length below zero", event({ name: "loaded", seconds: -1 })],
+    ["a length that is no number", event({ name: "loaded", seconds: NaN })],
+    [
+      "a length too long",
+      event({ name: "loaded", seconds: MAX_CALL_REPORT_SECONDS + 1 }),
+    ],
+    [
+      "a reason beside a length",
+      event({ name: "loaded", seconds: 2, reason: "SECRET" }),
+    ],
     ["no time", event({ at: undefined })],
     ["a time that is text", event({ at: "SECRET" })],
     ["a time before the start", event({ at: -1 })],

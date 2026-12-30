@@ -1,12 +1,14 @@
 // agents.call (task d49f6630): one WebRTC session of a member's call with an
-// agent. agents.callReport (task cfa90da8): what happened in the call, as a line
-// in the server log. The route's guard checks the agent's room; the handlers
-// take a member's own session only.
+// agent. It also starts the agent's released session (task b8ae3a53).
+// agents.callReport (task cfa90da8): what happened in the call, as a line in
+// the server log. The route's guard checks the agent's room; the handlers take
+// a member's own session only.
 
 import { fail, ok, type RouteHandler } from "../executor.ts";
 import { startGoogleCall } from "../../voice-google-live.ts";
 import {
   CALL_EVENTS,
+  TIMED_CALL_EVENTS,
   GOOGLE_VOICE_KEY_NAME,
   MAX_CALL_REPORT_EVENTS,
   MAX_CALL_REPORT_SECONDS,
@@ -17,25 +19,36 @@ import { keyMissing, speechFailed, type VoiceDeps } from "./voice.ts";
 
 export interface VoiceCallDeps extends Pick<VoiceDeps, "keyFor" | "fetch"> {
   agentName(agentId: string): string | null;
+  // Starts the agent's released session, so the first words do not wait for it.
+  // Returns at once.
+  wakeForCall(agentId: string): void;
 }
 
 function hasOnly(value: object, keys: readonly string[]): boolean {
   return Object.keys(value).every((key) => keys.includes(key));
 }
 
-// "62.2 hold sound", or null when it is not one of CALL_EVENTS. The words of
-// a member must not reach the log, so nothing else passes.
+function isSeconds(value: unknown): value is number {
+  return (
+    typeof value === "number" && value >= 0 && value <= MAX_CALL_REPORT_SECONDS
+  );
+}
+
+// "62.2 hold sound" or "63 loaded 17.5", or null when it is not one of
+// CALL_EVENTS. The words of a member must not reach the log, so nothing else
+// passes.
 function eventText(value: unknown): string | null {
   if (typeof value !== "object" || value === null) return null;
-  const { at, name, reason } = value as Record<string, unknown>;
+  const { at, name, reason, seconds } = value as Record<string, unknown>;
+  const timed = (TIMED_CALL_EVENTS as readonly unknown[]).includes(name);
   if (
-    !hasOnly(value, ["at", "name", "reason"]) ||
-    typeof at !== "number" ||
-    !(at >= 0 && at <= MAX_CALL_REPORT_SECONDS) ||
+    !hasOnly(value, ["at", "name", timed ? "seconds" : "reason"]) ||
+    !isSeconds(at) ||
     typeof name !== "string" ||
     !Object.hasOwn(CALL_EVENTS, name)
   )
     return null;
+  if (timed) return isSeconds(seconds) ? `${at} ${name} ${seconds}` : null;
   const reasons: readonly unknown[] =
     CALL_EVENTS[name as keyof typeof CALL_EVENTS];
   if (reasons.length === 0) return "reason" in value ? null : `${at} ${name}`;
@@ -87,6 +100,7 @@ export function voiceCallHandlers(
       if (agentName === null) return fail(404, "not_found", "No such agent.");
       const key = deps.keyFor(userId, "google")?.key;
       if (!key) return keyMissing(GOOGLE_VOICE_KEY_NAME);
+      deps.wakeForCall(ctx.params.id);
       const call = await startGoogleCall(
         {
           key,

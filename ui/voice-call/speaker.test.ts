@@ -267,12 +267,23 @@ function desk(answer: Answer = "sound", speech = new FakeSpeech()) {
     },
     read(text: string) {
       const ends: boolean[] = [];
+      // The length of the sound, each time it is told.
+      const loaded: number[] = [];
       let browser = 0;
+      let gaps = 0;
       const reading = speaker.read(text, {
         onBrowserVoice: () => void browser++,
+        onLoaded: (seconds) => void loaded.push(seconds),
+        onGap: () => void gaps++,
         onEnd: (whole) => void ends.push(whole),
       });
-      return { reading, ends, browser: () => browser };
+      return {
+        reading,
+        ends,
+        loaded,
+        browser: () => browser,
+        gaps: () => gaps,
+      };
     },
     // The sound that came out from this time on: every sample of it, and 0
     // where there was none.
@@ -487,6 +498,104 @@ describe("a reading in the member's voice", () => {
     d.request.close();
     await d.run(2_000);
     expect([d.request.body.text, next.ends]).toEqual(["And bread.", [true]]);
+  });
+});
+
+// For the server log: is a cut in the sound the network's or the provider's
+// (task b8ae3a53)?
+describe("what a reading tells about its sound", () => {
+  it("is its whole length, once, as soon as all of it is there", async () => {
+    const d = desk();
+    const { reading, loaded, gaps, ends } = d.read(SHORT);
+    await d.run(200);
+    const sound = rising(3);
+    d.request.push(sound.slice(0, 50_000));
+    await d.run(500);
+    d.request.push(sound.slice(50_000));
+    await d.run(200);
+    expect(loaded).toEqual([]);
+    // Also while it is held.
+    reading.pause();
+    d.request.close();
+    await d.run(200);
+    expect(loaded).toHaveLength(1);
+    expect(Math.abs(loaded[0] - 3)).toBeLessThan(0.01);
+    reading.resume();
+    await d.run(4_000);
+    expect([loaded.length, gaps(), ends]).toEqual([1, 0, [true]]);
+  });
+
+  it.each<[string, (d: ReturnType<typeof desk>, stop: () => void) => void]>([
+    ["breaks off", (d) => d.request.cut()],
+    [
+      "is stopped",
+      (d, stop) => {
+        stop();
+        d.request.push(rising(1));
+        d.request.close();
+      },
+    ],
+  ])("is no length when it %s", async (_what, happens) => {
+    const d = desk();
+    const { reading, loaded, gaps } = d.read(SHORT);
+    await d.run(200);
+    d.request.push(rising(1));
+    await d.run(500);
+    expect(reading.sounding()).toBe(true);
+    happens(d, () => reading.stop());
+    await d.run(3_000);
+    expect([loaded, gaps()]).toEqual([[], 0]);
+  });
+
+  it("is no length when there is no sound", async () => {
+    const d = desk();
+    const { loaded, browser } = d.read(SHORT);
+    await d.run(200);
+    d.request.close();
+    await d.run(200);
+    expect([loaded, browser()]).toEqual([[], 1]);
+  });
+
+  it("is a gap when a piece comes after the sound ran out: once, however many there are", async () => {
+    const d = desk();
+    const { reading, gaps, ends } = d.read(SHORT);
+    // The first piece is late too, and nothing sounds before it.
+    await d.run(2_000);
+    d.request.push(rising(1));
+    await d.run(800);
+    expect([reading.sounding(), gaps()]).toEqual([true, 0]);
+    d.request.push(rising(1));
+    await d.run(1_000);
+    expect([reading.sounding(), gaps()]).toEqual([true, 0]);
+    await d.run(1_000);
+    expect(reading.sounding()).toBe(false);
+    d.request.push(rising(1));
+    await d.run(100);
+    expect(gaps()).toBe(1);
+    await d.run(2_000);
+    d.request.push(rising(1));
+    d.request.close();
+    await d.run(3_000);
+    expect([gaps(), ends]).toEqual([1, [true]]);
+  });
+
+  it("is no gap when the member held it, or when only the end of the answer is late", async () => {
+    const d = desk();
+    const { reading, gaps, ends } = d.read(SHORT);
+    await d.run(200);
+    d.request.push(rising(1));
+    await d.run(500);
+    reading.pause();
+    await d.run(2_000);
+    d.request.push(rising(1));
+    await d.run(200);
+    reading.resume();
+    await d.run(3_000);
+    // All was heard, and the request is still open.
+    expect([reading.sounding(), ends]).toEqual([false, []]);
+    d.request.close();
+    await d.run(500);
+    expect([gaps(), ends]).toEqual([0, [true]]);
   });
 });
 
@@ -714,6 +823,8 @@ describe("the browser's own voice", () => {
     const over: boolean[] = [];
     none.read(SHORT, {
       onBrowserVoice() {},
+      onLoaded() {},
+      onGap() {},
       onEnd: (whole) => void over.push(whole),
     });
     for (let i = 0; i < 2 * (FIRST_SOUND_MS / TICK_MS) && !over.length; i++) {

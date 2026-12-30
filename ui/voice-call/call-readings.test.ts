@@ -811,3 +811,58 @@ describe("a reading that breaks off", () => {
     expect(silent.call.view.voice).toBe("none");
   });
 });
+
+// The server log shows from it where the time went (task b8ae3a53).
+describe("the sound of a reading in the log", () => {
+  const story = (d: ReturnType<typeof desk>) =>
+    d.notes("read", "sound", "loaded", "gap", "hold", "goOn", "readEnd");
+
+  it("is the first moment that it sounds, once for each reading, also after a hold", async () => {
+    const d = desk();
+    await d.start();
+    await d.asked("What is left", "You have milk and two eggs.");
+    await d.run(1_000);
+    expect(story(d)).toEqual(["read"]);
+    await d.plays(10);
+    expect(story(d)).toEqual(["read", "sound"]);
+    d.begins();
+    await d.run(TICK_MS);
+    expect(d.reading.paused).toBe(true);
+    // A turn with no words: the reading goes on.
+    d.voice.events.onWords("");
+    await d.run(SENT_MS);
+    expect(d.reading.paused).toBe(false);
+    await d.tells();
+    expect(story(d)).toEqual([
+      "read",
+      "sound",
+      "hold turn",
+      "goOn turn",
+      "readEnd whole",
+    ]);
+    await d.exchange("And bread", "No bread.");
+    expect(story(d).slice(5)).toEqual(["read", "sound", "readEnd whole"]);
+  });
+
+  it("is not there when nothing sounded", async () => {
+    const d = desk();
+    await d.start();
+    await d.asked("What is left", "Milk.");
+    d.reading.end(false);
+    await d.run(500);
+    expect(story(d).slice(0, 2)).toEqual(["read", "readEnd broken"]);
+  });
+
+  it("has the length and the gap that the speaker tells", async () => {
+    const d = desk();
+    await d.start();
+    await d.asked("What is left", "Milk.");
+    d.reading.events.onGap();
+    d.reading.events.onLoaded(3.84);
+    expect(story(d)).toEqual(["read", "gap", "loaded"]);
+    const last = d.noted.at(-1)!;
+    expect("seconds" in last && Math.abs(last.seconds - 3.84)).toBeLessThan(
+      0.06,
+    );
+  });
+});

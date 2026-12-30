@@ -127,7 +127,7 @@ models=(MCQueue MCDeep MCCrash MCOpenCode MCUnsaved MCLive MCLiveTriggers MCNoTe
 
 # <base cfg>:<witness>
 witnesses=(
-  MCQueue:W_IdleRelease MCQueue:W_EnvRelease MCQueue:W_PreSendCancel
+  MCQueue:W_EarlyStart MCQueue:W_IdleRelease MCQueue:W_EnvRelease MCQueue:W_PreSendCancel
   MCQueue:W_EngineTurnHoldsQueue MCQueue:W_CancelOutsideBatch
   MCQueue:W_Requeue MCQueue:W_Reconcile MCLive:W_UnsavedRecovered
   MCQueue:W_NamelessRecovered MCCrash:W_CancelRefused
@@ -154,6 +154,7 @@ witnesses=(
 # it is MCLiveTriggers with the busy arm taken out too. memberCutCause needs
 # the release that cuts a call, as in a930bbf4, where both were present.
 mutants=(
+  'earlyDropsNotice:"earlyDropsNotice":MCCrash:CutTold'
   'wrapWake:"wrapWake":MCLiveTriggers:EveryQueuedGetsTurn'
   'noPostSwapKick:"noPostSwapKick":MCLiveTriggers:EveryQueuedGetsTurn'
   'noPostSwapKickIdle:"noPostSwapKick":MCQueue:NoIdleStall'

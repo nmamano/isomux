@@ -1104,6 +1104,9 @@ export interface FakeLeaseOptions {
   configDir?: string;
   serverStopped?: () => boolean;
   recoveryBlocked?: boolean;
+  // acquire waits for this, as the start of a stopped server does, and fails
+  // when it rejects.
+  acquireGate?: () => Promise<void> | void;
   onBeginTurn?: () => void;
   // beginTurn waits for this, as a replacement that starts a new server does.
   beginTurnGate?: () => Promise<void> | void;
@@ -1129,6 +1132,7 @@ export function fakeSupervisor(options: FakeLeaseOptions = {}) {
   const marked: { pid: number; afterPrompt: boolean }[] = [];
   let acquires = 0;
   let releases = 0;
+  let settles = 0;
   let recoveries = 0;
   let turnsBegun = 0;
   let turnsEnded = 0;
@@ -1139,6 +1143,7 @@ export function fakeSupervisor(options: FakeLeaseOptions = {}) {
     ) => fakeToolEnvironment(env),
     acquire: async () => {
       acquires++;
+      await options.acquireGate?.();
       // A harness may assign a pid of its own over the getter.
       let assignedPid: number | undefined;
       return {
@@ -1161,7 +1166,9 @@ export function fakeSupervisor(options: FakeLeaseOptions = {}) {
         configDir: options.configDir ?? "/fake-member/opencode",
         hasLaunchVariable: (name: string) =>
           (options.launchVariables ?? []).includes(name),
-        settle: () => {},
+        settle: () => {
+          settles++;
+        },
         beginTurn: async () => {
           turnsBegun++;
           options.onBeginTurn?.();
@@ -1190,6 +1197,7 @@ export function fakeSupervisor(options: FakeLeaseOptions = {}) {
     marked,
     acquires: () => acquires,
     releases: () => releases,
+    settles: () => settles,
     recoveries: () => recoveries,
     turnsBegun: () => turnsBegun,
     turnsEnded: () => turnsEnded,

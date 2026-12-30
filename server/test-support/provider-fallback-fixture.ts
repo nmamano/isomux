@@ -190,6 +190,7 @@ export function makeHarness(
     subscriptionUsage?: () => Promise<SubscriptionUsageResult>;
     // The office sign-in in isolated members' own space.
     officeLoginSync?: OfficeLoginSync;
+    backend?: FakeBackendConfig;
   } = {},
 ): Harness {
   const fake = new FakeBackend({
@@ -199,6 +200,7 @@ export function makeHarness(
     ...(opts.subscriptionUsage
       ? { session: { subscriptionUsage: opts.subscriptionUsage } }
       : {}),
+    ...opts.backend,
   });
   const logs: LogEntry[] = [];
   const signIns: Harness["signIns"] = [];

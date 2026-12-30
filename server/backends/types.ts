@@ -609,6 +609,11 @@ export interface BackendSession {
     { name: string; status?: string; source?: string; tools?: number }[] | null
   >;
 
+  // Does now, with no turn, the start work that the backend leaves to the
+  // first send. Returns at once; when it fails, the send does it again. Absent
+  // when the session's creation starts all.
+  startEarly?(): void;
+
   // Send a user turn. Attachments are never inlined: each becomes one
   // path-notice text line (shared convention in server/attachment-prompt.ts)
   // and the agent opens the file on demand. Backends only differ in the wire

@@ -3949,6 +3949,7 @@ function buildExecutorDeps(
       fetch: (input, init) => fetch(input, init),
       agentName: (agentId) =>
         agentManager.getAgentDisplay(agentId)?.name ?? null,
+      wakeForCall: (agentId) => agentManager.wakeForCall(agentId),
     }),
   );
 
