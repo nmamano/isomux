@@ -143,6 +143,8 @@ export interface TurnFlags {
   // interrupt it while no tool ran.
   callFrom: string | null;
   toolRan: boolean;
+  // This turn wrote a text.
+  wroteText: boolean;
   // A usage limit stopped this turn (usage_limit_stop, any engine, with or
   // without a reset time). A failed turn's recovery skips it.
   limitStopped: boolean;
@@ -158,6 +160,7 @@ export function freshTurnFlags(): TurnFlags {
     folderTold: false,
     callFrom: null,
     toolRan: false,
+    wroteText: false,
     limitStopped: false,
   };
 }

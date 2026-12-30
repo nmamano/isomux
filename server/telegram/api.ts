@@ -84,6 +84,13 @@ export interface TelegramMessage {
   voice?: TelegramFileRef;
   audio?: TelegramFileRef;
   video?: TelegramFileRef;
+  // Content the agent does not get: only that it is there counts.
+  video_note?: object;
+  sticker?: object;
+  location?: object;
+  venue?: object;
+  contact?: object;
+  poll?: object;
   // Service messages of a group that became a supergroup: in the old chat,
   // the new chat id; in the new chat, the old one.
   migrate_to_chat_id?: number;

@@ -85,6 +85,8 @@ import {
   type GithubSync,
 } from "./github-sync.ts";
 import { officeAuditStore } from "./audit-store.ts";
+import { createMessageLog, type MessageLog } from "./messaging/message-log.ts";
+import { createMessagingDelivery } from "./messaging/delivery.ts";
 import { trackUiBuild, type UiBuildTracker } from "./ui-build.ts";
 import { createTurnEndWatch } from "./turn-end-watch.ts";
 import { ProviderAccountManager } from "./provider-account-manager.ts";
@@ -339,6 +341,9 @@ export let telegramRoutes: TelegramRoutes;
 export let telegramReplies: TelegramReplies;
 // An agent's reply on any messaging route, dispatched by app (slice 2).
 export let messagingReplies: MessagingRoutesApi;
+// What happened to each message of the members' contacts (task eea114cc), in
+// office.sqlite.
+export let messageLog: MessageLog;
 // GitHub issues into the board (task 7fc83592), in office.sqlite.
 export let githubLinks: GithubLinkStore;
 export let githubSync: GithubSync;
@@ -580,10 +585,16 @@ export function createManagers(
       ],
     }),
   );
+  messageLog = createMessageLog({
+    db: () => officeAuditStore().db,
+    run: randomBytes(8).toString("hex"),
+    queueWait: (agentId) => agentManager.queueWait(agentId),
+  });
   // The messaging routes of this start, added once each module exists: a fit
   // change before that has no route to mark.
   const fitRoutes: { name: string; checkAgent(agentId: string): void }[] = [];
   agentManager = createProductionAgentManager({
+    messageLog,
     runBrowserAction: (agent, body) => extensionSessions!.run(agent, body),
     // The browser's rule (mayUseExtension): the manager still reaches the
     // agent's room, and the agent fits the manager's permission pack.
@@ -945,6 +956,13 @@ export function createManagers(
     persistence: createAskFilePersistence(join(STATE_ROOT, "asks.json")),
     onChange: (change) => {
       pushAskChange(change);
+      const { messaging } = change.entry;
+      if (messaging && !messaging.change)
+        messageLog.askChanged({
+          askId: change.entry.id,
+          kind: change.kind,
+          mayHaveGoneOut: messaging.mayHaveGoneOut === true,
+        });
       // A closed ask rings nobody, so only a new or changed one plans a ring.
       if (change.kind === "upserted")
         askRings?.refresh(
@@ -1168,6 +1186,12 @@ export function createManagers(
   });
   const bridgePaused = (userId: string) =>
     !companyAllows(userId, "chat-bridge");
+  const { inboundLog, deliverMessages } = createMessagingDelivery({
+    log: messageLog,
+    enqueue: (agentId, message) =>
+      agentManager.enqueueMessage(agentId, message),
+    agentName: (agentId) => agentManager.getAgent(agentId)?.name ?? "",
+  });
   whatsappRoutes = createWhatsAppRoutes({
     stateRoot: STATE_ROOT,
     now: () => Date.now(),
@@ -1222,17 +1246,15 @@ export function createManagers(
       downloadWhatsAppMedia(ref, { fetch: (url, init) => fetch(url, init) }),
     saveFile: (agentId, name, bytes) =>
       saveFile(agentId, Buffer.from(bytes), mimeTypeForFilename(name), name),
-    deliver: (_userId, route, text, attachments) =>
-      agentManager.enqueueMessage(route.agentId, {
-        sender: {
-          kind: "messaging",
-          app: WHATSAPP_APP,
-          routeId: route.id,
-          routeName: route.name,
-        },
+    log: (userId) => inboundLog(userId, WHATSAPP_APP),
+    deliver: (userId, route, text, attachments, notes) =>
+      deliverMessages(WHATSAPP_APP, WHATSAPP_APP, {
+        userId,
+        route,
         text,
-        ...(attachments.length > 0 ? { attachments } : {}),
-      }).ok,
+        attachments,
+        notes,
+      }),
   });
   whatsappSupervisor = createWhatsAppSupervisor({
     paused: bridgePaused,
@@ -1360,16 +1382,15 @@ export function createManagers(
     writeCursors: (userId, botId, cursors) =>
       writeCursors(STATE_ROOT, userId, botId, cursors),
     memberName: (userId) => getUserById(userId)?.name ?? "the member",
-    deliver: (_userId, route, text) =>
-      agentManager.enqueueMessage(route.agentId, {
-        sender: {
-          kind: "messaging",
-          app: DISCORD_APP,
-          routeId: route.id,
-          routeName: route.name,
-        },
+    paused: bridgePaused,
+    log: (userId, botId) => inboundLog(userId, `${DISCORD_APP}:${botId}`),
+    deliver: (userId, route, text, notes) =>
+      deliverMessages(DISCORD_APP, `${DISCORD_APP}:${route.botId}`, {
+        userId,
+        route,
         text,
-      }).ok,
+        notes,
+      }),
   });
   discordSupervisor = createDiscordSupervisor({
     paused: bridgePaused,
@@ -1465,17 +1486,15 @@ export function createManagers(
     // The saved files go as message attachments: the attachment notice
     // gives each agent a path it can read (a member's agent reads the copy
     // in its share).
-    deliver: (_userId, route, text, attachments) =>
-      agentManager.enqueueMessage(route.agentId, {
-        sender: {
-          kind: "messaging",
-          app: TELEGRAM_APP,
-          routeId: route.id,
-          routeName: route.name,
-        },
+    log: (userId, botId) => inboundLog(userId, `${TELEGRAM_APP}:${botId}`),
+    deliver: (userId, route, text, attachments, { botId, notes }) =>
+      deliverMessages(TELEGRAM_APP, `${TELEGRAM_APP}:${botId}`, {
+        userId,
+        route,
         text,
-        ...(attachments.length > 0 ? { attachments } : {}),
-      }).ok,
+        attachments,
+        notes,
+      }),
     // The agent's own files, where its chat uploads go; nothing stays beside
     // the token.
     saveFile: (agentId, name, bytes) =>
@@ -1535,6 +1554,20 @@ export function createManagers(
         telegramReplies.change(agentId, routeId, change),
       answer: (entry, input, beforeSend) =>
         telegramReplies.answer(entry, input, beforeSend),
+    },
+    answered: ({ agentId, routeId, channelId, ...answer }) => {
+      const userId =
+        discordRoutes.rowMember(agentId, routeId) ??
+        whatsappRoutes.rowMember(agentId, routeId) ??
+        telegramRoutes.rowMember(agentId, routeId);
+      if (userId)
+        messageLog.answered({
+          ...answer,
+          userId,
+          agentId,
+          routeId,
+          ...(channelId !== undefined ? { place: channelId } : {}),
+        });
     },
     // A route or row may be an office owner's, to an agent they do not
     // manage (tasks 0b53ff37 and 386ec4d6).

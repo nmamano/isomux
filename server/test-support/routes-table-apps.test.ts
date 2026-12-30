@@ -224,6 +224,7 @@ const APP_REFUSED_OPIDS = [
   // A chat's messages are the row's agent's to read (task 682fd65a).
   "messaging.read",
   "messaging.routes",
+  "messaging.log",
   // No app shape in the record: it would name the member.
   "agents.sendMessage",
   "agents.editMessage",

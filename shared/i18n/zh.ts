@@ -3166,6 +3166,7 @@ export const zh: Catalog = {
   "apiCall.messaging.delete": "删除消息应用中的消息",
   "apiCall.messaging.read": "读取消息应用中的聊天",
   "apiCall.messaging.routes": "列出消息应用路由",
+  "apiCall.messaging.log": "读取消息应用日志",
   "apiCall.messaging.discordList": "列出 Discord 机器人",
   "apiCall.messaging.discordDisconnect": "断开 Discord 机器人",
   "apiCall.messaging.discordGuilds": "列出 Discord 服务器",

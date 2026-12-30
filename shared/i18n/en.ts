@@ -3436,6 +3436,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.messaging.delete": "Delete a messaging app message",
   "apiCall.messaging.read": "Read a messaging app chat",
   "apiCall.messaging.routes": "List messaging app routes",
+  "apiCall.messaging.log": "Read the messaging app log",
   "apiCall.messaging.discordList": "List Discord bots",
   "apiCall.messaging.discordDisconnect": "Disconnect Discord bot",
   "apiCall.messaging.discordGuilds": "List Discord servers",

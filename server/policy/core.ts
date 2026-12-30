@@ -250,7 +250,8 @@ export interface ReachContextFacts {
 }
 
 // record.* (row 8, server/policy/records.ts): the identity that changes a
-// stored record inside a handler. "" for an id it does not carry.
+// stored record inside a handler, or reads a member's message log. "" for an
+// id it does not carry.
 export interface RecordActorFacts {
   // Identity scope: "user", "api", "agent", "cron-run" or "app".
   scope: string;
@@ -271,10 +272,10 @@ export interface RecordActorFacts {
   officeOwner: boolean;
 }
 
-// The stored record the handler changes. "" for an id it does not carry,
-// and for every field an action does not read.
+// The stored record the handler changes or reads. "" for an id it does not
+// carry, and for every field an action does not read.
 export interface RecordFacts {
-  // A chat post's or a DM message's userId.
+  // A chat post's or a DM message's userId, or the member of a message log.
   userId: string;
   // A room chat post's agentId.
   agentId: string;
@@ -288,6 +289,7 @@ export const RECORD_ACTIONS = [
   "record.chat.delete",
   "record.chat.markRead",
   "record.dm.change",
+  "record.messages.read",
 ] as const;
 export type RecordAction = (typeof RECORD_ACTIONS)[number];
 
@@ -1065,6 +1067,7 @@ export const ACTION_TYPES: Readonly<
   "record.chat.delete": { principal: "RecordActor", resource: "Record" },
   "record.chat.markRead": { principal: "RecordActor", resource: "Record" },
   "record.dm.change": { principal: "RecordActor", resource: "Record" },
+  "record.messages.read": { principal: "RecordActor", resource: "Record" },
   "call.accountScope": { principal: "CallActor", resource: "CallTarget" },
   "call.appContext": { principal: "CallActor", resource: "CallTarget" },
   "call.userFields": { principal: "CallActor", resource: "CallTarget" },

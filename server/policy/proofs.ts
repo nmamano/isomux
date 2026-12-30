@@ -245,6 +245,12 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property: "record-dm-own.cedar",
     expect: "holds",
   },
+  {
+    name: "record.messages.read: only an agent at Standard or above of the log's member",
+    action: "record.messages.read",
+    property: "record-messages-own.cedar",
+    expect: "holds",
+  },
   // The request decisions inside handlers (row 8, slice 12).
   ...(
     [

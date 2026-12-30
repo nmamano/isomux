@@ -22,6 +22,9 @@ import { FakeBackend } from "./fake-backend.ts";
 import { getUserByName } from "../users.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { takeOfficeCalls } from "../usage-split.ts";
+import { officeAuditStore } from "../audit-store.ts";
+import { createMessageLog } from "../messaging/message-log.ts";
+import { CHAT, note } from "./message-log-fixture.ts";
 import { writeRoutes } from "../whatsapp/routes-store.ts";
 import { openChatLog } from "../whatsapp/chat-log.ts";
 import { API_ROUTES } from "../routes/table.ts";
@@ -31,6 +34,7 @@ import {
   ATTACHMENT_NOT_ALLOWED,
   FOLDER_NOT_ALLOWED,
 } from "../../shared/agent-access.ts";
+import type { MessageLogPage } from "../../shared/message-log.ts";
 import { AGENT_SENDER_LIMITED } from "../../shared/identity.ts";
 import type { AgentInfo, TaskItem } from "../../shared/types.ts";
 import { SpawnAccessRefusedError, type SpawnAccess } from "../agent-manager.ts";
@@ -840,6 +844,8 @@ const FIXED_TOOLS = [
   "messaging_delete",
   "messaging_read",
   "messaging_routes",
+  // The message log (task eea114cc): these agents have no shell for the route.
+  "messaging_log",
   // The room chats (task 5b055cf3): no pin, upload, file or read-marker tool.
   "room_chat_read",
   "room_chat_post",
@@ -1028,6 +1034,40 @@ describe("/mcp for an agent below Standard", () => {
         await call(client, "messaging_routes", {}),
       ),
     ).toEqual({ routes: [{ id: "r1", app: "whatsapp", name: "Mom" }] });
+    // What happened to each message, of its own row only.
+    const messages = createMessageLog({
+      db: () => officeAuditStore().db,
+      run: "earlier",
+      queueWait: () => ({ reason: "busy" }),
+    });
+    const at = (routeId: string) => ({
+      ...CHAT,
+      userId: o.userId,
+      source: "whatsapp",
+      routeId,
+      agentId: agent.id,
+    });
+    messages.skipped(at("r1"), [note("1")]);
+    messages.refused(at("r1"), [note("2")], "queue_full");
+    messages.refused(at("r1"), [note("3")], "queue_full");
+    messages.refused(at("r2"), [note("4")], "queue_full");
+    const seen = async (args: Record<string, unknown>) => {
+      const page = toolJson<MessageLogPage>(
+        await call(client, "messaging_log", args),
+      );
+      return { ids: page.items.map((i) => i.messageId), next: page.nextBefore };
+    };
+    expect(await seen({})).toEqual({ ids: ["3", "2", "1"], next: null });
+    expect((await seen({ problems: true, source: "whatsapp" })).ids).toEqual([
+      "3",
+      "2",
+    ]);
+    const first = await seen({ limit: 2 });
+    expect(first.ids).toEqual(["3", "2"]);
+    expect(await seen({ limit: 2, before: first.next })).toEqual({
+      ids: ["1"],
+      next: null,
+    });
   });
 
   it("creates a marked task, refuses another's, opens an ask the member sees, and sends a message as itself", async () => {

@@ -18,12 +18,15 @@ export interface FakeTelegramApi {
   handled(): boolean;
   // The file ids asked for (a saved attachment).
   files: string[];
+  // From now on no download ends.
+  holdDownloads(): void;
   restore(): void;
 }
 
 export function fakeTelegramApi(): FakeTelegramApi {
   let pending: TelegramUpdate[] = [];
   let polls = 0;
+  let held = false;
   const files: string[] = [];
   // The open poll, answered by the next queue.
   let open: ((updates: TelegramUpdate[]) => void) | null = null;
@@ -61,7 +64,10 @@ export function fakeTelegramApi(): FakeTelegramApi {
         files.push(fileId);
         return { file_id: fileId, file_path: `documents/${fileId}.txt` };
       },
-      downloadFile: async () => new TextEncoder().encode("file body"),
+      downloadFile: async () =>
+        held
+          ? new Promise<never>(() => {})
+          : new TextEncoder().encode("file body"),
     }),
   );
   return {
@@ -76,6 +82,9 @@ export function fakeTelegramApi(): FakeTelegramApi {
     polls: () => polls,
     handled: () => pending.length === 0 && carriedBy > 0 && polls > carriedBy,
     files,
+    holdDownloads: () => {
+      held = true;
+    },
     restore: () => spy.mockRestore(),
   };
 }

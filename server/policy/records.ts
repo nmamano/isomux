@@ -8,6 +8,7 @@
 // - record.task.change: tasks.update, claim, done and delete.
 // - record.chat.edit, record.chat.delete, record.chat.markRead: room chat.
 // - record.dm.change: a member DM's edit and delete.
+// - record.messages.read: an agent's read of a member's whole message log.
 //
 // The loader makes the lookups of the TS rule, in its order, and no other:
 // the owner answer only for a chat delete by an identity that is not
@@ -153,4 +154,14 @@ export function dmChangeAllowed(
   message: { userId: string },
 ): DecisionAnswer {
   return allowed("record.dm.change", identity, { userId: message.userId });
+}
+
+// All rows of a member's message log (GET /api/messaging/log): an agent of
+// that member at Standard or above. On false the agent reads its own rows
+// only.
+export function messageLogReadAllowed(
+  identity: Identity,
+  memberId: string,
+): DecisionAnswer {
+  return allowed("record.messages.read", identity, { userId: memberId });
 }

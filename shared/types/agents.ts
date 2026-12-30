@@ -293,6 +293,10 @@ export interface QueuedMessage {
   // model it went to: the flush sends it on its own, and a second refusal is
   // not retried.
   modelRetry?: boolean;
+  // A messaging delivery's link to its rows in the message log
+  // (server/messaging/message-log.ts), copied when the message is sent again.
+  // Everyone who sees the agent sees its queue: it says nothing of the chat.
+  logRef?: string;
   attachments?: Attachment[];
   queuedAt: number;
 }

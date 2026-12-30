@@ -99,7 +99,8 @@ describe("downloadWhatsAppMedia", () => {
         const plain = randomBytes(size);
         const s = holding(sealed(plain, type));
         const got = await downloadWhatsAppMedia(ref({ type }), s);
-        expect({ type, size, same: !!got && plain.equals(got) }).toEqual({
+        const same = got instanceof Uint8Array && plain.equals(got);
+        expect({ type, size, same }).toEqual({
           type,
           size,
           same: true,
@@ -183,17 +184,19 @@ describe("downloadWhatsAppMedia", () => {
     const max = Buffer.alloc(WHATSAPP_FILE_MAX_BYTES, 5);
     const at = holding(sealed(max));
     const got = await downloadWhatsAppMedia(ref({ size: max.length }), at);
-    expect(got !== null && max.equals(got)).toBe(true);
+    expect(got instanceof Uint8Array && max.equals(got)).toBe(true);
 
     const over = holding(sealed(Buffer.concat([max, Buffer.from([1])])));
     for (const size of [null, 1])
-      expect(await downloadWhatsAppMedia(ref({ size }), over)).toBeNull();
+      expect(await downloadWhatsAppMedia(ref({ size }), over)).toBe(
+        "too_large",
+      );
     expect(over.calls).toHaveLength(2);
 
     const said = holding(sealed(Buffer.from("x")));
     expect(
       await downloadWhatsAppMedia(ref({ size: max.length + 1 }), said),
-    ).toBeNull();
+    ).toBe("too_large");
     expect(said.calls).toHaveLength(0);
   });
 
@@ -216,7 +219,7 @@ describe("downloadWhatsAppMedia", () => {
           }),
         ),
     );
-    expect(await downloadWhatsAppMedia(ref(), s)).toBeNull();
+    expect(await downloadWhatsAppMedia(ref(), s)).toBe("too_large");
     expect(given).toBeGreaterThan(19);
     expect(given).toBeLessThan(25);
     expect(cancelled).toBe(true);
@@ -278,9 +281,8 @@ describe("downloadWhatsAppMedia", () => {
     for (const secret of [KEY.toString("base64"), "SECRETOH"])
       expect(lines.filter((l) => l.includes(secret))).toEqual([]);
     // The condition: the bytes they start from do open.
-    expect(
-      plain.equals((await downloadWhatsAppMedia(ref(), holding(good)))!),
-    ).toBe(true);
+    const opened = await downloadWhatsAppMedia(ref(), holding(good));
+    expect(opened instanceof Uint8Array && plain.equals(opened)).toBe(true);
   });
 
   // A real server and Bun's own fetch: the two rests on what fetch does.

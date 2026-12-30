@@ -30,6 +30,7 @@ import { createTelegramApi } from "./api.ts";
 import { buildTelegramBlock } from "./block.ts";
 import { formatMessagingSenderPrefix } from "../../shared/identity.ts";
 import type { IdRing } from "../whatsapp/routes-store.ts";
+import type { InboundLog, MessageNote } from "../messaging/message-log.ts";
 import { createTelegramInbound } from "./inbound.ts";
 import { createTelegramPollLoop, type TelegramPollLoop } from "./transport.ts";
 import type { TelegramClock } from "./transport.ts";
@@ -78,13 +79,17 @@ export interface TelegramSupervisorDeps {
   clock: TelegramClock;
   // The API client for a token; the tests pass one bound to a fake fetch.
   api?: (token: string) => TelegramApi;
+  // The message log, bound to the member and the bot.
+  log?(userId: string, botId: string): InboundLog<TelegramRoute>;
   // Queues a data block, with the files the message carried, to the route's
-  // agent; false when the agent refused it.
+  // agent; false when the agent refused it. delivery: the bot, and the lines
+  // for the message log.
   deliver(
     userId: string,
     route: TelegramRoute,
     text: string,
     attachments: Attachment[],
+    delivery: { botId: string; notes: MessageNote[] },
   ): boolean;
   // The member's routes as stored, read by the routes module.
   routes(userId: string): TelegramRoute[];
@@ -272,7 +277,7 @@ export function createTelegramSupervisor(
       },
       route: (chat) => routeOf(userId, chat),
       seen,
-      deliver: (route, line, attachments) =>
+      deliver: (route, line, attachments, notes) =>
         deps.deliver(
           userId,
           route,
@@ -286,7 +291,11 @@ export function createTelegramSupervisor(
               formatMessagingSenderPrefix(TELEGRAM_APP, route.name).length + 1,
           }),
           attachments,
+          { botId: bot.id, notes },
         ),
+      ...(deps.log ? { log: deps.log(userId, bot.id) } : {}),
+      paused: () => isPaused(userId),
+      connected: () => records.get(userId)?.current.bot.id === bot.id,
       rememberChat: (chat) => rememberChatSeen(deps.stateRoot, userId, chat),
       moveChat: (from, to) => {
         moveChatSeen(deps.stateRoot, userId, from, to);

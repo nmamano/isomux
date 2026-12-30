@@ -180,7 +180,7 @@ entity RecordActor = {
   officeOwner: Bool,
 };
 entity Record = { userId: String, agentId: String, createdByAgentId: String };
-action "record.task.change", "record.chat.edit", "record.chat.delete", "record.chat.markRead", "record.dm.change" appliesTo {
+action "record.task.change", "record.chat.edit", "record.chat.delete", "record.chat.markRead", "record.dm.change", "record.messages.read" appliesTo {
   principal: RecordActor,
   resource: Record,
   context: {},

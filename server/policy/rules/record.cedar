@@ -57,13 +57,22 @@ when {
 permit (principal is RecordActor, action == Action::"record.dm.change", resource is Record)
 when { principal.userId != "" && resource.userId == principal.userId };
 
+// A member's whole message log: an agent of that member at Standard or above.
+// Any other agent reads its own rows, with no decision here.
+@id("record-messages-manager")
+permit (principal is RecordActor, action == Action::"record.messages.read", resource is Record)
+when {
+  principal.scope == "agent" && principal.stopRank >= 4 &&
+  principal.userId != "" && resource.userId == principal.userId
+};
+
 // Facts no office holds: a bug in the loader, never a refusal. An agent
 // identity always carries its agent id (mintAgentToken) as its reach, only
 // an app has another agent's reach, an app below Standard has its owner
 // agent's, and only an agent is privileged. The owner answer is looked up
 // only for a chat delete by an identity that is not room-bound.
 @id("record-facts-invalid")
-forbid (principal is RecordActor, action in [Action::"record.task.change", Action::"record.chat.edit", Action::"record.chat.delete", Action::"record.chat.markRead", Action::"record.dm.change"], resource is Record)
+forbid (principal is RecordActor, action in [Action::"record.task.change", Action::"record.chat.edit", Action::"record.chat.delete", Action::"record.chat.markRead", Action::"record.dm.change", Action::"record.messages.read"], resource is Record)
 unless {
   ["user", "api", "agent", "cron-run", "app"].contains(principal.scope) &&
   principal.stopRank >= 0 && principal.stopRank <= 5 &&

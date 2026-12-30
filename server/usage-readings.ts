@@ -147,6 +147,9 @@ export interface UsageReadingsDeps {
   nextAccountDir: (managed: ManagedAgent) => string | null;
   nextAccountStamp: (managed: ManagedAgent) => string;
   dropLimitResume: (agentId: string, managed: ManagedAgent) => void;
+  // The message log's rows that wait for the resume
+  // (DeliveryTracker.conversationEnded).
+  deliveriesConversationEnded: (agentId: string) => void;
   // The wake owed for a turn that a restart cut (server/restart-wake.ts).
   forgetOwedRestartWake: (agentId: string) => void;
   evaluateAutoHandoff: (
@@ -167,6 +170,7 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     emit,
     armMemoryNotice,
     dropLimitResume,
+    deliveriesConversationEnded,
     forgetOwedRestartWake,
     evaluateAutoHandoff,
     emitEphemeralLog,
@@ -244,6 +248,7 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     // This also runs mid-turn, at a system_init with a new session id, which
     // comes before any usage_limit_stop of that turn.
     managed.turnFlags = freshTurnFlags();
+    deliveriesConversationEnded(managed.info.id);
     dropLimitResume(managed.info.id, managed);
     forgetOwedRestartWake(managed.info.id);
     managed.pendingFreshRecoveryNotice = false;

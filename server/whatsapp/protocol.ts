@@ -144,6 +144,10 @@ const SAVED_KINDS: ReadonlySet<unknown> = new Set<WhatsAppMessageKind>([
   "file",
 ]);
 
+// Whether a message of this kind has a file that the office fetches.
+export const hasSavedFile = (kind: WhatsAppMessageKind | undefined): boolean =>
+  SAVED_KINDS.has(kind);
+
 // The file reference of a message or a log line of this kind, as a field.
 export function mediaField(
   kind: unknown,

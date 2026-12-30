@@ -288,6 +288,18 @@ export interface MessagingRepliesDeps {
     "whatsapp" | "discord" | "telegram",
     (agentId: string) => { id: string; name: string }[]
   >;
+  // The message log: a reply is a draft, is out, or may be out; and a
+  // member's Send of a draft is out. Never an edit or a delete. Never throws.
+  answered?(reply: MessagingReplyNote): void;
+}
+
+export interface MessagingReplyNote {
+  agentId: string;
+  routeId: string;
+  channelId?: string;
+  replyTo?: string;
+  state: "draft" | "sent" | "approved" | "unknown";
+  askId?: string;
 }
 
 export function createMessagingReplies(
@@ -301,6 +313,33 @@ export function createMessagingReplies(
     code: "not_found",
     error: "no such route",
   };
+  const given = (value: unknown) =>
+    typeof value === "string" ? value : undefined;
+
+  function noteReply(
+    agentId: string,
+    routeId: string,
+    body: MessagingReplyBody,
+    res: MessagingReplyResult,
+  ): void {
+    const state = res.ok
+      ? "sent" in res
+        ? "sent"
+        : "draft"
+      : res.code === "messaging_send_unknown"
+        ? "unknown"
+        : null;
+    if (state)
+      deps.answered?.({
+        agentId,
+        routeId,
+        channelId: given(body.channelId),
+        replyTo: given(body.replyTo),
+        state,
+        ...("askId" in res ? { askId: res.askId } : {}),
+      });
+  }
+
   return {
     routes(agentId) {
       const apps = ["whatsapp", "discord", "telegram"] as const;
@@ -329,9 +368,12 @@ export function createMessagingReplies(
     async reply(agentId, routeId, body) {
       const app = deps.routeApp(agentId, routeId);
       if (app === null) return notFound;
-      if (app === "discord") return deps.discord.reply(agentId, routeId, body);
-      if (app === "telegram")
-        return deps.telegram.reply(agentId, routeId, body);
+      const send = async (to: MessagingAppReplies) => {
+        const res = await to.reply(agentId, routeId, body);
+        noteReply(agentId, routeId, body, res);
+        return res;
+      };
+      if (app === "discord" || app === "telegram") return send(deps[app]);
       if (body.channelId !== undefined || body.replyTo !== undefined)
         return {
           ok: false,
@@ -339,7 +381,7 @@ export function createMessagingReplies(
           code: "invalid_field",
           error: "channelId and replyTo are for Discord routes only",
         };
-      return deps.whatsapp.reply(agentId, routeId, body);
+      return send(deps.whatsapp);
     },
 
     async change(agentId, routeId, change) {
@@ -359,12 +401,25 @@ export function createMessagingReplies(
     // A draft carries its app. Discord and Telegram answer their own; every
     // other draft (WhatsApp's, and an app this release does not know) goes to
     // WhatsApp, which answers messaging_app_unknown for an unknown one.
-    answer: (entry, input, beforeSend) => {
-      if (entry.messaging?.app === DISCORD_APP)
-        return deps.discord.answer(entry, input, beforeSend);
-      if (entry.messaging?.app === TELEGRAM_APP)
-        return deps.telegram.answer(entry, input, beforeSend);
-      return deps.whatsapp.answer(entry, input, beforeSend);
+    async answer(entry, input, beforeSend) {
+      const { messaging } = entry;
+      const app =
+        messaging?.app === DISCORD_APP
+          ? deps.discord
+          : messaging?.app === TELEGRAM_APP
+            ? deps.telegram
+            : deps.whatsapp;
+      const res = await app.answer(entry, input, beforeSend);
+      if (res.kind === "deliver" && res.sent && messaging && !messaging.change)
+        deps.answered?.({
+          agentId: entry.agentId,
+          routeId: messaging.routeId,
+          channelId: messaging.channelId,
+          replyTo: messaging.replyTo,
+          state: "approved",
+          askId: entry.id,
+        });
+      return res;
     },
   };
 }

@@ -33,10 +33,21 @@ import {
   type WhatsAppRouteDead,
 } from "../../shared/whatsapp.ts";
 import { WHATSAPP_UNKNOWN_SENDER, buildWhatsAppBlock } from "./block.ts";
+import type { InboundLog, MessageNote } from "../messaging/message-log.ts";
+import type {
+  RefusedReason,
+  SkipReason,
+  UnreadableReason,
+} from "../../shared/message-log.ts";
 import type { ChatLog, ChatLogLine } from "./chat-log.ts";
 import { mediaFileName } from "./media.ts";
 import type { Attachment } from "../../shared/types.ts";
-import type { BridgeMessage, WhatsAppMediaRef } from "./protocol.ts";
+import {
+  hasSavedFile,
+  type BridgeMessage,
+  type WhatsAppMediaRef,
+  type WhatsAppMessageKind,
+} from "./protocol.ts";
 import type { IdRing } from "./routes-store.ts";
 import type { WhatsAppClock } from "./supervisor.ts";
 
@@ -71,17 +82,20 @@ export interface WhatsAppInboundDeps {
   // stay undelivered in the chat log.
   paused(userId: string): boolean;
   memberName(userId: string): string;
-  // The bytes of a message's file, or null (media.ts).
-  download(ref: WhatsAppMediaRef): Promise<Uint8Array | null>;
+  // The bytes of a message's file, "too_large", or null (media.ts).
+  download(ref: WhatsAppMediaRef): Promise<Uint8Array | "too_large" | null>;
   // Saves the bytes in the agent's files, or null when it could not.
   saveFile(agentId: string, name: string, bytes: Uint8Array): Attachment | null;
+  // The message log, bound to the member.
+  log?(userId: string): InboundLog<WhatsAppRoute>;
   // Queues the text and its files to the row's agent; false when the agent
-  // refused it.
+  // refused it. notes: the lines of the delivery, for the message log.
   deliver(
     userId: string,
     route: WhatsAppRoute,
     text: string,
     attachments: Attachment[],
+    notes: MessageNote[],
   ): boolean;
 }
 
@@ -99,8 +113,9 @@ export interface WhatsAppInbound {
 interface Pending {
   userId: string;
   chat: string;
-  // The ids that counted since the chat's last delivery.
-  counted: Set<string>;
+  // The messages that counted since the chat's last delivery, by id: the note
+  // and the row that their message log row was written for.
+  counted: Map<string, { note: MessageNote; route: WhatsAppRoute }>;
   quietTimer: unknown;
   maxTimer: unknown;
   // Set while it waits for its files.
@@ -112,14 +127,28 @@ interface Pending {
   open: number;
   // The saved files by message id, each with the agent that has it.
   files: Map<string, { agentId: string; file: Attachment }>;
+  // The messages whose file is over the limit.
+  tooLarge: Set<string>;
 }
 
-// What a delivery takes now.
+// Kinds with no file and nothing that the agent could read, unless they came
+// with a text.
+const UNSUPPORTED_KINDS: ReadonlySet<unknown> = new Set<WhatsAppMessageKind>([
+  "contact",
+  "location",
+  "poll",
+  "event",
+  "other",
+]);
+
+// What a delivery takes now, or why nothing goes: every message that counted
+// was an agent's own send (null), or a refusal.
 interface Due {
   log: ChatLog;
   lines: ChatLogLine[];
   route: WhatsAppRoute;
 }
+type NotDue = { refused: RefusedReason } | null;
 
 export function createWhatsAppInbound(
   deps: WhatsAppInboundDeps,
@@ -142,6 +171,47 @@ export function createWhatsAppInbound(
     // Never the contact's own WhatsApp name, and never a LID as a number.
     if (msg.senderName) return msg.senderName;
     return msg.senderPhone ? `+${msg.senderPhone}` : WHATSAPP_UNKNOWN_SENDER;
+  }
+
+  // Why the agent gets a message without its content, or null when it reads
+  // it. saved: its file is in the agent's files.
+  function unreadable(
+    p: Pending,
+    line: ChatLogLine,
+    saved: boolean,
+  ): UnreadableReason | null {
+    if (line.kind?.startsWith("view-once")) return "view_once";
+    if (hasSavedFile(line.kind) && !saved)
+      return p.tooLarge.has(line.id) ? "too_large" : "download_failed";
+    if (UNSUPPORTED_KINDS.has(line.kind) && line.text === "")
+      return "unsupported";
+    return null;
+  }
+
+  const noteOf = (
+    route: WhatsAppRoute,
+    line: Pick<ChatLogLine, "id" | "ts">,
+    role: MessageNote["role"] = "message",
+    reason?: SkipReason | UnreadableReason,
+  ): MessageNote => ({
+    place: route.id,
+    key: line.id,
+    messageId: line.id,
+    at: line.ts,
+    role,
+    ...(reason ? { reason } : {}),
+  });
+
+  // The rows of the burst's messages that no delivery took. `except`: the ids
+  // that one did.
+  function refuseRest(
+    p: Pending,
+    reason: RefusedReason,
+    except: ReadonlySet<string> = new Set(),
+  ): void {
+    const log = deps.log?.(p.userId);
+    for (const [id, { note, route }] of p.counted)
+      if (!except.has(id)) log?.refused(route, [note], reason);
   }
 
   function counts(
@@ -167,15 +237,23 @@ export function createWhatsAppInbound(
     if (pending.get(key) === p) pending.delete(key);
   }
 
-  // The row that takes the chat now, after its check, or null.
-  function liveRoute(p: Pending): WhatsAppRoute | null {
-    if (deps.paused(p.userId)) return null;
+  // The row that takes the chat now, after its check, or why none does.
+  function rowNow(p: Pending): WhatsAppRoute | RefusedReason {
+    if (deps.paused(p.userId)) return "paused";
     const route = deps.route(p.userId, p.chat);
-    return route && deps.check(p.userId, route) === null ? route : null;
+    if (!route) return "route_gone";
+    const problem = deps.check(p.userId, route);
+    if (problem === null) return route;
+    return typeof problem === "string" ? "route_gone" : "error";
   }
 
-  // The lines to deliver and their row, or null when nothing goes.
-  function dueOf(p: Pending): Due | null {
+  function liveRoute(p: Pending): WhatsAppRoute | null {
+    const row = rowNow(p);
+    return typeof row === "string" ? null : row;
+  }
+
+  // The lines to deliver and their row, or why nothing goes.
+  function dueOf(p: Pending): Due | NotDue {
     const log = deps.chatLog(p.userId, p.chat);
     // An agent's own send whose id came after the message: never delivered
     // (sender.echo). A failure of the policy core skips the delivery and
@@ -183,14 +261,30 @@ export function createWhatsAppInbound(
     const sent = deps.sent(p.userId);
     const all = log.lines().filter((l) => !l.delivered && !l.agent);
     const answers = all.map((l) => echoAllowed(sent.has(l.id)));
-    if (answers.some((a) => a !== true && a !== false)) return null;
+    if (answers.some((a) => a !== true && a !== false))
+      return { refused: "error" };
     const echoes = all.filter((_, i) => answers[i] === false).map((l) => l.id);
     if (echoes.length > 0) log.mark(echoes, "agent");
+    for (const id of echoes) {
+      const row = p.counted.get(id);
+      if (row) deps.log?.(p.userId).forget(row.route, [row.note]);
+      p.counted.delete(id);
+    }
     const lines = all.filter((_, i) => answers[i] === true);
     // Nothing counts: the context waits for the next line that does.
-    if (!lines.some((l) => p.counted.has(l.id))) return null;
-    const route = liveRoute(p);
-    return route && { log, lines, route };
+    if (!lines.some((l) => p.counted.has(l.id)))
+      return p.counted.size > 0 ? { refused: "error" } : null;
+    const route = rowNow(p);
+    return typeof route === "string"
+      ? { refused: route }
+      : { log, lines, route };
+  }
+
+  // Delivers what is due, or ends the rows of what does not go.
+  function finish(p: Pending, due: Due | NotDue): void {
+    if (due === null) return;
+    if ("refused" in due) refuseRest(p, due.refused);
+    else deliver(p, due);
   }
 
   // The burst is over: the delivery goes, or waits for its files.
@@ -199,16 +293,17 @@ export function createWhatsAppInbound(
     clock.clearTimeout(p.maxTimer);
     try {
       const due = dueOf(p);
-      if (due?.lines.some((l) => l.media)) {
+      if (due && "lines" in due && due.lines.some((l) => l.media)) {
         p.waiting = true;
         p.waitTimer = clock.setTimeout(() => flush(p), WHATSAPP_FILES_WAIT_MS);
         askFiles(p, due.lines);
         return;
       }
       end(p);
-      if (due) deliver(p, due);
+      finish(p, due);
     } catch {
       end(p);
+      refuseRest(p, "error");
       console.error("[whatsapp] a WhatsApp delivery failed");
     }
   }
@@ -240,9 +335,10 @@ export function createWhatsAppInbound(
   ): Promise<void> {
     try {
       const bytes = liveRoute(p) ? await deps.download(media) : null;
+      if (bytes === "too_large") p.tooLarge.add(line.id);
       // The row may have moved, or stopped, during the download.
       const route = bytes && !p.ended ? liveRoute(p) : null;
-      if (bytes && route) {
+      if (bytes && bytes !== "too_large" && route) {
         const name = mediaFileName(
           line.kind ?? "file",
           media.mediaType,
@@ -263,11 +359,39 @@ export function createWhatsAppInbound(
   function flush(p: Pending): void {
     end(p);
     try {
-      const due = dueOf(p);
-      if (due) deliver(p, due);
+      finish(p, dueOf(p));
     } catch {
+      refuseRest(p, "error");
       console.error("[whatsapp] a WhatsApp delivery failed");
     }
+  }
+
+  // The delivery's lines for the message log. A member's own line that only
+  // rides along has no row. A message that counted for another row, which no
+  // longer has the chat, leaves that row's log.
+  function notesOf(
+    p: Pending,
+    route: WhatsAppRoute,
+    lines: readonly ChatLogLine[],
+    files: ReadonlyMap<string, Attachment>,
+  ): MessageNote[] {
+    const notes: MessageNote[] = [];
+    for (const line of lines) {
+      const row = p.counted.get(line.id);
+      if (row) {
+        if (row.route.id !== route.id)
+          deps.log?.(p.userId).forget(row.route, [row.note]);
+        const why = unreadable(p, line, files.has(line.id));
+        notes.push(
+          why
+            ? noteOf(route, line, "unreadable", why)
+            : noteOf(route, line, "message"),
+        );
+      } else if (!line.fromMe || route.ownMessages === true)
+        notes.push(noteOf(route, line, "context"));
+    }
+    refuseRest(p, "error", new Set(lines.map((l) => l.id)));
+    return notes;
   }
 
   function deliver(p: Pending, { log, lines, route }: Due): void {
@@ -293,7 +417,10 @@ export function createWhatsAppInbound(
       reservedChars:
         formatMessagingSenderPrefix(WHATSAPP_APP, route.name).length + 1,
     });
-    if (!deps.deliver(p.userId, route, text, [...files.values()])) {
+    const notes = notesOf(p, route, lines, files);
+    // From here the delivery's own outcome settles the rows.
+    p.counted.clear();
+    if (!deps.deliver(p.userId, route, text, [...files.values()], notes)) {
       console.warn("[whatsapp] an agent did not take a WhatsApp delivery");
       return;
     }
@@ -317,6 +444,7 @@ export function createWhatsAppInbound(
       if (linkedAt === null || msg.ts < linkedAt) return;
       if (deps.seen(userId).has(msg.id)) return;
       const log = deps.chatLog(userId, msg.chat);
+      const messages = deps.log?.(userId);
       const line: ChatLogLine = {
         id: msg.id,
         ts: msg.ts,
@@ -332,14 +460,28 @@ export function createWhatsAppInbound(
       );
       if (echo === false) {
         // An agent's own send: logged as the agent's, never delivered.
-        if (!log.append({ ...line, agent: true })) log.mark([msg.id], "agent");
+        if (!log.append({ ...line, agent: true })) {
+          log.mark([msg.id], "agent");
+          messages?.forget(route, [noteOf(route, line)]);
+        }
         return;
       }
+      const counted = counts(userId, route, msg);
+      const tooOld = now - msg.ts > WHATSAPP_MAX_AGE_MS;
+      // The member's own line that only rides along has no row.
+      const hasRow = !msg.fromMe || counted;
+      const skip = tooOld ? "too_old" : counted ? null : "no_mention";
+      const skipped = () => {
+        if (hasRow && skip)
+          messages?.skipped(route, [noteOf(route, line, "context", skip)]);
+      };
       if (echo !== true) {
         // A failure of the policy core: a plain line that does not count, so
         // nothing wakes and nothing is lost. The flush's echo check marks it
         // as the agent's later when it is one.
-        log.append(line);
+        if (!log.append(line)) return;
+        if (skip) skipped();
+        else messages?.refused(route, [noteOf(route, line)], "error");
         return;
       }
       // A redelivery of a line already logged.
@@ -353,13 +495,15 @@ export function createWhatsAppInbound(
           log.lines().filter((l) => l.id === msg.id),
         );
       // A message over the age limit rides along as context only.
-      if (now - msg.ts > WHATSAPP_MAX_AGE_MS || !counts(userId, route, msg))
+      if (skip) {
+        skipped();
         return;
+      }
       if (!p) {
         const started: Pending = {
           userId,
           chat: msg.chat,
-          counted: new Set(),
+          counted: new Map(),
           quietTimer: null,
           maxTimer: clock.setTimeout(
             () => endBurst(started),
@@ -370,11 +514,14 @@ export function createWhatsAppInbound(
           ended: false,
           open: 0,
           files: new Map(),
+          tooLarge: new Set(),
         };
         p = started;
         pending.set(key, p);
       }
-      p.counted.add(msg.id);
+      const note = noteOf(route, line);
+      p.counted.set(msg.id, { note, route });
+      messages?.waiting(route, [note]);
       if (p.waiting) return;
       const burst = p;
       clock.clearTimeout(p.quietTimer);
@@ -389,7 +536,11 @@ export function createWhatsAppInbound(
     },
 
     dropMember(userId) {
-      for (const p of [...pending.values()]) if (p.userId === userId) end(p);
+      for (const p of [...pending.values()])
+        if (p.userId === userId) {
+          end(p);
+          refuseRest(p, "route_gone");
+        }
     },
   };
 }

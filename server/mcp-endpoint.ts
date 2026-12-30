@@ -19,6 +19,7 @@ import type { ApiTokenInboxDrainRes } from "../shared/contract-shapes.ts";
 import { AGENT_ACCESS_STOPS, stopHasPack } from "../shared/agent-access.ts";
 import { decide } from "./policy/core.ts";
 import { routeRequest } from "./policy/facts.ts";
+import { MESSAGE_LOG_LIMIT_MAX } from "../shared/message-log.ts";
 import { WHATSAPP_CHAT_LOG_MAX } from "./whatsapp/chat-log.ts";
 import { matchRoute } from "./routes/match.ts";
 import { API_ROUTES } from "./routes/table.ts";
@@ -440,6 +441,34 @@ function buildServer(
         const res = await call(
           "GET",
           `/api/messaging/routes/${encodeURIComponent(routeId)}/messages${query}`,
+        );
+        return res.status === 200 ? json(res.body) : routeError(res);
+      },
+    );
+  }
+  // What happened to each message, on the agent's own routes (task eea114cc).
+  if (asAgent && mayCall(["GET", "/api/messaging/log"])) {
+    server.registerTool(
+      "messaging_log",
+      {
+        description:
+          "List what happened to each message that came on your messaging app routes, newest first: delivered, waiting, skipped by a rule, refused, and why. It holds no message text. problems: true lists only refused, unreadable and too_old. source is whatsapp, discord:<bot id> or telegram:<bot id>. For the next page, pass nextBefore as before; null means there is no more.",
+        inputSchema: {
+          problems: z.boolean().optional(),
+          source: z.string().min(1).optional(),
+          before: z.string().min(1).optional(),
+          limit: z.number().int().min(1).max(MESSAGE_LOG_LIMIT_MAX).optional(),
+        },
+      },
+      async ({ problems, source, before, limit }) => {
+        const query = new URLSearchParams();
+        if (problems) query.set("problems", "1");
+        if (source !== undefined) query.set("source", source);
+        if (before !== undefined) query.set("before", before);
+        if (limit !== undefined) query.set("limit", String(limit));
+        const res = await call(
+          "GET",
+          `/api/messaging/log${query.size > 0 ? `?${query}` : ""}`,
         );
         return res.status === 200 ? json(res.body) : routeError(res);
       },

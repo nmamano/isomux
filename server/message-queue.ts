@@ -65,6 +65,7 @@ import {
   unsavedItemsToSendAgain,
   type PersistedUnsavedDelivery,
 } from "./unsaved-delivery.ts";
+import type { DeliveryTracker } from "./messaging/delivery-tracker.ts";
 import type { MemberPack } from "../shared/pack-fit.ts";
 
 export const TOOL_BOUNDARY_NOTE =
@@ -88,8 +89,22 @@ export interface DirectSend {
   memberAttemptId?: string;
 }
 
+// Why items leave the queue for good. "accepted": the engine took them.
+// "failed": the send again of a refused model's batch did not go out.
+// "dropped": continues of a turn that is over, which no contact sent.
+export type DrainOutcome = "accepted" | "failed" | "usage_cap" | "dropped";
+
+// The message log's refs of messaging deliveries among the items.
+export function logRefsOf(items: Iterable<{ logRef?: string }>): string[] {
+  return [...items].flatMap((m) => (m.logRef ? [m.logRef] : []));
+}
+
 export interface MessageQueueDeps {
   agents: Map<string, ManagedAgent>;
+  deliveries: Pick<
+    DeliveryTracker,
+    "accepted" | "failed" | "removed" | "requeued" | "check"
+  >;
   getBackend: ManagerDeps["resolveBackend"];
   emit: (event: AgentEvent) => void;
   addLogEntry: (
@@ -164,6 +179,7 @@ export interface MessageQueueDeps {
 export function createMessageQueue(deps: MessageQueueDeps) {
   const {
     agents,
+    deliveries,
     getBackend,
     emit,
     addLogEntry,
@@ -520,11 +536,12 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     maybeFillTopic(agentId, managed);
   }
 
-  // Remove delivered items from the live queue and from disk.
+  // Remove items from the live queue and from disk, with what became of them.
   function drainQueueItems(
     agentId: string,
     managed: ManagedAgent,
     items: ReadonlySet<QueuedMessage>,
+    outcome: DrainOutcome,
   ): void {
     managed.messageQueue = managed.messageQueue.filter((m) => !items.has(m));
     emitQueueUpdate(agentId, managed);
@@ -533,6 +550,15 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     // next boot - at-least-once, mirroring scheduled-messages'
     // enqueue-then-persist-removal decision.
     persistQueueState(agentId, managed);
+    const refs = logRefsOf(items);
+    if (outcome === "accepted") {
+      deliveries.accepted(agentId, refs);
+      return;
+    }
+    if (outcome === "failed") deliveries.failed(agentId, refs);
+    else if (outcome === "usage_cap")
+      deliveries.removed(agentId, refs, "usage_cap");
+    deliveries.check(agentId);
   }
 
   // The turn these items continue is over: its conversation ended, or the
@@ -540,7 +566,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
   function dropQueuedContinues(agentId: string, managed: ManagedAgent): void {
     const continues = managed.messageQueue.filter(continuesTurn);
     if (continues.length > 0)
-      drainQueueItems(agentId, managed, new Set(continues));
+      drainQueueItems(agentId, managed, new Set(continues), "dropped");
   }
 
   const NO_CLAIM: ReadonlySet<QueuedMessage> = new Set();
@@ -765,7 +791,8 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     let released = false;
     for (const items of pending?.values() ?? [])
       for (const m of items) released = claimed.delete(m) || released;
-    if (claimed.size > 0) drainQueueItems(agentId, managed, claimed);
+    if (claimed.size > 0)
+      drainQueueItems(agentId, managed, claimed, "accepted");
     else if (released) emitQueueUpdate(agentId, managed);
   }
 
@@ -1060,6 +1087,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     managed.messageQueue.unshift(...back);
     emitQueueUpdate(agentId, managed);
     persistQueueState(agentId, managed);
+    deliveries.requeued(agentId, logRefsOf(back));
     return back.length;
   }
 
@@ -1142,6 +1170,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     managed.messageQueue.unshift(...back);
     if (back.length > 0) emitQueueUpdate(agentId, managed);
     persistQueueState(agentId, managed);
+    deliveries.requeued(agentId, logRefsOf(back));
     if (back.length > 0) {
       console.log(
         `[resume] agent ${agentId}: the engine never saved ${back.length} message(s) its last process took; sending them again`,
@@ -1275,6 +1304,8 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       fallbackContinue?: boolean;
       // QueuedMessage.notice.
       notice?: boolean;
+      // QueuedMessage.logRef.
+      logRef?: string;
     },
     // Agent-initiated steering. Set by the inter-agent send
     // route when the sender passed "steer":true. Deliberately an option on THIS
@@ -1387,6 +1418,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       ...(msg.restartWake ? { restartWake: true } : {}),
       ...(msg.fallbackContinue ? { fallbackContinue: true } : {}),
       ...(msg.notice ? { notice: true } : {}),
+      ...(msg.logRef ? { logRef: msg.logRef } : {}),
       ...(msg.limitResumeMemberIds?.length
         ? { limitResumeMemberIds: msg.limitResumeMemberIds }
         : {}),

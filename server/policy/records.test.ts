@@ -1,5 +1,5 @@
 // Row 8 of the policy core, the record family (task 00d83732 slice 9): the
-// checks a handler makes on the stored record it then changes. Cedar decides
+// checks a handler makes on the stored record it then changes or reads. Cedar decides
 // (rules/record.cedar, facts from records.ts); there was no shadow (Isomux
 // PM's ruling, as for slice 3), so this grid is the check.
 //
@@ -44,6 +44,7 @@ import {
   dmChangeAllowed,
   isRoomBoundAgent,
   loadRecordFacts,
+  messageLogReadAllowed,
   taskChangeAllowed,
   type RecordFields,
 } from "./records.ts";
@@ -180,6 +181,15 @@ const POSTS = ["u1", "u2", "", "a1"].flatMap((userId) =>
   ),
 );
 const DMS = ["u1", "u2", "", "a1"].map((userId) => ({ userId }));
+const LOGS = DMS;
+
+// Task eea114cc, newer than the frozen TS rules: a member's whole message log
+// is for that member's agents at Standard or above.
+const readsWholeLog = (identity: Identity, memberId: string) =>
+  identity.scope === "agent" &&
+  !(identity.agentAccess && belowStandard(identity.agentAccess)) &&
+  identity.userId !== null &&
+  identity.userId === memberId;
 
 interface Cell {
   name: string;
@@ -238,6 +248,16 @@ function cells(): Cell[] {
       frozen: () => frozenChatMarkReadAllowed(identity),
       live: () => chatMarkReadAllowed(identity),
     });
+    for (const log of LOGS)
+      out.push({
+        name: `${name} / message log ${JSON.stringify(log)}`,
+        action: "record.messages.read",
+        identity,
+        record: log,
+        owner: false,
+        frozen: () => readsWholeLog(identity, log.userId),
+        live: () => messageLogReadAllowed(identity, log.userId),
+      });
     // A DM caller always has a user (pairOf refuses one without).
     if (identity.userId)
       for (const message of DMS)
@@ -296,6 +316,7 @@ describe("record.*: the Cedar rules", () => {
       "record.chat.edit",
       "record.chat.markRead",
       "record.dm.change",
+      "record.messages.read",
       "record.task.change",
     ]);
     expect(takePolicyEvents()).toEqual([]);
@@ -328,6 +349,7 @@ describe("record.*: the Cedar rules", () => {
       "record.chat.delete": ["agentId", "userId"],
       "record.chat.markRead": [],
       "record.dm.change": ["userId"],
+      "record.messages.read": ["userId"],
     };
     const ALL = [
       "both-empty",
@@ -472,6 +494,20 @@ describe("record.*: the Cedar rules", () => {
     // A DM message is changed only by the member who wrote it.
     expect(allow("record.dm.change", member, { userId: "u1" })).toBe(true);
     expect(allow("record.dm.change", member, { userId: "u2" })).toBe(false);
+    // A member's whole message log: their agents at Standard or above, and
+    // nothing else that acts for them.
+    const reads = IDENTITIES.filter((i) =>
+      allow("record.messages.read", i.identity, { userId: "u1" }),
+    ).map((i) => i.name);
+    expect(reads.sort()).toEqual([
+      "agent at privileged, u1",
+      "agent at standard, u1",
+      "agent before the slider, privileged, u1",
+      "agent before the slider, u1",
+    ]);
+    expect(allow("record.messages.read", standard, { userId: "u2" })).toBe(
+      false,
+    );
   });
 });
 
@@ -495,6 +531,7 @@ describe("record.*: the owner lookup", () => {
         "record.chat.delete",
         "record.chat.markRead",
         "record.dm.change",
+        "record.messages.read",
       ] as const) {
         if (action === "record.dm.change" && !identity.userId) continue;
         let loaded = 0;
@@ -518,6 +555,7 @@ describe("record.*: the owner lookup", () => {
 describe("a failure of the policy core", () => {
   const member = IDENTITIES.find((i) => i.name === "session u1")!.identity;
   const mine = { userId: "u1" };
+  const agent = IDENTITIES.find((i) => i.name === "agent at standard, u1")!;
   // Each function on a cell the rules allow.
   const answers = () => ({
     "record.task.change": taskChangeAllowed(member, {}),
@@ -525,11 +563,12 @@ describe("a failure of the policy core", () => {
     "record.chat.delete": chatDeleteAllowed(member, mine, () => false),
     "record.chat.markRead": chatMarkReadAllowed(member),
     "record.dm.change": dmChangeAllowed(member, mine),
+    "record.messages.read": messageLogReadAllowed(agent.identity, "u1"),
   });
 
   // MUTANT: a function that answers a failed decision as an allow.
   test("refuses at every record site: no rules loaded, or facts-invalid", () => {
-    expect(Object.values(answers())).toEqual([true, true, true, true, true]);
+    expect(new Set(Object.values(answers()))).toEqual(new Set([true]));
     unloadCedarPoliciesForTest();
     planted = true;
     const unloaded = Object.values(answers());

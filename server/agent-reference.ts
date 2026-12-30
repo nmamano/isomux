@@ -49,6 +49,8 @@ export const AGENT_REFERENCE_TOPICS = {
   "ask-commands": "The member runs your ask's command from the card",
   "messaging-apps":
     "Replies to the member's contacts in messaging apps, or reading a WhatsApp chat routed to you",
+  "messaging-log":
+    "You need to know what happened to messages from your member's messaging apps: which ones came, and why one did not reach its agent",
   "message-changes":
     "You edit or delete a message that you posted on Discord or Telegram",
   rescue:
@@ -102,6 +104,7 @@ export const AGENT_REFERENCE_SUBPAGES: Readonly<
   "ask-commands": "asks",
   "messaging-apps": "messaging",
   "message-changes": "messaging",
+  "messaging-log": "messaging",
   rescue: "pager",
   "browser-reads": "browser",
   "ask-replies": "asks",
@@ -278,6 +281,7 @@ export const AGENT_ROUTE_REFERENCE_TOPICS: Readonly<
   "messaging.delete": "message-changes",
   "messaging.read": "messaging-apps",
   "messaging.routes": "messaging-apps",
+  "messaging.log": "messaging-log",
   "discord.list": "discord-setup",
   "discord.disconnect": "discord-setup",
   "discord.guilds": "discord-setup",

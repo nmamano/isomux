@@ -324,6 +324,7 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ["DELETE", "/api/messaging/routes/*/messages/*", "apiCall.messaging.delete"],
   ["GET", "/api/messaging/routes/*/messages", "apiCall.messaging.read"],
   ["GET", "/api/messaging/routes", "apiCall.messaging.routes"],
+  ["GET", "/api/messaging/log", "apiCall.messaging.log"],
   ["GET", "/api/discord", "apiCall.messaging.discordList"],
   ["DELETE", "/api/discord/bots/*", "apiCall.messaging.discordDisconnect"],
   ["GET", "/api/discord/bots/*/guilds", "apiCall.messaging.discordGuilds"],

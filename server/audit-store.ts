@@ -72,6 +72,36 @@ export function openOfficeDatabase(path: string): Database {
       CREATE INDEX IF NOT EXISTS ask_events_agent ON ask_events(agent_id, seq);
       CREATE TABLE IF NOT EXISTS ask_history_pages (
         page_id TEXT PRIMARY KEY, ask_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS message_log (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, member TEXT NOT NULL,
+        source TEXT NOT NULL, route_id TEXT NOT NULL, chat TEXT NOT NULL,
+        place TEXT NOT NULL, key TEXT NOT NULL, message_id TEXT,
+        at INTEGER NOT NULL, agent_id TEXT NOT NULL, agent_name TEXT NOT NULL,
+        role TEXT NOT NULL, note TEXT, result TEXT NOT NULL, reason TEXT,
+        answer TEXT, ask_id TEXT, ref TEXT, run TEXT,
+        UNIQUE(member, source, place, key));
+      CREATE INDEX IF NOT EXISTS message_log_member
+        ON message_log(member, at, seq);
+      CREATE INDEX IF NOT EXISTS message_log_source
+        ON message_log(member, source, at, seq);
+      CREATE INDEX IF NOT EXISTS message_log_route
+        ON message_log(route_id, agent_id, member, at, seq);
+      CREATE INDEX IF NOT EXISTS message_log_route_source
+        ON message_log(route_id, agent_id, member, source, at, seq);
+      CREATE INDEX IF NOT EXISTS message_log_message
+        ON message_log(route_id, message_id);
+      CREATE INDEX IF NOT EXISTS message_log_problems
+        ON message_log(member, at, seq)
+        WHERE result IN ('refused','unreadable','too_old');
+      CREATE INDEX IF NOT EXISTS message_log_route_problems
+        ON message_log(route_id, agent_id, member, at, seq)
+        WHERE result IN ('refused','unreadable','too_old');
+      CREATE INDEX IF NOT EXISTS message_log_waiting
+        ON message_log(run) WHERE result = 'waiting';
+      CREATE INDEX IF NOT EXISTS message_log_ref
+        ON message_log(ref) WHERE ref IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS message_log_ask
+        ON message_log(ask_id) WHERE ask_id IS NOT NULL;
       PRAGMA user_version=1;`);
     })();
     return db;

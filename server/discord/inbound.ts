@@ -54,11 +54,18 @@ import {
   isSnowflake,
   maxSnowflake,
   snowflakeFromTime,
+  snowflakeTime,
   type DiscordChannelKind,
   type DiscordRoute,
   type DiscordRouteDead,
 } from "../../shared/discord.ts";
 import { buildDiscordBlock, type DiscordBlockLine } from "./block.ts";
+import type { GapReason, RefusedReason } from "../../shared/message-log.ts";
+import type {
+  GapLog,
+  InboundLog,
+  MessageNote,
+} from "../messaging/message-log.ts";
 import type { DiscordMessage } from "./protocol.ts";
 import type { DiscordRest } from "./rest.ts";
 import type { DiscordMessagePlace } from "./routes.ts";
@@ -124,8 +131,21 @@ export interface DiscordInboundDeps {
     cursors: Record<string, string>,
   ): void;
   memberName(userId: string): string;
+  // Company sign-in paused the member: a burst it cut says so in the log.
+  paused?(userId: string): boolean;
+  // The message log, bound to the member and the bot.
+  log?(
+    userId: string,
+    botId: string,
+  ): InboundLog<DiscordRoute> & GapLog<DiscordRoute>;
   // Queues the text to the route's agent; false when the agent refused it.
-  deliver(userId: string, route: DiscordRoute, text: string): boolean;
+  // notes: the lines of the delivery, for the message log.
+  deliver(
+    userId: string,
+    route: DiscordRoute,
+    text: string,
+    notes: MessageNote[],
+  ): boolean;
 }
 
 export interface DiscordInbound {
@@ -157,6 +177,9 @@ const TEXT_TYPES = new Set([0, 19]);
 interface PendingLine {
   id: string;
   line: DiscordBlockLine;
+  // The message log's note of the line, and the route it was written for.
+  note: MessageNote;
+  route: DiscordRoute;
 }
 
 // One channel's or thread's lines since its last delivery.
@@ -174,8 +197,8 @@ interface Pending {
   maxTimer: unknown;
   // Catch-ups running for this channel: no delivery meanwhile.
   holds: number;
-  // The next delivery says that messages went unread.
-  gap: boolean;
+  // The next delivery says that messages went unread: why, or null.
+  gap: GapReason | null;
 }
 
 export function createDiscordInbound(deps: DiscordInboundDeps): DiscordInbound {
@@ -214,7 +237,7 @@ export function createDiscordInbound(deps: DiscordInboundDeps): DiscordInbound {
         quietTimer: null,
         maxTimer: null,
         holds: 0,
-        gap: false,
+        gap: null,
       };
       pending.set(key, p);
     }
@@ -325,7 +348,6 @@ export function createDiscordInbound(deps: DiscordInboundDeps): DiscordInbound {
       channelId: msg.channelId,
       id: newest ? maxSnowflake(newest, msg.id) : msg.id,
     });
-    if (!allowed) return;
     if (
       compareSnowflakes(
         msg.id,
@@ -333,11 +355,29 @@ export function createDiscordInbound(deps: DiscordInboundDeps): DiscordInbound {
       ) <= 0
     )
       return;
+    const log = deps.log?.(userId, botId);
+    const note: MessageNote = {
+      place: msg.channelId,
+      key: msg.id,
+      messageId: msg.id,
+      at: snowflakeTime(msg.id),
+      ...(counted
+        ? { role: "message" }
+        : { role: "context", reason: allowed ? "no_mention" : "bot" }),
+    };
+    if (!allowed) {
+      log?.skipped(route, [note]);
+      return;
+    }
     const p = pendingFor(userId, botId, msg.guildId, msg.channelId);
     if (p.ids.has(msg.id)) return;
     p.ids.add(msg.id);
+    if (counted) log?.waiting(route, [note]);
+    else log?.skipped(route, [note]);
     p.lines.push({
       id: msg.id,
+      note,
+      route,
       line: {
         from: msg.author.name,
         authorId: msg.author.id,
@@ -366,12 +406,21 @@ export function createDiscordInbound(deps: DiscordInboundDeps): DiscordInbound {
     schedule(key, p);
   }
 
+  // The rows of the messages that counted in a burst that no delivery takes.
+  function refuse(p: Pending, reason: RefusedReason): void {
+    const log = deps.log?.(p.userId, p.botId);
+    for (const { line, note, route } of p.lines)
+      if (!line.context) log?.refused(route, [note], reason);
+  }
+
   function flush(key: string): void {
     const p = pending.get(key);
     if (!p) return;
     clearTimers(p);
     if (p.holds > 0) return;
     let delivered = false;
+    // From the hand-over the delivery's own outcome settles its rows.
+    let handedOver = false;
     try {
       if (!p.lines.some((l) => !l.line.context)) {
         // Nothing counts: the context waits for the next line that does.
@@ -383,7 +432,18 @@ export function createDiscordInbound(deps: DiscordInboundDeps): DiscordInbound {
       undelivered.add(key);
       const view = deps.bot(p.userId, p.botId);
       const route = routeAt(p.userId, p.botId, view, p.guildId, p.channelId);
-      if (!route || deps.check(p.userId, route) !== null) return;
+      const problem = route && deps.check(p.userId, route);
+      if (!route || problem !== null) {
+        refuse(
+          p,
+          deps.paused?.(p.userId)
+            ? "paused"
+            : problem !== null && typeof problem === "object"
+              ? "error"
+              : "route_gone",
+        );
+        return;
+      }
       const sorted = [...p.lines].sort((a, b) => compareSnowflakes(a.id, b.id));
       // The context cap keeps the newest.
       const context = sorted.filter((l) => l.line.context);
@@ -406,13 +466,19 @@ export function createDiscordInbound(deps: DiscordInboundDeps): DiscordInbound {
         reservedChars:
           formatMessagingSenderPrefix(DISCORD_APP, route.name).length + 1,
       });
-      if (!deps.deliver(p.userId, route, text)) {
+      handedOver = true;
+      const notes = lines.map((l) => l.note);
+      if (!deps.deliver(p.userId, route, text, notes)) {
         console.warn("[discord] an agent did not take a Discord delivery");
         return;
       }
       delivered = true;
-      const cursors = deps.readCursors(p.userId, p.botId);
       const newest = lines[lines.length - 1].id;
+      // The agent knows of the gap now: its row stays, and a later gap gets
+      // one of its own.
+      if (p.gap)
+        deps.log?.(p.userId, p.botId).missedClosed(route, p.channelId, newest);
+      const cursors = deps.readCursors(p.userId, p.botId);
       const stored = cursors[p.channelId];
       cursors[p.channelId] =
         stored && isSnowflake(stored) ? maxSnowflake(stored, newest) : newest;
@@ -426,11 +492,12 @@ export function createDiscordInbound(deps: DiscordInboundDeps): DiscordInbound {
         void react(view.token, p.channelId, counted);
       }
     } catch {
+      if (!handedOver) refuse(p, "error");
       console.error("[discord] a Discord delivery failed");
     } finally {
       // The channel's next delivery carries the note of one that was not made.
       if (p.gap && !delivered && pending.get(key) !== p)
-        pendingFor(p.userId, p.botId, p.guildId, p.channelId).gap = true;
+        pendingFor(p.userId, p.botId, p.guildId, p.channelId).gap = p.gap;
     }
   }
 
@@ -482,9 +549,9 @@ export function createDiscordInbound(deps: DiscordInboundDeps): DiscordInbound {
   }
 
   // Reads one channel or thread back to its floors, newest first, and feeds
-  // what it finds oldest first. True when messages that count may be left
-  // unread above the cursor (the page cap, the age limit or a failed read),
-  // false after a complete read, null when no route takes the channel or a
+  // what it finds oldest first. gap: why messages that count may be left
+  // unread above the cursor (the page cap, the age limit or a failed read), or
+  // null after a complete read. Null when no route takes the channel or a
   // newer session took over.
   async function catchUp(
     userId: string,
@@ -493,14 +560,14 @@ export function createDiscordInbound(deps: DiscordInboundDeps): DiscordInbound {
     guildId: string,
     channelId: string,
     gen: number,
-  ): Promise<boolean | null> {
+  ): Promise<{ gap: GapReason | null } | null> {
     const stale = () => gens.get(botKey(userId, botId)) !== gen;
     if (stale()) return null;
     const route = routeAt(userId, botId, view, guildId, channelId);
     if (!route) return null;
     const { cursor, all } = floors(userId, botId, channelId, route);
     const found: DiscordMessage[] = [];
-    let gap = false;
+    let gap: GapReason | null = null;
     let before: string | undefined;
     let reached = false;
     for (let page = 0; page < DISCORD_CATCHUP_PAGES && !reached; page++) {
@@ -513,7 +580,7 @@ export function createDiscordInbound(deps: DiscordInboundDeps): DiscordInbound {
         botRoleIds: view.roleIds(guildId),
       });
       if (stale()) return null;
-      if (!res.ok) return true;
+      if (!res.ok) return { gap: "read_failed" };
       for (const m of res.messages) {
         if (!isSnowflake(m.id)) continue;
         if (compareSnowflakes(m.id, cursor) <= 0) {
@@ -525,7 +592,7 @@ export function createDiscordInbound(deps: DiscordInboundDeps): DiscordInbound {
           // Above the cursor and the route, but over the age limit: missed
           // when it counts; one that does not count hides none below it.
           if (judge(userId, botId, view, { ...m, channelId })?.counted) {
-            gap = true;
+            gap = "age_limit";
             reached = true;
           }
           continue;
@@ -534,10 +601,20 @@ export function createDiscordInbound(deps: DiscordInboundDeps): DiscordInbound {
       }
       if (res.messages.length < DISCORD_CATCHUP_PAGE_SIZE) reached = true;
     }
-    if (!reached) gap = true;
+    if (!reached) gap = "page_limit";
     found.sort((a, b) => compareSnowflakes(a.id, b.id));
     for (const m of found) take(userId, botId, { ...m, channelId });
-    return gap;
+    return { gap };
+  }
+
+  // The channel's gap in the message log, after a read: the row of the open
+  // one, or none after a complete read, also of a gap from before a restart.
+  function logGap(p: Pending, view: DiscordBotView): void {
+    const route = routeAt(p.userId, p.botId, view, p.guildId, p.channelId);
+    const log = deps.log?.(p.userId, p.botId);
+    if (!route) return;
+    if (p.gap) log?.missed(route, p.channelId, p.gap);
+    else log?.missedClosed(route, p.channelId, null);
   }
 
   // Holds and reads the channels and threads a live route covers, one after
@@ -570,13 +647,19 @@ export function createDiscordInbound(deps: DiscordInboundDeps): DiscordInbound {
         held.add(p);
       }
       for (const p of [...held]) {
-        let gap: boolean | null;
+        let read: { gap: GapReason | null } | null;
         try {
-          gap = await catchUp(userId, botId, view, guildId, p.channelId, gen);
+          read = await catchUp(userId, botId, view, guildId, p.channelId, gen);
         } catch {
-          gap = gens.get(botKey(userId, botId)) === gen ? true : null;
+          read =
+            gens.get(botKey(userId, botId)) === gen
+              ? { gap: "read_failed" }
+              : null;
         }
-        if (gap !== null) p.gap = gap;
+        if (read) {
+          p.gap = read.gap;
+          logGap(p, view);
+        }
         release(p);
       }
     } finally {
@@ -638,6 +721,7 @@ export function createDiscordInbound(deps: DiscordInboundDeps): DiscordInbound {
       for (const [key, p] of pending)
         if (p.userId === userId && p.botId === botId) {
           clearTimers(p);
+          refuse(p, "route_gone");
           pending.delete(key);
         }
       forgetSeen(userId, botId);

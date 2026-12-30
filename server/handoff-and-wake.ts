@@ -158,6 +158,8 @@ export interface HandoffAndWakeDeps {
   turnsInFlightFile: ManagerDeps["turnsInFlightFile"];
   restartWakeClock: ManagerDeps["restartWakeClock"];
   serverStopping: ManagerDeps["serverStopping"];
+  // The message log's rows that wait for the resume (DeliveryTracker.check).
+  checkDeliveries: (agentId: string) => void;
 }
 
 // Why a setting handoff wrote no brief: picks the member's line only.
@@ -186,6 +188,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     isQueueIdleState,
     captureCarriedReply,
     lastLogEntryId,
+    checkDeliveries,
   } = deps;
 
   // Wake after a server restart (server/restart-wake.ts). turnsInFlight holds
@@ -503,25 +506,33 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
   // The office switch went off: every pending resume is dropped, with one
   // persist.
   function dropAllLimitResumes(): void {
-    let dropped = 0;
+    const dropped: string[] = [];
     for (const [agentId, managed] of agents) {
       const timer = limitResumeTimers.get(agentId);
       if (timer !== undefined) limitResumeClock.clearTimeout(timer);
       limitResumeTimers.delete(agentId);
       if (managed.limitResumeAt === null) continue;
       managed.limitResumeAt = null;
-      dropped++;
+      dropped.push(agentId);
     }
-    if (dropped > 0) persistResumeClear();
+    if (dropped.length > 0) persistResumeClear();
+    for (const agentId of dropped) checkDeliveries(agentId);
   }
 
-  function dropLimitResume(agentId: string, managed: ManagedAgent): void {
+  // turnStarts: a turn that begins takes the resume's place, so the cut work
+  // still goes on.
+  function dropLimitResume(
+    agentId: string,
+    managed: ManagedAgent,
+    { turnStarts = false } = {},
+  ): void {
     if (managed.limitResumeAt === null) return;
     managed.limitResumeAt = null;
     const timer = limitResumeTimers.get(agentId);
     if (timer !== undefined) limitResumeClock.clearTimeout(timer);
     limitResumeTimers.delete(agentId);
     if (agents.get(agentId) === managed) persistResumeClear();
+    if (!turnStarts) checkDeliveries(agentId);
   }
 
   // Boot: a pending resume of the conversation the agent restored. One due

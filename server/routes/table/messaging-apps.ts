@@ -21,6 +21,7 @@ import type {
   MessagingReplyReq,
   MessagingRoutesResult,
 } from "../../../shared/messaging.ts";
+import type { MessageLogPage } from "../../../shared/message-log.ts";
 import type {
   DiscordBot,
   DiscordBotListed,
@@ -162,6 +163,29 @@ export const MESSAGING_APP_ROUTES: readonly RouteDef[] = [
     opId: "messaging.routes",
     method: "GET",
     path: "/api/messaging/routes",
+    auth: agentSelf(cap("self:affordance", "agentTokenSender")),
+    tokenArea: { area: "asks", level: "read" },
+    emits: [],
+  }),
+  // What happened to each message of the caller's messaging apps, newest
+  // first. The caller's own rows, by cookie only: no owner reads another
+  // member's.
+  defineRoute<void, MessageLogPage>({
+    opId: "messages.log",
+    method: "GET",
+    path: "/api/messages/log",
+    query: ["problems", "source", "before", "limit"],
+    auth: member(cap("user:self", "authenticated")),
+    tokenArea: { area: "environment", level: "read" },
+    emits: [],
+  }),
+  // The same for an agent: its own rows of the live routes that are its own
+  // now, and all rows of its manager at Standard or above.
+  defineRoute<void, MessageLogPage>({
+    opId: "messaging.log",
+    method: "GET",
+    path: "/api/messaging/log",
+    query: ["problems", "source", "before", "limit"],
     auth: agentSelf(cap("self:affordance", "agentTokenSender")),
     tokenArea: { area: "asks", level: "read" },
     emits: [],

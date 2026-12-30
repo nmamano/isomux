@@ -26,6 +26,8 @@
 import type { TelegramChatSeen, TelegramRoute } from "../../shared/telegram.ts";
 import type { Attachment } from "../../shared/types.ts";
 import type { IdRing } from "../whatsapp/routes-store.ts";
+import type { InboundLog, MessageNote } from "../messaging/message-log.ts";
+import type { UnreadableReason } from "../../shared/message-log.ts";
 import type { TelegramMessage, TelegramUpdate, TelegramUser } from "./api.ts";
 import type { TelegramBlockLine } from "./block.ts";
 
@@ -38,12 +40,19 @@ export interface TelegramInboundDeps {
   mayHandOver(): boolean;
   route(chat: string): TelegramRoute | null;
   seen: IdRing;
+  // Company sign-in paused the member: why mayHandOver is false.
+  paused?(): boolean;
+  // Whether a loop reads this bot now, this one or a newer one.
+  connected?(): boolean;
+  // The message log, bound to the member and the bot.
+  log?: InboundLog<TelegramRoute>;
   // Hands one line and its saved files to the route's agent; false when the
-  // agent refused it.
+  // agent refused it. notes: the line, for the message log.
   deliver(
     route: TelegramRoute,
     line: TelegramBlockLine,
     attachments: Attachment[],
+    notes: MessageNote[],
   ): boolean;
   // Records that the bot saw a chat.
   rememberChat(chat: TelegramChatSeen): void;
@@ -82,30 +91,80 @@ function senderName(user: TelegramUser | undefined): string {
   return [user.first_name, user.last_name].filter(Boolean).join(" ");
 }
 
-// The file of a message and the name the agent sees.
+// The file of a message, the name the agent sees and the size Telegram gives.
 function attachmentOf(
   message: TelegramMessage,
-): { fileId: string; name: string } | null {
+): { fileId: string; name: string; size?: number } | null {
   if (message.document)
     return {
       fileId: message.document.file_id,
+      size: message.document.file_size,
       name: message.document.file_name ?? "document",
     };
   const photo = message.photo?.at(-1);
-  if (photo) return { fileId: photo.file_id, name: "photo.jpg" };
+  if (photo)
+    return { fileId: photo.file_id, name: "photo.jpg", size: photo.file_size };
   if (message.voice)
-    return { fileId: message.voice.file_id, name: "voice.ogg" };
+    return {
+      fileId: message.voice.file_id,
+      name: "voice.ogg",
+      size: message.voice.file_size,
+    };
   if (message.audio)
     return {
       fileId: message.audio.file_id,
+      size: message.audio.file_size,
       name: message.audio.file_name ?? "audio",
     };
   if (message.video)
     return {
       fileId: message.video.file_id,
+      size: message.video.file_size,
       name: message.video.file_name ?? "video.mp4",
     };
   return null;
+}
+
+// Telegram gives a bot no file over this size.
+const TELEGRAM_DOWNLOAD_MAX_BYTES = 20 * 1024 * 1024;
+
+// Why the agent gets a message without its content, or null when it reads it.
+// A message with none of these fields and no text (a join, a pinned message)
+// is no problem.
+function unreadable(
+  message: TelegramMessage,
+  file: { size?: number } | null,
+  saved: boolean,
+): UnreadableReason | null {
+  if (file) {
+    if (saved) return null;
+    return (file.size ?? 0) > TELEGRAM_DOWNLOAD_MAX_BYTES
+      ? "too_large"
+      : "download_failed";
+  }
+  return message.video_note ||
+    message.sticker ||
+    message.location ||
+    message.venue ||
+    message.contact ||
+    message.poll
+    ? "unsupported"
+    : null;
+}
+
+// The message's row in the message log. An edit has a row of its own.
+function noteOf(
+  message: TelegramMessage,
+  edited: boolean,
+): Omit<MessageNote, "role"> {
+  const id = String(message.message_id);
+  const editDate = message.edit_date ?? message.date;
+  return {
+    place: String(message.chat.id),
+    key: edited ? `e:${id}:${editDate}` : `m:${id}`,
+    messageId: id,
+    at: (edited ? editDate : message.date) * 1000,
+  };
 }
 
 function chatTitle(message: TelegramMessage): string {
@@ -151,27 +210,44 @@ export function createTelegramInbound(
       return;
     }
 
+    const note = noteOf(message, update.edited_message !== undefined);
     // The first lookup: a chat that no live route takes downloads nothing.
     const first = deps.route(chat);
     if (!first || first.dead || message.from?.is_bot) {
+      if (first && !first.dead)
+        deps.log?.skipped(first, [{ ...note, role: "context", reason: "bot" }]);
       deps.seen.add(key);
       return;
     }
 
     const file = attachmentOf(message);
+    if (file) deps.log?.waiting(first, [{ ...note, role: "message" }]);
     const bytes = file
       ? await deps.download(file.fileId).catch(() => null)
       : null;
 
     // During the download the bot may have changed, and another loop may have
     // delivered this message.
-    if (!deps.mayHandOver() || deps.seen.has(key)) return;
+    if (!deps.mayHandOver()) {
+      const row = [{ ...note, role: "message" as const }];
+      // Telegram offers a paused message again.
+      if (deps.paused?.()) deps.log?.refused(first, row, "paused");
+      // A newer loop of this bot has it, and writes its row.
+      else if (!deps.connected?.()) deps.log?.refused(first, row, "route_gone");
+      return;
+    }
+    if (deps.seen.has(key)) {
+      // Another bot of the member delivered it, with a row of its own.
+      deps.log?.forget(first, [{ ...note, role: "message" }]);
+      return;
+    }
 
     // The route may have changed during the download: the route that takes
     // the chat now, after its check, gets the line and the file, with no
     // await from here to the delivery (as the WhatsApp and Discord flush).
     const route = deps.route(chat);
     if (!route || route.dead) {
+      deps.log?.refused(first, [{ ...note, role: "message" }], "route_gone");
       deps.seen.add(key);
       return;
     }
@@ -195,9 +271,13 @@ export function createTelegramInbound(
       attachments: file ? [{ name: file.name }] : [],
       ...(update.edited_message ? { edited: true as const } : {}),
     };
+    const why = unreadable(message, file, attachments.length > 0);
+    const sent: MessageNote = why
+      ? { ...note, role: "unreadable", reason: why }
+      : { ...note, role: "message" };
     // As on WhatsApp and Discord, a message the agent did not take (it is
     // gone, or its queue is full) is dropped with a log line.
-    if (!deps.deliver(route, line, attachments))
+    if (!deps.deliver(route, line, attachments, [sent]))
       console.warn("[telegram] an agent did not take a Telegram delivery");
     deps.seen.add(key);
   }

@@ -216,6 +216,7 @@ import {
 } from "./cwd-utils.ts";
 import {
   backendFailureMeta,
+  deathCouldBeServerStop,
   humanizeBackendFailure,
   type BackendFailureText,
 } from "./backend-failure-text.ts";
@@ -310,7 +311,7 @@ import {
 import { redactLogEntry } from "./log-redaction.ts";
 import { spawnTreeFields } from "./spawn-agent-limits.ts";
 import { createHandoffAndWake } from "./handoff-and-wake.ts";
-import { createMessageQueue } from "./message-queue.ts";
+import { createMessageQueue, logRefsOf } from "./message-queue.ts";
 import { createOfficePersistence } from "./office-persistence.ts";
 import {
   createAgentFolderChange,
@@ -478,6 +479,11 @@ import {
   hasMemberOsUser,
   sameAgentHost,
 } from "./member-os-users.ts";
+import {
+  createDeliveryTracker,
+  type TurnEnd,
+} from "./messaging/delivery-tracker.ts";
+import type { MessageLog, QueueWait } from "./messaging/message-log.ts";
 import { officeFolderTaken } from "./office-folder-rule.ts";
 import {
   FOLDER_RULES_UNCHECKED,
@@ -658,6 +664,9 @@ export interface ManagerDeps {
   // The office sign-in in isolated members' own space
   // (server/office-login-sync.ts). Defaults to the office's; tests inject it.
   officeLoginSync?: OfficeLoginSync;
+  // The message log (server/messaging/message-log.ts). Without one, no
+  // delivery is recorded.
+  messageLog?: Pick<MessageLog, "settle" | "settleAtBoot">;
 }
 
 export interface LimitResumeClock {
@@ -1014,6 +1023,22 @@ export function createAgentManager(deps: ManagerDeps) {
     }
   }
 
+  // What the message log says of the deliveries that the agents' turns took.
+  const messageLog = deps.messageLog;
+  const deliveries = createDeliveryTracker({
+    log: { settle: (refs, outcome) => messageLog?.settle(refs, outcome) },
+    goesOn: (agentId) => {
+      const managed = agents.get(agentId);
+      return (
+        !!managed &&
+        (managed.limitResumeAt !== null ||
+          managed.sessionManager.pendingTurn !== null ||
+          managed.messageQueue.length > 0)
+      );
+    },
+    stopping: () => isServerStopping(),
+  });
+
   // The message queue (server/message-queue.ts). Built right after `agents`,
   // before the factories below that take its functions.
   const {
@@ -1048,6 +1073,7 @@ export function createAgentManager(deps: ManagerDeps) {
     enqueueMessage,
   } = createMessageQueue({
     agents,
+    deliveries,
     timeZoneOf: (agentId) => {
       const managed = agents.get(agentId);
       return managed ? agentTimeZone(managed) : localTimeZone();
@@ -1195,6 +1221,8 @@ export function createAgentManager(deps: ManagerDeps) {
     // Arrows, not shorthand: createHandoffAndWake, built below, returns
     // them, and a shorthand would read them before they exist.
     dropLimitResume: (agentId, managed) => dropLimitResume(agentId, managed),
+    deliveriesConversationEnded: (agentId) =>
+      deliveries.conversationEnded(agentId),
     forgetOwedRestartWake: (agentId) => forgetOwedRestartWake(agentId),
     evaluateAutoHandoff: (managed, turnStatus) =>
       evaluateAutoHandoff(managed, turnStatus),
@@ -1261,6 +1289,7 @@ export function createAgentManager(deps: ManagerDeps) {
     autoHandoffLine,
   } = createHandoffAndWake({
     agents,
+    checkDeliveries: (agentId) => deliveries.check(agentId),
     limitResumeClock,
     limitResumeEnabled,
     maybeEmitUiContextNotice,
@@ -2008,6 +2037,12 @@ export function createAgentManager(deps: ManagerDeps) {
     const refused = managed.info.modelFamily;
     const token = managed.sessionManager.turnCancelToken;
     const generation = freeModelGeneration;
+    const logRefs = logRefsOf(resend ?? []);
+    deliveries.requeued(agentId, logRefs);
+    const fail = () => {
+      deliveries.failed(agentId, logRefs);
+      showFailure();
+    };
     let next: string | null = null;
     try {
       next = await searchFreeModel(replacer, managed.info, refused);
@@ -2018,7 +2053,10 @@ export function createAgentManager(deps: ManagerDeps) {
       );
     }
     if (generation !== freeModelGeneration) return;
-    if (agents.get(agentId) !== managed) return;
+    if (agents.get(agentId) !== managed) {
+      deliveries.removed(agentId, logRefs, "killed");
+      return;
+    }
     const unchanged =
       managed.sessionManager.turnCancelToken === token &&
       managed.info.modelFamily === refused &&
@@ -2031,7 +2069,8 @@ export function createAgentManager(deps: ManagerDeps) {
           managed.info.state === "tool_executing") &&
         !managed.sessionManager.pendingTurn &&
         !flushRunning(managed);
-      if (unchanged || stillBusy) showFailure();
+      if (unchanged || stillBusy) fail();
+      else deliveries.stopped(agentId, logRefs);
       return;
     }
     // The message goes back at the head of the queue before the model
@@ -2072,8 +2111,9 @@ export function createAgentManager(deps: ManagerDeps) {
     if (generation !== freeModelGeneration) return;
     if (agents.get(agentId) !== managed) return;
     if (managed.info.modelFamily !== next) {
-      if (retry.length > 0) drainQueueItems(agentId, managed, new Set(retry));
-      showFailure();
+      if (retry.length > 0)
+        drainQueueItems(agentId, managed, new Set(retry), "failed");
+      fail();
       return;
     }
     addLogEntry(
@@ -2087,7 +2127,7 @@ export function createAgentManager(deps: ManagerDeps) {
       ),
     );
     if (retry.length === 0) {
-      showFailure();
+      fail();
       return;
     }
     emitQueueUpdate(agentId, managed);
@@ -2717,6 +2757,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // A turn's flags belong to it: one that ended with no turn_completed
     // (a stream that died after a usage limit stop) leaves nothing behind.
     managed.turnFlags = freshTurnFlags();
+    deliveries.turnStarted(agentId);
     managed.turnFlags.callFrom = opts.callFrom;
     const current = managed.info.turnMemberIds;
     if (
@@ -3141,7 +3182,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // needed. A pending resume is armed at a turn's end, after that turn's
     // last busy state.
     if (ownedBusy) {
-      dropLimitResume(agentId, managed);
+      dropLimitResume(agentId, managed, { turnStarts: true });
       // A new turn: an error entry from before it is not this turn's.
       managed.lastErrorText = null;
     }
@@ -3158,8 +3199,10 @@ export function createAgentManager(deps: ManagerDeps) {
       failure === current ? { state } : { state, failure },
     ))
       emit(event);
-    if (state !== "thinking" && state !== "tool_executing")
+    if (state !== "thinking" && state !== "tool_executing") {
       scheduleTurnRecordClear(agentId);
+      deliveries.check(agentId);
+    }
 
     // Turn-end activity stamp: entering a queue-idle state means the turn just
     // finished, so reset the idle clock here too (not only at turn start). "Idle
@@ -3339,6 +3382,31 @@ export function createAgentManager(deps: ManagerDeps) {
       updateState(agentId, "waiting_for_response");
   }
 
+  const turnHadOutput = ({ turnFlags }: ManagedAgent): boolean =>
+    turnFlags.wroteText || turnFlags.toolRan;
+
+  // The holds of endDeliveries, for stop().
+  const deathHolds = new Set<() => void>();
+
+  // Tells the message log how a turn ended. `error`: a failure's text. A death
+  // that can be the server's own stop is told only when that stop would have
+  // shown; the office goes on with the work of a stop after the boot.
+  function endDeliveries(agentId: string, end: TurnEnd, error = ""): void {
+    if (end.kind !== "failed" || !deathCouldBeServerStop(error)) {
+      deliveries.turnEnded(agentId, end);
+      deliveries.check(agentId);
+      return;
+    }
+    if (managerStopped) return;
+    deliveries.turnDied(agentId, end);
+    const cancel = afterStopShows(deathClock, () => {
+      deathHolds.delete(cancel);
+      deliveries.deathShown(agentId);
+      deliveries.check(agentId);
+    });
+    deathHolds.add(cancel);
+  }
+
   // A rejected turn, in the catch of the caller that owns it (sendMessage,
   // flushQueue, the auto-handoff brief and the command turn of a skill or
   // `/plan <text>`), after that caller handled its own session swaps. One
@@ -3363,6 +3431,14 @@ export function createAgentManager(deps: ManagerDeps) {
       return;
     }
     checkMemberFolder(agentId, managed);
+    endDeliveries(
+      agentId,
+      {
+        kind: managed.sessionManager.aborting ? "stopped" : "failed",
+        output: turnHadOutput(managed),
+      },
+      errMessage(err),
+    );
     if (
       err instanceof StoredSessionNotFoundError &&
       sessionGoneAtResume(managed, err.sessionId)
@@ -4410,6 +4486,7 @@ export function createAgentManager(deps: ManagerDeps) {
         flushPendingFreshRecoveryNotice(agentId, managed);
         const { text, metadata } = splitChatOnly(ev.text);
         if (text.trim()) addLogEntry(agentId, "text", text, metadata);
+        if (managed && text.trim()) managed.turnFlags.wroteText = true;
         managed?.autoHandoffCapture?.chunks.push(text);
         break;
       }
@@ -4675,6 +4752,17 @@ export function createAgentManager(deps: ManagerDeps) {
         // for capacity, the session stays usable and the queue goes next.
         const isProviderNoAnswer =
           ev.providerNoAnswer === true && ev.error !== undefined;
+        const endKind: TurnEnd["kind"] =
+          isProviderCapacity || isProviderNoAnswer
+            ? "failed"
+            : managed?.turnFlags.limitStopped
+              ? "usage_limit"
+              : ev.status === "completed" && !managed?.turnFlags.authNeeded
+                ? "completed"
+                : ev.status === "interrupted" ||
+                    managed?.sessionManager.aborting
+                  ? "stopped"
+                  : "failed";
         if (ev.status !== "completed") {
           // Hot-abort path (Codex): the natural turn_completed with
           // status="interrupted" arrives after a member-initiated turn/interrupt.
@@ -4820,8 +4908,20 @@ export function createAgentManager(deps: ManagerDeps) {
         // the orchestrator layer.
         const turn = managed?.sessionManager.pendingTurn;
         if (managed) managed.sessionManager.clearLiveTurn(managed);
+        if (turn) managed.sessionManager.pendingTurn = null;
+        // After the block above, which may keep the turn's messages for a send
+        // again, and with no turn left that would hold back the check.
+        if (managed)
+          endDeliveries(
+            agentId,
+            {
+              kind: endKind,
+              output: turnHadOutput(managed),
+              ...(ev.engineInput ? { engineInput: true } : {}),
+            },
+            typeof ev.error === "string" ? ev.error : "",
+          );
         if (turn) {
-          managed.sessionManager.pendingTurn = null;
           if (isProviderCapacity)
             turn.reject(
               new ProviderCapacityError(
@@ -7553,7 +7653,7 @@ export function createAgentManager(deps: ManagerDeps) {
           managed.messageQueue.filter((m) => m.fallbackContinue),
         );
         if (continues.size > 0) {
-          drainQueueItems(agentId, managed, continues);
+          drainQueueItems(agentId, managed, continues, "dropped");
           const entry = managed.info.userId
             ? fallbackState().entry(
                 managed.info.userId,
@@ -7758,7 +7858,7 @@ export function createAgentManager(deps: ManagerDeps) {
         );
         if (admission.kind === "admitted") usageHeadsUp = admission.headsUp;
         if (admission.kind === "refused") {
-          drainQueueItems(agentId, managed, refused);
+          drainQueueItems(agentId, managed, refused, "usage_cap");
           addLogEntry(agentId, "error", usageCapText(admission));
         }
         // Items another path took out of the queue during the read are not
@@ -7855,7 +7955,7 @@ export function createAgentManager(deps: ManagerDeps) {
               items,
               lastAnswerUnread ? { lastAnswerUnread } : undefined,
             );
-            drainQueueItems(agentId, managed, new Set(items));
+            drainQueueItems(agentId, managed, new Set(items), "accepted");
             if (usageHeadsUp) logUsageHeadsUp(managed, usageHeadsUp);
           },
         });
@@ -8002,6 +8102,8 @@ export function createAgentManager(deps: ManagerDeps) {
       return { ok: false, reason: "persist_failed" };
     }
     emitQueueUpdate(agentId, managed);
+    deliveries.removed(agentId, logRefsOf([item]), "removed");
+    deliveries.check(agentId);
     return { ok: true, item };
   }
 
@@ -10078,6 +10180,8 @@ export function createAgentManager(deps: ManagerDeps) {
       );
       forgetMemberProjectSkills(agentId);
       forgetHeardFrom(agentId);
+      deliveries.removed(agentId, logRefsOf(managed.messageQueue), "killed");
+      deliveries.killed(agentId);
       dropLimitResume(agentId, managed);
       dropSettledChoiceInteractions(agentId);
       userSendDedupe.forgetAgent(agentId);
@@ -12129,6 +12233,37 @@ export function createAgentManager(deps: ManagerDeps) {
     );
   }
 
+  function queueWait(agentId: string): QueueWait {
+    const managed = agents.get(agentId);
+    if (!managed) return { reason: "busy" };
+    if (hasBackendHold(managed)) return { reason: "signed_out" };
+    if (managed.limitResumeAt !== null)
+      return { reason: "usage_limit", until: managed.limitResumeAt };
+    if (queueHeld(managed) || managed.info.state === "stopped")
+      return { reason: "on_hold" };
+    if (managed.info.state === "error") return { reason: "agent_error" };
+    return { reason: "busy" };
+  }
+
+  function settleMessageLog(): void {
+    if (!messageLog) return;
+    const queued = new Set(
+      [...agents.values()].flatMap((m) => logRefsOf(m.messageQueue)),
+    );
+    const limited = messageLog.settleAtBoot({
+      queued,
+      agent: (agentId) => {
+        const managed = agents.get(agentId);
+        if (!managed) return "gone";
+        return managed.limitResumeAt !== null ||
+          managed.messageQueue.some((m) => m.limitResume || m.fallbackContinue)
+          ? "limited"
+          : "live";
+      },
+    });
+    for (const { agentId, ref } of limited) deliveries.restored(agentId, [ref]);
+  }
+
   // For a server stopped in a process that boots another (the test harness,
   // the next test): this manager's late events must not write over the next
   // office's state. It ends persistAll, the message queue's writes, the
@@ -12142,6 +12277,8 @@ export function createAgentManager(deps: ManagerDeps) {
     for (const cancel of failedTurnRecoveries.values()) cancel();
     failedTurnRecoveries.clear();
     stopHolds();
+    for (const cancel of deathHolds) cancel();
+    deathHolds.clear();
     stopLimitResumeRetries();
     stopTurnRecordWrites();
   }
@@ -12287,6 +12424,11 @@ export function createAgentManager(deps: ManagerDeps) {
       const dueAt = agents.get(agentId)?.limitResumeAt ?? null;
       return dueAt === null ? null : dueAt - LIMIT_RESUME_DELAY_MS;
     },
+    // Why the agent's queue waits now, for the message log's rows.
+    queueWait,
+    // Boot, once the queues are loaded and before any message moves: the
+    // message log's rows of earlier runs (MessageLog.settleAtBoot).
+    settleMessageLog,
     addSystemNote,
     attachPagerStore,
     setGoneModel,
@@ -12383,6 +12525,7 @@ export function createProductionAgentManager(overrides?: {
   canAccess?: ManagerDeps["canAccess"];
   isLobbyRoom?: ManagerDeps["isLobbyRoom"];
   appOwnerUserId?: ManagerDeps["appOwnerUserId"];
+  messageLog?: ManagerDeps["messageLog"];
 }): AgentManager {
   const initialOfficeConfig = loadOfficeConfig();
   const initialLoadedAgents = loadAgents();
@@ -12420,6 +12563,7 @@ export function createProductionAgentManager(overrides?: {
     canAccess: overrides?.canAccess,
     isLobbyRoom: overrides?.isLobbyRoom,
     appOwnerUserId: overrides?.appOwnerUserId,
+    messageLog: overrides?.messageLog,
     providerSkillSourceRoots: {
       // A getter, so an office env edit reaches discovery, linking and new
       // skills without a restart.

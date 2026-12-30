@@ -660,6 +660,10 @@ const SPEC_ROUTE_CONTRACT: Record<
   "messaging.read": { caps: ["self:affordance"], emits: [] },
   // The agent's own routes (task 682fd65a).
   "messaging.routes": { caps: ["self:affordance"], emits: [] },
+  // What happened to each message (task eea114cc): a member's own rows, by
+  // their session only, and what an agent may see of them.
+  "messages.log": { caps: ["user:self"], emits: [] },
+  "messaging.log": { caps: ["self:affordance"], emits: [] },
   // Voice input spends the caller's user's OPENAI_API_KEY; it changes no state.
   "voice.status": { caps: ["voice:use"], emits: [] },
   "voice.transcribe": { caps: ["voice:use"], emits: [] },

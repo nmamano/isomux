@@ -251,6 +251,7 @@ const PLAIN = [
   "secretEndsOn",
   "allowedGroups[]",
   "ownersGroup",
+  "problems",
 ];
 
 // A body or query field by its name. A field that means two things has a row
@@ -378,6 +379,8 @@ export const FIELDS: Record<string, FieldClass> = {
   actorId: because("only an owner reads the audit log"),
   ownerId: because("only an owner reads the audit log"),
   "audit.list targetId": because("only an owner reads the audit log"),
+  "messages.log source": because("filters the rows that the caller may read"),
+  "messaging.log source": because("filters the rows that the caller may read"),
   secretName: because("only an owner links a repository"),
   ...Object.fromEntries(PLAIN.map((name) => [name, plain])),
 };

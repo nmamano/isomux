@@ -3557,6 +3557,7 @@ Coses que pots fer per ell:
   "apiCall.messaging.delete": "Eliminar un missatge d'una app de missatgeria",
   "apiCall.messaging.read": "Llegir un xat d'una app de missatgeria",
   "apiCall.messaging.routes": "Veure rutes d'apps de missatgeria",
+  "apiCall.messaging.log": "Llegir el registre d'apps de missatgeria",
   "apiCall.messaging.discordList": "Llistar bots de Discord",
   "apiCall.messaging.discordDisconnect": "Desconnectar bot de Discord",
   "apiCall.messaging.discordGuilds": "Llistar servidors de Discord",

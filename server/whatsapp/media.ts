@@ -90,22 +90,26 @@ function open(ref: WhatsAppMediaRef, sealed: Buffer): Buffer | null {
   return Buffer.concat([aes.update(body), aes.final()]);
 }
 
-// The file's bytes, or null: over the limit, not on the server any more, not
-// what the key signed, or no answer in time. Never throws. The log says why,
-// never where the file is or its key.
+// The file's bytes, "too_large" when it is over the limit, or null: not on the
+// server any more, not what the key signed, or no answer in time. Never throws.
+// The log says why, never where the file is or its key.
 export async function downloadWhatsAppMedia(
   ref: WhatsAppMediaRef,
   deps: WhatsAppDownloadDeps,
-): Promise<Uint8Array | null> {
+): Promise<Uint8Array | "too_large" | null> {
   const failed = (why: string): null => {
     console.warn(`[whatsapp] a message's file was not fetched: ${why}`);
     return null;
+  };
+  const tooLarge = (): "too_large" => {
+    failed("over the size limit");
+    return "too_large";
   };
   const url = mediaUrl(ref);
   if (!url) return failed("its path is not valid");
   // The sender's size is a hint: the body is counted too.
   if (ref.size !== null && ref.size > WHATSAPP_FILE_MAX_BYTES)
-    return failed("over the size limit");
+    return tooLarge();
   const abort = new AbortController();
   // Until the whole body is there, not the headers only.
   const timer = setTimeout(
@@ -124,11 +128,10 @@ export async function downloadWhatsAppMedia(
       return failed(`HTTP ${res.status}`);
     }
     const sealed = await readBody(res);
-    if (!sealed) return failed("over the size limit");
+    if (!sealed) return tooLarge();
     const plain = open(ref, sealed);
     if (!plain) return failed("the signature is wrong");
-    if (plain.length > WHATSAPP_FILE_MAX_BYTES)
-      return failed("over the size limit");
+    if (plain.length > WHATSAPP_FILE_MAX_BYTES) return tooLarge();
     return plain;
   } catch {
     return failed(

@@ -365,6 +365,11 @@ import {
 } from "./routes/handlers/telegram.ts";
 import { discordHandlers } from "./routes/handlers/discord.ts";
 import { messagingHandlers } from "./routes/handlers/messaging.ts";
+import {
+  messageLogHandlers,
+  type MessageLogDeps,
+} from "./routes/handlers/message-log.ts";
+import { messageLogReadAllowed } from "./policy/records.ts";
 import { voiceKeyForUserId, voiceKeyStatus } from "./voice-key.ts";
 import { changedVoice } from "../shared/voice.ts";
 import { officeVoiceForMember } from "./office-voice.ts";
@@ -740,6 +745,7 @@ import {
   telegramSupervisor,
   telegramRoutes,
   messagingReplies,
+  messageLog,
   githubLinks,
   githubSync,
   uiBuildTracker,
@@ -2001,13 +2007,29 @@ function emitInvitesList(): void {
   reconcileSignInLinkPages(askStore);
 }
 
+// What the routes of the message log read.
+const messageLogReads: MessageLogDeps = {
+  list: (query) => messageLog.list(query),
+  routesOf: (agentId) =>
+    [whatsappRoutes, discordRoutes, telegramRoutes].flatMap((routes) =>
+      routes.routesOf(agentId).flatMap(({ id: routeId }) => {
+        const userId = routes.rowMember(agentId, routeId);
+        return userId ? [{ routeId, userId }] : [];
+      }),
+    ),
+  allOf: messageLogReadAllowed,
+};
+
 // The removed members (server/office-removed-members.ts).
 const {
   emitRemovedMembers,
   purgeRemovedMember,
   purgeExpiredMembers,
   settleRemovedMembers,
-} = createRemovedMembers({ liveEmit });
+} = createRemovedMembers({
+  liveEmit,
+  removeMessageLog: (userId) => messageLog.removeMember(userId),
+});
 
 // Scoped session list for a user: owner sees ALL active sessions; a member sees
 // only their own by stable, rename-safe userId. Same record-role rationale as
@@ -3945,6 +3967,7 @@ function buildExecutorDeps(
   );
 
   register(messagingHandlers({ replies: messagingReplies }));
+  register(messageLogHandlers(messageLogReads));
 
   register(
     discordHandlers({ supervisor: discordSupervisor, routes: discordRoutes }),
@@ -6865,6 +6888,8 @@ function runBackgroundBoot(
             err,
           );
         }
+        // The messages that the last run left waiting.
+        agentManager.settleMessageLog();
       },
     });
     // The boot sweep (task 00d83732 slice 17): a route whose agent stopped

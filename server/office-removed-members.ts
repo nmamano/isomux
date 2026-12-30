@@ -30,9 +30,14 @@ export interface OfficeRemovedMembersDeps {
     payload: EventPayloads[K],
     ctx?: EmitContext,
   ) => void;
+  // The member's rows in the message log (MessageLog.removeMember).
+  removeMessageLog: (userId: string) => void;
 }
 
-export function createRemovedMembers({ liveEmit }: OfficeRemovedMembersDeps) {
+export function createRemovedMembers({
+  liveEmit,
+  removeMessageLog,
+}: OfficeRemovedMembersDeps) {
   // The removed members, to every owner (task 321e7b8e).
   function emitRemovedMembers(): void {
     liveEmit("removed_members", {
@@ -46,6 +51,7 @@ export function createRemovedMembers({ liveEmit }: OfficeRemovedMembersDeps) {
   function purgeRemovedMember(userId: string): void {
     dropRemovedMember(userId);
     if (getUserById(userId)) return;
+    removeMessageLog(userId);
     sweepCompanyRecords();
     const sources = createMcpServerSources();
     sources.secrets.removeMember(userId);

@@ -6,18 +6,18 @@
         "createAgentManager.abort": "e18f7f70cb0329699075c1da60e0e8c33deb2d9f1a2c6b9f9587cff89a61b97a",
         "createAgentManager.applyAccess": "34cc3e203a32b614a747d2ef9a9b17893f8ce1218edb786d0b4bf3fcac52df8f",
         "createAgentManager.applyPrivileged": "2a69ac0ac3a0ccab04ea570f75b9ff6c6ac8099be3fb3bde16cc8767af321c81",
-        "createAgentManager.beginTurn": "65cf5bd8f8959a66ff8288e6617c6077d67df22fe1143789c309f5a27086081c",
+        "createAgentManager.beginTurn": "eb07b2bf440735832dbfdd7fa3923433d568d249b73b32a1a6897ba759644103",
         "createAgentManager.canDemote": "7e1c052beb418e8e8a01748826a70e63cd12582488014665a096498b5b60407a",
         "createAgentManager.canReleaseForEnv": "3974c00b9c84a740314786070ce0b3db4c6b384c00ee29618174a94b65deeac7",
-        "createAgentManager.cancelQueued": "a88cfc9b17ab47a3634dfca7b5157e5ed2199a6981d91d19812bd6dc761d225d",
+        "createAgentManager.cancelQueued": "366161e1457699f9e92b9bf127e0407966de4f5e9abb2a4106544469ed444b65",
         "createAgentManager.claimAutoResume": "15d54c327d1fcc9ae0807f3a0ade3ff3be33f71088a3c278a7ecc3339c357958",
         "createAgentManager.claimUnsavedRecovery": "ad8ad36657a2867f052bb399bc736b4e83d604b3d209929654e3cd4988cd43f3",
         "createAgentManager.demoteToLazy": "ec3e1c55a7fefeefa33d139bc7680662fbb7c92cf2c8a58eb7472bd2153fbc24",
         "createAgentManager.dropUnresumableSession": "166cbe2237c728e89dd3c09ef319303a80599190cc39809db28da82d0c8c88c4",
-        "createAgentManager.flushQueue": "765116d1e2c3ebc0b3f59f8ff5b287e80c3b8550ebe7dc67f04dbe793f9226f2",
+        "createAgentManager.flushQueue": "0edc4cabfd54867110b06610e228606c5d5bb90b42aaf04718c95fe5a13fb1e8",
         "createAgentManager.flushStillWanted": "8660742f176f92f77911d4dbc8d67425b6c33accc51dec00607c4f3af18b3ba4",
         "createAgentManager.newConversation": "b0a00ea62b0cf45223903f62fc26b9844b1fbeeb2d0243ab15c25f3925503e5f",
-        "createAgentManager.ownedTurnFailure": "2bbde880f0c82b6a84c07be00958822d4ba48611466e95d789e1b7a85e79b9a1",
+        "createAgentManager.ownedTurnFailure": "c9b6a4bca7cca1a198b1c24e997145c20dc8f8800db0805d31c41b791c9eec5c",
         "createAgentManager.pickAutoResumeSessionId": "b817935ff8e38a24e4dd453d1195b53086b2ea36877dd9a003408d8aff83c06d",
         "createAgentManager.recoverGoneSession": "38bb53d0f871b8dc09b09e0bd347c482ffe44be848f4f0f70adf08348869e6ee",
         "createAgentManager.recoverQueueAfterFailedTurn": "24ada919c015fc1dc8e71109608dc1d2638375a51829189eb475c2f60579eb79",
@@ -27,7 +27,7 @@
         "createAgentManager.resumeIdOrDrop": "f3d7b2b522198b61b85c0ddfb07ffe2e3fee50fc6947746351ed9a5f7c3c9901",
         "createAgentManager.sweepStuckFlushes": "f54b1c60b34462bbd9124d910f06507cc28564aefa8efa70cf08e0f7d1f3485c",
         "createAgentManager.tryHotAbort": "a229e9d918b29f8b877657d38f0035230a2da96bf1a35c884b2611d8439c2561",
-        "createAgentManager.updateState": "3d4e5823adfa6a536004c7b4d4d14494d39bbc1af8d754ae87df128ab57a58d1",
+        "createAgentManager.updateState": "09a2d129189f31dd302de8df27b135368a37014d5c86012d3cabf141ddb34380",
         "createAgentManager.armSettingsNotice": "bf770bfde9c30aa2ee587b74f27055559468e40c70bb279cbd83cd4261b523f9",
         "createAgentManager.editAgent": "2ac7068991a52e6c4493965a0c9deb0f435fa9db2bbeea618336520a338cc4fb",
         "createAgentManager.recoverStalled": "618bd4d33f05d2fc9e30f18e6c4cf90309d09a5aa017544c92caaf17973092b1",
@@ -45,12 +45,12 @@
     {
       "path": "server/message-queue.ts",
       "symbols": {
-        "createMessageQueue.drainQueueItems": "20dc6f69ebc37ac66d07678e3a4ccd55a57ff1bbcb668c1bfdeb3a202308efe0",
-        "createMessageQueue.enqueueMessage": "0d2e98a9896a51610f201b07315d0131fd911ba2a77885f181660866abe5105f",
+        "createMessageQueue.drainQueueItems": "be31d4a41aa6de511b75e34ec843286bfcc6ea692952f37a168044a4108e6355",
+        "createMessageQueue.enqueueMessage": "dca4787df8022711983f910e5796d61d163f1fa73c3ad20b129281be55bec978",
         "createMessageQueue.reconcileUnsavedDelivery": "304ef6919f2bfef931843aa47aff010bee56eeb8ee252695b17805770b73b7ab",
-        "createMessageQueue.requeueUnsavedDelivery": "b8b74ece50c7228b72d3508556c8a8282197e1f9db5c7ea2de14f79c2779cf41",
+        "createMessageQueue.requeueUnsavedDelivery": "d98d860c953eb52719dc92c7b37a5d9af29c129df9694a853a614e803e523932",
         "createMessageQueue.endUnsavedConversation": "872100134b0f5e40b7fab28670a05093cdb35d703c86e1beea3403517c7e2027",
-        "createMessageQueue.dropQueuedContinues": "f6c81861a23e5646759b1ca28c63513ea0ccfafe8b57e35c871e0e7209b4d874"
+        "createMessageQueue.dropQueuedContinues": "2f27e0aed0717efd08396d42d293c2fbcbc3435459ac63a129a30f19c6da6754"
       }
     },
     {
@@ -141,7 +141,7 @@
     {
       "path": "server/usage-readings.ts",
       "symbols": {
-        "createUsageReadings.resetContextUsage": "ff4c76f81c989c8e09938d327bfdadccf95bf761bef98d28fd009b4671170f21"
+        "createUsageReadings.resetContextUsage": "6a96eb841ae41638e9ab5e45a844c8beae3a9fea357e69cac0aa8e49cd992682"
       }
     }
   ]
