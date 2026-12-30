@@ -32,7 +32,8 @@ import { managerOf } from "./agent-system-prompt.ts";
 import type { ManagerDeps } from "./agent-manager.ts";
 import type { createAgentSkills } from "./agent-skills.ts";
 import { resolveAgentEngineSettings } from "./agent-validators.ts";
-import { persistedAutoHandoffTokens } from "./auto-handoff.ts";
+import { persistedAgentSettings } from "./auto-handoff.ts";
+import { agentVoiceNamesOf } from "../shared/voice.ts";
 import { openCodeProfilePaths } from "./backends/opencode/profile-paths.ts";
 import { moveOpenCodeSession } from "./backends/opencode/session-transfer.ts";
 import { openCodeSupervisorForEnvironment } from "./backends/opencode/supervisor.ts";
@@ -417,8 +418,10 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       privileged: p.privileged ?? false,
       ...accessFields(p),
       ...spawnTreeFields(p),
-      ...(p.autoHandoff === false ? { autoHandoff: false } : {}),
-      ...persistedAutoHandoffTokens(p.autoHandoffTokens),
+      ...persistedAgentSettings({
+        ...p,
+        voiceNames: agentVoiceNamesOf(p.voiceNames),
+      }),
       queue: [],
       sessionSwapping: false,
       turnMemberIds: [],

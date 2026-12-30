@@ -33,7 +33,9 @@ import {
 } from "../../shared/types.ts";
 import { isBackSeat } from "../../shared/desks.ts";
 import { randomOutfit } from "../../shared/outfit-options.ts";
+import { agentVoiceChange, type AgentVoiceNames } from "../../shared/voice.ts";
 import { OutfitPicker } from "./OutfitPicker.tsx";
+import { AgentVoiceFields } from "./AgentVoiceFields.tsx";
 import { DialogSelect } from "./ChevronSelect.tsx";
 import { Character } from "../office/Character.tsx";
 import { apiFetch, ApiError } from "../api.ts";
@@ -306,6 +308,11 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
   const [outfit, setOutfit] = useState<AgentOutfit>(
     agent ? { ...agent.outfit } : randomOutfit,
   );
+  // The name the form stands for: the agent's own while the field is empty.
+  const shownName = name.trim() || agent?.name || defaultSpawnName!;
+  const [voiceNames, setVoiceNames] = useState<AgentVoiceNames>(
+    agent?.voiceNames ?? {},
+  );
   const [customInstructions, setCustomInstructions] = useState(
     agent?.customInstructions ?? "",
   );
@@ -532,6 +539,7 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
     name,
     cwd,
     outfit: JSON.stringify(outfit),
+    voiceNames,
     customInstructions,
     targetEngine,
     modelFamily,
@@ -1049,6 +1057,12 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
       setAutoHandoffTokensError(true);
       return;
     }
+    // The providers that this form changed: another member can have picked for
+    // the other one since it opened.
+    const voiceChange = agentVoiceChange(
+      baselineRef.current!.voiceNames,
+      voiceNames,
+    );
     // The REST ApiError.code names the field a failure is about: name_taken
     // the Name input, a folder refusal the working directory when the member
     // may change it.
@@ -1100,14 +1114,15 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
         ...(belowStandard(access) ? { access } : {}),
       } satisfies SpawnReq)
         .then(async (res) => {
-          // Spawn does not take the switch: set what is off the default with
-          // an edit. The switch is on by default.
+          // Spawn does not take the switch or the voices: set what is off the
+          // default with an edit. The switch is on by default.
           const spawnEdits: EditAgentReq = {
             ...(!autoHandoff ? { autoHandoff: false } : {}),
             ...(handoffTokens !== undefined &&
             handoffTokens !== AUTO_HANDOFF_DEFAULT_TOKENS
               ? { autoHandoffTokens: handoffTokens }
               : {}),
+            ...(voiceChange ? { voiceNames: voiceChange } : {}),
           };
           if (Object.keys(spawnEdits).length > 0)
             await apiFetch("PATCH", `/api/agents/${res.agent.id}`, spawnEdits);
@@ -1127,6 +1142,7 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
       if (cwd.trim() && cwd.trim() !== agent!.cwd) changes.cwd = cwd.trim();
       if (JSON.stringify(outfit) !== JSON.stringify(agent!.outfit))
         changes.outfit = outfit;
+      if (voiceChange) changes.voiceNames = voiceChange;
       const trimmedInstructions = customInstructions.trim();
       if (trimmedInstructions !== (agent!.customInstructions ?? "")) {
         changes.instructions = trimmedInstructions;
@@ -1185,6 +1201,7 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
         changes.name ||
         changes.cwd ||
         changes.outfit ||
+        changes.voiceNames ||
         changes.instructions !== undefined ||
         changes.modelFamily ||
         changes.effort ||
@@ -1490,7 +1507,7 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
         preview={{
           ...(isSpawn ? {} : { agentId: agent!.id }),
           roomId: isSpawn ? props.roomId : agent!.roomId,
-          name: name.trim() || (isSpawn ? defaultSpawnName! : agent!.name),
+          name: shownName,
           agentType: targetEngine,
           instructions: customInstructions,
           privileged,
@@ -1751,6 +1768,11 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
         </button>
       </div>
 
+      <AgentVoiceFields
+        name={shownName}
+        value={voiceNames}
+        onChange={setVoiceNames}
+      />
       <OutfitPicker outfit={outfit} onChange={setOutfit} />
     </section>
   );

@@ -63,6 +63,7 @@ export const AGENT_ROWS: Record<string, RequestRow> = {
       instructionsVersion: "a field of the edit, checked for both",
       autoHandoff: "a field of the edit, checked for both",
       autoHandoffTokens: "a field of the edit, checked for both",
+      voiceNames: "a field of the edit, checked for both",
     },
 
     body: (b) => ({

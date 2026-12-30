@@ -122,6 +122,12 @@ import {
   validateCodexSandbox,
   validatePermissionMode,
 } from "../../agent-validators.ts";
+import {
+  isVoiceNameOf,
+  isVoiceProvider,
+  VOICE_NAMES,
+  VOICE_PROVIDERS,
+} from "../../../shared/voice.ts";
 import type {
   SpawnReq,
   AgentEdit,
@@ -410,6 +416,38 @@ function malformedAgentFields(b: Record<string, unknown>): boolean {
   );
 }
 
+// The refusal of an edit's voiceNames, or null when each provider's value is
+// null or one of its names.
+function agentVoiceRefusal(value: unknown) {
+  if (value === undefined) return null;
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return fail(
+      422,
+      "invalid_request",
+      "voiceNames must be an object with a voice, or null, for each provider to change",
+    );
+  const names = Object.entries(value);
+  const unknown = names.find(([provider]) => !isVoiceProvider(provider));
+  if (unknown)
+    return fail(
+      422,
+      "invalid_request",
+      `voiceNames takes these providers: ${VOICE_PROVIDERS.join(", ")}`,
+    );
+  for (const [provider, name] of names)
+    if (
+      isVoiceProvider(provider) &&
+      name !== null &&
+      !isVoiceNameOf(provider, name)
+    )
+      return fail(
+        422,
+        "invalid_voice",
+        `voiceNames.${provider} must be null or one of: ${VOICE_NAMES[provider].join(", ")}`,
+      );
+  return null;
+}
+
 // The fields of an edit that go to the core under their wire names.
 const EDIT_FIELDS = Object.keys({
   name: true,
@@ -420,6 +458,7 @@ const EDIT_FIELDS = Object.keys({
   codexSandbox: true,
   autoHandoff: true,
   autoHandoffTokens: true,
+  voiceNames: true,
   agentType: true,
   effort: true,
   model: true,
@@ -836,6 +875,8 @@ export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
       if (malformedAgentFields(b)) {
         return fail(422, "invalid_request", "malformed agent field");
       }
+      const voice = agentVoiceRefusal(b.voiceNames);
+      if (voice) return voice;
       // Blob-bearing writes are version-guarded: a PATCH that carries
       // instructions must echo the agent's customInstructionsVersion as
       // instructionsVersion - read off full_state / agent_updated (UI) or

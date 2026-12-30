@@ -25,6 +25,11 @@ import { generateTaskId, generateRoomId } from "./types.ts";
 import { versionOf } from "./blob-version.ts";
 import { AUTO_HANDOFF_DEFAULT_TOKENS } from "./auto-handoff.ts";
 import {
+  agentVoiceChange,
+  changedAgentVoices,
+  type AgentVoiceChange,
+} from "./voice.ts";
+import {
   roomSlotCount,
   isValidDesk,
   isBackSeat,
@@ -381,6 +386,7 @@ export class OfficeState {
       codexSandbox?: AgentInfo["codexSandbox"];
       autoHandoff?: boolean;
       autoHandoffTokens?: number;
+      voiceNames?: AgentVoiceChange;
       // With a modelFamily change: the office moved the agent to this free
       // model (AgentInfo.officeFreeModel).
       officeFreeModel?: string;
@@ -459,6 +465,18 @@ export class OfficeState {
         delete agent.autoHandoffTokens;
       else agent.autoHandoffTokens = changes.autoHandoffTokens;
       updated.autoHandoffTokens = changes.autoHandoffTokens;
+    }
+    // Merged here, into the names of this moment: two members can edit at the
+    // same time. No name left goes out as {}, because JSON drops an undefined.
+    if (changes.voiceNames) {
+      const voiceNames = changedAgentVoices(
+        agent.voiceNames,
+        changes.voiceNames,
+      );
+      if (agentVoiceChange(agent.voiceNames, voiceNames)) {
+        agent.voiceNames = voiceNames;
+        updated.voiceNames = voiceNames;
+      }
     }
 
     if (updated.modelFamily) {

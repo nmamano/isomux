@@ -3,8 +3,8 @@
     {
       "path": "server/agent-manager.ts",
       "symbols": {
-        "createAgentManager.kill": "128d174f9ca408f51023850dac17265c95a46f5e5bfc44c3c3da942d8c6c3feb",
-        "createAgentManager.revive": "3a29a46169838c2331a5afa50788b43c0b3765dad28b3f6cdc7f7ea0857db3c4",
+        "createAgentManager.kill": "081f9e8c424a3bcf62e997018f362340ebbb925da645fab13c4bd8856f5dfed7",
+        "createAgentManager.revive": "472107ef7eccb251911d58bc7552c6688267f811ffbb3b54a99721f2bc0b12d8",
         "createAgentManager.reviveTarget": "616afb7e52d1496d73347997d3ddf9b0c592890448cccb3643e481939073bc24",
         "createAgentManager.setManager": "680fbfa59f201f8162f897589a64ca76abc3a97fa5e4d085c09fe676878c9456",
         "createAgentManager.reassignKilledAgents": "777e826813d2c1625d4e0ae4cbc960e72cfd3e9cb936d5040cce3c902fb13742",
@@ -125,7 +125,7 @@
       "symbols": {
         "OfficeState.updateTask": "d8d48697791ed89d44ea9012123863be1fa5cbfa08f767fef0c2779d2528585a",
         "OfficeState.syncAssigneeName": "b7cae3eb04eb2ba377e25550d0ff6a667c64ccd5438c478382744b594c1e1b41",
-        "OfficeState.editAgent": "883b9e7f30e7cc0adfc356c7fc5200fd7fe68c3b25ec5942a5c61e0a9f156c0e"
+        "OfficeState.editAgent": "aad0efc9a287c86c176e9fab2c569e07a915514b693591bc8459b575f8f9556f"
       }
     },
     {

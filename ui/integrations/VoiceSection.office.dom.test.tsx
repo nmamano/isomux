@@ -16,7 +16,7 @@ const { asMember, onLanguage, selfUserRecord, withOfficeVoice } =
   await import("../test-support/language-fixture.tsx");
 const { setApiShim, ApiError } = await import("../api.ts");
 const { createElement } = await import("react");
-const { VOICE_CENTS_PER_MINUTE, VOICE_NAMES } =
+const { DEFAULT_VOICE_NAMES, VOICE_CENTS_PER_MINUTE, VOICE_NAMES } =
   await import("../../shared/voice.ts");
 const { en } = await import("../../shared/i18n/en.ts");
 
@@ -394,7 +394,7 @@ it("an owner on a member's card reads that member's picks and default, and gives
     voiceInput: "google",
     voiceOutput: "google",
     // What is heard: they picked cedar, and Google has no cedar.
-    voiceName: "Kore",
+    voiceName: DEFAULT_VOICE_NAMES.google,
     picked: { voiceInput: null, voiceOutput: "google", voiceName: "cedar" },
     office: { voiceInput: "google" },
     keys: { openai: null, google: officeKey },
@@ -415,7 +415,10 @@ it("an owner on a member's card reads that member's picks and default, and gives
     ENGINES,
     ["google"],
   ]);
-  expect(list(view)).toEqual({ value: "Kore", disabled: false });
+  expect(list(view)).toEqual({
+    value: DEFAULT_VOICE_NAMES.google,
+    disabled: false,
+  });
   await choose(view, "voiceOutput", "openai");
   expect(list(view).value).toBe("cedar");
   await choose(view, "voiceInput", "browser");

@@ -139,6 +139,7 @@ export type AgentField = keyof AgentFormSnapshot | "memory";
 export const AGENT_FIELD_PART: Record<AgentField, AgentSettingsSection> = {
   name: "general",
   outfit: "looks",
+  voiceNames: "looks",
   cwd: "general",
   targetEngine: "engine",
   modelFamily: "engine",

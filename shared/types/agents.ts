@@ -6,6 +6,7 @@ import type { AgentAccess } from "../agent-access.ts";
 import type { AgentAuth, SignIn } from "../contract-shapes.ts";
 import type { LogPart } from "../i18n/log-message.ts";
 import type { Animal } from "../outfit-options.ts";
+import type { AgentVoiceNames } from "../voice.ts";
 import type { AskRef } from "./asks.ts";
 import type { Attachment } from "./chat.ts";
 import { claudeFamilySupportsAutoPermission } from "./models.ts";
@@ -549,6 +550,9 @@ export interface AgentInfo {
   // The automatic handoff's token trigger (shared/auto-handoff.ts). Absent
   // reads as AUTO_HANDOFF_DEFAULT_TOKENS.
   autoHandoffTokens?: number;
+  // The agent's own voice for calls and read aloud. Absent or empty: the
+  // listener's voice.
+  voiceNames?: AgentVoiceNames;
 
   // Mirrored to ~/.isomux/message-queues.json and replayed on boot (task
   // 9870b472) - a restart no longer empties it. Live source of truth is the

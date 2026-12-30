@@ -251,6 +251,7 @@ export const LogEntryCard = memo(function LogEntryCard({
       if (isNoUpdateReply(entry)) return null;
       return (
         <AssistantText
+          agentId={entry.agentId}
           content={entry.content}
           isLastInTurn={isLastInTurn}
           turnEntries={turnEntries}
@@ -352,6 +353,7 @@ export const LogEntryCard = memo(function LogEntryCard({
               </div>
             )}
             <AssistantText
+              agentId={entry.agentId}
               content={entry.content}
               copyEntryOnly
               isMobile={isMobile}
@@ -658,6 +660,7 @@ export function RawToolCallGroupCard({
 }
 
 function AssistantText({
+  agentId,
   content,
   copyEntryOnly,
   isLastInTurn,
@@ -667,6 +670,7 @@ function AssistantText({
   tasks,
   onOpenTask,
 }: {
+  agentId: string;
   content: string;
   // Copy gives this entry's text, not the turn's.
   copyEntryOnly?: boolean;
@@ -695,7 +699,7 @@ function AssistantText({
       }}
     >
       <BubbleCorner timestamp={timestamp}>
-        <SpeakButton getText={getText} />
+        <SpeakButton getText={getText} agentId={agentId} />
         {copyEntryOnly ? (
           <CopyButton getText={getText} />
         ) : (

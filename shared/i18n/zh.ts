@@ -2486,6 +2486,12 @@ export const zh: Catalog = {
   "dialogs.agent.blank": "空白",
   "dialogs.agent.blankHint": "自行设置智能体。",
   "dialogs.agent.randomize": "随机生成",
+  "dialogs.agent.voice": "声音",
+  "dialogs.agent.voice.none": "每位成员自己的声音",
+  "dialogs.agent.voice.hint":
+    "适用于使用 Google 或 OpenAI 朗读的成员。通话使用 Google 的声音。",
+  "dialogs.agent.voice.sample": "播放示例",
+  "dialogs.agent.voice.sampleText": "你好，我是 {name}。这就是我的声音。",
   "dialogs.agent.skin": "肤色",
   "dialogs.agent.shirt": "衬衫",
   "dialogs.agent.hairColor": "发色",

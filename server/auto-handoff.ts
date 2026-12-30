@@ -7,7 +7,8 @@
 import { defuseFileMentions } from "../shared/identity.ts";
 import { isNoUpdateReply } from "../shared/no-update.ts";
 import { AUTO_HANDOFF_DEFAULT_TOKENS } from "../shared/auto-handoff.ts";
-import type { BackgroundTask, LogEntry } from "../shared/types.ts";
+import type { AgentInfo, BackgroundTask, LogEntry } from "../shared/types.ts";
+import type { PersistedAgent } from "./persistence/agents.ts";
 import type { ManagedAgent, SettingHandoffRequest } from "./internal-types.ts";
 
 // Nil, 2026-10-14: hand off at the agent's token value (250k by default) or at
@@ -94,6 +95,20 @@ export function persistedAutoHandoffTokens(value: number | undefined): {
   return value !== undefined && value !== AUTO_HANDOFF_DEFAULT_TOKENS
     ? { autoHandoffTokens: value }
     : {};
+}
+
+/** The settings of an agent that agents.json and the agent history hold only
+ *  off their defaults. */
+export function persistedAgentSettings(
+  info: Pick<AgentInfo, "autoHandoff" | "autoHandoffTokens" | "voiceNames">,
+): Pick<PersistedAgent, "autoHandoff" | "autoHandoffTokens" | "voiceNames"> {
+  return {
+    ...(info.autoHandoff === false ? { autoHandoff: false } : {}),
+    ...persistedAutoHandoffTokens(info.autoHandoffTokens),
+    ...(Object.keys(info.voiceNames ?? {}).length > 0
+      ? { voiceNames: info.voiceNames }
+      : {}),
+  };
 }
 
 /** The limit that fired, for the member's two lines: the trigger itself, not

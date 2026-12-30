@@ -5,17 +5,21 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  agentVoiceNamesOf,
+  changedAgentVoices,
   DEFAULT_VOICE_NAMES,
   officeVoiceFor,
   resolveVoice,
   voiceNameFor,
+  type AgentVoiceChange,
+  type AgentVoiceNames,
   type VoiceChoice,
   type VoiceInput,
   type VoiceName,
   type VoiceOutput,
 } from "./voice.ts";
 
-const KORE = DEFAULT_VOICE_NAMES.google;
+const GOOGLE = DEFAULT_VOICE_NAMES.google;
 const MARIN = DEFAULT_VOICE_NAMES.openai;
 
 describe("resolveVoice", () => {
@@ -61,11 +65,11 @@ describe("resolveVoice", () => {
       [{}, { voiceOutput: "openai", voiceName: "Puck" }, MARIN],
       // The member picked the engine and no voice.
       [{ voiceOutput: "google" }, { voiceName: "Leda" }, "Leda"],
-      [{ voiceOutput: "google", voiceName: "marin" }, undefined, KORE],
+      [{ voiceOutput: "google", voiceName: "marin" }, undefined, GOOGLE],
       // On the browser no engine speaks: the name that is kept for later.
       [{ voiceName: "marin" }, { voiceName: "Leda" }, "marin"],
       [{}, { voiceName: "cedar" }, "cedar"],
-      [{}, undefined, KORE],
+      [{}, undefined, GOOGLE],
     ];
     for (const [own, office, voiceName] of rows)
       expect({
@@ -76,14 +80,18 @@ describe("resolveVoice", () => {
   });
 });
 
-// A call is on Google whatever reads aloud.
-it("voiceNameFor skips a name the provider does not have", () => {
+// A call is on Google whatever reads aloud. The names come in the order agent,
+// member, office (task 0aa92b5d).
+it("voiceNameFor takes the first name that the provider has", () => {
   expect([
     voiceNameFor("google", "marin", "Puck"),
     voiceNameFor("google", "Leda", "Puck"),
     voiceNameFor("google", undefined, "cedar"),
     voiceNameFor("openai", "Leda", "cedar"),
-  ]).toEqual(["Puck", "Leda", KORE, "cedar"]);
+    voiceNameFor("google", "Zephyr", "Leda", "Puck"),
+    voiceNameFor("google", undefined, "marin", "Puck"),
+    voiceNameFor("google", undefined, "marin", "cedar"),
+  ]).toEqual(["Puck", "Leda", GOOGLE, "cedar", "Zephyr", "Puck", GOOGLE]);
 });
 
 it("officeVoiceFor leaves out an engine with no usable key and the browser, and keeps the voice", () => {
@@ -111,4 +119,50 @@ it("officeVoiceFor leaves out an engine with no usable key and the browser, and 
       { google: true, openai: true },
     ),
   ).toStrictEqual({});
+});
+
+// An agent's own voice (task 0aa92b5d): a name for each provider.
+it("agentVoiceNamesOf keeps a provider's own names of what is stored, and nothing else", () => {
+  const rows: [unknown, AgentVoiceNames][] = [
+    [
+      { google: "Puck", openai: "cedar" },
+      { google: "Puck", openai: "cedar" },
+    ],
+    // A name that the provider dropped, and one of the other provider.
+    [{ google: "Robot", openai: "cedar" }, { openai: "cedar" }],
+    [{ google: "marin", openai: "Puck" }, {}],
+    [{ google: null, acme: "Puck" }, {}],
+    [undefined, {}],
+    [null, {}],
+    ["Puck", {}],
+  ];
+  for (const [stored, names] of rows)
+    expect({ stored, names: agentVoiceNamesOf(stored) }).toStrictEqual({
+      stored,
+      names,
+    });
+});
+
+it("changedAgentVoices sets, clears and keeps each provider on its own, and leaves its input as it was", () => {
+  const both: AgentVoiceNames = { google: "Puck", openai: "cedar" };
+  const rows: [
+    AgentVoiceNames | undefined,
+    AgentVoiceChange,
+    AgentVoiceNames,
+  ][] = [
+    [undefined, { google: "Leda" }, { google: "Leda" }],
+    [{ google: "Puck" }, { openai: "cedar" }, both],
+    [both, { google: "Leda" }, { google: "Leda", openai: "cedar" }],
+    [both, { google: null }, { openai: "cedar" }],
+    [both, { google: null, openai: null }, {}],
+    [both, {}, both],
+    [undefined, { openai: null }, {}],
+  ];
+  for (const [before, change, after] of rows)
+    expect({
+      before,
+      change,
+      after: changedAgentVoices(before, change),
+    }).toStrictEqual({ before, change, after });
+  expect(both).toStrictEqual({ google: "Puck", openai: "cedar" });
 });

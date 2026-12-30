@@ -2722,6 +2722,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "dialogs.agent.blank": "Blank",
   "dialogs.agent.blankHint": "Set up the agent yourself.",
   "dialogs.agent.randomize": "Randomize",
+  "dialogs.agent.voice": "Voice",
+  "dialogs.agent.voice.none": "Each member's voice",
+  "dialogs.agent.voice.hint":
+    "For members who read aloud with Google or OpenAI. Calls use the Google voice.",
+  "dialogs.agent.voice.sample": "Play sample",
+  "dialogs.agent.voice.sampleText": "Hi, I'm {name}. This is how I sound.",
   "dialogs.agent.skin": "Skin",
   "dialogs.agent.shirt": "Shirt",
   "dialogs.agent.hairColor": "Hair Color",

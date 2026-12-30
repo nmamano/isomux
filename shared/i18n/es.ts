@@ -2803,6 +2803,12 @@ Cosas que puedes hacer por él:
   "dialogs.agent.blank": "En blanco",
   "dialogs.agent.blankHint": "Configura el agente tú mismo.",
   "dialogs.agent.randomize": "Elegir al azar",
+  "dialogs.agent.voice": "Voz",
+  "dialogs.agent.voice.none": "La voz de cada miembro",
+  "dialogs.agent.voice.hint":
+    "Para los miembros que usan la lectura en voz alta con Google u OpenAI. Las llamadas usan la voz de Google.",
+  "dialogs.agent.voice.sample": "Reproducir muestra",
+  "dialogs.agent.voice.sampleText": "Hola, soy {name}. Así sueno.",
   "dialogs.agent.skin": "Piel",
   "dialogs.agent.shirt": "Camiseta",
   "dialogs.agent.hairColor": "Color del pelo",

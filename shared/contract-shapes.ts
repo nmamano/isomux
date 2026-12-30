@@ -17,6 +17,7 @@ import type { RoomPet } from "./pets.ts";
 import type { RoomSkin } from "./room-skins.ts";
 import type { RoomDecor, RoomDecorPatch } from "./room-decor.ts";
 import type {
+  AgentVoiceChange,
   ResolvedVoice,
   VoiceChoice,
   VoiceInput,
@@ -297,6 +298,7 @@ export type AgentEdit = Partial<
   effort?: AgentInfo["effort"] | null;
   // Optional concrete model; see SpawnReq.model.
   model?: string;
+  voiceNames?: AgentVoiceChange;
   customInstructionsVersion?: string;
 };
 

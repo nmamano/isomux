@@ -38,6 +38,7 @@ import {
   usageLimitStoppedText,
 } from "./limit-resume.ts";
 import type { AuditActor } from "../shared/audit.ts";
+import type { AgentVoiceChange } from "../shared/voice.ts";
 import type { PagerEntry, PagerSource } from "../shared/types.ts";
 import type { PagerRaiseFields } from "./pager-compat.ts";
 import { createTaskStore } from "./task-store.ts";
@@ -317,7 +318,7 @@ import {
   autoHandoffCanArm,
   autoHandoffTokensOf,
   autoHandoffTrigger,
-  persistedAutoHandoffTokens,
+  persistedAgentSettings,
 } from "./auto-handoff.ts";
 import { redactLogEntry } from "./log-redaction.ts";
 import { spawnTreeFields } from "./spawn-agent-limits.ts";
@@ -2240,6 +2241,7 @@ export function createAgentManager(deps: ManagerDeps) {
       agentType?: AgentInfo["agentType"];
       autoHandoff?: boolean;
       autoHandoffTokens?: number;
+      voiceNames?: AgentVoiceChange;
       // Internal callers only (the office's free-model switch and repick).
       // A modelFamily change without it deletes the agent's officeFreeModel.
       officeFreeModel?: string;
@@ -2293,6 +2295,7 @@ export function createAgentManager(deps: ManagerDeps) {
         meta.autoHandoff = changes.autoHandoff;
       if (typeof changes.autoHandoffTokens === "number")
         meta.autoHandoffTokens = changes.autoHandoffTokens;
+      if (changes.voiceNames) meta.voiceNames = changes.voiceNames;
       if (Object.keys(meta).length > 0) {
         for (const event of officeState.editAgent(agentId, meta)) emit(event);
       }
@@ -2340,6 +2343,7 @@ export function createAgentManager(deps: ManagerDeps) {
       validated.autoHandoff = changes.autoHandoff;
     if (typeof changes.autoHandoffTokens === "number")
       validated.autoHandoffTokens = changes.autoHandoffTokens;
+    if (changes.voiceNames) validated.voiceNames = changes.voiceNames;
     if (changes.modelFamily) {
       validated.modelFamily = validateModelFamily(
         managed.info.agentType,
@@ -2424,6 +2428,9 @@ export function createAgentManager(deps: ManagerDeps) {
       autoHandoff: managed.info.autoHandoff,
       autoHandoffTokens: managed.info.autoHandoffTokens,
       officeFreeModel: managed.info.officeFreeModel,
+      // Only with a voice in this edit: another edit can save one while this
+      // one waits for its session, and a failure here must not undo it.
+      ...(validated.voiceNames ? { voiceNames: managed.info.voiceNames } : {}),
     };
 
     // Funnel through OfficeState.editAgent - single source of truth for
@@ -2716,6 +2723,9 @@ export function createAgentManager(deps: ManagerDeps) {
     // A rename carries the agent's tasks along (task 83f71be9). It runs only
     // once the edit can no longer roll back, so a failed rename writes no task.
     events.push(...officeState.syncAssigneeName(agentId));
+    // An edit of the other provider's voice can have gone out while this one
+    // waited.
+    if (updated.voiceNames) updated.voiceNames = managed.info.voiceNames;
     for (const event of events) eventHandler(event);
     if (folderHandoff && targetCwd)
       await newConversation(agentId, undefined, undefined, {
@@ -10171,8 +10181,7 @@ export function createAgentManager(deps: ManagerDeps) {
           privileged: managed.info.privileged ?? false,
           ...accessFields(managed.info),
           ...spawnTreeFields(managed.info),
-          ...(managed.info.autoHandoff === false ? { autoHandoff: false } : {}),
-          ...persistedAutoHandoffTokens(managed.info.autoHandoffTokens),
+          ...persistedAgentSettings(managed.info),
         };
         saveAgentHistory(history);
       }
@@ -10470,8 +10479,7 @@ export function createAgentManager(deps: ManagerDeps) {
       privileged: entry.privileged ?? false,
       ...accessFields(entry),
       ...spawnTreeFields(entry),
-      ...(entry.autoHandoff === false ? { autoHandoff: false } : {}),
-      ...persistedAutoHandoffTokens(entry.autoHandoffTokens),
+      ...persistedAgentSettings(entry),
     };
 
     // An agent its manager's agent ceiling would hold below what its engine

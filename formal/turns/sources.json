@@ -29,7 +29,7 @@
         "createAgentManager.tryHotAbort": "a229e9d918b29f8b877657d38f0035230a2da96bf1a35c884b2611d8439c2561",
         "createAgentManager.updateState": "09a2d129189f31dd302de8df27b135368a37014d5c86012d3cabf141ddb34380",
         "createAgentManager.armSettingsNotice": "bf770bfde9c30aa2ee587b74f27055559468e40c70bb279cbd83cd4261b523f9",
-        "createAgentManager.editAgent": "2ac7068991a52e6c4493965a0c9deb0f435fa9db2bbeea618336520a338cc4fb",
+        "createAgentManager.editAgent": "f09696193e9e8bebf75ba72f566039a57fdd24efa3ecb580654b1f447ab2f10b",
         "createAgentManager.recoverStalled": "618bd4d33f05d2fc9e30f18e6c4cf90309d09a5aa017544c92caaf17973092b1",
         "createAgentManager.restartCut": "1e42c4971aa6274c963e7ed2d9a4428e44eec922f222cba8de76bc7578dec0fd",
         "createAgentManager.restartWithNotice": "75466cdc21c172d77f3f05692db09d016307062ffdb090dd1db6e7b1bdc7d81c",
@@ -100,7 +100,7 @@
     {
       "path": "server/agent-restore.ts",
       "symbols": {
-        "createAgentRestore.restoreOrReviveAgent": "b7ecf970260fefd85003c7c328c60bc6eec85a2fa2037dc8fd71ebfab27ca58f"
+        "createAgentRestore.restoreOrReviveAgent": "c5ed192473cb748afa0532fc99ac138973d793e3489fae67a03011985092937b"
       }
     },
     {

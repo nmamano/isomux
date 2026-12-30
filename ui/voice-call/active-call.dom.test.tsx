@@ -34,6 +34,9 @@ const { translatorFor } = await import("../../shared/i18n/translate.ts");
 const { withOfficeVoice } =
   await import("../test-support/language-fixture.tsx");
 const { fireEvent } = await import("@testing-library/react");
+const { DEFAULT_VOICE_NAMES } = await import("../../shared/voice.ts");
+
+type AgentVoiceNames = import("../../shared/voice.ts").AgentVoiceNames;
 
 setUpCalls();
 
@@ -112,6 +115,61 @@ it("an answer is read in the member's own voice of Google, or else in the office
     "Zephyr",
     "Zephyr",
     "Leda",
+  ]);
+});
+
+// Task 0aa92b5d. The chat's Speak buttons and the call, through one office.
+it("an agent's own voice reads its replies in the chat and in a call, before the member's; cleared, the member's is back", async () => {
+  const { container, openOther } = await openChat(
+    { voiceInput: "google", voiceOutput: "openai", voiceName: "Puck" },
+    { voiceNames: { google: "Zephyr", openai: "cedar" } },
+  );
+  // Speak on the last reply of the chat.
+  const speak = async () => {
+    const replies =
+      container.querySelectorAll<HTMLElement>("[data-agent-reply]");
+    expect(replies.length).toBeGreaterThan(0);
+    await click(replies[replies.length - 1].querySelector("button"));
+    await pass(READ_MS + 500);
+  };
+  const heard = () => {
+    const last = world.readings.at(-1);
+    return [last?.text, last?.provider, last?.voice];
+  };
+  const voicesAre = (voiceNames: AgentVoiceNames) =>
+    frame({
+      type: "agent_updated",
+      agentId: AGENT_ID,
+      changes: { voiceNames },
+    });
+  // The reply that a handoff carried into the chat is a card of its own.
+  await frame(
+    entryOf("system", "Carried.", { metadata: { carriedReply: true } }),
+  );
+  await speak();
+  expect(heard()).toEqual(["Carried.", "openai", "cedar"]);
+
+  await call(container);
+  await say("What is left?");
+  await answer(world.sent[0].clientMessageId, "Two eggs.");
+  expect(heard()).toEqual(["Two eggs.", "google", "Zephyr"]);
+  await voicesAre({});
+  await pass(2_000);
+  await say("And bread?");
+  await answer(world.sent[1].clientMessageId, "No bread.");
+  expect(heard()).toEqual(["No bread.", "google", "Puck"]);
+
+  // An ordinary reply, by the agent with a voice and by one with none.
+  await voicesAre({ openai: "sage" });
+  await speak();
+  expect(heard()).toEqual(["No bread.", "openai", "sage"]);
+  await frame(entryOf("text", "Other here.", { agentId: OTHER_ID }));
+  await openOther();
+  await speak();
+  expect(heard()).toEqual([
+    "Other here.",
+    "openai",
+    DEFAULT_VOICE_NAMES.openai,
   ]);
 });
 

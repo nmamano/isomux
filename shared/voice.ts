@@ -173,21 +173,66 @@ export function isVoiceName(value: unknown): value is VoiceName {
 }
 
 export const DEFAULT_VOICE_NAMES = {
-  google: "Kore",
+  google: "Sulafat",
   openai: "marin",
 } as const satisfies { [P in VoiceProvider]: VoiceNameOf<P> };
 
-// The voice a provider speaks with: the first of the member's own name and the
-// office's that is one of the provider's, or the provider's default.
+// The voice a provider speaks with: the first of the names that is one of the
+// provider's, or the provider's default. In order: the agent's name for that
+// provider, the member's own, the office's.
 export function voiceNameFor<P extends VoiceProvider>(
   provider: P,
-  own: VoiceName | undefined,
-  office?: VoiceName,
+  ...names: (VoiceName | undefined)[]
 ): VoiceNameOf<P> {
-  if (isVoiceNameOf(provider, own)) return own;
-  return isVoiceNameOf(provider, office)
-    ? office
-    : DEFAULT_VOICE_NAMES[provider];
+  for (const name of names) if (isVoiceNameOf(provider, name)) return name;
+  return DEFAULT_VOICE_NAMES[provider];
+}
+
+// An agent's own voice, for calls and read aloud (task 0aa92b5d): a name for
+// each provider, because its listeners can use different ones. A provider
+// without a name speaks with the listener's voice.
+export type AgentVoiceNames = { [P in VoiceProvider]?: VoiceNameOf<P> };
+
+// A change of it: null clears a provider's name, an absent one stays.
+export type AgentVoiceChange = {
+  [P in VoiceProvider]?: VoiceNameOf<P> | null;
+};
+
+// The names in stored fields: one that the provider does not have is left out,
+// so it reads as not picked.
+export function agentVoiceNamesOf(value: unknown): AgentVoiceNames {
+  const names = (value ?? {}) as Record<string, unknown>;
+  return Object.fromEntries(
+    VOICE_PROVIDERS.filter((p) => isVoiceNameOf(p, names[p])).map((p) => [
+      p,
+      names[p],
+    ]),
+  );
+}
+
+export function changedAgentVoices(
+  before: AgentVoiceNames | undefined,
+  change: AgentVoiceChange,
+): AgentVoiceNames {
+  return agentVoiceNamesOf(
+    Object.fromEntries(
+      VOICE_PROVIDERS.map((p) => [
+        p,
+        change[p] === undefined ? before?.[p] : change[p],
+      ]),
+    ),
+  );
+}
+
+// What turns `before` into `after`; null when they are the same.
+export function agentVoiceChange(
+  before: AgentVoiceNames | undefined,
+  after: AgentVoiceNames | undefined,
+): AgentVoiceChange | null {
+  const changed = VOICE_PROVIDERS.filter((p) => before?.[p] !== after?.[p]);
+  return changed.length > 0
+    ? Object.fromEntries(changed.map((p) => [p, after?.[p] ?? null]))
+    : null;
 }
 
 // What a member picked, or the office's default (Integrations > Voice, task

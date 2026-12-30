@@ -2806,6 +2806,12 @@ Coses que pots fer per ell:
   "dialogs.agent.blank": "En blanc",
   "dialogs.agent.blankHint": "Configura l'agent tu mateix.",
   "dialogs.agent.randomize": "Tria a l'atzar",
+  "dialogs.agent.voice": "Veu",
+  "dialogs.agent.voice.none": "La veu de cada membre",
+  "dialogs.agent.voice.hint":
+    "Per als membres que fan servir la lectura en veu alta amb Google o OpenAI. Les trucades fan servir la veu de Google.",
+  "dialogs.agent.voice.sample": "Reprodueix una mostra",
+  "dialogs.agent.voice.sampleText": "Hola, soc {name}. Així sona la meva veu.",
   "dialogs.agent.skin": "Pell",
   "dialogs.agent.shirt": "Samarreta",
   "dialogs.agent.hairColor": "Color del cabell",

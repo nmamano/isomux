@@ -11,7 +11,8 @@ import {
   type ReactNode,
 } from "react";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
-import { GOOGLE_VOICE_KEY_NAME, voiceNameFor } from "../../shared/voice.ts";
+import { GOOGLE_VOICE_KEY_NAME } from "../../shared/voice.ts";
+import { useAgentVoice } from "../hooks/useVoiceChoice.ts";
 import { useAgentLog } from "../agent-log.ts";
 import { Data } from "../components/Data.tsx";
 import { secondaryBorder, secondaryFill } from "../components/dialog-styles.ts";
@@ -21,7 +22,6 @@ import { PhoneIcon } from "../components/PhoneIcon.tsx";
 import { VoiceVariablesLink } from "../components/VoiceVariablesLink.tsx";
 import { elapsedClock } from "../elapsed-clock.ts";
 import { useCan } from "../hooks/useCan.ts";
-import { useSelfUser } from "../hooks/useSelfUser.ts";
 import { useSpeechLocale } from "../hooks/useSpeechLocale.ts";
 import { useI18n } from "../i18n.tsx";
 import { sendAbortDebounced } from "../log-view/abort.ts";
@@ -88,13 +88,12 @@ export function CallBar({
   const call = useActiveCall();
   const { t } = useI18n();
   const dispatch = useDispatch();
-  const { drafts, isMobile, sessionContext } = useAppState();
+  const { agents, drafts, isMobile } = useAppState();
   // Google reads on a call, also for a member whose read aloud is on another
   // engine.
-  const voice = voiceNameFor(
+  const voice = useAgentVoice()(
     "google",
-    useSelfUser()?.voiceName,
-    sessionContext?.officeVoice?.voiceName,
+    agents.find((a) => a.id === call?.agentId)?.voiceNames,
   );
   const locale = useSpeechLocale();
   const draftsRef = useRef(drafts);

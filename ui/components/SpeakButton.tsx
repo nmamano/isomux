@@ -17,7 +17,8 @@ import {
 } from "../../shared/languages.ts";
 import { useI18n } from "../i18n.tsx";
 import { hasWords, spokenText, stripMarkdown } from "../spoken-text.ts";
-import { useVoiceChoice } from "../hooks/useVoiceChoice.ts";
+import { useAppState } from "../store.tsx";
+import { useAgentVoice, useVoiceChoice } from "../hooks/useVoiceChoice.ts";
 import {
   useStreamedSpeech,
   type SpeechError,
@@ -25,7 +26,6 @@ import {
 import { apiFetch } from "../api.ts";
 import {
   VOICE_KEY_NAMES,
-  voiceNameFor,
   type VoiceName,
   type VoiceProvider,
 } from "../../shared/voice.ts";
@@ -126,12 +126,17 @@ function useVoices(): SpeechSynthesisVoice[] {
 
 export function SpeakButton({
   getText,
+  agentId,
   size = 24,
 }: {
   getText: () => string;
+  // Whose reply it reads: an agent can have its own voice.
+  agentId?: string;
   size?: number;
 }) {
   const choice = useVoiceChoice();
+  const agentVoice = useAgentVoice();
+  const agent = useAppState().agents.find((a) => a.id === agentId);
   const output = choice?.voiceOutput ?? "browser";
   // The engine can change while the browser reads: the member picks another
   // one on another device, or an owner changes the office default. The button
@@ -167,7 +172,7 @@ export function SpeakButton({
       getText={getText}
       size={size}
       provider={output}
-      voice={voiceNameFor(output, choice?.voiceName)}
+      voice={agentVoice(output, agent?.voiceNames)}
     />
   );
 }
@@ -263,16 +268,42 @@ function BrowserSpeakButton({
   );
 }
 
+// Plays a voice for a member who picks one: with their own key, and with no
+// offer to change what reads aloud for them.
+export function VoiceSampleButton({
+  text,
+  provider,
+  voice,
+}: {
+  text: string;
+  provider: VoiceProvider;
+  voice: VoiceName;
+}) {
+  return (
+    <StreamedSpeakButton
+      // A sample ends with its voice.
+      key={voice}
+      getText={() => text}
+      size={34}
+      provider={provider}
+      voice={voice}
+      sample
+    />
+  );
+}
+
 function StreamedSpeakButton({
   getText,
   size,
   provider,
   voice,
+  sample = false,
 }: {
   getText: () => string;
   size: number;
   provider: VoiceProvider;
   voice: VoiceName;
+  sample?: boolean;
 }) {
   const i18n = useI18n();
   const speech = useStreamedSpeech();
@@ -295,13 +326,16 @@ function StreamedSpeakButton({
       case "quotaReached":
         return i18n.t("voice.quotaReached", { engine });
       case "rejected":
-        return i18n.t("voice.speak.rejected", { engine });
+        return sample
+          ? i18n.t("voice.speak.failed")
+          : i18n.t("voice.speak.rejected", { engine });
       case "failed":
         return i18n.t("voice.speak.failed");
     }
   };
   return (
     <SpeakControl
+      sampleOf={sample ? provider : undefined}
       size={size}
       speaking={speech.speaking}
       disabled={!speech.speaking && silent}
@@ -320,7 +354,7 @@ function StreamedSpeakButton({
             {(error.kind === "keyMissing" || error.kind === "keyRejected") && (
               <VoiceVariablesLink />
             )}
-            <UseBrowserVoices />
+            {!sample && <UseBrowserVoices />}
           </>
         )
       }
@@ -337,14 +371,24 @@ function showAlert(alert: HTMLElement | null): void {
     alert?.scrollIntoView?.({ block: "nearest" });
 }
 
-// Speak or Stop, with a line under it.
+// A sample is short, so its failure comes while the member looks at it.
+function showSampleAlert(alert: HTMLElement | null): void {
+  alert?.scrollIntoView?.({ block: "nearest" });
+}
+
+// Speak or Stop, with a line under it. A reply's line lies over the text below.
+// A sample's line takes its own room in the row, which wraps, so it covers no
+// other field.
 function SpeakControl({
+  sampleOf,
   size,
   speaking,
   disabled,
   onClick,
   alert,
 }: {
+  // The provider whose voice this button samples; absent for a reply.
+  sampleOf?: VoiceProvider;
   size: number;
   speaking: boolean;
   disabled: boolean;
@@ -352,14 +396,26 @@ function SpeakControl({
   alert: ReactNode;
 }) {
   const i18n = useI18n();
-  const label = i18n.t(speaking ? "logView.voice.stop" : "logView.voice.speak");
+  const label = i18n.t(
+    speaking
+      ? "logView.voice.stop"
+      : sampleOf
+        ? "dialogs.agent.voice.sample"
+        : "logView.voice.speak",
+  );
   return (
     <span
       data-chat-export="omit"
-      style={{ display: "inline-flex", flexShrink: 0, position: "relative" }}
+      style={
+        sampleOf
+          ? { display: "contents" }
+          : { display: "inline-flex", flexShrink: 0, position: "relative" }
+      }
     >
       <span title={label} style={{ display: "inline-flex", flexShrink: 0 }}>
         <button
+          type="button"
+          data-voice-sample={sampleOf}
           onClick={(e) => {
             onClick();
             (e.target as HTMLElement).blur();
@@ -374,15 +430,19 @@ function SpeakControl({
       </span>
       {alert && (
         <span
-          ref={showAlert}
+          ref={sampleOf ? showSampleAlert : showAlert}
           role="alert"
           style={{
-            position: "absolute",
-            top: size + 4,
-            right: 0,
-            zIndex: 5,
-            width: "max-content",
-            maxWidth: 260,
+            ...(sampleOf
+              ? { flexBasis: "100%" }
+              : {
+                  position: "absolute",
+                  top: size + 4,
+                  right: 0,
+                  zIndex: 5,
+                  width: "max-content",
+                  maxWidth: 260,
+                }),
             padding: "6px 8px",
             borderRadius: 6,
             border: "1px solid var(--border-medium)",

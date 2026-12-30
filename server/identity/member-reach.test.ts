@@ -298,7 +298,7 @@ describe("the rules for Alice", () => {
 
   // MUTANTS: the open-key check removed (dies on cwd); every key refused on
   // her own agent (dies on the own row).
-  it("agentFields: only name and outfit on another agent, anything on her own", () => {
+  it("agentFields: only name, outfit and voice on another agent, anything on her own", () => {
     const { deps } = office();
     const patch = (id: string, body: unknown) =>
       memberReachRefusal(
@@ -308,7 +308,13 @@ describe("the rules for Alice", () => {
         body,
         deps,
       );
-    expect(patch("office-agent", { name: "N", outfit: { hat: 1 } })).toBeNull();
+    expect(
+      patch("office-agent", {
+        name: "N",
+        outfit: { hat: 1 },
+        voiceNames: { google: "Puck" },
+      }),
+    ).toBeNull();
     for (const key of [
       "cwd",
       "agentType",

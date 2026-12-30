@@ -129,7 +129,7 @@ export const REACH_TABLE: Readonly<Record<string, ReachRule>> = {
   "agents.update": {
     kind: "agentFields",
     param: "id",
-    open: ["name", "outfit"],
+    open: ["name", "outfit", "voiceNames"],
   },
   "agents.setInstructions": AGENT_ID,
   "agents.setAccess": AGENT_ID,

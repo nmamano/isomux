@@ -18,6 +18,7 @@ import {
   NEW_AGENT_PERMISSION_MODE,
 } from "../shared/types.ts";
 import type { EditAgentReq } from "../shared/contract-shapes.ts";
+import { agentVoiceChange, type AgentVoiceNames } from "../shared/voice.ts";
 import type { AgentField } from "./settings-parts.ts";
 import { templateEngineValues, type AgentTemplate } from "./agent-templates.ts";
 
@@ -120,6 +121,8 @@ export interface AgentFormSnapshot {
   name: string;
   cwd: string;
   outfit: string;
+  // The agent's own voices, by provider.
+  voiceNames?: AgentVoiceNames;
   customInstructions: string;
   targetEngine: AgentBackendType;
   modelFamily: string;
@@ -179,6 +182,8 @@ export function agentDirtyFields(
   for (const k of exact) {
     if (current[k] !== baseline[k]) fields.push(k);
   }
+  if (agentVoiceChange(baseline.voiceNames, current.voiceNames))
+    fields.push("voiceNames");
   // The threshold field shows only while the switch is on.
   if (
     current.autoHandoff &&

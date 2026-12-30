@@ -31,7 +31,7 @@ import {
 } from "../shared/types.ts";
 import { readdirSync, statSync } from "fs";
 import { join } from "path";
-import { persistedAutoHandoffTokens } from "./auto-handoff.ts";
+import { persistedAgentSettings } from "./auto-handoff.ts";
 import { STATE_ROOT } from "./config.ts";
 import { engineBusy } from "./idle-release.ts";
 import {
@@ -382,8 +382,7 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
       privileged: a.info.privileged ?? false,
       ...accessFields(a.info),
       ...spawnTreeFields(a.info),
-      ...(a.info.autoHandoff === false ? { autoHandoff: false } : {}),
-      ...persistedAutoHandoffTokens(a.info.autoHandoffTokens),
+      ...persistedAgentSettings(a.info),
       ...(a.limitResumeAt !== null ? { limitResumeAt: a.limitResumeAt } : {}),
       ...(a.heardFrom?.size ? { heardFrom: [...a.heardFrom] } : {}),
       ...(a.heardFromMembers?.size
@@ -477,8 +476,7 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
         privileged: a.info.privileged ?? false,
         ...accessFields(a.info),
         ...spawnTreeFields(a.info),
-        ...(a.info.autoHandoff === false ? { autoHandoff: false } : {}),
-        ...persistedAutoHandoffTokens(a.info.autoHandoffTokens),
+        ...persistedAgentSettings(a.info),
       };
     }
     saveAgentHistory(history);

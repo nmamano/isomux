@@ -4,6 +4,7 @@ import type { RoomPet } from "../../shared/pets.ts";
 import type { RoomSkin } from "../../shared/room-skins.ts";
 import type { RoomDecor } from "../../shared/room-decor.ts";
 import type { AgentAccess } from "../../shared/agent-access.ts";
+import type { AgentVoiceNames } from "../../shared/voice.ts";
 import { join } from "path";
 import { readFileSync, existsSync } from "fs";
 import type {
@@ -82,6 +83,8 @@ export interface PersistedAgent {
   // Its token trigger. Written only off the default; absent reads as
   // AUTO_HANDOFF_DEFAULT_TOKENS.
   autoHandoffTokens?: number;
+  // The agent's own voice (AgentInfo.voiceNames). Written only with a name.
+  voiceNames?: AgentVoiceNames;
   // The pending resume after a usage limit, epoch ms (server/limit-resume.ts).
   // Absent when none is pending.
   limitResumeAt?: number;
@@ -412,6 +415,8 @@ export interface AgentHistoryEntry {
   autoHandoff?: boolean;
   // Its token trigger, snapshotted the same way. Absent ⇒ the default.
   autoHandoffTokens?: number;
+  // AgentInfo.voiceNames, so a revived agent keeps its voice.
+  voiceNames?: AgentVoiceNames;
   // Resume-after-usage-limit switch, snapshotted like autoHandoff. Absent ⇒ on.
   limitResume?: boolean;
 }
