@@ -7,7 +7,6 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  writeFileSync,
 } from "fs";
 import { open } from "fs/promises";
 import { basename, dirname, join } from "path";
@@ -28,6 +27,7 @@ import {
   hashCodexSafetyHookSources,
 } from "./safety-hook-build.ts";
 import { getCodexPinnedVersion } from "../../engine-binaries.ts";
+import { writeSyncedFileSync } from "../../persistence/base.ts";
 
 // The installed hook. In split mode it is in the share, where the agent user
 // can run it and cannot change it (design section 3.1.1); the golden copy
@@ -332,7 +332,7 @@ function isCurrentOwnedMatcher(
 
 function atomicWriteText(path: string, text: string, mode = 0o600): void {
   const temporary = `${path}.new-${process.pid}-${randomUUID()}`;
-  writeFileSync(temporary, text, { mode });
+  writeSyncedFileSync(temporary, text, mode);
   renameSync(temporary, path);
 }
 

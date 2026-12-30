@@ -5,17 +5,14 @@
 
 import {
   accessSync,
-  chmodSync,
   constants as fsConstants,
   lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmdirSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import type {
@@ -29,6 +26,7 @@ import type {
 import { MOVE_IN_DIR } from "./office-move.ts";
 import { createMoveFolderScope, type MoveScope } from "./office-move-scope.ts";
 import { removeMoveTree } from "./office-move-stage.ts";
+import { atomicWriteFileSync } from "./persistence/base.ts";
 
 export type {
   MoveInFolderBlock,
@@ -315,17 +313,13 @@ export function readMoveInOutside(home: string): MoveInOutsideRecord {
   return { staged: [], created: [] };
 }
 
-/** Writes the record (tmp + rename, 0600). */
+/** Writes the record (atomicWriteFileSync, 0600). */
 export function writeMoveInOutside(
   home: string,
   record: MoveInOutsideRecord,
 ): void {
-  const file = recordFile(home);
   mkdirSync(join(home, MOVE_IN_DIR), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.tmp`;
-  writeFileSync(tmp, JSON.stringify(record), { mode: 0o600 });
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, file);
+  atomicWriteFileSync(recordFile(home), JSON.stringify(record), 0o600);
 }
 
 /** Removes the `.isomux-move-in` of every recorded folder not in `keep`,

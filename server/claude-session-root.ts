@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   claudeProjectDir,
@@ -11,8 +12,14 @@ import { LocalizedError } from "./localized-error.ts";
 import { hostForEnv } from "./member-hosts.ts";
 import { hasMemberOsUser } from "./member-os-users.ts";
 import { memberOfficeFolder } from "./provider-folders.ts";
+import { sessionStoreDir } from "./engine-session-store.ts";
+import { isSafeId } from "./safe-id.ts";
 
 type Env = Record<string, string | undefined>;
+
+// No folder the office knows holds the session: a resume cannot work.
+export class ClaudeSessionMissingError extends LocalizedError {}
+
 export function claudeConfigRoot(env: Env = process.env): string {
   return resolve(
     env?.CLAUDE_CONFIG_DIR || join(hostForEnv(env).home(), ".claude"),
@@ -22,6 +29,9 @@ export function claudeConfigRoot(env: Env = process.env): string {
 // Only exact owned ids are checked. No native project directory is enumerated.
 // Existing pins win even if their file is missing; never change accounts to
 // recover a pinned session. Legacy discovery checks the current root first.
+// With `agentId`, a session that only the office's own store holds
+// (server/engine-session-store.ts) belongs in the current root: the step
+// before the engine starts puts its files back there.
 //
 // An isolated member (own OS user): this sync path never reads a file. A pin
 // counts only when it is one of the member's roots
@@ -34,6 +44,7 @@ export function resolveClaudeSessionRoot(
   currentEnv: Env | undefined,
   pinned: string | undefined,
   userId: string | null,
+  agentId?: string,
 ): string {
   if (hasMemberOsUser(userId)) {
     if (
@@ -55,6 +66,19 @@ export function resolveClaudeSessionRoot(
     if (claudeSessionFileExists(cwd, sessionId, { CLAUDE_CONFIG_DIR: root }))
       return root;
   }
+  // The store holds the transcript by its name in the project folder.
+  if (
+    agentId &&
+    isSafeId(agentId) &&
+    isSafeId(sessionId) &&
+    existsSync(
+      join(
+        sessionStoreDir(hostForEnv(currentEnv).agentRoot(), agentId, sessionId),
+        `${sessionId}.jsonl`,
+      ),
+    )
+  )
+    return roots[0];
   missing(sessionId, cwd, roots);
 }
 
@@ -109,7 +133,7 @@ export async function resolveClaudeSessionRootOnHost(
 }
 
 function missing(sessionId: string, cwd: string, roots: string[]): never {
-  throw new LocalizedError(
+  throw new ClaudeSessionMissingError(
     msg("systemEntries.claudeSession.missing", {
       session: sessionId.slice(0, 8),
       // Only the text of the message: a throw here would hide the error.

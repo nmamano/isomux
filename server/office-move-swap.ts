@@ -29,7 +29,6 @@ import {
   rmSync,
   statSync,
   utimesSync,
-  writeFileSync,
   type Dirent,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -59,6 +58,7 @@ import { pauseCopiedOffice } from "./office-copy-pause.ts";
 import { copyKeepsFresh } from "./office-copy-scope.ts";
 import type { CopySetup } from "./office-copy-setup.ts";
 import type { MoveInReport, MoveInReportInput } from "../shared/office-move.ts";
+import { atomicWriteFileSync } from "./persistence/base.ts";
 
 /** The swap file, in the move-in folder (MOVE_IN_DIR). */
 export const MOVE_IN_SWAP_FILE = "swap.json";
@@ -533,10 +533,7 @@ export async function checkMoveInSwap(
 // ---- swap.json ----
 
 function writeAtomic(path: string, text: string): void {
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, text, { mode: 0o600 });
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, path);
+  atomicWriteFileSync(path, text, 0o600);
 }
 
 /** Writes swap.json (atomic, 0600). */

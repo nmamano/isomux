@@ -37,6 +37,15 @@ the server logs it and boots with one empty room. To recover, stop the service,
 then repair the JSON in that file and move it back over `agents.json`, or
 restore `agents.json` from a backup.
 
+A malformed `logs/<agent>/sessions.json` (the list of an agent's conversations)
+repairs itself, at the boot or when the agent next starts or resumes a
+conversation. The server keeps it as `sessions.json.corrupt-<timestamp>`, builds
+a new list from the transcripts beside it, and says so once in the chat. The new
+list has no topics, summaries, usage, branch links, folders, account folders or
+earlier managers. To get them back, stop the service and restore the file from a
+backup. A `sessions.json` that cannot be read for another reason (permissions)
+stays as it is, and the agent cannot resume until it is readable.
+
 ## What the daily backup is
 
 `server/backup.ts` copies the office state once a day by default. It omits persisted

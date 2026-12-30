@@ -18,11 +18,9 @@
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
-  chmodSync,
   existsSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -67,6 +65,7 @@ export type {
   MoveOfficeUnit,
 } from "../shared/office-move.ts";
 import type { MoveMember } from "./office-move-members.ts";
+import { atomicWriteFileSync } from "./persistence/base.ts";
 
 /** The backup copy that a copy pairing serves: its folder name and the id in
  *  its marker. In the state, so a restart keeps it from the prune. */
@@ -289,10 +288,7 @@ function readStateFile(stateRoot: string): MoveState | null {
 
 function writeMoveState(stateRoot: string, state: MoveState): void {
   const path = join(stateRoot, MOVE_STATE_FILE);
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(state)}\n`, { mode: 0o600 });
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, path);
+  atomicWriteFileSync(path, `${JSON.stringify(state)}\n`, 0o600);
 }
 
 function sha256(s: string): string {

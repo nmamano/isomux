@@ -11,13 +11,14 @@
 //   chats/      - each chat's recent messages (chat-log.ts)
 // Files are 0600 and written atomically.
 
-import { readFileSync, renameSync, writeFileSync } from "fs";
+import { readFileSync, renameSync } from "fs";
 import { join } from "path";
 import {
   normaliseWhatsAppPrefix,
   type WhatsAppRoute,
 } from "../../shared/whatsapp.ts";
 import { ensureMemberDir, memberDir } from "./store.ts";
+import { writeSyncedFileSync } from "../persistence/base.ts";
 
 export const WHATSAPP_ID_RING_MAX = 500;
 const ROUTES_FILE = "routes.json";
@@ -43,7 +44,7 @@ function writeJson(
 ): void {
   const dir = ensureMemberDir(stateRoot, userId);
   const tmp = join(dir, `${name}.tmp`);
-  writeFileSync(tmp, JSON.stringify(value) + "\n", { mode: 0o600 });
+  writeSyncedFileSync(tmp, JSON.stringify(value) + "\n", 0o600);
   renameSync(tmp, join(dir, name));
 }
 

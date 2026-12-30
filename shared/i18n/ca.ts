@@ -5750,6 +5750,8 @@ Coses que pots fer per ell:
     "No s'ha pogut llegir l'habilitat de projecte /{name} de la carpeta d'aquest agent.",
   "systemEntries.usageNotSaved":
     "No es pot llegir ni desar l'ús d'aquesta conversa: {error}",
+  "systemEntries.sessionListRebuilt":
+    "La llista de converses d'aquest agent estava malmesa. Isomux l'ha reconstruïda i ha conservat els missatges, però s'han perdut els títols, els resums, l'ús, els enllaços entre branques i les carpetes. Les converses anteriors s'obren ara a la carpeta actual de l'agent.",
   "systemEntries.folderNotAllowed":
     "Aquest agent no es pot iniciar a la seva carpeta. {reason}",
   "systemEntries.resumeFolderNotAllowed":

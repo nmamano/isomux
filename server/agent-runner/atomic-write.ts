@@ -3,7 +3,7 @@
 // target by rename. Used by AgentFs.writeText's `atomic` option, on the
 // office host and in the agent runner.
 import { randomBytes } from "crypto";
-import { chmod, rename, rm, writeFile } from "fs/promises";
+import { open, rename, rm } from "fs/promises";
 import { basename, dirname, join } from "path";
 
 export async function writeFileAtomic(
@@ -16,9 +16,16 @@ export async function writeFileAtomic(
     `.${basename(path)}.${randomBytes(6).toString("hex")}.tmp`,
   );
   try {
-    await writeFile(temp, data, { mode, flag: "wx" });
-    // The umask may have taken bits of `mode` away.
-    await chmod(temp, mode);
+    const file = await open(temp, "wx", mode);
+    try {
+      // The umask may have taken bits of `mode` away.
+      await file.chmod(mode);
+      await file.writeFile(data);
+      // Before the rename: see writeSyncedFileSync (server/persistence/base.ts).
+      await file.sync();
+    } finally {
+      await file.close();
+    }
     await rename(temp, path);
   } catch (err) {
     await rm(temp, { force: true }).catch(() => {});

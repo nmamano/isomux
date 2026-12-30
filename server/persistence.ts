@@ -15,6 +15,8 @@ export {
 export {
   sessionsMapPath,
   readSessionsMap,
+  recoverSessionsMap,
+  sessionsMapUnreadable,
   readSessionsMapOf,
   readSessionCwds,
   loadSessionsMap,

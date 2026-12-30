@@ -19,13 +19,11 @@
 
 import { Database } from "bun:sqlite";
 import {
-  chmodSync,
   existsSync,
   readFileSync,
   renameSync,
   rmSync,
   statSync,
-  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import type { CopyOwner, CopyPaused } from "../shared/office-copy.ts";
@@ -43,6 +41,7 @@ import {
 } from "./member-os-users.ts";
 import { refuseWaitingInCopy } from "./messaging/message-log.ts";
 import type { CopySetup } from "./office-copy-setup.ts";
+import { atomicWriteFileSync } from "./persistence/base.ts";
 import { createSecretStore } from "./secret-store.ts";
 
 /** In the state root (0600), names only. The page's rows come from it. */
@@ -292,8 +291,5 @@ function edit(path: string, change: (content: unknown) => void): void {
 }
 
 function replace(path: string, content: string, mode: number): void {
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, `${content}\n`, { mode });
-  chmodSync(tmp, mode);
-  renameSync(tmp, path);
+  atomicWriteFileSync(path, `${content}\n`, mode);
 }

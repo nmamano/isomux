@@ -64,6 +64,19 @@ async function seedTranscripts(
         join(srv.stateRoot, "logs", agent.id, `${agent.lastSessionId}.jsonl`),
         lines.join("\n") + "\n",
       );
+      // The account folder of the session. Without it the office looks for
+      // the engine's own file, which no test writes, and a message would drop
+      // the session and clear the chat.
+      writeFileSync(
+        join(srv.stateRoot, "logs", agent.id, "sessions.json"),
+        JSON.stringify({
+          [agent.lastSessionId]: {
+            topic: null,
+            lastModified: 1,
+            claudeConfigDir: join(srv.stateRoot, "claude"),
+          },
+        }),
+      );
     }
   }
   writeFileSync(path, JSON.stringify(rooms));

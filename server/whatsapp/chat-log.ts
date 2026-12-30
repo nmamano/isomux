@@ -6,14 +6,7 @@
 // last lines. Files are 0600 and written atomically; nothing is written when
 // the member's directory is gone (an unlink).
 
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "fs";
 import { join } from "path";
 import { APP_MESSAGE_MAX_CHARS } from "../app-message-limits.ts";
 import { cutTo, escapedLength } from "../messaging/block-json.ts";
@@ -24,6 +17,7 @@ import {
   type WhatsAppMessageKind,
 } from "./protocol.ts";
 import { memberDir } from "./store.ts";
+import { writeSyncedFileSync } from "../persistence/base.ts";
 
 export const WHATSAPP_CHAT_LOG_MAX = 100;
 export const CHAT_LOG_FILE_NAME_MAX = 200;
@@ -151,7 +145,7 @@ export function openChatLog(
     if (!valid || !existsSync(dir)) return;
     mkdirSync(join(dir, CHATS_DIR), { recursive: true, mode: 0o700 });
     const tmp = `${file}.tmp`;
-    writeFileSync(tmp, JSON.stringify(lines) + "\n", { mode: 0o600 });
+    writeSyncedFileSync(tmp, JSON.stringify(lines) + "\n", 0o600);
     renameSync(tmp, file);
   }
 

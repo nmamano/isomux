@@ -70,6 +70,7 @@ import {
 import { isSafeId } from "./safe-id.ts";
 import {
   backfillSessionEngineConfigs,
+  recoverSessionsMap,
   ensureSessionClaudeConfigDir,
   getSessionClaudeConfigDir,
   loadLogWithAncestors,
@@ -291,6 +292,9 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
     // boot restore. Interactive spawn/edit applies the stricter mismatch guard.
     const { modelFamily, permissionMode, effort, codexSandbox } =
       resolveAgentEngineSettings(agentType, p);
+    // Before the first reader of the list: a damaged one would hide the
+    // account folder and the other sessions of this agent.
+    const listRebuilt = recoverSessionsMap(p.id, p.lastSessionId ?? null);
     // Tag any pre-feature sessions (no stored engine) with this agent's current
     // engine before it can switch. Runs once per agent at boot/revive; at this
     // point current-engine == the engine every existing session ran under, so a
@@ -321,6 +325,7 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
             restoreEnv,
             getSessionClaudeConfigDir(p.id, p.lastSessionId),
             userId,
+            p.id,
           );
           if (claudeSessionRootIsPinnable(userId))
             ensureSessionClaudeConfigDir(p.id, p.lastSessionId, root);
@@ -342,6 +347,8 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       } catch {
         // Preserve the previous indeterminate rule: let the backend attempt
         // the resume and surface a precise error instead of silently dropping.
+        // A Claude session that no folder holds is dropped at the wake
+        // (pickAutoResumeSessionId); until then the chat shows its history.
         resumeSessionId = p.lastSessionId;
       }
     }
@@ -608,6 +615,9 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       console.log(
         `[resume] agent ${p.id}: its process ended before it reported a session; sending its ${resent} message(s) again`,
       );
+
+    if (listRebuilt)
+      addLogEntry(p.id, "system", msg("systemEntries.sessionListRebuilt"));
 
     // A Claude or Codex agent stored with no model came back on its engine's
     // default (resolveAgentEngineSettings): say so once, after the chat

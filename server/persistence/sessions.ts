@@ -14,7 +14,13 @@ import {
   sessionIdOfTranscript,
   type TranscriptFile,
 } from "../transcript-files.ts";
-import { mkdirSync, readFileSync, existsSync, readdirSync } from "fs";
+import {
+  mkdirSync,
+  readFileSync,
+  existsSync,
+  readdirSync,
+  renameSync,
+} from "fs";
 import type { AgentInfo, LogEntry } from "../../shared/types.ts";
 import { errMessage } from "../../shared/errors.ts";
 import { isSafeId, requireSafeId, type SafeId } from "../safe-id.ts";
@@ -25,7 +31,12 @@ import {
   storedTopic,
 } from "../stored-session-text.ts";
 import type { PersistedUsage } from "./agents.ts";
-import { agentLogDir, atomicWriteFileSync, LOGS_DIR } from "./base.ts";
+import {
+  agentLogDir,
+  atomicWriteFileSync,
+  LOGS_DIR,
+  quarantineCorruptFile,
+} from "./base.ts";
 
 // Per-session metadata storage: ~/.isomux/logs/<agentId>/sessions.json.
 // What each usage field adds to the totals: session-usage.ts.
@@ -95,13 +106,125 @@ export function sessionsMapPath(agentId: string): string {
   return join(agentLogDir(requireSafeId(agentId)), "sessions.json");
 }
 
+// Throws on content that is no sessions map: the file is damaged.
+function parseSessionsMap(text: string): SessionsMap {
+  const map: unknown = JSON.parse(text);
+  if (!map || typeof map !== "object" || Array.isArray(map))
+    throw new Error("not a map of sessions");
+  return map as SessionsMap;
+}
+
 // The agent's sessions map. A missing file is {}; any other read or parse
 // error throws. Every write reads through this one: a write after a failed
-// read would save a map without the agent's other sessions.
+// read would save a map without the agent's other sessions. A damaged file
+// stays as it is until recoverSessionsMap.
 export function readSessionsMap(agentId: string): SessionsMap {
   const filePath = sessionsMapPath(agentId);
   if (!existsSync(filePath)) return {};
-  return JSON.parse(readFileSync(filePath, "utf-8")) as SessionsMap;
+  return parseSessionsMap(readFileSync(filePath, "utf-8"));
+}
+
+// True when the agent has a sessions map that cannot be read now (permissions,
+// too many open files). What loadSessionsMap leaves out is then unknown, not
+// absent. A missing or damaged file is not unreadable.
+export function sessionsMapUnreadable(agentId: string): boolean {
+  if (!isSafeId(agentId)) return false;
+  try {
+    readFileSync(sessionsMapPath(agentId));
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+}
+
+// The engine that made a session id, by its shape; undefined for another one.
+function engineOfSessionId(
+  sessionId: string,
+): AgentInfo["agentType"] | undefined {
+  if (sessionId.startsWith("ses_")) return "opencode";
+  const version =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-([0-9a-f])[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/i.exec(
+      sessionId,
+    )?.[1];
+  return version === "4" ? "claude" : version === "7" ? "codex" : undefined;
+}
+
+// An entry for each transcript in the agent's folder, with what the files can
+// tell. The current session gets no engine: the agent's record knows it, and
+// the caller's backfillSessionEngineConfigs sets it.
+function sessionsMapFromTranscripts(
+  agentDir: string,
+  currentSessionId: string | null,
+): SessionsMap {
+  const map: SessionsMap = {};
+  for (const name of readdirSync(agentDir)) {
+    const sessionId = sessionIdOfTranscript(name)?.sessionId;
+    if (!sessionId || Object.hasOwn(map, sessionId)) continue;
+    const file = resolveTranscript(agentDir, sessionId);
+    if (!file) continue;
+    const agentType =
+      sessionId === currentSessionId ? undefined : engineOfSessionId(sessionId);
+    map[sessionId] = {
+      topic: null,
+      firstUserMessage: readLegacySessionPreview(file),
+      lastModified: Bun.file(file.path).lastModified,
+      ...(agentType ? { agentType } : {}),
+    };
+  }
+  return map;
+}
+
+// Sets a damaged sessions.json aside and starts a new one from the agent's
+// transcripts. True only when it did; the caller then runs
+// backfillSessionEngineConfigs and says so in the chat. False when the file is
+// missing or fine, cannot be read for another reason, or the new list could
+// not be made or saved. The damaged file is then still in its place, so the
+// next start tries again: a missing one would read as an empty list. For the
+// same reason the transcripts are read first, which can take seconds.
+export function recoverSessionsMap(
+  agentId: string,
+  currentSessionId: string | null,
+): boolean {
+  // No agent with such an id has a log folder.
+  if (!isSafeId(agentId)) return false;
+  const filePath = sessionsMapPath(agentId);
+  let text: string;
+  try {
+    text = readFileSync(filePath, "utf-8");
+  } catch {
+    return false;
+  }
+  let damage: unknown;
+  try {
+    parseSessionsMap(text);
+    return false;
+  } catch (err) {
+    damage = err;
+  }
+  let aside: string | null = null;
+  try {
+    const map = sessionsMapFromTranscripts(
+      agentLogDir(agentId),
+      currentSessionId,
+    );
+    aside = quarantineCorruptFile(filePath, damage);
+    if (!aside) return false;
+    saveSessionsMap(agentId, map);
+    console.error(
+      `Rebuilt the sessions map of ${agentId} from ${Object.keys(map).length} transcripts; the damaged file is ${aside}`,
+    );
+    return true;
+  } catch (err) {
+    console.error(`Failed to rebuild the sessions map of ${agentId}:`, err);
+    if (aside) {
+      try {
+        renameSync(aside, filePath);
+      } catch (backErr) {
+        console.error(`Failed to put back ${filePath}:`, errMessage(backErr));
+      }
+    }
+    return false;
+  }
 }
 
 // For a plan that must see every session (a member or agent move): the

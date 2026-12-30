@@ -19,6 +19,9 @@ import {
 import { translatorFor } from "../shared/i18n/translate.ts";
 import { renderLogText } from "../shared/i18n/log-message.ts";
 import { LocalizedError } from "./localized-error.ts";
+import { officeAgentHost } from "./agent-host.ts";
+import { sessionStoreDir } from "./engine-session-store.ts";
+import { requireSafeId } from "./safe-id.ts";
 
 afterEach(clearTestManagedOfficeEnv);
 function fixture() {
@@ -81,6 +84,39 @@ it("keeps legacy metadata compatible, stamps the launch root once, and keeps it 
   expect(JSON.stringify(listAgentSessions(f.user))).not.toContain(
     "claudeConfigDir",
   );
+});
+// Claude deletes old transcripts by its own rules; the office's link to one
+// (server/engine-session-store.ts) then holds the only copy, and the step
+// before the engine starts puts it back in the root this answers.
+// MUTANT: the store is not asked, is asked before the folders, or is asked
+// for any agent.
+it("a session that only the agent's own store holds belongs in the current root", () => {
+  const f = fixture(),
+    agent = `agent-${f.user}`;
+  const find = (agentId?: string) =>
+    resolveClaudeSessionRoot(
+      f.session,
+      f.cwd,
+      { CLAUDE_CONFIG_DIR: f.current },
+      undefined,
+      f.user,
+      agentId,
+    );
+  const store = sessionStoreDir(
+    officeAgentHost().agentRoot(),
+    requireSafeId(agent),
+    requireSafeId(f.session),
+  );
+  mkdirSync(store, { recursive: true });
+  // Its folder alone is no transcript.
+  expect(() => find(agent)).toThrow(LocalizedError);
+  writeFileSync(join(store, `${f.session}.jsonl`), "{}\n");
+  expect(find(agent)).toBe(f.current);
+  expect(() => find("agent-other")).toThrow(LocalizedError);
+  expect(() => find()).toThrow(LocalizedError);
+  // A folder that holds the transcript wins.
+  f.write(f.office);
+  expect(find(agent)).toBe(f.office);
 });
 it("missing legacy files name all checked paths without checking another user's home", () => {
   const f = fixture();

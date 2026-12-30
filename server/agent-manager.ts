@@ -41,7 +41,10 @@ import type { AuditActor } from "../shared/audit.ts";
 import type { PagerEntry, PagerSource } from "../shared/types.ts";
 import type { PagerRaiseFields } from "./pager-compat.ts";
 import { createTaskStore } from "./task-store.ts";
-import { claudeConfigRoot } from "./claude-session-root.ts";
+import {
+  ClaudeSessionMissingError,
+  claudeConfigRoot,
+} from "./claude-session-root.ts";
 import {
   BACKGROUND_HOLD_MS,
   ENGINE_TURN_GRACE_MS,
@@ -147,6 +150,9 @@ import {
   stampSessionManagers,
   getSessionEngineConfig,
   stampSessionEngineConfig,
+  backfillSessionEngineConfigs,
+  recoverSessionsMap,
+  sessionsMapUnreadable,
   type SessionEngineConfig,
   rollSessionUsageOnResume,
   setRestoredResumeCost,
@@ -6559,7 +6565,9 @@ export function createAgentManager(deps: ManagerDeps) {
   //
   // The backend owns the storage fact; this caller owns the silent policy. A
   // missing or empty stored session starts fresh, while an inspection failure
-  // keeps the id so the backend can surface the more precise error.
+  // keeps the id so the backend can surface the more precise error. A Claude
+  // session that was not found is no missing one while the sessions map cannot
+  // be read: the map can name the folder that holds it.
   //
   // Pure: does NOT mutate managed or logCache. The call site decides when to
   // clear stale UI state (logCache, managed.sessionManager.sessionId) in tandem with the
@@ -6582,8 +6590,11 @@ export function createAgentManager(deps: ManagerDeps) {
       ) {
         return null;
       }
-    } catch {
-      return candidate;
+    } catch (err) {
+      return err instanceof ClaudeSessionMissingError &&
+        !sessionsMapUnreadable(managed.info.id)
+        ? null
+        : candidate;
     }
     return candidate;
   }
@@ -6695,7 +6706,9 @@ export function createAgentManager(deps: ManagerDeps) {
             environmentKey: environmentSourceKeyForUserId(managed.info.userId),
           },
         );
-      } catch {}
+      } catch (err) {
+        if (err instanceof ClaudeSessionMissingError) state = "missing";
+      }
     }
     const cleared = clearStaleAutoResumeState(agentId, managed);
     const resent = requeueUnsavedDelivery(agentId, managed, sessionId, false);
@@ -7021,14 +7034,22 @@ export function createAgentManager(deps: ManagerDeps) {
       // A host that cannot read it answers null: the CLI cannot resume from
       // it either.
       const claude = managed.info.agentType === "claude";
-      rollSessionUsageOnResume(
-        managed.info.id,
-        resumeSessionId,
-        claude ? "last-reported" : null,
-      );
+      const roll = () =>
+        rollSessionUsageOnResume(
+          managed.info.id,
+          resumeSessionId,
+          claude ? "last-reported" : null,
+        );
+      try {
+        roll();
+      } catch (err) {
+        // A list damaged since the boot, or one the boot could not repair.
+        if (!repairSessionListAndSay(managed)) throw err;
+        roll();
+      }
       if (claude) {
-        const roll = Symbol(resumeSessionId);
-        managed.restoredCostRoll = roll;
+        const run = Symbol(resumeSessionId);
+        managed.restoredCostRoll = run;
         const agentId = managed.info.id;
         // A runner answers at each spawn with a resume step; an answer after
         // the run's first report changes nothing (setRestoredResumeCost).
@@ -7036,11 +7057,15 @@ export function createAgentManager(deps: ManagerDeps) {
         // roll's: out of resumeSession on the office host; on a runner host
         // the runner child is killed and its start fails.
         onRestoredCost = (restoredCostUSD) => {
-          if (restoredCostUSD === null || managed.restoredCostRoll !== roll)
+          if (restoredCostUSD === null || managed.restoredCostRoll !== run)
             return;
           setRestoredResumeCost(agentId, resumeSessionId, restoredCostUSD);
         };
       }
+    } else {
+      // A damaged list cannot save the folder of the new session, and its
+      // next start then looks for a file that the engine may not have yet.
+      repairSessionListAndSay(managed);
     }
     const opts: CreateSessionOptions = {
       isolation,
@@ -8999,6 +9024,7 @@ export function createAgentManager(deps: ManagerDeps) {
         const switchedSession = picked.sessionId !== prevResumeSessionId;
         dropBackendHold(managed);
         const hold = switchedSession ? holdQueue(managed) : null;
+        const sayListRebuilt = repairSessionListForSwitch(managed);
         try {
           // cwd is a property of the session: restore the picked session's cwd
           // before spawning (transactional - rolled back if the resume fails).
@@ -9053,6 +9079,7 @@ export function createAgentManager(deps: ManagerDeps) {
                 managed,
                 carryQueue(agentId, managed),
               );
+            sayListRebuilt();
             updateState(agentId, "waiting_for_response");
             // A resumed conversation with no topic fills it now, not at the
             // next message.
@@ -9082,6 +9109,7 @@ export function createAgentManager(deps: ManagerDeps) {
           }
           if (steps.failed) throw steps.failed.err;
         } catch (err) {
+          sayListRebuilt();
           emitEphemeralLog(
             agentId,
             "error",
@@ -11118,19 +11146,61 @@ export function createAgentManager(deps: ManagerDeps) {
       emit(event);
   }
 
+  function currentEngine(managed: ManagedAgent): SessionEngineConfig {
+    return {
+      agentType: managed.info.agentType,
+      modelFamily: managed.info.modelFamily,
+      effort: managed.info.effort,
+      permissionMode: managed.info.permissionMode,
+      codexSandbox: managed.info.codexSandbox,
+    };
+  }
+
   // Record the agent's current engine config as the config of one session.
   function stampCurrentEngine(
     agentId: string,
     managed: ManagedAgent,
     sessionId: string,
   ) {
-    stampSessionEngineConfig(agentId, sessionId, {
-      agentType: managed.info.agentType,
-      modelFamily: managed.info.modelFamily,
-      effort: managed.info.effort,
-      permissionMode: managed.info.permissionMode,
-      codexSandbox: managed.info.codexSandbox,
-    });
+    stampSessionEngineConfig(agentId, sessionId, currentEngine(managed));
+  }
+
+  // Rebuilds a damaged session list. True when it did: the caller says so in
+  // the chat (systemEntries.sessionListRebuilt). Call it before the agent's
+  // engine changes: the sessions whose id does not tell their engine get the
+  // agent's.
+  function repairSessionList(managed: ManagedAgent): boolean {
+    const { id } = managed.info;
+    if (!recoverSessionsMap(id, managed.sessionManager.sessionId)) return false;
+    backfillSessionEngineConfigs(id, currentEngine(managed));
+    return true;
+  }
+
+  // The same, with the line in the chat.
+  function repairSessionListAndSay(managed: ManagedAgent): boolean {
+    if (!repairSessionList(managed)) return false;
+    addLogEntry(
+      managed.info.id,
+      "system",
+      msg("systemEntries.sessionListRebuilt"),
+    );
+    return true;
+  }
+
+  // repairSessionList for a switch to another conversation, which reads its
+  // folder and engine from the list. The returned function adds the line, once:
+  // after the replay, which would clear it, or when the switch failed.
+  function repairSessionListForSwitch(managed: ManagedAgent): () => void {
+    let rebuilt = repairSessionList(managed);
+    return () => {
+      if (!rebuilt) return;
+      rebuilt = false;
+      addLogEntry(
+        managed.info.id,
+        "system",
+        msg("systemEntries.sessionListRebuilt"),
+      );
+    };
   }
 
   // Engine, model, and effort are properties of the session, mirroring cwd.
@@ -11337,6 +11407,7 @@ export function createAgentManager(deps: ManagerDeps) {
     const switchedSession = sessionId !== prevResumeSessionId;
     dropBackendHold(managed);
     const hold = switchedSession ? holdQueue(managed) : null;
+    const sayListRebuilt = repairSessionListForSwitch(managed);
 
     try {
       // Before the folder and the engine below change.
@@ -11417,6 +11488,7 @@ export function createAgentManager(deps: ManagerDeps) {
             }),
           );
         addQueueCarriedLine(agentId, managed, carried);
+        sayListRebuilt();
 
         // No topic: fill it now, as the /resume two-step flow above does.
         maybeFillTopic(agentId, managed);
@@ -11446,6 +11518,7 @@ export function createAgentManager(deps: ManagerDeps) {
       }
       if (steps.failed) throw steps.failed.err;
     } catch (err) {
+      sayListRebuilt();
       addLogEntry(
         agentId,
         "error",

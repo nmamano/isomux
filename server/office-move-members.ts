@@ -16,10 +16,8 @@ import {
   lstatSync,
   openSync,
   readFileSync,
-  renameSync,
   rmSync,
   statfsSync,
-  writeFileSync,
   writeSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, normalize } from "node:path";
@@ -50,6 +48,7 @@ import {
   type UnitRestoreResult,
   type UnitRunner,
 } from "./office-move-units.ts";
+import { atomicWriteFileSync } from "./persistence/base.ts";
 
 export type { MoveMemberBlock, MoveMemberInfo } from "../shared/office-move.ts";
 
@@ -844,10 +843,7 @@ export function writeMemberUnitsRecord(
   records: MoveMemberUnits[],
 ): void {
   const path = join(stateRoot, MOVE_MEMBER_UNITS_FILE);
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(records)}\n`, { mode: 0o600 });
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, path);
+  atomicWriteFileSync(path, `${JSON.stringify(records)}\n`, 0o600);
 }
 
 export function readMemberUnitsRecord(stateRoot: string): MoveMemberUnits[] {

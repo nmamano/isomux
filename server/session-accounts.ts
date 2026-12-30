@@ -250,6 +250,7 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
         base,
         getSessionClaudeConfigDir(managed.info.id, sessionId),
         managed.info.userId,
+        managed.info.id,
       );
       if (claudeSessionRootIsPinnable(managed.info.userId))
         ensureSessionClaudeConfigDir(managed.info.id, sessionId, root);

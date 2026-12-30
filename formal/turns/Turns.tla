@@ -175,7 +175,9 @@ Request(st, q, wq) ==
 
 \* pickAutoResumeSessionId with dropUnresumableSession: the stored session
 \* is resumed unless inspectStoredSession reads its file as empty. An
-\* absent file reads as durable (its path is computed).
+\* absent file reads as durable (its path is computed). An unpinned Claude
+\* session that no folder and no store holds is dropped at the pick too: the
+\* steps are those of GoneFail, so Drops leaves it out.
 Drops(s) == s # NoSid /\ file[s] = "empty" /\ conv[s] = {} /\ ~Bug("noDropEmpty")
 
 \* What continues a turn of the old conversation goes with it: a queued wake

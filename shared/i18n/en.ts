@@ -5586,6 +5586,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The project skill /{name} could not be read from this agent's folder.",
   "systemEntries.usageNotSaved":
     "Cannot read or save the usage of this conversation: {error}",
+  "systemEntries.sessionListRebuilt":
+    "This agent's conversation list was damaged. Isomux rebuilt it and kept the messages, but titles, summaries, usage, branch links and folders are lost. Older conversations now open in the agent's current folder.",
   "systemEntries.folderNotAllowed":
     "This agent cannot start in its folder. {reason}",
   "systemEntries.resumeFolderNotAllowed":

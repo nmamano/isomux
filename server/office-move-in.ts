@@ -45,7 +45,6 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  writeFileSync,
   writeSync,
 } from "node:fs";
 import { userInfo } from "node:os";
@@ -111,6 +110,7 @@ import {
   type MoveStageCheck,
   type MoveStageItem,
 } from "./office-move-stage.ts";
+import { atomicWriteFileSync } from "./persistence/base.ts";
 
 export { MOVE_IN_STATE_FILE };
 export { checkMoveInFresh, type MoveInFreshInput };
@@ -993,10 +993,7 @@ export function createMoveIn(deps: MoveInDeps): MoveIn {
       rmSync(stateFile, { force: true });
       return;
     }
-    const tmp = `${stateFile}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(next)}\n`, { mode: 0o600 });
-    chmodSync(tmp, 0o600);
-    renameSync(tmp, stateFile);
+    atomicWriteFileSync(stateFile, `${JSON.stringify(next)}\n`, 0o600);
   };
 
   /** The live pass of the state now (phases preflight and confirm only). */

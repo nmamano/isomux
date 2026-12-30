@@ -29,13 +29,7 @@ import { recordAudit, type AuditWrite } from "./audit-store.ts";
 // deterministic timestamps and a temp dir, while production uses the default
 // singleton against the real STATE_ROOT. Server-only; never reached by the bundle.
 
-import {
-  appendFileSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-  renameSync,
-} from "fs";
+import { appendFileSync, mkdirSync, readFileSync, renameSync } from "fs";
 import { dirname, join } from "path";
 import { STATE_ROOT } from "./config.ts";
 import { versionOf } from "../shared/blob-version.ts";
@@ -43,6 +37,7 @@ import type { MemoryItem, MemoryScope } from "../shared/types.ts";
 import { injectedMemorySize } from "../shared/memory-size.ts";
 import { MEMORY_CAPS } from "../shared/memory-caps.ts";
 import { isSafeId, type SafeId } from "./safe-id.ts";
+import { writeSyncedFileSync } from "./persistence/base.ts";
 
 function nowIsoUtc(): string {
   return new Date().toISOString();
@@ -378,7 +373,7 @@ export function createMemoryStore(deps: MemoryStoreDeps = {}): MemoryStore {
     const path = filePath(input.scope, input.scopeId);
     mkdirSync(dirname(path), { recursive: true });
     const tmp = `${path}.tmp`;
-    writeFileSync(tmp, content);
+    writeSyncedFileSync(tmp, content);
     renameSync(tmp, path);
     const version = versionOf(content);
     logOp({

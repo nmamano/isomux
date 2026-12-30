@@ -16,7 +16,7 @@
     {
       "path": "server/messaging/posted.ts",
       "symbols": {
-        "createPostedStore": "d588bbb4dd700d4622cbe571ede719e8eb05cf016ae1ebf7fffec0643fa8e1de"
+        "createPostedStore": "6a64146c1500d458a23cc3ccc05d6a0d8fbeb2fbad240fef6d198acb7137323c"
       }
     },
     {

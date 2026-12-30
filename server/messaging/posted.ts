@@ -5,15 +5,9 @@
 // POSTED_PER_ROUTE_MAX messages and their texts, 0600 and written
 // atomically. It goes with the route.
 
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "fs";
 import { join } from "path";
+import { writeSyncedFileSync } from "../persistence/base.ts";
 
 export const POSTED_PER_ROUTE_MAX = 100;
 
@@ -169,7 +163,7 @@ export function createPostedStore(deps: PostedStoreDeps): PostedStore {
       mkdirSync(join(dir, POSTED_DIR), { recursive: true, mode: 0o700 });
       const file = join(dir, POSTED_DIR, `${routeId}.json`);
       const tmp = tmpOf(file);
-      writeFileSync(tmp, JSON.stringify(messages) + "\n", { mode: 0o600 });
+      writeSyncedFileSync(tmp, JSON.stringify(messages) + "\n", 0o600);
       renameSync(tmp, file);
       return true;
     } catch (error) {

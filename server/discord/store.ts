@@ -17,7 +17,6 @@ import {
   readdirSync,
   renameSync,
   rmSync,
-  writeFileSync,
 } from "fs";
 import { join } from "path";
 import { WHATSAPP_ID_RING_MAX, type IdRing } from "../whatsapp/routes-store.ts";
@@ -26,6 +25,7 @@ import {
   normaliseDiscordPrefix,
   type DiscordRoute,
 } from "../../shared/discord.ts";
+import { writeSyncedFileSync } from "../persistence/base.ts";
 
 export interface StoredBot {
   id: string;
@@ -70,7 +70,7 @@ function writeJson(
   mkdirSync(discordRoot(stateRoot), { recursive: true, mode: 0o700 });
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const tmp = join(dir, `${name}.tmp`);
-  writeFileSync(tmp, JSON.stringify(value) + "\n", { mode: 0o600 });
+  writeSyncedFileSync(tmp, JSON.stringify(value) + "\n", 0o600);
   renameSync(tmp, join(dir, name));
 }
 

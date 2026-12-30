@@ -13,12 +13,12 @@
         "createAgentManager.claimAutoResume": "15d54c327d1fcc9ae0807f3a0ade3ff3be33f71088a3c278a7ecc3339c357958",
         "createAgentManager.claimUnsavedRecovery": "ad8ad36657a2867f052bb399bc736b4e83d604b3d209929654e3cd4988cd43f3",
         "createAgentManager.demoteToLazy": "ec3e1c55a7fefeefa33d139bc7680662fbb7c92cf2c8a58eb7472bd2153fbc24",
-        "createAgentManager.dropUnresumableSession": "166cbe2237c728e89dd3c09ef319303a80599190cc39809db28da82d0c8c88c4",
+        "createAgentManager.dropUnresumableSession": "9affcf52ef9e18c6630b03ef9880e4a3f5ec563a3f96901a3c058fa5641fa973",
         "createAgentManager.flushQueue": "43f748f1843fe7201a3897878581ced01e052ada92bea7b49180969cd800029b",
         "createAgentManager.flushStillWanted": "8660742f176f92f77911d4dbc8d67425b6c33accc51dec00607c4f3af18b3ba4",
         "createAgentManager.newConversation": "b0a00ea62b0cf45223903f62fc26b9844b1fbeeb2d0243ab15c25f3925503e5f",
         "createAgentManager.ownedTurnFailure": "c9b6a4bca7cca1a198b1c24e997145c20dc8f8800db0805d31c41b791c9eec5c",
-        "createAgentManager.pickAutoResumeSessionId": "b817935ff8e38a24e4dd453d1195b53086b2ea36877dd9a003408d8aff83c06d",
+        "createAgentManager.pickAutoResumeSessionId": "20e395e5a8a488c5ed9666ee154f6d6ea09c15eea31fcfd0b547e8f1a7d02193",
         "createAgentManager.recoverGoneSession": "38bb53d0f871b8dc09b09e0bd347c482ffe44be848f4f0f70adf08348869e6ee",
         "createAgentManager.recoverQueueAfterFailedTurn": "24ada919c015fc1dc8e71109608dc1d2638375a51829189eb475c2f60579eb79",
         "createAgentManager.recoverRequeueInError": "b3502235a510149d2705d5c67487d10166f3e631e1d0ae455a1a016b8d0f7c01",
@@ -100,7 +100,7 @@
     {
       "path": "server/agent-restore.ts",
       "symbols": {
-        "createAgentRestore.restoreOrReviveAgent": "275ce073be0dd2db0f1848563b5eb8246a1f5e12fcc0fdb23f38cfa3282bc110"
+        "createAgentRestore.restoreOrReviveAgent": "383dfb3405ea6cd81030bc396085882e600fc8282266174b61a1f0bb6201b2ee"
       }
     },
     {

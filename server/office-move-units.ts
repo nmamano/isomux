@@ -16,18 +16,12 @@
 // normal boot restores from it: enable only for UnitFileState exactly
 // "enabled", start what was active, systemd-run the transient ones.
 
-import {
-  chmodSync,
-  existsSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { RunResult } from "./app-supervisor.ts";
 import { isProtectedUnitEntry, unitCgroupPath } from "./office-units.ts";
 import type { AgentUnit, TransientExec } from "../shared/office-move.ts";
+import { atomicWriteFileSync } from "./persistence/base.ts";
 
 /** The record of the units the move lock changed, in the state root. */
 export const MOVE_UNITS_FILE = "move-units.json";
@@ -299,10 +293,7 @@ export function stopRecordedUnits(run: UnitRunner, units: AgentUnit[]): void {
  *  stop step writes it again. */
 export function writeUnitsRecord(stateRoot: string, units: AgentUnit[]): void {
   const path = join(stateRoot, MOVE_UNITS_FILE);
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(units)}\n`, { mode: 0o600 });
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, path);
+  atomicWriteFileSync(path, `${JSON.stringify(units)}\n`, 0o600);
 }
 
 export interface UnitRestoreResult {

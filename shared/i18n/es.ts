@@ -5744,6 +5744,8 @@ Cosas que puedes hacer por él:
     "No se pudo leer la habilidad de proyecto /{name} de la carpeta de este agente.",
   "systemEntries.usageNotSaved":
     "No se puede leer ni guardar el uso de esta conversación: {error}",
+  "systemEntries.sessionListRebuilt":
+    "La lista de conversaciones de este agente estaba dañada. Isomux la ha reconstruido y ha conservado los mensajes, pero se han perdido los títulos, los resúmenes, el uso, los enlaces entre ramas y las carpetas. Las conversaciones anteriores se abren ahora en la carpeta actual del agente.",
   "systemEntries.folderNotAllowed":
     "Este agente no puede iniciarse en su carpeta. {reason}",
   "systemEntries.resumeFolderNotAllowed":

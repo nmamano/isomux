@@ -41,7 +41,7 @@
     {
       "path": "server/agent-manager.ts",
       "symbols": {
-        "createAgentManager.createSession": "6cd4d9b4d7858a77f62b3c0752b051c624797ca29b2a6d41d3cf520776fbce23"
+        "createAgentManager.createSession": "12cdf43e0fd29868809c7988113cc72870245bdc5e582921a31e78c40aa35537"
       }
     },
     {

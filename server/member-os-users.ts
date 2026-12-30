@@ -9,11 +9,12 @@
 // the not-ready host ("broken"), and so does a malformed entry for its user.
 // No file: no member is isolated, and nothing changes.
 
-import { readFileSync, renameSync, writeFileSync } from "fs";
+import { readFileSync, renameSync } from "fs";
 import { join } from "path";
 import { STATE_ROOT } from "./config.ts";
 import { OS_USER_NAME_PATTERN } from "../shared/contract-shapes.ts";
 import { registerTestStateProbe } from "./test-state-probes.ts";
+import { writeSyncedFileSync } from "./persistence/base.ts";
 
 export const MEMBER_OS_USERS_FILE = "member-os-users.json";
 
@@ -241,9 +242,11 @@ export function memberOsUserIds(): string[] {
 function writeEntries(entries: Record<string, unknown>): void {
   const path = memberOsUsersPath();
   const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, JSON.stringify(entries, null, 2) + "\n", {
-    mode: 0o600,
-  });
+  writeSyncedFileSync(
+    temporary,
+    JSON.stringify(entries, null, 2) + "\n",
+    0o600,
+  );
   renameSync(temporary, path);
   cache = { kind: "ok", entries };
 }
@@ -400,9 +403,7 @@ function writeTie(
   ties[String(uid)] = next;
   const path = tiesPath();
   const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, JSON.stringify(ties, null, 2) + "\n", {
-    mode: 0o600,
-  });
+  writeSyncedFileSync(temporary, JSON.stringify(ties, null, 2) + "\n", 0o600);
   renameSync(temporary, path);
 }
 

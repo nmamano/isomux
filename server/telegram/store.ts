@@ -23,7 +23,6 @@ import {
   readdirSync,
   renameSync,
   rmSync,
-  writeFileSync,
 } from "fs";
 import { join } from "path";
 import { WHATSAPP_ID_RING_MAX, type IdRing } from "../whatsapp/routes-store.ts";
@@ -33,6 +32,7 @@ import {
   type TelegramChatSeen,
   type TelegramRoute,
 } from "../../shared/telegram.ts";
+import { writeSyncedFileSync } from "../persistence/base.ts";
 
 export interface StoredTelegramBot {
   id: string;
@@ -102,7 +102,7 @@ export function writeBot(
   ensureDir(dir);
   const path = join(dir, BOT_FILE);
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(bot, null, 2), { mode: 0o600 });
+  writeSyncedFileSync(tmp, JSON.stringify(bot, null, 2), 0o600);
   renameSync(tmp, path);
 }
 
@@ -146,7 +146,7 @@ export function writeRoutes(
   ensureDir(dir);
   const path = join(dir, ROUTES_FILE);
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(routes, null, 2), { mode: 0o600 });
+  writeSyncedFileSync(tmp, JSON.stringify(routes, null, 2), 0o600);
   renameSync(tmp, path);
 }
 
@@ -175,7 +175,7 @@ export function writeOffset(
   ensureDir(dir);
   const path = join(dir, OFFSET_FILE);
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ offset }), { mode: 0o600 });
+  writeSyncedFileSync(tmp, JSON.stringify({ offset }), 0o600);
   renameSync(tmp, path);
 }
 
@@ -206,7 +206,7 @@ export function openSeenRing(
       set.add(id);
       while (ids.length > WHATSAPP_ID_RING_MAX) set.delete(ids.shift()!);
       const tmp = `${file}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify(ids), { mode: 0o600 });
+      writeSyncedFileSync(tmp, JSON.stringify(ids), 0o600);
       renameSync(tmp, file);
     },
   };
@@ -290,7 +290,7 @@ function writeChatsSeen(
   ensureDir(dir);
   const path = join(dir, CHATS_FILE);
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(rows), { mode: 0o600 });
+  writeSyncedFileSync(tmp, JSON.stringify(rows), 0o600);
   renameSync(tmp, path);
 }
 

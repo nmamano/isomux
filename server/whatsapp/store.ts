@@ -12,9 +12,9 @@ import {
   readdirSync,
   renameSync,
   rmSync,
-  writeFileSync,
 } from "fs";
 import { join } from "path";
+import { writeSyncedFileSync } from "../persistence/base.ts";
 
 export interface WhatsAppLink {
   phone: string;
@@ -76,10 +76,10 @@ export function writeLink(
 ): void {
   const dir = ensureMemberDir(stateRoot, userId);
   const tmp = join(dir, LINK_FILE + ".tmp");
-  writeFileSync(
+  writeSyncedFileSync(
     tmp,
     JSON.stringify({ phone: link.phone, linkedAt: link.linkedAt }) + "\n",
-    { mode: 0o600 },
+    0o600,
   );
   renameSync(tmp, join(dir, LINK_FILE));
 }
@@ -117,9 +117,11 @@ export function writeChatTimes(
   const dir = memberDir(stateRoot, userId);
   if (!existsSync(dir)) return;
   const tmp = join(dir, CHAT_TIMES_FILE + ".tmp");
-  writeFileSync(tmp, JSON.stringify(Object.fromEntries(times)) + "\n", {
-    mode: 0o600,
-  });
+  writeSyncedFileSync(
+    tmp,
+    JSON.stringify(Object.fromEntries(times)) + "\n",
+    0o600,
+  );
   renameSync(tmp, join(dir, CHAT_TIMES_FILE));
 }
 

@@ -1,7 +1,15 @@
 // Where the persisted state lies, and how a state file is written.
 import { basename, join, dirname } from "path";
 import { STATE_ROOT } from "../config.ts";
-import { mkdirSync, chmodSync, writeFileSync, renameSync } from "fs";
+import {
+  closeSync,
+  fchmodSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  renameSync,
+  writeFileSync,
+} from "fs";
 import { errMessage } from "../../shared/errors.ts";
 import type { SafeId } from "../safe-id.ts";
 
@@ -17,16 +25,34 @@ export function agentLogDir(agentId: SafeId): string {
 // transcripts.ts and uploads.ts) rather than at module load, so tests and other
 // runtimes can import the persistence API without touching the filesystem.
 
+// Writes `data` to `path` and syncs it to the disk. For the temp file of a
+// write-then-rename: without the sync, a power cut or a hard stop can keep the
+// rename and lose the data, and the file then has its right size and holds
+// only zero bytes. Throws when the sync fails, so the caller never renames
+// over a good file. `mode`, when given, is set before the first byte: the mode
+// of open() counts only for a file it creates, and a stale temp file keeps its
+// own.
+export function writeSyncedFileSync(
+  path: string,
+  data: string | Buffer,
+  mode?: number,
+): void {
+  const fd = openSync(path, "w", mode);
+  try {
+    if (mode !== undefined) fchmodSync(fd, mode);
+    writeFileSync(fd, data);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 // Atomic file write: write to a sibling .tmp file then rename. Renames are
 // atomic on the same filesystem, so a concurrent reader (notably the backup
-// tarball) sees either the previous contents or the new contents, never a
-// half-written file. JSONL appends are line-tolerant and skip this.
-// `mode`, when given, is applied to the TEMP file before the rename, so the
-// file is never readable at the ambient umask even for the instant between
-// creation and publication. It is chmod'd explicitly rather than passed to
-// writeFileSync because that option only takes effect when the file is
-// CREATED - a stale .tmp left by an interrupted write would otherwise keep its
-// old, laxer permissions.
+// tarball) and a boot after a power cut see either the previous contents or
+// the new contents, never a half-written or an empty file. The folder is not
+// synced: a power cut can bring back the previous contents. JSONL appends are
+// line-tolerant and skip this. `mode`: see writeSyncedFileSync.
 export function atomicWriteFileSync(
   path: string,
   data: string | Buffer,
@@ -39,8 +65,7 @@ export function atomicWriteFileSync(
   // exists on the first write. Recursive mkdir is a no-op once it exists.
   mkdirSync(dirname(path), { recursive: true });
   const tmp = path + ".tmp";
-  writeFileSync(tmp, data, mode !== undefined ? { mode } : undefined);
-  if (mode !== undefined) chmodSync(tmp, mode);
+  writeSyncedFileSync(tmp, data, mode);
   renameSync(tmp, path);
 }
 
@@ -49,12 +74,19 @@ export function atomicWriteFileSync(
 // inspect; the caller then starts empty. If the rename fails (e.g.
 // permissions), the file is left alone: saves may still overwrite it in this
 // degraded state, but nothing is written over it at load time. Never throws.
-export function quarantineCorruptFile(path: string, err: unknown): void {
+// Returns the path it now has, or null when the rename failed.
+export function quarantineCorruptFile(
+  path: string,
+  err: unknown,
+): string | null {
   const name = basename(path);
   console.error(`Corrupt ${name}; quarantining:`, errMessage(err));
+  const aside = `${path}.corrupt-${Date.now()}`;
   try {
-    renameSync(path, `${path}.corrupt-${Date.now()}`);
+    renameSync(path, aside);
+    return aside;
   } catch (renameErr) {
     console.error(`Failed to quarantine ${name}:`, errMessage(renameErr));
+    return null;
   }
 }
