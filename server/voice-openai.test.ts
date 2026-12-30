@@ -8,24 +8,16 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { ServerWebSocket } from "bun";
 import { speakOpenAI, type SpeakOpenAIDeps } from "./voice-openai.ts";
 import type { SpeechResult } from "./voice-speech.ts";
+import {
+  captureConsole,
+  linesOf,
+  restoreConsole,
+} from "./test-support/console-lines.ts";
 import { OPENAI_SPEAK_MODEL, SPEECH_SAMPLE_RATE } from "../shared/voice.ts";
 
 const KEY = "sk-proj-VoIcEtEsTkEy29f0c0b1";
 // What OpenAI's error text can hold: the key and the organization.
 const SAID = `Incorrect API key provided: ${KEY} of org-isomux-private-77.`;
-
-let restoreConsole: (() => void) | null = null;
-function captureConsole(): string[] {
-  const lines: string[] = [];
-  const methods = ["log", "info", "warn", "error", "debug"] as const;
-  const originals = methods.map((m) => console[m]);
-  for (const m of methods)
-    console[m] = (...args: unknown[]) => {
-      lines.push(args.map((a) => Bun.inspect(a)).join(" "));
-    };
-  restoreConsole = () => methods.forEach((m, i) => (console[m] = originals[i]));
-  return lines;
-}
 
 const PROXY_NAMES = ["HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"];
 const proxyEnv = PROXY_NAMES.map((name) => [name, process.env[name]] as const);
@@ -37,8 +29,7 @@ beforeEach(() => {
   logged = captureConsole();
 });
 afterEach(() => {
-  restoreConsole?.();
-  restoreConsole = null;
+  restoreConsole();
   clearProxyEnv();
   for (const [name, value] of proxyEnv)
     if (value !== undefined) process.env[name] = value;
@@ -179,6 +170,8 @@ async function drain(from: ReadableStream<Uint8Array>) {
   }
 }
 
+const voiceLines = () => linesOf(logged, "[voice]");
+
 const nothingOpenAISaid = (error?: Error | null) => {
   const text = [...logged, error ? Bun.inspect(error) : ""].join("\n");
   expect(text).not.toContain(KEY);
@@ -270,7 +263,8 @@ describe("a reading", () => {
     expect([...(await reader.read()).value!]).toEqual([5, 6]);
     expect((await reader.read()).done).toBe(true);
     expect(o.opened).toHaveLength(1);
-    expect(logged).toEqual([]);
+    expect(voiceLines()).toEqual([]);
+    nothingOpenAISaid();
   });
 
   it("closes the session when OpenAI has sent all, while the listener still has it to take", async () => {
@@ -368,8 +362,7 @@ describe("a failure before the first audio", () => {
       expect(await say(o.deps)).toEqual({ ok: false, failure } as SpeechResult);
       expect(o.opened).toHaveLength(sessions);
       await until("all closed", () => o.sessions.every((s) => s.over));
-      expect(logged).toHaveLength(1);
-      expect(logged[0]).toContain("OpenAI");
+      expect(voiceLines()).toEqual([expect.stringContaining("OpenAI")]);
       nothingOpenAISaid();
     });
   }
@@ -462,7 +455,7 @@ describe("a break after some sound", () => {
       says(done("completed"))!(o.sessions[1]);
       expect((await reader.read()).done).toBe(true);
       expect(o.opened).toHaveLength(2);
-      expect(logged).toHaveLength(1);
+      expect(voiceLines()).toEqual([expect.any(String)]);
       nothingOpenAISaid();
     });
   }
@@ -654,15 +647,16 @@ describe("Stop ends the session", () => {
       });
       await until("closed", () => o.sessions.every((s) => s.over));
       expect(o.opened).toHaveLength(1);
-      expect(logged).toEqual([]);
+      expect(voiceLines()).toEqual([]);
+      nothingOpenAISaid();
     }
   });
 
   it("around a break: no session opens after it, and the open one is closed", async () => {
     for (const [name, sessions, lines] of [
-      ["before the listener comes to the break", 1, 0],
-      ["while the second session has no sound", 2, 1],
-    ] as const) {
+      ["before the listener comes to the break", 1, []],
+      ["while the second session has no sound", 2, [expect.any(String)]],
+    ] as [string, number, string[]][]) {
       logged.length = 0;
       const leave = new AbortController();
       const o = openai([breaks(ONE, (s) => s.close(1011)), { read: () => {} }]);
@@ -681,11 +675,12 @@ describe("Stop ends the session", () => {
       leave.abort();
       await (last ?? reader.read().catch(() => null));
       await until("closed", () => o.sessions.every((s) => s.over));
-      expect({ name, opened: o.opened.length, lines: logged.length }).toEqual({
+      expect({
         name,
-        opened: sessions,
-        lines,
-      });
+        opened: o.opened.length,
+        lines: voiceLines(),
+      }).toEqual({ name, opened: sessions, lines });
+      nothingOpenAISaid();
     }
   });
 
@@ -713,7 +708,8 @@ describe("Stop ends the session", () => {
       const rest = await reader.read().catch(() => ({ value: undefined }));
       expect({ how, rest: rest.value }).toEqual({ how, rest: undefined });
       await until("closed", () => o.sessions[0].over);
-      expect(logged).toEqual([]);
+      expect(voiceLines()).toEqual([]);
+      nothingOpenAISaid();
     }
   });
 });

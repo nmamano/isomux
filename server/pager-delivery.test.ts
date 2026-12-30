@@ -11,6 +11,11 @@ import {
   pageItemsOf,
   type PageBook,
 } from "./test-support/page-book.ts";
+import {
+  captureConsole,
+  linesOf,
+  restoreConsole,
+} from "./test-support/console-lines.ts";
 import { pagerPageItem } from "./page-items.ts";
 import {
   createPagerDelivery,
@@ -143,25 +148,10 @@ function fakeFetch(now: () => number) {
 }
 
 const services: PagerDeliveryService[] = [];
-let restoreConsole: (() => void) | null = null;
 afterEach(() => {
   for (const s of services.splice(0)) s.stop();
-  restoreConsole?.();
-  restoreConsole = null;
+  restoreConsole();
 });
-
-// Capture every console line for the leak checks.
-function captureConsole(): string[] {
-  const lines: string[] = [];
-  const orig = { log: console.log, error: console.error, warn: console.warn };
-  for (const k of ["log", "error", "warn"] as const) {
-    console[k] = (...args: unknown[]) => {
-      lines.push(args.map(String).join(" "));
-    };
-  }
-  restoreConsole = () => Object.assign(console, orig);
-  return lines;
-}
 
 const WITH_WEBHOOK: PagerMemberSettings = {
   repeatMinutes: PAGER_DEFAULT_REPEAT_MINUTES,
@@ -616,7 +606,7 @@ describe("pager delivery: failures", () => {
       ].join("\n");
       expect(everything).not.toContain(TOKEN);
       expect(everything).not.toContain(SECRET_BODY);
-      expect(lines.length).toBeGreaterThan(0);
+      expect(linesOf(lines, "[pager]")).not.toEqual([]);
       // The page was not lost: the next repeat retries.
       await s.time.advance(5 * MIN);
       expect(s.net.calls).toHaveLength(2);
@@ -642,7 +632,7 @@ describe("pager delivery: failures", () => {
     s.store.recordDelivery = realRecord;
     s.store.resolve(page.id, "Bot");
     await s.time.advance(GAP);
-    expect(lines.length).toBeGreaterThan(0);
+    expect(linesOf(lines, "[pager]")).not.toEqual([]);
     expect(lines.join("\n")).not.toContain(TOKEN);
   });
 

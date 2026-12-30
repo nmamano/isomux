@@ -24,6 +24,11 @@ import {
   runCapabilities,
   userCapabilities,
 } from "../../policy/capabilities.ts";
+import {
+  captureConsole,
+  linesOf,
+  restoreConsole,
+} from "../../test-support/console-lines.ts";
 
 const KEY = "AIzaCaLlTeStKeYd49f6630";
 const TOKEN = "auth_tokens/tok+/=&d49f6630";
@@ -121,16 +126,8 @@ function setup(
   return { run, report, steps, keyCalls, woken };
 }
 
-const lines: string[] = [];
-const methods = ["log", "info", "warn", "error", "debug"] as const;
-const originals = methods.map((m) => console[m]);
-function captureConsole() {
-  lines.length = 0;
-  for (const m of methods)
-    console[m] = (...args: unknown[]) =>
-      void lines.push(args.map((a) => Bun.inspect(a)).join(" "));
-}
-afterEach(() => methods.forEach((m, i) => (console[m] = originals[i])));
+let lines: string[] = [];
+afterEach(restoreConsole);
 
 // No secret in what the caller gets, or in the server's log.
 function expectNoSecrets(result: unknown) {
@@ -237,7 +234,7 @@ describe("agents.call: refusals before Google", () => {
 
 describe("agents.call: the call at Google", () => {
   it("makes the session with the member's key, trades the offer, and gives back the answer alone", async () => {
-    captureConsole();
+    lines = captureConsole();
     const { run, steps, woken } = setup();
     const res = await run();
     expect(res).toMatchObject({ kind: "json" });
@@ -276,7 +273,7 @@ describe("agents.call: the call at Google", () => {
     );
 
   it("tells a refused key, a used-up quota, a refused request and an outage apart, at each step", async () => {
-    captureConsole();
+    lines = captureConsole();
     interface Answer {
       status: number;
       code: string;
@@ -337,7 +334,7 @@ describe("agents.call: the call at Google", () => {
   });
 
   it("stops the request at Google when the member's browser goes away", async () => {
-    captureConsole();
+    lines = captureConsole();
     for (const step of ["create", "webrtc"] as const) {
       const gone = new AbortController();
       const reached = Promise.withResolvers<void>();
@@ -375,7 +372,7 @@ describe("agents.callReport", () => {
   });
 
   it("writes one line with the call, the agent, and each event with its time", async () => {
-    captureConsole();
+    lines = captureConsole();
     const res = await setup().report({
       callId: "1a2b3c4d",
       events: [
@@ -386,8 +383,9 @@ describe("agents.callReport", () => {
       ],
     });
     expect(res).toMatchObject({ kind: "json" });
-    expect(lines).toHaveLength(1);
-    const [line] = lines;
+    const own = linesOf(lines, "[voice]");
+    expect(own).toEqual([expect.any(String)]);
+    const [line] = own;
     expect(line).not.toContain("\n");
     // In this order.
     const parts = ["1a2b3c4d", "agent-1", "start", "62.", "hold", "sound"];
@@ -402,16 +400,16 @@ describe("agents.callReport", () => {
   });
 
   it("takes as many events as the page sends at once", async () => {
-    captureConsole();
+    lines = captureConsole();
     const events = Array(MAX_CALL_REPORT_EVENTS).fill(start);
     expect(await setup().report({ ...good, events })).toMatchObject({
       kind: "json",
     });
-    expect(lines).toHaveLength(1);
+    expect(linesOf(lines, "[voice]")).toEqual([expect.any(String)]);
   });
 
   it("takes a member's own session only, and an agent that is there", async () => {
-    captureConsole();
+    lines = captureConsole();
     const { report } = setup();
     for (const identity of others)
       for (const body of [good, {}])
@@ -425,7 +423,7 @@ describe("agents.callReport", () => {
     expect(await report(good, { params: { id: "gone\nagent" } })).toMatchObject(
       { kind: "error", status: 404 },
     );
-    expect(lines).toEqual([]);
+    expect(linesOf(lines, "[voice]")).toEqual([]);
   });
 
   // A member's words could get in through any of them.
@@ -474,14 +472,14 @@ describe("agents.callReport", () => {
     ["a time that is no number", event({ at: Number.NaN })],
     ["a time too late", event({ at: MAX_CALL_REPORT_SECONDS + 1 })],
   ])("refuses the whole report and writes nothing: %s", async (_what, body) => {
-    captureConsole();
+    lines = captureConsole();
     const res = await setup().report(body);
     expect(res).toMatchObject({
       kind: "error",
       status: 422,
       code: "invalid_request",
     });
-    expect(JSON.stringify(res)).not.toContain("SECRET");
-    expect(lines).toEqual([]);
+    expect(linesOf(lines, "[voice]")).toEqual([]);
+    expect(JSON.stringify(res) + lines.join("\n")).not.toContain("SECRET");
   });
 });

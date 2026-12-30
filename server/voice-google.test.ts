@@ -15,6 +15,11 @@ import {
 } from "./voice-google.ts";
 import type { SpeechResult as SpeakGoogleResult } from "./voice-speech.ts";
 import {
+  captureConsole,
+  linesOf,
+  restoreConsole,
+} from "./test-support/console-lines.ts";
+import {
   GOOGLE_TRANSCRIBE_MODEL,
   VOICE_SPEAK_MODEL,
   VOICE_SPEAK_SECOND_MODEL,
@@ -25,22 +30,7 @@ const KEY = "AIzaVoIcEtEsTkEy29f0c0b1";
 // What Google's error text can hold: the key and the project.
 const SAID = `API key not valid: ${KEY} of project isomux-private-77`;
 
-let restoreConsole: (() => void) | null = null;
-afterEach(() => {
-  restoreConsole?.();
-  restoreConsole = null;
-});
-function captureConsole(): string[] {
-  const lines: string[] = [];
-  const methods = ["log", "info", "warn", "error", "debug"] as const;
-  const originals = methods.map((m) => console[m]);
-  for (const m of methods)
-    console[m] = (...args: unknown[]) => {
-      lines.push(args.map((a) => Bun.inspect(a)).join(" "));
-    };
-  restoreConsole = () => methods.forEach((m, i) => (console[m] = originals[i]));
-  return lines;
-}
+afterEach(restoreConsole);
 
 // The lines that say a reading went from one model to the other.
 const modelChanges = (lines: string[]) =>
@@ -349,7 +339,7 @@ it("names each refusal before the first audio, asks again only after an outage, 
     const lines = captureConsole();
     const g = google([answer]);
     const result = await say(g.deps);
-    restoreConsole?.();
+    restoreConsole();
     expect({ name, asked: g.asked(), result }).toMatchObject({
       name,
       asked: requests,
@@ -419,11 +409,11 @@ it("a used-up limit asks the second model for the same reading and logs the chan
   });
   expect(next).toMatchObject({ model: VOICE_SPEAK_MODEL });
   // One line for the first reading, and none for the one that did not change.
-  expect(lines).toHaveLength(1);
-  expect(modelChanges(lines)).toHaveLength(1);
-  expect(lines[0]).toMatch(/^"?\[voice\]/);
+  const own = linesOf(lines, "[voice]");
+  expect(own).toEqual([expect.any(String)]);
+  expect(modelChanges(own)).toEqual(own);
   for (const secret of ["Two eggs", KEY, "isomux-private"])
-    expect(lines[0]).not.toContain(secret);
+    expect(lines.join("\n")).not.toContain(secret);
 });
 
 // The 200 is already out, so the event decides, not the HTTP status.
@@ -451,7 +441,7 @@ it("a stream that fails before any audio is a failure, and a quota is named", as
       }
       await Bun.sleep(1);
     }
-    restoreConsole?.();
+    restoreConsole();
     expect({ wire, result: await result }).toMatchObject({
       wire,
       result: { ok: false, failure },
@@ -483,7 +473,7 @@ it("after the first audio, every end but completed gives the audio that came and
     await Bun.sleep(5);
     g.calls[0][end]();
     const { bytes, error } = await reading;
-    restoreConsole?.();
+    restoreConsole();
     expect({ name, bytes, failed: error instanceof Error }).toEqual({
       name,
       bytes: [1, 2, 3, 4],
@@ -804,7 +794,7 @@ describe("transcribeGoogle", () => {
       const lines = captureConsole();
       const { deps, calls } = recording(answer);
       const got = await write(deps);
-      restoreConsole?.();
+      restoreConsole();
       expect({ name, got, asked: calls.length }).toMatchObject({
         name,
         got: result,
@@ -833,7 +823,7 @@ describe("transcribeGoogle", () => {
       const lines = captureConsole();
       const g = google([answer]);
       const result = await write(g.deps);
-      restoreConsole?.();
+      restoreConsole();
       const status = answer instanceof Response ? answer.status : undefined;
       expect({ name, asked: g.asked(), result }).toEqual({
         name,

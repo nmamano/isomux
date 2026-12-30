@@ -26,6 +26,10 @@ import {
   userCapabilities,
   agentCapabilities,
 } from "../../policy/capabilities.ts";
+import {
+  captureConsole,
+  restoreConsole,
+} from "../../test-support/console-lines.ts";
 
 const KEY = "sk-proj-VoIcEtEsTkEy4481e64b";
 const OPENAI_URL = "https://api.openai.com/v1/audio/transcriptions";
@@ -112,25 +116,7 @@ function setup(opts: {
   return { handlers: voiceHandlers(deps), calls, keyCalls, statusCalls };
 }
 
-let restoreConsole: (() => void) | null = null;
-afterEach(() => {
-  restoreConsole?.();
-  restoreConsole = null;
-});
-
-// Every console line a handler writes, so a test can say none carries the key.
-function captureConsole(): string[] {
-  const lines: string[] = [];
-  const methods = ["log", "info", "warn", "error", "debug"] as const;
-  const originals = methods.map((m) => console[m]);
-  for (const m of methods) {
-    console[m] = (...args: unknown[]) => {
-      lines.push(args.map(String).join(" "));
-    };
-  }
-  restoreConsole = () => methods.forEach((m, i) => (console[m] = originals[i]));
-  return lines;
-}
+afterEach(restoreConsole);
 
 async function forwardedForm(call: Call): Promise<FormData> {
   expect(call.init.body).toBeInstanceOf(FormData);
@@ -354,8 +340,7 @@ describe("voice.transcribe: OpenAI failures", () => {
       const everything = JSON.stringify(res) + lines.join("\n");
       expect(everything).not.toContain(KEY);
       expect(everything).not.toContain("Incorrect API key");
-      restoreConsole?.();
-      restoreConsole = null;
+      restoreConsole();
     }
   });
 
@@ -513,7 +498,7 @@ describe("voice.transcribe: provider google", () => {
           ),
       });
       const res = await onGoogle(handlers, { audio: clip() });
-      restoreConsole?.();
+      restoreConsole();
       expect({ status, res }).toMatchObject({
         status,
         res: { kind: "error", status: 502, code },
@@ -712,7 +697,7 @@ describe("voice.speak", () => {
           ),
       });
       const res = await speak(handlers, { text: "Hi." });
-      restoreConsole?.();
+      restoreConsole();
       expect({ status, res }).toMatchObject({
         status,
         res: { kind: "error", status: 502, code },
@@ -934,7 +919,7 @@ describe("voice.speak: provider openai", () => {
       const res = await speak(setup({ key: openaiKey, openSocket }).handlers, {
         text: "Hi.",
       });
-      restoreConsole?.();
+      restoreConsole();
       expect(res).toMatchObject({ kind: "error", status: 502, code });
       expect((res as { detail?: unknown }).detail).toEqual(flags);
       expect((res as { message: string }).message).toContain("OpenAI");

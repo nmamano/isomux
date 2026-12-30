@@ -7,6 +7,11 @@ import { pagerSettingsHandlers } from "./pager-settings.ts";
 import type { RouteHandlerContext } from "../executor.ts";
 import type { Identity } from "../../identity/index.ts";
 import { userCapabilities } from "../../policy/capabilities.ts";
+import {
+  captureConsole,
+  linesOf,
+  restoreConsole,
+} from "../../test-support/console-lines.ts";
 
 const URL_ = "https://discord.com/api/webhooks/123/SeCrEtToKeN";
 
@@ -28,21 +33,7 @@ function ctx(body: unknown = undefined): RouteHandlerContext {
   };
 }
 
-let restore: (() => void) | null = null;
-afterEach(() => {
-  restore?.();
-  restore = null;
-});
-
-function captureConsole(): string[] {
-  const lines: string[] = [];
-  const orig = console.error;
-  console.error = (...args: unknown[]) => {
-    lines.push(args.map(String).join(" "));
-  };
-  restore = () => (console.error = orig);
-  return lines;
-}
+afterEach(restoreConsole);
 
 describe("pager settings handlers: failures", () => {
   it("a failed save or test answers 500 and logs no error text", async () => {
@@ -65,7 +56,9 @@ describe("pager settings handlers: failures", () => {
       expect(res).toMatchObject({ kind: "error", status: 500 });
       expect(JSON.stringify(res)).not.toContain("SeCrEtToKeN");
     }
-    expect(lines).toHaveLength(3);
+    expect(linesOf(lines, "[pager]")).toEqual(
+      Array(3).fill(expect.any(String)),
+    );
     expect(lines.join("\n")).not.toContain("SeCrEtToKeN");
   });
 });
