@@ -72,8 +72,9 @@ export interface AppRecord {
   // Present while a move to another OS user has the app down, or tried to:
   // whether it ran before (server/member-app-move.ts). The arrival on a host
   // removes it, and so does each write of shouldRun: a person's word is newer.
-  // What stays is put back at a boot or at the runner's connect
-  // (putBackMovedApps in server/app-run-intent.ts). Not on the wire.
+  // What stays is put back at a boot, when the runner connects or is back, or
+  // at the end of the next move (putBackMovedApps in
+  // server/app-run-intent.ts). Not on the wire.
   ranBeforeMove?: boolean;
   // The app runs in a sandbox, away from the office's files, sign-ins and
   // agents, and has no app token (server/app-isolation.ts). Any stored value

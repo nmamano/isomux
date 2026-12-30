@@ -151,6 +151,8 @@ function setup(start: "office" | "member") {
       noted.push([name, ran]);
       flag(name, { ranBeforeMove: ran ?? undefined });
     },
+    // The end of a move, which these tests do not run.
+    putBack: () => {},
     syncSecrets: () => void order.push("secrets"),
     sandbox: {
       busy: (name) => sandbox.busy.has(name),
@@ -490,6 +492,28 @@ describe("a teardown that fails", () => {
       expect(notes(s)).toEqual([...expected]);
     },
   );
+
+  // Both wait since a move that failed before. A Stop or an archive during this
+  // one takes the note away, as in the registry.
+  // MUTANT: each app that the move did not reach gets its older note back (dies
+  // on the notes, and the next move would start later).
+  it("an app that a person stopped while another one stopped slowly gets no older note back", async () => {
+    const s = three();
+    for (const name of ["idle", "later"]) {
+      s.router.stop(name);
+      s.flag(name, { ranBeforeMove: true });
+    }
+    let tries = 0;
+    failOn(s, "hello", () => {
+      if (++tries === 1)
+        throw new AppSupervisorError("supervisor_failed", APP_STILL_STOPPING);
+      s.flag("later", { shouldRun: false, ranBeforeMove: undefined });
+      throw new AppSupervisorError("supervisor_failed", "nope");
+    });
+    expect(await reasonOf()).toContain("hello");
+    expect(tries).toBe(2);
+    expect(notes(s)).toEqual([undefined, true, undefined]);
+  });
 
   // MUTANT: an app whose state nobody knows is put back as a stopped one (dies
   // on the token: the running process keeps the old one).

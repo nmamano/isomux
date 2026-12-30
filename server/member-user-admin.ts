@@ -59,6 +59,7 @@ import {
   appsArrive,
   appsGiveUp,
   appsLeave,
+  appsPutBack,
   madePrivateLine,
   reasonWithPrivateApps,
   type GivenUpApps,
@@ -126,6 +127,9 @@ export interface MemberUserAdminDeps {
   // that runs them before the files move, installed on the new one after.
   appsLeave: (userId: string) => Promise<LeftApp[]>;
   appsArrive: (userId: string, left: readonly LeftApp[]) => void;
+  // At the end of each call: the apps that a move left down and that a return
+  // of the member's runner during the call could not start.
+  appsPutBack: (userId: string) => void;
   // A disable that keeps the files: stops the apps, also those that the root
   // command says it stopped, and installs none.
   appsGiveUp: (
@@ -249,6 +253,7 @@ const DEFAULT_DEPS: MemberUserAdminDeps = {
   transferOut: transferMemberFilesOut,
   appsLeave,
   appsArrive,
+  appsPutBack,
   appsGiveUp,
   leaveFolders: leaveOfficeFolders,
   movedIn: {
@@ -837,7 +842,7 @@ function releaseAgents(userId: string): void {
 }
 
 // The end of a go-on, a disable or a place job, also after a throw: no
-// agent or schedule of the member stays held.
+// agent or schedule of the member stays held, and no app stays down.
 function endCall(userId: string, osUserName: string | null): void {
   clearMemberMoving(userId);
   try {
@@ -845,6 +850,7 @@ function endCall(userId: string, osUserName: string | null): void {
   } finally {
     goingOn.delete(userId);
     if (osUserName !== null) busyOsUsers.delete(osUserName);
+    deps.appsPutBack(userId);
   }
 }
 

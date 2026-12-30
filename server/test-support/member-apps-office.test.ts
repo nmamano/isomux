@@ -16,7 +16,10 @@
 //   office first, and an edit does not start it (task 98f28b60);
 // - after a disable that fails on an app's stop, each app that ran runs again,
 //   also when her runner was gone and the office started again in between, and
-//   no other app starts (task 0e1af477).
+//   no other app starts (task 0e1af477);
+// - they run again also when her runner stops and comes back with no new
+//   connect, after the switch-off or the agent move has failed or while the
+//   next one runs (task e0c9869b).
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { resetStateRoot } from "./temp-state.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -38,6 +41,7 @@ import {
   handleMemberUserAdmin,
   setMemberUserAdminDeps,
 } from "../member-user-admin.ts";
+import { setAgentHostMoveDeps } from "../agent-host-move.ts";
 import { lockOfficeNow, resetOfficeLockGate } from "../office-lock-gate.ts";
 import { createMemberAppHost } from "../member-app-host.ts";
 import { startTestServer, type TestServer } from "./harness.ts";
@@ -57,6 +61,7 @@ let server: TestServer | null = null;
 let iso: IsolatedMember | null = null;
 afterEach(async () => {
   resetOfficeLockGate();
+  setAgentHostMoveDeps(null);
   await server?.stop();
   server = null;
   iso?.dispose();
@@ -64,8 +69,12 @@ afterEach(async () => {
 });
 
 async function office() {
-  const hers: { runner?: FakeMemberRunner; supervisor?: FakeAppSupervisor } =
-    {};
+  const hers: {
+    runner?: FakeMemberRunner;
+    supervisor?: FakeAppSupervisor;
+    // The one that the office uses now: a new one after each forget.
+    host?: ReturnType<typeof createMemberAppHost>;
+  } = {};
   const srv = (server = await startTestServer({
     startServer: {
       memberAppSupervisor: (userId, target) => {
@@ -75,7 +84,7 @@ async function office() {
           agentRoot: target.agentRoot,
         }));
         const supervisor = (hers.supervisor ??= createFakeAppSupervisor());
-        const host = createMemberAppHost({
+        const host = (hers.host = createMemberAppHost({
           userId,
           memberName: "AppsAlice",
           uid: target.uid,
@@ -83,7 +92,7 @@ async function office() {
           home: target.home,
           agentRoot: target.agentRoot,
           call: runner.call,
-        });
+        }));
         return { host, supervisor };
       },
     },
@@ -133,7 +142,18 @@ async function office() {
       headers: { "Content-Type": "application/json" },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
-  return { srv, alice, home, agentRoot, call, callAsOwner, hers };
+  const morgan = getUserByName("AppsMorgan")!.id;
+  return {
+    srv,
+    alice,
+    morgan,
+    agentId: agent.id,
+    home,
+    agentRoot,
+    call,
+    callAsOwner,
+    hers,
+  };
 }
 
 describe("an isolated member's app", () => {
@@ -678,7 +698,7 @@ describe("at her runner's connect", () => {
 
 // Task 0e1af477. The stop of an app fails, so the switch fails and she keeps her
 // OS user.
-describe("a disable that fails on an app's stop", () => {
+describe("a switch-off or an agent move that fails on an app's stop", () => {
   type Office = Awaited<ReturnType<typeof office>>;
   async function withApps(names: string[]) {
     const o = await office();
@@ -706,8 +726,14 @@ describe("a disable that fails on an app's stop", () => {
     };
     return { ...o, supervisor, failOn };
   }
-  async function disable(o: Office) {
-    setMemberUserAdminDeps({ support: { ok: true, shape: "installer" } });
+  async function disable(
+    o: Office,
+    over: Parameters<typeof setMemberUserAdminDeps>[0] = {},
+  ) {
+    setMemberUserAdminDeps({
+      support: { ok: true, shape: "installer" },
+      ...over,
+    });
     try {
       const res = await handleMemberUserAdmin("/admin/member-user/disable", {
         member: o.alice,
@@ -901,6 +927,194 @@ describe("a disable that fails on an app's stop", () => {
     supervisor.failAction = null;
     expect(await connectMemberHost(o.alice)).toBe(true);
     expect(stateOf(supervisor, "a-dies")).toBe("running");
+  });
+
+  // Task e0c9869b. The office keeps her as connected, so no connect comes: the
+  // only news is the runner's answer (onMemberRunnerBack).
+  describe("and her runner comes back with no new connect", () => {
+    type WithApps = Awaited<ReturnType<typeof withApps>>;
+    const gone = (o: WithApps) => {
+      o.hers.runner!.hung = true;
+      iso!.member.tellAnswers(false);
+    };
+    const back = (o: WithApps) => {
+      o.hers.runner!.hung = false;
+      iso!.member.tellAnswers(true);
+    };
+    // Her runner stops while systemd has the stop of `on`.
+    const stopsAt = (o: WithApps, on: string) =>
+      o.failOn(on, () => {
+        endByItself(o.supervisor, on);
+        gone(o);
+        throw new AppSupervisorError("member_os_user", "not ready");
+      });
+    // A move that stops before the first app: what appsLeave throws for an app
+    // that moves into its sandbox. The runner's answer comes just before.
+    const refusedAtReturn =
+      (o: WithApps, seen: (string | undefined)[]) => async () => {
+        back(o);
+        seen.push(stateOf(o.supervisor, "a-ran"));
+        throw new Error("it moves into or out of its sandbox; try again");
+      };
+    // Her agent goes to the office owner, who has no OS user of their own.
+    const moveAgent = async (o: WithApps) => {
+      const res = await o.callAsOwner(
+        "PUT",
+        `/api/agents/${o.agentId}/manager`,
+        { userId: o.morgan },
+      );
+      return {
+        status: res.status,
+        code: ((await res.json()) as { error?: { code?: string } }).error?.code,
+      };
+    };
+
+    const MOVES = [
+      [
+        "a switch-off",
+        async (o: WithApps) => {
+          const answer = await disable(o);
+          expect(answer.ok).toBe(false);
+          expect(answer.reason).toContain("a-dies");
+        },
+        async (o: WithApps, seen: (string | undefined)[]) => {
+          const answer = await disable(o, {
+            appsLeave: refusedAtReturn(o, seen),
+          });
+          expect(answer.ok).toBe(false);
+          expect(answer.reason).toContain("sandbox");
+        },
+      ],
+      [
+        "an agent move",
+        async (o: WithApps) => {
+          expect(await moveAgent(o)).toEqual({
+            status: 500,
+            code: "host_move_failed",
+          });
+        },
+        async (o: WithApps, seen: (string | undefined)[]) => {
+          setAgentHostMoveDeps({ appsLeave: refusedAtReturn(o, seen) });
+          expect(await moveAgent(o)).toEqual({
+            status: 500,
+            code: "host_move_failed",
+          });
+        },
+      ],
+    ] as const;
+
+    // MUTANTS: no listener for the return (dies on the states of a-ran and
+    // a-dies); the pass starts each app with a note, not each that ran (dies on
+    // a-ended).
+    it.each(MOVES)(
+      "after %s: each app that ran runs again, and no other",
+      async (_what, fails) => {
+        const o = await withApps(["a-ended", "a-off", "a-ran", "a-dies"]);
+        const { supervisor } = o;
+        endByItself(supervisor, "a-ended");
+        expect((await o.call("POST", "/api/apps/a-off/stop")).status).toBe(200);
+        const heal = stopsAt(o, "a-dies");
+        supervisor.calls.length = 0;
+        await fails(o);
+        heal();
+        // The move took a-ran down, and nothing could start.
+        expect(supervisor.calls).toContain("teardown:a-ran");
+        for (const name of ["a-ran", "a-dies"])
+          expect([
+            name,
+            stateOf(supervisor, name),
+            appRegistry.get(name)?.ranBeforeMove,
+          ]).toEqual([name, expect.not.stringMatching(/^running$/), true]);
+        expect(memberOsUserState(o.alice).kind).toBe("isolated");
+
+        supervisor.calls.length = 0;
+        back(o);
+        expect(
+          ["a-ran", "a-dies"].map((name) => [
+            stateOf(supervisor, name),
+            appTokens.matches(name, supervisor.tokenFiles.get(name) ?? ""),
+          ]),
+        ).toEqual([
+          ["running", true],
+          ["running", true],
+        ]);
+        for (const name of ["a-ended", "a-off"]) {
+          expect(startsOf(supervisor, name)).toEqual([]);
+          expect(supervisor.unitFiles.has(name)).toBe(true);
+        }
+      },
+    );
+
+    // The answer of the runner can be some seconds late, so the next move can
+    // run by then. That move owns the apps, and it ends with none of them
+    // stopped or started.
+    // MUTANTS: no pass at the end of the call (dies on the last states); the
+    // return's pass also for an app of a move that runs (dies on seen).
+    it.each(MOVES)(
+      "while the next try of %s runs: at the end of that try",
+      async (_what, fails, refused) => {
+        const o = await withApps(["a-ran", "a-dies"]);
+        const heal = stopsAt(o, "a-dies");
+        await fails(o);
+        heal();
+        // It answers already, and the office has not heard it.
+        o.hers.runner!.hung = false;
+        const seen: (string | undefined)[] = [];
+        await refused(o, seen);
+        expect(seen).toEqual([expect.not.stringMatching(/^running$/)]);
+        expect(
+          ["a-ran", "a-dies"].map((name) => stateOf(o.supervisor, name)),
+        ).toEqual(["running", "running"]);
+      },
+    );
+
+    // MUTANT: neither lock check of the pass (dies on the starts).
+    it("starts nothing while the office is locked", async () => {
+      const o = await withApps(["a-ran", "a-dies"]);
+      const { supervisor } = o;
+      const heal = stopsAt(o, "a-dies");
+      expect((await disable(o)).ok).toBe(false);
+      heal();
+      supervisor.calls.length = 0;
+      lockOfficeNow();
+      back(o);
+      expect([
+        startsOf(supervisor, "a-ran"),
+        startsOf(supervisor, "a-dies"),
+        appRegistry.get("a-ran")?.ranBeforeMove,
+      ]).toEqual([[], [], true]);
+      // Only the lock held it.
+      resetOfficeLockGate();
+      gone(o);
+      back(o);
+      expect(stateOf(supervisor, "a-ran")).toBe("running");
+    });
+
+    // MUTANTS: the return leaves the 60 s wait of her apps (dies on the last
+    // Start); the pass also with no app that waits for it (dies on the calls).
+    it("a Start works at once after it, and nothing else touches apps that no move stopped", async () => {
+      const o = await withApps(["a-rest"]);
+      const { supervisor } = o;
+      expect((await o.call("POST", "/api/apps/a-rest/stop")).status).toBe(200);
+      const start = async () =>
+        (await o.call("POST", "/api/apps/a-rest/start")).status;
+      // systemctl goes through her runner, as in production.
+      const startUnit = supervisor.start;
+      supervisor.start = (name) => {
+        o.hers.host!.run(["systemctl", "--user", "show-environment"]);
+        startUnit(name);
+      };
+      gone(o);
+      // The failed call begins the wait.
+      expect(await start()).toBe(409);
+      o.hers.runner!.hung = false;
+      expect(await start()).toBe(409);
+      supervisor.calls.length = 0;
+      back(o);
+      expect(supervisor.calls).toEqual([]);
+      expect(await start()).toBe(200);
+      expect(stateOf(supervisor, "a-rest")).toBe("running");
+    });
   });
 });
 

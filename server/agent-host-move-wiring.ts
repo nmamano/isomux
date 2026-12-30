@@ -11,7 +11,6 @@ import type { createMemberCeiling } from "./member-ceiling.ts";
 import { moveLeftReason } from "./member-move-left.ts";
 import { setMemberScheduleHold } from "./member-user-admin.ts";
 import { setOfficeFolderLeaveWiring } from "./office-folder-leave.ts";
-import { putBackAppsOf } from "./office-apps.ts";
 import { officeFolderTaken } from "./office-folder-rule.ts";
 import { agentManager, cronjobManager } from "./office-managers.ts";
 import { getUserById } from "./users.ts";
@@ -131,7 +130,6 @@ export function wireAgentHostMove(office: OfficeParts): void {
     },
     // Both directions: the office's folder and menu, then a member's lists.
     refreshSkills: (agentId) => agentManager.refreshSkillMenu(agentId),
-    putBackApps: putBackAppsOf,
   });
 }
 

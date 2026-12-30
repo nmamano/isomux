@@ -4,6 +4,8 @@
 #   formal/apps/check.sh              every model, witness, mutant and gap
 #   formal/apps/check.sh AppsBase     one model (a .cfg name in this folder)
 #
+# A cfg whose name starts with PutBack checks PutBack.tla, any other MCApps.tla.
+#
 # A model passes when TLC finds no violation. A witness, a mutant and a gap
 # pass when TLC reports the one property they name as violated:
 #   - witness: a step that must be reachable (a property that holds proves
@@ -46,7 +48,13 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT TERM
 cp "$here"/*.tla "$work"/
 
-module_of() { echo MCApps; }
+# module_of <cfg file>: the spec a cfg checks.
+module_of() {
+  case $(basename "$1") in
+    PutBack*) echo PutBack ;;
+    *) echo MCApps ;;
+  esac
+}
 
 # tlc <cfg file> <log file>: runs TLC, echoes its exit code. A run whose
 # state files pass TLC_DISK_MB is stopped.
@@ -120,7 +128,7 @@ expect() {
   fi
 }
 
-models=(AppsBase AppsPublic)
+models=(AppsBase AppsPublic PutBackBase)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -136,6 +144,8 @@ witnesses=(
   AppsPublic:W_OffForgotten AppsPublic:W_SwitchKept AppsPublic:W_PlainUnit
   AppsPublic:W_RegisterRefused AppsPublic:W_BootStartRefused
   AppsPublic:W_ArriveRefused
+  PutBackBase:W_BackByReturn PutBackBase:W_BackByEnd
+  PutBackBase:W_BackByConnect PutBackBase:W_PassCut
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>.
@@ -174,6 +184,14 @@ mutants=(
   'noRegisterCheck:"noRegisterCheck":AppsPublic:OnlyWhoMayRun'
   'noBootStartCheck:"noBootStartCheck":AppsPublic:OnlyWhoMayRun'
   'noArriveCheck:"noArriveCheck":AppsPublic:OnlyWhoMayRun'
+  'noReturnPass:"noReturnPass":PutBackBase:NoAppLeftDown'
+  'noEndPass:"noEndPass":PutBackBase:NoAppLeftDown'
+  'failedPassForgets:"failedPassForgets":PutBackBase:NoAppLeftDown'
+  'stopKeepsNote:"stopKeepsNote":PutBackBase:OnlyWhatRan'
+  'restoreAll:"restoreAll":PutBackBase:OnlyWhatRan'
+  'noIntentCheck:"noIntentCheck","restoreAll":PutBackBase:OnlyWhatRan'
+  'passDuringMove:"passDuringMove":PutBackBase:NoStartInMoveOrLock'
+  'passWhileLocked:"passWhileLocked":PutBackBase:NoStartInMoveOrLock'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.

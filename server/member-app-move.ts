@@ -86,6 +86,8 @@ export interface MemberAppMoveDeps {
   notWanted: (appName: string) => void;
   // Writes AppRecord.ranBeforeMove; null removes it.
   noteRan: (appName: string, ran: boolean | null) => void;
+  // Starts the apps of `userId` that a move left down (office-apps.ts).
+  putBack: (userId: string) => void;
   syncSecrets: () => void;
   // A move leaves no app public or in a sandbox. Every app that moves is
   // closed before the first teardown.
@@ -187,7 +189,8 @@ function makePrivate(
 const errorLine = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-// Writes back what each record said before the move.
+// Writes back what each record said before the move. appsLeave leaves out a
+// record that lost its note since: a person stopped or archived that app.
 function restoreNotes(
   deps: MemberAppMoveDeps,
   notes: ReadonlyMap<string, boolean | null>,
@@ -209,7 +212,7 @@ function restoreNotes(
 // throws: the move does not start while an app may still run.
 // Before the first teardown each record says whether its app ran
 // (AppRecord.ranBeforeMove). It stays there until the app is installed again,
-// so a host that stops answering here gets its apps back when it is ready.
+// so a host that stops answering here gets its apps back when it answers.
 // An app whose state is unknown gets no note, and is not put back when its
 // teardown fails.
 // `names`: only those apps of `userId` (an agent's host move).
@@ -301,6 +304,8 @@ export async function appsLeave(
           });
       }
       // The apps that the move did not reach go on as before.
+      for (const { name, ranBeforeMove } of theirApps(deps, userId))
+        if (ranBeforeMove === undefined) notes.delete(name);
       restoreNotes(deps, notes);
       appsArrive(userId, back);
       throw stopped(app.name, error);
@@ -358,7 +363,8 @@ export async function appsGiveUp(
     makePrivate(deps, apps, closed, cannotStop);
     if (byRoot) {
       for (const app of apps) {
-        // The runner may have started it again since. When it cannot stop it,
+        // The runner may have started it again since, also for the office when
+        // the runner came back (appsPutBack). When it cannot stop it,
         // root stops it again, after the record is gone.
         if (ready)
           try {
@@ -448,5 +454,22 @@ export function appsArrive(
     }
     if (settled && record.ranBeforeMove !== undefined)
       restoreNotes(deps, new Map([[record.name, null]]));
+  }
+}
+
+// The end of a switch or of an agent's move, after its marks are gone: the
+// apps of `userId` that a move left down (putBackMovedApps) run again when their
+// host answers. A return of the runner that the office hears during the move
+// starts nothing. The apps can wait since an earlier move, and this one can end
+// before it stops an app, so appsArrive does not know them. When the host does
+// not answer now, its return does this. Never throws.
+export function appsPutBack(userId: string | null): void {
+  if (!moveDeps || userId === null) return;
+  try {
+    moveDeps.putBack(userId);
+  } catch (error) {
+    (moveDeps.log ?? ((line: string) => console.error(line)))(
+      `[apps] the apps of ${userId} were not put back: ${errorLine(error)}`,
+    );
   }
 }

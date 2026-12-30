@@ -15,6 +15,7 @@ import { agentCwdProblem, agentHome } from "./agent-folder.ts";
 import {
   appsArrive,
   appsLeave,
+  appsPutBack,
   madePrivateLine,
   reasonWithPrivateApps,
   OFFICE_APP_DATA_ROOT,
@@ -149,9 +150,6 @@ export interface AgentHostMoveWiring {
   leftLine?: (agentId: string, left: MoveLeft[]) => void;
   // The agent's Skill menu and skill folder, for its new host.
   refreshSkills?: (agentId: string) => void;
-  // After the release: the new manager's apps that a move left down and that
-  // no connect of their runner could put back while it ran.
-  putBackApps?: (userId: string) => void;
 }
 
 // The file and host steps; real functions by default, stand-ins in tests.
@@ -190,6 +188,10 @@ export interface AgentHostMoveDeps {
   applyPins: (pins: PinChange[]) => void;
   appsLeave: (userId: string | null, names: string[]) => Promise<LeftApp[]>;
   appsArrive: (userId: string | null, left: readonly LeftApp[]) => void;
+  // After the release, for the old and the new manager: the apps that a move
+  // left down and that a return of their runner during the move could not
+  // start. Never throws.
+  appsPutBack: (userId: string | null) => void;
   cwdProblem: (
     cwd: string,
     userId: string | null,
@@ -269,6 +271,7 @@ const DEFAULT_DEPS: AgentHostMoveDeps = {
   applyPins: applyMemberMovePins,
   appsLeave: (userId, names) => appsLeave(userId, names),
   appsArrive,
+  appsPutBack,
   cwdProblem: agentCwdProblem,
   officeFolder: officeFolderVerdict,
   agentHome,
@@ -410,13 +413,9 @@ export async function moveAgentHost(
       w.releaseAgent(agentId);
     } finally {
       deps.releaseMembers(claimed, involved);
-      try {
-        w.putBackApps?.(toUserId);
-      } catch (error) {
-        deps.log(
-          `[agent-move] ${agentId}: the apps of ${toUserId} were not put back: ${(error as Error).message}`,
-        );
-      }
+      // A failed move leaves the apps with `from`.
+      deps.appsPutBack(from);
+      deps.appsPutBack(toUserId);
     }
   }
 }

@@ -602,8 +602,8 @@ SpawnAgent(m) ==
 
 \* The office installs and starts m's app through its runner: an enabled unit
 \* of the user manager. With --keep-files also between root's stop and the
-\* office's answer: the first call ended, and a runner that connects gets the
-\* member's apps again (office-apps.ts reconcileMemberApps).
+\* office's answer: the first call ended, and a runner that connects or is
+\* back gets the member's apps again (office-apps.ts reconcileMemberApps).
 AppStart(m) ==
     /\ MayApps
     /\ serverUp

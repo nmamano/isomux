@@ -38,7 +38,7 @@
     {
       "path": "server/agent-host-move.ts",
       "symbols": {
-        "moveAgentHost": "48c5f05fd8f5504e41f30b1b7b82320b15539180a530d5de6fe1947c93215b39",
+        "moveAgentHost": "856b6ffbdc99393f7fcc3ac40a033227ae19dc1aa464e660362ccef507801164",
         "move": "04414a95dae60e8fc667a4e1feca8631d28b9e826e2c6eb7e01702710a6880a0"
       }
     },

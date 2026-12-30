@@ -32,8 +32,9 @@
         "refuseAppThatMayNotRun": "338c85709767d7d03351931185cccb741b3f6cc0419d646010a6b2c62a682d60",
         "switchAppIsolation": "0bf57d3955d41d773621a5a4cec6ed834fe4dc52ba235c08e273e5704a47e728",
         "updateAppOwner": "0d4dff320f3ad5396661cf525f28762e6ac559d91ea54c3f2b033450d8976dbe",
-        "bootApps": "268374f63d794eba64e78217a50224e720060a47e97dd6445b374900a2c1f433",
-        "reconcileMemberApps": "49ebbc1c6c71410a0afdeb943fd922ede8dc42bb8ed0afaacf99b0feacc966f7"
+        "bootApps": "a42bec2beb51d81b810e82ce6f28d7af3f1abe577139b7a2d69caa528aa7caca",
+        "reconcileMemberApps": "49ebbc1c6c71410a0afdeb943fd922ede8dc42bb8ed0afaacf99b0feacc966f7",
+        "putBackAppsOf": "5ed161f5bdf13b3c05eea2a2c253b8c00700b9e1d566cb005daee74876bccd3e"
       }
     },
     {
@@ -46,7 +47,7 @@
     {
       "path": "server/agent-host-move.ts",
       "symbols": {
-        "moveAgentHost": "48c5f05fd8f5504e41f30b1b7b82320b15539180a530d5de6fe1947c93215b39"
+        "moveAgentHost": "856b6ffbdc99393f7fcc3ac40a033227ae19dc1aa464e660362ccef507801164"
       }
     },
     {
@@ -161,8 +162,36 @@
     {
       "path": "server/member-app-move.ts",
       "symbols": {
-        "appsLeave": "00a419044089c8ba987c6f241fe4ab381da11fc6f96e6b43377e3331fc1466a7",
-        "appsArrive": "f9ed13dca5325744559003b61c67ad1ef8a702809a6c867cc20e55e439649424"
+        "appsLeave": "32834f4234ecc0eda070ac3443261d049741df6b9a14bb070889534fe72adf7b",
+        "appsArrive": "f9ed13dca5325744559003b61c67ad1ef8a702809a6c867cc20e55e439649424",
+        "appsPutBack": "cfaa257afab240aa48383af2017022fb55891db2d6e55b2a8522d30925d8568e",
+        "restoreNotes": "fdc7f63cbff2147743e1e19f06afd7cf660ebc9fa6d8557bfe8fd318d66df8be"
+      }
+    },
+    {
+      "path": "server/app-run-intent.ts",
+      "symbols": {
+        "putBackMovedApps": "243688f2621bd822fa2ee3aaf28d479087d78cdd232053d61e340178b66914b9"
+      }
+    },
+    {
+      "path": "server/member-hosts.ts",
+      "symbols": {
+        "setConnected": "61b504ae56e09a550c2ee5202e109e6ba302c36bd7056a2e7df454d2d6c33808",
+        "connectMemberHost": "8630304a24fd407e40adfbc15ec5423c5023c3cf6637c84e836ea161a5c42106"
+      }
+    },
+    {
+      "path": "server/member-user-admin.ts",
+      "symbols": {
+        "endCall": "79fb72754e61b3cd7ede4eaa7eb18325b4d6460169bda608556e31087a548695"
+      }
+    },
+    {
+      "path": "server/agent-runner/client.ts",
+      "symbols": {
+        "RunnerProcessStops.open": "c50c63f7d0ae05c676110a087faf713df8e2f8f41d4a2872000b20125a7b5c43",
+        "RunnerProcessStops.tellAnswers": "700fdc1bf8f67d288ee3e5ec3a88fde4b7d47a0409d5d906cb101b3dd158417a"
       }
     }
   ]

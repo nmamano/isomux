@@ -298,6 +298,8 @@ const runnerBackListeners = new Set<(userId: string) => void>();
 // called while the member's files move or their move is not finished: a listener
 // checks that itself. A new connect does not call it, and onMemberConnected is
 // silent for such a member: a connect in place of a lost runner tells neither.
+// Work that waited then runs at the end of the move (appsPutBack,
+// server/member-app-move.ts).
 export function onMemberRunnerBack(
   listener: (userId: string) => void,
 ): () => void {

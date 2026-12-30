@@ -7,7 +7,11 @@ import {
   type WidgetMetadata,
 } from "./app-widget-metadata.ts";
 import { setMemberAppMoveDeps } from "./member-app-move.ts";
-import { onMemberConnected, memberRunnerSocketPath } from "./member-hosts.ts";
+import {
+  memberRunnerSocketPath,
+  onMemberConnected,
+  onMemberRunnerBack,
+} from "./member-hosts.ts";
 import type { BootStep } from "./boot-timing.ts";
 import { bumpAppRestartSeq, requestAppReload } from "./app-revision.ts";
 import {
@@ -543,14 +547,18 @@ function putBackAppsAfterMove(
   }
 }
 
-// At the end of a move, for the new manager `userId`: a runner that connected
-// while the move ran left the apps of the move to it (reconcileMemberApps), so
-// an app that is still down gets the whole pass now, with its token and
-// secrets.
-export function putBackAppsOf(userId: string): void {
+// When a member's runner is back, and at the end of a move: an app that a move
+// left down gets the whole pass now, with its token and secrets. A return or a
+// connect while a move runs leaves the apps of the move to its end.
+function putBackAppsOf(userId: string): void {
   const down = appRegistry
     .list()
-    .some((app) => app.userId === userId && app.ranBeforeMove !== undefined);
+    .some(
+      (app) =>
+        app.userId === userId &&
+        app.ranBeforeMove !== undefined &&
+        !appMoving(app),
+    );
   if (down && appSupervisor.ownerReady(userId)) passMemberApps?.(userId);
 }
 
@@ -726,6 +734,7 @@ export async function bootApps({
       notWanted: (name) => void appRegistry.update(name, { shouldRun: false }),
       noteRan: (name, ran) =>
         void appRegistry.update(name, { ranBeforeMove: ran }),
+      putBack: putBackAppsOf,
       syncSecrets: () => appSecrets.syncNow(),
       sandbox: {
         busy: (name) => publicApps.busy(name),
@@ -734,11 +743,21 @@ export async function bootApps({
       },
     }),
   );
-  // One listener per server, also when a test boots several.
+  // One pair of listeners per server, also when a test boots several.
   step("onMemberConnected(reconcileMemberApps)", () => {
     stopMemberAppReconcile?.();
     passMemberApps = (userId) => reconcileMemberApps(userId, appSecrets);
-    stopMemberAppReconcile = onMemberConnected(passMemberApps);
+    const connects = onMemberConnected(passMemberApps);
+    const returns = onMemberRunnerBack((userId) => {
+      // As at a connect: the 60 s wait after a call that failed ends, and the
+      // start errors held for the member's apps go with it.
+      appSupervisor.forget(userId);
+      putBackAppsOf(userId);
+    });
+    stopMemberAppReconcile = () => {
+      connects();
+      returns();
+    };
   });
 }
 
