@@ -440,7 +440,7 @@ const TARGET_OUTSIDE =
   "This agent has access outside yours. You can only reply to it, after it writes to you.";
 // A client such as a phone shortcut shows only this text.
 const TARGET_OUTSIDE_TOKEN =
-  "This agent can do more than this API token allows. The token can only reply to it, and only an agent that the token's member manages, at Standard access or higher, can write to the token first.";
+  "This agent can do more than this API token allows. The token can only reply to it. If you manage this agent, ask it to write to the token first. It needs Standard access or higher.";
 const FILES_OUTSIDE =
   "This agent has access outside yours, so you cannot open its files.";
 const RESULT_OUTSIDE =
